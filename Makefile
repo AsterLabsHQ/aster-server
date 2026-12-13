@@ -4,7 +4,7 @@
 #   make check-contracts BACKEND_DIR=backend-eng
 
 BACKEND_DIR ?= .
-PKG ?= ./internal/authz
+PKG ?= ./internal/biz/authz
 RUN ?=
 DATABASE_URL ?=
 TEST_DB_MODE ?=
@@ -20,10 +20,12 @@ endif
 TASK_SCRIPT := scripts/task.ps1
 COMMON_ARGS := -NoProfile -ExecutionPolicy Bypass -File $(TASK_SCRIPT) -BackendDir "$(BACKEND_DIR)"
 
-.PHONY: help fmt fmt-check vet lint lint-all docs-check check-contracts check-schema check-arch test-unit test-pkg test-all bench-fast docker-build
+.PHONY: help wire check-wire fmt fmt-check vet lint lint-all docs-check check-contracts check-schema check-arch test-unit test-pkg test-all bench-fast docker-build
 
 help:
 	@echo "Ones unified engineering targets:"
+	@echo "  make wire             Regenerate the server and worker injectors"
+	@echo "  make check-wire       Verify the generated injectors match their provider sets"
 	@echo "  make fmt              Format Go files with active Go toolchain gofmt"
 	@echo "  make fmt-check        Verify Go files are gofmt-clean"
 	@echo "  make vet              Run go vet"
@@ -38,6 +40,12 @@ help:
 	@echo "  make test-all         Run full isolated Postgres regression + skip guard + vet + lint + contracts + arch"
 	@echo "  make bench-fast       Run S-scale fast performance benchmark against ones_bench"
 	@echo "  make docker-build     Build multi-stage backend Docker image (deploy/docker/backend.Dockerfile)"
+
+wire:
+	go -C "$(BACKEND_DIR)" tool wire gen ./cmd/server ./cmd/internal/cli
+
+check-wire:
+	go -C "$(BACKEND_DIR)" tool wire diff ./cmd/server ./cmd/internal/cli
 
 fmt:
 	$(PS) $(COMMON_ARGS) -Task fmt

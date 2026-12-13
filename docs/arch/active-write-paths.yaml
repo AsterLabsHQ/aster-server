@@ -1,16 +1,16 @@
 # Active maintenance and dynamic Go SQL write-path migrations relative to the
 # frozen baseline register in docs/arch/table-ownership-frozen.yaml.
 # Cross-space transactional writes are statically checked at their active sources
-# in internal/domain/crossspace (relations.go, *_configuration.go, field_bindings.go,
+# in internal/data/crossspace (relations.go, *_configuration.go, field_bindings.go,
 # link_writes.go, sync_producer.go, flow_target_wakeup.go, event_hooks.go and worker.go).
-# internal/api/crossspace_composition.go invokes the frozen authorization snapshot
+# internal/data/crossspace/snapshot/authorization.go invokes the frozen authorization snapshot
 # routine in the caller transaction with its declared crossspace and eventkit effects.
 #
 # Each entry moves a registered write path from legacy internal/store into its
 # owning managed package while keeping the frozen baseline byte-reproducible.
-# Space governance uses statically checked SQL in internal/domain/definition.
+# Space governance uses statically checked SQL in internal/data/definition.
 # Its inbound audit callback is AppendSpaceEventTx in space_audit.go.
-# The same transaction calls internal/eventkit/outbox.go:AppendSpaceEventOutbox.
+# The same transaction calls internal/data/outbox/outbox.go:AppendSpaceEventOutbox.
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
@@ -957,168 +957,168 @@ active_schema:
           operation: insert
           tables:
             - users
-          source: internal/domain/identity/account_operator.go
+          source: internal/data/identity/account_operator.go
         - kind: maintenance
           entry: create-platform-admin
           function: insertVerifiedAccountContact
           operation: insert
           tables:
             - account_contacts
-          source: internal/domain/identity/account_operator.go
+          source: internal/data/identity/account_operator.go
         - kind: maintenance
           entry: create-platform-admin
           function: issueOperatorPersonalSetup
           operation: insert
           tables:
             - account_passwords
-          source: internal/domain/identity/account_operator.go
+          source: internal/data/identity/account_operator.go
         - kind: maintenance
           entry: create-platform-admin
           function: appendAccountPasswordAudit
           operation: insert
           tables:
             - account_credential_audit_events
-          source: internal/domain/identity/password_setups.go
+          source: internal/data/identity/password_setups.go
         - kind: maintenance
           entry: create-platform-admin
           function: issuePasswordSetup
           operation: insert
           tables:
             - account_setups
-          source: internal/domain/identity/password_setups.go
+          source: internal/data/identity/password_setups.go
         - kind: maintenance
           entry: create-platform-admin
           function: issuePasswordSetup
           operation: update
           tables:
             - account_setups
-          source: internal/domain/identity/password_setups.go
+          source: internal/data/identity/password_setups.go
         - kind: maintenance
           entry: create-platform-admin
           function: CreatePlatformAdmin
           operation: insert
           tables:
             - platform_admins
-          source: internal/domain/identity/platform_admin.go
+          source: internal/data/identity/platform_admin.go
         - kind: maintenance
           entry: create-tenant
           function: findOrCreateOperatorAccount
           operation: insert
           tables:
             - users
-          source: internal/domain/identity/account_operator.go
+          source: internal/data/identity/account_operator.go
         - kind: maintenance
           entry: create-tenant
           function: insertVerifiedAccountContact
           operation: insert
           tables:
             - account_contacts
-          source: internal/domain/identity/account_operator.go
+          source: internal/data/identity/account_operator.go
         - kind: maintenance
           entry: create-tenant
           function: issueOperatorPersonalSetup
           operation: insert
           tables:
             - account_passwords
-          source: internal/domain/identity/account_operator.go
+          source: internal/data/identity/account_operator.go
         - kind: maintenance
           entry: create-tenant
           function: setManagedLogin
           operation: insert
           tables:
             - account_passwords
-          source: internal/domain/identity/password_logins.go
+          source: internal/data/identity/password_logins.go
         - kind: maintenance
           entry: create-tenant
           function: setManagedLogin
           operation: insert
           tables:
             - managed_logins
-          source: internal/domain/identity/password_logins.go
+          source: internal/data/identity/password_logins.go
         - kind: maintenance
           entry: create-tenant
           function: appendAccountPasswordAudit
           operation: insert
           tables:
             - account_credential_audit_events
-          source: internal/domain/identity/password_setups.go
+          source: internal/data/identity/password_setups.go
         - kind: maintenance
           entry: create-tenant
           function: issuePasswordSetup
           operation: insert
           tables:
             - account_setups
-          source: internal/domain/identity/password_setups.go
+          source: internal/data/identity/password_setups.go
         - kind: maintenance
           entry: create-tenant
           function: issuePasswordSetup
           operation: update
           tables:
             - account_setups
-          source: internal/domain/identity/password_setups.go
+          source: internal/data/identity/password_setups.go
         - kind: maintenance
           entry: create-tenant
           function: insertOwnedTenant
           operation: insert
           tables:
             - tenants
-          source: internal/domain/identity/tenant_provisioning.go
+          source: internal/data/identity/tenant_provisioning.go
         - kind: maintenance
           entry: create-tenant
           function: provisionTenantOwner
           operation: insert
           tables:
             - users
-          source: internal/domain/identity/tenant_provisioning.go
+          source: internal/data/identity/tenant_provisioning.go
         - kind: maintenance
           entry: issue-password-setup
           function: issueOperatorPersonalSetup
           operation: insert
           tables:
             - account_passwords
-          source: internal/domain/identity/account_operator.go
+          source: internal/data/identity/account_operator.go
         - kind: maintenance
           entry: issue-password-setup
           function: appendAccountPasswordAudit
           operation: insert
           tables:
             - account_credential_audit_events
-          source: internal/domain/identity/password_setups.go
+          source: internal/data/identity/password_setups.go
         - kind: maintenance
           entry: issue-password-setup
           function: issuePasswordSetup
           operation: insert
           tables:
             - account_setups
-          source: internal/domain/identity/password_setups.go
+          source: internal/data/identity/password_setups.go
         - kind: maintenance
           entry: issue-password-setup
           function: issuePasswordSetup
           operation: update
           tables:
             - account_setups
-          source: internal/domain/identity/password_setups.go
+          source: internal/data/identity/password_setups.go
         - kind: maintenance
           entry: seed-demo
           function: SeedDemo
           operation: insert
           tables:
             - account_passwords
-          source: internal/platform/schema/demo.sql
+          source: internal/data/schema/demo.sql
         - kind: maintenance
           entry: seed-demo
           function: SeedDemo
           operation: insert
           tables:
             - managed_logins
-          source: internal/platform/schema/demo.sql
+          source: internal/data/schema/demo.sql
         - kind: maintenance
           entry: set-account-contact
           function: insertVerifiedAccountContact
           operation: insert
           tables:
             - account_contacts
-          source: internal/domain/identity/account_operator.go
+          source: internal/data/identity/account_operator.go
       removed:
         - kind: maintenance
           entry: create-tenant
@@ -1126,56 +1126,56 @@ active_schema:
           operation: insert
           tables:
             - user_password_setups
-          source: internal/domain/identity/password_logins.go
+          source: internal/data/identity/password_logins.go
         - kind: maintenance
           entry: create-tenant
           function: issuePasswordSetup
           operation: update
           tables:
             - user_password_setups
-          source: internal/domain/identity/password_logins.go
+          source: internal/data/identity/password_logins.go
         - kind: maintenance
           entry: create-tenant
           function: setPasswordLogin
           operation: insert
           tables:
             - user_password_logins
-          source: internal/domain/identity/password_logins.go
+          source: internal/data/identity/password_logins.go
         - kind: maintenance
           entry: create-tenant
           function: CreateTenant
           operation: insert
           tables:
             - tenants
-          source: internal/domain/identity/tenant_provisioning.go
+          source: internal/data/identity/tenant_provisioning.go
         - kind: maintenance
           entry: create-tenant
           function: CreateTenant
           operation: insert
           tables:
             - users
-          source: internal/domain/identity/tenant_provisioning.go
+          source: internal/data/identity/tenant_provisioning.go
         - kind: maintenance
           entry: issue-password-setup
           function: issuePasswordSetup
           operation: insert
           tables:
             - user_password_setups
-          source: internal/domain/identity/password_logins.go
+          source: internal/data/identity/password_logins.go
         - kind: maintenance
           entry: issue-password-setup
           function: issuePasswordSetup
           operation: update
           tables:
             - user_password_setups
-          source: internal/domain/identity/password_logins.go
+          source: internal/data/identity/password_logins.go
         - kind: maintenance
           entry: seed-demo
           function: SeedDemo
           operation: insert
           tables:
             - user_password_logins
-          source: internal/platform/schema/demo.sql
+          source: internal/data/schema/demo.sql
 migrations:
   - kind: maintenance
     entry: migrate
@@ -1186,7 +1186,7 @@ migrations:
     from_function: seedBuiltinHolidayCalendars
     from_source: internal/store/platform_holiday_calendar.go
     to_function: SeedBuiltinHolidayCalendars
-    to_source: internal/domain/planning/holiday_calendar.go
+    to_source: internal/data/planning/holiday_calendar.go
   - kind: maintenance
     entry: migrate
     owner: planning
@@ -1196,7 +1196,7 @@ migrations:
     from_function: seedBuiltinHolidayCalendars
     from_source: internal/store/platform_holiday_calendar.go
     to_function: SeedBuiltinHolidayCalendars
-    to_source: internal/domain/planning/holiday_calendar.go
+    to_source: internal/data/planning/holiday_calendar.go
   - kind: dynamic-go
     entry: commitPlanningTeam
     owner: planning
@@ -1208,7 +1208,7 @@ migrations:
     from_function: commitPlanningTeam
     from_source: internal/store/planning_teams.go
     to_function: writePlanningTeamAssociationsAndEventTx
-    to_source: internal/domain/planning/planning_teams.go
+    to_source: internal/data/planning/planning_teams.go
     retired: true
   - kind: dynamic-go
     entry: commitPlanningTeam
@@ -1221,7 +1221,7 @@ migrations:
     from_function: commitPlanningTeam
     from_source: internal/store/planning_teams.go
     to_function: writePlanningTeamAssociationsAndEventTx
-    to_source: internal/domain/planning/planning_teams.go
+    to_source: internal/data/planning/planning_teams.go
     retired: true
   - kind: maintenance
     entry: organization-directory-write
@@ -1232,7 +1232,7 @@ migrations:
     from_function: rebuildOrganizationDepartmentAncestors
     from_source: internal/store/organization_directory.go
     to_function: rebuildOrganizationDepartmentAncestors
-    to_source: internal/domain/identity/organization_directory.go
+    to_source: internal/data/identity/organization_directory.go
   - kind: maintenance
     entry: organization-directory-write
     owner: identity
@@ -1242,7 +1242,7 @@ migrations:
     from_function: rebuildOrganizationDepartmentAncestors
     from_source: internal/store/organization_directory.go
     to_function: rebuildOrganizationDepartmentAncestors
-    to_source: internal/domain/identity/organization_directory.go
+    to_source: internal/data/identity/organization_directory.go
   - kind: maintenance
     entry: create-tenant
     owner: identity
@@ -1252,7 +1252,7 @@ migrations:
     from_function: setPasswordLogin
     from_source: internal/store/password_logins.go
     to_function: setPasswordLogin
-    to_source: internal/domain/identity/password_logins.go
+    to_source: internal/data/identity/password_logins.go
   - kind: maintenance
     entry: create-tenant
     owner: identity
@@ -1262,7 +1262,7 @@ migrations:
     from_function: issuePasswordSetup
     from_source: internal/store/password_logins.go
     to_function: issuePasswordSetup
-    to_source: internal/domain/identity/password_logins.go
+    to_source: internal/data/identity/password_logins.go
   - kind: maintenance
     entry: issue-password-setup
     owner: identity
@@ -1272,7 +1272,7 @@ migrations:
     from_function: issuePasswordSetup
     from_source: internal/store/password_logins.go
     to_function: issuePasswordSetup
-    to_source: internal/domain/identity/password_logins.go
+    to_source: internal/data/identity/password_logins.go
   - kind: maintenance
     entry: create-tenant
     owner: identity
@@ -1282,7 +1282,7 @@ migrations:
     from_function: issuePasswordSetup
     from_source: internal/store/password_logins.go
     to_function: issuePasswordSetup
-    to_source: internal/domain/identity/password_logins.go
+    to_source: internal/data/identity/password_logins.go
   - kind: maintenance
     entry: issue-password-setup
     owner: identity
@@ -1292,7 +1292,7 @@ migrations:
     from_function: issuePasswordSetup
     from_source: internal/store/password_logins.go
     to_function: issuePasswordSetup
-    to_source: internal/domain/identity/password_logins.go
+    to_source: internal/data/identity/password_logins.go
   - kind: maintenance
     entry: create-tenant
     owner: identity
@@ -1302,7 +1302,7 @@ migrations:
     from_function: CreateTenant
     from_source: internal/store/tenant_provisioning.go
     to_function: CreateTenant
-    to_source: internal/domain/identity/tenant_provisioning.go
+    to_source: internal/data/identity/tenant_provisioning.go
   - kind: maintenance
     entry: create-tenant
     owner: identity
@@ -1312,7 +1312,7 @@ migrations:
     from_function: CreateTenant
     from_source: internal/store/tenant_provisioning.go
     to_function: CreateTenant
-    to_source: internal/domain/identity/tenant_provisioning.go
+    to_source: internal/data/identity/tenant_provisioning.go
   - kind: maintenance
     entry: create-tenant
     owner: identity
@@ -1322,7 +1322,7 @@ migrations:
     from_function: CreateTenant
     from_source: internal/store/tenant_provisioning.go
     to_function: CreateTenant
-    to_source: internal/domain/identity/tenant_provisioning.go
+    to_source: internal/data/identity/tenant_provisioning.go
   - kind: maintenance
     entry: create-tenant
     owner: identity
@@ -1332,7 +1332,7 @@ migrations:
     from_function: CreateTenant
     from_source: internal/store/tenant_provisioning.go
     to_function: CreateTenant
-    to_source: internal/domain/identity/tenant_provisioning.go
+    to_source: internal/data/identity/tenant_provisioning.go
   - kind: maintenance
     entry: seed-demo
     owner: search
@@ -1342,7 +1342,7 @@ migrations:
     from_function: upsertSearchDocuments
     from_source: internal/store/search_documents.go
     to_function: upsertSearchDocuments
-    to_source: internal/domain/search/documents.go
+    to_source: internal/data/search/documents.go
   - kind: maintenance
     entry: search-reindex
     owner: search
@@ -1352,7 +1352,7 @@ migrations:
     from_function: upsertSearchDocuments
     from_source: internal/store/search_documents.go
     to_function: upsertSearchDocuments
-    to_source: internal/domain/search/documents.go
+    to_source: internal/data/search/documents.go
   - kind: maintenance
     entry: seed-demo
     owner: search
@@ -1362,7 +1362,7 @@ migrations:
     from_function: upsertSearchDocuments
     from_source: internal/store/search_documents.go
     to_function: upsertSearchDocuments
-    to_source: internal/domain/search/documents.go
+    to_source: internal/data/search/documents.go
   - kind: maintenance
     entry: search-reindex
     owner: search
@@ -1372,7 +1372,7 @@ migrations:
     from_function: upsertSearchDocuments
     from_source: internal/store/search_documents.go
     to_function: upsertSearchDocuments
-    to_source: internal/domain/search/documents.go
+    to_source: internal/data/search/documents.go
   - kind: maintenance
     entry: search-reindex
     owner: search
@@ -1382,7 +1382,7 @@ migrations:
     from_function: removeRecordSearchDocuments
     from_source: internal/store/search_record_documents.go
     to_function: removeRecordSearchDocuments
-    to_source: internal/domain/search/record_documents.go
+    to_source: internal/data/search/record_documents.go
   - kind: maintenance
     entry: rebuild-event-projection
     owner: eventkit
@@ -1392,7 +1392,7 @@ migrations:
     from_function: RebuildBrokerProjection
     from_source: internal/store/event_projection_rebuild.go
     to_function: RebuildBrokerProjection
-    to_source: internal/eventkit/projection_rebuild.go
+    to_source: internal/data/outbox/projection_rebuild.go
   - kind: maintenance
     entry: rebuild-event-projection
     owner: eventkit
@@ -1402,7 +1402,7 @@ migrations:
     from_function: RebuildBrokerProjection
     from_source: internal/store/event_projection_rebuild.go
     to_function: RebuildBrokerProjection
-    to_source: internal/eventkit/projection_rebuild.go
+    to_source: internal/data/outbox/projection_rebuild.go
   - kind: maintenance
     entry: rebuild-event-projection
     owner: eventkit
@@ -1412,7 +1412,7 @@ migrations:
     from_function: RebuildBrokerProjection
     from_source: internal/store/event_projection_rebuild.go
     to_function: RebuildBrokerProjection
-    to_source: internal/eventkit/projection_rebuild.go
+    to_source: internal/data/outbox/projection_rebuild.go
   - kind: maintenance
     entry: rebuild-event-projection
     owner: eventkit
@@ -1422,4 +1422,4 @@ migrations:
     from_function: RebuildBrokerProjection
     from_source: internal/store/event_projection_rebuild.go
     to_function: RebuildBrokerProjection
-    to_source: internal/eventkit/projection_rebuild.go
+    to_source: internal/data/outbox/projection_rebuild.go

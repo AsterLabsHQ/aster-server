@@ -14,6 +14,14 @@
 - **No silent test skips**: `make test-all` parses `go test -json` and fails on any unexpected top-level or subtest skip.
 - **No personal emails or secrets**: Configure git with your GitHub noreply email and never commit credentials.
 
+## Adding a use case
+
+1. Define the domain values, rules and narrow repository interfaces in `internal/biz/<context>`. Test the decision paths with in-memory fakes.
+2. Implement the interfaces under `internal/data/<context>`. Put read-only projections in `internal/data/query/<context>`. Keep transaction handles and SQL in the data layer.
+3. Adapt HTTP requests in `internal/service/<context>`. Register the routes in `internal/server`.
+4. Register the constructors in each layer's `ProviderSet`. Bind concrete repositories to their business interfaces in `internal/data`. Keep [cmd/server/wire.go](cmd/server/wire.go) focused on the Kratos app. Define standalone command injectors in [cmd/internal/cli/wire.go](cmd/internal/cli/wire.go). Run `make wire` and include the affected generated files in the same change. The architecture check verifies both packages.
+5. Update the OpenAPI contract for HTTP changes. Run `go generate ./internal/server` after a permissions change. Check the [dependency and ownership rules](docs/arch/architecture-guard.md) before adding a cross-context import.
+
 ## Local Pre-PR Checklist
 
 ```bash

@@ -3,16 +3,40 @@
 在后端 Go 模块目录执行以下命令。此命令也是 `make check-arch` 的接入入口。
 
 ```sh
-go test -mod=readonly -count=1 ./internal/archguard
+go test -mod=readonly -count=1 ./tools/archguard
 ```
 
-`TestArchitecture` 先用 `go list -json` 检查 `L1` 技术设施、`L2` 共享内核、`L3` 领域包、`L4` 用例与查询、`L5` HTTP 接入与组装的依赖方向。同层依赖需要登记到明确的包对。架构门禁要求退役路径 `internal/store` 保持删除，并拦截生产代码和测试对该路径的直接或传递依赖。测试夹具的必要跨层依赖按包对登记。`internal`、`cmd` 和 `api` 保持在后端模块内，嵌套 Go 模块会使门禁失败。Go 包与代码按当前 `GOOS`、`GOARCH`、CGO 和 Go 默认构建标签选择，在不同部署目标上分别运行可覆盖目标专用文件。
+## 分层与依赖方向
 
-第二道检查读取 [冻结表归属登记](table-ownership-frozen.yaml) 与 [活跃写路径迁移登记](active-write-paths.yaml)，从当前工作树重新解析 `internal/platform/schema` 的 PostgreSQL 基线、该包的引导写路径和领域维护写路径。它同时核对 [当前表归属](table-ownership.yaml) 和冻结登记允许的变动，包括 15 个已迁出的 Tier C 触发器。Tier A、Tier B 的定义与原有副作用逐项核对。维护写路径由表所有者对应的受管包执行。Schema 包的基线与演示 SQL 从固定文件嵌入。运行时探针仅查询经标识符转义的 `runtime_schema_status` 视图。受管生产代码按 Go 类型识别 `database/sql` 和 pgx 执行入口，检查写入目标、已登记函数的传递写入及 `CopyFrom` 的目标表。
+`aster-server` 采用 [Kratos Layout](https://github.com/go-kratos/kratos-layout) 的顶层结构。`internal` 下面按职责划分五层，`biz`、`service` 和 `data` 内部再按限界上下文划分。依赖方向由 [包检查器](../../tools/archguard/packages.go) 的 `TestArchitecture` 验证。
+
+| 目录 | 职责和依赖边界 |
+| --- | --- |
+| [internal/biz](../../internal/biz) | 定义模型、不变量、业务用例和仓储接口。业务包仅依赖登记过的业务包，禁止依赖 HTTP、Kratos、数据库驱动和存储客户端。 |
+| [internal/data](../../internal/data) | 实现 `biz` 定义的接口，持有事务、锁和外部客户端。`data/query` 下为只读投影，`data/tx` 定义只能在事务内使用的协作接口。根包负责组装数据访问对象。 |
+| [internal/service](../../internal/service) | 解析请求、转换主体、调用业务接口、映射响应和错误。禁止引用具体的数据实现。 |
+| [internal/server](../../internal/server) | 创建 Kratos HTTP 服务并注册路由、中间件和凭据检查。通过接口接收已构造的业务能力。 |
+| [internal/conf](../../internal/conf) | 从环境变量加载、校验并脱敏各进程的配置。配置样例放在 [configs](../../configs/server.env.example)。 |
+
+各层在本包的 `ProviderSet` 中声明构造函数。[data](../../internal/data/data.go) 通过 `wire.Bind` 将仓储实现绑定到业务接口，[biz](../../internal/biz/biz.go) 提供用例，[service](../../internal/service/service.go) 提供调用方适配器，[server](../../internal/server/providers.go) 提供 HTTP 服务。[cmd/server/wire.go](../../cmd/server/wire.go) 通过 `wire.Build` 组装 Kratos 应用。[命令行注入入口](../../cmd/internal/cli/wire.go) 选择进程资源、独立工作进程和运维命令需要的依赖。修改依赖后执行 `make wire`，将受影响的 `wire_gen.go` 一并纳入版本控制。`make check-wire` 和 `make check-arch` 都会检查生成文件是否与声明一致。
+
+[程序入口](../../cmd/server/main.go) 调用 Wire 生成的函数构造 [CLI](../../cmd/internal/cli/run.go)，由 CLI 解析命令和管理资源。[日志构造函数](../../cmd/internal/cli/log.go) 使用 Kratos v3 的 `log.NewLogger` 包装 JSON 处理器。CLI、HTTP 中间件和 `kratos.Logger` 使用同一个 `*slog.Logger`。`TestServerEntryPointLayout` 将 `cmd/server` 中的 Go 文件限定为 `main.go`、`wire.go` 和 `wire_gen.go`。测试跟随被测包，压测参数在 [tools/bench](../../tools/bench/command.go) 中解析。
+
+同一命令的各个组件共用[数据库连接池和事务管理器](../../internal/data/resources.go)。[Kratos 应用](../../internal/server/app.go) 在租户检查通过后按配置启动内嵌工作进程。Kratos 停机钩子与 Wire 生成的清理函数共用一次关闭操作，确保工作进程退出后再关闭数据库。`api` 保留 OpenAPI 契约，`pkg/telemetry` 提供通用观测能力，`test/testworld` 放置测试夹具，`tools` 存放架构与性能工具。
+
+以计划发布为例，[HTTP 适配器](../../internal/service/planning/record_plan_draft.go) 解码请求，[业务用例](../../internal/biz/planning/scheduling_usecase.go) 决定预览复核、应用变更、建立基线和发出事件的顺序。[PostgreSQL 适配器](../../internal/data/planning/scheduling.go) 锁定草稿并在同一事务内执行回调。任意一步失败都会回滚。业务测试可以用 [内存替身](../../internal/biz/planning/scheduling_usecase_test.go) 验证执行顺序。
+
+`TestArchitecture` 通过 `go list -json` 检查生产包与测试包，限定同层包之间可用的依赖。测试夹具和集成测试可使用单独登记的依赖。退役路径 `internal/store` 保持删除，禁止直接或传递引用。`internal`、`cmd`、`api`、`pkg`、`test` 和 `tools` 保持在同一个 Go 模块内。检查遵循当前 `GOOS`、`GOARCH`、CGO 和默认构建标签。
+
+## SQL 所有权
+
+第二道检查读取 [冻结表归属登记](table-ownership-frozen.yaml) 与 [活跃写路径迁移登记](active-write-paths.yaml)，从当前工作树重新解析 `internal/data/schema` 的 PostgreSQL 基线、该包的引导写路径和领域维护写路径。它同时核对 [当前表归属](table-ownership.yaml) 和冻结登记允许的变动，包括 15 个已迁出的 Tier C 触发器。Tier A、Tier B 的定义与原有副作用逐项核对。维护写路径由表所有者对应的受管包执行。Schema 包的基线与演示 SQL 从固定文件嵌入。运行时探针仅查询经标识符转义的 `runtime_schema_status` 视图。受管生产代码按 Go 类型识别 `database/sql` 和 pgx 执行入口，检查写入目标、已登记函数的传递写入及 `CopyFrom` 的目标表。
 
 门禁可以解析 Go 常量、由已知片段拼接的语句，以及初始化后未重新赋值或取地址的局部变量。登记的 `authzsql` 构造器可进入 `WHERE`、`ON`、`HAVING`、`WHEN` 或布尔运算符后的谓词位置。解析时检验片段保留为独立词法单元，引号、注释、表名等位置会被拒绝。无法解析的运行期语句、驱动预编译名、批次执行和表名会在调用行报错。数据库运行角色继续控制部署时的真实写权限。
 
 负向自测通过临时 Go 模块把低层包直接依赖高层包，以及把新域模块的写语句指向其他域的表，分别调用门禁并断言具体错误。相关正向用例覆盖经登记的组装依赖和域内写入。
+
+跨空间授权快照由 [snapshot](../../internal/data/crossspace/snapshot/authorization.go) 在调用方事务内捕获。该适配器只允许执行登记的 `capture_cross_space_event_authorizations` 语句，[负向测试](../../tools/archguard/writes_test.go) 覆盖额外写入和其他语句。
 
 ## Sync Gate 1 · 统一架构清单（M1）
 
@@ -20,9 +44,9 @@ go test -mod=readonly -count=1 ./internal/archguard
 
 ## Wave B · SQL 与平台依赖契约（M5）
 
-- `domain` 和 `query` 在可检查的调用点执行 SQL。条件变化用明确的分支选择静态语句，通过绑定参数传值，共用已登记的 `authzsql` 谓词。新增表达式能力时为守卫提供正向与负向测试。
-- `platform/db` 提供事务、保存点、重试与已取得结果的扫描。受管包的边界使用具体业务操作或有类型的查询接口。架构自测已覆盖已知驱动入口，自定义签名和闭包仍需通过接口设计与代码评审核查。
-- 同层依赖只登记实际需要的单向包对。`usecase` 禁止直接执行 SQL，跨域事务调用由表所有者实现的命令。
+- `internal/data/<context>` 和 `internal/data/query/<context>` 在可检查的调用点执行 SQL。条件变化用明确的分支选择静态语句，通过绑定参数传值，共用已登记的 `authzsql` 谓词。新增表达式能力时为守卫提供正向与负向测试。
+- `internal/data/db` 提供事务、保存点、重试与已取得结果的扫描。受管包的边界使用具体业务操作或有类型的查询接口。架构自测已覆盖已知驱动入口，自定义签名和闭包仍需通过接口设计与代码评审核查。
+- 同层依赖只登记实际需要的单向包对。`biz`、`service`、`server`、`cmd/server`、`cmd/internal/cli` 和 `internal/data` 根包禁止直接执行 SQL，跨域事务调用由表所有者实现的命令。
 
 `cmd/archmap -check` 分别从冻结提交与当前工作树重算结构清单。对当前结构的获准变更，[`active_schema`](active-write-paths.yaml) 记录 SQL 文件的规范化 SHA-256、具体外键动作和身份切换中新增、移除及替换的精确对象和维护写路径。架构门禁将登记的变更应用到冻结清单，再比对当前结构和摘要。PG 17 运行角色测试验证历史表的写权限。
 

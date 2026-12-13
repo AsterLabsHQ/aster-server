@@ -79,6 +79,6 @@ HAVING q.reserved_bytes <> coalesce(sum(u.size_bytes) FILTER (WHERE u.charge = '
 
 ## 契约测试
 
-将 `ONES_FILESTORE_TEST_S3_ENDPOINT`、`ONES_FILESTORE_TEST_S3_ACCESS_KEY` 和 `ONES_FILESTORE_TEST_S3_SECRET_KEY` 指向独立临时 MinIO，执行 `go test -tags minio -count=1 -run '^TestMinIOAttachmentContract$' ./internal/platform/filestore`。测试创建独立桶，覆盖分片续传、篡改拒绝、合并响应丢失、整件校验、下载链接真实到期和删除。使用与 CI 一致的 [MinIO 版本](https://github.com/minio/minio/commit/0d7408fc9969caf07de6a8c3a84f9fbb10a6739e)。
+将 `ONES_FILESTORE_TEST_S3_ENDPOINT`、`ONES_FILESTORE_TEST_S3_ACCESS_KEY` 和 `ONES_FILESTORE_TEST_S3_SECRET_KEY` 指向独立临时 MinIO，执行 `go test -tags minio -count=1 -run '^TestMinIOAttachmentContract$' ./internal/data/filestore`。测试创建独立桶，覆盖分片续传、篡改拒绝、合并响应丢失、整件校验、下载链接真实到期和删除。使用与 CI 一致的 [MinIO 版本](https://github.com/minio/minio/commit/0d7408fc9969caf07de6a8c3a84f9fbb10a6739e)。
 
-若同时配置了隔离的 `ONES_TEST_DATABASE_URL`，执行 `go test -tags minio -count=1 -run '^TestMultipartRecordOnPostgresAndMinIO$' ./internal/api`。该用例通过工作项服务挂载真实的单片和多片文件，下载比对内容，再移除其中一个，核对存储对象和数据库计费。CI 在同一临时 MinIO 实例中执行这两项测试，每个用例各用一个新桶。
+若同时配置了隔离的 `ONES_TEST_DATABASE_URL`，执行 `go test -tags minio -count=1 -run '^TestMultipartRecordOnPostgresAndMinIO$' ./internal/server`。该用例通过工作项服务挂载真实的单片和多片文件，下载比对内容，再移除其中一个，核对存储对象和数据库计费。CI 在同一临时 MinIO 实例中执行这两项测试，每个用例各用一个新桶。

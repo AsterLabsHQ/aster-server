@@ -2,9 +2,81 @@
 
 Go backend engine, PostgreSQL baseline schema, OpenAPI contract (`api/openapi.yaml`), and architecture guard (`docs/arch/`) for **Aster**.
 
+## Go layout
+
+Read the [development guidelines](AGENTS.md) for layer boundaries, domain ownership, infrastructure references and change-specific checks.
+
+The Go module is `github.com/AsterLabsHQ/aster-server`. It follows the
+[Kratos layout](https://github.com/go-kratos/kratos-layout) and uses Google Wire
+for compile-time dependency injection. [OpenAPI](api/openapi.yaml) defines the HTTP contract.
+
+| Path | Responsibility |
+| --- | --- |
+| [api](api) | Versioned HTTP contract, embedded specification and generated permissions |
+| [cmd/server](cmd/server) | Executable entry point and the [Kratos app injector](cmd/server/wire.go) |
+| [cmd/internal/cli](cmd/internal/cli) | Parse commands, check database readiness and dispatch the requested operation |
+| [configs](configs) and [internal/conf](internal/conf) | Example environment and validated, role-specific configuration |
+| [internal/server](internal/server) | Kratos lifecycle, HTTP listener, middleware, routes and [worker coordination](internal/server/worker) |
+| [internal/service](internal/service) | Request decoding, caller adaptation, use-case invocation and response encoding |
+| [internal/biz](internal/biz) | Bounded contexts, models, policies, use cases and repository interfaces |
+| [internal/data](internal/data) | Repository implementations, read models, transactions, migrations and external clients |
+| [pkg/jobrunner](pkg/jobrunner) and [pkg/telemetry](pkg/telemetry) | Queue polling, shutdown and instrumentation |
+| [test/testworld](test/testworld) and [tools](tools) | Integration fixtures, architecture checks and [benchmarks](tools/bench) |
+
+Follow a plan draft through the [HTTP adapter](internal/service/planning/record_plan_draft.go),
+[publication use case](internal/biz/planning/scheduling_usecase.go) and
+[transaction adapter](internal/data/planning/scheduling.go). The
+[architecture guard](docs/arch/architecture-guard.md) checks dependency direction
+and table ownership. The [context map](docs/arch/context-map.md) describes
+cross-context operations.
+
+## Dependency injection
+
+Each layer exports its own `ProviderSet`. [Data](internal/data/data.go) binds
+repositories to business interfaces, [biz](internal/biz/biz.go) provides use
+cases, [service](internal/service/service.go) adapts callers, and
+[server](internal/server/providers.go) builds the HTTP server.
+[cmd/server/wire.go](cmd/server/wire.go) builds the command runner and the Kratos app.
+The [logger provider](cmd/internal/cli/log.go) uses Kratos v3 `log.NewLogger`
+with a JSON handler. The CLI, HTTP middleware and Kratos share one
+`*slog.Logger`. Command errors are logged to stderr even if configuration fails.
+[CLI injectors](cmd/internal/cli/wire.go) select dependencies for resources,
+standalone workers and operator commands. Each command shares a database pool
+and transaction manager. The [application](internal/server/app.go) stops inline
+workers before the command closes the pool.
+
+Keep `cmd/server` limited to `main.go`, `wire.go` and `wire_gen.go`.
+After changing a provider, run `make wire` and include the affected generated
+[app](cmd/server/wire_gen.go) and [CLI](cmd/internal/cli/wire_gen.go) files.
+Run `make check-wire` to detect stale generated code. The Go tool dependency in [go.mod](go.mod)
+pins the generator. A normal build uses the generated code directly.
+
+## Run locally
+
+Start PostgreSQL 17 in the sibling `aster-infra` checkout. Complete
+[database initialization](#database-initialization) once. In the server checkout,
+copy [configs/server.env.example](configs/server.env.example) to `.env.local`
+if you do not already have local settings. Set `ONES_DATABASE_URL` to the
+provisioned runtime connection string. Quote it for your shell.
+
+```bash
+set -a
+. ./.env.local
+set +a
+go run -mod=readonly ./cmd/server serve
+```
+
+Check `curl -fsS http://127.0.0.1:8080/healthz` in a second terminal.
+The OpenAPI document is served at `/open/v1/openapi.yaml`. The account center is
+at `/open/v1/account`. The full web client lives in `aster-web`.
+Build the existing CLI with `go build -mod=readonly -o bin/ones ./cmd/server`.
+The binary still accepts `ones serve`, `ones migrate` and the worker commands.
+
 ## Quick Commands
 
 ```bash
+make wire             # Regenerate injectors after provider changes
+make check-wire       # Verify the generated code without rewriting it
 make fmt-check        # Verify gofmt with active Go toolchain
 make vet              # Run go vet
 make lint             # Run pinned staticcheck (U1000 via tools.mod)
@@ -19,8 +91,8 @@ make docker-build     # Build pinned-digest multi-stage runtime image (uid=10001
 
 ## Architecture Single Source of Truth
 
-- Frozen domain & SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
-- Architecture guard: `internal/archguard` (enforced via `make check-arch`)
+- Current table ownership and SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
+- Architecture guard: `tools/archguard` (enforced via `make check-arch`)
 - HTTP contract: `api/openapi.yaml` (enforced via `make check-contracts`)
 
 ## Database Initialization

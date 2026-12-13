@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"ones.local/backend/internal/api"
+	api "github.com/AsterLabsHQ/aster-server/internal/server"
 )
 
 func main() {

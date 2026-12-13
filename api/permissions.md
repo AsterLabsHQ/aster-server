@@ -1,6 +1,6 @@
 # Authorization catalog
 
-Generated from the backend catalogs with `go generate ./internal/api`.
+Generated from the backend catalogs with `go generate ./internal/server`.
 
 HTTP credentials control entry to the handler. Domain policies control which objects, fields and operations are available. The permission points below describe decisions at the domain boundary. Equal HTTP credentials do not imply equal object access.
 

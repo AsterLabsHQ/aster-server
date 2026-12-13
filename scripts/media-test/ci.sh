@@ -36,4 +36,4 @@ sudo systemctl daemon-reload
 sudo systemctl start aster-media
 curl --retry 6 --retry-delay 1 --retry-connrefused --silent --show-error \
  --cacert "$tmp/coordinator-ca.crt" --cert "$tmp/coordinator.crt" --key "$tmp/coordinator.key" https://127.0.0.1:9443/
-go test -mod=readonly -tags media_sandbox -count=1 -v ./internal/platform/media
+go test -mod=readonly -tags media_sandbox -count=1 -v ./internal/data/media

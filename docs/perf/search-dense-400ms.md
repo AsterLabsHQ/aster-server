@@ -24,7 +24,7 @@ Branch: `perf/search-dense-400ms` (rebased onto `master@9984ddc` after PR #14 `i
 - **Alternating Same-Host Protocol (A-B-A-B)**:
   - Runs alternated between unmodified post-PR-14/PR-15 baseline (`A1` on `5e2e780`, `A2` on `9984ddc`) and the optimized `internal/query/search` implementation (`B1`, `B2` on `d248518`) on the exact same host and container under exclusive host PG17 access:
     - Read benchmarks: 5 warmups + 40 timed samples per scenario (`TestGlobalSearchRoughPerformanceOnPostgres`), plus 5 warmups + 25 timed samples for unauthorized isolation, Tier-2 dense substring, and pinyin (`TestGlobalSearchUnauthorizedIsolationAndPinyinOnPostgres`).
-    - Write benchmarks: 20 warmups + 1,000 timed `CreateRecord` operations (`TestSearchWriteCostOnPostgres`, [search_write_cost_benchmark_test.go](../../internal/api/search_write_cost_benchmark_test.go)).
+    - Write benchmarks: 20 warmups + 1,000 timed `CreateRecord` operations (`TestSearchWriteCostOnPostgres`, [search_write_cost_benchmark_test.go](../../internal/server/search_write_cost_benchmark_test.go)).
 
 ---
 
@@ -45,7 +45,7 @@ Baseline `EXPLAIN (ANALYZE, BUFFERS)` of `search_dense_work_items_only` (`容量
 
 ## 3. Pure-SQL Optimization Architecture
 
-All changes are confined strictly to L4 `SQLReadOnly` package `internal/query/search` ([`records_sql.go`](../../internal/query/search/records_sql.go), [`catalog_sql.go`](../../internal/query/search/catalog_sql.go), [`service.go`](../../internal/query/search/service.go)) with 100% static SQL verified by `archguard -StrictArch`:
+All changes are confined strictly to L4 `SQLReadOnly` package `internal/query/search` ([`records_sql.go`](../../internal/data/query/search/records_sql.go), [`catalog_sql.go`](../../internal/data/query/search/catalog_sql.go), [`service.go`](../../internal/data/query/search/service.go)) with 100% static SQL verified by `archguard -StrictArch`:
 
 1. **Disjoint Score-Tier Early-Stop (`5/4` → `3` → `2` → `1`)**:
    - Work-item search partitions matching fragments into strictly disjoint score tiers: Tier 1 (`score IN (5,4)`, title exact/prefix), Tier 2 (`score = 3`, title non-prefix contains), Tier 3 (`score = 2`, title pinyin-only), Tier 4 (`score = 1`, description/comment excluding title matches).

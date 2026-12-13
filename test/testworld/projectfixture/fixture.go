@@ -1,0 +1,84 @@
+// Package projectfixture assembles the production services used by multi-domain integration tests.
+package projectfixture
+
+import (
+	"database/sql"
+	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
+	reviewbiz "github.com/AsterLabsHQ/aster-server/internal/biz/review"
+
+	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
+	"github.com/AsterLabsHQ/aster-server/internal/data/crossspace"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
+	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
+	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
+	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
+	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
+	querymetrics "github.com/AsterLabsHQ/aster-server/internal/data/query/metrics"
+	querypanorama "github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
+	querysearch "github.com/AsterLabsHQ/aster-server/internal/data/query/search"
+	queryviews "github.com/AsterLabsHQ/aster-server/internal/data/query/views"
+	queryworkitem "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
+	searchdata "github.com/AsterLabsHQ/aster-server/internal/data/search"
+	"github.com/AsterLabsHQ/aster-server/internal/data/views"
+	"github.com/AsterLabsHQ/aster-server/internal/data/workitem"
+)
+
+type World struct {
+	db            *sql.DB
+	Automation    *automation.Service
+	CrossSpace    *crossspace.Service
+	Definition    *definition.Service
+	Identity      *identity.Service
+	ImportExport  *importexport.Service
+	Notifications *notification.Service
+	OpenPlatform  *openplatform.Service
+	Planning      *planning.Service
+	PlanSchedule  *planningbiz.Usecase
+	Nodes         workitem.NativeNodeFixture
+	Reviews       *reviewbiz.Usecase
+	Views         *views.Service
+	ViewsRead     *queryviews.Service
+	Panorama      *querypanorama.Service
+	Metrics       *querymetrics.Service
+	Search        *querysearch.Service
+	SearchWrite   *searchdata.Service
+	WorkItems     *workitem.Service
+	WorkItemQuery *queryworkitem.Service
+}
+
+// DB returns the database used by this fixture for HTTP service wiring.
+func (w *World) DB() *sql.DB { return w.db }
+
+func New(conn *sql.DB, workItemOptions ...workitem.Option) *World {
+	tx := platformdb.NewTxManager(conn)
+	crossSpace := providers.NewCrossSpaceService(conn)
+	hooks := crossSpace.Hooks()
+	identities := providers.NewIdentityRepo(tx, providers.NewProjectMemberCleanup(hooks))
+	workItems := providers.NewWorkItemService(tx, hooks, workItemOptions...)
+	planningService := providers.NewPlanningService(tx, nil)
+	return &World{
+		db:            conn,
+		Automation:    providers.NewAutomationService(conn),
+		CrossSpace:    crossSpace,
+		Definition:    providers.NewDefinitionService(tx, identities, hooks),
+		Identity:      identities,
+		ImportExport:  providers.NewImportExportService(tx, workItems, hooks),
+		Notifications: providers.NewNotificationService(tx, notification.ChannelConfig{}, nil, workItems.Pipeline()),
+		OpenPlatform:  openplatform.NewService(tx),
+		WorkItems:     workItems,
+		Planning:      planningService,
+		PlanSchedule:  planningbiz.NewUsecase(planningService),
+		Nodes:         workitem.NewNativeNodeFixture(workItems),
+		Reviews:       reviewbiz.NewUsecase(providers.NewReviewRepo(tx, workItems)),
+		Views:         providers.NewViewsService(tx, planning.LoadRegionalHolidayLookupTx, hooks),
+		ViewsRead:     queryviews.NewService(tx),
+		Panorama:      querypanorama.NewService(tx),
+		Metrics:       querymetrics.NewService(tx),
+		Search:        querysearch.NewService(tx),
+		SearchWrite:   searchdata.NewService(tx),
+		WorkItemQuery: queryworkitem.NewService(tx),
+	}
+}

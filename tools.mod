@@ -1,4 +1,4 @@
-module ones.local/backend
+module github.com/AsterLabsHQ/aster-server
 
 go 1.26.12
 

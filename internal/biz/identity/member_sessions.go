@@ -1,0 +1,20 @@
+package identity
+
+import "time"
+
+const MemberSessionTokenPrefix = "ones_member_"
+
+type MemberSession struct {
+	TenantID        string    `json:"tenantId"`
+	MemberID        string    `json:"memberId"`
+	Name            string    `json:"name"`
+	TenantAdmin     bool      `json:"tenantAdmin"`
+	ExpiresAt       time.Time `json:"expiresAt"`
+	UserID          string    `json:"-"`
+	AuthenticatedAt time.Time `json:"-"`
+}
+
+type MemberSessionCredential struct {
+	MemberSession
+	Token string `json:"-"`
+}
