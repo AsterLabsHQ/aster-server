@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 257 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 259 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -173,6 +173,8 @@
 | [internal/data/planning/cross_project_node_start_worker.go:99](../../internal/data/planning/cross_project_node_start_worker.go#L99) | `runClaimedCrossProjectNodeStart` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/planning/cross_project_node_start_worker.go:124](../../internal/data/planning/cross_project_node_start_worker.go#L124) | `runClaimedCrossProjectNodeStart` | `FOR UPDATE` |
 | [internal/data/planning/cross_project_plan_schedule_undo.go:189](../../internal/data/planning/cross_project_plan_schedule_undo.go#L189) | `loadCrossProjectPlanScheduleUndoResult` | `FOR UPDATE` |
+| [internal/data/planning/holiday_calendar.go:32](../../internal/data/planning/holiday_calendar.go#L32) | `lockScheduleHolidayRegion` | `pg_advisory_xact_lock_shared($2::integer, hashtext(region))` |
+| [internal/data/planning/holiday_calendar.go:40](../../internal/data/planning/holiday_calendar.go#L40) | `lockHolidayRegionForWrite` | `pg_advisory_xact_lock($2::integer, hashtext($1))` |
 | [internal/data/planning/plan_access.go:275](../../internal/data/planning/plan_access.go#L275) | `appInstallationAccess` | `FOR UPDATE` |
 | [internal/data/planning/plan_access.go:346](../../internal/data/planning/plan_access.go#L346) | `applicationProjectRevision` | `FOR UPDATE OF p` |
 | [internal/data/planning/plan_access.go:475](../../internal/data/planning/plan_access.go#L475) | `lockTenantAdminSubject` | `FOR SHARE` |
@@ -183,7 +185,7 @@
 | [internal/data/planning/record_plan_baselines.go:609](../../internal/data/planning/record_plan_baselines.go#L609) | `UpdateRecordPlanBaseline` | `FOR UPDATE` |
 | [internal/data/planning/record_plan_draft_dependencies.go:200](../../internal/data/planning/record_plan_draft_dependencies.go#L200) | `requireAcyclicDraftDependencies` | `pg_advisory_xact_lock(20261126, hashtext($1))` |
 | [internal/data/planning/record_plan_schedule_locks.go:56](../../internal/data/planning/record_plan_schedule_locks.go#L56) | `lockScheduleRecordClosure` | `FOR NO KEY UPDATE OF r` |
-| [internal/data/planning/record_plan_schedule_snapshot.go:161](../../internal/data/planning/record_plan_schedule_snapshot.go#L161) | `lockCrossProjectWriteProjects` | `FOR UPDATE OF p` |
+| [internal/data/planning/record_plan_schedule_snapshot.go:162](../../internal/data/planning/record_plan_schedule_snapshot.go#L162) | `lockCrossProjectWriteProjects` | `FOR UPDATE OF p` |
 | [internal/data/planning/record_plan_schedule_undo.go:221](../../internal/data/planning/record_plan_schedule_undo.go#L221) | `loadRecordPlanScheduleApplication` | `FOR UPDATE` |
 | [internal/data/planning/service.go:280](../../internal/data/planning/service.go#L280) | `lockTenantDirectoryTx` | `FOR NO KEY UPDATE` |
 | [internal/data/planning/service.go:282](../../internal/data/planning/service.go#L282) | `lockTenantDirectoryTx` | `FOR SHARE` |

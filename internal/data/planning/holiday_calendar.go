@@ -24,6 +24,23 @@ import (
 //go:embed builtin_holidays/*.json
 var builtinHolidayCalendars embed.FS
 
+const holidayRegionLockNamespace = 20261214
+
+// The caller holds the tenant directory lock, so the configured region is stable.
+// Read the holidays in a new statement after any wait for a writer to commit.
+func lockScheduleHolidayRegion(ctx context.Context, tx *sql.Tx, tenantID string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared($2::integer, hashtext(region))
+		FROM (SELECT settings->>'holidayRegion' AS region FROM tenant_work_calendar_revisions
+			WHERE tenant_id = $1 ORDER BY revision DESC LIMIT 1) AS current_calendar
+		WHERE region <> ''`, tenantID, holidayRegionLockNamespace)
+	return err
+}
+
+func lockHolidayRegionForWrite(ctx context.Context, tx *sql.Tx, region string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($2::integer, hashtext($1))`, region, holidayRegionLockNamespace)
+	return err
+}
+
 type builtinHolidayCalendarFile struct {
 	Region string                           `json:"region"`
 	Year   int                              `json:"year"`
@@ -56,6 +73,9 @@ func SeedBuiltinHolidayCalendars(ctx context.Context, tx *sql.Tx) error {
 		region, year, days, err := planningbiz.NormalizeHolidayCalendarInput(doc.Region, doc.Year, planningbiz.ReplaceHolidayCalendarInput{Days: doc.Days})
 		if err != nil {
 			return fmt.Errorf("validate embedded holiday file %s: %w", entry.Name(), err)
+		}
+		if err := lockHolidayRegionForWrite(ctx, tx, region); err != nil {
+			return err
 		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO platform_holiday_calendars (region, year, revision)
 			VALUES ($1, $2, 1) ON CONFLICT (region, year) DO NOTHING`, region, year)
@@ -92,46 +112,31 @@ func LoadRegionalHolidayLookupTx(ctx context.Context, tx *sql.Tx, region string)
 		Years: make(map[int]bool),
 		Days:  make(map[int64]planningbiz.RegionalHolidayEntry),
 	}
-	yearRows, err := tx.QueryContext(ctx, `SELECT year FROM platform_holiday_calendars WHERE region = $1`, region)
+	// One statement keeps years and days on the same READ COMMITTED snapshot.
+	// A year with no overrides still counts as present.
+	rows, err := tx.QueryContext(ctx, `SELECT c.year, d.holiday_date, d.working, d.name
+		FROM platform_holiday_calendars c
+		LEFT JOIN platform_holiday_calendar_days d USING (region, year)
+		WHERE c.region = $1`, region)
 	if err != nil {
 		return nil, err
 	}
-	years, err := platformdb.ScanRows(yearRows, func(r platformdb.RowScanner) (int, error) {
+	defer rows.Close()
+	for rows.Next() {
 		var year int
-		return year, r.Scan(&year)
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, year := range years {
-		lookup.Years[year] = true
-	}
-	if len(lookup.Years) == 0 {
-		return lookup, nil
-	}
-	dayRows, err := tx.QueryContext(ctx, `SELECT to_char(holiday_date, 'YYYY-MM-DD'), working, name
-		FROM platform_holiday_calendar_days WHERE region = $1`, region)
-	if err != nil {
-		return nil, err
-	}
-	type rawDay struct {
-		dateText string
-		working  bool
-		name     string
-	}
-	days, err := platformdb.ScanRows(dayRows, func(r platformdb.RowScanner) (rawDay, error) {
-		var item rawDay
-		return item, r.Scan(&item.dateText, &item.working, &item.name)
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, item := range days {
-		parsed, err := time.Parse(time.DateOnly, item.dateText)
-		if err != nil {
+		var date sql.NullTime
+		var working sql.NullBool
+		var name sql.NullString
+		if err := rows.Scan(&year, &date, &working, &name); err != nil {
 			return nil, err
 		}
-		lookup.Days[planningbiz.WorkCalendarDayNumber(parsed)] = planningbiz.RegionalHolidayEntry{Working: item.working, Name: item.name}
+		lookup.Years[year] = true
+		if date.Valid {
+			lookup.Days[planningbiz.WorkCalendarDayNumber(date.Time)] = planningbiz.RegionalHolidayEntry{Working: working.Bool, Name: name.String}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return lookup, nil
 }
@@ -269,6 +274,9 @@ func (s *HolidayCalendarService) DeleteHolidayCalendar(ctx context.Context, sess
 		if _, err := s.requireAdmin(ctx, tx, session); err != nil {
 			return err
 		}
+		if err := lockHolidayRegionForWrite(ctx, tx, region); err != nil {
+			return err
+		}
 		result, err := tx.ExecContext(ctx, `DELETE FROM platform_holiday_calendars WHERE region = $1 AND year = $2`, region, year)
 		if err != nil {
 			return err
@@ -312,6 +320,9 @@ func loadHolidayCalendarTx(ctx context.Context, tx *sql.Tx, region string, year 
 }
 
 func upsertHolidayCalendarTx(ctx context.Context, tx *sql.Tx, region string, year int, days []planningbiz.HolidayCalendarDay, updatedBy *uuid.UUID) (planningbiz.HolidayCalendar, error) {
+	if err := lockHolidayRegionForWrite(ctx, tx, region); err != nil {
+		return planningbiz.HolidayCalendar{}, err
+	}
 	var updatedByArg any
 	if updatedBy != nil {
 		updatedByArg = updatedBy.String()

@@ -28,6 +28,8 @@ jobs:
     outputs:
       docs: ${{ steps.filter.outputs.docs }}
       backend: ${{ steps.filter.outputs.backend }}
+      contract_extra: ${{ steps.filter.outputs.contract_extra }}
+      contract: ${{ steps.filter.outputs.backend == 'true' || steps.filter.outputs.contract_extra == 'true' }}
       container: ${{ steps.filter.outputs.container }}
     steps:
       - name: Checkout repository
@@ -69,6 +71,10 @@ jobs:
               - 'Makefile'
               - '.gitattributes'
               - '.github/workflows/ci.yml'
+            contract_extra:
+              - '.github/workflows/contract.yml'
+              - 'scripts/contract.sh'
+              - 'docs/arch/contract-artifact.md'
             container:
               - 'deploy/docker/**'
               - 'deploy/postgres/**'
@@ -266,6 +272,47 @@ jobs:
             -TestDbMode template-filecopy `
             -DatabaseUrl "postgres://ones:ones_ci_password@127.0.0.1:5432/ones_test?sslmode=disable"
 
+  contract:
+    name: Contract reproducibility and change report
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.contract == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Go (version from go.mod)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Setup ORAS
+        uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+        with:
+          version: 1.4.0
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install verified oasdiff, compare contracts and reproduce the OCI digest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/contract.sh
+
   container-smoke:
     needs: [changes]
     if: >-
@@ -279,7 +326,7 @@ jobs:
 
   ci-gate:
     name: CI Gate (Required Status Check)
-    needs: [changes, docs-check, backend-fast, backend-pg-integration, media-sandbox]
+    needs: [changes, docs-check, backend-fast, backend-pg-integration, media-sandbox, contract]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -290,6 +337,9 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           NEED_DOCS: ${{ needs.changes.outputs.docs }}
           NEED_BACKEND: ${{ needs.changes.outputs.backend }}
+          CONTRACT_EXTRA: ${{ needs.changes.outputs.contract_extra }}
+          NEED_CONTRACT: ${{ needs.changes.outputs.contract }}
+          CONTRACT_RESULT: ${{ needs.contract.result }}
           NEED_CONTAINER: ${{ needs.changes.outputs.container }}
           DOCS_RESULT: ${{ needs.docs-check.result }}
           BACKEND_FAST_RESULT: ${{ needs.backend-fast.result }}
@@ -306,7 +356,7 @@ jobs:
             exit 1
           fi
           if [ "$EVENT_NAME" = "pull_request" ] || { [ "$EVENT_NAME" = "push" ] && [ "$REF" = "refs/heads/master" ]; }; then
-            for kv in "NEED_DOCS:$NEED_DOCS" "NEED_BACKEND:$NEED_BACKEND" "NEED_CONTAINER:$NEED_CONTAINER"; do
+            for kv in "NEED_DOCS:$NEED_DOCS" "NEED_BACKEND:$NEED_BACKEND" "NEED_CONTAINER:$NEED_CONTAINER" "CONTRACT_EXTRA:$CONTRACT_EXTRA" "NEED_CONTRACT:$NEED_CONTRACT"; do
               k="${kv%%:*}"
               v="${kv#*:}"
               if [ "$v" != "true" ] && [ "$v" != "false" ]; then
@@ -334,6 +384,9 @@ jobs:
           check_required "backend-fast" "$NEED_BACKEND" "$BACKEND_FAST_RESULT" || failed=1
           check_required "backend-pg-integration" "$NEED_BACKEND" "$BACKEND_PG_RESULT" || failed=1
           check_required "media-sandbox" "$NEED_BACKEND" "$MEDIA_RESULT" || failed=1
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            check_required "contract" "$NEED_CONTRACT" "$CONTRACT_RESULT" || failed=1
+          fi
 
           if [ "$failed" -ne 0 ]; then
             exit 1

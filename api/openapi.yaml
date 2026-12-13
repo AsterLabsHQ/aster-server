@@ -385,7 +385,7 @@ paths:
                 state: { type: string }
                 ticket: { type: string, writeOnly: true }
       responses:
-        '303': { description: Member session issued, continue to the organization }
+        '303': { description: "Member session issued, continue to the organization" }
         '401': { $ref: '#/components/responses/Unauthorized' }
         default: { $ref: '#/components/responses/Error' }
   /open/v1/auth/methods:
@@ -13706,7 +13706,7 @@ components:
             grantRevision: { type: integer, minimum: 0 }
             enabled: { type: boolean }
             mappings: { type: array, items: { $ref: '#/components/schemas/CrossSpaceSyncFieldMapping' } }
-        effective: { type: boolean, description: The grant and enabled receiver configuration currently match. Each writeback also checks the actual edge, project definitions, records and field access. }
+        effective: { type: boolean, description: "The grant and enabled receiver configuration currently match. Each writeback also checks the actual edge, project definitions, records and field access." }
         sourceFields: { type: array, items: { $ref: '#/components/schemas/CrossSpaceSyncField' } }
         sourceWorkflows:
           type: array
@@ -15138,7 +15138,7 @@ components:
         id: { $ref: '#/components/schemas/Id' }
         tenantId: { $ref: '#/components/schemas/Id' }
         kind: { $ref: '#/components/schemas/TenantMemberKind' }
-        name: { type: string, description: Name shown in the tenant. For humans the tenant-specific name takes precedence over the account nickname and account name, in that order. }
+        name: { type: string, description: "Name shown in the tenant. For humans the tenant-specific name takes precedence over the account nickname and account name, in that order." }
         active: { type: boolean }
         status: { type: string, enum: [active, suspended, left] }
         revision: { $ref: '#/components/schemas/Revision' }
@@ -17593,7 +17593,7 @@ components:
       properties:
         id: { $ref: '#/components/schemas/Id' }
         name: { type: string, minLength: 1, maxLength: 40 }
-        outcome: { type: string, enum: [passed, failed, neutral], description: Shown as passed, not passed or completed once the node completes. }
+        outcome: { type: string, enum: [passed, failed, neutral], description: "Shown as passed, not passed or completed once the node completes." }
     ProjectNodeConclusionRule:
       type: object
       additionalProperties: false
@@ -19550,7 +19550,7 @@ components:
       required: [kind, id]
       properties:
         kind: { $ref: '#/components/schemas/ProjectTemplateImportComponentKind' }
-        id: { $ref: '#/components/schemas/Id', description: For a reviewElement, use its library key. }
+        id: { $ref: '#/components/schemas/Id', description: "For a reviewElement, use its library key." }
     ProjectTemplateImportRename:
       type: object
       additionalProperties: false
@@ -19559,7 +19559,7 @@ components:
         kind: { $ref: '#/components/schemas/ProjectTemplateImportComponentKind' }
         id: { $ref: '#/components/schemas/Id' }
         targetName: { type: string, minLength: 1, maxLength: 120 }
-        targetKey: { $ref: '#/components/schemas/Id', description: For a reviewElement, becomes the destination library key. }
+        targetKey: { $ref: '#/components/schemas/Id', description: "For a reviewElement, becomes the destination library key." }
       if:
         properties:
           kind: { enum: [type, field, role, workflow, form, aggregateField, nodeResource, taskResource, reviewElement] }
@@ -24395,7 +24395,7 @@ components:
       required: [treeId, depth]
       properties:
         treeId: { $ref: '#/components/schemas/Id' }
-        depth: { type: integer, minimum: 1, maximum: 10, description: Displayed prefix depth, including the root. }
+        depth: { type: integer, minimum: 1, maximum: 10, description: "Displayed prefix depth, including the root." }
         rootSort:
           $ref: '#/components/schemas/RecordTreeSort'
           description: Explicit ordinary ordering for root rows. Omit when the saved view has a formulaSort.
@@ -24487,7 +24487,7 @@ components:
         parentLevel: [parentId]
       properties:
         limit: { type: integer, minimum: 1, maximum: 100, default: 50, description: Sibling count at the requested page level. The expansion has a separate overall row limit. }
-        cursor: { type: string, maxLength: 2048, description: Continuation bound to the caller, authorized view, search, and parent coordinate. Page size and expansion depth can change. }
+        cursor: { type: string, maxLength: 2048, description: "Continuation bound to the caller, authorized view, search, and parent coordinate. Page size and expansion depth can change." }
         parentId: { $ref: '#/components/schemas/WorkItemId' }
         parentLevel: { type: integer, minimum: 1, maximum: 9, description: Displayed level of the parent. It must be strictly less than the configured tree depth. }
         expandDepth: { type: integer, minimum: 1, maximum: 10, default: 1, description: Levels to return including the requested sibling level. Expansion stops at the configured final level. }
@@ -24559,7 +24559,7 @@ components:
         endDate: { type: string, format: date }
         estimateMinutes: { type: integer, minimum: 0, maximum: 525600 }
         scheduled: { type: boolean, description: At least one actual date is available. }
-        scheduleRequired: { type: boolean, description: For nodes, the pinned workflow's schedule display flag. }
+        scheduleRequired: { type: boolean, description: "For nodes, the pinned workflow's schedule display flag." }
         isMilestone: { type: boolean }
         assigneeIds: { type: array, items: { $ref: '#/components/schemas/Id' } }
         dateRangeFieldId: { $ref: '#/components/schemas/Id' }
@@ -24607,9 +24607,9 @@ components:
         level: { type: integer, minimum: 1, maximum: 10 }
         parentId: { $ref: '#/components/schemas/WorkItemId' }
         childCount: { type: integer, format: int64, minimum: 0, description: Readable direct children matching the next level's criteria. }
-        hasChildren: { type: boolean, description: True when this view can expand at least one child, including a context child. }
+        hasChildren: { type: boolean, description: "True when this view can expand at least one child, including a context child." }
         context: { type: boolean, description: True when the row is included to show a matching descendant. }
-        childCursor: { type: string, maxLength: 2048, description: Continuation when this expansion returned some but fewer than all of this parent’s visible children. When none fit, expand the parent without a cursor. }
+        childCursor: { type: string, maxLength: 2048, description: "Continuation when this expansion returned some but fewer than all of this parent’s visible children. When none fit, expand the parent without a cursor." }
     RecordQueryPage:
       type: object
       required: [configRevision, items]
@@ -25094,7 +25094,7 @@ components:
         requireConclusion: [requireCompletion, conclusionNodeId]
       properties:
         targetTypeId: { $ref: '#/components/schemas/Id', description: An enabled non-task work item type in the same project configuration. }
-        workflowId: { $ref: '#/components/schemas/Id', description: Optional target workflow. If absent, the target type's workflow selection rules apply. }
+        workflowId: { $ref: '#/components/schemas/Id', description: "Optional target workflow. If absent, the target type's workflow selection rules apply." }
         title: { type: string, minLength: 1, maxLength: 200 }
         requireCompletion:
           type: boolean
@@ -25582,7 +25582,7 @@ components:
         workdays: { type: integer, minimum: 1, maximum: 366 }
         baseDurationWorkdays: { type: integer, minimum: 1, maximum: 366 }
         plannedDurationWorkdays: { type: integer, minimum: 1, maximum: 366 }
-        plannedDurationChanged: { type: boolean, description: The proposed result changes the saved planned duration. When true and plannedDurationWorkdays is absent, the override will be cleared. }
+        plannedDurationChanged: { type: boolean, description: "The proposed result changes the saved planned duration. When true and plannedDurationWorkdays is absent, the override will be cleared." }
         fixed: { type: boolean }
         changed: { type: boolean }
         milestonePhase:
@@ -26351,7 +26351,7 @@ components:
       required: [typeId, relationId]
       properties:
         typeId: { $ref: '#/components/schemas/Id', description: Published work item type used for review issues. }
-        relationId: { $ref: '#/components/schemas/Id', description: Published relation connecting the source type and review issue type in either direction. For a relation within one type, the review source is the outbound endpoint. }
+        relationId: { $ref: '#/components/schemas/Id', description: "Published relation connecting the source type and review issue type in either direction. For a relation within one type, the review source is the outbound endpoint." }
         blockCompletion:
           type: string
           enum: [none, open_issues]
@@ -26517,7 +26517,7 @@ components:
                 description: Eligible node owners under the current pinned assignment policy.
               canEditAssignees: { type: boolean, description: Whether the caller may edit this node's assignees or an enabled linked role. }
               canReadPersonalPlan: { type: boolean, description: Advisory member access to this human node's personal planning details. }
-              canReadNodeTasks: { type: boolean, description: Advisory task access for a milestone node, independent from personal planning. }
+              canReadNodeTasks: { type: boolean, description: "Advisory task access for a milestone node, independent from personal planning." }
               editableAssigneeRoleIds:
                 type: array
                 items: { $ref: '#/components/schemas/Id' }

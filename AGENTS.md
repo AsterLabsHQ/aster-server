@@ -44,6 +44,7 @@
 | 架构 | [分层与 SQL 规则](docs/arch/architecture-guard.md) · [入口约束](tools/archguard/packages_test.go) | 新的依赖规则或架构决策补到架构门禁文档并在本行引用 |
 | 领域 | [上下文地图](docs/arch/context-map.md) · [命令一致性](docs/arch/command-consistency.md) | 新领域在地图登记职责、接口与交互方式，专属规范从对应领域链接 |
 | 服务发现 | [注册适配器](internal/infra/discovery/registry.go) · [身份 RPC](api/identity/v1/identity.proto) · [运行与验证](docs/services.md) | 内部契约变更运行 `make proto check-proto`，检查[依赖边界](docs/arch/architecture-guard.md) |
+| 契约发布 | [HTTP、权限与事件的 OCI 制品](docs/arch/contract-artifact.md) | 制品格式、差异报告和消费方校验流程在此维护 |
 | 应用基建 | [数据库](internal/data/db) · [文件存储](docs/attachment-storage.md) · [媒体处理](docs/media-processing.md) · [数据保留](docs/retention-inventory.md) · [消息投递](internal/data/delivery.go) · [任务运行器](pkg/jobrunner) · [可观测性](pkg/telemetry) | 新接入的组件在本行补充适配器、配置和验证文档 |
 | 部署与验收 | [默认 Compose](compose.yaml) · [启动和迁移](docs/compose.md) · [容器构建](deploy/docker/backend.Dockerfile) · [初始化](deploy/all/) | 本仓独立构建、启动和自测。跨仓验收和外部运维由 `aster-infra` 维护 |
 | 专用媒体节点 | [启动器模块](deploy/media/launcher/go.mod) · [部署说明](docs/media-processing.md) · [隔离验收](scripts/media-test/ci.sh) | 独立的 Linux 服务与测试共用本仓启动器源码，保持与业务进程的权限边界 |

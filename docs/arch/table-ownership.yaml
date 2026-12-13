@@ -8551,14 +8551,14 @@ initialization_rebuild_and_dynamic_go_paths:
     operation: insert
     tables:
       - platform_holiday_calendars
-    source: internal/data/planning/holiday_calendar.go:60
+    source: internal/data/planning/holiday_calendar.go:80
   - kind: maintenance
     entry: migrate
     function: SeedBuiltinHolidayCalendars
     operation: insert
     tables:
       - platform_holiday_calendar_days
-    source: internal/data/planning/holiday_calendar.go:73
+    source: internal/data/planning/holiday_calendar.go:93
   - kind: maintenance
     entry: seed-demo
     function: upsertSearchDocuments

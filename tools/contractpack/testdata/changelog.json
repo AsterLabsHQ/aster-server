@@ -1,0 +1,32 @@
+[
+  {
+    "id": "api-added",
+    "text": "api was added",
+    "level": 1,
+    "operation": "POST",
+    "operationId": "createRecord",
+    "path": "/open/v1/records",
+    "source": "api/openapi.yaml",
+    "section": "paths"
+  },
+  {
+    "id": "response-property-type-changed",
+    "text": "the response property 'id' type changed from 'string' to 'integer'",
+    "level": 3,
+    "operation": "GET",
+    "operationId": "getRecord",
+    "path": "/open/v1/records/{id}",
+    "source": "previous/openapi.yaml",
+    "section": "paths"
+  },
+  {
+    "id": "api-deprecated",
+    "text": "api was deprecated",
+    "level": 2,
+    "operation": "GET",
+    "operationId": "listRecords",
+    "path": "/open/v1/records",
+    "source": "api/openapi.yaml",
+    "section": "paths"
+  }
+]

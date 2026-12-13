@@ -263,7 +263,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 		return packagePolicy{layer: "main"}, true
 	case "cmd/internal/cli":
 		return packagePolicy{layer: "cli"}, true
-	case "cmd/archmap", "cmd/permission-docs", "tools/archmap", "tools/archguard":
+	case "cmd/archmap", "cmd/contractpack", "cmd/permission-docs", "tools/archmap", "tools/archguard", "tools/contractpack":
 		return packagePolicy{layer: "tool", sql: SQLUnmanaged}, true
 	case "tools/bench":
 		return packagePolicy{layer: "bench", sql: SQLUnmanaged}, true
@@ -438,6 +438,9 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 			}
 			return "unregistered service dependency"
 		case "tool":
+			if source == "cmd/contractpack" && target == "tools/contractpack" {
+				return ""
+			}
 			if (source == "cmd/archmap" || source == "tools/archguard") && target == "tools/archmap" {
 				return ""
 			}
@@ -471,6 +474,9 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 	case "server":
 		allowed = []string{"service", "biz", "api", "conf", "pkg", "discovery"}
 	case "tool":
+		if source == "cmd/contractpack" && (target == "internal/biz/authz" || target == "internal/biz/event") {
+			return ""
+		}
 		if source == "cmd/permission-docs" && target == "internal/server" {
 			return ""
 		}
