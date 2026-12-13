@@ -413,7 +413,7 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 		}
 	}
 	// Only backend failure logs may opt into driver-specific diagnostics.
-	if target == "pkg/telemetry/pglog" {
+	if packageBelow(target, "pkg/telemetry/pglog") && !packageBelow(source, "pkg/telemetry/pglog") {
 		switch source {
 		case "cmd/internal/cli", "internal/data/eventbus", "internal/server", "pkg/jobrunner":
 			return ""

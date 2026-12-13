@@ -41,21 +41,23 @@ func telemetryConfigFromPlatform(role conf.Role, cfg conf.TelemetryConfig) telem
 }
 
 func StartTelemetry(processContext context.Context, cfg conf.Config) (*telemetry.Provider, func(), error) {
-
 	tel, err := telemetry.Init(processContext, telemetryConfigFromPlatform(cfg.Role, cfg.Telemetry))
 	if err != nil {
 		return nil, nil, err
 	}
-	shutdown := func() {
+	return tel, telemetryCleanup(tel.Shutdown), nil
+}
+
+func telemetryCleanup(shutdown func(context.Context) error) func() {
+	return func() {
 		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancelShutdown()
-		if err := tel.Shutdown(shutdownCtx); err != nil {
+		if err := shutdown(shutdownCtx); err != nil {
 			attrs := []slog.Attr{slog.String("event", "telemetry.shutdown_failed")}
 			attrs = append(attrs, telemetry.ErrorLogAttrs(err)...)
 			log.LogAttrs(shutdownCtx, slog.LevelWarn, "telemetry shutdown failed", attrs...)
 		}
 	}
-	return tel, shutdown, nil
 }
 
 // Runtime contains the common process dependencies. Only the domain service

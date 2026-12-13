@@ -84,6 +84,40 @@ func TestGatewayDependencies(t *testing.T) {
 	}
 }
 
+func TestPackageGuardPglogSubpackages(t *testing.T) {
+	const module = "example.com/archguard-fixture"
+	const target = module + "/pkg/telemetry/pglog/fields"
+	for _, tc := range []struct {
+		source string
+		allow  bool
+	}{
+		{"pkg/telemetry", false},
+		{"internal/server/gateway", false},
+		{"internal/server/httpbase", false},
+		{"cmd/internal/process", false},
+		{"cmd/internal/cli", true},
+		{"internal/data/eventbus", true},
+		{"internal/server", true},
+		{"pkg/jobrunner", true},
+		{"pkg/telemetry/pglog", true},
+		{"pkg/telemetry/pglog/other", true},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			_, err := checkPackageDependencies(module, []listedPackage{
+				{ImportPath: module + "/" + tc.source, Imports: []string{target}},
+				{ImportPath: target},
+			})
+			if tc.allow {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "PostgreSQL diagnostics are restricted") {
+				t.Fatalf("expected pglog import restriction, got %v", err)
+			}
+		})
+	}
+}
+
 func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 	const fixtureModule = "example.com/archguard-fixture"
 	for _, fixture := range []struct {

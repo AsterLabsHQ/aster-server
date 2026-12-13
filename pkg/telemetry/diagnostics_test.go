@@ -99,6 +99,16 @@ func TestErrorLogAttrsDetails(t *testing.T) {
 	}
 }
 
+func TestErrorLogAttrsSkipsNilDetail(t *testing.T) {
+	okDetail := func(error) []slog.Attr {
+		return []slog.Attr{slog.String("source", "ok")}
+	}
+	got := diagnosticFields(t, ErrorLogAttrs(context.Canceled, nil, okDetail))
+	if got["error_class"] != "cancelled" || got["source"] != "ok" || got["error_chain"] != "*errors.errorString" {
+		t.Fatalf("nil detail lost diagnostics: %v", got)
+	}
+}
+
 func TestPanicLogAttrs(t *testing.T) {
 	got := diagnosticFields(t, PanicLogAttrs("hidden-panic"))
 	if got["panic_type"] != "string" || len(got) != 2 ||
@@ -255,4 +265,21 @@ func diagnosticFields(t *testing.T, attrs []slog.Attr) map[string]string {
 		fields[attr.Key] = attr.Value.String()
 	}
 	return fields
+}
+
+func TestPanicLogAttrsStackByteLimit(t *testing.T) {
+	stack := diagnosticFields(t, deepPanicLogAttrs(56))["stack"]
+	if len(stack) > 16<<10 || !strings.Contains(stack, "deepPanicLogAttrs") || !strings.HasSuffix(stack, "[truncated]\n") {
+		t.Fatalf("expected a truncated stack within 16 KiB, got %d bytes", len(stack))
+	}
+}
+
+// Give each recursive frame a virtual filename over 300 bytes long so that
+// 56 frames exceed 16 KiB before the 64-frame limit, even with -trimpath.
+func deepPanicLogAttrs(depth int) []slog.Attr {
+	if depth == 0 {
+		return PanicLogAttrs("hidden-panic")
+	}
+//line 深栈测试目录/深栈测试目录/深栈测试目录/深栈测试目录/深栈测试目录/深栈测试目录/深栈测试目录/深栈测试目录/深栈测试目录/深栈测试目录/深栈测试目录/深栈测试目录/深栈测试目录/深栈测试目录/深栈测试目录/深栈测试目录/diagnostics_test.go:1
+	return deepPanicLogAttrs(depth - 1)
 }

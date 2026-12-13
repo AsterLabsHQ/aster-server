@@ -89,6 +89,9 @@ func (t *errorTree) visit(err error) bool {
 	t.cancelled = t.cancelled || isStep(err, context.Canceled)
 	if t.attrs == nil {
 		for _, detail := range t.details {
+			if detail == nil {
+				continue
+			}
 			if t.attrs = detail(err); t.attrs != nil {
 				break
 			}

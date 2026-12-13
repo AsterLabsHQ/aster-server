@@ -46,22 +46,40 @@ func TestErrorLogAttrsJoinedBranches(t *testing.T) {
 	}
 }
 
-type customIsAsError struct{}
+type customIsAsError struct{ pg *pgconn.PgError }
 
 func (customIsAsError) Error() string { return "hidden-custom" }
 
 func (customIsAsError) Is(target error) bool { return target == context.Canceled }
 
-func (customIsAsError) As(target any) bool {
+func (e customIsAsError) As(target any) bool {
 	pg, ok := target.(**pgconn.PgError)
 	if ok {
-		*pg = &pgconn.PgError{Code: "40001"}
+		*pg = e.pg
 	}
 	return ok
 }
 
+func TestDetailsSkipNilPgError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"typed nil", (*pgconn.PgError)(nil)},
+		{"As returns nil", customIsAsError{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := errors.Join(tc.err, &pgconn.PgError{Code: "23505"})
+			got := diagnosticFields(t, telemetry.ErrorLogAttrs(err, Details))
+			if got["sqlstate"] != "23505" {
+				t.Fatalf("nil PgError obscured sibling diagnostics: %v", got)
+			}
+		})
+	}
+}
+
 func TestDetailsBoundedWalk(t *testing.T) {
-	var err error = customIsAsError{}
+	var err error = customIsAsError{pg: &pgconn.PgError{Code: "40001"}}
 	for range 31 {
 		err = fmt.Errorf("hidden: %w", err)
 	}

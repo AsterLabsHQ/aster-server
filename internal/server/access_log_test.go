@@ -25,6 +25,8 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
@@ -276,6 +278,30 @@ func TestAccessLogFilterPostgresPanic(t *testing.T) {
 	if entry["error_type"] != "panic" || entry["panic_type"] != "*pgconn.PgError" || entry["sqlstate"] != "40001" ||
 		entry["error_class"] != nil || entry["error_chain"] != "*pgconn.PgError" || strings.Contains(output.String(), "hidden-") {
 		t.Fatalf("panic did not replace earlier diagnostics: %s", &output)
+	}
+}
+
+func TestBackendPostgresPanic(t *testing.T) {
+	var output bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&output, nil))
+	cfg := httpRoleConfig(t, conf.RoleIdentity)
+	deps := Config{HealthCheck: func(context.Context) error {
+		panic(&pgconn.PgError{Code: "23505", ConstraintName: "users_pkey", Message: "hidden-panic-message"})
+	}}
+	server, cleanup, err := NewBackendHTTPServer(cfg, deps, logger, discovery.Discovery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	entry := decodeSingleAccessLog(t, &output)
+	stack, _ := entry["stack"].(string)
+	if response.Code != http.StatusInternalServerError || entry["component"] != string(cfg.Role) ||
+		entry["panic_type"] != "*pgconn.PgError" || stack == "" ||
+		entry["sqlstate"] != "23505" || entry["pg_constraint"] != "users_pkey" ||
+		strings.Contains(output.String(), "hidden-panic-message") {
+		t.Fatalf("unexpected backend panic diagnostics: HTTP %d, %s", response.Code, &output)
 	}
 }
 
