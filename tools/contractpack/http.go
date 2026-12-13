@@ -9,6 +9,33 @@ import (
 	"unicode/utf8"
 )
 
+const closedResponsePropertyAdded = "closed-response-property-added"
+
+// Compare resolved schema locations once, even when several operations share
+// the same document. Deletions and type changes are left to oasdiff.
+func (r *report) compareClosedResponses(previous, current []byte) error {
+	before, err := AnalyzeObjects(previous)
+	if err != nil {
+		return fmt.Errorf("previous openapi.yaml: %w", err)
+	}
+	after, err := AnalyzeObjects(current)
+	if err != nil {
+		return fmt.Errorf("current openapi.yaml: %w", err)
+	}
+	for path, object := range after {
+		old := before[path]
+		if !object.ClosedResponse || !old.ClosedResponse {
+			continue
+		}
+		for name := range object.Properties {
+			if !old.Properties[name] {
+				r.add("http", path, closedResponsePropertyAdded, fmt.Sprintf("闭合响应对象新增属性 %q", name))
+			}
+		}
+	}
+	return nil
+}
+
 // Only retain the contract fields from oasdiff changelog. Source paths and
 // line numbers depend on the checkout and must not enter the artifact.
 type oasChange struct {

@@ -138,6 +138,7 @@ var dataPeers = map[string][]string{
 // Only these test packages need collaborators beyond the production graph.
 // They cannot make an implementation import legal in production.
 var internalTestPeers = map[string][]string{
+	"api":                          {"tools/contractpack"},
 	"internal/data/query/schedule": {"internal/service/httperr"},
 	"internal/data/query/search":   {"internal/service/httperr"},
 	"internal/data/query/views":    {"internal/service/httperr"},
