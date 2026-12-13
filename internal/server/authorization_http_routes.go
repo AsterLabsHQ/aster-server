@@ -21,6 +21,7 @@ import (
 	reviewbiz "github.com/AsterLabsHQ/aster-server/internal/biz/review"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	automationapi "github.com/AsterLabsHQ/aster-server/internal/service/automation"
 	crossspaceapi "github.com/AsterLabsHQ/aster-server/internal/service/crossspace"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
@@ -39,6 +40,7 @@ import (
 )
 
 type authorizationHTTPBinding struct {
+	owner   conf.Role
 	entry   routeauth.HTTPEntry
 	handler kratoshttp.HandlerFunc
 }
@@ -60,6 +62,7 @@ func AuthorizationHTTPEntries() []routeauth.HTTPEntry {
 func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	raw := func(method, path string, credentials authz.CredentialSet, handler kratoshttp.HandlerFunc) authorizationHTTPBinding {
 		return authorizationHTTPBinding{
+			owner: conf.RoleIdentity,
 			entry: routeauth.HTTPEntry{
 				Method:      method,
 				Path:        path,
@@ -107,6 +110,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	)
 	mountPlanning := func(route planningapi.Route) authorizationHTTPBinding {
 		return authorizationHTTPBinding{
+			owner: conf.RolePlanning,
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
 				return route.Handler(ctx, subject, request.requestID)
@@ -115,6 +119,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	mountPlanningActor := func(route planningapi.ActorRoute) authorizationHTTPBinding {
 		return authorizationHTTPBinding{
+			owner: conf.RolePlanning,
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 				return route.Handler(ctx, planningmodel.Actor{Subject: subject, RequestID: authenticated.requestID, Bearer: authenticated.bearer})
@@ -128,6 +133,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	)
 	mountViews := func(route viewsapi.Route) authorizationHTTPBinding {
 		return authorizationHTTPBinding{
+			owner: conf.RoleInsights,
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 				var caller viewsquery.Caller
@@ -148,6 +154,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	)
 	mountSearch := func(route searchapi.Route) authorizationHTTPBinding {
 		return authorizationHTTPBinding{
+			owner: conf.RoleInsights,
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 				var caller searchquery.Caller
@@ -172,6 +179,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	)
 	mountWorkItemQuery := func(route workitemqueryapi.Route) authorizationHTTPBinding {
 		return authorizationHTTPBinding{
+			owner: conf.RoleWorkItem,
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 				var caller workitemquery.Caller
@@ -186,6 +194,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	mountSchedule := func(route scheduleapi.Route) authorizationHTTPBinding {
 		return authorizationHTTPBinding{
+			owner: conf.RoleInsights,
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 				var caller viewsquery.Caller
@@ -205,6 +214,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	)
 	mountPanorama := func(route panoramaapi.Route) authorizationHTTPBinding {
 		return authorizationHTTPBinding{
+			owner: conf.RoleInsights,
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 				return route.Handler(ctx, subject, authenticated.requestID)
@@ -218,6 +228,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	)
 	mountMetrics := func(route metricsapi.Route) authorizationHTTPBinding {
 		return authorizationHTTPBinding{
+			owner: conf.RoleInsights,
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 				var caller metricsquery.Caller
@@ -348,12 +359,13 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	bindings := []authorizationHTTPBinding{
 		raw(http.MethodGet, "/healthz", authz.CredentialAnonymous, svc.health),
 		raw(http.MethodGet, "/open/v1/openapi.yaml", authz.CredentialAnonymous, serveOpenAPI),
-		{entry: oauthEntry, handler: oauthHandler},
+		{owner: conf.RoleIdentity, entry: oauthEntry, handler: oauthHandler},
 	}
 	crossSpaceHandler := newCrossSpaceHTTPHandler(svc.crossSpace)
 	mountCrossSpace := func(routes []crossspaceapi.Route) {
 		for _, route := range routes {
 			bindings = append(bindings, authorizationHTTPBinding{
+				owner: conf.RoleWorkItem,
 				entry: route.Entry,
 				handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 					credentialContext := crossspaceapi.WithCredentials(ctx, subject, authenticated.bearer)
@@ -369,7 +381,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 				return route.Authorized(ctx, subject, authenticated.requestID, authenticated.sessionToken)
 			})
 		}
-		bindings = append(bindings, authorizationHTTPBinding{entry: route.Entry, handler: handler})
+		bindings = append(bindings, authorizationHTTPBinding{owner: conf.RoleIdentity, entry: route.Entry, handler: handler})
 	}
 	for _, route := range planningHandler.WorkCalendarRoutes() {
 		bindings = append(bindings, mountPlanning(route))
@@ -377,6 +389,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	mountNotification := func(routes ...notificationapi.Route) {
 		for _, route := range routes {
 			bindings = append(bindings, authorizationHTTPBinding{
+				owner: conf.RoleProject,
 				entry: route.Entry,
 				handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 					return route.Handler(ctx, subject, authenticated.requestID)
@@ -388,13 +401,13 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		bindings = append(bindings, mountPlanning(route))
 	}
 	for _, route := range planningHandler.AccountRoutes() {
-		bindings = append(bindings, authorizationHTTPBinding{entry: route.Entry, handler: svc.authorizeAccount(route.Handler)})
+		bindings = append(bindings, authorizationHTTPBinding{owner: conf.RolePlanning, entry: route.Entry, handler: svc.authorizeAccount(route.Handler)})
 	}
 	for _, route := range planningHandler.PlanningTeamRoutes() {
 		bindings = append(bindings, mountPlanning(route))
 	}
 	bindings = append(bindings,
-		authorizationHTTPBinding{entry: meEntry, handler: meHandler},
+		authorizationHTTPBinding{owner: conf.RoleIdentity, entry: meEntry, handler: meHandler},
 		mountSearch(searchHandler.RecentSearchItemsRoute()),
 		mountSearch(searchHandler.RecordRecentSearchItemRoute()),
 	)
@@ -403,6 +416,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	mountNotification(notificationHandler.InboxDetailRoutes()...)
 	for _, route := range platformHandler.Routes() {
 		bindings = append(bindings, authorizationHTTPBinding{
+			owner: conf.RoleIdentity,
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
 				platformActor := openplatformbiz.EventActor{Subject: subject, Bearer: request.bearer}
@@ -638,6 +652,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	)
 	for _, route := range importHandler.Routes(workItemsWrite) {
 		bindings = append(bindings, authorizationHTTPBinding{
+			owner: conf.RoleWorkItem,
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
 				actor := importexportbiz.Actor{Subject: subject, RequestID: request.requestID, Bearer: request.bearer}
@@ -679,6 +694,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	)
 	for _, route := range reviewHandler.Routes(workItemsRead) {
 		bindings = append(bindings, authorizationHTTPBinding{
+			owner: conf.RoleWorkItem,
 			entry: route.Entry,
 			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
 				actor := reviewbiz.Actor{Subject: subject, RequestID: request.requestID, Bearer: request.bearer}
@@ -721,6 +737,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	mountAutomation := func(routes ...automationapi.Route) {
 		for _, route := range routes {
 			bindings = append(bindings, authorizationHTTPBinding{
+				owner: conf.RoleProject,
 				entry: route.Entry,
 				handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 					return route.Handler(ctx, subject, authenticated.requestID)

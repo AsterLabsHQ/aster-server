@@ -9,6 +9,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
+	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	panoramaapi "github.com/AsterLabsHQ/aster-server/internal/service/panorama"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 	viewsapi "github.com/AsterLabsHQ/aster-server/internal/service/views"
@@ -66,6 +67,7 @@ func (svc service) bindViews(method, path string, credentials authz.CredentialSe
 ) authorizationHTTPBinding {
 	entry := routeauth.HTTPEntry{Method: method, Path: path, Credentials: credentials, ApplicationScopes: scopes}
 	return authorizationHTTPBinding{
+		owner: conf.RoleInsights,
 		entry: entry,
 		handler: svc.authorizeAuthenticated(entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
 			requestID := authenticated.requestID

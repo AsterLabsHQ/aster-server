@@ -1,60 +1,73 @@
 package server
 
 import (
+	"errors"
 	"log/slog"
 	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
+	"github.com/AsterLabsHQ/aster-server/internal/server/httpbase"
 )
 
 // NewHTTPServer configures the listener and registers the HTTP contract.
 func NewHTTPServer(cfg conf.HTTPConfig, deps Config, logger *slog.Logger) (*kratoshttp.Server, error) {
+	return newHTTPServer(cfg, deps, logger, conf.RoleServe, nil)
+}
+
+// NewBackendHTTPServer mounts just the handlers owned by one service.
+func NewBackendHTTPServer(cfg conf.Config, deps Config, logger *slog.Logger, d discovery.Discovery) (*kratoshttp.Server, func(), error) {
+	if !cfg.Role.Backend() {
+		return nil, nil, errors.New("invalid backend role")
+	}
+	cleanup := func() {}
+	var remote *identityClient
+	if cfg.Role != conf.RoleIdentity && cfg.Discovery.Dynamic {
+		client, stop, err := newRPCClient(cfg.Discovery, d.GRPC)
+		if err != nil {
+			return nil, nil, err
+		}
+		remote, cleanup = client, stop
+	} else if cfg.Role != conf.RoleIdentity {
+		origin := cfg.Upstreams[conf.RoleIdentity]
+		if origin == nil {
+			return nil, nil, errors.New("missing identity service origin")
+		}
+		transport := httpbase.NewUpstreamTransport()
+		cleanup = transport.CloseIdleConnections
+		remote = &identityClient{origin: origin, transport: transport}
+	}
+	srv, err := newHTTPServer(cfg.HTTP, deps, logger, cfg.Role, remote)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return srv, cleanup, nil
+}
+
+func newHTTPServer(cfg conf.HTTPConfig, deps Config, logger *slog.Logger, role conf.Role, remote *identityClient) (*kratoshttp.Server, error) {
+	access := AccessLogFilter(logger.With("component", "api"))
+	if role.Backend() {
+		access = httpbase.Filter(logger.With("component", role), cfg.TrustedAuthProxyCIDRs)
+	}
 	server := kratoshttp.NewServer(
 		kratoshttp.Address(cfg.Addr),
 		kratoshttp.Timeout(cfg.Timeout),
-		kratoshttp.Filter(AccessLogFilter(logger.With("component", "api"))),
+		kratoshttp.Filter(access),
 	)
-	configureHTTPServerTimeouts(server, cfg.Timeout)
+	httpbase.ConfigureTimeouts(server, cfg.Timeout)
 	deps.PlainHTTP = cfg.PlainHTTP
 	deps.TenantAddresses = cfg.TenantAddresses
 	deps.TrustedAuthProxyCIDRs = cfg.TrustedAuthProxyCIDRs
-	if err := Register(server, deps); err != nil {
+	if err := registerHTTP(server, deps, role, remote); err != nil {
 		return nil, err
 	}
 	return server, nil
 }
 
-const (
-	defaultHTTPReadHeaderTimeout = 10 * time.Second
-	defaultHTTPIdleTimeout       = 60 * time.Second
-	minHTTPReadTimeout           = 15 * time.Second
-	minGracefulStopTimeout       = 15 * time.Second
-	maxGracefulStopTimeout       = 20 * time.Second
-)
-
-func configureHTTPServerTimeouts(server *kratoshttp.Server, requestTimeout time.Duration) {
-	if server == nil || server.Server == nil {
-		return
-	}
-	readTimeout := requestTimeout + 5*time.Second
-	if readTimeout < minHTTPReadTimeout {
-		readTimeout = minHTTPReadTimeout
-	}
-	server.ReadHeaderTimeout = defaultHTTPReadHeaderTimeout
-	server.ReadTimeout = readTimeout
-	server.IdleTimeout = defaultHTTPIdleTimeout
-}
-
 // GracefulStopTimeout bounds the time available to finish in-flight requests.
 func GracefulStopTimeout(requestTimeout time.Duration) time.Duration {
-	timeout := requestTimeout + 5*time.Second
-	if timeout < minGracefulStopTimeout {
-		timeout = minGracefulStopTimeout
-	}
-	if timeout > maxGracefulStopTimeout {
-		timeout = maxGracefulStopTimeout
-	}
-	return timeout
+	return httpbase.GracefulStopTimeout(requestTimeout)
 }

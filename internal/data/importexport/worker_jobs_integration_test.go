@@ -235,6 +235,62 @@ func TestRecordImportTimeoutSettlesAfterRollbackAndStopsAtLimitOnPostgres(t *tes
 	}
 }
 
+func TestRecordImportFinalTimeoutWaitsForProjectAndSettlesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	actor, projects := prepareImportJobProjects(t, ctx, world, 1)
+	tenantID, projectID := actor.TenantID(), projects[0]
+	session := queueImportJob(t, ctx, world.ImportExport, actor, projectID, "wait-final", "Final scope recovers")
+	_, err := db.ExecContext(ctx, `WITH due AS (
+		UPDATE record_import_sessions SET attempts=9
+		WHERE (tenant_id,project_id,id)=($1,$2,$3::uuid) RETURNING tenant_id,project_id,id
+	) INSERT INTO background_job_leases (queue_kind,tenant_id,scope_id,job_key,attempts)
+		SELECT 'record_import',tenant_id,project_id,id::text,9 FROM due`, tenantID, projectID, session.ID)
+	must(t, err)
+
+	heldProject, err := db.BeginTx(ctx, nil)
+	must(t, err)
+	defer heldProject.Rollback()
+	var blocker int
+	must(t, heldProject.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM projects
+		WHERE (tenant_id,id)=($1,$2) FOR UPDATE`, tenantID, projectID).Scan(&blocker))
+
+	attempt, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	t.Cleanup(func() { <-done })
+	var worked bool
+	go func() {
+		defer close(done)
+		var runErr error
+		worked, runErr = world.ImportExport.RunNextRecordImport(attempt)
+		done <- runErr
+	}()
+	// The batch times out on its own project lock. Release the blocker only
+	// once the separate settlement transaction is waiting on the same row.
+	pgfixture.WaitForBlockedStatement(t, ctx, db, blocker, "SELECT project_scope_is_active(", done)
+	must(t, heldProject.Rollback())
+	if err := <-done; !worked || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected a timed out import attempt; worked=%t, err=%v", worked, err)
+	}
+
+	var status, code string
+	var attempts, completions int
+	var released bool
+	must(t, db.QueryRowContext(ctx, `SELECT s.status,COALESCE(s.error_code,''),s.attempts,
+		j.attempts=10 AND j.blocked_at IS NOT NULL AND j.lease_token IS NULL AND j.leased_until IS NULL,
+		(SELECT count(*) FROM audit_events WHERE (tenant_id,project_id,resource_id,event_type)=
+			(s.tenant_id,s.project_id,s.id::text,'work_item.import_completed'))
+		FROM record_import_sessions s JOIN background_job_leases j
+		ON (j.queue_kind,j.tenant_id,j.scope_id,j.job_key)=('record_import',s.tenant_id,s.project_id,s.id::text)
+		WHERE (s.tenant_id,s.project_id,s.id)=($1,$2,$3::uuid)`, tenantID, projectID, session.ID).
+		Scan(&status, &code, &attempts, &released, &completions))
+	if status != importexport.RecordImportStatusFailed || code != "import_retry_exhausted" || attempts != 10 || !released || completions != 1 {
+		t.Fatalf("before maintenance: status=%s code=%s attempts=%d released=%t completion events=%d", status, code, attempts, released, completions)
+	}
+}
+
 func TestRecordImportMaintenanceReleasesExpiredAndRecycledRunningSlotsOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := pgfixture.Open(t, ctx)

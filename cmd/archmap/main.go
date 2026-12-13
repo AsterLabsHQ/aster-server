@@ -33,36 +33,15 @@ func main() {
 }
 
 func run(ctx context.Context, repo, output string, check bool) error {
-	work, err := os.MkdirTemp("", "ones-archmap-")
+	reports, cleanup, err := wireReports(ctx, repo)
 	if err != nil {
 		return err
 	}
-	// work belongs exclusively to this invocation and comes from MkdirTemp.
-	defer os.RemoveAll(work)
-	archive := filepath.Join(work, "baseline.zip")
-	if feedback, err := exec.CommandContext(ctx, "git", "-C", repo, "archive", "--format=zip", "--output="+archive, frozenBaseline).CombinedOutput(); err != nil {
-		return fmt.Errorf("archive freeze commit: %w: %s", err, feedback)
-	}
-	source := filepath.Join(work, "source")
-	if err := unpackBaseline(archive, source); err != nil {
-		return err
-	}
+	defer cleanup()
 	if !check {
 		if err := os.MkdirAll(output, 0755); err != nil {
 			return err
 		}
-	}
-	reports := []struct {
-		file     string
-		source   string
-		generate func(string, io.Writer) error
-	}{
-		{"dependency-map.md", source, func(root string, writer io.Writer) error {
-			return archmap.WriteGoDependencyMap(ctx, root, frozenBaseline, writer)
-		}},
-		{"table-ownership-frozen.yaml", source, archmap.WriteFrozenSQLInventory},
-		{"table-ownership.yaml", repo, archmap.WriteSQLInventory},
-		{"lock-and-cursor-inventory.md", repo, archmap.WriteLockInventory},
 	}
 	for _, report := range reports {
 		var content bytes.Buffer
@@ -75,6 +54,46 @@ func run(ctx context.Context, repo, output string, check bool) error {
 		fmt.Fprintln(os.Stdout, report.file)
 	}
 	return nil
+}
+
+type baselineDir string
+
+func extractBaseline(ctx context.Context, repo string) (baselineDir, func(), error) {
+	work, err := os.MkdirTemp("", "ones-archmap-")
+	if err != nil {
+		return "", nil, err
+	}
+	// work belongs exclusively to this invocation and comes from MkdirTemp.
+	cleanup := func() { _ = os.RemoveAll(work) }
+	archive := filepath.Join(work, "baseline.zip")
+	if feedback, err := exec.CommandContext(ctx, "git", "-C", repo, "archive", "--format=zip", "--output="+archive, frozenBaseline).CombinedOutput(); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("archive freeze commit: %w: %s", err, feedback)
+	}
+	source := filepath.Join(work, "source")
+	if err := unpackBaseline(archive, source); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return baselineDir(source), cleanup, nil
+}
+
+type report struct {
+	file     string
+	source   string
+	generate func(string, io.Writer) error
+}
+
+func newReports(ctx context.Context, repo string, baseline baselineDir) []report {
+	source := string(baseline)
+	return []report{
+		{"dependency-map.md", source, func(root string, writer io.Writer) error {
+			return archmap.WriteGoDependencyMap(ctx, root, frozenBaseline, writer)
+		}},
+		{"table-ownership-frozen.yaml", source, archmap.WriteFrozenSQLInventory},
+		{"table-ownership.yaml", repo, archmap.WriteSQLInventory},
+		{"lock-and-cursor-inventory.md", repo, archmap.WriteLockInventory},
+	}
 }
 
 func unpackBaseline(path, target string) error {

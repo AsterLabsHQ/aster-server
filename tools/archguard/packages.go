@@ -34,6 +34,8 @@ type ManagedPackage struct {
 }
 
 type listedPackage struct {
+	Name         string
+	Dir          string
 	ImportPath   string
 	Imports      []string
 	TestImports  []string
@@ -180,7 +182,7 @@ func listPackages(ctx context.Context, root string) (string, []listedPackage, er
 	if err := rejectNestedGoModules(root); err != nil {
 		return "", nil, err
 	}
-	fields := "ImportPath,Imports,TestImports,XTestImports,Module"
+	fields := "Name,Dir,ImportPath,Imports,TestImports,XTestImports,Module"
 	command := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-json="+fields, "./...")
 	command.Dir = root
 	// Evaluate the current Go target without an ambient workspace or custom GOFLAGS.
@@ -249,6 +251,14 @@ func rejectNestedGoModules(root string) error {
 
 func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
+	case "cmd/business-gateway", "cmd/openapi-gateway":
+		return packagePolicy{layer: "gateway"}, true
+	case "internal/infra/discovery":
+		return packagePolicy{layer: "discovery"}, true
+	case "cmd/internal/process":
+		return packagePolicy{layer: "process"}, true
+	case "cmd/identity", "cmd/project", "cmd/workitem", "cmd/planning", "cmd/insights":
+		return packagePolicy{layer: "backend"}, true
 	case "cmd/server":
 		return packagePolicy{layer: "main"}, true
 	case "cmd/internal/cli":
@@ -372,6 +382,9 @@ func checkPackageDependencies(module string, packages []listedPackage) ([]Manage
 // Domain code owns the contracts. Database drivers and transport frameworks
 // are implementation details of the corresponding adapters.
 func forbiddenExternal(layer, target string) bool {
+	if packageBelow(target, "github.com/nacos-group") || packageBelow(target, "github.com/go-kratos/kratos/contrib/registry/nacos") {
+		return layer != "discovery"
+	}
 	if layer != "biz" && layer != "service" && layer != "server" {
 		return false
 	}
@@ -439,16 +452,27 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 	// dispatches benchmarks. Application packages cannot import either command.
 	var allowed []string
 	switch origin.layer {
+	case "discovery":
+		allowed = []string{"conf"}
+	case "backend":
+		allowed = []string{"discovery", "process", "conf", "biz", "data", "server", "service"}
+	case "gateway":
+		if target == "internal/server/gateway" {
+			return ""
+		}
+		allowed = []string{"process", "conf", "discovery"}
+	case "process":
+		allowed = []string{"conf", "pkg"}
 	case "main":
 		allowed = []string{"cli", "conf", "biz", "data", "server", "service"}
 	case "cli":
-		allowed = []string{"conf", "biz", "data", "server", "pkg", "bench"}
+		allowed = []string{"conf", "biz", "data", "server", "pkg", "bench", "process"}
 	case "data":
 		allowed = []string{"biz", "conf", "pkg"}
 	case "service":
 		allowed = []string{"biz", "api", "conf"}
 	case "server":
-		allowed = []string{"service", "biz", "api", "conf", "pkg"}
+		allowed = []string{"service", "biz", "api", "conf", "pkg", "discovery"}
 	case "tool":
 		if source == "cmd/contractpack" && (target == "internal/biz/authz" || target == "internal/biz/event") {
 			return ""

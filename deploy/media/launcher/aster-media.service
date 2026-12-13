@@ -1,0 +1,26 @@
+[Unit]
+Description=Aster isolated media launcher
+After=network.target
+RequiresMountsFor=/var/lib/aster-media
+
+[Service]
+Type=exec
+ExecStart=/usr/local/sbin/aster-media-launcher
+Delegate=cpu memory pids
+DelegateSubgroup=manager
+KillMode=control-group
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=3
+PrivateMounts=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/aster-media /sys/fs/cgroup/system.slice/aster-media.service
+ReadOnlyPaths=/var/lib/aster-media/images
+InaccessiblePaths=-/run/docker.sock -/run/containerd
+LimitCORE=0
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
