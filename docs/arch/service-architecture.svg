@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 800" width="960" height="800"
+     lang="zh-CN" role="img" aria-labelledby="title desc">
+  <title id="title">Aster Server 默认 Compose 服务分层架构</title>
+  <desc id="desc">
+    浏览器和成员客户端访问业务网关，第三方应用通过 OpenAPI 网关用安装凭据换取 OAuth 令牌，再携令牌调用获准的接口。
+    网关从本地实例列表选择路由所属服务，通过 HTTP 转发请求。四个资源服务通过双向 TLS
+    直接调用 identity 的 gRPC 方法 Identity.Authenticate，资源权限由各服务校验。
+    internal/infra/discovery 中的 Discovery 通过 Nacos 注册和订阅实例，业务请求不经过注册中心。
+    五个领域服务和六个独立后台进程共享 PostgreSQL。项目、工作项、计划和文件任务接入
+    MinIO，客户端使用签名 URL 直传。事件中继从事务发件箱发布到 Kafka，投影进程消费并写回数据库。
+  </desc>
+  <defs>
+    <style>
+      text {
+        font-family: "Segoe UI", Arial, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+        font-size: 18px;
+        fill: #192f47;
+        text-anchor: middle;
+      }
+      .heading { font-size: 21px; font-weight: 700; }
+      .label { font-size: 19px; font-weight: 600; }
+      .detail { font-size: 17px; fill: #425870; }
+      .start { text-anchor: start; }
+      .white { fill: #fff; }
+      .on-blue { fill: #d7eaff; }
+      .blue { fill: #175c99; }
+      .violet { fill: #604491; }
+      .green { fill: #106757; }
+      .icon { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+      .call { fill: none; stroke: #26649d; stroke-width: 2.3; marker-end: url(#arrow); }
+      .watch { fill: none; stroke: #7754aa; stroke-dasharray: 6 5; stroke-width: 2.2; marker-end: url(#side); }
+      .event { fill: none; stroke: #147362; stroke-width: 2.3; marker-end: url(#async); }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#26649d"/>
+    </marker>
+    <marker id="side" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#7754aa"/>
+    </marker>
+    <marker id="async" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#147362"/>
+    </marker>
+  </defs>
+  <rect width="960" height="800" fill="#fff"/>
+
+  <!-- 两种调用方各自进入一个网关。 -->
+  <g id="clients">
+    <g class="icon" color="#175c99" transform="translate(77 21)">
+      <rect width="25" height="20" rx="3"/>
+      <path d="M0 6h25M5 3h1m3 0h1"/>
+    </g>
+    <text x="204" y="39" class="heading">浏览器与成员客户端</text>
+    <text x="186" y="65" class="detail">会话或成员令牌</text>
+    <g class="icon" color="#175c99" transform="translate(438 20)">
+      <path d="m7 4-7 7 7 7m14-14 7 7-7 7M17 0l-6 22"/>
+    </g>
+    <text x="540" y="39" class="heading">第三方应用</text>
+    <text x="522" y="65" class="detail">通过 OAuth 换取并使用安装令牌</text>
+    <path class="call" d="M186 73v22"/>
+    <path class="call" d="M522 73v22"/>
+  </g>
+  <g id="gateways">
+    <rect x="20" y="96" width="668" height="72" rx="10" fill="#174979"/>
+    <path d="M354 108v48" stroke="#759abc"/>
+    <text x="186" y="126" class="heading white">业务网关</text>
+    <text x="186" y="151" class="on-blue">business-gateway</text>
+    <text x="522" y="126" class="heading white">OpenAPI 网关</text>
+    <text x="522" y="151" class="on-blue">openapi-gateway</text>
+    <path d="M186 168v10q0 5 5 5h326q5 0 5-5v-10" fill="none" stroke="#26649d" stroke-width="2.3"/>
+    <path d="M354 183v42" class="call"/>
+    <text x="371" y="211" class="start blue">按路由转发 HTTP 请求</text>
+  </g>
+
+  <!-- 只有资源服务发起身份 RPC，业务授权仍在各资源服务内。 -->
+  <g id="services">
+    <text x="20" y="211" class="heading start">领域服务</text>
+    <rect x="20" y="226" width="668" height="192" rx="10" fill="#eff6fd" stroke="#a9c4df"/>
+    <text x="109" y="282" class="heading">身份服务</text>
+    <text x="109" y="308" class="blue">identity</text>
+    <text x="109" y="350" class="detail">租户、账号</text>
+    <text x="109" y="375" class="detail">会话、应用</text>
+    <path class="call" d="M314 322H180"/>
+    <text x="247" y="307" class="label blue">身份鉴权</text>
+    <text x="247" y="350" class="detail blue">gRPC · mTLS</text>
+
+    <g id="resources">
+      <rect x="316" y="242" width="356" height="160" rx="8" fill="#fff" stroke="#bbd2e8"/>
+      <path d="M494 254v136M330 322h328" stroke="#cfdfed"/>
+      <text x="405" y="279" class="label">项目与空间</text>
+      <text x="405" y="304" class="blue">project</text>
+      <text x="583" y="279" class="label">工作项与附件</text>
+      <text x="583" y="304" class="blue">workitem</text>
+      <text x="405" y="357" class="label">计划与排期</text>
+      <text x="405" y="382" class="blue">planning</text>
+      <text x="583" y="357" class="label">搜索与度量</text>
+      <text x="583" y="382" class="blue">insights</text>
+    </g>
+  </g>
+
+  <!-- 虚线表示后台注册和订阅。 -->
+  <g id="discovery">
+    <rect x="738" y="20" width="202" height="398" rx="10" fill="#f6f3fc" stroke="#c9b9e4"/>
+    <text x="839" y="57" class="label violet">服务发现 Discovery</text>
+    <text x="839" y="83" class="violet">由 Nacos 实现</text>
+    <path d="M756 100h166M756 177h166M756 307h166" stroke="#d9ceeb"/>
+    <path class="watch" d="M688 132h49"/>
+    <text x="839" y="131" class="label">两个网关</text>
+    <text x="839" y="156" class="detail">订阅 HTTP 实例</text>
+    <path class="watch" d="M688 250h49"/>
+    <text x="839" y="211" class="label">五个领域服务</text>
+    <text x="839" y="237" class="detail">注册 HTTP 实例</text>
+    <text x="839" y="263" class="detail">identity 另注册</text>
+    <text x="839" y="286" class="detail">gRPC 实例</text>
+    <path class="watch" d="M688 363h49"/>
+    <text x="839" y="344" class="label">四个资源服务</text>
+    <text x="839" y="371" class="detail">订阅身份服务的</text>
+    <text x="839" y="394" class="detail">gRPC 实例</text>
+  </g>
+
+  <!-- 领域服务与独立任务分别访问存储。 -->
+  <g id="storage">
+    <text x="20" y="459" class="heading start">数据存储</text>
+    <path d="M246 418v55" class="call"/>
+    <text x="262" y="453" class="start blue">五个服务共享</text>
+    <path d="M622 418v55" class="call"/>
+    <text x="638" y="453" class="start blue">项目、工作项、计划</text>
+
+    <rect x="20" y="474" width="498" height="84" rx="10" fill="#f4f7fa" stroke="#becddb"/>
+    <g class="icon" color="#435f7c" transform="translate(50 497)">
+      <ellipse cx="20" cy="7" rx="20" ry="7"/>
+      <path d="M0 7v26a20 7 0 0 0 40 0V7M0 20a20 7 0 0 0 40 0"/>
+    </g>
+    <text x="116" y="509" class="heading start">PostgreSQL 17</text>
+    <text x="116" y="536" class="start detail">业务数据、任务队列与事务发件箱</text>
+    <rect x="538" y="474" width="402" height="84" rx="10" fill="#f4f7fa" stroke="#becddb"/>
+    <g class="icon" color="#435f7c" transform="translate(567 494)">
+      <path d="m20 0 20 11v22L20 44 0 33V11Z M0 11l20 11 20-11M20 22v22M10 5.5l20 11"/>
+    </g>
+    <text x="631" y="509" class="heading start">MinIO / S3</text>
+    <text x="631" y="536" class="start detail">客户端凭签名 URL 直传文件</text>
+  </g>
+
+  <g id="workers">
+    <text x="20" y="599" class="heading start">常驻后台任务</text>
+    <path d="M246 614v-55" class="event"/>
+    <text x="262" y="593" class="start green">六个进程共享</text>
+    <path d="M825 614v-55" class="event"/>
+    <text x="809" y="593" class="green" style="text-anchor:end">文件读写与回收</text>
+
+    <rect x="20" y="614" width="920" height="166" rx="10" fill="#eff9f6" stroke="#9ccdc2"/>
+    <path d="M250 632v45M480 632v45M710 632v45M40 695h880" stroke="#bbdad3"/>
+    <text x="135" y="650" class="label">工作流</text>
+    <text x="135" y="675" class="green">workflow-jobs</text>
+    <text x="365" y="650" class="label">自动化</text>
+    <text x="365" y="675" class="green">automation</text>
+    <text x="595" y="650" class="label">Webhook 与通知</text>
+    <text x="595" y="675" class="green">deliver-events</text>
+    <text x="825" y="650" class="label">文件处理</text>
+    <text x="825" y="675" class="green">file-jobs</text>
+
+    <!-- 只有事件中继和投影进程接入 Kafka。 -->
+    <text x="160" y="730" class="label">发件箱事件中继</text>
+    <text x="160" y="755" class="green">relay-events</text>
+    <path d="M265 737H389" class="event"/>
+    <rect x="391" y="709" width="178" height="56" rx="8" fill="#fff" stroke="#9ccdc2"/>
+    <text x="480" y="744" class="heading green">Kafka</text>
+    <path d="M571 737H695" class="event"/>
+    <text x="800" y="730" class="label">事件投影写回</text>
+    <text x="800" y="755" class="green">project-events</text>
+  </g>
+</svg>
