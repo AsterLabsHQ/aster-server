@@ -190,11 +190,11 @@ func (s *Service) search(ctx context.Context, caller searchquery.Caller, input s
 	defer cancel()
 	defer func() {
 		if errors.Is(err, context.DeadlineExceeded) {
-			err = errs.New(http.StatusServiceUnavailable, "search_timeout", "搜索超时，请缩小搜索范围后重试")
+			err = errs.New(http.StatusServiceUnavailable, errs.CodeSearchTimeout, "搜索超时，请缩小搜索范围后重试")
 			return
 		}
 		if code, ok := platformdb.SQLState(err); ok && code == "57014" {
-			err = errs.New(http.StatusServiceUnavailable, "search_timeout", "搜索超时，请缩小搜索范围后重试")
+			err = errs.New(http.StatusServiceUnavailable, errs.CodeSearchTimeout, "搜索超时，请缩小搜索范围后重试")
 		}
 	}()
 	err = s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {

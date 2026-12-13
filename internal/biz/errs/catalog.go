@@ -49,7 +49,8 @@ const (
 	CodeMemberUserRequired = "member_user_required"
 
 	// Server and request lifecycle codes (never expose internal causes).
-	CodeInternal  = "internal"
-	CodeCancelled = "cancelled"
-	CodeTimeout   = "timeout"
+	CodeInternal      = "internal"
+	CodeCancelled     = "cancelled"
+	CodeTimeout       = "timeout"
+	CodeSearchTimeout = "search_timeout"
 )

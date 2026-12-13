@@ -2,6 +2,8 @@ package search_test
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -64,9 +66,10 @@ func (s *stubSearchReader) RecentSearchItems(_ context.Context, caller searchque
 	return s.recentItems, s.err
 }
 
-func mountTestSearchServer(t *testing.T, reader searchquery.Reader, writer searchbiz.Repo, caller searchquery.Caller) *kratoshttp.Server {
+func mountTestSearchServer(t *testing.T, reader searchquery.Reader, writer searchbiz.Repo, caller searchquery.Caller, opts ...searchapi.Option) *kratoshttp.Server {
 	t.Helper()
-	h := searchapi.NewHandler(reader, searchapi.WithWriter(writer))
+	allOpts := append([]searchapi.Option{searchapi.WithWriter(writer)}, opts...)
+	h := searchapi.NewHandler(reader, allOpts...)
 	srv := kratoshttp.NewServer()
 	root := srv.Route("/")
 	for _, route := range []searchapi.Route{
@@ -77,6 +80,7 @@ func mountTestSearchServer(t *testing.T, reader searchquery.Reader, writer searc
 	} {
 		r := route
 		root.Handle(r.Entry.Method, r.Entry.Path, func(ctx kratoshttp.Context) error {
+			ctx.Response().Header().Set("X-Request-ID", "req-test")
 			return r.Handler(ctx, caller, "req-test")
 		})
 	}
@@ -252,5 +256,88 @@ func TestSearchAdapterRoutesAndValidation(t *testing.T) {
 	srv.ServeHTTP(res, req)
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"accessedAt":"2026-04-01T00:00:00Z"`) {
 		t.Fatalf("recent item serialization failed: %d %s", res.Code, res.Body)
+	}
+}
+
+func TestSearchTimeoutReturnsRegistered503(t *testing.T) {
+	subject, err := authz.NewMemberSubject("tenant-1", "member-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const timeoutMessage = "搜索超时，请缩小搜索范围后重试"
+	reader := &stubSearchReader{
+		err: errs.New(http.StatusServiceUnavailable, errs.CodeSearchTimeout, timeoutMessage),
+	}
+	var observedCodes []string
+	loggedInternal := false
+	srv := mountTestSearchServer(
+		t,
+		reader,
+		nil,
+		searchquery.MemberCaller(subject),
+		searchapi.WithErrorCodeObserver(func(_ context.Context, code string) {
+			observedCodes = append(observedCodes, code)
+		}),
+		searchapi.WithFailureLogger(func(_ context.Context, _ string, _ string, _ error) {
+			loggedInternal = true
+		}),
+	)
+
+	cases := []struct {
+		name   string
+		method string
+		target string
+		body   string
+	}{
+		{
+			name:   "global search",
+			method: http.MethodPost,
+			target: "/open/v1/search",
+			body:   `{"query":"接口","categories":["work_items"],"limit":5}`,
+		},
+		{
+			name:   "suggest search",
+			method: http.MethodGet,
+			target: "/open/v1/search:suggest?q=jkps",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var bodyReader io.Reader
+			if tc.body != "" {
+				bodyReader = strings.NewReader(tc.body)
+			}
+			req := httptest.NewRequest(tc.method, tc.target, bodyReader)
+			if tc.body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			res := httptest.NewRecorder()
+			srv.ServeHTTP(res, req)
+
+			if res.Code != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d, want %d: %s", res.Code, http.StatusServiceUnavailable, res.Body)
+			}
+			var payload httperr.ResponseBody
+			if err := json.Unmarshal(res.Body.Bytes(), &payload); err != nil {
+				t.Fatalf("decode error response: %v (%s)", err, res.Body)
+			}
+			if payload.Code != errs.CodeSearchTimeout {
+				t.Fatalf("code = %q, want %q", payload.Code, errs.CodeSearchTimeout)
+			}
+			if payload.Message != timeoutMessage {
+				t.Fatalf("message = %q, want %q", payload.Message, timeoutMessage)
+			}
+			if payload.RequestID == "" || payload.RequestID != res.Header().Get("X-Request-ID") {
+				t.Fatalf("requestId = %q, header = %q", payload.RequestID, res.Header().Get("X-Request-ID"))
+			}
+		})
+	}
+
+	if loggedInternal {
+		t.Fatal("registered public 503 search_timeout must not be logged as an internal failure")
+	}
+	if !reflect.DeepEqual(observedCodes, []string{errs.CodeSearchTimeout, errs.CodeSearchTimeout}) {
+		t.Fatalf("observed error codes = %v, want [%s %s]", observedCodes, errs.CodeSearchTimeout, errs.CodeSearchTimeout)
 	}
 }
