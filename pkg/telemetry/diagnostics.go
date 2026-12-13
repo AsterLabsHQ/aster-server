@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"runtime"
@@ -41,15 +40,17 @@ func appendErrorDiagnostics(attrs []slog.Attr, err error) (result []slog.Attr) {
 			result = append(attrs, slog.String("error_chain", "[uninspectable]"))
 		}
 	}()
-	derived := append(attrs, slog.String("error_chain", errorTypeChain(err)))
+	var tree errorTree
+	tree.visit(err)
+	derived := append(attrs, slog.String("error_chain", tree.chain()))
 	switch {
-	case errors.Is(err, context.DeadlineExceeded):
+	case tree.timeout:
 		derived = append(derived, slog.String("error_class", "timeout"))
-	case errors.Is(err, context.Canceled):
+	case tree.cancelled:
 		derived = append(derived, slog.String("error_class", "cancelled"))
 	}
-	var pg *pgconn.PgError
-	if !errors.As(err, &pg) || pg == nil {
+	pg := tree.postgres
+	if pg == nil {
 		return derived
 	}
 	for _, field := range []slog.Attr{
@@ -68,34 +69,83 @@ func appendErrorDiagnostics(attrs []slog.Attr, err error) (result []slog.Attr) {
 	return derived
 }
 
-func errorTypeChain(err error) string {
-	const limit = 8
-	types := make([]string, 0, limit+1)
-	var visit func(error) bool
-	visit = func(err error) bool {
-		if err == nil {
-			return true
-		}
-		if len(types) == limit {
-			return false
-		}
-		types = append(types, fmt.Sprintf("%T", err))
-		switch wrapped := err.(type) {
-		case interface{ Unwrap() error }:
-			return visit(wrapped.Unwrap())
-		case interface{ Unwrap() []error }:
-			for _, child := range wrapped.Unwrap() {
-				if !visit(child) {
-					return false
-				}
-			}
-		}
+const (
+	errorChainShown  = 8
+	errorChainWalked = 32
+)
+
+// errorTree inspects an error once within a fixed node budget. Recovery paths
+// may receive errors that no caller has inspected yet, and errors.Is or
+// errors.As would never return on a cyclic Unwrap.
+type errorTree struct {
+	types              []string
+	hidden             bool
+	walked             int
+	timeout, cancelled bool
+	postgres           *pgconn.PgError
+}
+
+// visit applies one step of errors.Is and errors.As to each node in the same
+// depth-first order, so custom Is and As methods keep their meaning.
+func (t *errorTree) visit(err error) bool {
+	if err == nil {
 		return true
 	}
-	if !visit(err) {
-		types = append(types, "[truncated]")
+	if t.walked == errorChainWalked {
+		t.hidden = true
+		return false
 	}
-	return strings.Join(types, " -> ")
+	t.walked++
+	if len(t.types) < errorChainShown {
+		t.types = append(t.types, fmt.Sprintf("%T", err))
+	} else {
+		t.hidden = true
+	}
+	t.timeout = t.timeout || isStep(err, context.DeadlineExceeded)
+	t.cancelled = t.cancelled || isStep(err, context.Canceled)
+	if t.postgres == nil {
+		t.postgres = postgresStep(err)
+	}
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() error }:
+		return t.visit(wrapped.Unwrap())
+	case interface{ Unwrap() []error }:
+		for _, child := range wrapped.Unwrap() {
+			if !t.visit(child) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (t *errorTree) chain() string {
+	if t.hidden {
+		return strings.Join(t.types, " -> ") + " -> [truncated]"
+	}
+	return strings.Join(t.types, " -> ")
+}
+
+// isStep compares only against comparable context sentinels, so == cannot panic.
+func isStep(err, target error) bool {
+	if err == target {
+		return true
+	}
+	is, ok := err.(interface{ Is(error) bool })
+	return ok && is.Is(target)
+}
+
+func postgresStep(err error) *pgconn.PgError {
+	if pg, ok := err.(*pgconn.PgError); ok {
+		return pg
+	}
+	if as, ok := err.(interface{ As(any) bool }); ok {
+		var pg *pgconn.PgError
+		if as.As(&pg) {
+			return pg
+		}
+	}
+	return nil
 }
 
 const (

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -90,7 +91,58 @@ func TestPanicLogAttrs(t *testing.T) {
 	}
 }
 
-const panicArgumentSentinel = 0x5eed1234abcd
+type cyclicError struct{}
+
+func (e *cyclicError) Error() string { return "hidden-cycle" }
+
+func (e *cyclicError) Unwrap() error { return e }
+
+// customIsAsError matches context.Canceled and yields a PgError only through its
+// own Is and As methods, which a bounded walk must still honor.
+type customIsAsError struct{}
+
+func (customIsAsError) Error() string { return "hidden-custom" }
+
+func (customIsAsError) Is(target error) bool { return target == context.Canceled }
+
+func (customIsAsError) As(target any) bool {
+	pg, ok := target.(**pgconn.PgError)
+	if ok {
+		*pg = &pgconn.PgError{Code: "40001"}
+	}
+	return ok
+}
+
+func boundedFields(t *testing.T, err error) map[string]string {
+	t.Helper()
+	done := make(chan []slog.Attr, 1)
+	go func() { done <- ErrorLogAttrs(err) }()
+	select {
+	case attrs := <-done:
+		return diagnosticFields(t, attrs)
+	case <-time.After(5 * time.Second):
+		t.Fatal("error inspection did not return")
+		return nil
+	}
+}
+
+func TestErrorLogAttrsBoundsCyclicErrors(t *testing.T) {
+	cycle := &cyclicError{}
+	got := boundedFields(t, cycle)
+	if got["error_chain"] != strings.Repeat("*telemetry.cyclicError -> ", 8)+"[truncated]" || len(got) != 2 {
+		t.Fatalf("self-referential error: %v", got)
+	}
+	got = boundedFields(t, errors.Join(context.DeadlineExceeded, cycle))
+	if got["error_class"] != "timeout" || got["sqlstate"] != "" {
+		t.Fatalf("joined cycle after an early match: %v", got)
+	}
+	got = boundedFields(t, fmt.Errorf("hidden: %w", customIsAsError{}))
+	if got["error_class"] != "cancelled" || got["sqlstate"] != "40001" {
+		t.Fatalf("custom Is and As methods were not honored: %v", got)
+	}
+}
+
+const panicArgumentSentinel uint64 = 0x5eed1234abcd
 
 //go:noinline
 func spillPanicArgument() {}

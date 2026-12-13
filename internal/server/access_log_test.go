@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -279,6 +280,30 @@ func TestAccessLogFilterPanicStack(t *testing.T) {
 		entry["error_chain"] != "*errors.errorString" || !strings.Contains(stack, "panicAccessLogHandler") ||
 		strings.Contains(output.String(), "hidden-panic-message") || strings.Contains(response.Body.String(), "hidden-panic-message") {
 		t.Fatalf("unexpected panic diagnostics: HTTP %d, %s / %s", response.Code, response.Body, &output)
+	}
+}
+
+func TestAccessLogFilterPanicWithCyclicError(t *testing.T) {
+	var output bytes.Buffer
+	cycle := &url.Error{Op: "hidden-op", URL: "hidden-url"}
+	cycle.Err = cycle
+	target := AccessLogFilter(slog.New(slog.NewJSONHandler(&output, nil)))(http.HandlerFunc(
+		func(http.ResponseWriter, *http.Request) { panic(cycle) }))
+	response := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		target.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("panic recovery did not finish for a cyclic error")
+	}
+	entry := decodeSingleAccessLog(t, &output)
+	if response.Code != http.StatusInternalServerError || entry["panic_type"] != "*url.Error" ||
+		!strings.HasSuffix(entry["error_chain"].(string), "[truncated]") || strings.Contains(output.String(), "hidden-") {
+		t.Fatalf("cyclic panic value was mishandled: HTTP %d, %s", response.Code, &output)
 	}
 }
 
