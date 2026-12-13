@@ -4,6 +4,8 @@ Go backend engine, PostgreSQL baseline schema, OpenAPI contract (`api/openapi.ya
 
 ## Go layout
 
+Read the [development guidelines](AGENTS.md) for layer boundaries, domain ownership, infrastructure references and change-specific checks.
+
 The Go module is `github.com/AsterLabsHQ/aster-server`. It follows the
 [Kratos layout](https://github.com/go-kratos/kratos-layout) and uses Google Wire
 for compile-time dependency injection. [OpenAPI](api/openapi.yaml) defines the HTTP contract.

@@ -608,7 +608,7 @@ RESET ROLE;
 function Run-DocsCheck {
     $docsDir = Join-Path $RepoRoot 'docs'
     $docFiles = @(Get-ChildItem -Path $docsDir -Recurse -Filter '*.md')
-    foreach ($name in @('README.md', 'CONTRIBUTING.md')) {
+    foreach ($name in @('README.md', 'CONTRIBUTING.md', 'AGENTS.md')) {
         $path = Join-Path $RepoRoot $name
         if (Test-Path -LiteralPath $path -PathType Leaf) {
             $docFiles += Get-Item -LiteralPath $path

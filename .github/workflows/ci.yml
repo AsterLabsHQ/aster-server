@@ -44,6 +44,7 @@ jobs:
           filters: |
             docs:
               - 'docs/**'
+              - 'AGENTS.md'
               - 'README.md'
               - 'CONTRIBUTING.md'
               - '.gitattributes'
