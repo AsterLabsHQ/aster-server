@@ -22,7 +22,12 @@ type CatalogEntry struct {
 	WWWAuthenticate string
 	ConcealedDenial bool
 	HasDetails      bool
-	Summary         string
+	// PublicServerError reports whether this 5xx error code and its message
+	// may be returned verbatim to clients instead of being masked as 500 internal.
+	// Details are forwarded only when HasDetails is also true; otherwise MapHTTP
+	// strips Details to nil.
+	PublicServerError bool
+	Summary           string
 }
 
 var catalogEntries = []CatalogEntry{
@@ -70,10 +75,11 @@ var catalogEntries = []CatalogEntry{
 	{Code: errs.CodeBodyTooLarge, Status: http.StatusRequestEntityTooLarge, Summary: "Request body exceeds the operation byte limit"},
 	{Code: errs.CodeUnsupportedMediaType, Status: http.StatusUnsupportedMediaType, Summary: "Request Content-Type is not supported by the operation"},
 
-	// 5xx Lifecycle and masked internal errors
+	// 5xx Lifecycle, public server errors, and masked internal errors
 	{Code: errs.CodeInternal, Status: http.StatusInternalServerError, Summary: "Unexpected server failure masked from clients"},
 	{Code: errs.CodeCancelled, Status: http.StatusServiceUnavailable, Summary: "Request context was cancelled before completion"},
 	{Code: errs.CodeTimeout, Status: http.StatusGatewayTimeout, Summary: "Request exceeded its server deadline"},
+	{Code: errs.CodeSearchTimeout, Status: http.StatusServiceUnavailable, PublicServerError: true, Summary: "Global search or suggestion query exceeded its server deadline"},
 }
 
 var catalogIndex = func() map[string]CatalogEntry {

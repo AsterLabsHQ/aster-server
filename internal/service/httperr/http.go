@@ -41,18 +41,39 @@ func (r HTTPResponse) Body(requestID string) ResponseBody {
 
 // MapHTTP converts any Go error into the frozen E6 HTTP representation.
 //
-// Only *Error values with a 4xx HTTP status are exposed directly to clients;
-// 5xx or unclassified errors are always masked as 500 internal (Internal: true)
+// *errs.Error values with a 4xx HTTP status are exposed directly to clients.
+// A 5xx *errs.Error is exposed directly (with Internal: false) only when its
+// code is registered in the catalog with PublicServerError: true and its status
+// matches the registered catalog status; Details is forwarded only when the
+// catalog entry also declares HasDetails: true. All other 5xx or unclassified
+// errors are masked as 500 internal (Internal: true) — except
+// context.DeadlineExceeded (504 timeout) and context.Canceled (503 cancelled) —
 // so internal details and wrapped causes never leak across the HTTP boundary.
 func MapHTTP(err error) HTTPResponse {
-	if public, ok := errs.As(err); ok && public.Status >= http.StatusBadRequest && public.Status < http.StatusInternalServerError {
-		wwwAuth := wwwAuthenticateFor(public.Status, public.Code)
-		return HTTPResponse{
-			Status:          public.Status,
-			Code:            public.Code,
-			Message:         public.Message,
-			Details:         public.Details,
-			WWWAuthenticate: wwwAuth,
+	if public, ok := errs.As(err); ok {
+		if public.Status >= http.StatusBadRequest && public.Status < http.StatusInternalServerError {
+			wwwAuth := wwwAuthenticateFor(public.Status, public.Code)
+			return HTTPResponse{
+				Status:          public.Status,
+				Code:            public.Code,
+				Message:         public.Message,
+				Details:         public.Details,
+				WWWAuthenticate: wwwAuth,
+			}
+		}
+		if public.Status >= http.StatusInternalServerError && public.Status < 600 {
+			if entry, found := Lookup(public.Code); found && entry.PublicServerError && entry.Status == public.Status {
+				var details any
+				if entry.HasDetails {
+					details = public.Details
+				}
+				return HTTPResponse{
+					Status:  public.Status,
+					Code:    public.Code,
+					Message: public.Message,
+					Details: details,
+				}
+			}
 		}
 	}
 	switch {
