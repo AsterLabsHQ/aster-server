@@ -75,7 +75,10 @@ func TestSearchWriteCostOnPostgres(t *testing.T) {
 	definitions := newDefinitionTestService(db, nil)
 	workItems := newWorkItemTestService(db)
 	actor := testworld.Actor{TenantID: platformschema.DemoTenantID, MemberID: platformschema.DemoMemberID}
-	project, err := createDefinedProject(ctx, definitions, definitionActorForAPITest(t, actor), configmodel.CreateProjectInput{Name: "搜索索引写入计时"}, configmodel.ProjectDefinition{
+	owner := definitionActorForAPITest(t, actor)
+	space, err := definitions.CreateSpace(ctx, owner, "搜索写入基准空间")
+	must(t, err)
+	project, err := createDefinedProject(ctx, definitions, owner, configmodel.CreateProjectInput{Name: "搜索索引写入计时", SpaceID: space.ID}, configmodel.ProjectDefinition{
 		Types: []configmodel.ProjectWorkItemType{{
 			ID: "bench_item", Key: "bench_item", Name: "测试工作项",
 			FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "notes"}},
@@ -118,7 +121,10 @@ func TestSearchUpdateWriteCostOnPostgres(t *testing.T) {
 	definitions := newDefinitionTestService(db, nil)
 	workItems := newWorkItemTestService(db)
 	actor := testworld.Actor{TenantID: platformschema.DemoTenantID, MemberID: platformschema.DemoMemberID}
-	project, err := createDefinedProject(ctx, definitions, definitionActorForAPITest(t, actor), configmodel.CreateProjectInput{Name: "搜索索引更新写入计时"}, configmodel.ProjectDefinition{
+	owner := definitionActorForAPITest(t, actor)
+	space, err := definitions.CreateSpace(ctx, owner, "搜索更新基准空间")
+	must(t, err)
+	project, err := createDefinedProject(ctx, definitions, owner, configmodel.CreateProjectInput{Name: "搜索索引更新写入计时", SpaceID: space.ID}, configmodel.ProjectDefinition{
 		Types: []configmodel.ProjectWorkItemType{{
 			ID: "bench_item", Key: "bench_item", Name: "测试工作项",
 			FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "notes"}, {FieldID: "priority"}},

@@ -111,13 +111,14 @@ func TestWebhookArchiveRecoveryFixture(t *testing.T) {
 	}
 	assertWebhookArchiveSeedState(t, ctx, db, fixture)
 	if mode == "source" {
+		settled := resumeWebhookArchiveQueue(t, ctx, db, platform, fixture, key)
 		job := leaseWebhookArchiveJob(t, ctx, platform, fixture, fixture.UnqueuedRecordID, 1)
 		if job.Event.ID != fixture.UnqueuedEventID {
 			t.Fatal("source leased a different event after the archive snapshot")
 		}
 		witness := webhookArchiveWitness{Message: webhookArchiveMessageFor(t, job), SecretDigest: fixture.SecretDigest}
 		sendWebhookArchiveJob(t, ctx, platform, key, job, witness.Message, witness.SecretDigest, http.StatusNoContent, 0)
-		assertWebhookArchiveExtraDelivery(t, ctx, db, fixture, witness.Message)
+		assertWebhookArchiveExtraDelivery(t, ctx, db, fixture, settled, witness.Message)
 		writeWebhookArchiveJSON(t, path+".source", witness)
 		fmt.Println("WEBHOOK_RECOVERY_SOURCE_OK")
 		return
@@ -243,23 +244,22 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platform 
 	return fixture
 }
 
-func restoreWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platform *openplatform.Service,
-	fixture webhookArchiveFixture, witness webhookArchiveWitness, key []byte,
-) {
+// Only one delivery may be in flight per subscription. Both sides of the
+// snapshot must drain the leased third event before dispatching the fourth.
+func resumeWebhookArchiveQueue(t *testing.T, ctx context.Context, db *sql.DB, platform *openplatform.Service,
+	fixture webhookArchiveFixture, key []byte,
+) archiveWebhookQueueRow {
 	t.Helper()
-	unqueued := leaseWebhookArchiveJob(t, ctx, platform, fixture, fixture.UnqueuedRecordID, 1)
-	sendWebhookArchiveJob(t, ctx, platform, key, unqueued, witness.Message, witness.SecretDigest, http.StatusNoContent, 0)
-	assertWebhookArchiveExtraDelivery(t, ctx, db, fixture, witness.Message)
+	// The poll enqueues the committed event, but the active lease blocks its claim.
 	assertWebhookArchiveIdle(t, ctx, platform)
+	rows := readWebhookArchiveQueue(t, ctx, db, fixture)
+	assertWebhookArchiveQueuedStates(t, rows, []string{"delivered", "retrying", "leased", "pending"}, []int{1, 1, 1, 0})
+	if !reflect.DeepEqual(rows[:3], fixture.Queue) || rows[3].EventID != fixture.UnqueuedEventID ||
+		rows[3].Position != fixture.UnqueuedOutboxPosition || webhookArchiveProgress(t, ctx, db, fixture) != fixture.UnqueuedSequence {
+		t.Fatal("enqueue changed archived receipts or failed to record the fourth event")
+	}
 
-	retry, leased := fixture.Messages[1], fixture.Messages[2]
-	archiveExecOne(t, ctx, db, `UPDATE event_webhook_deliveries SET next_attempt_at=statement_timestamp()-interval '1 second'
-		WHERE (tenant_id,subscription_id,id,status)=($1,$2,$3,'retrying') AND deadline_at > statement_timestamp()`,
-		fixture.TenantID, fixture.SubscriptionID, retry.ID)
-	retryJob := leaseWebhookArchiveJob(t, ctx, platform, fixture, retry.RecordID, 2)
-	sendWebhookArchiveJob(t, ctx, platform, key, retryJob, retry, fixture.SecretDigest, http.StatusNoContent, 0)
-	assertWebhookArchiveIdle(t, ctx, platform)
-
+	leased := fixture.Messages[2]
 	oldLeaseToken := fixture.Queue[2].LeaseToken
 	archiveExecOne(t, ctx, db, `UPDATE event_webhook_deliveries SET lease_expires_at=statement_timestamp()-interval '1 second'
 		WHERE (tenant_id,subscription_id,id,status,lease_token)=($1,$2,$3,'leased',$4) AND deadline_at > statement_timestamp()`,
@@ -277,7 +277,33 @@ func restoreWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platfo
 		t.Fatal("a stale pre-backup acknowledgment settled the new lease")
 	}
 	sendWebhookArchiveJob(t, ctx, platform, key, leaseJob, leased, fixture.SecretDigest, http.StatusNoContent, 0)
+	after := readWebhookArchiveQueue(t, ctx, db, fixture)
+	assertWebhookArchiveQueuedStates(t, after, []string{"delivered", "retrying", "delivered", "pending"}, []int{1, 1, 2, 0})
+	if !reflect.DeepEqual(rows[:2], after[:2]) || !reflect.DeepEqual(rows[3], after[3]) ||
+		after[2].ID != leased.ID || after[2].EventID != leased.EventID || after[2].LastStatus != http.StatusNoContent {
+		t.Fatal("lease recovery changed another delivery or failed to settle the original event")
+	}
+	return after[2]
+}
+
+func restoreWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platform *openplatform.Service,
+	fixture webhookArchiveFixture, witness webhookArchiveWitness, key []byte,
+) {
+	t.Helper()
+	settled := resumeWebhookArchiveQueue(t, ctx, db, platform, fixture, key)
+	unqueued := leaseWebhookArchiveJob(t, ctx, platform, fixture, fixture.UnqueuedRecordID, 1)
+	sendWebhookArchiveJob(t, ctx, platform, key, unqueued, witness.Message, witness.SecretDigest, http.StatusNoContent, 0)
+	assertWebhookArchiveExtraDelivery(t, ctx, db, fixture, settled, witness.Message)
 	assertWebhookArchiveIdle(t, ctx, platform)
+
+	retry := fixture.Messages[1]
+	archiveExecOne(t, ctx, db, `UPDATE event_webhook_deliveries SET next_attempt_at=statement_timestamp()-interval '1 second'
+		WHERE (tenant_id,subscription_id,id,status)=($1,$2,$3,'retrying') AND deadline_at > statement_timestamp()`,
+		fixture.TenantID, fixture.SubscriptionID, retry.ID)
+	retryJob := leaseWebhookArchiveJob(t, ctx, platform, fixture, retry.RecordID, 2)
+	sendWebhookArchiveJob(t, ctx, platform, key, retryJob, retry, fixture.SecretDigest, http.StatusNoContent, 0)
+	assertWebhookArchiveIdle(t, ctx, platform)
+
 	restored := readWebhookArchiveQueue(t, ctx, db, fixture)
 	assertWebhookArchiveQueuedStates(t, restored, []string{"delivered", "delivered", "delivered", "delivered"}, []int{1, 2, 2, 1})
 	if !reflect.DeepEqual(restored[0], fixture.Queue[0]) {
@@ -363,7 +389,7 @@ func assertWebhookArchiveIdle(t *testing.T, ctx context.Context, platform *openp
 	job, err := platform.LeaseWebhookDelivery(ctx)
 	archiveMust(t, err)
 	if job != nil {
-		t.Fatal("worker re-leased a completed or not-yet-due delivery")
+		t.Fatal("worker leased a blocked, completed or not-yet-due delivery")
 	}
 }
 
@@ -374,11 +400,11 @@ func assertWebhookArchiveSeedState(t *testing.T, ctx context.Context, db *sql.DB
 	}
 }
 
-func assertWebhookArchiveExtraDelivery(t *testing.T, ctx context.Context, db *sql.DB, fixture webhookArchiveFixture, latest archiveWebhookMessage) {
+func assertWebhookArchiveExtraDelivery(t *testing.T, ctx context.Context, db *sql.DB, fixture webhookArchiveFixture, settled archiveWebhookQueueRow, latest archiveWebhookMessage) {
 	t.Helper()
 	rows := readWebhookArchiveQueue(t, ctx, db, fixture)
-	assertWebhookArchiveQueuedStates(t, rows, []string{"delivered", "retrying", "leased", "delivered"}, []int{1, 1, 1, 1})
-	if !reflect.DeepEqual(rows[:3], fixture.Queue) || rows[3].ID != latest.ID || rows[3].EventID != latest.EventID ||
+	assertWebhookArchiveQueuedStates(t, rows, []string{"delivered", "retrying", "delivered", "delivered"}, []int{1, 1, 2, 1})
+	if !reflect.DeepEqual(rows[:2], fixture.Queue[:2]) || !reflect.DeepEqual(rows[2], settled) || rows[3].ID != latest.ID || rows[3].EventID != latest.EventID ||
 		rows[3].LastStatus != http.StatusNoContent || rows[3].Position != fixture.UnqueuedOutboxPosition ||
 		webhookArchiveProgress(t, ctx, db, fixture) != fixture.UnqueuedSequence {
 		t.Fatal("processing the fourth event changed existing deliveries or failed to persist its receipt")
