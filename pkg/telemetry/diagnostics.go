@@ -76,7 +76,8 @@ const (
 
 // errorTree inspects an error once within a fixed node budget. Recovery paths
 // may receive errors that no caller has inspected yet, and errors.Is or
-// errors.As would never return on a cyclic Unwrap.
+// errors.As would never return on a cyclic Unwrap. A cycle spends the whole
+// budget, so branches after it go uninspected; the result is then truncated.
 type errorTree struct {
 	types              []string
 	hidden             bool
@@ -172,8 +173,15 @@ func formatStack(pcs []uintptr, maxFrames, maxBytes int) string {
 	for count := 0; ; count++ {
 		frame, more := frames.Next()
 		entry := fmt.Sprintf("%s\n\t%s:%d\n", frame.Function, frame.File, frame.Line)
-		if count == maxFrames || stack.Len()+len(entry)+len(marker) > maxBytes {
-			stack.WriteString(marker)
+		// Room for the marker is kept only while more frames may follow.
+		room := maxBytes - stack.Len()
+		if more {
+			room -= len(marker)
+		}
+		if count == maxFrames || len(entry) > room {
+			if stack.Len()+len(marker) <= maxBytes {
+				stack.WriteString(marker)
+			}
 			break
 		}
 		stack.WriteString(entry)

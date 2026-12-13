@@ -12,6 +12,9 @@ import (
 
 	"github.com/go-kratos/kratos/v3/log"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/twmb/franz-go/pkg/kerr"
+
+	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 )
 
 func TestKratosLoggerIncludesContextAndRedactsCredentials(t *testing.T) {
@@ -50,6 +53,8 @@ func TestLogProcessFailureRedactsCause(t *testing.T) {
 		{errors.New("hidden-message"), "unexpected"},
 		{context.DeadlineExceeded, "timeout"},
 		{context.Canceled, "cancelled"},
+		{schema.RuntimeSchemaBehind, "runtime_schema_not_ready"},
+		{kerr.UnknownTopicOrPartition, "kafka"},
 	} {
 		output.Reset()
 		logProcessFailure(processFailure{operation: "migrate", cause: fmt.Errorf("hidden-wrapper: %w", trial.cause)})
@@ -63,6 +68,10 @@ func TestLogProcessFailureRedactsCause(t *testing.T) {
 		}
 		if trial.code == "postgres" && (entry["sqlstate"] != "23505" || strings.Count(output.String(), `"sqlstate"`) != 1) {
 			t.Fatalf("expected one SQLSTATE: %s", &output)
+		}
+		if trial.code == "runtime_schema_not_ready" && entry["reason"] != "behind" ||
+			trial.code == "kafka" && entry["kafka_error_code"] != float64(kerr.UnknownTopicOrPartition.Code) {
+			t.Fatalf("classified failure lost its own fields: %s", &output)
 		}
 		if (trial.code == "timeout" || trial.code == "cancelled") && entry["error_class"] != trial.code {
 			t.Fatalf("classified failure lost its diagnostics: %s", &output)

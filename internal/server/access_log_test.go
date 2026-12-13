@@ -302,8 +302,22 @@ func TestAccessLogFilterPanicWithCyclicError(t *testing.T) {
 	}
 	entry := decodeSingleAccessLog(t, &output)
 	if response.Code != http.StatusInternalServerError || entry["panic_type"] != "*url.Error" ||
-		!strings.HasSuffix(entry["error_chain"].(string), "[truncated]") || strings.Contains(output.String(), "hidden-") {
+		!strings.HasSuffix(fmt.Sprint(entry["error_chain"]), "[truncated]") || strings.Contains(output.String(), "hidden-") {
 		t.Fatalf("cyclic panic value was mishandled: HTTP %d, %s", response.Code, &output)
+	}
+}
+
+func TestLogRequestFailureWithoutAccessLog(t *testing.T) {
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	var output bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	cause := fmt.Errorf("hidden-wrapper: %w", &pgconn.PgError{Code: "23505", Message: "hidden-driver-message"})
+	logRequestFailure(context.Background(), "request failed", "request-test", cause)
+	entry := decodeSingleAccessLog(t, &output)
+	if entry["level"] != "ERROR" || entry["msg"] != "request failed" || entry["request_id"] != "request-test" ||
+		entry["error_type"] != "*fmt.wrapError" || entry["sqlstate"] != "23505" || strings.Contains(output.String(), "hidden-") {
+		t.Fatalf("unexpected fallback failure log: %s", &output)
 	}
 }
 
@@ -355,6 +369,10 @@ func TestAccessLogFilterPanicRedaction(t *testing.T) {
 			entry := decodeSingleAccessLog(t, &output)
 			if trial.explicitAbort && (entry["stack"] != nil || entry["panic_type"] != nil) {
 				t.Fatalf("explicit abort logged as panic: %v", entry)
+			}
+			if stack, _ := entry["stack"].(string); !trial.explicitAbort && (entry["level"] != "ERROR" ||
+				entry["error_type"] != "panic" || entry["panic_type"] != "map[string]string" || stack == "") {
+				t.Fatalf("panic lost its diagnostics: %v", entry)
 			}
 			if entry["status"] != float64(trial.status) || entry["error_code"] != trial.code ||
 				strings.Contains(output.String(), "sensitive-") || strings.Contains(response.Body.String(), "sensitive-") {

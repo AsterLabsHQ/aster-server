@@ -60,6 +60,29 @@ func TestErrorLogAttrsChainLimit(t *testing.T) {
 	if got["error_chain"] != strings.Repeat("*fmt.wrapError -> ", 8)+"[truncated]" || got["sqlstate"] != "23505" {
 		t.Fatalf("chain truncation lost diagnostics: %v", got)
 	}
+	// The walk budget covers 32 nodes: a PgError at node 32 is found, at 33 it is not.
+	err = &pgconn.PgError{Code: "23505"}
+	for range 31 {
+		err = fmt.Errorf("wrapped: %w", err)
+	}
+	if got = diagnosticFields(t, ErrorLogAttrs(err)); got["sqlstate"] != "23505" {
+		t.Fatalf("node 32 was not inspected: %v", got)
+	}
+	if got = diagnosticFields(t, ErrorLogAttrs(fmt.Errorf("outer: %w", err))); got["sqlstate"] != "" {
+		t.Fatalf("node 33 was inspected: %v", got)
+	}
+}
+
+func TestErrorLogAttrsJoinedBranches(t *testing.T) {
+	got := diagnosticFields(t, ErrorLogAttrs(errors.Join(
+		&pgconn.PgError{Code: "23505"}, errors.New("hidden-other"), &pgconn.PgError{Code: "40001"})))
+	if got["sqlstate"] != "23505" {
+		t.Fatalf("the first PgError was not kept: %v", got)
+	}
+	got = diagnosticFields(t, ErrorLogAttrs(errors.Join(context.Canceled, context.DeadlineExceeded)))
+	if got["error_class"] != "timeout" {
+		t.Fatalf("timeout should win over cancellation: %v", got)
+	}
 }
 
 func TestErrorLogAttrsPostgres(t *testing.T) {
@@ -81,8 +104,9 @@ func TestErrorLogAttrsPostgres(t *testing.T) {
 
 func TestPanicLogAttrs(t *testing.T) {
 	got := diagnosticFields(t, PanicLogAttrs("hidden-panic"))
-	if got["panic_type"] != "string" || !strings.Contains(got["stack"], "TestPanicLogAttrs") || len(got) != 2 {
-		t.Fatalf("unexpected panic diagnostics: %v", got)
+	if got["panic_type"] != "string" || len(got) != 2 ||
+		!strings.HasPrefix(got["stack"], "github.com/AsterLabsHQ/aster-server/pkg/telemetry.TestPanicLogAttrs\n") {
+		t.Fatalf("the stack should start at the caller of PanicLogAttrs: %v", got)
 	}
 	got = diagnosticFields(t, PanicLogAttrs(fmt.Errorf("hidden-panic: %w", context.Canceled)))
 	if got["panic_type"] != "*fmt.wrapError" || got["error_chain"] != "*fmt.wrapError -> *errors.errorString" ||
@@ -174,12 +198,37 @@ func TestPanicStackLimits(t *testing.T) {
 	if stack := formatStack(pcs, 1, 1<<20); strings.Count(stack, "\n\t") != 1 || !strings.HasSuffix(stack, "[truncated]\n") {
 		t.Fatalf("frame limit was not applied:\n%s", stack)
 	}
-	if stack := formatStack(pcs, len(pcs)+8, 40); len(stack) > 40 || !strings.HasSuffix(stack, "[truncated]\n") {
-		t.Fatalf("byte limit was not applied: %q", stack)
+	const marker = "[truncated]\n"
+	frame := strings.TrimSuffix(formatStack(pcs, 1, 1<<20), marker)
+	for _, trial := range []struct {
+		pcs      []uintptr
+		maxBytes int
+		want     string
+	}{
+		{pcs[:1], len(frame), frame},
+		{pcs, len(frame) + len(marker), frame + marker},
+		{pcs, len(frame) + len(marker) - 1, marker},
+		{pcs, len(marker) - 1, ""},
+	} {
+		if stack := formatStack(trial.pcs, len(pcs)+8, trial.maxBytes); stack != trial.want {
+			t.Fatalf("byte limit %d: got %q, want %q", trial.maxBytes, stack, trial.want)
+		}
 	}
 	if formatStack(nil, 1, 1) != "" {
 		t.Fatal("an empty stack should stay empty")
 	}
+	stack := diagnosticFields(t, deepPanicAttrs(panicStackFrames+8))["stack"]
+	if strings.Count(stack, "\n\t") != panicStackFrames || !strings.HasSuffix(stack, marker) {
+		t.Fatalf("a deep panic stack kept %d frames", strings.Count(stack, "\n\t"))
+	}
+}
+
+//go:noinline
+func deepPanicAttrs(depth int) []slog.Attr {
+	if depth == 0 {
+		return PanicLogAttrs("hidden-deep")
+	}
+	return deepPanicAttrs(depth - 1)
 }
 
 func TestDiagnosticsSurviveFaultyErrors(t *testing.T) {
