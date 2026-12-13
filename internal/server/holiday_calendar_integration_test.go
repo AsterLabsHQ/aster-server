@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -32,6 +33,7 @@ import (
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
 
 func openEmptyHolidayTestDB(t *testing.T, ctx context.Context) *sql.DB {
@@ -473,4 +475,257 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 	if after.Schedule == nil || after.Schedule.StartDate != "2026-09-29" || after.Schedule.DueDate != "2026-10-10" {
 		t.Fatalf("existing schedule changed after holiday update: %+v", after.Schedule)
 	}
+}
+
+func TestPlanPreviewRegionalHolidaysOnPostgres(t *testing.T) {
+	w := newAuthzWorkItemWorld(t)
+	draft := w.http.definitionDraft(w.owner, w.project.ID)
+	def := draft.read().Configuration
+	def.Types[0].Baseline = &configmodel.ProjectWorkItemBaselinePolicy{Enabled: true}
+	draft.publish(draft.save(def))
+	peer := w
+	peer.project = authzWorldResult(createDefinedProject(w.ctx, w.definitions, w.adminActor,
+		configmodel.CreateProjectInput{Name: "下游排期", SpaceID: w.project.SpaceID}, def)).require(t)
+	const region = "ZZ"
+	authzWorldResult(w.planning.UpdateTenantWorkCalendar(w.ctx, identityTestSubject(t, w.admin), "holiday-preview",
+		planningbiz.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4, 5}, HolidayRegion: region})).require(t)
+
+	// Only the platform session check is stubbed. Deletion uses the real transaction and cascade.
+	calendars := planning.NewHolidayCalendarService(platformdb.NewTxManager(w.db),
+		func(context.Context, *sql.Tx, string) (uuid.UUID, error) { return uuid.Nil, nil })
+	session := planningbiz.NewCalendarSession("holiday-test")
+	for _, entry := range []struct{ name, staleCode string }{
+		{"ApplyRecordPlanSchedule", "stale_record_plan_schedule_preview"},
+		{"PublishRecordPlanDraft", "stale_record_plan_draft_preview"},
+		{"ApplyCrossProjectPlanSchedule", "stale_cross_project_plan_schedule_preview"},
+	} {
+		for _, scenario := range []struct {
+			name  string
+			stale bool
+		}{
+			{"ChangeWorkingDay", true},
+			{"AddMissingYear", true},
+			{"DeleteYear", true},
+			{"ApplyBeforeReplacement", false},
+			{"RenameHoliday", false},
+		} {
+			t.Run(entry.name+"/"+scenario.name, func(t *testing.T) {
+				w, peer := w, peer
+				w.http.t, peer.http.t = t, t
+				replace := func(days ...planningbiz.HolidayCalendarDay) {
+					t.Helper()
+					authzWorldResult(calendars.OperatorImportHolidayCalendar(w.ctx, region, 2026,
+						planningbiz.ReplaceHolidayCalendarInput{Days: days})).require(t)
+				}
+				checkStoredDay := func(want planningbiz.HolidayCalendarDay) {
+					t.Helper()
+					got := authzWorldResult(calendars.HolidayCalendar(w.ctx, identityTestSubject(t, w.admin), region, 2026)).require(t)
+					if len(got.Days) != 1 || got.Days[0] != want {
+						t.Fatalf("stored holidays for %s in 2026 = %+v, want only %+v", region, got.Days, want)
+					}
+				}
+				remove := func() {
+					t.Helper()
+					must(t, calendars.DeleteHolidayCalendar(w.ctx, session, region, 2026))
+				}
+				// Empty years isolate the presence of the year from any change to its dates.
+				day := planningbiz.HolidayCalendarDay{Date: "2026-06-09", Working: false, Name: "休息日"}
+				want := "2026-06-10"
+				switch scenario.name {
+				case "AddMissingYear", "DeleteYear":
+					replace()
+					if scenario.name == "AddMissingYear" {
+						remove()
+					}
+					want = day.Date
+				default:
+					replace(day)
+				}
+				preview := previewHolidaySchedule(t, w, peer, entry.name, want)
+				switch scenario.name {
+				case "ChangeWorkingDay":
+					day.Working = true
+					replace(day)
+				case "DeleteYear":
+					remove()
+				case "RenameHoliday":
+					day.Name = "更名后的休息日"
+					replace(day)
+					checkStoredDay(day)
+				}
+				if scenario.stale {
+					before := holidayScheduleWrites(t, w)
+					if scenario.name == "AddMissingYear" {
+						applyWhileAddingHolidayYear(t, w, region, preview, entry.staleCode)
+					} else {
+						w.http.expectProblem(http.MethodPost, preview.path, w.owner, preview.body, http.StatusConflict, entry.staleCode)
+					}
+					after := holidayScheduleWrites(t, w)
+					for table, previous := range before {
+						if !bytes.Equal(after[table], previous) {
+							t.Errorf("rejected application changed %s: before %s, after %s", table, previous, after[table])
+						}
+					}
+					return
+				}
+				w.http.request(http.MethodPost, preview.path, w.owner, preview.body, http.StatusOK)
+				checkPublished := func() {
+					t.Helper()
+					for _, task := range preview.tasks {
+						got := authzWorldResult(w.workItems.Record(w.ctx, workItemActorForAPITest(t, w.admin), task.projectID, task.id)).require(t)
+						if got.Schedule == nil || got.Schedule.StartDate != task.date || got.Schedule.DueDate != task.date {
+							t.Fatalf("published task %s has schedule %+v, want preview date %s", task.id, got.Schedule, task.date)
+						}
+					}
+				}
+				checkPublished()
+				if scenario.name == "ApplyBeforeReplacement" {
+					day.Working = true
+					replace(day)
+					checkStoredDay(day)
+					checkPublished()
+				}
+			})
+		}
+	}
+}
+
+type holidaySchedulePreview struct {
+	path  string
+	body  map[string]any
+	tasks []holidayScheduleTask
+}
+
+type holidayScheduleTask struct{ projectID, id, date string }
+
+// A one-day predecessor starts on Monday. The calendar determines whether its
+// finish-to-start successor lands on Tuesday or Wednesday, including in the draft.
+func previewHolidaySchedule(t *testing.T, w, peer authzWorkItemWorld, entry, wantSuccessor string) holidaySchedulePreview {
+	t.Helper()
+	const anchor = "2026-06-08"
+	root := w.ticket(t.Name(), "", "1", false)
+	target, targetRoot := w, root
+	if entry == "ApplyCrossProjectPlanSchedule" {
+		target, targetRoot = peer, peer.ticket(t.Name(), "", "1", false)
+	}
+	first := createGanttTask(t, w, w.project.ID, root.ID, "public-plan-task", "前置", "2026-06-01", "2026-06-01")
+	next := createGanttTask(t, target, target.project.ID, targetRoot.ID, "public-plan-task", "后续", "2026-06-02", "2026-06-02")
+	actor := planningActorForAPITest(t, w.admin)
+	proof := authzWorldResult(w.planning.RecordPlanActivityRevision(w.ctx, actor, target.project.ID, targetRoot.ID, "record:"+next.ID)).require(t)
+	linked := true
+	if entry == "ApplyCrossProjectPlanSchedule" {
+		authzWorldResult(w.planning.UpdateCrossProjectPlanDependency(w.ctx, actor, target.project.ID, targetRoot.ID,
+			planningbiz.UpdateCrossProjectPlanDependencyInput{
+				Revision: proof.Revision, TargetID: "record:" + next.ID, Kind: "finish_to_start", ScheduleLinked: &linked,
+				Predecessor: planning.CrossProjectPlanEndpoint{ProjectID: w.project.ID, RootRecordID: root.ID, ActivityID: "record:" + first.ID},
+			})).require(t)
+	} else {
+		authzWorldResult(w.planning.UpdateRecordPlanTaskDependencies(w.ctx, actor, w.project.ID, root.ID, next.ID,
+			planningbiz.UpdateRecordPlanTaskDependenciesInput{Revision: proof.Revision, Set: []planningbiz.TaskDependency{{
+				PredecessorID: first.ID, Kind: "finish_to_start", ScheduleLinked: &linked,
+			}}})).require(t)
+	}
+
+	plan := "/open/v1/projects/" + w.project.ID + "/records/" + root.ID + "/plan"
+	path, apply := plan+"/schedule", ":apply"
+	body := map[string]any{"direction": "forward", "anchorDate": anchor}
+	switch entry {
+	case "PublishRecordPlanDraft":
+		path, apply = plan+"/draft", ":publish"
+		draft := configurationHTTPDecode[planningbiz.RecordPlanDraft](w.http, http.MethodGet, path, w.owner, nil, http.StatusOK)
+		saved := configurationHTTPDecode[planningbiz.RecordPlanDraft](w.http, http.MethodPatch, path, w.owner,
+			planningbiz.SaveRecordPlanDraftInput{Revision: draft.Revision, Changes: []planningbiz.RecordPlanDraftEdit{{
+				RowID: "record:" + first.ID, Dates: &planningbiz.RecordPlanDraftDates{StartDate: anchor, DueDate: anchor},
+			}}}, http.StatusOK)
+		body = map[string]any{"direction": "forward", "revision": saved.Revision}
+	case "ApplyCrossProjectPlanSchedule":
+		path = "/open/v1/cross-project-plan-schedules"
+		body["plans"] = []planning.CrossProjectPlanReference{
+			{ProjectID: w.project.ID, RecordID: root.ID}, {ProjectID: target.project.ID, RecordID: targetRoot.ID},
+		}
+	}
+	preview := configurationHTTPDecode[struct {
+		PreviewHash string
+		Items       []planning.RecordPlanScheduleItem
+		Plans       []struct {
+			Items []planning.RecordPlanScheduleItem
+		}
+	}](w.http, http.MethodPost, path+":preview", w.owner, body, http.StatusOK)
+	for _, plan := range preview.Plans {
+		preview.Items = append(preview.Items, plan.Items...)
+	}
+	tasks := []holidayScheduleTask{{w.project.ID, first.ID, anchor}, {target.project.ID, next.ID, wantSuccessor}}
+	for _, expected := range tasks {
+		i := slices.IndexFunc(preview.Items, func(item planning.RecordPlanScheduleItem) bool { return item.RowID == "record:"+expected.id })
+		if i < 0 || !preview.Items[i].Changed || preview.Items[i].Schedule.StartDate != expected.date || preview.Items[i].Schedule.DueDate != expected.date {
+			t.Fatalf("want task %s moved to %s, got %+v", expected.id, expected.date, preview.Items)
+		}
+	}
+	body["previewHash"] = preview.PreviewHash
+	if entry == "PublishRecordPlanDraft" {
+		body["createBaseline"] = planningbiz.CreateRecordPlanBaselineInput{Name: "发布基线"}
+	}
+	return holidaySchedulePreview{path + apply, body, tasks}
+}
+
+func applyWhileAddingHolidayYear(t *testing.T, w authzWorkItemWorld, region string, preview holidaySchedulePreview, staleCode string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	// SHARE permits calendar reads but stalls the writer's INSERT after its region lock.
+	tx := authzWorldResult(w.db.BeginTx(ctx, nil)).require(t)
+	defer tx.Rollback()
+	var blocker int
+	must(t, tx.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&blocker))
+	authzWorldResult(tx.ExecContext(ctx, `LOCK TABLE platform_holiday_calendars IN SHARE MODE`)).require(t)
+	writer := make(chan error, 1)
+	go func() {
+		_, err := w.planning.OperatorImportHolidayCalendar(ctx, region, 2026, planningbiz.ReplaceHolidayCalendarInput{})
+		writer <- err
+	}()
+	importer := pgfixture.WaitForBlockedStatement(t, ctx, w.db, blocker, "INSERT INTO platform_holiday_calendars", writer)
+
+	raw := authzWorldResult(json.Marshal(preview.body)).require(t)
+	req := authzWorldResult(http.NewRequestWithContext(ctx, http.MethodPost, w.http.server.URL+preview.path, bytes.NewReader(raw))).require(t)
+	req.Header.Set("Authorization", w.owner)
+	req.Header.Set("Content-Type", "application/json")
+	applied := make(chan error, 1)
+	var status int
+	var problem struct{ Code string }
+	go func() {
+		res, err := w.http.server.Client().Do(req)
+		if err == nil {
+			defer res.Body.Close()
+			status = res.StatusCode
+			err = json.NewDecoder(res.Body).Decode(&problem)
+		}
+		applied <- err
+	}()
+	pgfixture.WaitForBlockedStatement(t, ctx, w.db, importer, "pg_advisory_xact_lock_shared", applied)
+	must(t, tx.Commit())
+	must(t, <-writer)
+	must(t, <-applied)
+	if status != http.StatusConflict || problem.Code != staleCode {
+		t.Fatalf("application after first year import returned %d %q, want 409 %q", status, problem.Code, staleCode)
+	}
+}
+
+func holidayScheduleWrites(t *testing.T, w authzWorkItemWorld) map[string]json.RawMessage {
+	t.Helper()
+	// The fixture owns its schema. Compare mutable rows as well as append-only counts.
+	var raw []byte
+	must(t, w.db.QueryRowContext(w.ctx, `SELECT jsonb_build_object(
+		'records', (SELECT jsonb_agg((id,revision,planned_start_date,planned_due_date,estimate_minutes) ORDER BY id) FROM records),
+		'tasks', (SELECT jsonb_agg(t ORDER BY id) FROM tasks t),
+		'record_plan_drafts', (SELECT jsonb_agg(d ORDER BY record_id) FROM record_plan_drafts d),
+		'record_plan_draft_cells', (SELECT jsonb_agg(c ORDER BY record_id,row_id) FROM record_plan_draft_cells c),
+		'record_plan_revisions', (SELECT count(*) FROM record_plan_revisions),
+		'record_plan_baselines', (SELECT count(*) FROM record_plan_baselines),
+		'record_plan_schedule_applications', (SELECT count(*) FROM record_plan_schedule_applications),
+		'cross_project_plan_schedule_applications', (SELECT count(*) FROM cross_project_plan_schedule_applications),
+		'audit_events', (SELECT count(*) FROM audit_events),
+		'event_outbox', (SELECT count(*) FROM event_outbox))`).Scan(&raw))
+	var state map[string]json.RawMessage
+	must(t, json.Unmarshal(raw, &state))
+	return state
 }
