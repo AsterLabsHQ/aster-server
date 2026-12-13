@@ -326,7 +326,7 @@ jobs:
 
   ci-gate:
     name: CI Gate (Required Status Check)
-    needs: [changes, docs-check, backend-fast, backend-pg-integration, media-sandbox, contract]
+    needs: [changes, docs-check, backend-fast, backend-pg-integration, media-sandbox, contract, container-smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -341,6 +341,7 @@ jobs:
           NEED_CONTRACT: ${{ needs.changes.outputs.contract }}
           CONTRACT_RESULT: ${{ needs.contract.result }}
           NEED_CONTAINER: ${{ needs.changes.outputs.container }}
+          CONTAINER_RESULT: ${{ needs.container-smoke.result }}
           DOCS_RESULT: ${{ needs.docs-check.result }}
           BACKEND_FAST_RESULT: ${{ needs.backend-fast.result }}
           BACKEND_PG_RESULT: ${{ needs.backend-pg-integration.result }}
@@ -349,7 +350,7 @@ jobs:
           set -euo pipefail
           echo "Event: $EVENT_NAME"
           echo "changes=$CHANGES_RESULT (docs=$NEED_DOCS, backend=$NEED_BACKEND, container=$NEED_CONTAINER)"
-          echo "docs-check=$DOCS_RESULT | backend-fast=$BACKEND_FAST_RESULT | backend-pg-integration=$BACKEND_PG_RESULT"
+          echo "docs-check=$DOCS_RESULT | backend-fast=$BACKEND_FAST_RESULT | backend-pg-integration=$BACKEND_PG_RESULT | container-smoke=$CONTAINER_RESULT"
 
           if [ "$CHANGES_RESULT" != "success" ]; then
             echo "::error::changes job did not succeed: $CHANGES_RESULT"
@@ -386,6 +387,15 @@ jobs:
           check_required "media-sandbox" "$NEED_BACKEND" "$MEDIA_RESULT" || failed=1
           if [ "$EVENT_NAME" = "pull_request" ]; then
             check_required "contract" "$NEED_CONTRACT" "$CONTRACT_RESULT" || failed=1
+          fi
+
+          expected_container_result=skipped
+          if [[ "$EVENT_NAME" == "workflow_dispatch" || "$REF" == refs/tags/v* || "$NEED_CONTAINER" == "true" ]]; then
+            expected_container_result=success
+          fi
+          if [ "$CONTAINER_RESULT" != "$expected_container_result" ]; then
+            echo "::error::Job 'container-smoke' expected '$expected_container_result' (result='$CONTAINER_RESULT')"
+            failed=1
           fi
 
           if [ "$failed" -ne 0 ]; then
