@@ -3,7 +3,6 @@ package process
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -42,19 +41,23 @@ func telemetryConfigFromPlatform(role conf.Role, cfg conf.TelemetryConfig) telem
 }
 
 func StartTelemetry(processContext context.Context, cfg conf.Config) (*telemetry.Provider, func(), error) {
-
 	tel, err := telemetry.Init(processContext, telemetryConfigFromPlatform(cfg.Role, cfg.Telemetry))
 	if err != nil {
 		return nil, nil, err
 	}
-	shutdown := func() {
+	return tel, telemetryCleanup(tel.Shutdown), nil
+}
+
+func telemetryCleanup(shutdown func(context.Context) error) func() {
+	return func() {
 		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancelShutdown()
-		if err := tel.Shutdown(shutdownCtx); err != nil {
-			log.Warn("telemetry shutdown failed", "event", "telemetry.shutdown_failed", "error_type", fmt.Sprintf("%T", err))
+		if err := shutdown(shutdownCtx); err != nil {
+			attrs := []slog.Attr{slog.String("event", "telemetry.shutdown_failed")}
+			attrs = append(attrs, telemetry.ErrorLogAttrs(err)...)
+			log.LogAttrs(shutdownCtx, slog.LevelWarn, "telemetry shutdown failed", attrs...)
 		}
 	}
-	return tel, shutdown, nil
 }
 
 // Runtime contains the common process dependencies. Only the domain service
@@ -66,6 +69,12 @@ type Runtime struct {
 }
 
 type AppBuilder func(*Runtime) (*kratos.App, func(), error)
+
+func logHTTPFailure(logger *slog.Logger, role conf.Role, message string, err error) {
+	attrs := []slog.Attr{slog.String("role", string(role))}
+	attrs = append(attrs, telemetry.ErrorLogAttrs(err)...)
+	logger.LogAttrs(context.Background(), slog.LevelError, message, attrs...)
+}
 
 // RunHTTP owns configuration, process logs and telemetry. The executable's
 // injector supplies its listener, resources and shutdown function.
@@ -83,19 +92,19 @@ func RunHTTP(role conf.Role, build AppBuilder) int {
 	}
 	tel, stop, err := StartTelemetry(context.Background(), cfg)
 	if err != nil {
-		logger.Error("telemetry initialization failed", "role", role, "error_type", fmt.Sprintf("%T", err))
+		logHTTPFailure(logger, role, "telemetry initialization failed", err)
 		return 1
 	}
 	defer stop()
 	app, cleanup, err := build(&Runtime{Config: cfg, Logger: logger, Telemetry: tel})
 	if err != nil {
-		logger.Error("HTTP service initialization failed", "role", role, "error_type", fmt.Sprintf("%T", err))
+		logHTTPFailure(logger, role, "HTTP service initialization failed", err)
 		return 1
 	}
 	defer cleanup()
 	logger.Info("HTTP service configured", "role", role, "http_addr", cfg.HTTP.Addr, "http_timeout", cfg.HTTP.Timeout)
 	if err := app.Run(); err != nil {
-		logger.Error("HTTP service stopped", "role", role, "error_type", fmt.Sprintf("%T", err))
+		logHTTPFailure(logger, role, "HTTP service stopped", err)
 		return 1
 	}
 	return 0

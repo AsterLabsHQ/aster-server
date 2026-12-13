@@ -33,6 +33,8 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 `TestArchitecture` 通过 `go list -json` 检查生产包与测试包，限定同层包之间可用的依赖。测试夹具和集成测试可使用单独登记的依赖。退役路径 `internal/store` 保持删除，禁止直接或传递引用。`internal`、`cmd`、`api`、`pkg`、`test` 和 `tools` 保持在同一个 Go 模块内。检查遵循当前 `GOOS`、`GOARCH`、CGO 和默认构建标签。
 
+[通用故障诊断](../../pkg/telemetry/diagnostics.go)在一次有界遍历中收集错误类型和分类。只有 `internal/server` 根包、`cmd/internal/cli`、`internal/data/eventbus` 和 `pkg/jobrunner` 可以传入 [PostgreSQL 标识符提取器](../../pkg/telemetry/pglog)。网关、共享 HTTP 过滤器和进程入口只依赖通用诊断，避免把数据库驱动带入网关。
+
 ## SQL 所有权
 
 第二道检查读取 [冻结表归属登记](table-ownership-frozen.yaml) 与 [活跃写路径迁移登记](active-write-paths.yaml)，从当前工作树重新解析 `internal/data/schema` 的 PostgreSQL 基线、该包的引导写路径和领域维护写路径。它同时核对 [当前表归属](table-ownership.yaml) 和冻结登记允许的变动，包括 15 个已迁出的 Tier C 触发器。Tier A、Tier B 的定义与原有副作用逐项核对。维护写路径由表所有者对应的受管包执行。Schema 包的基线与演示 SQL 从固定文件嵌入。运行时探针仅查询经标识符转义的 `runtime_schema_status` 视图。受管生产代码按 Go 类型识别 `database/sql` 和 pgx 执行入口，检查写入目标、已登记函数的传递写入及 `CopyFrom` 的目标表。

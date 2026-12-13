@@ -3,12 +3,12 @@ package jobrunner
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry/pglog"
 )
 
 const settlementTimeout = 4 * time.Second
@@ -185,7 +185,8 @@ func runAttempt(ctx context.Context, timeout time.Duration, queue Queue) (bool, 
 	telemetry.RecordWorkerRun(attempt, queue.Name, time.Since(started), outcome)
 	if err != nil {
 		telemetry.RecordWorkerRetry(attempt, queue.Name, outcome)
-		attrs := append(telemetry.TraceLogAttrs(attempt), slog.String("queue", queue.Name), slog.String("error_type", fmt.Sprintf("%T", err)))
+		attrs := append(telemetry.TraceLogAttrs(attempt), slog.String("queue", queue.Name))
+		attrs = append(attrs, telemetry.ErrorLogAttrs(err, pglog.Details)...)
 		slog.LogAttrs(attempt, slog.LevelWarn, "background worker attempt failed", attrs...)
 	}
 	return progress, err

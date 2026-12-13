@@ -11,6 +11,7 @@ import (
 
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
 type failingTenantLookup struct {
@@ -53,8 +54,7 @@ func TestAppOwnsInlineWorkerShutdown(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg.HTTP.TenantAddresses = addresses
-			previous := log.Default()
-			t.Cleanup(func() { log.SetDefault(previous) })
+			logtest.PreserveDefault(t)
 			logger := slog.New(slog.DiscardHandler)
 			starts, stops := 0, 0
 			app, cleanup, err := NewApp(cfg, kratoshttp.NewServer(), nil, func(context.Context) func() {
@@ -89,8 +89,7 @@ func TestAppOwnsInlineWorkerShutdown(t *testing.T) {
 }
 
 func TestBackendNeverStartsInlineWorkers(t *testing.T) {
-	previous := log.Default()
-	t.Cleanup(func() { log.SetDefault(previous) })
+	logtest.PreserveDefault(t)
 	for _, role := range backendRoles {
 		cfg := httpRoleConfig(t, role)
 		cfg.Serve.InlineWorkflowJobs = true

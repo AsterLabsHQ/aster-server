@@ -23,6 +23,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server/httpbase"
 	"github.com/AsterLabsHQ/aster-server/internal/service/httperr"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 )
 
 var ProviderSet = wire.NewSet(discovery.New, NewHTTPServer, NewApp)
@@ -232,6 +233,9 @@ func gatewayHandler(cfg conf.Config, pick acquire, mode policy) kratoshttp.Handl
 				return nil
 			},
 			ErrorHandler: func(_ http.ResponseWriter, _ *http.Request, err error) {
+				if state := httpbase.Current(ctx); state != nil {
+					state.ErrorAttrs = telemetry.ErrorLogAttrs(err)
+				}
 				ctx.Response().Header().Set("Cache-Control", "no-store")
 				if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 					_ = writeError(ctx, http.StatusGatewayTimeout, "timeout", "the request timed out")

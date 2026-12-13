@@ -1,11 +1,19 @@
 package jobrunner
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
 func TestRunnerIsolatesQueuesAndDrainsWithoutCancelingInFlight(t *testing.T) {
@@ -69,6 +77,20 @@ func TestRunnerCancelsInFlightWithinShutdownBudget(t *testing.T) {
 	case <-settled:
 	default:
 		t.Fatal("shutdown did not reserve room to settle")
+	}
+}
+
+func TestRunAttemptRedactsFailure(t *testing.T) {
+	logtest.PreserveDefault(t)
+	var output bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	_, err := runAttempt(t.Context(), time.Second, Queue{Name: "retry", Run: func(context.Context) (bool, error) {
+		pg := &pgconn.PgError{Code: "57014", Message: "hidden-driver-message"}
+		return false, fmt.Errorf("hidden-job-message: %w: %w", context.Canceled, pg)
+	}})
+	if !errors.Is(err, context.Canceled) || !strings.Contains(output.String(), `"error_class":"cancelled"`) ||
+		!strings.Contains(output.String(), `"sqlstate":"57014"`) || strings.Contains(output.String(), "hidden-") {
+		t.Fatalf("unexpected attempt failure: %v, log: %s", err, &output)
 	}
 }
 

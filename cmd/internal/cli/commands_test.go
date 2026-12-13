@@ -11,6 +11,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
 func TestWorkflowJobsCommandIgnoresServeMode(t *testing.T) {
@@ -68,8 +69,7 @@ func TestServeRejectsInvalidHTTPTimeoutAndPoolBeforeConnecting(t *testing.T) {
 
 func TestConfigValidationProcessLogIsSecretSafe(t *testing.T) {
 	var output bytes.Buffer
-	previous := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	logtest.PreserveDefault(t)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
 
 	rawBadKey := "fixture-invalid-signing-key-should-not-log"
@@ -111,8 +111,7 @@ func TestRuntimeSchemaCommandScope(t *testing.T) {
 
 func TestRuntimeSchemaProcessLog(t *testing.T) {
 	var output bytes.Buffer
-	previous := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	logtest.PreserveDefault(t)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
 
 	logProcessFailure(processFailure{

@@ -10,6 +10,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server/httpbase"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry/pglog"
 )
 
 // NewHTTPServer configures the listener and registers the HTTP contract.
@@ -50,7 +51,7 @@ func NewBackendHTTPServer(cfg conf.Config, deps Config, logger *slog.Logger, d d
 func newHTTPServer(cfg conf.HTTPConfig, deps Config, logger *slog.Logger, role conf.Role, remote *identityClient) (*kratoshttp.Server, error) {
 	access := AccessLogFilter(logger.With("component", "api"))
 	if role.Backend() {
-		access = httpbase.Filter(logger.With("component", role), cfg.TrustedAuthProxyCIDRs)
+		access = httpbase.Filter(logger.With("component", role), cfg.TrustedAuthProxyCIDRs, pglog.Details)
 	}
 	server := kratoshttp.NewServer(
 		kratoshttp.Address(cfg.Addr),

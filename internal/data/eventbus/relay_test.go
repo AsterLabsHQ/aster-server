@@ -1,12 +1,16 @@
 package eventbus
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -15,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	eventbusbiz "github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
 type relayTestQueue struct {
@@ -107,6 +112,20 @@ func TestRelayRetriesBrokerFailureAndUncertainSettlement(t *testing.T) {
 	attempt(nil)
 	if queue.completed != 2 || queue.retried != 1 || !reflect.DeepEqual(received, []eventbusbiz.Event{event, event, event}) {
 		t.Fatalf("relay altered identity or mishandled settlement: %#v, %#v", queue, received)
+	}
+}
+
+func TestLogRelayFailureRedactsJoinedCause(t *testing.T) {
+	logtest.PreserveDefault(t)
+	var output bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	cause := errors.Join(errors.New("hidden-broker-message"), context.DeadlineExceeded,
+		&pgconn.PgError{Code: "40001", Message: "hidden-retry-message"})
+	logRelayFailure(t.Context(), relayFailure{stage: "schedule_retry", cause: cause})
+	if !strings.Contains(output.String(), `"error_type":"*errors.joinError"`) ||
+		!strings.Contains(output.String(), `"error_class":"timeout"`) ||
+		!strings.Contains(output.String(), `"sqlstate":"40001"`) || strings.Contains(output.String(), "hidden-") {
+		t.Fatalf("unexpected relay failure log: %s", &output)
 	}
 }
 

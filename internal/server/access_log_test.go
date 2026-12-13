@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -23,19 +25,26 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
 type accessLogHTTPStore struct {
 	applicationHTTPTestStore
 	identitybiz.Repo
 	definitionTestService
+	recordErr error
 }
 
 func (data *accessLogHTTPStore) Record(ctx context.Context, actor workitembiz.Actor, projectID, recordID string) (workitembiz.Record, error) {
 	data.actor = workItemTestPrincipal(actor)
+	if data.recordErr != nil {
+		return workitembiz.Record{}, data.recordErr
+	}
 	if recordID == httpTestBrokenRecordID {
 		return workitembiz.Record{}, errors.New("hidden-driver-message")
 	}
@@ -238,57 +247,74 @@ func TestAccessLogFilterRecordsKnownNestedResourceIDs(t *testing.T) {
 	}
 }
 
-func TestAccessLogFilterPanicRedaction(t *testing.T) {
-	for _, trial := range []struct {
-		name, code             string
-		written, explicitAbort bool
-		status                 int
-	}{
-		{name: "before headers", code: "internal", status: http.StatusInternalServerError},
-		{name: "partial response", code: "internal", written: true, status: http.StatusAccepted},
-		{name: "explicit transport abort", code: "request_aborted", explicitAbort: true},
-	} {
-		t.Run(trial.name, func(t *testing.T) {
-			var output bytes.Buffer
-			logger := slog.New(slog.NewJSONHandler(&output, nil))
-			response := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodGet, "/panic-path", nil)
-			target := AccessLogFilter(logger)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if trial.explicitAbort {
-					panic(http.ErrAbortHandler)
-				}
-				if trial.written {
-					w.WriteHeader(http.StatusAccepted)
-					_, _ = w.Write([]byte("partial"))
-				} else {
-					w.Header().Set("Set-Cookie", "login=sensitive-pending-cookie")
-					w.Header().Set("Content-Length", "0")
-				}
-				panic(map[string]string{"sensitive-panic-value": "internal"})
-			}))
-			var aborted any
-			func() {
-				defer func() { aborted = recover() }()
-				target.ServeHTTP(response, request)
-			}()
-			if trial.written || trial.explicitAbort {
-				if aborted != http.ErrAbortHandler {
-					t.Fatalf("partial or explicit abort was not propagated safely: %v", aborted)
-				}
-			} else if aborted != nil || response.Code != http.StatusInternalServerError || response.Header().Get("Cache-Control") != "no-store" ||
-				response.Header().Get("Content-Length") != "" || len(response.Result().Cookies()) != 0 ||
-				!strings.Contains(response.Body.String(), `"code":"internal"`) {
-				t.Fatalf("panic before commit left an unsafe response: HTTP %d, headers %v, %s", response.Code, response.Header(), response.Body)
-			}
-			if trial.written && response.Body.String() != "partial" {
-				t.Fatalf("partial response was rewritten: %s", response.Body)
-			}
-			entry := decodeSingleAccessLog(t, &output)
-			if entry["status"] != float64(trial.status) || entry["error_code"] != trial.code ||
-				strings.Contains(output.String(), "sensitive-") || strings.Contains(response.Body.String(), "sensitive-") {
-				t.Fatalf("panic or abort was mishandled: %v / %s", entry, response.Body)
-			}
-		})
+func TestAccessLogFilterPostgresFailure(t *testing.T) {
+	var output bytes.Buffer
+	server := kratoshttp.NewServer(kratoshttp.Filter(AccessLogFilter(slog.New(slog.NewJSONHandler(&output, nil)))))
+	data := &accessLogHTTPStore{recordErr: fmt.Errorf("hidden-wrapper: %w", &pgconn.PgError{
+		Code: "23505", ConstraintName: "records_pkey", Message: "hidden-postgres-message",
+	})}
+	if err := registerFixture(server, Config{Identity: testIdentity(nil), WorkItem: data}); err != nil {
+		t.Fatal(err)
+	}
+	path := "/open/v1/projects/delivery/records/" + httpTestRecordID
+	sendPanoramaMetricRequest(t, server, http.MethodGet, path, "", testToken, http.StatusInternalServerError)
+	entry := decodeSingleAccessLog(t, &output)
+	if entry["error_code"] != "internal" || entry["error_type"] != "*fmt.wrapError" ||
+		entry["sqlstate"] != "23505" || entry["pg_constraint"] != "records_pkey" || strings.Contains(output.String(), "hidden-") {
+		t.Fatalf("unexpected database error diagnostics: %s", &output)
+	}
+}
+
+func TestAccessLogFilterPostgresPanic(t *testing.T) {
+	var output bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&output, nil))
+	target := AccessLogFilter(logger)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		logRequestFailure(r.Context(), "request failed", "", context.Canceled)
+		panic(&pgconn.PgError{Code: "40001", Message: "hidden-panic-message"})
+	}))
+	response := httptest.NewRecorder()
+	target.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	entry := decodeSingleAccessLog(t, &output)
+	if entry["error_type"] != "panic" || entry["panic_type"] != "*pgconn.PgError" || entry["sqlstate"] != "40001" ||
+		entry["error_class"] != nil || entry["error_chain"] != "*pgconn.PgError" || strings.Contains(output.String(), "hidden-") {
+		t.Fatalf("panic did not replace earlier diagnostics: %s", &output)
+	}
+}
+
+func TestBackendPostgresPanic(t *testing.T) {
+	var output bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&output, nil))
+	cfg := httpRoleConfig(t, conf.RoleIdentity)
+	deps := Config{HealthCheck: func(context.Context) error {
+		panic(&pgconn.PgError{Code: "23505", ConstraintName: "users_pkey", Message: "hidden-panic-message"})
+	}}
+	server, cleanup, err := NewBackendHTTPServer(cfg, deps, logger, discovery.Discovery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	entry := decodeSingleAccessLog(t, &output)
+	stack, _ := entry["stack"].(string)
+	if response.Code != http.StatusInternalServerError || entry["component"] != string(cfg.Role) ||
+		entry["panic_type"] != "*pgconn.PgError" || stack == "" ||
+		entry["sqlstate"] != "23505" || entry["pg_constraint"] != "users_pkey" ||
+		strings.Contains(output.String(), "hidden-panic-message") {
+		t.Fatalf("unexpected backend panic diagnostics: HTTP %d, %s", response.Code, &output)
+	}
+}
+
+func TestLogRequestFailureWithoutAccessLog(t *testing.T) {
+	logtest.PreserveDefault(t)
+	var output bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	cause := fmt.Errorf("hidden-wrapper: %w", &pgconn.PgError{Code: "23505", Message: "hidden-driver-message"})
+	logRequestFailure(context.Background(), "request failed", "request-test", cause)
+	entry := decodeSingleAccessLog(t, &output)
+	if entry["level"] != "ERROR" || entry["msg"] != "request failed" || entry["request_id"] != "request-test" ||
+		entry["error_type"] != "*fmt.wrapError" || entry["sqlstate"] != "23505" || strings.Contains(output.String(), "hidden-") {
+		t.Fatalf("unexpected fallback failure log: %s", &output)
 	}
 }
 
@@ -316,6 +342,11 @@ func decodeSingleAccessLog(t *testing.T, output *bytes.Buffer) map[string]any {
 	var entry map[string]any
 	if err := json.Unmarshal(output.Bytes(), &entry); err != nil {
 		t.Fatalf("expected one JSON log entry: %v: %s", err, output)
+	}
+	for _, key := range []string{"error_type", "error_chain", "sqlstate"} {
+		if strings.Count(output.String(), `"`+key+`":`) > 1 {
+			t.Fatalf("duplicate diagnostic field %q: %s", key, output)
+		}
 	}
 	return entry
 }

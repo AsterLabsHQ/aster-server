@@ -2,12 +2,20 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/go-kratos/kratos/v3/log"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/twmb/franz-go/pkg/kerr"
+
+	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
 func TestKratosLoggerIncludesContextAndRedactsCredentials(t *testing.T) {
@@ -33,9 +41,47 @@ func TestKratosLoggerIncludesContextAndRedactsCredentials(t *testing.T) {
 	}
 }
 
+func TestLogProcessFailureRedactsCause(t *testing.T) {
+	logtest.PreserveDefault(t)
+	var output bytes.Buffer
+	log.SetDefault(NewLogger(&output))
+	for _, trial := range []struct {
+		cause error
+		code  string
+	}{
+		{&pgconn.PgError{Code: "23505", TableName: "users", Message: "hidden-driver-message"}, "postgres"},
+		{errors.New("hidden-message"), "unexpected"},
+		{context.DeadlineExceeded, "timeout"},
+		{context.Canceled, "cancelled"},
+		{schema.RuntimeSchemaBehind, "runtime_schema_not_ready"},
+		{kerr.UnknownTopicOrPartition, "kafka"},
+	} {
+		output.Reset()
+		logProcessFailure(processFailure{operation: "migrate", cause: fmt.Errorf("hidden-wrapper: %w", trial.cause)})
+		var entry map[string]any
+		if err := json.Unmarshal(output.Bytes(), &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry["error_code"] != trial.code || entry["error_type"] != "*fmt.wrapError" ||
+			entry["error_chain"] == nil || strings.Contains(output.String(), "hidden-") {
+			t.Fatalf("unexpected process failure log: %s", &output)
+		}
+		if trial.code == "postgres" && (entry["pg_table"] != "users" || entry["sqlstate"] != "23505" ||
+			strings.Count(output.String(), `"sqlstate"`) != 1) {
+			t.Fatalf("expected table and one SQLSTATE: %s", &output)
+		}
+		if trial.code == "runtime_schema_not_ready" && entry["reason"] != "behind" ||
+			trial.code == "kafka" && entry["kafka_error_code"] != float64(kerr.UnknownTopicOrPartition.Code) {
+			t.Fatalf("classified failure lost its own fields: %s", &output)
+		}
+		if (trial.code == "timeout" || trial.code == "cancelled") && entry["error_class"] != trial.code {
+			t.Fatalf("classified failure lost its diagnostics: %s", &output)
+		}
+	}
+}
+
 func TestRunnerLogsConfigurationFailureBeforeCreatingApplication(t *testing.T) {
-	previous := log.Default()
-	t.Cleanup(func() { log.SetDefault(previous) })
+	logtest.PreserveDefault(t)
 	var output bytes.Buffer
 	logger := NewLogger(&output)
 	runner := NewRunner(logger, nil)

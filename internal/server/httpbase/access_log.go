@@ -22,15 +22,16 @@ import (
 type accessKey struct{}
 
 type AccessLog struct {
-	RequestID string
-	route     string
-	ErrorCode string
-	ErrorType string
-	Actor     []slog.Attr
-	Resources []slog.Attr
+	RequestID  string
+	route      string
+	ErrorCode  string
+	panicked   bool
+	ErrorAttrs []slog.Attr
+	Actor      []slog.Attr
+	Resources  []slog.Attr
 }
 
-func Filter(logger *slog.Logger, trusted []netip.Prefix) kratoshttp.FilterFunc {
+func Filter(logger *slog.Logger, trusted []netip.Prefix, details ...func(error) []slog.Attr) kratoshttp.FilterFunc {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -54,7 +55,7 @@ func Filter(logger *slog.Logger, trusted []netip.Prefix) kratoshttp.FilterFunc {
 				response.Header().Set("X-Trace-ID", traceID)
 			}
 			defer func() {
-				abort := state.handlePanic(ctx, writer, recover())
+				abort := state.handlePanic(ctx, writer, recover(), details...)
 				status := writer.status
 				if status == 0 && !abort {
 					status = http.StatusOK
@@ -73,7 +74,7 @@ func Filter(logger *slog.Logger, trusted []netip.Prefix) kratoshttp.FilterFunc {
 	}
 }
 
-func (state *AccessLog) handlePanic(ctx context.Context, writer *ResponseWriter, value any) bool {
+func (state *AccessLog) handlePanic(ctx context.Context, writer *ResponseWriter, value any, details ...func(error) []slog.Attr) bool {
 	if value == nil {
 		return false
 	}
@@ -81,7 +82,8 @@ func (state *AccessLog) handlePanic(ctx context.Context, writer *ResponseWriter,
 		state.ErrorCode = "request_aborted"
 		return true
 	}
-	state.ErrorCode, state.ErrorType = "internal", "panic"
+	state.ErrorCode, state.panicked = "internal", true
+	state.ErrorAttrs = telemetry.PanicLogAttrs(value, details...)
 	if writer.status != 0 {
 		return true
 	}
@@ -100,7 +102,7 @@ func (state *AccessLog) handlePanic(ctx context.Context, writer *ResponseWriter,
 
 func (state *AccessLog) log(ctx context.Context, logger *slog.Logger, method string, status int, elapsed time.Duration) {
 	level := slog.LevelInfo
-	if status >= http.StatusInternalServerError || state.ErrorType == "panic" {
+	if status >= http.StatusInternalServerError || state.panicked {
 		level = slog.LevelError
 	}
 	attrs := []slog.Attr{
@@ -117,9 +119,10 @@ func (state *AccessLog) log(ctx context.Context, logger *slog.Logger, method str
 	if state.ErrorCode != "" {
 		attrs = append(attrs, slog.String("error_code", state.ErrorCode))
 	}
-	if state.ErrorType != "" {
-		attrs = append(attrs, slog.String("error_type", state.ErrorType))
+	if state.panicked {
+		attrs = append(attrs, slog.String("error_type", "panic"))
 	}
+	attrs = append(attrs, state.ErrorAttrs...)
 	attrs = append(attrs, state.Actor...)
 	attrs = append(attrs, state.Resources...)
 	logger.LogAttrs(ctx, level, "HTTP request completed", attrs...)
