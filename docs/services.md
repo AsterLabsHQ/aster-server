@@ -71,7 +71,7 @@ set +a
 | insights | `aster.insights` | HTTP | 身份 gRPC |
 | 两个网关 | 无 | 外部 HTTP，生产环境在入口终止 TLS | 本侧路由涉及的服务 HTTP |
 
-同级检出配套的 `aster-infra` 分支后，在该仓按 `docs/discovery.md` 准备隔离的部署和凭据。首次启动执行 `bash deploy/discovery/local.sh init`。若已有私有注册中心，也可以在本仓使用以下命令。先按本机启动说明导出数据库、Host 和可信代理配置。用私有环境文件提供 `ONES_DISCOVERY_ADDR`（主机和端口）、`ONES_DISCOVERY_NAMESPACE`（专用命名空间 ID）、`ONES_DISCOVERY_USERNAME` 和 `ONES_DISCOVERY_PASSWORD`。可选的 `ONES_DISCOVERY_GROUP` 和 `ONES_DISCOVERY_CLUSTER` 在所有进程中须一致。详见[配置样例](../configs/server.env.example)。
+在本仓根目录执行 `docker compose up -d --build` 即可启动[完整后端](compose.md)，自动准备注册中心、凭据和证书。若已有私有注册中心，也可以在本仓使用以下命令。先按本机启动说明导出数据库、Host 和可信代理配置。用私有环境文件提供 `ONES_DISCOVERY_ADDR`（主机和端口）、`ONES_DISCOVERY_NAMESPACE`（专用命名空间 ID）、`ONES_DISCOVERY_USERNAME` 和 `ONES_DISCOVERY_PASSWORD`。可选的 `ONES_DISCOVERY_GROUP` 和 `ONES_DISCOVERY_CLUSTER` 在所有进程中须一致。详见[配置样例](../configs/server.env.example)。
 
 ```bash
 make build-services

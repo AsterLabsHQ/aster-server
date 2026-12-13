@@ -2,6 +2,24 @@
 
 Go backend engine, PostgreSQL baseline schema, OpenAPI contract (`api/openapi.yaml`), and architecture guard (`docs/arch/`) for **Aster**.
 
+## Start the complete backend
+
+Run from this checkout with Docker Compose v2 and BuildKit. No other Aster
+repository, local Go installation, environment file or setup script is required.
+
+```bash
+docker compose up -d --build
+docker compose ps -a
+curl -fsS http://localhost:18080/healthz
+curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
+```
+
+Wait for both gateways to become healthy. The [default stack](compose.yaml)
+runs 17 services and five setup jobs. Follow the [first login guide](docs/compose.md#首次登录)
+to set the local administrator password. Use `docker compose down` to keep all
+volumes. See the [migration and media guide](docs/compose.md) before switching
+from an existing deployment. The host commands below are for separate development.
+
 ## Go layout
 
 Read the [development guidelines](AGENTS.md) for layer boundaries, domain ownership, infrastructure references and change-specific checks.
@@ -57,7 +75,8 @@ pins the generator. A normal build uses the generated code directly.
 
 ## Run locally
 
-Start PostgreSQL 17 in the sibling `aster-infra` checkout. Complete
+For a host process, use a separately managed PostgreSQL 17 instance accessible
+from the host. The default stack keeps its database private. Complete
 [database initialization](#database-initialization) once. In the server checkout,
 copy [configs/server.env.example](configs/server.env.example) to `.env.local`
 if you do not already have local settings. Set `ONES_DATABASE_URL` to the
@@ -108,6 +127,10 @@ make docker-build     # Build pinned-digest multi-stage runtime image (uid=10001
 ```
 
 ## Architecture Single Source of Truth
+
+The frozen inventory check reads a historical commit from this repository.
+Use a full Git checkout for that check. The backend build and local Compose
+stack also work from a source archive.
 
 - Current table ownership and SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
 - Architecture guard: `tools/archguard` (enforced via `make check-arch`)
@@ -189,4 +212,4 @@ and placeholders. Delivery uses the target organization's canonical origin.
 ## Related Repositories
 
 - Web client: [AsterLabsHQ/aster-web](https://github.com/AsterLabsHQ/aster-web)
-- Compose stack, observability, acceptance & cross-cutting docs: [AsterLabsHQ/aster-infra](https://github.com/AsterLabsHQ/aster-infra)
+- [AsterLabsHQ/aster-infra](https://github.com/AsterLabsHQ/aster-infra) covers optional operations, observability and cross-repository acceptance.

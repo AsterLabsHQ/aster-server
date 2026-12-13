@@ -45,12 +45,14 @@
 | 领域 | [上下文地图](docs/arch/context-map.md) · [命令一致性](docs/arch/command-consistency.md) | 新领域在地图登记职责、接口与交互方式，专属规范从对应领域链接 |
 | 服务发现 | [注册适配器](internal/infra/discovery/registry.go) · [身份 RPC](api/identity/v1/identity.proto) · [运行与验证](docs/services.md) | 内部契约变更运行 `make proto check-proto`，检查[依赖边界](docs/arch/architecture-guard.md) |
 | 应用基建 | [数据库](internal/data/db) · [文件存储](docs/attachment-storage.md) · [媒体处理](docs/media-processing.md) · [数据保留](docs/retention-inventory.md) · [消息投递](internal/data/delivery.go) · [任务运行器](pkg/jobrunner) · [可观测性](pkg/telemetry) | 新接入的组件在本行补充适配器、配置和验证文档 |
-| 部署与验收 | [后端运行说明](README.md) · [容器构建](deploy/docker/backend.Dockerfile) | Compose、依赖服务及跨仓演练由 `aster-infra` 维护，同级检出时读 `../aster-infra/AGENTS.md` |
+| 部署与验收 | [默认 Compose](compose.yaml) · [启动和迁移](docs/compose.md) · [容器构建](deploy/docker/backend.Dockerfile) · [初始化](deploy/all/) | 本仓独立构建、启动和自测。跨仓验收和外部运维由 `aster-infra` 维护 |
+| 专用媒体节点 | [启动器模块](deploy/media/launcher/go.mod) · [部署说明](docs/media-processing.md) · [隔离验收](scripts/media-test/ci.sh) | 独立的 Linux 服务与测试共用本仓启动器源码，保持与业务进程的权限边界 |
 
 ## 按改动验证
 
 从本仓根目录运行。Wire 使用 Go 模块锁定的工具版本。Linux 和 macOS 上执行文档、契约与回归检查需要 PowerShell 7（`pwsh`）。
 
+- 修改 Compose、镜像或初始化逻辑时执行 `bash deploy/all/check.sh`，在单仓隔离环境验证冷启动和保卷重建。修改媒体启动器时执行 `go -C deploy/media/launcher test ./...`，在一次性 Linux 节点运行隔离验收。
 - 修改构造函数、接口绑定或注入器后执行 `make wire` 和 `make check-wire`，一并提交受影响的生成文件，不手改 `wire_gen.go`。
 - 修改领域规则时补齐成功、拒绝与失败路径测试。修改依赖或写入归属时运行 `make check-arch`。涉及数据库结构时加跑 `make check-schema` 和 `go run -mod=readonly ./cmd/archmap -check`。
 - 修改权限后运行 `go generate ./internal/server`。HTTP、权限或 CLI 变更运行 `make check-contracts`。涉及跨仓行为时同步验收场景。
