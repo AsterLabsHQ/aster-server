@@ -20,6 +20,12 @@ to set the local administrator password. Use `docker compose down` to keep all
 volumes. See the [migration and media guide](docs/compose.md) before switching
 from an existing deployment. The host commands below are for separate development.
 
+## 服务分层架构
+
+[![默认 Compose 架构图，展示业务网关与 OpenAPI 网关如何分流到五个领域服务，以及身份鉴权、服务发现、后台任务与数据存储的关系](docs/arch/service-architecture.svg)](docs/arch/service-architecture.svg)
+
+[领域服务](docs/services.md)的主要依赖方向为 `server → service → biz` 和 `data → biz`，[Wire](cmd/project/wire.go) 将仓储实现注入业务用例。
+
 ## Go layout
 
 Read the [development guidelines](AGENTS.md) for layer boundaries, domain ownership, infrastructure references and change-specific checks.
