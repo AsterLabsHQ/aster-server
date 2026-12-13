@@ -1,0 +1,67 @@
+package workitem
+
+import (
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+)
+
+const (
+	MaxRecordCommentBodyBytes   = workitemmodel.MaxRecordCommentBodyBytes
+	MaxRecordCommentMentions    = workitemmodel.MaxRecordCommentMentions
+	MaxRelatedViewAttachTargets = workitemmodel.MaxRelatedViewAttachTargets
+)
+
+type (
+	Actor                                  = workitemmodel.Actor
+	RecordPageQuery                        = workitemmodel.RecordPageQuery
+	RecordComment                          = workitemmodel.RecordComment
+	RecordCommentPage                      = workitemmodel.RecordCommentPage
+	CreateRecordCommentInput               = workitemmodel.CreateRecordCommentInput
+	UpdateRecordCommentInput               = workitemmodel.UpdateRecordCommentInput
+	RecordFollower                         = workitemmodel.RecordFollower
+	RecordFollowerPage                     = workitemmodel.RecordFollowerPage
+	FollowedRecordQuery                    = workitemmodel.FollowedRecordQuery
+	FollowedRecord                         = workitemmodel.FollowedRecord
+	FollowedRecordPage                     = workitemmodel.FollowedRecordPage
+	WorkItemAttachment                     = workitemmodel.WorkItemAttachment
+	ProjectRoleDefaultBinding              = workitemmodel.ProjectRoleDefaultBinding
+	ProjectRoleDefaultBindings             = workitemmodel.ProjectRoleDefaultBindings
+	ReplaceProjectRoleDefaultBindingsInput = workitemmodel.ReplaceProjectRoleDefaultBindingsInput
+	WorkItemRevision                       = workitemmodel.WorkItemRevision
+	Link                                   = workitemmodel.Link
+	CreateLinkInput                        = workitemmodel.CreateLinkInput
+	ReplaceLinkInput                       = workitemmodel.ReplaceLinkInput
+	RecordLinkEndpoint                     = workitemmodel.RecordLinkEndpoint
+	RecordLinkQueryInput                   = workitemmodel.RecordLinkQueryInput
+	RecordLinkItem                         = workitemmodel.RecordLinkItem
+	RecordLinkPage                         = workitemmodel.RecordLinkPage
+	RecordLinkCandidateQuery               = workitemmodel.RecordLinkCandidateQuery
+	RecordLinkCandidatePage                = workitemmodel.RecordLinkCandidatePage
+	RecordLinkViewAttachGuard              = workitemmodel.RecordLinkViewAttachGuard
+	CreateRecordLinkFromViewInput          = workitemmodel.CreateRecordLinkFromViewInput
+	RecordLinkViewCreateOptions            = workitemmodel.RecordLinkViewCreateOptions
+	RelatedViewAttachTarget                = workitemmodel.RelatedViewAttachTarget
+	RelatedViewAttachPreview               = workitemmodel.RelatedViewAttachPreview
+	RecordRelatedViewPage                  = workitemmodel.RecordRelatedViewPage
+	RecordRelatedViewQuery                 = workitemmodel.RecordRelatedViewQuery
+	Record                                 = workitemmodel.Record
+	WorkItemSnapshot                       = workitemmodel.WorkItemSnapshot
+	Workspace                              = workitemmodel.Workspace
+	MyWorkQuery                            = workitemmodel.MyWorkQuery
+	MyWorkItem                             = workitemmodel.MyWorkItem
+	MyWorkPage                             = workitemmodel.MyWorkPage
+	ProjectRecordSchema                    = workitemmodel.ProjectRecordSchema
+	RecordForm                             = workitemmodel.RecordForm
+	RecordRollups                          = workitemmodel.RecordRollups
+	ArchivedRecordPage                     = workitemmodel.ArchivedRecordPage
+	RecordHistoryEntry                     = workitemmodel.RecordHistoryEntry
+	RecordHistoryPage                      = workitemmodel.RecordHistoryPage
+)
+
+var (
+	ValidRecordCommentID            = workitemmodel.ValidRecordCommentID
+	ValidWorkItemID                 = workitemmodel.ValidWorkItemID
+	ValidateRecordCommentMentionIDs = workitemmodel.ValidateRecordCommentMentionIDs
+)
+
+var ConfigIdentifier = validate.ConfigIdentifierPattern

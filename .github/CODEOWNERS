@@ -4,9 +4,9 @@
 # Frozen contracts, architecture boundaries, migrations, and security-critical paths
 /api/openapi.yaml @dearyangyu
 /docs/arch/ @dearyangyu
-/internal/platform/schema/migrations/ @dearyangyu
-/internal/authz/ @dearyangyu
-/internal/authzsql/ @dearyangyu
-/internal/archguard/ @dearyangyu
+/internal/data/schema/migrations/ @dearyangyu
+/internal/biz/authz/ @dearyangyu
+/internal/data/authzsql/ @dearyangyu
+/tools/archguard/ @dearyangyu
 /deploy/postgres/ @dearyangyu
 /.github/ @dearyangyu

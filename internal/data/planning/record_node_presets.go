@@ -1,0 +1,32 @@
+package planning
+
+import (
+	"context"
+	"database/sql"
+
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+)
+
+// A published preset becomes an editable instance edge. Runtime always uses
+// these rows, even after an instance removes or retypes one of its presets.
+func insertRecordNodePresets(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, flow configmodel.ProjectNodeFlow) error {
+	if len(flow.ActivityDependencies) == 0 {
+		return nil
+	}
+	targets := make([]string, 0, len(flow.ActivityDependencies))
+	predecessors := make([]string, 0, len(flow.ActivityDependencies))
+	kinds := make([]string, 0, len(flow.ActivityDependencies))
+	scheduleLinks := make([]bool, 0, len(flow.ActivityDependencies))
+	for _, edge := range flow.ActivityDependencies {
+		targets = append(targets, edge.TargetNodeID)
+		predecessors = append(predecessors, edge.PredecessorNodeID)
+		kinds = append(kinds, edge.Kind)
+		scheduleLinks = append(scheduleLinks, scheduleLinkEnabled(edge.ScheduleLinked))
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO record_plan_activity_dependencies
+		(tenant_id,project_id,root_record_id,target_record_id,target_node_id,predecessor_record_id,predecessor_node_id,kind,schedule_linked)
+		SELECT $1,$2,$3,$3,p.target,$3,p.predecessor,p.kind,p.schedule_linked
+		FROM unnest($4::text[], $5::text[], $6::text[], $7::boolean[]) AS p(target,predecessor,kind,schedule_linked)`,
+		tenantID, projectID, recordID, targets, predecessors, kinds, scheduleLinks)
+	return err
+}

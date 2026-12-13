@@ -20,14 +20,14 @@ param(
 
     [string]$BackendDir = '.',
     [string]$DatabaseUrl = '',
-    [string]$Pkg = './internal/authz',
+    [string]$Pkg = './internal/biz/authz',
     [string]$Run = '',
     [string[]]$AllowedSkips = @(
-        'ones.local/backend/cmd/ones/TestWebhookArchiveRecoveryFixture',
-        'ones.local/backend/internal/api/TestGlobalSearchRoughPerformanceOnPostgres',
-        'ones.local/backend/internal/api/TestGlobalSearchUnauthorizedIsolationAndPinyinOnPostgres',
-        'ones.local/backend/internal/api/TestSearchWriteCostOnPostgres',
-        'ones.local/backend/internal/api/TestSearchUpdateWriteCostOnPostgres'
+        'github.com/AsterLabsHQ/aster-server/test/testworld/openplatformfixture/TestWebhookArchiveRecoveryFixture',
+        'github.com/AsterLabsHQ/aster-server/internal/server/TestGlobalSearchRoughPerformanceOnPostgres',
+        'github.com/AsterLabsHQ/aster-server/internal/server/TestGlobalSearchUnauthorizedIsolationAndPinyinOnPostgres',
+        'github.com/AsterLabsHQ/aster-server/internal/server/TestSearchWriteCostOnPostgres',
+        'github.com/AsterLabsHQ/aster-server/internal/server/TestSearchUpdateWriteCostOnPostgres'
     ),
     [string[]]$RequiredTests = @(),
     [string]$ImageTag = 'ones-backend:local',
@@ -439,7 +439,7 @@ function Run-CheckSchema {
         $auditSqlPath = Join-Path (Join-Path $RepoRoot 'scripts') 'audit-postgres-schema.sql'
         $auditSql = [IO.File]::ReadAllText($auditSqlPath)
         $baselineName = '0001_baseline.sql'
-        $baselinePath = Join-Path $BackendPath "internal/platform/schema/migrations/$baselineName"
+        $baselinePath = Join-Path $BackendPath "internal/data/schema/migrations/$baselineName"
         $canonicalSql = ([IO.File]::ReadAllText($baselinePath)) -replace "`r`n", "`n"
         $expectedChecksum = Get-StringSha256 $canonicalSql
 
@@ -447,18 +447,18 @@ function Run-CheckSchema {
         try {
             Write-Output "1/5 Loading baseline into empty template0 database A ($dbA)..."
             $env:ONES_DATABASE_URL = $dsnAStr
-            & go run -mod=readonly ./cmd/ones migrate
+            & go run -mod=readonly ./cmd/server migrate
             Assert-LastExitCode "migrate empty database A ($dbA)"
             $auditA1Raw = (Invoke-Psql $pg $adminDsn $dbA $auditSql) -join "`n"
 
             Write-Output "2/5 Loading baseline into empty template0 database B ($dbB) and verifying idempotent re-run on A..."
             $env:ONES_DATABASE_URL = $dsnBStr
-            & go run -mod=readonly ./cmd/ones migrate
+            & go run -mod=readonly ./cmd/server migrate
             Assert-LastExitCode "migrate empty database B ($dbB)"
             $auditB1Raw = (Invoke-Psql $pg $adminDsn $dbB $auditSql) -join "`n"
 
             $env:ONES_DATABASE_URL = $dsnAStr
-            & go run -mod=readonly ./cmd/ones migrate
+            & go run -mod=readonly ./cmd/server migrate
             Assert-LastExitCode "idempotent re-migrate on database A ($dbA)"
             $auditA2Raw = (Invoke-Psql $pg $adminDsn $dbA $auditSql) -join "`n"
         } finally {
@@ -536,7 +536,7 @@ GRANT CONNECT ON DATABASE $dbA TO $runtimeRole;
         try {
             $env:ONES_DATABASE_URL = $rtDsnStr
             # search-reindex executes schema.CheckRuntimeSchema on startup and exits cleanly on an empty database.
-            & go run -mod=readonly ./cmd/ones search-reindex
+            & go run -mod=readonly ./cmd/server search-reindex
             Assert-LastExitCode 'ones CLI CheckRuntimeSchema as unprivileged runtime role'
         } finally {
             Pop-Location
@@ -608,9 +608,11 @@ RESET ROLE;
 function Run-DocsCheck {
     $docsDir = Join-Path $RepoRoot 'docs'
     $docFiles = @(Get-ChildItem -Path $docsDir -Recurse -Filter '*.md')
-    $readmePath = Join-Path $RepoRoot 'README.md'
-    if (Test-Path -LiteralPath $readmePath -PathType Leaf) {
-        $docFiles += Get-Item -LiteralPath $readmePath
+    foreach ($name in @('README.md', 'CONTRIBUTING.md')) {
+        $path = Join-Path $RepoRoot $name
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $docFiles += Get-Item -LiteralPath $path
+        }
     }
     $tempHits = @(Select-String -Path $docFiles -Encoding UTF8 -Pattern '\]\((\.\./)+\.(?!github/)[a-zA-Z0-9_-][^)]*\)' -AllMatches)
     $wtHits = @(Select-String -Path $docFiles -Encoding UTF8 -Pattern '\]\((\.\./)+backend-(authz|arch|search|perf|import|eng|plan)/[^)]+\)' -AllMatches)
@@ -789,13 +791,16 @@ switch ($Task) {
                 )
                 $apiPattern = '^(' + ($apiTests -join '|') + ')$'
                 $cmdPattern = '^(' + ($cmdTests -join '|') + ')$'
-                $apiReq = @($apiTests | ForEach-Object { "ones.local/backend/internal/api/$_" })
-                $cmdReq = @($cmdTests | ForEach-Object { "ones.local/backend/cmd/ones/$_" })
+                $apiReq = @($apiTests | ForEach-Object { "github.com/AsterLabsHQ/aster-server/internal/server/$_" })
+                $cmdReq = @(
+                    "github.com/AsterLabsHQ/aster-server/cmd/internal/cli/$($cmdTests[0])",
+                    "github.com/AsterLabsHQ/aster-server/internal/server/worker/$($cmdTests[1])"
+                )
 
                 Write-Output 'Running API OpenAPI / authorization / permission catalog contract tests...'
-                Invoke-GoTestJson @('./internal/api') @('-run', $apiPattern) $true $apiReq @()
+                Invoke-GoTestJson @('./internal/server') @('-run', $apiPattern) $true $apiReq @()
                 Write-Output 'Running CLI process & workflow worker catalog contract tests...'
-                Invoke-GoTestJson @('./cmd/ones') @('-run', $cmdPattern) $true $cmdReq @()
+                Invoke-GoTestJson @('./cmd/internal/cli', './internal/server/worker') @('-run', $cmdPattern) $true $cmdReq @()
                 Write-Output 'Contract checks passed (all 9 required contract tests executed and passed).'
             } finally {
                 $env:ONES_TEST_DATABASE_URL = $prevTestDb
@@ -810,17 +815,22 @@ switch ($Task) {
     'check-arch' {
         Push-Location $BackendPath
         try {
+            & go tool wire diff ./cmd/server ./cmd/internal/cli
+            Assert-LastExitCode 'Generated injectors are stale. Run make wire'
+            Write-Output 'Wire injector check passed.'
             $allPkgs = @(& go list -mod=readonly ./...)
             Assert-LastExitCode 'go list (check-arch)'
-            $archPkgs = @($allPkgs | Where-Object { $_ -match '/internal/archguard$' })
+            $archPkgs = @($allPkgs | Where-Object { $_ -match '/tools/archguard$' })
             if ($archPkgs.Count -eq 0) {
-                throw './internal/archguard package not found'
+                throw './tools/archguard package not found'
             }
             $reqArch = @(
-                'ones.local/backend/internal/archguard/TestArchitecture',
-                'ones.local/backend/internal/archguard/TestPackageGuardRejectsInvalidImports',
-                'ones.local/backend/internal/archguard/TestArchitectureRejectsCrossOwnerSQL',
-                'ones.local/backend/internal/archguard/TestDuplicateHelperDriftGuard'
+                'github.com/AsterLabsHQ/aster-server/tools/archguard/TestArchitecture',
+                'github.com/AsterLabsHQ/aster-server/tools/archguard/TestServerEntryPointLayout',
+                'github.com/AsterLabsHQ/aster-server/tools/archguard/TestPackageGuardRejectsInvalidImports',
+                'github.com/AsterLabsHQ/aster-server/tools/archguard/TestArchitectureRejectsCrossOwnerSQL',
+                'github.com/AsterLabsHQ/aster-server/tools/archguard/TestSnapshotAdapterCannotIssueOtherStatements',
+                'github.com/AsterLabsHQ/aster-server/tools/archguard/TestDuplicateHelperDriftGuard'
             )
             Write-Output "Running architecture guard package(s): $($archPkgs -join ', ')"
             Invoke-GoTestJson $archPkgs @() $true $reqArch @()
@@ -862,7 +872,7 @@ switch ($Task) {
                 $effectiveMode = if ([string]::IsNullOrWhiteSpace($env:ONES_TEST_DB_MODE)) { 'schema' } else { $env:ONES_TEST_DB_MODE.ToLowerInvariant() }
                 $pkgAllowedSkips = @($AllowedSkips)
                 if ($effectiveMode -notin @('template', 'template-wal', 'template-filecopy')) {
-                    $pkgAllowedSkips += 'ones.local/backend/internal/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
+                    $pkgAllowedSkips += 'github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
                 }
                 $extra = @('-p', '1', '-parallel', '2', '-timeout', '40m')
                 if (-not [string]::IsNullOrWhiteSpace($Run)) {
@@ -907,11 +917,11 @@ switch ($Task) {
                 Write-Output "Running full PostgreSQL regression (ONES_TEST_DB_MODE=$effectiveMode, externalDB=$(-not [string]::IsNullOrWhiteSpace($DatabaseUrl)))..."
 
                 $effectiveAllowedSkips = @($AllowedSkips)
-                $fixtureTests = @('ones.local/backend/internal/testworld/pgfixture/TestSchemaHarnessLifecycleAndResidualAuditOnPostgres')
+                $fixtureTests = @('github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture/TestSchemaHarnessLifecycleAndResidualAuditOnPostgres')
                 if ($effectiveMode -in @('template', 'template-wal', 'template-filecopy')) {
-                    $fixtureTests += 'ones.local/backend/internal/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
+                    $fixtureTests += 'github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
                 } else {
-                    $effectiveAllowedSkips += 'ones.local/backend/internal/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
+                    $effectiveAllowedSkips += 'github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture/TestTemplateHarnessLifecycleAndConcurrencyOnPostgres'
                 }
 
                 Push-Location $BackendPath
@@ -961,7 +971,7 @@ switch ($Task) {
                 Push-Location $BackendPath
                 try {
                     $perfOutDir = Join-Path (Join-Path $RepoRoot 'docs') 'perf'
-                    & go run -mod=readonly ./cmd/ones bench-fast --seed=42 "--out-dir=$perfOutDir"
+                    & go run -mod=readonly ./cmd/server bench-fast --seed=42 "--out-dir=$perfOutDir"
                     Assert-LastExitCode 'ones bench-fast'
                 } finally { Pop-Location }
             } finally {

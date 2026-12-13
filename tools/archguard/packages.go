@@ -1,0 +1,487 @@
+package archguard
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// SQLMode governs executed SQL. Building a predicate fragment does not execute it.
+type SQLMode uint8
+
+const (
+	SQLForbidden SQLMode = iota
+	SQLReadOnly
+	SQLOwned
+	SQLAuthorizationSnapshot
+	SQLUnmanaged
+)
+
+// ManagedPackage identifies the production package and its SQL policy.
+type ManagedPackage struct {
+	ImportPath string
+	SQLMode    SQLMode
+	Owner      string
+}
+
+type listedPackage struct {
+	ImportPath   string
+	Imports      []string
+	TestImports  []string
+	XTestImports []string
+	Module       *struct {
+		Path string
+		Main bool
+	}
+}
+
+type packagePolicy struct {
+	layer string
+	sql   SQLMode
+	owner string
+}
+
+const (
+	retiredStorePath   = "internal/store"
+	testSupportPath    = "test/testworld"
+	productionImport   = "imports"
+	internalTestImport = "internal test imports"
+	externalTestImport = "external test imports"
+)
+
+type importEdge struct{ target, kind string }
+
+// A context must opt in to using a peer. Keys and values are paths relative
+// to the corresponding layer. SQL permissions are checked separately.
+var bizPeers = map[string][]string{
+	"internal/biz":            {"planning", "review", "workflow", "workitem"},
+	"agent":                   {"authz", "errs", "validate"},
+	"automation":              {"automation/model"},
+	"automation/model":        {"authz", "errs", "event", "notification/model", "validate"},
+	"crossspace":              {"crossspace/model"},
+	"crossspace/model":        {"authz", "errs", "event", "id", "validate"},
+	"definition":              {"definition/configmodel", "definition/model", "identity/model"},
+	"definition/configengine": {"automation/model", "crossspace/model", "definition/configmodel", "definition/model", "errs", "formula", "notification/model", "planning/model", "validate", "views/model", "workitem/model"},
+	"definition/configmodel":  {"authz", "automation/model", "crossspace/model", "errs", "identity/model", "notification/model", "planning/model", "validate", "views/model"},
+	"definition/model":        {"errs", "id", "validate"},
+	"event":                   {"errs", "id", "validate"},
+	"eventbus":                {"validate"},
+	"files":                   {"filestore"},
+	"formula":                 {"definition/configmodel", "errs", "validate", "views/model"},
+	"identity":                {"authz", "identity/model"},
+	"identity/model":          {"errs", "validate"},
+	"importexport":            {"id", "importexport/model"},
+	"importexport/model":      {"authz"},
+	"notification":            {"authz", "id", "notification/model"},
+	"notification/model":      {"errs", "validate"},
+	"openplatform":            {"authz", "event"},
+	"planning":                {"authz", "crossspace/model", "definition/configmodel", "errs", "planning/model", "validate", "workitem/model"},
+	"planning/model":          {"authz", "errs", "id", "validate"},
+	"projectevents":           {"agent", "authz", "event", "workitem/model"},
+	"query/metrics":           {"authz", "errs", "id", "notification/model", "query/panorama", "query/views", "views/model"},
+	"query/panorama":          {"authz", "views/model"},
+	"query/schedule":          {"errs", "query/views", "validate"},
+	"query/search":            {"authz"},
+	"query/views":             {"authz", "views/model"},
+	"query/workitem":          {"authz", "query/views", "validate"},
+	"review":                  {"review/model"},
+	"review/model":            {"authz", "notification/model"},
+	"search":                  {"authz", "errs", "id", "validate"},
+	"validate":                {"errs"},
+	"views":                   {"views/model"},
+	"views/model":             {"authz", "id", "notification/model"},
+	"workitem":                {"files", "filestore", "validate", "workitem/model"},
+	"workitem/model":          {"authz", "crossspace/model", "definition/configmodel", "definition/model", "errs", "event", "id", "validate", "views/model"},
+}
+
+var dataPeers = map[string][]string{
+	"agent":          {"authzread", "authzsql", "db"},
+	"authzread":      {"authzsql", "db"},
+	"automation":     {"authzread", "authzsql", "db", "jobs", "outbox", "tx/automation", "tx/notification"},
+	"crossspace":     {"authzsql", "db", "jobs", "tx/automation", "tx/crossspace"},
+	"definition":     {"authzread", "authzsql", "db", "jobs", "outbox", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/notification", "tx/planning", "tx/search", "tx/views"},
+	"files":          {"filestore", "jobs"},
+	"identity":       {"db"},
+	"importexport":   {"db", "jobs", "tx/importexport", "tx/notification"},
+	"importsession":  {"db", "importexport", "planning", "tx/importexport", "tx/notification", "tx/workitem", "workitem"},
+	"nodecomplete":   {"db", "jobs", "workitem"},
+	"notification":   {"authzsql", "db", "jobs", "tx/notification", "webhook"},
+	"openplatform":   {"authzread", "db", "jobs", "outbox", "webhook"},
+	"outbox":         {"db", "eventbus"},
+	"planning":       {"authzread", "authzsql", "db", "jobs", "tx/automation", "tx/importexport", "tx/planning", "tx/workitem"},
+	"projectevents":  {"agent", "importexport", "outbox", "tx/automation", "tx/crossspace", "tx/definition", "tx/notification", "tx/planning", "tx/workitem", "workitem"},
+	"query/metrics":  {"query/panorama", "query/views", "tx/notification", "tx/views"},
+	"query/panorama": {"planning", "tx/views"},
+	"query/schedule": {"planning", "query/views"},
+	"query/workitem": {"query/views"},
+	"review":         {"authzsql", "db", "tx/review"},
+	"search":         {"authzsql", "db", "tx/search"},
+	"tx/automation":  {"outbox", "tx/notification"},
+	"tx/views":       {"tx/definition"},
+	"views":          {"authzread", "authzsql", "db", "tx/views"},
+	"workitem":       {"authzread", "authzsql", "db", "files", "filestore", "jobs", "tx/automation", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification", "tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem"},
+	"query/backlog":  {"automation"},
+}
+
+// Only these test packages need collaborators beyond the production graph.
+// They cannot make an implementation import legal in production.
+var internalTestPeers = map[string][]string{
+	"internal/data/query/schedule": {"internal/service/httperr"},
+	"internal/data/query/search":   {"internal/service/httperr"},
+	"internal/data/query/views":    {"internal/service/httperr"},
+	"internal/data/query/workitem": {"internal/service/httperr"},
+	"internal/data/workitem":       {"internal/service/httperr"},
+	"internal/service/definition":  {"internal/service/httperr"},
+	"internal/service/workitem":    {"internal/data/workitem"},
+}
+
+var externalTestPeers = map[string][]string{
+	"internal/data/automation":     {"internal/data/tx/workitem"},
+	"internal/data/crossspace":     {"internal/data/definition", "internal/data/openplatform", "internal/data/tx/workitem"},
+	"internal/data/definition":     {"internal/data/tx/workitem"},
+	"internal/data/importexport":   {"internal/data/tx/workitem"},
+	"internal/data/query/panorama": {"internal/service/httperr"},
+	"internal/data/query/schedule": {"internal/service/httperr"},
+	"internal/data/query/search":   {"internal/service/httperr"},
+	"internal/data/query/views":    {"internal/service/httperr"},
+	"internal/data/query/workitem": {"internal/service/httperr"},
+	"internal/data/search":         {"internal/service/httperr"},
+	"internal/service/search":      {"internal/data/query/search"},
+}
+
+// CheckArchitecture checks the module's package boundaries before analyzing SQL.
+func CheckArchitecture(ctx context.Context, root string) error {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	module, packages, err := listPackages(ctx, root)
+	if err != nil {
+		return err
+	}
+	managed, err := checkPackageDependencies(module, packages)
+	if err != nil {
+		return err
+	}
+	return CheckWrites(ctx, root, managed)
+}
+
+func listPackages(ctx context.Context, root string) (string, []listedPackage, error) {
+	if err := rejectNestedGoModules(root); err != nil {
+		return "", nil, err
+	}
+	fields := "ImportPath,Imports,TestImports,XTestImports,Module"
+	command := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-json="+fields, "./...")
+	command.Dir = root
+	// Evaluate the current Go target without an ambient workspace or custom GOFLAGS.
+	command.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	output, err := command.Output()
+	if err != nil {
+		var failed *exec.ExitError
+		if errors.As(err, &failed) {
+			return "", nil, fmt.Errorf("go list: %w: %s", err, strings.TrimSpace(string(failed.Stderr)))
+		}
+		return "", nil, fmt.Errorf("go list: %w", err)
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(output))
+	var module string
+	var packages []listedPackage
+	for {
+		var pkg listedPackage
+		err := decoder.Decode(&pkg)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", nil, fmt.Errorf("decode go list output: %w", err)
+		}
+		if pkg.Module == nil || !pkg.Module.Main || pkg.Module.Path == "" {
+			return "", nil, fmt.Errorf("go list returned package outside the main module: %s", pkg.ImportPath)
+		}
+		if module == "" {
+			module = pkg.Module.Path
+		} else if module != pkg.Module.Path {
+			return "", nil, fmt.Errorf("go list returned multiple main modules: %s and %s", module, pkg.Module.Path)
+		}
+		packages = append(packages, pkg)
+	}
+	if len(packages) == 0 {
+		return "", nil, errors.New("go list found no packages in the backend module")
+	}
+	return module, packages, nil
+}
+
+func rejectNestedGoModules(root string) error {
+	// go list ./... omits nested modules. Walk only the managed source trees.
+	for _, source := range []string{"internal", "cmd", "api", "pkg", "test", "tools"} {
+		directory := filepath.Join(root, source)
+		if _, err := os.Stat(directory); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || entry.Name() != "go.mod" {
+				return err
+			}
+			relative, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("%s: nested Go modules are forbidden inside managed source trees", filepath.ToSlash(relative))
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func classifyPackage(path string) (packagePolicy, bool) {
+	switch path {
+	case "cmd/server":
+		return packagePolicy{layer: "main"}, true
+	case "cmd/internal/cli":
+		return packagePolicy{layer: "cli"}, true
+	case "cmd/archmap", "cmd/permission-docs", "tools/archmap", "tools/archguard":
+		return packagePolicy{layer: "tool", sql: SQLUnmanaged}, true
+	case "tools/bench":
+		return packagePolicy{layer: "bench", sql: SQLUnmanaged}, true
+	case "internal/data/crossspace/snapshot":
+		return packagePolicy{layer: "data", sql: SQLAuthorizationSnapshot}, true
+	case "internal/data":
+		return packagePolicy{layer: "data"}, true
+	}
+	if packageBelow(path, testSupportPath) {
+		return packagePolicy{layer: "test", sql: SQLUnmanaged}, true
+	}
+	for _, name := range []string{"api", "pkg", "internal/biz", "internal/service", "internal/server", "internal/conf"} {
+		if packageBelow(path, name) {
+			return packagePolicy{layer: strings.TrimPrefix(name, "internal/")}, true
+		}
+	}
+	if sub, ok := strings.CutPrefix(path, "internal/data/"); ok {
+		// Classify the first path component so a new subpackage cannot change owners.
+		name, _, _ := strings.Cut(sub, "/")
+		policy := packagePolicy{layer: "data"}
+		switch name {
+		case "db", "files", "filestore", "jobs", "schema":
+			policy.sql, policy.owner = SQLOwned, "platform"
+		case "query", "authzread":
+			policy.sql = SQLReadOnly
+		case "outbox":
+			policy.sql, policy.owner = SQLOwned, "eventkit"
+		case "tx", "authzsql", "eventbus", "kafkaevents", "webhook", "importsession", "nodecomplete", "projectevents":
+			policy.sql = SQLForbidden
+		case "agent", "automation", "crossspace", "definition", "identity", "importexport", "notification", "openplatform", "planning", "review", "search", "views", "workitem":
+			policy.sql, policy.owner = SQLOwned, name
+		default:
+			return packagePolicy{}, false
+		}
+		return policy, true
+	}
+	return packagePolicy{}, false
+}
+
+func packageBelow(path, directory string) bool {
+	return path == directory || strings.HasPrefix(path, directory+"/")
+}
+
+func (pkg listedPackage) edges() []importEdge {
+	var edges []importEdge
+	for _, target := range pkg.Imports {
+		edges = append(edges, importEdge{target, productionImport})
+	}
+	for _, target := range pkg.TestImports {
+		edges = append(edges, importEdge{target, internalTestImport})
+	}
+	for _, target := range pkg.XTestImports {
+		edges = append(edges, importEdge{target, externalTestImport})
+	}
+	return edges
+}
+
+func checkPackageDependencies(module string, packages []listedPackage) ([]ManagedPackage, error) {
+	modulePrefix := module + "/"
+	byPath := make(map[string]listedPackage, len(packages))
+	policyByPath := make(map[string]packagePolicy, len(packages))
+	var managed []ManagedPackage
+	var violations []string
+	for _, pkg := range packages {
+		path := strings.TrimPrefix(pkg.ImportPath, modulePrefix)
+		byPath[path] = pkg
+		if packageBelow(path, retiredStorePath) {
+			violations = append(violations, fmt.Sprintf("%s: retired Store package must remain absent", path))
+			continue
+		}
+		policy, ok := classifyPackage(path)
+		if !ok {
+			violations = append(violations, fmt.Sprintf("%s: unclassified local package", path))
+			continue
+		}
+		policyByPath[path] = policy
+		managed = append(managed, ManagedPackage{ImportPath: pkg.ImportPath, SQLMode: policy.sql, Owner: policy.owner})
+	}
+
+	for source, policy := range policyByPath {
+		pkg := byPath[source]
+		for _, edge := range pkg.edges() {
+			target, local := strings.CutPrefix(edge.target, modulePrefix)
+			if !local {
+				if edge.kind == productionImport && forbiddenExternal(policy.layer, edge.target) {
+					violations = append(violations, fmt.Sprintf("%s (%s) -> %s: external dependency is forbidden in %s", source, edge.kind, edge.target, policy.layer))
+				}
+				continue
+			}
+			destination, classified := policyByPath[target]
+			reason := "dependency has no architecture classification"
+			if packageBelow(target, retiredStorePath) {
+				reason = "direct legacy Store import is forbidden"
+			} else if classified {
+				reason = dependencyViolation(source, target, edge.kind, policy, destination)
+			}
+			if reason != "" {
+				violations = append(violations, fmt.Sprintf("%s (%s) -> %s: %s", source, edge.kind, target, reason))
+			}
+		}
+		if path := retiredStorePathFrom(source, modulePrefix, byPath); len(path) > 2 {
+			violations = append(violations, "transitive legacy Store dependency: "+strings.Join(path, " -> "))
+		}
+	}
+
+	if len(violations) > 0 {
+		slices.Sort(violations)
+		return nil, fmt.Errorf("Go package architecture violations:\n- %s", strings.Join(slices.Compact(violations), "\n- "))
+	}
+	slices.SortFunc(managed, func(left, right ManagedPackage) int {
+		return strings.Compare(left.ImportPath, right.ImportPath)
+	})
+	return managed, nil
+}
+
+// Domain code owns the contracts. Database drivers and transport frameworks
+// are implementation details of the corresponding adapters.
+func forbiddenExternal(layer, target string) bool {
+	if layer != "biz" && layer != "service" && layer != "server" {
+		return false
+	}
+	for _, path := range []string{"database/sql", "github.com/jackc/pgx", "github.com/lib/pq", "github.com/aws/aws-sdk-go-v2", "github.com/twmb/franz-go", "gorm.io"} {
+		if packageBelow(target, path) {
+			return true
+		}
+	}
+	return layer == "biz" && (packageBelow(target, "net/http") || packageBelow(target, "github.com/go-kratos/kratos") || packageBelow(target, "google.golang.org/grpc"))
+}
+
+func dependencyViolation(source, target, kind string, origin, destination packagePolicy) string {
+	if (source == target && kind == externalTestImport) || kind != productionImport && destination.layer == "test" {
+		return ""
+	}
+	if kind != productionImport {
+		if origin.layer == "server" && destination.layer == "data" {
+			return ""
+		}
+		if origin.layer == "data" && target == "internal/data/schema" {
+			return ""
+		}
+		if kind == internalTestImport && slices.Contains(internalTestPeers[source], target) ||
+			kind == externalTestImport && slices.Contains(externalTestPeers[source], target) {
+			return ""
+		}
+	}
+	if origin.layer == destination.layer {
+		switch origin.layer {
+		case "biz", "data":
+			prefix := "internal/" + origin.layer + "/"
+			from, to := strings.TrimPrefix(source, prefix), strings.TrimPrefix(target, prefix)
+			if origin.layer == "biz" && slices.Contains(bizPeers[from], to) {
+				return ""
+			}
+			if origin.layer == "data" {
+				if source == "internal/data" || slices.Contains(dataPeers[from], to) {
+					return ""
+				}
+				if strings.HasPrefix(from, "query/") && (to == "db" || to == "authzread" || to == "authzsql") {
+					return ""
+				}
+			}
+			return "unregistered " + origin.layer + " dependency"
+		case "service":
+			if source == "internal/service" && (target == "internal/service/automation" || target == "internal/service/crossspace") {
+				return ""
+			}
+			if target == "internal/service/route" || target == "internal/service/httperr" {
+				return ""
+			}
+			return "unregistered service dependency"
+		case "tool":
+			if (source == "cmd/archmap" || source == "tools/archguard") && target == "tools/archmap" {
+				return ""
+			}
+		case "test", "api", "pkg", "conf", "server":
+			return ""
+		}
+	}
+	// The server injector and private CLI compose separate graphs. Only the CLI
+	// dispatches benchmarks. Application packages cannot import either command.
+	var allowed []string
+	switch origin.layer {
+	case "main":
+		allowed = []string{"cli", "conf", "biz", "data", "server", "service"}
+	case "cli":
+		allowed = []string{"conf", "biz", "data", "server", "pkg", "bench"}
+	case "data":
+		allowed = []string{"biz", "conf", "pkg"}
+	case "service":
+		allowed = []string{"biz", "api", "conf"}
+	case "server":
+		allowed = []string{"service", "biz", "api", "conf", "pkg"}
+	case "tool":
+		if source == "cmd/permission-docs" && target == "internal/server" {
+			return ""
+		}
+	case "test", "bench":
+		allowed = []string{"biz", "data", "conf", "server", "service", "pkg", "api"}
+	}
+	if slices.Contains(allowed, destination.layer) {
+		return ""
+	}
+	return origin.layer + " may not depend on " + destination.layer
+}
+
+// A root's tests may introduce an import; dependencies' tests are not linked
+// into the root and therefore cannot extend a transitive import path.
+func retiredStorePathFrom(source, modulePrefix string, packages map[string]listedPackage) []string {
+	queue := [][]string{{source}}
+	seen := map[string]bool{source: true}
+	for index := 0; index < len(queue); index++ {
+		path := queue[index]
+		pkg := packages[path[len(path)-1]]
+		imports := pkg.Imports
+		if index == 0 {
+			imports = slices.Concat(imports, pkg.TestImports, pkg.XTestImports)
+		}
+		for _, imported := range imports {
+			target, local := strings.CutPrefix(imported, modulePrefix)
+			if !local || seen[target] {
+				continue
+			}
+			next := append(slices.Clone(path), target)
+			if packageBelow(target, retiredStorePath) {
+				return next
+			}
+			seen[target] = true
+			queue = append(queue, next)
+		}
+	}
+	return nil
+}

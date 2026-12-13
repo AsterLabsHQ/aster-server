@@ -1,0 +1,27 @@
+package workitem
+
+import workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+
+// Command types exposed by the workitem write surface.
+type (
+	CreateWorkItemInput            = workitemmodel.CreateWorkItemInput
+	UpdateWorkItemInput            = workitemmodel.UpdateWorkItemInput
+	RecordRecycleBinEntry          = workitemmodel.RecordRecycleBinEntry
+	RecordRecycleBinPage           = workitemmodel.RecordRecycleBinPage
+	WorkItemBatchResult            = workitemmodel.WorkItemBatchResult
+	RecordBatchUpdateInput         = workitemmodel.RecordBatchUpdateInput
+	RecordBatchUpdatePreview       = workitemmodel.RecordBatchUpdatePreview
+	RecordBatchTransitionInput     = workitemmodel.RecordBatchTransitionInput
+	RecordBatchLifecycleInput      = workitemmodel.RecordBatchLifecycleInput
+	RecordBatchLifecyclePreview    = workitemmodel.RecordBatchLifecyclePreview
+	RecordBatchLifecycleResult     = workitemmodel.RecordBatchLifecycleResult
+	RecordNodeActionInput          = workitemmodel.RecordNodeActionInput
+	RecordBatchNodeActionInput     = workitemmodel.RecordBatchNodeActionInput
+	RecordNodeIntentReceipt        = workitemmodel.RecordNodeIntentReceipt
+	RecordNodeFlow                 = workitemmodel.RecordNodeFlow
+	SetRecordNodeAssigneesInput    = workitemmodel.SetRecordNodeAssigneesInput
+	RecordWorkflowMigrationInput   = workitemmodel.RecordWorkflowMigrationInput
+	RecordWorkflowMigrationPreview = workitemmodel.RecordWorkflowMigrationPreview
+	RecordWorkflowMigrationResult  = workitemmodel.RecordWorkflowMigrationResult
+	RecordWorkflowMigrationOutcome = workitemmodel.RecordWorkflowMigrationOutcome
+)

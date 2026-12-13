@@ -45,12 +45,17 @@ jobs:
             docs:
               - 'docs/**'
               - 'README.md'
+              - 'CONTRIBUTING.md'
               - '.gitattributes'
               - '.github/workflows/ci.yml'
             backend:
               - 'api/**'
               - 'cmd/**'
+              - 'configs/**'
               - 'internal/**'
+              - 'pkg/**'
+              - 'test/**'
+              - 'tools/**'
               - 'docs/arch/**'
               - 'go.mod'
               - 'go.sum'
@@ -66,7 +71,11 @@ jobs:
               - 'deploy/postgres/**'
               - 'api/**'
               - 'cmd/**'
+              - 'configs/**'
               - 'internal/**'
+              - 'pkg/**'
+              - 'test/**'
+              - 'tools/**'
               - 'go.mod'
               - 'go.sum'
               - '.dockerignore'
@@ -202,8 +211,8 @@ jobs:
             cat "$minio_dir/minio.log"
             exit 1
           fi
-          go test -mod=readonly -tags minio -count=1 -run '^TestMinIOAttachmentContract$' -v ./internal/platform/filestore
-          go test -mod=readonly -tags minio -count=1 -run '^TestMultipartRecordOnPostgresAndMinIO$' -v ./internal/api
+          go test -mod=readonly -tags minio -count=1 -run '^TestMinIOAttachmentContract$' -v ./internal/data/filestore
+          go test -mod=readonly -tags minio -count=1 -run '^TestMultipartRecordOnPostgresAndMinIO$' -v ./internal/server
 
       - name: Full PostgreSQL regression with exact skip guard (exclusive template-filecopy)
         shell: pwsh
