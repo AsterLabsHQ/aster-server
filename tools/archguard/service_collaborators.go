@@ -17,22 +17,15 @@ import (
 
 func (b serviceBoundaries) transactionCollaborators(module string, listed []listedPackage, loaded []*packages.Package) (archmap.TransactionCollaborators, error) {
 	var result archmap.TransactionCollaborators
-	index := slices.IndexFunc(loaded, func(pkg *packages.Package) bool {
+	if !slices.ContainsFunc(loaded, func(pkg *packages.Package) bool {
 		return pkg.PkgPath == module+"/internal/data"
-	})
-	if index < 0 {
+	}) {
 		return result, fmt.Errorf("missing data composition root %s/internal/data", module)
-	}
-	roots := []*packages.Package{loaded[index]}
-	for _, pkg := range loaded {
-		if _, ok := b.Assemblies[strings.TrimPrefix(pkg.PkgPath, module+"/")]; ok {
-			roots = append(roots, pkg)
-		}
 	}
 	if err := b.collectWireDeclarations(module, loaded, &result); err != nil {
 		return result, err
 	}
-	if err := b.collectAssemblies(module, roots, &result); err != nil {
+	if err := b.collectAssemblies(module, loaded, &result); err != nil {
 		return result, err
 	}
 	b.collectDataImports(module, listed, &result)
@@ -100,7 +93,7 @@ func (b serviceBoundaries) collectDataImports(module string, listed []listedPack
 	})
 }
 
-func (b serviceBoundaries) collectAssemblies(module string, roots []*packages.Package, result *archmap.TransactionCollaborators) error {
+func (b serviceBoundaries) collectAssemblies(module string, loaded []*packages.Package, result *archmap.TransactionCollaborators) error {
 	typeService := func(t types.Type) string {
 		if named := unwrapNamedType(t); named != nil && named.Obj().Pkg() != nil {
 			return b.collaboratorService(strings.TrimPrefix(named.Obj().Pkg().Path(), module+"/"))
@@ -113,12 +106,18 @@ func (b serviceBoundaries) collectAssemblies(module string, roots []*packages.Pa
 		body  *ast.BlockStmt
 		info  *types.Info
 		owner string
-		name  string
+		name  string // Empty for helpers expanded only through their callers.
 	}
 	constructors := make(map[*types.Func]constructor)
 	// The inventory omits package paths, so names must be unique across roots.
 	names := make(map[string]string)
-	for _, pkg := range roots {
+	for _, pkg := range loaded {
+		path := strings.TrimPrefix(pkg.PkgPath, module+"/")
+		_, assembly := b.Assemblies[path]
+		projectEvents := path == "internal/data/projectevents"
+		if path != "internal/data" && !assembly && !projectEvents {
+			continue
+		}
 		info := pkg.TypesInfo
 		for _, file := range pkg.Syntax {
 			for _, decl := range file.Decls {
@@ -131,6 +130,15 @@ func (b serviceBoundaries) collectAssemblies(module string, roots []*packages.Pa
 				if recv := fn.Signature().Recv(); recv != nil {
 					name = namedType(recv.Type()) + "." + name
 				}
+				// Only the Writer wrapper moved out of the data root. Expand
+				// NewWriter through its callers (including newProjectEvents)
+				// without counting the split constructor a second time.
+				if projectEvents && !strings.HasPrefix(name, "Writer.") {
+					if name == "NewWriter" && f.Body != nil {
+						constructors[fn] = constructor{body: f.Body, info: info, owner: assemblyOwner(fn, f.Body, info, typeService)}
+					}
+					continue
+				}
 				if prev, ok := names[name]; ok && prev != pkg.PkgPath && name != "init" {
 					return fmt.Errorf("duplicate assembly function %s in %s and %s: rename one of them", name, prev, pkg.PkgPath)
 				}
@@ -142,6 +150,9 @@ func (b serviceBoundaries) collectAssemblies(module string, roots []*packages.Pa
 		}
 	}
 	for fn, root := range constructors {
+		if root.name == "" {
+			continue
+		}
 		name := root.name
 		owner := root.owner
 		services := make(map[string]bool)

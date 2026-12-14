@@ -124,6 +124,90 @@ func testOnly() *alias { a.Writer(); return nil }
 	}
 }
 
+func TestProjectEventWriterCollaborators(t *testing.T) {
+	root := t.TempDir()
+	writePackageFixture(t, root, "go.mod", "module example.com/fixture\n\ngo 1.26\n")
+	writePackageFixture(t, root, "internal/data/data.go", `package data
+import "example.com/fixture/internal/data/projectevents"
+func newProjectEvents() projectevents.Writer { return projectevents.NewWriter() }
+`)
+	writePackageFixture(t, root, "internal/data/automation/data.go", "package automation\ntype Service struct{}\n")
+	for _, domain := range []string{"crossspace", "definition", "notification", "planning"} {
+		writePackageFixture(t, root, "internal/data/tx/"+domain+"/data.go", "package "+domain+"\nfunc WriterFrom(ctx int) {}\n")
+	}
+	const assembly = "internal/data/assembly/project"
+	writePackageFixture(t, root, assembly+"/automation.go", `package project
+import (
+	"example.com/fixture/internal/data/automation"
+	"example.com/fixture/internal/data/projectevents"
+)
+func NewAutomationRepo() *automation.Service {
+	events := projectevents.NewWriter()
+	events.AppendProjectEvent(0)
+	return nil
+}
+`)
+	const writer = `package projectevents
+import (
+	"example.com/fixture/internal/data/tx/crossspace"
+	"example.com/fixture/internal/data/tx/definition"
+	"example.com/fixture/internal/data/tx/notification"
+	planningtx "example.com/fixture/internal/data/tx/planning"
+)
+type Writer struct{ service Service }
+func NewWriter() Writer {
+	notification.WriterFrom(0)
+	crossspace.WriterFrom(0)
+	return Writer{}
+}
+func (w Writer) AppendPlanningEvent(ctx int) { w.AppendProjectEvent(ctx) }
+func (w Writer) AppendProjectEvent(ctx int) { w.AppendProjectEventWithChanges(ctx) }
+func (w Writer) AppendProjectEventWithChanges(ctx int) {
+	crossspace.WriterFrom(ctx)
+	// extra call
+	w.service.AppendProjectEventWithChanges(ctx)
+}
+type Service struct{}
+func (Service) AppendProjectEventWithChanges(ctx int) { definition.WriterFrom(ctx) }
+func attribution(ctx int) { planningtx.WriterFrom(ctx) }
+`
+	b := serviceBoundaries{
+		Assemblies: map[string]string{assembly: "project"},
+		Services:   map[string]serviceEntry{"automation": {}, "notification": {}, "planning": {}, "project": {}, "workitem": {}},
+		Domains:    map[string]string{"automation": "automation", "crossspace": "workitem", "definition": "project", "notification": "notification", "planning": "planning"},
+	}
+	// Attribution already imports planning. Only the wrapper call should add
+	// automation -> planning, without expanding the same-named Service method.
+	for _, extra := range []string{"", "planningtx.WriterFrom(ctx)"} {
+		writePackageFixture(t, root, "internal/data/projectevents/writer.go", strings.Replace(writer, "// extra call", extra, 1))
+		got, err := fixtureCollaborators(t, root, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := archmap.TransactionCollaborators{
+			Assemblies: []archmap.ServiceAssembly{
+				{Function: "NewAutomationRepo", Owner: "automation", Collaborators: []string{"notification", "workitem"}},
+			},
+			Composition: []archmap.ServiceComposition{
+				// The split constructor contributes through its caller only.
+				{Function: "newProjectEvents", Services: []string{"notification", "workitem"}},
+				{Package: "internal/data/projectevents", Services: []string{"notification", "planning", "project", "workitem"}},
+			},
+		}
+		if extra != "" {
+			want.Assemblies[0].Collaborators = []string{"notification", "planning", "workitem"}
+			want.Composition = slices.Insert(want.Composition, 0,
+				archmap.ServiceComposition{Function: "Writer.AppendPlanningEvent", Services: []string{"planning", "workitem"}},
+				archmap.ServiceComposition{Function: "Writer.AppendProjectEvent", Services: []string{"planning", "workitem"}},
+				archmap.ServiceComposition{Function: "Writer.AppendProjectEventWithChanges", Services: []string{"planning", "workitem"}},
+			)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("extra call %q: got %+v, want %+v", extra, got, want)
+		}
+	}
+}
+
 func TestCompositionServiceOrder(t *testing.T) {
 	first := archmap.ServiceComposition{Function: "init", Services: []string{"automation", "notification"}}
 	second := archmap.ServiceComposition{Function: "init", Services: []string{"automation", "planning"}}
