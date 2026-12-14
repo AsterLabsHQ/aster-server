@@ -94,7 +94,7 @@ env -u ONES_DATABASE_URL bin/openapi-gateway
 
 ## 生成与检查
 
-[内部 Protobuf 契约](../api/identity/v1/identity.proto)用 protoc 36.1 和 go.mod 锁定的 Go 插件生成。修改后执行 `make proto check-proto`，提交两个生成文件。仅构建或运行时无需 protoc。
+五个领域都在 `api/<domain>/v1` 定义 RPC、请求、响应及 HTTP 绑定。[生成流程与适配范围](arch/proto-contracts.md)说明如何安装工具、运行 `make proto check-proto` 并核对 OpenAPI。原有 `ones serve` 和独立服务共用生成的 HTTP 处理函数及同一套授权策略。仅动态发现使用的 [Identity.Authenticate](../api/identity/v1/identity.proto) 注册内部 gRPC 服务。仅构建或运行时无需 protoc 和 Python。
 
 `make wire` 重新生成 `cmd/...` 内全部注入器，覆盖上述七个入口、原 [server](../cmd/server/wire.go)、[archmap](../cmd/archmap/wire.go)、[permission-docs](../cmd/permission-docs/wire.go) 和 CLI 共用库。运行 `make check-wire` 验证生成结果。修改路由归属或权限后运行 `go generate ./internal/server` 同步生成[权限目录](../api/permissions.md)和[网关路由表](../internal/server/gateway/routes_gen.go)。`make check-contracts` 会逐项核对路由归属、凭据边界及生成文件。提交时保留生成文件。
 

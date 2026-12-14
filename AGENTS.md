@@ -10,7 +10,7 @@
 
 | 位置 | 应放入的内容 | 边界 |
 | --- | --- | --- |
-| [api](api) | [OpenAPI](api/openapi.yaml)、事件和权限契约 | 接口变更同步契约，生成文件从源头更新 |
+| [api](api) | [Proto 契约与生成流程](docs/arch/proto-contracts.md)、[OpenAPI](api/openapi.yaml)、事件和权限契约 | HTTP 变更从 Proto 更新，生成后提交 |
 | [internal/server](internal/server) | Kratos 应用、路由、中间件、生命周期、[工作进程协调](internal/server/worker) | 依赖业务接口，不写领域规则或 SQL |
 | [internal/service](internal/service) | 按领域解码、转换调用主体、调用用例、映射响应与错误 | 不直接依赖具体仓储 |
 | [internal/biz](internal/biz) | 按限界上下文组织模型、不变量、用例、仓储接口 | 不依赖 HTTP、Kratos、数据库驱动或具体存储 |
@@ -56,5 +56,5 @@
 - 修改 Compose、镜像或初始化逻辑时执行 `bash deploy/all/check.sh`，在单仓隔离环境验证冷启动和保卷重建。修改媒体启动器时执行 `go -C deploy/media/launcher test ./...`，在一次性 Linux 节点运行隔离验收。
 - 修改构造函数、接口绑定或注入器后执行 `make wire` 和 `make check-wire`，一并提交受影响的生成文件，不手改 `wire_gen.go`。
 - 修改领域规则时补齐成功、拒绝与失败路径测试。修改依赖或写入归属时运行 `make check-arch`。涉及数据库结构时加跑 `make check-schema` 和 `go run -mod=readonly ./cmd/archmap -check`。
-- 修改权限后运行 `go generate ./internal/server`。HTTP、权限或 CLI 变更运行 `make check-contracts`。涉及跨仓行为时同步验收场景。
+- 修改 API 后运行 `make proto check-proto`。修改路由或权限后运行 `go generate ./internal/server`。HTTP、权限或 CLI 变更运行 `make check-contracts`。涉及跨仓行为时同步验收场景。
 - 文档引用用 `make docs-check` 验证。提交前按[贡献指南](CONTRIBUTING.md)执行检查，完整 PostgreSQL 17 回归用 `make test-all`。

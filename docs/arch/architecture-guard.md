@@ -25,7 +25,7 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 `TestServerEntryPointLayout` 通过 `go list` 发现 `cmd` 下所有可执行包，逐个检查入口和本包的 Wire 文件对。[独立 HTTP 入口](../services.md)共用[进程日志与观测](../../cmd/internal/process/process.go)。网关只装配本侧的生成路由表、服务发现和转发器，`TestGatewayDependencies` 检查传递依赖。领域服务按[服务依赖集](../../internal/server/providers.go)装配所需端口。所有业务路由在兼容入口与服务入口之间共用声明，归属和网关范围由[路由分区测试](../../internal/server/gateway_test.go)与 OpenAPI 测试共同核对。新增独立入口需在[包检查器](../../tools/archguard/packages.go)登记。
 
-[发现适配器](../../internal/infra/discovery/registry.go)实现 Kratos `registry.Registrar` 和 `registry.Discovery`。应用、网关和 Wire 仅使用通用发现接口、稳定服务名和协议。[包门禁](../../tools/archguard/packages.go)拒绝其他生产包直接导入注册中心 SDK 或其专用适配器。同步认证的 [Protobuf](../../api/identity/v1/identity.proto) 属于内部传输契约，禁止业务包引入 gRPC。验证命令见[服务说明](../services.md)。
+[发现适配器](../../internal/infra/discovery/registry.go)实现 Kratos `registry.Registrar` 和 `registry.Discovery`。应用、网关和 Wire 仅使用通用发现接口、稳定服务名和协议。[包门禁](../../tools/archguard/packages.go)拒绝其他生产包直接导入注册中心 SDK 或其专用适配器。[五域 HTTP 契约](proto-contracts.md)生成的消息在传输适配层与业务对象之间转换，禁止将消息引入 biz 或 data。同步认证的 [Protobuf](../../api/identity/v1/identity.proto) 属于内部传输契约，禁止业务包引入 gRPC。验证命令见[服务说明](../services.md)。
 
 同一命令的各个组件共用[数据库连接池和事务管理器](../../internal/data/resources.go)。[Kratos 应用](../../internal/server/app.go) 在租户检查通过后按配置启动内嵌工作进程。Kratos 停机钩子与 Wire 生成的清理函数共用一次关闭操作，确保工作进程退出后再关闭数据库。`api` 保留 OpenAPI 契约，`pkg/telemetry` 提供通用观测能力，`test/testworld` 放置测试夹具，`tools` 存放架构与性能工具。
 

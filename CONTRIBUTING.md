@@ -10,7 +10,7 @@
 
 - **Table ownership**: All table write ownership is registered in [`docs/arch/table-ownership.yaml`](docs/arch/table-ownership.yaml) and enforced automatically by `make check-arch`.
 - **Frozen inventory**: Verify frozen baseline reproducibility via `go run -mod=readonly ./cmd/archmap -check`.
-- **HTTP & CLI contracts**: `api/openapi.yaml` is the single source of truth; enforced by `make check-contracts`.
+- **HTTP & CLI contracts** use the [Proto generation workflow](docs/arch/proto-contracts.md) and `make check-contracts`. The API Proto files generate `api/openapi.yaml`.
 - **No silent test skips**: `make test-all` parses `go test -json` and fails on any unexpected top-level or subtest skip.
 - **No personal emails or secrets**: Configure git with your GitHub noreply email and never commit credentials.
 
@@ -18,9 +18,9 @@
 
 1. Define the domain values, rules and narrow repository interfaces in `internal/biz/<context>`. Test the decision paths with in-memory fakes.
 2. Implement the interfaces under `internal/data/<context>`. Put read-only projections in `internal/data/query/<context>`. Keep transaction handles and SQL in the data layer.
-3. Adapt HTTP requests in `internal/service/<context>`. Register the routes in `internal/server`.
+3. Define messages, method and HTTP binding in `api/<context>/v1`. Run `make proto`. Adapt requests in `internal/service/<context>` and associate the generated binding with its authorization policy in `internal/server`.
 4. Register the constructors in each layer's `ProviderSet`. Bind concrete repositories to their business interfaces in `internal/data`. Keep [cmd/server/wire.go](cmd/server/wire.go) focused on the Kratos app. Give each executable in `cmd` a local `wire.go` and generated `wire_gen.go`. Keep the [CLI injectors](cmd/internal/cli/wire.go) for workers and operator commands. Run `make wire` and include the affected generated files in the same change. The architecture check discovers all executable packages.
-5. Update the OpenAPI contract for HTTP changes. Run `go generate ./internal/server` after a route or permissions change to refresh the permission document and both gateway catalogs. Check the [dependency and ownership rules](docs/arch/architecture-guard.md) before adding a cross-context import.
+5. Review the generated OpenAPI diff and the field numbers against the previous version. Run `go generate ./internal/server` after a route or permissions change to refresh the permission document and both gateway catalogs. Check the [dependency and ownership rules](docs/arch/architecture-guard.md) before adding a cross-context import.
 
 ## Local Pre-PR Checklist
 
@@ -29,6 +29,7 @@ make fmt-check
 make docs-check
 make vet
 make lint
+make check-proto
 make check-contracts
 make check-arch
 make test-unit
