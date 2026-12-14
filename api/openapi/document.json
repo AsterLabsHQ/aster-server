@@ -135,41 +135,25 @@
       "CrossSpaceNodeSyncDirection": {
         "description": "Node grant and receiving rules as visible from the selected space",
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/CrossSpaceNodeSyncDirection"
-            }
-          }
+          "application/json": {}
         }
       },
       "CrossSpaceFlowDirection": {
         "description": "Workflow grant and receiver rules as visible from the selected space",
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/CrossSpaceFlowDirection"
-            }
-          }
+          "application/json": {}
         }
       },
       "CrossSpaceSyncDirection": {
         "description": "Directional grant and receiver mapping as visible from the selected space",
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/CrossSpaceSyncDirection"
-            }
-          }
+          "application/json": {}
         }
       },
       "CrossSpaceRelationTransition": {
         "description": "Updated cross-space relation",
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/CrossSpaceRelation"
-            }
-          }
+          "application/json": {}
         }
       },
       "OrganizationDirectoryResult": {
@@ -186,11 +170,7 @@
           }
         },
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/OrganizationDirectory"
-            }
-          }
+          "application/json": {}
         }
       },
       "PermissionGroupSummaries": {
@@ -202,11 +182,7 @@
       "PermissionGroupResult": {
         "description": "Permission group metadata and roster for the authorized scope.",
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/TenantPermissionGroup"
-            }
-          }
+          "application/json": {}
         }
       },
       "BusinessLineDirectoryResult": {
@@ -217,11 +193,7 @@
           }
         },
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/BusinessLineDirectory"
-            }
-          }
+          "application/json": {}
         }
       },
       "BusinessLineNodeGrantsResult": {
@@ -232,41 +204,25 @@
           }
         },
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/BusinessLineNodeGrants"
-            }
-          }
+          "application/json": {}
         }
       },
       "RecordQueryResult": {
         "description": "Permission-projected work items and a cursor scoped to the caller and query.",
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/RecordQueryPage"
-            }
-          }
+          "application/json": {}
         }
       },
       "AutomationRuleResult": {
         "description": "Immutable automation rule revision.",
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/AutomationRule"
-            }
-          }
+          "application/json": {}
         }
       },
       "ApplicationCredential": {
         "description": "Installation metadata and one-time client credentials. Store the secret securely.",
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ApplicationInstallationCredential"
-            }
-          }
+          "application/json": {}
         }
       },
       "OAuthError": {
@@ -286,21 +242,13 @@
           }
         },
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/RecordNodeIntentReceipt"
-            }
-          }
+          "application/json": {}
         }
       },
       "RecordNodeFlowResult": {
         "description": "Pinned node definition, active state and recent attempts.",
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/RecordNodeFlow"
-            }
-          }
+          "application/json": {}
         }
       },
       "RecordResult": {
@@ -326,21 +274,13 @@
           }
         },
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/WorkItemSnapshot"
-            }
-          }
+          "application/json": {}
         }
       },
       "RecordFormResult": {
         "description": "Ordered field projection for the current caller and project configuration.",
         "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/RecordForm"
-            }
-          }
+          "application/json": {}
         }
       },
       "Error": {

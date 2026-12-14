@@ -130,7 +130,9 @@ jobs:
           unzip -q "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
           python3 -m venv "$RUNNER_TEMP/protoenv"
           "$RUNNER_TEMP/protoenv/bin/pip" install -r tools/protogen/requirements.txt
-          PATH="$RUNNER_TEMP/protoc/bin:$PATH" make check-proto PYTHON="$RUNNER_TEMP/protoenv/bin/python"
+          export PATH="$RUNNER_TEMP/protoc/bin:$RUNNER_TEMP/protoenv/bin:$PATH"
+          make check-proto
+          python -B tools/protogen/verify.py
 
       - name: Check standalone Compose and initialization scripts
         run: bash deploy/all/check.sh

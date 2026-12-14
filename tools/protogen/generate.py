@@ -4,14 +4,15 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
-from google.protobuf import descriptor_pb2
+import bindings
 import yaml
-
+from google.protobuf import descriptor_pb2
+from openapi import Contract
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path("tools/protogen")
@@ -25,18 +26,9 @@ def run(*args):
 def compile_api(work, out):
     if run("protoc", "--version") != "libprotoc 36.1":
         raise SystemExit("protoc 36.1 is required")
-    kratos = run(
-        "go",
-        "list",
-        "-mod=readonly",
-        "-m",
-        "-f",
-        "{{.Dir}}",
-        "github.com/go-kratos/kratos/v3",
-    )
-    if not kratos:
-        run("go", "mod", "download", "github.com/go-kratos/kratos/v3")
-        return compile_api(work, out)
+    kratos = json.loads(
+        run("go", "mod", "download", "-json", "github.com/go-kratos/kratos/v3")
+    )["Dir"]
     sources = sorted(Path("api").rglob("*.proto"))
     for path in sources:
         if (
@@ -64,8 +56,9 @@ def compile_api(work, out):
             f"--{name}_out=paths=source_relative:{out}",
         ]
     run(*protoc, *flags, f"--descriptor_set_out={work}/api.bin", *sources)
-    from api.common.v1 import options_pb2
     from google.api import annotations_pb2
+
+    from api.common.v1 import options_pb2
 
     files = descriptor_pb2.FileDescriptorSet.FromString(
         (work / "api.bin").read_bytes()
@@ -190,17 +183,17 @@ def main():
     parser.add_argument("--out", type=Path, default=Path("."))
     parser.add_argument("--update-descriptor-lock", action="store_true")
     args = parser.parse_args()
+    if args.check and args.update_descriptor_lock:
+        parser.error("checks cannot refresh descriptor locks")
     os.chdir(ROOT)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         out = work / "output"
         out.mkdir()
         files, opts, http = compile_api(work, out)
-        from openapi import Contract
 
         spec = Contract(files, opts, http)
         doc = spec.render()
-        import bindings
         bindings.generate(out, spec.methods, opts)
         path = out / "api/openapi.yaml"
         with path.open("w") as stream:

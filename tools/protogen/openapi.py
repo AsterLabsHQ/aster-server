@@ -25,6 +25,8 @@ def merge(obj, options):
             if key == "properties":
                 for n, v in value.items():
                     unique(obj.setdefault(key, {}), n, v)
+            elif key in ("type", "items") and key in obj:
+                raise ValueError(f"schema rules cannot override {key}")
             elif key != "allOf" or "allOf" not in obj:
                 unique(obj, key, value)
     return obj
@@ -35,6 +37,7 @@ class Contract:
         self.opts = opts
         self.messages = {}
         self.enums = {}
+        self.component_types = {}
         self.methods = []
         self.schemas = {}
         self.parameters = {}
@@ -77,6 +80,10 @@ class Contract:
     def index(self, parent, msg):
         name = parent + "." + msg.name
         self.messages[name] = msg
+        if msg.options.Extensions[self.opts.model].component:
+            if msg.name in self.component_types:
+                raise ValueError("duplicate schema " + msg.name)
+            self.component_types[msg.name] = msg
         for child in msg.nested_type:
             self.index(name, child)
         for enum in msg.enum_type:
@@ -122,19 +129,7 @@ class Contract:
                     "items": {**self.single(f), **json.loads(x.item_rules or "{}")},
                 }
         elif x.alias:
-            model = self.messages.get(
-                ".aster.common.v1." + x.alias
-            ) or self.messages.get(f.type_name)
-            if model is None:
-                model = next(
-                    (
-                        v
-                        for v in self.messages.values()
-                        if v.name == x.alias
-                        and v.options.Extensions[self.opts.model].component
-                    ),
-                    None,
-                )
+            model = self.component_types.get(x.alias)
             if not model or model.field[0].type != f.type:
                 raise ValueError("wrong scalar alias " + x.alias)
             schema = ref("schemas", x.alias)
@@ -209,7 +204,10 @@ class Contract:
         return obj
 
     def bind(self, entry, path, method, rule, x):
-        op = {"operationId": x.id, **self.docs.pop(x.id)}
+        notes = self.docs.pop(x.id)
+        if "operationId" in notes or (not rule.body and "requestBody" in notes):
+            raise ValueError(f"documentation cannot override RPC fields on {x.id}")
+        op = {"operationId": x.id, **notes}
         if not set(op) <= {
             "operationId",
             "tags",
@@ -260,11 +258,10 @@ class Contract:
             op["parameters"] = local
         if x.response_component:
             success = ref("responses", x.response_component)
-            schema = self.components["responses"][x.response_component]["content"][
+            media = self.components["responses"][x.response_component]["content"][
                 "application/json"
-            ]["schema"]
-            if schema != self.schema(method.output_type):
-                raise ValueError("inconsistent response " + x.id)
+            ]
+            unique(media, "schema", self.schema(method.output_type))
         else:
             success = op.pop("success")
             if method.output_type == ".google.api.HttpBody":
