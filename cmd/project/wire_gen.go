@@ -10,6 +10,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/internal/service/automation"
@@ -43,15 +44,15 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	}
 	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
 	definitionService := data.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
-	automationService := data.NewAutomationRepo(db, hooks, workitemService)
+	automationService := project.NewAutomationRepo(db, hooks, workitemService)
 	service2 := automation.NewService(automationService)
 	v3 := data.NewWebhookKey(config)
-	channelConfig, err := data.NewChannelConfig(config, v3)
+	channelConfig, err := project.NewChannelConfig(config, v3)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	notificationService := data.NewNotificationRepo(txManager, channelConfig, workitemService)
+	notificationService := project.NewNotificationRepo(txManager, channelConfig, workitemService)
 	serverConfig := server.Config{
 		HealthCheck:        v,
 		TenantLookup:       identityService,

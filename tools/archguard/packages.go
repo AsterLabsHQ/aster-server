@@ -106,6 +106,19 @@ var bizPeers = map[string][]string{
 }
 
 var dataPeers = map[string][]string{
+	"assembly/identity": {"agent", "db", "jobs", "notification", "openplatform", "webhook"},
+	"assembly/insights": {
+		"db", "definition", "identity", "notification", "planning", "projectevents", "query/metrics", "query/panorama",
+		"query/schedule", "query/search", "query/views", "search", "tx/crossspace", "tx/views", "views", "workitem",
+	},
+	"assembly/project": {
+		"internal/data", "automation", "db", "definition", "identity", "notification", "planning", "projectevents", "query/metrics",
+		"query/workitem", "review", "search", "tx/automation", "tx/crossspace", "tx/definition", "tx/review", "tx/search", "tx/workitem", "workitem",
+	},
+	"assembly/workitem": {
+		"internal/data", "db", "importexport", "importsession", "notification", "planning", "projectevents", "query/workitem", "tx/crossspace", "workitem",
+	},
+
 	"agent":          {"authzread", "authzsql", "db", "jobs", "tx/notification"},
 	"authzread":      {"authzsql", "db"},
 	"automation":     {"authzread", "authzsql", "db", "jobs", "outbox", "tx/automation", "tx/notification"},
@@ -294,7 +307,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 			policy.sql = SQLReadOnly
 		case "outbox":
 			policy.sql, policy.owner = SQLOwned, "eventkit"
-		case "tx", "authzsql", "eventbus", "kafkaevents", "webhook", "importsession", "nodecomplete", "projectevents":
+		case "assembly", "tx", "authzsql", "eventbus", "kafkaevents", "webhook", "importsession", "nodecomplete", "projectevents":
 			policy.sql = SQLForbidden
 		case "agent", "automation", "crossspace", "definition", "identity", "importexport", "notification", "openplatform", "planning", "review", "search", "views", "workitem":
 			policy.sql, policy.owner = SQLOwned, name

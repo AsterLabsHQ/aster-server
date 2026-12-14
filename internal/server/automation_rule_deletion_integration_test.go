@@ -14,7 +14,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -33,7 +33,7 @@ func TestAutomationRuleDeletionOnPostgres(t *testing.T) {
 	channelConfig, err := notificationfixture.NewChannelConfig(bytes.Repeat([]byte{5}, 32), "")
 	must(t, err)
 	channelConfig = channelConfig.WithEndpointValidator(func(context.Context, string) error { return nil })
-	channels := providers.NewNotificationService(platformdb.NewTxManager(db), channelConfig, planning.LoadRegionalHolidayLookupTx, world.WorkItems.Pipeline())
+	channels := projectproviders.NewNotificationService(platformdb.NewTxManager(db), channelConfig, planning.LoadRegionalHolidayLookupTx, world.WorkItems.Pipeline())
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "delete-rule"}
 	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "自动化规则删除")
 	must(t, err)

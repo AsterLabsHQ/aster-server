@@ -20,7 +20,9 @@ import (
 	metricsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/metrics"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
@@ -49,18 +51,18 @@ func TestFoundationOrganizationIsolationOnPostgres(t *testing.T) {
 	workItems := newWorkItemTestService(db)
 	views := newViewsTestService(db)
 	platform := openplatformfixture.New(db)
-	automations := providers.NewAutomationService(db)
+	automations := projectproviders.NewAutomationService(db)
 	cfg, err := notificationfixture.NewChannelConfig(bytes.Repeat([]byte{7}, 32),
 		"https://template.example/#/projects/{projectId}/work/{workItemId}")
 	must(t, err)
 	cfg = cfg.WithOrganizationOrigin(func(ctx context.Context, tx *sql.Tx, tenantID string) (string, error) {
 		return identitydata.OrganizationOriginTx(ctx, tx, testOrgAddresses, tenantID)
 	}).WithEndpointValidator(func(context.Context, string) error { return nil })
-	notifications := providers.NewNotificationService(platformdb.NewTxManager(db), cfg, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
+	notifications := projectproviders.NewNotificationService(platformdb.NewTxManager(db), cfg, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
 	handler := kratoshttp.NewServer()
 	must(t, api.Register(handler, tenantHTTPConfig(db, api.Config{
 		Identity: identities, OpenPlatform: platform, Notifications: notifications,
-		WorkItemQuery: providers.NewWorkItemQueryReader(db), Metrics: providers.NewMetricsReader(db),
+		WorkItemQuery: workitemproviders.NewWorkItemQueryReader(db), Metrics: insightsproviders.NewMetricsReader(db),
 	}, identities)))
 
 	// One personal account is the first organization's owner and only an

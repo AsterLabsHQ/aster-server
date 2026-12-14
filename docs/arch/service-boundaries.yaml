@@ -13,6 +13,13 @@ services:
   # 上传与下载接口在 workitem，文件和媒体表的写入领域为 platform。
   asset: {status: planned, split_from: workitem}
 
+# 服务装配包归当前承载入口，仓储和查询仍按各自的目标服务统计。
+assemblies:
+  internal/data/assembly/identity: identity
+  internal/data/assembly/project: project
+  internal/data/assembly/workitem: workitem
+  internal/data/assembly/insights: insights
+
 candidates:
   crossspace: workitem
   importexport: workitem

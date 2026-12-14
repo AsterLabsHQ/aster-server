@@ -2411,10 +2411,6 @@ binary_dependencies:
     automation:
       - internal/data/automation
     insights:
-      - internal/data/query/metrics
-      - internal/data/query/panorama
-      - internal/data/query/schedule
-      - internal/data/query/search
       - internal/data/query/views
       - internal/data/search
       - internal/data/views
@@ -2431,9 +2427,6 @@ binary_dependencies:
       - internal/data/crossspace
       - internal/data/crossspace/snapshot
       - internal/data/importexport
-      - internal/data/importsession
-      - internal/data/nodecomplete
-      - internal/data/query/workitem
       - internal/data/review
       - internal/data/workitem
   cmd/insights:
@@ -2450,7 +2443,6 @@ binary_dependencies:
     notification:
       - internal/data/notification
     openplatform:
-      - internal/data/openplatform
       - internal/data/webhook
     planning:
       - internal/data/planning
@@ -2460,9 +2452,6 @@ binary_dependencies:
       - internal/data/crossspace
       - internal/data/crossspace/snapshot
       - internal/data/importexport
-      - internal/data/importsession
-      - internal/data/nodecomplete
-      - internal/data/query/workitem
       - internal/data/review
       - internal/data/workitem
   cmd/planning:
@@ -2477,17 +2466,12 @@ binary_dependencies:
     identity:
       - internal/data/identity
     insights:
-      - internal/data/query/metrics
-      - internal/data/query/panorama
-      - internal/data/query/schedule
-      - internal/data/query/search
       - internal/data/query/views
       - internal/data/search
       - internal/data/views
     notification:
       - internal/data/notification
     openplatform:
-      - internal/data/openplatform
       - internal/data/webhook
     project:
       - internal/data/definition
@@ -2495,9 +2479,6 @@ binary_dependencies:
       - internal/data/crossspace
       - internal/data/crossspace/snapshot
       - internal/data/importexport
-      - internal/data/importsession
-      - internal/data/nodecomplete
-      - internal/data/query/workitem
       - internal/data/review
       - internal/data/workitem
   cmd/project:
@@ -2514,15 +2495,12 @@ binary_dependencies:
     insights:
       - internal/data/query/metrics
       - internal/data/query/panorama
-      - internal/data/query/schedule
-      - internal/data/query/search
       - internal/data/query/views
       - internal/data/search
       - internal/data/views
     notification:
       - internal/data/notification
     openplatform:
-      - internal/data/openplatform
       - internal/data/webhook
     planning:
       - internal/data/planning
@@ -2530,8 +2508,6 @@ binary_dependencies:
       - internal/data/crossspace
       - internal/data/crossspace/snapshot
       - internal/data/importexport
-      - internal/data/importsession
-      - internal/data/nodecomplete
       - internal/data/query/workitem
       - internal/data/review
       - internal/data/workitem
@@ -2547,17 +2523,12 @@ binary_dependencies:
     identity:
       - internal/data/identity
     insights:
-      - internal/data/query/metrics
-      - internal/data/query/panorama
-      - internal/data/query/schedule
-      - internal/data/query/search
       - internal/data/query/views
       - internal/data/search
       - internal/data/views
     notification:
       - internal/data/notification
     openplatform:
-      - internal/data/openplatform
       - internal/data/webhook
     planning:
       - internal/data/planning

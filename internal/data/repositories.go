@@ -13,13 +13,10 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
-	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
-	"github.com/AsterLabsHQ/aster-server/internal/data/importsession"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
 	crossspacetx "github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
-	"github.com/AsterLabsHQ/aster-server/internal/data/views"
 	"github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 )
 
@@ -70,12 +67,4 @@ func NewWorkItemRepo(tx *platformdb.TxManager, hooks crossspacetx.Hooks,
 		workitem.WithFileStore(store),
 		workitem.WithFileLimits(limits),
 	})
-}
-
-func NewImportRepo(tx *platformdb.TxManager, items *workitem.Service, plans *planning.Service, hooks crossspacetx.Hooks) *importexport.Service {
-	return importsession.New(tx, items, plans, newProjectEvents(hooks), notification.Writer())
-}
-
-func NewViewsRepo(tx *platformdb.TxManager, hooks crossspacetx.Hooks) *views.Service {
-	return NewViewsService(tx, planning.LoadRegionalHolidayLookupTx, hooks)
 }

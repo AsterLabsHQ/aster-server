@@ -15,7 +15,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	querymetrics "github.com/AsterLabsHQ/aster-server/internal/data/query/metrics"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	notificationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/notification"
@@ -37,7 +37,7 @@ func TestMetricDigestRechecksGrantRowsAcrossRepeatableReadOnPostgres(t *testing.
 	workItems := newWorkItemTestService(db)
 	channels := metricDigestTestChannels(t, db, 9, "", workItems.Pipeline())
 	definitions := newDefinitionTestService(db, newIdentityTestService(db))
-	automations := providers.NewAutomationService(db)
+	automations := projectproviders.NewAutomationService(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	adminDef := definitionActorForAPITest(t, admin)
 	adminViews := viewsActorForAPITest(t, admin)

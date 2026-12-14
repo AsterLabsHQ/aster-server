@@ -13,10 +13,13 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
+	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
 	"github.com/AsterLabsHQ/aster-server/internal/data/files"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
-	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
+	identity2 "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/kafkaevents"
 	"github.com/AsterLabsHQ/aster-server/internal/data/nodecomplete"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
@@ -74,7 +77,7 @@ func wireMediaQueues(cfg conf.Config, resources *data.Resources, client files.Cl
 func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) worker.WorkflowRunner {
 	workerConfig := cfg.Worker
 	txManager := resources.Tx
-	service := data.NewAgentService(txManager)
+	service := identity.NewAgentService(txManager)
 	creationUsecase := workitem.NewCreationUsecase()
 	crossspaceService := data.NewCrossSpaceRepo(txManager, creationUsecase)
 	hooks := data.NewCrossSpaceHooks(crossspaceService)
@@ -85,7 +88,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
 	planningService := data.NewPlanningRepo(txManager, hooks, identityService, workitemService, cfg)
 	definitionService := data.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
-	importexportService := data.NewImportRepo(txManager, workitemService, planningService, hooks)
+	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
 	nodecompleteService := nodecomplete.New(txManager, workitemService)
 	workers := workflow.Workers{
 		Agent:          service,
@@ -109,7 +112,7 @@ func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.
 	notificationIntentReader := data.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
 	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
-	automationService := data.NewAutomationRepo(db, hooks, workitemService)
+	automationService := project.NewAutomationRepo(db, hooks, workitemService)
 	return automationService
 }
 
@@ -118,13 +121,13 @@ func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue
 	service := openplatform.NewService(txManager)
 	client := webhook.NewClient()
 	v := data.NewWebhookKey(cfg)
-	channelConfig, err := data.NewChannelConfig(cfg, v)
+	channelConfig, err := project.NewChannelConfig(cfg, v)
 	if err != nil {
 		return nil, err
 	}
-	notificationService := data.NewDeliveryChannels(txManager, channelConfig)
+	notificationService := project.NewDeliveryChannels(txManager, channelConfig)
 	notificationChannelSender := notification.NewNotificationChannelSender()
-	v2, err := data.NewDeliveryQueues(service, client, v, notificationService, notificationChannelSender)
+	v2, err := identity.NewDeliveryQueues(service, client, v, notificationService, notificationChannelSender)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +161,7 @@ func wireSchema(resources *data.Resources) *data.SchemaCommands {
 	return schemaCommands
 }
 
-func wireIdentity(resources *data.Resources) *identity.Service {
+func wireIdentity(resources *data.Resources) *identity2.Service {
 	txManager := resources.Tx
 	creationUsecase := workitem.NewCreationUsecase()
 	service := data.NewCrossSpaceRepo(txManager, creationUsecase)

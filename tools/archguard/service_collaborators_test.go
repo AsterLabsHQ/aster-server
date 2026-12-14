@@ -3,6 +3,7 @@ package archguard
 import (
 	"bytes"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -251,6 +252,40 @@ type Worker interface { Write() }
 	if _, err := fixtureCollaborators(t, root, b); err == nil || !strings.Contains(err.Error(), "data.go:23:") ||
 		!strings.Contains(err.Error(), "internal/biz/unknown.Worker") {
 		t.Fatalf("expected unclassified business port, got %v", err)
+	}
+
+	// Moving bindings to a service assembly retains their owners. Calls into
+	// the root must still expand shared helpers and stop at foreign services.
+	writePackageFixture(t, root, "internal/data/data.go", `package data
+import (
+	"github.com/google/wire/internal/data/identity"
+	"github.com/google/wire/internal/data/notification"
+)
+func Shared() { _ = notification.Service{} }
+func Identity() *identity.Service { Shared(); return nil }
+`)
+	const assembly = "internal/data/assembly/project"
+	b.Assemblies = map[string]string{assembly: "project"}
+	writePackageFixture(t, root, assembly+"/providers.go", providers)
+	writePackageFixture(t, root, assembly+"/repos.go", `package data
+import (
+	"github.com/google/wire/internal/data"
+	"github.com/google/wire/internal/data/openplatform"
+)
+func Platform() *openplatform.Service { data.Shared(); return nil }
+func Other() *openplatform.Service { _ = data.Identity(); return nil }
+`)
+	got, err = fixtureCollaborators(t, root, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = slices.Insert(want, 0, archmap.ServiceAssembly{Function: "Identity", Owner: "identity", Collaborators: []string{"notification"}})
+	want = slices.Insert(want, 2,
+		archmap.ServiceAssembly{Function: "Other", Owner: "openplatform", Collaborators: []string{"identity"}},
+		archmap.ServiceAssembly{Function: "Platform", Owner: "openplatform", Collaborators: []string{"notification"}},
+	)
+	if !reflect.DeepEqual(got, archmap.TransactionCollaborators{Assemblies: want}) {
+		t.Fatalf("got %+v, want assemblies %+v", got, want)
 	}
 }
 

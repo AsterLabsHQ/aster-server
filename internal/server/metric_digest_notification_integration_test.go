@@ -17,7 +17,7 @@ import (
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
@@ -34,7 +34,7 @@ func metricDigestTestChannels(t *testing.T, db *sql.DB, keyByte byte, url string
 	cfg, err := notificationfixture.NewChannelConfig(bytes.Repeat([]byte{keyByte}, 32), url)
 	must(t, err)
 	cfg = cfg.WithEndpointValidator(func(context.Context, string) error { return nil })
-	return providers.NewNotificationService(platformdb.NewTxManager(db), cfg, planning.LoadRegionalHolidayLookupTx, pipeline)
+	return projectproviders.NewNotificationService(platformdb.NewTxManager(db), cfg, planning.LoadRegionalHolidayLookupTx, pipeline)
 }
 
 func metricDigestProjectInOwnSpace(ctx context.Context, definitions *definition.Service, actor definitionbiz.Actor, input configmodel.CreateProjectInput) (definitionmodel.Project, error) {
@@ -77,7 +77,7 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	definitions := newDefinitionTestService(db, newIdentityTestService(db))
 	workItems := newWorkItemTestService(db)
 	views := newViewsTestService(db)
-	automations := providers.NewAutomationService(db)
+	automations := projectproviders.NewAutomationService(db)
 	openPlatform := openplatformfixture.New(db)
 	channels := metricDigestTestChannels(t, db, 7, "https://ones.example/#/projects/{projectId}/work/{workItemId}", workItems.Pipeline())
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
@@ -269,7 +269,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	definitions := newDefinitionTestService(db, newIdentityTestService(db))
 	workItems := newWorkItemTestService(db)
 	views := newViewsTestService(db)
-	automations := providers.NewAutomationService(db)
+	automations := projectproviders.NewAutomationService(db)
 	openPlatform := openplatformfixture.New(db)
 	channels := metricDigestTestChannels(t, db, 8, "https://ones.example/#/projects/{projectId}/records/{workItemId}", workItems.Pipeline())
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}

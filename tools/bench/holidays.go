@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
@@ -18,5 +19,5 @@ func migrateBenchDB(ctx context.Context, db *sql.DB) error {
 func newBenchNotificationService(db *sql.DB) *notification.Service {
 	tx := platformdb.NewTxManager(db)
 	workItems := providers.NewWorkItemService(tx, providers.NewCrossSpaceService(db).Hooks())
-	return providers.NewNotificationService(tx, notification.ChannelConfig{}, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
+	return projectproviders.NewNotificationService(tx, notification.ChannelConfig{}, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
 }

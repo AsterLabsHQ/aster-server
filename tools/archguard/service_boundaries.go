@@ -15,11 +15,13 @@ import (
 )
 
 const serviceRegistryPath = "docs/arch/service-boundaries.yaml"
+const assemblyPrefix = "internal/data/assembly/"
 const retiring = "retiring"
 
 type serviceBoundaries struct {
 	Version    int                     `yaml:"version"`
 	Services   map[string]serviceEntry `yaml:"services"`
+	Assemblies map[string]string       `yaml:"assemblies"`
 	Candidates map[string]string       `yaml:"candidates"`
 	Domains    map[string]string       `yaml:"domains"`
 	Tables     map[string]string       `yaml:"tables"`
@@ -53,17 +55,29 @@ func readServiceBoundaries(root string) (serviceBoundaries, error) {
 
 func (b serviceBoundaries) checkEntries(module string, packages []listedPackage) error {
 	mains := make(map[string]bool)
+	assemblies := make(map[string]bool)
 	for _, pkg := range packages {
 		path := strings.TrimPrefix(pkg.ImportPath, module+"/")
 		// Validate even unreachable packages and adapters without SQL.
 		if _, err := b.dataService(path); err != nil {
 			return err
 		}
+		if strings.HasPrefix(path, assemblyPrefix) {
+			assemblies[path] = true
+		}
 		if pkg.Name == "main" {
 			mains[path] = true
 			if policy, _ := classifyPackage(path); policy.layer == "backend" && b.Services[strings.TrimPrefix(path, "cmd/")].Status != "deployed" {
 				return fmt.Errorf("unregistered deployed service entry %s", path)
 			}
+		}
+	}
+	for path, service := range b.Assemblies {
+		if path != assemblyPrefix+service || b.Services[service].Status != "deployed" {
+			return fmt.Errorf("assembly %s requires a matching deployed service, got %q", path, service)
+		}
+		if !assemblies[path] {
+			return fmt.Errorf("missing registered assembly package %s", path)
 		}
 	}
 	owns := make(map[string]bool)
@@ -233,6 +247,12 @@ func (b serviceBoundaries) dataService(path string) (string, error) {
 	sub, ok := strings.CutPrefix(path, "internal/data/")
 	if !ok {
 		return "", nil
+	}
+	if strings.HasPrefix(path, assemblyPrefix) {
+		if service := b.Assemblies[path]; service != "" {
+			return service, nil
+		}
+		return "", fmt.Errorf("unregistered assembly %s: see docs/arch/architecture-guard.md for service registration", path)
 	}
 	domain := sub
 	switch sub {

@@ -18,7 +18,7 @@ import (
 	schedulequery "github.com/AsterLabsHQ/aster-server/internal/biz/query/schedule"
 	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
@@ -75,11 +75,11 @@ func (r testViewsReader) do(ctx context.Context, actor testworld.Actor, method, 
 		PlainHTTP:    true,
 		Identity:     testViewsIdentity{Service: r.repo.Identity, actor: actor},
 		OpenPlatform: testViewsOpenPlatform{Service: r.repo.OpenPlatform, actor: actor},
-		Views:        providers.NewViewsReader(r.db),
+		Views:        insightsproviders.NewViewsReader(r.db),
 		ViewsWrite:   r.repo.Views,
-		Schedule:     providers.NewScheduleReader(r.db),
-		Panorama:     providers.NewPanoramaReader(r.db),
-		Metrics:      providers.NewMetricsReader(r.db),
+		Schedule:     insightsproviders.NewScheduleReader(r.db),
+		Panorama:     insightsproviders.NewPanoramaReader(r.db),
+		Metrics:      insightsproviders.NewMetricsReader(r.db),
 	}, r.repo.Identity)); err != nil {
 		return nil, err
 	}

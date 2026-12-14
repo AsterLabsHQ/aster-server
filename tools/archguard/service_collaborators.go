@@ -23,7 +23,13 @@ func (b serviceBoundaries) transactionCollaborators(module string, listed []list
 	if index < 0 {
 		return result, fmt.Errorf("missing data composition root %s/internal/data", module)
 	}
-	if err := b.collectAssemblies(module, loaded[index], &result); err != nil {
+	roots := []*packages.Package{loaded[index]}
+	for _, pkg := range loaded {
+		if _, ok := b.Assemblies[strings.TrimPrefix(pkg.PkgPath, module+"/")]; ok {
+			roots = append(roots, pkg)
+		}
+	}
+	if err := b.collectAssemblies(module, roots, &result); err != nil {
 		return result, err
 	}
 	b.collectDataImports(module, listed, &result)
@@ -40,6 +46,10 @@ func sortComposition(items []archmap.ServiceComposition) {
 // A tx contract belongs to its domain for wiring purposes. Shared infrastructure
 // and authorization packages do not represent a service on either end.
 func (b serviceBoundaries) collaboratorService(path string) string {
+	// The assembly's hosting process does not own its constructors' results.
+	if _, ok := b.Assemblies[path]; ok {
+		return ""
+	}
 	// All production data packages have already passed registry validation.
 	service, _ := b.dataService(path)
 	if _, ok := b.Services[service]; ok {
@@ -50,7 +60,8 @@ func (b serviceBoundaries) collaboratorService(path string) string {
 
 func (b serviceBoundaries) collectDataImports(module string, listed []listedPackage, result *archmap.TransactionCollaborators) {
 	implementation := func(path string) bool {
-		return strings.HasPrefix(path, "internal/data/") && !strings.HasPrefix(path, "internal/data/query/") && !strings.HasPrefix(path, "internal/data/tx/")
+		return strings.HasPrefix(path, "internal/data/") && !strings.HasPrefix(path, assemblyPrefix) &&
+			!strings.HasPrefix(path, "internal/data/query/") && !strings.HasPrefix(path, "internal/data/tx/")
 	}
 	for _, pkg := range listed {
 		from := strings.TrimPrefix(pkg.ImportPath, module+"/")
@@ -83,28 +94,35 @@ func (b serviceBoundaries) collectDataImports(module string, listed []listedPack
 	})
 }
 
-func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Package, result *archmap.TransactionCollaborators) error {
+func (b serviceBoundaries) collectAssemblies(module string, roots []*packages.Package, result *archmap.TransactionCollaborators) error {
 	typeService := func(t types.Type) string {
 		if named := unwrapNamedType(t); named != nil && named.Obj().Pkg() != nil {
 			return b.collaboratorService(strings.TrimPrefix(named.Obj().Pkg().Path(), module+"/"))
 		}
 		return ""
 	}
-	info := pkg.TypesInfo
-	bodies := make(map[*types.Func]*ast.BlockStmt)
-	owners := make(map[*types.Func]string)
+	// Index all composition roots together so calls between them retain the
+	// same collaborator closure as calls within a single package.
+	type constructor struct {
+		body  *ast.BlockStmt
+		info  *types.Info
+		owner string
+	}
+	constructors := make(map[*types.Func]constructor)
 	providers := make(map[*types.Func]map[string]bool)
-	for _, file := range pkg.Syntax {
-		for _, decl := range file.Decls {
-			if d, ok := decl.(*ast.GenDecl); ok {
-				if err := b.collectWireBindings(module, pkg, d, providers, result); err != nil {
-					return err
+	for _, pkg := range roots {
+		info := pkg.TypesInfo
+		for _, file := range pkg.Syntax {
+			for _, decl := range file.Decls {
+				if d, ok := decl.(*ast.GenDecl); ok {
+					if err := b.collectWireBindings(module, pkg, d, providers, result); err != nil {
+						return err
+					}
 				}
-			}
-			if f, ok := decl.(*ast.FuncDecl); ok && f.Body != nil {
-				fn := info.Defs[f.Name].(*types.Func)
-				bodies[fn] = f.Body
-				owners[fn] = assemblyOwner(fn, f.Body, info, typeService)
+				if f, ok := decl.(*ast.FuncDecl); ok && f.Body != nil {
+					fn := info.Defs[f.Name].(*types.Func)
+					constructors[fn] = constructor{f.Body, info, assemblyOwner(fn, f.Body, info, typeService)}
+				}
 			}
 		}
 	}
@@ -114,12 +132,12 @@ func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Packag
 			Function: path + "." + fn.Name(), Owner: b.collaboratorService(path), Collaborators: slices.Sorted(maps.Keys(targets)),
 		})
 	}
-	for fn := range bodies {
+	for fn, root := range constructors {
 		name := fn.Name()
 		if recv := fn.Signature().Recv(); recv != nil {
 			name = namedType(recv.Type()) + "." + name
 		}
-		owner := owners[fn]
+		owner := root.owner
 		services := make(map[string]bool)
 		seen := make(map[*types.Func]bool)
 		var visit func(*types.Func)
@@ -128,12 +146,13 @@ func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Packag
 				return
 			}
 			seen[current] = true
-			for node := range ast.Preorder(bodies[current]) {
+			currentFn := constructors[current]
+			for node := range ast.Preorder(currentFn.body) {
 				id, ok := node.(*ast.Ident)
 				if !ok {
 					continue
 				}
-				obj := info.Uses[id]
+				obj := currentFn.info.Uses[id]
 				if obj == nil || obj.Pkg() == nil {
 					continue
 				}
@@ -141,9 +160,10 @@ func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Packag
 				services[typeService(obj.Type())] = true
 				// Expand local helpers such as workItemRecordWrites, stopping at
 				// another service's constructor instead of taking its own closure.
-				if helper, ok := obj.(*types.Func); ok && bodies[helper] != nil {
-					services[owners[helper]] = true
-					if owners[helper] == "" || owners[helper] == owner {
+				if helper, ok := obj.(*types.Func); ok && constructors[helper].body != nil {
+					target := constructors[helper].owner
+					services[target] = true
+					if target == "" || target == owner {
 						visit(helper)
 					}
 				}
@@ -160,7 +180,7 @@ func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Packag
 		}
 	}
 	slices.SortFunc(result.Assemblies, func(a, b archmap.ServiceAssembly) int {
-		return cmp.Or(strings.Compare(a.Owner, b.Owner), strings.Compare(a.Function, b.Function))
+		return cmp.Or(strings.Compare(a.Owner, b.Owner), strings.Compare(a.Function, b.Function), slices.Compare(a.Collaborators, b.Collaborators))
 	})
 	return nil
 }
@@ -201,7 +221,7 @@ func (b serviceBoundaries) collectWireBindings(module string, pkg *packages.Pack
 		if service == archmap.PerServiceInfra {
 			return "", "", nil
 		}
-		if _, ok := b.Services[service]; err != nil || !ok {
+		if _, ok := b.Services[service]; err != nil || !ok || strings.HasPrefix(path, assemblyPrefix) {
 			return "", "", fmt.Errorf("wire.Bind has unclassified type %s", types.TypeString(t, relative))
 		}
 		return service, types.TypeString(t, relative), nil

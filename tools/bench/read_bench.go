@@ -30,6 +30,7 @@ import (
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
@@ -344,7 +345,7 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 			WorkItem:           workItemDomainSvc,
 			Notifications:      notifications,
 			Review:             reviewbiz.NewUsecase(providers.NewReviewRepo(tx, workItemDomainSvc)),
-			Automation:         automationapi.NewService(providers.NewAutomationService(db)),
+			Automation:         automationapi.NewService(projectproviders.NewAutomationService(db)),
 			CrossSpace:         crossspaceapi.NewService(providers.NewCrossSpaceService(db)),
 		}); err != nil {
 			return ReadBenchReport{}, fmt.Errorf("register benchmark HTTP API: %w", err)

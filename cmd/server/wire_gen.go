@@ -14,6 +14,10 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
+	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/nodecomplete"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
@@ -22,7 +26,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/schedule"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/views"
-	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
+	workitem3 "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 	search2 "github.com/AsterLabsHQ/aster-server/internal/data/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
@@ -57,33 +61,33 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
 	db := resources.DB
 	v3 := data.NewMemberTokenHumanCheck(db)
-	agentService := data.NewAgentService(txManager)
+	agentService := identity.NewAgentService(txManager)
 	notificationIntentReader := data.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
 	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
 	definitionService := data.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
 	planningService := data.NewPlanningRepo(txManager, hooks, identityService, workitemService, cfg)
-	importexportService := data.NewImportRepo(txManager, workitemService, planningService, hooks)
+	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
 	reviewService := data.NewReviewRepo(txManager, workitemService)
 	usecase := review.NewUsecase(reviewService)
 	planningUsecase := planning.NewUsecase(planningService)
 	openplatformService := openplatform.NewService(txManager)
-	automationService := data.NewAutomationRepo(db, hooks, workitemService)
+	automationService := project.NewAutomationRepo(db, hooks, workitemService)
 	service2 := automation.NewService(automationService)
 	crossspaceService := crossspace.NewService(service)
-	channelConfig, err := data.NewChannelConfig(cfg, v2)
+	channelConfig, err := project.NewChannelConfig(cfg, v2)
 	if err != nil {
 		return nil, nil, err
 	}
-	notificationService := data.NewNotificationRepo(txManager, channelConfig, workitemService)
+	notificationService := project.NewNotificationRepo(txManager, channelConfig, workitemService)
 	viewsService := views.NewService(txManager)
-	service3 := data.NewViewsRepo(txManager, hooks)
+	service3 := insights.NewViewsRepo(txManager, hooks)
 	scheduleService := schedule.NewService(txManager)
 	searchService := search.NewService(txManager)
 	service4 := search2.NewService(txManager)
 	panoramaService := panorama.NewService(txManager)
 	metricsService := metrics.NewService(txManager)
-	service5 := workitem2.NewService(txManager)
+	service5 := workitem3.NewService(txManager)
 	config := server.Config{
 		HealthCheck:        v,
 		WebhookSigningKey:  v2,
