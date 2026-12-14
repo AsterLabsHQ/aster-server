@@ -23,6 +23,7 @@ func TestServiceJobs(t *testing.T) {
 	writePackageFixture(t, root, "pkg/jobrunner/runner.go", `package jobrunner
 type Queue struct { Name string }
 func Periodic(name string) Queue { return Queue{Name: name} }
+func Start(queues ...Queue) {}
 `)
 	writePackageFixture(t, root, "internal/worker/worker_test.go", `package worker
 import runner "example.com/archguard-fixture/pkg/jobrunner"
@@ -51,6 +52,16 @@ func start() {
 		{"defined queue", `type Q runner.Queue; var q = Q{Name: "defined"}`, `unregistered jobrunner job "defined"`},
 		{"tagged queue", "type DTO struct { Name string `json:\"name\"` }; var q = DTO{Name: \"tagged\"}", `unregistered jobrunner job "tagged"`},
 		{"typed nil", `var _ any = (*runner.Queue)(nil)`, ""},
+		{"zero queue", `func empty() runner.Queue { return runner.Queue{Name: ""} }`, ""},
+		{"checked queue", `func run() { q := runner.Queue{Name: "open"}; runner.Start(q, runner.Periodic("seal")) }`, ""},
+		{"escaped queue", `func run(fill func(any)) { q := runner.Queue{Name: "open"}; fill(&q); runner.Start(q) }`, "unresolved jobrunner name at execution"},
+		{"returned queue", `func run(load func() runner.Queue) { q := load(); runner.Start(q) }`, "unresolved jobrunner name at execution"},
+		{"zero queue executed", `func run() { runner.Start(runner.Queue{}) }`, "unresolved jobrunner name at execution"},
+		{"queue slice", `func run() { qs := []runner.Queue{{Name: "open"}, runner.Periodic("seal")}; runner.Start(qs...) }`, ""},
+		{"zero in slice", `func run() { q := runner.Queue{}; qs := []runner.Queue{q}; runner.Start(qs...) }`, "unresolved jobrunner name at execution"},
+		{"append checked", `func run() { var qs []runner.Queue; qs = append(qs, runner.Queue{Name:"open"}); runner.Start(qs...) }`, ""},
+		{"append zero", `func run() { q := runner.Queue{}; qs := append([]runner.Queue{}, q); runner.Start(qs...) }`, "unresolved jobrunner name at execution"},
+		{"implicit zeros", `func run() { runner.Start(make([]runner.Queue, 2)...) }`, "unresolved jobrunner name at execution"},
 		{"pointer to literal", `type Q runner.Queue; var q = (*runner.Queue)(&Q{Name: "open"})`, "pointer conversion"},
 		{"converted queue", `type Q runner.Queue; var q = runner.Queue(Q{Name: "converted"})`, `unregistered jobrunner job "converted"`},
 		{"unknown conversion", `type Q runner.Queue; func add(q Q) runner.Queue { return runner.Queue(q) }`, "unresolved jobrunner name"},
@@ -196,6 +207,70 @@ var registered = alias.K{Queue: queue}
 	}
 }
 
+func TestServiceJobInputs(t *testing.T) {
+	const module = "example.com/archguard-fixture"
+	root := t.TempDir()
+	writePackageFixture(t, root, "go.mod", "module "+module+"\n\ngo 1.26\n")
+	writePackageFixture(t, root, "internal/data/jobs/jobs.go", `package jobs
+type Key struct { Queue, ID string }
+type Store struct{}
+func (Store) Claim(ctx any, k Key) {}
+func (Store) ClaimTx(ctx, tx any, k Key) {}
+func SettleTx(ctx, tx any, k Key) {}
+`)
+	const path = "internal/data/worker/worker.go"
+	const worker = `package worker
+import "example.com/archguard-fixture/internal/data/jobs"
+import "encoding/json"
+type Key = jobs.Key
+var store jobs.Store
+func key() Key { return Key{Queue: "run"} }
+func decode(data []byte, dst any) { _ = json.Unmarshal(data, dst) }
+func load(err error) (Key, error) { return Key{}, err }
+`
+	writePackageFixture(t, root, path, worker)
+	_, listed, err := listPackages(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const execution = "unresolved lease queue name at execution"
+	for _, tc := range []struct{ name, extra, want string }{
+		{"error and explicit zeros", `func bad(err error) (Key, error) { return Key{"", ""}, err }`, ""},
+		{"partial value", `var _ = Key{ID: "123"}`, "unresolved lease queue name"},
+		{"known literal", `func run() { var k Key; k = Key{Queue: "run"}; store.Claim(nil, k) }`, ""},
+		{"direct constructor", `func run() { store.Claim(nil, key()) }`, ""},
+		{"unused decoded value", `func run(data []byte) { var k Key; decode(data, &k) }`, ""},
+		{"unused typed decode", `func run(fill func(*Key)) { var k Key; fill(&k) }`, ""},
+		{"typed decode executed", `func run(fill func(*Key)) { k := Key{Queue:"run"}; fill(&k); store.Claim(nil, k) }`, execution},
+		{"shadow", `func run(data []byte) { k := Key{Queue:"run"}; { var k Key; decode(data, &k) }; store.Claim(nil, k) }`, ""},
+		{"decode", `func run(data []byte) { var k Key; json.Unmarshal(data, &k); store.Claim(nil, k) }`, execution},
+		{"opaque write", `func run(data []byte) { k := Key{Queue:"run"}; decode(data, &(k)); store.ClaimTx(nil, nil, k) }`, execution},
+		{"reassigned parameter", `func run(k Key) { k = key(); store.Claim(nil, k) }`, execution},
+		{"function result", `func run() { k := key(); store.Claim(nil, k) }`, execution},
+		{"multiple results", `func run() { k, _ := load(nil); store.Claim(nil, k) }`, execution},
+		{"direct zero", `func run() { store.Claim(nil, Key{}) }`, execution},
+		{"implicit zero", `func run() { var k Key; store.Claim(nil, k) }`, execution},
+		{"local zero", `func run() { k := Key{Queue:"", ID:""}; jobs.SettleTx(nil, nil, k) }`, execution},
+		{"copied zero", `func run() { k := Key{}; copied := k; store.Claim(nil, copied) }`, execution},
+		{"later initializer", `func run() { var k Key; store.Claim(nil, k); k = Key{Queue:"run"} }`, execution},
+		{"conditional initializer", `func run(b bool) { var k Key; if b { k = Key{Queue:"run"} }; store.Claim(nil, k) }`, execution},
+		{"loop rewrite", `func run() { k := Key{Queue:"run"}; for range 2 { store.Claim(nil, k); k = key() } }`, execution},
+		{"captured rewrite", `func run() { k := Key{Queue:"run"}; use := func() { store.Claim(nil, k) }; k = key(); use() }`, execution},
+		{"method value", `func run(data []byte) { claim := store.Claim; k := Key{Queue:"run"}; decode(data, &k); claim(nil, k) }`, execution},
+		{"checked slice", `func run() { ks := []Key{{Queue:"run"}}; for _, k := range ks { store.Claim(nil, k) } }`, ""},
+		{"slice index", `func run() { ks := []Key{{}}; store.Claim(nil, ks[0]) }`, execution},
+		{"range zero", `func run() { for _, k := range []Key{{}} { store.Claim(nil, k) } }`, execution},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writePackageFixture(t, root, path, worker+tc.extra)
+			err := checkJobFixture(t, root, module, listed, map[string]string{"run": "agent"})
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestServiceFileLeaseSources(t *testing.T) {
 	const module = "example.com/archguard-fixture"
 	root := t.TempDir()
@@ -230,6 +305,12 @@ func (t *task) claim(db *sql.Tx) {
 	}
 	for _, tc := range []struct{ name, source, extra, want string }{
 		{"registered", sql, "", ""},
+		{"zero task", sql, `var empty = task{queue:""}`, ""},
+		{"local scan", sql, `func local(db *sql.Tx) { var t task; db.QueryRowContext(nil, candidateSQL).Scan(nil,nil,nil,nil,&t.queue); _ = t.jobKey() }`, ""},
+		{"executed zero task", sql, `func bad() { t := task{}; _ = t.jobKey() }`, "unresolved file task name at execution"},
+		{"task method expression", sql, `func bad(t *task, load func() *task) { t = load(); _ = (*task).jobKey(t) }`, "unresolved file task name at execution"},
+		{"opaque task", sql, `func bad(t task, fill func(any)) { fill(&t); _ = t.jobKey() }`, "unresolved file task name at execution"},
+		{"task result", sql, `func bad(load func() task) { t := load(); _ = t.jobKey() }`, "unresolved file task name at execution"},
 		{"formatted", strings.NewReplacer(",", ", \n ", "=", " = ").Replace(sql), "", ""},
 		{"dollar string", strings.Replace(sql, "'file_seal'", "$tag$file_seal$tag$", 1), "", ""},
 		{"opaque projection", strings.Replace(sql, "u.object_key", "$$ FROM unrelated UNION SELECT 1 $$", 1), "", ""},

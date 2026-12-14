@@ -160,12 +160,27 @@ func TestAuthzProductionTemplates(t *testing.T) {
 func TestAuthzStaticTemplates(t *testing.T) {
 	root := t.TempDir()
 	const module = "github.com/AsterLabsHQ/aster-server"
-	writePackageFixture(t, root, "go.mod", "module "+module+"\n\ngo 1.26\n")
+	writePackageFixture(t, root, "go.mod", "module "+module+`
+
+go 1.26
+
+require github.com/go-kratos/kratos/v3 v3.0.0
+replace github.com/go-kratos/kratos/v3 => ./kratos
+`)
+	writePackageFixture(t, root, "kratos/go.mod", "module github.com/go-kratos/kratos/v3\n\ngo 1.26\n")
+	writePackageFixture(t, root, "kratos/log/log.go", `package log
+import "context"
+func WarnContext(ctx context.Context, msg string, args ...any) {}
+`)
 	writePackageFixture(t, root, "internal/data/authzsql/predicate.go", `package authzsql
 import (
+	"context"
+	errs "errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"strings"
+	klog "github.com/go-kratos/kratos/v3/log"
 )
 func RowVisible(a string) string {
 	return strings.Join([]string{a, "EXISTS (SELECT 1 FROM records)"}, " AND ")
@@ -195,6 +210,19 @@ func named() (s string) {
 }
 type Value struct { text string }
 func (v Value) sql() string { return v.text }
+func distinct(v Value) string {
+	return "r.project_id IS NOT DISTINCT FROM " + v.sql() + " AND r.id IS DISTINCT FROM " + v.sql()
+}
+func accept(s string) {}
+func predicates(k string, i int) string {
+	checks := map[string]string{"link": fmt.Sprintf("EXISTS (SELECT 1 FROM %s)", "record_links")}
+	parts := []string{strings.Join([]string{"EXISTS (SELECT 1", "notes)"}, " FROM ")}
+	accept(fmt.Sprintf("SELECT 1 FROM %s", "arguments"))
+	_ = struct{ predicate string }{predicate: fmt.Sprintf("SELECT 1 FROM %s", "struct_fields")}
+	name := "before_write"
+	name, _ = "after_write", []string{fmt.Sprintf("SELECT 1 FROM %s", name)}
+	return "TRUE AND " + checks[k] + " OR " + parts[i]
+}
 func receiver() string {
 	v := Value{text: "receiver_table"}
 	return "SELECT 1 FROM " + v.sql()
@@ -237,6 +265,15 @@ func diagnostic(name string) error {
 	if name == "" { panic("SELECT 1 FROM panics") }
 	return fmt.Errorf("SELECT 1 FROM errors WHERE name = %q", name)
 }
+func report(ctx context.Context, logger *slog.Logger) error {
+	const msg = "authzsql: missing table alias"
+	slog.Error(msg)
+	logger.InfoContext(ctx, msg)
+	(*slog.Logger).Warn(logger, msg)
+	slog.Log(ctx, slog.LevelInfo, msg, "query", fmt.Sprintf("SELECT 1 FROM %s", "log_attrs"))
+	klog.WarnContext(ctx, msg, "query", "SELECT 1 FROM kratos_attrs")
+	return errs.New(msg)
+}
 `)
 	writePackageFixture(t, root, "internal/data/authzsql/zhelper.go", `package authzsql
 const activeSQL = "WITH active AS MATERIALIZED (SELECT id FROM records) SELECT id FROM active"
@@ -251,6 +288,8 @@ func prefix() string { return "SELECT 1 FR" }
 		"grants": true, "user_roles": true, "team_members": true, "fallback_table": true,
 		"branches": true, "field_sources": true, "receiver_table": true, "method_table": true,
 		"account_rows": true, "captured_table": true,
+		"record_links": true, "notes": true, "arguments": true, "struct_fields": true,
+		"before_write": true, "log_attrs": true, "kratos_attrs": true,
 	}
 	inventory := archmap.SQLInventory{
 		Views:     []archmap.SQLView{{Name: "visible_accounts", Reads: []string{"account_rows"}}},
@@ -275,6 +314,19 @@ func TestAuthzUnknownRelations(t *testing.T) {
 	root := t.TempDir()
 	writePackageFixture(t, root, "go.mod", "module github.com/AsterLabsHQ/aster-server\n\ngo 1.26\n")
 	writePackageFixture(t, root, "internal/data/authzsql/predicate.go", `package authzsql
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+)
+func check(k string) string {
+	checks := map[string]string{"link": fmt.Sprintf("EXISTS (SELECT 1 FROM %s)", "missing_map")}
+	s := "SELECT 1 FROM shared_message"
+	_ = errors.New(s)
+	slog.Info("diagnostic", "query", "SELECT 1 FROM missing_attr")
+	_ = slog.String("query", "SELECT 1 FROM missing_value")
+	return s + " WHERE " + checks[k]
+}
 type Value struct{ text string }
 func (v Value) sql() string { return v.text }
 func method() string {
@@ -300,7 +352,10 @@ const writes = "UPDATE missing_target SET id = 1"
 	if err == nil {
 		t.Fatal("accepted unknown authzsql relations")
 	}
-	for _, name := range []string{"record_", "public.missing_table", "missing_source", "local_name", "missing_self", "missing_function", "missing_target"} {
+	for _, name := range []string{
+		"record_", "public.missing_table", "missing_source", "local_name", "missing_self", "missing_function", "missing_target",
+		"missing_map", "shared_message", "missing_attr", "missing_value",
+	} {
 		t.Run(name, func(t *testing.T) {
 			for line := range strings.SplitSeq(err.Error(), "\n") {
 				if strings.Contains(line, `unknown relation "`+name+`"`) {
@@ -338,6 +393,17 @@ func formatted(tbl string) string { return fmt.Sprintf("SELECT 1 FROM %[1]s_memb
 		{"suffix", `func suffixOf(tbl string) string { return "WHERE id = " + tbl + "_id" }`},
 		{"prefix", `func prefixOf(tbl string) string { return "WHERE id = record_" + tbl }`},
 		{"discarded", `func discarded(tbl string) { _ = []string{"SELECT 1 FROM " + tbl} }`},
+		{"map_format", `import "fmt"
+func mapFormat(tbl, k string) string {
+	checks := map[string]string{"link": fmt.Sprintf("EXISTS (SELECT 1 FROM %s)", tbl)}
+	return "TRUE AND " + checks[k]
+}`},
+		{"slice_join", `import "strings"
+func sliceJoin(tbl string) { _ = []string{strings.Join([]string{"SELECT 1", tbl}, " FROM ")} }`},
+		{"argument", `import "fmt"
+func argument(tbl string, use func(string)) { use(fmt.Sprintf("SELECT 1 FROM %s", tbl)) }`},
+		{"map_index", `func mapIndex(tables map[string]string, key string) string { return "SELECT 1 FROM " + tables[key] }`},
+		{"slice_index", `func sliceIndex(tables []string, i int) string { return "SELECT 1 FROM x." + tables[i] }`},
 		{"only", `func only(tbl string) { _ = "SELECT 1 FROM ONLY " + tbl }`},
 		{"list", `func list(tbl string) { _ = "SELECT 1 FROM records, " + tbl }`},
 		{"unsupported", `import "fmt"

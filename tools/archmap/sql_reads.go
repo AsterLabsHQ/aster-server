@@ -91,7 +91,10 @@ func templateOperands(tokens []sqlToken, source string, complete bool) bool {
 		if sqlIs(tokens, i-1, ".") && !(t.is(SQLTemplateScalar) && sqlIs(tokens, i-2, SQLTemplateScalar)) {
 			return false
 		}
-		for _, keyword := range []string{"from", "join", "using", "table", "update", "into"} {
+		// readSources already rejects markers in FROM sources and DELETE
+		// targets. Only it has the nesting context to distinguish a scalar
+		// FROM in a comparison or a function argument.
+		for _, keyword := range []string{"join", "using", "table", "update", "into"} {
 			if sqlIs(tokens, i-1, keyword) {
 				return false
 			}
@@ -111,11 +114,11 @@ func templateOperands(tokens []sqlToken, source string, complete bool) bool {
 		if left < 0 && (sqlIs(tokens, i+1, "and") || sqlIs(tokens, i+1, "or")) {
 			continue
 		}
-		if !sqlIs(tokens, left, "=") && !sqlIs(tokens, left, "where") && !sqlIs(tokens, left, "on") &&
+		if !sqlIs(tokens, left, "=") && !sqlIs(tokens, left, "from") && !sqlIs(tokens, left, "where") && !sqlIs(tokens, left, "on") &&
 			!sqlIs(tokens, left, "having") && !sqlIs(tokens, left, "when") && !sqlIs(tokens, left, "and") && !sqlIs(tokens, left, "or") {
 			return false
 		}
-		if i+1 < len(tokens) && !endsRuntimePredicate(tokens[i+1]) {
+		if i+1 < len(tokens) && !sqlIs(tokens, i+1, "from") && !endsRuntimePredicate(tokens[i+1]) {
 			return false
 		}
 	}
@@ -156,6 +159,10 @@ func serviceSQLReads(tokens []sqlToken, known map[string]bool) []string {
 	return sortedUnique(reads)
 }
 
+func dynamicRelationName(name string, tokens []sqlToken, next int) bool {
+	return name == "" || strings.Contains(name, "%") || sqlIs(tokens, next, "%") || sqlIs(tokens, next, ".")
+}
+
 // Keep FROM lists, JOIN conditions and expression syntax local to the current
 // nesting level. A CTE with the same name as a table can still overcount.
 func readSources(tokens []sqlToken, template *SQLTemplate) ([]string, bool) {
@@ -164,6 +171,7 @@ func readSources(tokens []sqlToken, template *SQLTemplate) ([]string, bool) {
 	}
 	var sources []string
 	var dynamic bool
+	copyFrom := -1
 	stack := []scope{{}}
 	for i, token := range tokens {
 		current := &stack[len(stack)-1]
@@ -178,11 +186,27 @@ func readSources(tokens []sqlToken, template *SQLTemplate) ([]string, bool) {
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
 			}
-		case i == 0 && token.is("copy") && topLevelSQLKeyword(tokens[1:], "to"):
-			// COPY relation [(columns)] TO ... reads the named relation.
-			// COPY (query) TO ... is covered by the nested query below.
-			if name, _ := sqlNameAt(tokens, 1); name != "" {
+		case token.is("copy") && (i == 0 || sqlIs(tokens, i-1, ";")):
+			// COPY (query) TO is covered by its nested query. COPY table
+			// FROM names an input stream or file, not a source relation.
+			name, next := sqlNameAt(tokens, i+1)
+			if name == "" && sqlIs(tokens, next, "(") {
+				continue
+			}
+			if dynamicRelationName(name, tokens, next) {
+				dynamic = true
+				continue
+			}
+			if sqlIs(tokens, next, "(") {
+				next = sqlGroupEnd(tokens, next) + 1
+			}
+			if sqlIs(tokens, next, "to") {
 				sources = append(sources, name)
+			} else if sqlIs(tokens, next, "from") {
+				copyFrom = next
+				if template != nil {
+					template.Targets = append(template.Targets, name)
+				}
 			}
 		case sqlIs(tokens, i, "delete", "from"), sqlIs(tokens, i, "merge", "into"):
 			// Only the first USING after the target introduces a source.
@@ -197,7 +221,8 @@ func readSources(tokens []sqlToken, template *SQLTemplate) ([]string, bool) {
 			if !template.targets(tokens, i) {
 				dynamic = true
 			}
-		case token.is("from") && !current.expression && !sqlIs(tokens, i-1, "delete") && !sqlIs(tokens, i-1, "distinct"),
+		case token.is("from") && !current.expression && i != copyFrom && !sqlIs(tokens, i-1, "delete") &&
+			!sqlIs(tokens, i-2, "is", "distinct") && !sqlIs(tokens, i-3, "is", "not", "distinct"),
 			token.is("join"), token.is("using") && (current.allowUsing || template != nil && i+1 < len(tokens) && tokens[i+1].name()), token.is(",") && current.from,
 			token.is("table") && !sqlIs(tokens, i-1, "lock") && !sqlIs(tokens, i-1, "truncate"):
 			current.from, current.allowUsing = !token.is("table"), false
@@ -213,7 +238,7 @@ func readSources(tokens []sqlToken, template *SQLTemplate) ([]string, bool) {
 				continue // Nested queries are scanned in their own scope.
 			}
 			name, end := sqlNameAt(tokens, next)
-			if name == "" || strings.Contains(name, "%") || sqlIs(tokens, end, "%") || sqlIs(tokens, end, ".") {
+			if dynamicRelationName(name, tokens, end) {
 				dynamic = true
 			} else if !sqlIs(tokens, end, "(") {
 				sources = append(sources, name)
@@ -244,7 +269,7 @@ func (s *SQLTemplate) targets(tokens []sqlToken, i int) bool {
 			next++
 		}
 		name, end := sqlNameAt(tokens, next)
-		if name == "" || strings.Contains(name, "%") || sqlIs(tokens, end, ".") || sqlIs(tokens, end, "%") {
+		if dynamicRelationName(name, tokens, end) {
 			return false
 		}
 		s.Targets = append(s.Targets, name)

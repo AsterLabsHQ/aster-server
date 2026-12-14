@@ -19,6 +19,7 @@ func TestRuntimeReadSources(t *testing.T) {
 			UPDATE records SET title=u.name FROM users u`, []string{"projects", "users"}},
 		{`INSERT INTO users SELECT id FROM tenants UNION SELECT id FROM tenants`, []string{"tenants"}},
 		{`COPY users(id) TO STDOUT; COPY (SELECT id FROM tenants) TO STDOUT`, []string{"tenants", "users"}},
+		{`COPY users(id) FROM STDIN; COPY records FROM PROGRAM 'input'`, nil},
 		{`WITH t AS (TABLE users) SELECT * FROM (TABLE public.records) r UNION ALL TABLE ONLY projects`,
 			[]string{"projects", "public.records", "users"}},
 		{`DELETE FROM records USING (users u JOIN projects p USING (tenant_id)), ONLY roles r`,
@@ -110,12 +111,48 @@ func TestSQLTemplateFragments(t *testing.T) {
 	}
 }
 
+func TestSQLTemplateExpressionFrom(t *testing.T) {
+	for _, expr := range []string{
+		"r.id IS DISTINCT FROM " + SQLTemplateScalar,
+		"r.id is not distinct /* comparison */ from " + SQLTemplateScalar,
+		"r.id IS NOT DISTINCT FROM " + SQLTemplateOperand,
+		"extract(day FROM " + SQLTemplateScalar + ")",
+		"substring(r.name FROM " + SQLTemplateScalar + " FOR 2)",
+		"trim(BOTH 'x' FROM " + SQLTemplateScalar + ")",
+		"overlay(r.name PLACING 'x' FROM " + SQLTemplateScalar + ")",
+		"position('x' IN " + SQLTemplateScalar + ")",
+	} {
+		for _, complete := range []bool{false, true} {
+			got, err := InspectSQLTemplate("SELECT "+expr+" FROM records r", complete)
+			if err != nil || !slices.Equal(got.Reads, []string{"records"}) {
+				t.Errorf("%q (complete=%t): reads = %v, %v", expr, complete, got.Reads, err)
+			}
+		}
+	}
+	for _, sql := range []string{
+		"SELECT 1 FROM " + SQLTemplateScalar,
+		"SELECT 1 AS distinct FROM " + SQLTemplateScalar,
+		"DELETE FROM " + SQLTemplateScalar,
+		"COPY " + SQLTemplateScalar + " FROM STDIN",
+		"SELECT r.id IS DISTINCT FROM (SELECT id FROM " + SQLTemplateOperand + ")",
+		"SELECT trim('x' FROM (SELECT name FROM " + SQLTemplateScalar + "))",
+		"SELECT extract(day FROM " + SQLTemplateScalar + ") FROM " + SQLTemplateOperand,
+	} {
+		for _, complete := range []bool{false, true} {
+			if _, err := InspectSQLTemplate(sql, complete); err == nil {
+				t.Errorf("accepted dynamic source %q (complete=%t)", sql, complete)
+			}
+		}
+	}
+}
+
 func TestSQLTemplateRelations(t *testing.T) {
 	got, err := InspectSQLTemplate(`WITH active(id) AS NOT MATERIALIZED (SELECT id FROM records)
 		SELECT * FROM active a JOIN LATERAL account_scope(a.id) u ON true;
-		LOCK TABLE ONLY public.users, roles IN SHARE MODE; TRUNCATE TABLE grants`, true)
+		LOCK TABLE ONLY public.users, roles IN SHARE MODE; TRUNCATE TABLE grants;
+		COPY tenants(id) FROM STDIN`, true)
 	if err != nil || !slices.Equal(got.Reads, []string{"active", "records"}) ||
-		!slices.Equal(got.Targets, []string{"public.users", "roles", "grants"}) ||
+		!slices.Equal(got.Targets, []string{"public.users", "roles", "grants", "tenants"}) ||
 		!slices.Equal(got.Functions, []string{"account_scope"}) ||
 		!slices.Equal(got.CTEs, []string{"active"}) || !slices.Equal(got.Aliases, []string{"a", "u"}) {
 		t.Fatalf("template relations = %+v, %v", got, err)

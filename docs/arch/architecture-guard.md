@@ -60,15 +60,22 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 **authzsql 与租约队列：可识别构造 / 报错构造**
 
-下表是封闭清单。仅用于错误、panic 或日志的诊断文本不参与 SQL 检查。其余构造凡不能按表中规则解析，一律报错。
+下表是封闭清单。扫描器按 Go 类型和调用位置识别诊断文本、SQL 片段与队列来源。除表中列出的例外，无法解析的构造一律报错。
 
 | 范围 | 可识别构造 | 报错构造 |
 | --- | --- | --- |
-| [授权模板](../../tools/archguard/service_authz.go) | 字面量、常量、类型转换、局部变量、`Value.text`、`+`、顺序赋值和追加、常量标识符分支、显式或命名返回、本包直接调用和方法表达式。`fmt.Sprintf` 支持 `%s`、`%v`、索引和 `%%`，`strings.Join` 支持字面量切片和常量分隔符 | 闭包改写或取址使变量在整个函数内不确定。接收者未知时用占位符。占位符处于关系名位置、紧跟限定点、与字面量拼成标识符或无法确定其表达式位置时，报 `dynamic SQL relation cannot be ruled out` |
+| 诊断文本 | 跳过仅供内建 `panic`、`errors.New`、`fmt.Errorf` 和标准库 `log` 的 Print、Panic、Fatal 系列及 `Output` 输出的消息。`log/slog` 和 Kratos v3 `log` 仅跳过 Debug、Info、Warn、Error 及其 Context 变体、Log、LogAttrs 的消息参数，另含 `slog.NewRecord` 的消息 | 同名的其他函数、结构化日志字段、与非诊断用途共享的字符串仍接受 SQL 检查 |
+| [授权模板](../../tools/archguard/service_authz.go) | 字面量、常量、类型转换、局部变量、`Value.text`、`+`、顺序赋值和追加、常量标识符分支、显式或命名返回、本包直接调用和方法表达式。`fmt.Sprintf` 支持 `%s`、`%v`、索引和 `%%`，`strings.Join` 支持字面量切片和常量分隔符 | 闭包改写或取址使变量在整个函数内不确定。无法组装的字符串调用或拼接报错 |
+| 容器与实参 | 每处字符串表达式独立组装并检查，包括复合字面量的元素、键和值、函数实参和嵌套调用结果。解析不了的 map 或切片索引、未知接收者用占位符表示，允许放在 `TRUE AND` 后的谓词位置 | 占位符处于关系名位置、紧跟限定点、与字面量拼成标识符或无法确定其表达式位置时，报 `dynamic SQL relation cannot be ruled out`。索引处允许谓词也不能豁免容器内的检查 |
 | 标量操作数 | [引用构造器](../../internal/data/authzsql/references.go)校验的 `Ref`、`identifier`、`Alias.name`，由受检构造器产生的 `Value.text`、`Rule.reference`、`GroupIDs.value`，以及 `strconv.Itoa` 的数字。允许 `Param` 拼接绑定位置、`Column` 拼接限定列名 | 标量不能充当关系名。检查每处 `Value.text` 构造和写入，拒绝取其地址 |
+| 表达式中的 `FROM` | `IS [NOT] DISTINCT FROM` 的右侧可以是受检标量。`EXTRACT`、`SUBSTRING`、`TRIM`、`OVERLAY`、`POSITION` 的参数层按表达式处理 | 嵌套子查询和外层查询各自检查真实的表来源，动态表名仍报错 |
 | 关系名 | 迁移清单中的表、视图和函数，包内 SQL 字面量定义的 CTE，同一模板的关系别名。内置表函数限 `jsonb_array_elements`、`jsonb_array_elements_text`、`unnest` | 未知名称报 `unknown relation`，包括只出现在字面量中的表名前缀。别名不能跨模板使用 |
-| [队列与租约键](../../tools/archguard/service_jobs.go) | `Queue.Name`、`Key.Queue` 构造时用非空常量或未改写、未取址的稠密常量列表遍历值。值转换链须回溯到受检字面量。直接调用 `Periodic` 的第一参和 `scanAutomationJob` 的第三参逐处检查 | 间接调用、名称不明、构造后改写或取址。对 `jobs.Key`、`jobrunner.Queue`、`files.task` 统一忽略结构体标签，覆盖别名、同布局类型和嵌入字段。指针转换任一端匹配即拒绝，预声明 `nil` 的类型化不产生队列 |
+| [队列与租约键](../../tools/archguard/service_jobs.go) | `Queue.Name`、`Key.Queue` 构造时用非空常量或未改写、未取址的稠密常量列表遍历值。值转换链须回溯到受检字面量。直接调用 `Periodic` 的第一参和 `scanAutomationJob` 的第三参逐处检查 | 间接调用、名称不明、构造后改写队列字段或取其地址。对 `jobs.Key`、`jobrunner.Queue`、`files.task` 统一忽略结构体标签，覆盖别名、同布局类型和嵌入字段。指针转换任一端匹配即拒绝，预声明 `nil` 的类型化不产生队列 |
+| [整体写入与零值](../../tools/archguard/service_jobs_sources.go) | 三种受保护布局的全零字面量不登记队列，包括显式写出零值和 `return jobs.Key{}, err`。只要有字段非零，就按构造规则检查 | 整体取址（如 `json.Unmarshal(data, &k)`）或用非字面量整体赋值（如 `k := load()`）使变量来源不确定。零值或不确定的值流入 `Claim`、`ClaimTx`、`SettleTx`、`Start`、`RunQueues` 或文件任务的 `jobKey` 时在调用处报错 |
+| 执行点的来源 | 允许直接传入受检字面量、只含一条返回受检非零字面量语句的构造器调用、受检的 `Periodic` 结果及未改写的透传参数和候选字段。切片和数组检查字面量元素、追加值、索引和遍历来源 | 单个键或队列的普通函数返回值赋给变量后再执行仍报错。通过方法值等间接调用传入受保护类型也要检查 |
 | [文件任务](../../internal/data/files/worker.go) | 仅 `task.jobKey` 可使用接收者的 `queue`。核对 `QueryRowContext(...).Scan(...)` 的接收者、[候选查询](../../tools/archmap/sql_file_queues.go)第五列 `q.queue` 的 `CASE` 常量及第五个扫描参数 | 其他赋值、地址逃逸、投影或扫描参数不匹配，以及无法解析的候选查询 |
+
+**残余边界**　扫描器不跨函数还原任意数据流。返回整个队列或候选列表的提供方在定义处检查构造，调用处不逐项展开其返回值。通过反射写入受保护布局或其嵌套字段超出静态分析范围，评审时需人工核对写入来源。
 
 新增队列须在[服务边界登记](service-boundaries.yaml)的 `jobs` 中指定调度方。改变取值方式时同步更新[队列夹具](../../tools/archguard/service_jobs_test.go)。
 
@@ -76,9 +83,9 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 - **外键**按约束记录两端服务、来源表与列、引用表与列、删除及更新动作。部分列执行 `SET NULL` 时，`delete_sets` 记录目标列。仅一端属于基础设施的单列在 `infra_foreign_keys`，两端同属基础设施或同一服务的略去。
 - **SQL 读取**按生产包和其他服务的应用表去重。沿用写归属检查的执行点和表达式解析，计入 Go 中的固定引导语句，略去嵌入的迁移和演示脚本。
-  - [词法扫描](../../tools/archmap/sql_reads.go)识别 `FROM`、`JOIN`、`DELETE ... USING`、括号连接、逗号分隔的来源、`ONLY`、`LATERAL`、`TABLE` 和 `COPY ... TO` 的源表，排除删除目标。运行时命令仍受原有白名单约束。扫描不解析名称作用域，与真实表同名的公用表表达式（CTE）可能误报。
+  - [词法扫描](../../tools/archmap/sql_reads.go)识别 `FROM`、`JOIN`、`DELETE ... USING`、括号连接、逗号分隔的来源、`ONLY`、`LATERAL`、`TABLE` 和 `COPY ... TO` 的源表，排除删除目标。`COPY ... FROM` 的表按写入目标检查，输入流或文件不计为表来源。运行时命令仍受原有白名单约束。扫描不解析名称作用域，与真实表同名的公用表表达式（CTE）可能误报。
   - 读取视图时，沿嵌套视图和视图调用的函数展开到底表，按底表归属记录，便于核对 `security_invoker` 视图所需的读权限。单服务视图也参与展开。运行时 SQL 直接调用的函数和写入触发的触发器不在此处展开。
-  - 调用处保留谓词占位并从执行点回溯 `authzsql` 常量。包内另行检查每个字符串字面量、字符串 `+`、赋值和追加的右侧、函数及闭包的返回值，即使片段随后被覆盖或从未执行。若需在几张表中选择，按分支返回各自完整的静态 SQL。
+  - 调用处保留谓词占位并从执行点回溯 `authzsql` 常量。包内按上方封闭清单独立检查各处字符串表达式，即使片段随后被覆盖或从未执行。若需在几张表中选择，按分支返回各自完整的静态 SQL。
   - 授权包 `authzread`、`authzsql` 和任务积压查询 `backlog` 各自列出。涉及 `per_service_infra` 的跨归属读取也保留，统计业务服务之间的读取时排除上述共享来源和基础设施表。
   - 运行时与迁移的服务读取统一支持 `表`、`schema.表` 和 `数据库.schema.表`。任意数据库名和 schema 均按末段匹配，双引号内的点保留。扫描不解析当前数据库或搜索路径，异库、异 schema 的同名表可能多报。写入归属检查仍按原有限定名规则执行。
 - **二进制依赖**从每个已部署入口沿 `go list` 的生产导入关系递归遍历，只统计其他服务在 `internal/data` 下的实现包和查询包。`biz` 和 `service` 层的跨服务导入不在这项门禁范围内。共享设施、授权包、事务协作接口和测试依赖不计入。`internal/data` 根包组装多个领域，因而一个入口可能带入全部其他服务的数据包。

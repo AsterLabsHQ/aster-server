@@ -63,7 +63,6 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 	// A CTE referenced by one literal can be declared in a later file.
 	ctes := make(map[string]bool)
 	var roots []*types.Func
-	var literals []*ast.BasicLit
 	for _, file := range pkg.Syntax {
 		scan.captureWrites(file)
 		ast.Inspect(file, func(node ast.Node) bool {
@@ -77,7 +76,6 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 				roots = append(roots, fn)
 			case *ast.BasicLit:
 				if n.Kind == token.STRING {
-					literals = append(literals, n)
 					source, _ := constantSQLString(info, n)
 					fragment, _ := archmap.InspectSQLTemplate(source, false)
 					for _, name := range fragment.CTEs {
@@ -129,10 +127,6 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 			registry.recordReads(pkg.PkgPath, fragment.Reads)
 		}
 	}
-	for _, lit := range literals {
-		source, _ := constantSQLString(info, lit)
-		scan.check(lit, templates{source}, false)
-	}
 	for _, file := range pkg.Syntax {
 		scan.frame().walk(file, nil, nil, true)
 	}
@@ -142,21 +136,55 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 	return problems
 }
 
-func diagnosticCall(info *types.Info, call *ast.CallExpr) bool {
+// diagnosticArgs is the closed list of message positions. Use the typed
+// callee so renamed imports work and unrelated methods cannot opt out.
+func diagnosticArgs(info *types.Info, call *ast.CallExpr) []ast.Expr {
 	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok && info.Uses[id] == types.Universe.Lookup("panic") {
-		return true
+		return call.Args
 	}
 	fn := typeutil.StaticCallee(info, call)
 	if fn == nil || fn.Pkg() == nil {
-		return false
+		return nil
 	}
+	args := call.Args
+	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+		if selection := info.Selections[sel]; selection != nil && selection.Kind() == types.MethodExpr && len(args) > 0 {
+			args = args[1:]
+		}
+	}
+	// Print-style arguments all form the message. For structured logs
+	// leave the context, level and attributes in the regular scan.
+	message := -1
 	switch fn.Pkg().Path() {
+	case "errors":
+		if fn.Name() == "New" {
+			return args
+		}
 	case "fmt":
-		return fn.Name() == "Errorf"
-	case "log", "log/slog", "github.com/go-kratos/kratos/v3/log":
-		return true
+		if fn.Name() == "Errorf" {
+			return args
+		}
+	case "log":
+		switch fn.Name() {
+		case "Print", "Printf", "Println", "Panic", "Panicf", "Panicln", "Fatal", "Fatalf", "Fatalln":
+			return args
+		case "Output":
+			message = 1
+		}
+	case "log/slog", "github.com/go-kratos/kratos/v3/log":
+		switch fn.Name() {
+		case "Debug", "Info", "Warn", "Error":
+			message = 0
+		case "DebugContext", "InfoContext", "WarnContext", "ErrorContext":
+			message = 1
+		case "Log", "LogAttrs", "NewRecord":
+			message = 2
+		}
 	}
-	return false
+	if message >= 0 && message < len(args) {
+		return args[message : message+1]
+	}
+	return nil
 }
 
 func isAuthzString(t types.Type) bool {
@@ -193,8 +221,8 @@ func diagnosticNodes(pkg *packages.Package) map[ast.Node]bool {
 					}
 				}
 			case *ast.CallExpr:
-				if diagnosticCall(info, n) {
-					queue = append(queue, n)
+				for _, arg := range diagnosticArgs(info, n) {
+					queue = append(queue, arg)
 				}
 			}
 		}
@@ -337,28 +365,45 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 		unknown = unknown || len(values) == 0
 		results = append(results, values...)
 	}
-	ast.PreorderStack(body, nil, func(node ast.Node, stack []ast.Node) bool {
-		if s.diagnostics[node] {
-			return false
-		}
-		switch n := node.(type) {
-		case *ast.FuncDecl:
-			return false
-		case *ast.FuncLit:
-			// A closure captures variables, not snapshots. Carry a known
-			// prefix into its body only if no later write can replace it.
-			closure := s.frame()
-			for v, value := range f.values {
-				if s.lastWrite[v] < n.Pos() && !s.uncertain[v] {
-					closure.values[v] = value
+	var stack []ast.Node
+	ast.Inspect(body, func(node ast.Node) bool {
+		if node != nil {
+			if s.diagnostics[node] {
+				return false
+			}
+			switch n := node.(type) {
+			case *ast.FuncDecl:
+				return false
+			case *ast.FuncLit:
+				// A closure captures variables, not snapshots. Carry a known
+				// prefix into its body only if no later write can replace it.
+				closure := s.frame()
+				for v, value := range f.values {
+					if s.lastWrite[v] < n.Pos() && !s.uncertain[v] {
+						closure.values[v] = value
+					}
+				}
+				closure.walk(n.Body, s.info.TypeOf(n).(*types.Signature), nil, true)
+				return false
+			case *ast.RangeStmt:
+				for _, target := range []ast.Expr{n.Key, n.Value} {
+					v, _ := f.target(target)
+					delete(f.values, v)
 				}
 			}
-			closure.walk(n.Body, s.info.TypeOf(n).(*types.Signature), nil, true)
-			return false
-		case *ast.BinaryExpr:
-			if root && n.Op == token.ADD && isAuthzString(s.info.TypeOf(n)) {
-				s.check(n, f.expr(n), false)
+			stack = append(stack, node)
+			return true
+		}
+
+		// Visit every string value, including arguments and container
+		// elements, before applying any writes from its enclosing statement.
+		node, stack = stack[len(stack)-1], stack[:len(stack)-1]
+		if expr, ok := node.(ast.Expr); ok && root {
+			if tv := s.info.Types[expr]; tv.IsValue() && isAuthzString(tv.Type) {
+				s.check(expr, f.expr(expr), false)
 			}
+		}
+		switch n := node.(type) {
 		case *ast.ValueSpec:
 			rhs := f.assignment(n.Values, len(n.Names), root)
 			for i, name := range n.Names {
@@ -401,11 +446,6 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 					s.check(n, nil, true)
 				}
 			}
-		case *ast.RangeStmt:
-			for _, target := range []ast.Expr{n.Key, n.Value} {
-				v, _ := f.target(target)
-				delete(f.values, v)
-			}
 		case *ast.CompositeLit:
 			if text := s.valueText(n); text != nil {
 				s.check(text, f.expr(text), true)
@@ -438,8 +478,7 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 	return results
 }
 
-// Declarations and assignments have the same evaluation order. Check every
-// string initializer even if the variable is never read or is overwritten.
+// String initializers have already been checked by the expression walk.
 func (f authzFrame) assignment(exprs []ast.Expr, count int, root bool) []templates {
 	rhs := make([]templates, count)
 	for i, expr := range exprs {
@@ -453,7 +492,7 @@ func (f authzFrame) assignment(exprs []ast.Expr, count int, root bool) []templat
 		if len(exprs) == count {
 			rhs[i] = f.expr(expr)
 		}
-		if root {
+		if root && f.isValue(typ) {
 			f.check(expr, rhs[i], false)
 		}
 	}
@@ -517,8 +556,7 @@ func (f authzFrame) lookup(v *types.Var) templates {
 	return f.values[v]
 }
 
-// Cache each RHS before applying the assignment. The independent checks
-// of nested + expressions must see the same pre-assignment environment.
+// Share the result of each independent check with its enclosing builder.
 func (f authzFrame) expr(expr ast.Expr) templates {
 	if value, ok := f.cache[expr]; ok {
 		return value
@@ -552,6 +590,10 @@ func (f authzFrame) resolve(expr ast.Expr) templates {
 	case *ast.Ident:
 		v, _ := f.info.ObjectOf(e).(*types.Var)
 		return f.lookup(v)
+	case *ast.IndexExpr:
+		// Container elements are checked at construction. A lookup still
+		// needs the normal operand position check in the consuming SQL.
+		return templates{archmap.SQLTemplateOperand}
 	case *ast.CompositeLit:
 		if text := f.valueText(e); text != nil {
 			return f.expr(text)
