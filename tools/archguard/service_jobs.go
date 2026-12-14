@@ -17,7 +17,6 @@ import (
 type serviceJobTypes struct {
 	runner, leases, files string
 	queue, key, task      types.Type
-	constructors          map[*types.Func]bool
 }
 
 // Definitions change the named type and Go conversions can also change
@@ -66,33 +65,12 @@ func checkServiceJobs(root, module string, loaded []*packages.Package, jobs map[
 		}
 	}
 	found := make(map[string]string)
-	kinds.constructors = make(map[*types.Func]bool)
-	for _, pkg := range loaded {
-		for _, file := range pkg.Syntax {
-			for _, decl := range file.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Body == nil || len(fn.Body.List) != 1 {
-					continue
-				}
-				// A direct call returning a single checked literal is equivalent
-				// to that literal at a sink, even across package boundaries.
-				ret, ok := fn.Body.List[0].(*ast.ReturnStmt)
-				if ok && len(ret.Results) == 1 {
-					lit, ok := ast.Unparen(ret.Results[0]).(*ast.CompositeLit)
-					if ok && kinds.field(pkg.TypesInfo.TypeOf(lit)) != "" && !zeroJobValue(pkg.TypesInfo, lit) {
-						kinds.constructors[pkg.TypesInfo.Defs[fn.Name].(*types.Func)] = true
-					}
-				}
-			}
-		}
-	}
 	for _, pkg := range loaded {
 		if packageBelow(pkg.PkgPath, module+"/test") {
 			continue
 		}
-		sources := kinds.jobSources(pkg)
 		for _, file := range pkg.Syntax {
-			if err := collectServiceJobs(root, pkg, file, kinds, sources, found); err != nil {
+			if err := collectServiceJobs(root, pkg, file, kinds, found); err != nil {
 				return err
 			}
 		}
@@ -222,7 +200,7 @@ func (jobs serviceJobTypes) knownSource(expr ast.Expr, field string, locals sqlE
 	}
 }
 
-func collectServiceJobs(root string, pkg *packages.Package, file *ast.File, kinds serviceJobTypes, sources jobSources, found map[string]string) error {
+func collectServiceJobs(root string, pkg *packages.Package, file *ast.File, kinds serviceJobTypes, found map[string]string) error {
 	ranges, err := serviceJobRanges(pkg, file, kinds)
 	if err != nil {
 		return err
@@ -233,15 +211,15 @@ func collectServiceJobs(root string, pkg *packages.Package, file *ast.File, kind
 		if err != nil {
 			return false
 		}
+		if reason := kinds.invalidJobUse(info, node, stack); reason != "" {
+			err = fmt.Errorf("%s: %s", sqlCallLocation(root, pkg, node), reason)
+			return false
+		}
 		var name ast.Expr
 		lease := false
 		switch node := node.(type) {
 		case *ast.CallExpr:
 			if !info.Types[node.Fun].IsType() {
-				if reason := kinds.invalidJobInput(info, node, sources); reason != "" {
-					err = fmt.Errorf("%s: unresolved %s name at execution", sqlCallLocation(root, pkg, node), reason)
-					return false
-				}
 				return true
 			}
 			// A pointer conversion can alias mutable storage even when the

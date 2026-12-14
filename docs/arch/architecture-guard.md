@@ -58,24 +58,22 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 任务检查从生产包收集 [jobrunner](../../pkg/jobrunner) 的 `Queue` 字面量、`Periodic` 调用和[租约键](../../internal/data/jobs/store.go)的 `jobs.Key.Queue`，合并去重后核对漏登和多登。`agent_run` 直接通过租约认领。
 
-**authzsql 与租约队列：可识别构造 / 报错构造**
+**authzsql 与租约队列的封闭清单**
 
-下表是封闭清单。扫描器按 Go 类型和调用位置识别诊断文本、SQL 片段与队列来源。除表中列出的例外，无法解析的构造一律报错。
+只接受下列写法。无法确定关系名或队列名、超出清单的构造一律报错。
 
-| 范围 | 可识别构造 | 报错构造 |
-| --- | --- | --- |
-| 诊断文本 | 跳过仅供内建 `panic`、`errors.New`、`fmt.Errorf` 和标准库 `log` 的 Print、Panic、Fatal 系列及 `Output` 输出的消息。`log/slog` 和 Kratos v3 `log` 仅跳过 Debug、Info、Warn、Error 及其 Context 变体、Log、LogAttrs 的消息参数，另含 `slog.NewRecord` 的消息 | 同名的其他函数、结构化日志字段、与非诊断用途共享的字符串仍接受 SQL 检查 |
-| [授权模板](../../tools/archguard/service_authz.go) | 字面量、常量、类型转换、局部变量、`Value.text`、`+`、顺序赋值和追加、常量标识符分支、显式或命名返回、本包直接调用和方法表达式。`fmt.Sprintf` 支持 `%s`、`%v`、索引和 `%%`，`strings.Join` 支持字面量切片和常量分隔符 | 闭包改写或取址使变量在整个函数内不确定。无法组装的字符串调用或拼接报错 |
-| 容器与实参 | 每处字符串表达式独立组装并检查，包括复合字面量的元素、键和值、函数实参和嵌套调用结果。解析不了的 map 或切片索引、未知接收者用占位符表示，允许放在 `TRUE AND` 后的谓词位置 | 占位符处于关系名位置、紧跟限定点、与字面量拼成标识符或无法确定其表达式位置时，报 `dynamic SQL relation cannot be ruled out`。索引处允许谓词也不能豁免容器内的检查 |
-| 标量操作数 | [引用构造器](../../internal/data/authzsql/references.go)校验的 `Ref`、`identifier`、`Alias.name`，由受检构造器产生的 `Value.text`、`Rule.reference`、`GroupIDs.value`，以及 `strconv.Itoa` 的数字。允许 `Param` 拼接绑定位置、`Column` 拼接限定列名 | 标量不能充当关系名。检查每处 `Value.text` 构造和写入，拒绝取其地址 |
-| 表达式中的 `FROM` | `IS [NOT] DISTINCT FROM` 的右侧可以是受检标量。`EXTRACT`、`SUBSTRING`、`TRIM`、`OVERLAY`、`POSITION` 的参数层按表达式处理 | 嵌套子查询和外层查询各自检查真实的表来源，动态表名仍报错 |
-| 关系名 | 迁移清单中的表、视图和函数，包内 SQL 字面量定义的 CTE，同一模板的关系别名。内置表函数限 `jsonb_array_elements`、`jsonb_array_elements_text`、`unnest` | 未知名称报 `unknown relation`，包括只出现在字面量中的表名前缀。别名不能跨模板使用 |
-| [队列与租约键](../../tools/archguard/service_jobs.go) | `Queue.Name`、`Key.Queue` 构造时用非空常量或未改写、未取址的稠密常量列表遍历值。值转换链须回溯到受检字面量。直接调用 `Periodic` 的第一参和 `scanAutomationJob` 的第三参逐处检查 | 间接调用、名称不明、构造后改写队列字段或取其地址。对 `jobs.Key`、`jobrunner.Queue`、`files.task` 统一忽略结构体标签，覆盖别名、同布局类型和嵌入字段。指针转换任一端匹配即拒绝，预声明 `nil` 的类型化不产生队列 |
-| [整体写入与零值](../../tools/archguard/service_jobs_sources.go) | 三种受保护布局的全零字面量不登记队列，包括显式写出零值和 `return jobs.Key{}, err`。只要有字段非零，就按构造规则检查 | 整体取址（如 `json.Unmarshal(data, &k)`）或用非字面量整体赋值（如 `k := load()`）使变量来源不确定。零值或不确定的值流入 `Claim`、`ClaimTx`、`SettleTx`、`Start`、`RunQueues` 或文件任务的 `jobKey` 时在调用处报错 |
-| 执行点的来源 | 允许直接传入受检字面量、只含一条返回受检非零字面量语句的构造器调用、受检的 `Periodic` 结果及未改写的透传参数和候选字段。切片和数组检查字面量元素、追加值、索引和遍历来源 | 单个键或队列的普通函数返回值赋给变量后再执行仍报错。通过方法值等间接调用传入受保护类型也要检查 |
-| [文件任务](../../internal/data/files/worker.go) | 仅 `task.jobKey` 可使用接收者的 `queue`。核对 `QueryRowContext(...).Scan(...)` 的接收者、[候选查询](../../tools/archmap/sql_file_queues.go)第五列 `q.queue` 的 `CASE` 常量及第五个扫描参数 | 其他赋值、地址逃逸、投影或扫描参数不匹配，以及无法解析的候选查询 |
+| 范围 | 可识别的写法 |
+| --- | --- |
+| [授权模板](../../tools/archguard/service_authz.go) | 合并 `+`、括号、字符串转换、`fmt.Sprintf`（`%s`、`%v`、索引、`%%`，实参须显式提供并全部使用）和 `strings.Join`（无索引的切片字面量、常量分隔符），只检查最外层。其他容器元素、函数实参、`Value.text` 和独立赋值各自检查。 |
+| 模板来源 | 字面量、常量、局部变量、顺序赋值与追加、常量标识符分支、显式或命名返回、本包直接调用和方法表达式。闭包改写或取址使变量不再可信。索引等未知值只能在可确定的操作数位置出现。 |
+| 标量与关系 | [受检标量](../../internal/data/authzsql/references.go)可用于比较或 `TRIM` 等函数。关系限迁移中的表、视图和函数，包内 CTE，同一模板的别名，以及 `jsonb_array_elements`、`jsonb_array_elements_text`、`unnest`。嵌套查询照常检查。 |
+| 诊断文本 | 仅跳过内建 `panic`、`errors.New`、`fmt.Errorf`、标准库 `log` 输出和 slog、Kratos 日志的消息参数，不含结构化字段。变量未取址且仅供诊断读取时，跳过其初始化及所有分支的 `=`、`+=` 右值。 |
+| [队列构造](../../tools/archguard/service_jobs.go) | `Queue.Name`、`Key.Queue` 只能在构造时写入非空常量或未改写、未取址的稠密常量列表遍历值。值转换须源自受检字面量。逐处检查直接调用的 `Periodic` 第一参、`scanAutomationJob` 第三参。 |
+| [取址和写入](../../tools/archguard/service_jobs_sources.go) | `jobs.Key`、`jobrunner.Queue`、`files.task` 按布局匹配，忽略标签。禁止队列字段改写或取址、涉及这些布局的指针转换（预声明 `nil` 除外），以及对布局或经结构体、数组、切片、map 递归包含它们的值取址或 `new`。允许普通字段取址、方法接收者及代码中列明的租约句柄用法。 |
+| 零值与传递 | 允许全零值、分支初始化、拷贝、结构体字段和函数透传。`Claim`、`ClaimTx`、`SettleTx`、`Start`、`RunQueues` 只拒绝直接传入的全零键或队列字面量。变量中的空队列由[租约存储](../../internal/data/jobs/store.go#L137)在认领时拒绝。 |
+| [文件任务](../../internal/data/files/worker.go) | 仅 `task.jobKey` 可用接收者的 `queue`。仅允许 `QueryRowContext(...).Scan(...)` 第五参 `&t.queue`，核对接收者及[候选查询](../../tools/archmap/sql_file_queues.go)第五列的 `CASE` 常量。 |
 
-**残余边界**　扫描器不跨函数还原任意数据流。返回整个队列或候选列表的提供方在定义处检查构造，调用处不逐项展开其返回值。通过反射写入受保护布局或其嵌套字段超出静态分析范围，评审时需人工核对写入来源。
+**残余边界**　扫描器不追踪队列值到执行点。反射改写嵌套字段、循环中先使用字符串再改写并在下一轮读取的情况需人工核对。
 
 新增队列须在[服务边界登记](service-boundaries.yaml)的 `jobs` 中指定调度方。改变取值方式时同步更新[队列夹具](../../tools/archguard/service_jobs_test.go)。
 

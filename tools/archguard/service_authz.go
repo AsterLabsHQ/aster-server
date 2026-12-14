@@ -39,6 +39,8 @@ type authzScanner struct {
 	functions   map[*types.Func]*ast.FuncDecl
 	active      map[*types.Func]bool
 	diagnostics map[ast.Node]bool
+	parts       map[ast.Expr]bool
+	joins       map[*ast.CallExpr]*ast.CompositeLit
 	text        types.Object
 	textIndex   int
 	uncertain   map[*types.Var]bool
@@ -52,7 +54,7 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 	scan := &authzScanner{
 		info: info, functions: make(map[*types.Func]*ast.FuncDecl),
 		uncertain: make(map[*types.Var]bool), lastWrite: make(map[*types.Var]token.Pos),
-		active: make(map[*types.Func]bool), diagnostics: diagnosticNodes(pkg),
+		active: make(map[*types.Func]bool), parts: make(map[ast.Expr]bool), joins: make(map[*ast.CallExpr]*ast.CompositeLit),
 	}
 	if value := pkg.Types.Scope().Lookup("Value"); value != nil {
 		field, index, _ := types.LookupFieldOrMethod(value.Type(), false, pkg.Types, "text")
@@ -62,18 +64,43 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 	}
 	// A CTE referenced by one literal can be declared in a later file.
 	ctes := make(map[string]bool)
-	var roots []*types.Func
+	scan.diagnostics = scan.diagnosticNodes(pkg)
 	for _, file := range pkg.Syntax {
-		scan.captureWrites(file)
 		ast.Inspect(file, func(node ast.Node) bool {
 			if scan.diagnostics[node] {
 				return false
 			}
 			switch n := node.(type) {
 			case *ast.FuncDecl:
-				fn := info.Defs[n.Name].(*types.Func)
-				scan.functions[fn] = n
-				roots = append(roots, fn)
+				scan.functions[info.Defs[n.Name].(*types.Func)] = n
+			case *ast.ParenExpr:
+				scan.parts[n.X] = true
+			case *ast.BinaryExpr:
+				if n.Op == token.ADD {
+					scan.parts[n.X], scan.parts[n.Y] = true, true
+				}
+			case *ast.CallExpr:
+				fn := typeutil.StaticCallee(info, n)
+				var parts []ast.Expr
+				switch {
+				case info.Types[n.Fun].IsType() && isAuthzString(info.TypeOf(n)), fn != nil && fn.FullName() == "fmt.Sprintf":
+					parts = n.Args
+				case fn != nil && fn.FullName() == "strings.Join" && len(n.Args) == 2:
+					list, literal := ast.Unparen(n.Args[0]).(*ast.CompositeLit)
+					if _, static := constantSQLString(info, n.Args[1]); literal && static {
+						for _, elt := range list.Elts {
+							if _, keyed := elt.(*ast.KeyValueExpr); keyed {
+								return true
+							}
+						}
+						scan.joins[n] = list
+						scan.parts[n.Args[1]] = true
+						parts = list.Elts
+					}
+				}
+				for _, part := range parts {
+					scan.parts[part] = true
+				}
 			case *ast.BasicLit:
 				if n.Kind == token.STRING {
 					source, _ := constantSQLString(info, n)
@@ -130,9 +157,6 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 	for _, file := range pkg.Syntax {
 		scan.frame().walk(file, nil, nil, true)
 	}
-	for _, fn := range roots {
-		scan.function(fn, nil, true)
-	}
 	return problems
 }
 
@@ -155,23 +179,17 @@ func diagnosticArgs(info *types.Info, call *ast.CallExpr) []ast.Expr {
 	// Print-style arguments all form the message. For structured logs
 	// leave the context, level and attributes in the regular scan.
 	message := -1
-	switch fn.Pkg().Path() {
-	case "errors":
-		if fn.Name() == "New" {
-			return args
-		}
-	case "fmt":
-		if fn.Name() == "Errorf" {
-			return args
-		}
-	case "log":
+	switch {
+	case fn.FullName() == "errors.New", fn.FullName() == "fmt.Errorf":
+		return args
+	case fn.Pkg().Path() == "log":
 		switch fn.Name() {
 		case "Print", "Printf", "Println", "Panic", "Panicf", "Panicln", "Fatal", "Fatalf", "Fatalln":
 			return args
 		case "Output":
 			message = 1
 		}
-	case "log/slog", "github.com/go-kratos/kratos/v3/log":
+	case fn.Pkg().Path() == "log/slog", fn.Pkg().Path() == "github.com/go-kratos/kratos/v3/log":
 		switch fn.Name() {
 		case "Debug", "Info", "Warn", "Error":
 			message = 0
@@ -192,60 +210,106 @@ func isAuthzString(t types.Type) bool {
 	return ok && basic.Info()&types.IsString != 0
 }
 
-// Propagate exclusions only through declarations used exclusively by
-// diagnostics. Shared operands and unused SQL literals stay in the scan.
-func diagnosticNodes(pkg *packages.Package) map[ast.Node]bool {
-	info := pkg.TypesInfo
+// Count reads by object across the whole package, then propagate message-only
+// uses back through every write. An address escape keeps a permanent use.
+func (s *authzScanner) diagnosticNodes(pkg *packages.Package) map[ast.Node]bool {
+	writes := make(map[types.Object][]ast.Node)
+	reads := make(map[types.Object]int)
 	skip := make(map[ast.Node]bool)
-	definitions := make(map[types.Object]ast.Node)
-	uses := make(map[types.Object]int)
-	for _, obj := range info.Uses {
-		uses[obj]++
-	}
 	var queue []ast.Node
 	for _, file := range pkg.Syntax {
-		for node := range ast.Preorder(file) {
+		ast.PreorderStack(file, nil, func(node ast.Node, stack []ast.Node) bool {
+			var targets, values []ast.Expr
 			switch n := node.(type) {
 			case *ast.FuncDecl:
 				if !n.Name.IsExported() {
-					definitions[info.Defs[n.Name]] = n
-				}
-			case *ast.ValueSpec:
-				if len(n.Names) == 1 && len(n.Values) == 1 && !n.Names[0].IsExported() {
-					definitions[info.Defs[n.Names[0]]] = n.Values[0]
-				}
-			case *ast.AssignStmt:
-				if len(n.Lhs) == 1 && len(n.Rhs) == 1 && n.Tok == token.DEFINE {
-					if id, ok := n.Lhs[0].(*ast.Ident); ok {
-						definitions[info.Defs[id]] = n.Rhs[0]
-					}
+					writes[s.info.Defs[n.Name]] = []ast.Node{n}
 				}
 			case *ast.CallExpr:
-				for _, arg := range diagnosticArgs(info, n) {
+				for _, arg := range diagnosticArgs(s.info, n) {
 					queue = append(queue, arg)
 				}
+			case *ast.ReturnStmt:
+				// A bare return reads the innermost function's named results.
+				if len(n.Results) != 0 {
+					return true
+				}
+				for _, parent := range slices.Backward(stack) {
+					var sig *types.Signature
+					switch fn := parent.(type) {
+					case *ast.FuncDecl:
+						sig = s.info.Defs[fn.Name].(*types.Func).Signature()
+					case *ast.FuncLit:
+						sig = s.info.TypeOf(fn).(*types.Signature)
+					default:
+						continue
+					}
+					for result := range sig.Results().Variables() {
+						reads[result]++
+					}
+					break
+				}
+			case *ast.ValueSpec:
+				if len(n.Names) == len(n.Values) {
+					for i, name := range n.Names {
+						obj := s.info.Defs[name]
+						writes[obj] = append(writes[obj], n.Values[i])
+					}
+				}
+			case *ast.AssignStmt:
+				targets, values = n.Lhs, n.Rhs
+			case *ast.RangeStmt:
+				targets = []ast.Expr{n.Key, n.Value}
+			case *ast.UnaryExpr:
+				if v, _ := s.target(n.X); n.Op == token.AND && v != nil {
+					s.uncertain[v] = true
+					reads[v]++
+				}
 			}
-		}
-	}
-	for len(queue) != 0 {
-		node := queue[0]
-		queue = queue[1:]
-		ast.Inspect(node, func(child ast.Node) bool {
-			if child == nil || skip[child] {
-				return false
-			}
-			skip[child] = true
-			if id, ok := child.(*ast.Ident); ok {
-				obj := info.Uses[id]
-				if def := definitions[obj]; obj != nil && def != nil {
-					uses[obj]--
-					if uses[obj] == 0 {
-						queue = append(queue, def)
+			for i, target := range targets {
+				v, field := s.target(target)
+				if v == nil {
+					continue
+				}
+				if !field {
+					skip[ast.Unparen(target)] = true
+					if len(targets) == len(values) {
+						writes[v] = append(writes[v], values[i])
+					}
+				}
+				s.lastWrite[v] = target.Pos()
+				for _, parent := range slices.Backward(stack) {
+					if closure, ok := parent.(*ast.FuncLit); ok && v.Pos() < closure.Pos() {
+						s.uncertain[v] = true
+						break
 					}
 				}
 			}
 			return true
 		})
+	}
+	for id, obj := range s.info.Uses {
+		if !skip[id] {
+			reads[obj]++
+		}
+	}
+	for len(queue) > 0 {
+		node := queue[0]
+		queue = queue[1:]
+		for child := range ast.Preorder(node) {
+			if skip[child] {
+				continue
+			}
+			skip[child] = true
+			if id, ok := child.(*ast.Ident); ok {
+				if obj := s.info.Uses[id]; obj != nil && (!obj.Exported() || obj.Parent() != pkg.Types.Scope()) {
+					reads[obj]--
+					if reads[obj] == 0 {
+						queue = append(queue, writes[obj]...)
+					}
+				}
+			}
+		}
 	}
 	return skip
 }
@@ -277,43 +341,6 @@ func (s *authzScanner) frame() authzFrame {
 	return authzFrame{s, make(map[*types.Var]templates), make(map[ast.Expr]templates)}
 }
 
-// Capture and escape are properties of the variable, independent of
-// declaration and call order. A later assignment cannot revoke an alias.
-func (s *authzScanner) captureWrites(file *ast.File) {
-	f := authzFrame{authzScanner: s}
-	ast.PreorderStack(file, nil, func(node ast.Node, stack []ast.Node) bool {
-		var targets []ast.Expr
-		switch n := node.(type) {
-		case *ast.AssignStmt:
-			targets = n.Lhs
-		case *ast.RangeStmt:
-			targets = []ast.Expr{n.Key, n.Value}
-		case *ast.UnaryExpr:
-			if n.Op == token.AND {
-				if v, _ := f.target(n.X); v != nil {
-					s.uncertain[v] = true
-				}
-			}
-		}
-		for _, target := range targets {
-			v, _ := f.target(target)
-			if v == nil {
-				continue
-			}
-			s.lastWrite[v] = target.Pos()
-			for _, parent := range slices.Backward(stack) {
-				if closure, ok := parent.(*ast.FuncLit); ok {
-					if v.Pos() < closure.Pos() {
-						s.uncertain[v] = true
-					}
-					break
-				}
-			}
-		}
-		return true
-	})
-}
-
 func (s *authzScanner) function(fn *types.Func, args []templates, root bool) templates {
 	decl := s.functions[fn]
 	if decl == nil || decl.Body == nil || s.active[fn] {
@@ -332,17 +359,11 @@ func (s *authzScanner) function(fn *types.Func, args []templates, root bool) tem
 func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, root bool) templates {
 	s := f.authzScanner
 	if sig != nil {
+		params := slices.Collect(sig.Params().Variables())
 		if recv := sig.Recv(); recv != nil {
-			if len(args) > 0 {
-				f.values[recv], args = args[0], args[1:]
-			} else if s.isValue(recv.Type()) {
-				// Value.text is private. Its constructors and writes are checked
-				// independently, so a caller-supplied Value is a scalar only.
-				f.values[recv] = templates{archmap.SQLTemplateScalar}
-			}
+			params = append([]*types.Var{recv}, params...)
 		}
-		for i := range sig.Params().Len() {
-			param := sig.Params().At(i)
+		for i, param := range params {
 			switch {
 			case i < len(args):
 				f.values[param] = args[i]
@@ -352,8 +373,8 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 				f.values[param] = templates{archmap.SQLTemplateScalar}
 			}
 		}
-		for i := range sig.Results().Len() {
-			f.values[sig.Results().At(i)] = templates{""}
+		for result := range sig.Results().Variables() {
+			f.values[result] = templates{""}
 		}
 	}
 	var results templates
@@ -373,6 +394,7 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 			}
 			switch n := node.(type) {
 			case *ast.FuncDecl:
+				s.function(s.info.Defs[n.Name].(*types.Func), nil, true)
 				return false
 			case *ast.FuncLit:
 				// A closure captures variables, not snapshots. Carry a known
@@ -395,10 +417,9 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 			return true
 		}
 
-		// Visit every string value, including arguments and container
-		// elements, before applying any writes from its enclosing statement.
+		// Assemble each outer string in its pre-assignment environment.
 		node, stack = stack[len(stack)-1], stack[:len(stack)-1]
-		if expr, ok := node.(ast.Expr); ok && root {
+		if expr, ok := node.(ast.Expr); ok && root && !s.parts[expr] {
 			if tv := s.info.Types[expr]; tv.IsValue() && isAuthzString(tv.Type) {
 				s.check(expr, f.expr(expr), false)
 			}
@@ -422,7 +443,7 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 			for i, lhs := range n.Lhs {
 				v, field := f.target(lhs)
 				value := rhs[i]
-				if n.Tok == token.ADD_ASSIGN {
+				if n.Tok == token.ADD_ASSIGN && !s.diagnostics[n.Rhs[0]] {
 					value = f.lookup(v).concat(value)
 					if root && isAuthzString(s.info.TypeOf(lhs)) {
 						s.check(lhs, value, false)
@@ -441,10 +462,8 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 				}
 			}
 		case *ast.UnaryExpr:
-			if n.Op == token.AND {
-				if _, field := f.target(n.X); field {
-					s.check(n, nil, true)
-				}
+			if _, field := f.target(n.X); n.Op == token.AND && field {
+				s.check(n, nil, true)
 			}
 		case *ast.CompositeLit:
 			if text := s.valueText(n); text != nil {
@@ -453,11 +472,8 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 		case *ast.ReturnStmt:
 			for i := range sig.Results().Len() {
 				result := sig.Results().At(i)
-				typ := result.Type()
-				if len(n.Results) == sig.Results().Len() && isAuthzString(s.info.TypeOf(n.Results[i])) {
-					typ = s.info.TypeOf(n.Results[i])
-				}
-				if !isAuthzString(typ) && !s.isValue(typ) {
+				stringExpr := len(n.Results) == sig.Results().Len() && isAuthzString(s.info.TypeOf(n.Results[i]))
+				if !stringExpr && !isAuthzString(result.Type()) && !s.isValue(result.Type()) {
 					continue
 				}
 				switch len(n.Results) {
@@ -482,16 +498,11 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 func (f authzFrame) assignment(exprs []ast.Expr, count int, root bool) []templates {
 	rhs := make([]templates, count)
 	for i, expr := range exprs {
-		if f.diagnostics[expr] {
-			continue
-		}
 		typ := f.info.TypeOf(expr)
-		if !isAuthzString(typ) && !f.isValue(typ) {
+		if f.diagnostics[expr] || len(exprs) != count || !isAuthzString(typ) && !f.isValue(typ) {
 			continue
 		}
-		if len(exprs) == count {
-			rhs[i] = f.expr(expr)
-		}
+		rhs[i] = f.expr(expr)
 		if root && f.isValue(typ) {
 			f.check(expr, rhs[i], false)
 		}
@@ -504,25 +515,22 @@ func (f authzFrame) followedByAppend(stack []ast.Node, stmt *ast.AssignStmt, v *
 	if !ok || v == nil {
 		return false
 	}
-	i := slices.Index(block.List, ast.Stmt(stmt))
-	if i < 0 || i+1 >= len(block.List) {
-		return false
+	if i := slices.Index(block.List, ast.Stmt(stmt)) + 1; i > 0 && i < len(block.List) {
+		if next, ok := block.List[i].(*ast.AssignStmt); ok && next.Tok == token.ADD_ASSIGN {
+			target, field := f.target(next.Lhs[0])
+			return field && target == v
+		}
 	}
-	next, ok := block.List[i+1].(*ast.AssignStmt)
-	if !ok || next.Tok != token.ADD_ASSIGN {
-		return false
-	}
-	target, field := f.target(next.Lhs[0])
-	return field && target == v
+	return false
 }
 
-func (f authzFrame) target(expr ast.Expr) (*types.Var, bool) {
+func (s *authzScanner) target(expr ast.Expr) (*types.Var, bool) {
 	field := false
-	if sel, ok := ast.Unparen(expr).(*ast.SelectorExpr); ok && f.text != nil && f.info.Uses[sel.Sel] == f.text {
+	if sel, ok := ast.Unparen(expr).(*ast.SelectorExpr); ok && s.text != nil && s.info.Uses[sel.Sel] == s.text {
 		field, expr = true, sel.X
 	}
 	if id, ok := ast.Unparen(expr).(*ast.Ident); ok {
-		v, _ := f.info.ObjectOf(id).(*types.Var)
+		v, _ := s.info.ObjectOf(id).(*types.Var)
 		return v, field
 	}
 	return nil, field
@@ -556,20 +564,19 @@ func (f authzFrame) lookup(v *types.Var) templates {
 	return f.values[v]
 }
 
-// Share the result of each independent check with its enclosing builder.
+// Reuse a checked expression for its assignment or return.
 func (f authzFrame) expr(expr ast.Expr) templates {
 	if value, ok := f.cache[expr]; ok {
 		return value
 	}
 	value := f.resolve(expr)
 	if len(value) == 0 {
-		// Losing an entire string builder (for example an unsupported
-		// format) also loses the SQL around its operands. Refuse it even
-		// if the enclosing assignment is subsequently overwritten.
+		// Failed builders invalidate the assembled template. Opaque operands
+		// (e.g. an index) are checked in their surrounding SQL position.
 		switch ast.Unparen(expr).(type) {
 		case *ast.CallExpr, *ast.BinaryExpr:
 			if isAuthzString(f.info.TypeOf(expr)) {
-				f.check(expr, nil, false)
+				return nil
 			}
 		}
 		value = templates{archmap.SQLTemplateOperand}
@@ -590,10 +597,6 @@ func (f authzFrame) resolve(expr ast.Expr) templates {
 	case *ast.Ident:
 		v, _ := f.info.ObjectOf(e).(*types.Var)
 		return f.lookup(v)
-	case *ast.IndexExpr:
-		// Container elements are checked at construction. A lookup still
-		// needs the normal operand position check in the consuming SQL.
-		return templates{archmap.SQLTemplateOperand}
 	case *ast.CompositeLit:
 		if text := f.valueText(e); text != nil {
 			return f.expr(text)
@@ -621,32 +624,21 @@ func (f authzFrame) resolve(expr ast.Expr) templates {
 		if fn == nil || fn.Pkg() == nil {
 			return nil
 		}
-		switch fn.Pkg().Path() {
-		case "strings":
-			if fn.Name() == "Join" && len(e.Args) == 2 {
-				list, ok := ast.Unparen(e.Args[0]).(*ast.CompositeLit)
-				sep, static := constantSQLString(f.info, e.Args[1])
-				if !ok || !static {
-					return nil
+		switch {
+		case f.joins[e] != nil:
+			result, sep := templates{""}, f.expr(e.Args[1])
+			for i, arg := range f.joins[e].Elts {
+				if i != 0 {
+					result = result.concat(sep)
 				}
-				result := templates{""}
-				for i, arg := range list.Elts {
-					if i != 0 {
-						result = result.concat(templates{sep})
-					}
-					result = result.concat(f.expr(arg))
-				}
-				return result
+				result = result.concat(f.expr(arg))
 			}
-		case "fmt":
-			if fn.Name() == "Sprintf" && len(e.Args) > 0 {
-				return f.sprintf(e.Args)
-			}
-		case "strconv":
-			if fn.Name() == "Itoa" {
-				return templates{archmap.SQLTemplateScalar}
-			}
-		case authzSQLImport:
+			return result
+		case fn.FullName() == "fmt.Sprintf" && !e.Ellipsis.IsValid():
+			return f.sprintf(e.Args)
+		case fn.FullName() == "strconv.Itoa":
+			return templates{archmap.SQLTemplateScalar}
+		case fn.Pkg().Path() == authzSQLImport:
 			results := fn.Signature().Results()
 			if results.Len() != 1 || (!isAuthzString(results.At(0).Type()) && !f.isValue(results.At(0).Type())) {
 				return nil
@@ -679,12 +671,16 @@ func (f authzFrame) sprintf(args []ast.Expr) templates {
 		return nil
 	}
 	format := formats[0]
+	used := make(map[int]bool)
 	result, index := templates{""}, 1
 	for {
 		text, rest, found := strings.Cut(format, "%")
 		result = result.concat(templates{text})
 		if !found {
-			return result
+			if len(used) == len(args)-1 {
+				return result
+			}
+			return nil
 		}
 		if strings.HasPrefix(rest, "%") {
 			result = result.concat(templates{"%"})
@@ -702,6 +698,7 @@ func (f authzFrame) sprintf(args []ast.Expr) templates {
 		if index < 1 || index >= len(args) || len(rest) == 0 || (rest[0] != 's' && rest[0] != 'v') {
 			return nil
 		}
+		used[index] = true
 		result = result.concat(f.expr(args[index]))
 		index++
 		format = rest[1:]

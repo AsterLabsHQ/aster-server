@@ -213,6 +213,25 @@ func (v Value) sql() string { return v.text }
 func distinct(v Value) string {
 	return "r.project_id IS NOT DISTINCT FROM " + v.sql() + " AND r.id IS DISTINCT FROM " + v.sql()
 }
+func trim(v Value) string {
+	return "TRIM(BOTH " + v.sql() + " FROM r.title) <> ''"
+}
+func staticTable(v Value) string {
+	const tbl = "static_table"
+	return "r.id = " + v.sql() + " AND EXISTS (SELECT 1 FROM " + tbl + ")"
+}
+func combined(a, b string) string { return "(" + a + " AND " + b + ")" }
+func alias(v Value) string {
+	return "SELECT 1 FROM entity_types vt WHERE vt.id = " + v.sql() + " AND EXISTS (SELECT 1 FROM vt)"
+}
+func nested(v Value) string {
+	type fragment string
+	return strings.Join([]string{"TRIM(BOTH ", v.sql(), string(fragment(" FROM r.title)"))}, "") +
+		fmt.Sprintf(" IN (SELECT %[1]s FROM %[2]s WHERE %[1]s IS NOT NULL)", "title", "titles")
+}
+func wrapped(v Value) string {
+	return "TRIM(BOTH " + v.sql() + string((fmt.Sprintf(" FROM %s)", "r.title")))
+}
 func accept(s string) {}
 func predicates(k string, i int) string {
 	checks := map[string]string{"link": fmt.Sprintf("EXISTS (SELECT 1 FROM %s)", "record_links")}
@@ -274,6 +293,28 @@ func report(ctx context.Context, logger *slog.Logger) error {
 	klog.WarnContext(ctx, msg, "query", "SELECT 1 FROM kratos_attrs")
 	return errs.New(msg)
 }
+func branchDiagnostic(b bool) error {
+	var msg string
+	if b { msg = "authzsql: missing table alias" } else { msg = "authzsql: missing table name" }
+	msg += " in table context"
+	if b { msg := "SELECT 1 FROM shadow_query"; accept(msg) }
+	return errs.New(msg)
+}
+func loggedReturn() (s string) {
+	s = "SELECT 1 FROM logged_return"
+	log.Print(s)
+	return
+}
+func explicitReturn() (s string) {
+	s = "authzsql: missing table alias"
+	log.Print(s)
+	_ = func() (s string) {
+		s = "SELECT 1 FROM logged_closure"
+		log.Print(s)
+		return
+	}
+	return "true"
+}
 `)
 	writePackageFixture(t, root, "internal/data/authzsql/zhelper.go", `package authzsql
 const activeSQL = "WITH active AS MATERIALIZED (SELECT id FROM records) SELECT id FROM active"
@@ -290,6 +331,8 @@ func prefix() string { return "SELECT 1 FR" }
 		"account_rows": true, "captured_table": true,
 		"record_links": true, "notes": true, "arguments": true, "struct_fields": true,
 		"before_write": true, "log_attrs": true, "kratos_attrs": true,
+		"static_table": true, "entity_types": true, "titles": true, "shadow_query": true,
+		"logged_return": true, "logged_closure": true,
 	}
 	inventory := archmap.SQLInventory{
 		Views:     []archmap.SQLView{{Name: "visible_accounts", Reads: []string{"account_rows"}}},
@@ -318,7 +361,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 )
+func mixedJoin() string {
+	return strings.Join([]string{"SELECT 1 FROM missing_join_prefix", 2: "true"}, " JOIN missing_join_separator ")
+}
 func check(k string) string {
 	checks := map[string]string{"link": fmt.Sprintf("EXISTS (SELECT 1 FROM %s)", "missing_map")}
 	s := "SELECT 1 FROM shared_message"
@@ -333,6 +380,31 @@ func method() string {
 	v := Value{text: "EXISTS (SELECT 1 FROM record_"}
 	return v.sql() + "links)"
 }
+func trim(v Value) string {
+	return "TRIM(BOTH " + v.sql() + " FROM (SELECT title FROM missing_trim)) <> ''"
+}
+func staticTable(v Value) string {
+	const tbl = "missing_static"
+	return "r.id = " + v.sql() + " AND EXISTS (SELECT 1 FROM " + tbl + ")"
+}
+func combined(a, b string) string {
+	return "(" + a + " AND " + b + " AND EXISTS (SELECT 1 FROM missing_group))"
+}
+func alias(v Value) string {
+	return "SELECT 1 FROM record_links vt WHERE vt.id = " + v.sql() + " AND EXISTS (SELECT 1 FROM missing_alias)"
+}
+func shared(b bool) string {
+	var msg string
+	if b { msg = "SELECT 1 FROM shared_branch" }
+	msg += " JOIN shared_append ON true"
+	_ = errors.New(msg)
+	return msg
+}
+func addressed() {
+	msg := "SELECT 1 FROM addressed_message"
+	_ = fmt.Errorf("%p", &msg)
+	_ = errors.New(msg)
+}
 func unused() { _ = []string{"SELECT 1 FROM public.missing_table"} }
 func assembled() string { return "SELECT 1 FR" + "OM missing_source" }
 const scoped = "SELECT 1 FROM record_links AS local_name"
@@ -345,8 +417,8 @@ const writes = "UPDATE missing_target SET id = 1"
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The completed method call names a real table. Its literal prefix
-	// must still be checked on its own, like every other fragment.
+	// Even if the completed method call names a real table, the Value
+	// initializer is a separate template and must be checked on its own.
 	inventory := archmap.SQLInventory{Tables: []archmap.SQLTable{{Name: "record_links", Owner: "workitem"}}}
 	_, err = serviceReads(root, "", []ManagedPackage{{ImportPath: authzSQLImport}}, loaded, inventory)
 	if err == nil {
@@ -355,6 +427,9 @@ const writes = "UPDATE missing_target SET id = 1"
 	for _, name := range []string{
 		"record_", "public.missing_table", "missing_source", "local_name", "missing_self", "missing_function", "missing_target",
 		"missing_map", "shared_message", "missing_attr", "missing_value",
+		"missing_join_prefix", "missing_join_separator",
+		"missing_trim", "missing_static", "missing_group", "missing_alias",
+		"shared_branch", "shared_append", "addressed_message",
 	} {
 		t.Run(name, func(t *testing.T) {
 			for line := range strings.SplitSeq(err.Error(), "\n") {
@@ -383,8 +458,16 @@ func RowVisible(build func() string) string { return helper(build) }`},
 func joined(tbl string) string { return strings.Join([]string{"SELECT 1 FROM tenant_", tbl}, "") }`},
 		{"unknown_slice", `import "strings"
 func opaque(parts []string) string { return strings.Join(parts, " AND ") }`},
+		{"keyed_join", `import "strings"
+func keyedJoin() string { return strings.Join([]string{1: "1", 0: "SELECT "}, "") }`},
+		{"spread_format", `import "fmt"
+func spreadFormat(args []any) string { return fmt.Sprintf("id = %s", args...) }`},
 		{"format", `import "fmt"
 func formatted(tbl string) string { return fmt.Sprintf("SELECT 1 FROM %[1]s_members", tbl) }`},
+		{"extra_arg", `import "fmt"
+func extraArg() string { return fmt.Sprintf("id = %s", "1", "unused") }`},
+		{"unused_index", `import "fmt"
+func unusedIndex() string { return fmt.Sprintf("id = %[2]s", "unused", "1") }`},
 		{"using", `func using(tbl string) string { return "DELETE FROM users USING " + tbl }`},
 		{"table", `func table(tbl string) string { return "TABLE " + tbl }`},
 		{"update", `func update(tbl string) string { return "UPDATE " + tbl + " SET id = 1" }`},

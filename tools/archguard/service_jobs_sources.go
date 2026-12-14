@@ -5,8 +5,8 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"strings"
 
-	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/types/typeutil"
 )
 
@@ -43,236 +43,143 @@ func zeroJobValue(info *types.Info, expr ast.Expr) bool {
 	}
 }
 
-// Collect writes before checking uses so package variables, shadows and
-// captured writes are handled by object identity. An empty list denotes a
-// declaration without an initializer. A nil entry denotes an opaque write.
-type jobSources map[types.Object][]ast.Expr
-
-func jobObject(info *types.Info, expr ast.Expr) types.Object {
-	switch e := ast.Unparen(expr).(type) {
-	case *ast.Ident:
-		return info.ObjectOf(e)
-	case *ast.SelectorExpr:
-		return info.ObjectOf(e.Sel)
-	case *ast.IndexExpr:
-		return jobObject(info, e.X)
-	case *ast.StarExpr:
-		return jobObject(info, e.X)
+// A whole-value address permits an opaque write (for example, decoding JSON).
+// Do not follow pointers. A fresh visited set per root handles recursive lists
+// and maps without caching partial results from a cycle.
+func (jobs serviceJobTypes) containsJob(t types.Type, seen map[types.Type]bool) bool {
+	t = t.Underlying()
+	if seen[t] {
+		return false
 	}
-	return nil
-}
-
-func jobListElement(t types.Type) types.Type {
-	switch list := t.Underlying().(type) {
-	case *types.Slice:
-		return list.Elem()
+	seen[t] = true
+	switch t := t.(type) {
+	case *types.Struct:
+		if jobs.field(t) != "" || sameJobLayout(t, jobs.task) {
+			return true
+		}
+		for field := range t.Fields() {
+			if jobs.containsJob(field.Type(), seen) {
+				return true
+			}
+		}
 	case *types.Array:
-		return list.Elem()
+		return jobs.containsJob(t.Elem(), seen)
+	case *types.Slice:
+		return jobs.containsJob(t.Elem(), seen)
+	case *types.Map:
+		return jobs.containsJob(t.Key(), seen) || jobs.containsJob(t.Elem(), seen)
 	}
-	return nil
+	return false
 }
 
-func (jobs serviceJobTypes) jobSources(pkg *packages.Package) jobSources {
-	info := pkg.TypesInfo
-	sources := make(jobSources)
-	record := func(dst ast.Expr, values []ast.Expr, i, count int) {
-		if dst == nil {
-			return
+func (jobs serviceJobTypes) invalidJobUse(info *types.Info, node ast.Node, stack []ast.Node) string {
+	var target types.Type
+	switch n := node.(type) {
+	case *ast.UnaryExpr:
+		if n.Op == token.AND {
+			target = info.TypeOf(n.X)
 		}
-		t := info.TypeOf(dst)
-		if t == nil {
-			return
+	case *ast.CompositeLit:
+		// A literal such as []*Key{{}} elides the element's &Key.
+		if p, ok := info.TypeOf(n).Underlying().(*types.Pointer); ok {
+			target = p.Elem()
 		}
-		elem := jobListElement(t)
-		if elem != nil {
-			t = elem
+	case *ast.CallExpr:
+		fn := typeutil.Callee(info, n)
+		if callee, ok := fn.(*types.Func); ok {
+			return jobs.zeroJobArgument(info, n, callee)
 		}
-		if jobs.field(t) == "" && !sameJobLayout(t, jobs.task) {
-			return
+		if fn == types.Universe.Lookup("new") {
+			target = info.TypeOf(n.Args[0]) // new(T) or new(value)
 		}
-		obj := jobObject(info, dst)
-		if obj == nil {
-			return
-		}
-		if count > 0 && len(values) == 0 {
-			if _, exists := sources[obj]; !exists {
-				sources[obj] = nil
-			}
-			return
-		}
-		var value ast.Expr
-		if count > 0 && (count == len(values) || elem != nil && len(values) == 1 && i == 0) {
-			value = values[i]
-		}
-		sources[obj] = append(sources[obj], value)
-	}
-	for _, file := range pkg.Syntax {
-		for node := range ast.Preorder(file) {
-			switch n := node.(type) {
-			case *ast.ValueSpec:
-				for i, name := range n.Names {
-					record(name, n.Values, i, len(n.Names))
-				}
-			case *ast.AssignStmt:
-				for i, dst := range n.Lhs {
-					record(dst, n.Rhs, i, len(n.Lhs))
-				}
-			case *ast.RangeStmt:
-				if n.Tok == token.ASSIGN {
-					record(n.Key, nil, 0, 0)
-					record(n.Value, nil, 0, 0)
-				} else if jobListElement(info.TypeOf(n.X)) != nil {
-					record(n.Value, []ast.Expr{n.X}, 0, 1)
-				}
-			case *ast.UnaryExpr:
-				if n.Op == token.AND {
-					record(n.X, nil, 0, 0)
-					// collectFileQueues independently verifies that every
-					// &task.queue is the candidate Scan's fifth argument.
-					if field, ok := ast.Unparen(n.X).(*ast.SelectorExpr); ok && field.Sel.Name == "queue" && sameJobLayout(info.TypeOf(field.X), jobs.task) {
-						record(field.X, []ast.Expr{n}, 0, 1)
-					}
-				}
-			}
-		}
-	}
-	return sources
-}
-
-func (jobs serviceJobTypes) invalidJobInput(info *types.Info, call *ast.CallExpr, sources jobSources) string {
-	fn := typeutil.Callee(info, call)
-	if fn == nil {
+	default:
 		return ""
 	}
-	name := fn.Name()
-	// A method value (claim := store.Claim) loses the method's name.
-	// Check indirect calls by their protected parameter types instead.
-	if _, indirect := fn.(*types.Var); indirect {
-		name = ""
-		sig, ok := fn.Type().Underlying().(*types.Signature)
-		if !ok {
-			return ""
+	if target == nil || !jobs.containsJob(target, make(map[types.Type]bool)) {
+		return ""
+	}
+	if addr, ok := node.(*ast.UnaryExpr); ok && jobs.leaseHandle(info, addr, stack) {
+		return ""
+	}
+	return "address of protected job layout is forbidden: " + target.String()
+}
+
+func jobMethod(fn *types.Func, receiver string) bool {
+	return fn != nil && fn.Signature().Recv() != nil && qualifiedType(fn.Signature().Recv().Type()) == receiver
+}
+
+func (jobs serviceJobTypes) leaseHandle(info *types.Info, addr *ast.UnaryExpr, stack []ast.Node) bool {
+	// Store.claim returns the handle it created and passes it to timedLeaseArgs.
+	// Agent workers pass that same handle type to Store for lifecycle operations.
+	agent := strings.TrimSuffix(jobs.leases, "/jobs") + "/agent"
+	decl, _ := stack[1].(*ast.FuncDecl) // file, top-level declaration, ...
+	var owner *types.Func
+	if decl != nil {
+		owner, _ = info.Defs[decl.Name].(*types.Func)
+	}
+	switch qualifiedType(info.TypeOf(addr.X)) {
+	case jobs.leases + ".Lease":
+		switch parent := stack[len(stack)-1].(type) {
+		case *ast.ReturnStmt:
+			return jobMethod(owner, jobs.leases+".Store") && owner.Name() == "claim"
+		case *ast.CallExpr:
+			fn := typeutil.StaticCallee(info, parent)
+			if jobMethod(fn, jobs.leases+".Store") {
+				switch fn.Name() {
+				case "timedLeaseArgs", "Fence", "RenewTx", "Complete", "RetireTx":
+					return true
+				}
+			}
 		}
-		for param := range sig.Params().Variables() {
-			t := param.Type()
-			if _, pointer := t.Underlying().(*types.Pointer); pointer {
-				// A decoder can take *Key without consuming it as a lease.
-				continue
+	case agent + ".attemptLock":
+		if !jobMethod(owner, agent+".Service") {
+			return false
+		}
+		switch owner.Name() {
+		case "lockAttempt":
+			// Service.lockAttempt initializes the embedded lease key with runLeaseKey.
+			stmt, _ := stack[len(stack)-1].(*ast.AssignStmt)
+			if stmt == nil || stmt.Tok != token.DEFINE || len(stmt.Lhs) != 1 || stmt.Rhs[0] != addr {
+				return false
 			}
-			if sameJobLayout(t, jobs.key) {
-				name = "Claim"
-			} else if sameJobLayout(t, jobs.queue) || sameJobLayout(jobListElement(t), jobs.queue) {
-				name = "Start"
-			}
+			a, _ := stmt.Lhs[0].(*ast.Ident)
+			_, literal := ast.Unparen(addr.X).(*ast.CompositeLit)
+			return a != nil && a.Name == "a" && literal
+		case "controlAttempt":
+			// Service.controlAttempt passes a copy to op inside a savepoint so
+			// a lost lease can roll back without changing the original attempt.
+			next, _ := ast.Unparen(addr.X).(*ast.Ident)
+			call, _ := stack[len(stack)-1].(*ast.CallExpr)
+			params := owner.Signature().Params()
+			return next != nil && next.Name == "next" && call != nil && len(call.Args) == 2 && call.Args[1] == addr &&
+				params.Len() == 4 && typeutil.Callee(info, call) == params.At(3)
 		}
 	}
-	switch name {
-	case "jobKey":
-		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && sameJobLayout(info.TypeOf(sel.X), jobs.task) {
-			recv := sel.X
-			if info.Selections[sel].Kind() == types.MethodExpr {
-				recv = call.Args[0]
-			}
-			if !jobs.validJobValue(info, recv, sources, false) {
-				return "file task"
-			}
-		}
-	case "Claim", "ClaimTx", "SettleTx":
-		for _, arg := range call.Args {
-			if sameJobLayout(info.TypeOf(arg), jobs.key) && !jobs.validJobValue(info, arg, sources, false) {
-				return "lease queue"
-			}
-		}
-	case "Start", "RunQueues":
-		for _, arg := range call.Args {
-			t := info.TypeOf(arg)
-			if (sameJobLayout(t, jobs.queue) || sameJobLayout(jobListElement(t), jobs.queue)) && !jobs.validJobValue(info, arg, sources, false) {
-				return "jobrunner"
-			}
+	return false
+}
+
+// Only reject a zero literal supplied directly. Store.claim rejects empty
+// queues at runtime, and copying a zero value cannot introduce a queue name.
+func (jobs serviceJobTypes) zeroJobArgument(info *types.Info, call *ast.CallExpr, fn *types.Func) string {
+	if fn.Pkg() == nil {
+		return ""
+	}
+	var layout types.Type
+	var reason string
+	pkg, name := fn.Pkg().Path(), fn.Name()
+	switch {
+	case pkg == jobs.leases && (name == "Claim" || name == "ClaimTx" || name == "SettleTx"):
+		layout, reason = jobs.key, "unresolved lease queue name at execution"
+	case pkg == jobs.runner && name == "Start",
+		name == "RunQueues" && pkg == strings.TrimSuffix(jobs.runner, "/pkg/jobrunner")+"/internal/server/worker":
+		layout, reason = jobs.queue, "unresolved jobrunner name at execution"
+	default:
+		return ""
+	}
+	for _, arg := range call.Args {
+		if lit, ok := ast.Unparen(arg).(*ast.CompositeLit); ok && sameJobLayout(info.TypeOf(lit), layout) && zeroJobValue(info, lit) {
+			return reason
 		}
 	}
 	return ""
-}
-
-func (jobs serviceJobTypes) validJobValue(info *types.Info, expr ast.Expr, sources jobSources, assigned bool) bool {
-	if expr == nil {
-		return false
-	}
-	switch e := ast.Unparen(expr).(type) {
-	case *ast.CompositeLit:
-		if jobListElement(info.TypeOf(e)) == nil {
-			return !zeroJobValue(info, e)
-		}
-		if a, ok := info.TypeOf(e).Underlying().(*types.Array); ok && int64(len(e.Elts)) != a.Len() {
-			return false
-		}
-		for _, elt := range e.Elts {
-			if _, keyed := elt.(*ast.KeyValueExpr); keyed || !jobs.validJobValue(info, elt, sources, false) {
-				return false
-			}
-		}
-		return true
-	case *ast.UnaryExpr:
-		if field, ok := ast.Unparen(e.X).(*ast.SelectorExpr); ok && field.Sel.Name == "queue" && sameJobLayout(info.TypeOf(field.X), jobs.task) {
-			return e.Op == token.AND
-		}
-		return e.Op == token.AND && jobs.validJobValue(info, e.X, sources, assigned)
-	case *ast.CallExpr:
-		if info.Types[e.Fun].IsType() {
-			return jobs.validJobValue(info, e.Args[0], sources, false)
-		}
-		t := info.TypeOf(e)
-		if tuple, ok := t.(*types.Tuple); ok {
-			t = tuple.At(0).Type()
-		}
-		// Queue-list providers assemble their own checked Queue literals.
-		// A single Queue result is still an opaque whole-value assignment.
-		if jobListElement(t) != nil {
-			switch typeutil.Callee(info, e) {
-			case types.Universe.Lookup("make"):
-				return zeroJobValue(info, e.Args[1])
-			case types.Universe.Lookup("append"):
-				for _, arg := range e.Args {
-					if !jobs.validJobValue(info, arg, sources, false) {
-						return false
-					}
-				}
-			}
-			return true
-		}
-		fn := typeutil.StaticCallee(info, e)
-		return fn != nil && (jobArgument(fn, jobs.runner, jobs.leases) >= 0 || !assigned && jobs.constructors[fn])
-	case *ast.IndexExpr:
-		return jobs.validJobValue(info, e.X, sources, false)
-	case *ast.Ident, *ast.SelectorExpr, *ast.StarExpr:
-		list := jobListElement(info.TypeOf(e)) != nil
-		if assigned && !list {
-			return false
-		}
-		obj := jobObject(info, e)
-		writes, tracked := sources[obj]
-		if !tracked {
-			// Unmodified pass-through parameters and scanned candidates.
-			return true
-		}
-		// The outer walk already checks every write. In particular, do not
-		// recursively replay the entire prefix for each append(qs, q).
-		sources[obj] = nil
-		defer func() { sources[obj] = writes }()
-		_, known := info.TypeOf(e).Underlying().(*types.Slice) // A nil slice contributes no elements.
-		for _, write := range writes {
-			// Captured or repeated writes can precede a lexically earlier
-			// use. Validate all of them, but only count an unconditional
-			// preceding write as evidence of initialization.
-			if !jobs.validJobValue(info, write, sources, true) {
-				return false
-			}
-			scope := obj.Parent()
-			if scope == nil || scope == obj.Pkg().Scope() || write.End() <= e.Pos() && scope.Innermost(write.Pos()) == scope {
-				known = true
-			}
-		}
-		return known
-	}
-	return false
 }
