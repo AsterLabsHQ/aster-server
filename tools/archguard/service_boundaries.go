@@ -265,7 +265,7 @@ func (b serviceBoundaries) dataService(path string) (string, error) {
 	if service := b.Domains[domain]; service != "" {
 		return service, nil
 	}
-	return "", fmt.Errorf("unclassified data package %s", path)
+	return "", fmt.Errorf("unclassified data package %s: see docs/arch/architecture-guard.md for service registration", path)
 }
 
 func (b serviceBoundaries) binaryDependencies(module string, packages []listedPackage) map[string]map[string][]string {

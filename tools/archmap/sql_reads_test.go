@@ -65,7 +65,13 @@ func TestTableReadDoesNotChangeCommandPolicy(t *testing.T) {
 }
 
 func TestSQLTemplateReads(t *testing.T) {
+	reads, err := SQLFragmentReads("SELECT id FROM records WHERE name = '")
+	if err == nil || !slices.Equal(reads, []string{"records"}) {
+		t.Fatalf("incomplete literal = %v, %v", reads, err)
+	}
 	for _, sql := range []string{
+		SQLTemplateOperand, "SELECT 1 FROM tenant_" + SQLTemplateOperand,
+		"SELECT 1 WHERE '" + SQLTemplateOperand + "'", "SELECT 1 -- " + SQLTemplateOperand,
 		"SELECT 1 FROM %s", "SELECT 1 FROM public.%[1]s", `SELECT 1 FROM "tenant_%s"`,
 		"SELECT 1 FROM records JOIN ONLY table_%s ON true", "SELECT 1 FROM records, LATERAL (",
 		"SELECT 1 FROM ", "TABLE %s",

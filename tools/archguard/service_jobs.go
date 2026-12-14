@@ -19,8 +19,8 @@ type serviceJobTypes struct {
 	queue, key     types.Type
 }
 
-// A type definition (type K jobs.Key) keeps the struct layout but changes
-// the named type. Resolve the layouts from this same packages.Load call.
+// Definitions change the named type and Go conversions can also change
+// struct tags. Compare layouts from the same packages.Load call.
 func jobLayout(t types.Type) types.Type {
 	if ptr, ok := t.Underlying().(*types.Pointer); ok {
 		t = ptr.Elem()
@@ -31,9 +31,9 @@ func jobLayout(t types.Type) types.Type {
 func (jobs serviceJobTypes) field(t types.Type) string {
 	layout := jobLayout(t)
 	switch {
-	case jobs.queue != nil && types.Identical(layout, jobs.queue):
+	case jobs.queue != nil && types.IdenticalIgnoreTags(layout, jobs.queue):
 		return "Name"
-	case jobs.key != nil && types.Identical(layout, jobs.key):
+	case jobs.key != nil && types.IdenticalIgnoreTags(layout, jobs.key):
 		return "Queue"
 	}
 	return ""
@@ -161,13 +161,22 @@ func serviceJobRanges(pkg *packages.Package, file *ast.File, kinds serviceJobTyp
 	return ranges, nil
 }
 
-// Only accept conversions whose source literal will itself be checked by
-// the file traversal. Unknown parameters and mutable locals cannot prove this.
+// Every link must have a checked layout and lead to a checked literal or
+// the predeclared nil. Unknown parameters and mutable locals cannot prove this.
 func (jobs serviceJobTypes) knownSource(expr ast.Expr, field string, locals sqlExpressions) bool {
 	for {
-		switch e := ast.Unparen(expr).(type) {
+		expr = ast.Unparen(expr)
+		if id, ok := expr.(*ast.Ident); ok {
+			if _, nilValue := locals.info.Uses[id].(*types.Nil); nilValue {
+				return true
+			}
+		}
+		if jobs.field(locals.info.TypeOf(expr)) != field {
+			return false
+		}
+		switch e := expr.(type) {
 		case *ast.CompositeLit:
-			return jobs.field(locals.info.TypeOf(e)) == field
+			return true
 		case *ast.CallExpr:
 			if !locals.info.Types[e.Fun].IsType() || len(e.Args) != 1 {
 				return false
@@ -327,14 +336,31 @@ func collectFileQueues(pkg *packages.Package, found map[string]string) error {
 		sel := info.Selections[field]
 		return sel != nil && sel.Kind() == types.FieldVal && types.Identical(jobLayout(jobFieldOwner(sel)), task)
 	}
+	unresolved := func(node ast.Node, query ast.Expr, reason string) error {
+		// For a bad receiver or an escape there is no verified SQL argument.
+		// Point to the worker's candidate definition as well as the bad use.
+		var pos token.Pos
+		if id, ok := ast.Unparen(query).(*ast.Ident); ok {
+			pos = info.Uses[id].Pos()
+		} else if query != nil {
+			pos = query.Pos()
+		} else if origin := pkg.Types.Scope().Lookup("candidateSQL"); origin != nil {
+			pos = origin.Pos()
+		}
+		var candidate string
+		if pos.IsValid() {
+			candidate = fmt.Sprintf(" (candidate query at %s)", pkg.Fset.Position(pos))
+		}
+		return fmt.Errorf("%s: unresolved files.task.queue source%s: %s", pkg.Fset.Position(node.Pos()), candidate, reason)
+	}
 	var scanned bool
 	for _, file := range pkg.Syntax {
-		scans := make(map[ast.Expr]*ast.CallExpr)
+		scans := make(map[ast.Expr]*ast.SelectorExpr)
 		for node := range ast.Preorder(file) {
 			switch n := node.(type) {
 			case *ast.CallExpr:
-				if len(n.Args) >= 5 {
-					scans[n.Args[4]] = n
+				if method, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok && method.Sel.Name == "Scan" && len(n.Args) >= 5 {
+					scans[ast.Unparen(n.Args[4])] = method
 				}
 				continue
 			case *ast.AssignStmt:
@@ -353,19 +379,33 @@ func collectFileQueues(pkg *packages.Package, found map[string]string) error {
 				if n.Op != token.AND || !isQueue(n.X) {
 					continue
 				}
-				if names := fileCandidateQueues(info, scans[n]); len(names) > 0 {
-					for _, name := range names {
-						if found[name] == "" {
-							found[name] = "lease queue"
-						}
-					}
-					scanned = true
-					continue
+				scan := scans[n]
+				if scan == nil {
+					return unresolved(n, nil, "address escapes; use &task.queue only as the fifth Scan argument")
 				}
+				query := fileCandidateSQL(info, scan)
+				if query == nil {
+					return unresolved(scan, nil, "unsupported receiver; use database/sql QueryRowContext(...).Scan(...) directly")
+				}
+				sql, ok := constantSQLString(info, query)
+				if !ok {
+					return unresolved(scan, query, "dynamic candidate SQL; use a constant query")
+				}
+				names := archmap.FileCandidateQueues(sql)
+				if len(names) == 0 {
+					return unresolved(scan, query, "unsupported candidate SQL shape; restore the fifth q.queue projection and literal CASE or update FileCandidateQueues and its tests")
+				}
+				for _, name := range names {
+					if found[name] == "" {
+						found[name] = "lease queue"
+					}
+				}
+				scanned = true
+				continue
 			default:
 				continue
 			}
-			return fmt.Errorf("%s: unresolved files.task.queue source", pkg.Fset.Position(node.Pos()))
+			return unresolved(node, nil, "unexpected assignment; populate task.queue only through the candidate Scan")
 		}
 	}
 	if !scanned {
@@ -374,12 +414,8 @@ func collectFileQueues(pkg *packages.Package, found map[string]string) error {
 	return nil
 }
 
-func fileCandidateQueues(info *types.Info, scan *ast.CallExpr) []string {
-	if scan == nil {
-		return nil
-	}
-	method, ok := ast.Unparen(scan.Fun).(*ast.SelectorExpr)
-	if !ok || method.Sel.Name != "Scan" || qualifiedType(info.TypeOf(method.X)) != "database/sql.Row" {
+func fileCandidateSQL(info *types.Info, method *ast.SelectorExpr) ast.Expr {
+	if qualifiedType(info.TypeOf(method.X)) != "database/sql.Row" {
 		return nil
 	}
 	query, ok := ast.Unparen(method.X).(*ast.CallExpr)
@@ -395,9 +431,5 @@ func fileCandidateQueues(info *types.Info, scan *ast.CallExpr) []string {
 	if sink.kind != sqlTextSink || selection.Kind() != types.MethodVal || sink.argument >= len(query.Args) {
 		return nil
 	}
-	sql, ok := constantSQLString(info, query.Args[sink.argument])
-	if !ok {
-		return nil
-	}
-	return archmap.FileCandidateQueues(sql)
+	return query.Args[sink.argument]
 }

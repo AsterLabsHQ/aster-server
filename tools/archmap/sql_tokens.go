@@ -31,7 +31,8 @@ func (token sqlToken) name() bool {
 }
 
 // tokenizeSQL keeps literals opaque, including dollar-quoted procedure bodies.
-// Callers that understand a body or dynamic statement can tokenize its contents separately.
+// On a lexical error the preceding complete tokens remain available for
+// literal-level reads. Complete statements must still reject the error.
 func tokenizeSQL(source string, line int) ([]sqlToken, error) {
 	var tokens []sqlToken
 	for offset := 0; offset < len(source); {
@@ -57,7 +58,7 @@ func tokenizeSQL(source string, line int) ([]sqlToken, error) {
 		case strings.HasPrefix(source[offset:], "/*"):
 			end, err := sqlCommentEnd(source, offset+2)
 			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", line, err)
+				return tokens, fmt.Errorf("line %d: %w", line, err)
 			}
 			line += strings.Count(source[offset:end], "\n")
 			offset = end
@@ -70,7 +71,7 @@ func tokenizeSQL(source string, line int) ([]sqlToken, error) {
 			}
 			value, end, err := sqlQuoted(source, offset, char, escaped)
 			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", line, err)
+				return tokens, fmt.Errorf("line %d: %w", line, err)
 			}
 			token.kind = sqlLiteral
 			if char == '"' {
@@ -88,7 +89,7 @@ func tokenizeSQL(source string, line int) ([]sqlToken, error) {
 			content := offset + len(tag)
 			delta := strings.Index(source[content:], tag)
 			if delta < 0 {
-				return nil, fmt.Errorf("line %d: unterminated dollar quote %s", line, tag)
+				return tokens, fmt.Errorf("line %d: unterminated dollar quote %s", line, tag)
 			}
 			token.kind, token.value = sqlBody, source[content:content+delta]
 			offset = content + delta + len(tag)
@@ -210,13 +211,6 @@ func sqlNamePart(token sqlToken) string {
 		return "\"" + strings.ReplaceAll(token.value, "\"", "\"\"") + "\""
 	}
 	return token.value
-}
-
-func sqlBaseName(name string) string {
-	if index := strings.LastIndexByte(name, '.'); index >= 0 {
-		return name[index+1:]
-	}
-	return name
 }
 
 func sqlGroupEnd(tokens []sqlToken, start int) int {

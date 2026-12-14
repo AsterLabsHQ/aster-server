@@ -24,6 +24,10 @@ func TestServiceDatabaseObjectsFromDDL(t *testing.T) {
 CREATE VIEW joined AS SELECT r.id FROM ((records r JOIN projects p ON true)
   JOIN users u ON true), ONLY tenants t;
 CREATE VIEW scoped AS SELECT id FROM records WHERE project_scope_is_active(tenant_id, project_id);
+CREATE VIEW "a.b" AS SELECT id FROM records;
+CREATE VIEW public.dotted AS SELECT id FROM projects;
+CREATE OR REPLACE VIEW public.dotted AS SELECT id FROM "a.b";
+CREATE VIEW nested_dotted AS SELECT id FROM public.dotted;
 `
 	if err := os.WriteFile(path, append(ddl, extra...), 0644); err != nil {
 		t.Fatal(err)
@@ -33,6 +37,11 @@ CREATE VIEW scoped AS SELECT id FROM records WHERE project_scope_is_active(tenan
 		t.Fatal(err)
 	}
 	views := ViewTables(inventory)
+	for _, name := range []string{`"a.b"`, "dotted", "nested_dotted"} {
+		if !slices.Equal(views[name], []string{"records"}) {
+			t.Errorf("view %s reads %v, want [records]", name, views[name])
+		}
+	}
 	for view, table := range map[string]string{
 		"active_projects": "projects",
 		"tenant_permission_group_effective_members": "tenant_permission_group_departments",

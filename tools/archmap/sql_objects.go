@@ -61,7 +61,7 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 	routine.Reads = sortedUnique(routine.Reads)
 	routine.Calls = sortedUnique(routine.Calls)
 	for _, write := range routine.Writes {
-		if !relations[sqlBaseName(write.Table)] {
+		if !relations[SQLReadName(write.Table)] {
 			return SQLFunction{}, fmt.Errorf("%s: function %s has unresolved write target %q", definition.location(write.Line), definition.name, write.Table)
 		}
 	}
@@ -93,7 +93,7 @@ func inspectDynamicSQL(path string, body []sqlToken, index int, relations, routi
 			sqlIs(body, templateIndex+1, ",", "projection")) {
 			write.Table = dynamicProjectionName(body, index)
 		}
-		if !relations[sqlBaseName(write.Table)] {
+		if !relations[SQLReadName(write.Table)] {
 			return SQLDynamic{}, nil, fmt.Errorf("%s: unresolved dynamic write in %s", sqlFileAt(path, line), entry.Template)
 		}
 		entry.Writes = append(entry.Writes, write.Table)
@@ -120,7 +120,7 @@ func collectSQLRoutineWrites(functions []SQLFunction) map[string][]string {
 	callsByName := make(map[string][]string)
 	for _, function := range functions {
 		for _, write := range function.Writes {
-			writesByName[function.Name] = append(writesByName[function.Name], sqlBaseName(write.Table))
+			writesByName[function.Name] = append(writesByName[function.Name], SQLReadName(write.Table))
 		}
 		callsByName[function.Name] = append(callsByName[function.Name], function.Calls...)
 	}
@@ -154,14 +154,14 @@ func inspectSQLTrigger(definition sqlDefinition, tables, routines, tiers map[str
 		switch {
 		case trigger.Table == "" && sqlIs(tokens, index, "on"):
 			name, _ := sqlNameAt(tokens, index+1)
-			trigger.Table = sqlBaseName(name)
+			trigger.Table = SQLReadName(name)
 			trigger.Owner = tables[trigger.Table]
 			trigger.Events = sqlDisplay(tokens[definition.start:index])
 		case sqlIs(tokens, index, "for", "each", "row"):
 			trigger.Scope = "row"
 		case sqlIs(tokens, index, "execute", "function"), sqlIs(tokens, index, "execute", "procedure"):
 			name, _ := sqlNameAt(tokens, index+2)
-			trigger.Function = sqlBaseName(name)
+			trigger.Function = SQLReadName(name)
 			trigger.FunctionOwner = routines[trigger.Function]
 			trigger.Writes = slices.Clone(allWrites[trigger.Function])
 			trigger.MutatesNew = newRowWrites[trigger.Function]
@@ -229,7 +229,7 @@ func inspectSQLForeignKeyPart(definition sqlDefinition, tokens []sqlToken, owner
 
 func inspectSQLForeignKeyReference(definition sqlDefinition, constraint string, columns []string, tokens []sqlToken, owners map[string]string) (SQLForeignKey, error) {
 	referenced, next := sqlNameAt(tokens, 1)
-	referenced = sqlBaseName(referenced)
+	referenced = SQLReadName(referenced)
 	refColumns, next := sqlColumnList(tokens, next)
 	key := SQLForeignKey{
 		Table: definition.name, Owner: owners[definition.name], Columns: slices.Clone(columns), Constraint: constraint,

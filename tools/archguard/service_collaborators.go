@@ -97,7 +97,7 @@ func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Packag
 	for _, file := range pkg.Syntax {
 		for _, decl := range file.Decls {
 			if d, ok := decl.(*ast.GenDecl); ok {
-				if err := b.collectWireBindings(module, info, d, providers, result); err != nil {
+				if err := b.collectWireBindings(module, pkg, d, providers, result); err != nil {
 					return err
 				}
 			}
@@ -169,7 +169,8 @@ func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Packag
 // Wire takes pointers to the interface and implementation types. A binding from
 // a business port is owned by its domain even though ordinary assembly ownership
 // is inferred only from data types.
-func (b serviceBoundaries) collectWireBindings(module string, info *types.Info, decl *ast.GenDecl, providers map[*types.Func]map[string]bool, result *archmap.TransactionCollaborators) error {
+func (b serviceBoundaries) collectWireBindings(module string, pkg *packages.Package, decl *ast.GenDecl, providers map[*types.Func]map[string]bool, result *archmap.TransactionCollaborators) error {
+	info := pkg.TypesInfo
 	relative := func(pkg *types.Package) string { return strings.TrimPrefix(pkg.Path(), module+"/") }
 	bindingType := func(arg ast.Expr) (string, string, error) {
 		ptr, ok := types.Unalias(info.TypeOf(arg)).(*types.Pointer)
@@ -223,11 +224,11 @@ func (b serviceBoundaries) collectWireBindings(module string, info *types.Info, 
 		}
 		owner, iface, err := bindingType(call.Args[0])
 		if err != nil {
-			return err
+			return fmt.Errorf("%s: %w", pkg.Fset.Position(call.Pos()), err)
 		}
 		target, impl, err := bindingType(call.Args[1])
 		if err != nil {
-			return err
+			return fmt.Errorf("%s: %w", pkg.Fset.Position(call.Pos()), err)
 		}
 		if owner != "" && target != "" && owner != target {
 			result.Assemblies = append(result.Assemblies, archmap.ServiceAssembly{

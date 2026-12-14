@@ -49,6 +49,8 @@ func start() {
 		{"registered", "", ""},
 		{"new queue", `var q = runner.Queue{Name: "new_queue"}`, `unregistered jobrunner job "new_queue"`},
 		{"defined queue", `type Q runner.Queue; var q = Q{Name: "defined"}`, `unregistered jobrunner job "defined"`},
+		{"tagged queue", "type DTO struct { Name string `json:\"name\"` }; var q = DTO{Name: \"tagged\"}", `unregistered jobrunner job "tagged"`},
+		{"typed nil", `var _ any = (*runner.Queue)(nil)`, ""},
 		{"converted queue", `type Q runner.Queue; var q = runner.Queue(Q{Name: "converted"})`, `unregistered jobrunner job "converted"`},
 		{"unknown conversion", `type Q runner.Queue; func add(q Q) runner.Queue { return runner.Queue(q) }`, "unresolved jobrunner name"},
 		{"new periodic", `var q = runner.Periodic("new_periodic")`, `unregistered jobrunner job "new_periodic"`},
@@ -142,6 +144,7 @@ type K = jobs.Key
 	const worker = `package automation
 import "example.com/archguard-fixture/internal/alias"
 type wrapper struct { alias.K }
+type DTO struct { Queue string ` + "`json:\"queue\"`" + ` }
 const queue = "automation_deadline"
 func scanAutomationJob(ctx, row int, q string) alias.K {
 	return alias.K{Queue: q}
@@ -169,6 +172,12 @@ var registered = alias.K{Queue: queue}
 		{"local conversion", worker + `type K alias.K; func f() alias.K { k := K{Queue: queue}; return alias.K(k) }`, ""},
 		{"unknown conversion", worker + `type K alias.K; func f(k K) alias.K { return alias.K(k) }`, "unresolved lease queue name"},
 		{"mutated conversion", worker + `type K alias.K; func f() alias.K { k := K{Queue: queue}; k.Queue = "new"; return alias.K(k) }`, "must be set at construction"},
+		{"tagged conversion", worker + `func f() alias.K { d := DTO(alias.K{Queue: queue}); return alias.K(d) }`, ""},
+		{"tagged mutation", worker + `func f() alias.K { d := DTO(alias.K{Queue: queue}); d.Queue = "new_lease"; return alias.K(d) }`, "jobs.Key.Queue must be set at construction"},
+		{"tagged literal", worker + `var d = DTO{Queue: "new_lease"}`, `unregistered lease queue "new_lease"`},
+		{"unknown tagged source", worker + `func f(k alias.K) DTO { return DTO(k) }`, "unresolved lease queue name"},
+		{"typed nil", worker + `var _ any = (*alias.K)(nil)`, ""},
+		{"shadowed nil", worker + `func f(nil *DTO) *alias.K { return (*alias.K)(nil) }`, "unresolved lease queue name"},
 		{"unkeyed", worker + `var bad = alias.K{"unkeyed"}`, `unregistered lease queue "unkeyed"`},
 		{"embedded", worker + `func f(w *wrapper) { w.Queue = "new" }`, "must be set at construction"},
 		{"address", worker + `func f(w *wrapper) { _ = &w.Queue }`, "must be set at construction"},
@@ -219,18 +228,18 @@ func (t *task) claim(db *sql.Tx) {
 		{"formatted", strings.NewReplacer(",", ", \n ", "=", " = ").Replace(sql), "", ""},
 		{"dollar string", strings.Replace(sql, "'file_seal'", "$tag$file_seal$tag$", 1), "", ""},
 		{"opaque projection", strings.Replace(sql, "u.object_key", "$$ FROM unrelated UNION SELECT 1 $$", 1), "", ""},
-		{"fake case", fake, "", "unresolved files.task.queue"},
+		{"fake case", fake, "", "unsupported candidate SQL shape"},
 		{"fake receiver", sql, `type fake struct{}
 func (fake) QueryRowContext(any, string) *sql.Row { return nil }
-func (t *task) bad(db fake) { db.QueryRowContext(nil, candidateSQL).Scan(nil,nil,nil,nil,&t.queue) }`, "unresolved files.task.queue"},
+func (t *task) bad(db fake) { db.QueryRowContext(nil, candidateSQL).Scan(nil,nil,nil,nil,&t.queue) }`, "unsupported receiver"},
 		{"new value", strings.Replace(sql, "file_seal", "new_lease", 1), "", `unregistered lease queue "new_lease"`},
 		{"nonconstant", strings.Replace(sql, "'file_open'", "u.state", 1), "", "unresolved files.task.queue"},
-		{"projection", strings.Replace(sql, "q.queue", "u.state", 1), "", "unresolved files.task.queue"},
+		{"projection", strings.Replace(sql, "q.queue", "u.state", 1), "", "unsupported candidate SQL shape"},
 		{"union", sql + " UNION SELECT * FROM other", "", "unresolved files.task.queue"},
-		{"mutation", sql, `func (t *task) change() { t.queue = "other" }`, "unresolved files.task.queue"},
+		{"mutation", sql, `func (t *task) change() { t.queue = "other" }`, "unexpected assignment"},
 		{"task literal", sql, `var bad = task{queue: "other"}`, "unresolved files.task.queue"},
 		{"range", sql, `func (t *task) change() { for t.queue = range map[string]int{} {} }`, "unresolved files.task.queue"},
-		{"address", sql, `func (t *task) escape() *string { return &t.queue }`, "unresolved files.task.queue"},
+		{"address", sql, `func (t *task) escape() *string { return &t.queue }`, "address escapes"},
 		{"other function", sql, `func (t *task) other() jobs.Key { return jobs.Key{Queue: t.queue} }`, "unresolved lease queue name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -238,6 +247,12 @@ func (t *task) bad(db fake) { db.QueryRowContext(nil, candidateSQL).Scan(nil,nil
 			err := checkJobFixture(t, root, module, listed, map[string]string{"file_open": "asset", "file_seal": "asset"})
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+			if err != nil && strings.Contains(err.Error(), "unresolved files.task.queue") {
+				location := "worker.go:" + strconv.Itoa(strings.Count(worker, "\n")+1) + ":"
+				if !strings.Contains(err.Error(), location) {
+					t.Fatalf("missing candidate query location %q in %v", location, err)
+				}
 			}
 		})
 	}

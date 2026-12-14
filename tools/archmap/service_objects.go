@@ -56,7 +56,7 @@ func (d sqlDependencies) tables(relations, calls []string) []string {
 			for _, fn := range d.functions[name] {
 				visit(fn.Reads, fn.Calls)
 				for _, write := range fn.Writes {
-					visit([]string{sqlBaseName(write.Table)}, nil)
+					visit([]string{SQLReadName(write.Table)}, nil)
 				}
 			}
 		}

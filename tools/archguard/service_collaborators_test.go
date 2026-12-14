@@ -239,7 +239,8 @@ var ProviderSet = di.NewSet(
 	writePackageFixture(t, root, "internal/data/data.go", wrapped+`type localIdentityAdapter struct{ *identity.Service }
 func newLocalIdentityAdapter(s *identity.Service) *localIdentityAdapter { return &localIdentityAdapter{s} }
 `)
-	if _, err := fixtureCollaborators(t, root, b); err == nil || !strings.Contains(err.Error(), "internal/data.localIdentityAdapter") {
+	if _, err := fixtureCollaborators(t, root, b); err == nil || !strings.Contains(err.Error(), "data.go:20:") ||
+		!strings.Contains(err.Error(), "internal/data.localIdentityAdapter") {
 		t.Fatalf("expected unclassified root adapter, got %v", err)
 	}
 
@@ -247,7 +248,8 @@ func newLocalIdentityAdapter(s *identity.Service) *localIdentityAdapter { return
 type Worker interface { Write() }
 `)
 	writePackageFixture(t, root, "internal/data/data.go", strings.ReplaceAll(providers, "workflow", "unknown"))
-	if _, err := fixtureCollaborators(t, root, b); err == nil || !strings.Contains(err.Error(), "internal/biz/unknown.Worker") {
+	if _, err := fixtureCollaborators(t, root, b); err == nil || !strings.Contains(err.Error(), "data.go:23:") ||
+		!strings.Contains(err.Error(), "internal/biz/unknown.Worker") {
 		t.Fatalf("expected unclassified business port, got %v", err)
 	}
 }

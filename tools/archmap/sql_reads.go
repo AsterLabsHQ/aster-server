@@ -6,14 +6,16 @@ import (
 )
 
 // SQLFragmentReads scans relation references in a predicate or SQL template
-// that cannot be inspected as a standalone runtime command.
+// that cannot be inspected as a standalone runtime command. If a Go literal
+// ends mid-token, return reads from its complete prefix alongside the error.
 func SQLFragmentReads(source string) ([]string, error) {
 	tokens, err := tokenizeSQL(source, 1)
-	if err != nil {
-		return nil, err
-	}
-	return sortedUnique(runtimeReadSources(tokens)), nil
+	return sortedUnique(runtimeReadSources(tokens)), err
 }
+
+// SQLTemplateOperand marks an unvalidated string parameter. NUL cannot
+// occur in PostgreSQL text and is tokenized as a distinct symbol.
+const SQLTemplateOperand = "\x00"
 
 // SQLTemplateReads permits formatting expressions in predicates but requires
 // relation names to be static, including quoted and schema-qualified names.
@@ -23,10 +25,39 @@ func SQLTemplateReads(source string) ([]string, error) {
 		return nil, err
 	}
 	sources, dynamic := readSources(tokens)
-	if dynamic {
+	if dynamic || !templateOperands(tokens, strings.Count(source, SQLTemplateOperand)) {
 		return nil, fmt.Errorf("dynamic SQL relation name")
 	}
 	return sortedUnique(sources), nil
+}
+
+// Only accept a raw parameter in a recognizable expression slot. A marker
+// hidden in a comment, quoted token or incomplete identifier is not proof.
+func templateOperands(tokens []sqlToken, remaining int) bool {
+	for i, t := range tokens {
+		if !t.is(SQLTemplateOperand) {
+			continue
+		}
+		remaining--
+		if sqlIs(tokens, i-2, "substring", "(") && sqlIs(tokens, i+1, "from") {
+			continue
+		}
+		left := i - 1
+		for sqlIs(tokens, left, "(") || sqlIs(tokens, left, "not") {
+			left--
+		}
+		if left < 0 && (sqlIs(tokens, i+1, "and") || sqlIs(tokens, i+1, "or")) {
+			continue
+		}
+		if !sqlIs(tokens, left, "=") && !sqlIs(tokens, left, "where") && !sqlIs(tokens, left, "on") &&
+			!sqlIs(tokens, left, "having") && !sqlIs(tokens, left, "when") && !sqlIs(tokens, left, "and") && !sqlIs(tokens, left, "or") {
+			return false
+		}
+		if i+1 < len(tokens) && !endsRuntimePredicate(tokens[i+1]) {
+			return false
+		}
+	}
+	return remaining == 0
 }
 
 func runtimeReadSources(tokens []sqlToken) []string {

@@ -256,6 +256,8 @@ func inspectSQLInventory(sourceRoot string, frozen bool, reads sqlReadScanner) (
 			}
 		case sqlIs(statement, 0, "create", "view"):
 			destinations = &views
+		case sqlIs(statement, 0, "create", "or", "replace", "view"):
+			destinations, nameIndex = &views, 4
 		case sqlIs(statement, 0, "create", "function"):
 			destinations = &functions
 		case sqlIs(statement, 0, "create", "or", "replace", "function"):
@@ -275,7 +277,7 @@ func inspectSQLInventory(sourceRoot string, frozen bool, reads sqlReadScanner) (
 			if name == "" {
 				return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlFileAt(baselinePath, statement[0].line))
 			}
-			*destinations = append(*destinations, sqlDefinition{name: sqlBaseName(name), file: baselinePath, tokens: statement, start: next})
+			*destinations = append(*destinations, sqlDefinition{name: SQLReadName(name), file: baselinePath, tokens: statement, start: next})
 		}
 	}
 	knownTables := make(map[string]bool)

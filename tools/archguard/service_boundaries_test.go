@@ -199,7 +199,8 @@ func TestServiceDataPackages(t *testing.T) {
 	}
 	for _, path := range []string{"query/roadmap", "tx/unknown", "tx/identity", "db/unknown", "workitem/unknown"} {
 		pkgs := []listedPackage{{ImportPath: "fixture/internal/data/" + path}}
-		if err := b.checkEntries("fixture", pkgs); err == nil || !strings.Contains(err.Error(), path) {
+		if err := b.checkEntries("fixture", pkgs); err == nil || !strings.Contains(err.Error(), path) ||
+			!strings.Contains(err.Error(), "docs/arch/architecture-guard.md") {
 			t.Errorf("expected registration error for %s, got %v", path, err)
 		}
 	}
