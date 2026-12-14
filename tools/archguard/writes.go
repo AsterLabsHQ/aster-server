@@ -114,7 +114,7 @@ func checkLoadedWrites(root string, managed []ManagedPackage, loaded []*packages
 			constants = packageSQLConstants(pkg)
 		}
 		if registry.recordReads != nil && pkg.PkgPath == authzSQLImport {
-			errorsFound = append(errorsFound, recordAuthzReads(root, pkg, registry.recordReads)...)
+			errorsFound = append(errorsFound, recordAuthzReads(root, pkg, registry)...)
 		}
 		for _, file := range pkg.Syntax {
 			errorsFound = append(errorsFound, checkSQLFile(root, pkg, file, unit, registry, constants)...)

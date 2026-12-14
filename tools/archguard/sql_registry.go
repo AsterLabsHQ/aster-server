@@ -83,6 +83,7 @@ type writePathMigration struct {
 
 type writeRegistry struct {
 	owners      map[string]string
+	views       map[string][]string
 	routines    map[string]bool
 	writes      map[string][]string
 	recordReads func(importPath string, sources []string)

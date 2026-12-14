@@ -1,6 +1,7 @@
 package archguard
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -40,14 +41,17 @@ type authzScanner struct {
 	diagnostics map[ast.Node]bool
 	text        types.Object
 	textIndex   int
-	check       func(ast.Node, templates)
+	uncertain   map[*types.Var]bool
+	lastWrite   map[*types.Var]token.Pos
+	check       func(ast.Node, templates, bool)
 }
 
-func recordAuthzReads(root string, pkg *packages.Package, record func(string, []string)) []error {
+func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry) []error {
 	var problems []error
 	info := pkg.TypesInfo
 	scan := &authzScanner{
 		info: info, functions: make(map[*types.Func]*ast.FuncDecl),
+		uncertain: make(map[*types.Var]bool), lastWrite: make(map[*types.Var]token.Pos),
 		active: make(map[*types.Func]bool), diagnostics: diagnosticNodes(pkg),
 	}
 	if value := pkg.Types.Scope().Lookup("Value"); value != nil {
@@ -56,77 +60,83 @@ func recordAuthzReads(root string, pkg *packages.Package, record func(string, []
 			scan.text, scan.textIndex = field, index[0]
 		}
 	}
-	reject := func(node ast.Node) {
-		problems = append(problems, fmt.Errorf("%s: authzsql template: dynamic SQL relation cannot be ruled out", sqlCallLocation(root, pkg, node)))
-	}
-	scan.check = func(node ast.Node, values templates) {
-		if len(values) == 0 {
-			reject(node)
-			return
-		}
-		for _, source := range values {
-			reads, err := archmap.SQLTemplateReads(source)
-			if err != nil {
-				reject(node)
-				return
-			}
-			record(pkg.PkgPath, reads)
-		}
-	}
-
-	// A private string helper used only by direct calls is evaluated in
-	// its caller's context. In particular, a prefix ending in FROM may be
-	// completed there, and diagnostic helpers do not become SQL roots.
-	refs := make(map[*types.Func]int)
-	for _, obj := range info.Uses {
-		if fn, ok := obj.(*types.Func); ok && fn.Pkg() == pkg.Types {
-			refs[fn]++
-		}
-	}
+	// A CTE referenced by one literal can be declared in a later file.
+	ctes := make(map[string]bool)
 	var roots []*types.Func
+	var literals []*ast.BasicLit
 	for _, file := range pkg.Syntax {
-		for node := range ast.Preorder(file) {
-			switch n := node.(type) {
-			case *ast.FuncDecl:
-				fn := info.Defs[n.Name].(*types.Func)
-				scan.functions[fn] = n
-				roots = append(roots, fn)
-			case *ast.CallExpr:
-				if fn := typeutil.StaticCallee(info, n); fn != nil && fn.Pkg() == pkg.Types {
-					refs[fn]--
-				}
-			}
-		}
-		// Independent of the supported template forms, retain every table
-		// visible in a literal. Quoted tokens may span literals (e.g. ->'
-		// + key + '), so syntax is checked on the assembled output.
+		scan.captureWrites(file)
 		ast.Inspect(file, func(node ast.Node) bool {
 			if scan.diagnostics[node] {
 				return false
 			}
 			switch n := node.(type) {
+			case *ast.FuncDecl:
+				fn := info.Defs[n.Name].(*types.Func)
+				scan.functions[fn] = n
+				roots = append(roots, fn)
 			case *ast.BasicLit:
 				if n.Kind == token.STRING {
+					literals = append(literals, n)
 					source, _ := constantSQLString(info, n)
-					reads, _ := archmap.SQLFragmentReads(source)
-					record(pkg.PkgPath, reads)
+					fragment, _ := archmap.InspectSQLTemplate(source, false)
+					for _, name := range fragment.CTEs {
+						ctes[name] = true
+					}
 				}
 			}
 			return true
 		})
 	}
+
+	reported := make(map[string]bool)
+	report := func(node ast.Node, reason string) {
+		message := sqlCallLocation(root, pkg, node) + ": authzsql template: " + reason
+		if !reported[message] {
+			problems = append(problems, errors.New(message))
+			reported[message] = true
+		}
+	}
+	scan.check = func(node ast.Node, values templates, complete bool) {
+		const dynamic = "dynamic SQL relation cannot be ruled out"
+		if len(values) == 0 {
+			report(node, dynamic)
+		}
+		for _, source := range values {
+			fragment, err := archmap.InspectSQLTemplate(source, complete)
+			if err != nil {
+				report(node, dynamic)
+			}
+			for _, relation := range slices.Concat(fragment.Reads, fragment.Targets) {
+				name := archmap.SQLReadName(relation)
+				_, table := registry.owners[name]
+				_, view := registry.views[name]
+				if !table && !view && !registry.routines[name] && !ctes[relation] && !slices.Contains(fragment.Aliases, relation) {
+					report(node, fmt.Sprintf("unknown relation %q", relation))
+				}
+			}
+			for _, call := range fragment.Functions {
+				// PostgreSQL set-returning functions used by the predicates
+				// have no migration entry and do not read application tables.
+				switch strings.TrimPrefix(call, "pg_catalog.") {
+				case "jsonb_array_elements", "jsonb_array_elements_text", "unnest":
+					continue
+				}
+				if !registry.routines[archmap.SQLReadName(call)] {
+					report(node, fmt.Sprintf("unknown relation %q", call))
+				}
+			}
+			registry.recordReads(pkg.PkgPath, fragment.Reads)
+		}
+	}
+	for _, lit := range literals {
+		source, _ := constantSQLString(info, lit)
+		scan.check(lit, templates{source}, false)
+	}
 	for _, file := range pkg.Syntax {
-		scan.walk(file, nil, nil, true)
+		scan.frame().walk(file, nil, nil, true)
 	}
 	for _, fn := range roots {
-		if scan.diagnostics[scan.functions[fn]] {
-			continue
-		}
-		count, referenced := refs[fn]
-		results := fn.Signature().Results()
-		if !fn.Exported() && referenced && count == 0 && results.Len() == 1 && isAuthzString(results.At(0).Type()) {
-			continue
-		}
 		scan.function(fn, nil, true)
 	}
 	return problems
@@ -232,6 +242,48 @@ func scalarChoices(previous, next templates) templates {
 type authzFrame struct {
 	*authzScanner
 	values map[*types.Var]templates
+	cache  map[ast.Expr]templates
+}
+
+func (s *authzScanner) frame() authzFrame {
+	return authzFrame{s, make(map[*types.Var]templates), make(map[ast.Expr]templates)}
+}
+
+// Capture and escape are properties of the variable, independent of
+// declaration and call order. A later assignment cannot revoke an alias.
+func (s *authzScanner) captureWrites(file *ast.File) {
+	f := authzFrame{authzScanner: s}
+	ast.PreorderStack(file, nil, func(node ast.Node, stack []ast.Node) bool {
+		var targets []ast.Expr
+		switch n := node.(type) {
+		case *ast.AssignStmt:
+			targets = n.Lhs
+		case *ast.RangeStmt:
+			targets = []ast.Expr{n.Key, n.Value}
+		case *ast.UnaryExpr:
+			if n.Op == token.AND {
+				if v, _ := f.target(n.X); v != nil {
+					s.uncertain[v] = true
+				}
+			}
+		}
+		for _, target := range targets {
+			v, _ := f.target(target)
+			if v == nil {
+				continue
+			}
+			s.lastWrite[v] = target.Pos()
+			for _, parent := range slices.Backward(stack) {
+				if closure, ok := parent.(*ast.FuncLit); ok {
+					if v.Pos() < closure.Pos() {
+						s.uncertain[v] = true
+					}
+					break
+				}
+			}
+		}
+		return true
+	})
 }
 
 func (s *authzScanner) function(fn *types.Func, args []templates, root bool) templates {
@@ -244,23 +296,32 @@ func (s *authzScanner) function(fn *types.Func, args []templates, root bool) tem
 	// These two checked scalar constructors validate their input before
 	// exposing it as an operand. They still cannot supply a relation name.
 	if fn.Signature().Recv() == nil && (fn.Name() == "Ref" || fn.Name() == "identifier") && fn.Signature().Params().Len() == 1 {
-		args = []templates{{"%s"}}
+		args = []templates{{archmap.SQLTemplateScalar}}
 	}
-	return s.walk(decl.Body, fn.Signature(), args, root)
+	return s.frame().walk(decl.Body, fn.Signature(), args, root)
 }
 
-func (s *authzScanner) walk(body ast.Node, sig *types.Signature, args []templates, root bool) templates {
-	f := authzFrame{s, make(map[*types.Var]templates)}
+func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, root bool) templates {
+	s := f.authzScanner
 	if sig != nil {
+		if recv := sig.Recv(); recv != nil {
+			if len(args) > 0 {
+				f.values[recv], args = args[0], args[1:]
+			} else if s.isValue(recv.Type()) {
+				// Value.text is private. Its constructors and writes are checked
+				// independently, so a caller-supplied Value is a scalar only.
+				f.values[recv] = templates{archmap.SQLTemplateScalar}
+			}
+		}
 		for i := range sig.Params().Len() {
 			param := sig.Params().At(i)
-			if !isAuthzString(param.Type()) {
-				continue
-			}
-			if i < len(args) {
+			switch {
+			case i < len(args):
 				f.values[param] = args[i]
-			} else {
+			case isAuthzString(param.Type()):
 				f.values[param] = templates{archmap.SQLTemplateOperand}
+			case s.isValue(param.Type()):
+				f.values[param] = templates{archmap.SQLTemplateScalar}
 			}
 		}
 		for i := range sig.Results().Len() {
@@ -271,7 +332,7 @@ func (s *authzScanner) walk(body ast.Node, sig *types.Signature, args []template
 	unknown := false
 	emit := func(node ast.Node, values templates) {
 		if root {
-			s.check(node, values)
+			s.check(node, values, true)
 		}
 		unknown = unknown || len(values) == 0
 		results = append(results, values...)
@@ -284,28 +345,22 @@ func (s *authzScanner) walk(body ast.Node, sig *types.Signature, args []template
 		case *ast.FuncDecl:
 			return false
 		case *ast.FuncLit:
-			// Closure execution order is unknown. A write or address escape
-			// invalidates the captured value even for a named bare return.
-			for child := range ast.Preorder(n.Body) {
-				var targets []ast.Expr
-				switch op := child.(type) {
-				case *ast.AssignStmt:
-					targets = op.Lhs
-				case *ast.RangeStmt:
-					targets = []ast.Expr{op.Key, op.Value}
-				case *ast.UnaryExpr:
-					if op.Op == token.AND {
-						targets = []ast.Expr{op.X}
-					}
-				}
-				for _, target := range targets {
-					v, _ := f.target(target)
-					delete(f.values, v)
+			// A closure captures variables, not snapshots. Carry a known
+			// prefix into its body only if no later write can replace it.
+			closure := s.frame()
+			for v, value := range f.values {
+				if s.lastWrite[v] < n.Pos() && !s.uncertain[v] {
+					closure.values[v] = value
 				}
 			}
-			s.walk(n.Body, s.info.TypeOf(n).(*types.Signature), nil, true)
+			closure.walk(n.Body, s.info.TypeOf(n).(*types.Signature), nil, true)
 			return false
+		case *ast.BinaryExpr:
+			if root && n.Op == token.ADD && isAuthzString(s.info.TypeOf(n)) {
+				s.check(n, f.expr(n), false)
+			}
 		case *ast.ValueSpec:
+			rhs := f.assignment(n.Values, len(n.Names), root)
 			for i, name := range n.Names {
 				v, _ := s.info.Defs[name].(*types.Var)
 				if v == nil || v.Kind() == types.PackageVar {
@@ -313,23 +368,20 @@ func (s *authzScanner) walk(body ast.Node, sig *types.Signature, args []template
 				}
 				if len(n.Values) == 0 {
 					f.values[v] = templates{""}
-				} else if len(n.Values) == len(n.Names) {
-					f.values[v] = f.expr(n.Values[i])
+				} else {
+					f.values[v] = rhs[i]
 				}
 			}
 		case *ast.AssignStmt:
-			// Evaluate all RHSs before replacing any of the targets.
-			rhs := make([]templates, len(n.Lhs))
-			if len(n.Rhs) == len(n.Lhs) {
-				for i, expr := range n.Rhs {
-					rhs[i] = f.expr(expr)
-				}
-			}
+			rhs := f.assignment(n.Rhs, len(n.Lhs), root)
 			for i, lhs := range n.Lhs {
 				v, field := f.target(lhs)
 				value := rhs[i]
 				if n.Tok == token.ADD_ASSIGN {
-					value = f.values[v].concat(value)
+					value = f.lookup(v).concat(value)
+					if root && isAuthzString(s.info.TypeOf(lhs)) {
+						s.check(lhs, value, false)
+					}
 				}
 				if v != nil {
 					// A conditional write to an outer variable has no single
@@ -340,15 +392,13 @@ func (s *authzScanner) walk(body ast.Node, sig *types.Signature, args []template
 					f.values[v] = value
 				}
 				if field && !f.followedByAppend(stack, n, v) {
-					s.check(lhs, value)
+					s.check(lhs, value, true)
 				}
 			}
 		case *ast.UnaryExpr:
 			if n.Op == token.AND {
-				v, field := f.target(n.X)
-				delete(f.values, v)
-				if field {
-					s.check(n, nil)
+				if _, field := f.target(n.X); field {
+					s.check(n, nil, true)
 				}
 			}
 		case *ast.RangeStmt:
@@ -358,17 +408,21 @@ func (s *authzScanner) walk(body ast.Node, sig *types.Signature, args []template
 			}
 		case *ast.CompositeLit:
 			if text := s.valueText(n); text != nil {
-				s.check(text, f.expr(text))
+				s.check(text, f.expr(text), true)
 			}
 		case *ast.ReturnStmt:
 			for i := range sig.Results().Len() {
 				result := sig.Results().At(i)
-				if !isAuthzString(result.Type()) && (root || !s.isValue(result.Type())) {
+				typ := result.Type()
+				if len(n.Results) == sig.Results().Len() && isAuthzString(s.info.TypeOf(n.Results[i])) {
+					typ = s.info.TypeOf(n.Results[i])
+				}
+				if !isAuthzString(typ) && !s.isValue(typ) {
 					continue
 				}
 				switch len(n.Results) {
 				case 0:
-					emit(n, f.values[result])
+					emit(n, f.lookup(result))
 				case sig.Results().Len():
 					emit(n.Results[i], f.expr(n.Results[i]))
 				default:
@@ -382,6 +436,28 @@ func (s *authzScanner) walk(body ast.Node, sig *types.Signature, args []template
 		return nil
 	}
 	return results
+}
+
+// Declarations and assignments have the same evaluation order. Check every
+// string initializer even if the variable is never read or is overwritten.
+func (f authzFrame) assignment(exprs []ast.Expr, count int, root bool) []templates {
+	rhs := make([]templates, count)
+	for i, expr := range exprs {
+		if f.diagnostics[expr] {
+			continue
+		}
+		typ := f.info.TypeOf(expr)
+		if !isAuthzString(typ) && !f.isValue(typ) {
+			continue
+		}
+		if len(exprs) == count {
+			rhs[i] = f.expr(expr)
+		}
+		if root {
+			f.check(expr, rhs[i], false)
+		}
+	}
+	return rhs
 }
 
 func (f authzFrame) followedByAppend(stack []ast.Node, stmt *ast.AssignStmt, v *types.Var) bool {
@@ -434,7 +510,37 @@ func (s *authzScanner) valueText(lit *ast.CompositeLit) ast.Expr {
 	return nil
 }
 
+func (f authzFrame) lookup(v *types.Var) templates {
+	if v == nil || v.Kind() == types.PackageVar || f.uncertain[v] {
+		return nil
+	}
+	return f.values[v]
+}
+
+// Cache each RHS before applying the assignment. The independent checks
+// of nested + expressions must see the same pre-assignment environment.
 func (f authzFrame) expr(expr ast.Expr) templates {
+	if value, ok := f.cache[expr]; ok {
+		return value
+	}
+	value := f.resolve(expr)
+	if len(value) == 0 {
+		// Losing an entire string builder (for example an unsupported
+		// format) also loses the SQL around its operands. Refuse it even
+		// if the enclosing assignment is subsequently overwritten.
+		switch ast.Unparen(expr).(type) {
+		case *ast.CallExpr, *ast.BinaryExpr:
+			if isAuthzString(f.info.TypeOf(expr)) {
+				f.check(expr, nil, false)
+			}
+		}
+		value = templates{archmap.SQLTemplateOperand}
+	}
+	f.cache[expr] = value
+	return value
+}
+
+func (f authzFrame) resolve(expr ast.Expr) templates {
 	if value, ok := constantSQLString(f.info, expr); ok {
 		return templates{value}
 	}
@@ -445,26 +551,25 @@ func (f authzFrame) expr(expr ast.Expr) templates {
 		}
 	case *ast.Ident:
 		v, _ := f.info.ObjectOf(e).(*types.Var)
-		if v == nil || v.Kind() == types.PackageVar {
-			return nil
-		}
-		return f.values[v]
+		return f.lookup(v)
 	case *ast.CompositeLit:
 		if text := f.valueText(e); text != nil {
 			return f.expr(text)
 		}
 	case *ast.SelectorExpr:
-		if v, field := f.target(e); field {
-			if value, ok := f.values[v]; ok {
-				return value
+		if f.text != nil && f.info.Uses[e.Sel] == f.text {
+			return f.expr(e.X)
+		}
+		if f.isValue(f.info.TypeOf(e)) {
+			// Rule.reference and GroupIDs.value are private Value operands
+			// constructed by the same checked builders.
+			if t := unwrapNamedType(f.info.TypeOf(e.X)); t != nil && t.Obj().Pkg() == f.text.Pkg() &&
+				(t.Obj().Name() == "Rule" && e.Sel.Name == "reference" || t.Obj().Name() == "GroupIDs" && e.Sel.Name == "value") {
+				return templates{archmap.SQLTemplateScalar}
 			}
-			if v != nil && (v.Kind() == types.LocalVar || v.Kind() == types.PackageVar) {
-				return nil
-			}
-			return templates{"%s"}
 		}
 		if t := unwrapNamedType(f.info.TypeOf(e.X)); t != nil && t.Obj().Name() == "Alias" && e.Sel.Name == "name" {
-			return templates{"%s"}
+			return templates{archmap.SQLTemplateScalar}
 		}
 	case *ast.CallExpr:
 		if f.info.Types[e.Fun].IsType() && len(e.Args) == 1 {
@@ -497,18 +602,26 @@ func (f authzFrame) expr(expr ast.Expr) templates {
 			}
 		case "strconv":
 			if fn.Name() == "Itoa" {
-				return templates{"%s"}
+				return templates{archmap.SQLTemplateScalar}
 			}
 		case authzSQLImport:
 			results := fn.Signature().Results()
 			if results.Len() != 1 || (!isAuthzString(results.At(0).Type()) && !f.isValue(results.At(0).Type())) {
 				return nil
 			}
-			args := make([]templates, len(e.Args))
-			for i, arg := range e.Args {
-				if isAuthzString(f.info.TypeOf(arg)) {
-					args[i] = f.expr(arg)
+			var args []templates
+			if fn.Signature().Recv() != nil {
+				sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr)
+				if !ok || f.info.Selections[sel] == nil {
+					return nil
 				}
+				// A method expression already has the receiver as argument 0.
+				if f.info.Selections[sel].Kind() == types.MethodVal {
+					args = append(args, f.expr(sel.X))
+				}
+			}
+			for _, arg := range e.Args {
+				args = append(args, f.expr(arg))
 			}
 			return f.function(fn, args, false)
 		}
@@ -520,7 +633,7 @@ func (f authzFrame) expr(expr ast.Expr) templates {
 // Substitute before scanning, including repeated and indexed arguments.
 func (f authzFrame) sprintf(args []ast.Expr) templates {
 	formats := f.expr(args[0])
-	if len(formats) != 1 || strings.Contains(formats[0], archmap.SQLTemplateOperand) {
+	if len(formats) != 1 || strings.ContainsAny(formats[0], archmap.SQLTemplateOperand+archmap.SQLTemplateScalar) {
 		return nil
 	}
 	format := formats[0]

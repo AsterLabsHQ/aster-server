@@ -51,6 +51,7 @@ func start() {
 		{"defined queue", `type Q runner.Queue; var q = Q{Name: "defined"}`, `unregistered jobrunner job "defined"`},
 		{"tagged queue", "type DTO struct { Name string `json:\"name\"` }; var q = DTO{Name: \"tagged\"}", `unregistered jobrunner job "tagged"`},
 		{"typed nil", `var _ any = (*runner.Queue)(nil)`, ""},
+		{"pointer to literal", `type Q runner.Queue; var q = (*runner.Queue)(&Q{Name: "open"})`, "pointer conversion"},
 		{"converted queue", `type Q runner.Queue; var q = runner.Queue(Q{Name: "converted"})`, `unregistered jobrunner job "converted"`},
 		{"unknown conversion", `type Q runner.Queue; func add(q Q) runner.Queue { return runner.Queue(q) }`, "unresolved jobrunner name"},
 		{"new periodic", `var q = runner.Periodic("new_periodic")`, `unregistered jobrunner job "new_periodic"`},
@@ -177,7 +178,10 @@ var registered = alias.K{Queue: queue}
 		{"tagged literal", worker + `var d = DTO{Queue: "new_lease"}`, `unregistered lease queue "new_lease"`},
 		{"unknown tagged source", worker + `func f(k alias.K) DTO { return DTO(k) }`, "unresolved lease queue name"},
 		{"typed nil", worker + `var _ any = (*alias.K)(nil)`, ""},
-		{"shadowed nil", worker + `func f(nil *DTO) *alias.K { return (*alias.K)(nil) }`, "unresolved lease queue name"},
+		{"shadowed nil", worker + `func f(nil *DTO) *alias.K { return (*alias.K)(nil) }`, "pointer conversion"},
+		{"from tagged pointer", worker + `func f(k *DTO) any { return any(k) }`, "pointer conversion"},
+		{"to tagged pointer", strings.Replace(worker, "package automation", "package automation\nimport \"unsafe\"", 1) +
+			`func f(p unsafe.Pointer) *DTO { return (*DTO)(p) }`, "pointer conversion"},
 		{"unkeyed", worker + `var bad = alias.K{"unkeyed"}`, `unregistered lease queue "unkeyed"`},
 		{"embedded", worker + `func f(w *wrapper) { w.Queue = "new" }`, "must be set at construction"},
 		{"address", worker + `func f(w *wrapper) { _ = &w.Queue }`, "must be set at construction"},
@@ -203,6 +207,7 @@ type Key struct { Queue string }
 import "database/sql"
 import "example.com/archguard-fixture/internal/data/jobs"
 type task struct { queue string }
+type tagged struct { queue string ` + "`json:\"queue\"`" + ` }
 var registered = []jobs.Key{{Queue: "file_open"}, {Queue: "file_seal"}}
 func (t *task) jobKey() jobs.Key { return jobs.Key{Queue: t.queue} }
 func (t *task) claim(db *sql.Tx) {
@@ -237,6 +242,11 @@ func (t *task) bad(db fake) { db.QueryRowContext(nil, candidateSQL).Scan(nil,nil
 		{"projection", strings.Replace(sql, "q.queue", "u.state", 1), "", "unsupported candidate SQL shape"},
 		{"union", sql + " UNION SELECT * FROM other", "", "unresolved files.task.queue"},
 		{"mutation", sql, `func (t *task) change() { t.queue = "other" }`, "unexpected assignment"},
+		{"tagged pointer mutation", sql, `func (t *task) change() { (*tagged)(t).queue = "new_lease"; _ = t.jobKey() }`, "unexpected assignment"},
+		{"tagged field", sql, `func change(t *tagged) { t.queue = "new_lease" }`, "unexpected assignment"},
+		{"tagged literal", sql, `var bad = tagged{queue: "new_lease"}`, "unexpected assignment"},
+		{"tagged pointer without write", sql, `func convert(t *task) *tagged { return (*tagged)(t) }`, "pointer conversion"},
+		{"tagged jobKey", sql, `func (t *tagged) jobKey() jobs.Key { return jobs.Key{Queue: t.queue} }`, "unresolved lease queue name"},
 		{"task literal", sql, `var bad = task{queue: "other"}`, "unresolved files.task.queue"},
 		{"range", sql, `func (t *task) change() { for t.queue = range map[string]int{} {} }`, "unresolved files.task.queue"},
 		{"address", sql, `func (t *task) escape() *string { return &t.queue }`, "address escapes"},

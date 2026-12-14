@@ -90,3 +90,34 @@ func TestSQLTemplateReads(t *testing.T) {
 		t.Fatalf("array and ordering template = %v, %v", got, err)
 	}
 }
+
+func TestSQLTemplateFragments(t *testing.T) {
+	for _, fragment := range []string{
+		"FROM /* relation */ " + SQLTemplateOperand,
+		"public." + SQLTemplateOperand,
+		"WHERE id = tenant$" + SQLTemplateOperand,
+		SQLTemplateOperand + "$suffix",
+		"TRUNCATE TABLE records, ONLY " + SQLTemplateOperand,
+	} {
+		if _, err := InspectSQLTemplate(fragment, false); err == nil {
+			t.Errorf("accepted dynamic fragment %q", fragment)
+		}
+	}
+	for _, fragment := range []string{"$" + SQLTemplateScalar, SQLTemplateScalar + "." + SQLTemplateScalar, "WHERE " + SQLTemplateOperand} {
+		if _, err := InspectSQLTemplate(fragment, true); err != nil {
+			t.Errorf("rejected operand %q: %v", fragment, err)
+		}
+	}
+}
+
+func TestSQLTemplateRelations(t *testing.T) {
+	got, err := InspectSQLTemplate(`WITH active(id) AS NOT MATERIALIZED (SELECT id FROM records)
+		SELECT * FROM active a JOIN LATERAL account_scope(a.id) u ON true;
+		LOCK TABLE ONLY public.users, roles IN SHARE MODE; TRUNCATE TABLE grants`, true)
+	if err != nil || !slices.Equal(got.Reads, []string{"active", "records"}) ||
+		!slices.Equal(got.Targets, []string{"public.users", "roles", "grants"}) ||
+		!slices.Equal(got.Functions, []string{"account_scope"}) ||
+		!slices.Equal(got.CTEs, []string{"active"}) || !slices.Equal(got.Aliases, []string{"a", "u"}) {
+		t.Fatalf("template relations = %+v, %v", got, err)
+	}
+}

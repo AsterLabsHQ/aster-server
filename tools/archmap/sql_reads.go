@@ -17,29 +17,91 @@ func SQLFragmentReads(source string) ([]string, error) {
 // occur in PostgreSQL text and is tokenized as a distinct symbol.
 const SQLTemplateOperand = "\x00"
 
+// SQLTemplateScalar denotes a validated operand (e.g. a column or bind
+// parameter). It can occur outside a Boolean clause but cannot name a table.
+const SQLTemplateScalar = "\x01"
+
+// SQLTemplate keeps local names separate from inventory objects. Callers
+// may pool CTE definitions across literals, but never pool relation aliases.
+type SQLTemplate struct {
+	Reads, Targets, Functions, CTEs, Aliases []string
+}
+
+// InspectSQLTemplate also returns names from the complete prefix of a
+// fragment. Intermediate concatenations can end mid-quote or after FROM.
+func InspectSQLTemplate(source string, complete bool) (SQLTemplate, error) {
+	tokens, err := tokenizeSQL(source, 1)
+	var result SQLTemplate
+	for i, t := range tokens {
+		// A CTE fragment can start without WITH or follow a closing
+		// parenthesis in a different literal.
+		if !t.name() || i > 0 && !sqlIs(tokens, i-1, "with") && !sqlIs(tokens, i-1, "recursive") && !sqlIs(tokens, i-1, ",") {
+			continue
+		}
+		next := i + 1
+		if sqlIs(tokens, next, "(") {
+			next = sqlGroupEnd(tokens, next) + 1
+		}
+		if sqlIs(tokens, next, "as", "(") || sqlIs(tokens, next, "as", "materialized", "(") || sqlIs(tokens, next, "as", "not", "materialized", "(") {
+			result.CTEs = append(result.CTEs, sqlNamePart(t))
+		}
+	}
+	reads, dynamic := readSources(tokens, &result)
+	result.Reads = sortedUnique(reads)
+	if complete && err != nil {
+		return result, err
+	}
+	hasOperand := strings.ContainsAny(source, SQLTemplateOperand+SQLTemplateScalar)
+	if dynamic && (complete || hasOperand) || hasOperand && !templateOperands(tokens, source, complete) {
+		return result, fmt.Errorf("dynamic SQL relation name")
+	}
+	return result, nil
+}
+
 // SQLTemplateReads permits formatting expressions in predicates but requires
 // relation names to be static, including quoted and schema-qualified names.
 func SQLTemplateReads(source string) ([]string, error) {
-	tokens, err := tokenizeSQL(source, 1)
+	result, err := InspectSQLTemplate(source, true)
 	if err != nil {
 		return nil, err
 	}
-	sources, dynamic := readSources(tokens)
-	if dynamic || !templateOperands(tokens, strings.Count(source, SQLTemplateOperand)) {
-		return nil, fmt.Errorf("dynamic SQL relation name")
-	}
-	return sortedUnique(sources), nil
+	return result.Reads, nil
 }
 
 // Only accept a raw parameter in a recognizable expression slot. A marker
 // hidden in a comment, quoted token or incomplete identifier is not proof.
-func templateOperands(tokens []sqlToken, remaining int) bool {
+func templateOperands(tokens []sqlToken, source string, complete bool) bool {
+	remaining := strings.Count(source, SQLTemplateOperand) + strings.Count(source, SQLTemplateScalar)
 	for i, t := range tokens {
-		if !t.is(SQLTemplateOperand) {
+		if !t.is(SQLTemplateOperand) && !t.is(SQLTemplateScalar) {
 			continue
 		}
 		remaining--
-		if sqlIs(tokens, i-2, "substring", "(") && sqlIs(tokens, i+1, "from") {
+		// Dollar signs continue SQL identifiers. A standalone $ before
+		// a validated number is the bind position built by authzsql.Param.
+		if t.start > 0 && (sqlNameChar(source[t.start-1]) ||
+			source[t.start-1] == '$' && !(t.is(SQLTemplateScalar) && sqlIs(tokens, i-1, "$"))) {
+			return false
+		}
+		if t.start+1 < len(source) && (sqlNameChar(source[t.start+1]) || source[t.start+1] == '$') {
+			return false
+		}
+		// The only dynamic qualification allowed is a validated pair of
+		// identifiers (authzsql.Column). Neither may supply a relation.
+		if sqlIs(tokens, i-1, ".") && !(t.is(SQLTemplateScalar) && sqlIs(tokens, i-2, SQLTemplateScalar)) {
+			return false
+		}
+		for _, keyword := range []string{"from", "join", "using", "table", "update", "into"} {
+			if sqlIs(tokens, i-1, keyword) {
+				return false
+			}
+		}
+		// A standalone input can be stored before it gets any SQL context.
+		// Once combined, even an intermediate expression must place it.
+		if t.is(SQLTemplateScalar) || !complete && len(tokens) == 1 {
+			continue
+		}
+		if sqlIs(tokens, i-2, "substring", "(") && (sqlIs(tokens, i+1, "from") || !complete && i+1 == len(tokens)) {
 			continue
 		}
 		left := i - 1
@@ -61,7 +123,7 @@ func templateOperands(tokens []sqlToken, remaining int) bool {
 }
 
 func runtimeReadSources(tokens []sqlToken) []string {
-	sources, _ := readSources(tokens)
+	sources, _ := readSources(tokens, nil)
 	return sources
 }
 
@@ -96,7 +158,7 @@ func serviceSQLReads(tokens []sqlToken, known map[string]bool) []string {
 
 // Keep FROM lists, JOIN conditions and expression syntax local to the current
 // nesting level. A CTE with the same name as a table can still overcount.
-func readSources(tokens []sqlToken) ([]string, bool) {
+func readSources(tokens []sqlToken, template *SQLTemplate) ([]string, bool) {
 	type scope struct {
 		from, allowUsing, expression bool
 	}
@@ -131,8 +193,12 @@ func readSources(tokens []sqlToken) ([]string, bool) {
 			token.is("returning"), token.is("union"), token.is("except"), token.is("intersect"),
 			token.is("for"), token.is(";"):
 			current.from, current.allowUsing = false, false
+		case template != nil && templateTargetAt(tokens, i):
+			if !template.targets(tokens, i) {
+				dynamic = true
+			}
 		case token.is("from") && !current.expression && !sqlIs(tokens, i-1, "delete") && !sqlIs(tokens, i-1, "distinct"),
-			token.is("join"), token.is("using") && current.allowUsing, token.is(",") && current.from,
+			token.is("join"), token.is("using") && (current.allowUsing || template != nil && i+1 < len(tokens) && tokens[i+1].name()), token.is(",") && current.from,
 			token.is("table") && !sqlIs(tokens, i-1, "lock") && !sqlIs(tokens, i-1, "truncate"):
 			current.from, current.allowUsing = !token.is("table"), false
 			next := i + 1
@@ -141,6 +207,9 @@ func readSources(tokens []sqlToken) ([]string, bool) {
 			}
 			if sqlIs(tokens, next, "select") || sqlIs(tokens, next, "with") ||
 				sqlIs(tokens, next, "table") || sqlIs(tokens, next, "values") {
+				if template != nil && sqlIs(tokens, next-1, "(") {
+					template.alias(tokens, sqlGroupEnd(tokens, next-1)+1, "")
+				}
 				continue // Nested queries are scanned in their own scope.
 			}
 			name, end := sqlNameAt(tokens, next)
@@ -148,8 +217,67 @@ func readSources(tokens []sqlToken) ([]string, bool) {
 				dynamic = true
 			} else if !sqlIs(tokens, end, "(") {
 				sources = append(sources, name)
+				if template != nil {
+					template.alias(tokens, end, name)
+				}
+			} else if template != nil {
+				template.Functions = append(template.Functions, name)
+				template.alias(tokens, sqlGroupEnd(tokens, end)+1, name)
 			}
 		}
 	}
 	return sources, dynamic
+}
+
+// Validate write targets without attributing them as table reads. Exclude
+// SELECT row locks and ON CONFLICT DO UPDATE.
+func templateTargetAt(tokens []sqlToken, i int) bool {
+	return sqlIs(tokens, i, "into") || sqlIs(tokens, i-1, "delete", "from") ||
+		sqlIs(tokens, i-1, "lock", "table") || sqlIs(tokens, i-1, "truncate", "table") ||
+		sqlIs(tokens, i, "update") && !sqlIs(tokens, i-1, "for") &&
+			!sqlIs(tokens, i-3, "for", "no", "key") && !sqlIs(tokens, i-1, "do")
+}
+
+func (s *SQLTemplate) targets(tokens []sqlToken, i int) bool {
+	for next := i + 1; ; {
+		if sqlIs(tokens, next, "only") {
+			next++
+		}
+		name, end := sqlNameAt(tokens, next)
+		if name == "" || strings.Contains(name, "%") || sqlIs(tokens, end, ".") || sqlIs(tokens, end, "%") {
+			return false
+		}
+		s.Targets = append(s.Targets, name)
+		if !tokens[i].is("table") {
+			s.alias(tokens, end, name)
+			return true
+		}
+		// LOCK TABLE and TRUNCATE TABLE take lists without aliases.
+		if sqlIs(tokens, end, "*") {
+			end++
+		}
+		if !sqlIs(tokens, end, ",") {
+			return true
+		}
+		next = end + 1
+	}
+}
+
+func (s *SQLTemplate) alias(tokens []sqlToken, next int, source string) {
+	if sqlIs(tokens, next, "as") {
+		next++
+	} else {
+		for _, keyword := range []string{
+			"where", "join", "cross", "left", "right", "full", "inner", "natural", "on", "using",
+			"group", "order", "having", "limit", "offset", "union", "intersect", "except", "for",
+			"set", "returning", "select", "values", "from", "window", "fetch",
+		} {
+			if sqlIs(tokens, next, keyword) {
+				return
+			}
+		}
+	}
+	if next < len(tokens) && tokens[next].name() && sqlNamePart(tokens[next]) != source {
+		s.Aliases = append(s.Aliases, sqlNamePart(tokens[next]))
+	}
 }

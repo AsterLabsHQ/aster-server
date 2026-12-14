@@ -140,14 +140,20 @@ func TestAuthzProductionTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Include ActionPolicy's switch and the JSON key appended to Column.
-	inventory := archmap.SQLInventory{Tables: []archmap.SQLTable{{Name: "entity_types", Owner: "definition"}}}
+	// Check real operands (including ActionPolicy's JSON key), materialized
+	// CTEs and lateral function calls against the full production schema.
+	inventory, err := archmap.InspectServiceSQLInventory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	reads, err := serviceReads(root, "", []ManagedPackage{{ImportPath: authzSQLImport}}, loaded, inventory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reads[authzSQLImport]["entity_types"] {
-		t.Fatalf("missing entity_types in %v", reads)
+	for _, name := range []string{"entity_types", "project_config_revisions", "field_defs"} {
+		if !reads[authzSQLImport][name] {
+			t.Errorf("missing %s in %v", name, reads)
+		}
 	}
 }
 
@@ -164,24 +170,44 @@ import (
 func RowVisible(a string) string {
 	return strings.Join([]string{a, "EXISTS (SELECT 1 FROM records)"}, " AND ")
 }
+func audience(predicate string) string {
+	var s string
+	s = "EXISTS (SELECT 1 FROM visible_accounts v JOIN LATERAL account_scope(v.id) acl ON true)"
+	s += " AND " + predicate
+	return s
+}
 func joined() string {
 	return strings.Join([]string{"SELECT 1 FR", "OM tenant_", "members"}, "")
 }
 func separator() string { return strings.Join([]string{"SELECT 1", "projects"}, " FROM ") }
 func formatted() string { return fmt.Sprintf("SELECT 1 FROM %[1]s", "accounts") }
-func fromHelper() string { return prefix() + "grants" }
+func fromHelper() string { return prefix() + "OM grants" }
 func local() string {
-	s := "SELECT 1 FROM user_"
-	s += "roles"
+	s := "SELECT 1 FR"
+	s += "OM user_roles"
 	return s
 }
 func named() (s string) {
-	s = "SELECT 1 FR"
-	s += "OM team_"
-	s += "members"
+	s = "SELECT 1 "
+	s += "FR"
+	s += "OM team_members"
 	return
 }
 type Value struct { text string }
+func (v Value) sql() string { return v.text }
+func receiver() string {
+	v := Value{text: "receiver_table"}
+	return "SELECT 1 FROM " + v.sql()
+}
+func methodExpression() string {
+	v := Value{text: "SELECT 1 FR"}
+	return Value.sql(v) + "OM method_table"
+}
+func captured() {
+	prefix := "SELECT 1 FROM "
+	_ = func() { _ = prefix + "captured_table" }
+}
+func visible() string { return "SELECT 1 FROM active AS a WHERE EXISTS (SELECT 1 FROM a)" }
 func Column() Value { return Value{text: "r.action_policy"} }
 func field() Value {
 	var v Value
@@ -212,8 +238,9 @@ func diagnostic(name string) error {
 	return fmt.Errorf("SELECT 1 FROM errors WHERE name = %q", name)
 }
 `)
-	writePackageFixture(t, root, "internal/data/authzsql/helper.go", `package authzsql
-func prefix() string { return "SELECT 1 FROM role_" }
+	writePackageFixture(t, root, "internal/data/authzsql/zhelper.go", `package authzsql
+const activeSQL = "WITH active AS MATERIALIZED (SELECT id FROM records) SELECT id FROM active"
+func prefix() string { return "SELECT 1 FR" }
 `)
 	loaded, err := loadProduction(t.Context(), root, []listedPackage{{ImportPath: authzSQLImport}})
 	if err != nil {
@@ -221,10 +248,14 @@ func prefix() string { return "SELECT 1 FROM role_" }
 	}
 	want := map[string]bool{
 		"records": true, "tenant_members": true, "projects": true, "accounts": true,
-		"role_grants": true, "user_roles": true, "team_members": true, "fallback_table": true,
-		"branches": true, "field_sources": true,
+		"grants": true, "user_roles": true, "team_members": true, "fallback_table": true,
+		"branches": true, "field_sources": true, "receiver_table": true, "method_table": true,
+		"account_rows": true, "captured_table": true,
 	}
-	var inventory archmap.SQLInventory
+	inventory := archmap.SQLInventory{
+		Views:     []archmap.SQLView{{Name: "visible_accounts", Reads: []string{"account_rows"}}},
+		Functions: []archmap.SQLFunction{{Name: "account_scope"}},
+	}
 	for name := range want {
 		inventory.Tables = append(inventory.Tables, archmap.SQLTable{Name: name, Owner: "identity"})
 	}
@@ -237,6 +268,47 @@ func prefix() string { return "SELECT 1 FROM role_" }
 	}
 	if got := reads["internal/data/authzsql"]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("authzsql reads = %v, want %v", got, want)
+	}
+}
+
+func TestAuthzUnknownRelations(t *testing.T) {
+	root := t.TempDir()
+	writePackageFixture(t, root, "go.mod", "module github.com/AsterLabsHQ/aster-server\n\ngo 1.26\n")
+	writePackageFixture(t, root, "internal/data/authzsql/predicate.go", `package authzsql
+type Value struct{ text string }
+func (v Value) sql() string { return v.text }
+func method() string {
+	v := Value{text: "EXISTS (SELECT 1 FROM record_"}
+	return v.sql() + "links)"
+}
+func unused() { _ = []string{"SELECT 1 FROM public.missing_table"} }
+func assembled() string { return "SELECT 1 FR" + "OM missing_source" }
+const scoped = "SELECT 1 FROM record_links AS local_name"
+const outside = "SELECT 1 FROM local_name"
+const self = "SELECT 1 FROM missing_self AS missing_self"
+const unknownCall = "SELECT * FROM missing_function()"
+const writes = "UPDATE missing_target SET id = 1"
+`)
+	loaded, err := loadProduction(t.Context(), root, []listedPackage{{ImportPath: authzSQLImport}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The completed method call names a real table. Its literal prefix
+	// must still be checked on its own, like every other fragment.
+	inventory := archmap.SQLInventory{Tables: []archmap.SQLTable{{Name: "record_links", Owner: "workitem"}}}
+	_, err = serviceReads(root, "", []ManagedPackage{{ImportPath: authzSQLImport}}, loaded, inventory)
+	if err == nil {
+		t.Fatal("accepted unknown authzsql relations")
+	}
+	for _, name := range []string{"record_", "public.missing_table", "missing_source", "local_name", "missing_self", "missing_function", "missing_target"} {
+		t.Run(name, func(t *testing.T) {
+			for line := range strings.SplitSeq(err.Error(), "\n") {
+				if strings.Contains(line, `unknown relation "`+name+`"`) {
+					return
+				}
+			}
+			t.Fatalf("missing unknown relation diagnostic for %s in %v", name, err)
+		})
 	}
 }
 
@@ -260,10 +332,71 @@ func opaque(parts []string) string { return strings.Join(parts, " AND ") }`},
 func formatted(tbl string) string { return fmt.Sprintf("SELECT 1 FROM %[1]s_members", tbl) }`},
 		{"using", `func using(tbl string) string { return "DELETE FROM users USING " + tbl }`},
 		{"table", `func table(tbl string) string { return "TABLE " + tbl }`},
+		{"update", `func update(tbl string) string { return "UPDATE " + tbl + " SET id = 1" }`},
+		{"into", `func into(tbl string) string { return "INSERT INTO " + tbl + " VALUES (1)" }`},
+		{"schema", `func qualified(tbl string) string { return "public." + tbl }`},
+		{"suffix", `func suffixOf(tbl string) string { return "WHERE id = " + tbl + "_id" }`},
+		{"prefix", `func prefixOf(tbl string) string { return "WHERE id = record_" + tbl }`},
+		{"discarded", `func discarded(tbl string) { _ = []string{"SELECT 1 FROM " + tbl} }`},
+		{"only", `func only(tbl string) { _ = "SELECT 1 FROM ONLY " + tbl }`},
+		{"list", `func list(tbl string) { _ = "SELECT 1 FROM records, " + tbl }`},
+		{"unsupported", `import "fmt"
+func unsupported(tbl string) { _ = fmt.Sprintf("SELECT 1 FROM %q", tbl) }`},
+		{"indirect", `func indirect() string {
+	s := "records"
+	p := &s
+	change := func() { *p = "members" }
+	s = "records"
+	change()
+	return "SELECT 1 FROM " + s
+}`},
+		{"overwritten", `import "fmt"
+func overwritten(tbl string) { var s string; s = fmt.Sprintf("FROM %s", tbl); s = ""; _ = len(s) }`},
+		{"initializer", `import "fmt"
+func initializer(tbl string) { var s = fmt.Sprintf("JOIN %s", tbl); s = ""; _ = len(s) }`},
+		{"package_initializer", `import "fmt"
+var relation string
+var discardedQuery = fmt.Sprintf("FROM %s", relation)`},
+		{"append_rhs", `import "fmt"
+func appendRHS(tbl string) { s := ""; s += fmt.Sprintf("JOIN %s", tbl); _ = len(s) }`},
+		{"private_return", `import "fmt"
+func derive(tbl string) string { return fmt.Sprintf("SELECT 1 FROM %s", tbl) }
+func invoke() { derive("records") }`},
+		{"receiver", `func dynamicReceiver(v Value) string { return "SELECT 1 FROM " + v.sql() }`},
 		{"global", `var suffix string
 var bad = Value{text: "SELECT 1 FROM tenant_" + suffix}`},
 		{"closure", `var Build = func(tbl string) string { return "SELECT 1 FROM tenant_" + tbl }`},
+		{"read_capture", `func readCapture() {
+	prefix := "SELECT 1 FROM "
+	_ = func(tbl string) { _ = prefix + tbl }
+}`},
+		{"later_write", `func laterWrite() {
+	prefix := "WHERE "
+	add := func(tbl string) { _ = prefix + tbl }
+	prefix = "SELECT 1 FROM "
+	add("records")
+}`},
 		{"capture", `func capture(tbl string) string { s := "SELECT 1 FROM tenant_"; func() { s += tbl }(); return s }`},
+		{"closure_append", `func rewrite(audience string) string {
+	var s string
+	add := func(tbl string) { s += " AND EXISTS (SELECT 1 FROM " + tbl + ")" }
+	s = audience
+	add("records")
+	return s
+}`},
+		{"before_closure", `func before() string {
+	s := "records"
+	q := "SELECT 1 FROM " + s
+	_ = func() { s = "members" }
+	return q
+}`},
+		{"after_closure", `func after() string {
+	var s string
+	change := func() { s = "members" }
+	s = "records"
+	change()
+	return "SELECT 1 FROM " + s
+}`},
 		{"helper_field", `func (v Value) sql() string { return v.text }
 func makeSQL(tbl string) string { v := Value{text: "SELECT 1 FROM tenant_" + tbl}; return v.sql() }
 func FromHelper(tbl string) string { return makeSQL(tbl) }`},

@@ -16,7 +16,7 @@ import (
 func serviceReads(root, module string, managed []ManagedPackage, loaded []*packages.Package, inventory archmap.SQLInventory) (map[string]map[string]bool, error) {
 	reads := make(map[string]map[string]bool)
 	registry := indexSQLRegistry(inventory)
-	views := archmap.ViewTables(inventory)
+	registry.views = archmap.ViewTables(inventory)
 	registry.recordReads = func(importPath string, sources []string) {
 		path := strings.TrimPrefix(importPath, module+"/")
 		record := func(table string) {
@@ -31,7 +31,7 @@ func serviceReads(root, module string, managed []ManagedPackage, loaded []*packa
 		for _, source := range sources {
 			name := archmap.SQLReadName(source)
 			record(name)
-			for _, base := range views[name] {
+			for _, base := range registry.views[name] {
 				record(base)
 			}
 		}

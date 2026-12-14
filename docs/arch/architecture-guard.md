@@ -58,9 +58,19 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 任务检查从生产包收集 [jobrunner](../../pkg/jobrunner) 的 `Queue` 字面量、`Periodic` 调用和[租约键](../../internal/data/jobs/store.go)的 `jobs.Key.Queue`，合并去重后核对漏登和多登。`agent_run` 直接通过租约认领。
 
-**租约队列采用保守报错规则。** 检查覆盖别名、嵌入字段和忽略结构体标签后布局相同的类型，包括带 JSON 标签的中间结构体。转换链的每一层都要能追溯到受检字面量。类型化空指针不产生队列。无法确定名称、构造后改写名称或取其地址都会报错。请在构造时用编译期常量设置名称，或遍历常量字符串列表。新增队列还须在[服务边界登记](service-boundaries.yaml)的 `jobs` 中指定调度方。
+**authzsql 与租约队列：可识别构造 / 报错构造**
 
-门禁逐个检查 `scanAutomationJob` 调用的第三个实参，间接调用或无法静态确定租约名时报错。[文件任务](../../internal/data/files/worker.go)的 `jobKey` 使用 `task.queue`。门禁按接收者类型核对 `QueryRowContext(...).Scan(...)`，从[候选查询的词法单元](../../tools/archmap/sql_file_queues.go)核对第五列和第五个扫描参数，提取 `q.queue` 的 `CASE` 各分支常量。美元引号内的文本按字符串处理。检查只识别当前查询和赋值形式，改变取值方式时需同步更新[检查](../../tools/archguard/service_jobs.go)和[夹具](../../tools/archguard/service_jobs_test.go)。
+下表是封闭清单。仅用于错误、panic 或日志的诊断文本不参与 SQL 检查。其余构造凡不能按表中规则解析，一律报错。
+
+| 范围 | 可识别构造 | 报错构造 |
+| --- | --- | --- |
+| [授权模板](../../tools/archguard/service_authz.go) | 字面量、常量、类型转换、局部变量、`Value.text`、`+`、顺序赋值和追加、常量标识符分支、显式或命名返回、本包直接调用和方法表达式。`fmt.Sprintf` 支持 `%s`、`%v`、索引和 `%%`，`strings.Join` 支持字面量切片和常量分隔符 | 闭包改写或取址使变量在整个函数内不确定。接收者未知时用占位符。占位符处于关系名位置、紧跟限定点、与字面量拼成标识符或无法确定其表达式位置时，报 `dynamic SQL relation cannot be ruled out` |
+| 标量操作数 | [引用构造器](../../internal/data/authzsql/references.go)校验的 `Ref`、`identifier`、`Alias.name`，由受检构造器产生的 `Value.text`、`Rule.reference`、`GroupIDs.value`，以及 `strconv.Itoa` 的数字。允许 `Param` 拼接绑定位置、`Column` 拼接限定列名 | 标量不能充当关系名。检查每处 `Value.text` 构造和写入，拒绝取其地址 |
+| 关系名 | 迁移清单中的表、视图和函数，包内 SQL 字面量定义的 CTE，同一模板的关系别名。内置表函数限 `jsonb_array_elements`、`jsonb_array_elements_text`、`unnest` | 未知名称报 `unknown relation`，包括只出现在字面量中的表名前缀。别名不能跨模板使用 |
+| [队列与租约键](../../tools/archguard/service_jobs.go) | `Queue.Name`、`Key.Queue` 构造时用非空常量或未改写、未取址的稠密常量列表遍历值。值转换链须回溯到受检字面量。直接调用 `Periodic` 的第一参和 `scanAutomationJob` 的第三参逐处检查 | 间接调用、名称不明、构造后改写或取址。对 `jobs.Key`、`jobrunner.Queue`、`files.task` 统一忽略结构体标签，覆盖别名、同布局类型和嵌入字段。指针转换任一端匹配即拒绝，预声明 `nil` 的类型化不产生队列 |
+| [文件任务](../../internal/data/files/worker.go) | 仅 `task.jobKey` 可使用接收者的 `queue`。核对 `QueryRowContext(...).Scan(...)` 的接收者、[候选查询](../../tools/archmap/sql_file_queues.go)第五列 `q.queue` 的 `CASE` 常量及第五个扫描参数 | 其他赋值、地址逃逸、投影或扫描参数不匹配，以及无法解析的候选查询 |
+
+新增队列须在[服务边界登记](service-boundaries.yaml)的 `jobs` 中指定调度方。改变取值方式时同步更新[队列夹具](../../tools/archguard/service_jobs_test.go)。
 
 [耦合基线](service-coupling.yaml)由 [archmap](../../cmd/archmap/main.go) 生成，按目标服务计算，包含以下四类关系。此基线的生产包清单与类型检查固定使用 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`。独立的 `CheckArchitecture` 仍按当前构建目标检查。
 
@@ -68,7 +78,7 @@ go test -mod=readonly -count=1 ./tools/archguard
 - **SQL 读取**按生产包和其他服务的应用表去重。沿用写归属检查的执行点和表达式解析，计入 Go 中的固定引导语句，略去嵌入的迁移和演示脚本。
   - [词法扫描](../../tools/archmap/sql_reads.go)识别 `FROM`、`JOIN`、`DELETE ... USING`、括号连接、逗号分隔的来源、`ONLY`、`LATERAL`、`TABLE` 和 `COPY ... TO` 的源表，排除删除目标。运行时命令仍受原有白名单约束。扫描不解析名称作用域，与真实表同名的公用表表达式（CTE）可能误报。
   - 读取视图时，沿嵌套视图和视图调用的函数展开到底表，按底表归属记录，便于核对 `security_invoker` 视图所需的读权限。单服务视图也参与展开。运行时 SQL 直接调用的函数和写入触发的触发器不在此处展开。
-  - **授权 SQL 采用保守报错规则。** 调用处保留谓词占位并从执行点回溯 `authzsql` 常量。[模板检查](../../tools/archguard/service_authz.go)单独扫描包内字符串字面量，排除仅用于错误、panic 和日志的诊断文本。对字符串返回值和 `Value.text`，还会按顺序还原 `+`、`+=`、命名返回值、本包辅助函数、`fmt.Sprintf` 的字符串替换和使用字面量切片及常量分隔符的 `strings.Join`。无法确定片段位置、表名或表名的一部分时，报 `dynamic SQL relation cannot be ruled out`。请把表名写全，动态值放在可识别的表达式位置。若需在几张表中选择，按分支返回各自完整的静态 SQL。
+  - 调用处保留谓词占位并从执行点回溯 `authzsql` 常量。包内另行检查每个字符串字面量、字符串 `+`、赋值和追加的右侧、函数及闭包的返回值，即使片段随后被覆盖或从未执行。若需在几张表中选择，按分支返回各自完整的静态 SQL。
   - 授权包 `authzread`、`authzsql` 和任务积压查询 `backlog` 各自列出。涉及 `per_service_infra` 的跨归属读取也保留，统计业务服务之间的读取时排除上述共享来源和基础设施表。
   - 运行时与迁移的服务读取统一支持 `表`、`schema.表` 和 `数据库.schema.表`。任意数据库名和 schema 均按末段匹配，双引号内的点保留。扫描不解析当前数据库或搜索路径，异库、异 schema 的同名表可能多报。写入归属检查仍按原有限定名规则执行。
 - **二进制依赖**从每个已部署入口沿 `go list` 的生产导入关系递归遍历，只统计其他服务在 `internal/data` 下的实现包和查询包。`biz` 和 `service` 层的跨服务导入不在这项门禁范围内。共享设施、授权包、事务协作接口和测试依赖不计入。`internal/data` 根包组装多个领域，因而一个入口可能带入全部其他服务的数据包。

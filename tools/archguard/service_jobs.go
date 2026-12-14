@@ -15,41 +15,52 @@ import (
 )
 
 type serviceJobTypes struct {
-	runner, leases string
-	queue, key     types.Type
+	runner, leases, files string
+	queue, key, task      types.Type
 }
 
 // Definitions change the named type and Go conversions can also change
 // struct tags. Compare layouts from the same packages.Load call.
-func jobLayout(t types.Type) types.Type {
+func sameJobLayout(t, layout types.Type) bool {
+	if layout == nil {
+		return false
+	}
 	if ptr, ok := t.Underlying().(*types.Pointer); ok {
 		t = ptr.Elem()
 	}
-	return t.Underlying()
+	return types.IdenticalIgnoreTags(t.Underlying(), layout.Underlying())
 }
 
 func (jobs serviceJobTypes) field(t types.Type) string {
-	layout := jobLayout(t)
 	switch {
-	case jobs.queue != nil && types.IdenticalIgnoreTags(layout, jobs.queue):
+	case sameJobLayout(t, jobs.queue):
 		return "Name"
-	case jobs.key != nil && types.IdenticalIgnoreTags(layout, jobs.key):
+	case sameJobLayout(t, jobs.key):
 		return "Queue"
 	}
 	return ""
 }
 
+func (jobs serviceJobTypes) isJobPointer(t types.Type) bool {
+	_, pointer := t.Underlying().(*types.Pointer)
+	return pointer && (jobs.field(t) != "" || sameJobLayout(t, jobs.task))
+}
+
 func checkServiceJobs(root, module string, loaded []*packages.Package, jobs map[string]string) error {
-	kinds := serviceJobTypes{runner: module + "/pkg/jobrunner", leases: module + "/internal/data/jobs"}
+	kinds := serviceJobTypes{runner: module + "/pkg/jobrunner", leases: module + "/internal/data/jobs", files: module + "/internal/data/files"}
 	for _, pkg := range loaded {
 		switch pkg.PkgPath {
 		case kinds.runner:
 			if obj := pkg.Types.Scope().Lookup("Queue"); obj != nil {
-				kinds.queue = obj.Type().Underlying()
+				kinds.queue = obj.Type()
 			}
 		case kinds.leases:
 			if obj := pkg.Types.Scope().Lookup("Key"); obj != nil {
-				kinds.key = obj.Type().Underlying()
+				kinds.key = obj.Type()
+			}
+		case kinds.files:
+			if obj := pkg.Types.Scope().Lookup("task"); obj != nil {
+				kinds.task = obj.Type()
 			}
 		}
 	}
@@ -161,16 +172,11 @@ func serviceJobRanges(pkg *packages.Package, file *ast.File, kinds serviceJobTyp
 	return ranges, nil
 }
 
-// Every link must have a checked layout and lead to a checked literal or
-// the predeclared nil. Unknown parameters and mutable locals cannot prove this.
+// Every value conversion must have a checked layout and lead to a checked
+// literal. Unknown parameters and mutable locals cannot prove this.
 func (jobs serviceJobTypes) knownSource(expr ast.Expr, field string, locals sqlExpressions) bool {
 	for {
 		expr = ast.Unparen(expr)
-		if id, ok := expr.(*ast.Ident); ok {
-			if _, nilValue := locals.info.Uses[id].(*types.Nil); nilValue {
-				return true
-			}
-		}
 		if jobs.field(locals.info.TypeOf(expr)) != field {
 			return false
 		}
@@ -182,11 +188,6 @@ func (jobs serviceJobTypes) knownSource(expr ast.Expr, field string, locals sqlE
 				return false
 			}
 			expr = e.Args[0]
-		case *ast.UnaryExpr:
-			if e.Op != token.AND {
-				return false
-			}
-			expr = e.X
 		case *ast.Ident:
 			v, ok := locals.info.Uses[e].(*types.Var)
 			if !ok || locals.values[v] == nil {
@@ -216,6 +217,16 @@ func collectServiceJobs(root string, pkg *packages.Package, file *ast.File, kind
 		case *ast.CallExpr:
 			if !info.Types[node.Fun].IsType() || len(node.Args) != 1 {
 				return true
+			}
+			// A pointer conversion can alias mutable storage even when the
+			// initializer is known. Untyped nil has no storage to alias.
+			arg := info.Types[node.Args[0]]
+			if arg.IsNil() {
+				return true
+			}
+			if kinds.isJobPointer(arg.Type) || kinds.isJobPointer(info.TypeOf(node)) {
+				err = fmt.Errorf("%s: pointer conversion to or from a jobrunner.Queue, jobs.Key or files.task layout is forbidden", sqlCallLocation(root, pkg, node))
+				return false
 			}
 			field := kinds.field(info.TypeOf(node))
 			if field == "" {
@@ -281,8 +292,8 @@ func collectServiceJobs(root string, pkg *packages.Package, file *ast.File, kind
 				values = names
 			}
 		}
-		if lease && pkg.PkgPath == strings.TrimSuffix(kinds.leases, "/jobs")+"/files" && fileJobKey(info, stack, name) {
-			err = collectFileQueues(pkg, found)
+		if lease && pkg.PkgPath == kinds.files && fileJobKey(info, stack, name, kinds.task) {
+			err = collectFileQueues(pkg, kinds.task, found)
 			return err == nil
 		}
 		for _, expr := range values {
@@ -306,9 +317,9 @@ func collectServiceJobs(root string, pkg *packages.Package, file *ast.File, kind
 	return err
 }
 
-func fileJobKey(info *types.Info, stack []ast.Node, expr ast.Expr) bool {
+func fileJobKey(info *types.Info, stack []ast.Node, expr ast.Expr, task types.Type) bool {
 	name, ok := ast.Unparen(expr).(*ast.SelectorExpr)
-	if !ok || name.Sel.Name != "queue" || namedType(info.TypeOf(name.X)) != "task" {
+	if !ok || name.Sel.Name != "queue" || !sameJobLayout(info.TypeOf(name.X), task) {
 		return false
 	}
 	for _, parent := range slices.Backward(stack) {
@@ -316,8 +327,12 @@ func fileJobKey(info *types.Info, stack []ast.Node, expr ast.Expr) bool {
 		if !ok {
 			continue
 		}
+		// Layout equivalence extends the mutation checks, not the exception
+		// for the method that consumes the worker's candidate scan.
+		method := info.Defs[fn.Name].(*types.Func)
+		jobKey, _, _ := types.LookupFieldOrMethod(task, true, method.Pkg(), "jobKey")
 		id, ok := ast.Unparen(name.X).(*ast.Ident)
-		return ok && fn.Name.Name == "jobKey" && info.Uses[id] == info.Defs[fn.Name].(*types.Func).Signature().Recv()
+		return ok && method == jobKey && info.Uses[id] == method.Signature().Recv()
 	}
 	return false
 }
@@ -325,16 +340,15 @@ func fileJobKey(info *types.Info, stack []ast.Node, expr ast.Expr) bool {
 // task.queue comes from the fifth column of the worker's candidate query.
 // Accept only direct scans and the current literal CASE shape. Reassignments,
 // address escapes and a change in projection require explicit review.
-func collectFileQueues(pkg *packages.Package, found map[string]string) error {
+func collectFileQueues(pkg *packages.Package, task types.Type, found map[string]string) error {
 	info := pkg.TypesInfo
-	task := pkg.Types.Scope().Lookup("task").Type().Underlying()
 	isQueue := func(expr ast.Expr) bool {
 		field, ok := ast.Unparen(expr).(*ast.SelectorExpr)
 		if !ok || field.Sel.Name != "queue" {
 			return false
 		}
 		sel := info.Selections[field]
-		return sel != nil && sel.Kind() == types.FieldVal && types.Identical(jobLayout(jobFieldOwner(sel)), task)
+		return sel != nil && sel.Kind() == types.FieldVal && sameJobLayout(jobFieldOwner(sel), task)
 	}
 	unresolved := func(node ast.Node, query ast.Expr, reason string) error {
 		// For a bad receiver or an escape there is no verified SQL argument.
@@ -372,7 +386,7 @@ func collectFileQueues(pkg *packages.Package, found map[string]string) error {
 					continue
 				}
 			case *ast.CompositeLit:
-				if !types.Identical(jobLayout(info.TypeOf(n)), task) || len(n.Elts) == 0 {
+				if !sameJobLayout(info.TypeOf(n), task) || len(n.Elts) == 0 {
 					continue
 				}
 			case *ast.UnaryExpr:
