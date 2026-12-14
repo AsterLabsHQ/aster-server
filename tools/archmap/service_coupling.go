@@ -58,7 +58,10 @@ type serviceForeignKey struct {
 	FromColumns []string `yaml:"from_columns,flow"`
 	ToService   string   `yaml:"to_service"`
 	ToTable     string   `yaml:"to_table"`
+	ToColumns   []string `yaml:"to_columns,flow"`
 	OnDelete    string   `yaml:"on_delete"`
+	DeleteSets  []string `yaml:"delete_sets,flow,omitempty"`
+	OnUpdate    string   `yaml:"on_update"`
 }
 
 type serviceReader struct {
@@ -73,7 +76,11 @@ func (c *ServiceCoupling) AddForeignKeys(keys []SQLForeignKey, tables map[string
 		if from == to {
 			continue
 		}
-		fk := serviceForeignKey{from, key.Table, key.Columns, to, key.Referenced, key.OnDelete}
+		fk := serviceForeignKey{
+			FromService: from, FromTable: key.Table, FromColumns: key.Columns,
+			ToService: to, ToTable: key.Referenced, ToColumns: key.ReferencedColumns,
+			OnDelete: key.OnDelete, DeleteSets: key.DeleteSets, OnUpdate: key.OnUpdate,
+		}
 		if from == PerServiceInfra || to == PerServiceInfra {
 			c.InfraForeignKeys = append(c.InfraForeignKeys, fk)
 		} else {
@@ -122,8 +129,13 @@ func (c ServiceCoupling) edges() []string {
 	var edges []string
 	for _, keys := range [][]serviceForeignKey{c.ForeignKeys, c.InfraForeignKeys} {
 		for _, fk := range keys {
-			edges = append(edges, fmt.Sprintf("foreign key %s.%s(%s) -> %s.%s ON DELETE %s",
-				fk.FromService, fk.FromTable, strings.Join(fk.FromColumns, ", "), fk.ToService, fk.ToTable, fk.OnDelete))
+			onDelete := fk.OnDelete
+			if len(fk.DeleteSets) > 0 {
+				onDelete += " (" + strings.Join(fk.DeleteSets, ", ") + ")"
+			}
+			edges = append(edges, fmt.Sprintf("foreign key %s.%s(%s) -> %s.%s(%s) ON DELETE %s ON UPDATE %s",
+				fk.FromService, fk.FromTable, strings.Join(fk.FromColumns, ", "), fk.ToService, fk.ToTable,
+				strings.Join(fk.ToColumns, ", "), onDelete, fk.OnUpdate))
 		}
 	}
 	for path, reader := range c.SQLReads {

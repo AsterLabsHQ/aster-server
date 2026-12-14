@@ -47,26 +47,33 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 ## 服务边界与耦合基线
 
-[服务边界登记](service-boundaries.yaml)按一服务一库的目标维护。已部署服务登记可执行入口，计划中的服务登记当前承载接口的服务。文件上传和下载入口在 `workitem`，文件与媒体表从 `platform` 逐表划给 `asset`。跨空间和导入导出仍归 `workitem`，列为候选服务。网关不持有业务表。
+[服务边界登记](service-boundaries.yaml)按一服务一库的目标维护。已部署服务登记可执行入口。计划中的服务通过 `split_from` 指定当前承载接口的已部署服务，并至少拥有一个领域、一张表或一项任务。文件上传和下载入口在 `workitem`，文件与媒体表从 `platform` 逐表划给 `asset`。跨空间和导入导出仍归 `workitem`，列为候选服务。网关不持有业务表。
 
 `TestServiceBoundaries` 从工作树重新解析[应用表及写入领域](table-ownership.yaml)。业务表按领域归属，`platform` 和 `eventkit` 逐表登记，迁移账本不计入应用表。`space_event_outbox` 只服务于 `space_audit_events`，归 `project`。同一张表不能登记两个业务归属。以下两个逐表标记可覆盖领域归属，基线均按基础设施统计。
 
 - `per_service_infra` 由各服务在自己的库中维护。`idempotency_keys` 是本地收据表，计划服务创建工时时，收据与工时、发件箱同事务提交。
 - `retiring` 随登记中注明的阶段退役，不进入服务模板。`event_projection_counts` 只供 `project-events` 的 `scope-activity-v1` 计数投影使用，计划在 B4 一起退役。
 
-`jobs` 登记调度方。业务写入方不同时，可在 `job_writers` 按任务名补充说明，门禁只校验写入方服务名。`cross_project_node_start` 由 `planning` 调度，`workflow_upgrade` 由 `project` 调度，节点启动和实例迁移都由 `workitem` 写入。
+`jobs` 登记调度方。`job_writers` 只能补充 `jobs` 中已有的任务，写入方必须是已登记且与调度方不同的服务。`cross_project_node_start` 由 `planning` 调度，`workflow_upgrade` 由 `project` 调度，节点启动和实例迁移都由 `workitem` 写入。
 
-任务检查从生产包收集 [jobrunner](../../pkg/jobrunner) 的 `Queue` 字面量、`Periodic` 调用和[租约键](../../internal/data/jobs/store.go)的 `jobs.Key.Queue`，合并去重后核对漏登和多登。支持编译期常量和遍历字符串字面量列表构造的队列。`agent_run` 直接通过租约认领。文件任务从 SQL 取得的租约名和自动化任务通过参数传入的租约名，按 jobrunner 构造处核对，不反推动态值。除此两处外，无法静态确定的任务名或租约名都会报错。
+任务检查从生产包收集 [jobrunner](../../pkg/jobrunner) 的 `Queue` 字面量、`Periodic` 调用和[租约键](../../internal/data/jobs/store.go)的 `jobs.Key.Queue`，合并去重后核对漏登和多登。检查按 Go 类型识别别名和嵌入字段，拒绝在构造后给名称字段赋值或取其地址。名称可用编译期常量，也可取自遍历常量字符串列表的循环变量。`agent_run` 直接通过租约认领。
 
-[耦合基线](service-coupling.yaml)由 [archmap](../../cmd/archmap/main.go) 生成，按目标服务计算，包含以下四类关系。
+门禁逐个检查 `scanAutomationJob` 调用的第三个实参，间接调用或无法静态确定租约名时报错。[文件任务](../../internal/data/files/worker.go)的 `jobKey` 使用 `task.queue`。门禁核对候选查询第五列与 `Scan` 参数的位置，提取 `q.queue` 的 `CASE` 各分支返回的常量，逐个核对登记。检查只识别当前查询和赋值形式，改变取值方式时需同步更新[检查](../../tools/archguard/service_jobs.go)和[夹具](../../tools/archguard/service_jobs_test.go)。
 
-- **外键**按约束记录来源表、列、引用表、删除动作和两端服务。仅一端属于基础设施的单列在 `infra_foreign_keys`，两端同属基础设施或同一服务的略去。
-- **SQL 读取**按生产包和应用表去重。沿用写归属检查的执行点和表达式解析，按 PostgreSQL 词法提取 `FROM`、`JOIN`、`USING`、逗号分隔的表来源和 `COPY ... TO` 的源表，排除删除目标。授权谓词在调用处保留占位，另从 `authzsql` 的常量和模板提取表名。与表同名的公用表表达式可能多计。计入 Go 中的固定引导语句，略去嵌入的迁移和演示脚本，不展开视图、数据库函数和触发器内部的间接读取。授权包 `authzread`、`authzsql` 和任务积压查询 `backlog` 各自列出。涉及 `per_service_infra` 的读取也保留，统计业务服务之间的读取时排除上述共享来源和基础设施表。
-- **二进制依赖**从每个已部署入口沿 `go list` 的生产导入关系递归查找其他服务的数据实现和查询包。`internal/data` 根包组装多个领域，因而一个入口可能带入全部其他服务的数据包。共享设施、授权包、事务协作接口和测试依赖不计入。包归属按[数据包路径](../../tools/archguard/service_boundaries.go)对应领域，度量、全景和甘特图查询归 `insights`，工作项查询归 `workitem`。
+[耦合基线](service-coupling.yaml)由 [archmap](../../cmd/archmap/main.go) 生成，按目标服务计算，包含以下四类关系。此基线的生产包清单与类型检查固定使用 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`。独立的 `CheckArchitecture` 仍按当前构建目标检查。
+
+- **外键**按约束记录两端服务、来源表与列、引用表与列、删除及更新动作。部分列执行 `SET NULL` 时，`delete_sets` 记录目标列。仅一端属于基础设施的单列在 `infra_foreign_keys`，两端同属基础设施或同一服务的略去。
+- **SQL 读取**按生产包和其他服务的应用表去重。沿用写归属检查的执行点和表达式解析，计入 Go 中的固定引导语句，略去嵌入的迁移和演示脚本。
+  - [词法扫描](../../tools/archmap/sql_reads.go)识别 `FROM`、`JOIN`、`DELETE ... USING`、括号连接、逗号分隔的来源、`ONLY`、`LATERAL`、`TABLE` 和 `COPY ... TO` 的源表，排除删除目标。运行时命令仍受原有白名单约束。扫描不解析名称作用域，与真实表同名的公用表表达式（CTE）可能误报。
+  - 读取视图时，沿嵌套视图和视图调用的函数展开到底表，按底表归属记录，便于核对 `security_invoker` 视图所需的读权限。单服务视图也参与展开。运行时 SQL 直接调用的函数和写入触发的触发器不在此处展开。
+  - 授权谓词在调用处保留占位，另从 `authzsql` 的常量和模板提取表名，检测到表名位置有动态占位或拼接时报错。授权包 `authzread`、`authzsql` 和任务积压查询 `backlog` 各自列出。涉及 `per_service_infra` 的跨归属读取也保留，统计业务服务之间的读取时排除上述共享来源和基础设施表。
+- **二进制依赖**从每个已部署入口沿 `go list` 的生产导入关系递归遍历，只统计其他服务在 `internal/data` 下的实现包和查询包。`biz` 和 `service` 层的跨服务导入不在这项门禁范围内。共享设施、授权包、事务协作接口和测试依赖不计入。`internal/data` 根包组装多个领域，因而一个入口可能带入全部其他服务的数据包。
+  - 新增数据子包须能按[数据包路径](../../tools/archguard/service_boundaries.go)确定归属，共享包和 `tx/*` 接口包须显式列明。未分类的包即使没有 SQL 或未被入口引用也会报错。`tx/configmodel` 归 `workitem`，度量、全景和甘特图查询归 `insights`，工作项查询归 `workitem`。
 - **同事务协作者与数据库对象**记录本地事务拆分前需要核对的装配和隐式依赖。静态引用只能说明存在协作路径，实际写入与事务范围仍需对照用例确认。
-  - [同事务协作者](../../tools/archguard/service_collaborators.go)记在 `transaction_collaborators`。`assemblies` 用 `go/types` 从 `internal/data` 根包函数的返回类型或返回表达式确定所属服务。按函数体中引用的数据实现、查询包、`tx/<领域>` 接口和实际使用的变量类型归集其他服务。展开同一服务的组装函数，遇到其他服务的构造函数只记该服务。保留函数名供定位，统计时按所属服务和协作服务组成的有向对去重。
+  - [同事务协作者](../../tools/archguard/service_collaborators.go)记在 `transaction_collaborators`。`assemblies` 用 `go/types` 从 `internal/data` 根包函数的返回类型或返回表达式确定所属服务。按函数体中引用的数据实现、查询包、`tx/<领域>` 接口和实际使用的变量类型归集其他服务。递归展开同一服务及无明确归属的本地辅助函数，遇到其他服务的构造函数只记该服务。
+  - 根包在包级声明中用 `wire.Bind(new(I), new(*T))` 绑定跨服务接口时，按接口所在服务（消费方）指向具体类型所在服务（实现方）记录。两端均须能归属到单一服务才计入协作边。`biz/workflow` 和 `biz/eventbus` 是共享接口，其他无法分类的业务端口会报错。每个绑定在 `assemblies` 中用绑定表达式作函数名。例如 [SpacePermissionGroupMutations 绑定](../../internal/data/data.go)记为 `project → identity`。门禁按服务对汇总并列出新增的函数和绑定。
   - 无法确定唯一归属的多服务函数及共享组装包单列在 `composition`，例如 `NewDeliveryQueues` 和 `internal/data/projectevents`。`direct_imports` 按生产包路径对记录领域实现之间的跨服务直接导入，排除查询包和事务接口。`files`、`filestore`、`media` 归 `asset`，`webhook` 归 `openplatform`。
-  - [数据库对象](../../tools/archmap/service_objects.go)记在 `database_objects`。复用表写入归属清单的 SQL 解析，沿视图引用和函数调用展开读写表，同名重载合并。触发器按执行函数分组，合并挂载表及函数读写表。只列涉及至少两个业务服务的对象，基础设施表保留在表清单中，不计入服务数。
+  - [数据库对象](../../tools/archmap/service_objects.go)记在 `database_objects`。服务基线对视图和函数使用与运行时读取相同的词法扫描，沿视图引用和函数调用展开读写表，同名重载合并。表写入归属清单保留原有读表口径。触发器按执行函数分组，合并挂载表及函数读写表。只列涉及至少两个业务服务的对象，基础设施表保留在表清单中，不计入服务数。
 
 评审按**只减不增**执行。减少耦合时重新生成清单，随改动一起提交。新增关系即使被其他删减抵消，门禁仍逐项报告。确需增加时，在 PR 中逐项说明原因和后续消除办法，经评审确认后更新基线。不要手改生成文件。
 

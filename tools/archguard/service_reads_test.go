@@ -2,6 +2,7 @@ package archguard
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/tools/archmap"
@@ -32,6 +33,7 @@ import (
 )
 const unused = "SELECT id FROM users"
 func query(db *sql.DB) *sql.Row {
+	db.QueryRow("SELECT member_id FROM public.space_effective_members")
 	stmt := "WITH candidates AS (SELECT id FROM public.projects) SELECT id FROM candidates WHERE " + authzsql.RowVisible()
 	return db.QueryRow(stmt)
 }
@@ -44,17 +46,49 @@ func query(db *sql.DB) *sql.Row {
 	inventory := archmap.SQLInventory{Tables: []archmap.SQLTable{
 		{Name: "tenant_members", Owner: "identity"},
 		{Name: "users", Owner: "identity"}, {Name: "projects", Owner: "definition"},
-	}}
-	reads, err := serviceReads(t.Context(), root, module, managed, inventory)
+	}, Views: []archmap.SQLView{
+		{Name: "space_effective_members", Reads: []string{"active_spaces"}, Calls: []string{"visible"}},
+		{Name: "active_spaces", Reads: []string{"tenant_members"}},
+	}, Functions: []archmap.SQLFunction{{Name: "visible", Reads: []string{"users"}}}}
+	_, listed, err := listPackagesFor(t.Context(), root, serviceTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadProduction(t.Context(), root, listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads, err := serviceReads(root, module, managed, loaded, inventory)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]map[string]bool{
 		"internal/data/schema":         {"tenant_members": true},
 		"internal/data/authzsql":       {"users": true},
-		"internal/data/query/workitem": {"projects": true},
+		"internal/data/query/workitem": {"projects": true, "tenant_members": true, "users": true},
 	}
 	if !reflect.DeepEqual(reads, want) {
 		t.Fatalf("service reads = %v, want %v", reads, want)
+	}
+}
+
+func TestAuthzRejectsDynamicRelations(t *testing.T) {
+	root := t.TempDir()
+	writePackageFixture(t, root, "go.mod", "module github.com/AsterLabsHQ/aster-server\n\ngo 1.26\n")
+	writePackageFixture(t, root, "internal/data/authzsql/predicate.go", `package authzsql
+import "fmt"
+func formatted(tbl string) string { return fmt.Sprintf("SELECT 1 FROM %s", tbl) }
+func concat(tbl string) string { return "SELECT 1 FROM public.tenant_" + tbl }
+func join(tbl string) string { return "SELECT 1 FROM users JOIN " + tbl + " USING (id)" }
+`)
+	loaded, err := loadProduction(t.Context(), root, []listedPackage{{ImportPath: authzSQLImport}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = serviceReads(root, "", []ManagedPackage{{ImportPath: authzSQLImport}}, loaded, archmap.SQLInventory{})
+	for _, line := range []string{"3", "4", "5"} {
+		if err == nil || !strings.Contains(err.Error(), "predicate.go:"+line+": authzsql template: dynamic SQL relation") {
+			t.Fatalf("expected dynamic relation at line %s, got %v", line, err)
+		}
 	}
 }

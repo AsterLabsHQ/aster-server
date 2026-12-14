@@ -133,12 +133,128 @@ func TestServiceInfrastructureAndJobWriters(t *testing.T) {
 		t.Fatalf("expected both tables to count as infrastructure, got %v, %v", owners, err)
 	}
 	packages := []listedPackage{{Name: "main", ImportPath: "example.com/fixture/cmd/workitem"}}
+	if err := b.checkEntries("example.com/fixture", packages); err == nil || !strings.Contains(err.Error(), "unregistered job") {
+		t.Fatalf("expected orphan writer error, got %v", err)
+	}
+	b.Jobs = map[string]string{"upgrade": "workitem"}
+	if err := b.checkEntries("example.com/fixture", packages); err == nil || !strings.Contains(err.Error(), "differ from scheduler") {
+		t.Fatalf("expected redundant writer error, got %v", err)
+	}
+	b.Services["automation"] = serviceEntry{Status: "planned", SplitFrom: "workitem"}
+	b.Jobs["upgrade"] = "automation"
 	if err := b.checkEntries("example.com/fixture", packages); err != nil {
 		t.Fatal(err)
 	}
 	b.JobWriters["upgrade"] = retiring
 	if err := b.checkEntries("example.com/fixture", packages); err == nil || !strings.Contains(err.Error(), "unknown writer service") {
 		t.Fatalf("expected invalid writer service, got %v", err)
+	}
+}
+
+func TestServiceEntryRejections(t *testing.T) {
+	const module = "example.com/fixture"
+	pkgs := []listedPackage{{Name: "main", ImportPath: module + "/cmd/project"}}
+	for _, tc := range []struct {
+		name string
+		edit func(*serviceBoundaries)
+		want string
+	}{
+		{"unregistered executable", func(b *serviceBoundaries) { delete(b.Services, "project") }, "unregistered deployed service entry cmd/project"},
+		{"empty plan", func(b *serviceBoundaries) {
+			b.Services["ghost"] = serviceEntry{Status: "planned", SplitFrom: "project"}
+		}, "must own a domain, table or job"},
+		{"candidate becomes service", func(b *serviceBoundaries) {
+			b.Domains["project"] = "project"
+			b.Candidates["project"] = "project"
+		}, "candidate project"},
+		{"wrong candidate target", func(b *serviceBoundaries) { b.Candidates["definition"] = "identity" }, "candidate definition"},
+		{"unknown scheduler", func(b *serviceBoundaries) { b.Jobs["sync"] = "missing" }, "job sync names unknown service"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := serviceBoundaries{
+				Services:   map[string]serviceEntry{"project": {Status: "deployed", Entry: "cmd/project"}},
+				Domains:    map[string]string{"definition": "project"},
+				Candidates: map[string]string{}, Jobs: map[string]string{},
+			}
+			if err := b.checkEntries(module, pkgs); err != nil {
+				t.Fatal(err)
+			}
+			tc.edit(&b)
+			if err := b.checkEntries(module, pkgs); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %s", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestServiceDataPackages(t *testing.T) {
+	b := serviceBoundaries{Domains: map[string]string{"workitem": "workitem", "definition": "project", "identity": "identity"}}
+	for path, want := range map[string]string{
+		"tx/configmodel": "workitem", "tx/definition": "project", "query/workitem": "workitem",
+		"db": archmap.PerServiceInfra, "projectevents": archmap.PerServiceInfra,
+	} {
+		if got, err := b.dataService("internal/data/" + path); err != nil || got != want {
+			t.Errorf("%s: got %q, %v, want %q", path, got, err, want)
+		}
+	}
+	for _, path := range []string{"query/roadmap", "tx/unknown", "tx/identity", "db/unknown", "workitem/unknown"} {
+		pkgs := []listedPackage{{ImportPath: "fixture/internal/data/" + path}}
+		if err := b.checkEntries("fixture", pkgs); err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("expected registration error for %s, got %v", path, err)
+		}
+	}
+}
+
+func TestServiceBuildTarget(t *testing.T) {
+	t.Setenv("GOOS", "windows")
+	t.Setenv("GOARCH", "arm64")
+	t.Setenv("CGO_ENABLED", "1")
+	root := t.TempDir()
+	writePackageFixture(t, root, "go.mod", "module example.com/build\n\ngo 1.26\n")
+	writePackageFixture(t, root, "target_linux_amd64.go", "//go:build !cgo\n\npackage linux\nconst OnLinux = true\n")
+	writePackageFixture(t, root, "target_windows.go", "package windows\n")
+	_, host, err := listPackages(t.Context(), root)
+	if err != nil || len(host) != 1 || host[0].Name != "windows" {
+		t.Fatalf("architecture target = %v, %v", host, err)
+	}
+	_, listed, err := listPackagesFor(t.Context(), root, serviceTarget)
+	if err != nil || len(listed) != 1 || listed[0].Name != "linux" {
+		t.Fatalf("service target = %v, %v", listed, err)
+	}
+	loaded, err := loadProduction(t.Context(), root, listed)
+	if err != nil || len(loaded) != 1 || loaded[0].Types.Scope().Lookup("OnLinux") == nil {
+		t.Fatalf("typed service target = %v, %v", loaded, err)
+	}
+}
+
+func TestServiceForeignKeyActions(t *testing.T) {
+	key := archmap.SQLForeignKey{
+		Table: "records", Columns: []string{"tenant", "actor"}, Referenced: "users",
+		ReferencedColumns: []string{"tenant", "id"}, OnDelete: "set null", DeleteSets: []string{"actor"}, OnUpdate: "no action",
+	}
+	generate := func(fk archmap.SQLForeignKey) []byte {
+		t.Helper()
+		report := archmap.ServiceCoupling{Version: 1}
+		report.AddForeignKeys([]archmap.SQLForeignKey{fk}, map[string]string{"records": "workitem", "users": "identity"})
+		var buf bytes.Buffer
+		if err := report.Write(&buf); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	for _, tc := range []struct {
+		change func(*archmap.SQLForeignKey)
+		want   string
+	}{
+		{func(k *archmap.SQLForeignKey) { k.OnUpdate = "cascade" }, "ON UPDATE cascade"},
+		{func(k *archmap.SQLForeignKey) { k.ReferencedColumns = []string{"tenant", "alias"} }, "identity.users(tenant, alias)"},
+		{func(k *archmap.SQLForeignKey) { k.DeleteSets = []string{"tenant"} }, "ON DELETE set null (tenant)"},
+	} {
+		changed := key
+		tc.change(&changed)
+		if err := archmap.CheckServiceCoupling(generate(key), generate(changed)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("got %v, want %s", err, tc.want)
+		}
 	}
 }
 

@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-func inspectSQLFunction(definition sqlDefinition, owner string, relations, routines map[string]bool) (SQLFunction, error) {
+func inspectSQLFunction(definition sqlDefinition, owner string, relations, routines map[string]bool, reads sqlReadScanner) (SQLFunction, error) {
 	tokens := definition.tokens
 	bodyStart := sqlGroupEnd(tokens, definition.start)
 	source := definition.location(tokens[0].line)
@@ -40,7 +40,7 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 		return SQLFunction{}, fmt.Errorf("%s: unresolved body or language of %s", source, definition.name)
 	}
 	routine.Writes = sqlWrites(body)
-	routine.Reads = sqlReads(body, relations)
+	routine.Reads = reads(body, relations)
 	routine.Calls = sqlRoutineCalls(body, routines)
 	for index, token := range body {
 		if sqlIs(body, index, "new", ".") && sqlIs(body, index+3, ":", "=") || sqlIs(body, index, "into", "new", ".") {
@@ -49,7 +49,7 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 		if !token.is("execute") {
 			continue
 		}
-		dynamic, writes, err := inspectDynamicSQL(definition.file, body, index, relations, routines)
+		dynamic, writes, err := inspectDynamicSQL(definition.file, body, index, relations, routines, reads)
 		if err != nil {
 			return SQLFunction{}, fmt.Errorf("%s: %w", definition.name, err)
 		}
@@ -68,7 +68,7 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 	return routine, nil
 }
 
-func inspectDynamicSQL(path string, body []sqlToken, index int, relations, routines map[string]bool) (SQLDynamic, []SQLWrite, error) {
+func inspectDynamicSQL(path string, body []sqlToken, index int, relations, routines map[string]bool, reads sqlReadScanner) (SQLDynamic, []SQLWrite, error) {
 	templateIndex := index + 1
 	if sqlIs(body, templateIndex, "format", "(") {
 		templateIndex += 2
@@ -84,7 +84,7 @@ func inspectDynamicSQL(path string, body []sqlToken, index int, relations, routi
 	}
 	entry := SQLDynamic{
 		Line: line, Template: strings.Join(strings.Fields(template.value), " "),
-		Reads: sqlReads(tokens, relations), Calls: sqlRoutineCalls(tokens, routines),
+		Reads: reads(tokens, relations), Calls: sqlRoutineCalls(tokens, routines),
 	}
 	writes := sqlWrites(tokens)
 	for writeIndex := range writes {

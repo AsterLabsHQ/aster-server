@@ -179,14 +179,17 @@ func CheckArchitecture(ctx context.Context, root string) error {
 }
 
 func listPackages(ctx context.Context, root string) (string, []listedPackage, error) {
+	return listPackagesFor(ctx, root, nil)
+}
+
+func listPackagesFor(ctx context.Context, root string, target []string) (string, []listedPackage, error) {
 	if err := rejectNestedGoModules(root); err != nil {
 		return "", nil, err
 	}
 	fields := "Name,Dir,ImportPath,Imports,TestImports,XTestImports,Module"
 	command := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-json="+fields, "./...")
 	command.Dir = root
-	// Evaluate the current Go target without an ambient workspace or custom GOFLAGS.
-	command.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=")
+	command.Env = append(append(os.Environ(), "GOWORK=off", "GOFLAGS="), target...)
 	output, err := command.Output()
 	if err != nil {
 		var failed *exec.ExitError

@@ -1,7 +1,9 @@
 package archguard
 
 import (
+	"bytes"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/tools/archmap"
@@ -26,7 +28,7 @@ func (*Service) Write() {}
 func Writer() {}
 `)
 	}
-	writePackageFixture(t, root, "internal/data/events/data.go", `package events
+	writePackageFixture(t, root, "internal/data/projectevents/data.go", `package projectevents
 import (
 	_ "example.com/fixture/internal/data/review"
 	_ "example.com/fixture/internal/data/tx/automation"
@@ -59,34 +61,58 @@ func abstractPair() (any, error) {
 func queues(p *plans.Service, n *notes.Service) []func() {
 	return []func(){p.Write, n.Write}
 }
+// Inter-service traversal ends at the planning constructor.
+func newPlan() *plans.Service {
+	notes.Writer()
+	return nil
+}
+func usesPlan() *items.Service {
+	_ = newPlan()
+	return nil
+}
+// A closure's return type must not give the enclosing helper an owner.
+func events() func() *notes.Service {
+	return func() *notes.Service {
+		auto.Writer()
+		return &notes.Service{}
+	}
+}
+func usesEvents() *items.Service {
+	_ = events()
+	return nil
+}
+func init() { auto.Writer(); plans.Writer() }
+func init() { auto.Writer(); notes.Writer() }
 `)
 	writePackageFixture(t, root, "internal/data/data_test.go", `package data
 import a "example.com/fixture/internal/data/notification"
 func testOnly() *alias { a.Writer(); return nil }
 `)
-	_, listed, err := listPackages(t.Context(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
 	b := serviceBoundaries{
 		Services: map[string]serviceEntry{"workitem": {}, "planning": {}, "automation": {}, "asset": {}, "notification": {}},
 		Domains:  map[string]string{"workitem": "workitem", "review": "workitem", "planning": "planning", "automation": "automation", "notification": "notification"},
 		Tables:   map[string]string{"file_objects": "asset"},
 	}
-	got, err := b.transactionCollaborators(t.Context(), root, module, listed)
+	got, err := fixtureCollaborators(t, root, b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := archmap.TransactionCollaborators{
 		Assemblies: []archmap.ServiceAssembly{
+			{Function: "newPlan", Owner: "planning", Collaborators: []string{"notification"}},
 			{Function: "abstract", Owner: "workitem", Collaborators: []string{"notification"}},
 			{Function: "abstractPair", Owner: "workitem", Collaborators: []string{"automation", "planning"}},
 			{Function: "compose", Owner: "workitem", Collaborators: []string{"automation", "planning"}},
 			{Function: "helper", Owner: "workitem", Collaborators: []string{"automation"}},
+			{Function: "usesEvents", Owner: "workitem", Collaborators: []string{"automation", "notification"}},
+			{Function: "usesPlan", Owner: "workitem", Collaborators: []string{"planning"}},
 		},
 		Composition: []archmap.ServiceComposition{
+			{Function: "events", Services: []string{"automation", "notification"}},
+			{Function: "init", Services: []string{"automation", "notification"}},
+			{Function: "init", Services: []string{"automation", "planning"}},
 			{Function: "queues", Services: []string{"notification", "planning"}},
-			{Package: "internal/data/events", Services: []string{"automation", "workitem"}},
+			{Package: "internal/data/projectevents", Services: []string{"automation", "workitem"}},
 		},
 		DirectImports: []archmap.ServiceImport{
 			{FromPackage: "internal/data/workitem", FromService: "workitem", ToPackage: "internal/data/files", ToService: "asset"},
@@ -95,4 +121,97 @@ func testOnly() *alias { a.Writer(); return nil }
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
+}
+
+func TestWireBindingCollaborators(t *testing.T) {
+	// Give the local stub Wire's import path so the fixture runs offline.
+	const module = "github.com/google/wire"
+	root := t.TempDir()
+	writePackageFixture(t, root, "go.mod", "module "+module+"\n\ngo 1.26\n")
+	writePackageFixture(t, root, "wire.go", `package wire
+func NewSet(...any) any { return nil }
+func Bind(any, any) any { return nil }
+`)
+	writePackageFixture(t, root, "internal/data/definition/data.go", `package definition
+type Mutations interface { Write() }
+type Local interface { Write() }
+type Service struct{}
+func (*Service) Write() {}
+`)
+	writePackageFixture(t, root, "internal/biz/definition/ports.go", `package definition
+type Repo interface { Write() }
+`)
+	writePackageFixture(t, root, "internal/biz/workflow/ports.go", `package workflow
+type Worker interface { Write() }
+`)
+	writePackageFixture(t, root, "internal/data/identity/data.go", `package identity
+type Service struct{}
+func (*Service) Write() {}
+`)
+	const providers = `package data
+import (
+	di "github.com/google/wire"
+	biz "github.com/google/wire/internal/biz/definition"
+	"github.com/google/wire/internal/biz/workflow"
+	"github.com/google/wire/internal/data/definition"
+	"github.com/google/wire/internal/data/identity"
+)
+var ProviderSet = di.NewSet(
+	di.Bind(new(definition.Mutations), new(*identity.Service)),
+	di.Bind(new(biz.Repo), new(*identity.Service)),
+	di.Bind(new(definition.Local), new(*definition.Service)),
+	di.Bind(new(workflow.Worker), new(*identity.Service)),
+)
+`
+	writePackageFixture(t, root, "internal/data/data.go", providers)
+	b := serviceBoundaries{
+		Services: map[string]serviceEntry{"project": {}, "identity": {}},
+		Domains:  map[string]string{"definition": "project", "identity": "identity"},
+	}
+	got, err := fixtureCollaborators(t, root, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []archmap.ServiceAssembly{
+		{Function: "wire.Bind(new(internal/biz/definition.Repo), new(*internal/data/identity.Service))", Owner: "project", Collaborators: []string{"identity"}},
+		{Function: "wire.Bind(new(internal/data/definition.Mutations), new(*internal/data/identity.Service))", Owner: "project", Collaborators: []string{"identity"}},
+	}
+	if !reflect.DeepEqual(got.Assemblies, want) {
+		t.Fatalf("got %+v, want %+v", got.Assemblies, want)
+	}
+	encode := func(bindings []archmap.ServiceAssembly) []byte {
+		t.Helper()
+		report := archmap.ServiceCoupling{Version: 1}
+		report.TransactionCollaborators.Assemblies = bindings
+		var buf bytes.Buffer
+		if err := report.Write(&buf); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	err = archmap.CheckServiceCoupling(encode(want[:1]), encode(got.Assemblies))
+	if err == nil || !strings.Contains(err.Error(), "transaction collaborator project -> identity ("+want[1].Function+")") {
+		t.Fatalf("expected only the new binding for the existing service pair, got %v", err)
+	}
+
+	writePackageFixture(t, root, "internal/biz/unknown/ports.go", `package unknown
+type Worker interface { Write() }
+`)
+	writePackageFixture(t, root, "internal/data/data.go", strings.ReplaceAll(providers, "workflow", "unknown"))
+	if _, err := fixtureCollaborators(t, root, b); err == nil || !strings.Contains(err.Error(), "internal/biz/unknown.Worker") {
+		t.Fatalf("expected unclassified business port, got %v", err)
+	}
+}
+
+func fixtureCollaborators(t *testing.T, root string, b serviceBoundaries) (archmap.TransactionCollaborators, error) {
+	t.Helper()
+	module, listed, err := listPackages(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadProduction(t.Context(), root, listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.transactionCollaborators(module, listed, loaded)
 }

@@ -1,5 +1,10 @@
 package archmap
 
+import (
+	"fmt"
+	"strings"
+)
+
 // SQLFragmentReads scans relation references in a predicate or SQL template
 // that cannot be inspected as a standalone runtime command.
 func SQLFragmentReads(source string) ([]string, error) {
@@ -10,20 +15,54 @@ func SQLFragmentReads(source string) ([]string, error) {
 	return sortedUnique(runtimeReadSources(tokens)), nil
 }
 
-// Keep a FROM-list flag per nesting level so a comma inside a function or
-// subquery cannot introduce a relation in its parent query. Names are matched
-// against application tables by the caller. A same-named CTE can overcount.
+// SQLTemplateReads permits formatting expressions in predicates but requires
+// relation names to be static, including quoted and schema-qualified names.
+func SQLTemplateReads(source string) ([]string, error) {
+	tokens, err := tokenizeSQL(source, 1)
+	if err != nil {
+		return nil, err
+	}
+	sources, dynamic := readSources(tokens)
+	if dynamic {
+		return nil, fmt.Errorf("dynamic SQL relation name")
+	}
+	return sortedUnique(sources), nil
+}
+
 func runtimeReadSources(tokens []sqlToken) []string {
+	sources, _ := readSources(tokens)
+	return sources
+}
+
+func serviceSQLReads(tokens []sqlToken, known map[string]bool) []string {
+	var reads []string
+	for _, source := range runtimeReadSources(tokens) {
+		if name := sqlBaseName(source); known[name] {
+			reads = append(reads, name)
+		}
+	}
+	return sortedUnique(reads)
+}
+
+// Keep FROM lists, JOIN conditions and expression syntax local to the current
+// nesting level. A CTE with the same name as a table can still overcount.
+func readSources(tokens []sqlToken) ([]string, bool) {
+	type scope struct {
+		from, join, expression bool
+	}
 	var sources []string
-	from := []bool{false}
+	var dynamic bool
+	stack := []scope{{}}
 	for i, token := range tokens {
-		level := len(from) - 1
+		current := &stack[len(stack)-1]
 		switch {
 		case token.is("("):
-			from = append(from, false)
+			stack = append(stack, scope{expression: sqlIs(tokens, i-1, "substring") ||
+				sqlIs(tokens, i-1, "extract") || sqlIs(tokens, i-1, "trim") ||
+				sqlIs(tokens, i-1, "overlay") || sqlIs(tokens, i-1, "position")})
 		case token.is(")"):
-			if level > 0 {
-				from = from[:level]
+			if len(stack) > 1 {
+				stack = stack[:len(stack)-1]
 			}
 		case i == 0 && token.is("copy") && topLevelSQLKeyword(tokens[1:], "to"):
 			// COPY relation [(columns)] TO ... reads the named relation.
@@ -35,20 +74,28 @@ func runtimeReadSources(tokens []sqlToken) []string {
 			token.is("window"), token.is("limit"), token.is("offset"), token.is("fetch"),
 			token.is("returning"), token.is("union"), token.is("except"), token.is("intersect"),
 			token.is("for"), token.is(";"):
-			from[level] = false
-		case token.is("from") && !sqlIs(tokens, i-1, "delete") && !sqlIs(tokens, i-1, "distinct"),
-			token.is("join"), token.is("using") && !sqlIs(tokens, i+1, "("),
-			token.is(",") && from[level]:
-			from[level] = true
+			current.from, current.join = false, false
+		case token.is("on"), token.is("using") && current.join && sqlIs(tokens, i+1, "("):
+			current.join = false
+		case token.is("from") && !current.expression && !sqlIs(tokens, i-1, "delete") && !sqlIs(tokens, i-1, "distinct"),
+			token.is("join"), token.is("using"), token.is(",") && current.from,
+			token.is("table") && !sqlIs(tokens, i-1, "lock") && !sqlIs(tokens, i-1, "truncate"):
+			current.from, current.join = !token.is("table"), token.is("join")
 			next := i + 1
 			for sqlIs(tokens, next, "only") || sqlIs(tokens, next, "lateral") || sqlIs(tokens, next, "(") {
 				next++
 			}
+			if sqlIs(tokens, next, "select") || sqlIs(tokens, next, "with") ||
+				sqlIs(tokens, next, "table") || sqlIs(tokens, next, "values") {
+				continue // Nested queries are scanned in their own scope.
+			}
 			name, end := sqlNameAt(tokens, next)
-			if name != "" && !sqlIs(tokens, end, "(") && !sqlIs(tokens, next, "select") && !sqlIs(tokens, next, "with") {
+			if name == "" || strings.Contains(name, "%") || sqlIs(tokens, end, "%") || sqlIs(tokens, end, ".") {
+				dynamic = true
+			} else if !sqlIs(tokens, end, "(") {
 				sources = append(sources, name)
 			}
 		}
 	}
-	return sources
+	return sources, dynamic
 }

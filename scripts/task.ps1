@@ -830,6 +830,7 @@ switch ($Task) {
             }
             $reqArch = @(
                 'github.com/AsterLabsHQ/aster-server/tools/archguard/TestArchitecture',
+                'github.com/AsterLabsHQ/aster-server/tools/archguard/TestServiceBoundaries',
                 'github.com/AsterLabsHQ/aster-server/tools/archguard/TestServerEntryPointLayout',
                 'github.com/AsterLabsHQ/aster-server/tools/archguard/TestPackageGuardRejectsInvalidImports',
                 'github.com/AsterLabsHQ/aster-server/tools/archguard/TestArchitectureRejectsCrossOwnerSQL',

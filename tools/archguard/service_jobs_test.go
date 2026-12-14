@@ -2,9 +2,19 @@ package archguard
 
 import (
 	"maps"
+	"strconv"
 	"strings"
 	"testing"
 )
+
+func checkJobFixture(t *testing.T, root, module string, listed []listedPackage, jobs map[string]string) error {
+	t.Helper()
+	loaded, err := loadProduction(t.Context(), root, listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return checkServiceJobs(root, module, loaded, jobs)
+}
 
 func TestServiceJobs(t *testing.T) {
 	const module = "example.com/archguard-fixture"
@@ -43,6 +53,10 @@ func start() {
 		{"dynamic", `func add(name string) runner.Queue { return runner.Queue{Name: name} }`, "unresolved jobrunner name"},
 		{"indirect periodic", `var periodic = runner.Periodic`, "unresolved jobrunner name"},
 		{"assigned field", `func change(q runner.Queue) { q.Name = "other" }`, "must be set at construction"},
+		{"promoted field", `type wrapper struct { runner.Queue }; func change(w wrapper) { w.Name = "other" }`, "must be set at construction"},
+		{"field address", `func change(q *runner.Queue) { p := &q.Name; *p = "other" }`, "must be set at construction"},
+		{"range address", `func change() { for _, q := range []string{"open"} { p := &q; *p = "other"; _ = runner.Queue{Name: q} } }`, "unresolved jobrunner name"},
+		{"unkeyed", `var q = runner.Queue{"unkeyed"}`, `unregistered jobrunner job "unkeyed"`},
 		{"assigned range variable", `func change() { for _, q := range []string{"open"} { q = "other"; _ = runner.Queue{Name: q} } }`, "unresolved jobrunner name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,7 +65,7 @@ func start() {
 			if tc.name == "stale" {
 				registered["removed"] = "asset"
 			}
-			err := checkServiceJobs(t.Context(), root, module, listed, registered)
+			err := checkJobFixture(t, root, module, listed, registered)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -85,28 +99,125 @@ func settle() {
 		t.Fatal(err)
 	}
 	jobs := map[string]string{"agent_run": "agent", "open": "asset", "seal": "asset"}
-	if err := checkServiceJobs(t.Context(), root, module, listed, jobs); err != nil {
+	if err := checkJobFixture(t, root, module, listed, jobs); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkServiceJobs(t.Context(), root, module, listed, nil); err == nil || !strings.Contains(err.Error(), `unregistered lease queue "agent_run"`) {
+	if err := checkJobFixture(t, root, module, listed, nil); err == nil || !strings.Contains(err.Error(), `unregistered lease queue "agent_run"`) {
 		t.Fatalf("expected missing lease queue, got %v", err)
 	}
 	jobs["obsolete"] = "agent"
-	if err := checkServiceJobs(t.Context(), root, module, listed, jobs); err == nil || !strings.Contains(err.Error(), `unknown job or lease queue "obsolete"`) {
+	if err := checkJobFixture(t, root, module, listed, jobs); err == nil || !strings.Contains(err.Error(), `unknown job or lease queue "obsolete"`) {
 		t.Fatalf("expected stale lease queue, got %v", err)
 	}
 	writePackageFixture(t, root, "internal/data/agent/change.go", `package agent
 import lease "example.com/archguard-fixture/internal/data/jobs"
 func change(k lease.Key) { k.Queue = "new" }
 `)
-	if err := checkServiceJobs(t.Context(), root, module, listed, jobs); err == nil || !strings.Contains(err.Error(), "jobs.Key.Queue must be set at construction") {
+	if err := checkJobFixture(t, root, module, listed, jobs); err == nil || !strings.Contains(err.Error(), "jobs.Key.Queue must be set at construction") {
 		t.Fatalf("expected lease queue mutation error, got %v", err)
 	}
 	writePackageFixture(t, root, "internal/data/agent/change.go", `package agent
 import lease "example.com/archguard-fixture/internal/data/jobs"
 func unknown(name string) lease.Key { return lease.Key{Queue: name} }
 `)
-	if err := checkServiceJobs(t.Context(), root, module, listed, jobs); err == nil || !strings.Contains(err.Error(), "unresolved lease queue name") {
+	if err := checkJobFixture(t, root, module, listed, jobs); err == nil || !strings.Contains(err.Error(), "unresolved lease queue name") {
 		t.Fatalf("expected unresolved lease queue, got %v", err)
+	}
+}
+
+func TestServiceLeaseSources(t *testing.T) {
+	const module = "example.com/archguard-fixture"
+	root := t.TempDir()
+	writePackageFixture(t, root, "go.mod", "module "+module+"\n\ngo 1.26\n")
+	writePackageFixture(t, root, "internal/data/jobs/jobs.go", `package jobs
+type Key struct { Queue string }
+`)
+	writePackageFixture(t, root, "internal/alias/alias.go", `package alias
+import "example.com/archguard-fixture/internal/data/jobs"
+type K = jobs.Key
+`)
+	const worker = `package automation
+import "example.com/archguard-fixture/internal/alias"
+type wrapper struct { alias.K }
+const queue = "automation_deadline"
+func scanAutomationJob(ctx, row int, q string) alias.K {
+	return alias.K{Queue: q}
+}
+var k = scanAutomationJob(0, 0, queue)
+var registered = alias.K{Queue: queue}
+`
+	const path = "internal/data/automation/worker.go"
+	writePackageFixture(t, root, path, worker)
+	_, listed, err := listPackages(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, source, want string }{
+		{"registered", worker, ""},
+		{"registered list", worker + `func start() { for _, q := range []string{queue} { scanAutomationJob(0, 0, q) } }`, ""},
+		{"sparse array", worker + `func start() { for _, q := range [2]string{queue} { scanAutomationJob(0, 0, q) } }`, "unresolved lease queue name"},
+		{"new lease", strings.Replace(worker, "0, 0, queue", `0, 0, "new_lease"`, 1), `unregistered lease queue "new_lease"`},
+		{"dynamic", worker + `func start(q string) { scanAutomationJob(0, 0, q) }`, "unresolved lease queue name"},
+		{"indirect", worker + `var scan = scanAutomationJob`, "unresolved lease queue name"},
+		{"reassigned parameter", strings.Replace(worker, "return alias.K", `q = "other"; return alias.K`, 1), "unresolved lease queue name"},
+		{"alias", worker + `var bad = alias.K{Queue: "alias"}`, `unregistered lease queue "alias"`},
+		{"unkeyed", worker + `var bad = alias.K{"unkeyed"}`, `unregistered lease queue "unkeyed"`},
+		{"embedded", worker + `func f(w *wrapper) { w.Queue = "new" }`, "must be set at construction"},
+		{"address", worker + `func f(w *wrapper) { _ = &w.Queue }`, "must be set at construction"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writePackageFixture(t, root, path, tc.source)
+			err := checkJobFixture(t, root, module, listed, map[string]string{"automation_deadline": "automation"})
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestServiceFileLeaseSources(t *testing.T) {
+	const module = "example.com/archguard-fixture"
+	root := t.TempDir()
+	writePackageFixture(t, root, "go.mod", "module "+module+"\n\ngo 1.26\n")
+	writePackageFixture(t, root, "internal/data/jobs/jobs.go", `package jobs
+type Key struct { Queue string }
+`)
+	const worker = `package files
+import "example.com/archguard-fixture/internal/data/jobs"
+type task struct { queue string }
+var registered = []jobs.Key{{Queue: "file_open"}, {Queue: "file_seal"}}
+func (t *task) jobKey() jobs.Key { return jobs.Key{Queue: t.queue} }
+type tx struct{}
+func (tx) QueryRowContext(int, string) tx { return tx{} }
+func (tx) Scan(...any) {}
+func (t *task) claim(db tx) {
+	db.QueryRowContext(0, candidateSQL).Scan(nil,nil,nil,nil,&t.queue)
+}
+`
+	const sql = `SELECT u.tenant_id,u.project_id,u.id,u.state,q.queue,u.object_key
+ FROM file_uploads u CROSS JOIN LATERAL (SELECT CASE
+ WHEN u.state='opening' THEN 'file_open'
+ WHEN u.state='sealing' THEN 'file_seal' END AS queue) q WHERE q.queue IS NOT NULL`
+	const path = "internal/data/files/worker.go"
+	writePackageFixture(t, root, path, worker+"const candidateSQL = "+strconv.Quote(sql))
+	_, listed, err := listPackages(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, source, extra, want string }{
+		{"registered", sql, "", ""},
+		{"new value", strings.Replace(sql, "file_seal", "new_lease", 1), "", `unregistered lease queue "new_lease"`},
+		{"nonconstant", strings.Replace(sql, "'file_open'", "u.state", 1), "", "unresolved files.task.queue"},
+		{"projection", strings.Replace(sql, "q.queue", "u.state", 1), "", "unresolved files.task.queue"},
+		{"union", sql + " UNION SELECT * FROM other", "", "unresolved files.task.queue"},
+		{"mutation", sql, `func (t *task) change() { t.queue = "other" }`, "unresolved files.task.queue"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writePackageFixture(t, root, path, worker+"const candidateSQL = "+strconv.Quote(tc.source)+"\n"+tc.extra)
+			err := checkJobFixture(t, root, module, listed, map[string]string{"file_open": "asset", "file_seal": "asset"})
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

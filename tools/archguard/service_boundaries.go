@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"golang.org/x/tools/go/packages"
 	yaml "gopkg.in/yaml.v3"
 
 	"github.com/AsterLabsHQ/aster-server/tools/archmap"
@@ -53,12 +54,22 @@ func readServiceBoundaries(root string) (serviceBoundaries, error) {
 func (b serviceBoundaries) checkEntries(module string, packages []listedPackage) error {
 	mains := make(map[string]bool)
 	for _, pkg := range packages {
+		path := strings.TrimPrefix(pkg.ImportPath, module+"/")
+		// Validate even unreachable packages and adapters without SQL.
+		if _, err := b.dataService(path); err != nil {
+			return err
+		}
 		if pkg.Name == "main" {
-			path := strings.TrimPrefix(pkg.ImportPath, module+"/")
 			mains[path] = true
 			if policy, _ := classifyPackage(path); policy.layer == "backend" && b.Services[strings.TrimPrefix(path, "cmd/")].Status != "deployed" {
 				return fmt.Errorf("unregistered deployed service entry %s", path)
 			}
+		}
+	}
+	owns := make(map[string]bool)
+	for _, entries := range []map[string]string{b.Domains, b.Tables, b.Jobs} {
+		for _, service := range entries {
+			owns[service] = true
 		}
 	}
 	for name, service := range b.Services {
@@ -75,6 +86,9 @@ func (b serviceBoundaries) checkEntries(module string, packages []listedPackage)
 			if service.Entry != "" || mains[path] || b.Services[service.SplitFrom].Status != "deployed" {
 				return fmt.Errorf("planned service %s requires a deployed split_from and no entry %s", name, path)
 			}
+			if !owns[name] {
+				return fmt.Errorf("planned service %s must own a domain, table or job", name)
+			}
 		default:
 			return fmt.Errorf("invalid status for service %s", name)
 		}
@@ -90,6 +104,13 @@ func (b serviceBoundaries) checkEntries(module string, packages []listedPackage)
 		}
 	}
 	for name, service := range b.JobWriters {
+		scheduler, ok := b.Jobs[name]
+		if !ok {
+			return fmt.Errorf("job_writers names unregistered job %q", name)
+		}
+		if scheduler == service {
+			return fmt.Errorf("job %s writer must differ from scheduler %s", name, scheduler)
+		}
 		if _, ok := b.Services[service]; !ok {
 			return fmt.Errorf("job %s names unknown writer service %q", name, service)
 		}
@@ -133,7 +154,19 @@ func (b serviceBoundaries) tableServices(tables []archmap.SQLTable) (map[string]
 	return owners, nil
 }
 
-// WriteServiceCoupling uses the same production build and SQL policy as CheckArchitecture.
+// Use the same build target for the import graph and all three typed scans.
+// CheckArchitecture continues to use the caller's target.
+var serviceTarget = []string{"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0"}
+
+func loadProduction(ctx context.Context, root string, listed []listedPackage) ([]*packages.Package, error) {
+	imports := make([]string, 0, len(listed))
+	for _, pkg := range listed {
+		imports = append(imports, pkg.ImportPath)
+	}
+	return loadTypedPackages(ctx, root, imports, serviceTarget)
+}
+
+// WriteServiceCoupling generates the target-service inventory for the working tree.
 func WriteServiceCoupling(ctx context.Context, root string, output io.Writer) error {
 	root, err := filepath.Abs(root)
 	if err != nil {
@@ -143,7 +176,7 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer) er
 	if err != nil {
 		return err
 	}
-	inventory, err := archmap.InspectSQLInventory(root)
+	inventory, err := archmap.InspectServiceSQLInventory(root)
 	if err != nil {
 		return err
 	}
@@ -151,21 +184,25 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer) er
 	if err != nil {
 		return fmt.Errorf("%s: %w", serviceRegistryPath, err)
 	}
-	module, packages, err := listPackages(ctx, root)
+	module, packages, err := listPackagesFor(ctx, root, serviceTarget)
 	if err != nil {
 		return err
 	}
 	if err := b.checkEntries(module, packages); err != nil {
 		return fmt.Errorf("%s: %w", serviceRegistryPath, err)
 	}
-	if err := checkServiceJobs(ctx, root, module, packages, b.Jobs); err != nil {
-		return fmt.Errorf("%s: %w", serviceRegistryPath, err)
-	}
 	managed, err := checkPackageDependencies(module, packages)
 	if err != nil {
 		return err
 	}
-	reads, err := serviceReads(ctx, root, module, managed, inventory)
+	loaded, err := loadProduction(ctx, root, packages)
+	if err != nil {
+		return err
+	}
+	if err := checkServiceJobs(root, module, loaded, b.Jobs); err != nil {
+		return fmt.Errorf("%s: %w", serviceRegistryPath, err)
+	}
+	reads, err := serviceReads(root, module, managed, loaded, inventory)
 	if err != nil {
 		return err
 	}
@@ -173,14 +210,17 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer) er
 	report.AddForeignKeys(inventory.ForeignKeys, tables)
 	report.AddDatabaseObjects(inventory, tables)
 	for path, targets := range reads {
-		service := b.dataService(path)
+		service, err := b.dataService(path)
+		if err != nil {
+			return err
+		}
 		if service == "" && len(targets) > 0 {
 			return fmt.Errorf("missing SQL reader classification for %s", path)
 		}
 		report.AddReads(path, service, targets, tables)
 	}
 	report.BinaryDependencies = b.binaryDependencies(module, packages)
-	report.TransactionCollaborators, err = b.transactionCollaborators(ctx, root, module, packages)
+	report.TransactionCollaborators, err = b.transactionCollaborators(module, packages, loaded)
 	if err != nil {
 		return err
 	}
@@ -189,27 +229,43 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer) er
 
 // Query adapters follow their domain. Shared readers have their own labels and
 // never count as another service's data packages in the binary inventory.
-func (b serviceBoundaries) dataService(path string) string {
+func (b serviceBoundaries) dataService(path string) (string, error) {
 	sub, ok := strings.CutPrefix(path, "internal/data/")
 	if !ok {
-		return ""
+		return "", nil
 	}
-	domain, _, _ := strings.Cut(strings.TrimPrefix(sub, "query/"), "/")
-	switch domain {
-	case "metrics", "panorama", "schedule":
-		return b.Domains["views"]
-	case "importsession", "nodecomplete":
-		return b.Domains["workitem"]
+	domain := sub
+	switch sub {
+	case "query/metrics", "query/panorama", "query/schedule":
+		domain = "views"
+	case "query/backlog":
+		return "backlog", nil
+	case "crossspace/snapshot":
+		domain = "crossspace"
+	case "tx/configmodel", "importsession", "nodecomplete":
+		// configmodel's four contracts write work items for definition.
+		domain = "workitem"
+	case "tx/automation", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification",
+		"tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem":
+		domain = strings.TrimPrefix(sub, "tx/")
 	case "files", "filestore", "media":
-		return b.Tables["file_objects"]
+		if service := b.Tables["file_objects"]; service != "" {
+			return service, nil
+		}
+		return "", fmt.Errorf("missing file_objects owner for %s", path)
 	case "webhook":
-		return b.Domains["openplatform"]
-	case "authzread", "authzsql", "backlog":
-		return domain
-	case "db", "jobs", "outbox", "schema":
-		return archmap.PerServiceInfra
+		domain = "openplatform"
+	case "authzread", "authzsql":
+		return sub, nil
+	case "db", "jobs", "outbox", "schema", "eventbus", "kafkaevents", "projectevents":
+		return archmap.PerServiceInfra, nil
+	default:
+		domain = strings.TrimPrefix(sub, "query/")
 	}
-	return b.Domains[domain]
+	if service := b.Domains[domain]; service != "" {
+		return service, nil
+	}
+	return "", fmt.Errorf("unclassified data package %s", path)
 }
 
 func (b serviceBoundaries) binaryDependencies(module string, packages []listedPackage) map[string]map[string][]string {
@@ -231,8 +287,10 @@ func (b serviceBoundaries) binaryDependencies(module string, packages []listedPa
 			}
 			seen[path] = true
 			local := strings.TrimPrefix(path, module+"/")
-			target := b.dataService(local)
-			if _, ok := b.Services[target]; ok && name != target {
+			// checkEntries already validated all packages. Transaction contracts
+			// are classified for assembly, but aren't data implementations.
+			target, _ := b.dataService(local)
+			if _, ok := b.Services[target]; ok && name != target && !strings.HasPrefix(local, "internal/data/tx/") {
 				deps[target] = append(deps[target], local)
 			}
 			for _, dep := range imports[path] {

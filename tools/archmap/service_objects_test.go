@@ -2,10 +2,95 @@ package archmap
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestServiceDatabaseObjectsFromDDL(t *testing.T) {
+	root := t.TempDir()
+	if err := os.CopyFS(filepath.Join(root, ActiveSchemaPath), os.DirFS(filepath.Join("../..", ActiveSchemaPath))); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, ActiveBaselineSQL)
+	ddl, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const extra = `
+CREATE VIEW joined AS SELECT r.id FROM ((records r JOIN projects p ON true)
+  JOIN users u ON true), ONLY tenants t;
+CREATE VIEW scoped AS SELECT id FROM records WHERE project_scope_is_active(tenant_id, project_id);
+`
+	if err := os.WriteFile(path, append(ddl, extra...), 0644); err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := InspectServiceSQLInventory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	views := ViewTables(inventory)
+	for view, table := range map[string]string{
+		"active_projects": "projects",
+		"tenant_permission_group_effective_members": "tenant_permission_group_departments",
+		"tenant_planning_team_effective_members":    "tenant_planning_team_departments",
+	} {
+		if !slices.Contains(views[view], table) {
+			t.Errorf("%s missing %s in %v", view, table, views[view])
+		}
+	}
+	report := ServiceCoupling{Version: 1}
+	report.AddDatabaseObjects(inventory, map[string]string{
+		"records": "workitem", "users": "identity", "tenants": "identity", "projects": "project", "spaces": "project",
+	})
+	var buf bytes.Buffer
+	if err := report.Write(&buf); err != nil {
+		t.Fatal(err)
+	}
+	err = CheckServiceCoupling([]byte("version: 1\n"), buf.Bytes())
+	for _, want := range []string{
+		"database view joined (identity, project, workitem) -> projects, records, tenants, users",
+		"database view scoped (project, workitem) -> projects, records, spaces",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("missing diagnostic %q in %v", want, err)
+		}
+	}
+}
+
+func TestViewFunctionCycle(t *testing.T) {
+	views := ViewTables(SQLInventory{
+		Views:     []SQLView{{Name: "scope", Reads: []string{"records"}, Calls: []string{"scope"}}},
+		Functions: []SQLFunction{{Name: "scope", Reads: []string{"scope", "users"}}},
+	})
+	if !slices.Equal(views["scope"], []string{"records", "users"}) {
+		t.Fatalf("incomplete closure %v", views)
+	}
+}
+
+func TestServiceFunctionReadSources(t *testing.T) {
+	const sql = `CREATE FUNCTION lookup() RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM 1 FROM (records JOIN projects ON true), ONLY users;
+  EXECUTE 'SELECT 1 FROM spaces, LATERAL (TABLE tenants) t';
+END
+$$`
+	tokens, err := tokenizeSQL(sql, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn, err := inspectSQLFunction(sqlDefinition{name: "lookup", file: "fixture.sql", tokens: tokens, start: 3},
+		"workitem", map[string]bool{"records": true, "projects": true, "users": true, "spaces": true, "tenants": true}, nil, serviceSQLReads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(fn.Reads, []string{"projects", "records", "spaces", "tenants", "users"}) {
+		t.Fatalf("incomplete SQL function reads %v", fn.Reads)
+	}
+}
 
 func TestDatabaseObjectClosure(t *testing.T) {
 	owners := map[string]string{
@@ -48,7 +133,7 @@ func TestNewTransactionAndFunctionCoupling(t *testing.T) {
 		t.Fatal(err)
 	}
 	fn, err := inspectSQLFunction(sqlDefinition{name: "lookup", file: "fixture.sql", tokens: tokens, start: 3},
-		"workitem", map[string]bool{"users": true, "records": true}, nil)
+		"workitem", map[string]bool{"users": true, "records": true}, nil, serviceSQLReads)
 	if err != nil {
 		t.Fatal(err)
 	}

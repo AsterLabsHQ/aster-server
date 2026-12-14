@@ -13,83 +13,98 @@ type databaseObject struct {
 	Tables   []string `yaml:"tables,flow"`
 }
 
-// AddDatabaseObjects follows the same name-based calls as the SQL inventory.
-// Group triggers by the function they execute to expose all its host tables.
-func (c *ServiceCoupling) AddDatabaseObjects(inventory SQLInventory, owners map[string]string) {
-	views := make(map[string][]string)
-	functions := make(map[string][]SQLFunction)
-	triggers := make(map[string][]string)
+type sqlDependencies struct {
+	views     map[string]SQLView
+	functions map[string][]SQLFunction
+}
+
+func indexSQLDependencies(inventory SQLInventory) sqlDependencies {
+	d := sqlDependencies{views: make(map[string]SQLView), functions: make(map[string][]SQLFunction)}
 	for _, view := range inventory.Views {
-		views[view.Name] = view.Reads
+		d.views[view.Name] = view
 	}
 	for _, fn := range inventory.Functions {
-		functions[fn.Name] = append(functions[fn.Name], fn)
+		d.functions[fn.Name] = append(d.functions[fn.Name], fn)
 	}
+	return d
+}
+
+// Keep visited sets local to the root and separate by namespace. A function
+// and a relation can have the same name, and either can refer to the other.
+func (d sqlDependencies) tables(relations, calls []string) []string {
+	seenRelations := make(map[string]bool)
+	seenFunctions := make(map[string]bool)
+	var tables []string
+	var visit func([]string, []string)
+	visit = func(reads, calls []string) {
+		for _, name := range reads {
+			if seenRelations[name] {
+				continue
+			}
+			seenRelations[name] = true
+			if view, ok := d.views[name]; ok {
+				visit(view.Reads, view.Calls)
+			} else {
+				tables = append(tables, name)
+			}
+		}
+		for _, name := range calls {
+			if seenFunctions[name] {
+				continue
+			}
+			seenFunctions[name] = true
+			for _, fn := range d.functions[name] {
+				visit(fn.Reads, fn.Calls)
+				for _, write := range fn.Writes {
+					visit([]string{sqlBaseName(write.Table)}, nil)
+				}
+			}
+		}
+	}
+	visit(relations, calls)
+	slices.Sort(tables)
+	return tables
+}
+
+// ViewTables includes single-service views for runtime SQL attribution.
+func ViewTables(inventory SQLInventory) map[string][]string {
+	d := indexSQLDependencies(inventory)
+	result := make(map[string][]string, len(d.views))
+	for name := range d.views {
+		result[name] = d.tables([]string{name}, nil)
+	}
+	return result
+}
+
+// AddDatabaseObjects groups triggers by function to expose all its host tables.
+func (c *ServiceCoupling) AddDatabaseObjects(inventory SQLInventory, owners map[string]string) {
+	d := indexSQLDependencies(inventory)
+	triggers := make(map[string][]string)
 	for _, trigger := range inventory.Triggers {
 		triggers[trigger.Function] = append(triggers[trigger.Function], trigger.Table)
 		triggers[trigger.Function] = append(triggers[trigger.Function], trigger.Writes...)
 	}
 
-	add := func(kind, name string, relations []string) {
-		// Keep visited sets local to each root. Mutually recursive functions
-		// must see the full closure regardless of traversal order.
-		seen := make(map[string]bool)
-		var tables, services []string
-		var read func(string)
-		read = func(relation string) {
-			if seen[relation] {
-				return
+	add := func(kind, name string, tables []string) {
+		var services []string
+		for _, table := range tables {
+			if owner := owners[table]; owner != "" && owner != PerServiceInfra {
+				services = append(services, owner)
 			}
-			seen[relation] = true
-			if owner := owners[relation]; owner != "" {
-				tables = append(tables, relation)
-				if owner != PerServiceInfra {
-					services = append(services, owner)
-				}
-			}
-			for _, source := range views[relation] {
-				read(source)
-			}
-		}
-		for _, relation := range relations {
-			read(relation)
-		}
-		called := make(map[string]bool)
-		var visit func(string)
-		visit = func(fn string) {
-			if called[fn] {
-				return
-			}
-			called[fn] = true
-			for _, body := range functions[fn] {
-				for _, source := range body.Reads {
-					read(source)
-				}
-				for _, write := range body.Writes {
-					read(sqlBaseName(write.Table))
-				}
-				for _, callee := range body.Calls {
-					visit(callee)
-				}
-			}
-		}
-		if kind != "view" {
-			visit(name)
 		}
 		services = sortedUnique(services)
 		if len(services) >= 2 {
-			slices.Sort(tables)
 			c.DatabaseObjects = append(c.DatabaseObjects, databaseObject{name, kind, services, tables})
 		}
 	}
-	for _, name := range sortedSQLNames(views) {
-		add("view", name, views[name])
+	for _, name := range sortedSQLNames(d.views) {
+		add("view", name, d.tables([]string{name}, nil))
 	}
-	for _, name := range sortedSQLNames(functions) {
-		add("function", name, nil)
+	for _, name := range sortedSQLNames(d.functions) {
+		add("function", name, d.tables(nil, []string{name}))
 	}
 	for _, name := range sortedSQLNames(triggers) {
-		add("trigger", name, triggers[name])
+		add("trigger", name, d.tables(triggers[name], []string{name}))
 	}
 }
 

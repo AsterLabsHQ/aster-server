@@ -33,32 +33,41 @@ func CheckWrites(ctx context.Context, root string, managed []ManagedPackage) err
 
 func checkPackageWrites(ctx context.Context, root string, managed []ManagedPackage, registry writeRegistry) error {
 	var imports []string
-	policy := make(map[string]ManagedPackage)
 	for _, unit := range managed {
 		if unit.SQLMode == SQLUnmanaged {
 			continue
 		}
-		policy[unit.ImportPath] = unit
 		imports = append(imports, unit.ImportPath)
 	}
+	loaded, err := loadTypedPackages(ctx, root, imports, nil)
+	if err != nil {
+		return err
+	}
+	return checkLoadedWrites(root, managed, loaded, registry)
+}
+
+func loadTypedPackages(ctx context.Context, root string, imports, target []string) ([]*packages.Package, error) {
 	if len(imports) == 0 {
-		return nil
+		return nil, nil
 	}
 	loaded, err := packages.Load(&packages.Config{
 		Context: ctx, Dir: root, Mode: packages.LoadSyntax, BuildFlags: []string{"-mod=readonly"},
-		Env: append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOPACKAGESDRIVER=off"),
+		Env: append(append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOPACKAGESDRIVER=off"), target...),
 	}, imports...)
 	if err != nil {
-		return fmt.Errorf("load typed SQL call sites: %w", err)
+		return nil, fmt.Errorf("load typed production packages: %w", err)
+	}
+	pending := make(map[string]bool, len(imports))
+	for _, path := range imports {
+		pending[path] = true
 	}
 	var errorsFound []error
 	for _, pkg := range loaded {
-		unit, ok := policy[pkg.PkgPath]
-		if !ok {
-			errorsFound = append(errorsFound, fmt.Errorf("unexpected typed package %s from the SQL scan", pkg.PkgPath))
+		if !pending[pkg.PkgPath] {
+			errorsFound = append(errorsFound, fmt.Errorf("unexpected typed package %s", pkg.PkgPath))
 			continue
 		}
-		delete(policy, pkg.PkgPath)
+		delete(pending, pkg.PkgPath)
 		for _, issue := range pkg.Errors {
 			errorsFound = append(errorsFound, issue)
 		}
@@ -66,9 +75,31 @@ func checkPackageWrites(ctx context.Context, root string, managed []ManagedPacka
 			continue
 		}
 		if pkg.Types == nil || pkg.TypesInfo == nil || len(pkg.Syntax) == 0 {
-			errorsFound = append(errorsFound, fmt.Errorf("no typed Go syntax for SQL scan of %s", pkg.PkgPath))
+			errorsFound = append(errorsFound, fmt.Errorf("no typed Go syntax for %s", pkg.PkgPath))
+		}
+	}
+	for _, name := range imports {
+		if pending[name] {
+			errorsFound = append(errorsFound, fmt.Errorf("did not load managed package %s", name))
+		}
+	}
+	return loaded, errors.Join(errorsFound...)
+}
+
+func checkLoadedWrites(root string, managed []ManagedPackage, loaded []*packages.Package, registry writeRegistry) error {
+	policy := make(map[string]ManagedPackage)
+	for _, unit := range managed {
+		if unit.SQLMode != SQLUnmanaged {
+			policy[unit.ImportPath] = unit
+		}
+	}
+	var errorsFound []error
+	for _, pkg := range loaded {
+		unit, ok := policy[pkg.PkgPath]
+		if !ok {
 			continue
 		}
+		delete(policy, pkg.PkgPath)
 		for _, file := range pkg.Syntax {
 			if registry.recordReads != nil && pkg.PkgPath == authzSQLImport {
 				errorsFound = append(errorsFound, recordAuthzReads(root, pkg, file, registry.recordReads)...)
@@ -76,10 +107,8 @@ func checkPackageWrites(ctx context.Context, root string, managed []ManagedPacka
 			errorsFound = append(errorsFound, checkSQLFile(root, pkg, file, unit, registry)...)
 		}
 	}
-	for _, name := range imports {
-		if _, missing := policy[name]; missing {
-			errorsFound = append(errorsFound, fmt.Errorf("SQL scan did not load managed package %s", name))
-		}
+	for name := range policy {
+		errorsFound = append(errorsFound, fmt.Errorf("SQL scan did not load managed package %s", name))
 	}
 	return errors.Join(errorsFound...)
 }

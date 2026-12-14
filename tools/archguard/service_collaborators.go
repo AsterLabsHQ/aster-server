@@ -2,39 +2,33 @@ package archguard
 
 import (
 	"cmp"
-	"context"
 	"fmt"
 	"go/ast"
 	"go/types"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
+	"golang.org/x/tools/go/types/typeutil"
 
 	"github.com/AsterLabsHQ/aster-server/tools/archmap"
 )
 
-func (b serviceBoundaries) transactionCollaborators(ctx context.Context, root, module string, listed []listedPackage) (archmap.TransactionCollaborators, error) {
+func (b serviceBoundaries) transactionCollaborators(module string, listed []listedPackage, loaded []*packages.Package) (archmap.TransactionCollaborators, error) {
 	var result archmap.TransactionCollaborators
-	loaded, err := packages.Load(&packages.Config{
-		Context: ctx, Dir: root, Mode: packages.LoadSyntax, BuildFlags: []string{"-mod=readonly"},
-		Env: append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOPACKAGESDRIVER=off"),
-	}, module+"/internal/data")
-	if err != nil {
-		return result, fmt.Errorf("load data composition root: %w", err)
+	index := slices.IndexFunc(loaded, func(pkg *packages.Package) bool {
+		return pkg.PkgPath == module+"/internal/data"
+	})
+	if index < 0 {
+		return result, fmt.Errorf("missing data composition root %s/internal/data", module)
 	}
-	if len(loaded) != 1 {
-		return result, fmt.Errorf("expected one data composition root, got %d", len(loaded))
+	if err := b.collectAssemblies(module, loaded[index], &result); err != nil {
+		return result, err
 	}
-	if len(loaded[0].Errors) != 0 {
-		return result, loaded[0].Errors[0]
-	}
-	b.collectAssemblies(module, loaded[0], &result)
 	b.collectDataImports(module, listed, &result)
 	slices.SortFunc(result.Composition, func(a, b archmap.ServiceComposition) int {
-		return cmp.Or(strings.Compare(a.Package, b.Package), strings.Compare(a.Function, b.Function))
+		return cmp.Or(strings.Compare(a.Package, b.Package), strings.Compare(a.Function, b.Function), slices.Compare(a.Services, b.Services))
 	})
 	return result, nil
 }
@@ -42,8 +36,8 @@ func (b serviceBoundaries) transactionCollaborators(ctx context.Context, root, m
 // A tx contract belongs to its domain for wiring purposes. Shared infrastructure
 // and authorization packages do not represent a service on either end.
 func (b serviceBoundaries) collaboratorService(path string) string {
-	path = strings.Replace(path, "internal/data/tx/", "internal/data/", 1)
-	service := b.dataService(path)
+	// All production data packages have already passed registry validation.
+	service, _ := b.dataService(path)
 	if _, ok := b.Services[service]; ok {
 		return service
 	}
@@ -85,7 +79,7 @@ func (b serviceBoundaries) collectDataImports(module string, listed []listedPack
 	})
 }
 
-func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Package, result *archmap.TransactionCollaborators) {
+func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Package, result *archmap.TransactionCollaborators) error {
 	typeService := func(t types.Type) string {
 		if named := unwrapNamedType(t); named != nil && named.Obj().Pkg() != nil {
 			return b.collaboratorService(strings.TrimPrefix(named.Obj().Pkg().Path(), module+"/"))
@@ -97,6 +91,11 @@ func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Packag
 	owners := make(map[*types.Func]string)
 	for _, file := range pkg.Syntax {
 		for _, decl := range file.Decls {
+			if d, ok := decl.(*ast.GenDecl); ok {
+				if err := b.collectWireBindings(module, info, d, result); err != nil {
+					return err
+				}
+			}
 			if f, ok := decl.(*ast.FuncDecl); ok && f.Body != nil {
 				fn := info.Defs[f.Name].(*types.Func)
 				bodies[fn] = f.Body
@@ -133,7 +132,7 @@ func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Packag
 				// another service's constructor instead of taking its own closure.
 				if helper, ok := obj.(*types.Func); ok && bodies[helper] != nil {
 					services[owners[helper]] = true
-					if owner != "" && owners[helper] == owner {
+					if owners[helper] == "" || owners[helper] == owner {
 						visit(helper)
 					}
 				}
@@ -152,6 +151,67 @@ func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Packag
 	slices.SortFunc(result.Assemblies, func(a, b archmap.ServiceAssembly) int {
 		return cmp.Or(strings.Compare(a.Owner, b.Owner), strings.Compare(a.Function, b.Function))
 	})
+	return nil
+}
+
+// Inspect package initializers, including provider sets composed into other sets.
+// Wire takes pointers to the interface and implementation types. A binding from
+// a business port is owned by its domain even though ordinary assembly ownership
+// is inferred only from data types.
+func (b serviceBoundaries) collectWireBindings(module string, info *types.Info, decl *ast.GenDecl, result *archmap.TransactionCollaborators) error {
+	relative := func(pkg *types.Package) string { return strings.TrimPrefix(pkg.Path(), module+"/") }
+	bindingType := func(arg ast.Expr) (string, string, error) {
+		ptr, ok := types.Unalias(info.TypeOf(arg)).(*types.Pointer)
+		if !ok {
+			return "", "", fmt.Errorf("wire.Bind expects a pointer, got %s", info.TypeOf(arg))
+		}
+		t := types.Unalias(ptr.Elem())
+		named := unwrapNamedType(t)
+		if named == nil || named.Obj().Pkg() == nil {
+			return "", "", fmt.Errorf("wire.Bind cannot classify %s", t)
+		}
+		path := relative(named.Obj().Pkg())
+		if domain, ok := strings.CutPrefix(path, "internal/biz/"); ok {
+			// Worker and broker ports are shared by multiple services.
+			if domain == "workflow" || domain == "eventbus" {
+				return "", "", nil
+			}
+			if !strings.HasPrefix(domain, "query/") {
+				domain, _, _ = strings.Cut(domain, "/")
+			}
+			service := b.collaboratorService("internal/data/" + domain)
+			if service == "" {
+				return "", "", fmt.Errorf("wire.Bind has unclassified business type %s", types.TypeString(t, relative))
+			}
+			return service, types.TypeString(t, relative), nil
+		}
+		return b.collaboratorService(path), types.TypeString(t, relative), nil
+	}
+	for node := range ast.Preorder(decl) {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || len(call.Args) != 2 {
+			continue
+		}
+		fn := typeutil.StaticCallee(info, call)
+		if fn == nil || fn.Name() != "Bind" || fn.Pkg().Path() != "github.com/google/wire" {
+			continue
+		}
+		owner, iface, err := bindingType(call.Args[0])
+		if err != nil {
+			return err
+		}
+		target, impl, err := bindingType(call.Args[1])
+		if err != nil {
+			return err
+		}
+		if owner != "" && target != "" && owner != target {
+			result.Assemblies = append(result.Assemblies, archmap.ServiceAssembly{
+				Function: fmt.Sprintf("wire.Bind(new(%s), new(%s))", iface, impl),
+				Owner:    owner, Collaborators: []string{target},
+			})
+		}
+	}
+	return nil
 }
 
 // Prefer declared results. A provider returning a business interface can still
