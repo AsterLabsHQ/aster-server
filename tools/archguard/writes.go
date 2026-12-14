@@ -33,55 +33,100 @@ func CheckWrites(ctx context.Context, root string, managed []ManagedPackage) err
 
 func checkPackageWrites(ctx context.Context, root string, managed []ManagedPackage, registry writeRegistry) error {
 	var imports []string
-	policy := make(map[string]ManagedPackage)
 	for _, unit := range managed {
 		if unit.SQLMode == SQLUnmanaged {
 			continue
 		}
-		policy[unit.ImportPath] = unit
 		imports = append(imports, unit.ImportPath)
 	}
+	loaded, loadErr := loadTypedPackages(ctx, root, imports, nil)
+	if len(loaded) == 0 {
+		return loadErr
+	}
+	return errors.Join(loadErr, checkLoadedWrites(root, managed, loaded, registry))
+}
+
+func loadTypedPackages(ctx context.Context, root string, imports, target []string) ([]*packages.Package, error) {
 	if len(imports) == 0 {
-		return nil
+		return nil, nil
 	}
 	loaded, err := packages.Load(&packages.Config{
 		Context: ctx, Dir: root, Mode: packages.LoadSyntax, BuildFlags: []string{"-mod=readonly"},
-		Env: append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOPACKAGESDRIVER=off"),
+		Env: append(append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOPACKAGESDRIVER=off"), target...),
 	}, imports...)
 	if err != nil {
-		return fmt.Errorf("load typed SQL call sites: %w", err)
+		return nil, fmt.Errorf("load typed production packages: %w", err)
+	}
+	pending := make(map[string]bool, len(imports))
+	for _, path := range imports {
+		pending[path] = true
 	}
 	var errorsFound []error
 	for _, pkg := range loaded {
-		unit, ok := policy[pkg.PkgPath]
-		if !ok {
-			errorsFound = append(errorsFound, fmt.Errorf("unexpected typed package %s from the SQL scan", pkg.PkgPath))
+		if !pending[pkg.PkgPath] {
+			errorsFound = append(errorsFound, fmt.Errorf("unexpected typed package %s", pkg.PkgPath))
 			continue
 		}
-		delete(policy, pkg.PkgPath)
+		delete(pending, pkg.PkgPath)
 		for _, issue := range pkg.Errors {
 			errorsFound = append(errorsFound, issue)
 		}
 		if len(pkg.Errors) != 0 {
 			continue
 		}
-		if pkg.Types == nil || pkg.TypesInfo == nil || len(pkg.Syntax) == 0 {
-			errorsFound = append(errorsFound, fmt.Errorf("no typed Go syntax for SQL scan of %s", pkg.PkgPath))
-			continue
-		}
-		for _, file := range pkg.Syntax {
-			errorsFound = append(errorsFound, checkSQLFile(root, pkg, file, unit, registry)...)
+		if !hasTypedSyntax(pkg) {
+			errorsFound = append(errorsFound, fmt.Errorf("no typed Go syntax for %s", pkg.PkgPath))
 		}
 	}
 	for _, name := range imports {
-		if _, missing := policy[name]; missing {
-			errorsFound = append(errorsFound, fmt.Errorf("SQL scan did not load managed package %s", name))
+		if pending[name] {
+			errorsFound = append(errorsFound, fmt.Errorf("did not load managed package %s", name))
 		}
+	}
+	return loaded, errors.Join(errorsFound...)
+}
+
+func hasTypedSyntax(pkg *packages.Package) bool {
+	return pkg.Types != nil && pkg.TypesInfo != nil && len(pkg.Syntax) != 0
+}
+
+func checkLoadedWrites(root string, managed []ManagedPackage, loaded []*packages.Package, registry writeRegistry) error {
+	policy := make(map[string]ManagedPackage)
+	for _, unit := range managed {
+		if unit.SQLMode != SQLUnmanaged {
+			policy[unit.ImportPath] = unit
+		}
+	}
+	var errorsFound []error
+	for _, pkg := range loaded {
+		unit, ok := policy[pkg.PkgPath]
+		if !ok {
+			continue
+		}
+		delete(policy, pkg.PkgPath)
+		// loadTypedPackages already reported these failures. Other packages
+		// can still provide independent ownership diagnostics in this run.
+		if len(pkg.Errors) != 0 || !hasTypedSyntax(pkg) {
+			continue
+		}
+		var constants map[*types.Const]ast.Expr
+		if registry.recordReads != nil && pkg.Imports[authzSQLImport] != nil {
+			constants = packageSQLConstants(pkg)
+		}
+		if registry.recordReads != nil && pkg.PkgPath == authzSQLImport {
+			errorsFound = append(errorsFound, recordAuthzReads(root, pkg, registry)...)
+		}
+		for _, file := range pkg.Syntax {
+			errorsFound = append(errorsFound, checkSQLFile(root, pkg, file, unit, registry, constants)...)
+		}
+	}
+	for name := range policy {
+		errorsFound = append(errorsFound, fmt.Errorf("SQL scan did not load managed package %s", name))
 	}
 	return errors.Join(errorsFound...)
 }
 
-func checkSQLFile(root string, pkg *packages.Package, file *ast.File, unit ManagedPackage, registry writeRegistry) []error {
+func checkSQLFile(root string, pkg *packages.Package, file *ast.File, unit ManagedPackage, registry writeRegistry, constants map[*types.Const]ast.Expr) []error {
 	var problems []error
 	called := make(map[*ast.SelectorExpr]bool)
 	expressions := localSQLExpressions(pkg.Types, pkg.TypesInfo, file)
@@ -104,10 +149,25 @@ func checkSQLFile(root string, pkg *packages.Package, file *ast.File, unit Manag
 			sink.argument++ // Method expressions take the receiver as their first argument.
 		}
 		if approvedSchemaSQL(root, pkg, file, expressions, call, selector, unit, sink) {
+			// An approved bootstrap write can still read another service's table.
+			if registry.recordReads != nil {
+				if sql, ok := constantSQLString(pkg.TypesInfo, call.Args[sink.argument]); ok {
+					reads, err := archmap.SQLFragmentReads(sql)
+					if err != nil {
+						problems = append(problems, fmt.Errorf("%s: %w", sqlCallLocation(root, pkg, selector), err))
+					} else {
+						registry.recordReads(unit.ImportPath, reads)
+					}
+				}
+			}
 			return true
 		}
 		if err := checkSQLCall(expressions, call, unit, sink, registry); err != nil {
 			problems = append(problems, fmt.Errorf("%s: %s: %w", sqlCallLocation(root, pkg, selector), selector.Sel.Name, err))
+		} else if constants != nil && sink.kind == sqlTextSink {
+			if err := expressions.recordAuthzConstants(call.Args[sink.argument], constants, registry.recordReads); err != nil {
+				problems = append(problems, fmt.Errorf("%s: authzsql template: %w", sqlCallLocation(root, pkg, selector), err))
+			}
 		}
 		return true
 	})
@@ -291,6 +351,9 @@ func checkSQLCall(expressions sqlExpressions, call *ast.CallExpr, unit ManagedPa
 	effects, err := archmap.InspectRuntimeSQL(source.text, registry.routines, source.predicates)
 	if err != nil {
 		return err
+	}
+	if registry.recordReads != nil {
+		registry.recordReads(unit.ImportPath, effects.Reads)
 	}
 	if unit.SQLMode == SQLAuthorizationSnapshot {
 		return registry.checkAuthorizationSnapshot(source.text, effects)

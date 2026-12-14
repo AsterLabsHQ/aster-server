@@ -1,0 +1,306 @@
+package archguard
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"golang.org/x/tools/go/packages"
+	yaml "gopkg.in/yaml.v3"
+
+	"github.com/AsterLabsHQ/aster-server/tools/archmap"
+)
+
+const serviceRegistryPath = "docs/arch/service-boundaries.yaml"
+const retiring = "retiring"
+
+type serviceBoundaries struct {
+	Version    int                     `yaml:"version"`
+	Services   map[string]serviceEntry `yaml:"services"`
+	Candidates map[string]string       `yaml:"candidates"`
+	Domains    map[string]string       `yaml:"domains"`
+	Tables     map[string]string       `yaml:"tables"`
+	Jobs       map[string]string       `yaml:"jobs"`
+	JobWriters map[string]string       `yaml:"job_writers"`
+}
+
+type serviceEntry struct {
+	Status    string `yaml:"status"`
+	Entry     string `yaml:"entry"`
+	SplitFrom string `yaml:"split_from"`
+}
+
+func readServiceBoundaries(root string) (serviceBoundaries, error) {
+	var b serviceBoundaries
+	file, err := os.Open(filepath.Join(root, serviceRegistryPath))
+	if err != nil {
+		return b, err
+	}
+	defer file.Close()
+	decoder := yaml.NewDecoder(file)
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&b); err != nil {
+		return b, fmt.Errorf("%s: %w", serviceRegistryPath, err)
+	}
+	if decoder.Decode(new(any)) != io.EOF || b.Version != 1 {
+		return b, fmt.Errorf("%s: expected one version 1 document", serviceRegistryPath)
+	}
+	return b, nil
+}
+
+func (b serviceBoundaries) checkEntries(module string, packages []listedPackage) error {
+	mains := make(map[string]bool)
+	for _, pkg := range packages {
+		path := strings.TrimPrefix(pkg.ImportPath, module+"/")
+		// Validate even unreachable packages and adapters without SQL.
+		if _, err := b.dataService(path); err != nil {
+			return err
+		}
+		if pkg.Name == "main" {
+			mains[path] = true
+			if policy, _ := classifyPackage(path); policy.layer == "backend" && b.Services[strings.TrimPrefix(path, "cmd/")].Status != "deployed" {
+				return fmt.Errorf("unregistered deployed service entry %s", path)
+			}
+		}
+	}
+	owns := make(map[string]bool)
+	for _, entries := range []map[string]string{b.Domains, b.Tables, b.Jobs} {
+		for _, service := range entries {
+			owns[service] = true
+		}
+	}
+	for name, service := range b.Services {
+		path := "cmd/" + name
+		if name == "" || name == archmap.PerServiceInfra || name == retiring || strings.Contains(name, "/") {
+			return fmt.Errorf("invalid service name %q", name)
+		}
+		switch service.Status {
+		case "deployed":
+			if service.Entry != path || !mains[path] || service.SplitFrom != "" {
+				return fmt.Errorf("deployed service %s requires executable entry %s and no split_from", name, path)
+			}
+		case "planned":
+			if service.Entry != "" || mains[path] || b.Services[service.SplitFrom].Status != "deployed" {
+				return fmt.Errorf("planned service %s requires a deployed split_from and no entry %s", name, path)
+			}
+			if !owns[name] {
+				return fmt.Errorf("planned service %s must own a domain, table or job", name)
+			}
+		default:
+			return fmt.Errorf("invalid status for service %s", name)
+		}
+	}
+	for name, service := range b.Candidates {
+		if _, exists := b.Services[name]; exists || service == "" || b.Domains[name] != service {
+			return fmt.Errorf("candidate %s must remain with its domain's target service", name)
+		}
+	}
+	for name, service := range b.Jobs {
+		if _, ok := b.Services[service]; !ok {
+			return fmt.Errorf("job %s names unknown service %q", name, service)
+		}
+	}
+	for name, service := range b.JobWriters {
+		scheduler, ok := b.Jobs[name]
+		if !ok {
+			return fmt.Errorf("job_writers names unregistered job %q", name)
+		}
+		if scheduler == service {
+			return fmt.Errorf("job %s writer must differ from scheduler %s", name, scheduler)
+		}
+		if _, ok := b.Services[service]; !ok {
+			return fmt.Errorf("job %s names unknown writer service %q", name, service)
+		}
+	}
+	return nil
+}
+
+func (b serviceBoundaries) tableServices(tables []archmap.SQLTable) (map[string]string, error) {
+	owners := make(map[string]string)
+	domains := make(map[string]bool)
+	for _, table := range tables {
+		domains[table.Owner] = true
+		target, byDomain := b.Domains[table.Owner]
+		override, byTable := b.Tables[table.Name]
+		// A domain-owned table may become local infrastructure (e.g. receipts).
+		// Keep rejecting competing business owners.
+		if override == retiring {
+			override = archmap.PerServiceInfra
+		}
+		if byDomain && byTable && override != archmap.PerServiceInfra {
+			return nil, fmt.Errorf("table %s registered both individually and through domain %s", table.Name, table.Owner)
+		}
+		if byTable {
+			target = override
+		}
+		if _, ok := b.Services[target]; !ok && !(byTable && target == archmap.PerServiceInfra) {
+			return nil, fmt.Errorf("table %s (owner %s) has no registered target service: %q", table.Name, table.Owner, target)
+		}
+		owners[table.Name] = target
+	}
+	for domain := range b.Domains {
+		if !domains[domain] || domain == "platform" || domain == "eventkit" {
+			return nil, fmt.Errorf("unknown or individually mapped domain %s in domains", domain)
+		}
+	}
+	for table := range b.Tables {
+		if _, ok := owners[table]; !ok {
+			return nil, fmt.Errorf("unknown application table %s in tables", table)
+		}
+	}
+	return owners, nil
+}
+
+// Use the same build target for the import graph and all three typed scans.
+// CheckArchitecture continues to use the caller's target.
+var serviceTarget = []string{"GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0"}
+
+func loadProduction(ctx context.Context, root string, listed []listedPackage) ([]*packages.Package, error) {
+	imports := make([]string, 0, len(listed))
+	for _, pkg := range listed {
+		imports = append(imports, pkg.ImportPath)
+	}
+	return loadTypedPackages(ctx, root, imports, serviceTarget)
+}
+
+// WriteServiceCoupling generates the target-service inventory for the working tree.
+func WriteServiceCoupling(ctx context.Context, root string, output io.Writer) error {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	b, err := readServiceBoundaries(root)
+	if err != nil {
+		return err
+	}
+	inventory, err := archmap.InspectServiceSQLInventory(root)
+	if err != nil {
+		return err
+	}
+	tables, err := b.tableServices(inventory.Tables)
+	if err != nil {
+		return fmt.Errorf("%s: %w", serviceRegistryPath, err)
+	}
+	module, packages, err := listPackagesFor(ctx, root, serviceTarget)
+	if err != nil {
+		return err
+	}
+	if err := b.checkEntries(module, packages); err != nil {
+		return fmt.Errorf("%s: %w", serviceRegistryPath, err)
+	}
+	managed, err := checkPackageDependencies(module, packages)
+	if err != nil {
+		return err
+	}
+	loaded, err := loadProduction(ctx, root, packages)
+	if err != nil {
+		return err
+	}
+	if err := checkServiceJobs(root, module, loaded, b.Jobs); err != nil {
+		return fmt.Errorf("%s: %w", serviceRegistryPath, err)
+	}
+	reads, err := serviceReads(root, module, managed, loaded, inventory)
+	if err != nil {
+		return err
+	}
+	report := archmap.ServiceCoupling{Version: 1}
+	report.AddForeignKeys(inventory.ForeignKeys, tables)
+	report.AddDatabaseObjects(inventory, tables)
+	for path, targets := range reads {
+		service, err := b.dataService(path)
+		if err != nil {
+			return err
+		}
+		if service == "" && len(targets) > 0 {
+			return fmt.Errorf("missing SQL reader classification for %s", path)
+		}
+		report.AddReads(path, service, targets, tables)
+	}
+	report.BinaryDependencies = b.binaryDependencies(module, packages)
+	report.TransactionCollaborators, err = b.transactionCollaborators(module, packages, loaded)
+	if err != nil {
+		return err
+	}
+	return report.Write(output)
+}
+
+// Query adapters follow their domain. Shared readers have their own labels and
+// never count as another service's data packages in the binary inventory.
+func (b serviceBoundaries) dataService(path string) (string, error) {
+	sub, ok := strings.CutPrefix(path, "internal/data/")
+	if !ok {
+		return "", nil
+	}
+	domain := sub
+	switch sub {
+	case "query/metrics", "query/panorama", "query/schedule":
+		domain = "views"
+	case "query/backlog":
+		return "backlog", nil
+	case "crossspace/snapshot":
+		domain = "crossspace"
+	case "tx/configmodel", "importsession", "nodecomplete":
+		// configmodel's four contracts write work items for definition.
+		domain = "workitem"
+	case "tx/automation", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification",
+		"tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem":
+		domain = strings.TrimPrefix(sub, "tx/")
+	case "files", "filestore", "media":
+		if service := b.Tables["file_objects"]; service != "" {
+			return service, nil
+		}
+		return "", fmt.Errorf("missing file_objects owner for %s", path)
+	case "webhook":
+		domain = "openplatform"
+	case "authzread", "authzsql":
+		return sub, nil
+	case "db", "jobs", "outbox", "schema", "eventbus", "kafkaevents", "projectevents":
+		return archmap.PerServiceInfra, nil
+	default:
+		domain = strings.TrimPrefix(sub, "query/")
+	}
+	if service := b.Domains[domain]; service != "" {
+		return service, nil
+	}
+	return "", fmt.Errorf("unclassified data package %s: see docs/arch/architecture-guard.md for service registration", path)
+}
+
+func (b serviceBoundaries) binaryDependencies(module string, packages []listedPackage) map[string]map[string][]string {
+	imports := make(map[string][]string)
+	for _, pkg := range packages {
+		imports[pkg.ImportPath] = pkg.Imports
+	}
+	result := make(map[string]map[string][]string)
+	for name, service := range b.Services {
+		if service.Status != "deployed" {
+			continue
+		}
+		deps := make(map[string][]string)
+		seen := make(map[string]bool)
+		var visit func(string)
+		visit = func(path string) {
+			if seen[path] {
+				return
+			}
+			seen[path] = true
+			local := strings.TrimPrefix(path, module+"/")
+			// checkEntries already validated all packages. Transaction contracts
+			// are classified for assembly, but aren't data implementations.
+			target, _ := b.dataService(local)
+			if _, ok := b.Services[target]; ok && name != target && !strings.HasPrefix(local, "internal/data/tx/") {
+				deps[target] = append(deps[target], local)
+			}
+			for _, dep := range imports[path] {
+				if _, ok := imports[dep]; ok {
+					visit(dep)
+				}
+			}
+		}
+		visit(module + "/" + service.Entry)
+		result[service.Entry] = deps
+	}
+	return result
+}

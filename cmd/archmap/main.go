@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/AsterLabsHQ/aster-server/tools/archguard"
 	"github.com/AsterLabsHQ/aster-server/tools/archmap"
 )
 
@@ -87,6 +88,9 @@ type report struct {
 func newReports(ctx context.Context, repo string, baseline baselineDir) []report {
 	source := string(baseline)
 	return []report{
+		{archmap.ServiceCouplingFile, repo, func(root string, writer io.Writer) error {
+			return archguard.WriteServiceCoupling(ctx, root, writer)
+		}},
 		{"dependency-map.md", source, func(root string, writer io.Writer) error {
 			return archmap.WriteGoDependencyMap(ctx, root, frozenBaseline, writer)
 		}},
@@ -151,6 +155,9 @@ func deliverReport(path string, generated []byte, check bool) error {
 	current, err := os.ReadFile(path)
 	if err != nil {
 		return err
+	}
+	if filepath.Base(path) == archmap.ServiceCouplingFile {
+		return archmap.CheckServiceCoupling(current, generated)
 	}
 	// Git checkouts may convert committed LF to CRLF on Windows.
 	if !bytes.Equal(bytes.ReplaceAll(current, []byte("\r\n"), []byte("\n")), generated) {

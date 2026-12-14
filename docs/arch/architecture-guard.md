@@ -45,6 +45,67 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 跨空间授权快照由 [snapshot](../../internal/data/crossspace/snapshot/authorization.go) 在调用方事务内捕获。该适配器只允许执行登记的 `capture_cross_space_event_authorizations` 语句，[负向测试](../../tools/archguard/writes_test.go) 覆盖额外写入和其他语句。
 
+## 服务边界与耦合基线
+
+[服务边界登记](service-boundaries.yaml)按一服务一库的目标维护。已部署服务登记可执行入口。计划中的服务通过 `split_from` 指定当前承载接口的已部署服务，并至少拥有一个领域、一张表或一项任务。文件上传和下载入口在 `workitem`，文件与媒体表从 `platform` 逐表划给 `asset`。跨空间和导入导出仍归 `workitem`，列为候选服务。网关不持有业务表。
+
+`TestServiceBoundaries` 从工作树重新解析[应用表及写入领域](table-ownership.yaml)。业务表按领域归属，`platform` 和 `eventkit` 逐表登记，迁移账本不计入应用表。`space_event_outbox` 只服务于 `space_audit_events`，归 `project`。同一张表不能登记两个业务归属。以下两个逐表标记可覆盖领域归属，基线均按基础设施统计。
+
+- `per_service_infra` 由各服务在自己的库中维护。`idempotency_keys` 是本地收据表，计划服务创建工时时，收据与工时、发件箱同事务提交。
+- `retiring` 随登记中注明的阶段退役，不进入服务模板。`event_projection_counts` 只供 `project-events` 的 `scope-activity-v1` 计数投影使用，计划在 B4 一起退役。
+
+`jobs` 登记调度方。`job_writers` 只能补充 `jobs` 中已有的任务，写入方必须是已登记且与调度方不同的服务。`cross_project_node_start` 由 `planning` 调度，`workflow_upgrade` 由 `project` 调度，节点启动和实例迁移都由 `workitem` 写入。
+
+任务检查从生产包收集 [jobrunner](../../pkg/jobrunner) 的 `Queue` 字面量、`Periodic` 调用和[租约键](../../internal/data/jobs/store.go)的 `jobs.Key.Queue`，合并去重后核对漏登和多登。`agent_run` 直接通过租约认领。
+
+**authzsql 与租约队列的封闭清单**
+
+只接受下列写法。无法确定关系名或队列名、超出清单的构造一律报错。
+
+| 范围 | 可识别的写法 |
+| --- | --- |
+| [授权模板](../../tools/archguard/service_authz.go) | 合并 `+`、括号、字符串类型间转换、`fmt.Sprintf`（`%s`、`%v`、索引、`%%`，显式传入并用完实参）和 `strings.Join`（无索引的切片字面量、常量分隔符），只检查最外层。其他容器元素、函数实参、`Value.text` 和独立赋值各自检查。 |
+| 模板来源 | 字面量、常量、局部赋值与追加、显式或命名返回、本包直接调用和方法表达式。`if`、`switch` 合并可继续执行的分支，未赋值路径保留原值。闭包改写或取址使变量不再可信。索引等未知值限明确的操作数位置，含括号包裹的谓词。 |
+| 标量与关系 | [受检标量](../../internal/data/authzsql/references.go)可用于比较或 `TRIM` 等函数。跳过空表名候选。关系限迁移中的表、视图和函数，包内可静态组装的 CTE，同一模板的别名，以及 `jsonb_array_elements`、`jsonb_array_elements_text`、`unnest`。嵌套查询照常检查。 |
+| 诊断文本 | 仅跳过内建 `panic`、`errors.New`、`fmt.Errorf`、标准库 `log` 输出和 slog、Kratos 日志的消息参数，不含结构化字段。从普通读点反向追踪，未取址且仅用于诊断的变量可跳过初始化、分支赋值和自引用。 |
+| [队列构造](../../tools/archguard/service_jobs.go) | `Queue.Name`、`Key.Queue` 只能在构造时写入非空常量或未改写、未取址的稠密常量列表遍历值。值转换须源自受检字面量。逐处检查直接调用的 `Periodic` 第一参、`scanAutomationJob` 第三参。 |
+| [取址和写入](../../tools/archguard/service_jobs_sources.go) | `jobs.Key`、`jobrunner.Queue`、`files.task` 按布局匹配，忽略标签。禁止队列字段改写或取址、涉及这些布局的指针转换（预声明 `nil` 除外）。禁止对布局或经指针、结构体、数组、切片、map 递归包含它们的值取址或 `new`，含泛型实例化和指针接收者隐式取址。 |
+| 取址例外 | 允许普通字段取址。租约限列明的 `jobs.Lease` 句柄操作、`media.task.lease` 私有指针和 `lockAttempt` 的返回对象、`controlAttempt` 交给回调的副本。隐式取址限列明的 `files.task`、`agent.attemptLock` 方法。 |
+| 零值与传递 | 允许全零值、分支初始化、拷贝、结构体字段和函数透传。`Claim`、`ClaimTx`、`SettleTx`、`Start`、`RunQueues` 只拒绝直接传入的全零键或队列字面量。变量中的空队列由[租约存储](../../internal/data/jobs/store.go#L137)在认领时拒绝。 |
+| [文件任务](../../internal/data/files/worker.go) | 仅 `task.jobKey` 可用接收者的 `queue`。仅允许 `QueryRowContext(...).Scan(...)` 第五参 `&t.queue`，核对接收者及[候选查询](../../tools/archmap/sql_file_queues.go)第五列的 `CASE` 常量。 |
+
+**残余边界**　扫描器不追踪队列值到执行点。对已返回的租约句柄再次解码、反射改写嵌套字段、循环后写并在下一轮读取需人工核对。
+
+新增队列须在[服务边界登记](service-boundaries.yaml)的 `jobs` 中指定调度方。改变取值方式时同步更新[队列夹具](../../tools/archguard/service_jobs_test.go)。
+
+[耦合基线](service-coupling.yaml)由 [archmap](../../cmd/archmap/main.go) 生成，按目标服务计算，包含以下四类关系。此基线的生产包清单与类型检查固定使用 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`。独立的 `CheckArchitecture` 仍按当前构建目标检查。
+
+- **外键**按约束记录两端服务、来源表与列、引用表与列、删除及更新动作。部分列执行 `SET NULL` 时，`delete_sets` 记录目标列。仅一端属于基础设施的单列在 `infra_foreign_keys`，两端同属基础设施或同一服务的略去。
+- **SQL 读取**按生产包和其他服务的应用表去重。沿用写归属检查的执行点和表达式解析，计入 Go 中的固定引导语句，略去嵌入的迁移和演示脚本。
+  - [词法扫描](../../tools/archmap/sql_reads.go)识别 `FROM`、`JOIN`、`DELETE ... USING`、括号连接、逗号分隔的来源、`ONLY`、`LATERAL`、`TABLE` 和 `COPY ... TO` 的源表，排除删除目标。`COPY ... FROM` 的表按写入目标检查，输入流或文件不计为表来源。运行时命令仍受原有白名单约束。扫描不解析名称作用域，与真实表同名的公用表表达式（CTE）可能误报。
+  - 读取视图时，沿嵌套视图和视图调用的函数展开到底表，按底表归属记录，便于核对 `security_invoker` 视图所需的读权限。单服务视图也参与展开。运行时 SQL 直接调用的函数和写入触发的触发器不在此处展开。
+  - 调用处保留谓词占位并从执行点回溯 `authzsql` 常量。包内按上方封闭清单独立检查各处字符串表达式，即使片段随后被覆盖或从未执行。若需在几张表中选择，按分支返回各自完整的静态 SQL。
+  - 授权包 `authzread`、`authzsql` 和任务积压查询 `backlog` 各自列出。涉及 `per_service_infra` 的跨归属读取也保留，统计业务服务之间的读取时排除上述共享来源和基础设施表。
+  - 运行时与迁移的服务读取统一支持 `表`、`schema.表` 和 `数据库.schema.表`。任意数据库名和 schema 均按末段匹配，双引号内的点保留。扫描不解析当前数据库或搜索路径，异库、异 schema 的同名表可能多报。写入归属检查仍按原有限定名规则执行。
+- **二进制依赖**从每个已部署入口沿 `go list` 的生产导入关系递归遍历，只统计其他服务在 `internal/data` 下的实现包和查询包。`biz` 和 `service` 层的跨服务导入不在这项门禁范围内。共享设施、授权包、事务协作接口和测试依赖不计入。`internal/data` 根包组装多个领域，因而一个入口可能带入全部其他服务的数据包。
+  - 新增数据子包须能按[数据包路径](../../tools/archguard/service_boundaries.go)确定归属，共享包和 `tx/*` 接口包须显式列明。未分类的包即使没有 SQL 或未被入口引用也会报错。`tx/configmodel` 归 `workitem`，度量、全景和甘特图查询归 `insights`，工作项查询归 `workitem`。
+- **同事务协作者与数据库对象**记录本地事务拆分前需要核对的装配和隐式依赖。静态引用只能说明存在协作路径，实际写入与事务范围仍需对照用例确认。
+  - [同事务协作者](../../tools/archguard/service_collaborators.go)记在 `transaction_collaborators`。`assemblies` 用 `go/types` 从 `internal/data` 根包函数的返回类型或返回表达式确定所属服务。按函数体中引用的数据实现、查询包、`tx/<领域>` 接口和实际使用的变量类型归集其他服务。递归展开同一服务及无明确归属的本地辅助函数，遇到其他服务的构造函数只记该服务。
+  - 根包在包级声明中用 `wire.Bind(new(I), new(*T))` 绑定跨服务接口时，按接口所在服务（消费方）指向具体类型所在服务（实现方）记录。除 `per_service_infra` 和共享接口包 `biz/workflow`、`biz/eventbus` 外，两端都必须能确定所属服务。根包自定义的包装类型也须满足这一要求。每个绑定在 `assemblies` 中用绑定表达式作函数名。例如 [SpacePermissionGroupMutations 绑定](../../internal/data/data.go)记为 `project → identity`。
+  - `wire.NewSet` 直接注册数据子包构造函数时，按构造函数所在服务指向其参数中的 `tx/*` 接口所属服务记录，多处注册同一函数只计一次。根包的包级函数变量（如 `var hidden = func() { ... }`）不会像具名辅助函数一样递归展开，需人工核对其中的协作调用。
+  - 无法确定唯一归属的多服务函数及共享组装包单列在 `composition`，例如 `NewDeliveryQueues` 和 `internal/data/projectevents`。`direct_imports` 按生产包路径对记录领域实现之间的跨服务直接导入，排除查询包和事务接口。`files`、`filestore`、`media` 归 `asset`，`webhook` 归 `openplatform`。
+  - [数据库对象](../../tools/archmap/service_objects.go)记在 `database_objects`。服务基线对视图和函数使用与运行时读取相同的词法扫描，沿视图引用和函数调用展开读写表，同名重载合并。表写入归属清单保留原有读表口径。触发器按执行函数分组，合并挂载表及函数读写表。只列涉及至少两个业务服务的对象，基础设施表保留在表清单中，不计入服务数。
+
+若授权 SQL 或租约队列必须保留特殊构造方式，在 PR 中说明调用点、允许的表或队列全集及约束依据。在[授权模板检查](../../tools/archguard/service_authz.go)或[队列检查](../../tools/archguard/service_jobs.go)中登记范围明确的例外，同时补齐可识别来源和拒绝未知来源的测试，随登记一起评审。单独更新队列清单或耦合基线无法放行未知来源。
+
+评审按**只减不增**执行。减少耦合时重新生成清单，随改动一起提交。新增关系即使被其他删减抵消，门禁仍逐项报告。确需增加时，在 PR 中逐项说明原因和后续消除办法，经评审确认后更新基线。不要手改生成文件。
+
+```sh
+go run -mod=readonly ./cmd/archmap
+go run -mod=readonly ./cmd/archmap -check
+make check-arch
+```
+
 ## Sync Gate 1 · 统一架构清单（M1）
 
 合仓后由仓库根目录 `docs/arch/` 维护架构文档和表归属。同步调整 `archmap` 的输出位置、`archguard` 的登记读取路径和自测夹具。自测在独立临时目录中按合仓后的父子目录布局建夹具。候选仓从干净检出验证守卫和 `archmap -check`，并确认原冻结提交 `0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5` 仍可按原 SHA 归档。切换完成后移除模块目录副本。

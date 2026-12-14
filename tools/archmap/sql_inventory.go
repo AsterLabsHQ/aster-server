@@ -56,6 +56,7 @@ type SQLView struct {
 	Name   string   `yaml:"name"`
 	Source string   `yaml:"source"`
 	Reads  []string `yaml:"reads,omitempty"`
+	Calls  []string `yaml:"calls,omitempty"`
 }
 
 type SQLFunction struct {
@@ -125,7 +126,7 @@ func WriteFrozenSQLInventory(sourceRoot string, output io.Writer) error {
 }
 
 func writeSQLInventory(sourceRoot string, output io.Writer, frozen bool) error {
-	inventory, err := inspectSQLInventory(sourceRoot, frozen)
+	inventory, err := inspectSQLInventory(sourceRoot, frozen, sqlReads)
 	if err != nil {
 		return err
 	}
@@ -156,10 +157,19 @@ func (definition sqlDefinition) location(line int) string {
 }
 
 func InspectSQLInventory(sourceRoot string) (SQLInventory, error) {
-	return inspectSQLInventory(sourceRoot, false)
+	return inspectSQLInventory(sourceRoot, false, sqlReads)
 }
 
-func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
+// InspectServiceSQLInventory uses the runtime relation scanner. The ownership
+// inventories retain their original read semantics (including DELETE targets)
+// so their frozen and active comparisons remain reproducible.
+func InspectServiceSQLInventory(sourceRoot string) (SQLInventory, error) {
+	return inspectSQLInventory(sourceRoot, false, serviceSQLReads)
+}
+
+type sqlReadScanner func([]sqlToken, map[string]bool) []string
+
+func inspectSQLInventory(sourceRoot string, frozen bool, reads sqlReadScanner) (SQLInventory, error) {
 	schemaPath, baselinePath := ActiveSchemaPath, ActiveBaselineSQL
 	if frozen {
 		schemaPath, baselinePath = FrozenSchemaPath, FrozenBaselineSQL
@@ -246,6 +256,8 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 			}
 		case sqlIs(statement, 0, "create", "view"):
 			destinations = &views
+		case sqlIs(statement, 0, "create", "or", "replace", "view"):
+			destinations, nameIndex = &views, 4
 		case sqlIs(statement, 0, "create", "function"):
 			destinations = &functions
 		case sqlIs(statement, 0, "create", "or", "replace", "function"):
@@ -265,7 +277,7 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 			if name == "" {
 				return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlFileAt(baselinePath, statement[0].line))
 			}
-			*destinations = append(*destinations, sqlDefinition{name: sqlBaseName(name), file: baselinePath, tokens: statement, start: next})
+			*destinations = append(*destinations, sqlDefinition{name: SQLReadName(name), file: baselinePath, tokens: statement, start: next})
 		}
 	}
 	knownTables := make(map[string]bool)
@@ -289,12 +301,6 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 	for _, definition := range views {
 		knownRelations[definition.name] = true
 	}
-	for _, definition := range views {
-		inventory.Views = append(inventory.Views, SQLView{
-			Name: definition.name, Source: definition.location(definition.tokens[0].line),
-			Reads: sqlReads(definition.tokens[definition.start:], knownRelations),
-		})
-	}
 	knownRoutines := make(map[string]bool)
 	for _, definition := range functions {
 		knownRoutines[definition.name] = true
@@ -302,8 +308,15 @@ func inspectSQLInventory(sourceRoot string, frozen bool) (SQLInventory, error) {
 	if err := verifySQLPolicy(knownRoutines, routineOwners, "function"); err != nil {
 		return SQLInventory{}, err
 	}
+	for _, definition := range views {
+		body := definition.tokens[definition.start:]
+		inventory.Views = append(inventory.Views, SQLView{
+			Name: definition.name, Source: definition.location(definition.tokens[0].line),
+			Reads: reads(body, knownRelations), Calls: sqlRoutineCalls(body, knownRoutines),
+		})
+	}
 	for _, definition := range functions {
-		routine, err := inspectSQLFunction(definition, routineOwners[definition.name], knownRelations, knownRoutines)
+		routine, err := inspectSQLFunction(definition, routineOwners[definition.name], knownRelations, knownRoutines, reads)
 		if err != nil {
 			return SQLInventory{}, err
 		}

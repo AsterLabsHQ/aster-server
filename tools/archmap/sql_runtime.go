@@ -5,6 +5,7 @@ import "fmt"
 // RuntimeSQL records the effects the architecture gate can establish from a
 // constant PostgreSQL statement. It is a SQL effect scanner, not an executor.
 type RuntimeSQL struct {
+	Reads    []string
 	Writes   []SQLWrite
 	Routines []string
 }
@@ -33,12 +34,14 @@ func InspectRuntimeSQL(source string, knownRoutines map[string]bool, predicatePo
 		if err != nil {
 			return RuntimeSQL{}, err
 		}
+		result.Reads = append(result.Reads, runtimeReadSources(statement)...)
 		result.Writes = append(result.Writes, writes...)
 		result.Routines = append(result.Routines, sqlRoutineCalls(statement, knownRoutines)...)
 	}
 	if statementCount == 0 {
 		return RuntimeSQL{}, fmt.Errorf("empty SQL statement")
 	}
+	result.Reads = sortedUnique(result.Reads)
 	result.Routines = sortedUnique(result.Routines)
 	return result, nil
 }

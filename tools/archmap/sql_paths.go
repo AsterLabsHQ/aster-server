@@ -191,7 +191,7 @@ func inspectSQLGoFile(root, path string, maintenanceOnly bool) ([]SQLWritePath, 
 				for _, entry := range entries {
 					paths = append(paths, SQLWritePath{
 						Kind: "maintenance", Entry: entry, Function: name, Operation: write.Operation,
-						Tables: []string{sqlBaseName(write.Table)}, Source: source,
+						Tables: []string{SQLReadName(write.Table)}, Source: source,
 					})
 				}
 			}

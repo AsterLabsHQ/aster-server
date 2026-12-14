@@ -107,7 +107,7 @@ func sqlRoutineCalls(tokens []sqlToken, known map[string]bool) []string {
 			continue
 		}
 		name, next := sqlNameAt(tokens, index)
-		name = sqlBaseName(name)
+		name = SQLReadName(name)
 		if known[name] && sqlIs(tokens, next, "(") {
 			calls = append(calls, name)
 		}
@@ -124,7 +124,7 @@ func sqlReads(tokens []sqlToken, known map[string]bool) []string {
 			continue
 		}
 		name, next := sqlNameAt(tokens, index+1)
-		name = sqlBaseName(name)
+		name = SQLReadName(name)
 		if known[name] && !sqlIs(tokens, next, "(") {
 			reads = append(reads, name)
 		}
