@@ -154,3 +154,23 @@ func TestRepeatedAndInvalidParameters(t *testing.T) {
 		t.Fatalf("unexpected query %v", query)
 	}
 }
+
+func TestComposedMapAndSentinel(t *testing.T) {
+	input := &workitem.CreateRecordTaskTemplate{}
+	p, err := bindJSON(input.ProtoReflect(), []byte(`{"expectedTemplateId":"","itemValues":{"row":{"flag":false}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := input.GetExpectedTemplateId().GetVariant().(*workitem.CreateRecordTaskTemplate_ExpectedTemplateIdValue_Case2); !ok {
+		t.Fatal("empty sentinel treated as an identifier")
+	}
+	flag := input.GetItemValues().GetValue()["row"].GetValues().GetValue()["flag"].GetScalarFieldValue()
+	if flag == nil {
+		t.Fatal("nested map missing")
+	}
+	flag.Variant = &common.ScalarFieldValue_Boolean{Boolean: true}
+	raw, err := p.bytes()
+	if err != nil || string(raw) != `{"expectedTemplateId":"","itemValues":{"row":{"flag":true}}}` {
+		t.Fatalf("map projection: %s, %v", raw, err)
+	}
+}

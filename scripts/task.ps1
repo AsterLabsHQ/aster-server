@@ -804,6 +804,19 @@ switch ($Task) {
 
                 Write-Output 'Running OpenAPI YAML and semantic contract tests...'
                 Invoke-GoTestJson @('./api') @('-run', '^TestOpenAPIContract$') $true @('github.com/AsterLabsHQ/aster-server/api/TestOpenAPIContract') @()
+                Write-Output 'Running typed request, response and serialization contract tests...'
+                $transportTests = @(
+                    'TestComponentProjections',
+                    'TestDocumentExamplesBindToMessages',
+                    'TestBodyUsesGeneratedFields',
+                    'TestComposedMapAndSentinel',
+                    'TestNullEmptyAndZero',
+                    'TestRepeatedAndInvalidParameters',
+                    'TestBindRejectsCatalogDrift'
+                )
+                $transportPattern = '^(' + ($transportTests -join '|') + ')$'
+                $transportReq = @($transportTests | ForEach-Object { "github.com/AsterLabsHQ/aster-server/internal/service/protohttp/$_" })
+                Invoke-GoTestJson @('./internal/service/protohttp') @('-run', $transportPattern) $true $transportReq @()
                 Write-Output 'Running API OpenAPI / authorization / permission catalog contract tests...'
                 Invoke-GoTestJson @('./internal/server') @('-run', $apiPattern) $true $apiReq @()
                 Write-Output 'Running CLI process & workflow worker catalog contract tests...'

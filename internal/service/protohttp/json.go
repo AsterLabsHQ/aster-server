@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 
 	api "github.com/AsterLabsHQ/aster-server/api/common/v1"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -185,6 +186,24 @@ func scalar(f pb.FieldDescriptor, n *node) (pb.Value, bool) {
 	return pb.Value{}, false
 }
 
+// Keep number tokens as json.Number on both sides. Some variants are
+// distinguished only by a sentinel such as the empty string or -1.
+func constant(f pb.FieldDescriptor) (any, bool) {
+	rules := member(f).GetRules()
+	if !strings.Contains(rules, `"const"`) {
+		return nil, false
+	}
+	var constraint struct {
+		Const any `json:"const"`
+	}
+	dec := json.NewDecoder(strings.NewReader(rules))
+	dec.UseNumber()
+	if dec.Decode(&constraint) != nil {
+		return nil, false
+	}
+	return constraint.Const, constraint.Const != nil
+}
+
 // Select a oneof using JSON kind, discriminator and property coverage. This
 // does not replace validation of business rules or conditional JSON Schema.
 func match(f pb.FieldDescriptor, n *node) int {
@@ -207,6 +226,12 @@ func match(f pb.FieldDescriptor, n *node) int {
 		return matchMessage(d, n)
 	}
 	if _, ok := scalar(f, n); ok {
+		if expected, ok := constant(f); ok {
+			if expected == n.token {
+				return 100
+			}
+			return 0
+		}
 		return 1
 	}
 	return 0
@@ -231,15 +256,14 @@ func matchMessage(d pb.MessageDescriptor, n *node) int {
 		}
 		score++
 		f := path[len(path)-1]
-		if rules := member(f).GetRules(); rules != "" {
-			var constraint struct {
-				Const any `json:"const"`
+		if expected, ok := constant(f); ok {
+			if expected != child.token {
+				return 0
 			}
-			if json.Unmarshal([]byte(rules), &constraint) == nil && constraint.Const != nil {
-				if constraint.Const != child.token {
-					return 0
-				}
-				score += 100
+			score += 100
+		} else if f.Kind() == pb.EnumKind && !f.IsList() {
+			if _, ok := scalar(f, child); ok {
+				score += 10
 			}
 		}
 	}
@@ -277,10 +301,13 @@ func (p *projection) message(m pb.Message, n *node) {
 			p.field(m, f, n)
 		}
 	default:
+		// A single allOf or reference can wrap a map with arbitrary
+		// property names. The whole object belongs to that member.
+		if d.Fields().Len() == 1 && composed(d.Fields().Get(0)) {
+			p.field(m, d.Fields().Get(0), n)
+			return
+		}
 		if n.token != json.Delim('{') {
-			if d.Fields().Len() == 1 && composed(d.Fields().Get(0)) {
-				p.field(m, d.Fields().Get(0), n)
-			}
 			return
 		}
 		for _, child := range n.children {
