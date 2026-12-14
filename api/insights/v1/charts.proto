@@ -1,0 +1,378 @@
+syntax = "proto3";
+
+package aster.insights.v1;
+
+import "api/common/v1/models.proto";
+import "api/common/v1/options.proto";
+import "api/insights/v1/models.proto";
+import "google/api/annotations.proto";
+import "google/api/httpbody.proto";
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/AsterLabsHQ/aster-server/api/insights/v1;insightsv1";
+
+service ChartsAPI {
+  rpc QueryPanoramaMetrics(QueryPanoramaMetricsRequest) returns (QueryPanoramaMetricsReply) {
+    option (google.api.http) = { post: "/open/v1/panorama-views/{viewId}/metrics:query" body: "body" };
+    option (aster.common.v1.operation) = { id: "queryPanoramaMetrics" status: 200 };
+  }
+  rpc DrilldownPanoramaMetrics(DrilldownPanoramaMetricsRequest) returns (MemberPanoramaMetricDrilldownPage) {
+    option (google.api.http) = { post: "/open/v1/panorama-views/{viewId}/metrics:drilldown" body: "body" };
+    option (aster.common.v1.operation) = { id: "drilldownPanoramaMetrics" status: 200 };
+  }
+  rpc ListPanoramaMetricCharts(ListPanoramaMetricChartsRequest) returns (ListPanoramaMetricChartsReply) {
+    option (google.api.http) = { get: "/open/v1/panorama-views/{viewId}/charts" };
+    option (aster.common.v1.operation) = { id: "listPanoramaMetricCharts" status: 200 };
+  }
+  rpc CreatePanoramaMetricChart(CreatePanoramaMetricChartRequest) returns (MetricChart) {
+    option (google.api.http) = { post: "/open/v1/panorama-views/{viewId}/charts" body: "body" };
+    option (aster.common.v1.operation) = { id: "createPanoramaMetricChart" status: 201 };
+  }
+  rpc ListPanoramaMetricChartRecycleBin(ListPanoramaMetricChartRecycleBinRequest) returns (MetricChartRecycleBinPage) {
+    option (google.api.http) = { get: "/open/v1/panorama-views/{viewId}/charts/recycle-bin" };
+    option (aster.common.v1.operation) = { id: "listPanoramaMetricChartRecycleBin" status: 200 };
+  }
+  rpc GetPanoramaMetricChart(GetPanoramaMetricChartRequest) returns (MetricChart) {
+    option (google.api.http) = { get: "/open/v1/panorama-views/{viewId}/charts/{chartId}" };
+    option (aster.common.v1.operation) = { id: "getPanoramaMetricChart" status: 200 };
+  }
+  rpc UpdatePanoramaMetricChart(UpdatePanoramaMetricChartRequest) returns (MetricChart) {
+    option (google.api.http) = { put: "/open/v1/panorama-views/{viewId}/charts/{chartId}" body: "body" };
+    option (aster.common.v1.operation) = { id: "updatePanoramaMetricChart" status: 200 };
+  }
+  rpc DeletePanoramaMetricChart(DeletePanoramaMetricChartRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = { delete: "/open/v1/panorama-views/{viewId}/charts/{chartId}" };
+    option (aster.common.v1.operation) = { id: "deletePanoramaMetricChart" status: 204 };
+  }
+  rpc RestorePanoramaMetricChartFromRecycleBin(RestorePanoramaMetricChartFromRecycleBinRequest) returns (MetricChartRecycleBinEntry) {
+    option (google.api.http) = { post: "/open/v1/panorama-views/{viewId}/charts/{chartId}:restore" body: "body" };
+    option (aster.common.v1.operation) = { id: "restorePanoramaMetricChartFromRecycleBin" status: 200 };
+  }
+  rpc QueryPanoramaMetricChart(QueryPanoramaMetricChartRequest) returns (QueryPanoramaMetricChartReply) {
+    option (google.api.http) = { post: "/open/v1/panorama-views/{viewId}/charts/{chartId}:query" body: "body" };
+    option (aster.common.v1.operation) = { id: "queryPanoramaMetricChart" status: 200 optional_body: true };
+  }
+  rpc DrilldownPanoramaMetricChart(DrilldownPanoramaMetricChartRequest) returns (DrilldownPanoramaMetricChartReply) {
+    option (google.api.http) = { post: "/open/v1/panorama-views/{viewId}/charts/{chartId}:drilldown" body: "body" };
+    option (aster.common.v1.operation) = { id: "drilldownPanoramaMetricChart" status: 200 };
+  }
+  rpc ListProjectViewMetricCharts(ListProjectViewMetricChartsRequest) returns (ListProjectViewMetricChartsReply) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/views/{viewId}/charts" };
+    option (aster.common.v1.operation) = { id: "listProjectViewMetricCharts" status: 200 };
+  }
+  rpc CreateProjectViewMetricChart(CreateProjectViewMetricChartRequest) returns (MetricChart) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/views/{viewId}/charts" body: "body" };
+    option (aster.common.v1.operation) = { id: "createProjectViewMetricChart" status: 201 };
+  }
+  rpc ListProjectViewMetricChartRecycleBin(ListProjectViewMetricChartRecycleBinRequest) returns (MetricChartRecycleBinPage) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/views/{viewId}/charts/recycle-bin" };
+    option (aster.common.v1.operation) = { id: "listProjectViewMetricChartRecycleBin" status: 200 };
+  }
+  rpc GetProjectViewMetricChart(GetProjectViewMetricChartRequest) returns (MetricChart) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}" };
+    option (aster.common.v1.operation) = { id: "getProjectViewMetricChart" status: 200 };
+  }
+  rpc UpdateProjectViewMetricChart(UpdateProjectViewMetricChartRequest) returns (MetricChart) {
+    option (google.api.http) = { put: "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateProjectViewMetricChart" status: 200 };
+  }
+  rpc DeleteProjectViewMetricChart(DeleteProjectViewMetricChartRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = { delete: "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}" };
+    option (aster.common.v1.operation) = { id: "deleteProjectViewMetricChart" status: 204 };
+  }
+  rpc RestoreProjectViewMetricChartFromRecycleBin(RestoreProjectViewMetricChartFromRecycleBinRequest) returns (MetricChartRecycleBinEntry) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:restore" body: "body" };
+    option (aster.common.v1.operation) = { id: "restoreProjectViewMetricChartFromRecycleBin" status: 200 };
+  }
+  rpc QueryProjectViewMetricChart(QueryProjectViewMetricChartRequest) returns (QueryProjectViewMetricChartReply) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:query" body: "body" };
+    option (aster.common.v1.operation) = { id: "queryProjectViewMetricChart" status: 200 optional_body: true };
+  }
+  rpc DrilldownProjectViewMetricChart(DrilldownProjectViewMetricChartRequest) returns (DrilldownProjectViewMetricChartReply) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}:drilldown" body: "body" };
+    option (aster.common.v1.operation) = { id: "drilldownProjectViewMetricChart" status: 200 };
+  }
+  rpc ExportMetricChartCSV(ExportMetricChartCSVRequest) returns (google.api.HttpBody) {
+    option (google.api.http) = { post: "/open/v1/metric-charts:export" body: "body" };
+    option (aster.common.v1.operation) = { id: "exportMetricChartCSV" status: 200 adapter: ATTACHMENT response_media: { media_type: "text/csv" } };
+  }
+  rpc RefreshMetricChartSnapshot(RefreshMetricChartSnapshotRequest) returns (MetricChartSnapshot) {
+    option (google.api.http) = { post: "/open/v1/metric-chart-snapshots:refresh" body: "body" };
+    option (aster.common.v1.operation) = { id: "refreshMetricChartSnapshot" status: 201 };
+  }
+  rpc ListMetricChartSnapshotHistory(ListMetricChartSnapshotHistoryRequest) returns (MetricChartSnapshotHistory) {
+    option (google.api.http) = { post: "/open/v1/metric-chart-snapshots:history" body: "body" };
+    option (aster.common.v1.operation) = { id: "listMetricChartSnapshotHistory" status: 200 };
+  }
+  rpc GetMetricChartSnapshot(GetMetricChartSnapshotRequest) returns (MetricChartSnapshot) {
+    option (google.api.http) = { get: "/open/v1/metric-chart-snapshots/{snapshotId}" };
+    option (aster.common.v1.operation) = { id: "getMetricChartSnapshot" status: 200 };
+  }
+  rpc ListRecordDetailMetricCharts(ListRecordDetailMetricChartsRequest) returns (ListRecordDetailMetricChartsReply) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/charts" };
+    option (aster.common.v1.operation) = { id: "listRecordDetailMetricCharts" status: 200 };
+  }
+  rpc QueryRecordDetailMetricChart(QueryRecordDetailMetricChartRequest) returns (RecordDetailMetricChartResult) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:query" body: "body" };
+    option (aster.common.v1.operation) = { id: "queryRecordDetailMetricChart" status: 200 optional_body: true };
+  }
+  rpc DrilldownRecordDetailMetricChart(DrilldownRecordDetailMetricChartRequest) returns (RecordDetailMetricChartDrilldownPage) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:drilldown" body: "body" };
+    option (aster.common.v1.operation) = { id: "drilldownRecordDetailMetricChart" status: 200 };
+  }
+}
+
+message QueryPanoramaMetricsRequest {
+  optional string viewId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "PanoramaViewId" path_item: true required: true } alias: "Id" }];
+  aster.common.v1.PanoramaMetricQueryInput body = 2;
+}
+
+message QueryPanoramaMetricsReply {
+  option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"properties\":{\"snapshot\":false}}]}" };
+
+  PanoramaMetricResult panoramaMetricResult = 1 [(aster.common.v1.member) = { all_of: 1 }];
+}
+
+message DrilldownPanoramaMetricsRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"required\":[\"query\"],\"not\":{\"required\":[\"chartRevision\"]}}]}" };
+
+    PanoramaMetricDrilldownInput panoramaMetricDrilldownInput = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  }
+
+  optional string viewId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "PanoramaViewId" path_item: true required: true } alias: "Id" }];
+  BodyValue body = 2;
+}
+
+message ListPanoramaMetricChartsRequest {
+  optional string viewId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "PanoramaViewId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListPanoramaMetricChartsReply {
+  repeated MetricChart items = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"maxItems\":50}" }];
+}
+
+message CreatePanoramaMetricChartRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"not\":{\"required\":[\"revision\"]}}]}" };
+
+    MetricChartInput metricChartInput = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  }
+
+  optional string viewId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "PanoramaViewId" path_item: true required: true } alias: "Id" }];
+  BodyValue body = 2;
+}
+
+message ListPanoramaMetricChartRecycleBinRequest {
+  optional string viewId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "PanoramaViewId" path_item: true required: true } alias: "Id" }];
+  optional int64 limit = 2 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" path_item: true } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 3 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageCursor" path_item: true description: "Opaque nextCursor returned by the previous page of this query." } rules: "{\"maxLength\":512}" }];
+}
+
+message GetPanoramaMetricChartRequest {
+  optional string viewId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "PanoramaViewId" path_item: true required: true } alias: "Id" }];
+  optional string chartId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+}
+
+message UpdatePanoramaMetricChartRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"required\":[\"revision\"]}]}" };
+
+    MetricChartInput metricChartInput = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  }
+
+  optional string viewId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "PanoramaViewId" path_item: true required: true } alias: "Id" }];
+  optional string chartId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  BodyValue body = 3;
+}
+
+message DeletePanoramaMetricChartRequest {
+  optional string viewId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "PanoramaViewId" path_item: true required: true } alias: "Id" }];
+  optional string chartId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  optional int64 revision = 3 [(aster.common.v1.member) = { parameter: { location: QUERY required: true } alias: "Revision" }];
+}
+
+message RestorePanoramaMetricChartFromRecycleBinRequest {
+  optional string viewId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "PanoramaViewId" path_item: true required: true } alias: "Id" }];
+  optional string chartId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  ViewRecycleBinRestoreInput body = 3;
+}
+
+message QueryPanoramaMetricChartRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+  }
+
+  optional string viewId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "PanoramaViewId" path_item: true required: true } alias: "Id" }];
+  optional string chartId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  BodyValue body = 3;
+}
+
+message QueryPanoramaMetricChartReply {
+  option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"required\":[\"chartRevision\"]}]}" };
+
+  PanoramaMetricResult panoramaMetricResult = 1 [(aster.common.v1.member) = { all_of: 1 }];
+}
+
+message DrilldownPanoramaMetricChartRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"required\":[\"chartRevision\"],\"not\":{\"required\":[\"query\"]}}]}" };
+
+    PanoramaMetricDrilldownInput panoramaMetricDrilldownInput = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  }
+
+  optional string viewId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "PanoramaViewId" path_item: true required: true } alias: "Id" }];
+  optional string chartId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  BodyValue body = 3;
+}
+
+message DrilldownPanoramaMetricChartReply {
+  option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"required\":[\"chartRevision\"]}]}" };
+
+  PanoramaMetricDrilldownPage panoramaMetricDrilldownPage = 1 [(aster.common.v1.member) = { all_of: 1 }];
+}
+
+message ListProjectViewMetricChartsRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectSavedViewId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListProjectViewMetricChartsReply {
+  repeated MetricChart items = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"maxItems\":50}" }];
+}
+
+message CreateProjectViewMetricChartRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"not\":{\"required\":[\"revision\"]}}]}" };
+
+    MetricChartInput metricChartInput = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectSavedViewId" path_item: true required: true } alias: "Id" }];
+  BodyValue body = 3;
+}
+
+message ListProjectViewMetricChartRecycleBinRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectSavedViewId" path_item: true required: true } alias: "Id" }];
+  optional int64 limit = 3 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" path_item: true } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 4 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageCursor" path_item: true description: "Opaque nextCursor returned by the previous page of this query." } rules: "{\"maxLength\":512}" }];
+}
+
+message GetProjectViewMetricChartRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectSavedViewId" path_item: true required: true } alias: "Id" }];
+  optional string chartId = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+}
+
+message UpdateProjectViewMetricChartRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"required\":[\"revision\"]}]}" };
+
+    MetricChartInput metricChartInput = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectSavedViewId" path_item: true required: true } alias: "Id" }];
+  optional string chartId = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  BodyValue body = 4;
+}
+
+message DeleteProjectViewMetricChartRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectSavedViewId" path_item: true required: true } alias: "Id" }];
+  optional string chartId = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  optional int64 revision = 4 [(aster.common.v1.member) = { parameter: { location: QUERY required: true } alias: "Revision" }];
+}
+
+message RestoreProjectViewMetricChartFromRecycleBinRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectSavedViewId" path_item: true required: true } alias: "Id" }];
+  optional string chartId = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  ViewRecycleBinRestoreInput body = 4;
+}
+
+message QueryProjectViewMetricChartRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectSavedViewId" path_item: true required: true } alias: "Id" }];
+  optional string chartId = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  BodyValue body = 4;
+}
+
+message QueryProjectViewMetricChartReply {
+  option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"required\":[\"chartRevision\"]}]}" };
+
+  ProjectViewMetricResult projectViewMetricResult = 1 [(aster.common.v1.member) = { all_of: 1 }];
+}
+
+message DrilldownProjectViewMetricChartRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"required\":[\"chartRevision\"],\"not\":{\"required\":[\"query\"]}}]}" };
+
+    ProjectViewMetricDrilldownInput projectViewMetricDrilldownInput = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectSavedViewId" path_item: true required: true } alias: "Id" }];
+  optional string chartId = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  BodyValue body = 4;
+}
+
+message DrilldownProjectViewMetricChartReply {
+  option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"required\":[\"chartRevision\"]}]}" };
+
+  ProjectViewMetricDrilldownPage projectViewMetricDrilldownPage = 1 [(aster.common.v1.member) = { all_of: 1 }];
+}
+
+message ExportMetricChartCSVRequest {
+  MetricChartExportInput body = 1;
+}
+
+message RefreshMetricChartSnapshotRequest {
+  MetricChartSnapshotRefreshInput body = 1;
+}
+
+message ListMetricChartSnapshotHistoryRequest {
+  MetricChartSnapshotHistoryInput body = 1;
+}
+
+message GetMetricChartSnapshotRequest {
+  optional string snapshotId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartSnapshotId" path_item: true required: true } alias: "MetricChartSnapshotIdentifier" }];
+}
+
+message ListRecordDetailMetricChartsRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+}
+
+message ListRecordDetailMetricChartsReply {
+  option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+  repeated RecordDetailMetricChart items = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"maxItems\":50}" }];
+}
+
+message QueryRecordDetailMetricChartRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string chartId = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  BodyValue body = 4;
+}
+
+message DrilldownRecordDetailMetricChartRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string chartId = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  RecordDetailMetricChartDrilldownInput body = 4;
+}

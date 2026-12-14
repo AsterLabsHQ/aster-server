@@ -25,8 +25,8 @@ COMMON_ARGS := -NoProfile -ExecutionPolicy Bypass -File $(TASK_SCRIPT) -BackendD
 help:
 	@echo "Ones unified engineering targets:"
 	@echo "  make build-services   Build ones, five HTTP services and two gateways into bin/"
-	@echo "  make proto           Generate the internal gRPC contract (requires protoc)"
-	@echo "  make check-proto     Compare generated Protobuf files with the contract"
+	@echo "  make proto           Generate API contracts, Go and OpenAPI (protoc 36.1)"
+	@echo "  make check-proto     Verify generated files and the migration baseline"
 	@echo "  make wire             Regenerate every cmd injector and the CLI worker graph"
 	@echo "  make check-wire       Verify the generated injectors match their provider sets"
 	@echo "  make fmt              Format Go files with active Go toolchain gofmt"
@@ -48,20 +48,13 @@ build-services:
 	go -C "$(BACKEND_DIR)" build -mod=readonly -o bin/ones ./cmd/server
 	go -C "$(BACKEND_DIR)" build -mod=readonly -o bin/ ./cmd/identity ./cmd/project ./cmd/workitem ./cmd/planning ./cmd/insights ./cmd/business-gateway ./cmd/openapi-gateway
 
-PROTO_DIR := api/identity/v1
 PROTO_OUT ?= .
+PYTHON ?= python3
 proto:
-	cd "$(BACKEND_DIR)" && protoc --plugin=protoc-gen-go="$$(go tool -n protoc-gen-go)" \
-		--plugin=protoc-gen-go-grpc="$$(go tool -n protoc-gen-go-grpc)" \
-		--go_out=paths=source_relative:$(PROTO_OUT) --go-grpc_out=paths=source_relative:$(PROTO_OUT) \
-		$(PROTO_DIR)/identity.proto
+	cd "$(BACKEND_DIR)" && $(PYTHON) -B tools/protogen/generate.py --out "$(PROTO_OUT)"
 
 check-proto:
-	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
-		$(MAKE) proto PROTO_OUT="$$dir"; \
-		for file in identity.pb.go identity_grpc.pb.go; do \
-			diff -u "$(BACKEND_DIR)/$(PROTO_DIR)/$$file" "$$dir/$(PROTO_DIR)/$$file"; \
-		done
+	cd "$(BACKEND_DIR)" && $(PYTHON) -B tools/protogen/generate.py --check
 
 wire:
 	go -C "$(BACKEND_DIR)" tool wire gen ./cmd/...

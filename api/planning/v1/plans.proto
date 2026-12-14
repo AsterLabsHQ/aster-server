@@ -1,0 +1,244 @@
+syntax = "proto3";
+
+package aster.planning.v1;
+
+import "api/common/v1/models.proto";
+import "api/common/v1/options.proto";
+import "api/planning/v1/models.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/AsterLabsHQ/aster-server/api/planning/v1;planningv1";
+
+service PlansAPI {
+  rpc ListTaskTemplates(ListTaskTemplatesRequest) returns (ListTaskTemplatesReply) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/task-templates" };
+    option (aster.common.v1.operation) = { id: "listTaskTemplates" status: 200 };
+  }
+  rpc ApplyTaskTemplate(ApplyTaskTemplateRequest) returns (ApplyTaskTemplateReply) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:apply" body: "body" };
+    option (aster.common.v1.operation) = { id: "applyTaskTemplate" status: 200 };
+  }
+  rpc GetRecordPlan(GetRecordPlanRequest) returns (RecordPlan) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/plan" };
+    option (aster.common.v1.operation) = { id: "getRecordPlan" status: 200 };
+  }
+  rpc UpdateRecordPlan(UpdateRecordPlanRequest) returns (RecordPlanSettings) {
+    option (google.api.http) = { put: "/open/v1/projects/{projectId}/records/{recordId}/plan" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateRecordPlan" status: 200 };
+  }
+  rpc GetRecordNodePersonalPlan(GetRecordNodePersonalPlanRequest) returns (RecordNodePersonalPlan) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan" };
+    option (aster.common.v1.operation) = { id: "getRecordNodePersonalPlan" status: 200 };
+  }
+  rpc UpdateRecordNodePersonalPlan(UpdateRecordNodePersonalPlanRequest) returns (RecordNodePersonalPlan) {
+    option (google.api.http) = { put: "/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateRecordNodePersonalPlan" status: 200 };
+  }
+  rpc ListRecordNodeTasks(ListRecordNodeTasksRequest) returns (RecordNodeTasks) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/tasks" };
+    option (aster.common.v1.operation) = { id: "listRecordNodeTasks" status: 200 };
+  }
+  rpc GetRecordTaskNodeBinding(GetRecordTaskNodeBindingRequest) returns (RecordTaskNodeBinding) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node" };
+    option (aster.common.v1.operation) = { id: "getRecordTaskNodeBinding" status: 200 };
+  }
+  rpc SetRecordTaskNode(SetRecordTaskNodeRequest) returns (RecordTaskNodeBinding) {
+    option (google.api.http) = { put: "/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node" body: "body" };
+    option (aster.common.v1.operation) = { id: "setRecordTaskNode" status: 200 };
+  }
+  rpc UpdateRecordPlanTaskDependencies(UpdateRecordPlanTaskDependenciesRequest) returns (UpdateRecordPlanTaskDependenciesReply) {
+    option (google.api.http) = { patch: "/open/v1/projects/{projectId}/records/{recordId}/plan/task-dependencies/{taskId}" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateRecordPlanTaskDependencies" status: 200 };
+  }
+  rpc GetRecordPlanActivityRevision(GetRecordPlanActivityRevisionRequest) returns (GetRecordPlanActivityRevisionReply) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/plan/activity-revision" };
+    option (aster.common.v1.operation) = { id: "getRecordPlanActivityRevision" status: 200 };
+  }
+  rpc UpdateRecordPlanActivityDependencies(UpdateRecordPlanActivityDependenciesRequest) returns (UpdateRecordPlanActivityDependenciesReply) {
+    option (google.api.http) = { patch: "/open/v1/projects/{projectId}/records/{recordId}/plan/activity-dependencies" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateRecordPlanActivityDependencies" status: 200 };
+  }
+  rpc ApplyRecordPlanPendingDateRules(ApplyRecordPlanPendingDateRulesRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules/pending:apply" body: "body" };
+    option (aster.common.v1.operation) = { id: "applyRecordPlanPendingDateRules" status: 204 };
+  }
+  rpc UpdateRecordPlanDateRules(UpdateRecordPlanDateRulesRequest) returns (UpdateRecordPlanDateRulesReply) {
+    option (google.api.http) = { put: "/open/v1/projects/{projectId}/records/{recordId}/plan/date-rules" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateRecordPlanDateRules" status: 200 };
+  }
+  rpc WorkTimeSummary(WorkTimeSummaryRequest) returns (.aster.planning.v1.WorkTimeSummary) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/time-entries/summary" };
+    option (aster.common.v1.operation) = { id: "workTimeSummary" status: 200 };
+  }
+}
+
+message ListTaskTemplatesRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListTaskTemplatesReply {
+  repeated aster.common.v1.TaskTemplate items = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"maxItems\":40}" }];
+  optional int64 configRevision = 2 [(aster.common.v1.member) = { required: 2 description: "Configuration revision that supplied these templates. An unpublished project returns zero and no templates." rules: "{\"format\":\"int64\",\"minimum\":0}" }];
+  repeated aster.common.v1.Id unavailableTemplateIds = 3 [(aster.common.v1.member) = { description: "Templates that refer to a disabled child type or currently require a child input that the caller cannot write. The response does not reveal protected field identifiers." rules: "{\"maxItems\":40,\"uniqueItems\":true}" }];
+}
+
+message ApplyTaskTemplateRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false,\"dependentRequired\":{\"scheduleDirection\":[\"anchorDate\"],\"expectedCalendarRevision\":[\"scheduleDirection\"]}}" };
+
+    optional int64 expectedConfigRevision = 1 [(aster.common.v1.member) = { description: "Optional configRevision from the task template list to require on first application." alias: "Revision" }];
+    optional int64 expectedRoleDefaultsRevision = 2 [(aster.common.v1.member) = { description: "Optional project people bindings revision for initializing workflow roles and node assignees when creating child tasks." alias: "RoleDefaultsRevision" }];
+    optional int64 expectedBusinessLineDirectoryRevision = 3 [(aster.common.v1.member) = { description: "Optional project space directory revision used to preview the generated tasks' business line defaults." alias: "BusinessLineDirectoryRevision" }];
+    optional string anchorDate = 4 [(aster.common.v1.member) = { description: "Start for forward scheduling, finish for backward scheduling, or shared start date when direction is omitted." rules: "{\"format\":\"date\"}" }];
+    aster.common.v1.TaskScheduleDirection scheduleDirection = 5;
+    optional int64 expectedCalendarRevision = 6 [(aster.common.v1.member) = { description: "Match the calendar revision used in the schedule preview on first application." alias: "WorkCalendarRevision" }];
+    repeated aster.common.v1.Id assigneeIds = 7 [(aster.common.v1.member) = { rules: "{\"maxItems\":50}" }];
+    aster.common.v1.TaskTemplateItemAssignments itemAssignments = 8;
+    aster.common.v1.TaskTemplateItemValues itemValues = 9;
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  optional string templateId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  BodyValue body = 4;
+}
+
+message ApplyTaskTemplateReply {
+  repeated Record items = 1 [(aster.common.v1.member) = { required: 1 }];
+  optional int64 calendarRevision = 2 [(aster.common.v1.member) = { alias: "WorkCalendarRevision" }];
+}
+
+message GetRecordPlanRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  optional bool criticalPath = 3 [(aster.common.v1.member) = { parameter: { location: QUERY required: false description: "When true, computes critical path summary and per-row float over visible scheduled rows." } }];
+  optional string baselineId = 4 [(aster.common.v1.member) = { parameter: { location: QUERY required: false description: "Optional plan baseline UUIDv7 to overlay baselineSchedule onto each matching visible row." } alias: "WorkItemId" }];
+}
+
+message UpdateRecordPlanRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  UpdateRecordPlanInput body = 3;
+}
+
+message GetRecordNodePersonalPlanRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  optional string nodeId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+}
+
+message UpdateRecordNodePersonalPlanRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  optional string nodeId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  UpdateRecordNodePersonalPlanInput body = 4;
+}
+
+message ListRecordNodeTasksRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  optional string nodeId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+}
+
+message GetRecordTaskNodeBindingRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  optional string taskId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+}
+
+message SetRecordTaskNodeRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  optional string taskId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  SetRecordTaskNodeInput body = 4;
+}
+
+message UpdateRecordPlanTaskDependenciesRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    optional string revision = 1 [(aster.common.v1.member) = { required: 1 alias: "PlanActivityRevision" }];
+    repeated PlanTaskDependency set = 2 [(aster.common.v1.member) = { rules: "{\"maxItems\":100}" }];
+    repeated aster.common.v1.WorkItemId remove = 3 [(aster.common.v1.member) = { rules: "{\"maxItems\":100,\"uniqueItems\":true}" }];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  optional string taskId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  BodyValue body = 4;
+}
+
+message UpdateRecordPlanTaskDependenciesReply {
+  optional string taskId = 1 [(aster.common.v1.member) = { required: 1 alias: "WorkItemId" }];
+  optional string revision = 2 [(aster.common.v1.member) = { required: 2 alias: "PlanActivityRevision" }];
+}
+
+message GetRecordPlanActivityRevisionRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  optional string activityId = 3 [(aster.common.v1.member) = { parameter: { location: QUERY required: true } alias: "PlanActivityId" }];
+}
+
+message GetRecordPlanActivityRevisionReply {
+  optional string activityId = 1 [(aster.common.v1.member) = { required: 1 alias: "PlanActivityId" }];
+  optional string revision = 2 [(aster.common.v1.member) = { required: 2 alias: "PlanActivityRevision" }];
+}
+
+message UpdateRecordPlanActivityDependenciesRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    optional string targetId = 1 [(aster.common.v1.member) = { required: 1 alias: "PlanActivityId" }];
+    optional string revision = 2 [(aster.common.v1.member) = { required: 2 alias: "PlanActivityRevision" }];
+    repeated PlanActivityDependency set = 3 [(aster.common.v1.member) = { rules: "{\"maxItems\":100}" }];
+    repeated aster.common.v1.PlanActivityId remove = 4 [(aster.common.v1.member) = { rules: "{\"maxItems\":100,\"uniqueItems\":true}" }];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  BodyValue body = 3;
+}
+
+message UpdateRecordPlanActivityDependenciesReply {
+  optional string recordId = 1 [(aster.common.v1.member) = { required: 1 alias: "WorkItemId" }];
+  optional string revision = 2 [(aster.common.v1.member) = { required: 2 alias: "PlanActivityRevision" }];
+}
+
+message ApplyRecordPlanPendingDateRulesRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    optional string revision = 1 [(aster.common.v1.member) = { required: 1 alias: "PendingDateRuleRevision" }];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  BodyValue body = 3;
+}
+
+message UpdateRecordPlanDateRulesRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  UpdateRecordPlanDateRulesInput body = 3;
+}
+
+message UpdateRecordPlanDateRulesReply {
+  optional string revision = 1 [(aster.common.v1.member) = { required: 1 alias: "PlanSettingsRevision" }];
+}
+
+message WorkTimeSummaryRequest {
+  enum GroupByKind {
+    GROUP_BY_UNSPECIFIED = 0;
+    GROUP_BY_MEMBER = 1 [(aster.common.v1.spelling) = "member"];
+    GROUP_BY_WORK_DATE = 2 [(aster.common.v1.spelling) = "work_date"];
+    GROUP_BY_MEMBER_DATE = 3 [(aster.common.v1.spelling) = "member_date"];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string nodeId = 3 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Selects a node in the work item's pinned workflow." } alias: "Id" }];
+  optional string startDate = 4 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Optional inclusive lower bound for the work date." } alias: "WorkTimeDate" }];
+  optional string endDate = 5 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Optional inclusive upper bound for the work date. When both dates are supplied, this must be on or after the start date." } alias: "WorkTimeDate" }];
+  optional GroupByKind groupBy = 6 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Groups by member, date, or both. Omission returns overall totals with an empty groups array." } }];
+}

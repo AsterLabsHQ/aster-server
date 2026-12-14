@@ -1,0 +1,332 @@
+{
+  "getRecordPlanDraft": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Read the shared plan draft and caller permissions",
+    "description": "Returns the caller's visible staged changes and an opaque revision for that projection. Edit and complete-operation capabilities are evaluated independently of staged content.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read"
+        ]
+      }
+    ],
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Current visible draft revision and staged changes."
+    }
+  },
+  "saveRecordPlanDraft": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Merge changed cells into a plan's shared draft",
+    "description": "Pass the revision returned by the caller's most recent draft response. Only the requested authorized\ncells are changed. Inaccessible cells are kept. Changes outside the caller's visible draft do\nnot cause a revision conflict. Installation scopes are verified before evaluating the draft.\n",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read",
+          "work_items:write"
+        ]
+      }
+    ],
+    "responses": {
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Updated draft without any writes to the published plan."
+    }
+  },
+  "resetRecordPlanDraft": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Clear all staged cells for the expected shared draft revision",
+    "description": "Requires a direct project administrator. Authorization is checked before inspecting draft content or comparing its revision.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read",
+          "work_items:write"
+        ]
+      }
+    ],
+    "responses": {
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Empty draft with its current revision."
+    }
+  },
+  "previewRecordPlanDraft": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Preview a plan draft and optional date propagation",
+    "description": "Requires an active tenant administrator who directly administers this project. Authorization is checked before inspecting the draft, its revision, or the dependency graph.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read",
+          "work_items:write"
+        ]
+      }
+    ],
+    "responses": {
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Read-only publication proposal with an actor-bound hash."
+    }
+  },
+  "publishRecordPlanDraft": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Publish a reviewed shared plan draft atomically",
+    "description": "Requires an active tenant administrator who directly administers this project, plus the revision and hash from that administrator's preview. Tenant and project authority are checked before inspecting the draft or dependency graph.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read",
+          "work_items:write"
+        ]
+      }
+    ],
+    "responses": {
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Revisions and changed activity count after committing the reviewed plan and clearing the draft."
+    }
+  },
+  "listRecordPlanBaselines": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "List plan baselines saved for a work item",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read"
+        ]
+      }
+    ],
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Plan baseline metadata list and caller edit capability."
+    }
+  },
+  "createRecordPlanBaseline": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Create a plan baseline snapshot for a work item",
+    "description": "Requires baseline management enabled on the work item type and project administrator or configured editor role permission. Limited to 10 baselines per work item.",
+    "responses": {
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Created plan baseline summary."
+    }
+  },
+  "getRecordPlanBaseline": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Read a plan baseline with live-projected titles and visibility",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read"
+        ]
+      }
+    ],
+    "responses": {
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Plan baseline detail filtered to the caller's live permissions."
+    }
+  },
+  "updateRecordPlanBaseline": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Rename or update the description of a plan baseline",
+    "responses": {
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Updated plan baseline summary."
+    }
+  },
+  "deleteRecordPlanBaseline": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Delete a plan baseline",
+    "responses": {
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Deleted plan baseline."
+    }
+  },
+  "compareRecordPlanBaselines": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Compare a plan baseline against the current plan or another baseline",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read"
+        ]
+      }
+    ],
+    "responses": {
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Variance summary and filtered per-row comparison under the caller's live permissions."
+    }
+  },
+  "batchCreateRecordPlanBaselines": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Create plan baselines across up to 50 work items independently",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Per-work-item baseline creation results."
+    }
+  }
+}

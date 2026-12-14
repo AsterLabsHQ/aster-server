@@ -1,0 +1,189 @@
+syntax = "proto3";
+
+package aster.project.v1;
+
+import "api/common/v1/models.proto";
+import "api/common/v1/options.proto";
+import "api/project/v1/models.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/AsterLabsHQ/aster-server/api/project/v1;projectv1";
+
+service ProjectsAPI {
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsReply) {
+    option (google.api.http) = { get: "/open/v1/projects" };
+    option (aster.common.v1.operation) = { id: "listProjects" status: 200 };
+  }
+  rpc CreateProject(CreateProjectRequest) returns (aster.common.v1.Project) {
+    option (google.api.http) = { post: "/open/v1/projects" body: "body" };
+    option (aster.common.v1.operation) = { id: "createProject" status: 201 };
+  }
+  rpc DeleteProject(DeleteProjectRequest) returns (ProjectRecycleBinEntry) {
+    option (google.api.http) = { delete: "/open/v1/projects/{projectId}" };
+    option (aster.common.v1.operation) = { id: "deleteProject" status: 200 };
+  }
+  rpc GetProjectLifecycle(GetProjectLifecycleRequest) returns (ProjectRecycleBinEntry) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/lifecycle" };
+    option (aster.common.v1.operation) = { id: "getProjectLifecycle" status: 200 };
+  }
+  rpc ListProjectRecycleBin(ListProjectRecycleBinRequest) returns (ProjectRecycleBinPage) {
+    option (google.api.http) = { get: "/open/v1/projects/recycle-bin" };
+    option (aster.common.v1.operation) = { id: "listProjectRecycleBin" status: 200 };
+  }
+  rpc RestoreProjectFromRecycleBin(RestoreProjectFromRecycleBinRequest) returns (ProjectRecycleBinEntry) {
+    option (google.api.http) = { post: "/open/v1/projects/recycle-bin/{projectId}:restore" body: "body" };
+    option (aster.common.v1.operation) = { id: "restoreProjectFromRecycleBin" status: 200 };
+  }
+  rpc PreviewProjectCreation(PreviewProjectCreationRequest) returns (ProjectCreationPreview) {
+    option (google.api.http) = { post: "/open/v1/projects:preview" body: "body" };
+    option (aster.common.v1.operation) = { id: "previewProjectCreation" status: 200 };
+  }
+  rpc GetProjectWorkflowUpgrade(GetProjectWorkflowUpgradeRequest) returns (ProjectWorkflowUpgradeStatus) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/definition-releases/{definitionRevision}/workflow-upgrade" };
+    option (aster.common.v1.operation) = { id: "getProjectWorkflowUpgrade" status: 200 };
+  }
+  rpc GetProjectBusinessLines(GetProjectBusinessLinesRequest) returns (BusinessLineDirectory) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/business-lines" };
+    option (aster.common.v1.operation) = { id: "getProjectBusinessLines" status: 200 response_component: "BusinessLineDirectoryResult" };
+  }
+  rpc PreviewProjectPermissions(PreviewProjectPermissionsRequest) returns (ProjectPermissionPreview) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/permissions:preview" body: "body" };
+    option (aster.common.v1.operation) = { id: "previewProjectPermissions" status: 200 };
+  }
+  rpc ListProjectPermissionGroups(ListProjectPermissionGroupsRequest) returns (ListProjectPermissionGroupsReply) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/permission-groups" };
+    option (aster.common.v1.operation) = { id: "listProjectPermissionGroups" status: 200 };
+  }
+  rpc ListProjectMembers(ListProjectMembersRequest) returns (ListProjectMembersReply) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/members" };
+    option (aster.common.v1.operation) = { id: "listProjectMembers" status: 200 };
+  }
+  rpc ListProjectMemberCandidates(ListProjectMemberCandidatesRequest) returns (ListProjectMemberCandidatesReply) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/member-candidates" };
+    option (aster.common.v1.operation) = { id: "listProjectMemberCandidates" status: 200 };
+  }
+  rpc SetProjectMember(SetProjectMemberRequest) returns (ProjectMember) {
+    option (google.api.http) = { put: "/open/v1/projects/{projectId}/members/{memberId}" body: "body" };
+    option (aster.common.v1.operation) = { id: "setProjectMember" status: 200 };
+  }
+  rpc RemoveProjectMember(RemoveProjectMemberRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = { delete: "/open/v1/projects/{projectId}/members/{memberId}" };
+    option (aster.common.v1.operation) = { id: "removeProjectMember" status: 204 };
+  }
+}
+
+message ListProjectsRequest {}
+
+message ListProjectsReply {
+  repeated aster.common.v1.Project items = 1 [(aster.common.v1.member) = { required: 1 }];
+}
+
+message CreateProjectRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"if\":{\"anyOf\":[{\"required\":[\"groupMappings\"],\"properties\":{\"groupMappings\":{\"minProperties\":1}}},{\"required\":[\"crossProjectDateRuleBindings\"],\"properties\":{\"crossProjectDateRuleBindings\":{\"minItems\":1}}}]},\"then\":{\"required\":[\"previewHash\"]}}]}" };
+
+    CreateProject createProject = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  }
+
+  optional string idempotencyKey = 1 [json_name = "Idempotency-Key", (aster.common.v1.member) = { parameter: { location: HEADER description: "Reuse the same request and key after a timeout. Scoped to the tenant and member. Different request parameters for the same successful key return idempotency_conflict." } alias: "Id" }];
+  BodyValue body = 2;
+}
+
+message DeleteProjectRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional int64 revision = 2 [(aster.common.v1.member) = { parameter: { location: QUERY required: true description: "Current lifecycleRevision from the project catalog or revision from the lifecycle operation." } alias: "Revision" }];
+}
+
+message GetProjectLifecycleRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListProjectRecycleBinRequest {
+  optional int64 limit = 1 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"minimum\":1,\"maximum\":100}" }];
+  optional string cursor = 2 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"maxLength\":512}" }];
+}
+
+message RestoreProjectFromRecycleBinRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    message RevisionValue {
+      option (aster.common.v1.model) = { implicit_object: true };
+
+      aster.common.v1.Revision revision = 1 [(aster.common.v1.member) = { all_of: 1 }];
+    }
+
+    RevisionValue revision = 1 [(aster.common.v1.member) = { required: 1 description: "Lifecycle revision from the project recycle bin entry." }];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  BodyValue body = 2;
+}
+
+message PreviewProjectCreationRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"not\":{\"required\":[\"previewHash\"]}}]}" };
+
+    CreateProject createProject = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  }
+
+  BodyValue body = 1;
+}
+
+message GetProjectWorkflowUpgradeRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional int64 definitionRevision = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectDefinitionRevision" path_item: true required: true description: "Revision of a project-owned definition release." } alias: "Revision" }];
+  optional string after = 3 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Work item identifier returned as nextAfter on the preceding page." } rules: "{\"format\":\"uuid\"}" }];
+  optional int64 limit = 4 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"minimum\":1,\"maximum\":100,\"default\":25}" }];
+}
+
+message GetProjectBusinessLinesRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+}
+
+message PreviewProjectPermissionsRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  ProjectPermissionPreviewInput body = 2;
+}
+
+message ListProjectPermissionGroupsRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListProjectPermissionGroupsReply {
+  repeated aster.common.v1.TenantPermissionGroupSummary items = 1 [(aster.common.v1.member) = { required: 1 }];
+}
+
+message ListProjectMembersRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListProjectMembersReply {
+  repeated ProjectMember items = 1 [(aster.common.v1.member) = { required: 1 }];
+}
+
+message ListProjectMemberCandidatesRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListProjectMemberCandidatesReply {
+  repeated aster.common.v1.Member items = 1 [(aster.common.v1.member) = { required: 1 }];
+}
+
+message SetProjectMemberRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    aster.common.v1.ProjectRole role = 1 [(aster.common.v1.member) = { required: 1 }];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string memberId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  BodyValue body = 3;
+}
+
+message RemoveProjectMemberRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string memberId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+}

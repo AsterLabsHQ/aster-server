@@ -1,0 +1,212 @@
+{
+  "globalSearch": {
+    "tags": [
+      "Search"
+    ],
+    "summary": "Search work items, saved views, charts, boards and projects",
+    "description": "The work_items group contains work items. The views group contains saved project and\npanorama views. The charts group contains saved charts and metric boards. Contextual\ncharts configured on work item types are read through the work item detail chart endpoint.\nThe projects group contains project names. Catalog categories match names through the\ntitle scope. Space and project filters match the resource's owning scope. Creation and\nupdate time filters apply to all categories. Type, creator, participant, completed and\narchived filters apply to work items.\nCounts, matches and excerpts reflect current read access to the resource and its text.\nMembers can find their own personal views and search readable comments and archives.\nShared views and metric boards apply their sharing rules. Each chart follows access\nto its owning view or board. Deleted resources are excluded.\nApplications need a current installation and applicable project grants. The work_items:read\nscope covers active work items, readable charts and project-wide metric boards. A public\npanorama chart requires the application to have a current grant for every source project in its published configuration.\nThe projects:read scope covers project names. Applications with work_items:read receive\nan empty views group. The response includes category groups covered by the caller's scopes.\nTitle matches rank by exact match, prefix, substring and pinyin, followed by description\nand comment matches. The last update decides the order within each rank. Search normalizes\ncase and character width. A keyword of one or two Unicode characters after normalization\nonly matches title prefixes. Longer keywords can match full pinyin or initials such as jkps.\nIf the deadline expires, the operation returns HTTP 503 search_timeout. When using a\nmember session cookie, send its CSRF header.\n",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read"
+        ]
+      },
+      {
+        "applicationOAuth": [
+          "projects:read"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "503": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "requestBody": {
+      "description": "One JSON object, up to 64 KiB.",
+      "content": {
+        "application/json": {
+          "example": {
+            "query": "jkps",
+            "categories": [
+              "work_items",
+              "charts"
+            ],
+            "matchScopes": [
+              "title"
+            ],
+            "limit": 20
+          }
+        }
+      }
+    },
+    "success": {
+      "description": "A page for each selected and authorized category.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "suggestSearch": {
+    "tags": [
+      "Search"
+    ],
+    "summary": "Suggest visible resources by title or pinyin",
+    "description": "Returns up to five visible title and pinyin matches per category under the same access\nrules as search. Short queries of one or two normalized Unicode characters only match\ntitle prefixes. An omitted or blank keyword returns empty groups and, for a member,\ntheir currently readable recentItems. Suggestions omit count and pagination metadata.\nIf the deadline expires, the operation returns HTTP 503 search_timeout.\n",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read"
+        ]
+      },
+      {
+        "applicationOAuth": [
+          "projects:read"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "503": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Suggestions visible to the current caller.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "listRecentSearchItems": {
+    "tags": [
+      "Search"
+    ],
+    "summary": "List the signed-in member's recent items",
+    "description": "Returns the member's currently readable items in most-recent-first order.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Up to 100 recent work items, views and dashboards.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "recordRecentSearchItem": {
+    "tags": [
+      "Search"
+    ],
+    "summary": "Report a visit by the signed-in member",
+    "description": "Report an item after opening it. A repeat visit moves that item to the front.\nThe item must be readable at the time of the report. The server records its own\ntimestamp and keeps the most recent 100 entries for the member.\n",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "requestBody": {
+      "description": "One JSON object, up to 4 KiB."
+    },
+    "success": {
+      "description": "Visit recorded.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  }
+}

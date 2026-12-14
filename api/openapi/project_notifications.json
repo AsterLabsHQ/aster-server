@@ -1,0 +1,312 @@
+{
+  "listMemberNotifications": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "List the current member's inbox notifications",
+    "description": "Requires an active member identity in the current tenant. Includes space\naccess review and decision notices, automated work item reminders,\nchanges to followed work items, comment mentions and scheduled metric digests under current access permissions.\nFor event notifications, the audience at the time of the event is an upper bound.\nDelivery, retries and inbox reads apply current access checks within that audience.\nLater grants or follows cannot add recipients, even if notification fan-out runs asynchronously.\nMetric digests include a link to fetch their charts under the recipient's current permissions.\nResults are ordered by latest activity with newest first. The unread count\ncovers visible notifications matching the project and kind filters independent of pagination.\nCustomer event APIs are separate.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Inbox page and current unread count."
+    }
+  },
+  "countUnreadMemberNotifications": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Count the current member's visible unread notifications",
+    "description": "Requires an active member identity. The count applies the same project, kind, and visibility filters as the inbox.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The current unread count."
+    }
+  },
+  "markMemberNotificationRead": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Mark one inbox notification as read",
+    "description": "Requires an active member identity in the current tenant and current access\nto the notification's source. Send the mergeCount returned by the inbox.\nA newer merged version stays unread when the supplied version is stale.\nA repeated mark of the same version preserves the original read time.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The current notification with its read time, if marked."
+    }
+  },
+  "getMemberMetricDigest": {
+    "tags": [
+      "Member Identity",
+      "Views"
+    ],
+    "summary": "Read the chart sections of a metric digest notification",
+    "description": "Requires an active member identity and current access to the recipient's project notification. Each chart is evaluated under the recipient's current permissions. Absolute chart links use the recipient's organization address. Unavailable charts are represented by a placeholder.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Metric digest content for the caller."
+    }
+  },
+  "markMemberNotificationsRead": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Mark received versions of inbox notifications as read",
+    "description": "Requires an active member identity. Supply each notification ID once,\nwith the mergeCount returned by the inbox. Only visible notifications\nwhose current version matches the supplied version are marked. Supply\nprojectId to restrict the operation to that project's notifications.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Number of newly marked notifications."
+    }
+  },
+  "listSpaceNotificationChannels": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "List current space notification channels",
+    "description": "Requires current space administrator access. Includes enabled and disabled channels with endpoint hosts and signing status.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The space's current channels."
+    }
+  },
+  "createSpaceNotificationChannel": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Create a space notification channel",
+    "description": "Requires current space administrator access. The endpoint must pass public HTTPS validation. A generic Webhook creation returns its signing secret once.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "503": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The new channel and its initial generic Webhook secret when applicable."
+    }
+  },
+  "getSpaceNotificationChannel": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Read one space notification channel",
+    "description": "Requires current space administrator access. Shows the endpoint host and signing status.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The current channel."
+    }
+  },
+  "updateSpaceNotificationChannel": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Edit a space notification channel",
+    "description": "Requires current space administrator access and the current channel revision.\nOnly the supplied properties change. Disabling the channel or changing its\nendpoint or signing credentials cancels queued deliveries for the old configuration.\nAn attempt already authorized for dispatch may complete externally. Its canceled receipt\nremains canceled and the service does not retry the delivery.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "503": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The current channel and the new generic Webhook secret when rotated."
+    }
+  },
+  "deleteSpaceNotificationChannel": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Delete a space notification channel",
+    "description": "Requires current space administrator access and the current channel revision.\nDeletion cancels queued deliveries. An attempt already authorized for dispatch may\ncomplete externally, but will not change the canceled receipt or be retried.\nThe command takes no body.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The channel was deleted."
+    }
+  },
+  "listProjectNotificationChannels": {
+    "tags": [
+      "Automation"
+    ],
+    "summary": "List channels available for project rules",
+    "description": "Requires current project administrator access. Returns enabled channels in the project's space as choices for a channel message action.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Available channel choices."
+    }
+  }
+}

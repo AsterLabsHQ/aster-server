@@ -1,0 +1,189 @@
+syntax = "proto3";
+
+package aster.project.v1;
+
+import "api/common/v1/options.proto";
+import "api/project/v1/models.proto";
+import "google/api/annotations.proto";
+
+option go_package = "github.com/AsterLabsHQ/aster-server/api/project/v1;projectv1";
+
+service DefinitionsAPI {
+  rpc GetProjectConfiguration(GetProjectConfigurationRequest) returns (ProjectConfiguration) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/configuration" };
+    option (aster.common.v1.operation) = { id: "getProjectConfiguration" status: 200 };
+  }
+  rpc PublishProjectConfiguration(PublishProjectConfigurationRequest) returns (ProjectConfiguration) {
+    option (google.api.http) = { put: "/open/v1/projects/{projectId}/configuration" body: "body" };
+    option (aster.common.v1.operation) = { id: "publishProjectConfiguration" status: 200 };
+  }
+  rpc ListProjectConfigurationAudit(ListProjectConfigurationAuditRequest) returns (ProjectConfigurationAuditPage) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/configuration-audit" };
+    option (aster.common.v1.operation) = { id: "listProjectConfigurationAudit" status: 200 };
+  }
+  rpc GetProjectConfigurationAuditEvent(GetProjectConfigurationAuditEventRequest) returns (ProjectConfigurationAuditDetail) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/configuration-audit/{eventId}" };
+    option (aster.common.v1.operation) = { id: "getProjectConfigurationAuditEvent" status: 200 };
+  }
+  rpc ListWorkItemTypeReuses(ListWorkItemTypeReusesRequest) returns (ListWorkItemTypeReusesReply) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/work-item-type-reuses" };
+    option (aster.common.v1.operation) = { id: "listWorkItemTypeReuses" status: 200 };
+  }
+  rpc CreateWorkItemTypeReuse(CreateWorkItemTypeReuseRequest) returns (WorkItemTypeReuse) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/work-item-type-reuses" body: "body" };
+    option (aster.common.v1.operation) = { id: "createWorkItemTypeReuse" status: 201 };
+  }
+  rpc ApproveWorkItemTypeReuse(ApproveWorkItemTypeReuseRequest) returns (WorkItemTypeReuse) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/work-item-type-reuses/{reuseId}:approve" };
+    option (aster.common.v1.operation) = { id: "approveWorkItemTypeReuse" status: 200 };
+  }
+  rpc DetachWorkItemTypeReuse(DetachWorkItemTypeReuseRequest) returns (WorkItemTypeReuse) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/work-item-type-reuses/{reuseId}:detach" };
+    option (aster.common.v1.operation) = { id: "detachWorkItemTypeReuse" status: 200 };
+  }
+  rpc ListIncomingWorkItemTypeReuses(ListIncomingWorkItemTypeReusesRequest) returns (ListIncomingWorkItemTypeReusesReply) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/incoming-work-item-type-reuses" };
+    option (aster.common.v1.operation) = { id: "listIncomingWorkItemTypeReuses" status: 200 };
+  }
+  rpc GetProjectDefinitionDraft(GetProjectDefinitionDraftRequest) returns (ProjectDefinitionDraft) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/definition-draft" };
+    option (aster.common.v1.operation) = { id: "getProjectDefinitionDraft" status: 200 };
+  }
+  rpc SaveProjectDefinitionDraft(SaveProjectDefinitionDraftRequest) returns (ProjectDefinitionDraft) {
+    option (google.api.http) = { put: "/open/v1/projects/{projectId}/definition-draft" body: "body" };
+    option (aster.common.v1.operation) = { id: "saveProjectDefinitionDraft" status: 200 };
+  }
+  rpc PreviewProjectDefinitionDraft(PreviewProjectDefinitionDraftRequest) returns (ProjectDefinitionPublishPreview) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/definition-draft:preview" body: "body" };
+    option (aster.common.v1.operation) = { id: "previewProjectDefinitionDraft" status: 200 };
+  }
+  rpc SimulateProjectDefinitionDraft(SimulateProjectDefinitionDraftRequest) returns (ProjectDefinitionSimulationResult) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/definition-draft:simulate" body: "body" };
+    option (aster.common.v1.operation) = { id: "simulateProjectDefinitionDraft" status: 200 };
+  }
+  rpc PublishProjectDefinitionDraft(PublishProjectDefinitionDraftRequest) returns (ProjectConfiguration) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/definition-draft:publish" body: "body" };
+    option (aster.common.v1.operation) = { id: "publishProjectDefinitionDraft" status: 200 };
+  }
+  rpc ListProjectDefinitionReleases(ListProjectDefinitionReleasesRequest) returns (ProjectDefinitionReleasePage) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/definition-releases" };
+    option (aster.common.v1.operation) = { id: "listProjectDefinitionReleases" status: 200 };
+  }
+  rpc GetProjectDefinitionRelease(GetProjectDefinitionReleaseRequest) returns (ProjectDefinitionRelease) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/definition-releases/{definitionRevision}" };
+    option (aster.common.v1.operation) = { id: "getProjectDefinitionRelease" status: 200 };
+  }
+  rpc CompareProjectDefinitionReleases(CompareProjectDefinitionReleasesRequest) returns (ProjectDefinitionReleaseComparison) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/definition-releases:compare" body: "body" };
+    option (aster.common.v1.operation) = { id: "compareProjectDefinitionReleases" status: 200 };
+  }
+  rpc RestoreProjectDefinitionDraft(RestoreProjectDefinitionDraftRequest) returns (ProjectDefinitionDraft) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/definition-releases/{definitionRevision}:restore-draft" body: "body" };
+    option (aster.common.v1.operation) = { id: "restoreProjectDefinitionDraft" status: 200 };
+  }
+}
+
+message GetProjectConfigurationRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+}
+
+message PublishProjectConfigurationRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  ProjectContent body = 2;
+}
+
+message ListProjectConfigurationAuditRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional int64 limit = 2 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" path_item: true } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 3 [(aster.common.v1.member) = { parameter: { location: QUERY path_item: true description: "Opaque nextCursor for the same project and filters." } rules: "{\"minLength\":1,\"maxLength\":512}" }];
+  optional string eventType = 4 [(aster.common.v1.member) = { parameter: { location: QUERY path_item: true description: "Exact configuration event type, such as project.config_published." } alias: "Id" }];
+  optional string actorMemberId = 5 [(aster.common.v1.member) = { parameter: { location: QUERY path_item: true description: "Exact member actor. This filter excludes system events." } alias: "Id" }];
+  optional string from = 6 [(aster.common.v1.member) = { parameter: { location: QUERY path_item: true description: "Inclusive lower timestamp bound." } alias: "SpaceAuditTimestamp" }];
+  optional string to = 7 [(aster.common.v1.member) = { parameter: { location: QUERY path_item: true description: "Exclusive upper timestamp bound. When both bounds are present, to must be later than from." } alias: "SpaceAuditTimestamp" }];
+}
+
+message GetProjectConfigurationAuditEventRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string eventId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+}
+
+message ListWorkItemTypeReusesRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListWorkItemTypeReusesReply {
+  option (aster.common.v1.model) = { layout: VALUE };
+
+  repeated WorkItemTypeReuse value = 1;
+}
+
+message CreateWorkItemTypeReuseRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  CreateWorkItemTypeReuse body = 2;
+}
+
+message ApproveWorkItemTypeReuseRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string reuseId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "WorkItemTypeReuseId" path_item: true required: true } rules: "{\"format\":\"uuid\"}" }];
+}
+
+message DetachWorkItemTypeReuseRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string reuseId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "WorkItemTypeReuseId" path_item: true required: true } rules: "{\"format\":\"uuid\"}" }];
+}
+
+message ListIncomingWorkItemTypeReusesRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListIncomingWorkItemTypeReusesReply {
+  option (aster.common.v1.model) = { layout: VALUE };
+
+  repeated WorkItemTypeReuse value = 1;
+}
+
+message GetProjectDefinitionDraftRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+}
+
+message SaveProjectDefinitionDraftRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  SaveProjectDefinitionDraft body = 2;
+}
+
+message PreviewProjectDefinitionDraftRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  PreviewProjectDefinitionDraft body = 2;
+}
+
+message SimulateProjectDefinitionDraftRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  ProjectDefinitionSimulationInput body = 2;
+}
+
+message PublishProjectDefinitionDraftRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  PublishProjectDefinitionDraft body = 2;
+}
+
+message ListProjectDefinitionReleasesRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional int64 beforeRevision = 2 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Exclusive upper revision bound." } alias: "Revision" }];
+  optional int64 limit = 3 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"minimum\":1,\"maximum\":100,\"default\":25}" }];
+}
+
+message GetProjectDefinitionReleaseRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional int64 definitionRevision = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectDefinitionRevision" path_item: true required: true description: "Revision of a project-owned definition release." } alias: "Revision" }];
+}
+
+message CompareProjectDefinitionReleasesRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  CompareProjectDefinitionReleases body = 2;
+}
+
+message RestoreProjectDefinitionDraftRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional int64 definitionRevision = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectDefinitionRevision" path_item: true required: true description: "Revision of a project-owned definition release." } alias: "Revision" }];
+  RestoreProjectDefinitionDraft body = 3;
+}

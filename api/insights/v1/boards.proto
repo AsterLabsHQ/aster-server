@@ -1,0 +1,210 @@
+syntax = "proto3";
+
+package aster.insights.v1;
+
+import "api/common/v1/options.proto";
+import "api/insights/v1/models.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/AsterLabsHQ/aster-server/api/insights/v1;insightsv1";
+
+service BoardsAPI {
+  rpc ListProjectMetricBoards(ListProjectMetricBoardsRequest) returns (MetricBoardList) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/metric-boards" };
+    option (aster.common.v1.operation) = { id: "listProjectMetricBoards" status: 200 };
+  }
+  rpc CreateProjectMetricBoard(CreateProjectMetricBoardRequest) returns (MetricBoard) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/metric-boards" body: "body" };
+    option (aster.common.v1.operation) = { id: "createProjectMetricBoard" status: 201 };
+  }
+  rpc ListProjectMetricBoardRecycleBin(ListProjectMetricBoardRecycleBinRequest) returns (MetricBoardRecycleBinPage) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/metric-boards/recycle-bin" };
+    option (aster.common.v1.operation) = { id: "listProjectMetricBoardRecycleBin" status: 200 };
+  }
+  rpc ListSpaceMetricBoards(ListSpaceMetricBoardsRequest) returns (MetricBoardList) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/metric-boards" };
+    option (aster.common.v1.operation) = { id: "listSpaceMetricBoards" status: 200 };
+  }
+  rpc CreateSpaceMetricBoard(CreateSpaceMetricBoardRequest) returns (MetricBoard) {
+    option (google.api.http) = { post: "/open/v1/spaces/{spaceId}/metric-boards" body: "body" };
+    option (aster.common.v1.operation) = { id: "createSpaceMetricBoard" status: 201 };
+  }
+  rpc ListSpaceMetricBoardRecycleBin(ListSpaceMetricBoardRecycleBinRequest) returns (MetricBoardRecycleBinPage) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/metric-boards/recycle-bin" };
+    option (aster.common.v1.operation) = { id: "listSpaceMetricBoardRecycleBin" status: 200 };
+  }
+  rpc GetMetricBoard(GetMetricBoardRequest) returns (MetricBoard) {
+    option (google.api.http) = { get: "/open/v1/metric-boards/{boardId}" };
+    option (aster.common.v1.operation) = { id: "getMetricBoard" status: 200 };
+  }
+  rpc UpdateMetricBoard(UpdateMetricBoardRequest) returns (MetricBoard) {
+    option (google.api.http) = { put: "/open/v1/metric-boards/{boardId}" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateMetricBoard" status: 200 };
+  }
+  rpc DeleteMetricBoard(DeleteMetricBoardRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = { delete: "/open/v1/metric-boards/{boardId}" };
+    option (aster.common.v1.operation) = { id: "deleteMetricBoard" status: 204 };
+  }
+  rpc RestoreMetricBoardFromRecycleBin(RestoreMetricBoardFromRecycleBinRequest) returns (MetricBoardRecycleBinEntry) {
+    option (google.api.http) = { post: "/open/v1/metric-boards/{boardId}:restore" body: "body" };
+    option (aster.common.v1.operation) = { id: "restoreMetricBoardFromRecycleBin" status: 200 };
+  }
+  rpc GetMetricBoardAccess(GetMetricBoardAccessRequest) returns (MetricBoardAccessInput) {
+    option (google.api.http) = { get: "/open/v1/metric-boards/{boardId}/access" };
+    option (aster.common.v1.operation) = { id: "getMetricBoardAccess" status: 200 };
+  }
+  rpc UpdateMetricBoardAccess(UpdateMetricBoardAccessRequest) returns (MetricBoardAccessInput) {
+    option (google.api.http) = { put: "/open/v1/metric-boards/{boardId}/access" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateMetricBoardAccess" status: 200 };
+  }
+  rpc ListMetricBoardCharts(ListMetricBoardChartsRequest) returns (MetricBoardChartList) {
+    option (google.api.http) = { get: "/open/v1/metric-boards/{boardId}/charts" };
+    option (aster.common.v1.operation) = { id: "listMetricBoardCharts" status: 200 };
+  }
+  rpc CreateMetricBoardChart(CreateMetricBoardChartRequest) returns (MetricBoardChart) {
+    option (google.api.http) = { post: "/open/v1/metric-boards/{boardId}/charts" body: "body" };
+    option (aster.common.v1.operation) = { id: "createMetricBoardChart" status: 201 };
+  }
+  rpc ListMetricBoardChartRecycleBin(ListMetricBoardChartRecycleBinRequest) returns (MetricChartRecycleBinPage) {
+    option (google.api.http) = { get: "/open/v1/metric-boards/{boardId}/charts/recycle-bin" };
+    option (aster.common.v1.operation) = { id: "listMetricBoardChartRecycleBin" status: 200 };
+  }
+  rpc GetMetricBoardChart(GetMetricBoardChartRequest) returns (MetricBoardChart) {
+    option (google.api.http) = { get: "/open/v1/metric-boards/{boardId}/charts/{chartId}" };
+    option (aster.common.v1.operation) = { id: "getMetricBoardChart" status: 200 };
+  }
+  rpc UpdateMetricBoardChart(UpdateMetricBoardChartRequest) returns (MetricBoardChart) {
+    option (google.api.http) = { put: "/open/v1/metric-boards/{boardId}/charts/{chartId}" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateMetricBoardChart" status: 200 };
+  }
+  rpc DeleteMetricBoardChart(DeleteMetricBoardChartRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = { delete: "/open/v1/metric-boards/{boardId}/charts/{chartId}" };
+    option (aster.common.v1.operation) = { id: "deleteMetricBoardChart" status: 204 };
+  }
+  rpc RestoreMetricBoardChartFromRecycleBin(RestoreMetricBoardChartFromRecycleBinRequest) returns (MetricChartRecycleBinEntry) {
+    option (google.api.http) = { post: "/open/v1/metric-boards/{boardId}/charts/{chartId}:restore" body: "body" };
+    option (aster.common.v1.operation) = { id: "restoreMetricBoardChartFromRecycleBin" status: 200 };
+  }
+  rpc QueryMetricBoardChart(QueryMetricBoardChartRequest) returns (MetricBoardChartResult) {
+    option (google.api.http) = { post: "/open/v1/metric-boards/{boardId}/charts/{chartId}:query" body: "body" };
+    option (aster.common.v1.operation) = { id: "queryMetricBoardChart" status: 200 optional_body: true };
+  }
+  rpc DrilldownMetricBoardChart(DrilldownMetricBoardChartRequest) returns (MetricBoardChartDrilldownPage) {
+    option (google.api.http) = { post: "/open/v1/metric-boards/{boardId}/charts/{chartId}:drilldown" body: "body" };
+    option (aster.common.v1.operation) = { id: "drilldownMetricBoardChart" status: 200 };
+  }
+}
+
+message ListProjectMetricBoardsRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+}
+
+message CreateProjectMetricBoardRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  CreateProjectMetricBoardInput body = 2;
+}
+
+message ListProjectMetricBoardRecycleBinRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional int64 limit = 2 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" path_item: true } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 3 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageCursor" path_item: true description: "Opaque nextCursor returned by the previous page of this query." } rules: "{\"maxLength\":512}" }];
+}
+
+message ListSpaceMetricBoardsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+}
+
+message CreateSpaceMetricBoardRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  CreateSpaceMetricBoardInput body = 2;
+}
+
+message ListSpaceMetricBoardRecycleBinRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional int64 limit = 2 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" path_item: true } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 3 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageCursor" path_item: true description: "Opaque nextCursor returned by the previous page of this query." } rules: "{\"maxLength\":512}" }];
+}
+
+message GetMetricBoardRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+}
+
+message UpdateMetricBoardRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+  UpdateMetricBoardInput body = 2;
+}
+
+message DeleteMetricBoardRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+  optional int64 revision = 2 [(aster.common.v1.member) = { parameter: { location: QUERY required: true } alias: "Revision" }];
+}
+
+message RestoreMetricBoardFromRecycleBinRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+  ViewRecycleBinRestoreInput body = 2;
+}
+
+message GetMetricBoardAccessRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+}
+
+message UpdateMetricBoardAccessRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+  MetricBoardAccessInput body = 2;
+}
+
+message ListMetricBoardChartsRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+}
+
+message CreateMetricBoardChartRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+  CreateMetricBoardChartInput body = 2;
+}
+
+message ListMetricBoardChartRecycleBinRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+  optional int64 limit = 2 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" path_item: true } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 3 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageCursor" path_item: true description: "Opaque nextCursor returned by the previous page of this query." } rules: "{\"maxLength\":512}" }];
+}
+
+message GetMetricBoardChartRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+  optional string chartId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+}
+
+message UpdateMetricBoardChartRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+  optional string chartId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  UpdateMetricBoardChartInput body = 3;
+}
+
+message DeleteMetricBoardChartRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+  optional string chartId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  optional int64 revision = 3 [(aster.common.v1.member) = { parameter: { location: QUERY required: true } alias: "Revision" }];
+}
+
+message RestoreMetricBoardChartFromRecycleBinRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+  optional string chartId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  ViewRecycleBinRestoreInput body = 3;
+}
+
+message QueryMetricBoardChartRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+  }
+
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+  optional string chartId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  BodyValue body = 3;
+}
+
+message DrilldownMetricBoardChartRequest {
+  optional string boardId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricBoardId" path_item: true required: true } alias: "MetricBoardIdentifier" }];
+  optional string chartId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "MetricChartId" path_item: true required: true } alias: "MetricChartIdentifier" }];
+  MetricBoardChartDrilldownInput body = 3;
+}

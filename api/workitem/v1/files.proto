@@ -1,0 +1,188 @@
+syntax = "proto3";
+
+package aster.workitem.v1;
+
+import "api/common/v1/options.proto";
+import "api/workitem/v1/models.proto";
+import "google/api/annotations.proto";
+import "google/api/httpbody.proto";
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/AsterLabsHQ/aster-server/api/workitem/v1;workitemv1";
+
+service FilesAPI {
+  rpc DownloadRecordImportTemplate(DownloadRecordImportTemplateRequest) returns (google.api.HttpBody) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/record-import-template" };
+    option (aster.common.v1.operation) = { id: "downloadRecordImportTemplate" status: 200 adapter: ATTACHMENT response_media: { media_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" binary: true } response_media : { media_type: "text/csv" } };
+  }
+  rpc CreateRecordImport(CreateRecordImportRequest) returns (RecordImportSession) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/record-imports" body: "body" };
+    option (aster.common.v1.operation) = { id: "createRecordImport" status: 201 adapter: MULTIPART request_media: "multipart/form-data" };
+  }
+  rpc GetRecordImport(GetRecordImportRequest) returns (RecordImportSession) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/record-imports/{importId}" };
+    option (aster.common.v1.operation) = { id: "getRecordImport" status: 200 };
+  }
+  rpc UpdateRecordImportMapping(UpdateRecordImportMappingRequest) returns (RecordImportSession) {
+    option (google.api.http) = { put: "/open/v1/projects/{projectId}/record-imports/{importId}/mapping" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateRecordImportMapping" status: 200 };
+  }
+  rpc PreviewRecordImport(PreviewRecordImportRequest) returns (RecordImportPreviewResult) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/record-imports/{importId}:preview" };
+    option (aster.common.v1.operation) = { id: "previewRecordImport" status: 200 };
+  }
+  rpc ApplyRecordImport(ApplyRecordImportRequest) returns (RecordImportSession) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/record-imports/{importId}:apply" body: "body" };
+    option (aster.common.v1.operation) = { id: "applyRecordImport" status: 202 };
+  }
+  rpc CancelRecordImport(CancelRecordImportRequest) returns (RecordImportSession) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/record-imports/{importId}:cancel" };
+    option (aster.common.v1.operation) = { id: "cancelRecordImport" status: 200 };
+  }
+  rpc DownloadRecordImportErrors(DownloadRecordImportErrorsRequest) returns (google.api.HttpBody) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/record-imports/{importId}/errors" };
+    option (aster.common.v1.operation) = { id: "downloadRecordImportErrors" status: 200 adapter: ATTACHMENT response_media: { media_type: "text/csv" binary: true } response_media : { media_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" binary: true } };
+  }
+  rpc CreateFileUpload(CreateFileUploadRequest) returns (FileUpload) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/file-uploads" body: "body" };
+    option (aster.common.v1.operation) = { id: "createFileUpload" status: 202 };
+  }
+  rpc CreateFileUploadBatch(CreateFileUploadBatchRequest) returns (FileUploadBatchResult) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/file-uploads:batch" body: "body" };
+    option (aster.common.v1.operation) = { id: "createFileUploadBatch" status: 200 };
+  }
+  rpc GetFileUpload(GetFileUploadRequest) returns (FileUpload) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/file-uploads/{uploadId}" };
+    option (aster.common.v1.operation) = { id: "getFileUpload" status: 200 };
+  }
+  rpc CancelFileUpload(CancelFileUploadRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = { delete: "/open/v1/projects/{projectId}/file-uploads/{uploadId}" };
+    option (aster.common.v1.operation) = { id: "cancelFileUpload" status: 204 };
+  }
+  rpc SignFileUploadParts(SignFileUploadPartsRequest) returns (SignedFileParts) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/file-uploads/{uploadId}:sign-parts" body: "body" };
+    option (aster.common.v1.operation) = { id: "signFileUploadParts" status: 200 };
+  }
+  rpc CompleteFileUpload(CompleteFileUploadRequest) returns (FileUpload) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/file-uploads/{uploadId}:complete" body: "body" };
+    option (aster.common.v1.operation) = { id: "completeFileUpload" status: 202 };
+  }
+  rpc GetWorkItemAttachmentDownload(GetWorkItemAttachmentDownloadRequest) returns (WorkItemAttachmentDownload) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}" };
+    option (aster.common.v1.operation) = { id: "getWorkItemAttachmentDownload" status: 200 };
+  }
+}
+
+message DownloadRecordImportTemplateRequest {
+  enum FormatKind {
+    FORMAT_UNSPECIFIED = 0;
+    FORMAT_XLSX = 1 [(aster.common.v1.spelling) = "xlsx"];
+    FORMAT_CSV = 2 [(aster.common.v1.spelling) = "csv"];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string typeId = 2 [(aster.common.v1.member) = { parameter: { location: QUERY required: true } alias: "Id" }];
+  optional FormatKind format = 3 [(aster.common.v1.member) = { parameter: { location: QUERY required: false } rules: "{\"default\":\"xlsx\"}" }];
+}
+
+message CreateRecordImportRequest {
+  message BodyValue {
+    enum FormatKind {
+      FORMAT_UNSPECIFIED = 0;
+      FORMAT_XLSX = 1 [(aster.common.v1.spelling) = "xlsx"];
+      FORMAT_CSV = 2 [(aster.common.v1.spelling) = "csv"];
+    }
+
+    enum SourceFormatKind {
+      SOURCE_FORMAT_UNSPECIFIED = 0;
+      SOURCE_FORMAT_ONES = 1 [(aster.common.v1.spelling) = "ones"];
+    }
+
+    optional string typeId = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+    optional FormatKind format = 2;
+    optional SourceFormatKind sourceFormat = 3 [(aster.common.v1.member) = { description: "Source format adapter used to match headers and parse cell values. Phase 6 provides only the native ONES template format (`ones`)." rules: "{\"default\":\"ones\"}" }];
+    optional bytes file = 4 [(aster.common.v1.member) = { required: 2 rules: "{\"format\":\"binary\"}" }];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  BodyValue body = 2;
+}
+
+message GetRecordImportRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string importId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+}
+
+message UpdateRecordImportMappingRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string importId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  UpdateRecordImportMappingInput body = 3;
+}
+
+message PreviewRecordImportRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string importId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+}
+
+message ApplyRecordImportRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string importId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  optional string idempotencyKey = 3 [json_name = "Idempotency-Key", (aster.common.v1.member) = { parameter: { location: HEADER path_item: true required: true } rules: "{\"minLength\":1,\"maxLength\":128}" }];
+  ApplyRecordImportInput body = 4;
+}
+
+message CancelRecordImportRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string importId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+}
+
+message DownloadRecordImportErrorsRequest {
+  enum FormatKind {
+    FORMAT_UNSPECIFIED = 0;
+    FORMAT_CSV = 1 [(aster.common.v1.spelling) = "csv"];
+    FORMAT_XLSX = 2 [(aster.common.v1.spelling) = "xlsx"];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string importId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  optional FormatKind format = 3 [(aster.common.v1.member) = { parameter: { location: QUERY path_item: true required: false } }];
+}
+
+message CreateFileUploadRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string idempotencyKey = 2 [json_name = "Idempotency-Key", (aster.common.v1.member) = { parameter: { location: HEADER path_item: true required: true } alias: "Id" }];
+  FileUploadInput body = 3;
+}
+
+message CreateFileUploadBatchRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  FileUploadBatchInput body = 2;
+}
+
+message GetFileUploadRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string uploadId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "FileUploadId" }];
+}
+
+message CancelFileUploadRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string uploadId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "FileUploadId" }];
+}
+
+message SignFileUploadPartsRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string uploadId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "FileUploadId" }];
+  FilePartSigningInput body = 3;
+}
+
+message CompleteFileUploadRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string uploadId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "FileUploadId" }];
+  FileCompletionInput body = 3;
+}
+
+message GetWorkItemAttachmentDownloadRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  optional string attachmentId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "FileUploadId" }];
+}

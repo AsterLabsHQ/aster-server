@@ -1,0 +1,511 @@
+{
+  "checkHealth": {
+    "tags": [
+      "System"
+    ],
+    "summary": "Check API and database availability",
+    "security": [],
+    "responses": {
+      "503": {
+        "description": "The database failed its health check.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Health"
+            }
+          }
+        }
+      }
+    },
+    "success": {
+      "description": "The database responds."
+    }
+  },
+  "getOpenAPI": {
+    "tags": [
+      "System"
+    ],
+    "summary": "Download this API description",
+    "security": [],
+    "success": {
+      "description": "OpenAPI document."
+    }
+  },
+  "getCurrentTenantProfile": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Read the active member's current tenant profile",
+    "description": "The tenant comes from the authenticated member. Application principals cannot use this route.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The current tenant profile. Historical timestamps can be unknown.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      },
+      "content": {
+        "application/json": {
+          "example": {
+            "id": "019af350-84cd-7ab1-8e0d-f5a951e73822",
+            "name": "本地工作区",
+            "slug": "ones-local",
+            "createdAt": "2026-11-28T09:00:00Z",
+            "updatedAt": "2026-11-28T09:00:00Z"
+          }
+        }
+      }
+    }
+  },
+  "listTenantMembers": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "List the current tenant directory as a tenant administrator",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Active and disabled members of the caller's tenant."
+    }
+  },
+  "createTenantMember": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Provision a human or agent membership as a tenant administrator",
+    "description": "Human provisioning creates a managed account with an organization login. Agents use member access tokens.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error",
+        "description": "Invalid member input. A nonblank nickname for an agent or a nickname exceeding the length limit returns invalid_member_nickname."
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error",
+        "description": "The managed login is already used in this organization."
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The tenant membership was provisioned.",
+      "headers": {
+        "Location": {
+          "description": "Relative URI of the provisioned tenant membership.",
+          "schema": {
+            "type": "string",
+            "format": "uri-reference"
+          }
+        }
+      }
+    }
+  },
+  "getTenantMember": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Read one current-tenant membership as a tenant administrator",
+    "responses": {
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The active or disabled membership."
+    }
+  },
+  "setTenantMemberActive": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Enable or disable a member of the current tenant as a tenant administrator",
+    "responses": {
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The resulting membership. Deactivation revokes member sessions."
+    }
+  },
+  "setTenantMemberRole": {
+    "summary": "Change an organization's role as a recently authenticated owner",
+    "security": [
+      {
+        "memberSessionCookie": []
+      }
+    ],
+    "responses": {
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Updated membership role"
+    }
+  },
+  "setTenantMemberLogin": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Set the local login name of a human account as a tenant administrator",
+    "description": "The member must be active and the account must belong exclusively to the current tenant. Renaming the login preserves its current password.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The membership with its updated login information."
+    }
+  },
+  "listMemberAccessTokens": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "List the member's access token metadata",
+    "description": "Active members can read their own history. Active tenant administrators can also read the history of inactive members, including expired or revoked credentials.",
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Metadata for this member's access tokens, newest first."
+    }
+  },
+  "issueMemberAccessToken": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Issue a personal or agent member access token",
+    "description": "An active human member issues their own personal token. An active tenant administrator issues read-only tokens for active agent memberships.",
+    "security": [
+      {
+        "memberSessionCookie": []
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The token identifier, metadata and one-time bearer secret.",
+      "headers": {
+        "Location": {
+          "schema": {
+            "type": "string",
+            "format": "uri-reference"
+          }
+        }
+      }
+    }
+  },
+  "revokeMemberAccessToken": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Revoke a member's access token",
+    "description": "Active members can revoke their own tokens. Active tenant administrators can also revoke tokens of inactive members. Repeated revocation of the same token succeeds for authorized callers.",
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The token is revoked."
+    }
+  },
+  "updateTenantMemberProfile": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Replace the organization profile of a member in the caller's tenant",
+    "description": "A human member's tenant-specific name can be cleared by sending null or omitting name. An agent profile must retain its name.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The updated membership and full organization profile."
+    }
+  },
+  "getOrganizationDirectory": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Read the tenant organization directory as a tenant administrator",
+    "description": "Returns the current revision, departments, generated department IDs, direct member assignments, and reporting lines. An empty unconfigured directory starts at revision zero and has an empty reportingLines array.",
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "replaceOrganizationDirectory": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Replace the tenant organization directory at its current revision",
+    "description": "A tenant administrator submits the complete department list and current revision, including zero on initial setup. Department keys retain their generated IDs when their names, hierarchy, or active flags change. A department referenced by a permission group can be deactivated. Remove its group bindings before omitting it from the directory. The directory supports up to 1000 departments, 10000 total direct memberships, and 32 hierarchy levels. Active departments require active ancestors.\nOmit reportingLines to preserve the current reporting graph. Supply a complete replacement or an empty array to clear it. Each member can have one direct manager in the same tenant. The graph allows up to 10000 reporting lines, 32 hops, and no cycles. New and changed reporting lines require active members at both ends. An unchanged directory returns its current revision.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "description": "The directory revision is stale or the replacement omits a department still bound to a permission group.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "listTenantPermissionGroups": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "List permission groups in the current tenant",
+    "description": "Requires a tenant administrator. Read an individual group to obtain its member IDs.",
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "createTenantPermissionGroup": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Create an active tenant permission group as a tenant administrator",
+    "description": "Optionally grant membership to active departments in the current tenant. Their eligible members and eligible members of active descendant departments inherit the group grant.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "getTenantPermissionGroup": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Read a group's configured member and department IDs as a tenant administrator",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "updateTenantPermissionGroup": {
+    "tags": [
+      "Member Identity"
+    ],
+    "summary": "Replace a group at its current revision as a tenant administrator",
+    "description": "Submit the name, active flag and full list of direct member IDs. Send departmentIds to replace department bindings. An empty array clears them and omission preserves them. Disable a group by setting active to false. References to the group retain its ID, and it grants no permissions while inactive.\nRoster and directory changes take effect in work item commands without publishing another project definition. An unchanged request at the current revision returns that revision.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "getCurrentMember": {
+    "summary": "Get the tenant member or application installation associated with the caller credential",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": []
+      }
+    ],
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Current caller identity"
+    }
+  }
+}

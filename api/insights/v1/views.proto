@@ -1,0 +1,154 @@
+syntax = "proto3";
+
+package aster.insights.v1;
+
+import "api/common/v1/models.proto";
+import "api/common/v1/options.proto";
+import "api/insights/v1/models.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/AsterLabsHQ/aster-server/api/insights/v1;insightsv1";
+
+service ViewsAPI {
+  rpc ListProjectViewRecycleBin(ListProjectViewRecycleBinRequest) returns (ViewRecycleBinPage) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/view-recycle-bin" };
+    option (aster.common.v1.operation) = { id: "listProjectViewRecycleBin" status: 200 };
+  }
+  rpc RestoreProjectViewFromRecycleBin(RestoreProjectViewFromRecycleBinRequest) returns (ViewRecycleBinEntry) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/view-recycle-bin/{viewId}:restore" body: "body" };
+    option (aster.common.v1.operation) = { id: "restoreProjectViewFromRecycleBin" status: 200 };
+  }
+  rpc ListSavedViews(ListSavedViewsRequest) returns (ListSavedViewsReply) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/views" };
+    option (aster.common.v1.operation) = { id: "listSavedViews" status: 200 };
+  }
+  rpc CreateSavedView(CreateSavedViewRequest) returns (ProjectViewSettings) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/views" body: "body" };
+    option (aster.common.v1.operation) = { id: "createSavedView" status: 201 };
+  }
+  rpc GetSavedView(GetSavedViewRequest) returns (ProjectViewSettings) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/views/{viewId}" };
+    option (aster.common.v1.operation) = { id: "getSavedView" status: 200 };
+  }
+  rpc UpdateSavedView(UpdateSavedViewRequest) returns (ProjectViewSettings) {
+    option (google.api.http) = { put: "/open/v1/projects/{projectId}/views/{viewId}" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateSavedView" status: 200 };
+  }
+  rpc DeleteSavedView(DeleteSavedViewRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = { delete: "/open/v1/projects/{projectId}/views/{viewId}" };
+    option (aster.common.v1.operation) = { id: "deleteSavedView" status: 204 };
+  }
+  rpc QueryProjectViewTree(QueryProjectViewTreeRequest) returns (aster.common.v1.RecordTreePage) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/views/{viewId}/records:query-tree" body: "body" };
+    option (aster.common.v1.operation) = { id: "queryProjectViewTree" status: 200 };
+  }
+  rpc QueryProjectViewSchedule(QueryProjectViewScheduleRequest) returns (RecordSchedulePage) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule" body: "body" };
+    option (aster.common.v1.operation) = { id: "queryProjectViewSchedule" status: 200 };
+  }
+  rpc UpdateFixedViewMembership(UpdateFixedViewMembershipRequest) returns (ProjectViewSettings) {
+    option (google.api.http) = { patch: "/open/v1/projects/{projectId}/views/{viewId}/fixed-membership" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateFixedViewMembership" status: 200 };
+  }
+  rpc GetProjectViewAccess(GetProjectViewAccessRequest) returns (ViewAccessResponse) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/views/{viewId}/access" };
+    option (aster.common.v1.operation) = { id: "getProjectViewAccess" status: 200 };
+  }
+  rpc UpdateProjectViewAccess(UpdateProjectViewAccessRequest) returns (ViewAccessResponse) {
+    option (google.api.http) = { put: "/open/v1/projects/{projectId}/views/{viewId}/access" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateProjectViewAccess" status: 200 };
+  }
+  rpc GetRecordRelatedViewSettings(GetRecordRelatedViewSettingsRequest) returns (RecordRelatedViewSettings) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/settings" };
+    option (aster.common.v1.operation) = { id: "getRecordRelatedViewSettings" status: 200 };
+  }
+  rpc PutRecordRelatedViewSettings(PutRecordRelatedViewSettingsRequest) returns (RecordRelatedViewSettings) {
+    option (google.api.http) = { put: "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/settings" body: "body" };
+    option (aster.common.v1.operation) = { id: "putRecordRelatedViewSettings" status: 200 };
+  }
+}
+
+message ListProjectViewRecycleBinRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional int64 limit = 2 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" path_item: true } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 3 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageCursor" path_item: true description: "Opaque nextCursor returned by the previous page of this query." } rules: "{\"maxLength\":512}" }];
+}
+
+message RestoreProjectViewFromRecycleBinRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  ViewRecycleBinRestoreInput body = 3;
+}
+
+message ListSavedViewsRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListSavedViewsReply {
+  repeated ProjectViewSettings items = 1 [(aster.common.v1.member) = { required: 1 }];
+}
+
+message CreateSavedViewRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  SavedViewInput body = 2;
+}
+
+message GetSavedViewRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+}
+
+message UpdateSavedViewRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  ProjectViewEditInput body = 3;
+}
+
+message DeleteSavedViewRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  optional string revision = 3 [(aster.common.v1.member) = { parameter: { location: QUERY required: true } alias: "ProjectViewLifecycleRevision" }];
+}
+
+message QueryProjectViewTreeRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  RecordTreeQuery body = 3;
+}
+
+message QueryProjectViewScheduleRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  RecordScheduleQuery body = 3;
+}
+
+message UpdateFixedViewMembershipRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  FixedViewMembershipInput body = 3;
+}
+
+message GetProjectViewAccessRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+}
+
+message UpdateProjectViewAccessRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string viewId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  ViewAccessInput body = 3;
+}
+
+message GetRecordRelatedViewSettingsRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string viewId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+}
+
+message PutRecordRelatedViewSettingsRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string viewId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  RecordRelatedViewSettingsInput body = 4;
+}
