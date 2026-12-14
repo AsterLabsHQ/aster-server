@@ -2222,7 +2222,34 @@ message RecordHistoryActor {
 }
 
 message RecordHistoryChange {
-  option (aster.common.v1.model) = { component: true rules: "{\"allOf\":[{\"if\":{\"properties\":{\"field\":{\"const\":\"value\"}}},\"then\":{\"required\":[\"fieldId\"]}},{\"if\":{\"properties\":{\"field\":{\"const\":\"node_review_opinion\"}}},\"then\":{\"properties\":{\"before\":{\"description\":\"The voter's previous opinion in this attempt, or null for their first vote.\",\"oneOf\":[{\"$ref\":\"#/components/schemas/RecordHistoryReviewOpinion\"},{\"type\":\"null\"}]},\"after\":{\"$ref\":\"#/components/schemas/RecordHistoryReviewOpinion\"}}},\"else\":{\"properties\":{\"before\":{\"$ref\":\"#/components/schemas/NullableFieldValue\"},\"after\":{\"$ref\":\"#/components/schemas/NullableFieldValue\"}}}}],\"required\":[\"field\",\"before\",\"after\"]}" };
+  option (aster.common.v1.model) = { component: true condition: { field: "field" equals: "node_review_opinion" } rules: "{\"allOf\":[{\"if\":{\"properties\":{\"field\":{\"const\":\"value\"}}},\"then\":{\"required\":[\"fieldId\"]}}]}" };
+
+  message PreviousOpinion {
+    option (aster.common.v1.model) = { layout: ONE_OF description: "The voter's previous opinion in this attempt, or null for their first vote." };
+
+    oneof variant {
+      RecordHistoryReviewOpinion opinion = 1;
+      google.protobuf.NullValue null = 2 [(aster.common.v1.member) = { null_value: true }];
+    }
+  }
+
+  message Before {
+    option (aster.common.v1.model) = { layout: ONE_OF };
+
+    oneof variant {
+      PreviousOpinion review = 1;
+      aster.common.v1.NullableFieldValue value = 2;
+    }
+  }
+
+  message After {
+    option (aster.common.v1.model) = { layout: ONE_OF };
+
+    oneof variant {
+      RecordHistoryReviewOpinion review = 1;
+      aster.common.v1.NullableFieldValue value = 2;
+    }
+  }
 
   enum FieldKind {
     FIELD_UNSPECIFIED = 0;
@@ -2233,8 +2260,10 @@ message RecordHistoryChange {
     FIELD_NODE_REVIEW_OPINION = 5 [(aster.common.v1.spelling) = "node_review_opinion"];
   }
 
-  optional FieldKind field = 1;
+  optional FieldKind field = 1 [(aster.common.v1.member) = { required: 1 }];
   optional string fieldId = 2 [(aster.common.v1.member) = { alias: "Id" }];
+  Before before = 3 [(aster.common.v1.member) = { required: 2 conditional: true }];
+  After after = 4 [(aster.common.v1.member) = { required: 3 conditional: true }];
 }
 
 message RecordHistoryReviewOpinion {

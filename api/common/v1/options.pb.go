@@ -196,9 +196,10 @@ type Model struct {
 	ImplicitObject bool                   `protobuf:"varint,3,opt,name=implicit_object,json=implicitObject,proto3" json:"implicit_object,omitempty"`
 	Description    string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
 	// JSON Schema 2020-12 validation keywords without a protobuf equivalent.
-	Rules             string `protobuf:"bytes,5,opt,name=rules,proto3" json:"rules,omitempty"`
-	RequestComponent  string `protobuf:"bytes,6,opt,name=request_component,json=requestComponent,proto3" json:"request_component,omitempty"`
-	ResponseComponent string `protobuf:"bytes,7,opt,name=response_component,json=responseComponent,proto3" json:"response_component,omitempty"`
+	Rules             string           `protobuf:"bytes,5,opt,name=rules,proto3" json:"rules,omitempty"`
+	RequestComponent  string           `protobuf:"bytes,6,opt,name=request_component,json=requestComponent,proto3" json:"request_component,omitempty"`
+	ResponseComponent string           `protobuf:"bytes,7,opt,name=response_component,json=responseComponent,proto3" json:"response_component,omitempty"`
+	Condition         *Model_Condition `protobuf:"bytes,8,opt,name=condition,proto3" json:"condition,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -280,6 +281,13 @@ func (x *Model) GetResponseComponent() string {
 		return x.ResponseComponent
 	}
 	return ""
+}
+
+func (x *Model) GetCondition() *Model_Condition {
+	if x != nil {
+		return x.Condition
+	}
+	return nil
 }
 
 type Parameter struct {
@@ -382,16 +390,18 @@ type JsonField struct {
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	Rules       string `protobuf:"bytes,4,opt,name=rules,proto3" json:"rules,omitempty"`
 	// JSON Schema allOf and sibling $ref constraints share the parent object.
-	AllOf         uint32     `protobuf:"varint,5,opt,name=all_of,json=allOf,proto3" json:"all_of,omitempty"`
-	Base          bool       `protobuf:"varint,6,opt,name=base,proto3" json:"base,omitempty"`
-	Parameter     *Parameter `protobuf:"bytes,7,opt,name=parameter,proto3" json:"parameter,omitempty"`
-	Untyped       bool       `protobuf:"varint,8,opt,name=untyped,proto3" json:"untyped,omitempty"`
-	Constant      bool       `protobuf:"varint,9,opt,name=constant,proto3" json:"constant,omitempty"`
-	NullValue     bool       `protobuf:"varint,10,opt,name=null_value,json=nullValue,proto3" json:"null_value,omitempty"`
-	ItemRules     string     `protobuf:"bytes,11,opt,name=item_rules,json=itemRules,proto3" json:"item_rules,omitempty"`
-	Alias         string     `protobuf:"bytes,12,opt,name=alias,proto3" json:"alias,omitempty"`
-	ImplicitType  bool       `protobuf:"varint,13,opt,name=implicit_type,json=implicitType,proto3" json:"implicit_type,omitempty"`
-	OpenObject    bool       `protobuf:"varint,14,opt,name=open_object,json=openObject,proto3" json:"open_object,omitempty"`
+	AllOf        uint32     `protobuf:"varint,5,opt,name=all_of,json=allOf,proto3" json:"all_of,omitempty"`
+	Base         bool       `protobuf:"varint,6,opt,name=base,proto3" json:"base,omitempty"`
+	Parameter    *Parameter `protobuf:"bytes,7,opt,name=parameter,proto3" json:"parameter,omitempty"`
+	Untyped      bool       `protobuf:"varint,8,opt,name=untyped,proto3" json:"untyped,omitempty"`
+	Constant     bool       `protobuf:"varint,9,opt,name=constant,proto3" json:"constant,omitempty"`
+	NullValue    bool       `protobuf:"varint,10,opt,name=null_value,json=nullValue,proto3" json:"null_value,omitempty"`
+	ItemRules    string     `protobuf:"bytes,11,opt,name=item_rules,json=itemRules,proto3" json:"item_rules,omitempty"`
+	Alias        string     `protobuf:"bytes,12,opt,name=alias,proto3" json:"alias,omitempty"`
+	ImplicitType bool       `protobuf:"varint,13,opt,name=implicit_type,json=implicitType,proto3" json:"implicit_type,omitempty"`
+	OpenObject   bool       `protobuf:"varint,14,opt,name=open_object,json=openObject,proto3" json:"open_object,omitempty"`
+	// The two oneof members describe the then/else branches respectively.
+	Conditional   bool `protobuf:"varint,15,opt,name=conditional,proto3" json:"conditional,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -520,6 +530,13 @@ func (x *JsonField) GetImplicitType() bool {
 func (x *JsonField) GetOpenObject() bool {
 	if x != nil {
 		return x.OpenObject
+	}
+	return false
+}
+
+func (x *JsonField) GetConditional() bool {
+	if x != nil {
+		return x.Conditional
 	}
 	return false
 }
@@ -677,6 +694,59 @@ func (x *Constraint) GetRules() string {
 	return ""
 }
 
+// A discriminator for members that exist only in then/else properties.
+type Model_Condition struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Field         string                 `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"`
+	Equals        string                 `protobuf:"bytes,2,opt,name=equals,proto3" json:"equals,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Model_Condition) Reset() {
+	*x = Model_Condition{}
+	mi := &file_api_common_v1_options_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Model_Condition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Model_Condition) ProtoMessage() {}
+
+func (x *Model_Condition) ProtoReflect() protoreflect.Message {
+	mi := &file_api_common_v1_options_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Model_Condition.ProtoReflect.Descriptor instead.
+func (*Model_Condition) Descriptor() ([]byte, []int) {
+	return file_api_common_v1_options_proto_rawDescGZIP(), []int{0, 0}
+}
+
+func (x *Model_Condition) GetField() string {
+	if x != nil {
+		return x.Field
+	}
+	return ""
+}
+
+func (x *Model_Condition) GetEquals() string {
+	if x != nil {
+		return x.Equals
+	}
+	return ""
+}
+
 type Operation_Representation struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	MediaType     string                 `protobuf:"bytes,1,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
@@ -687,7 +757,7 @@ type Operation_Representation struct {
 
 func (x *Operation_Representation) Reset() {
 	*x = Operation_Representation{}
-	mi := &file_api_common_v1_options_proto_msgTypes[5]
+	mi := &file_api_common_v1_options_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -699,7 +769,7 @@ func (x *Operation_Representation) String() string {
 func (*Operation_Representation) ProtoMessage() {}
 
 func (x *Operation_Representation) ProtoReflect() protoreflect.Message {
-	mi := &file_api_common_v1_options_proto_msgTypes[5]
+	mi := &file_api_common_v1_options_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -806,7 +876,7 @@ var File_api_common_v1_options_proto protoreflect.FileDescriptor
 
 const file_api_common_v1_options_proto_rawDesc = "" +
 	"\n" +
-	"\x1bapi/common/v1/options.proto\x12\x0faster.common.v1\x1a google/protobuf/descriptor.proto\"\x93\x02\n" +
+	"\x1bapi/common/v1/options.proto\x12\x0faster.common.v1\x1a google/protobuf/descriptor.proto\"\x8e\x03\n" +
 	"\x05Model\x12\x1c\n" +
 	"\tcomponent\x18\x01 \x01(\bR\tcomponent\x12/\n" +
 	"\x06layout\x18\x02 \x01(\x0e2\x17.aster.common.v1.LayoutR\x06layout\x12'\n" +
@@ -814,7 +884,11 @@ const file_api_common_v1_options_proto_rawDesc = "" +
 	"\vdescription\x18\x04 \x01(\tR\vdescription\x12\x14\n" +
 	"\x05rules\x18\x05 \x01(\tR\x05rules\x12+\n" +
 	"\x11request_component\x18\x06 \x01(\tR\x10requestComponent\x12-\n" +
-	"\x12response_component\x18\a \x01(\tR\x11responseComponent\"\xc5\x02\n" +
+	"\x12response_component\x18\a \x01(\tR\x11responseComponent\x12>\n" +
+	"\tcondition\x18\b \x01(\v2 .aster.common.v1.Model.ConditionR\tcondition\x1a9\n" +
+	"\tCondition\x12\x14\n" +
+	"\x05field\x18\x01 \x01(\tR\x05field\x12\x16\n" +
+	"\x06equals\x18\x02 \x01(\tR\x06equals\"\xc5\x02\n" +
 	"\tParameter\x12?\n" +
 	"\blocation\x18\x01 \x01(\x0e2#.aster.common.v1.Parameter.LocationR\blocation\x12\x1c\n" +
 	"\treference\x18\x02 \x01(\tR\treference\x12\x1b\n" +
@@ -830,7 +904,7 @@ const file_api_common_v1_options_proto_rawDesc = "" +
 	"\x06HEADER\x10\x02B\v\n" +
 	"\t_requiredB\n" +
 	"\n" +
-	"\b_explode\"\xb0\x03\n" +
+	"\b_explode\"\xd2\x03\n" +
 	"\tJsonField\x12\x1a\n" +
 	"\brequired\x18\x01 \x01(\rR\brequired\x12\x1a\n" +
 	"\bnullable\x18\x02 \x01(\bR\bnullable\x12 \n" +
@@ -849,7 +923,8 @@ const file_api_common_v1_options_proto_rawDesc = "" +
 	"\x05alias\x18\f \x01(\tR\x05alias\x12#\n" +
 	"\rimplicit_type\x18\r \x01(\bR\fimplicitType\x12\x1f\n" +
 	"\vopen_object\x18\x0e \x01(\bR\n" +
-	"openObject\"\xa8\x03\n" +
+	"openObject\x12 \n" +
+	"\vconditional\x18\x0f \x01(\bR\vconditional\"\xa8\x03\n" +
 	"\tOperation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\rR\x06status\x122\n" +
@@ -906,7 +981,7 @@ func file_api_common_v1_options_proto_rawDescGZIP() []byte {
 }
 
 var file_api_common_v1_options_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_api_common_v1_options_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_api_common_v1_options_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_api_common_v1_options_proto_goTypes = []any{
 	(Layout)(0),                           // 0: aster.common.v1.Layout
 	(Adapter)(0),                          // 1: aster.common.v1.Adapter
@@ -916,33 +991,35 @@ var file_api_common_v1_options_proto_goTypes = []any{
 	(*JsonField)(nil),                     // 5: aster.common.v1.JsonField
 	(*Operation)(nil),                     // 6: aster.common.v1.Operation
 	(*Constraint)(nil),                    // 7: aster.common.v1.Constraint
-	(*Operation_Representation)(nil),      // 8: aster.common.v1.Operation.Representation
-	(*descriptorpb.FileOptions)(nil),      // 9: google.protobuf.FileOptions
-	(*descriptorpb.MessageOptions)(nil),   // 10: google.protobuf.MessageOptions
-	(*descriptorpb.FieldOptions)(nil),     // 11: google.protobuf.FieldOptions
-	(*descriptorpb.EnumValueOptions)(nil), // 12: google.protobuf.EnumValueOptions
-	(*descriptorpb.MethodOptions)(nil),    // 13: google.protobuf.MethodOptions
+	(*Model_Condition)(nil),               // 8: aster.common.v1.Model.Condition
+	(*Operation_Representation)(nil),      // 9: aster.common.v1.Operation.Representation
+	(*descriptorpb.FileOptions)(nil),      // 10: google.protobuf.FileOptions
+	(*descriptorpb.MessageOptions)(nil),   // 11: google.protobuf.MessageOptions
+	(*descriptorpb.FieldOptions)(nil),     // 12: google.protobuf.FieldOptions
+	(*descriptorpb.EnumValueOptions)(nil), // 13: google.protobuf.EnumValueOptions
+	(*descriptorpb.MethodOptions)(nil),    // 14: google.protobuf.MethodOptions
 }
 var file_api_common_v1_options_proto_depIdxs = []int32{
 	0,  // 0: aster.common.v1.Model.layout:type_name -> aster.common.v1.Layout
-	2,  // 1: aster.common.v1.Parameter.location:type_name -> aster.common.v1.Parameter.Location
-	4,  // 2: aster.common.v1.JsonField.parameter:type_name -> aster.common.v1.Parameter
-	1,  // 3: aster.common.v1.Operation.adapter:type_name -> aster.common.v1.Adapter
-	8,  // 4: aster.common.v1.Operation.response_media:type_name -> aster.common.v1.Operation.Representation
-	9,  // 5: aster.common.v1.constraint:extendee -> google.protobuf.FileOptions
-	10, // 6: aster.common.v1.model:extendee -> google.protobuf.MessageOptions
-	11, // 7: aster.common.v1.member:extendee -> google.protobuf.FieldOptions
-	12, // 8: aster.common.v1.spelling:extendee -> google.protobuf.EnumValueOptions
-	13, // 9: aster.common.v1.operation:extendee -> google.protobuf.MethodOptions
-	7,  // 10: aster.common.v1.constraint:type_name -> aster.common.v1.Constraint
-	3,  // 11: aster.common.v1.model:type_name -> aster.common.v1.Model
-	5,  // 12: aster.common.v1.member:type_name -> aster.common.v1.JsonField
-	6,  // 13: aster.common.v1.operation:type_name -> aster.common.v1.Operation
-	14, // [14:14] is the sub-list for method output_type
-	14, // [14:14] is the sub-list for method input_type
-	10, // [10:14] is the sub-list for extension type_name
-	5,  // [5:10] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	8,  // 1: aster.common.v1.Model.condition:type_name -> aster.common.v1.Model.Condition
+	2,  // 2: aster.common.v1.Parameter.location:type_name -> aster.common.v1.Parameter.Location
+	4,  // 3: aster.common.v1.JsonField.parameter:type_name -> aster.common.v1.Parameter
+	1,  // 4: aster.common.v1.Operation.adapter:type_name -> aster.common.v1.Adapter
+	9,  // 5: aster.common.v1.Operation.response_media:type_name -> aster.common.v1.Operation.Representation
+	10, // 6: aster.common.v1.constraint:extendee -> google.protobuf.FileOptions
+	11, // 7: aster.common.v1.model:extendee -> google.protobuf.MessageOptions
+	12, // 8: aster.common.v1.member:extendee -> google.protobuf.FieldOptions
+	13, // 9: aster.common.v1.spelling:extendee -> google.protobuf.EnumValueOptions
+	14, // 10: aster.common.v1.operation:extendee -> google.protobuf.MethodOptions
+	7,  // 11: aster.common.v1.constraint:type_name -> aster.common.v1.Constraint
+	3,  // 12: aster.common.v1.model:type_name -> aster.common.v1.Model
+	5,  // 13: aster.common.v1.member:type_name -> aster.common.v1.JsonField
+	6,  // 14: aster.common.v1.operation:type_name -> aster.common.v1.Operation
+	15, // [15:15] is the sub-list for method output_type
+	15, // [15:15] is the sub-list for method input_type
+	11, // [11:15] is the sub-list for extension type_name
+	6,  // [6:11] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_api_common_v1_options_proto_init() }
@@ -957,7 +1034,7 @@ func file_api_common_v1_options_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_common_v1_options_proto_rawDesc), len(file_api_common_v1_options_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   6,
+			NumMessages:   7,
 			NumExtensions: 5,
 			NumServices:   0,
 		},

@@ -174,3 +174,34 @@ func TestComposedMapAndSentinel(t *testing.T) {
 		t.Fatalf("map projection: %s, %v", raw, err)
 	}
 }
+
+func TestConditionalHistoryAndFilters(t *testing.T) {
+	history := &workitem.RecordHistoryPage{}
+	raw := []byte(`{"items":[{"changes":[{"before":null,"after":"new","field":"title"},{"field":"node_review_opinion","before":null,"after":{"conclusionId":"a","comment":"approved"}}]}]}`)
+	p, err := bindJSON(history.ProtoReflect(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkLeaves(t, p.root, "history")
+	changes := history.GetItems()[0].GetChanges()
+	if changes[0].GetBefore().GetValue() == nil || changes[0].GetAfter().GetValue().GetFieldValue().GetScalarFieldValue() == nil ||
+		changes[1].GetBefore().GetReview() == nil || changes[1].GetAfter().GetReview().GetComment() != "approved" {
+		t.Fatal("history discriminator ignored")
+	}
+	out, err := p.bytes()
+	if err != nil || !bytes.Equal(raw, out) {
+		t.Fatalf("changed history: %s (%v)", out, err)
+	}
+
+	filter := &common.ProjectDetailRelatedViewCrossSpaceFilter{}
+	raw = []byte(`{"all":[{"fieldKey":"a","fieldKind":"boolean","operator":"eq","value":true},{"fieldKey":"b","fieldKind":"text","operator":"eq","anchorFieldId":"ref"}]}`)
+	p, err = bindJSON(filter.ProtoReflect(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkLeaves(t, p.root, "filter")
+	cases := filter.GetAll().GetAll()
+	if !cases[0].GetCrossSpaceRelatedViewFilter().GetValue().GetBoolean() || cases[1].GetFieldKey().GetAnchorFieldId() != "ref" {
+		t.Fatal("literal and anchor filters conflated")
+	}
+}

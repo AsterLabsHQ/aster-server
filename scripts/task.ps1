@@ -810,6 +810,7 @@ switch ($Task) {
                     'TestDocumentExamplesBindToMessages',
                     'TestBodyUsesGeneratedFields',
                     'TestComposedMapAndSentinel',
+                    'TestConditionalHistoryAndFilters',
                     'TestNullEmptyAndZero',
                     'TestRepeatedAndInvalidParameters',
                     'TestBindRejectsCatalogDrift'

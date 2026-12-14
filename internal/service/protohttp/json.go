@@ -248,6 +248,24 @@ func matchMessage(d pb.MessageDescriptor, n *node) int {
 	if n.token != json.Delim('{') {
 		return 0
 	}
+	// A shared discriminator (e.g. operator=eq) cannot distinguish a
+	// literal comparison from an anchor without the required anchor ID.
+	for i := 0; i < d.Fields().Len(); i++ {
+		f := d.Fields().Get(i)
+		if member(f).GetRequired() == 0 {
+			continue
+		}
+		found := false
+		for _, child := range n.children {
+			if child.name == f.JSONName() {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return 0
+		}
+	}
 	score := 1
 	for _, child := range n.children {
 		path := lookup(d, child.name)
@@ -310,6 +328,19 @@ func (p *projection) message(m pb.Message, n *node) {
 		if n.token != json.Delim('{') {
 			return
 		}
+		// Resolve a conditional before capturing any scalars. A null
+		// previous value alone cannot identify the branch, and the
+		// discriminator can occur anywhere in the object.
+		condition := model(d).GetCondition()
+		branch := 1
+		if condition != nil {
+			for _, child := range n.children {
+				if child.name == condition.Field && child.token == condition.Equals {
+					branch = 0
+					break
+				}
+			}
+		}
 		for _, child := range n.children {
 			path := lookup(d, child.name)
 			if len(path) == 0 {
@@ -319,7 +350,12 @@ func (p *projection) message(m pb.Message, n *node) {
 			for _, f := range path[:len(path)-1] {
 				parent = parent.Mutable(f).Message()
 			}
-			p.field(parent, path[len(path)-1], child)
+			field := path[len(path)-1]
+			if condition != nil && member(field).GetConditional() {
+				parent = parent.Mutable(field).Message()
+				field = parent.Descriptor().Fields().Get(branch)
+			}
+			p.field(parent, field, child)
 		}
 	}
 }

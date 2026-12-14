@@ -43878,6 +43878,10 @@ components:
           $ref: '#/components/schemas/Id'
     RecordHistoryChange:
       type: object
+      required:
+      - field
+      - before
+      - after
       properties:
         field:
           type: string
@@ -43904,10 +43908,10 @@ components:
         then:
           properties:
             before:
-              description: The voter's previous opinion in this attempt, or null for their first vote.
               oneOf:
               - $ref: '#/components/schemas/RecordHistoryReviewOpinion'
               - type: 'null'
+              description: The voter's previous opinion in this attempt, or null for their first vote.
             after:
               $ref: '#/components/schemas/RecordHistoryReviewOpinion'
         else:
@@ -43916,10 +43920,6 @@ components:
               $ref: '#/components/schemas/NullableFieldValue'
             after:
               $ref: '#/components/schemas/NullableFieldValue'
-      required:
-      - field
-      - before
-      - after
     RecordHistoryReviewOpinion:
       type: object
       required:

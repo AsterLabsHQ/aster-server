@@ -161,10 +161,16 @@ class Contract:
             props = {}
             required = []
             composition = {}
+            conditional = {}
             for f in msg.field:
                 meta = f.options.Extensions[self.opts.member]
                 part = self.field(f)
-                if meta.base:
+                if meta.conditional:
+                    cases = part.get("oneOf", [])
+                    if len(cases) != 2:
+                        raise ValueError("conditional field needs then/else variants")
+                    conditional[f.json_name] = cases
+                elif meta.base:
                     result.update(part)
                 elif meta.all_of:
                     composition[meta.all_of] = part
@@ -183,6 +189,23 @@ class Contract:
                 result["required"] = [field for _, field in sorted(required)]
             if props:
                 result["properties"] = props
+            merge(result, x)
+            if bool(conditional) != x.HasField("condition"):
+                raise ValueError("incomplete conditional in " + key)
+            if conditional:
+                discriminator = x.condition.field
+                if discriminator not in props:
+                    raise ValueError("unknown conditional discriminator in " + key)
+                selector = {discriminator: {"const": x.condition.equals}}
+                rule = {"if": {"properties": selector}}
+                for name, cases in conditional.items():
+                    for branch, case in zip(("then", "else"), cases, strict=True):
+                        members = rule.setdefault(branch, {}).setdefault(
+                            "properties", {}
+                        )
+                        members[name] = case
+                result.setdefault("allOf", []).append(rule)
+            return result
         return merge(result, x)
 
     def parameter(self, f):
