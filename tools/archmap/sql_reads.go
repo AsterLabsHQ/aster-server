@@ -21,6 +21,9 @@ const SQLTemplateOperand = "\x00"
 // parameter). It can occur outside a Boolean clause but cannot name a table.
 const SQLTemplateScalar = "\x01"
 
+// SQLTemplateEmpty represents a substitution known to be the empty string.
+const SQLTemplateEmpty = "\x02"
+
 // SQLTemplate keeps local names separate from inventory objects. Callers
 // may pool CTE definitions across literals, but never pool relation aliases.
 type SQLTemplate struct {
@@ -30,6 +33,9 @@ type SQLTemplate struct {
 // InspectSQLTemplate also returns names from the complete prefix of a
 // fragment. Intermediate concatenations can end mid-quote or after FROM.
 func InspectSQLTemplate(source string, complete bool) (SQLTemplate, error) {
+	if strings.Contains(source, SQLTemplateEmpty) {
+		source = resolveEmptyParts(source)
+	}
 	tokens, err := tokenizeSQL(source, 1)
 	var result SQLTemplate
 	for i, t := range tokens {
@@ -56,6 +62,40 @@ func InspectSQLTemplate(source string, complete bool) (SQLTemplate, error) {
 		return result, fmt.Errorf("dynamic SQL relation name")
 	}
 	return result, nil
+}
+
+// Retain an empty name only at the end of a relation slot. Everywhere
+// else remove the marker before tokenizing, so split names still coalesce.
+func resolveEmptyParts(source string) string {
+	tokens, _ := tokenizeSQL(source, 1)
+	var out strings.Builder
+	start := 0
+	for i, t := range tokens {
+		if t.value != SQLTemplateEmpty || !sqlIs(tokens, i-1, "from") && !sqlIs(tokens, i-1, "join") {
+			continue
+		}
+		end := t.start + len(SQLTemplateEmpty)
+		switch t.kind {
+		case sqlQuotedName:
+			// Quotes delimit the entire name, unless it qualifies another one.
+			if sqlIs(tokens, i+1, ".") {
+				continue
+			}
+			end += 2
+		case sqlSymbol:
+			if i+1 < len(tokens) && !endsRuntimePredicate(tokens[i+1]) && !sqlIs(tokens, i+1, "where") &&
+				!sqlIs(tokens, i+1, "as") && !sqlIs(tokens, i+1, "on") && !sqlIs(tokens, i+1, "join") && !sqlIs(tokens, i+1, ",") {
+				continue
+			}
+		default:
+			continue
+		}
+		out.WriteString(strings.ReplaceAll(source[start:t.start], SQLTemplateEmpty, ""))
+		out.WriteString(SQLTemplateEmpty)
+		start = end
+	}
+	out.WriteString(strings.ReplaceAll(source[start:], SQLTemplateEmpty, ""))
+	return out.String()
 }
 
 // SQLTemplateReads permits formatting expressions in predicates but requires
@@ -108,11 +148,26 @@ func templateOperands(tokens []sqlToken, source string, complete bool) bool {
 			continue
 		}
 		left := i - 1
+		opens := 0
 		for sqlIs(tokens, left, "(") || sqlIs(tokens, left, "not") {
+			if sqlIs(tokens, left, "(") {
+				opens++
+			}
 			left--
 		}
-		if left < 0 && (sqlIs(tokens, i+1, "and") || sqlIs(tokens, i+1, "or")) {
-			continue
+		if left < 0 {
+			right := i + 1
+			for sqlIs(tokens, right, ")") {
+				right++
+			}
+			closed := right - (i + 1)
+			// A leading operand needs a Boolean connective or a complete
+			// wrapper. A bare parameter could still be an entire query.
+			if closed <= opens && (sqlIs(tokens, right, "and") || sqlIs(tokens, right, "or")) ||
+				closed > 0 && closed == opens && right == len(tokens) {
+				continue
+			}
+			return false
 		}
 		if !sqlIs(tokens, left, "=") && !sqlIs(tokens, left, "from") && !sqlIs(tokens, left, "where") && !sqlIs(tokens, left, "on") &&
 			!sqlIs(tokens, left, "having") && !sqlIs(tokens, left, "when") && !sqlIs(tokens, left, "and") && !sqlIs(tokens, left, "or") {
@@ -227,6 +282,10 @@ func readSources(tokens []sqlToken, template *SQLTemplate) ([]string, bool) {
 			token.is("table") && !sqlIs(tokens, i-1, "lock") && !sqlIs(tokens, i-1, "truncate"):
 			current.from, current.allowUsing = !token.is("table"), false
 			next := i + 1
+			if template != nil && sqlIs(tokens, next, SQLTemplateEmpty) {
+				template.alias(tokens, next+1, "")
+				continue
+			}
 			for sqlIs(tokens, next, "only") || sqlIs(tokens, next, "lateral") || sqlIs(tokens, next, "(") {
 				next++
 			}

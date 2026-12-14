@@ -15,8 +15,9 @@ import (
 )
 
 type serviceJobTypes struct {
-	runner, leases, files string
-	queue, key, task      types.Type
+	runner, leases, files              string
+	queue, key, task, lease, mediaTask types.Type
+	addressed                          map[*types.TypeParam]bool
 }
 
 // Definitions change the named type and Go conversions can also change
@@ -58,12 +59,20 @@ func checkServiceJobs(root, module string, loaded []*packages.Package, jobs map[
 			if obj := pkg.Types.Scope().Lookup("Key"); obj != nil {
 				kinds.key = obj.Type()
 			}
+			if obj := pkg.Types.Scope().Lookup("Lease"); obj != nil {
+				kinds.lease = obj.Type()
+			}
 		case kinds.files:
 			if obj := pkg.Types.Scope().Lookup("task"); obj != nil {
 				kinds.task = obj.Type()
 			}
+		case module + "/internal/data/media":
+			if obj := pkg.Types.Scope().Lookup("task"); obj != nil {
+				kinds.mediaTask = obj.Type()
+			}
 		}
 	}
+	kinds.indexGenericAddresses(loaded)
 	found := make(map[string]string)
 	for _, pkg := range loaded {
 		if packageBelow(pkg.PkgPath, module+"/test") {

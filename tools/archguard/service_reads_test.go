@@ -221,6 +221,14 @@ func staticTable(v Value) string {
 	return "r.id = " + v.sql() + " AND EXISTS (SELECT 1 FROM " + tbl + ")"
 }
 func combined(a, b string) string { return "(" + a + " AND " + b + ")" }
+func grouped(a, b string) string { return "(" + a + ") AND (" + b + ")" }
+func double(a string) string { return "((" + a + ")) AND b" }
+func negated(a string) string { return "NOT (" + a + ") AND b" }
+func single(a string) string { return "(" + a + ")" }
+func converted(s string) string {
+	type predicate string
+	return "TRUE AND " + string(predicate(s))
+}
 func alias(v Value) string {
 	return "SELECT 1 FROM entity_types vt WHERE vt.id = " + v.sql() + " AND EXISTS (SELECT 1 FROM vt)"
 }
@@ -255,6 +263,7 @@ func captured() {
 	_ = func() { _ = prefix + "captured_table" }
 }
 func visible() string { return "SELECT 1 FROM active AS a WHERE EXISTS (SELECT 1 FROM a)" }
+func forward() string { return "SELECT 1 FROM by_name JOIN by_format ON true JOIN by_join ON true" }
 func Column() Value { return Value{text: "r.action_policy"} }
 func field() Value {
 	var v Value
@@ -300,6 +309,14 @@ func branchDiagnostic(b bool) error {
 	if b { msg := "SELECT 1 FROM shadow_query"; accept(msg) }
 	return errs.New(msg)
 }
+func cyclicDiagnostic() error {
+	msg := "authzsql: missing"
+	msg = msg + " table alias"
+	msg = fmt.Sprintf("%s in table context", msg)
+	copy := msg
+	msg = copy + " table reference"
+	return errs.New(msg)
+}
 func loggedReturn() (s string) {
 	s = "SELECT 1 FROM logged_return"
 	log.Print(s)
@@ -317,7 +334,17 @@ func explicitReturn() (s string) {
 }
 `)
 	writePackageFixture(t, root, "internal/data/authzsql/zhelper.go", `package authzsql
+import ("fmt"; "strings")
 const activeSQL = "WITH active AS MATERIALIZED (SELECT id FROM records) SELECT id FROM active"
+const cte = "by_name"
+const prefixSQL = "WITH " + cte
+const nameSQL = prefixSQL + " AS (SELECT id FROM source_name) SELECT id FROM " + cte
+func formatCTE() string {
+	return fmt.Sprintf("WITH %[1]s AS (SELECT id FROM source_format) SELECT id FROM %[1]s", "by_format")
+}
+func joinCTE() string {
+	return strings.Join([]string{"WITH", "by_join", "AS (SELECT id FROM source_join) SELECT id FROM", "by_join"}, " ")
+}
 func prefix() string { return "SELECT 1 FR" }
 `)
 	loaded, err := loadProduction(t.Context(), root, []listedPackage{{ImportPath: authzSQLImport}})
@@ -333,6 +360,7 @@ func prefix() string { return "SELECT 1 FR" }
 		"before_write": true, "log_attrs": true, "kratos_attrs": true,
 		"static_table": true, "entity_types": true, "titles": true, "shadow_query": true,
 		"logged_return": true, "logged_closure": true,
+		"source_name": true, "source_format": true, "source_join": true,
 	}
 	inventory := archmap.SQLInventory{
 		Views:     []archmap.SQLView{{Name: "visible_accounts", Reads: []string{"account_rows"}}},
@@ -405,6 +433,23 @@ func addressed() {
 	_ = fmt.Errorf("%p", &msg)
 	_ = errors.New(msg)
 }
+func mixedCycle() string {
+	msg := "SELECT 1 FROM shared_cycle"
+	msg = msg + " JOIN shared_suffix ON true"
+	msg = fmt.Sprintf("%s JOIN shared_format ON true", msg)
+	_ = errors.New(msg)
+	return msg
+}
+func unknownCTE() string {
+	const name = "local_cte"
+	return "WITH " + name + " AS (SELECT id FROM missing_cte) SELECT id FROM " + name + " JOIN missing_outer ON true"
+}
+func unknownFormat() string {
+	return fmt.Sprintf("WITH %[1]s AS (SELECT id FROM missing_format) SELECT id FROM %[1]s", "format_rows")
+}
+func unknownJoin() string {
+	return strings.Join([]string{"WITH", "join_rows", "AS (SELECT id FROM missing_join) SELECT id FROM join_rows"}, " ")
+}
 func unused() { _ = []string{"SELECT 1 FROM public.missing_table"} }
 func assembled() string { return "SELECT 1 FR" + "OM missing_source" }
 const scoped = "SELECT 1 FROM record_links AS local_name"
@@ -430,6 +475,8 @@ const writes = "UPDATE missing_target SET id = 1"
 		"missing_join_prefix", "missing_join_separator",
 		"missing_trim", "missing_static", "missing_group", "missing_alias",
 		"shared_branch", "shared_append", "addressed_message",
+		"shared_cycle", "shared_suffix", "shared_format",
+		"missing_cte", "missing_outer", "missing_format", "missing_join",
 	} {
 		t.Run(name, func(t *testing.T) {
 			for line := range strings.SplitSeq(err.Error(), "\n") {
@@ -447,6 +494,11 @@ func TestAuthzUnresolvedTemplates(t *testing.T) {
 	writePackageFixture(t, root, "go.mod", "module github.com/AsterLabsHQ/aster-server\n\ngo 1.26\n")
 	// Load the package once, but require a separate diagnostic for every source.
 	cases := []struct{ name, source string }{
+		{"buffer", `import "bytes"
+func buffer(buf *bytes.Buffer) string { return "TRUE AND " + string(buf.Bytes()) }`},
+		{"bytes", `func bytesPredicate(b []byte) string { return "(" + string(b) + ")" }`},
+		{"runes", `func runesPredicate(b []rune) string { return "SELECT 1 FROM " + string(b) }`},
+		{"grouped", `func grouped(a, b string) string { return "(" + a + ") AND EXISTS (SELECT 1 FROM " + b + ")" }`},
 		{"named_append", `func namedAppend(tbl string) (s string) { s = "SELECT 1 FROM tenant_"; s += tbl; return }`},
 		{"named_concat", `func namedConcat(tbl string) (s string) { s = "SELECT 1 FROM tenant_"; return s + tbl }`},
 		{"local_append", `func local(tbl string) string { s := "SELECT 1 FROM tenant_"; s += tbl; return s }`},

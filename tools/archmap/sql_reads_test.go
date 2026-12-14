@@ -92,6 +92,49 @@ func TestSQLTemplateReads(t *testing.T) {
 	}
 }
 
+func TestSQLTemplateEmptyRelation(t *testing.T) {
+	const empty = SQLTemplateEmpty
+	for _, name := range []string{empty, "\"" + empty + "\""} {
+		sql := "SELECT r.id FROM " + name + " AS r JOIN projects p ON true WHERE EXISTS (SELECT 1 FROM users)"
+		got, err := InspectSQLTemplate(sql, true)
+		if err != nil || !slices.Equal(got.Reads, []string{"projects", "users"}) || !slices.Contains(got.Aliases, "r") {
+			t.Errorf("empty relation %q = %+v, %v", sql, got, err)
+		}
+		if _, err := SQLTemplateReads("SELECT 1 FROM " + name + " AS r JOIN " + SQLTemplateOperand + " ON true"); err == nil {
+			t.Errorf("accepted dynamic join after %q", name)
+		}
+	}
+	for _, name := range []string{empty + "records", "\"" + empty + "records\"", "rec" + empty + "ords"} {
+		got, err := SQLTemplateReads("SELECT r.id FROM " + name + " AS r")
+		if err != nil || !slices.Equal(got, []string{"records"}) {
+			t.Errorf("partial name %q = %v, %v", name, got, err)
+		}
+	}
+}
+
+func TestSQLTemplatePredicateGroups(t *testing.T) {
+	const arg = SQLTemplateOperand
+	for _, sql := range []string{
+		"(" + arg + ") AND (" + arg + ")",
+		"((" + arg + ")) AND b",
+		"NOT (" + arg + ") AND b",
+		"(" + arg + ")",
+		"(" + arg + ") OR EXISTS (SELECT 1 FROM records)",
+	} {
+		if _, err := SQLTemplateReads(sql); err != nil {
+			t.Errorf("rejected predicate %q: %v", sql, err)
+		}
+	}
+	for _, sql := range []string{
+		arg, "(" + arg, arg + ")", "(" + arg + ") suffix",
+		"SELECT 1 FROM (" + arg + ")", "(" + arg + ") OR EXISTS (SELECT 1 FROM " + arg + ")",
+	} {
+		if _, err := SQLTemplateReads(sql); err == nil {
+			t.Errorf("accepted unplaced operand %q", sql)
+		}
+	}
+}
+
 func TestSQLTemplateFragments(t *testing.T) {
 	for _, fragment := range []string{
 		"FROM /* relation */ " + SQLTemplateOperand,

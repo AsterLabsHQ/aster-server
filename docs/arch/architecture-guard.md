@@ -64,16 +64,17 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 | 范围 | 可识别的写法 |
 | --- | --- |
-| [授权模板](../../tools/archguard/service_authz.go) | 合并 `+`、括号、字符串转换、`fmt.Sprintf`（`%s`、`%v`、索引、`%%`，实参须显式提供并全部使用）和 `strings.Join`（无索引的切片字面量、常量分隔符），只检查最外层。其他容器元素、函数实参、`Value.text` 和独立赋值各自检查。 |
-| 模板来源 | 字面量、常量、局部变量、顺序赋值与追加、常量标识符分支、显式或命名返回、本包直接调用和方法表达式。闭包改写或取址使变量不再可信。索引等未知值只能在可确定的操作数位置出现。 |
-| 标量与关系 | [受检标量](../../internal/data/authzsql/references.go)可用于比较或 `TRIM` 等函数。关系限迁移中的表、视图和函数，包内 CTE，同一模板的别名，以及 `jsonb_array_elements`、`jsonb_array_elements_text`、`unnest`。嵌套查询照常检查。 |
-| 诊断文本 | 仅跳过内建 `panic`、`errors.New`、`fmt.Errorf`、标准库 `log` 输出和 slog、Kratos 日志的消息参数，不含结构化字段。变量未取址且仅供诊断读取时，跳过其初始化及所有分支的 `=`、`+=` 右值。 |
+| [授权模板](../../tools/archguard/service_authz.go) | 合并 `+`、括号、字符串类型间转换、`fmt.Sprintf`（`%s`、`%v`、索引、`%%`，显式传入并用完实参）和 `strings.Join`（无索引的切片字面量、常量分隔符），只检查最外层。其他容器元素、函数实参、`Value.text` 和独立赋值各自检查。 |
+| 模板来源 | 字面量、常量、局部赋值与追加、显式或命名返回、本包直接调用和方法表达式。`if`、`switch` 合并可继续执行的分支，未赋值路径保留原值。闭包改写或取址使变量不再可信。索引等未知值限明确的操作数位置，含括号包裹的谓词。 |
+| 标量与关系 | [受检标量](../../internal/data/authzsql/references.go)可用于比较或 `TRIM` 等函数。跳过空表名候选。关系限迁移中的表、视图和函数，包内可静态组装的 CTE，同一模板的别名，以及 `jsonb_array_elements`、`jsonb_array_elements_text`、`unnest`。嵌套查询照常检查。 |
+| 诊断文本 | 仅跳过内建 `panic`、`errors.New`、`fmt.Errorf`、标准库 `log` 输出和 slog、Kratos 日志的消息参数，不含结构化字段。从普通读点反向追踪，未取址且仅用于诊断的变量可跳过初始化、分支赋值和自引用。 |
 | [队列构造](../../tools/archguard/service_jobs.go) | `Queue.Name`、`Key.Queue` 只能在构造时写入非空常量或未改写、未取址的稠密常量列表遍历值。值转换须源自受检字面量。逐处检查直接调用的 `Periodic` 第一参、`scanAutomationJob` 第三参。 |
-| [取址和写入](../../tools/archguard/service_jobs_sources.go) | `jobs.Key`、`jobrunner.Queue`、`files.task` 按布局匹配，忽略标签。禁止队列字段改写或取址、涉及这些布局的指针转换（预声明 `nil` 除外），以及对布局或经结构体、数组、切片、map 递归包含它们的值取址或 `new`。允许普通字段取址、方法接收者及代码中列明的租约句柄用法。 |
+| [取址和写入](../../tools/archguard/service_jobs_sources.go) | `jobs.Key`、`jobrunner.Queue`、`files.task` 按布局匹配，忽略标签。禁止队列字段改写或取址、涉及这些布局的指针转换（预声明 `nil` 除外）。禁止对布局或经指针、结构体、数组、切片、map 递归包含它们的值取址或 `new`，含泛型实例化和指针接收者隐式取址。 |
+| 取址例外 | 允许普通字段取址。租约限列明的 `jobs.Lease` 句柄操作、`media.task.lease` 私有指针和 `lockAttempt` 的返回对象、`controlAttempt` 交给回调的副本。隐式取址限列明的 `files.task`、`agent.attemptLock` 方法。 |
 | 零值与传递 | 允许全零值、分支初始化、拷贝、结构体字段和函数透传。`Claim`、`ClaimTx`、`SettleTx`、`Start`、`RunQueues` 只拒绝直接传入的全零键或队列字面量。变量中的空队列由[租约存储](../../internal/data/jobs/store.go#L137)在认领时拒绝。 |
 | [文件任务](../../internal/data/files/worker.go) | 仅 `task.jobKey` 可用接收者的 `queue`。仅允许 `QueryRowContext(...).Scan(...)` 第五参 `&t.queue`，核对接收者及[候选查询](../../tools/archmap/sql_file_queues.go)第五列的 `CASE` 常量。 |
 
-**残余边界**　扫描器不追踪队列值到执行点。反射改写嵌套字段、循环中先使用字符串再改写并在下一轮读取的情况需人工核对。
+**残余边界**　扫描器不追踪队列值到执行点。对已返回的租约句柄再次解码、反射改写嵌套字段、循环后写并在下一轮读取需人工核对。
 
 新增队列须在[服务边界登记](service-boundaries.yaml)的 `jobs` 中指定调度方。改变取值方式时同步更新[队列夹具](../../tools/archguard/service_jobs_test.go)。
 

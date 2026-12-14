@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,7 +63,7 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 			scan.text, scan.textIndex = field, index[0]
 		}
 	}
-	// A CTE referenced by one literal can be declared in a later file.
+	// Constant subexpressions can declare CTEs even inside a larger builder.
 	ctes := make(map[string]bool)
 	scan.diagnostics = scan.diagnosticNodes(pkg)
 	for _, file := range pkg.Syntax {
@@ -101,9 +102,9 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 				for _, part := range parts {
 					scan.parts[part] = true
 				}
-			case *ast.BasicLit:
-				if n.Kind == token.STRING {
-					source, _ := constantSQLString(info, n)
+			}
+			if expr, ok := node.(ast.Expr); ok {
+				if source, ok := constantSQLString(info, expr); ok {
 					fragment, _ := archmap.InspectSQLTemplate(source, false)
 					for _, name := range fragment.CTEs {
 						ctes[name] = true
@@ -122,6 +123,13 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 			reported[message] = true
 		}
 	}
+	// Sprintf and Join are resolved during the walk. A reference can
+	// precede the assembled declaration, even in another file.
+	type reference struct {
+		node ast.Node
+		name string
+	}
+	var pending []reference
 	scan.check = func(node ast.Node, values templates, complete bool) {
 		const dynamic = "dynamic SQL relation cannot be ruled out"
 		if len(values) == 0 {
@@ -132,12 +140,15 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 			if err != nil {
 				report(node, dynamic)
 			}
+			for _, name := range fragment.CTEs {
+				ctes[name] = true
+			}
 			for _, relation := range slices.Concat(fragment.Reads, fragment.Targets) {
 				name := archmap.SQLReadName(relation)
 				_, table := registry.owners[name]
 				_, view := registry.views[name]
 				if !table && !view && !registry.routines[name] && !ctes[relation] && !slices.Contains(fragment.Aliases, relation) {
-					report(node, fmt.Sprintf("unknown relation %q", relation))
+					pending = append(pending, reference{node, relation})
 				}
 			}
 			for _, call := range fragment.Functions {
@@ -156,6 +167,11 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 	}
 	for _, file := range pkg.Syntax {
 		scan.frame().walk(file, nil, nil, true)
+	}
+	for _, ref := range pending {
+		if !ctes[ref.name] {
+			report(ref.node, fmt.Sprintf("unknown relation %q", ref.name))
+		}
 	}
 	return problems
 }
@@ -210,25 +226,42 @@ func isAuthzString(t types.Type) bool {
 	return ok && basic.Info()&types.IsString != 0
 }
 
-// Count reads by object across the whole package, then propagate message-only
-// uses back through every write. An address escape keeps a permanent use.
+// Trace reads back to their inputs. Cyclic assignments are diagnostic only
+// if a message uses them and no ordinary read can reach them.
 func (s *authzScanner) diagnosticNodes(pkg *packages.Package) map[ast.Node]bool {
-	writes := make(map[types.Object][]ast.Node)
-	reads := make(map[types.Object]int)
+	writes := make(map[ast.Node]types.Object)
+	inputs := make(map[types.Object][]types.Object)
 	skip := make(map[ast.Node]bool)
-	var queue []ast.Node
+	left := make(map[ast.Node]bool)
+	var messages, ordinary []types.Object
 	for _, file := range pkg.Syntax {
 		ast.PreorderStack(file, nil, func(node ast.Node, stack []ast.Node) bool {
 			var targets, values []ast.Expr
 			switch n := node.(type) {
 			case *ast.FuncDecl:
 				if !n.Name.IsExported() {
-					writes[s.info.Defs[n.Name]] = []ast.Node{n}
+					writes[n] = s.info.Defs[n.Name]
 				}
 			case *ast.CallExpr:
 				for _, arg := range diagnosticArgs(s.info, n) {
-					queue = append(queue, arg)
+					skip[arg] = true
 				}
+			case *ast.Ident:
+				obj := s.info.Uses[n]
+				if left[n] || obj == nil || obj.Pkg() != pkg.Types {
+					return true
+				}
+				for _, parent := range slices.Backward(append(stack, node)) {
+					if skip[parent] {
+						messages = append(messages, obj)
+						return true
+					}
+					if dst := writes[parent]; dst != nil {
+						inputs[dst] = append(inputs[dst], obj)
+						return true
+					}
+				}
+				ordinary = append(ordinary, obj)
 			case *ast.ReturnStmt:
 				// A bare return reads the innermost function's named results.
 				if len(n.Results) != 0 {
@@ -245,15 +278,14 @@ func (s *authzScanner) diagnosticNodes(pkg *packages.Package) map[ast.Node]bool 
 						continue
 					}
 					for result := range sig.Results().Variables() {
-						reads[result]++
+						ordinary = append(ordinary, result)
 					}
 					break
 				}
 			case *ast.ValueSpec:
 				if len(n.Names) == len(n.Values) {
 					for i, name := range n.Names {
-						obj := s.info.Defs[name]
-						writes[obj] = append(writes[obj], n.Values[i])
+						writes[n.Values[i]] = s.info.Defs[name]
 					}
 				}
 			case *ast.AssignStmt:
@@ -263,7 +295,7 @@ func (s *authzScanner) diagnosticNodes(pkg *packages.Package) map[ast.Node]bool 
 			case *ast.UnaryExpr:
 				if v, _ := s.target(n.X); n.Op == token.AND && v != nil {
 					s.uncertain[v] = true
-					reads[v]++
+					ordinary = append(ordinary, v)
 				}
 			}
 			for i, target := range targets {
@@ -272,9 +304,9 @@ func (s *authzScanner) diagnosticNodes(pkg *packages.Package) map[ast.Node]bool 
 					continue
 				}
 				if !field {
-					skip[ast.Unparen(target)] = true
+					left[ast.Unparen(target)] = true
 					if len(targets) == len(values) {
-						writes[v] = append(writes[v], values[i])
+						writes[values[i]] = v
 					}
 				}
 				s.lastWrite[v] = target.Pos()
@@ -288,52 +320,71 @@ func (s *authzScanner) diagnosticNodes(pkg *packages.Package) map[ast.Node]bool 
 			return true
 		})
 	}
-	for id, obj := range s.info.Uses {
-		if !skip[id] {
-			reads[obj]++
-		}
-	}
-	for len(queue) > 0 {
-		node := queue[0]
-		queue = queue[1:]
-		for child := range ast.Preorder(node) {
-			if skip[child] {
+	reachable := func(queue []types.Object) map[types.Object]bool {
+		seen := make(map[types.Object]bool)
+		for len(queue) > 0 {
+			obj := queue[0]
+			queue = queue[1:]
+			if seen[obj] {
 				continue
 			}
-			skip[child] = true
-			if id, ok := child.(*ast.Ident); ok {
-				if obj := s.info.Uses[id]; obj != nil && (!obj.Exported() || obj.Parent() != pkg.Types.Scope()) {
-					reads[obj]--
-					if reads[obj] == 0 {
-						queue = append(queue, writes[obj]...)
-					}
-				}
-			}
+			seen[obj] = true
+			queue = append(queue, inputs[obj]...)
+		}
+		return seen
+	}
+	candidates := reachable(messages)
+	for _, obj := range writes {
+		// Keep unused builders and externally visible values in the scan.
+		if !candidates[obj] || obj.Exported() && obj.Parent() == pkg.Types.Scope() {
+			ordinary = append(ordinary, obj)
+		}
+	}
+	live := reachable(ordinary)
+	maps.Copy(skip, left)
+	for node, obj := range writes {
+		if !live[obj] {
+			skip[node] = true
 		}
 	}
 	return skip
 }
 
-// Branches that only select constant identifiers retain all candidates,
-// including the preceding value if the branch is not taken.
-func scalarChoices(previous, next templates) templates {
-	if len(previous) == 0 || len(next) == 0 {
+// Keep distinct templates, including fragments such as " FROM ". The
+// containing expression determines whether each choice is legal SQL.
+func (left templates) union(right templates) templates {
+	if len(left) == 0 || len(right) == 0 {
 		return nil
 	}
-	choices := append(slices.Clone(previous), next...)
-	for _, choice := range choices {
-		if choice != "" && !token.IsIdentifier(choice) {
-			return nil
+	if slices.Equal(left, right) {
+		return left
+	}
+	choices := slices.Clone(left)
+	for _, choice := range right {
+		if !slices.Contains(choices, choice) {
+			choices = append(choices, choice)
 		}
 	}
 	return choices
+}
+
+type authzValues map[*types.Var]templates
+
+func (values authzValues) merge(other authzValues) authzValues {
+	if values == nil {
+		return maps.Clone(other)
+	}
+	for v, choices := range values {
+		values[v] = choices.union(other[v])
+	}
+	return values
 }
 
 // Keep one environment per invocation. Value variables hold their text
 // field, so v.text += suffix observes the same preceding writes as s +=.
 type authzFrame struct {
 	*authzScanner
-	values map[*types.Var]templates
+	values authzValues
 	cache  map[ast.Expr]templates
 }
 
@@ -387,12 +438,20 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 		results = append(results, values...)
 	}
 	var stack []ast.Node
-	ast.Inspect(body, func(node ast.Node) bool {
+	terminates := make(map[ast.Node]bool)
+	breaks := make(map[ast.Node]authzValues)
+	var visit func(ast.Node) bool
+	visit = func(node ast.Node) bool {
 		if node != nil {
 			if s.diagnostics[node] {
 				return false
 			}
 			switch n := node.(type) {
+			case *ast.IfStmt, *ast.SwitchStmt:
+				stack = append(stack, node)
+				f.branches(node, visit, terminates, breaks)
+				stack = stack[:len(stack)-1]
+				return false
 			case *ast.FuncDecl:
 				s.function(s.info.Defs[n.Name].(*types.Func), nil, true)
 				return false
@@ -425,6 +484,22 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 			}
 		}
 		switch n := node.(type) {
+		case *ast.BlockStmt:
+			terminates[n] = len(n.List) > 0 && terminates[n.List[len(n.List)-1]]
+		case *ast.CaseClause:
+			terminates[n] = len(n.Body) > 0 && terminates[n.Body[len(n.Body)-1]]
+		case *ast.BranchStmt:
+			// A conditional break reaches the switch exit even if the
+			// remainder of the case overwrites the variable or returns.
+			if target := switchBreak(n, stack); target != nil {
+				breaks[target] = breaks[target].merge(f.values)
+				terminates[n] = true
+			}
+		case *ast.ExprStmt:
+			if call, ok := ast.Unparen(n.X).(*ast.CallExpr); ok {
+				id, _ := ast.Unparen(call.Fun).(*ast.Ident)
+				terminates[n] = s.info.Uses[id] == types.Universe.Lookup("panic")
+			}
 		case *ast.ValueSpec:
 			rhs := f.assignment(n.Values, len(n.Names), root)
 			for i, name := range n.Names {
@@ -450,10 +525,15 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 					}
 				}
 				if v != nil {
-					// A conditional write to an outer variable has no single
-					// reaching definition. Only closed scalar choices survive.
-					if block, ok := stack[len(stack)-1].(*ast.BlockStmt); !ok || block != body && v.Pos() < block.Pos() {
-						value = scalarChoices(f.values[v], value)
+					// Other control structures still allow paths that skip
+					// the write, e.g. a loop with no iterations.
+					for _, parent := range stack {
+						switch parent.(type) {
+						case *ast.ForStmt, *ast.RangeStmt, *ast.SelectStmt, *ast.TypeSwitchStmt:
+							if v.Pos() < parent.Pos() {
+								value = f.values[v].union(value)
+							}
+						}
 					}
 					f.values[v] = value
 				}
@@ -470,6 +550,7 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 				s.check(text, f.expr(text), true)
 			}
 		case *ast.ReturnStmt:
+			terminates[n] = true
 			for i := range sig.Results().Len() {
 				result := sig.Results().At(i)
 				stringExpr := len(n.Results) == sig.Results().Len() && isAuthzString(s.info.TypeOf(n.Results[i]))
@@ -487,11 +568,96 @@ func (f authzFrame) walk(body ast.Node, sig *types.Signature, args []templates, 
 			}
 		}
 		return true
-	})
+	}
+	ast.Inspect(body, visit)
 	if unknown {
 		return nil
 	}
 	return results
+}
+
+func switchBreak(jump *ast.BranchStmt, stack []ast.Node) *ast.SwitchStmt {
+	if jump.Tok != token.BREAK {
+		return nil
+	}
+	for i, parent := range slices.Backward(stack) {
+		if jump.Label != nil && i > 0 {
+			label, _ := stack[i-1].(*ast.LabeledStmt)
+			if label == nil || label.Label.Name != jump.Label.Name {
+				continue
+			}
+		}
+		switch n := parent.(type) {
+		case *ast.SwitchStmt:
+			return n
+		case *ast.ForStmt, *ast.RangeStmt, *ast.SelectStmt, *ast.TypeSwitchStmt:
+			return nil
+		}
+	}
+	return nil
+}
+
+// The initializer runs once. Each arm then sees the same incoming bindings,
+// and only arms that can reach the next statement contribute to its inputs.
+func (f *authzFrame) branches(node ast.Node, visit func(ast.Node) bool, terminates map[ast.Node]bool, breaks map[ast.Node]authzValues) {
+	var arms []ast.Node
+	var exhaustive bool
+	switch n := node.(type) {
+	case *ast.IfStmt:
+		if n.Init != nil {
+			ast.Inspect(n.Init, visit)
+		}
+		ast.Inspect(n.Cond, visit)
+		arms = append(arms, n.Body)
+		if n.Else != nil {
+			exhaustive = true
+			arms = append(arms, n.Else)
+		}
+	case *ast.SwitchStmt:
+		if n.Init != nil {
+			ast.Inspect(n.Init, visit)
+		}
+		if n.Tag != nil {
+			ast.Inspect(n.Tag, visit)
+		}
+		for _, clause := range n.Body.List {
+			arms = append(arms, clause)
+			if clause.(*ast.CaseClause).List == nil {
+				exhaustive = true
+			}
+		}
+	}
+	before := f.values
+	var after, carry authzValues
+	if !exhaustive {
+		after = maps.Clone(before)
+	}
+	for _, arm := range arms {
+		f.values = maps.Clone(before)
+		if carry != nil {
+			f.values = f.values.merge(carry)
+			carry = nil
+		}
+		ast.Inspect(arm, visit)
+		if terminates[arm] {
+			continue
+		}
+		if clause, ok := arm.(*ast.CaseClause); ok && len(clause.Body) > 0 {
+			if jump, ok := clause.Body[len(clause.Body)-1].(*ast.BranchStmt); ok && jump.Tok == token.FALLTHROUGH {
+				carry = f.values
+				continue
+			}
+		}
+		after = after.merge(f.values)
+	}
+	if exit := breaks[node]; exit != nil {
+		after = after.merge(exit)
+	}
+	if after == nil {
+		terminates[node] = true
+		after = before
+	}
+	f.values = after
 }
 
 // String initializers have already been checked by the expression walk.
@@ -570,6 +736,19 @@ func (f authzFrame) expr(expr ast.Expr) templates {
 		return value
 	}
 	value := f.resolve(expr)
+	// Preserve a known empty substitution until we can see whether it is
+	// the whole relation or only an optional part of an identifier.
+	switch ast.Unparen(expr).(type) {
+	case *ast.Ident, *ast.CallExpr:
+		if slices.Contains(value, "") {
+			value = slices.Clone(value)
+			for i, candidate := range value {
+				if candidate == "" {
+					value[i] = archmap.SQLTemplateEmpty
+				}
+			}
+		}
+	}
 	if len(value) == 0 {
 		// Failed builders invalidate the assembled template. Opaque operands
 		// (e.g. an index) are checked in their surrounding SQL position.
@@ -617,8 +796,11 @@ func (f authzFrame) resolve(expr ast.Expr) templates {
 			return templates{archmap.SQLTemplateScalar}
 		}
 	case *ast.CallExpr:
-		if f.info.Types[e.Fun].IsType() && len(e.Args) == 1 {
-			return f.expr(e.Args[0])
+		if f.info.Types[e.Fun].IsType() {
+			if len(e.Args) == 1 && isAuthzString(f.info.TypeOf(e.Args[0])) {
+				return f.expr(e.Args[0])
+			}
+			return nil
 		}
 		fn := typeutil.StaticCallee(f.info, e)
 		if fn == nil || fn.Pkg() == nil {
