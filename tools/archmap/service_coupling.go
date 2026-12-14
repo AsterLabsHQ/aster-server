@@ -199,9 +199,18 @@ func CheckServiceCoupling(current, generated []byte) error {
 	previous := old.assemblyEdges()
 	assemblies := next.assemblyEdges()
 	for _, pair := range sortedSQLNames(assemblies) {
-		functions := slices.DeleteFunc(assemblies[pair], func(fn string) bool {
-			return slices.Contains(previous[pair], fn)
-		})
+		counts := make(map[string]int)
+		for _, fn := range previous[pair] {
+			counts[fn]++
+		}
+		var functions []string
+		for _, fn := range assemblies[pair] {
+			if counts[fn] == 0 {
+				functions = append(functions, fn)
+			} else {
+				counts[fn]--
+			}
+		}
 		if len(functions) > 0 {
 			added = append(added, fmt.Sprintf("transaction collaborator %s (%s)", pair, strings.Join(functions, ", ")))
 		}

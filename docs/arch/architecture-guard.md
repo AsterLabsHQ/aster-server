@@ -93,8 +93,9 @@ go test -mod=readonly -count=1 ./tools/archguard
   - 新增数据子包须能按[数据包路径](../../tools/archguard/service_boundaries.go)确定归属，共享包和 `tx/*` 接口包须显式列明。未分类的包即使没有 SQL 或未被入口引用也会报错。`tx/configmodel` 归 `workitem`，度量、全景和甘特图查询归 `insights`，工作项查询归 `workitem`。
 - **同事务协作者与数据库对象**记录本地事务拆分前需要核对的装配和隐式依赖。静态引用只能说明存在协作路径，实际写入与事务范围仍需对照用例确认。
   - [同事务协作者](../../tools/archguard/service_collaborators.go)记在 `transaction_collaborators`。构造函数体分析和辅助函数递归只覆盖 `internal/data` 根包和已登记的装配包。`assemblies` 用 `go/types` 从返回类型或返回表达式确定所属服务，按函数体中引用的数据实现、查询包、`tx/<领域>` 接口和实际使用的变量类型归集其他服务。跨装配包递归展开同一服务及无明确归属的具名辅助函数，遇到其他服务的构造函数只记该服务。包级函数变量（如 `var hidden = func() { ... }`）中的协作调用需人工核对。
+  - 基线省略装配函数的包路径。根包和已登记的装配包之间，除 `init` 外的函数名必须唯一，方法按 `类型名.方法名` 判重。门禁按服务对逐次核对函数名，同名条目多出一次也会报告新增耦合。
   - 包级 Wire 声明扫描覆盖 `internal/data` 根包及其所有生产子包，包括实现包自行声明的 [`nodecomplete.ProviderSet`](../../internal/data/nodecomplete/providers.go) 和 `kafkaevents.ProviderSet`。`wire.NewSet` 直接注册数据子包构造函数时，按构造函数所在服务指向其参数中的 `tx/*` 接口所属服务记录。所有包共用一张去重表，同一构造函数在多个包中注册只计一次。
-  - 包级声明中用 `wire.Bind(new(I), new(*T))` 绑定跨服务接口时，按接口所在服务（消费方）指向具体类型所在服务（实现方）记录。除 `per_service_infra` 和共享接口包 `biz/workflow`、`biz/eventbus` 外，两端都必须能确定所属服务。装配时自定义的包装类型也须满足这一要求。每个绑定在 `assemblies` 中用绑定表达式作函数名。例如 [SpacePermissionGroupMutations 绑定](../../internal/data/data.go)记为 `project → identity`。
+  - 包级声明中用 `wire.Bind(new(I), new(*T))` 绑定跨服务接口时，按接口所在服务（消费方）指向具体类型所在服务（实现方）记录。除 `per_service_infra` 和共享接口包 `biz/workflow`、`biz/eventbus` 外，两端都必须能确定所属服务。装配时自定义的包装类型也须满足这一要求。每个绑定在 `assemblies` 中用绑定表达式作函数名。消费方、实现方和绑定表达式都相同的声明跨包只计一次。例如 [SpacePermissionGroupMutations 绑定](../../internal/data/data.go)记为 `project → identity`。
   - 无法确定唯一归属的多服务函数及共享组装包单列在 `composition`，例如 `NewDeliveryQueues` 和 `internal/data/projectevents`。`direct_imports` 按生产包路径对记录领域实现之间的跨服务直接导入，排除已按函数扫描的装配包、查询包和事务接口。`files`、`filestore`、`media` 归 `asset`，`webhook` 归 `openplatform`。
   - [数据库对象](../../tools/archmap/service_objects.go)记在 `database_objects`。服务基线对视图和函数使用与运行时读取相同的词法扫描，沿视图引用和函数调用展开读写表，同名重载合并。表写入归属清单保留原有读表口径。触发器按执行函数分组，合并挂载表及函数读写表。只列涉及至少两个业务服务的对象，基础设施表保留在表清单中，不计入服务数。
 

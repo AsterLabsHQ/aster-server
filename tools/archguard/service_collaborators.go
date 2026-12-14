@@ -32,7 +32,9 @@ func (b serviceBoundaries) transactionCollaborators(module string, listed []list
 	if err := b.collectWireDeclarations(module, loaded, &result); err != nil {
 		return result, err
 	}
-	b.collectAssemblies(module, roots, &result)
+	if err := b.collectAssemblies(module, roots, &result); err != nil {
+		return result, err
+	}
 	b.collectDataImports(module, listed, &result)
 	slices.SortFunc(result.Assemblies, func(a, b archmap.ServiceAssembly) int {
 		return cmp.Or(strings.Compare(a.Owner, b.Owner), strings.Compare(a.Function, b.Function), slices.Compare(a.Collaborators, b.Collaborators))
@@ -98,7 +100,7 @@ func (b serviceBoundaries) collectDataImports(module string, listed []listedPack
 	})
 }
 
-func (b serviceBoundaries) collectAssemblies(module string, roots []*packages.Package, result *archmap.TransactionCollaborators) {
+func (b serviceBoundaries) collectAssemblies(module string, roots []*packages.Package, result *archmap.TransactionCollaborators) error {
 	typeService := func(t types.Type) string {
 		if named := unwrapNamedType(t); named != nil && named.Obj().Pkg() != nil {
 			return b.collaboratorService(strings.TrimPrefix(named.Obj().Pkg().Path(), module+"/"))
@@ -111,24 +113,36 @@ func (b serviceBoundaries) collectAssemblies(module string, roots []*packages.Pa
 		body  *ast.BlockStmt
 		info  *types.Info
 		owner string
+		name  string
 	}
 	constructors := make(map[*types.Func]constructor)
+	// The inventory omits package paths, so names must be unique across roots.
+	names := make(map[string]string)
 	for _, pkg := range roots {
 		info := pkg.TypesInfo
 		for _, file := range pkg.Syntax {
 			for _, decl := range file.Decls {
-				if f, ok := decl.(*ast.FuncDecl); ok && f.Body != nil {
-					fn := info.Defs[f.Name].(*types.Func)
-					constructors[fn] = constructor{f.Body, info, assemblyOwner(fn, f.Body, info, typeService)}
+				f, ok := decl.(*ast.FuncDecl)
+				if !ok {
+					continue
+				}
+				fn := info.Defs[f.Name].(*types.Func)
+				name := fn.Name()
+				if recv := fn.Signature().Recv(); recv != nil {
+					name = namedType(recv.Type()) + "." + name
+				}
+				if prev, ok := names[name]; ok && prev != pkg.PkgPath && name != "init" {
+					return fmt.Errorf("duplicate assembly function %s in %s and %s: rename one of them", name, prev, pkg.PkgPath)
+				}
+				names[name] = pkg.PkgPath
+				if f.Body != nil {
+					constructors[fn] = constructor{f.Body, info, assemblyOwner(fn, f.Body, info, typeService), name}
 				}
 			}
 		}
 	}
 	for fn, root := range constructors {
-		name := fn.Name()
-		if recv := fn.Signature().Recv(); recv != nil {
-			name = namedType(recv.Type()) + "." + name
-		}
+		name := root.name
 		owner := root.owner
 		services := make(map[string]bool)
 		seen := make(map[*types.Func]bool)
@@ -171,12 +185,18 @@ func (b serviceBoundaries) collectAssemblies(module string, roots []*packages.Pa
 			result.Composition = append(result.Composition, archmap.ServiceComposition{Function: name, Services: targets})
 		}
 	}
+	return nil
+}
+
+type wireBinding struct {
+	owner, target, expression string
 }
 
 // Provider sets can live alongside implementations outside the composition roots.
 func (b serviceBoundaries) collectWireDeclarations(module string, loaded []*packages.Package, result *archmap.TransactionCollaborators) error {
 	data := module + "/internal/data"
 	providers := make(map[*types.Func]map[string]bool)
+	bindings := make(map[wireBinding]bool)
 	for _, pkg := range loaded {
 		if pkg.PkgPath != data && !strings.HasPrefix(pkg.PkgPath, data+"/") {
 			continue
@@ -187,11 +207,16 @@ func (b serviceBoundaries) collectWireDeclarations(module string, loaded []*pack
 				if !ok {
 					continue
 				}
-				if err := b.collectWireBindings(module, pkg, d, providers, result); err != nil {
+				if err := b.collectWireBindings(module, pkg, d, providers, bindings); err != nil {
 					return err
 				}
 			}
 		}
+	}
+	for binding := range bindings {
+		result.Assemblies = append(result.Assemblies, archmap.ServiceAssembly{
+			Function: binding.expression, Owner: binding.owner, Collaborators: []string{binding.target},
+		})
 	}
 	for fn, targets := range providers {
 		path := strings.TrimPrefix(fn.Pkg().Path(), module+"/")
@@ -206,7 +231,7 @@ func (b serviceBoundaries) collectWireDeclarations(module string, loaded []*pack
 // Wire takes pointers to the interface and implementation types. A binding from
 // a business port is owned by its domain even though ordinary assembly ownership
 // is inferred only from data types.
-func (b serviceBoundaries) collectWireBindings(module string, pkg *packages.Package, decl *ast.GenDecl, providers map[*types.Func]map[string]bool, result *archmap.TransactionCollaborators) error {
+func (b serviceBoundaries) collectWireBindings(module string, pkg *packages.Package, decl *ast.GenDecl, providers map[*types.Func]map[string]bool, bindings map[wireBinding]bool) error {
 	info := pkg.TypesInfo
 	relative := func(pkg *types.Package) string { return strings.TrimPrefix(pkg.Path(), module+"/") }
 	bindingType := func(arg ast.Expr) (string, string, error) {
@@ -268,10 +293,8 @@ func (b serviceBoundaries) collectWireBindings(module string, pkg *packages.Pack
 			return fmt.Errorf("%s: %w", pkg.Fset.Position(call.Pos()), err)
 		}
 		if owner != "" && target != "" && owner != target {
-			result.Assemblies = append(result.Assemblies, archmap.ServiceAssembly{
-				Function: fmt.Sprintf("wire.Bind(new(%s), new(%s))", iface, impl),
-				Owner:    owner, Collaborators: []string{target},
-			})
+			expression := fmt.Sprintf("wire.Bind(new(%s), new(%s))", iface, impl)
+			bindings[wireBinding{owner, target, expression}] = true
 		}
 	}
 	return nil

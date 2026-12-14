@@ -147,6 +147,38 @@ func Bind(any, any) any { return nil }
 	return root
 }
 
+func TestAssemblyFunctionNames(t *testing.T) {
+	const project = "internal/data/assembly/project"
+	const identity = "internal/data/assembly/identity"
+	b := serviceBoundaries{Assemblies: map[string]string{project: "project", identity: "identity"}}
+	root := wireFixture(t)
+	writePackageFixture(t, root, "internal/data/data.go", "package data\nfunc init() {}\n")
+	writePackageFixture(t, root, project+"/data.go", `package project
+func init() {}
+func build() {}
+type Adapter struct{}
+func (*Adapter) Bind() {}
+`)
+	for _, tc := range []struct{ decl, duplicate string }{
+		{"func build() {}", "build"},
+		{"type Adapter struct{}; func (Adapter) Bind() {}", "Adapter.Bind"},
+		{"type Other struct{}; func (Other) Bind() {}", ""},
+	} {
+		writePackageFixture(t, root, identity+"/data.go", "package identity\n"+tc.decl+"\n")
+		_, err := fixtureCollaborators(t, root, b)
+		if tc.duplicate == "" {
+			if err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.duplicate) || !strings.Contains(err.Error(), "rename") ||
+			!strings.Contains(err.Error(), project) || !strings.Contains(err.Error(), identity) {
+			t.Fatalf("expected rename guidance for duplicate %s across assemblies, got %v", tc.duplicate, err)
+		}
+	}
+}
+
 func TestImplementationWireCollaborators(t *testing.T) {
 	root := wireFixture(t)
 	writePackageFixture(t, root, "internal/biz/planning/ports.go", `package planning
@@ -168,8 +200,14 @@ var ProviderSet = wire.NewSet(New)
 var RepoSet = wire.NewSet(ProviderSet, wire.Bind(new(planning.Repo), new(*Service)))
 `)
 	writePackageFixture(t, root, "internal/data/data.go", `package data
-import "github.com/google/wire/internal/data/nodecomplete"
+import (
+	"github.com/google/wire"
+	"github.com/google/wire/internal/biz/planning"
+	"github.com/google/wire/internal/data/nodecomplete"
+)
 var ProviderSet = nodecomplete.RepoSet
+// Repeating a binding in a separate set must not duplicate the inventory entry.
+var OtherSet = wire.NewSet(wire.Bind(new(planning.Repo), new(*nodecomplete.Service)))
 `)
 	b := serviceBoundaries{
 		Services: map[string]serviceEntry{"workitem": {}, "planning": {}, "notification": {}},
@@ -187,6 +225,54 @@ var ProviderSet = nodecomplete.RepoSet
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestInfraWireBindings(t *testing.T) {
+	root := wireFixture(t)
+	writePackageFixture(t, root, "internal/data/data.go", "package data\n")
+	writePackageFixture(t, root, "internal/biz/planning/ports.go", `package planning
+type Repo interface { Write() }
+`)
+	writePackageFixture(t, root, "internal/data/workitem/data.go", `package workitem
+type Service struct{}
+func (*Service) Write() {}
+`)
+	const providers = `package kafkaevents
+import (
+	"github.com/google/wire"
+	"github.com/google/wire/internal/biz/planning"
+	"github.com/google/wire/internal/data/workitem"
+)
+type Broker struct{}
+func (*Broker) Write() {}
+var BrokerSet = wire.NewSet(wire.Bind(new(planning.Repo), new(*Broker)))
+var ProviderSet = wire.NewSet(wire.Bind(new(planning.Repo), new(*workitem.Service)))
+`
+	writePackageFixture(t, root, "internal/data/kafkaevents/providers.go", providers)
+	b := serviceBoundaries{
+		Services: map[string]serviceEntry{"workitem": {}, "planning": {}},
+		Domains:  map[string]string{"workitem": "workitem", "planning": "planning"},
+	}
+	got, err := fixtureCollaborators(t, root, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An infra package does not exempt bindings between two business services.
+	want := []archmap.ServiceAssembly{
+		{Function: "wire.Bind(new(internal/biz/planning.Repo), new(*internal/data/workitem.Service))", Owner: "planning", Collaborators: []string{"workitem"}},
+	}
+	if !reflect.DeepEqual(got.Assemblies, want) {
+		t.Fatalf("got %+v, want %+v", got.Assemblies, want)
+	}
+
+	writePackageFixture(t, root, "internal/biz/unknown/ports.go", `package unknown
+type Repo interface { Write() }
+`)
+	writePackageFixture(t, root, "internal/data/kafkaevents/providers.go", strings.ReplaceAll(providers, "planning", "unknown"))
+	if _, err := fixtureCollaborators(t, root, b); err == nil || !strings.Contains(err.Error(), "providers.go:9:") ||
+		!strings.Contains(err.Error(), "unclassified business type internal/biz/unknown.Repo") {
+		t.Fatalf("expected unclassified port in infra package, got %v", err)
 	}
 }
 
@@ -340,6 +426,13 @@ func Other() *openplatform.Service { _ = data.Identity(); return nil }
 	)
 	if !reflect.DeepEqual(got, archmap.TransactionCollaborators{Assemblies: want}) {
 		t.Fatalf("got %+v, want assemblies %+v", got, want)
+	}
+	// The project assembly must not claim a local adapter for an insights port.
+	wrapped = strings.Replace(providers, "new(metrics.Reader), new(*identity.Service)", "new(metrics.Reader), new(*localIdentityAdapter)", 1)
+	writePackageFixture(t, root, assembly+"/providers.go", wrapped+`type localIdentityAdapter struct{ *identity.Service }
+`)
+	if _, err := fixtureCollaborators(t, root, b); err == nil || !strings.Contains(err.Error(), "unclassified type *"+assembly+".localIdentityAdapter") {
+		t.Fatalf("expected unclassified assembly adapter, got %v", err)
 	}
 }
 
