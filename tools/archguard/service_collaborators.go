@@ -29,10 +29,14 @@ func (b serviceBoundaries) transactionCollaborators(module string, listed []list
 			roots = append(roots, pkg)
 		}
 	}
-	if err := b.collectAssemblies(module, roots, &result); err != nil {
+	if err := b.collectWireDeclarations(module, loaded, &result); err != nil {
 		return result, err
 	}
+	b.collectAssemblies(module, roots, &result)
 	b.collectDataImports(module, listed, &result)
+	slices.SortFunc(result.Assemblies, func(a, b archmap.ServiceAssembly) int {
+		return cmp.Or(strings.Compare(a.Owner, b.Owner), strings.Compare(a.Function, b.Function), slices.Compare(a.Collaborators, b.Collaborators))
+	})
 	sortComposition(result.Composition)
 	return result, nil
 }
@@ -94,7 +98,7 @@ func (b serviceBoundaries) collectDataImports(module string, listed []listedPack
 	})
 }
 
-func (b serviceBoundaries) collectAssemblies(module string, roots []*packages.Package, result *archmap.TransactionCollaborators) error {
+func (b serviceBoundaries) collectAssemblies(module string, roots []*packages.Package, result *archmap.TransactionCollaborators) {
 	typeService := func(t types.Type) string {
 		if named := unwrapNamedType(t); named != nil && named.Obj().Pkg() != nil {
 			return b.collaboratorService(strings.TrimPrefix(named.Obj().Pkg().Path(), module+"/"))
@@ -109,28 +113,16 @@ func (b serviceBoundaries) collectAssemblies(module string, roots []*packages.Pa
 		owner string
 	}
 	constructors := make(map[*types.Func]constructor)
-	providers := make(map[*types.Func]map[string]bool)
 	for _, pkg := range roots {
 		info := pkg.TypesInfo
 		for _, file := range pkg.Syntax {
 			for _, decl := range file.Decls {
-				if d, ok := decl.(*ast.GenDecl); ok {
-					if err := b.collectWireBindings(module, pkg, d, providers, result); err != nil {
-						return err
-					}
-				}
 				if f, ok := decl.(*ast.FuncDecl); ok && f.Body != nil {
 					fn := info.Defs[f.Name].(*types.Func)
 					constructors[fn] = constructor{f.Body, info, assemblyOwner(fn, f.Body, info, typeService)}
 				}
 			}
 		}
-	}
-	for fn, targets := range providers {
-		path := strings.TrimPrefix(fn.Pkg().Path(), module+"/")
-		result.Assemblies = append(result.Assemblies, archmap.ServiceAssembly{
-			Function: path + "." + fn.Name(), Owner: b.collaboratorService(path), Collaborators: slices.Sorted(maps.Keys(targets)),
-		})
 	}
 	for fn, root := range constructors {
 		name := fn.Name()
@@ -179,9 +171,34 @@ func (b serviceBoundaries) collectAssemblies(module string, roots []*packages.Pa
 			result.Composition = append(result.Composition, archmap.ServiceComposition{Function: name, Services: targets})
 		}
 	}
-	slices.SortFunc(result.Assemblies, func(a, b archmap.ServiceAssembly) int {
-		return cmp.Or(strings.Compare(a.Owner, b.Owner), strings.Compare(a.Function, b.Function), slices.Compare(a.Collaborators, b.Collaborators))
-	})
+}
+
+// Provider sets can live alongside implementations outside the composition roots.
+func (b serviceBoundaries) collectWireDeclarations(module string, loaded []*packages.Package, result *archmap.TransactionCollaborators) error {
+	data := module + "/internal/data"
+	providers := make(map[*types.Func]map[string]bool)
+	for _, pkg := range loaded {
+		if pkg.PkgPath != data && !strings.HasPrefix(pkg.PkgPath, data+"/") {
+			continue
+		}
+		for _, file := range pkg.Syntax {
+			for _, decl := range file.Decls {
+				d, ok := decl.(*ast.GenDecl)
+				if !ok {
+					continue
+				}
+				if err := b.collectWireBindings(module, pkg, d, providers, result); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for fn, targets := range providers {
+		path := strings.TrimPrefix(fn.Pkg().Path(), module+"/")
+		result.Assemblies = append(result.Assemblies, archmap.ServiceAssembly{
+			Function: path + "." + fn.Name(), Owner: b.collaboratorService(path), Collaborators: slices.Sorted(maps.Keys(targets)),
+		})
+	}
 	return nil
 }
 

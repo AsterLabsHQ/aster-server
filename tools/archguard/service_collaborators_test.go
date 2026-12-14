@@ -134,7 +134,8 @@ func TestCompositionServiceOrder(t *testing.T) {
 	}
 }
 
-func TestWireBindingCollaborators(t *testing.T) {
+func wireFixture(t *testing.T) string {
+	t.Helper()
 	// Give the local stub Wire's import path so the fixture runs offline.
 	const module = "github.com/google/wire"
 	root := t.TempDir()
@@ -143,6 +144,54 @@ func TestWireBindingCollaborators(t *testing.T) {
 func NewSet(...any) any { return nil }
 func Bind(any, any) any { return nil }
 `)
+	return root
+}
+
+func TestImplementationWireCollaborators(t *testing.T) {
+	root := wireFixture(t)
+	writePackageFixture(t, root, "internal/biz/planning/ports.go", `package planning
+type Repo interface { Write() }
+`)
+	writePackageFixture(t, root, "internal/data/tx/notification/ports.go", `package notification
+type Writer interface { Write() }
+`)
+	writePackageFixture(t, root, "internal/data/nodecomplete/providers.go", `package nodecomplete
+import (
+	"github.com/google/wire"
+	"github.com/google/wire/internal/biz/planning"
+	"github.com/google/wire/internal/data/tx/notification"
+)
+type Service struct{}
+func (*Service) Write() {}
+func New(w notification.Writer) *Service { w.Write(); return nil }
+var ProviderSet = wire.NewSet(New)
+var RepoSet = wire.NewSet(ProviderSet, wire.Bind(new(planning.Repo), new(*Service)))
+`)
+	writePackageFixture(t, root, "internal/data/data.go", `package data
+import "github.com/google/wire/internal/data/nodecomplete"
+var ProviderSet = nodecomplete.RepoSet
+`)
+	b := serviceBoundaries{
+		Services: map[string]serviceEntry{"workitem": {}, "planning": {}, "notification": {}},
+		Domains:  map[string]string{"workitem": "workitem", "planning": "planning", "notification": "notification"},
+	}
+	got, err := fixtureCollaborators(t, root, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the registered signature counts. Scanning New's body would also
+	// report w.Write() under the unqualified function name.
+	want := archmap.TransactionCollaborators{Assemblies: []archmap.ServiceAssembly{
+		{Function: "wire.Bind(new(internal/biz/planning.Repo), new(*internal/data/nodecomplete.Service))", Owner: "planning", Collaborators: []string{"workitem"}},
+		{Function: "internal/data/nodecomplete.New", Owner: "workitem", Collaborators: []string{"notification"}},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestWireBindingCollaborators(t *testing.T) {
+	root := wireFixture(t)
 	writePackageFixture(t, root, "internal/data/definition/data.go", `package definition
 type Mutations interface { Write() }
 type Local interface { Write() }
@@ -169,9 +218,14 @@ type Service struct{}
 func (*Service) Write() {}
 `)
 	writePackageFixture(t, root, "internal/data/openplatform/data.go", `package openplatform
-import tx "github.com/google/wire/internal/data/tx/notification"
+import (
+	"github.com/google/wire"
+	tx "github.com/google/wire/internal/data/tx/notification"
+)
 type Service struct{}
 func NewService(tx.Writer) *Service { return nil }
+// Registering the same provider in the root or assembly must not count it twice.
+var ProviderSet = wire.NewSet(NewService)
 `)
 	writePackageFixture(t, root, "internal/data/identity/data.go", `package identity
 type Service struct{}
