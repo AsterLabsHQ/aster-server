@@ -123,6 +123,16 @@ func testOnly() *alias { a.Writer(); return nil }
 	}
 }
 
+func TestCompositionServiceOrder(t *testing.T) {
+	first := archmap.ServiceComposition{Function: "init", Services: []string{"automation", "notification"}}
+	second := archmap.ServiceComposition{Function: "init", Services: []string{"automation", "planning"}}
+	got := []archmap.ServiceComposition{second, first}
+	sortComposition(got)
+	if !reflect.DeepEqual(got, []archmap.ServiceComposition{first, second}) {
+		t.Fatalf("same-name assemblies out of service order: %+v", got)
+	}
+}
+
 func TestWireBindingCollaborators(t *testing.T) {
 	// Give the local stub Wire's import path so the fixture runs offline.
 	const module = "github.com/google/wire"
@@ -144,6 +154,24 @@ type Repo interface { Write() }
 	writePackageFixture(t, root, "internal/biz/workflow/ports.go", `package workflow
 type Worker interface { Write() }
 `)
+	writePackageFixture(t, root, "internal/biz/query/metrics/ports.go", `package metrics
+type Reader interface { Write() }
+`)
+	writePackageFixture(t, root, "internal/data/db/data.go", `package db
+type Shared interface { Write() }
+`)
+	writePackageFixture(t, root, "internal/data/tx/notification/ports.go", `package notification
+type Writer interface { Write() }
+`)
+	writePackageFixture(t, root, "internal/data/notification/data.go", `package notification
+type Service struct{}
+func (*Service) Write() {}
+`)
+	writePackageFixture(t, root, "internal/data/openplatform/data.go", `package openplatform
+import tx "github.com/google/wire/internal/data/tx/notification"
+type Service struct{}
+func NewService(tx.Writer) *Service { return nil }
+`)
 	writePackageFixture(t, root, "internal/data/identity/data.go", `package identity
 type Service struct{}
 func (*Service) Write() {}
@@ -152,11 +180,21 @@ func (*Service) Write() {}
 import (
 	di "github.com/google/wire"
 	biz "github.com/google/wire/internal/biz/definition"
+	"github.com/google/wire/internal/biz/query/metrics"
 	"github.com/google/wire/internal/biz/workflow"
+	"github.com/google/wire/internal/data/db"
 	"github.com/google/wire/internal/data/definition"
 	"github.com/google/wire/internal/data/identity"
+	"github.com/google/wire/internal/data/notification"
+	"github.com/google/wire/internal/data/openplatform"
+	notiftx "github.com/google/wire/internal/data/tx/notification"
 )
+var DeliverySet = di.NewSet(openplatform.NewService)
 var ProviderSet = di.NewSet(
+	openplatform.NewService,
+	di.Bind(new(notiftx.Writer), new(*notification.Service)),
+	di.Bind(new(db.Shared), new(*identity.Service)),
+	di.Bind(new(metrics.Reader), new(*identity.Service)),
 	di.Bind(new(definition.Mutations), new(*identity.Service)),
 	di.Bind(new(biz.Repo), new(*identity.Service)),
 	di.Bind(new(definition.Local), new(*definition.Service)),
@@ -165,14 +203,16 @@ var ProviderSet = di.NewSet(
 `
 	writePackageFixture(t, root, "internal/data/data.go", providers)
 	b := serviceBoundaries{
-		Services: map[string]serviceEntry{"project": {}, "identity": {}},
-		Domains:  map[string]string{"definition": "project", "identity": "identity"},
+		Services: map[string]serviceEntry{"project": {}, "identity": {}, "insights": {}, "notification": {}, "openplatform": {}},
+		Domains:  map[string]string{"definition": "project", "identity": "identity", "views": "insights", "notification": "notification", "openplatform": "openplatform"},
 	}
 	got, err := fixtureCollaborators(t, root, b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []archmap.ServiceAssembly{
+		{Function: "wire.Bind(new(internal/biz/query/metrics.Reader), new(*internal/data/identity.Service))", Owner: "insights", Collaborators: []string{"identity"}},
+		{Function: "internal/data/openplatform.NewService", Owner: "openplatform", Collaborators: []string{"notification"}},
 		{Function: "wire.Bind(new(internal/biz/definition.Repo), new(*internal/data/identity.Service))", Owner: "project", Collaborators: []string{"identity"}},
 		{Function: "wire.Bind(new(internal/data/definition.Mutations), new(*internal/data/identity.Service))", Owner: "project", Collaborators: []string{"identity"}},
 	}
@@ -189,9 +229,18 @@ var ProviderSet = di.NewSet(
 		}
 		return buf.Bytes()
 	}
-	err = archmap.CheckServiceCoupling(encode(want[:1]), encode(got.Assemblies))
-	if err == nil || !strings.Contains(err.Error(), "transaction collaborator project -> identity ("+want[1].Function+")") {
+	last := len(want) - 1
+	err = archmap.CheckServiceCoupling(encode(want[:last]), encode(got.Assemblies))
+	if err == nil || !strings.Contains(err.Error(), "transaction collaborator project -> identity ("+want[last].Function+")") {
 		t.Fatalf("expected only the new binding for the existing service pair, got %v", err)
+	}
+
+	wrapped := strings.Replace(providers, "new(definition.Mutations), new(*identity.Service)", "new(definition.Mutations), new(*localIdentityAdapter)", 1)
+	writePackageFixture(t, root, "internal/data/data.go", wrapped+`type localIdentityAdapter struct{ *identity.Service }
+func newLocalIdentityAdapter(s *identity.Service) *localIdentityAdapter { return &localIdentityAdapter{s} }
+`)
+	if _, err := fixtureCollaborators(t, root, b); err == nil || !strings.Contains(err.Error(), "internal/data.localIdentityAdapter") {
+		t.Fatalf("expected unclassified root adapter, got %v", err)
 	}
 
 	writePackageFixture(t, root, "internal/biz/unknown/ports.go", `package unknown

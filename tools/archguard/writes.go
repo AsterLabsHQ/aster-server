@@ -39,11 +39,11 @@ func checkPackageWrites(ctx context.Context, root string, managed []ManagedPacka
 		}
 		imports = append(imports, unit.ImportPath)
 	}
-	loaded, err := loadTypedPackages(ctx, root, imports, nil)
-	if err != nil {
-		return err
+	loaded, loadErr := loadTypedPackages(ctx, root, imports, nil)
+	if len(loaded) == 0 {
+		return loadErr
 	}
-	return checkLoadedWrites(root, managed, loaded, registry)
+	return errors.Join(loadErr, checkLoadedWrites(root, managed, loaded, registry))
 }
 
 func loadTypedPackages(ctx context.Context, root string, imports, target []string) ([]*packages.Package, error) {
@@ -74,7 +74,7 @@ func loadTypedPackages(ctx context.Context, root string, imports, target []strin
 		if len(pkg.Errors) != 0 {
 			continue
 		}
-		if pkg.Types == nil || pkg.TypesInfo == nil || len(pkg.Syntax) == 0 {
+		if !hasTypedSyntax(pkg) {
 			errorsFound = append(errorsFound, fmt.Errorf("no typed Go syntax for %s", pkg.PkgPath))
 		}
 	}
@@ -84,6 +84,10 @@ func loadTypedPackages(ctx context.Context, root string, imports, target []strin
 		}
 	}
 	return loaded, errors.Join(errorsFound...)
+}
+
+func hasTypedSyntax(pkg *packages.Package) bool {
+	return pkg.Types != nil && pkg.TypesInfo != nil && len(pkg.Syntax) != 0
 }
 
 func checkLoadedWrites(root string, managed []ManagedPackage, loaded []*packages.Package, registry writeRegistry) error {
@@ -100,11 +104,20 @@ func checkLoadedWrites(root string, managed []ManagedPackage, loaded []*packages
 			continue
 		}
 		delete(policy, pkg.PkgPath)
+		// loadTypedPackages already reported these failures. Other packages
+		// can still provide independent ownership diagnostics in this run.
+		if len(pkg.Errors) != 0 || !hasTypedSyntax(pkg) {
+			continue
+		}
+		var constants map[*types.Const]ast.Expr
+		if registry.recordReads != nil && pkg.Imports[authzSQLImport] != nil {
+			constants = packageSQLConstants(pkg)
+		}
+		if registry.recordReads != nil && pkg.PkgPath == authzSQLImport {
+			errorsFound = append(errorsFound, recordAuthzReads(root, pkg, registry.recordReads)...)
+		}
 		for _, file := range pkg.Syntax {
-			if registry.recordReads != nil && pkg.PkgPath == authzSQLImport {
-				errorsFound = append(errorsFound, recordAuthzReads(root, pkg, file, registry.recordReads)...)
-			}
-			errorsFound = append(errorsFound, checkSQLFile(root, pkg, file, unit, registry)...)
+			errorsFound = append(errorsFound, checkSQLFile(root, pkg, file, unit, registry, constants)...)
 		}
 	}
 	for name := range policy {
@@ -113,7 +126,7 @@ func checkLoadedWrites(root string, managed []ManagedPackage, loaded []*packages
 	return errors.Join(errorsFound...)
 }
 
-func checkSQLFile(root string, pkg *packages.Package, file *ast.File, unit ManagedPackage, registry writeRegistry) []error {
+func checkSQLFile(root string, pkg *packages.Package, file *ast.File, unit ManagedPackage, registry writeRegistry, constants map[*types.Const]ast.Expr) []error {
 	var problems []error
 	called := make(map[*ast.SelectorExpr]bool)
 	expressions := localSQLExpressions(pkg.Types, pkg.TypesInfo, file)
@@ -151,6 +164,10 @@ func checkSQLFile(root string, pkg *packages.Package, file *ast.File, unit Manag
 		}
 		if err := checkSQLCall(expressions, call, unit, sink, registry); err != nil {
 			problems = append(problems, fmt.Errorf("%s: %s: %w", sqlCallLocation(root, pkg, selector), selector.Sel.Name, err))
+		} else if constants != nil && sink.kind == sqlTextSink {
+			if err := expressions.recordAuthzConstants(call.Args[sink.argument], constants, registry.recordReads); err != nil {
+				problems = append(problems, fmt.Errorf("%s: authzsql template: %w", sqlCallLocation(root, pkg, selector), err))
+			}
 		}
 		return true
 	})

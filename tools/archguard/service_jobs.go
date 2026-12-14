@@ -6,23 +6,60 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
+
+	"github.com/AsterLabsHQ/aster-server/tools/archmap"
 )
 
+type serviceJobTypes struct {
+	runner, leases string
+	queue, key     types.Type
+}
+
+// A type definition (type K jobs.Key) keeps the struct layout but changes
+// the named type. Resolve the layouts from this same packages.Load call.
+func jobLayout(t types.Type) types.Type {
+	if ptr, ok := t.Underlying().(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	return t.Underlying()
+}
+
+func (jobs serviceJobTypes) field(t types.Type) string {
+	layout := jobLayout(t)
+	switch {
+	case jobs.queue != nil && types.Identical(layout, jobs.queue):
+		return "Name"
+	case jobs.key != nil && types.Identical(layout, jobs.key):
+		return "Queue"
+	}
+	return ""
+}
+
 func checkServiceJobs(root, module string, loaded []*packages.Package, jobs map[string]string) error {
-	runner := module + "/pkg/jobrunner"
-	leases := module + "/internal/data/jobs"
+	kinds := serviceJobTypes{runner: module + "/pkg/jobrunner", leases: module + "/internal/data/jobs"}
+	for _, pkg := range loaded {
+		switch pkg.PkgPath {
+		case kinds.runner:
+			if obj := pkg.Types.Scope().Lookup("Queue"); obj != nil {
+				kinds.queue = obj.Type().Underlying()
+			}
+		case kinds.leases:
+			if obj := pkg.Types.Scope().Lookup("Key"); obj != nil {
+				kinds.key = obj.Type().Underlying()
+			}
+		}
+	}
 	found := make(map[string]string)
 	for _, pkg := range loaded {
 		if packageBelow(pkg.PkgPath, module+"/test") {
 			continue
 		}
 		for _, file := range pkg.Syntax {
-			if err := collectServiceJobs(root, pkg, file, runner, leases, found); err != nil {
+			if err := collectServiceJobs(root, pkg, file, kinds, found); err != nil {
 				return err
 			}
 		}
@@ -55,22 +92,21 @@ func jobArgument(fn *types.Func, runner, leases string) int {
 	return -1
 }
 
-// A promoted field is the same object as the field on its declaring type.
-func selectsJobField(sel *types.Selection, path, typ, name string) bool {
-	if sel == nil || sel.Kind() != types.FieldVal || sel.Obj().Name() != name {
-		return false
+// Follow embedded fields to the struct that declares the selected field.
+func jobFieldOwner(sel *types.Selection) types.Type {
+	t := sel.Recv()
+	for _, index := range sel.Index()[:len(sel.Index())-1] {
+		if ptr, ok := t.Underlying().(*types.Pointer); ok {
+			t = ptr.Elem()
+		}
+		t = t.Underlying().(*types.Struct).Field(index).Type()
 	}
-	pkg := sel.Obj().Pkg()
-	if pkg == nil || pkg.Path() != path || pkg.Scope().Lookup(typ) == nil {
-		return false
-	}
-	field, _, _ := types.LookupFieldOrMethod(pkg.Scope().Lookup(typ).Type(), false, pkg, name)
-	return field == sel.Obj()
+	return t
 }
 
 // File workers construct one Queue per element of a literal string slice.
 // Track the range variable by identity and reject reassignment or escape.
-func serviceJobRanges(pkg *packages.Package, file *ast.File, runner, leases string) (map[types.Object][]ast.Expr, error) {
+func serviceJobRanges(pkg *packages.Package, file *ast.File, kinds serviceJobTypes) (map[types.Object][]ast.Expr, error) {
 	info := pkg.TypesInfo
 	ranges := make(map[types.Object][]ast.Expr)
 	for node := range ast.Preorder(file) {
@@ -78,7 +114,7 @@ func serviceJobRanges(pkg *packages.Package, file *ast.File, runner, leases stri
 		switch stmt := node.(type) {
 		case *ast.FuncDecl:
 			fn := info.Defs[stmt.Name].(*types.Func)
-			if i := jobArgument(fn, runner, leases); i >= 0 && i < fn.Signature().Params().Len() {
+			if i := jobArgument(fn, kinds.runner, kinds.leases); i >= 0 && i < fn.Signature().Params().Len() {
 				// An empty list marks a parameter checked at the caller.
 				ranges[fn.Signature().Params().At(i)] = nil
 			}
@@ -111,24 +147,56 @@ func serviceJobRanges(pkg *packages.Package, file *ast.File, runner, leases stri
 			case *ast.Ident:
 				delete(ranges, info.Uses[expr])
 			case *ast.SelectorExpr:
-				if selectsJobField(info.Selections[expr], runner, "Queue", "Name") {
+				sel := info.Selections[expr]
+				if sel == nil || sel.Kind() != types.FieldVal || kinds.field(jobFieldOwner(sel)) != expr.Sel.Name {
+					continue
+				}
+				if expr.Sel.Name == "Name" {
 					return nil, fmt.Errorf("%s: jobrunner.Queue.Name must be set at construction", pkg.Fset.Position(expr.Pos()))
 				}
-				if selectsJobField(info.Selections[expr], leases, "Key", "Queue") {
-					return nil, fmt.Errorf("%s: jobs.Key.Queue must be set at construction", pkg.Fset.Position(expr.Pos()))
-				}
+				return nil, fmt.Errorf("%s: jobs.Key.Queue must be set at construction", pkg.Fset.Position(expr.Pos()))
 			}
 		}
 	}
 	return ranges, nil
 }
 
-func collectServiceJobs(root string, pkg *packages.Package, file *ast.File, runner, leases string, found map[string]string) error {
-	ranges, err := serviceJobRanges(pkg, file, runner, leases)
+// Only accept conversions whose source literal will itself be checked by
+// the file traversal. Unknown parameters and mutable locals cannot prove this.
+func (jobs serviceJobTypes) knownSource(expr ast.Expr, field string, locals sqlExpressions) bool {
+	for {
+		switch e := ast.Unparen(expr).(type) {
+		case *ast.CompositeLit:
+			return jobs.field(locals.info.TypeOf(e)) == field
+		case *ast.CallExpr:
+			if !locals.info.Types[e.Fun].IsType() || len(e.Args) != 1 {
+				return false
+			}
+			expr = e.Args[0]
+		case *ast.UnaryExpr:
+			if e.Op != token.AND {
+				return false
+			}
+			expr = e.X
+		case *ast.Ident:
+			v, ok := locals.info.Uses[e].(*types.Var)
+			if !ok || locals.values[v] == nil {
+				return false
+			}
+			expr = locals.values[v]
+		default:
+			return false
+		}
+	}
+}
+
+func collectServiceJobs(root string, pkg *packages.Package, file *ast.File, kinds serviceJobTypes, found map[string]string) error {
+	ranges, err := serviceJobRanges(pkg, file, kinds)
 	if err != nil {
 		return err
 	}
 	info := pkg.TypesInfo
+	var locals sqlExpressions
 	ast.PreorderStack(file, nil, func(node ast.Node, stack []ast.Node) bool {
 		if err != nil {
 			return false
@@ -136,17 +204,28 @@ func collectServiceJobs(root string, pkg *packages.Package, file *ast.File, runn
 		var name ast.Expr
 		lease := false
 		switch node := node.(type) {
-		case *ast.CompositeLit:
-			// Both structs put the queue name first in unkeyed literals.
-			var fieldName string
-			switch qualifiedType(info.TypeOf(node)) {
-			case runner + ".Queue":
-				fieldName = "Name"
-			case leases + ".Key":
-				fieldName, lease = "Queue", true
-			default:
+		case *ast.CallExpr:
+			if !info.Types[node.Fun].IsType() || len(node.Args) != 1 {
 				return true
 			}
+			field := kinds.field(info.TypeOf(node))
+			if field == "" {
+				return true
+			}
+			if locals.info == nil {
+				locals = localSQLExpressions(pkg.Types, info, file)
+			}
+			if kinds.knownSource(node.Args[0], field, locals) {
+				return true
+			}
+			lease = field == "Queue"
+		case *ast.CompositeLit:
+			// Both structs put the queue name first in unkeyed literals.
+			fieldName := kinds.field(info.TypeOf(node))
+			if fieldName == "" {
+				return true
+			}
+			lease = fieldName == "Queue"
 			for _, elt := range node.Elts {
 				field, keyed := elt.(*ast.KeyValueExpr)
 				if !keyed {
@@ -163,7 +242,7 @@ func collectServiceJobs(root string, pkg *packages.Package, file *ast.File, runn
 			if !ok {
 				return true
 			}
-			index := jobArgument(fn, runner, leases)
+			index := jobArgument(fn, kinds.runner, kinds.leases)
 			if index < 0 {
 				return true
 			}
@@ -193,7 +272,7 @@ func collectServiceJobs(root string, pkg *packages.Package, file *ast.File, runn
 				values = names
 			}
 		}
-		if lease && pkg.PkgPath == strings.TrimSuffix(leases, "/jobs")+"/files" && fileJobKey(info, stack, name) {
+		if lease && pkg.PkgPath == strings.TrimSuffix(kinds.leases, "/jobs")+"/files" && fileJobKey(info, stack, name) {
 			err = collectFileQueues(pkg, found)
 			return err == nil
 		}
@@ -239,9 +318,14 @@ func fileJobKey(info *types.Info, stack []ast.Node, expr ast.Expr) bool {
 // address escapes and a change in projection require explicit review.
 func collectFileQueues(pkg *packages.Package, found map[string]string) error {
 	info := pkg.TypesInfo
+	task := pkg.Types.Scope().Lookup("task").Type().Underlying()
 	isQueue := func(expr ast.Expr) bool {
-		sel, ok := ast.Unparen(expr).(*ast.SelectorExpr)
-		return ok && selectsJobField(info.Selections[sel], pkg.PkgPath, "task", "queue")
+		field, ok := ast.Unparen(expr).(*ast.SelectorExpr)
+		if !ok || field.Sel.Name != "queue" {
+			return false
+		}
+		sel := info.Selections[field]
+		return sel != nil && sel.Kind() == types.FieldVal && types.Identical(jobLayout(jobFieldOwner(sel)), task)
 	}
 	var scanned bool
 	for _, file := range pkg.Syntax {
@@ -262,7 +346,7 @@ func collectFileQueues(pkg *packages.Package, found map[string]string) error {
 					continue
 				}
 			case *ast.CompositeLit:
-				if qualifiedType(info.TypeOf(n)) != pkg.PkgPath+".task" || len(n.Elts) == 0 {
+				if !types.Identical(jobLayout(info.TypeOf(n)), task) || len(n.Elts) == 0 {
 					continue
 				}
 			case *ast.UnaryExpr:
@@ -290,48 +374,30 @@ func collectFileQueues(pkg *packages.Package, found map[string]string) error {
 	return nil
 }
 
-var (
-	fileCandidateArm    = regexp.MustCompile(`^WHEN (?:u\.state='[a-z_]+'|u\.expires_at<=statement_timestamp\(\)) THEN '([a-z0-9_]+)' `)
-	fileCandidateSet    = regexp.MustCompile(`(?i)\b(?:UNION|INTERSECT|EXCEPT)\b|;|--|/\*`)
-	fileCandidateFilter = regexp.MustCompile(`^END AS queue\) q WHERE (?:u\.state NOT IN \('committed','discarded'\) AND )?q\.queue IS NOT NULL(?: AND |$)`)
-)
-
 func fileCandidateQueues(info *types.Info, scan *ast.CallExpr) []string {
 	if scan == nil {
 		return nil
 	}
-	method, ok := scan.Fun.(*ast.SelectorExpr)
-	if !ok || method.Sel.Name != "Scan" {
+	method, ok := ast.Unparen(scan.Fun).(*ast.SelectorExpr)
+	if !ok || method.Sel.Name != "Scan" || qualifiedType(info.TypeOf(method.X)) != "database/sql.Row" {
 		return nil
 	}
-	query, ok := method.X.(*ast.CallExpr)
-	if !ok || len(query.Args) < 2 {
+	query, ok := ast.Unparen(method.X).(*ast.CallExpr)
+	if !ok {
 		return nil
 	}
-	row, ok := query.Fun.(*ast.SelectorExpr)
+	row, ok := ast.Unparen(query.Fun).(*ast.SelectorExpr)
 	if !ok || row.Sel.Name != "QueryRowContext" {
 		return nil
 	}
-	sql, ok := constantSQLString(info, query.Args[1])
-	if !ok || fileCandidateSet.MatchString(sql) {
+	selection := info.Selections[row]
+	sink := resolveSQLSink(selection)
+	if sink.kind != sqlTextSink || selection.Kind() != types.MethodVal || sink.argument >= len(query.Args) {
 		return nil
 	}
-	sql = strings.Join(strings.Fields(sql), " ")
-	if !strings.HasPrefix(sql, "SELECT u.tenant_id,u.project_id,u.id,u.state,q.queue,") {
+	sql, ok := constantSQLString(info, query.Args[sink.argument])
+	if !ok {
 		return nil
 	}
-	projection, rest, ok := strings.Cut(sql, " FROM file_uploads u CROSS JOIN LATERAL (SELECT CASE ")
-	if !ok || strings.Contains(strings.ToUpper(projection), "FROM") {
-		return nil
-	}
-	var names []string
-	for !fileCandidateFilter.MatchString(rest) {
-		match := fileCandidateArm.FindStringSubmatch(rest)
-		if match == nil {
-			return nil
-		}
-		names = append(names, match[1])
-		rest = rest[len(match[0]):]
-	}
-	return names
+	return archmap.FileCandidateQueues(sql)
 }

@@ -48,6 +48,9 @@ func start() {
 	for _, tc := range []struct{ name, extra, want string }{
 		{"registered", "", ""},
 		{"new queue", `var q = runner.Queue{Name: "new_queue"}`, `unregistered jobrunner job "new_queue"`},
+		{"defined queue", `type Q runner.Queue; var q = Q{Name: "defined"}`, `unregistered jobrunner job "defined"`},
+		{"converted queue", `type Q runner.Queue; var q = runner.Queue(Q{Name: "converted"})`, `unregistered jobrunner job "converted"`},
+		{"unknown conversion", `type Q runner.Queue; func add(q Q) runner.Queue { return runner.Queue(q) }`, "unresolved jobrunner name"},
 		{"new periodic", `var q = runner.Periodic("new_periodic")`, `unregistered jobrunner job "new_periodic"`},
 		{"stale", "", `unknown job or lease queue "removed"`},
 		{"dynamic", `func add(name string) runner.Queue { return runner.Queue{Name: name} }`, "unresolved jobrunner name"},
@@ -161,6 +164,11 @@ var registered = alias.K{Queue: queue}
 		{"indirect", worker + `var scan = scanAutomationJob`, "unresolved lease queue name"},
 		{"reassigned parameter", strings.Replace(worker, "return alias.K", `q = "other"; return alias.K`, 1), "unresolved lease queue name"},
 		{"alias", worker + `var bad = alias.K{Queue: "alias"}`, `unregistered lease queue "alias"`},
+		{"defined key", worker + `type K alias.K; var k2 = K{Queue: "new_lease"}`, `unregistered lease queue "new_lease"`},
+		{"converted key", worker + `type K alias.K; var k2 = alias.K(K{Queue: "new_lease"})`, `unregistered lease queue "new_lease"`},
+		{"local conversion", worker + `type K alias.K; func f() alias.K { k := K{Queue: queue}; return alias.K(k) }`, ""},
+		{"unknown conversion", worker + `type K alias.K; func f(k K) alias.K { return alias.K(k) }`, "unresolved lease queue name"},
+		{"mutated conversion", worker + `type K alias.K; func f() alias.K { k := K{Queue: queue}; k.Queue = "new"; return alias.K(k) }`, "must be set at construction"},
 		{"unkeyed", worker + `var bad = alias.K{"unkeyed"}`, `unregistered lease queue "unkeyed"`},
 		{"embedded", worker + `func f(w *wrapper) { w.Queue = "new" }`, "must be set at construction"},
 		{"address", worker + `func f(w *wrapper) { _ = &w.Queue }`, "must be set at construction"},
@@ -183,21 +191,23 @@ func TestServiceFileLeaseSources(t *testing.T) {
 type Key struct { Queue string }
 `)
 	const worker = `package files
+import "database/sql"
 import "example.com/archguard-fixture/internal/data/jobs"
 type task struct { queue string }
 var registered = []jobs.Key{{Queue: "file_open"}, {Queue: "file_seal"}}
 func (t *task) jobKey() jobs.Key { return jobs.Key{Queue: t.queue} }
-type tx struct{}
-func (tx) QueryRowContext(int, string) tx { return tx{} }
-func (tx) Scan(...any) {}
-func (t *task) claim(db tx) {
-	db.QueryRowContext(0, candidateSQL).Scan(nil,nil,nil,nil,&t.queue)
+func (t *task) claim(db *sql.Tx) {
+	db.QueryRowContext(nil, candidateSQL).Scan(nil,nil,nil,nil,&t.queue)
 }
 `
 	const sql = `SELECT u.tenant_id,u.project_id,u.id,u.state,q.queue,u.object_key
  FROM file_uploads u CROSS JOIN LATERAL (SELECT CASE
  WHEN u.state='opening' THEN 'file_open'
  WHEN u.state='sealing' THEN 'file_seal' END AS queue) q WHERE q.queue IS NOT NULL`
+	const fake = `SELECT u.tenant_id,u.project_id,u.id,u.state,q.queue,$$
+ FROM file_uploads u CROSS JOIN LATERAL (SELECT CASE
+ WHEN u.state='opening' THEN 'file_open' END AS queue) q WHERE q.queue IS NOT NULL AND true $$
+ FROM file_uploads u CROSS JOIN (SELECT 'rogue_lease' AS queue) q`
 	const path = "internal/data/files/worker.go"
 	writePackageFixture(t, root, path, worker+"const candidateSQL = "+strconv.Quote(sql))
 	_, listed, err := listPackages(t.Context(), root)
@@ -206,11 +216,22 @@ func (t *task) claim(db tx) {
 	}
 	for _, tc := range []struct{ name, source, extra, want string }{
 		{"registered", sql, "", ""},
+		{"formatted", strings.NewReplacer(",", ", \n ", "=", " = ").Replace(sql), "", ""},
+		{"dollar string", strings.Replace(sql, "'file_seal'", "$tag$file_seal$tag$", 1), "", ""},
+		{"opaque projection", strings.Replace(sql, "u.object_key", "$$ FROM unrelated UNION SELECT 1 $$", 1), "", ""},
+		{"fake case", fake, "", "unresolved files.task.queue"},
+		{"fake receiver", sql, `type fake struct{}
+func (fake) QueryRowContext(any, string) *sql.Row { return nil }
+func (t *task) bad(db fake) { db.QueryRowContext(nil, candidateSQL).Scan(nil,nil,nil,nil,&t.queue) }`, "unresolved files.task.queue"},
 		{"new value", strings.Replace(sql, "file_seal", "new_lease", 1), "", `unregistered lease queue "new_lease"`},
 		{"nonconstant", strings.Replace(sql, "'file_open'", "u.state", 1), "", "unresolved files.task.queue"},
 		{"projection", strings.Replace(sql, "q.queue", "u.state", 1), "", "unresolved files.task.queue"},
 		{"union", sql + " UNION SELECT * FROM other", "", "unresolved files.task.queue"},
 		{"mutation", sql, `func (t *task) change() { t.queue = "other" }`, "unresolved files.task.queue"},
+		{"task literal", sql, `var bad = task{queue: "other"}`, "unresolved files.task.queue"},
+		{"range", sql, `func (t *task) change() { for t.queue = range map[string]int{} {} }`, "unresolved files.task.queue"},
+		{"address", sql, `func (t *task) escape() *string { return &t.queue }`, "unresolved files.task.queue"},
+		{"other function", sql, `func (t *task) other() jobs.Key { return jobs.Key{Queue: t.queue} }`, "unresolved lease queue name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writePackageFixture(t, root, path, worker+"const candidateSQL = "+strconv.Quote(tc.source)+"\n"+tc.extra)

@@ -34,10 +34,29 @@ func runtimeReadSources(tokens []sqlToken) []string {
 	return sources
 }
 
+// SQLReadName maps a tokenized [database.][schema.]relation to the service
+// inventory. Conservatively count a matching name in any database or schema.
+func SQLReadName(source string) string {
+	// sqlNameAt retains quotes around identifiers containing dots or quotes.
+	// Each escaped double quote toggles twice, leaving the state unchanged.
+	start, quoted := 0, false
+	for i, char := range source {
+		switch char {
+		case '"':
+			quoted = !quoted
+		case '.':
+			if !quoted {
+				start = i + 1
+			}
+		}
+	}
+	return source[start:]
+}
+
 func serviceSQLReads(tokens []sqlToken, known map[string]bool) []string {
 	var reads []string
 	for _, source := range runtimeReadSources(tokens) {
-		if name := sqlBaseName(source); known[name] {
+		if name := SQLReadName(source); known[name] {
 			reads = append(reads, name)
 		}
 	}
@@ -48,7 +67,7 @@ func serviceSQLReads(tokens []sqlToken, known map[string]bool) []string {
 // nesting level. A CTE with the same name as a table can still overcount.
 func readSources(tokens []sqlToken) ([]string, bool) {
 	type scope struct {
-		from, join, expression bool
+		from, allowUsing, expression bool
 	}
 	var sources []string
 	var dynamic bool
@@ -60,7 +79,9 @@ func readSources(tokens []sqlToken) ([]string, bool) {
 			stack = append(stack, scope{expression: sqlIs(tokens, i-1, "substring") ||
 				sqlIs(tokens, i-1, "extract") || sqlIs(tokens, i-1, "trim") ||
 				sqlIs(tokens, i-1, "overlay") || sqlIs(tokens, i-1, "position")})
-		case token.is(")"):
+		case token.is("["):
+			stack = append(stack, scope{})
+		case token.is(")"), token.is("]"):
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
 			}
@@ -70,17 +91,19 @@ func readSources(tokens []sqlToken) ([]string, bool) {
 			if name, _ := sqlNameAt(tokens, 1); name != "" {
 				sources = append(sources, name)
 			}
+		case sqlIs(tokens, i, "delete", "from"), sqlIs(tokens, i, "merge", "into"):
+			// Only the first USING after the target introduces a source.
+			// JOIN ... USING (columns) and ORDER BY ... USING op never do.
+			current.allowUsing = true
 		case token.is("where"), token.is("group"), token.is("having"), token.is("order"),
 			token.is("window"), token.is("limit"), token.is("offset"), token.is("fetch"),
 			token.is("returning"), token.is("union"), token.is("except"), token.is("intersect"),
 			token.is("for"), token.is(";"):
-			current.from, current.join = false, false
-		case token.is("on"), token.is("using") && current.join && sqlIs(tokens, i+1, "("):
-			current.join = false
+			current.from, current.allowUsing = false, false
 		case token.is("from") && !current.expression && !sqlIs(tokens, i-1, "delete") && !sqlIs(tokens, i-1, "distinct"),
-			token.is("join"), token.is("using"), token.is(",") && current.from,
+			token.is("join"), token.is("using") && current.allowUsing, token.is(",") && current.from,
 			token.is("table") && !sqlIs(tokens, i-1, "lock") && !sqlIs(tokens, i-1, "truncate"):
-			current.from, current.join = !token.is("table"), token.is("join")
+			current.from, current.allowUsing = !token.is("table"), false
 			next := i + 1
 			for sqlIs(tokens, next, "only") || sqlIs(tokens, next, "lateral") || sqlIs(tokens, next, "(") {
 				next++

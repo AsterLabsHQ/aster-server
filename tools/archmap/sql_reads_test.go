@@ -23,8 +23,13 @@ func TestRuntimeReadSources(t *testing.T) {
 			[]string{"projects", "public.records", "users"}},
 		{`DELETE FROM records USING (users u JOIN projects p USING (tenant_id)), ONLY roles r`,
 			[]string{"projects", "roles", "users"}},
+		{`MERGE INTO records r USING users u JOIN projects p USING (tenant_id)
+			ON r.id = u.id WHEN MATCHED THEN DELETE`, []string{"projects", "users"}},
 		{`SELECT * FROM users JOIN projects USING (records, roles) JOIN tenants USING (id)`,
 			[]string{"projects", "tenants", "users"}},
+		{`SELECT id, id AS users FROM records ORDER BY id USING <, users`, []string{"records"}},
+		{`SELECT 1 FROM records r JOIN projects p ON p.ids && ARRAY[(SELECT id FROM roles), users], tenants`,
+			[]string{"projects", "records", "roles", "tenants"}},
 		{`SELECT substring('abc' FROM users), extract(day FROM records), trim('a' FROM roles),
 			overlay('abc' placing 'x' FROM tenants), position('a' IN title),
 			substring((SELECT title FROM projects LIMIT 1) FROM users) FROM items`,
@@ -35,6 +40,17 @@ func TestRuntimeReadSources(t *testing.T) {
 		if err != nil || !slices.Equal(got.Reads, test.want) {
 			t.Errorf("%s: reads = %v, %v, want %v", test.sql, got.Reads, err, test.want)
 		}
+	}
+}
+
+func TestServiceQualifiedReadNames(t *testing.T) {
+	tokens, err := tokenizeSQL(`SELECT * FROM db.public.users, "archive.db"."other"."records", public."a.b", projects`, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := map[string]bool{"users": true, "records": true, `"a.b"`: true, "projects": true}
+	if got := serviceSQLReads(tokens, known); !slices.Equal(got, []string{`"a.b"`, "projects", "records", "users"}) {
+		t.Fatalf("qualified reads = %v", got)
 	}
 }
 
@@ -61,5 +77,10 @@ func TestSQLTemplateReads(t *testing.T) {
 	got, err := SQLTemplateReads("SELECT %s FROM users JOIN projects USING (id) WHERE id = %[1]s")
 	if err != nil || !slices.Equal(got, []string{"projects", "users"}) {
 		t.Fatalf("static template = %v, %v", got, err)
+	}
+	got, err = SQLTemplateReads(`SELECT 1 FROM records r JOIN projects p ON p.tags && ARRAY['a', 'b']
+		ORDER BY r.id USING <, users`)
+	if err != nil || !slices.Equal(got, []string{"projects", "records"}) {
+		t.Fatalf("array and ordering template = %v, %v", got, err)
 	}
 }

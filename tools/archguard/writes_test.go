@@ -10,6 +10,27 @@ import (
 	"github.com/AsterLabsHQ/aster-server/tools/archmap"
 )
 
+func TestPackageWritesReportsTypeAndOwnershipErrors(t *testing.T) {
+	root := t.TempDir()
+	writePackageFixture(t, root, "go.mod", "module example.org/fixture\n\ngo 1.26\n")
+	writePackageFixture(t, root, "broken/broken.go", "package broken\nvar x = missingValue\n")
+	writePackageFixture(t, root, "valid/writes.go", `package valid
+import "database/sql"
+func update(db *sql.DB) { db.Exec("UPDATE users SET active = true") }
+`)
+	managed := []ManagedPackage{
+		{ImportPath: "example.org/fixture/broken", SQLMode: SQLReadOnly},
+		{ImportPath: "example.org/fixture/valid", SQLMode: SQLOwned, Owner: "planning"},
+	}
+	registry := indexSQLRegistry(archmap.SQLInventory{Tables: []archmap.SQLTable{{Name: "users", Owner: "identity"}}})
+	err := checkPackageWrites(t.Context(), root, managed, registry)
+	for _, want := range []string{"undefined: missingValue", "table write ownership violation: example.org/fixture/valid cannot update users"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected %q alongside other package errors, got %v", want, err)
+		}
+	}
+}
+
 func TestArchitectureRejectsCrossOwnerSQL(t *testing.T) {
 	root := copyArchitectureFixture(t)
 	const path = "internal/data/planning/writes.go"

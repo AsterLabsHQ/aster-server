@@ -27,10 +27,14 @@ func (b serviceBoundaries) transactionCollaborators(module string, listed []list
 		return result, err
 	}
 	b.collectDataImports(module, listed, &result)
-	slices.SortFunc(result.Composition, func(a, b archmap.ServiceComposition) int {
+	sortComposition(result.Composition)
+	return result, nil
+}
+
+func sortComposition(items []archmap.ServiceComposition) {
+	slices.SortFunc(items, func(a, b archmap.ServiceComposition) int {
 		return cmp.Or(strings.Compare(a.Package, b.Package), strings.Compare(a.Function, b.Function), slices.Compare(a.Services, b.Services))
 	})
-	return result, nil
 }
 
 // A tx contract belongs to its domain for wiring purposes. Shared infrastructure
@@ -89,10 +93,11 @@ func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Packag
 	info := pkg.TypesInfo
 	bodies := make(map[*types.Func]*ast.BlockStmt)
 	owners := make(map[*types.Func]string)
+	providers := make(map[*types.Func]map[string]bool)
 	for _, file := range pkg.Syntax {
 		for _, decl := range file.Decls {
 			if d, ok := decl.(*ast.GenDecl); ok {
-				if err := b.collectWireBindings(module, info, d, result); err != nil {
+				if err := b.collectWireBindings(module, info, d, providers, result); err != nil {
 					return err
 				}
 			}
@@ -102,6 +107,12 @@ func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Packag
 				owners[fn] = assemblyOwner(fn, f.Body, info, typeService)
 			}
 		}
+	}
+	for fn, targets := range providers {
+		path := strings.TrimPrefix(fn.Pkg().Path(), module+"/")
+		result.Assemblies = append(result.Assemblies, archmap.ServiceAssembly{
+			Function: path + "." + fn.Name(), Owner: b.collaboratorService(path), Collaborators: slices.Sorted(maps.Keys(targets)),
+		})
 	}
 	for fn := range bodies {
 		name := fn.Name()
@@ -158,7 +169,7 @@ func (b serviceBoundaries) collectAssemblies(module string, pkg *packages.Packag
 // Wire takes pointers to the interface and implementation types. A binding from
 // a business port is owned by its domain even though ordinary assembly ownership
 // is inferred only from data types.
-func (b serviceBoundaries) collectWireBindings(module string, info *types.Info, decl *ast.GenDecl, result *archmap.TransactionCollaborators) error {
+func (b serviceBoundaries) collectWireBindings(module string, info *types.Info, decl *ast.GenDecl, providers map[*types.Func]map[string]bool, result *archmap.TransactionCollaborators) error {
 	relative := func(pkg *types.Package) string { return strings.TrimPrefix(pkg.Path(), module+"/") }
 	bindingType := func(arg ast.Expr) (string, string, error) {
 		ptr, ok := types.Unalias(info.TypeOf(arg)).(*types.Pointer)
@@ -185,15 +196,29 @@ func (b serviceBoundaries) collectWireBindings(module string, info *types.Info, 
 			}
 			return service, types.TypeString(t, relative), nil
 		}
-		return b.collaboratorService(path), types.TypeString(t, relative), nil
+		service, err := b.dataService(path)
+		if service == archmap.PerServiceInfra {
+			return "", "", nil
+		}
+		if _, ok := b.Services[service]; err != nil || !ok {
+			return "", "", fmt.Errorf("wire.Bind has unclassified type %s", types.TypeString(t, relative))
+		}
+		return service, types.TypeString(t, relative), nil
 	}
 	for node := range ast.Preorder(decl) {
 		call, ok := node.(*ast.CallExpr)
-		if !ok || len(call.Args) != 2 {
+		if !ok {
 			continue
 		}
 		fn := typeutil.StaticCallee(info, call)
-		if fn == nil || fn.Name() != "Bind" || fn.Pkg().Path() != "github.com/google/wire" {
+		if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "github.com/google/wire" {
+			continue
+		}
+		if fn.Name() == "NewSet" {
+			b.collectProviderContracts(module, info, call.Args, providers)
+			continue
+		}
+		if fn.Name() != "Bind" || len(call.Args) != 2 {
 			continue
 		}
 		owner, iface, err := bindingType(call.Args[0])
@@ -212,6 +237,38 @@ func (b serviceBoundaries) collectWireBindings(module string, info *types.Info, 
 		}
 	}
 	return nil
+}
+
+// A subpackage provider may consume a tx contract without the root naming
+// that contract anywhere. Merge registrations shared by several Wire sets.
+func (b serviceBoundaries) collectProviderContracts(module string, info *types.Info, args []ast.Expr, providers map[*types.Func]map[string]bool) {
+	for _, arg := range args {
+		fn := typeutil.StaticCallee(info, &ast.CallExpr{Fun: arg})
+		if fn == nil || fn.Pkg() == nil {
+			continue
+		}
+		owner := b.collaboratorService(strings.TrimPrefix(fn.Pkg().Path(), module+"/"))
+		if owner == "" {
+			continue
+		}
+		sig := info.TypeOf(arg).(*types.Signature)
+		for param := range sig.Params().Variables() {
+			named := unwrapNamedType(param.Type())
+			if named == nil || named.Obj().Pkg() == nil {
+				continue
+			}
+			path := strings.TrimPrefix(named.Obj().Pkg().Path(), module+"/")
+			if !strings.HasPrefix(path, "internal/data/tx/") {
+				continue
+			}
+			if target := b.collaboratorService(path); target != "" && target != owner {
+				if providers[fn] == nil {
+					providers[fn] = make(map[string]bool)
+				}
+				providers[fn][target] = true
+			}
+		}
+	}
 }
 
 // Prefer declared results. A provider returning a business interface can still
