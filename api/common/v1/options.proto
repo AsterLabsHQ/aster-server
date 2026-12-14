@@ -1,0 +1,117 @@
+syntax = "proto3";
+
+package aster.common.v1;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/AsterLabsHQ/aster-server/api/common/v1;commonv1";
+
+// HTTP JSON does not always use protobuf's object representation. A named
+// scalar, list or map keeps its validation rules and its own wire identity.
+enum Layout {
+  OBJECT = 0;
+  VALUE = 1;
+  ONE_OF = 2;
+  ANY_OF = 3;
+  TYPE_SET = 4;
+}
+
+message Model {
+  bool component = 1;
+  Layout layout = 2;
+  bool implicit_object = 3;
+  string description = 4;
+  // JSON Schema 2020-12 validation keywords without a protobuf equivalent.
+  string rules = 5;
+  string request_component = 6;
+  string response_component = 7;
+  // A discriminator for members that exist only in then/else properties.
+  message Condition {
+    string field = 1;
+    string equals = 2;
+  }
+  Condition condition = 8;
+}
+
+message Parameter {
+  enum Location {
+    PATH = 0;
+    QUERY = 1;
+    HEADER = 2;
+  }
+  Location location = 1;
+  string reference = 2;
+  bool path_item = 3;
+  optional bool required = 4;
+  string description = 5;
+  string style = 6;
+  optional bool explode = 7;
+}
+
+message JsonField {
+  // One-based position in the required list. Zero means optional on HTTP.
+  uint32 required = 1;
+  bool nullable = 2;
+  string description = 3;
+  string rules = 4;
+  // JSON Schema allOf and sibling $ref constraints share the parent object.
+  uint32 all_of = 5;
+  bool base = 6;
+  Parameter parameter = 7;
+  bool untyped = 8;
+  bool constant = 9;
+  bool null_value = 10;
+  string item_rules = 11;
+  string alias = 12;
+  bool implicit_type = 13;
+  bool open_object = 14;
+  // The two oneof members describe the then/else branches respectively.
+  bool conditional = 15;
+}
+
+enum Adapter {
+  JSON = 0;
+  HTML = 1;
+  REDIRECT = 2;
+  FORM = 3;
+  MULTIPART = 4;
+  ATTACHMENT = 5;
+  YAML = 6;
+}
+
+message Operation {
+  string id = 1;
+  uint32 status = 2;
+  Adapter adapter = 3;
+  bool optional_body = 4;
+  string request_component = 5;
+  string response_component = 6;
+  string request_media = 7;
+  message Representation {
+    string media_type = 1;
+    bool binary = 2;
+  }
+  repeated Representation response_media = 8;
+}
+
+// A validation-only schema (e.g. an if/then rule) is not a data message.
+message Constraint {
+  string name = 1;
+  string rules = 2;
+}
+
+extend google.protobuf.FileOptions {
+  repeated Constraint constraint = 51000;
+}
+extend google.protobuf.MessageOptions {
+  Model model = 51001;
+}
+extend google.protobuf.FieldOptions {
+  JsonField member = 51002;
+}
+extend google.protobuf.EnumValueOptions {
+  string spelling = 51003;
+}
+extend google.protobuf.MethodOptions {
+  Operation operation = 51004;
+}

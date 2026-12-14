@@ -32,7 +32,7 @@ Read the [development guidelines](AGENTS.md) for layer boundaries, domain owners
 
 The Go module is `github.com/AsterLabsHQ/aster-server`. It follows the
 [Kratos layout](https://github.com/go-kratos/kratos-layout) and uses Google Wire
-for compile-time dependency injection. [OpenAPI](api/openapi.yaml) defines the HTTP contract.
+for compile-time dependency injection. [Versioned Protobuf services](docs/arch/proto-contracts.md) define the HTTP contract for all five domains and generate [OpenAPI 3.1](api/openapi.yaml).
 
 | Path | Responsibility |
 | --- | --- |
@@ -117,7 +117,7 @@ Resource services authenticate with [Identity.Authenticate](api/identity/v1/iden
 ## Quick Commands
 
 ```bash
-make proto check-proto # Regenerate and check internal gRPC code with protoc 36.1
+make proto check-proto # Generate and check Go, HTTP bindings and OpenAPI (see prerequisites below)
 make wire             # Regenerate injectors after provider changes
 make check-wire       # Verify the generated code without rewriting it
 make fmt-check        # Verify gofmt with active Go toolchain
@@ -140,7 +140,7 @@ stack also work from a source archive.
 
 - Current table ownership and SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
 - Architecture guard: `tools/archguard` (enforced via `make check-arch`)
-- HTTP contract: `api/openapi.yaml` (enforced via `make check-contracts`)
+- [Contract generation prerequisites and workflow](docs/arch/proto-contracts.md) cover protoc 36.1, the pinned Go plugins and Python dependencies. Edit the API Proto files and run `make proto check-proto check-contracts`. Keep [the generated HTTP reference](api/openapi.yaml) in source control.
 
 ## Database Initialization
 

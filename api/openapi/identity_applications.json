@@ -1,0 +1,418 @@
+{
+  "issueApplicationAccessToken": {
+    "tags": [
+      "Applications"
+    ],
+    "summary": "Exchange installation credentials for an application token",
+    "description": "Authenticate with the installation client ID and secret. Request an optional subset of the scopes approved by the tenant.",
+    "security": [
+      {
+        "applicationClientSecret": []
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/OAuthError"
+      },
+      "401": {
+        "$ref": "#/components/responses/OAuthError"
+      },
+      "default": {
+        "$ref": "#/components/responses/OAuthError"
+      }
+    },
+    "success": {
+      "description": "Opaque access token valid for 15 minutes. Treat it as a secret."
+    }
+  },
+  "listApplications": {
+    "tags": [
+      "Applications"
+    ],
+    "summary": "List application definitions owned by the current tenant",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Applications administered by this tenant"
+    }
+  },
+  "createApplication": {
+    "tags": [
+      "Applications"
+    ],
+    "summary": "Register an application definition as a tenant administrator",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Application definition with declared scope limits"
+    }
+  },
+  "listApplicationInstallations": {
+    "tags": [
+      "Applications"
+    ],
+    "summary": "List application installations administered by the current tenant",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Installation metadata, including revoked installations"
+    }
+  },
+  "installApplication": {
+    "tags": [
+      "Applications"
+    ],
+    "summary": "Install an application with explicitly approved scopes",
+    "description": "Tenant administrators may install their own applications or a shared application by its exact identifier.",
+    "responses": {
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "rotateApplicationSecret": {
+    "tags": [
+      "Applications"
+    ],
+    "summary": "Issue a replacement secret and revoke the prior generation of tokens",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "uninstallApplication": {
+    "tags": [
+      "Applications"
+    ],
+    "summary": "Revoke an installation, its tokens and its project grants",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The installation is revoked."
+    }
+  },
+  "listApplicationProjectGrants": {
+    "tags": [
+      "Applications"
+    ],
+    "summary": "List projects granted to this installation",
+    "description": "A current tenant administrator can list grants to active projects in the installation's tenant.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Current project grants"
+    }
+  },
+  "setApplicationProjectGrant": {
+    "tags": [
+      "Applications"
+    ],
+    "summary": "Set the installation's role in a project that the tenant administrator also administers",
+    "description": "Rechecks the caller's current tenant and direct project authority under the write locks.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Updated installation project grant"
+    }
+  },
+  "removeApplicationProjectGrant": {
+    "tags": [
+      "Applications"
+    ],
+    "summary": "Revoke the application's access to this project",
+    "description": "Requires current tenant administrator and direct project administrator authority under the write locks.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The project grant is absent."
+    }
+  },
+  "listEventTypes": {
+    "tags": [
+      "Events"
+    ],
+    "summary": "List the event types exposed to customers",
+    "description": "Includes work_item.deleted and work_item.recovered. Their public data contains only deletedAt or previousDeletedAt, respectively, along with the standard event envelope and work item ID. Delivery requires an emission-time public snapshot and current project and work-item access. Review element and issue signals carry only the workflow, node, and generated work item identifiers.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": []
+      }
+    ],
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Event types, schema versions and public projection fields."
+    }
+  },
+  "listEventSubscriptions": {
+    "tags": [
+      "Events"
+    ],
+    "summary": "List subscriptions for a project",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "events:manage"
+        ]
+      }
+    ],
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Managed subscriptions in the requested project."
+    }
+  },
+  "createEventSubscription": {
+    "tags": [
+      "Events"
+    ],
+    "summary": "Subscribe an application installation to new project events",
+    "description": "A pull subscription starts on creation. A public HTTPS callback subscription starts when its endpoint is verified.\nA successful callback response can be lost after the receiver commits its changes.\nReceivers must verify each request and durably deduplicate event deliveries by the webhook-id header.\nCommit the delivery ID and business changes or queued work atomically before returning 2xx.\nFor an already committed delivery, return 2xx without repeating the work.\n",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "events:manage"
+        ]
+      }
+    ],
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The new subscription. Save the one-time webhook secret if this is a callback subscription."
+    }
+  },
+  "deleteEventSubscription": {
+    "tags": [
+      "Events"
+    ],
+    "summary": "Revoke a subscription and stop future delivery",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "events:manage"
+        ]
+      }
+    ],
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Subscription is revoked."
+    }
+  },
+  "listSubscriptionEvents": {
+    "tags": [
+      "Events"
+    ],
+    "summary": "Pull the next page of subscription events",
+    "description": "Save the opaque nextCursor after processing each page, including an empty final page.\nOrdinary pulls resume after the explicit start or checkpoint floor, or the last delivered event when later. An empty page preserves that position.\nFeed and checkpoint cursors have a fixed size independent of their anchors.\nA valid cursor from the immediately preceding format can resume on the same project stream.\nAn unsupported feed cursor returns 400 invalid_cursor. Reconcile the project from a new checkpoint.\nContinuations belong to the member or installation that read the page. Authorized readers may use the subscription's start cursor.\nIf the last event delivered to the reader is missing or its position now refers to a different event,\nthe API returns 410 event_cursor_history_changed. An old checkpoint whose stream position\ncannot be resolved also returns this error. Reconcile the project from a new checkpoint.\nEvents at or before the continuation position remain skipped. A currently filtered event after that position may become eligible later.\nCross-space link events require continuous project grants for both endpoints on the subscription's installation, as well as an active relation with currently visible endpoints.\nA member inspecting a subscription must also belong to both endpoint projects to read cross-space events.\nWhen the cursor falls outside the replay window, reconcile the project and start at a new checkpoint.\n",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "events:read"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "410": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Project events and continuation cursor."
+    }
+  },
+  "getSubscriptionCheckpoint": {
+    "tags": [
+      "Events"
+    ],
+    "summary": "Get a new read cursor at the current project high-water mark",
+    "description": "The opaque checkpoint cursor has a fixed size independent of its anchor.\nUse the checkpoint with the same member or installation. Only events after this checkpoint are eligible for replay.\n",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "events:read"
+        ]
+      }
+    ],
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Opaque checkpoint for the current subscription."
+    }
+  },
+  "verifyWebhookSubscription": {
+    "tags": [
+      "Events"
+    ],
+    "summary": "Verify ownership of a callback endpoint and activate the subscription",
+    "description": "The endpoint must respond to the signed verification request with a successful JSON response that echoes the challenge value.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "events:manage"
+        ]
+      }
+    ],
+    "responses": {
+      "422": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Active subscription and starting cursor."
+    }
+  },
+  "listSubscriptionDeliveries": {
+    "tags": [
+      "Events"
+    ],
+    "summary": "List webhook delivery outcomes for the subscription",
+    "description": "Continue with the opaque nextCursor issued on the previous page for this subscription.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "events:manage"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "A page of delivery metadata."
+    }
+  },
+  "replayWebhookDelivery": {
+    "tags": [
+      "Events"
+    ],
+    "summary": "Requeue a recent failed delivery with the same identifier",
+    "description": "Only failed deliveries that finished within the last seven days are eligible.\nThe subscription must still be active and authorized for the event.\nThe callback uses the original webhook-id, so the receiver must honor any prior committed result.\n",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "events:manage"
+        ]
+      }
+    ],
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The existing delivery is queued again."
+    }
+  }
+}

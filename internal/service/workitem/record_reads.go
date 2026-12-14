@@ -11,7 +11,7 @@ import (
 
 // MyWork handles GET /open/v1/my-work.
 func (h *Handler) MyWork(ctx kratoshttp.Context, actor workitembiz.Actor) error {
-	values := ctx.Request().URL.Query()
+	values := ctx.Query()
 	input := workitembiz.MyWorkQuery{Limit: 50, Cursor: values.Get("cursor")}
 	if len(values["limit"]) > 1 || len(values["cursor"]) > 1 || len(input.Cursor) > 512 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply a single limit and cursor")

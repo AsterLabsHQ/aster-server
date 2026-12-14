@@ -22,8 +22,8 @@ func (h *Handler) TaskTemplateRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodGet,
-				Path:              "/open/v1/projects/{projectId}/task-templates",
+				Method:            routeauth.ListTaskTemplatesMethod,
+				Path:              routeauth.ListTaskTemplatesPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -31,8 +31,8 @@ func (h *Handler) TaskTemplateRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodPost,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:apply",
+				Method:            routeauth.ApplyTaskTemplateMethod,
+				Path:              routeauth.ApplyTaskTemplatePath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsWrite},
 			},
@@ -40,8 +40,8 @@ func (h *Handler) TaskTemplateRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodPost,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:preview-schedule",
+				Method:            routeauth.PreviewTaskTemplateScheduleMethod,
+				Path:              routeauth.PreviewTaskTemplateSchedulePath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsWrite},
 			},

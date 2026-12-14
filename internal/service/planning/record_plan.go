@@ -21,8 +21,8 @@ func (h *Handler) RecordPlanCoreRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodGet,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan",
+				Method:            routeauth.GetRecordPlanMethod,
+				Path:              routeauth.GetRecordPlanPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -30,8 +30,8 @@ func (h *Handler) RecordPlanCoreRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodPut,
-				Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan",
+				Method:      routeauth.UpdateRecordPlanMethod,
+				Path:        routeauth.UpdateRecordPlanPath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.updateRecordPlan,
@@ -47,8 +47,8 @@ func (h *Handler) RecordPlanDependencyRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodPatch,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/task-dependencies/{taskId}",
+				Method:            routeauth.UpdateRecordPlanTaskDependenciesMethod,
+				Path:              routeauth.UpdateRecordPlanTaskDependenciesPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -56,8 +56,8 @@ func (h *Handler) RecordPlanDependencyRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodPatch,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/activity-dependencies",
+				Method:            routeauth.UpdateRecordPlanActivityDependenciesMethod,
+				Path:              routeauth.UpdateRecordPlanActivityDependenciesPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -65,8 +65,8 @@ func (h *Handler) RecordPlanDependencyRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodGet,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/activity-revision",
+				Method:            routeauth.GetRecordPlanActivityRevisionMethod,
+				Path:              routeauth.GetRecordPlanActivityRevisionPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -81,7 +81,7 @@ func (h *Handler) getRecordPlan(ctx kratoshttp.Context, actor planningmodel.Acto
 	if !validIdentifier(projectID) || !validIdentifier(recordID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
 	}
-	query := ctx.Request().URL.Query()
+	query := ctx.Query()
 	var options planningbiz.RecordPlanOptions
 	for key, values := range query {
 		switch key {
@@ -120,7 +120,7 @@ func (h *Handler) recordPlanActivityRevision(ctx kratoshttp.Context, actor plann
 	if !validIdentifier(projectID) || !platformid.IsValidUUIDv7(rootID) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or work item identifier", nil)
 	}
-	query := ctx.Request().URL.Query()
+	query := ctx.Query()
 	id := query["activityId"]
 	if len(query) != 1 || len(id) != 1 || !ValidPlanActivityID(id[0]) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_query", "activityId must be a valid plan activity", nil)

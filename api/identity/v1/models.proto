@@ -1,0 +1,1112 @@
+syntax = "proto3";
+
+package aster.identity.v1;
+
+import "api/common/v1/models.proto";
+import "api/common/v1/options.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "github.com/AsterLabsHQ/aster-server/api/identity/v1;identityv1";
+
+message RuntimeUUID {
+  option (aster.common.v1.model) = { component: true description: "Canonical lowercase nonzero UUID." layout: VALUE };
+
+  optional string value = 1 [(aster.common.v1.member) = { rules: "{\"format\":\"uuid\",\"pattern\":\"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$\",\"not\":{\"const\":\"00000000-0000-0000-0000-000000000000\"}}" }];
+}
+
+message RuntimeMetadata {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string requestId = 1 [(aster.common.v1.member) = { required: 1 description: "Same as X-Request-ID." }];
+  optional string serverTime = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"format\":\"date-time\"}" }];
+}
+
+message RuntimeRegistrationInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional int64 protocolVersion = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"const\":1}" }];
+  repeated AgentConfigName profiles = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"uniqueItems\":true,\"minItems\":1,\"maxItems\":64}" }];
+  repeated AgentConfigName models = 3 [(aster.common.v1.member) = { required: 3 rules: "{\"uniqueItems\":true,\"minItems\":1,\"maxItems\":64}" }];
+  repeated AgentConfigName tools = 4 [(aster.common.v1.member) = { required: 4 rules: "{\"uniqueItems\":true,\"maxItems\":64}" }];
+}
+
+message RuntimeRegistration {
+  option (aster.common.v1.model) = { component: true implicit_object: true };
+
+  message Fields2Value {
+    optional string runtimeId = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"uuid\"}" }];
+    optional int64 keyEpoch = 2 [(aster.common.v1.member) = { required: 2 alias: "Revision" }];
+    optional int64 heartbeatSeconds = 3 [(aster.common.v1.member) = { required: 3 rules: "{\"minimum\":1}" }];
+    optional int64 leaseSeconds = 4 [(aster.common.v1.member) = { required: 4 rules: "{\"minimum\":1}" }];
+  }
+
+  RuntimeMetadata runtimeMetadata = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  Fields2Value fields2 = 2 [(aster.common.v1.member) = { all_of: 2 }];
+}
+
+message RuntimeAttemptRef {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string projectId = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string runId = 2 [(aster.common.v1.member) = { required: 2 alias: "AgentRunId" }];
+  optional int64 attempt = 3 [(aster.common.v1.member) = { required: 3 alias: "AgentLimit" }];
+}
+
+message RuntimeHeartbeatInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  repeated RuntimeAttemptRef attempts = 1 [(aster.common.v1.member) = { required: 1 item_rules: "{\"unevaluatedProperties\":false}" rules: "{\"maxItems\":128,\"uniqueItems\":true}" }];
+}
+
+message RuntimeHeartbeat {
+  option (aster.common.v1.model) = { component: true implicit_object: true };
+
+  message Fields2Value {
+    repeated RuntimeAttemptRef stop = 1 [(aster.common.v1.member) = { required: 1 }];
+  }
+
+  RuntimeMetadata runtimeMetadata = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  Fields2Value fields2 = 2 [(aster.common.v1.member) = { all_of: 2 }];
+}
+
+message RuntimeClaimInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional string claimKey = 1 [(aster.common.v1.member) = { required: 1 alias: "RuntimeUUID" }];
+}
+
+message AgentActionReceipt {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string status = 1;
+  optional int64 revision = 2 [(aster.common.v1.member) = { alias: "Revision" }];
+  optional int64 firstSeq = 3 [(aster.common.v1.member) = { alias: "Revision" }];
+  optional int64 lastSeq = 4 [(aster.common.v1.member) = { alias: "Revision" }];
+  optional int64 questionSeq = 5 [(aster.common.v1.member) = { alias: "Revision" }];
+  optional int64 answerSeq = 6 [(aster.common.v1.member) = { alias: "Revision" }];
+  optional int64 resultSeq = 7 [(aster.common.v1.member) = { alias: "Revision" }];
+  optional int64 sampleNo = 8 [(aster.common.v1.member) = { alias: "Revision" }];
+  optional bool stop = 9;
+}
+
+message RuntimeActionReceipt {
+  option (aster.common.v1.model) = { component: true implicit_object: true };
+
+  RuntimeMetadata runtimeMetadata = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  AgentActionReceipt agentActionReceipt = 2 [(aster.common.v1.member) = { all_of: 2 }];
+}
+
+message AgentAskInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional string question = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"minLength\":1}" }];
+}
+
+message AgentAnswerInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional int64 expectedRevision = 1 [(aster.common.v1.member) = { required: 1 alias: "Revision" }];
+  optional string answer = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"minLength\":1}" }];
+}
+
+message AgentConfirmStoppedInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional int64 expectedRevision = 1 [(aster.common.v1.member) = { required: 1 alias: "Revision" }];
+  optional string reason = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"minLength\":1}" }];
+}
+
+message AgentStoppedInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+}
+
+message AgentActivitiesInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  message ItemsItemValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    enum KindKind {
+      KIND_UNSPECIFIED = 0;
+      KIND_PLAN = 1 [(aster.common.v1.spelling) = "plan"];
+      KIND_TOOL = 2 [(aster.common.v1.spelling) = "tool"];
+      KIND_PROGRESS = 3 [(aster.common.v1.spelling) = "progress"];
+      KIND_ERROR = 4 [(aster.common.v1.spelling) = "error"];
+    }
+
+    optional KindKind kind = 1 [(aster.common.v1.member) = { required: 1 }];
+    optional string summary = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"minLength\":1,\"maxLength\":8192}" }];
+  }
+
+  repeated ItemsItemValue items = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"minItems\":1,\"maxItems\":50}" }];
+}
+
+message AgentUsageInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false,\"dependentRequired\":{\"costMicros\":[\"currency\"],\"currency\":[\"costMicros\"]}}" };
+
+  optional int64 sampleNo = 1 [(aster.common.v1.member) = { required: 1 alias: "Revision" }];
+  optional int64 inputTokens = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"format\":\"int64\",\"minimum\":0}" }];
+  optional int64 outputTokens = 3 [(aster.common.v1.member) = { required: 3 rules: "{\"format\":\"int64\",\"minimum\":0}" }];
+  optional int64 costMicros = 4 [(aster.common.v1.member) = { rules: "{\"format\":\"int64\",\"minimum\":0}" }];
+  optional string currency = 5 [(aster.common.v1.member) = { rules: "{\"pattern\":\"^[A-Z]{3}$\"}" }];
+}
+
+message AgentFinishInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  enum StatusKind {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_COMPLETED = 1 [(aster.common.v1.spelling) = "completed"];
+    STATUS_FAILED = 2 [(aster.common.v1.spelling) = "failed"];
+    STATUS_ABANDONED = 3 [(aster.common.v1.spelling) = "abandoned"];
+    STATUS_PREPARE_FAILED = 4 [(aster.common.v1.spelling) = "prepare_failed"];
+  }
+
+  optional StatusKind status = 1 [(aster.common.v1.member) = { required: 1 }];
+  optional string reason = 2;
+  optional string summary = 3;
+  AgentUsageInput usage = 4;
+}
+
+message AgentResumeInfo {
+  option (aster.common.v1.model) = { component: true };
+
+  optional int64 questionSeq = 1 [(aster.common.v1.member) = { required: 1 alias: "Revision" }];
+  optional int64 answerSeq = 2 [(aster.common.v1.member) = { required: 2 alias: "Revision" }];
+}
+
+message RuntimeClaim {
+  option (aster.common.v1.model) = { component: true implicit_object: true };
+
+  message Fields3Value {
+    optional int64 configVersion = 1 [(aster.common.v1.member) = { required: 1 alias: "Revision" }];
+    optional string configDigest = 2 [(aster.common.v1.member) = { required: 2 alias: "AgentDigest" }];
+    optional string profile = 3 [(aster.common.v1.member) = { required: 3 alias: "AgentConfigName" }];
+    repeated AgentSkill skills = 4 [(aster.common.v1.member) = { required: 4 }];
+    AgentResumeInfo resume = 5;
+    optional string leaseUntil = 6 [(aster.common.v1.member) = { required: 5 rules: "{\"format\":\"date-time\"}" }];
+    optional string deadlineAt = 7 [(aster.common.v1.member) = { required: 6 rules: "{\"format\":\"date-time\"}" }];
+  }
+
+  RuntimeMetadata runtimeMetadata = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  RuntimeAttemptRef runtimeAttemptRef = 2 [(aster.common.v1.member) = { all_of: 2 }];
+  Fields3Value fields3 = 3 [(aster.common.v1.member) = { all_of: 3 }];
+}
+
+message RuntimeStartInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional string configDigest = 1 [(aster.common.v1.member) = { required: 1 alias: "AgentDigest" }];
+}
+
+message RuntimeRotateInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional int64 expectedTokenEpoch = 1 [(aster.common.v1.member) = { required: 1 alias: "Revision" }];
+}
+
+message RuntimeRenewInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional int64 heartbeatSeq = 1 [(aster.common.v1.member) = { required: 1 alias: "Revision" }];
+}
+
+message RuntimeAttemptStatus {
+  option (aster.common.v1.model) = { component: true implicit_object: true };
+
+  message Fields3Value {
+    enum StatusKind {
+      STATUS_UNSPECIFIED = 0;
+      STATUS_CLAIMED = 1 [(aster.common.v1.spelling) = "claimed"];
+      STATUS_RUNNING = 2 [(aster.common.v1.spelling) = "running"];
+      STATUS_RELEASED = 3 [(aster.common.v1.spelling) = "released"];
+    }
+
+    optional StatusKind status = 1 [(aster.common.v1.member) = { required: 1 }];
+    optional bool stop = 2 [(aster.common.v1.member) = { required: 2 description: "Stop the local process immediately when true." }];
+    optional int64 tokenEpoch = 3 [(aster.common.v1.member) = { required: 3 rules: "{\"format\":\"int64\",\"minimum\":0}" }];
+    optional string resultCode = 4;
+    optional int64 resultSeq = 5 [(aster.common.v1.member) = { alias: "Revision" }];
+    optional string leaseUntil = 6 [(aster.common.v1.member) = { rules: "{\"format\":\"date-time\"}" }];
+    optional string deadlineAt = 7 [(aster.common.v1.member) = { rules: "{\"format\":\"date-time\"}" }];
+  }
+
+  RuntimeMetadata runtimeMetadata = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  RuntimeAttemptRef runtimeAttemptRef = 2 [(aster.common.v1.member) = { all_of: 2 }];
+  Fields3Value fields3 = 3 [(aster.common.v1.member) = { all_of: 3 }];
+}
+
+message RuntimeExecution {
+  option (aster.common.v1.model) = { component: true implicit_object: true };
+
+  message Fields2Value {
+    option (aster.common.v1.model) = { rules: "{\"required\":[\"leaseUntil\",\"deadlineAt\",\"token\",\"tokenExpiresAt\",\"config\",\"recordId\",\"agentId\",\"triggeredBy\",\"mode\"]}" };
+
+    message ResumeValue {
+      option (aster.common.v1.model) = { implicit_object: true };
+
+      message Fields2Value {
+        optional string question = 1 [(aster.common.v1.member) = { required: 1 }];
+        optional string answer = 2 [(aster.common.v1.member) = { required: 2 }];
+      }
+
+      AgentResumeInfo agentResumeInfo = 1 [(aster.common.v1.member) = { all_of: 1 }];
+      Fields2Value fields2 = 2 [(aster.common.v1.member) = { all_of: 2 }];
+    }
+
+    enum ModeKind {
+      MODE_UNSPECIFIED = 0;
+      MODE_CONSULT = 1 [(aster.common.v1.spelling) = "consult"];
+      MODE_EXECUTE = 2 [(aster.common.v1.spelling) = "execute"];
+    }
+
+    message ConfigValue {
+      optional string runtimeId = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"uuid\"}" }];
+      optional string profile = 2 [(aster.common.v1.member) = { required: 2 alias: "AgentConfigName" }];
+      optional string model = 3 [(aster.common.v1.member) = { required: 3 alias: "AgentConfigName" }];
+      optional string instructions = 4 [(aster.common.v1.member) = { required: 4 }];
+      repeated AgentSkill skills = 5 [(aster.common.v1.member) = { required: 5 }];
+      AgentTools mcp = 6 [(aster.common.v1.member) = { required: 6 }];
+    }
+
+    optional string status = 1 [(aster.common.v1.member) = { implicit_type: true rules: "{\"const\":\"running\"}" }];
+    optional bool stop = 2 [(aster.common.v1.member) = { implicit_type: true rules: "{\"const\":false}" }];
+    optional int64 tokenEpoch = 3 [(aster.common.v1.member) = { alias: "Revision" }];
+    optional string token = 4 [(aster.common.v1.member) = { description: "One-time run bearer credential (R). Keep in memory only." }];
+    ResumeValue resume = 5;
+    optional string tokenExpiresAt = 6 [(aster.common.v1.member) = { rules: "{\"format\":\"date-time\"}" }];
+    optional string recordId = 7 [(aster.common.v1.member) = { alias: "WorkItemId" }];
+    optional string agentId = 8 [(aster.common.v1.member) = { alias: "Id" }];
+    optional string triggeredBy = 9 [(aster.common.v1.member) = { alias: "Id" }];
+    optional ModeKind mode = 10;
+    optional string instruction = 11;
+    optional string sourceCommentId = 12 [(aster.common.v1.member) = { alias: "RecordCommentId" }];
+    optional int64 commentRevision = 13 [(aster.common.v1.member) = { alias: "Revision" }];
+    ConfigValue config = 14;
+  }
+
+  RuntimeAttemptStatus runtimeAttemptStatus = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  Fields2Value fields2 = 2 [(aster.common.v1.member) = { all_of: 2 }];
+}
+
+message AgentMutation {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string id = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional int64 revision = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"format\":\"int64\",\"minimum\":1}" }];
+}
+
+message AgentIssueInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional string name = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"minLength\":1,\"maxLength\":120}" }];
+}
+
+message AgentRunStatus {
+  option (aster.common.v1.model) = { component: true layout: VALUE };
+
+  enum ValueKind {
+    VALUE_UNSPECIFIED = 0;
+    VALUE_QUEUED = 1 [(aster.common.v1.spelling) = "queued"];
+    VALUE_CLAIMED = 2 [(aster.common.v1.spelling) = "claimed"];
+    VALUE_RUNNING = 3 [(aster.common.v1.spelling) = "running"];
+    VALUE_WAITING_INPUT = 4 [(aster.common.v1.spelling) = "waiting_input"];
+    VALUE_SUSPENDED = 5 [(aster.common.v1.spelling) = "suspended"];
+    VALUE_COMPLETED = 6 [(aster.common.v1.spelling) = "completed"];
+    VALUE_FAILED = 7 [(aster.common.v1.spelling) = "failed"];
+    VALUE_CANCELLED = 8 [(aster.common.v1.spelling) = "cancelled"];
+  }
+
+  optional ValueKind value = 1;
+}
+
+message StartAgentRunInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  enum ModeKind {
+    MODE_UNSPECIFIED = 0;
+    MODE_CONSULT = 1 [(aster.common.v1.spelling) = "consult"];
+    MODE_EXECUTE = 2 [(aster.common.v1.spelling) = "execute"];
+  }
+
+  optional string agentId = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional ModeKind mode = 2 [(aster.common.v1.member) = { rules: "{\"default\":\"consult\"}" }];
+  optional string instruction = 3 [(aster.common.v1.member) = { required: 2 description: "Nonblank instructions for this run, up to 8192 UTF-8 bytes. Recognized credentials and control characters other than tabs and line breaks are rejected." rules: "{\"minLength\":1,\"maxLength\":8192}" }];
+}
+
+message AgentRun {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  enum TriggerKindKind {
+    TRIGGER_KIND_UNSPECIFIED = 0;
+    TRIGGER_KIND_MANUAL = 1 [(aster.common.v1.spelling) = "manual"];
+    TRIGGER_KIND_ASSIGNMENT = 2 [(aster.common.v1.spelling) = "assignment"];
+    TRIGGER_KIND_MENTION = 3 [(aster.common.v1.spelling) = "mention"];
+  }
+
+  enum ModeKind {
+    MODE_UNSPECIFIED = 0;
+    MODE_CONSULT = 1 [(aster.common.v1.spelling) = "consult"];
+    MODE_EXECUTE = 2 [(aster.common.v1.spelling) = "execute"];
+  }
+
+  optional string id = 1 [(aster.common.v1.member) = { required: 1 alias: "AgentRunId" }];
+  optional string projectId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+  optional string recordId = 3 [(aster.common.v1.member) = { required: 3 alias: "WorkItemId" }];
+  optional string agentId = 4 [(aster.common.v1.member) = { required: 4 alias: "Id" }];
+  optional string triggeredBy = 5 [(aster.common.v1.member) = { required: 5 alias: "Id" }];
+  optional TriggerKindKind triggerKind = 6 [(aster.common.v1.member) = { required: 6 }];
+  optional string sourceEventId = 7;
+  optional string sourceCommentId = 8 [(aster.common.v1.member) = { alias: "RecordCommentId" }];
+  optional int64 commentRevision = 9 [(aster.common.v1.member) = { alias: "Revision" }];
+  optional ModeKind mode = 10 [(aster.common.v1.member) = { required: 7 }];
+  AgentRunStatus status = 11 [(aster.common.v1.member) = { required: 8 }];
+  optional string reason = 12 [(aster.common.v1.member) = { description: "Machine-readable reason such as trigger_denied or source_removed." }];
+  optional string instruction = 13 [(aster.common.v1.member) = { description: "Manual instruction visible only to the triggering member." }];
+  optional int64 configVersion = 14 [(aster.common.v1.member) = { required: 9 alias: "Revision" }];
+  optional int64 revision = 15 [(aster.common.v1.member) = { required: 10 alias: "Revision" }];
+  optional int64 lastSeq = 16 [(aster.common.v1.member) = { required: 11 alias: "Revision" }];
+  optional int64 attempt = 17 [(aster.common.v1.member) = { required: 12 rules: "{\"minimum\":0}" }];
+  optional string createdAt = 18 [(aster.common.v1.member) = { required: 13 rules: "{\"format\":\"date-time\"}" }];
+  optional string endedAt = 19 [(aster.common.v1.member) = { rules: "{\"format\":\"date-time\"}" }];
+}
+
+message AgentRunPage {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  repeated AgentRun items = 1 [(aster.common.v1.member) = { required: 1 }];
+  optional string nextCursor = 2 [(aster.common.v1.member) = { alias: "AgentRunId" }];
+}
+
+message AgentRunActivityPage {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  repeated AgentRunActivity items = 1 [(aster.common.v1.member) = { required: 1 }];
+  optional int64 nextCursor = 2 [(aster.common.v1.member) = { description: "Pass as after for the next page." rules: "{\"format\":\"int64\",\"minimum\":1}" }];
+}
+
+message AgentRunActivity {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  enum KindKind {
+    KIND_UNSPECIFIED = 0;
+    KIND_STATE = 1 [(aster.common.v1.spelling) = "state"];
+    KIND_PLAN = 2 [(aster.common.v1.spelling) = "plan"];
+    KIND_TOOL = 3 [(aster.common.v1.spelling) = "tool"];
+    KIND_PROGRESS = 4 [(aster.common.v1.spelling) = "progress"];
+    KIND_ERROR = 5 [(aster.common.v1.spelling) = "error"];
+    KIND_QUESTION = 6 [(aster.common.v1.spelling) = "question"];
+    KIND_ANSWER = 7 [(aster.common.v1.spelling) = "answer"];
+    KIND_RESULT = 8 [(aster.common.v1.spelling) = "result"];
+    KIND_STOP_CONFIRMED = 9 [(aster.common.v1.spelling) = "stop_confirmed"];
+  }
+
+  enum OriginKind {
+    ORIGIN_UNSPECIFIED = 0;
+    ORIGIN_SERVER = 1 [(aster.common.v1.spelling) = "server"];
+    ORIGIN_DAEMON = 2 [(aster.common.v1.spelling) = "daemon"];
+    ORIGIN_HUMAN = 3 [(aster.common.v1.spelling) = "human"];
+  }
+
+  optional int64 seq = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"int64\",\"minimum\":1}" }];
+  optional int64 attempt = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"minimum\":0}" }];
+  optional KindKind kind = 3 [(aster.common.v1.member) = { required: 3 }];
+  optional OriginKind origin = 4 [(aster.common.v1.member) = { required: 4 }];
+  optional string summary = 5;
+  optional string question = 6;
+  optional string answer = 7;
+  optional int64 questionSeq = 8 [(aster.common.v1.member) = { alias: "Revision" }];
+  AgentRunStatus status = 9;
+  optional string reason = 10;
+  optional string createdAt = 11 [(aster.common.v1.member) = { required: 5 rules: "{\"format\":\"date-time\"}" }];
+}
+
+message AgentRuntimeRevision {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional int64 expectedRevision = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"int64\",\"minimum\":1}" }];
+}
+
+message AgentRuntimeResult {
+  option (aster.common.v1.model) = { component: true implicit_object: true };
+
+  message Fields2Value {
+    optional int64 keyEpoch = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"int64\",\"minimum\":1}" }];
+    optional string expiresAt = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"format\":\"date-time\"}" }];
+    optional string revokedAt = 3 [(aster.common.v1.member) = { rules: "{\"format\":\"date-time\"}" }];
+  }
+
+  AgentMutation agentMutation = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  Fields2Value fields2 = 2 [(aster.common.v1.member) = { all_of: 2 }];
+}
+
+message AgentRevocation {
+  option (aster.common.v1.model) = { component: true implicit_object: true rules: "{\"allOf\":[{\"type\":\"object\",\"required\":[\"revokedAt\"]}]}" };
+
+  AgentRuntimeResult agentRuntimeResult = 1 [(aster.common.v1.member) = { all_of: 1 }];
+}
+
+message AgentIssuedRuntime {
+  option (aster.common.v1.model) = { component: true implicit_object: true };
+
+  message Fields2Value {
+    optional string token = 1 [(aster.common.v1.member) = { required: 1 description: "Runtime secret. Never use this credential for member requests or include it in a URL." rules: "{\"pattern\":\"^art1_[a-f0-9-]{36}\\\\.[A-Za-z0-9_-]{43}$\"}" }];
+  }
+
+  AgentRuntimeResult agentRuntimeResult = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  Fields2Value fields2 = 2 [(aster.common.v1.member) = { all_of: 2 }];
+}
+
+message AgentRuntime {
+  option (aster.common.v1.model) = { component: true implicit_object: true };
+
+  message Fields2Value {
+    optional string name = 1 [(aster.common.v1.member) = { required: 1 }];
+  }
+
+  AgentRuntimeResult agentRuntimeResult = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  Fields2Value fields2 = 2 [(aster.common.v1.member) = { all_of: 2 }];
+}
+
+message AgentRuntimes {
+  option (aster.common.v1.model) = { component: true };
+
+  repeated AgentRuntime items = 1 [(aster.common.v1.member) = { required: 1 }];
+}
+
+message AgentLimit {
+  option (aster.common.v1.model) = { component: true layout: VALUE };
+
+  optional int64 value = 1 [(aster.common.v1.member) = { rules: "{\"minimum\":1,\"maximum\":2147483647}" }];
+}
+
+message AgentLimits {
+  option (aster.common.v1.model) = { component: true };
+
+  optional int64 revision = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"int64\",\"minimum\":0}" }];
+  optional int64 maxParallel = 2 [(aster.common.v1.member) = { required: 2 alias: "AgentLimit" }];
+  optional int64 maxSeconds = 3 [(aster.common.v1.member) = { required: 3 alias: "AgentLimit" }];
+}
+
+message AgentLimitsInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional int64 expectedRevision = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"int64\",\"minimum\":0}" }];
+  optional int64 maxParallel = 2 [(aster.common.v1.member) = { required: 2 alias: "AgentLimit" }];
+  optional int64 maxSeconds = 3 [(aster.common.v1.member) = { required: 3 alias: "AgentLimit" }];
+}
+
+message AgentConfigName {
+  option (aster.common.v1.model) = { component: true layout: VALUE };
+
+  optional string value = 1 [(aster.common.v1.member) = { rules: "{\"pattern\":\"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$\"}" }];
+}
+
+message AgentDigest {
+  option (aster.common.v1.model) = { component: true layout: VALUE };
+
+  optional string value = 1 [(aster.common.v1.member) = { rules: "{\"pattern\":\"^[0-9a-f]{64}$\"}" }];
+}
+
+message AgentSkill {
+  option (aster.common.v1.model) = { component: true description: "Up to 64 KiB per canonical JSON skill. The digest is SHA-256 of the exact UTF-8 Markdown bytes. The same ID and version must always carry identical content for this agent." rules: "{\"additionalProperties\":false}" };
+
+  optional string id = 1 [(aster.common.v1.member) = { required: 1 alias: "AgentConfigName" }];
+  optional string version = 2 [(aster.common.v1.member) = { required: 2 alias: "AgentConfigName" }];
+  optional string sha256 = 3 [(aster.common.v1.member) = { required: 3 alias: "AgentDigest" }];
+  optional string markdown = 4 [(aster.common.v1.member) = { required: 4 rules: "{\"minLength\":1}" }];
+}
+
+message AgentTools {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  message ToolsItemValue {
+    option (aster.common.v1.model) = { layout: VALUE };
+
+    enum ValueKind {
+      VALUE_UNSPECIFIED = 0;
+      VALUE_RECORD_READ = 1 [(aster.common.v1.spelling) = "record_read"];
+      VALUE_RECORD_SEARCH = 2 [(aster.common.v1.spelling) = "record_search"];
+      VALUE_COMMENT_ADD = 3 [(aster.common.v1.spelling) = "comment_add"];
+      VALUE_RECORD_PATCH = 4 [(aster.common.v1.spelling) = "record_patch"];
+      VALUE_RECORD_TRANSITION = 5 [(aster.common.v1.spelling) = "record_transition"];
+      VALUE_ASK_HUMAN = 6 [(aster.common.v1.spelling) = "ask_human"];
+    }
+
+    optional ValueKind value = 1;
+  }
+
+  repeated ToolsItemValue tools = 1 [(aster.common.v1.member) = { required: 1 description: "An allowlist that can only narrow permissions." rules: "{\"uniqueItems\":true}" }];
+}
+
+message AgentConfigInput {
+  option (aster.common.v1.model) = { component: true description: "Text skills and instructions only. Do not include credentials, scripts, URLs or launch arguments. Skill IDs must be unique. Omitted limits default to one simultaneous run and 86400 seconds." rules: "{\"additionalProperties\":false}" };
+
+  optional int64 expectedRevision = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"int64\",\"minimum\":0}" }];
+  optional bool enabled = 2 [(aster.common.v1.member) = { required: 2 }];
+  optional int64 maxParallel = 3 [(aster.common.v1.member) = { alias: "AgentLimit" }];
+  optional int64 maxSeconds = 4 [(aster.common.v1.member) = { alias: "AgentLimit" }];
+  optional string runtimeId = 5 [(aster.common.v1.member) = { required: 3 rules: "{\"format\":\"uuid\"}" }];
+  optional string profile = 6 [(aster.common.v1.member) = { required: 4 alias: "AgentConfigName" }];
+  optional string model = 7 [(aster.common.v1.member) = { required: 5 alias: "AgentConfigName" }];
+  optional string instructions = 8 [(aster.common.v1.member) = { required: 6 rules: "{\"minLength\":1}" }];
+  repeated AgentSkill skills = 9 [(aster.common.v1.member) = { required: 7 }];
+  AgentTools mcp = 10 [(aster.common.v1.member) = { required: 8 }];
+}
+
+message AgentPublication {
+  option (aster.common.v1.model) = { component: true implicit_object: true };
+
+  message Fields2Value {
+    optional int64 version = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"int64\",\"minimum\":1}" }];
+    optional string digest = 2 [(aster.common.v1.member) = { required: 2 description: "SHA-256 of the canonical version payload. It covers runtimeId, profile, model, instructions, skills sorted by ID and mcp with sorted tools. Live limits and enabled state are separate." alias: "AgentDigest" }];
+  }
+
+  AgentMutation agentMutation = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  Fields2Value fields2 = 2 [(aster.common.v1.member) = { all_of: 2 }];
+}
+
+message AgentSummary {
+  option (aster.common.v1.model) = { component: true implicit_object: true };
+
+  message Fields2Value {
+    optional bool enabled = 1 [(aster.common.v1.member) = { required: 1 }];
+    optional int64 maxParallel = 2 [(aster.common.v1.member) = { required: 2 alias: "AgentLimit" }];
+    optional int64 maxSeconds = 3 [(aster.common.v1.member) = { required: 3 alias: "AgentLimit" }];
+    optional string runtimeId = 4 [(aster.common.v1.member) = { required: 4 rules: "{\"format\":\"uuid\"}" }];
+    optional string profile = 5 [(aster.common.v1.member) = { required: 5 alias: "AgentConfigName" }];
+    optional string model = 6 [(aster.common.v1.member) = { required: 6 alias: "AgentConfigName" }];
+  }
+
+  AgentPublication agentPublication = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  Fields2Value fields2 = 2 [(aster.common.v1.member) = { all_of: 2 }];
+}
+
+message AgentDetail {
+  option (aster.common.v1.model) = { component: true implicit_object: true };
+
+  message Fields2Value {
+    optional string instructions = 1 [(aster.common.v1.member) = { required: 1 }];
+    repeated AgentSkill skills = 2 [(aster.common.v1.member) = { required: 2 }];
+    AgentTools mcp = 3 [(aster.common.v1.member) = { required: 3 }];
+  }
+
+  AgentSummary agentSummary = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  Fields2Value fields2 = 2 [(aster.common.v1.member) = { all_of: 2 }];
+}
+
+message AgentList {
+  option (aster.common.v1.model) = { component: true };
+
+  repeated AgentSummary items = 1 [(aster.common.v1.member) = { required: 1 }];
+}
+
+message OrganizationDepartmentDefinition {
+  option (aster.common.v1.model) = { component: true };
+
+  message ParentKeyValue {
+    option (aster.common.v1.model) = { layout: ANY_OF };
+
+    oneof variant {
+      string id = 1 [(aster.common.v1.member) = { alias: "Id" }];
+      string case2 = 2 [(aster.common.v1.member) = { implicit_type: true rules: "{\"const\":\"\"}" }];
+    }
+  }
+
+  optional string key = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string name = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"minLength\":1,\"maxLength\":120}" }];
+  ParentKeyValue parentKey = 3 [(aster.common.v1.member) = { description: "The parent department key. Omit it or send an empty string for a root department." }];
+  optional bool active = 4 [(aster.common.v1.member) = { required: 3 }];
+  repeated aster.common.v1.Id memberIds = 5 [(aster.common.v1.member) = { required: 4 description: "Direct member IDs in the current tenant. The directory-wide limit is 10000 entries." rules: "{\"maxItems\":10000,\"uniqueItems\":true}" }];
+}
+
+message OrganizationDirectoryInput {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional int64 revision = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"int64\",\"minimum\":0}" }];
+  repeated OrganizationDepartmentDefinition departments = 2 [(aster.common.v1.member) = { required: 2 description: "All departments, with unique keys." item_rules: "{\"unevaluatedProperties\":false}" rules: "{\"maxItems\":1000}" }];
+  OrganizationReportingLines reportingLines = 3 [(aster.common.v1.member) = { description: "Omission preserves the current reporting graph. An empty array clears it." }];
+}
+
+message OrganizationDirectory {
+  option (aster.common.v1.model) = { component: true };
+
+  message DepartmentsItemValue {
+    option (aster.common.v1.model) = { implicit_object: true rules: "{\"unevaluatedProperties\":false}" };
+
+    message Fields2Value {
+      optional string id = 1 [(aster.common.v1.member) = { required: 1 alias: "OrganizationDepartmentId" }];
+    }
+
+    OrganizationDepartmentDefinition organizationDepartmentDefinition = 1 [(aster.common.v1.member) = { all_of: 1 }];
+    Fields2Value fields2 = 2 [(aster.common.v1.member) = { all_of: 2 }];
+  }
+
+  optional int64 revision = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"int64\",\"minimum\":0}" }];
+  repeated DepartmentsItemValue departments = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"maxItems\":1000}" }];
+  OrganizationReportingLines reportingLines = 3 [(aster.common.v1.member) = { required: 3 }];
+}
+
+message OrganizationReportingLines {
+  option (aster.common.v1.model) = { component: true description: "Direct tenant reporting lines, with at most one direct manager per member." layout: VALUE };
+
+  repeated OrganizationReportingLine value = 1 [(aster.common.v1.member) = { rules: "{\"maxItems\":10000,\"uniqueItems\":true}" }];
+}
+
+message OrganizationReportingLine {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional string memberId = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string managerId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+}
+
+message Health {
+  option (aster.common.v1.model) = { component: true };
+
+  enum StatusKind {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_OK = 1 [(aster.common.v1.spelling) = "ok"];
+    STATUS_UNAVAILABLE = 2 [(aster.common.v1.spelling) = "unavailable"];
+  }
+
+  optional StatusKind status = 1 [(aster.common.v1.member) = { required: 1 }];
+}
+
+message MemberSession {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string tenantId = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string memberId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+  optional string name = 3 [(aster.common.v1.member) = { required: 3 }];
+  optional bool tenantAdmin = 4 [(aster.common.v1.member) = { required: 4 }];
+  optional string expiresAt = 5 [(aster.common.v1.member) = { required: 5 rules: "{\"format\":\"date-time\"}" }];
+  optional string csrfToken = 6 [(aster.common.v1.member) = { required: 6 }];
+}
+
+message MemberLoginName {
+  option (aster.common.v1.model) = { component: true description: "Managed login. The server trims and lowercases the value. It starts with an ASCII letter and contains ASCII letters, digits, periods, underscores, plus signs or hyphens." layout: VALUE };
+
+  optional string value = 1 [(aster.common.v1.member) = { rules: "{\"minLength\":3,\"maxLength\":254}" }];
+}
+
+message NewMemberPassword {
+  option (aster.common.v1.model) = { component: true description: "At least ten characters and at most 256 bytes in UTF-8." layout: VALUE };
+
+  optional string value = 1 [(aster.common.v1.member) = { rules: "{\"format\":\"password\",\"writeOnly\":true,\"minLength\":10,\"maxLength\":256}" }];
+}
+
+message PasswordSetupToken {
+  option (aster.common.v1.model) = { component: true description: "Opaque one-time password setup token. Treat it as a secret." layout: VALUE };
+
+  optional string value = 1;
+}
+
+message PasswordSetupInvitation {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string tenantName = 1 [(aster.common.v1.member) = { required: 1 }];
+  optional string memberName = 2 [(aster.common.v1.member) = { required: 2 }];
+  optional string login = 3 [(aster.common.v1.member) = { required: 3 alias: "MemberLoginName" }];
+  optional string expiresAt = 4 [(aster.common.v1.member) = { required: 4 rules: "{\"format\":\"date-time\"}" }];
+}
+
+message PasswordSetup {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string memberId = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string login = 2 [(aster.common.v1.member) = { required: 2 alias: "MemberLoginName" }];
+  optional string token = 3 [(aster.common.v1.member) = { required: 3 alias: "PasswordSetupToken" rules: "{\"readOnly\":true}" }];
+  optional string url = 4 [(aster.common.v1.member) = { required: 5 rules: "{\"format\":\"uri\"}" }];
+  optional string expiresAt = 5 [(aster.common.v1.member) = { required: 4 rules: "{\"format\":\"date-time\"}" }];
+}
+
+message MemberAccessToken {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string id = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"uuid\"}" }];
+  optional string memberId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+  optional string name = 3 [(aster.common.v1.member) = { required: 3 }];
+  optional string issuedBy = 4 [(aster.common.v1.member) = { required: 4 alias: "Id" }];
+  optional string createdAt = 5 [(aster.common.v1.member) = { required: 5 rules: "{\"format\":\"date-time\"}" }];
+  optional string expiresAt = 6 [(aster.common.v1.member) = { required: 6 nullable: true rules: "{\"format\":\"date-time\"}" }];
+  optional string lastUsedAt = 7 [(aster.common.v1.member) = { required: 7 nullable: true rules: "{\"format\":\"date-time\"}" }];
+  optional string revokedAt = 8 [(aster.common.v1.member) = { required: 8 nullable: true rules: "{\"format\":\"date-time\"}" }];
+}
+
+message IssuedMemberAccessToken {
+  option (aster.common.v1.model) = { component: true implicit_object: true };
+
+  message Fields2Value {
+    optional string token = 1 [(aster.common.v1.member) = { required: 1 description: "One-time bearer secret." rules: "{\"readOnly\":true}" }];
+  }
+
+  MemberAccessToken memberAccessToken = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  Fields2Value fields2 = 2 [(aster.common.v1.member) = { all_of: 2 }];
+}
+
+message TenantMemberKind {
+  option (aster.common.v1.model) = { component: true layout: VALUE };
+
+  enum ValueKind {
+    VALUE_UNSPECIFIED = 0;
+    VALUE_HUMAN = 1 [(aster.common.v1.spelling) = "human"];
+    VALUE_AGENT = 2 [(aster.common.v1.spelling) = "agent"];
+  }
+
+  optional ValueKind value = 1;
+}
+
+message TenantProfile {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string id = 1 [(aster.common.v1.member) = { required: 1 description: "Stable tenant identifier from the authenticated scope." alias: "Id" }];
+  optional string name = 2 [(aster.common.v1.member) = { required: 2 }];
+  optional string slug = 3 [(aster.common.v1.member) = { description: "Optional human-readable identifier. Omitted when not assigned." rules: "{\"pattern\":\"^[a-z][a-z0-9-]{0,62}$\"}" }];
+  optional string createdAt = 4 [(aster.common.v1.member) = { required: 3 description: "Tenant creation time or null when historically unknown." nullable: true rules: "{\"format\":\"date-time\"}" }];
+  optional string updatedAt = 5 [(aster.common.v1.member) = { required: 4 description: "Last profile change or null when historically unknown." nullable: true rules: "{\"format\":\"date-time\"}" }];
+}
+
+message TenantMember {
+  option (aster.common.v1.model) = { component: true };
+
+  enum StatusKind {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_ACTIVE = 1 [(aster.common.v1.spelling) = "active"];
+    STATUS_SUSPENDED = 2 [(aster.common.v1.spelling) = "suspended"];
+    STATUS_LEFT = 3 [(aster.common.v1.spelling) = "left"];
+  }
+
+  enum TenantRoleKind {
+    TENANT_ROLE_UNSPECIFIED = 0;
+    TENANT_ROLE_MEMBER = 1 [(aster.common.v1.spelling) = "member"];
+    TENANT_ROLE_ADMIN = 2 [(aster.common.v1.spelling) = "admin"];
+    TENANT_ROLE_OWNER = 3 [(aster.common.v1.spelling) = "owner"];
+  }
+
+  message ProfileValue {
+    option (aster.common.v1.model) = { implicit_object: true };
+
+    TenantMemberProfile tenantMemberProfile = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  }
+
+  optional string id = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string tenantId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+  optional TenantMemberKind kind = 3 [(aster.common.v1.member) = { required: 3 }];
+  optional string name = 4 [(aster.common.v1.member) = { required: 4 description: "Name shown in the tenant. For humans the tenant-specific name takes precedence over the account nickname and account name, in that order." }];
+  optional bool active = 5 [(aster.common.v1.member) = { required: 5 }];
+  optional StatusKind status = 6 [(aster.common.v1.member) = { required: 6 }];
+  optional int64 revision = 7 [(aster.common.v1.member) = { required: 7 alias: "Revision" }];
+  optional bool tenantAdmin = 8 [(aster.common.v1.member) = { required: 8 }];
+  optional TenantRoleKind tenantRole = 9 [(aster.common.v1.member) = { required: 9 }];
+  optional string createdAt = 10 [(aster.common.v1.member) = { required: 10 description: "Membership creation time. Legacy memberships whose original creation time is unavailable return null." nullable: true rules: "{\"format\":\"date-time\"}" }];
+  optional string updatedAt = 11 [(aster.common.v1.member) = { required: 11 description: "Time of provisioning or the latest membership profile or state change, when known." nullable: true rules: "{\"format\":\"date-time\"}" }];
+  optional string joinedAt = 12 [(aster.common.v1.member) = { required: 12 description: "Admission time when known." nullable: true rules: "{\"format\":\"date-time\"}" }];
+  optional string disabledAt = 13 [(aster.common.v1.member) = { required: 13 description: "Time at which the membership entered its current disabled state. Active memberships return null." nullable: true rules: "{\"format\":\"date-time\"}" }];
+  optional string leftAt = 14 [(aster.common.v1.member) = { required: 14 description: "Departure time for a member who left." nullable: true rules: "{\"format\":\"date-time\"}" }];
+  optional string lastLoginAt = 15 [(aster.common.v1.member) = { required: 15 description: "Latest successful login to this tenant when observed." nullable: true rules: "{\"format\":\"date-time\"}" }];
+  optional string login = 16 [(aster.common.v1.member) = { required: 16 description: "Local account login when configured. Agent members return null." nullable: true }];
+  optional bool loginActivated = 17 [(aster.common.v1.member) = { required: 17 description: "Whether a local password has been set for this account." }];
+  ProfileValue profile = 18 [(aster.common.v1.member) = { description: "Private tenant directory fields returned by the single-member detail and profile update operations." }];
+}
+
+message TenantMemberProfile {
+  option (aster.common.v1.model) = { component: true description: "Tenant-managed details. For fields that can be cleared, a replacement clears values that are null or omitted." rules: "{\"additionalProperties\":false}" };
+
+  optional string name = 1 [(aster.common.v1.member) = { description: "Tenant-specific name. Required when updating an agent profile." nullable: true rules: "{\"minLength\":1,\"maxLength\":120}" }];
+  optional string employeeNo = 2 [(aster.common.v1.member) = { nullable: true rules: "{\"minLength\":1,\"maxLength\":80}" }];
+  optional string jobTitle = 3 [(aster.common.v1.member) = { nullable: true rules: "{\"minLength\":1,\"maxLength\":120}" }];
+  optional string employmentType = 4 [(aster.common.v1.member) = { nullable: true rules: "{\"minLength\":1,\"maxLength\":80}" }];
+  optional string workEmail = 5 [(aster.common.v1.member) = { nullable: true rules: "{\"format\":\"email\",\"minLength\":1,\"maxLength\":254}" }];
+  optional string workPhone = 6 [(aster.common.v1.member) = { nullable: true rules: "{\"minLength\":1,\"maxLength\":40}" }];
+}
+
+message ApplicationScopes {
+  option (aster.common.v1.model) = { component: true layout: VALUE };
+
+  message ValueItemValue {
+    option (aster.common.v1.model) = { layout: VALUE };
+
+    enum ValueKind {
+      VALUE_UNSPECIFIED = 0;
+      VALUE_PROJECTS_READ = 1 [(aster.common.v1.spelling) = "projects:read"];
+      VALUE_WORK_ITEMS_READ = 2 [(aster.common.v1.spelling) = "work_items:read"];
+      VALUE_WORK_ITEMS_WRITE = 3 [(aster.common.v1.spelling) = "work_items:write"];
+      VALUE_EVENTS_READ = 4 [(aster.common.v1.spelling) = "events:read"];
+      VALUE_EVENTS_MANAGE = 5 [(aster.common.v1.spelling) = "events:manage"];
+    }
+
+    optional ValueKind value = 1;
+  }
+
+  repeated ValueItemValue value = 1 [(aster.common.v1.member) = { rules: "{\"minItems\":1,\"maxItems\":5,\"uniqueItems\":true}" }];
+}
+
+message ApplicationVisibility {
+  option (aster.common.v1.model) = { component: true description: "Private applications are installable by their owner tenant. Shared applications are also installable by other tenant administrators who know the application ID." layout: VALUE };
+
+  enum ValueKind {
+    VALUE_UNSPECIFIED = 0;
+    VALUE_PRIVATE = 1 [(aster.common.v1.spelling) = "private"];
+    VALUE_SHARED = 2 [(aster.common.v1.spelling) = "shared"];
+  }
+
+  optional ValueKind value = 1;
+}
+
+message CreateApplication {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional string name = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"minLength\":1,\"maxLength\":120}" }];
+  ApplicationVisibility visibility = 2 [(aster.common.v1.member) = { rules: "{\"default\":\"private\"}" }];
+  ApplicationScopes scopes = 3 [(aster.common.v1.member) = { required: 2 }];
+}
+
+message Application {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string id = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string name = 2 [(aster.common.v1.member) = { required: 2 }];
+  optional string ownerTenantId = 3 [(aster.common.v1.member) = { required: 3 alias: "Id" }];
+  ApplicationVisibility visibility = 4 [(aster.common.v1.member) = { required: 4 }];
+  ApplicationScopes scopes = 5 [(aster.common.v1.member) = { required: 5 }];
+  optional string createdAt = 6 [(aster.common.v1.member) = { required: 6 rules: "{\"format\":\"date-time\"}" }];
+}
+
+message InstallApplication {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional string applicationId = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  ApplicationScopes scopes = 2 [(aster.common.v1.member) = { required: 2 }];
+}
+
+message ApplicationInstallation {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string id = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string applicationId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+  optional string name = 3 [(aster.common.v1.member) = { required: 3 }];
+  optional string tenantId = 4 [(aster.common.v1.member) = { required: 4 alias: "Id" }];
+  ApplicationScopes authorizedScopes = 5 [(aster.common.v1.member) = { required: 5 }];
+  optional int64 credentialRevision = 6 [(aster.common.v1.member) = { required: 6 alias: "Revision" }];
+  optional string createdAt = 7 [(aster.common.v1.member) = { required: 7 rules: "{\"format\":\"date-time\"}" }];
+  optional string revokedAt = 8 [(aster.common.v1.member) = { rules: "{\"format\":\"date-time\"}" }];
+}
+
+message ApplicationInstallationCredential {
+  option (aster.common.v1.model) = { component: true };
+
+  ApplicationInstallation installation = 1 [(aster.common.v1.member) = { required: 1 }];
+  optional string clientId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+  optional string clientSecret = 3 [(aster.common.v1.member) = { required: 3 }];
+}
+
+message ApplicationIdentity {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string kind = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"const\":\"application\"}" }];
+  optional string applicationId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+  optional string installationId = 3 [(aster.common.v1.member) = { required: 3 alias: "Id" }];
+  optional string tenantId = 4 [(aster.common.v1.member) = { required: 4 alias: "Id" }];
+  optional string name = 5 [(aster.common.v1.member) = { required: 5 }];
+  ApplicationScopes scopes = 6 [(aster.common.v1.member) = { required: 6 }];
+}
+
+message ApplicationProjectRole {
+  option (aster.common.v1.model) = { component: true layout: VALUE };
+
+  enum ValueKind {
+    VALUE_UNSPECIFIED = 0;
+    VALUE_VIEWER = 1 [(aster.common.v1.spelling) = "viewer"];
+    VALUE_EDITOR = 2 [(aster.common.v1.spelling) = "editor"];
+  }
+
+  optional ValueKind value = 1;
+}
+
+message ApplicationProjectGrant {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string installationId = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string projectId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+  ApplicationProjectRole role = 3 [(aster.common.v1.member) = { required: 3 }];
+}
+
+message ApplicationAccessToken {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string access_token = 1 [json_name = "access_token", (aster.common.v1.member) = { required: 1 }];
+  optional string token_type = 2 [json_name = "token_type", (aster.common.v1.member) = { required: 2 rules: "{\"const\":\"Bearer\"}" }];
+  optional int64 expires_in = 3 [json_name = "expires_in", (aster.common.v1.member) = { required: 3 rules: "{\"const\":900}" }];
+  optional string scope = 4 [(aster.common.v1.member) = { required: 4 description: "Space-delimited scopes granted to this token." }];
+}
+
+message EventType {
+  option (aster.common.v1.model) = { component: true };
+
+  optional string type = 1 [(aster.common.v1.member) = { required: 1 }];
+  optional int64 schemaVersion = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"minimum\":1}" }];
+  repeated string fields = 3 [(aster.common.v1.member) = { required: 3 }];
+  optional string requiredScope = 4 [(aster.common.v1.member) = { required: 4 }];
+  optional string description = 5 [(aster.common.v1.member) = { required: 5 }];
+  map<string, google.protobuf.Value> dataSchema = 6 [(aster.common.v1.member) = { required: 6 open_object: true }];
+  map<string, google.protobuf.Value> example = 7 [(aster.common.v1.member) = { required: 7 open_object: true }];
+}
+
+message CreateEventSubscription {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional string installationId = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string projectId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+  repeated string eventTypes = 3 [(aster.common.v1.member) = { required: 3 description: "Select types from the event catalog." rules: "{\"minItems\":1,\"uniqueItems\":true}" }];
+  optional string endpointUrl = 4 [(aster.common.v1.member) = { description: "Optional public HTTPS callback on port 443, with no credentials, query or fragment." rules: "{\"format\":\"uri\",\"maxLength\":2048}" }];
+}
+
+message EventSubscription {
+  option (aster.common.v1.model) = { component: true };
+
+  enum StatusKind {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_ACTIVE = 1 [(aster.common.v1.spelling) = "active"];
+    STATUS_PENDING_VERIFICATION = 2 [(aster.common.v1.spelling) = "pending_verification"];
+    STATUS_REVOKED = 3 [(aster.common.v1.spelling) = "revoked"];
+  }
+
+  optional string id = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string installationId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+  optional string projectId = 3 [(aster.common.v1.member) = { required: 3 alias: "Id" }];
+  repeated string eventTypes = 4 [(aster.common.v1.member) = { required: 4 }];
+  optional string endpointUrl = 5 [(aster.common.v1.member) = { rules: "{\"format\":\"uri\"}" }];
+  optional StatusKind status = 6 [(aster.common.v1.member) = { required: 5 }];
+  optional string createdAt = 7 [(aster.common.v1.member) = { required: 6 rules: "{\"format\":\"date-time\"}" }];
+  optional string activatedAt = 8 [(aster.common.v1.member) = { rules: "{\"format\":\"date-time\"}" }];
+  optional string revokedAt = 9 [(aster.common.v1.member) = { rules: "{\"format\":\"date-time\"}" }];
+  optional string startCursor = 10;
+}
+
+message SubscriptionEvent {
+  option (aster.common.v1.model) = { component: true rules: "{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"enum\":[\"work_item.cross_space_linked\",\"work_item.cross_space_unlinked\"]}}},\"then\":{\"properties\":{\"schema_version\":{\"const\":1},\"resource\":{\"properties\":{\"type\":{\"const\":\"cross_space_link\"}},\"not\":{\"required\":[\"revision\"]}},\"data\":{\"$ref\":\"#/components/schemas/CrossSpaceLinkEventData\"}}},\"allOf\":[{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"const\":\"work_item.business_line_changed\"}}},\"then\":{\"properties\":{\"schema_version\":{\"const\":1},\"resource\":{\"properties\":{\"type\":{\"const\":\"work_item\"}}},\"data\":{\"$ref\":\"#/components/schemas/BusinessLineChangedEventData\"}}}},{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"const\":\"work_item.roles_changed\"}}},\"then\":{\"properties\":{\"schema_version\":{\"const\":1},\"resource\":{\"properties\":{\"type\":{\"const\":\"work_item\"}}},\"data\":{\"type\":\"object\",\"required\":[\"roleIds\"],\"additionalProperties\":false,\"properties\":{\"roleIds\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":80,\"uniqueItems\":true,\"items\":{\"$ref\":\"#/components/schemas/Id\"}}}}}}},{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"const\":\"work_item.role_appearance_changed\"}}},\"then\":{\"properties\":{\"schema_version\":{\"const\":1},\"resource\":{\"properties\":{\"type\":{\"const\":\"work_item\"}}},\"data\":{\"$ref\":\"#/components/schemas/RecordRoleAppearanceChangedEventData\"}}}},{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"const\":\"work_item.created\"}}},\"then\":{\"properties\":{\"data\":{\"properties\":{\"businessLineId\":{\"$ref\":\"#/components/schemas/Id\",\"description\":\"Present when the work item was created with a business line.\"},\"ownerId\":{\"$ref\":\"#/components/schemas/WorkItemId\",\"description\":\"Present when the work item has a visible parent.\"},\"origin\":{\"type\":\"string\",\"const\":\"import\",\"description\":\"Present when the work item was created by a bulk record import.\"},\"importId\":{\"$ref\":\"#/components/schemas/WorkItemId\",\"description\":\"Present when the work item was created by a bulk record import.\"}}}}}},{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"const\":\"work_item.node_completed\"}}},\"then\":{\"properties\":{\"data\":{\"properties\":{\"confirmationOverridden\":{\"const\":true,\"description\":\"Present when a business line delegate explicitly completed the node.\"},\"completionTrigger\":{\"const\":\"deliverables\",\"description\":\"Present when the system completed the node after its required generated work items and configured prerequisites were satisfied.\"}}}}}},{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"const\":\"work_item.node_returned\"}}},\"then\":{\"properties\":{\"data\":{\"properties\":{\"delegated\":{\"const\":true,\"description\":\"Present when the member used a business line grant to return the node.\"}}}}}},{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"const\":\"work_item.assignees_changed\"}}},\"then\":{\"properties\":{\"schema_version\":{\"const\":1},\"resource\":{\"properties\":{\"type\":{\"const\":\"work_item\"}}},\"data\":{\"type\":\"object\",\"maxProperties\":0,\"description\":\"Re-read the work item for its current assignment. Member identifiers are omitted from the event.\"}}}},{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"enum\":[\"work_item.followed\",\"work_item.unfollowed\"]}}},\"then\":{\"properties\":{\"schema_version\":{\"const\":1},\"resource\":{\"properties\":{\"type\":{\"const\":\"work_item\"}}},\"data\":{\"type\":\"object\",\"maxProperties\":0,\"description\":\"Follow relationship change without follower identity.\"}}}},{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"const\":\"work_item.comment_mentioned\"}}},\"then\":{\"properties\":{\"schema_version\":{\"const\":1},\"resource\":{\"properties\":{\"type\":{\"const\":\"work_item\"}}},\"data\":{\"type\":\"object\",\"maxProperties\":0,\"description\":\"Redacted mention signal for the parent work item.\"}}}},{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"const\":\"work_item.node_assignees_changed\"}}},\"then\":{\"properties\":{\"schema_version\":{\"const\":1},\"resource\":{\"properties\":{\"type\":{\"const\":\"work_item\"}}},\"data\":{\"type\":\"object\",\"required\":[\"nodeId\",\"workflowId\"],\"additionalProperties\":false,\"properties\":{\"nodeId\":{\"$ref\":\"#/components/schemas/Id\"},\"workflowId\":{\"$ref\":\"#/components/schemas/Id\"}}}}}},{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"enum\":[\"work_item.review_element_trimmed\",\"work_item.review_element_added\"]}}},\"then\":{\"properties\":{\"schema_version\":{\"const\":1},\"resource\":{\"properties\":{\"type\":{\"const\":\"work_item\"},\"id\":{\"$ref\":\"#/components/schemas/WorkItemId\"}}},\"data\":{\"type\":\"object\",\"required\":[\"workflowId\",\"nodeId\",\"deliverableId\"],\"additionalProperties\":false,\"description\":\"Review element signals contain only identifiers and require project-wide visibility of the source, element and node.\",\"properties\":{\"workflowId\":{\"$ref\":\"#/components/schemas/Id\"},\"nodeId\":{\"$ref\":\"#/components/schemas/Id\"},\"deliverableId\":{\"$ref\":\"#/components/schemas/WorkItemId\"}}}}}},{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"const\":\"work_item.review_issue_raised\"}}},\"then\":{\"properties\":{\"schema_version\":{\"const\":1},\"resource\":{\"properties\":{\"type\":{\"const\":\"work_item\"},\"id\":{\"$ref\":\"#/components/schemas/WorkItemId\"}}},\"data\":{\"type\":\"object\",\"required\":[\"workflowId\",\"nodeId\",\"issueRecordId\"],\"additionalProperties\":false,\"description\":\"Review issue signals require project-wide visibility of the source, issue, and originating node.\",\"properties\":{\"workflowId\":{\"$ref\":\"#/components/schemas/Id\"},\"nodeId\":{\"$ref\":\"#/components/schemas/Id\"},\"issueRecordId\":{\"$ref\":\"#/components/schemas/WorkItemId\"}}}}}},{\"if\":{\"required\":[\"type\"],\"properties\":{\"type\":{\"const\":\"work_item.import_completed\"}}},\"then\":{\"properties\":{\"schema_version\":{\"const\":1},\"resource\":{\"not\":{\"required\":[\"revision\"]},\"properties\":{\"type\":{\"const\":\"record_import\"},\"id\":{\"$ref\":\"#/components/schemas/WorkItemId\"}}},\"data\":{\"type\":\"object\",\"required\":[\"importId\",\"typeId\",\"status\",\"totalRows\",\"createdRows\",\"failedRows\",\"skippedRows\"],\"additionalProperties\":false,\"description\":\"Summary signal emitted when a queued bulk record import terminates. Requires project-wide visibility of the imported work item type.\",\"properties\":{\"importId\":{\"$ref\":\"#/components/schemas/WorkItemId\"},\"typeId\":{\"$ref\":\"#/components/schemas/Id\"},\"status\":{\"type\":\"string\",\"enum\":[\"succeeded\",\"partially_succeeded\",\"failed\",\"canceled\"]},\"totalRows\":{\"type\":\"integer\",\"minimum\":0},\"createdRows\":{\"type\":\"integer\",\"minimum\":0},\"failedRows\":{\"type\":\"integer\",\"minimum\":0},\"skippedRows\":{\"type\":\"integer\",\"minimum\":0}}}}}}]}" };
+
+  message ActorValue {
+    enum KindKind {
+      KIND_UNSPECIFIED = 0;
+      KIND_MEMBER = 1 [(aster.common.v1.spelling) = "member"];
+      KIND_APPLICATION = 2 [(aster.common.v1.spelling) = "application"];
+    }
+
+    optional KindKind kind = 1 [(aster.common.v1.member) = { required: 1 }];
+    optional string applicationId = 2 [(aster.common.v1.member) = { alias: "Id" }];
+    optional string installationId = 3 [(aster.common.v1.member) = { alias: "Id" }];
+  }
+
+  message ResourceValue {
+    option (aster.common.v1.model) = { rules: "{\"if\":{\"properties\":{\"type\":{\"const\":\"project_config\"}}},\"then\":{\"required\":[\"revision\"]},\"else\":{\"not\":{\"required\":[\"revision\"]}}}" };
+
+    enum TypeKind {
+      TYPE_UNSPECIFIED = 0;
+      TYPE_WORK_ITEM = 1 [(aster.common.v1.spelling) = "work_item"];
+      TYPE_PROJECT_CONFIG = 2 [(aster.common.v1.spelling) = "project_config"];
+      TYPE_RECORD_LINK = 3 [(aster.common.v1.spelling) = "record_link"];
+      TYPE_CROSS_SPACE_LINK = 4 [(aster.common.v1.spelling) = "cross_space_link"];
+      TYPE_RECORD_IMPORT = 5 [(aster.common.v1.spelling) = "record_import"];
+    }
+
+    optional TypeKind type = 1 [(aster.common.v1.member) = { required: 1 }];
+    optional string id = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+    optional int64 revision = 3 [(aster.common.v1.member) = { description: "The published project configuration revision. Work item events identify the record without its internal revision." alias: "Revision" }];
+  }
+
+  optional string event_id = 1 [json_name = "event_id", (aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string type = 2 [(aster.common.v1.member) = { required: 2 }];
+  optional int64 schema_version = 3 [json_name = "schema_version", (aster.common.v1.member) = { required: 3 rules: "{\"minimum\":1}" }];
+  optional string occurred_at = 4 [json_name = "occurred_at", (aster.common.v1.member) = { required: 4 rules: "{\"format\":\"date-time\"}" }];
+  optional string tenant_id = 5 [json_name = "tenant_id", (aster.common.v1.member) = { required: 5 alias: "Id" }];
+  optional string project_id = 6 [json_name = "project_id", (aster.common.v1.member) = { required: 6 alias: "Id" }];
+  ActorValue actor = 7;
+  ResourceValue resource = 8 [(aster.common.v1.member) = { required: 7 }];
+  map<string, google.protobuf.Value> data = 9 [(aster.common.v1.member) = { required: 8 description: "Public schema-versioned event data for the catalog entry. Project configuration events provide a revision signal for refreshing the record schema." open_object: true }];
+}
+
+message BusinessLineChangedEventData {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  message PreviousBusinessLineIdValue {
+    option (aster.common.v1.model) = { layout: ANY_OF };
+
+    oneof variant {
+      string id = 1 [(aster.common.v1.member) = { alias: "Id" }];
+      google.protobuf.NullValue null = 2 [(aster.common.v1.member) = { null_value: true }];
+    }
+  }
+
+  message BusinessLineIdValue {
+    option (aster.common.v1.model) = { layout: ANY_OF };
+
+    oneof variant {
+      string id = 1 [(aster.common.v1.member) = { alias: "Id" }];
+      google.protobuf.NullValue null = 2 [(aster.common.v1.member) = { null_value: true }];
+    }
+  }
+
+  PreviousBusinessLineIdValue previousBusinessLineId = 1 [(aster.common.v1.member) = { required: 1 }];
+  BusinessLineIdValue businessLineId = 2 [(aster.common.v1.member) = { required: 2 }];
+}
+
+message RecordRoleAppearanceChangedEventData {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  repeated aster.common.v1.Id activatedRoleIds = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"maxItems\":80,\"uniqueItems\":true}" }];
+  repeated aster.common.v1.Id deactivatedRoleIds = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"maxItems\":80,\"uniqueItems\":true}" }];
+}
+
+message CrossSpaceLinkEventData {
+  option (aster.common.v1.model) = { component: true rules: "{\"additionalProperties\":false}" };
+
+  optional string relationId = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string sourceProjectId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+  optional string sourceRecordId = 3 [(aster.common.v1.member) = { required: 3 alias: "WorkItemId" }];
+  optional string targetProjectId = 4 [(aster.common.v1.member) = { required: 4 alias: "Id" }];
+  optional string targetRecordId = 5 [(aster.common.v1.member) = { required: 5 alias: "WorkItemId" }];
+}
+
+message EventFeedPage {
+  option (aster.common.v1.model) = { component: true };
+
+  repeated SubscriptionEvent items = 1 [(aster.common.v1.member) = { required: 1 }];
+  optional string nextCursor = 2 [(aster.common.v1.member) = { required: 2 }];
+  optional bool hasMore = 3 [(aster.common.v1.member) = { required: 3 }];
+}
+
+message WebhookDelivery {
+  option (aster.common.v1.model) = { component: true description: "The id is the callback's webhook-id and the required receiver deduplication key.\nAutomatic retries and manual redelivery reuse it. The timestamp and signature are computed on each attempt.\nThe eventId identifies the underlying event, which can have distinct deliveries to different subscriptions.\n" };
+
+  enum StatusKind {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_PENDING = 1 [(aster.common.v1.spelling) = "pending"];
+    STATUS_LEASED = 2 [(aster.common.v1.spelling) = "leased"];
+    STATUS_RETRYING = 3 [(aster.common.v1.spelling) = "retrying"];
+    STATUS_DELIVERED = 4 [(aster.common.v1.spelling) = "delivered"];
+    STATUS_FAILED = 5 [(aster.common.v1.spelling) = "failed"];
+    STATUS_CANCELED = 6 [(aster.common.v1.spelling) = "canceled"];
+  }
+
+  optional string id = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+  optional string eventId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+  optional string eventType = 3 [(aster.common.v1.member) = { required: 3 }];
+  optional StatusKind status = 4 [(aster.common.v1.member) = { required: 4 }];
+  optional int64 attemptCount = 5 [(aster.common.v1.member) = { required: 5 rules: "{\"minimum\":0}" }];
+  optional string createdAt = 6 [(aster.common.v1.member) = { required: 6 rules: "{\"format\":\"date-time\"}" }];
+  optional string occurredAt = 7 [(aster.common.v1.member) = { required: 7 rules: "{\"format\":\"date-time\"}" }];
+  optional string nextAttemptAt = 8 [(aster.common.v1.member) = { rules: "{\"format\":\"date-time\"}" }];
+  optional string lastAttemptAt = 9 [(aster.common.v1.member) = { rules: "{\"format\":\"date-time\"}" }];
+  optional string finishedAt = 10 [(aster.common.v1.member) = { rules: "{\"format\":\"date-time\"}" }];
+  optional int64 lastStatusCode = 11 [(aster.common.v1.member) = { rules: "{\"minimum\":100,\"maximum\":599}" }];
+  optional string failureReason = 12;
+}
+
+message WebhookDeliveryPage {
+  option (aster.common.v1.model) = { component: true };
+
+  repeated WebhookDelivery items = 1 [(aster.common.v1.member) = { required: 1 }];
+  optional string nextCursor = 2;
+}

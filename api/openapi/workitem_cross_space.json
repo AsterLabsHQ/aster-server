@@ -1,0 +1,521 @@
+{
+  "listCrossSpaceRelations": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "List incoming and outgoing cross-space relations",
+    "description": "Requires administration of the selected space. Includes pending, active and revoked relations.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Relations involving the selected space"
+    }
+  },
+  "createCrossSpaceRelation": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Propose a cross-space relation",
+    "description": "A source-space administrator who can access the target space proposes a relation between work item types of two projects in different spaces of the same tenant. The source also requires administration of the source project. Selecting the target requires read access to the target project. If either accessible endpoint type is disabled in its project's published definition, the request returns 409 work_item_type_disabled. The target side must approve the proposal before it can be used.",
+    "responses": {
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Pending relation"
+    }
+  },
+  "acceptCrossSpaceRelation": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Activate a pending incoming relation",
+    "description": "Requires a target-space administrator who can access the source space and supplies the relation's current revision. A project-owned target also requires administration of that project. Before initial activation, both endpoint definitions are revalidated against their latest publications. An accessible disabled endpoint type returns 409 work_item_type_disabled.",
+    "responses": {
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "revokeCrossSpaceRelation": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Revoke a cross-space relation",
+    "description": "An administrator on either side can revoke a pending or active relation at its current revision. Its edges are no longer returned or usable after revocation.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "listCrossSpaceSync": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Read both directions of synchronization configuration for a relation",
+    "description": "Requires a member administrator of either participating space. A project-owned endpoint also requires administration of its project on the caller's side. The sender sees its own export catalogs. The receiver sees currently consented export metadata and mappings whose sender IDs remain authorized.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Both directions, including directions without saved configuration"
+    }
+  },
+  "listCrossSpaceFlows": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Read inbound and outbound workflow synchronization configuration",
+    "description": "Requires a member administrator of either participating space. A project-owned endpoint also requires administration of its project on the caller's side. The receiver's source choices are limited to currently consented published workflow structure.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Both directions, including directions without saved configuration"
+    }
+  },
+  "setCrossSpaceFlowGrant": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Authorize or revoke one direction of workflow event synchronization",
+    "description": "Requires the sending space administrator and project administrator for a project-owned sender. The consent records the current published statuses, direct transitions and eligible nodes in the specified workflows. Saving a changed consent supersedes the receiver's previous confirmation.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "setCrossSpaceFlowRules": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Replace or disable the inbound workflow synchronization rules",
+    "description": "Requires the receiving space administrator and project administrator for a project-owned receiver. Rules can automatically drive an eligible target transition or node, or require a matching condition across related source items before allowing the target operation. The target workflow and permissions apply to every operation. Send enabled false without rules to stop saved rules. New rules receive server-generated UUIDs.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "listCrossSpaceNodeSync": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Read directional node synchronization configuration",
+    "description": "Requires a member administrator of either space. A project-owned endpoint also requires administration of its project on the caller's side. Receiving administrators see source nodes covered by the current grant and locally eligible target nodes.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Both relation directions, including empty configuration"
+    }
+  },
+  "setCrossSpaceNodeSyncGrant": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Save or revoke source node synchronization authorization",
+    "description": "Requires the source space administrator and project administrator for a project-owned sender. Authorize each source workflow node to share its assignees and optionally its schedule. A changed grant revision requires the receiving administrator to confirm the rules again.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "setCrossSpaceNodeSyncRules": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Configure or disable node synchronization rules",
+    "description": "Requires the receiving space administrator and project administrator for a project-owned receiver. Map an authorized source node to one eligible target node and choose the data to synchronize. A role-linked target needs one linked role ID. Send enabled false without rules to disable the saved mappings. With a current grant, send enabled false and an empty rules array to clear them. Enabled mappings apply to subsequent eligible changes on linked work items. The response reports configuration validity.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "listCrossSpaceSyncRuns": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "List execution receipts for one inbound synchronization direction",
+    "description": "Requires a member administrator of the receiving space and project administrator for a project-owned receiver. Results are restricted to projects the member administers and omit work item identifiers, field identifiers and values. A cursor is scoped to the member, relation and direction.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Newest receipts first"
+    }
+  },
+  "setCrossSpaceSyncGrant": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Authorize or revoke outbound synchronization for one direction",
+    "description": "Requires the sending space administrator and project administrator for a project-owned sender. Enabling requires an active relation and explicit eligible workflow and field IDs. A semantic authorization change advances its revision and suspends the receiving configuration until the receiver confirms it against the new revision.",
+    "responses": {
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "setCrossSpaceSyncRule": {
+    "tags": [
+      "Spaces"
+    ],
+    "summary": "Save or disable the inbound field mapping for one direction",
+    "description": "Requires the receiving space administrator and project administrator for a project-owned receiver. Enabling validates the grant revision and field compatibility. Eligible new source field edits on existing links can then queue a writeback. Send enabled false without mappings to stop a saved rule even after revocation. Configuration revisions and authority are independent of the reverse direction.",
+    "responses": {
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "getProjectCrossSpaceFieldBindings": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Read configured cross-space field bindings as a project administrator",
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Portable field definitions, the active binding options for each field, and current revisions."
+    }
+  },
+  "replaceProjectCrossSpaceFieldBindings": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Replace project mappings from portable fields to active cross-space relations",
+    "description": "Bind relations whose approved local endpoint covers the field's type and workflow scope. An optional candidateScope restricts new links through the bound relation. Omitting candidateScope on an unchanged field and relation retains the saved scope. An empty object clears it. An empty array clears the project mappings. A binding change does not delete business links.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Current project bindings and revisions."
+    }
+  },
+  "listCrossSpaceFieldCandidates": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Find authorized targets for a cross-space field before creating its work item",
+    "description": "Applies both endpoint scopes before pagination. Supply the effective source business line and draft title. To supply draft custom values as well, use the POST operation. The real saved values are checked again on creation.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read",
+          "work_items:write"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Visible records in the approved counterpart endpoint with an editor project grant. Write authorization is rechecked when the link is saved."
+    }
+  },
+  "previewCrossSpaceFieldCandidates": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Preview authorized candidates using unsaved source work item values",
+    "description": "Performs a read-only search with the published definition and both endpoint candidate scopes. Explicit values are used only for public supported fields. Pass draft prerequisite links when the range requires a shared path. Creation rechecks saved values, path and permissions.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read",
+          "work_items:write"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Candidate page for the draft source values."
+    }
+  },
+  "listCrossSpaceRecordLinks": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "List authorized cross-space links and available relation options",
+    "description": "Links are returned only when the relation is active and both endpoints remain visible. Participating records must match their endpoint's project and type and the workflow currently pinned to each record. Disabling an endpoint type in a project's published definition preserves existing links subject to these checks. Set viewId and sourceId together to return the relation currently bound to that cross-space source in the anchor's effective detail form, with the standard summary columns. The cursor is scoped to the caller, form, source, anchor revisions, and binding and relation revisions. An unbound or inactive relation returns an empty view.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Cross-space links and relation options for the anchor work item"
+    }
+  },
+  "createCrossSpaceRecordLink": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Link two existing work items across spaces",
+    "description": "Requires write access in both projects and ordinary update permission and visibility for both\nwork items. Direction follows the anchor. Provide a relationId or the guard returned by\ncross-space-link-candidates. A guard uses the current detail form and project binding, applies\nthe source conditions and shared view filter, and requires work_items:read for applications.\nA shared-path scope requires visibility of the intermediate work item and project. A new edge\nrejected by type availability or candidate scope returns 404 cross_space_link_not_found.\nA guarded attachment that fails the shared filter returns 409 related_view_saved_filter_mismatch.\nA retry returns an existing edge when it meets the current guard and authorization.\n",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:write"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Linked work item, presented relative to the anchor"
+    }
+  },
+  "deleteCrossSpaceRecordLink": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Unlink two cross-space work items from either endpoint",
+    "description": "For an edit from a configured detail field, supply the field ID and both revision guards together. The field must still apply and map to this relation. A disabled endpoint type does not prevent an otherwise authorized removal.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:write"
+        ]
+      }
+    ],
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Link removed"
+    }
+  },
+  "listCrossSpaceRelatedViewCreateOptions": {
+    "tags": [
+      "Relations"
+    ],
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read",
+          "work_items:write"
+        ]
+      }
+    ],
+    "summary": "List eligible peer projects for creation from a cross-space related view",
+    "description": "The caller must be able to update the active anchor. Only writable peer projects with a matching approved definition and creatable type are returned. Candidate conditions on the final record and relationship capacity are enforced when creating the work item.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Eligible project and type choices with the write guard for an active view binding."
+    }
+  },
+  "listCrossSpaceLinkCandidates": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Find eligible work items for a cross-space relation",
+    "description": "Supply relationId alone or viewId and sourceId together. Both use the endpoint candidate scopes,\nproject access and workflow eligibility. View lookup also requires permission to update both items\nand write in both projects. Applications need work_items:write for view lookup in addition to\nwork_items:read. The view mode excludes existing edges and checks the current shared view filter\nagainst the merged result of the proposed edge. With an effective shared filter, a page may contain\nno items and still return nextCursor. Restart at the first page after shared settings change.\nA disabled anchor returns an empty page and disabled counterpart types are excluded.\n",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read"
+        ]
+      }
+    ],
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Matching counterpart work items"
+    }
+  }
+}

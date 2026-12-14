@@ -1,0 +1,151 @@
+{
+  "listMyWorkTime": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Read the current member's work-time overview across accessible projects",
+    "description": "Member-only. Includes the caller's non-voided entries for work items they can currently read, including readable archived work items. The start and end dates are inclusive. Dates must be ordered and span at most 366 calendar days, or the request returns HTTP 400 with invalid_my_work_time_range.\nEach page includes the full range's totals and one rollup per date in ascending order, evaluated using the current calendar revision. Entries are paginated by date and entry ID in descending order.\nNonworking dates have zero standard minutes and their recorded minutes still count. Saturation is actual minutes multiplied by 100 and divided by standard minutes. Saturation is omitted when standard minutes are zero.\nWhen enabled, dailyWorkTimeLimitMinutes is returned from the same calendar revision. The displayed totals reflect current access. Registration and correction checks count the member's non-voided minutes across all projects for that work date.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Complete range totals and daily rollups with one page of work-time entries.",
+      "headers": {
+        "Cache-Control": {
+          "schema": {
+            "type": "string",
+            "const": "no-store"
+          }
+        }
+      }
+    }
+  },
+  "listWorkTimeEntries": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "List the current member's active daily time entries for a work item",
+    "description": "A member can read their own entries while the work item remains accessible, including after the work item is archived, a node is reassigned, or its workflow changes. Lists exclude voided entries.\nEither date bound may be supplied independently. When both are supplied, the start date must be on or before the end date.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "A page of the caller's non-voided entries, ordered by work date then entry ID, both descending."
+    }
+  },
+  "createWorkTimeEntry": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Record the current member's actual minutes for one work date",
+    "description": "Requires project editor or administrator access and permission to edit the active work item. To record time on a subtask, use its work item ID.\nSupply nodeId only to log against a current manual, non-milestone node assigned to the caller. A node entry keeps its original workflow pin.\nWhen registration occurs during an active node attempt, the response also includes the server-assigned nodeAttempt. An entry attached to an earlier attempt cannot satisfy a later attempt's confirmation requirement.\nNew entries must be enabled by the work item's current published workTimeTracking mode. Node entries must also be enabled by the record's pinned node definition. A disabled tracking policy returns HTTP 403 with code work_time_tracking_disabled.\nIf the tenant calendar enables a daily limit, exceeding it returns HTTP 409 with code work_time_daily_limit_exceeded. The check counts the member's non-voided entries on that work date across all tenant projects, including historical entries on records that are no longer visible. It applies on working and nonworking dates.\nAn authorized retry with the same Idempotency-Key and matching input returns the original accepted response after a tracking policy or daily limit change. Reusing the key with different input conflicts. Tracking policy changes leave existing entry read, edit and void permissions in effect.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The original accepted daily time entry."
+    }
+  },
+  "updateWorkTimeEntry": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Replace the caller's time entry at its current entry revision",
+    "description": "The entry owner needs current permission to edit the active work item as a project editor or administrator. The work item and node workflow pin are fixed. Omit description to clear it.\nIncreasing minutes on the same date or moving an entry to a different date must fit the tenant's enabled daily limit for the target work date. Exceeding the cap returns HTTP 409 with code work_time_daily_limit_exceeded. The error contains no entry identifiers or minute totals. Same-date changes that keep or reduce minutes can proceed under the usual permissions.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The resulting time entry."
+    }
+  },
+  "voidWorkTimeEntry": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Void the caller's time entry at its current entry revision",
+    "description": "The entry owner needs current permission to edit the active work item as a project editor or administrator. The resulting entry records when it was voided and is excluded from lists and daily limit checks.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The voided time entry."
+    }
+  }
+}

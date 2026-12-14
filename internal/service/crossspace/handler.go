@@ -83,7 +83,7 @@ func readJSON[T any](h *Handler, ctx kratoshttp.Context, limit int64, validate f
 }
 
 func (h *Handler) readPage(ctx kratoshttp.Context) (crossspacemodel.ReceiptPageQuery, bool) {
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		_ = h.writeError(ctx, http.StatusBadRequest, errs.CodeInvalidQuery, "supply valid query parameters")
 		return crossspacemodel.ReceiptPageQuery{}, false

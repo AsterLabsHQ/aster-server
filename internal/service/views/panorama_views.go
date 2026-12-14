@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 func (h *WriteHandler) PanoramaViews(ctx kratoshttp.Context, actor viewsmodel.Actor) error {
@@ -106,7 +106,7 @@ func (h *WriteHandler) UpdatePanoramaViewAccess(ctx kratoshttp.Context, actor vi
 }
 
 func (h *WriteHandler) DeletePanoramaView(ctx kratoshttp.Context, actor viewsmodel.Actor) error {
-	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	query, err := routeauth.Query(ctx)
 	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current view revision")
 	}

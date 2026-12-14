@@ -2,15 +2,15 @@ package workitem
 
 import (
 	"net/http"
-	"net/url"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 func (h *Handler) ListRecordLinks(ctx kratoshttp.Context, actor workitembiz.Actor) error {
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
 	}

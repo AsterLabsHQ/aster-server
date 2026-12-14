@@ -1,0 +1,571 @@
+{
+  "getProjectCrossProjectDateRuleBindings": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Read project defaults for cross-project date rule presets",
+    "description": "Requires a project administrator with a member identity. If the caller lacks access to a bound peer activity, the response identifies the workflow and slot without returning the peer coordinates.",
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Current default bindings, supported slots and revisions."
+    }
+  },
+  "replaceProjectCrossProjectDateRuleBindings": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Replace project defaults for cross-project date rule presets",
+    "description": "Requires a project administrator with a member identity and update access to the specified peer plans and activities. Supply every preset key for each configured workflow. An empty array clears the defaults. Changes apply to future work items. Supplying the existing mappings preserves the binding revision.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Current default bindings, supported slots and revisions."
+    }
+  },
+  "previewTaskTemplateSchedule": {
+    "summary": "Preview workday dates for a task template",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:write"
+        ]
+      }
+    ],
+    "description": "Calculates workday dates from task durations, task-to-task dependencies and relative rules among template tasks under the active calendar and caller's permissions. Workflow-scoped templates must match the pinned parent workflow. A template that adds node dependencies or date rules to the existing plan requires tenant topology authority. If a relative rule references a parent node, apply the template without a scheduling direction and calculate dates on the resulting plan. A disabled child type returns 409 work_item_type_disabled.",
+    "responses": {
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Calculated child schedules in template order."
+    }
+  },
+  "listCrossProjectPlanDependencies": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "List visible incoming and outgoing dependencies of a plan in other projects",
+    "description": "The caller must be able to read both projects, both plan roots and both activities. The cursor is specific to the caller and plan root.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Dependencies that connect this plan root to other authorized projects in the tenant."
+    }
+  },
+  "updateCrossProjectPlanDependency": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Add, change or remove one cross-project workflow dependency",
+    "description": "The path identifies the target plan. A predecessor belongs to a different project in the same tenant. Both projects require write access and both active roots and activities require update access. Adding an edge or enabling its schedule linkage requires tenant topology authority. Finish to start and finish to finish gate tasks or pinned workflow nodes. Completing a predecessor queues a recheck of ready downstream nodes. An identical edit at its current activity revision is a no-op.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read",
+          "work_items:write"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Target activity owner and its current revision."
+    }
+  },
+  "listCrossProjectPlanDateRules": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "List visible cross-project date rules of a plan",
+    "description": "Lists incoming and outgoing date rules when the caller can read both projects, both plan roots and both activities. Cursors are bound to this operation, caller and plan root.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Date rules visible from the selected plan root."
+    }
+  },
+  "updateCrossProjectPlanDateRule": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Set or remove one cross-project date rule",
+    "description": "Sets a scheduling constraint between the selected dates on two activities in different projects in the same tenant. The constraint uses the tenant work calendar. A new rule requires tenant topology authority and the complete connected plan scope. An exact existing rule can be removed or have its offset updated with access to both roots and activities and a current target activity revision.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read",
+          "work_items:write"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Target activity owner and its current revision."
+    }
+  },
+  "applyRecordPlanCrossProjectDateRulePresets": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Apply a plan's pinned cross-project date rule presets",
+    "description": "Binds every peer key in the pinned workflow to an existing task or node in a different project. Requires tenant topology authority and the complete connected plan scope after application. The operation validates revisions, permissions and the combined scheduling graph before committing all rules. Rules already matching the selected activities and offsets are unchanged. A matching rule with a different offset causes a conflict and leaves all rules untouched.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read",
+          "work_items:write"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Current local root revision and the number of rules created."
+    }
+  },
+  "previewCrossProjectPlanSchedule": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Preview a schedule across linked project plans",
+    "description": "Calculates the complete connected set under the current tenant work calendar. Requires an active tenant administrator who is also a direct administrator of every named project. All affected records and nodes still require read and edit access. An inaccessible peer yields a topology conflict without its coordinates or contents.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "A read-only schedule and a hash of the reviewed input and plan snapshots."
+    }
+  },
+  "applyCrossProjectPlanSchedule": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Apply a reviewed cross-project schedule atomically",
+    "description": "Requires an active tenant administrator and direct administration of every named project. Rechecks those roles and affected endpoint permissions under ordered tenant and project guards. Recomputes the schedule and compares the reviewed hash before the transaction commits.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Current revisions and changed activity counts for each plan, with an undo receipt for a batch that made changes."
+    }
+  },
+  "undoCrossProjectPlanSchedule": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Undo one previously applied cross-project schedule",
+    "description": "The same active tenant administrator who applied the schedule can restore affected dates while still a direct administrator of every named project. Receipt admission is checked before loading its retained graph. Replays recheck current permissions.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Revisions and counts of restored activities for each plan."
+    }
+  },
+  "discoverRecordPlanScheduleScope": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Discover the complete scheduling scope of a plan",
+    "description": "Requires an active tenant administrator who directly administers the starting project. Discovers linked dependencies and rules. Only plans the caller directly administers and may fully read and edit appear in a successful response. An inaccessible scope returns a conflict without its coordinates or contents.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Plan coordinates and revisions from one read-only discovery snapshot."
+    }
+  },
+  "previewRecordPlanSchedule": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Preview dependency-based workday scheduling for a plan",
+    "description": "Requires an active tenant administrator who directly administers this project. Calculates a whole plan, an activity change, or node coverage under current affected record and node permissions. The current calendar, input and authorized graph bind the preview hash.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Current and proposed activity dates and guarded preview hash."
+    }
+  },
+  "applyRecordPlanSchedule": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Apply a reviewed workday schedule atomically",
+    "description": "Requires an active tenant administrator who directly administers this project. Recomputes the preview under tenant and project locks and rechecks affected record and node permissions. The dates, events and actor-owned undo receipt commit together.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Current revisions, the number of updated activities, and an application receipt when schedules changed."
+    }
+  },
+  "undoRecordPlanSchedule": {
+    "tags": [
+      "Records"
+    ],
+    "summary": "Undo one previously applied plan schedule",
+    "description": "The original actor must remain an active tenant administrator and a direct project administrator. Restores the retained changes only while they still match the live schedule constraints. A successful retry returns the stored result after the current authorization checks.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Revisions and number of activities restored by this undo."
+    }
+  }
+}

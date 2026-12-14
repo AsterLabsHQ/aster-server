@@ -40,6 +40,7 @@ import (
 	crossspaceapi "github.com/AsterLabsHQ/aster-server/internal/service/crossspace"
 	"github.com/AsterLabsHQ/aster-server/internal/service/httperr"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/service/protohttp"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
@@ -216,17 +217,33 @@ func registerHTTP(server *kratoshttp.Server, cfg Config, role conf.Role, remote 
 		trustedAuthProxyCIDRs: cfg.TrustedAuthProxyCIDRs,
 	}
 
+	endpoints, err := httpEndpoints(svc)
+	if err != nil {
+		return err
+	}
 	root := server.Route("/", httpbase.CaptureRoute)
-	for _, binding := range authorizationHTTPBindings(svc) {
-		if !binding.owner.Backend() {
-			return errors.New("missing HTTP route owner")
-		}
-		if role != conf.RoleServe && binding.owner != role && binding.entry.Path != "/healthz" {
+	for _, endpoint := range endpoints {
+		if role != conf.RoleServe && conf.Role(endpoint.Owner) != role && endpoint.Path != "/healthz" {
 			continue
 		}
-		root.Handle(binding.entry.Method, binding.entry.Path, restrictRunBearer(binding))
+		root.Handle(endpoint.Method, endpoint.Path, endpoint.Handle)
 	}
 	return nil
+}
+
+func httpEndpoints(svc service) ([]protohttp.Endpoint, error) {
+	bindings := authorizationHTTPBindings(svc)
+	policies := make([]protohttp.Policy, 0, len(bindings))
+	for _, binding := range bindings {
+		if !binding.owner.Backend() {
+			return nil, errors.New("missing HTTP route owner")
+		}
+		policies = append(policies, protohttp.Policy{
+			Method: binding.entry.Method, Path: binding.entry.Path, Owner: string(binding.owner),
+			Action: restrictRunBearer(binding),
+		})
+	}
+	return protohttp.Bind(policies)
 }
 
 func (s service) authorizeAuthenticated(

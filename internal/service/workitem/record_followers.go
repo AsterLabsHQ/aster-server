@@ -2,11 +2,11 @@ package workitem
 
 import (
 	"net/http"
-	"net/url"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 func (h *Handler) RecordFollowers(ctx kratoshttp.Context, actor workitembiz.Actor) error {
@@ -48,7 +48,7 @@ func (h *Handler) FollowedRecords(ctx kratoshttp.Context, actor workitembiz.Acto
 
 func (h *Handler) readFollowerPage(ctx kratoshttp.Context, projectFilter bool) (workitembiz.FollowedRecordQuery, bool) {
 	var query workitembiz.FollowedRecordQuery
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid follower query parameters")
 		return query, false

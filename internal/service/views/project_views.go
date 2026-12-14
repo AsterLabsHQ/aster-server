@@ -85,7 +85,7 @@ func (h *WriteHandler) UpdateFixedViewMembership(ctx kratoshttp.Context, actor v
 }
 
 func (h *WriteHandler) DeleteView(ctx kratoshttp.Context, actor viewsmodel.Actor) error {
-	values := ctx.Request().URL.Query()["revision"]
+	values := ctx.Query()["revision"]
 	if len(values) != 1 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current view revision")
 	}

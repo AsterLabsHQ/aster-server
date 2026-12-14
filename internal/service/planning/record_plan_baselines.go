@@ -20,8 +20,8 @@ func (h *Handler) RecordPlanBaselineRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodGet,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines",
+				Method:            routeauth.ListRecordPlanBaselinesMethod,
+				Path:              routeauth.ListRecordPlanBaselinesPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -29,16 +29,16 @@ func (h *Handler) RecordPlanBaselineRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodPost,
-				Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines",
+				Method:      routeauth.CreateRecordPlanBaselineMethod,
+				Path:        routeauth.CreateRecordPlanBaselinePath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.createRecordPlanBaseline,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodGet,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}",
+				Method:            routeauth.GetRecordPlanBaselineMethod,
+				Path:              routeauth.GetRecordPlanBaselinePath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -46,24 +46,24 @@ func (h *Handler) RecordPlanBaselineRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodPatch,
-				Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}",
+				Method:      routeauth.UpdateRecordPlanBaselineMethod,
+				Path:        routeauth.UpdateRecordPlanBaselinePath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.updateRecordPlanBaseline,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodDelete,
-				Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}",
+				Method:      routeauth.DeleteRecordPlanBaselineMethod,
+				Path:        routeauth.DeleteRecordPlanBaselinePath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.deleteRecordPlanBaseline,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodPost,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/baselines:compare",
+				Method:            routeauth.CompareRecordPlanBaselinesMethod,
+				Path:              routeauth.CompareRecordPlanBaselinesPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -71,8 +71,8 @@ func (h *Handler) RecordPlanBaselineRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodPost,
-				Path:        "/open/v1/projects/{projectId}/plan-baselines:batch-create",
+				Method:      routeauth.BatchCreateRecordPlanBaselinesMethod,
+				Path:        routeauth.BatchCreateRecordPlanBaselinesPath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.batchCreateRecordPlanBaselines,

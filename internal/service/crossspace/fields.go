@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 func (h *Handler) projectCrossSpaceFieldBindings(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
@@ -128,7 +128,7 @@ func (v JSONValidation) ValidateCrossSpaceFieldValuesJSON(raw json.RawMessage) e
 }
 
 func (h *Handler) crossSpaceFieldCandidates(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
-	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	query, err := routeauth.Query(ctx)
 	if err != nil {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
 	}

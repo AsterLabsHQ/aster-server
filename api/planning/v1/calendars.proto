@@ -1,0 +1,144 @@
+syntax = "proto3";
+
+package aster.planning.v1;
+
+import "api/common/v1/options.proto";
+import "api/planning/v1/models.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/AsterLabsHQ/aster-server/api/planning/v1;planningv1";
+
+service CalendarsAPI {
+  rpc GetTenantWorkCalendar(GetTenantWorkCalendarRequest) returns (TenantWorkCalendar) {
+    option (google.api.http) = { get: "/open/v1/tenant/work-calendar" };
+    option (aster.common.v1.operation) = { id: "getTenantWorkCalendar" status: 200 };
+  }
+  rpc UpdateTenantWorkCalendar(UpdateTenantWorkCalendarRequest) returns (TenantWorkCalendar) {
+    option (google.api.http) = { put: "/open/v1/tenant/work-calendar" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateTenantWorkCalendar" status: 200 };
+  }
+  rpc PreviewTenantWorkCalendar(PreviewTenantWorkCalendarRequest) returns (PreviewTenantWorkCalendarReply) {
+    option (google.api.http) = { post: "/open/v1/tenant/work-calendar:preview" body: "body" };
+    option (aster.common.v1.operation) = { id: "previewTenantWorkCalendar" status: 200 };
+  }
+  rpc ListHolidayCalendars(ListHolidayCalendarsRequest) returns (ListHolidayCalendarsReply) {
+    option (google.api.http) = { get: "/open/v1/holiday-calendars" };
+    option (aster.common.v1.operation) = { id: "listHolidayCalendars" status: 200 };
+  }
+  rpc GetHolidayCalendar(GetHolidayCalendarRequest) returns (HolidayCalendar) {
+    option (google.api.http) = { get: "/open/v1/holiday-calendars/{region}/{year}" };
+    option (aster.common.v1.operation) = { id: "getHolidayCalendar" status: 200 };
+  }
+  rpc ReplaceHolidayCalendar(ReplaceHolidayCalendarRequest) returns (HolidayCalendar) {
+    option (google.api.http) = { put: "/open/v1/holiday-calendars/{region}/{year}" body: "body" };
+    option (aster.common.v1.operation) = { id: "replaceHolidayCalendar" status: 200 };
+  }
+  rpc DeleteHolidayCalendar(DeleteHolidayCalendarRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = { delete: "/open/v1/holiday-calendars/{region}/{year}" };
+    option (aster.common.v1.operation) = { id: "deleteHolidayCalendar" status: 204 };
+  }
+  rpc ListPlanningTeams(ListPlanningTeamsRequest) returns (ListPlanningTeamsReply) {
+    option (google.api.http) = { get: "/open/v1/planning-teams" };
+    option (aster.common.v1.operation) = { id: "listPlanningTeams" status: 200 };
+  }
+  rpc CreatePlanningTeam(CreatePlanningTeamRequest) returns (PlanningTeam) {
+    option (google.api.http) = { post: "/open/v1/planning-teams" body: "body" };
+    option (aster.common.v1.operation) = { id: "createPlanningTeam" status: 201 };
+  }
+  rpc GetPlanningTeam(GetPlanningTeamRequest) returns (PlanningTeam) {
+    option (google.api.http) = { get: "/open/v1/planning-teams/{teamId}" };
+    option (aster.common.v1.operation) = { id: "getPlanningTeam" status: 200 };
+  }
+  rpc UpdatePlanningTeam(UpdatePlanningTeamRequest) returns (PlanningTeam) {
+    option (google.api.http) = { put: "/open/v1/planning-teams/{teamId}" body: "body" };
+    option (aster.common.v1.operation) = { id: "updatePlanningTeam" status: 200 };
+  }
+}
+
+message GetTenantWorkCalendarRequest {}
+
+message UpdateTenantWorkCalendarRequest {
+  TenantWorkCalendarInput body = 1;
+}
+
+message PreviewTenantWorkCalendarRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    optional string startDate = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"date\"}" }];
+    optional string endDate = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"format\":\"date\"}" }];
+    TenantWorkCalendarInput calendar = 3;
+  }
+
+  BodyValue body = 1;
+}
+
+message PreviewTenantWorkCalendarReply {
+  message DaysItemValue {
+    enum SourceKind {
+      SOURCE_UNSPECIFIED = 0;
+      SOURCE_WEEKDAY = 1 [(aster.common.v1.spelling) = "weekday"];
+      SOURCE_HOLIDAY = 2 [(aster.common.v1.spelling) = "holiday"];
+      SOURCE_RULE = 3 [(aster.common.v1.spelling) = "rule"];
+    }
+
+    optional string date = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"format\":\"date\"}" }];
+    optional bool working = 2 [(aster.common.v1.member) = { required: 2 }];
+    optional SourceKind source = 3 [(aster.common.v1.member) = { required: 3 description: "Precedence source determining working status (enterprise rule > regional holiday > weekly weekday)." }];
+    optional string holidayName = 4 [(aster.common.v1.member) = { description: "Regional holiday name when source is holiday." }];
+  }
+
+  optional int64 revision = 1 [(aster.common.v1.member) = { required: 1 alias: "WorkCalendarRevision" }];
+  optional string holidayRegion = 2 [(aster.common.v1.member) = { alias: "HolidayRegion" }];
+  optional bool holidayDataMissing = 3 [(aster.common.v1.member) = { description: "True when a holidayRegion is configured and at least one year in the preview range lacks imported holiday data." }];
+  repeated int64 missingHolidayYears = 4 [(aster.common.v1.member) = { item_rules: "{\"minimum\":1970,\"maximum\":2100}" }];
+  repeated DaysItemValue days = 5 [(aster.common.v1.member) = { required: 2 rules: "{\"maxItems\":366}" }];
+}
+
+message ListHolidayCalendarsRequest {}
+
+message ListHolidayCalendarsReply {
+  repeated HolidayCalendarSummary calendars = 1 [(aster.common.v1.member) = { required: 1 }];
+}
+
+message GetHolidayCalendarRequest {
+  optional string region = 1 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "HolidayRegion" }];
+  optional int64 year = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } rules: "{\"minimum\":1970,\"maximum\":2100}" }];
+}
+
+message ReplaceHolidayCalendarRequest {
+  optional string region = 1 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "HolidayRegion" }];
+  optional int64 year = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } rules: "{\"minimum\":1970,\"maximum\":2100}" }];
+  optional string xCSRFToken = 3 [json_name = "X-CSRF-Token", (aster.common.v1.member) = { parameter: { location: HEADER reference: "AccountSessionCSRF" required: true description: "Current CSRF token returned by GET /open/v1/account/session." } rules: "{\"minLength\":1}" }];
+  ReplaceHolidayCalendarInput body = 4;
+}
+
+message DeleteHolidayCalendarRequest {
+  optional string region = 1 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "HolidayRegion" }];
+  optional int64 year = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } rules: "{\"minimum\":1970,\"maximum\":2100}" }];
+  optional string xCSRFToken = 3 [json_name = "X-CSRF-Token", (aster.common.v1.member) = { parameter: { location: HEADER reference: "AccountSessionCSRF" required: true description: "Current CSRF token returned by GET /open/v1/account/session." } rules: "{\"minLength\":1}" }];
+}
+
+message ListPlanningTeamsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: QUERY } alias: "Id" }];
+}
+
+message ListPlanningTeamsReply {
+  option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+  repeated PlanningTeamSummary items = 1 [(aster.common.v1.member) = { required: 1 item_rules: "{\"unevaluatedProperties\":false}" }];
+}
+
+message CreatePlanningTeamRequest {
+  PlanningTeamInput body = 1 [(aster.common.v1.member) = { rules: "{\"not\":{\"anyOf\":[{\"required\":[\"revision\"]},{\"required\":[\"active\"]}]}}" }];
+}
+
+message GetPlanningTeamRequest {
+  optional string teamId = 1 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "PlanningTeamUUID" }];
+}
+
+message UpdatePlanningTeamRequest {
+  optional string teamId = 1 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "PlanningTeamUUID" }];
+  PlanningTeamInput body = 2 [(aster.common.v1.member) = { rules: "{\"required\":[\"revision\",\"active\"]}" }];
+}

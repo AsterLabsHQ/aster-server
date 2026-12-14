@@ -17,15 +17,15 @@ import (
 func (h *Handler) WorkCalendarRoutes() []Route {
 	return []Route{
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodGet, Path: "/open/v1/tenant/work-calendar", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.GetTenantWorkCalendarMethod, Path: routeauth.GetTenantWorkCalendarPath, Credentials: authz.MemberCredentials},
 			Handler: h.tenantWorkCalendar,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodPut, Path: "/open/v1/tenant/work-calendar", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.UpdateTenantWorkCalendarMethod, Path: routeauth.UpdateTenantWorkCalendarPath, Credentials: authz.MemberCredentials},
 			Handler: h.updateTenantWorkCalendar,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodPost, Path: "/open/v1/tenant/work-calendar:preview", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.PreviewTenantWorkCalendarMethod, Path: routeauth.PreviewTenantWorkCalendarPath, Credentials: authz.MemberCredentials},
 			Handler: h.previewTenantWorkCalendar,
 		},
 	}

@@ -22,8 +22,8 @@ func (h *Handler) RecordPlanDraftRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodGet,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/draft",
+				Method:            routeauth.GetRecordPlanDraftMethod,
+				Path:              routeauth.GetRecordPlanDraftPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -31,8 +31,8 @@ func (h *Handler) RecordPlanDraftRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodPatch,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/draft",
+				Method:            routeauth.SaveRecordPlanDraftMethod,
+				Path:              routeauth.SaveRecordPlanDraftPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -40,8 +40,8 @@ func (h *Handler) RecordPlanDraftRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodPost,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/draft:reset",
+				Method:            routeauth.ResetRecordPlanDraftMethod,
+				Path:              routeauth.ResetRecordPlanDraftPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -49,8 +49,8 @@ func (h *Handler) RecordPlanDraftRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodPost,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/draft:preview",
+				Method:            routeauth.PreviewRecordPlanDraftMethod,
+				Path:              routeauth.PreviewRecordPlanDraftPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -58,8 +58,8 @@ func (h *Handler) RecordPlanDraftRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodPost,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/draft:publish",
+				Method:            routeauth.PublishRecordPlanDraftMethod,
+				Path:              routeauth.PublishRecordPlanDraftPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},

@@ -21,8 +21,8 @@ func (h *Handler) RecordNodeTaskRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodGet,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/tasks",
+				Method:            routeauth.ListRecordNodeTasksMethod,
+				Path:              routeauth.ListRecordNodeTasksPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -30,8 +30,8 @@ func (h *Handler) RecordNodeTaskRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodGet,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node",
+				Method:            routeauth.GetRecordTaskNodeBindingMethod,
+				Path:              routeauth.GetRecordTaskNodeBindingPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -39,8 +39,8 @@ func (h *Handler) RecordNodeTaskRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodPut,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node",
+				Method:            routeauth.SetRecordTaskNodeMethod,
+				Path:              routeauth.SetRecordTaskNodePath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},

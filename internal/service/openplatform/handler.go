@@ -49,7 +49,7 @@ type Route struct {
 // TokenRoute declares the raw installation-secret exchange separately from
 // bearer-authorized routes.
 func (h *Handler) TokenRoute() (routeauth.HTTPEntry, kratoshttp.HandlerFunc) {
-	return routeauth.HTTPEntry{Method: http.MethodPost, Path: "/oauth/token", Credentials: authz.CredentialInstallationSecret}, h.applicationToken
+	return routeauth.HTTPEntry{Method: routeauth.IssueApplicationAccessTokenMethod, Path: routeauth.IssueApplicationAccessTokenPath, Credentials: authz.CredentialInstallationSecret}, h.applicationToken
 }
 
 func (h *Handler) Routes() []Route {
@@ -71,24 +71,24 @@ func (h *Handler) Routes() []Route {
 		return Route{Entry: entry, Handler: handler}
 	}
 	return []Route{
-		member(http.MethodGet, "/open/v1/applications", h.applications),
-		member(http.MethodPost, "/open/v1/applications", h.createApplication),
-		member(http.MethodGet, "/open/v1/application-installations", h.applicationInstallations),
-		member(http.MethodPost, "/open/v1/application-installations", h.installApplication),
-		member(http.MethodPost, "/open/v1/application-installations/{installationId}:rotate-secret", h.rotateApplicationSecret),
-		member(http.MethodDelete, "/open/v1/application-installations/{installationId}", h.uninstallApplication),
-		member(http.MethodGet, "/open/v1/application-installations/{installationId}/projects", h.applicationProjectGrants),
-		member(http.MethodPut, "/open/v1/application-installations/{installationId}/projects/{projectId}", h.setApplicationProjectGrant),
-		member(http.MethodDelete, "/open/v1/application-installations/{installationId}/projects/{projectId}", h.removeApplicationProjectGrant),
-		event(http.MethodGet, "/open/v1/event-types", h.eventCatalog, ""),
-		event(http.MethodGet, "/open/v1/subscriptions", h.eventSubscriptions, openplatformbiz.ApplicationScopeEventsManage),
-		event(http.MethodPost, "/open/v1/subscriptions", h.createEventSubscription, openplatformbiz.ApplicationScopeEventsManage),
-		event(http.MethodDelete, "/open/v1/subscriptions/{subscriptionId}", h.deleteEventSubscription, openplatformbiz.ApplicationScopeEventsManage),
-		event(http.MethodGet, "/open/v1/subscriptions/{subscriptionId}/events", h.subscriptionEvents, openplatformbiz.ApplicationScopeEventsRead),
-		event(http.MethodGet, "/open/v1/subscriptions/{subscriptionId}/checkpoint", h.subscriptionCheckpoint, openplatformbiz.ApplicationScopeEventsRead),
-		event(http.MethodPost, "/open/v1/subscriptions/{subscriptionId}:verify", h.verifySubscription, openplatformbiz.ApplicationScopeEventsManage),
-		event(http.MethodGet, "/open/v1/subscriptions/{subscriptionId}/deliveries", h.subscriptionDeliveries, openplatformbiz.ApplicationScopeEventsManage),
-		event(http.MethodPost, "/open/v1/subscriptions/{subscriptionId}/deliveries/{deliveryId}:redeliver", h.replaySubscriptionDelivery, openplatformbiz.ApplicationScopeEventsManage),
+		member(routeauth.ListApplicationsMethod, routeauth.ListApplicationsPath, h.applications),
+		member(routeauth.CreateApplicationMethod, routeauth.CreateApplicationPath, h.createApplication),
+		member(routeauth.ListApplicationInstallationsMethod, routeauth.ListApplicationInstallationsPath, h.applicationInstallations),
+		member(routeauth.InstallApplicationMethod, routeauth.InstallApplicationPath, h.installApplication),
+		member(routeauth.RotateApplicationSecretMethod, routeauth.RotateApplicationSecretPath, h.rotateApplicationSecret),
+		member(routeauth.UninstallApplicationMethod, routeauth.UninstallApplicationPath, h.uninstallApplication),
+		member(routeauth.ListApplicationProjectGrantsMethod, routeauth.ListApplicationProjectGrantsPath, h.applicationProjectGrants),
+		member(routeauth.SetApplicationProjectGrantMethod, routeauth.SetApplicationProjectGrantPath, h.setApplicationProjectGrant),
+		member(routeauth.RemoveApplicationProjectGrantMethod, routeauth.RemoveApplicationProjectGrantPath, h.removeApplicationProjectGrant),
+		event(routeauth.ListEventTypesMethod, routeauth.ListEventTypesPath, h.eventCatalog, ""),
+		event(routeauth.ListEventSubscriptionsMethod, routeauth.ListEventSubscriptionsPath, h.eventSubscriptions, openplatformbiz.ApplicationScopeEventsManage),
+		event(routeauth.CreateEventSubscriptionMethod, routeauth.CreateEventSubscriptionPath, h.createEventSubscription, openplatformbiz.ApplicationScopeEventsManage),
+		event(routeauth.DeleteEventSubscriptionMethod, routeauth.DeleteEventSubscriptionPath, h.deleteEventSubscription, openplatformbiz.ApplicationScopeEventsManage),
+		event(routeauth.ListSubscriptionEventsMethod, routeauth.ListSubscriptionEventsPath, h.subscriptionEvents, openplatformbiz.ApplicationScopeEventsRead),
+		event(routeauth.GetSubscriptionCheckpointMethod, routeauth.GetSubscriptionCheckpointPath, h.subscriptionCheckpoint, openplatformbiz.ApplicationScopeEventsRead),
+		event(routeauth.VerifyWebhookSubscriptionMethod, routeauth.VerifyWebhookSubscriptionPath, h.verifySubscription, openplatformbiz.ApplicationScopeEventsManage),
+		event(routeauth.ListSubscriptionDeliveriesMethod, routeauth.ListSubscriptionDeliveriesPath, h.subscriptionDeliveries, openplatformbiz.ApplicationScopeEventsManage),
+		event(routeauth.ReplayWebhookDeliveryMethod, routeauth.ReplayWebhookDeliveryPath, h.replaySubscriptionDelivery, openplatformbiz.ApplicationScopeEventsManage),
 	}
 }
 

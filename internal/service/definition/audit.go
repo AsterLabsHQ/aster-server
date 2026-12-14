@@ -10,6 +10,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 var configurationAuditTimestampPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
@@ -70,7 +71,7 @@ func (h *Handler) ProjectConfigurationAuditEvent(ctx kratoshttp.Context, actor d
 
 func (h *Handler) readConfigurationAuditQuery(ctx kratoshttp.Context, codeScope string) (definitionbiz.SpaceAuditQuery, bool) {
 	var input definitionbiz.SpaceAuditQuery
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid configuration audit parameters")
 		return input, false

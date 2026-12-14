@@ -1,0 +1,346 @@
+syntax = "proto3";
+
+package aster.workitem.v1;
+
+import "api/common/v1/models.proto";
+import "api/common/v1/options.proto";
+import "api/workitem/v1/models.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "github.com/AsterLabsHQ/aster-server/api/workitem/v1;workitemv1";
+
+service CrossSpaceAPI {
+  rpc ListCrossSpaceRelations(ListCrossSpaceRelationsRequest) returns (ListCrossSpaceRelationsReply) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/cross-space-relations" };
+    option (aster.common.v1.operation) = { id: "listCrossSpaceRelations" status: 200 };
+  }
+  rpc CreateCrossSpaceRelation(CreateCrossSpaceRelationRequest) returns (CrossSpaceRelation) {
+    option (google.api.http) = { post: "/open/v1/spaces/{spaceId}/cross-space-relations" body: "body" };
+    option (aster.common.v1.operation) = { id: "createCrossSpaceRelation" status: 201 };
+  }
+  rpc AcceptCrossSpaceRelation(AcceptCrossSpaceRelationRequest) returns (CrossSpaceRelation) {
+    option (google.api.http) = { post: "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:accept" body: "body" };
+    option (aster.common.v1.operation) = { id: "acceptCrossSpaceRelation" status: 200 request_component: "CrossSpaceRelationTransition" response_component: "CrossSpaceRelationTransition" };
+  }
+  rpc RevokeCrossSpaceRelation(RevokeCrossSpaceRelationRequest) returns (CrossSpaceRelation) {
+    option (google.api.http) = { post: "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:revoke" body: "body" };
+    option (aster.common.v1.operation) = { id: "revokeCrossSpaceRelation" status: 200 request_component: "CrossSpaceRelationTransition" response_component: "CrossSpaceRelationTransition" };
+  }
+  rpc ListCrossSpaceSync(ListCrossSpaceSyncRequest) returns (ListCrossSpaceSyncReply) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync" };
+    option (aster.common.v1.operation) = { id: "listCrossSpaceSync" status: 200 };
+  }
+  rpc ListCrossSpaceFlows(ListCrossSpaceFlowsRequest) returns (ListCrossSpaceFlowsReply) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/flows" };
+    option (aster.common.v1.operation) = { id: "listCrossSpaceFlows" status: 200 };
+  }
+  rpc SetCrossSpaceFlowGrant(SetCrossSpaceFlowGrantRequest) returns (CrossSpaceFlowDirection) {
+    option (google.api.http) = { put: "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/flow-grant" body: "body" };
+    option (aster.common.v1.operation) = { id: "setCrossSpaceFlowGrant" status: 200 response_component: "CrossSpaceFlowDirection" };
+  }
+  rpc SetCrossSpaceFlowRules(SetCrossSpaceFlowRulesRequest) returns (CrossSpaceFlowDirection) {
+    option (google.api.http) = { put: "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/flow-rules" body: "body" };
+    option (aster.common.v1.operation) = { id: "setCrossSpaceFlowRules" status: 200 response_component: "CrossSpaceFlowDirection" };
+  }
+  rpc ListCrossSpaceNodeSync(ListCrossSpaceNodeSyncRequest) returns (ListCrossSpaceNodeSyncReply) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/nodes" };
+    option (aster.common.v1.operation) = { id: "listCrossSpaceNodeSync" status: 200 };
+  }
+  rpc SetCrossSpaceNodeSyncGrant(SetCrossSpaceNodeSyncGrantRequest) returns (CrossSpaceNodeSyncDirection) {
+    option (google.api.http) = { put: "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/node-grant" body: "body" };
+    option (aster.common.v1.operation) = { id: "setCrossSpaceNodeSyncGrant" status: 200 response_component: "CrossSpaceNodeSyncDirection" };
+  }
+  rpc SetCrossSpaceNodeSyncRules(SetCrossSpaceNodeSyncRulesRequest) returns (CrossSpaceNodeSyncDirection) {
+    option (google.api.http) = { put: "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/node-rules" body: "body" };
+    option (aster.common.v1.operation) = { id: "setCrossSpaceNodeSyncRules" status: 200 response_component: "CrossSpaceNodeSyncDirection" };
+  }
+  rpc ListCrossSpaceSyncRuns(ListCrossSpaceSyncRunsRequest) returns (ListCrossSpaceSyncRunsReply) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/runs" };
+    option (aster.common.v1.operation) = { id: "listCrossSpaceSyncRuns" status: 200 };
+  }
+  rpc SetCrossSpaceSyncGrant(SetCrossSpaceSyncGrantRequest) returns (CrossSpaceSyncDirection) {
+    option (google.api.http) = { put: "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/grant" body: "body" };
+    option (aster.common.v1.operation) = { id: "setCrossSpaceSyncGrant" status: 200 response_component: "CrossSpaceSyncDirection" };
+  }
+  rpc SetCrossSpaceSyncRule(SetCrossSpaceSyncRuleRequest) returns (CrossSpaceSyncDirection) {
+    option (google.api.http) = { put: "/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/rule" body: "body" };
+    option (aster.common.v1.operation) = { id: "setCrossSpaceSyncRule" status: 200 response_component: "CrossSpaceSyncDirection" };
+  }
+  rpc GetProjectCrossSpaceFieldBindings(GetProjectCrossSpaceFieldBindingsRequest) returns (ProjectCrossSpaceFieldBindings) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/cross-space-field-bindings" };
+    option (aster.common.v1.operation) = { id: "getProjectCrossSpaceFieldBindings" status: 200 };
+  }
+  rpc ReplaceProjectCrossSpaceFieldBindings(ReplaceProjectCrossSpaceFieldBindingsRequest) returns (ProjectCrossSpaceFieldBindings) {
+    option (google.api.http) = { put: "/open/v1/projects/{projectId}/cross-space-field-bindings" body: "body" };
+    option (aster.common.v1.operation) = { id: "replaceProjectCrossSpaceFieldBindings" status: 200 };
+  }
+  rpc ListCrossSpaceFieldCandidates(ListCrossSpaceFieldCandidatesRequest) returns (CrossSpaceCandidatePage) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/record-types/{typeId}/cross-space-fields/{fieldId}/candidates" };
+    option (aster.common.v1.operation) = { id: "listCrossSpaceFieldCandidates" status: 200 };
+  }
+  rpc PreviewCrossSpaceFieldCandidates(PreviewCrossSpaceFieldCandidatesRequest) returns (CrossSpaceCandidatePage) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/record-types/{typeId}/cross-space-fields/{fieldId}/candidates" body: "body" };
+    option (aster.common.v1.operation) = { id: "previewCrossSpaceFieldCandidates" status: 200 };
+  }
+  rpc ListCrossSpaceRecordLinks(ListCrossSpaceRecordLinksRequest) returns (CrossSpaceLinkPage) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/cross-space-links" };
+    option (aster.common.v1.operation) = { id: "listCrossSpaceRecordLinks" status: 200 };
+  }
+  rpc CreateCrossSpaceRecordLink(CreateCrossSpaceRecordLinkRequest) returns (CrossSpaceRecordLink) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/records/{recordId}/cross-space-links" body: "body" };
+    option (aster.common.v1.operation) = { id: "createCrossSpaceRecordLink" status: 201 };
+  }
+  rpc DeleteCrossSpaceRecordLink(DeleteCrossSpaceRecordLinkRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = { delete: "/open/v1/projects/{projectId}/records/{recordId}/cross-space-links/{linkId}" };
+    option (aster.common.v1.operation) = { id: "deleteCrossSpaceRecordLink" status: 204 };
+  }
+  rpc ListCrossSpaceRelatedViewCreateOptions(ListCrossSpaceRelatedViewCreateOptionsRequest) returns (CrossSpaceRelatedViewCreateOptions) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/cross-space-related-view-create-options" };
+    option (aster.common.v1.operation) = { id: "listCrossSpaceRelatedViewCreateOptions" status: 200 };
+  }
+  rpc ListCrossSpaceLinkCandidates(ListCrossSpaceLinkCandidatesRequest) returns (CrossSpaceCandidatePage) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/cross-space-link-candidates" };
+    option (aster.common.v1.operation) = { id: "listCrossSpaceLinkCandidates" status: 200 };
+  }
+}
+
+message ListCrossSpaceRelationsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListCrossSpaceRelationsReply {
+  repeated CrossSpaceRelation items = 1 [(aster.common.v1.member) = { required: 1 }];
+}
+
+message CreateCrossSpaceRelationRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { implicit_object: true rules: "{\"unevaluatedProperties\":false}" };
+
+    CrossSpaceRelationFields crossSpaceRelationFields = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  }
+
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  BodyValue body = 2;
+}
+
+message AcceptCrossSpaceRelationRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceRelationId" path_item: true required: true } alias: "Id" }];
+  aster.common.v1.CrossSpaceRelationTransitionBody body = 3;
+}
+
+message RevokeCrossSpaceRelationRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceRelationId" path_item: true required: true } alias: "Id" }];
+  aster.common.v1.CrossSpaceRelationTransitionBody body = 3;
+}
+
+message ListCrossSpaceSyncRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceRelationId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListCrossSpaceSyncReply {
+  repeated CrossSpaceSyncDirection items = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"minItems\":2,\"maxItems\":2}" }];
+}
+
+message ListCrossSpaceFlowsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceRelationId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListCrossSpaceFlowsReply {
+  repeated CrossSpaceFlowDirection items = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"minItems\":2,\"maxItems\":2}" }];
+}
+
+message SetCrossSpaceFlowGrantRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceRelationId" path_item: true required: true } alias: "Id" }];
+  CrossSpaceSyncDirectionId direction = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceSyncDirectionId" path_item: true required: true } }];
+  CrossSpaceFlowGrantInput body = 4;
+}
+
+message SetCrossSpaceFlowRulesRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceRelationId" path_item: true required: true } alias: "Id" }];
+  CrossSpaceSyncDirectionId direction = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceSyncDirectionId" path_item: true required: true } }];
+  CrossSpaceFlowRulesInput body = 4;
+}
+
+message ListCrossSpaceNodeSyncRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceRelationId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListCrossSpaceNodeSyncReply {
+  repeated CrossSpaceNodeSyncDirection items = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"minItems\":2,\"maxItems\":2}" }];
+}
+
+message SetCrossSpaceNodeSyncGrantRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceRelationId" path_item: true required: true } alias: "Id" }];
+  CrossSpaceSyncDirectionId direction = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceSyncDirectionId" path_item: true required: true } }];
+  CrossSpaceNodeSyncGrantInput body = 4;
+}
+
+message SetCrossSpaceNodeSyncRulesRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceRelationId" path_item: true required: true } alias: "Id" }];
+  CrossSpaceSyncDirectionId direction = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceSyncDirectionId" path_item: true required: true } }];
+  CrossSpaceNodeSyncRulesInput body = 4;
+}
+
+message ListCrossSpaceSyncRunsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceRelationId" path_item: true required: true } alias: "Id" }];
+  CrossSpaceSyncDirectionId direction = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceSyncDirectionId" path_item: true required: true } }];
+  optional int64 limit = 4 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" path_item: true } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 5 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageCursor" path_item: true description: "Opaque nextCursor returned by the previous page of this query." } rules: "{\"maxLength\":512}" }];
+}
+
+message ListCrossSpaceSyncRunsReply {
+  repeated CrossSpaceSyncRun items = 1 [(aster.common.v1.member) = { required: 1 }];
+  optional string nextCursor = 2 [(aster.common.v1.member) = { rules: "{\"maxLength\":512}" }];
+}
+
+message SetCrossSpaceSyncGrantRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceRelationId" path_item: true required: true } alias: "Id" }];
+  CrossSpaceSyncDirectionId direction = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceSyncDirectionId" path_item: true required: true } }];
+  CrossSpaceSyncGrantInput body = 4;
+}
+
+message SetCrossSpaceSyncRuleRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceRelationId" path_item: true required: true } alias: "Id" }];
+  CrossSpaceSyncDirectionId direction = 3 [(aster.common.v1.member) = { parameter: { location: PATH reference: "CrossSpaceSyncDirectionId" path_item: true required: true } }];
+  CrossSpaceSyncRuleInput body = 4;
+}
+
+message GetProjectCrossSpaceFieldBindingsRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+}
+
+message ReplaceProjectCrossSpaceFieldBindingsRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    optional int64 expectedRevision = 1 [(aster.common.v1.member) = { required: 1 alias: "CrossSpaceFieldBindingsRevision" }];
+    optional int64 expectedConfigRevision = 2 [(aster.common.v1.member) = { alias: "Revision" }];
+    repeated ProjectCrossSpaceFieldBinding bindings = 3 [(aster.common.v1.member) = { required: 2 rules: "{\"maxItems\":3200}" }];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  BodyValue body = 2;
+}
+
+message ListCrossSpaceFieldCandidatesRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string typeId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  optional string fieldId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  optional string workflowId = 4 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Workflow selected or previewed for creation." } alias: "Id" }];
+  optional string businessLineId = 5 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Effective source business line after applying form defaults. Omit for an unassigned draft." } alias: "Id" }];
+  optional string sourceTitle = 6 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Draft source work item title for counterpart scope checks." } rules: "{\"maxLength\":200}" }];
+  optional string search = 7 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"maxLength\":200}" }];
+  optional int64 limit = 8 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"minimum\":1,\"maximum\":100}" }];
+  optional string cursor = 9 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"maxLength\":1024}" }];
+}
+
+message PreviewCrossSpaceFieldCandidatesRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    message SourceValuesEntryValueValue {
+      option (aster.common.v1.model) = { layout: ONE_OF };
+
+      message ArrayValue {
+        option (aster.common.v1.model) = { layout: VALUE };
+
+        repeated string value = 1;
+      }
+
+      oneof variant {
+        string string = 1;
+        ArrayValue array = 2;
+        google.protobuf.NullValue null = 3 [(aster.common.v1.member) = { null_value: true }];
+      }
+    }
+
+    message SourceLinksEntryValueValue {
+      option (aster.common.v1.model) = { layout: VALUE };
+
+      repeated CrossSpaceFieldTarget value = 1 [(aster.common.v1.member) = { rules: "{\"maxItems\":40,\"uniqueItems\":true}" }];
+    }
+
+    optional string workflowId = 1 [(aster.common.v1.member) = { alias: "Id" }];
+    optional string businessLineId = 2 [(aster.common.v1.member) = { alias: "Id" }];
+    optional string sourceTitle = 3 [(aster.common.v1.member) = { rules: "{\"maxLength\":200}" }];
+    map<string, SourceValuesEntryValueValue> sourceValues = 4 [(aster.common.v1.member) = { rules: "{\"maxProperties\":200}" }];
+    map<string, SourceLinksEntryValueValue> sourceLinks = 5 [(aster.common.v1.member) = { description: "Already selected draft targets keyed by prerequisite cross-space field ID. At most 40 targets in total. Paths use only authorized selections for a current field binding." rules: "{\"maxProperties\":40,\"propertyNames\":{\"$ref\":\"#/components/schemas/Id\"}}" }];
+    optional string search = 6 [(aster.common.v1.member) = { rules: "{\"maxLength\":200}" }];
+    optional int64 limit = 7 [(aster.common.v1.member) = { rules: "{\"minimum\":1,\"maximum\":100}" }];
+    optional string cursor = 8 [(aster.common.v1.member) = { rules: "{\"maxLength\":1024}" }];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string typeId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  optional string fieldId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  BodyValue body = 4;
+}
+
+message ListCrossSpaceRecordLinksRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional int64 limit = 3 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 4 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "CrossSpacePageCursor" description: "Opaque nextCursor from the same relation, anchor, query and actor." } rules: "{\"maxLength\":1024}" }];
+  optional string viewId = 5 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Cross-space related view in the anchor's effective detail form." } alias: "Id" }];
+  optional string sourceId = 6 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Required with viewId. Selects a configured cross-space source and applies its conditions to already linked rows before paging." } alias: "Id" }];
+}
+
+message CreateCrossSpaceRecordLinkRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false,\"oneOf\":[{\"required\":[\"relationId\"],\"not\":{\"required\":[\"view\"]}},{\"required\":[\"view\"],\"not\":{\"anyOf\":[{\"required\":[\"relationId\"]},{\"required\":[\"field\"]}]}}]}" };
+
+    optional string relationId = 1 [(aster.common.v1.member) = { alias: "Id" }];
+    optional string targetProjectId = 2 [(aster.common.v1.member) = { required: 1 description: "Project of the counterpart, regardless of relation direction." alias: "Id" }];
+    optional string targetRecordId = 3 [(aster.common.v1.member) = { required: 2 description: "Work item ID of the counterpart." alias: "WorkItemId" }];
+    CrossSpaceFieldLinkGuard field = 4;
+    CrossSpaceRelatedViewGuard view = 5;
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  BodyValue body = 3;
+}
+
+message DeleteCrossSpaceRecordLinkRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string linkId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  optional string fieldId = 4 [(aster.common.v1.member) = { parameter: { location: QUERY } alias: "Id" }];
+  optional int64 expectedConfigRevision = 5 [(aster.common.v1.member) = { parameter: { location: QUERY } alias: "Revision" }];
+  optional int64 expectedCrossSpaceFieldBindingsRevision = 6 [(aster.common.v1.member) = { parameter: { location: QUERY } alias: "CrossSpaceFieldBindingsRevision" }];
+}
+
+message ListCrossSpaceRelatedViewCreateOptionsRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string viewId = 3 [(aster.common.v1.member) = { parameter: { location: QUERY required: true } alias: "Id" }];
+  optional string sourceId = 4 [(aster.common.v1.member) = { parameter: { location: QUERY required: true } alias: "Id" }];
+  optional int64 limit = 5 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 6 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"maxLength\":1024}" }];
+}
+
+message ListCrossSpaceLinkCandidatesRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string relationId = 3 [(aster.common.v1.member) = { parameter: { location: QUERY } alias: "Id" }];
+  optional string viewId = 4 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Configured cross-space view in the anchor's effective detail form." } alias: "Id" }];
+  optional string sourceId = 5 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Required with viewId. Selects a configured cross-space source." } alias: "Id" }];
+  optional string search = 6 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"maxLength\":200}" }];
+  optional bool adjustable = 7 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Enable with viewId, sourceId and a nonblank search term. Include work items that can meet the source conditions through permitted field changes while remaining within both endpoint candidate scopes. The prospective values are used for the shared filter. This read never changes a work item. Use the same mode on subsequent requests." } rules: "{\"default\":false}" }];
+  optional int64 limit = 8 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 9 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "CrossSpacePageCursor" description: "Opaque nextCursor from the same relation, anchor, query and actor." } rules: "{\"maxLength\":1024}" }];
+}

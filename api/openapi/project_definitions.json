@@ -1,0 +1,691 @@
+{
+  "getProjectConfiguration": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Read the current published configuration",
+    "description": "Requires a member who administers the project or its space.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Configuration and current revision used for optimistic concurrency.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "publishProjectConfiguration": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Publish project content",
+    "description": "Requires a member who administers the project or its space.\nSupply the current revision. This operation changes project content: modules,\ntask templates, automation templates and numbering series. Work item types,\nfields, workflows and relationships belong to the project definition and are\npublished through the project definition draft.\nSupply modules in navigation order to replace the module configuration. An\nempty array clears the entries. Omit a section to preserve it.\nOmit recordNumberSeries to preserve the current series. Send an empty array to\nstop assigning new display codes. Existing codes are retained.\nPublished workflow definitions govern newly created records. Existing records\nuse the workflow pinned to their configuration revision.\nThis operation accepts a JSON body of up to 1 MiB.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "description": "The revision is stale or the requested changes conflict with stored data.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Published configuration with its new revision.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "listProjectConfigurationAudit": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "List configuration audit history for a project",
+    "description": "Requires a member identity and current project configuration administrator access.\nNewest-first summaries cover project creation, configuration and definition publication,\ndraft restoration, template operations, project membership, shared views and their charts,\nconfiguration bindings, and automation configuration. This history is available through this administrator API.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "A page of project configuration audit summaries."
+    }
+  },
+  "getProjectConfigurationAuditEvent": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Read projected detail for a project configuration audit event",
+    "description": "Requires a member identity and current project configuration administrator access. Details contain approved metadata for the event type. Shared view chart events expose chartId, ownerKind, ownerId and revision. An unavailable event returns project_configuration_audit_event_not_found when the caller can administer the project.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The audit summary and projected detail for an event in this project."
+    }
+  },
+  "listWorkItemTypeReuses": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "List a project's work item type reuse relationships",
+    "description": "Requires an administrator of the project or its space.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Reuse relationships, including pending, blocked and detached links.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "createWorkItemTypeReuse": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Reuse a type from a project or published custom template",
+    "description": "The target administrator must be allowed to read the source type and its\ndependencies. For different spaces, only a target space administrator\ncan create the request, and a source space administrator must approve it.\nSynchronization runs in the background and keeps imported definitions\nread-only while the link is active. Existing records stay on their\ncurrent workflow version until upgraded.\nTarget types referenced by copied library review elements are synchronized\nas read-only components of the same link. Other type dependencies require\nan explicit mapping and return work_item_type_reuse_requires_type_mapping.\n",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The reuse request was recorded. A target type ID becomes available after the first successful sync.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "approveWorkItemTypeReuse": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Approve an incoming cross-space type reuse request",
+    "description": "Requires a source space administrator.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The approved relationship is ready for background synchronization.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "detachWorkItemTypeReuse": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Permanently detach a type reuse relationship",
+    "description": "Requires an administrator of the target project or its space. Imported definitions and their IDs remain editable in the target project.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The detached relationship.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "listIncomingWorkItemTypeReuses": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "List pending cross-space type reuse requests from this space",
+    "description": "Requires an administrator of the source space.",
+    "responses": {
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Requests awaiting this space's approval.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "getProjectDefinitionDraft": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Read the editable business definitions for a project",
+    "description": "Requires a member who administers the project or its space. When no draft is\nsaved, returns revision 0 and a copy of the project's published definition.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "description": "Existing project fields conflict when converted into reusable definitions for the draft.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The saved draft or the initial configuration for the first save.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "saveProjectDefinitionDraft": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Save a project business definition draft",
+    "description": "Requires a member who administers the project or its space. Send the complete\ndefinition configuration with the draft revision and the published project\nconfiguration revision it is based on. The first save uses draft revision 0.\nA save changes the draft only. This operation accepts a JSON body of up to 1 MiB.\nActive reused definitions are read-only and changes to them are rejected.\nIf the base is stale, review the current published configuration and use its\nrevision as the base for the reconciled draft.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "description": "The published project configuration or definition draft revision changed. See stale_config_revision and stale_project_definition_draft.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The saved project definition draft.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "previewProjectDefinitionDraft": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Preview publishing a saved project definition draft",
+    "description": "Requires a member who administers the project or its space. Evaluates the exact\nsaved draft and base project configuration against current publication checks.\nReturns definition changes, active and archived work item counts for affected\ntypes, and any publication blockers. Counts exclude recycle bin entries and\ninclude affected types with zero work items in the current project. A deletion\nthat changes an affected count invalidates the preview hash. Work items retain\ntheir existing workflow pins on publication.\nA change of definition source can be blocked by links or field bindings that\nbelong to the existing source. Removing a type or workflow granted to an active\nproject-owned endpoint requires revoking the relation before publication.\nA publishable preview includes a hash that the same member can submit with the\npublication request. Preview is read-only. Cookie-authenticated requests\nrequire X-CSRF-Token.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "description": "The base project or saved draft revision changed, or the requested draft was already published.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Publication impact and validation result for the requested revisions.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "simulateProjectDefinitionDraft": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Simulate a workflow from a saved project definition draft",
+    "description": "Requires a member who administers the project or its space. Runs the selected\ndraft workflow against sample field values, participants, and up to 50 replay\nsteps, stopping at the first rejected step. Omitted people-binding keys use\nthe current project's active defaults.\nroleDefaultBindings and nodeAssigneeBindings override individual keys for roles\nand direct node defaults respectively. An empty array clears that key for\nthis simulation. The simulation is read-only. Live group permissions, cross-space\nprerequisites, and extension calls are evaluated when executing real commands.\nCookie-authenticated requests require X-CSRF-Token. The request limit is 1 MiB.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "description": "The base project or saved draft revision changed (stale_config_revision or stale_project_definition_draft).",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The workflow replay and the draft, base project, and role default revisions used.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "publishProjectDefinitionDraft": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Publish the saved definitions as a version owned by this project",
+    "description": "Requires a member who administers the project or its space. Validates the exact\nsaved draft and its base project configuration. Publication applies the\ndefinitions to the current project and creates an immutable version for it.\nExisting work items retain their pinned workflow definitions until explicitly\nmigrated. The space or template that supplied the starting definitions is\nindependent of the published project definition.\nReview element references resolve against this draft's library. A missing\nentry returns 400 review_element_referenced with the affected nodes and\nresources. The publication preview identifies each location.\nAn authorized retry with the same draft and base revisions returns the original\npublication. Publication updates the draft's base project revision and retains\nits draft revision. Project-owned definitions can declare cross-space fields.\nRevoke the active cross-space relation before removing the type or workflow\ngranted to a project-owned endpoint.\nIf supplied, previewHash confirms a publishable preview for the same member,\ndraft revision, base project revision, and current publication impact. A retry\ncarrying a hash must use the hash that the same member verified in the original\npublication. A template upgrade draft with recorded conflicts requires this\nconfirmation. Other drafts can publish using the two revisions.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "description": "The project or draft revision changed, the definitions conflict with stored data, or the supplied preview did not match (stale_project_definition_preview).",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Published project configuration with its new project-owned definition source.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "listProjectDefinitionReleases": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "List immutable project-owned definition releases",
+    "description": "Requires a member who administers the project or its space. Lists releases in descending revision order. Reuse nextBeforeRevision as beforeRevision to continue.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "A page of releases owned by this project.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "getProjectDefinitionRelease": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Read an exact project-owned definition release",
+    "description": "Requires a member who administers the project or its space. Returns publication metadata and the immutable business definition configuration.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "description": "The project is unavailable or it has no release at the requested revision (project_definition_release_not_found).",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The selected project definition release.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "compareProjectDefinitionReleases": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Compare two immutable definition releases in the project",
+    "description": "Requires a member who administers the project or its space. Returns changes from the first revision to the second. Comparing a revision to itself returns an empty change list. This operation is read-only.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "description": "The project is unavailable or one of the selected releases is missing (project_definition_release_not_found).",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Directional changes between the selected revisions.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "restoreProjectDefinitionDraft": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Copy an immutable definition release into a new draft revision",
+    "description": "Requires a member who administers the project or its space. Supply the current\ndraft revision and current project configuration revision to replace the draft\nwith the selected release. Use draft revision 0 when the project has no saved\ndraft. The new draft records its source release. Replacing a draft discards\nany staged template upgrade attached to it. The regular publication operation\nvalidates and applies this draft to the live project.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "description": "The project is unavailable or the source release is missing (project_definition_release_not_found).",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "409": {
+        "description": "The current project configuration or draft revision changed (stale_config_revision or stale_project_definition_draft).",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The editable draft created from the selected release.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  }
+}

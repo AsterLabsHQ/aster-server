@@ -2,13 +2,13 @@ package automation
 
 import (
 	"net/http"
-	"net/url"
 	"strconv"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 func (h *Handler) listAutomationRules(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
@@ -150,7 +150,7 @@ func (h *Handler) listAutomationRuns(ctx kratoshttp.Context, subject authz.Subje
 }
 
 func (h *Handler) previewAutomationCollection(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
-	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	query, err := routeauth.Query(ctx)
 	if err != nil {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
 	}

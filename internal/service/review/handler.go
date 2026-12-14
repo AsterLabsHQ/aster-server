@@ -4,7 +4,6 @@ package review
 import (
 	"encoding/json"
 	"errors"
-	"net/http"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
@@ -57,26 +56,25 @@ func (h *Handler) Routes(workItemsRead []string) []Route {
 			},
 		}
 	}
-	const nodePath = "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}"
 	return []Route{
 		wrap(routeauth.HTTPEntry{
-			Method:      http.MethodPost,
-			Path:        nodePath + "/review-elements:trim",
+			Method:      routeauth.TrimRecordReviewElementMethod,
+			Path:        routeauth.TrimRecordReviewElementPath,
 			Credentials: authz.MemberCredentials,
 		}, h.trimRecordReviewElement),
 		wrap(routeauth.HTTPEntry{
-			Method:      http.MethodPost,
-			Path:        nodePath + "/review-elements:add",
+			Method:      routeauth.AddRecordReviewElementMethod,
+			Path:        routeauth.AddRecordReviewElementPath,
 			Credentials: authz.MemberCredentials,
 		}, h.addRecordReviewElement),
 		wrap(routeauth.HTTPEntry{
-			Method:      http.MethodPost,
-			Path:        nodePath + "/review-issues",
+			Method:      routeauth.RaiseRecordReviewIssueMethod,
+			Path:        routeauth.RaiseRecordReviewIssuePath,
 			Credentials: authz.MemberCredentials,
 		}, h.raiseRecordReviewIssue),
 		wrap(routeauth.HTTPEntry{
-			Method:            http.MethodGet,
-			Path:              nodePath + "/review-issues",
+			Method:            routeauth.ListRecordReviewIssuesMethod,
+			Path:              routeauth.ListRecordReviewIssuesPath,
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{workItemsRead},
 		}, h.listRecordReviewIssues),

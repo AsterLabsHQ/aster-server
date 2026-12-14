@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -12,6 +11,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 func (h *Handler) listSpaceNotificationChannels(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
@@ -95,7 +95,7 @@ func (h *Handler) updateSpaceNotificationChannel(ctx kratoshttp.Context, subject
 
 func (h *Handler) deleteSpaceNotificationChannel(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
 	request := ctx.Request()
-	query, err := url.ParseQuery(request.URL.RawQuery)
+	query, err := routeauth.Query(ctx)
 	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current channel revision")
 	}

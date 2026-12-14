@@ -1,0 +1,344 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ones Project API",
+    "version": "0.2.0",
+    "description": "Credentials determine the caller's tenant and identity. Member operations use an\nactive tenant membership and the applicable project permissions. Human members\ncan authenticate with a browser session or a personal access token. Agent\nmembers authenticate with a read-only member access token issued by a tenant administrator.\nExisting and newly issued agent tokens can only perform approved reads within the\nmember's permissions, including project lists, record details, search and record queries.\nOther member bearer operations return 403 agent_token_read_only, including writes,\napprovals, administrative operations and batch actions. The HTTP method alone does\nnot determine whether an operation is read-only.\nFor cookie-authenticated mutations, send X-CSRF-Token from GET /open/v1/auth/session.\nApplication operations also require the current installation, a token scope, and\na project grant.\n"
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    },
+    {
+      "memberSessionCookie": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "System"
+    },
+    {
+      "name": "Member Identity"
+    },
+    {
+      "name": "Agent Administration"
+    },
+    {
+      "name": "Agent Runs"
+    },
+    {
+      "name": "Agent Runtime",
+      "description": "Use HTTPS on the organization Host with one runtime credential (D) and no cookies.\nThe server determines the credential epoch. No query parameters are accepted.\nPOST bodies are strict JSON objects up to 64 KiB. Responses use Cache-Control no-store.\nNeither D nor a run credential (R) authorizes a member operation.\n"
+    },
+    {
+      "name": "Applications"
+    },
+    {
+      "name": "Events"
+    },
+    {
+      "name": "Spaces"
+    },
+    {
+      "name": "Projects"
+    },
+    {
+      "name": "Configuration"
+    },
+    {
+      "name": "Templates"
+    },
+    {
+      "name": "Records"
+    },
+    {
+      "name": "Search"
+    },
+    {
+      "name": "Relations"
+    },
+    {
+      "name": "Automation"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "agentRunAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "HTTPS only. A short-lived R credential is valid only for POST on its own run's questions path. Do not send cookies or other credentials."
+      },
+      "agentRuntimeAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Organization-bound runtime credential (D). Never include this credential in a URL."
+      },
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Opaque member access token for a single human or agent membership. Agent tokens are limited to approved read operations."
+      },
+      "memberSessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-ones_session",
+        "description": "Same-origin HttpOnly session cookie. Plain-HTTP loopback development uses ones_session."
+      },
+      "accountSessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-ones_account_session",
+        "description": "Host-only account session used at the account center."
+      },
+      "signInBrowserCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-ones_sign_in",
+        "description": "Browser binding for one organization sign-in transaction."
+      },
+      "applicationClientSecret": {
+        "type": "http",
+        "scheme": "basic",
+        "description": "Installation client ID and current secret for token issuance."
+      },
+      "applicationOAuth": {
+        "type": "oauth2",
+        "flows": {
+          "clientCredentials": {
+            "tokenUrl": "/oauth/token",
+            "scopes": {
+              "projects:read": "List projects granted to the installation.",
+              "work_items:read": "Read a work item in a granted project.",
+              "work_items:write": "Create and edit ordinary work item data in a project with an editor grant.",
+              "events:read": "Pull the installation's authorized subscription events and checkpoints.",
+              "events:manage": "Manage the installation's subscriptions and webhook deliveries."
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "RequestId": {
+        "description": "Server-issued identifier for request correlation.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        }
+      }
+    },
+    "responses": {
+      "CrossSpaceNodeSyncDirection": {
+        "description": "Node grant and receiving rules as visible from the selected space",
+        "content": {
+          "application/json": {}
+        }
+      },
+      "CrossSpaceFlowDirection": {
+        "description": "Workflow grant and receiver rules as visible from the selected space",
+        "content": {
+          "application/json": {}
+        }
+      },
+      "CrossSpaceSyncDirection": {
+        "description": "Directional grant and receiver mapping as visible from the selected space",
+        "content": {
+          "application/json": {}
+        }
+      },
+      "CrossSpaceRelationTransition": {
+        "description": "Updated cross-space relation",
+        "content": {
+          "application/json": {}
+        }
+      },
+      "OrganizationDirectoryResult": {
+        "description": "The organization directory visible to the tenant administrator.",
+        "headers": {
+          "Cache-Control": {
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          },
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {}
+        }
+      },
+      "PermissionGroupSummaries": {
+        "description": "Permission group metadata available in the requested scope.",
+        "content": {
+          "application/json": {}
+        }
+      },
+      "PermissionGroupResult": {
+        "description": "Permission group metadata and roster for the authorized scope.",
+        "content": {
+          "application/json": {}
+        }
+      },
+      "BusinessLineDirectoryResult": {
+        "description": "The current space directory, including retired lines for resolving historical assignments.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {}
+        }
+      },
+      "BusinessLineNodeGrantsResult": {
+        "description": "The direct node grants and grant revision for this business line.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {}
+        }
+      },
+      "RecordQueryResult": {
+        "description": "Permission-projected work items and a cursor scoped to the caller and query.",
+        "content": {
+          "application/json": {}
+        }
+      },
+      "AutomationRuleResult": {
+        "description": "Immutable automation rule revision.",
+        "content": {
+          "application/json": {}
+        }
+      },
+      "ApplicationCredential": {
+        "description": "Installation metadata and one-time client credentials. Store the secret securely.",
+        "content": {
+          "application/json": {}
+        }
+      },
+      "OAuthError": {
+        "description": "OAuth token exchange error.",
+        "content": {
+          "application/json": {}
+        }
+      },
+      "RecordNodeIntentAccepted": {
+        "description": "The member's immutable submission receipt.",
+        "headers": {
+          "Cache-Control": {
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
+        "content": {
+          "application/json": {}
+        }
+      },
+      "RecordNodeFlowResult": {
+        "description": "Pinned node definition, active state and recent attempts.",
+        "content": {
+          "application/json": {}
+        }
+      },
+      "RecordResult": {
+        "description": "Current work item and its revision.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Record"
+            }
+          }
+        }
+      },
+      "WorkItemResult": {
+        "description": "Current visible work item and its scoped update revision.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {}
+        }
+      },
+      "RecordFormResult": {
+        "description": "Ordered field projection for the current caller and project configuration.",
+        "content": {
+          "application/json": {}
+        }
+      },
+      "Error": {
+        "description": "Request failed. The response body contains a machine-readable code.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "The bearer credential is required or invalid.",
+        "headers": {
+          "X-Request-ID": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "WWW-Authenticate": {
+            "schema": {
+              "type": "string",
+              "const": "Bearer"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "requestBodies": {
+      "CrossSpaceRelationTransition": {
+        "required": true,
+        "content": {
+          "application/json": {}
+        }
+      },
+      "ScopedWorkItemRevision": {
+        "required": true,
+        "content": {
+          "application/json": {}
+        }
+      },
+      "RecordRevision": {
+        "required": true,
+        "content": {
+          "application/json": {}
+        }
+      }
+    }
+  }
+}

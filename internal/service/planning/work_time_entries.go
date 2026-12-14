@@ -18,7 +18,7 @@ import (
 // MyWorkTimeRoute returns the personal work-time overview HTTP route declaration and handler.
 func (h *Handler) MyWorkTimeRoute() Route {
 	return Route{
-		Entry:   routeauth.HTTPEntry{Method: http.MethodGet, Path: "/open/v1/my-work/time-entries", Credentials: authz.MemberCredentials},
+		Entry:   routeauth.HTTPEntry{Method: routeauth.ListMyWorkTimeMethod, Path: routeauth.ListMyWorkTimePath, Credentials: authz.MemberCredentials},
 		Handler: h.myWorkTime,
 	}
 }
@@ -28,23 +28,23 @@ func (h *Handler) MyWorkTimeRoute() Route {
 func (h *Handler) WorkTimeEntryRoutes() []Route {
 	return []Route{
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodGet, Path: "/open/v1/projects/{projectId}/records/{recordId}/time-entries", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.ListWorkTimeEntriesMethod, Path: routeauth.ListWorkTimeEntriesPath, Credentials: authz.MemberCredentials},
 			Handler: h.listWorkTimeEntries,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodGet, Path: "/open/v1/projects/{projectId}/records/{recordId}/time-entries/summary", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.WorkTimeSummaryMethod, Path: routeauth.WorkTimeSummaryPath, Credentials: authz.MemberCredentials},
 			Handler: h.workTimeSummary,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodPost, Path: "/open/v1/projects/{projectId}/records/{recordId}/time-entries", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.CreateWorkTimeEntryMethod, Path: routeauth.CreateWorkTimeEntryPath, Credentials: authz.MemberCredentials},
 			Handler: h.createWorkTimeEntry,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodPut, Path: "/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.UpdateWorkTimeEntryMethod, Path: routeauth.UpdateWorkTimeEntryPath, Credentials: authz.MemberCredentials},
 			Handler: h.updateWorkTimeEntry,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodDelete, Path: "/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.VoidWorkTimeEntryMethod, Path: routeauth.VoidWorkTimeEntryPath, Credentials: authz.MemberCredentials},
 			Handler: h.voidWorkTimeEntry,
 		},
 	}
@@ -182,7 +182,7 @@ func (h *Handler) updateWorkTimeEntry(ctx kratoshttp.Context, subject authz.Subj
 }
 
 func (h *Handler) voidWorkTimeEntry(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
-	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	query, err := routeauth.Query(ctx)
 	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current work time entry revision", nil)
 	}
@@ -202,7 +202,7 @@ func (h *Handler) voidWorkTimeEntry(ctx kratoshttp.Context, subject authz.Subjec
 }
 
 func (h *Handler) readWorkTimeQuery(ctx kratoshttp.Context, accepted ...string) (url.Values, bool) {
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		_ = h.writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid work time query parameters", nil)
 		return nil, false

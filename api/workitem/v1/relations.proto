@@ -1,0 +1,175 @@
+syntax = "proto3";
+
+package aster.workitem.v1;
+
+import "api/common/v1/options.proto";
+import "api/workitem/v1/models.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/AsterLabsHQ/aster-server/api/workitem/v1;workitemv1";
+
+service RelationsAPI {
+  rpc ListRecordLinks(ListRecordLinksRequest) returns (RecordLinkPage) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/links" };
+    option (aster.common.v1.operation) = { id: "listRecordLinks" status: 200 };
+  }
+  rpc CreateRecordLinkFromView(CreateRecordLinkFromViewRequest) returns (Link) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/records/{recordId}/links" body: "body" };
+    option (aster.common.v1.operation) = { id: "createRecordLinkFromView" status: 201 };
+  }
+  rpc ReadRecordRelatedView(ReadRecordRelatedViewRequest) returns (RecordRelatedViewPage) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}" };
+    option (aster.common.v1.operation) = { id: "readRecordRelatedView" status: 200 };
+  }
+  rpc QueryRecordRelatedView(QueryRecordRelatedViewRequest) returns (QueryRecordRelatedViewReply) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}:query" body: "body" };
+    option (aster.common.v1.operation) = { id: "queryRecordRelatedView" status: 200 };
+  }
+  rpc LocalRelatedViewCreateOptions(LocalRelatedViewCreateOptionsRequest) returns (RecordLinkViewCreateOptions) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}/create-options" };
+    option (aster.common.v1.operation) = { id: "localRelatedViewCreateOptions" status: 200 };
+  }
+  rpc AttachRecordRelatedViewItems(AttachRecordRelatedViewItemsRequest) returns (RecordRelatedViewAttachments) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:attach" body: "body" };
+    option (aster.common.v1.operation) = { id: "attachRecordRelatedViewItems" status: 200 };
+  }
+  rpc PreviewRecordRelatedViewAttach(PreviewRecordRelatedViewAttachRequest) returns (RecordRelatedViewAttachPreview) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:preview-attach" body: "body" };
+    option (aster.common.v1.operation) = { id: "previewRecordRelatedViewAttach" status: 200 };
+  }
+  rpc ListRecordLinkCandidates(ListRecordLinkCandidatesRequest) returns (RecordLinkCandidatePage) {
+    option (google.api.http) = { get: "/open/v1/projects/{projectId}/records/{recordId}/link-candidates" };
+    option (aster.common.v1.operation) = { id: "listRecordLinkCandidates" status: 200 };
+  }
+  rpc CreateLink(CreateLinkRequest) returns (Link) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/links" body: "body" };
+    option (aster.common.v1.operation) = { id: "createLink" status: 201 };
+  }
+  rpc ReplaceLink(ReplaceLinkRequest) returns (Link) {
+    option (google.api.http) = { post: "/open/v1/projects/{projectId}/links/{relationId}:replace" body: "body" };
+    option (aster.common.v1.operation) = { id: "replaceLink" status: 200 };
+  }
+  rpc DeleteLink(DeleteLinkRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = { delete: "/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}" };
+    option (aster.common.v1.operation) = { id: "deleteLink" status: 204 };
+  }
+}
+
+message ListRecordLinksRequest {
+  enum DirectionKind {
+    DIRECTION_UNSPECIFIED = 0;
+    DIRECTION_BOTH = 1 [(aster.common.v1.spelling) = "both"];
+    DIRECTION_OUTBOUND = 2 [(aster.common.v1.spelling) = "outbound"];
+    DIRECTION_INBOUND = 3 [(aster.common.v1.spelling) = "inbound"];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional DirectionKind direction = 3 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"default\":\"both\"}" }];
+  optional string relationId = 4 [(aster.common.v1.member) = { parameter: { location: QUERY } alias: "Id" }];
+  optional string viewId = 5 [(aster.common.v1.member) = { parameter: { location: QUERY description: "A related view in the published detail form. Supply sourceId as well and omit the direct relation and direction." } alias: "Id" }];
+  optional string sourceId = 6 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Required with viewId. The selected ordinary source supplies its own relation and direction." } alias: "Id" }];
+  optional int64 limit = 7 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 8 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Opaque cursor bound to the current actor, record, direction, relation filter, detail form view when used, and project configuration revision." } rules: "{\"maxLength\":2048}" }];
+}
+
+message CreateRecordLinkFromViewRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    optional string viewId = 1 [(aster.common.v1.member) = { required: 1 alias: "Id" }];
+    optional string sourceId = 2 [(aster.common.v1.member) = { required: 2 alias: "Id" }];
+    optional string recordId = 3 [(aster.common.v1.member) = { required: 3 alias: "WorkItemId" }];
+    optional int64 expectedConfigRevision = 4 [(aster.common.v1.member) = { required: 4 rules: "{\"format\":\"int64\",\"minimum\":1}" }];
+    optional string expectedFormId = 5 [(aster.common.v1.member) = { required: 5 alias: "Id" }];
+    optional string expectedAnchorRevision = 6 [(aster.common.v1.member) = { required: 6 alias: "WorkItemRevision" }];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  BodyValue body = 3;
+}
+
+message ReadRecordRelatedViewRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string viewId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  optional int64 limit = 4 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 5 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Opaque cursor bound to the actor, anchor, view and current authorized source revisions." } rules: "{\"maxLength\":2048}" }];
+}
+
+message QueryRecordRelatedViewRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string viewId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  RecordRelatedViewQuery body = 4;
+}
+
+message QueryRecordRelatedViewReply {
+  option (aster.common.v1.model) = { layout: ONE_OF };
+
+  oneof variant {
+    QueriedRecordRelatedViewPage queriedRecordRelatedViewPage = 1;
+    RecordRelatedTreeViewPage recordRelatedTreeViewPage = 2;
+  }
+}
+
+message LocalRelatedViewCreateOptionsRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string viewId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  optional string viewSourceId = 4 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+}
+
+message AttachRecordRelatedViewItemsRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string viewId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  optional string viewSourceId = 4 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  RecordRelatedViewAttachInput body = 5;
+}
+
+message PreviewRecordRelatedViewAttachRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { implicit_object: true rules: "{\"allOf\":[{\"not\":{\"required\":[\"previewHash\"]}}]}" };
+
+    RecordRelatedViewAttachInput recordRelatedViewAttachInput = 1 [(aster.common.v1.member) = { all_of: 1 }];
+  }
+
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string viewId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  optional string viewSourceId = 4 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  BodyValue body = 5;
+}
+
+message ListRecordLinkCandidatesRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string recordId = 2 [(aster.common.v1.member) = { parameter: { location: PATH reference: "RecordId" path_item: true required: true } alias: "WorkItemId" }];
+  optional string viewId = 3 [(aster.common.v1.member) = { parameter: { location: QUERY required: true } alias: "Id" }];
+  optional string sourceId = 4 [(aster.common.v1.member) = { parameter: { location: QUERY required: true } alias: "Id" }];
+  optional string search = 5 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Case-insensitive work item name search." } rules: "{\"maxLength\":200}" }];
+  optional bool adjustable = 6 [(aster.common.v1.member) = { parameter: { location: QUERY description: "With a nonblank search term, include work items that can meet the source conditions through permitted field changes. The prospective values are also used to evaluate the shared filter. This read never changes a work item." } rules: "{\"default\":false}" }];
+  optional int64 limit = 7 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 8 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Opaque cursor bound to the actor, project configuration, effective detail form and source, anchor revision, shared settings, search term and adjustable mode." } rules: "{\"maxLength\":4096}" }];
+}
+
+message CreateLinkRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  Link body = 2;
+}
+
+message ReplaceLinkRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  optional string idempotencyKey = 3 [json_name = "Idempotency-Key", (aster.common.v1.member) = { parameter: { location: HEADER description: "Optional retry key scoped to the member or installation, project and operation. Matching retries authorize and return the original replacement result. Query current links to read subsequent changes." } alias: "Id" }];
+  ReplaceLink body = 4;
+}
+
+message DeleteLinkRequest {
+  optional string projectId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "ProjectId" path_item: true required: true } alias: "Id" }];
+  optional string relationId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  optional string sourceId = 3 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+  optional string targetId = 4 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "WorkItemId" }];
+}

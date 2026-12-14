@@ -4,7 +4,6 @@ package automation
 import (
 	"context"
 	"errors"
-	"net/http"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
@@ -70,23 +69,23 @@ func (h *Handler) memberRoute(method, path string, handler func(kratoshttp.Conte
 
 func (h *Handler) CatalogRoutes() []Route {
 	return []Route{
-		h.memberRoute(http.MethodGet, "/open/v1/projects/{projectId}/automation-templates", h.listProjectAutomationTemplates),
-		h.memberRoute(http.MethodGet, "/open/v1/projects/{projectId}/automation-executors", h.listProjectAutomationExecutors),
-		h.memberRoute(http.MethodPost, "/open/v1/projects/{projectId}/automation-templates/{presetId}:activate", h.activateProjectAutomationTemplate),
-		h.memberRoute(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules", h.listAutomationRules),
+		h.memberRoute(routeauth.ListProjectAutomationTemplatesMethod, routeauth.ListProjectAutomationTemplatesPath, h.listProjectAutomationTemplates),
+		h.memberRoute(routeauth.ListProjectAutomationExecutorsMethod, routeauth.ListProjectAutomationExecutorsPath, h.listProjectAutomationExecutors),
+		h.memberRoute(routeauth.ActivateProjectAutomationTemplateMethod, routeauth.ActivateProjectAutomationTemplatePath, h.activateProjectAutomationTemplate),
+		h.memberRoute(routeauth.ListAutomationRulesMethod, routeauth.ListAutomationRulesPath, h.listAutomationRules),
 	}
 }
 
 func (h *Handler) RuleRoutes() []Route {
 	return []Route{
-		h.memberRoute(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}", h.getAutomationRule),
-		h.memberRoute(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}/revisions/{revision}", h.getAutomationRuleRevision),
-		h.memberRoute(http.MethodPut, "/open/v1/projects/{projectId}/automation-rules/{ruleId}", h.putAutomationRule),
-		h.memberRoute(http.MethodDelete, "/open/v1/projects/{projectId}/automation-rules/{ruleId}", h.deleteAutomationRule),
-		h.memberRoute(http.MethodPost, "/open/v1/projects/{projectId}/automation-rules/{ruleId}:pause", h.pauseAutomationRule),
-		h.memberRoute(http.MethodPost, "/open/v1/projects/{projectId}/automation-rules/{ruleId}:preview", h.previewAutomationRule),
-		h.memberRoute(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}/runs", h.listAutomationRuns),
-		h.memberRoute(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}/collection-preview", h.previewAutomationCollection),
-		h.memberRoute(http.MethodGet, "/open/v1/projects/{projectId}/automation-rules/{ruleId}/collection-batches", h.listAutomationCollectionBatches),
+		h.memberRoute(routeauth.GetAutomationRuleMethod, routeauth.GetAutomationRulePath, h.getAutomationRule),
+		h.memberRoute(routeauth.GetAutomationRuleRevisionMethod, routeauth.GetAutomationRuleRevisionPath, h.getAutomationRuleRevision),
+		h.memberRoute(routeauth.PutAutomationRuleMethod, routeauth.PutAutomationRulePath, h.putAutomationRule),
+		h.memberRoute(routeauth.DeleteAutomationRuleMethod, routeauth.DeleteAutomationRulePath, h.deleteAutomationRule),
+		h.memberRoute(routeauth.PauseAutomationRuleMethod, routeauth.PauseAutomationRulePath, h.pauseAutomationRule),
+		h.memberRoute(routeauth.PreviewAutomationRuleMethod, routeauth.PreviewAutomationRulePath, h.previewAutomationRule),
+		h.memberRoute(routeauth.ListAutomationRunsMethod, routeauth.ListAutomationRunsPath, h.listAutomationRuns),
+		h.memberRoute(routeauth.PreviewAutomationCollectionMethod, routeauth.PreviewAutomationCollectionPath, h.previewAutomationCollection),
+		h.memberRoute(routeauth.ListAutomationCollectionBatchesMethod, routeauth.ListAutomationCollectionBatchesPath, h.listAutomationCollectionBatches),
 	}
 }

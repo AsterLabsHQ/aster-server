@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -12,6 +11,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 func (h *Handler) SpaceAccessPolicy(ctx kratoshttp.Context, actor definitionbiz.Actor) error {
@@ -75,7 +75,7 @@ func (h *Handler) SpaceAccessRequestDetail(ctx kratoshttp.Context, actor definit
 
 func (h *Handler) readSpaceAccessRequestQuery(ctx kratoshttp.Context) (definitionbiz.SpaceAccessRequestQuery, bool) {
 	var query definitionbiz.SpaceAccessRequestQuery
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid access request parameters")
 		return query, false

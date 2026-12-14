@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"net/url"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
@@ -24,7 +25,8 @@ func TestRunPageParams(t *testing.T) {
 		{"limit=1&limit=2", 0, "invalid_query"},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
-			_, limit, err := runPageParams(tc.raw, "after")
+			parsed, parseErr := url.ParseQuery(tc.raw)
+			_, limit, err := runPageParams(parsed, parseErr, "after")
 			if tc.code == "" {
 				if err != nil || limit != tc.limit {
 					t.Fatalf("got limit %d, error %v", limit, err)

@@ -1,0 +1,391 @@
+syntax = "proto3";
+
+package aster.project.v1;
+
+import "api/common/v1/models.proto";
+import "api/common/v1/options.proto";
+import "api/project/v1/models.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/AsterLabsHQ/aster-server/api/project/v1;projectv1";
+
+service SpacesAPI {
+  rpc ListSpaces(ListSpacesRequest) returns (ListSpacesReply) {
+    option (google.api.http) = { get: "/open/v1/spaces" };
+    option (aster.common.v1.operation) = { id: "listSpaces" status: 200 };
+  }
+  rpc CreateSpace(CreateSpaceRequest) returns (Space) {
+    option (google.api.http) = { post: "/open/v1/spaces" body: "body" };
+    option (aster.common.v1.operation) = { id: "createSpace" status: 201 };
+  }
+  rpc GetSpaceLifecycle(GetSpaceLifecycleRequest) returns (SpaceRecycleBinEntry) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/lifecycle" };
+    option (aster.common.v1.operation) = { id: "getSpaceLifecycle" status: 200 };
+  }
+  rpc RecycleSpace(RecycleSpaceRequest) returns (SpaceRecycleBinEntry) {
+    option (google.api.http) = { post: "/open/v1/spaces/{spaceId}:recycle" body: "body" };
+    option (aster.common.v1.operation) = { id: "recycleSpace" status: 200 };
+  }
+  rpc ListSpaceRecycleBin(ListSpaceRecycleBinRequest) returns (SpaceRecycleBinPage) {
+    option (google.api.http) = { get: "/open/v1/spaces/recycle-bin" };
+    option (aster.common.v1.operation) = { id: "listSpaceRecycleBin" status: 200 };
+  }
+  rpc RestoreSpaceFromRecycleBin(RestoreSpaceFromRecycleBinRequest) returns (SpaceRecycleBinEntry) {
+    option (google.api.http) = { post: "/open/v1/spaces/recycle-bin/{spaceId}:restore" body: "body" };
+    option (aster.common.v1.operation) = { id: "restoreSpaceFromRecycleBin" status: 200 };
+  }
+  rpc GetSpaceSettings(GetSpaceSettingsRequest) returns (SpaceSettings) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/settings" };
+    option (aster.common.v1.operation) = { id: "getSpaceSettings" status: 200 };
+  }
+  rpc UpdateSpaceSettings(UpdateSpaceSettingsRequest) returns (SpaceSettings) {
+    option (google.api.http) = { put: "/open/v1/spaces/{spaceId}/settings" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateSpaceSettings" status: 200 };
+  }
+  rpc ListSpacePermissionGroups(ListSpacePermissionGroupsRequest) returns (aster.common.v1.PermissionGroupSummariesPayload) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/permission-groups" };
+    option (aster.common.v1.operation) = { id: "listSpacePermissionGroups" status: 200 response_component: "PermissionGroupSummaries" };
+  }
+  rpc SearchSpacePermissionGroupDepartments(SearchSpacePermissionGroupDepartmentsRequest) returns (SearchSpacePermissionGroupDepartmentsReply) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/user-group-departments" };
+    option (aster.common.v1.operation) = { id: "searchSpacePermissionGroupDepartments" status: 200 };
+  }
+  rpc ListSpacePermissionGroupUsage(ListSpacePermissionGroupUsageRequest) returns (PermissionGroupUsagePage) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/permission-groups/{groupId}/usage" };
+    option (aster.common.v1.operation) = { id: "listSpacePermissionGroupUsage" status: 200 };
+  }
+  rpc ListSpacePermissionGroupHistoricalUsage(ListSpacePermissionGroupHistoricalUsageRequest) returns (PermissionGroupHistoricalUsagePage) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/permission-groups/{groupId}/historical-usage" };
+    option (aster.common.v1.operation) = { id: "listSpacePermissionGroupHistoricalUsage" status: 200 };
+  }
+  rpc GetSpaceAccessPolicy(GetSpaceAccessPolicyRequest) returns (SpaceAccessPolicy) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/access-policy" };
+    option (aster.common.v1.operation) = { id: "getSpaceAccessPolicy" status: 200 };
+  }
+  rpc ReplaceSpaceAccessPolicy(ReplaceSpaceAccessPolicyRequest) returns (SpaceAccessPolicy) {
+    option (google.api.http) = { put: "/open/v1/spaces/{spaceId}/access-policy" body: "body" };
+    option (aster.common.v1.operation) = { id: "replaceSpaceAccessPolicy" status: 200 };
+  }
+  rpc ListSpaceAccessRequests(ListSpaceAccessRequestsRequest) returns (SpaceAccessRequestPage) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/access-requests" };
+    option (aster.common.v1.operation) = { id: "listSpaceAccessRequests" status: 200 };
+  }
+  rpc SubmitSpaceAccessRequest(SubmitSpaceAccessRequestRequest) returns (SpaceAccessRequest) {
+    option (google.api.http) = { post: "/open/v1/spaces/{spaceId}/access-requests" body: "body" };
+    option (aster.common.v1.operation) = { id: "submitSpaceAccessRequest" status: 201 };
+  }
+  rpc GetSpaceAccessRequestDetail(GetSpaceAccessRequestDetailRequest) returns (SpaceAccessRequest) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/access-requests/{requestId}" };
+    option (aster.common.v1.operation) = { id: "getSpaceAccessRequestDetail" status: 200 };
+  }
+  rpc DecideSpaceAccessRequest(DecideSpaceAccessRequestRequest) returns (SpaceAccessRequest) {
+    option (google.api.http) = { post: "/open/v1/spaces/{spaceId}/access-requests/{requestId}:decide" body: "body" };
+    option (aster.common.v1.operation) = { id: "decideSpaceAccessRequest" status: 200 };
+  }
+  rpc GetSpaceDepartmentGrants(GetSpaceDepartmentGrantsRequest) returns (SpaceDepartmentGrants) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/system-user-group-departments" };
+    option (aster.common.v1.operation) = { id: "getSpaceDepartmentGrants" status: 200 };
+  }
+  rpc ReplaceSpaceDepartmentGrants(ReplaceSpaceDepartmentGrantsRequest) returns (SpaceDepartmentGrants) {
+    option (google.api.http) = { put: "/open/v1/spaces/{spaceId}/system-user-group-departments" body: "body" };
+    option (aster.common.v1.operation) = { id: "replaceSpaceDepartmentGrants" status: 200 };
+  }
+  rpc ListSpaceUserGroups(ListSpaceUserGroupsRequest) returns (SpaceUserGroupDirectory) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/user-groups" };
+    option (aster.common.v1.operation) = { id: "listSpaceUserGroups" status: 200 };
+  }
+  rpc CreateSpaceUserGroup(CreateSpaceUserGroupRequest) returns (aster.common.v1.TenantPermissionGroup) {
+    option (google.api.http) = { post: "/open/v1/spaces/{spaceId}/user-groups" body: "body" };
+    option (aster.common.v1.operation) = { id: "createSpaceUserGroup" status: 201 response_component: "PermissionGroupResult" };
+  }
+  rpc GetSpaceUserGroup(GetSpaceUserGroupRequest) returns (aster.common.v1.TenantPermissionGroup) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/user-groups/{groupId}" };
+    option (aster.common.v1.operation) = { id: "getSpaceUserGroup" status: 200 response_component: "PermissionGroupResult" };
+  }
+  rpc UpdateSpaceUserGroup(UpdateSpaceUserGroupRequest) returns (aster.common.v1.TenantPermissionGroup) {
+    option (google.api.http) = { put: "/open/v1/spaces/{spaceId}/user-groups/{groupId}" body: "body" };
+    option (aster.common.v1.operation) = { id: "updateSpaceUserGroup" status: 200 response_component: "PermissionGroupResult" };
+  }
+  rpc GetSpaceBusinessLines(GetSpaceBusinessLinesRequest) returns (BusinessLineDirectory) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/business-lines" };
+    option (aster.common.v1.operation) = { id: "getSpaceBusinessLines" status: 200 response_component: "BusinessLineDirectoryResult" };
+  }
+  rpc ReplaceSpaceBusinessLines(ReplaceSpaceBusinessLinesRequest) returns (BusinessLineDirectory) {
+    option (google.api.http) = { put: "/open/v1/spaces/{spaceId}/business-lines" body: "body" };
+    option (aster.common.v1.operation) = { id: "replaceSpaceBusinessLines" status: 200 response_component: "BusinessLineDirectoryResult" };
+  }
+  rpc GetSpaceBusinessLineNodeGrants(GetSpaceBusinessLineNodeGrantsRequest) returns (BusinessLineNodeGrants) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/business-lines/{businessLineId}/node-grants" };
+    option (aster.common.v1.operation) = { id: "getSpaceBusinessLineNodeGrants" status: 200 response_component: "BusinessLineNodeGrantsResult" };
+  }
+  rpc ReplaceSpaceBusinessLineNodeGrants(ReplaceSpaceBusinessLineNodeGrantsRequest) returns (BusinessLineNodeGrants) {
+    option (google.api.http) = { put: "/open/v1/spaces/{spaceId}/business-lines/{businessLineId}/node-grants" body: "body" };
+    option (aster.common.v1.operation) = { id: "replaceSpaceBusinessLineNodeGrants" status: 200 response_component: "BusinessLineNodeGrantsResult" };
+  }
+  rpc ListSpaceMembers(ListSpaceMembersRequest) returns (ListSpaceMembersReply) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/members" };
+    option (aster.common.v1.operation) = { id: "listSpaceMembers" status: 200 };
+  }
+  rpc ListSpaceMemberCandidates(ListSpaceMemberCandidatesRequest) returns (ListSpaceMemberCandidatesReply) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/member-candidates" };
+    option (aster.common.v1.operation) = { id: "listSpaceMemberCandidates" status: 200 };
+  }
+  rpc SetSpaceMember(SetSpaceMemberRequest) returns (SpaceMember) {
+    option (google.api.http) = { put: "/open/v1/spaces/{spaceId}/members/{memberId}" body: "body" };
+    option (aster.common.v1.operation) = { id: "setSpaceMember" status: 200 };
+  }
+  rpc RemoveSpaceMember(RemoveSpaceMemberRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = { delete: "/open/v1/spaces/{spaceId}/members/{memberId}" };
+    option (aster.common.v1.operation) = { id: "removeSpaceMember" status: 204 };
+  }
+  rpc ListSpaceAudit(ListSpaceAuditRequest) returns (SpaceAuditPage) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/audit" };
+    option (aster.common.v1.operation) = { id: "listSpaceAudit" status: 200 };
+  }
+  rpc GetSpaceAuditEvent(GetSpaceAuditEventRequest) returns (SpaceAuditDetail) {
+    option (google.api.http) = { get: "/open/v1/spaces/{spaceId}/audit/{eventId}" };
+    option (aster.common.v1.operation) = { id: "getSpaceAuditEvent" status: 200 };
+  }
+}
+
+message ListSpacesRequest {}
+
+message ListSpacesReply {
+  repeated Space items = 1 [(aster.common.v1.member) = { required: 1 }];
+}
+
+message CreateSpaceRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    optional string name = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"minLength\":1,\"maxLength\":120}" }];
+  }
+
+  BodyValue body = 1;
+}
+
+message GetSpaceLifecycleRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+}
+
+message RecycleSpaceRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  RecycleSpaceInput body = 2;
+}
+
+message ListSpaceRecycleBinRequest {
+  optional int64 limit = 1 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"minimum\":1,\"maximum\":100}" }];
+  optional string cursor = 2 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"maxLength\":512}" }];
+}
+
+message RestoreSpaceFromRecycleBinRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    message RevisionValue {
+      option (aster.common.v1.model) = { implicit_object: true };
+
+      aster.common.v1.Revision revision = 1 [(aster.common.v1.member) = { all_of: 1 }];
+    }
+
+    RevisionValue revision = 1 [(aster.common.v1.member) = { required: 1 description: "Lifecycle revision from the space recycle bin entry." }];
+  }
+
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  BodyValue body = 2;
+}
+
+message GetSpaceSettingsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+}
+
+message UpdateSpaceSettingsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  UpdateSpaceSettings body = 2;
+}
+
+message ListSpacePermissionGroupsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+}
+
+message SearchSpacePermissionGroupDepartmentsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string name = 2 [(aster.common.v1.member) = { parameter: { location: QUERY required: true } rules: "{\"minLength\":1,\"maxLength\":120}" }];
+}
+
+message SearchSpacePermissionGroupDepartmentsReply {
+  repeated OrganizationDepartmentOption items = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"maxItems\":1000}" }];
+}
+
+message ListSpacePermissionGroupUsageRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string groupId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  optional PermissionGroupUsageSourceKind sourceKind = 3 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Omit to scan both source kinds." } }];
+  optional int64 limit = 4 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Maximum authorized source versions scanned on this page." } rules: "{\"minimum\":1,\"maximum\":50,\"default\":20}" }];
+  optional string cursor = 5 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Opaque nextCursor for the same caller, space, group and sourceKind filter." } rules: "{\"minLength\":1,\"maxLength\":512}" }];
+}
+
+message ListSpacePermissionGroupHistoricalUsageRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string groupId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  optional string projectId = 3 [(aster.common.v1.member) = { parameter: { location: QUERY required: true description: "Exact project in the requested space." } alias: "Id" }];
+  optional int64 limit = 4 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"minimum\":1,\"maximum\":100,\"default\":20}" }];
+  optional bool includeAudit = 5 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Use true to include read permissions from private field-change history. Accepted values are true and false." } rules: "{\"default\":false}" }];
+  optional string cursor = 6 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Opaque nextCursor for the same caller, space, group, project and includeAudit setting." } rules: "{\"minLength\":1,\"maxLength\":2048}" }];
+}
+
+message GetSpaceAccessPolicyRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+}
+
+message ReplaceSpaceAccessPolicyRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  ReplaceSpaceAccessPolicy body = 2;
+}
+
+message ListSpaceAccessRequestsRequest {
+  enum ViewKind {
+    VIEW_UNSPECIFIED = 0;
+    VIEW_MINE = 1 [(aster.common.v1.spelling) = "mine"];
+    VIEW_REVIEW = 2 [(aster.common.v1.spelling) = "review"];
+  }
+
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional int64 limit = 2 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional ViewKind view = 3 [(aster.common.v1.member) = { parameter: { location: QUERY } rules: "{\"default\":\"mine\"}" }];
+  SpaceAccessRequestStatus status = 4 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Filter by status. Defaults to all statuses in mine and pending in review." } }];
+  optional string cursor = 5 [(aster.common.v1.member) = { parameter: { location: QUERY description: "Opaque nextCursor for the same space, viewer and filters." } rules: "{\"minLength\":1,\"maxLength\":512}" }];
+}
+
+message SubmitSpaceAccessRequestRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string idempotencyKey = 2 [json_name = "Idempotency-Key", (aster.common.v1.member) = { parameter: { location: HEADER required: true } alias: "Id" }];
+  SubmitSpaceAccessRequest body = 3;
+}
+
+message GetSpaceAccessRequestDetailRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string requestId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+}
+
+message DecideSpaceAccessRequestRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string requestId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  DecideSpaceAccessRequest body = 3;
+}
+
+message GetSpaceDepartmentGrantsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+}
+
+message ReplaceSpaceDepartmentGrantsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  SpaceDepartmentGrants body = 2;
+}
+
+message ListSpaceUserGroupsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+}
+
+message CreateSpaceUserGroupRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    optional string name = 1 [(aster.common.v1.member) = { required: 1 rules: "{\"minLength\":1,\"maxLength\":120}" }];
+    aster.common.v1.PermissionGroupMemberIds memberIds = 2;
+    aster.common.v1.PermissionGroupDepartmentIds departmentIds = 3;
+  }
+
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  BodyValue body = 2;
+}
+
+message GetSpaceUserGroupRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string groupId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+}
+
+message UpdateSpaceUserGroupRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    optional int64 revision = 1 [(aster.common.v1.member) = { required: 1 alias: "Revision" }];
+    optional string name = 2 [(aster.common.v1.member) = { required: 2 rules: "{\"minLength\":1,\"maxLength\":120}" }];
+    optional bool active = 3 [(aster.common.v1.member) = { required: 3 }];
+    aster.common.v1.PermissionGroupMemberIds memberIds = 4 [(aster.common.v1.member) = { required: 4 }];
+    aster.common.v1.PermissionGroupDepartmentIds departmentIds = 5;
+  }
+
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string groupId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  BodyValue body = 3;
+}
+
+message GetSpaceBusinessLinesRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+}
+
+message ReplaceSpaceBusinessLinesRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  ReplaceBusinessLineDirectory body = 2;
+}
+
+message GetSpaceBusinessLineNodeGrantsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string businessLineId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+}
+
+message ReplaceSpaceBusinessLineNodeGrantsRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string businessLineId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  ReplaceBusinessLineNodeGrants body = 3;
+}
+
+message ListSpaceMembersRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListSpaceMembersReply {
+  repeated SpaceMember items = 1 [(aster.common.v1.member) = { required: 1 }];
+}
+
+message ListSpaceMemberCandidatesRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+}
+
+message ListSpaceMemberCandidatesReply {
+  repeated aster.common.v1.Member items = 1 [(aster.common.v1.member) = { required: 1 }];
+}
+
+message SetSpaceMemberRequest {
+  message BodyValue {
+    option (aster.common.v1.model) = { rules: "{\"additionalProperties\":false}" };
+
+    SpaceRole role = 1 [(aster.common.v1.member) = { required: 1 }];
+  }
+
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string memberId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+  BodyValue body = 3;
+}
+
+message RemoveSpaceMemberRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string memberId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+}
+
+message ListSpaceAuditRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional int64 limit = 2 [(aster.common.v1.member) = { parameter: { location: QUERY reference: "RecordPageLimit" path_item: true } rules: "{\"minimum\":1,\"maximum\":100,\"default\":50}" }];
+  optional string cursor = 3 [(aster.common.v1.member) = { parameter: { location: QUERY path_item: true description: "Opaque nextCursor for the same space and filters." } rules: "{\"minLength\":1,\"maxLength\":512}" }];
+  optional string eventType = 4 [(aster.common.v1.member) = { parameter: { location: QUERY path_item: true description: "Exact event type, such as space.settings_updated." } alias: "Id" }];
+  optional string actorMemberId = 5 [(aster.common.v1.member) = { parameter: { location: QUERY path_item: true description: "Exact local member actor. Cross-space copies and system events are excluded by this filter." } alias: "Id" }];
+  optional string from = 6 [(aster.common.v1.member) = { parameter: { location: QUERY path_item: true description: "Inclusive lower timestamp bound." } alias: "SpaceAuditTimestamp" }];
+  optional string to = 7 [(aster.common.v1.member) = { parameter: { location: QUERY path_item: true description: "Exclusive upper timestamp bound. When both bounds are present, it must be later than from." } alias: "SpaceAuditTimestamp" }];
+}
+
+message GetSpaceAuditEventRequest {
+  optional string spaceId = 1 [(aster.common.v1.member) = { parameter: { location: PATH reference: "SpaceId" path_item: true required: true } alias: "Id" }];
+  optional string eventId = 2 [(aster.common.v1.member) = { parameter: { location: PATH path_item: true required: true } alias: "Id" }];
+}

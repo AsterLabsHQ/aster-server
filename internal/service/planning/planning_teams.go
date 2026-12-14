@@ -19,26 +19,26 @@ import (
 func (h *Handler) PlanningTeamRoutes() []Route {
 	return []Route{
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodGet, Path: "/open/v1/planning-teams", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.ListPlanningTeamsMethod, Path: routeauth.ListPlanningTeamsPath, Credentials: authz.MemberCredentials},
 			Handler: h.listPlanningTeams,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodPost, Path: "/open/v1/planning-teams", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.CreatePlanningTeamMethod, Path: routeauth.CreatePlanningTeamPath, Credentials: authz.MemberCredentials},
 			Handler: h.createPlanningTeam,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodGet, Path: "/open/v1/planning-teams/{teamId}", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.GetPlanningTeamMethod, Path: routeauth.GetPlanningTeamPath, Credentials: authz.MemberCredentials},
 			Handler: h.getPlanningTeam,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodPut, Path: "/open/v1/planning-teams/{teamId}", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.UpdatePlanningTeamMethod, Path: routeauth.UpdatePlanningTeamPath, Credentials: authz.MemberCredentials},
 			Handler: h.updatePlanningTeam,
 		},
 	}
 }
 
 func (h *Handler) listPlanningTeams(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
-	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	query, err := routeauth.Query(ctx)
 	spaceID := query.Get("spaceId")
 	if err != nil || len(query) > 1 || (len(query) == 1 && (len(query["spaceId"]) != 1 || !planningIdentifierPattern.MatchString(spaceID))) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_query", "supply at most one valid spaceId", nil)

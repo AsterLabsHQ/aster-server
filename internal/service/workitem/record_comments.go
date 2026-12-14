@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -14,6 +13,7 @@ import (
 
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 // A decoded character can take up to six bytes in escaped JSON.
@@ -112,7 +112,7 @@ func (h *Handler) DeleteRecordComment(ctx kratoshttp.Context, actor workitembiz.
 	if !ok {
 		return nil
 	}
-	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	query, err := routeauth.Query(ctx)
 	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current comment revision")
 	}

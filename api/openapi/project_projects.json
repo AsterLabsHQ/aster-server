@@ -1,0 +1,435 @@
+{
+  "listProjects": {
+    "tags": [
+      "Projects"
+    ],
+    "summary": "List projects visible to the authenticated caller",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "projects:read"
+        ]
+      }
+    ],
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Projects accessible to the member or granted to the installation.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "createProject": {
+    "tags": [
+      "Projects"
+    ],
+    "summary": "Create a project from a template or an empty definition",
+    "description": "For a space-scoped template, supply its home space and optionally the exact template revision. Instantiating the template requires access to every copied definition and selected section; restricted content returns project_template_full_use_forbidden. The project receives its own copy of that version's definitions. Later template revisions do not change the project. Supply previewHash to confirm an earlier preview against the current authorized plan. Nonempty groupMappings or crossProjectDateRuleBindings require that confirmation. Date rule bindings provide defaults for future work items. An idempotent replay of an already created project does not revalidate the preview.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The new project or the previously created project when a retry has the same parameters and current project access. The original creator receives the project administrator role.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "deleteProject": {
+    "tags": [
+      "Projects"
+    ],
+    "summary": "Move a project to the recycle bin",
+    "description": "Requires current project administrator or home-space administrator permissions. Work items, configuration versions, memberships, and event history are retained.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "description": "The lifecycle revision is stale or active cross-project dependencies prevent deletion.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The project in the recycle bin, with the new lifecycle revision."
+    }
+  },
+  "getProjectLifecycle": {
+    "tags": [
+      "Projects"
+    ],
+    "summary": "Read the current lifecycle metadata for a project",
+    "description": "Requires current project or home-space administrator permissions. Returns metadata for both active and deleted projects.",
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The lifecycle revision and deletion metadata when deleted."
+    }
+  },
+  "listProjectRecycleBin": {
+    "tags": [
+      "Projects"
+    ],
+    "summary": "List deleted projects the current administrator can restore",
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Deleted projects ordered from newest to oldest."
+    }
+  },
+  "restoreProjectFromRecycleBin": {
+    "tags": [
+      "Projects"
+    ],
+    "summary": "Restore a project from the recycle bin",
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "The restored project and its new lifecycle revision."
+    }
+  },
+  "previewProjectCreation": {
+    "tags": [
+      "Projects"
+    ],
+    "summary": "Preview the selected project definitions and their dependencies",
+    "description": "Resolves the same authorized source as project creation without creating a space, project, records, or audit events. A template with restricted content returns project_template_full_use_forbidden when the member lacks access to any copied definition or selected section. For a managed source, dependencies can include source and effective permission-group bindings, business line routing keys, and workflow slots for cross-project date presets. Supplied date rule bindings are checked against current peer access and work item revisions. An omitted template revision resolves to the latest published version visible at preview time. Use the resolved revision to pin an exact version during creation.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "413": {
+        "$ref": "#/components/responses/Error"
+      },
+      "415": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Resolved version, selected configuration counts, role and permission-group dependencies, business line routing, supported date rule binding slots, and any readiness issues.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "getProjectWorkflowUpgrade": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Read the background work item upgrade for a definition release",
+    "description": "Counts and results are restricted to work items visible to the project or space administrator.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Current job state and a page of work item outcomes.",
+      "headers": {
+        "X-Request-ID": {
+          "$ref": "#/components/headers/RequestId"
+        }
+      }
+    }
+  },
+  "getProjectBusinessLines": {
+    "tags": [
+      "Projects"
+    ],
+    "summary": "Read the project's space business line directory",
+    "description": "Accessible project members and authorized applications can resolve current and historical business line IDs and the routing keys in this directory revision. An application needs the work_items:read scope and a project grant.",
+    "security": [
+      {
+        "bearerAuth": []
+      },
+      {
+        "memberSessionCookie": []
+      },
+      {
+        "applicationOAuth": [
+          "work_items:read"
+        ]
+      }
+    ],
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    }
+  },
+  "previewProjectPermissions": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "Preview a tenant member's current effective permissions in a project",
+    "description": "Requires a project administrator member. Uses a consistent read-only snapshot of published project configuration,\nmember and group membership, and the selected work item when provided. A granted action can still require a valid\nworkflow transition, completion form, compatible values, or related records in the right state. The transition decision\ncovers the type-level action policy. The read decision for an archived item covers access through the archive.\nProject module visibility controls its navigation entry. It grants no direct access to work items. Field decisions\ncover fields currently bound to the type. The result omits work item values.\n",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Current access decisions. The server does not cache the result."
+    }
+  },
+  "listProjectPermissionGroups": {
+    "tags": [
+      "Configuration"
+    ],
+    "summary": "List permission groups available to a project administrator",
+    "description": "Returns tenant-wide groups and groups owned by the project's space for policy editing. Rosters require the corresponding tenant or space administrator role.",
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Available permission group summaries."
+    }
+  },
+  "listProjectMembers": {
+    "summary": "List project members and their current roles",
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Project members"
+    }
+  },
+  "listProjectMemberCandidates": {
+    "summary": "List tenant members available to add to this project",
+    "description": "Requires project administrator permission.",
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Eligible tenant members"
+    }
+  },
+  "setProjectMember": {
+    "summary": "Add a tenant member to a project or set their project role",
+    "description": "Requires project administrator permission. Each project requires at least one administrator.",
+    "responses": {
+      "400": {
+        "$ref": "#/components/responses/Error"
+      },
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Member and role after the change"
+    }
+  },
+  "removeProjectMember": {
+    "summary": "Remove a member from the project",
+    "description": "Requires project administrator permission. Transfer the member's assignments before removing them.",
+    "responses": {
+      "401": {
+        "$ref": "#/components/responses/Unauthorized"
+      },
+      "403": {
+        "$ref": "#/components/responses/Error"
+      },
+      "404": {
+        "$ref": "#/components/responses/Error"
+      },
+      "409": {
+        "$ref": "#/components/responses/Error"
+      },
+      "default": {
+        "$ref": "#/components/responses/Error"
+      }
+    },
+    "success": {
+      "description": "Member is no longer in the project."
+    }
+  }
+}

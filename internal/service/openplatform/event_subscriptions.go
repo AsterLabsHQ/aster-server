@@ -17,7 +17,7 @@ func (h *Handler) eventCatalog(ctx kratoshttp.Context, _ openplatformbiz.EventAc
 }
 
 func (h *Handler) eventSubscriptions(ctx kratoshttp.Context, actor openplatformbiz.EventActor, requestID string) error {
-	projectIDs := ctx.Request().URL.Query()["projectId"]
+	projectIDs := ctx.Query()["projectId"]
 	if len(projectIDs) != 1 || !h.hooks.ValidIdentifier(projectIDs[0]) {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "supply one projectId")
 	}
@@ -72,7 +72,7 @@ func (h *Handler) deleteEventSubscription(ctx kratoshttp.Context, actor openplat
 }
 
 func (h *Handler) subscriptionEvents(ctx kratoshttp.Context, actor openplatformbiz.EventActor, requestID string) error {
-	limit, cursor, ok := subscriptionPageInput(ctx.Request().URL.Query())
+	limit, cursor, ok := subscriptionPageInput(ctx.Query())
 	if !ok {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_query", "supply one limit of 1 to 100 and one opaque cursor")
 	}
@@ -114,7 +114,7 @@ func (h *Handler) verifySubscription(ctx kratoshttp.Context, actor openplatformb
 }
 
 func (h *Handler) subscriptionDeliveries(ctx kratoshttp.Context, actor openplatformbiz.EventActor, requestID string) error {
-	limit, cursor, ok := subscriptionPageInput(ctx.Request().URL.Query())
+	limit, cursor, ok := subscriptionPageInput(ctx.Query())
 	if !ok {
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_query", "supply one limit of 1 to 100 and one opaque cursor")
 	}

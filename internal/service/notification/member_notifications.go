@@ -10,6 +10,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 func (h *Handler) memberNotifications(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
@@ -64,7 +65,7 @@ func (h *Handler) readMemberNotificationQuery(ctx kratoshttp.Context) (notificat
 }
 
 func (h *Handler) readMemberNotificationFilters(ctx kratoshttp.Context, allowed ...string) (url.Values, bool) {
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid inbox query parameters")
 		return nil, false
