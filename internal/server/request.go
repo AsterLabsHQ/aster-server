@@ -21,6 +21,7 @@ import (
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/server/httpbase"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 const maxJSONBody = 1 << 16
@@ -162,10 +163,7 @@ func readJSONInto(ctx kratoshttp.Context, sizeLimit int64, validate func([]byte)
 		writeJSONError(ctx, err)
 		return false
 	}
-	typed := json.NewDecoder(bytes.NewReader(raw))
-	typed.DisallowUnknownFields()
-	typed.UseNumber()
-	if err := typed.Decode(target); err != nil {
+	if err := routeauth.DecodeJSON(ctx, raw, target); err != nil {
 		writeJSONError(ctx, err)
 		return false
 	}
@@ -269,7 +267,7 @@ func validatePlanningIdentifierList(raw json.RawMessage, minItems, maxItems int,
 }
 
 func readRecycleBinPage(ctx kratoshttp.Context) (workitemmodel.RecordPageQuery, bool) {
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
 		return workitemmodel.RecordPageQuery{}, false
@@ -304,7 +302,7 @@ func readRecycleBinRestoreRevision(ctx kratoshttp.Context, resource string) (int
 }
 
 func readLifecycleDeleteRevision(ctx kratoshttp.Context, resource string) (int64, bool) {
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil || len(values) != 1 || len(values["revision"]) != 1 {
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current "+resource+" lifecycle revision")
 		return 0, false
@@ -326,7 +324,7 @@ func readPermissionGroupJSON(ctx kratoshttp.Context, target any) bool {
 }
 
 func readRecordPage(ctx kratoshttp.Context) (workitemmodel.RecordPageQuery, bool) {
-	values, queryErr := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, queryErr := routeauth.Query(ctx)
 	if queryErr != nil {
 		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
 		return workitemmodel.RecordPageQuery{}, false

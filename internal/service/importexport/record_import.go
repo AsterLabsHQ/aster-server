@@ -7,7 +7,6 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -15,6 +14,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 const (
@@ -27,7 +27,7 @@ func (h *Handler) recordImportTemplate(ctx kratoshttp.Context, actor importexpor
 	if !h.hooks.ValidIdentifier(projectID) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
 	}
-	params, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	params, err := routeauth.Query(ctx)
 	if err != nil {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
 	}
@@ -313,7 +313,7 @@ func (h *Handler) recordImportErrors(ctx kratoshttp.Context, actor importexportb
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
 	}
 	importID := ctx.Vars().Get("importId")
-	params, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	params, err := routeauth.Query(ctx)
 	if err != nil {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
 	}

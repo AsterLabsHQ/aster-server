@@ -200,6 +200,8 @@ def main():
 
         spec = Contract(files, opts, http)
         doc = spec.render()
+        import bindings
+        bindings.generate(out, spec.methods, opts)
         path = out / "api/openapi.yaml"
         with path.open("w") as stream:
             yaml.dump(

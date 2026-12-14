@@ -12,6 +12,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 func (h *Handler) crossSpaceRelations(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
@@ -99,7 +100,7 @@ func (h *Handler) transitionCrossSpaceRelation(ctx kratoshttp.Context, subject a
 }
 
 func (h *Handler) crossSpaceRecordQuery(ctx kratoshttp.Context, candidates bool) (url.Values, crossspacemodel.CrossSpaceLinkQueryInput, bool) {
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		_ = h.writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
 		return nil, crossspacemodel.CrossSpaceLinkQueryInput{}, false
@@ -260,7 +261,7 @@ func (h *Handler) readCrossSpaceFieldLinkGuard(ctx kratoshttp.Context) (*crosssp
 	if raw == "" {
 		return nil, true
 	}
-	query, err := url.ParseQuery(raw)
+	query, err := routeauth.Query(ctx)
 	if err == nil && !query.Has("fieldId") && !query.Has("expectedConfigRevision") && !query.Has("expectedCrossSpaceFieldBindingsRevision") {
 		return nil, true
 	}

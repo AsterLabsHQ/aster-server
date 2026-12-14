@@ -16,35 +16,30 @@ import (
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
-const (
-	runtimeControl = "/open/v1/agent-runtime/v1"
-	runtimeAttempt = runtimeControl + "/projects/{projectId}/runs/{runId}/attempts/{attempt}"
-)
-
 type runtimeOperation func(kratoshttp.Context, agentbiz.RuntimeCommand, agentbiz.AttemptRef) error
 
 func (h *Handler) runtimeRoutes() []Route {
 	return []Route{
-		runtimePost(h, runtimeControl+"/register", h.agentFields("protocolVersion", "profiles", "models", "tools"),
+		runtimePost(h, routeauth.RegisterAgentRuntimePath, h.agentFields("protocolVersion", "profiles", "models", "tools"),
 			func(repo agentbiz.Repo, ctx context.Context, cmd agentbiz.RuntimeCommand, _ agentbiz.AttemptRef, input agentbiz.RegisterInput) (agentbiz.Registration, error) {
 				return repo.Register(ctx, cmd, input)
 			}),
-		runtimePost(h, runtimeControl+"/heartbeat", h.validateRuntimeHeartbeat,
+		runtimePost(h, routeauth.HeartbeatAgentRuntimePath, h.validateRuntimeHeartbeat,
 			func(repo agentbiz.Repo, ctx context.Context, cmd agentbiz.RuntimeCommand, _ agentbiz.AttemptRef, input agentbiz.HeartbeatInput) (agentbiz.HeartbeatResult, error) {
 				return repo.Heartbeat(ctx, cmd, input)
 			}),
-		runtimePost(h, runtimeControl+"/claim", h.agentFields("claimKey"),
+		runtimePost(h, routeauth.ClaimAgentRunPath, h.agentFields("claimKey"),
 			func(repo agentbiz.Repo, ctx context.Context, cmd agentbiz.RuntimeCommand, _ agentbiz.AttemptRef, input agentbiz.ClaimInput) (*agentbiz.ClaimResult, error) {
 				return repo.Claim(ctx, cmd, input)
 			}),
-		runtimePost(h, runtimeAttempt+"/start", h.agentFields("configDigest"), agentbiz.Repo.Start),
-		runtimePost(h, runtimeAttempt+"/token:rotate", h.agentFields("expectedTokenEpoch"), agentbiz.Repo.RotateRunToken),
-		runtimePost(h, runtimeAttempt+"/heartbeat", h.agentFields("heartbeatSeq"), agentbiz.Repo.Renew),
-		runtimePost(h, runtimeAttempt+"/activities", h.validateActivities, agentbiz.Repo.ReportActivities),
-		runtimePost(h, runtimeAttempt+"/usage", h.validateUsage, agentbiz.Repo.ReportUsage),
-		runtimePost(h, runtimeAttempt+"/finish", h.validateFinish, agentbiz.Repo.Finish),
-		runtimePost(h, runtimeAttempt+"/stopped", h.agentFields(), agentbiz.Repo.Stopped),
-		h.runtimeRoute(http.MethodGet, runtimeAttempt, func(ctx kratoshttp.Context, cmd agentbiz.RuntimeCommand, ref agentbiz.AttemptRef) error {
+		runtimePost(h, routeauth.StartAgentAttemptPath, h.agentFields("configDigest"), agentbiz.Repo.Start),
+		runtimePost(h, routeauth.RotateAgentRunTokenPath, h.agentFields("expectedTokenEpoch"), agentbiz.Repo.RotateRunToken),
+		runtimePost(h, routeauth.RenewAgentAttemptPath, h.agentFields("heartbeatSeq"), agentbiz.Repo.Renew),
+		runtimePost(h, routeauth.ReportAgentActivitiesPath, h.validateActivities, agentbiz.Repo.ReportActivities),
+		runtimePost(h, routeauth.ReportAgentUsagePath, h.validateUsage, agentbiz.Repo.ReportUsage),
+		runtimePost(h, routeauth.FinishAgentAttemptPath, h.validateFinish, agentbiz.Repo.Finish),
+		runtimePost(h, routeauth.StopAgentAttemptPath, h.agentFields(), agentbiz.Repo.Stopped),
+		h.runtimeRoute(routeauth.InspectAgentAttemptMethod, routeauth.InspectAgentAttemptPath, func(ctx kratoshttp.Context, cmd agentbiz.RuntimeCommand, ref agentbiz.AttemptRef) error {
 			if h.hooks.RequestHasBody(ctx.Request()) {
 				return h.hooks.WriteError(ctx, http.StatusBadRequest, "unexpected_body", "inspect does not accept a request body")
 			}
@@ -83,7 +78,7 @@ func runtimePost[T, R any](h *Handler, path string, validate func([]byte) error,
 		}
 		cmd.IdempotencyKey = key
 		limit := h.hooks.JSONBodyLimit
-		if path == runtimeAttempt+"/activities" {
+		if path == routeauth.ReportAgentActivitiesPath {
 			limit = h.hooks.ConfigBodyLimit
 		}
 		var input T

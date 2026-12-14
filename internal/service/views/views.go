@@ -72,8 +72,8 @@ func NewHandler(reader viewsquery.Reader, opts ...Option) *Handler {
 func (h *Handler) ListViewsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      http.MethodGet,
-			Path:        "/open/v1/projects/{projectId}/views",
+			Method:      routeauth.ListSavedViewsMethod,
+			Path:        routeauth.ListSavedViewsPath,
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.listViews,
@@ -84,8 +84,8 @@ func (h *Handler) ListViewsRoute() Route {
 func (h *Handler) GetViewRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      http.MethodGet,
-			Path:        "/open/v1/projects/{projectId}/views/{viewId}",
+			Method:      routeauth.GetSavedViewMethod,
+			Path:        routeauth.GetSavedViewPath,
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.getView,
@@ -96,8 +96,8 @@ func (h *Handler) GetViewRoute() Route {
 func (h *Handler) QueryProjectViewTreeRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            http.MethodPost,
-			Path:              "/open/v1/projects/{projectId}/views/{viewId}/records:query-tree",
+			Method:            routeauth.QueryProjectViewTreeMethod,
+			Path:              routeauth.QueryProjectViewTreePath,
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -183,11 +183,8 @@ func (h *Handler) readTreeQueryJSON(ctx kratoshttp.Context) (viewsquery.TreeQuer
 		h.writeJSONError(ctx, err)
 		return zero, false
 	}
-	typed := json.NewDecoder(bytes.NewReader(raw))
-	typed.DisallowUnknownFields()
-	typed.UseNumber()
 	var input viewsquery.TreeQuery
-	if err := typed.Decode(&input); err != nil {
+	if err := routeauth.DecodeJSON(ctx, raw, &input); err != nil {
 		h.writeJSONError(ctx, err)
 		return zero, false
 	}

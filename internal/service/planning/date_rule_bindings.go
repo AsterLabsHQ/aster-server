@@ -18,11 +18,11 @@ import (
 func (h *Handler) DateRuleBindingsRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodGet, Path: "/open/v1/projects/{projectId}/cross-project-date-rule-bindings", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.GetProjectCrossProjectDateRuleBindingsMethod, Path: routeauth.GetProjectCrossProjectDateRuleBindingsPath, Credentials: authz.MemberCredentials},
 			Handler: h.projectCrossProjectDateRuleBindings,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodPut, Path: "/open/v1/projects/{projectId}/cross-project-date-rule-bindings", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.ReplaceProjectCrossProjectDateRuleBindingsMethod, Path: routeauth.ReplaceProjectCrossProjectDateRuleBindingsPath, Credentials: authz.MemberCredentials},
 			Handler: h.replaceProjectCrossProjectDateRuleBindings,
 		},
 	}

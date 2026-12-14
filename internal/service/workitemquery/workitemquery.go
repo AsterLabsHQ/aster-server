@@ -11,7 +11,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -75,8 +74,8 @@ func NewHandler(reader workitemquery.Reader, opts ...Option) *Handler {
 func (h *Handler) ListRecordsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            http.MethodGet,
-			Path:              "/open/v1/projects/{projectId}/records",
+			Method:            routeauth.ListRecordsMethod,
+			Path:              routeauth.ListRecordsPath,
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -88,8 +87,8 @@ func (h *Handler) ListRecordsRoute() Route {
 func (h *Handler) QueryRecordsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            http.MethodPost,
-			Path:              "/open/v1/projects/{projectId}/records:query",
+			Method:            routeauth.QueryRecordsMethod,
+			Path:              routeauth.QueryRecordsPath,
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -101,8 +100,8 @@ func (h *Handler) QueryRecordsRoute() Route {
 func (h *Handler) QueryRecordsAcrossProjectsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            http.MethodPost,
-			Path:              "/open/v1/records:query",
+			Method:            routeauth.QueryRecordsAcrossProjectsMethod,
+			Path:              routeauth.QueryRecordsAcrossProjectsPath,
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -114,8 +113,8 @@ func (h *Handler) QueryRecordsAcrossProjectsRoute() Route {
 func (h *Handler) ExportRecordsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            http.MethodPost,
-			Path:              "/open/v1/projects/{projectId}/records:export",
+			Method:            routeauth.ExportRecordsMethod,
+			Path:              routeauth.ExportRecordsPath,
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -124,7 +123,7 @@ func (h *Handler) ExportRecordsRoute() Route {
 }
 
 func (h *Handler) listRecords(ctx kratoshttp.Context, caller workitemquery.Caller, requestID string) error {
-	params, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	params, err := routeauth.Query(ctx)
 	if err != nil {
 		return h.writeError(ctx, http.StatusBadRequest, errs.CodeInvalidQuery, "supply valid query parameters", nil)
 	}
@@ -288,10 +287,7 @@ func (h *Handler) readJSON(ctx kratoshttp.Context, validate func([]byte) error, 
 		h.writeJSONError(ctx, err)
 		return false
 	}
-	typed := json.NewDecoder(bytes.NewReader(raw))
-	typed.DisallowUnknownFields()
-	typed.UseNumber()
-	if err := typed.Decode(target); err != nil {
+	if err := routeauth.DecodeJSON(ctx, raw, target); err != nil {
 		h.writeJSONError(ctx, err)
 		return false
 	}

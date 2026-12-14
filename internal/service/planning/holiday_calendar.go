@@ -256,11 +256,11 @@ func NewHandler(calendars planningbiz.HolidayCalendarRepo, opts ...Option) *Hand
 func (h *Handler) Routes() []Route {
 	return []Route{
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodGet, Path: "/open/v1/holiday-calendars", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.ListHolidayCalendarsMethod, Path: routeauth.ListHolidayCalendarsPath, Credentials: authz.MemberCredentials},
 			Handler: h.listHolidayCalendars,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodGet, Path: "/open/v1/holiday-calendars/{region}/{year}", Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.GetHolidayCalendarMethod, Path: routeauth.GetHolidayCalendarPath, Credentials: authz.MemberCredentials},
 			Handler: h.holidayCalendar,
 		},
 	}
@@ -274,11 +274,11 @@ type AccountRoute struct {
 func (h *Handler) AccountRoutes() []AccountRoute {
 	return []AccountRoute{
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodPut, Path: "/open/v1/holiday-calendars/{region}/{year}", Credentials: authz.CredentialAccountSession},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.ReplaceHolidayCalendarMethod, Path: routeauth.ReplaceHolidayCalendarPath, Credentials: authz.CredentialAccountSession},
 			Handler: h.replaceHolidayCalendar,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: http.MethodDelete, Path: "/open/v1/holiday-calendars/{region}/{year}", Credentials: authz.CredentialAccountSession},
+			Entry:   routeauth.HTTPEntry{Method: routeauth.DeleteHolidayCalendarMethod, Path: routeauth.DeleteHolidayCalendarPath, Credentials: authz.CredentialAccountSession},
 			Handler: h.deleteHolidayCalendar,
 		},
 	}
@@ -393,10 +393,7 @@ func (h *Handler) readJSONWithValidator(ctx kratoshttp.Context, sizeLimit int64,
 		h.writeJSONError(ctx, err)
 		return false
 	}
-	typed := json.NewDecoder(bytes.NewReader(raw))
-	typed.DisallowUnknownFields()
-	typed.UseNumber()
-	if err := typed.Decode(target); err != nil {
+	if err := routeauth.DecodeJSON(ctx, raw, target); err != nil {
 		h.writeJSONError(ctx, err)
 		return false
 	}

@@ -19,14 +19,9 @@ import (
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
-const (
-	agentRunsPath = "/open/v1/projects/{projectId}/agent-runs"
-	agentRunPath  = agentRunsPath + "/{runId}"
-)
-
 func (h *Handler) startRunRoute() Route {
 	entry := routeauth.HTTPEntry{
-		Method: http.MethodPost, Path: "/open/v1/projects/{projectId}/records/{recordId}/agent-runs",
+		Method: routeauth.StartAgentRunMethod, Path: routeauth.StartAgentRunPath,
 		Credentials: authz.MemberCredentials,
 	}
 	handler := func(ctx kratoshttp.Context, caller Caller) error {
@@ -68,8 +63,7 @@ func (h *Handler) validateRunInput(raw []byte) error {
 	return nil
 }
 
-func runPageParams(raw string, allowed ...string) (url.Values, int, error) {
-	query, err := url.ParseQuery(raw)
+func runPageParams(query url.Values, err error, allowed ...string) (url.Values, int, error) {
 	if err != nil {
 		return nil, 0, errs.Invalid("invalid_query", "supply valid query parameters")
 	}
@@ -89,7 +83,8 @@ func runPageParams(raw string, allowed ...string) (url.Values, int, error) {
 }
 
 func (h *Handler) listRuns(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
-	q, limit, err := runPageParams(ctx.Request().URL.RawQuery, "recordId", "agentId", "sourceCommentId", "triggeredBy", "status", "cursor")
+	parsed, parseErr := routeauth.Query(ctx)
+	q, limit, err := runPageParams(parsed, parseErr, "recordId", "agentId", "sourceCommentId", "triggeredBy", "status", "cursor")
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +100,8 @@ func (h *Handler) listRuns(ctx kratoshttp.Context, subject authz.Subject) (any, 
 }
 
 func (h *Handler) runActivities(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
-	q, limit, err := runPageParams(ctx.Request().URL.RawQuery, "after")
+	parsed, parseErr := routeauth.Query(ctx)
+	q, limit, err := runPageParams(parsed, parseErr, "after")
 	if err != nil {
 		return nil, err
 	}

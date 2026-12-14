@@ -10,7 +10,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -83,8 +82,8 @@ func NewHandler(reader searchquery.Reader, opts ...Option) *Handler {
 func (h *Handler) RecentSearchItemsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      http.MethodGet,
-			Path:        "/open/v1/me/recent-items",
+			Method:      routeauth.ListRecentSearchItemsMethod,
+			Path:        routeauth.ListRecentSearchItemsPath,
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.recentSearchItems,
@@ -95,8 +94,8 @@ func (h *Handler) RecentSearchItemsRoute() Route {
 func (h *Handler) RecordRecentSearchItemRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      http.MethodPost,
-			Path:        "/open/v1/me/recent-items",
+			Method:      routeauth.RecordRecentSearchItemMethod,
+			Path:        routeauth.RecordRecentSearchItemPath,
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.recordRecentSearchItem,
@@ -107,8 +106,8 @@ func (h *Handler) RecordRecentSearchItemRoute() Route {
 func (h *Handler) GlobalSearchRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            http.MethodPost,
-			Path:              "/open/v1/search",
+			Method:            routeauth.GlobalSearchMethod,
+			Path:              routeauth.GlobalSearchPath,
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}, {scopeProjectsRead}},
 		},
@@ -120,8 +119,8 @@ func (h *Handler) GlobalSearchRoute() Route {
 func (h *Handler) SuggestSearchRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            http.MethodGet,
-			Path:              "/open/v1/search:suggest",
+			Method:            routeauth.SuggestSearchMethod,
+			Path:              routeauth.SuggestSearchPath,
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}, {scopeProjectsRead}},
 		},
@@ -197,11 +196,8 @@ func (h *Handler) readRecentSearchItemJSON(ctx kratoshttp.Context) (searchbiz.Re
 		h.writeJSONError(ctx, err)
 		return zero, false
 	}
-	typed := json.NewDecoder(bytes.NewReader(raw))
-	typed.DisallowUnknownFields()
-	typed.UseNumber()
 	var input searchbiz.RecentSearchItemRef
-	if err := typed.Decode(&input); err != nil {
+	if err := routeauth.DecodeJSON(ctx, raw, &input); err != nil {
 		h.writeJSONError(ctx, err)
 		return zero, false
 	}
@@ -266,7 +262,7 @@ func (h *Handler) globalSearch(ctx kratoshttp.Context, caller searchquery.Caller
 }
 
 func (h *Handler) suggestSearch(ctx kratoshttp.Context, caller searchquery.Caller, requestID string) error {
-	params, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	params, err := routeauth.Query(ctx)
 	if err != nil {
 		return h.writeError(ctx, http.StatusBadRequest, errs.CodeInvalidQuery, "supply valid query parameters", nil)
 	}
@@ -318,11 +314,8 @@ func (h *Handler) readGlobalSearchJSON(ctx kratoshttp.Context) (searchquery.Glob
 		h.writeJSONError(ctx, err)
 		return zero, false
 	}
-	typed := json.NewDecoder(bytes.NewReader(raw))
-	typed.DisallowUnknownFields()
-	typed.UseNumber()
 	var input searchquery.GlobalSearchInput
-	if err := typed.Decode(&input); err != nil {
+	if err := routeauth.DecodeJSON(ctx, raw, &input); err != nil {
 		h.writeJSONError(ctx, err)
 		return zero, false
 	}

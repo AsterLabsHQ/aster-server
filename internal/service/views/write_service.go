@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	viewsbiz "github.com/AsterLabsHQ/aster-server/internal/biz/views"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 const (
@@ -64,7 +64,7 @@ type itemList[T any] struct {
 }
 
 func (h *WriteHandler) readMetricDeleteRevision(ctx kratoshttp.Context, resource string) (int64, bool) {
-	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	query, err := routeauth.Query(ctx)
 	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
 		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current "+resource+" revision")
 		return 0, false

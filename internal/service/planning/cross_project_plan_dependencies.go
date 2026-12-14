@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -23,8 +22,8 @@ func (h *Handler) CrossProjectPlanRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodGet,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies",
+				Method:            routeauth.ListCrossProjectPlanDependenciesMethod,
+				Path:              routeauth.ListCrossProjectPlanDependenciesPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -32,8 +31,8 @@ func (h *Handler) CrossProjectPlanRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodPatch,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-dependencies",
+				Method:            routeauth.UpdateCrossProjectPlanDependencyMethod,
+				Path:              routeauth.UpdateCrossProjectPlanDependencyPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -41,8 +40,8 @@ func (h *Handler) CrossProjectPlanRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodGet,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules",
+				Method:            routeauth.ListCrossProjectPlanDateRulesMethod,
+				Path:              routeauth.ListCrossProjectPlanDateRulesPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -50,8 +49,8 @@ func (h *Handler) CrossProjectPlanRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodPatch,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules",
+				Method:            routeauth.UpdateCrossProjectPlanDateRuleMethod,
+				Path:              routeauth.UpdateCrossProjectPlanDateRulePath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -59,8 +58,8 @@ func (h *Handler) CrossProjectPlanRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodPost,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules:apply-presets",
+				Method:            routeauth.ApplyRecordPlanCrossProjectDateRulePresetsMethod,
+				Path:              routeauth.ApplyRecordPlanCrossProjectDateRulePresetsPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -68,8 +67,8 @@ func (h *Handler) CrossProjectPlanRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodPost,
-				Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan/cross-project-date-rules/pending:apply",
+				Method:      routeauth.ApplyRecordPlanPendingDateRulesMethod,
+				Path:        routeauth.ApplyRecordPlanPendingDateRulesPath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.applyRecordPlanPendingDateRules,
@@ -83,7 +82,7 @@ type crossProjectPageQuery struct {
 }
 
 func (h *Handler) readCrossProjectPlanPage(ctx kratoshttp.Context) (crossProjectPageQuery, bool) {
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		_ = h.writeError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters", nil)
 		return crossProjectPageQuery{}, false

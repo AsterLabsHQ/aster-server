@@ -25,8 +25,8 @@ func (h *Handler) PersonalPlanRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            http.MethodGet,
-				Path:              "/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan",
+				Method:            routeauth.GetRecordNodePersonalPlanMethod,
+				Path:              routeauth.GetRecordNodePersonalPlanPath,
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 			},
@@ -34,8 +34,8 @@ func (h *Handler) PersonalPlanRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodPut,
-				Path:        "/open/v1/projects/{projectId}/records/{recordId}/nodes/{nodeId}/personal-plan",
+				Method:      routeauth.UpdateRecordNodePersonalPlanMethod,
+				Path:        routeauth.UpdateRecordNodePersonalPlanPath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.updateRecordNodePersonalPlan,

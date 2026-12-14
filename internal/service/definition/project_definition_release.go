@@ -2,16 +2,16 @@ package definition
 
 import (
 	"net/http"
-	"net/url"
 	"strconv"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 func (h *Handler) ProjectDefinitionReleases(ctx kratoshttp.Context, actor definitionbiz.Actor) error {
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid project definition history parameters")
 	}
@@ -60,7 +60,7 @@ func (h *Handler) ProjectWorkflowUpgrade(ctx kratoshttp.Context, actor definitio
 	if err != nil || revision < 1 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive project definition release revision")
 	}
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid project workflow upgrade parameters")
 	}

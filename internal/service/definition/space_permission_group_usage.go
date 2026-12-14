@@ -2,12 +2,12 @@ package definition
 
 import (
 	"net/http"
-	"net/url"
 	"strconv"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 func (h *Handler) SpacePermissionGroupUsage(ctx kratoshttp.Context, actor definitionbiz.Actor) error {
@@ -44,7 +44,7 @@ func (h *Handler) SpacePermissionGroupHistoricalUsage(ctx kratoshttp.Context, ac
 
 func (h *Handler) readSpacePermissionGroupHistoricalUsageQuery(ctx kratoshttp.Context) (definitionbiz.PermissionGroupHistoricalUsageQuery, bool) {
 	var query definitionbiz.PermissionGroupHistoricalUsageQuery
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid historical permission group usage parameters")
 		return query, false
@@ -86,7 +86,7 @@ func (h *Handler) readSpacePermissionGroupHistoricalUsageQuery(ctx kratoshttp.Co
 
 func (h *Handler) readSpacePermissionGroupUsageQuery(ctx kratoshttp.Context) (definitionbiz.PermissionGroupUsageQuery, bool) {
 	var query definitionbiz.PermissionGroupUsageQuery
-	values, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	values, err := routeauth.Query(ctx)
 	if err != nil {
 		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid permission group usage parameters")
 		return query, false

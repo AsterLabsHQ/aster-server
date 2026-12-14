@@ -2,11 +2,11 @@ package workitem
 
 import (
 	"net/http"
-	"net/url"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 // CreateWorkItem handles POST /open/v1/projects/{projectId}/records.
@@ -143,7 +143,7 @@ func (h *Handler) readWorkItemLifecycleRevision(ctx kratoshttp.Context) (workite
 
 // DeleteRecord handles DELETE /open/v1/projects/{projectId}/records/{recordId}.
 func (h *Handler) DeleteRecord(ctx kratoshttp.Context, actor workitembiz.Actor) error {
-	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	query, err := routeauth.Query(ctx)
 	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current work item revision")
 	}

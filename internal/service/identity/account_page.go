@@ -21,7 +21,7 @@ func (h *Handler) accountEnter(ctx kratoshttp.Context) error {
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	states := ctx.Request().URL.Query()["state"]
+	states := ctx.Query()["state"]
 	if site.Single || len(states) != 1 || h.service == nil {
 		return h.hooks.ReportError(ctx, requestID, signInRejected())
 	}

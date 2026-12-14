@@ -25,56 +25,56 @@ func (h *Handler) RecordPlanScheduleRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodPost,
-				Path:        "/open/v1/cross-project-plan-schedules:preview",
+				Method:      routeauth.PreviewCrossProjectPlanScheduleMethod,
+				Path:        routeauth.PreviewCrossProjectPlanSchedulePath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.previewCrossProjectPlanSchedule,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodPost,
-				Path:        "/open/v1/cross-project-plan-schedules:apply",
+				Method:      routeauth.ApplyCrossProjectPlanScheduleMethod,
+				Path:        routeauth.ApplyCrossProjectPlanSchedulePath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.applyCrossProjectPlanSchedule,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodPost,
-				Path:        "/open/v1/cross-project-plan-schedules:undo",
+				Method:      routeauth.UndoCrossProjectPlanScheduleMethod,
+				Path:        routeauth.UndoCrossProjectPlanSchedulePath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.undoCrossProjectPlanSchedule,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodGet,
-				Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule-scope",
+				Method:      routeauth.DiscoverRecordPlanScheduleScopeMethod,
+				Path:        routeauth.DiscoverRecordPlanScheduleScopePath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.discoverRecordPlanScheduleScope,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodPost,
-				Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:preview",
+				Method:      routeauth.PreviewRecordPlanScheduleMethod,
+				Path:        routeauth.PreviewRecordPlanSchedulePath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.previewRecordPlanSchedule,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodPost,
-				Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:apply",
+				Method:      routeauth.ApplyRecordPlanScheduleMethod,
+				Path:        routeauth.ApplyRecordPlanSchedulePath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.applyRecordPlanSchedule,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      http.MethodPost,
-				Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:undo",
+				Method:      routeauth.UndoRecordPlanScheduleMethod,
+				Path:        routeauth.UndoRecordPlanSchedulePath,
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.undoRecordPlanSchedule,

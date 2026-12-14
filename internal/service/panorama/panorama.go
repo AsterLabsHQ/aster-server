@@ -79,8 +79,8 @@ func NewHandler(reader panoramaquery.Reader, opts ...Option) *Handler {
 func (h *Handler) QueryPanoramaViewRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      http.MethodPost,
-			Path:        "/open/v1/panorama-views/{viewId}/records:query",
+			Method:      routeauth.QueryPanoramaViewRecordsMethod,
+			Path:        routeauth.QueryPanoramaViewRecordsPath,
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.queryPanoramaView,
@@ -91,8 +91,8 @@ func (h *Handler) QueryPanoramaViewRoute() Route {
 func (h *Handler) QueryPanoramaWorkloadTimelineRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      http.MethodPost,
-			Path:        "/open/v1/panorama-views/{viewId}/workload-timeline:query",
+			Method:      routeauth.QueryPanoramaWorkloadTimelineMethod,
+			Path:        routeauth.QueryPanoramaWorkloadTimelinePath,
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.queryPanoramaWorkloadTimeline,
@@ -103,8 +103,8 @@ func (h *Handler) QueryPanoramaWorkloadTimelineRoute() Route {
 func (h *Handler) PanoramaWorkloadNavigationRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      http.MethodGet,
-			Path:        "/open/v1/spaces/{spaceId}/workload-navigation",
+			Method:      routeauth.GetPanoramaWorkloadNavigationMethod,
+			Path:        routeauth.GetPanoramaWorkloadNavigationPath,
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.panoramaWorkloadNavigation,
@@ -115,8 +115,8 @@ func (h *Handler) PanoramaWorkloadNavigationRoute() Route {
 func (h *Handler) QuerySpaceWorkloadTimelineRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      http.MethodPost,
-			Path:        "/open/v1/spaces/{spaceId}/workload-timeline:query",
+			Method:      routeauth.QuerySpaceWorkloadTimelineMethod,
+			Path:        routeauth.QuerySpaceWorkloadTimelinePath,
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.querySpaceWorkloadTimeline,
@@ -127,8 +127,8 @@ func (h *Handler) QuerySpaceWorkloadTimelineRoute() Route {
 func (h *Handler) PanoramaWorkloadSourceOptionsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      http.MethodGet,
-			Path:        "/open/v1/projects/{projectId}/workload-source-options",
+			Method:      routeauth.GetPanoramaWorkloadSourceOptionsMethod,
+			Path:        routeauth.GetPanoramaWorkloadSourceOptionsPath,
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.panoramaWorkloadSourceOptions,
@@ -268,10 +268,7 @@ func (h *Handler) readJSON(ctx kratoshttp.Context, sizeLimit int64, validate fun
 		h.writeJSONError(ctx, err)
 		return false
 	}
-	typed := json.NewDecoder(bytes.NewReader(raw))
-	typed.DisallowUnknownFields()
-	typed.UseNumber()
-	if err := typed.Decode(target); err != nil {
+	if err := routeauth.DecodeJSON(ctx, raw, target); err != nil {
 		h.writeJSONError(ctx, err)
 		return false
 	}

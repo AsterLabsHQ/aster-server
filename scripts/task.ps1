@@ -778,6 +778,9 @@ switch ($Task) {
             try {
                 $apiTests = @(
                     'TestOpenAPIMatchesRegisteredRoutes',
+                    'TestProtoHTTPInventory',
+                    'TestProtoHTTPAuthenticationBeforeBody',
+                    'TestProtoHTTPCommentRoundTrip',
                     'TestBackendRoutePartition',
                     'TestGatewayContractIsolation',
                     'TestOpenAPIComponentSchemaReferencesResolve',

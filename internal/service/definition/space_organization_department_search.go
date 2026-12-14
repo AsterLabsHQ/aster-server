@@ -2,17 +2,17 @@ package definition
 
 import (
 	"net/http"
-	"net/url"
 	"strings"
 	"unicode/utf8"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 func (h *Handler) SearchSpacePermissionGroupDepartments(ctx kratoshttp.Context, actor definitionbiz.Actor) error {
-	query, err := url.ParseQuery(ctx.Request().URL.RawQuery)
+	query, err := routeauth.Query(ctx)
 	names := query["name"]
 	if err != nil || len(query) != 1 || len(names) != 1 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_organization_department_name", "supply exactly one department name")

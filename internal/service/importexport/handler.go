@@ -57,18 +57,15 @@ func (h *Handler) Routes(installationScope []string) []Route {
 			},
 		}
 	}
-	const projectPath = "/open/v1/projects/{projectId}"
-	const sessionsPath = projectPath + "/record-imports"
-	const sessionPath = sessionsPath + "/{importId}"
 	return []Route{
-		route(http.MethodGet, projectPath+"/record-import-template", h.recordImportTemplate),
-		route(http.MethodPost, sessionsPath, h.createRecordImport),
-		route(http.MethodGet, sessionPath, h.recordImport),
-		route(http.MethodPut, sessionPath+"/mapping", h.updateRecordImportMapping),
-		route(http.MethodPost, sessionPath+":preview", h.previewRecordImport),
-		route(http.MethodPost, sessionPath+":apply", h.applyRecordImport),
-		route(http.MethodPost, sessionPath+":cancel", h.cancelRecordImport),
-		route(http.MethodGet, sessionPath+"/errors", h.recordImportErrors),
+		route(routeauth.DownloadRecordImportTemplateMethod, routeauth.DownloadRecordImportTemplatePath, h.recordImportTemplate),
+		route(routeauth.CreateRecordImportMethod, routeauth.CreateRecordImportPath, h.createRecordImport),
+		route(routeauth.GetRecordImportMethod, routeauth.GetRecordImportPath, h.recordImport),
+		route(routeauth.UpdateRecordImportMappingMethod, routeauth.UpdateRecordImportMappingPath, h.updateRecordImportMapping),
+		route(routeauth.PreviewRecordImportMethod, routeauth.PreviewRecordImportPath, h.previewRecordImport),
+		route(routeauth.ApplyRecordImportMethod, routeauth.ApplyRecordImportPath, h.applyRecordImport),
+		route(routeauth.CancelRecordImportMethod, routeauth.CancelRecordImportPath, h.cancelRecordImport),
+		route(routeauth.DownloadRecordImportErrorsMethod, routeauth.DownloadRecordImportErrorsPath, h.recordImportErrors),
 	}
 }
 

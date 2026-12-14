@@ -74,8 +74,8 @@ func NewHandler(reader schedulequery.Reader, opts ...Option) *Handler {
 func (h *Handler) QueryProjectViewScheduleRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            http.MethodPost,
-			Path:              "/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule",
+			Method:            routeauth.QueryProjectViewScheduleMethod,
+			Path:              routeauth.QueryProjectViewSchedulePath,
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -138,11 +138,8 @@ func (h *Handler) readScheduleQueryJSON(ctx kratoshttp.Context) (schedulequery.Q
 		h.writeJSONError(ctx, err)
 		return zero, false
 	}
-	typed := json.NewDecoder(bytes.NewReader(raw))
-	typed.DisallowUnknownFields()
-	typed.UseNumber()
 	var input schedulequery.Query
-	if err := typed.Decode(&input); err != nil {
+	if err := routeauth.DecodeJSON(ctx, raw, &input); err != nil {
 		h.writeJSONError(ctx, err)
 		return zero, false
 	}

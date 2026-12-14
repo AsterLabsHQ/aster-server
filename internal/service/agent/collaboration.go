@@ -14,11 +14,9 @@ import (
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
-const agentQuestionsPath = agentRunPath + "/questions"
-
 // AllowsRunBearer identifies the only route that accepts a run credential.
 func AllowsRunBearer(entry routeauth.HTTPEntry) bool {
-	return entry.Method == http.MethodPost && entry.Path == agentQuestionsPath && entry.Credentials == authz.CredentialAgentRun
+	return entry.Method == routeauth.AskAgentRunQuestionMethod && entry.Path == routeauth.AskAgentRunQuestionPath && entry.Credentials == authz.CredentialAgentRun
 }
 
 func (h *Handler) runAction(path, action string, credentials authz.CredentialSet, fields ...string) Route {

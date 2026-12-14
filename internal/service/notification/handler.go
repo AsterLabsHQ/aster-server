@@ -52,31 +52,31 @@ func (h *Handler) memberRoute(method, path string, handler func(kratoshttp.Conte
 
 func (h *Handler) InboxOverviewRoutes() []Route {
 	return []Route{
-		h.memberRoute(http.MethodGet, "/open/v1/me/notifications", h.memberNotifications),
-		h.memberRoute(http.MethodGet, "/open/v1/me/notifications/unread-count", h.countUnreadMemberNotifications),
+		h.memberRoute(routeauth.ListMemberNotificationsMethod, routeauth.ListMemberNotificationsPath, h.memberNotifications),
+		h.memberRoute(routeauth.CountUnreadMemberNotificationsMethod, routeauth.CountUnreadMemberNotificationsPath, h.countUnreadMemberNotifications),
 	}
 }
 
 func (h *Handler) InboxDetailRoutes() []Route {
 	return []Route{
-		h.memberRoute(http.MethodPost, "/open/v1/me/notifications/{notificationId}:read", h.markMemberNotificationRead),
-		h.memberRoute(http.MethodGet, "/open/v1/me/notifications/{notificationId}/metric-digest", h.memberMetricDigest),
-		h.memberRoute(http.MethodPost, "/open/v1/me/notifications:mark-all-read", h.markMemberNotificationsRead),
+		h.memberRoute(routeauth.MarkMemberNotificationReadMethod, routeauth.MarkMemberNotificationReadPath, h.markMemberNotificationRead),
+		h.memberRoute(routeauth.GetMemberMetricDigestMethod, routeauth.GetMemberMetricDigestPath, h.memberMetricDigest),
+		h.memberRoute(routeauth.MarkMemberNotificationsReadMethod, routeauth.MarkMemberNotificationsReadPath, h.markMemberNotificationsRead),
 	}
 }
 
 func (h *Handler) SpaceChannelRoutes() []Route {
 	return []Route{
-		h.memberRoute(http.MethodGet, "/open/v1/spaces/{spaceId}/notification-channels", h.listSpaceNotificationChannels),
-		h.memberRoute(http.MethodPost, "/open/v1/spaces/{spaceId}/notification-channels", h.createSpaceNotificationChannel),
-		h.memberRoute(http.MethodGet, "/open/v1/spaces/{spaceId}/notification-channels/{channelId}", h.getSpaceNotificationChannel),
-		h.memberRoute(http.MethodPatch, "/open/v1/spaces/{spaceId}/notification-channels/{channelId}", h.updateSpaceNotificationChannel),
-		h.memberRoute(http.MethodDelete, "/open/v1/spaces/{spaceId}/notification-channels/{channelId}", h.deleteSpaceNotificationChannel),
+		h.memberRoute(routeauth.ListSpaceNotificationChannelsMethod, routeauth.ListSpaceNotificationChannelsPath, h.listSpaceNotificationChannels),
+		h.memberRoute(routeauth.CreateSpaceNotificationChannelMethod, routeauth.CreateSpaceNotificationChannelPath, h.createSpaceNotificationChannel),
+		h.memberRoute(routeauth.GetSpaceNotificationChannelMethod, routeauth.GetSpaceNotificationChannelPath, h.getSpaceNotificationChannel),
+		h.memberRoute(routeauth.UpdateSpaceNotificationChannelMethod, routeauth.UpdateSpaceNotificationChannelPath, h.updateSpaceNotificationChannel),
+		h.memberRoute(routeauth.DeleteSpaceNotificationChannelMethod, routeauth.DeleteSpaceNotificationChannelPath, h.deleteSpaceNotificationChannel),
 	}
 }
 
 func (h *Handler) ProjectChannelRoute() Route {
-	return h.memberRoute(http.MethodGet, "/open/v1/projects/{projectId}/notification-channels", h.listProjectNotificationChannels)
+	return h.memberRoute(routeauth.ListProjectNotificationChannelsMethod, routeauth.ListProjectNotificationChannelsPath, h.listProjectNotificationChannels)
 }
 
 func readJSON[T any](h *Handler, ctx kratoshttp.Context, validate func([]byte) error) (T, bool) {

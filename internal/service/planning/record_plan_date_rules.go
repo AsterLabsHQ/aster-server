@@ -18,8 +18,8 @@ import (
 func (h *Handler) RecordPlanDateRulesRoute() ActorRoute {
 	return ActorRoute{
 		Entry: routeauth.HTTPEntry{
-			Method:      http.MethodPut,
-			Path:        "/open/v1/projects/{projectId}/records/{recordId}/plan/date-rules",
+			Method:      routeauth.UpdateRecordPlanDateRulesMethod,
+			Path:        routeauth.UpdateRecordPlanDateRulesPath,
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.updateRecordPlanDateRules,
