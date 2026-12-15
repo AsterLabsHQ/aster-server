@@ -32,25 +32,13 @@ func TestWorkerProcess(t *testing.T) {
 	}
 	for _, mode := range []string{"prestop", "direct", "timeout"} {
 		t.Run(mode, func(t *testing.T) {
-			l, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			addr := l.Addr().String()
-			l.Close()
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorkerProcess$")
-			cmd.Env = append(os.Environ(), "ASTER_TEST_WORKER_CHILD="+mode, "ONES_ADMIN_ADDR="+addr, "ONES_DRAIN_WAIT=",
-				"ONES_WORKER_ATTEMPT_TIMEOUT=1s", "ONES_WORKER_SHUTDOWN_TIMEOUT=1s", "ONES_DATABASE_URL=postgres://localhost/test")
-			out, err := cmd.CombinedOutput()
-			log := string(out)
+			log, err := runWorkerChild(t, mode)
 			for _, source := range []string{"queue", "relay", "consumer"} {
 				if strings.Count(log, source+" paused") != 1 {
 					t.Fatalf("%s admission: %v\n%s", source, err, log)
 				}
 			}
-			if strings.Contains(log, "unexpected queue") {
+			if strings.Contains(log, "unexpected queue") || !strings.Contains(log, "second submitted") || strings.Contains(log, "second claimed") {
 				t.Fatal(log)
 			}
 			if mode == "timeout" {
@@ -58,10 +46,39 @@ func TestWorkerProcess(t *testing.T) {
 				if !errors.As(err, &exit) || exit.ExitCode() != 1 || strings.Contains(log, "pool closed") || !strings.Contains(log, "worker drain timed out") {
 					t.Fatalf("timeout: %v\n%s", err, log)
 				}
-			} else if err != nil || !strings.Contains(log, "pool closed") || !strings.Contains(log, "settled") {
+			} else if settled := strings.Index(log, "first settled"); err != nil || settled < 0 || strings.Index(log, "pool closed") <= settled {
 				t.Fatalf("drain: %v\n%s", err, log)
 			}
 		})
+	}
+}
+
+func runWorkerChild(t *testing.T, mode string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	attempt := "15s"
+	if mode == "timeout" {
+		attempt = "3s"
+	}
+	for retry := 0; ; retry++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := l.Addr().String()
+		l.Close()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorkerProcess$")
+		cmd.Env = append(os.Environ(), "ASTER_TEST_WORKER_CHILD="+mode, "ONES_ADMIN_ADDR="+addr, "ONES_DRAIN_WAIT=",
+			"ONES_WORKER_ATTEMPT_TIMEOUT="+attempt, "ONES_WORKER_SHUTDOWN_TIMEOUT=1s", "ONES_DATABASE_URL=postgres://localhost/test")
+		out, err := cmd.CombinedOutput()
+		log := string(out)
+		// The loopback port can be taken between Close and the child's Listen.
+		// Before this fixture is built, the only network operation is Listen.
+		if retry < 3 && err != nil && strings.Contains(log, "*net.OpError") && !strings.Contains(log, "service configured") {
+			continue
+		}
+		return log, err
 	}
 }
 
@@ -71,15 +88,23 @@ func workerFixture(mode string) process.AppBuilder {
 		started.Add(3)
 		paused.Add(3)
 		loop := func(name string) worker.Loop {
-			return func(ctx context.Context) error {
+			return func(admission, work context.Context) error {
 				started.Done()
-				<-ctx.Done()
+				<-admission.Done()
+				if work.Err() != nil {
+					panic("work canceled before settlement")
+				}
 				fmt.Println(name, "paused")
 				paused.Done()
 				return nil
 			}
 		}
+		jobs := make(chan string, 1)
+		jobs <- "first"
 		queue := jobrunner.Queue{Name: "selected", Run: func(ctx context.Context) (bool, error) {
+			if <-jobs == "second" {
+				panic("second claimed")
+			}
 			claim, cancel := jobrunner.AdmissionContext(ctx)
 			defer cancel()
 			started.Done()
@@ -89,12 +114,14 @@ func workerFixture(mode string) process.AppBuilder {
 			}
 			fmt.Println("queue paused")
 			paused.Done()
+			paused.Wait()
+			jobs <- "second"
+			fmt.Println("second submitted")
 			if mode == "timeout" {
 				select {}
 			}
-			paused.Wait()
-			fmt.Println("settled")
-			return false, nil
+			fmt.Println("first settled")
+			return true, nil
 		}}
 		other := jobrunner.Queue{Name: "other", AttemptTimeout: time.Hour, Run: func(context.Context) (bool, error) { panic("unexpected queue") }}
 		server, err := worker.NewServer(rt.Config, rt.Lifecycle, worker.Workload{
@@ -135,6 +162,11 @@ func workerFixture(mode string) process.AppBuilder {
 				panic(err)
 			}
 		}()
-		return app, func() { fmt.Println("pool closed") }, nil
+		return app, func() {
+			if len(jobs) != 1 {
+				panic("second claimed")
+			}
+			fmt.Println("pool closed")
+		}, nil
 	}
 }

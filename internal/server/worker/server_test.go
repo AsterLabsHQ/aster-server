@@ -32,7 +32,7 @@ func TestWorkerUnexpectedCancellationFailsApp(t *testing.T) {
 	state := lifecycle.New(0)
 	defer state.Cancel()
 	cfg := conf.Config{Role: conf.RoleProject}
-	work := Workload{Relay: func(context.Context) error { return context.Canceled }}
+	work := Workload{Relay: func(context.Context, context.Context) error { return context.Canceled }}
 	server, err := NewServer(cfg, state, work)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestBlockedConsumerDoesNotHoldKratosOpen(t *testing.T) {
 	state := lifecycle.New(0)
 	defer state.Cancel()
 	entered, release := make(chan struct{}), make(chan struct{})
-	work := Workload{Consumers: []Loop{func(context.Context) error { close(entered); <-release; return nil }}}
+	work := Workload{Consumers: []Loop{func(context.Context, context.Context) error { close(entered); <-release; return nil }}}
 	server, err := NewServer(conf.Config{}, state, work)
 	if err != nil {
 		t.Fatal(err)
@@ -63,5 +63,77 @@ func TestBlockedConsumerDoesNotHoldKratosOpen(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCompletedWorkerWinsCanceledStop(t *testing.T) {
+	state := lifecycle.New(0)
+	defer state.Cancel()
+	server, err := NewServer(conf.Config{}, state, Workload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- server.Start(t.Context()) }()
+	<-server.started
+	group := server.pauseAdmission()
+	<-server.done
+	if !group.Wait() {
+		t.Fatal("empty group did not finish")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 32 {
+		if err := server.Stop(ctx); err != nil || state.DrainFailed() {
+			t.Fatalf("completed worker reported a timeout: %v", err)
+		}
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoopSettlesAfterAdmissionCloses(t *testing.T) {
+	failure := errors.New("checkpoint failed")
+	for _, tc := range []struct {
+		name         string
+		result, want error
+	}{
+		{"success", nil, nil},
+		{"canceled", context.Canceled, nil},
+		{"failed", failure, failure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := lifecycle.New(0)
+			defer state.Cancel()
+			claimed := make(chan struct{})
+			settle := make(chan struct{})
+			relay := func(admission, work context.Context) error {
+				close(claimed)
+				<-admission.Done()
+				<-settle
+				if work.Err() != nil {
+					return errors.New("drain canceled in-flight work")
+				}
+				return tc.result
+			}
+			server, err := NewServer(conf.Config{}, state, Workload{Relay: relay})
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- server.Start(t.Context()) }()
+			<-claimed
+			server.PauseAdmission()
+			// Force the loop to finish after Start can no longer relay its error.
+			err = <-done
+			close(settle)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := server.Stop(t.Context()); !errors.Is(err, tc.want) || state.DrainFailed() {
+				t.Fatalf("settlement: got %v, want %v", err, tc.want)
+			}
+		})
 	}
 }

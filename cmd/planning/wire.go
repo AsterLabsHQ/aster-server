@@ -19,7 +19,7 @@ import (
 
 func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	panic(wire.Build(
-		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry", "Lifecycle"),
+		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry", "Lifecycle", "Startup"),
 		data.NewHTTPResources, data.NewHTTPFileStore,
 		server.PlanningSet, biz.ProviderSet, data.ProviderSet,
 		membership.LookupSet, pipeline.PlanningSet, scheduling.ProviderSet, planningproviders.ProviderSet,
@@ -28,7 +28,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 
 func wireWorker(runtime *process.Runtime) (*kratos.App, func(), error) {
 	panic(wire.Build(
-		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry", "Lifecycle"),
+		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry", "Lifecycle", "Startup"),
 		data.NewHTTPResources, wire.FieldsOf(new(*data.Resources), "Tx"), data.NewHealthCheck,
 		worker.SharedSet,
 	))

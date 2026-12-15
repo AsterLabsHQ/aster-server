@@ -89,7 +89,7 @@ func startAdmin(address string, state *lifecycle.State) (func(), error) {
 	}, nil
 }
 
-func adminCommand(address string, args []string) error {
+func adminCommand(ctx context.Context, address string, args []string) error {
 	method, path, timeout := http.MethodGet, "", 3*time.Second
 	switch {
 	case len(args) == 2 && args[0] == "probe" && (args[1] == "startup" || args[1] == "live" || args[1] == "ready"):
@@ -104,8 +104,11 @@ func adminCommand(address string, args []string) error {
 	default:
 		return errors.New("expected probe startup|live|ready or drain")
 	}
-	client := http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequest(method, "http://"+address+path, nil)
+	client := http.Client{
+		Timeout: timeout, Transport: &http.Transport{Proxy: nil},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+address+path, nil)
 	if err != nil {
 		return err
 	}

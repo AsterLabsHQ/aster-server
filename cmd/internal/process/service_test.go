@@ -163,7 +163,7 @@ func TestAdminOutlivesKratos(t *testing.T) {
 		opts := rt.Lifecycle.Options(time.Second, check, func() { pauses.Add(1) })
 		app := kratos.New(append(opts, kratos.Server(transport), kratos.AfterStart(func(context.Context) error { close(started); return nil }))...)
 		return app, func() {
-			closedBeforeCleanup.Store(adminCommand(address, []string{"probe", "live"}) != nil)
+			closedBeforeCleanup.Store(adminCommand(t.Context(), address, []string{"probe", "live"}) != nil)
 		}, nil
 	}
 	done := make(chan error, 1)
@@ -205,6 +205,7 @@ func TestAdminOutlivesKratos(t *testing.T) {
 	unavailable.Store(true)
 	assertHealth(200, 503)
 	unavailable.Store(false)
+	assertHealth(200, 200)
 	for range 2 {
 		if err := runService(t.Context(), slog.Default(), conf.RoleIdentity, ServiceSpec{}, []string{"drain"}); err != nil {
 			t.Fatal(err)

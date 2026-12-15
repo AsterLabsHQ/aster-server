@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/go-kratos/kratos/v3"
-	"github.com/go-kratos/kratos/v3/transport"
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
@@ -22,12 +21,12 @@ var ErrTenantAddressMode = errors.New("tenant address mode check failed")
 
 // NewApp starts workers only after all providers and the tenant check succeed.
 func NewApp(cfg conf.Config, httpServer *kratoshttp.Server, tenants identitybiz.TenantLookup, start worker.WorkflowRunner, logger *slog.Logger) (*kratos.App, func(), error) {
-	return newApp(cfg, httpServer, tenants, start, logger, nil)
+	return newApp(context.Background(), cfg, httpServer, tenants, start, logger, nil)
 }
 
-func newApp(cfg conf.Config, httpServer *kratoshttp.Server, tenants identitybiz.TenantLookup, start worker.WorkflowRunner, logger *slog.Logger, options []kratos.Option) (*kratos.App, func(), error) {
+func newApp(startup context.Context, cfg conf.Config, httpServer *kratoshttp.Server, tenants identitybiz.TenantLookup, start worker.WorkflowRunner, logger *slog.Logger, options []kratos.Option) (*kratos.App, func(), error) {
 	if cfg.HTTP.TenantAddresses.Single() {
-		if _, err := tenants.SingleTenant(context.Background()); err != nil {
+		if _, err := tenants.SingleTenant(startup); err != nil {
 			return nil, nil, fmt.Errorf("%w: %w", ErrTenantAddressMode, err)
 		}
 	}
@@ -53,15 +52,16 @@ func newApp(cfg conf.Config, httpServer *kratoshttp.Server, tenants identitybiz.
 }
 
 // NewBackendApp has no worker provider in its graph, even with legacy inline settings.
-func NewBackendApp(cfg conf.Config, httpServer *kratoshttp.Server, deps Config, logger *slog.Logger, d discovery.Discovery, state *lifecycle.State) (*kratos.App, func(), error) {
-	options := state.Options(GracefulStopTimeout(cfg.HTTP.Timeout), deps.HealthCheck, nil)
+func NewBackendApp(startup context.Context, cfg conf.Config, backend *BackendHTTPServer, deps Config, logger *slog.Logger, d discovery.Discovery, state *lifecycle.State) (*kratos.App, func(), error) {
+	httpServer := backend.Server
+	options := state.Options(GracefulStopTimeout(cfg.HTTP.Timeout), backend.ready, nil)
 	if !cfg.Discovery.Dynamic {
-		return newApp(cfg, httpServer, deps.TenantLookup, nil, logger, options)
+		return newApp(startup, cfg, httpServer, deps.TenantLookup, nil, logger, options)
 	}
 	if d.Registrar == nil {
 		return nil, nil, errors.New("missing registrar")
 	}
-	servers := []transport.Server{httpServer}
+	servers := []lifecycle.RegisteredServer{httpServer}
 	if cfg.Role == conf.RoleIdentity {
 		rpc, err := newIdentityRPC(cfg, deps)
 		if err != nil {
@@ -69,6 +69,7 @@ func NewBackendApp(cfg conf.Config, httpServer *kratoshttp.Server, deps Config, 
 		}
 		servers = append(servers, rpc)
 	}
-	options = append(options, kratos.Name(cfg.Role.ServiceName()), kratos.Server(servers...), kratos.Registrar(d.Registrar))
-	return newApp(cfg, httpServer, deps.TenantLookup, nil, logger, options)
+	options = append(options, kratos.Name(cfg.Role.ServiceName()), kratos.Registrar(d.Registrar))
+	options = append(options, state.RegisteredServers(servers...)...)
+	return newApp(startup, cfg, httpServer, deps.TenantLookup, nil, logger, options)
 }

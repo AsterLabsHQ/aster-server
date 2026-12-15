@@ -23,6 +23,32 @@ func validTestWebhookKey() string {
 	return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x2a}, 32))
 }
 
+func TestServiceWorkerPool(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		open, idle         string
+		wantOpen, wantIdle int
+	}{
+		{"default", "", "", 8, 4},
+		{"explicit", "14", "7", 14, 7},
+		{"clamp idle", "2", "", 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := LoadServiceWorker(RoleProject, envFromMap(map[string]string{
+				"ONES_DATABASE_URL":      "postgres://localhost/ones_test",
+				"ONES_DB_MAX_OPEN_CONNS": tc.open,
+				"ONES_DB_MAX_IDLE_CONNS": tc.idle,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Database.MaxOpenConns != tc.wantOpen || cfg.Database.MaxIdleConns != tc.wantIdle {
+				t.Fatalf("worker pool = (%d,%d), want (%d,%d)", cfg.Database.MaxOpenConns, cfg.Database.MaxIdleConns, tc.wantOpen, tc.wantIdle)
+			}
+		})
+	}
+}
+
 func TestLegacyWorkerDisabledQueues(t *testing.T) {
 	env := map[string]string{
 		"ONES_DATABASE_URL":        "postgres://localhost/ones_test",

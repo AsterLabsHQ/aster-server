@@ -12,20 +12,22 @@ import (
 	"github.com/go-kratos/kratos/v3"
 )
 
-// Allow for deregistration, subscriptions, pool cleanup and the 5s OTel flush.
-const CleanupAndSafety = 15 * time.Second
+const RegistrarTimeout = 10 * time.Second
 
 type State struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	wait     time.Duration
-	started  chan struct{}
-	drained  chan struct{}
-	mu       sync.Mutex
-	draining bool
-	pause    func()
-	check    func(context.Context) error
-	failed   atomic.Bool
+	ctx        context.Context
+	cancel     context.CancelFunc
+	wait       time.Duration
+	shutdown   time.Duration
+	deregister time.Duration
+	exits      chan struct{}
+	started    chan struct{}
+	drained    chan struct{}
+	mu         sync.Mutex
+	draining   bool
+	pause      func()
+	check      func(context.Context) error
+	failed     atomic.Bool
 }
 
 func New(wait time.Duration) *State {
@@ -41,7 +43,7 @@ func (s *State) Cancel() { s.cancel() }
 func (s *State) Options(shutdown time.Duration, check func(context.Context) error, pause func()) []kratos.Option {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.check, s.pause = check, pause
+	s.check, s.pause, s.shutdown = check, pause, shutdown
 	if s.draining && pause != nil {
 		pause()
 	}
@@ -49,13 +51,19 @@ func (s *State) Options(shutdown time.Duration, check func(context.Context) erro
 		kratos.Context(s.ctx),
 		// The outer process owns SIGTERM and interrupt, including during startup.
 		kratos.Signal(syscall.SIGQUIT),
-		kratos.StopTimeout(shutdown + CleanupAndSafety),
+		kratos.RegistrarTimeout(RegistrarTimeout),
+		kratos.StopTimeout(shutdown),
 		kratos.AfterStart(func(context.Context) error { close(s.started); return nil }),
 		kratos.BeforeStop(func(context.Context) error { <-s.Drain(); return nil }),
 	}
 }
 
 func (s *State) Started() <-chan struct{} { return s.started }
+
+// ShutdownTimeout is fixed during injection, before App.Run.
+func (s *State) ShutdownTimeout() time.Duration { return s.shutdown }
+
+func (s *State) DeregisterTimeout() time.Duration { return s.deregister }
 
 func (s *State) Ready(ctx context.Context) bool {
 	select {

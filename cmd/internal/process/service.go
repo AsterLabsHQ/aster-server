@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/go-kratos/kratos/v3"
 	"github.com/go-kratos/kratos/v3/log"
@@ -33,7 +34,7 @@ func RunService(role conf.Role, spec ServiceSpec) int {
 	return 0
 }
 
-func runService(ctx context.Context, logger *slog.Logger, role conf.Role, spec ServiceSpec, args []string) error {
+func runService(ctx context.Context, logger *slog.Logger, role conf.Role, spec ServiceSpec, args []string) (result error) {
 	if role.Backend() && spec.Migrate != nil {
 		return errors.New("shared database services cannot register migrate")
 	}
@@ -51,7 +52,7 @@ func runService(ctx context.Context, logger *slog.Logger, role conf.Role, spec S
 		return err
 	}
 	if args[0] == "probe" || args[0] == "drain" {
-		return adminCommand(address, args)
+		return adminCommand(ctx, address, args)
 	}
 	worker := args[0] == "worker"
 	build := spec.Serve
@@ -89,14 +90,15 @@ func runService(ctx context.Context, logger *slog.Logger, role conf.Role, spec S
 		return err
 	}
 	var release, flush func()
+	var plan shutdownPlan
 	defer func() {
-		closeAdmin()
-		if release != nil && !state.DrainFailed() {
-			release()
+		if plan.transportBy.IsZero() {
+			plan = shutdownAfter(time.Now(), 0, 0)
 		}
-		if flush != nil {
-			flush()
+		if state.DrainFailed() {
+			release = nil
 		}
+		result = errors.Join(result, plan.cleanup(closeAdmin, release, flush))
 	}()
 	load := conf.Load
 	if worker {
@@ -108,49 +110,63 @@ func runService(ctx context.Context, logger *slog.Logger, role conf.Role, spec S
 		return err
 	}
 	cfg.Worker.Queues = only
-	tel, stop, err := StartTelemetry(context.Background(), cfg)
+	startup, cancel := context.WithTimeout(ctx, cfg.Database.ConnectTimeout)
+	defer cancel()
+	tel, stop, err := StartTelemetry(startup, cfg)
 	if err != nil {
 		return err
 	}
 	flush = stop
-	app, cleanup, err := build(&Runtime{Config: cfg, Logger: logger, Telemetry: tel, Lifecycle: state})
+	rt := &Runtime{Startup: startup, Config: cfg, Logger: logger, Telemetry: tel, Lifecycle: state}
+	app, cleanup, err := buildService(rt, build)
+	release = cleanup
+	if ctx.Err() != nil {
+		// No listener was advertised. Pause admission without waiting for propagation.
+		state.Drain()
+		if err == nil || errors.Is(err, context.Canceled) {
+			return nil
+		}
+	}
 	if err != nil {
 		return err
 	}
-	release = cleanup
+	if err := startup.Err(); err != nil {
+		return err
+	}
+	cancel()
 	logger.Info("service configured", "role", role, "command", args[0], "admin_addr", address, "drain_wait", wait)
-	err = runApp(ctx, app, state)
+	plan, err = runApp(ctx, app, state)
 	if state.DrainFailed() {
-		logger.Error("worker drain timed out with work still in flight, skipping Wire cleanup", "role", role)
-		return errors.New("worker drain failed")
+		message := "business transport drain timed out, skipping Wire cleanup"
+		if worker {
+			message = "worker drain timed out with work still in flight, skipping Wire cleanup"
+		}
+		logger.Error(message, "role", role)
+		return errors.Join(err, errors.New(message))
 	}
 	return err
 }
 
-func runApp(ctx context.Context, app *kratos.App, state *lifecycle.State) error {
-	defer state.Cancel()
-	// SIGTERM may have arrived while Wire was connecting to the database.
-	if ctx.Err() != nil {
-		<-state.Drain()
-		return nil
-	}
-	done := make(chan error, 1)
-	go func() { done <- app.Run() }()
+// Some SDK constructors and Wire rollback callbacks don't take a context.
+// Allow canceled checks to unwind, but never block process termination on them.
+func buildService(rt *Runtime, build AppBuilder) (*kratos.App, func(), error) {
+	var app *kratos.App
+	var cleanup func()
+	var err error
+	done := make(chan struct{})
+	go func() {
+		app, cleanup, err = build(rt)
+		close(done)
+	}()
 	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		state.Drain()
-	}
-	// Do not deregister a partially initialized instance.
-	select {
-	case err := <-done:
-		return err
-	case <-state.Started():
-		stopErr := app.Stop()
-		if stopErr != nil {
-			state.Cancel()
+	case <-done:
+	case <-rt.Startup.Done():
+		rt.Lifecycle.Drain()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			return nil, nil, errors.New("service initialization did not stop")
 		}
-		return errors.Join(stopErr, <-done)
 	}
+	return app, cleanup, err
 }

@@ -65,9 +65,25 @@ set +a
 
 例如 `ONES_ADMIN_ADDR=127.0.0.1:18081 bin/project probe ready`。三个探针对应管理端的 `GET /healthz/live`、`/healthz/startup`、`/healthz/ready`，返回 200 时退出 0，其他情况退出非零。业务端口保留 `/healthz`。
 
-`drain` 不终止主进程。收到 SIGTERM 后执行同一排空流程，再停止业务服务。API 的 `ONES_DRAIN_WAIT` 默认 10 秒，Worker 默认 0 秒。Kratos 返回后关闭管理端，再释放 Wire 资源和刷新遥测。终止宽限至少覆盖摘流等待、处理时限和 15 秒清理与安全余量。新 Worker 的处理时限取 `ONES_WORKER_SHUTDOWN_TIMEOUT` 和已选队列最长有效尝试时间加 4 秒结算时间的较大值。超时仍有在途工作时记录错误，跳过连接池清理并非零退出，由各队列按自身租约恢复。
+启动检查共用 `ONES_DB_CONNECT_TIMEOUT`（默认 30 秒），包括连库、Schema、文件存储和单租户查询。构建期间收到 SIGTERM 立即取消检查并停领，跳过摘流等待。API 就绪要求数据库可用，动态发现下依赖远端身份服务的 API 还要求身份连接池非空。实例全部下线时 ready 返回 503，恢复后返回 200。证书有效性检查留到 B3-3b。
+
+`drain` 不终止主进程。preStop 和 SIGTERM 共用一次摘流窗口，终止宽限从 preStop 开始计算。摘流后先注销，再停止业务服务。注册失败也要等待已启动的 HTTP 和 gRPC 服务退出。管理端在等待结束后才关闭，随后依次执行 Wire 清理和遥测刷新。超时仍有在途工作时跳过 Wire 清理并非零退出，未结算的任务按各自租约恢复。
+
+```text
+APIShutdown    = max(15s, ONES_HTTP_TIMEOUT + 5s)
+WorkerShutdown = max(ONES_WORKER_SHUTDOWN_TIMEOUT, 最长有效尝试时间 + 4s)
+TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 5s + 3s
+```
+
+`ONES_DRAIN_WAIT` 默认 API 10 秒、Worker 0 秒。注销为动态 API 预留 10 秒，静态 API 和 Worker 为 0 秒。Kratos 只使用对应的业务停止预算 `ShutdownTimeout`。最后四项依次为管理端关闭、Wire 清理、OTel 刷新和安全余量。默认动态 API 至少需要 50 秒，常规新 Worker 至少需要 39 秒。Compose 通用宽限为 60 秒。调大处理时限或摘流窗口时需同步调整部署宽限。
 
 交接前先为目标服务登记队列并确认授权。旧 `ones` 用 `ONES_WORKER_DISABLED_QUEUES=record_import,workflow_upgrade` 禁用指定队列与对应积压样本。先停旧队列，再启动新 Worker。新 Worker 默认运行全部已注册队列，`--only=q1,q2` 优先于 `ONES_WORKER_QUEUES=q1,q2`，未注册的队列会导致启动失败。回退时先停新 Worker 并确认排空，再恢复旧队列。当前部署继续由旧 `ones` 处理所有任务。
+
+新 Worker 默认最多打开 8 个数据库连接、保留 4 个空闲连接，可通过 `ONES_DB_MAX_OPEN_CONNS` 和 `ONES_DB_MAX_IDLE_CONNS` 调整。以下适配器交接前必须完成改造并验证排空行为。
+
+- `eventbus.RunRelay` 须分离领取与在途上下文，停领后继续完成发布和确认。
+- `media_cleanup` 须在批次内每次独立领取前检查停领状态，排空后不再领取后到任务。
+- `file_verify` 须分开任务外层上限和停机结算基准，避免把 168 小时上传期限用作停机等待时间。
 
 ## 路由与凭据
 

@@ -13,14 +13,12 @@ import (
 
 // NewHTTPResources performs the same readiness checks as ones serve. Only
 // the CLI constructs event consumers and registers backlog observers.
-func NewHTTPResources(cfg conf.Config, tel *telemetry.Provider) (*Resources, func(), error) {
+func NewHTTPResources(ctx context.Context, cfg conf.Config, tel *telemetry.Provider) (*Resources, func(), error) {
 	platformdb.SetDefaultSlowTxThreshold(cfg.Telemetry.SlowQueryThreshold)
 	db, closeDB, err := NewDatabase(cfg.Database)
 	if err != nil {
 		return nil, nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.Database.ConnectTimeout)
-	defer cancel()
 	if _, err := tel.RegisterDBStats(db, string(cfg.Role)); err != nil {
 		closeDB()
 		return nil, nil, fmt.Errorf("register database metrics: %w", err)
@@ -41,8 +39,6 @@ func NewHTTPResources(cfg conf.Config, tel *telemetry.Provider) (*Resources, fun
 }
 
 // NewHTTPFileStore belongs only to service graphs that use work item files.
-func NewHTTPFileStore(cfg conf.Config) (filestore.Store, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), cfg.Database.ConnectTimeout)
-	defer cancel()
+func NewHTTPFileStore(ctx context.Context, cfg conf.Config) (filestore.Store, error) {
 	return NewFileStore(ctx, cfg.FileStore)
 }

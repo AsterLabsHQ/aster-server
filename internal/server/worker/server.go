@@ -17,9 +17,11 @@ import (
 	"github.com/AsterLabsHQ/aster-server/pkg/jobrunner"
 )
 
-// A Loop stops taking leases on cancellation and returns after settling any
-// acquired work. It can wrap eventbus.RunRelay or a local consumer.
-type Loop func(context.Context) error
+// A Loop checks admission before every claim. After acquiring a lease it uses
+// work for publishing and settlement, even if admission has closed.
+// Before handoff, eventbus.RunRelay must split its single context accordingly,
+// and media_cleanup must recheck admission before each claim within a batch.
+type Loop func(admission, work context.Context) error
 
 type Workload struct {
 	Queues    []jobrunner.Queue
@@ -36,12 +38,14 @@ type Server struct {
 	startQueues func(context.Context) *jobrunner.Group
 	loops       []Loop
 
-	mu      sync.Mutex
-	paused  bool
-	group   *jobrunner.Group
-	cancel  context.CancelFunc
-	done    chan struct{}
-	started chan struct{}
+	mu         sync.Mutex
+	paused     bool
+	group      *jobrunner.Group
+	cancel     context.CancelFunc
+	cancelWork context.CancelFunc
+	loopErr    error // published by closing failed, also visible after done
+	done       chan struct{}
+	started    chan struct{}
 }
 
 var _ transport.Server = (*Server)(nil)
@@ -63,6 +67,8 @@ func NewServer(cfg conf.Config, state *lifecycle.State, work Workload) (*Server,
 		loops = append(loops, work.Relay)
 	}
 	config := workerRunnerConfig(cfg.Worker)
+	// Before migrating file_verify, separate its 168h outer task limit from
+	// the attempt duration used to budget shutdown and settlement.
 	config.ShutdownTimeout = jobrunner.ShutdownTimeout(config, queues...)
 	// Keep the selected queue definitions private and immutable after wiring.
 	queues = slices.Clone(queues)
@@ -96,37 +102,47 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 	admission, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
+	work, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
+	s.cancelWork = cancelWork
 	s.group = s.startQueues(admission)
 	// Start must be able to return on Stop even if a loop ignores cancellation.
 	// Stop owns the bounded join, independent of Kratos's Start goroutine.
-	failures := make(chan error, len(s.loops))
+	failed := make(chan struct{})
+	var first sync.Once
 	var running sync.WaitGroup
 	for _, run := range s.loops {
 		running.Go(func() {
-			err := run(admission)
-			if admission.Err() == nil {
-				// Kratos treats an error wrapping context.Canceled as a
-				// successful shutdown. Admission is still open here.
-				if err == nil || errors.Is(err, context.Canceled) {
-					err = errors.New("worker loop returned unexpectedly")
+			err := run(admission, work)
+			if err == nil || errors.Is(err, context.Canceled) {
+				if admission.Err() != nil {
+					return
 				}
-				failures <- err
+				// Kratos treats context.Canceled as a successful shutdown.
+				err = errors.New("worker loop returned unexpectedly")
 			}
+			first.Do(func() {
+				s.loopErr = fmt.Errorf("worker loop stopped: %w", err)
+				close(failed)
+			})
 		})
 	}
 	go func() { running.Wait(); close(s.done) }()
 	close(s.started)
 	s.mu.Unlock()
 	select {
-	case err := <-failures:
+	case <-failed:
 		s.state.Drain()
-		return fmt.Errorf("worker loop stopped: %w", err)
+		return s.loopErr
 	case <-admission.Done():
 		return nil
 	}
 }
 
 func (s *Server) PauseAdmission() {
+	s.pauseAdmission()
+}
+
+func (s *Server) pauseAdmission() *jobrunner.Group {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.paused = true
@@ -134,21 +150,28 @@ func (s *Server) PauseAdmission() {
 		s.group.PauseAdmission()
 		s.cancel()
 	}
+	return s.group
 }
 
 func (s *Server) Stop(ctx context.Context) error {
-	s.PauseAdmission()
-	// Once paused, even a late Start cannot install a group.
-	if s.group == nil {
+	group := s.pauseAdmission()
+	if group == nil {
 		return nil
 	}
+	defer s.cancelWork()
 	ctx, cancel := context.WithTimeout(ctx, s.config.ShutdownTimeout)
 	defer cancel()
-	if s.group.Stop(ctx) {
+	if group.Stop(ctx) {
 		select {
 		case <-s.done:
-			return nil
+			return s.loopErr
 		case <-ctx.Done():
+			// Completion wins if the deadline and the last loop raced.
+			select {
+			case <-s.done:
+				return s.loopErr
+			default:
+			}
 		}
 	}
 	s.state.FailDrain()

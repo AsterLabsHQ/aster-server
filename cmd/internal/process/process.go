@@ -63,6 +63,7 @@ func telemetryCleanup(shutdown func(context.Context) error) func() {
 // Runtime contains the common process dependencies. Only the domain service
 // injectors use Telemetry to register their database pools.
 type Runtime struct {
+	Startup   context.Context
 	Config    conf.Config
 	Logger    *slog.Logger
 	Telemetry *telemetry.Provider

@@ -34,7 +34,9 @@ x-application: &application
   security_opt: [no-new-privileges:true]
   read_only: true
   tmpfs: [/tmp]
-  stop_grace_period: 45s
+  # Default dynamic API needs 50s (10 drain + 10 deregister + 15 stop +
+  # 3 admin + 4 Wire + 5 OTel + 3 safety). See docs/services.md for overrides.
+  stop_grace_period: 60s
   restart: "on-failure:3"
 
 x-discovery: &discovery

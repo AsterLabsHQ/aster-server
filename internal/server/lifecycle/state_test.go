@@ -30,31 +30,32 @@ func TestDrainSharesOneWindowBeforeAndAfterInjection(t *testing.T) {
 	})
 }
 
-type deadlineServer struct{ remaining time.Duration }
+type deadlineServer struct{ remaining chan time.Duration }
 
 func (*deadlineServer) Start(context.Context) error { return nil }
 func (s *deadlineServer) Stop(ctx context.Context) error {
 	deadline, _ := ctx.Deadline()
-	s.remaining = time.Until(deadline)
+	s.remaining <- time.Until(deadline)
 	return nil
 }
 
-func TestStopTimeoutIncludesCleanupAfterDrain(t *testing.T) {
-	state := New(time.Millisecond)
-	defer state.Cancel()
-	srv := new(deadlineServer)
-	opts := state.Options(time.Minute, nil, nil)
-	app := kratos.New(append(opts, kratos.Server(srv))...)
-	done := make(chan error, 1)
-	go func() { done <- app.Run() }()
-	<-state.Started()
-	if err := app.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if srv.remaining < 74*time.Second || srv.remaining > 75*time.Second {
-		t.Fatalf("stop timeout = %v", srv.remaining)
-	}
+func TestStopTimeoutExcludesCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		state := New(10 * time.Second)
+		defer state.Cancel()
+		srv := &deadlineServer{remaining: make(chan time.Duration, 1)}
+		opts := state.Options(time.Minute, nil, nil)
+		// Return before Kratos installs its process-wide OS signal goroutine,
+		// which cannot participate in synctest virtual time.
+		app := kratos.New(append(opts, kratos.Server(srv), kratos.AfterStart(func(context.Context) error {
+			return context.Canceled
+		}))...)
+		if err := app.Run(); err != context.Canceled {
+			t.Fatal(err)
+		}
+		state.Cancel()
+		if got := <-srv.remaining; got != time.Minute {
+			t.Fatalf("stop timeout = %v", got)
+		}
+	})
 }

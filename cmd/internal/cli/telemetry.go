@@ -58,6 +58,8 @@ func registerBacklogObservers(tel *telemetry.Provider, resources *data.Resources
 			tenants = strings.Split(cfg.Worker.MetricTenants.Value(), ",")
 		}
 		if err := tel.RegisterWorkerBacklogObserver(func(ctx context.Context) ([]telemetry.WorkerBacklogSample, error) {
+			// Disabled queues currently filter only emitted samples. B3-2b must
+			// exclude them from the queries before revoking legacy read access.
 			samples, err := backlog.Observe(ctx, resources.DB, tenants)
 			return enabledBacklogSamples(samples, cfg.Worker.DisabledQueues), err
 		}); err != nil {
