@@ -1,0 +1,138 @@
+package tlsidentity
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+type snapshot struct {
+	pair         tls.Certificate
+	roots        *x509.CertPool
+	fingerprints []string
+	serverRoot   string
+	clientRoot   string
+}
+
+func fingerprint(cert *x509.Certificate) string {
+	sum := sha256.Sum256(cert.Raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// pem.Decode skips malformed blocks and arbitrary preambles. Reject either
+// so a partial write cannot silently remove a trust anchor or intermediate.
+func decodePEM(data []byte) (*pem.Block, []byte, error) {
+	begin := []byte("-----BEGIN ")
+	block, rest := pem.Decode(data)
+	if block == nil || len(block.Headers) != 0 || !bytes.HasPrefix(data, begin) ||
+		bytes.Count(data[:len(data)-len(rest)], begin) != 1 {
+		return nil, nil, errors.New("parse")
+	}
+	return block, bytes.TrimSpace(rest), nil
+}
+
+func certificates(data []byte) ([]*x509.Certificate, error) {
+	var certs []*x509.Certificate
+	data = bytes.TrimSpace(data)
+	for {
+		block, rest, err := decodePEM(data)
+		if err != nil || block.Type != "CERTIFICATE" {
+			return nil, errors.New("parse")
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, errors.New("parse")
+		}
+		certs = append(certs, cert)
+		if len(rest) == 0 {
+			return certs, nil
+		}
+		data = rest
+	}
+}
+
+var workloadURI = regexp.MustCompile(`^spiffe://[a-z0-9._-]+/ns/[a-z0-9-]+/sa/[a-z0-9.-]+$`)
+
+func parseMaterial(ca, cert, key []byte, cfg Config, now time.Time) (*snapshot, error) {
+	roots, err := certificates(ca)
+	if err != nil {
+		return nil, err
+	}
+	s := &snapshot{roots: x509.NewCertPool()}
+	for _, root := range roots {
+		if !root.IsCA {
+			return nil, errors.New("parse")
+		}
+		s.roots.AddCert(root)
+		if fp := fingerprint(root); !slices.Contains(s.fingerprints, fp) {
+			s.fingerprints = append(s.fingerprints, fp)
+		}
+	}
+	chain, err := certificates(cert)
+	if err != nil {
+		return nil, err
+	}
+	key = bytes.TrimSpace(key)
+	if _, rest, err := decodePEM(key); err != nil || len(rest) != 0 {
+		return nil, errors.New("parse")
+	}
+	s.pair, err = tls.X509KeyPair(bytes.TrimSpace(cert), key)
+	if err != nil {
+		// crypto/tls does not expose a typed mismatch error.
+		if strings.Contains(err.Error(), "does not match") {
+			return nil, errors.New("mismatch")
+		}
+		return nil, errors.New("parse")
+	}
+	leaf := chain[0]
+	s.pair.Leaf = leaf
+	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+		return nil, errExpired
+	}
+	if cfg.RequireSPIFFE && (len(leaf.URIs) != 1 || !workloadURI.MatchString(leaf.URIs[0].String())) {
+		return nil, errors.New("san")
+	}
+	opts := x509.VerifyOptions{Roots: s.roots, Intermediates: x509.NewCertPool(), CurrentTime: now}
+	for _, intermediate := range chain[1:] {
+		opts.Intermediates.AddCert(intermediate)
+	}
+	// Verify accepts ANY requested usage and treats a missing EKU as
+	// unrestricted. Require each requested EKU explicitly and verify its chain.
+	var usages []x509.ExtKeyUsage
+	if cfg.Server {
+		usages = append(usages, x509.ExtKeyUsageServerAuth)
+	}
+	if cfg.Client {
+		usages = append(usages, x509.ExtKeyUsageClientAuth)
+	}
+	if leaf.IsCA || len(usages) == 0 || (leaf.KeyUsage != 0 && leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0) {
+		return nil, errors.New("usage")
+	}
+	for _, usage := range usages {
+		if !slices.Contains(leaf.ExtKeyUsage, usage) {
+			return nil, errors.New("usage")
+		}
+		opts.KeyUsages = []x509.ExtKeyUsage{usage}
+		chains, err := leaf.Verify(opts)
+		if err != nil {
+			return nil, errors.New("chain")
+		}
+		verified := chains[0]
+		// Cross-signed chains can terminate at different roots for each EKU.
+		root := fingerprint(verified[len(verified)-1])
+		if usage == x509.ExtKeyUsageServerAuth {
+			s.serverRoot = root
+		} else {
+			s.clientRoot = root
+		}
+	}
+	return s, nil
+}

@@ -19,6 +19,7 @@ go test -mod=readonly -count=1 ./tools/archguard
 | [internal/service](../../internal/service) | 解析请求、转换主体、调用业务接口、映射响应和错误。禁止引用具体的数据实现。 |
 | [internal/infra/discovery](../../internal/infra/discovery) | 服务注册、订阅、实例过滤与连接回收。只允许依赖本仓的 `conf`，禁止 SQL。Nacos SDK、`k8s.io`、发现凭据及协议后缀仅在该包处理。 |
 | [internal/server](../../internal/server) | 创建 Kratos HTTP 和内部 gRPC 服务并注册路由、中间件和凭据检查。通过接口接收已构造的业务能力。 |
+| [pkg/tlsidentity](../../pkg/tlsidentity) | 按 `pkg` 层规则供 `server` 和 `data` 复用，负责[证书热加载与连接跟踪](../services.md#后端证书热加载与换根)。禁止 SQL 和对 `internal` 的反向依赖。gRPC 凭据适配留在 `internal/server`。 |
 | [internal/conf](../../internal/conf) | 从环境变量加载、校验并脱敏各进程的配置。配置样例放在 [configs](../../configs/server.env.example)。 |
 
 各层在本包的 `ProviderSet` 中声明构造函数。[data](../../internal/data/data.go) 提供共享资源，[装配包](../../internal/data/assembly)通过 `wire.Bind` 将仓储实现绑定到业务接口，[biz](../../internal/biz/biz.go) 提供用例，[service](../../internal/service/service.go) 提供调用方适配器，[server](../../internal/server/providers.go) 提供 HTTP 服务。[cmd/server/wire.go](../../cmd/server/wire.go) 通过 `wire.Build` 组装 Kratos 应用。[命令行注入入口](../../cmd/internal/cli/wire.go) 选择进程资源、独立工作进程和运维命令需要的依赖。

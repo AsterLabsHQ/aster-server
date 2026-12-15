@@ -90,6 +90,28 @@ func TestGatewayDependencies(t *testing.T) {
 	}
 }
 
+func TestPackageGuardTLSIdentity(t *testing.T) {
+	const module = "example.com/archguard-fixture"
+	const identity = module + "/pkg/tlsidentity"
+	packages := []listedPackage{
+		{ImportPath: identity, Imports: []string{module + "/pkg/telemetry", "crypto/tls"}},
+		{ImportPath: module + "/pkg/telemetry"},
+		{ImportPath: module + "/internal/server", Imports: []string{identity}},
+		{ImportPath: module + "/internal/data/kafkaevents", Imports: []string{identity}},
+	}
+	if _, err := checkPackageDependencies(module, packages); err != nil {
+		t.Fatal(err)
+	}
+	if policy, ok := classifyPackage("pkg/tlsidentity"); !ok || policy.sql != SQLForbidden {
+		t.Fatalf("expected TLS identity to be managed without SQL, got %+v", policy)
+	}
+	packages[0].Imports = []string{module + "/internal/conf"}
+	packages = append(packages, listedPackage{ImportPath: module + "/internal/conf"})
+	if _, err := checkPackageDependencies(module, packages); err == nil || !strings.Contains(err.Error(), "pkg may not depend on conf") {
+		t.Fatalf("expected TLS identity to remain independent of application configuration, got %v", err)
+	}
+}
+
 func TestPackageGuardPglogSubpackages(t *testing.T) {
 	const module = "example.com/archguard-fixture"
 	const target = module + "/pkg/telemetry/pglog/fields"

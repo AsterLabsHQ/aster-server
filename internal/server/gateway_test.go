@@ -33,7 +33,7 @@ func TestBackendRoutePartition(t *testing.T) {
 	owners := map[kratoshttp.RouteInfo]conf.Role{}
 	for _, role := range backendRoles {
 		cfg := httpRoleConfig(t, role)
-		srv, cleanup, err := NewBackendHTTPServer(cfg, Config{}, slog.New(slog.DiscardHandler), discovery.Discovery{})
+		srv, cleanup, err := NewBackendHTTPServer(cfg, Config{}, slog.New(slog.DiscardHandler), discovery.Discovery{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

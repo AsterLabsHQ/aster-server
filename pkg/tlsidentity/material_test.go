@@ -1,0 +1,172 @@
+package tlsidentity
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+)
+
+const testSPIFFE = "spiffe://aster.test/ns/aster/sa/identity"
+
+func testMaterial(t *testing.T, now time.Time) (ca, cert, key []byte) {
+	t.Helper()
+	return issueMaterial(t, now, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, testSPIFFE)
+}
+
+func issueMaterial(t *testing.T, now time.Time, usages []x509.ExtKeyUsage, uris ...string) (ca, cert, key []byte) {
+	t.Helper()
+	return issueWithRoots(t, now, usages, uris, nil)
+}
+
+func issueWithRoots(t *testing.T, now time.Time, usages []x509.ExtKeyUsage, uris []string, rootUsages ...[]x509.ExtKeyUsage) (ca, cert, key []byte) {
+	t.Helper()
+	generate := func() *ecdsa.PrivateKey {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	rootKey, leafKey := generate(), generate()
+	root := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test CA"},
+		NotBefore: now.Add(-24 * time.Hour), NotAfter: now.Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	leaf := &x509.Certificate{
+		SerialNumber: big.NewInt(2), DNSNames: []string{"aster.identity"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: usages,
+	}
+	for _, uri := range uris {
+		u, err := url.Parse(uri)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf.URIs = append(leaf.URIs, u)
+	}
+	sign := func(template *x509.Certificate, k *ecdsa.PrivateKey) []byte {
+		der, err := x509.CreateCertificate(rand.Reader, template, root, &k.PublicKey, rootKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(leafKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, eku := range rootUsages {
+		root.SerialNumber = big.NewInt(int64(i + 10))
+		root.ExtKeyUsage = eku
+		ca = append(ca, sign(root, rootKey)...)
+	}
+	return ca, sign(leaf, leafKey), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+}
+
+func writeMaterial(t *testing.T, cfg Config, ca, cert, key []byte) {
+	t.Helper()
+	for path, data := range map[string][]byte{cfg.CA: ca, cfg.Cert: cert, cfg.Key: key} {
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRejectedReloadPreservesSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	cfg := Config{
+		CA: filepath.Join(dir, "ca"), Cert: filepath.Join(dir, "cert"), Key: filepath.Join(dir, "key"),
+		Server: true, Client: true, RequireSPIFFE: true,
+	}
+	now := time.Now()
+	ca, cert, key := testMaterial(t, now)
+	writeMaterial(t, cfg, ca, cert, key)
+	l, cleanup, err := New(cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	original := l.current.Load()
+	check := func(name, reason string, roots, chain, private []byte) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			writeMaterial(t, cfg, roots, chain, private)
+			if reason == "read" {
+				if err := os.Remove(cfg.Key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := l.Reload(); err == nil || err.Error() != reason {
+				t.Fatalf("reload error = %v, want %q", err, reason)
+			}
+			if l.current.Load() != original {
+				t.Fatal("invalid material replaced the active snapshot")
+			}
+		})
+	}
+	otherCA, _, otherKey := testMaterial(t, now)
+	check("unreadable", "read", ca, cert, key)
+	check("empty roots", "parse", nil, cert, key)
+	check("non-CA in bundle", "parse", slices.Concat(ca, cert), cert, key)
+	check("truncated root", "parse", slices.Concat(ca[:50], []byte("\n"), ca), cert, key)
+	check("invalid intermediate", "parse", ca, slices.Concat(cert, []byte("broken")), key)
+	check("malformed key", "parse", ca, cert, []byte("broken"))
+	check("key mismatch", "mismatch", ca, cert, otherKey)
+	check("untrusted issuer", "chain", otherCA, cert, key)
+	roots, chain, private := testMaterial(t, now.Add(-2*time.Hour))
+	check("expired", "expired", roots, chain, private)
+	roots, chain, private = testMaterial(t, now.Add(2*time.Hour))
+	check("future", "expired", roots, chain, private)
+	both := []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
+	for _, tc := range []struct {
+		name, reason string
+		usages       []x509.ExtKeyUsage
+		uris         []string
+	}{
+		{"server only", "usage", both[:1], []string{testSPIFFE}},
+		{"client only", "usage", both[1:], []string{testSPIFFE}},
+		{"no EKU", "usage", nil, []string{testSPIFFE}},
+		{"missing URI", "san", both, nil},
+		{"multiple URIs", "san", both, []string{testSPIFFE, testSPIFFE + "-2"}},
+		{"wrong scheme", "san", both, []string{"https://aster.test/ns/aster/sa/identity"}},
+	} {
+		roots, chain, private := issueMaterial(t, now, tc.usages, tc.uris...)
+		check(tc.name, tc.reason, roots, chain, private)
+	}
+}
+
+func TestSingleUseWithoutURI(t *testing.T) {
+	now := time.Now()
+	for _, usage := range []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth} {
+		ca, cert, key := issueMaterial(t, now, []x509.ExtKeyUsage{usage})
+		cfg := Config{Server: usage == x509.ExtKeyUsageServerAuth, Client: usage == x509.ExtKeyUsageClientAuth}
+		if _, err := parseMaterial(ca, cert, key, cfg, now); err != nil {
+			t.Errorf("single usage %d: %v", usage, err)
+		}
+	}
+}
+
+func TestRootFingerprintByUsage(t *testing.T) {
+	// Same issuer key and subject, but each trust anchor allows only one EKU.
+	now := time.Now()
+	both := []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
+	ca, cert, key := issueWithRoots(t, now, both, []string{testSPIFFE}, both[:1], both[1:])
+	s, err := parseMaterial(ca, cert, key, Config{Server: true, Client: true, RequireSPIFFE: true}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.fingerprints) != 2 || s.serverRoot != s.fingerprints[0] || s.clientRoot != s.fingerprints[1] {
+		t.Fatalf("server root %s, client root %s, bundle %v", s.serverRoot, s.clientRoot, s.fingerprints)
+	}
+}
