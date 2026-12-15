@@ -4,9 +4,10 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
+	"os"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/go-kratos/kratos/v3"
@@ -14,14 +15,16 @@ import (
 
 const RegistrarTimeout = 10 * time.Second
 
+var errInterruptStartup = errors.New("process interrupted startup")
+
 type State struct {
 	ctx              context.Context
-	cancel           context.CancelFunc
+	cancel           context.CancelCauseFunc
 	wait             time.Duration
 	shutdown         time.Duration
 	deregister       time.Duration
 	undoRegistration func() error
-	exits            chan struct{}
+	exits            chan error
 	handlers         int
 	closed           bool
 	started          chan struct{}
@@ -34,12 +37,12 @@ type State struct {
 }
 
 func New(wait time.Duration) *State {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
 	return &State{ctx: ctx, cancel: cancel, wait: wait, started: make(chan struct{}), drained: make(chan struct{})}
 }
 
 // Cancel also stops transports if registry registration or deregistration fails.
-func (s *State) Cancel() { s.cancel() }
+func (s *State) Cancel() { s.cancel(nil) }
 
 // Options is called once during injection. A preStop can arrive even before
 // Wire has finished constructing the servers.
@@ -52,8 +55,9 @@ func (s *State) Options(shutdown time.Duration, check func(context.Context) erro
 	}
 	return []kratos.Option{
 		kratos.Context(s.ctx),
-		// The outer process owns SIGTERM and interrupt, including during startup.
-		kratos.Signal(syscall.SIGQUIT),
+		// The outer process owns all shutdown signals. Kratos v3 passes an
+		// empty list to signal.Notify as "all", so use an uncatchable signal.
+		kratos.Signal(os.Kill),
 		kratos.RegistrarTimeout(RegistrarTimeout),
 		kratos.StopTimeout(shutdown),
 		kratos.AfterStart(s.afterStart),
@@ -70,7 +74,7 @@ func (s *State) InterruptStartup() bool {
 	case <-s.started:
 		return false
 	default:
-		s.cancel()
+		s.cancel(errInterruptStartup)
 		return true
 	}
 }

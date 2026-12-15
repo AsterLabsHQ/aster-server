@@ -60,7 +60,8 @@ func TestTerminationDuringBlockedStartup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	for retry := 0; ; retry++ {
-		serviceEnv(t)
+		// The child must bind its own listener. Retry address conflicts below.
+		_ = serviceEnv(t).Close()
 		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTerminationDuringBlockedStartup$")
 		cmd.Env = append(os.Environ(), child+"=1", "ONES_DRAIN_WAIT=1h", "ONES_DB_CONNECT_TIMEOUT=1m")
 		out, err := cmd.CombinedOutput()

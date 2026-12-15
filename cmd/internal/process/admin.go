@@ -40,11 +40,8 @@ func drainWait(worker bool) (time.Duration, error) {
 	return wait, nil
 }
 
-func startAdmin(address string, state *lifecycle.State) (func(context.Context) error, error) {
-	listener, err := net.Listen("tcp", address)
-	if err != nil {
-		return nil, err
-	}
+func startAdmin(listener net.Listener, state *lifecycle.State) func(context.Context) error {
+	closing := make(chan struct{})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz/live", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET /healthz/startup", func(w http.ResponseWriter, _ *http.Request) {
@@ -68,6 +65,8 @@ func startAdmin(address string, state *lifecycle.State) (func(context.Context) e
 		select {
 		case <-state.Drain():
 			w.WriteHeader(http.StatusOK)
+		case <-closing:
+			w.WriteHeader(http.StatusServiceUnavailable)
 		case <-r.Context().Done():
 		}
 	})
@@ -78,6 +77,9 @@ func startAdmin(address string, state *lifecycle.State) (func(context.Context) e
 		_ = srv.Serve(listener)
 	}()
 	return func(ctx context.Context) error {
+		// Startup can fail before the propagation window ends. Release drain
+		// waiters while still waiting for readiness checks to leave Wire resources.
+		close(closing)
 		err := srv.Shutdown(ctx)
 		if err != nil {
 			// Close can succeed while a readiness check is still using Wire resources.
@@ -87,7 +89,7 @@ func startAdmin(address string, state *lifecycle.State) (func(context.Context) e
 		// In that case Serve itself closes it on observing Shutdown.
 		<-done
 		return err
-	}, nil
+	}
 }
 
 func adminCommand(ctx context.Context, address string, args []string) error {

@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/go-kratos/kratos/v3"
+	"github.com/go-kratos/kratos/v3/log"
 
 	"github.com/AsterLabsHQ/aster-server/internal/server/lifecycle"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 )
 
 const (
@@ -49,13 +52,30 @@ func (p shutdownPlan) cleanup(admin func(context.Context) error, release, flush 
 func finishBy(name string, run func(context.Context) error, limit time.Duration, deadline time.Time) error {
 	ctx, cancel := context.WithTimeout(context.Background(), min(limit, time.Until(deadline)))
 	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- run(ctx) }()
+	// Hand errors to the caller or log them if the deadline won the race.
+	// In particular, management Close can fail after Shutdown times out.
+	done := make(chan error)
+	timedOut := make(chan struct{})
+	go func() {
+		err := run(ctx)
+		select {
+		case done <- err:
+		case <-timedOut:
+			if err != nil {
+				log.LogAttrs(context.Background(), slog.LevelError, name+" failed after deadline", telemetry.ErrorLogAttrs(err)...)
+			}
+		}
+	}()
 	var err error
 	select {
 	case err = <-done:
 	case <-ctx.Done():
-		err = ctx.Err()
+		select {
+		case err = <-done:
+		default:
+			close(timedOut)
+			err = ctx.Err()
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
@@ -85,7 +105,8 @@ func runApp(ctx context.Context, app *kratos.App, state *lifecycle.State) (shutd
 	drained := state.Drain()
 	var plan shutdownPlan
 	var stopErr error
-	if state.InterruptStartup() {
+	interrupted := state.InterruptStartup()
+	if interrupted {
 		// A registration that still succeeds is undone by the startup hook.
 		plan = shutdownAfter(time.Now(), state.DeregisterTimeout(), state.ShutdownTimeout())
 	} else {
@@ -108,6 +129,9 @@ func runApp(ctx context.Context, app *kratos.App, state *lifecycle.State) (shutd
 		}
 	}
 	state.Cancel()
+	if interrupted && runErr == lifecycle.ErrRegistrationInterrupted {
+		runErr = nil
+	}
 	return plan, errors.Join(stopErr, runErr, state.Join(join))
 }
 

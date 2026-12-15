@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -18,8 +19,77 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/server/lifecycle"
 )
 
+type probeTransport struct {
+	start func() error
+	stop  func(context.Context) error
+}
+
+func (probeTransport) Endpoint() (*url.URL, error)      { return url.Parse("http://127.0.0.1:8080") }
+func (s probeTransport) Start(context.Context) error    { return s.start() }
+func (s probeTransport) Stop(ctx context.Context) error { return s.stop(ctx) }
+
+func TestReadyWithdrawnWhilePeerStops(t *testing.T) {
+	listener := serviceEnv(t)
+	state := lifecycle.New(0)
+	defer state.Cancel()
+	closeAdmin := startAdmin(listener, state)
+	defer closeAdmin(t.Context())
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	fail := make(chan struct{})
+	failure := errors.New("listener failed")
+	broken := probeTransport{
+		start: func() error {
+			select {
+			case <-fail:
+				return failure
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+		stop: func(context.Context) error { return nil },
+	}
+	peer := slowTransport{make(chan struct{}), make(chan struct{})}
+	blocked := probeTransport{
+		start: func() error { <-peer.stopping; return nil },
+		stop:  peer.Stop,
+	}
+	opts := state.Options(10*time.Second, nil, nil)
+	app := kratos.New(append(opts, state.TrackServers(broken, blocked)...)...)
+	done := make(chan error, 1)
+	go func() {
+		_, err := runApp(ctx, app, state)
+		done <- err
+	}()
+	check := func(wait <-chan struct{}, want int) {
+		t.Helper()
+		select {
+		case <-wait:
+		case err := <-done:
+			t.Fatalf("early exit: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		resp, err := http.Get("http://" + listener.Addr().String() + "/healthz/ready")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("ready=%d, want %d", resp.StatusCode, want)
+		}
+	}
+	check(state.Started(), http.StatusOK)
+	close(fail)
+	check(peer.stopping, http.StatusServiceUnavailable)
+	close(peer.release)
+	if err := <-done; !errors.Is(err, failure) {
+		t.Fatalf("listener failure lost: %v", err)
+	}
+}
+
 func TestStaticHTTPForcedCloseSkipsWire(t *testing.T) {
-	serviceEnv(t)
+	admin := serviceEnv(t)
 	args := os.Args
 	defer func() { os.Args = args }()
 	os.Args = []string{"project", "serve"}
@@ -51,7 +121,7 @@ func TestStaticHTTPForcedCloseSkipsWire(t *testing.T) {
 		return app, func() { cleaned.Store(true) }, nil
 	}
 	exit := make(chan int, 1)
-	go func() { exit <- RunService(conf.RoleProject, ServiceSpec{Serve: build}) }()
+	go func() { exit <- RunService(conf.RoleProject, ServiceSpec{Serve: build, adminListener: admin}) }()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	var app *kratos.App
@@ -87,7 +157,7 @@ func TestStaticHTTPForcedCloseSkipsWire(t *testing.T) {
 		close(release)
 		t.Fatal("request stalled")
 	}
-	// SIGQUIT calls App.Stop inside Kratos, without canceling the outer context.
+	// Stop Kratos directly, without canceling the outer context.
 	if err := app.Stop(); err != nil {
 		t.Fatal(err)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/server/lifecycle"
 	"github.com/AsterLabsHQ/aster-server/pkg/jobrunner"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 )
 
 // A Loop checks admission before every claim. After acquiring a lease it uses
@@ -43,7 +44,7 @@ type Server struct {
 	group      *jobrunner.Group
 	cancel     context.CancelFunc
 	cancelWork context.CancelFunc
-	loopErr    error // published by closing failed, also visible after done
+	loopErrors []error
 	failed     chan struct{}
 	done       chan struct{}
 	started    chan struct{}
@@ -95,14 +96,20 @@ func NewApp(cfg conf.Config, logger *slog.Logger, srv *Server, check func(contex
 	// Kratos suppresses any transport error matching context.Canceled, even
 	// when joined with a settlement failure. Restore the original cause.
 	opts = append(opts, kratos.AfterStop(func(context.Context) error {
-		select {
-		case <-srv.failed:
-			return srv.loopErr
-		default:
-			return nil
-		}
+		return srv.drainError()
 	}))
-	return kratos.New(append(opts, kratos.Name(cfg.Role.ServiceName()+".worker"), kratos.Logger(logger), kratos.Server(srv))...)
+	return kratos.New(append(opts, kratos.Name(cfg.Role.ServiceName()+".worker"), kratos.Logger(logger), kratos.Server(appServer{srv}))...)
+}
+
+type appServer struct{ *Server }
+
+func (s appServer) Start(ctx context.Context) error {
+	if err := s.Server.Start(ctx); err != nil {
+		// Trigger Stop and let it report all failures. Otherwise Kratos's
+		// errgroup would return only the first Start error.
+		s.state.Cancel()
+	}
+	return nil
 }
 
 func (s *Server) Start(ctx context.Context) error {
@@ -118,22 +125,18 @@ func (s *Server) Start(ctx context.Context) error {
 	s.group = s.startQueues(admission)
 	// Start must be able to return on Stop even if a loop ignores cancellation.
 	// Stop owns the bounded join, independent of Kratos's Start goroutine.
-	var first sync.Once
 	var running sync.WaitGroup
-	for _, run := range s.loops {
+	for i, run := range s.loops {
 		running.Go(func() {
 			err := run(admission, work)
-			if err == nil || err == context.Canceled {
+			if err == nil || onlyCanceled(err) {
 				if admission.Err() != nil {
 					return
 				}
 				// Kratos treats context.Canceled as a successful shutdown.
 				err = errors.New("worker loop returned unexpectedly")
 			}
-			first.Do(func() {
-				s.loopErr = fmt.Errorf("worker loop stopped: %w", err)
-				close(s.failed)
-			})
+			s.recordFailure(work, i, err)
 		})
 	}
 	go func() { running.Wait(); close(s.done) }()
@@ -142,10 +145,51 @@ func (s *Server) Start(ctx context.Context) error {
 	select {
 	case <-s.failed:
 		s.state.Drain()
-		return s.loopErr
+		return s.drainError()
 	case <-admission.Done():
 		return nil
 	}
+}
+
+// errors.Is would also match a cancellation joined with a settlement failure.
+func onlyCanceled(err error) bool {
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() error }:
+		return onlyCanceled(wrapped.Unwrap())
+	case interface{ Unwrap() []error }:
+		children := wrapped.Unwrap()
+		for _, child := range children {
+			if !onlyCanceled(child) {
+				return false
+			}
+		}
+		return len(children) != 0
+	default:
+		return err == context.Canceled
+	}
+}
+
+func (s *Server) recordFailure(ctx context.Context, index int, err error) {
+	failure := fmt.Errorf("worker loop %d stopped: %w", index, err)
+	s.mu.Lock()
+	s.loopErrors = append(s.loopErrors, failure)
+	if len(s.loopErrors) == 1 {
+		close(s.failed)
+	}
+	s.mu.Unlock()
+
+	attrs := append(telemetry.ErrorLogAttrs(err), slog.Int("loop_index", index))
+	slog.LogAttrs(ctx, slog.LevelError, "worker loop stopped", attrs...)
+}
+
+func (s *Server) drainError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := errors.Join(s.loopErrors...)
+	if s.state.DrainFailed() {
+		return errors.Join(err, ErrDrainTimeout)
+	}
+	return err
 }
 
 func (s *Server) PauseAdmission() {
@@ -174,16 +218,16 @@ func (s *Server) Stop(ctx context.Context) error {
 	if group.Stop(ctx) {
 		select {
 		case <-s.done:
-			return s.loopErr
+			return s.drainError()
 		case <-ctx.Done():
 			// Completion wins if the deadline and the last loop raced.
 			select {
 			case <-s.done:
-				return s.loopErr
+				return s.drainError()
 			default:
 			}
 		}
 	}
 	s.state.FailDrain()
-	return ErrDrainTimeout
+	return s.drainError()
 }

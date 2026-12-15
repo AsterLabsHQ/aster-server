@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 	"time"
@@ -71,6 +72,80 @@ func TestWorkerAppReportsSettlementFailureJoinedWithCancellation(t *testing.T) {
 	}
 }
 
+func TestWorkerAppReportsEveryLoopFailure(t *testing.T) {
+	logtest.PreserveDefault(t)
+	state := lifecycle.New(0)
+	defer state.Cancel()
+	cfg := conf.Config{Role: conf.RoleProject}
+	poll, checkpoint := errors.New("poll failed"), errors.New("checkpoint failed")
+	work := Workload{
+		Relay: func(context.Context, context.Context) error { return poll },
+		Consumers: []Loop{func(admission, _ context.Context) error {
+			<-admission.Done()
+			return errors.Join(admission.Err(), checkpoint)
+		}},
+	}
+	server, err := NewServer(cfg, state, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(cfg, slog.New(slog.DiscardHandler), server, func(context.Context) error { return nil })
+	if err := app.Run(); !errors.Is(err, poll) || !errors.Is(err, checkpoint) || state.DrainFailed() {
+		t.Fatalf("expected poll and checkpoint failures, got %v", err)
+	}
+}
+
+func TestWorkerTimeoutRetainsKnownLoopFailure(t *testing.T) {
+	state := lifecycle.New(0)
+	defer state.Cancel()
+	release := make(chan struct{})
+	failure := errors.New("checkpoint failed")
+	work := Workload{
+		Relay:     func(context.Context, context.Context) error { return failure },
+		Consumers: []Loop{func(context.Context, context.Context) error { <-release; return nil }},
+	}
+	server, err := NewServer(conf.Config{}, state, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Start(t.Context()); !errors.Is(err, failure) {
+		t.Fatalf("expected checkpoint failure from Start, got %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err = server.Stop(ctx)
+	close(release)
+	<-server.done
+	if !errors.Is(err, ErrDrainTimeout) || !errors.Is(err, failure) || !state.DrainFailed() {
+		t.Fatalf("expected drain timeout and checkpoint failure, got %v", err)
+	}
+}
+
+func TestWorkerAppRestoresTimeoutJoinedWithCancellation(t *testing.T) {
+	logtest.PreserveDefault(t)
+	state := lifecycle.New(0)
+	defer state.Cancel()
+	cfg := conf.Config{Role: conf.RoleProject}
+	release := make(chan struct{})
+	failure := errors.New("checkpoint failed")
+	work := Workload{
+		Relay:     func(context.Context, context.Context) error { return errors.Join(context.Canceled, failure) },
+		Consumers: []Loop{func(context.Context, context.Context) error { <-release; return nil }},
+	}
+	server, err := NewServer(cfg, state, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.config.ShutdownTimeout = time.Nanosecond
+	app := NewApp(cfg, slog.New(slog.DiscardHandler), server, func(context.Context) error { return nil })
+	err = app.Run()
+	close(release)
+	<-server.done
+	if !errors.Is(err, ErrDrainTimeout) || !errors.Is(err, failure) || !state.DrainFailed() {
+		t.Fatalf("expected drain timeout and checkpoint failure from app, got %v", err)
+	}
+}
+
 func TestBlockedConsumerDoesNotHoldKratosOpen(t *testing.T) {
 	state := lifecycle.New(0)
 	defer state.Cancel()
@@ -123,14 +198,18 @@ func TestCompletedWorkerWinsCanceledStop(t *testing.T) {
 
 func TestLoopSettlesAfterAdmissionCloses(t *testing.T) {
 	failure := errors.New("checkpoint failed")
+	wrapped := fmt.Errorf("poll: %w", context.Canceled)
 	for _, tc := range []struct {
 		name         string
 		result, want error
 	}{
 		{"success", nil, nil},
 		{"canceled", context.Canceled, nil},
+		{"wrapped cancellation", wrapped, nil},
+		{"joined cancellations", fmt.Errorf("drain: %w", errors.Join(wrapped, context.Canceled)), nil},
 		{"failed", failure, failure},
 		{"canceled with failure", errors.Join(context.Canceled, failure), failure},
+		{"nested failure", fmt.Errorf("drain: %w", errors.Join(wrapped, errors.Join(context.Canceled, failure))), failure},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := lifecycle.New(0)

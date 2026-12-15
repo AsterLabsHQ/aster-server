@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -20,12 +21,13 @@ import (
 type ServiceSpec struct {
 	Serve, Worker AppBuilder
 	Migrate       func(context.Context) error
+	adminListener net.Listener
 }
 
 func RunService(role conf.Role, spec ServiceSpec) int {
 	logger := NewLogger(os.Stderr)
 	log.SetDefault(logger)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
 	defer stop()
 	if err := runService(ctx, logger, role, spec, os.Args[1:]); err != nil {
 		logHTTPFailure(logger, role, "service command failed", err)
@@ -85,10 +87,14 @@ func runService(ctx context.Context, logger *slog.Logger, role conf.Role, spec S
 	defer state.Cancel()
 	stopDrain := context.AfterFunc(ctx, func() { state.Drain() })
 	defer stopDrain()
-	closeAdmin, err := startAdmin(address, state)
-	if err != nil {
-		return err
+	listener := spec.adminListener
+	if listener == nil {
+		listener, err = net.Listen("tcp", address)
+		if err != nil {
+			return err
+		}
 	}
+	closeAdmin := startAdmin(listener, state)
 	var release, flush func()
 	var plan shutdownPlan
 	defer func() {

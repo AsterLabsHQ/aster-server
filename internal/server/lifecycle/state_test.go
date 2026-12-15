@@ -22,9 +22,9 @@ func TestJoinUsesHandlerStateWhenTransportAndDeadlineAreReady(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			state := New(0)
 			defer state.Cancel()
-			state.exits = make(chan struct{}, 2)
-			state.exits <- struct{}{}
-			state.exits <- struct{}{}
+			state.exits = make(chan error, 2)
+			state.exits <- nil
+			state.exits <- nil
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			join := func() {

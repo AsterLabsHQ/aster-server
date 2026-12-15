@@ -19,19 +19,18 @@ import (
 	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
-func serviceEnv(t *testing.T) string {
+func serviceEnv(t *testing.T) net.Listener {
 	t.Helper()
 	logtest.PreserveDefault(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	address := listener.Addr().String()
-	listener.Close()
-	t.Setenv("ONES_ADMIN_ADDR", address)
+	t.Cleanup(func() { _ = listener.Close() })
+	t.Setenv("ONES_ADMIN_ADDR", listener.Addr().String())
 	t.Setenv("ONES_DRAIN_WAIT", "0s")
 	t.Setenv("ONES_DATABASE_URL", "postgres://localhost/test")
-	return address
+	return listener
 }
 
 func TestServiceCommands(t *testing.T) {
@@ -71,9 +70,9 @@ func TestServiceCommands(t *testing.T) {
 				}
 				return nil, nil, built
 			}
-			spec := ServiceSpec{Serve: build}
+			spec := ServiceSpec{Serve: build, adminListener: serviceEnv(t)}
 			if tc.queues != nil {
-				spec = ServiceSpec{Worker: build}
+				spec.Serve, spec.Worker = nil, build
 			}
 			if err := runService(t.Context(), logger, conf.RoleIdentity, spec, tc.args); !errors.Is(err, built) {
 				t.Fatal(err)
@@ -88,7 +87,7 @@ func TestServiceCommands(t *testing.T) {
 }
 
 func TestTerminationDuringWorkerBuild(t *testing.T) {
-	serviceEnv(t)
+	listener := serviceEnv(t)
 	ctx, terminate := context.WithCancel(t.Context())
 	defer terminate()
 	var paused, released atomic.Bool
@@ -100,7 +99,7 @@ func TestTerminationDuringWorkerBuild(t *testing.T) {
 		}))...)
 		return app, func() { released.Store(true) }, nil
 	}
-	err := runService(ctx, slog.Default(), conf.RoleProject, ServiceSpec{Worker: build}, []string{"worker"})
+	err := runService(ctx, slog.Default(), conf.RoleProject, ServiceSpec{Worker: build, adminListener: listener}, []string{"worker"})
 	if err != nil || !paused.Load() || !released.Load() {
 		t.Fatalf("termination during injection: paused=%t released=%t, %v", paused.Load(), released.Load(), err)
 	}
@@ -145,7 +144,8 @@ func (s slowTransport) Stop(ctx context.Context) error {
 }
 
 func TestAdminOutlivesKratos(t *testing.T) {
-	address := serviceEnv(t)
+	listener := serviceEnv(t)
+	address := listener.Addr().String()
 	t.Setenv("ONES_DB_CONNECT_TIMEOUT", "1m")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -177,7 +177,7 @@ func TestAdminOutlivesKratos(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- runService(ctx, slog.New(slog.DiscardHandler), conf.RoleIdentity, ServiceSpec{Serve: build}, nil)
+		done <- runService(ctx, slog.New(slog.DiscardHandler), conf.RoleIdentity, ServiceSpec{Serve: build, adminListener: listener}, nil)
 	}()
 	wait := func(ch chan struct{}) {
 		t.Helper()
@@ -233,16 +233,13 @@ func TestAdminOutlivesKratos(t *testing.T) {
 }
 
 func TestProbesNeedNoDatabase(t *testing.T) {
-	address := serviceEnv(t)
+	listener := serviceEnv(t)
 	t.Setenv("ONES_DATABASE_URL", "")
 	t.Setenv("ONES_HTTP_TIMEOUT", "bad")
 	args := os.Args
 	defer func() { os.Args = args }()
 	os.Args = []string{"service", "probe", "live"}
-	closeAdmin, err := startAdmin(address, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	closeAdmin := startAdmin(listener, nil)
 	defer closeAdmin(t.Context())
 	if code := RunService(conf.RoleProject, ServiceSpec{}); code != 0 {
 		t.Fatalf("probe exited %d", code)

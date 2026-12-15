@@ -1,20 +1,27 @@
 package process
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/go-kratos/kratos/v3"
+	"github.com/go-kratos/kratos/v3/log"
 	"github.com/go-kratos/kratos/v3/registry"
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/server/lifecycle"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
 func TestShutdownPlan(t *testing.T) {
@@ -64,21 +71,49 @@ func TestAdminTimeoutProtectsWireResources(t *testing.T) {
 	})
 }
 
-func TestAdminForcedCloseProtectsWireAfterCallbackReturns(t *testing.T) {
-	address := serviceEnv(t)
-	t.Setenv("ONES_DRAIN_WAIT", "1m")
+func TestFinishByLogsLateCloseFailure(t *testing.T) {
+	logtest.PreserveDefault(t)
+	var output bytes.Buffer
+	log.SetDefault(NewLogger(&output))
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		err := finishBy("management shutdown", func(ctx context.Context) error {
+			<-release
+			return errors.Join(ctx.Err(), &net.OpError{Op: "close", Err: errors.New("hidden-address")})
+		}, adminBudget, time.Now().Add(adminBudget))
+		close(release)
+		synctest.Wait()
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(output.String(), "management shutdown failed after deadline") ||
+			!strings.Contains(output.String(), "*net.OpError") || strings.Contains(output.String(), "hidden-address") {
+			t.Fatalf("late close error: %v, log=%s", err, &output)
+		}
+	})
+}
+
+func TestAdminShutdownReleasesDrainWaiter(t *testing.T) {
+	listener := serviceEnv(t)
 	state := lifecycle.New(time.Minute)
 	defer state.Cancel()
 	draining := make(chan struct{})
 	state.Options(time.Second, nil, func() { close(draining) })
-	stop, err := startAdmin(address, state)
+	stop := startAdmin(listener, state)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+listener.Addr().String()+"/drain", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
 	request := make(chan error, 1)
-	go func() { request <- adminCommand(ctx, address, []string{"drain"}) }()
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				err = fmt.Errorf("drain status=%d, want 503", resp.StatusCode)
+			}
+		}
+		request <- err
+	}()
 	select {
 	case <-draining:
 	case err := <-request:
@@ -87,6 +122,43 @@ func TestAdminForcedCloseProtectsWireAfterCallbackReturns(t *testing.T) {
 	case <-ctx.Done():
 		_ = stop(ctx)
 		t.Fatal("drain never started")
+	}
+	var cleaned atomic.Bool
+	err = shutdownAfter(time.Now(), 0, 0).cleanup(stop, func() { cleaned.Store(true) }, nil)
+	if reqErr := <-request; err != nil || reqErr != nil || !cleaned.Load() {
+		t.Fatalf("drain=%v, cleaned=%v, shutdown=%v", reqErr, cleaned.Load(), err)
+	}
+}
+
+func TestAdminForcedCloseProtectsWireAfterCallbackReturns(t *testing.T) {
+	listener := serviceEnv(t)
+	state := lifecycle.New(0)
+	defer state.Cancel()
+	checking, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	opts := state.Options(time.Second, func(context.Context) error {
+		close(checking)
+		<-release
+		return nil
+	}, nil)
+	// Publish Started and return before Kratos installs its signal handler.
+	app := kratos.New(append(opts, kratos.AfterStart(func(context.Context) error { return context.Canceled }))...)
+	if err := app.Run(); err != context.Canceled {
+		t.Fatal(err)
+	}
+	stop := startAdmin(listener, state)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	request := make(chan error, 1)
+	go func() { request <- adminCommand(ctx, listener.Addr().String(), []string{"probe", "ready"}) }()
+	select {
+	case <-checking:
+	case err := <-request:
+		_ = stop(ctx)
+		t.Fatalf("ready returned before shutdown: %v", err)
+	case <-ctx.Done():
+		_ = stop(ctx)
+		t.Fatal("ready never started")
 	}
 
 	// Expire only HTTP shutdown so the callback returns before the outer
@@ -98,12 +170,12 @@ func TestAdminForcedCloseProtectsWireAfterCallbackReturns(t *testing.T) {
 	}
 	var cleaned, flushed atomic.Bool
 	p := shutdownAfter(time.Now(), 0, 0)
-	err = p.cleanup(force, func() { cleaned.Store(true) }, func() { flushed.Store(true) })
+	err := p.cleanup(force, func() { cleaned.Store(true) }, func() { flushed.Store(true) })
 	if !errors.Is(err, context.Canceled) || cleaned.Load() || !flushed.Load() {
 		t.Fatalf("forced shutdown: cleaned=%v flushed=%v err=%v", cleaned.Load(), flushed.Load(), err)
 	}
 	if err := <-request; err == nil {
-		t.Fatal("drain succeeded despite forced close")
+		t.Fatal("ready succeeded despite forced close")
 	}
 }
 
@@ -155,7 +227,8 @@ func TestRegisterFailureWaitsForTransport(t *testing.T) {
 		{"blocked stop", 100 * time.Millisecond, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr := serviceEnv(t)
+			listener := serviceEnv(t)
+			addr := listener.Addr().String()
 			srv := blockingTransport{make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})}
 			var cleaned atomic.Bool
 			failed := errors.New("registration failed")
@@ -168,7 +241,9 @@ func TestRegisterFailureWaitsForTransport(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			done := make(chan error, 1)
-			go func() { done <- runService(ctx, slog.Default(), conf.RoleIdentity, ServiceSpec{Serve: build}, nil) }()
+			go func() {
+				done <- runService(ctx, slog.Default(), conf.RoleIdentity, ServiceSpec{Serve: build, adminListener: listener}, nil)
+			}()
 			select {
 			case <-srv.stopping:
 			case <-ctx.Done():

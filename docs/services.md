@@ -65,9 +65,9 @@ set +a
 
 例如 `ONES_ADMIN_ADDR=127.0.0.1:18081 bin/project probe ready`。三个探针对应管理端的 `GET /healthz/live`、`/healthz/startup`、`/healthz/ready`，返回 200 时退出 0，其他情况退出非零。业务端口保留 `/healthz`。
 
-启动检查共用 `ONES_DB_CONNECT_TIMEOUT`（默认 30 秒），包括连库、Schema、文件存储和单租户查询。构建期间收到 SIGTERM 立即取消检查并停领，跳过摘流等待。API 就绪要求数据库可用，动态发现下依赖远端身份服务的 API 还要求身份连接池非空。实例全部下线时 ready 返回 503，恢复后返回 200。证书有效性检查留到 B3-3b。
+启动检查共用 `ONES_DB_CONNECT_TIMEOUT`（默认 30 秒），包括连库、Schema、文件存储和单租户查询。构建期间收到终止信号立即取消检查并停领，跳过摘流等待。API 就绪要求业务监听正常、数据库可用，动态发现下依赖远端身份服务的 API 还要求身份连接池非空。身份实例全部下线时 ready 返回 503，恢复后返回 200。任一业务监听异常退出或开始停止时，ready 立即返回 503。证书有效性检查留到 B3-3b。
 
-`drain` 不终止主进程。preStop 和 SIGTERM 共用一次摘流窗口，终止宽限从 preStop 开始计算。摘流后先注销，再停止业务服务。注册失败也要等待已启动的 HTTP 和 gRPC 服务退出。管理端在等待结束后才关闭，随后依次执行 Wire 清理和遥测刷新。超时仍有在途工作时跳过 Wire 清理并非零退出，未结算的任务按各自租约恢复。
+`drain` 不终止主进程。preStop 与 SIGTERM、SIGINT、SIGQUIT 共用一次摘流窗口，终止宽限从 preStop 开始计算。摘流后只注销一次，再停止业务服务。终止信号中断注册时，只有注册器直接返回本次中断引起的 `context.Canceled` 才按正常取消处理。注册失败也要等待已启动的 HTTP 和 gRPC 服务退出。管理端在等待结束后才关闭，仍在等待摘流的 `POST /drain` 会收到 503。随后依次执行 Wire 清理和遥测刷新。超时仍有在途工作时跳过 Wire 清理并非零退出，未结算的任务按各自租约恢复。
 
 ```text
 APIShutdown    = max(15s, ONES_HTTP_TIMEOUT + 5s)

@@ -9,7 +9,12 @@ import (
 	"github.com/go-kratos/kratos/v3/registry"
 	"github.com/go-kratos/kratos/v3/transport"
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"google.golang.org/grpc"
 )
+
+// ErrRegistrationInterrupted identifies a bare cancellation from Register
+// caused by InterruptStartup, never a compensation or transport error.
+var ErrRegistrationInterrupted = errors.New("registration interrupted by process termination")
 
 type registrar struct {
 	registry.Registrar
@@ -23,6 +28,10 @@ func (s *State) Registrar(r registry.Registrar) kratos.Option {
 
 func (r registrar) Register(ctx context.Context, instance *registry.ServiceInstance) error {
 	if err := r.Registrar.Register(ctx, instance); err != nil {
+		// The Kratos errgroup can also cancel ctx on a transport failure.
+		if err == context.Canceled && context.Cause(ctx) == errInterruptStartup {
+			return ErrRegistrationInterrupted
+		}
 		return err
 	}
 	// Kratos runs Register and AfterStart sequentially. Only a successful
@@ -68,7 +77,7 @@ func (s *State) TrackServers(servers ...RegisteredServer) []kratos.Option {
 		tracked[i] = trackedServer{srv, s}
 	}
 	return []kratos.Option{kratos.Server(tracked...), kratos.BeforeStart(func(context.Context) error {
-		s.exits = make(chan struct{}, 2*len(servers))
+		s.exits = make(chan error, 2*len(servers))
 		return nil
 	})}
 }
@@ -92,14 +101,26 @@ func (s *State) trackHandler(next http.Handler) http.Handler {
 	})
 }
 
-func (s trackedServer) Start(ctx context.Context) error {
-	defer func() { s.state.exits <- struct{}{} }()
-	return s.RegisteredServer.Start(ctx)
+func (s trackedServer) Start(ctx context.Context) (err error) {
+	defer func() { s.state.exits <- err }()
+	err = s.RegisteredServer.Start(ctx)
+	if err != nil {
+		// An errgroup failure stops peer transports without BeforeStop.
+		s.state.Drain()
+		// Startup cancellation can trigger Stop before gRPC enters Serve.
+		// Keep all other listener failures even if Register returned first.
+		if ctx.Err() == context.Canceled && (err == context.Canceled || err == grpc.ErrServerStopped) {
+			return nil
+		}
+	}
+	return err
 }
 
-func (s trackedServer) Stop(ctx context.Context) error {
-	defer func() { s.state.exits <- struct{}{} }()
-	err := s.RegisteredServer.Stop(ctx)
+func (s trackedServer) Stop(ctx context.Context) (err error) {
+	// Register may have already returned, bypassing Kratos's errgroup wait.
+	defer func() { s.state.exits <- err }()
+	s.state.Drain()
+	err = s.RegisteredServer.Stop(ctx)
 	// HTTP completion is checked against the actual handlers in Join.
 	_, isHTTP := s.RegisteredServer.(*kratoshttp.Server)
 	if err != nil || !isHTTP && ctx.Err() != nil {
@@ -110,16 +131,21 @@ func (s trackedServer) Stop(ctx context.Context) error {
 
 // Join is called once after Run returns and the outer owner cancels the app.
 func (s *State) Join(ctx context.Context) error {
+	var failures []error
 	for range cap(s.exits) {
+		var err error
 		select {
-		case <-s.exits:
+		case err = <-s.exits:
 		case <-ctx.Done():
 			select {
-			case <-s.exits:
+			case err = <-s.exits:
 			default:
 				s.FailDrain()
-				return ctx.Err()
+				return errors.Join(append(failures, ctx.Err())...)
 			}
+		}
+		if err != nil {
+			failures = append(failures, err)
 		}
 	}
 	// Close can return nil with handlers still running. Seal admission and
@@ -129,7 +155,7 @@ func (s *State) Join(ctx context.Context) error {
 	s.closed = true
 	if s.handlers != 0 {
 		s.FailDrain()
-		return errors.New("HTTP handlers still running after transport stop")
+		failures = append(failures, errors.New("HTTP handlers still running after transport stop"))
 	}
-	return nil
+	return errors.Join(failures...)
 }
