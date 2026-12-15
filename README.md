@@ -38,7 +38,7 @@ for compile-time dependency injection. [Versioned Protobuf services](docs/arch/p
 | --- | --- |
 | [api](api) | Versioned HTTP contract, embedded specification and generated permissions |
 | [cmd/server](cmd/server) | Executable entry point and the [Kratos app injector](cmd/server/wire.go) |
-| [Independent HTTP commands](docs/services.md) | Domain services and gateways, each with a local Wire injector |
+| [Independent HTTP commands](docs/services.md) | Five services and two independent external gateway commands, each with its own Wire injector |
 | [cmd/internal/cli](cmd/internal/cli) | Parse commands, check database readiness and dispatch the requested operation |
 | [configs](configs) and [internal/conf](internal/conf) | Example environment and validated, role-specific configuration |
 | [internal/server](internal/server) | Kratos lifecycle, HTTP listener, middleware, routes and [worker coordination](internal/server/worker) |
@@ -74,7 +74,7 @@ Keep `cmd/server` limited to `main.go`, `wire.go` and `wire_gen.go`.
 Every executable under `cmd` has its own `wire.go` and generated `wire_gen.go`.
 Run `make wire` to regenerate all injectors, including the [CLI](cmd/internal/cli/wire_gen.go).
 After route or permission changes, run `go generate ./internal/server` to update
-the [permission catalog](api/permissions.md) and [gateway routes](internal/server/gateway/routes_gen.go).
+the [permission catalog](api/permissions.md). Verify the [external gateway projection](docs/services.md#网关版本更新).
 Commit the affected generated files.
 Run `make check-wire` to detect stale generated code. The Go tool dependency in [go.mod](go.mod)
 pins the generator. A normal build uses the generated code directly.
@@ -104,7 +104,8 @@ The binary still accepts `ones serve`, `ones migrate` and the worker commands.
 ## Run separate HTTP services
 
 Run `make build-services` to build the existing CLI plus `identity`, `project`,
-`workitem`, `planning`, `insights`, `business-gateway` and `openapi-gateway` in
+`workitem`, `planning` and `insights`. Run `make fetch-gateways` to build the pinned public
+`aster-gateway/kratos` executables `business-gateway` and `openapi-gateway` in
 `bin/`. See the [service startup guide](docs/services.md) for local commands,
 upstream addresses, gateway credentials and worker placement. The business
 gateway defaults to port 8080 and the installation API gateway to port 8081.
@@ -140,7 +141,7 @@ stack also work from a source archive.
 
 - Current table ownership and SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
 - Architecture guard: `tools/archguard` (enforced via `make check-arch`)
-- [Contract generation prerequisites and workflow](docs/arch/proto-contracts.md) cover protoc 36.1, the pinned Go plugins and Python dependencies. Edit the API Proto files and run `make proto check-proto check-contracts`. Keep [the generated HTTP reference](api/openapi.yaml) in source control.
+- [Contract generation prerequisites and workflow](docs/arch/proto-contracts.md) cover protoc 36.1, the pinned Go plugins and Python dependencies. Import the verified aster-proto snapshot, then run `make proto check-proto check-contracts`. Keep [the generated HTTP reference](api/openapi.yaml) in source control.
 
 ## Database Initialization
 

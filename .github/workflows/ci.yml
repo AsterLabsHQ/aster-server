@@ -132,6 +132,7 @@ jobs:
           "$RUNNER_TEMP/protoenv/bin/pip" install -r tools/protogen/requirements.txt
           export PATH="$RUNNER_TEMP/protoc/bin:$RUNNER_TEMP/protoenv/bin:$PATH"
           make check-proto
+          make check-gateways
           python -B tools/protogen/verify.py
 
       - name: Check standalone Compose and initialization scripts

@@ -3,7 +3,7 @@
   <title id="title">Aster Server 默认 Compose 服务分层架构</title>
   <desc id="desc">
     浏览器和成员客户端访问业务网关，第三方应用通过 OpenAPI 网关用安装凭据换取 OAuth 令牌，再携令牌调用获准的接口。
-    网关从本地实例列表选择路由所属服务，通过 HTTP 转发请求。四个资源服务通过双向 TLS
+    独立仓库 aster-gateway 的 Kratos 网关从本地实例列表选择路由所属服务，通过 HTTP 转发请求。四个资源服务通过双向 TLS
     直接调用 identity 的 gRPC 方法 Identity.Authenticate，资源权限由各服务校验。
     internal/infra/discovery 中的 Discovery 通过 Nacos 注册和订阅实例，业务请求不经过注册中心。
     五个领域服务和六个独立后台进程共享 PostgreSQL。项目、工作项、计划和文件任务接入
@@ -68,7 +68,7 @@
     <text x="522" y="151" class="on-blue">openapi-gateway</text>
     <path d="M186 168v10q0 5 5 5h326q5 0 5-5v-10" fill="none" stroke="#26649d" stroke-width="2.3"/>
     <path d="M354 183v42" class="call"/>
-    <text x="371" y="211" class="start blue">按路由转发 HTTP 请求</text>
+    <text x="371" y="211" class="start blue">aster-gateway · Kratos HTTP 转发</text>
   </g>
 
   <!-- 只有资源服务发起身份 RPC，业务授权仍在各资源服务内。 -->

@@ -25,6 +25,8 @@ COMMON_ARGS := -NoProfile -ExecutionPolicy Bypass -File $(TASK_SCRIPT) -BackendD
 help:
 	@echo "Ones unified engineering targets:"
 	@echo "  make build-services   Build ones and five HTTP services into bin/"
+	@echo "  make fetch-gateways   Build pinned public gateway executables into bin/"
+	@echo "  make check-gateways   Verify and test the independent pinned gateway module"
 	@echo "  make proto           Generate API contracts, Go and OpenAPI (protoc 36.1)"
 	@echo "  make check-proto     Verify generated files and the migration baseline"
 	@echo "  make wire             Regenerate every cmd injector and the CLI worker graph"
@@ -108,3 +110,10 @@ bench-fast:
 
 docker-build:
 	$(PS) $(COMMON_ARGS) -Task docker-build -ImageTag "$(IMAGE_TAG)"
+
+.PHONY: check-gateways fetch-gateways
+check-gateways fetch-gateways:
+	@set -eu; cd "$(BACKEND_DIR)"; temp=$$(mktemp -d); trap 'rm -rf "$$temp"' EXIT; \
+	sh deploy/docker/gateway-source.sh "$$temp"; \
+	if [ "$@" = check-gateways ]; then $(MAKE) -C "$$temp/kratos" check; \
+	else GOWORK=off go -C "$$temp/kratos" build -mod=readonly -trimpath -o "$$PWD/bin/" ./cmd/business-gateway ./cmd/openapi-gateway; fi

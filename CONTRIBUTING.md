@@ -18,9 +18,9 @@
 
 1. Define the domain values, rules and narrow repository interfaces in `internal/biz/<context>`. Test the decision paths with in-memory fakes.
 2. Implement the interfaces under `internal/data/<context>`. Put read-only projections in `internal/data/query/<context>`. Keep transaction handles and SQL in the data layer.
-3. Define messages, method and HTTP binding in `api/<context>/v1`. Run `make proto`. Adapt requests in `internal/service/<context>` and associate the generated binding with its authorization policy in `internal/server`.
+3. Define messages and HTTP bindings in aster-proto. Import the reviewed snapshot with `make sync-proto` and run `make proto`. Adapt requests in `internal/service/<context>` and associate the generated binding with its authorization policy in `internal/server`.
 4. Register the constructors in each layer's `ProviderSet`. Bind concrete repositories to their business interfaces in `internal/data`. Keep [cmd/server/wire.go](cmd/server/wire.go) focused on the Kratos app. Give each executable in `cmd` a local `wire.go` and generated `wire_gen.go`. Keep the [CLI injectors](cmd/internal/cli/wire.go) for workers and operator commands. Run `make wire` and include the affected generated files in the same change. The architecture check discovers all executable packages.
-5. Review the generated OpenAPI diff and the field numbers against the previous version. Run `go generate ./internal/server` after a route or permissions change to refresh the permission document and both gateway catalogs. Check the [dependency and ownership rules](docs/arch/architecture-guard.md) before adding a cross-context import.
+5. Review the generated OpenAPI diff and the field numbers against the previous version. Run `go generate ./internal/server` after a route or permissions change to refresh the permission document. Follow the [gateway version procedure](docs/services.md#网关版本更新) for both gateway catalogs. Check the [dependency and ownership rules](docs/arch/architecture-guard.md) before adding a cross-context import.
 
 ## Local Pre-PR Checklist
 
@@ -29,7 +29,7 @@ make fmt-check
 make docs-check
 make vet
 make lint
-make check-proto
+make check-proto check-gateways
 make check-contracts
 make check-arch
 make test-unit

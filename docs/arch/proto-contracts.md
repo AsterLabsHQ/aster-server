@@ -1,5 +1,16 @@
 # HTTP 与内部 RPC 契约
 
+领域 Proto 和 OpenAPI 补注由 aster-proto 维护。这里的 [快照清单](../../tools/protogen/snapshot.json)固定来源提交和每个输入的 SHA-256。公开检出直接使用已获准的导出，普通构建、生成和验证均不访问私有仓库。禁止手改快照。完整原始 wire 文件由维护仓将按受众拆分的服务合并生成。
+
+只有发布维护者更新输入时才需要读取获批提交。在本机获得有权限的检出，核准该版本允许公开的导出和对应摘要，再执行下列命令。脚本从指定 Git 对象导出到临时目录，忽略工作树中的其他文件，并拒绝覆盖已漂移的快照。新增文件或删除文件需单独审查布局。切回已知版本时传入原提交，连同服务端授权、基线与网关锁一起回滚。
+
+```bash
+make sync-proto PROTO_REPO="$REVIEWED_CHECKOUT" PROTO_REV="$FULL_SHA"
+make proto check-proto
+go generate ./internal/server
+make check-contracts check-gateways
+```
+
 [api](../../api) 下每个领域的 `v1` 目录按模块定义服务、请求和响应。[公共模型](../../api/common/v1/models.proto)只承载跨域复用的结构。[扩展定义](../../api/common/v1/options.proto)记录查询与请求头的位置、必填和可空性、枚举拼写、组合方式、校验约束、operationId、成功状态和媒体类型。路径、方法和正文由 `google.api.http` 声明。[内部身份 RPC](../../api/identity/v1/identity.proto)单独保留，继续使用原包名、字段号、完整方法和双向 TLS。新增 HTTP 服务不额外监听 gRPC 端口。
 
 ## 干净检出与生成
@@ -23,9 +34,9 @@ python -B tools/protogen/verify.py
 
 [生成器](../../tools/protogen/generate.py)通过 `go tool` 使用 [go.mod](../../go.mod) 锁定的 protoc-gen-go、protoc-gen-go-grpc 和 Kratos v3 protoc-gen-go-http。Google API 注解取自同一版本的 Kratos 模块。无需全局安装 Go 插件。Kratos 对契约中没有正文的部分写操作会提示未声明 body，继续保持这些操作的原有语义。
 
-1. 修改领域模块的 Proto 和模型。新增字段分配新编号。删除字段时保留原字段号和名称为 `reserved`，检查枚举编号、零值、JSON 名称、缺省值与可空性。已发布的不兼容变更需要单独版本。
-2. [文档补充](../../api/openapi)按模块和 operationId 维护标签、说明、例子、security、响应头和错误响应等信息。[投影器](../../tools/protogen/openapi.py)从描述符构造参数、正文、成功回复和组件。数据字段在 Proto 中定义。没有数据结构的条件校验使用文件级 constraint。禁止手改生成的 YAML、路由常量或 Go 消息。
-3. `make proto` 先在临时目录从所有模块重建。可指定空的 `PROTO_OUT` 目录审阅输出。路由和权限改变时，更新对应的授权条目，运行 `go generate ./internal/server` 刷新[权限目录](../../api/permissions.md)与双网关目录。依赖注入改变时再执行 `make wire`。
+1. 在维护仓修改领域模块的 Proto 和模型。新增字段分配新编号。删除字段时保留原字段号和名称为 `reserved`，检查枚举编号、零值、JSON 名称、缺省值与可空性。已发布的不兼容变更需要单独版本。
+2. 同步的[文档补充](../../api/openapi)按模块和 operationId 提供标签、说明、例子、security、响应头和错误响应等信息。[投影器](../../tools/protogen/openapi.py)从描述符构造参数、正文、成功回复和组件。数据字段在 Proto 中定义。没有数据结构的条件校验使用文件级 constraint。禁止手改生成的 YAML、路由常量或 Go 消息。
+3. `make proto` 先在临时目录从所有模块重建。可指定空的 `PROTO_OUT` 目录审阅输出。路由和权限改变时，更新对应的授权条目，运行 `go generate ./internal/server` 刷新[权限目录](../../api/permissions.md)，按[网关版本更新](../services.md#网关版本更新)同步双网关目录。依赖注入改变时再执行 `make wire`。
 4. `make check-proto` 从空目录重建并逐字节检查缺失、过期及额外文件。独立的[操作清单](../../tools/protogen/baseline.tsv)和[组件摘要](../../tools/protogen/components.sha256)来自迁移前的提交 `4c94cbb0`。它们比较完整操作（含路径公共参数）、组件及文档其余部分的规范 JSON 摘要，忽略对象键顺序和 YAML 排版。[描述符锁](../../tools/protogen/descriptors.sha256)同时检测字段重编号、无 HTTP 绑定的内部类型和额外模块。
 5. 生成命令不会自动更新这些基线。若确认要演进契约，单独审阅旧版与新版语义差异及网关授权边界，逐项记录获批的清单和摘要变更，保留迁移提交作为追溯依据。确认线上的字段兼容后以 `python -B tools/protogen/generate.py --update-descriptor-lock` 显式刷新描述符锁，审阅变动文件。同步调整[反例](../../tools/protogen/verify.py)涉及的用例，再跑检查。
 6. `make check-contracts` 核对实际路由、授权、权限与 CLI。[黑盒测试](../../tools/protogen/verify.py)只复制输入，连续生成两次，在临时副本删除或破坏产物、增加模块、改字段编号和搜索绑定。它检查 Go、Kratos、策略路径和 OpenAPI 联动、旧基线拒绝以及恢复后的字节一致性。
