@@ -47,6 +47,7 @@ var sqlMaintenanceEntries = map[string][]string{
 }
 
 var sqlMutationKeyword = regexp.MustCompile(`(?i)\b(?:insert\s+into|delete\s+from|update|truncate|merge\s+into|copy)\b`)
+var ledgerDDL = regexp.MustCompile(`(?i)^\s*create\s+table\s+(?:if\s+not\s+exists\s+)?schema_migrations\s*\(`)
 
 func inspectSQLWritePaths(root, schemaPath string) (SQLTable, []SQLWritePath, error) {
 	demoPath := schemaPath + "/demo.sql"
@@ -66,26 +67,38 @@ func inspectSQLWritePaths(root, schemaPath string) (SQLTable, []SQLWritePath, er
 			Tables: []string{write.Table}, Source: fmt.Sprintf("%s:%d", demoPath, write.Line),
 		})
 	}
-	files, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(schemaPath)))
-	if err != nil {
-		return ledger, nil, err
+	dirs := []string{schemaPath}
+	if schemaPath == ActiveSchemaPath {
+		dirs = append(dirs, schemaPath+"/migrate")
 	}
-	for _, file := range files {
-		if file.IsDir() || !strings.HasSuffix(file.Name(), ".go") || strings.HasSuffix(file.Name(), "_test.go") {
+	for _, dir := range dirs {
+		files, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
+		if dir != schemaPath && os.IsNotExist(err) {
 			continue
 		}
-		path := schemaPath + "/" + file.Name()
-		items, foundLedger, err := inspectSQLGoFile(root, path, false)
 		if err != nil {
 			return ledger, nil, err
 		}
-		if foundLedger.Name != "" {
-			ledger = foundLedger
+		for _, file := range files {
+			if file.IsDir() || !strings.HasSuffix(file.Name(), ".go") || strings.HasSuffix(file.Name(), "_test.go") {
+				continue
+			}
+			path := dir + "/" + file.Name()
+			items, foundLedger, err := inspectSQLGoFile(root, path, false)
+			if err != nil {
+				return ledger, nil, err
+			}
+			if foundLedger.Name != "" {
+				if ledger.Name != "" {
+					return ledger, nil, fmt.Errorf("duplicate migration ledger at %s and %s", ledger.Source, foundLedger.Source)
+				}
+				ledger = foundLedger
+			}
+			paths = append(paths, items...)
 		}
-		paths = append(paths, items...)
 	}
 	if ledger.Name == "" {
-		return ledger, nil, fmt.Errorf("migration ledger not found in Migrate")
+		return ledger, nil, fmt.Errorf("migration ledger not found under %s", schemaPath)
 	}
 	// The frozen checkout predates the data layer. Its legacy packages and
 	// schema must remain reproducible independently from the active inventory.
@@ -130,22 +143,37 @@ func inspectSQLGoFile(root, path string, maintenanceOnly bool) ([]SQLWritePath, 
 	if err != nil {
 		return nil, ledger, err
 	}
+	executor := filepath.ToSlash(filepath.Dir(path)) == ActiveSchemaPath+"/migrate"
 	for _, declaration := range file.Decls {
-		function, ok := declaration.(*ast.FuncDecl)
-		if !ok || function.Body == nil {
+		// An executor can keep the ledger DDL and DML in package constants
+		// or split them between helpers instead of a single Migrate function.
+		var node ast.Node
+		var name string
+		function, _ := declaration.(*ast.FuncDecl)
+		if function != nil && function.Body != nil {
+			name = function.Name.Name
+			node = function.Body
+		} else if group, ok := declaration.(*ast.GenDecl); executor && ok && (group.Tok == token.CONST || group.Tok == token.VAR) {
+			node = group
+		} else {
 			continue
 		}
-		name := function.Name.Name
 		entries := sqlMaintenanceEntries[name]
+		if executor {
+			entries = []string{"migrate"}
+		}
 		if name == "issuePasswordSetup" && path == "internal/data/identity/password_setups.go" {
 			entries = slices.Concat(entries, []string{"create-platform-admin"})
 		}
 		if maintenanceOnly && len(entries) == 0 {
 			continue
 		}
-		mappingLiterals := sqlGoMappingLiterals(function)
+		var mappingLiterals map[token.Pos]bool
+		if function != nil {
+			mappingLiterals = sqlGoMappingLiterals(function)
+		}
 		var scanErr error
-		ast.Inspect(function.Body, func(node ast.Node) bool {
+		ast.Inspect(node, func(node ast.Node) bool {
 			literal, ok := node.(*ast.BasicLit)
 			if scanErr != nil || !ok || literal.Kind != token.STRING {
 				return scanErr == nil
@@ -156,7 +184,12 @@ func inspectSQLGoFile(root, path string, maintenanceOnly bool) ([]SQLWritePath, 
 				return false
 			}
 			startLine := lines.Position(literal.Pos()).Line
-			if name == "Migrate" && strings.Contains(text, "CREATE TABLE IF NOT EXISTS schema_migrations") {
+			if name == "Migrate" && strings.Contains(text, "CREATE TABLE IF NOT EXISTS schema_migrations") ||
+				executor && ledgerDDL.MatchString(text) {
+				if ledger.Name != "" {
+					scanErr = fmt.Errorf("%s:%d: duplicate migration ledger already at %s", path, startLine, ledger.Source)
+					return false
+				}
 				ledger = SQLTable{Name: "schema_migrations", Owner: "platform", Source: fmt.Sprintf("%s:%d", path, startLine)}
 			}
 			if !sqlMutationKeyword.MatchString(text) || text == "update" || text == "UPDATE" {

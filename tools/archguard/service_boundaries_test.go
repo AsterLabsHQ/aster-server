@@ -139,6 +139,40 @@ import _ "example.com/fixture/internal/data/notification"
 	}
 }
 
+func TestSampleRegistration(t *testing.T) {
+	const manifest = "version: 1\nentry: cmd/sample\njobs: {sample_noop: sample}\n"
+	for _, tc := range []struct{ name, registry, sample, pkg, want string }{
+		{"absent", "", "", "", ""},
+		{"present", "", manifest, "main", ""},
+		{"missing manifest", "", "", "main", sampleManifestPath},
+		{"missing entry", "", manifest, "", sampleEntry},
+		{"not executable", "", manifest, "other", sampleEntry},
+		{"wrong entry", "", strings.ReplaceAll(manifest, "cmd/sample", "cmd/project"), "main", sampleManifestPath},
+		{"wrong owner", "", strings.ReplaceAll(manifest, "noop: sample", "noop: project"), "main", sampleManifestPath},
+		{"production service", "services: {sample: {status: deployed, entry: cmd/sample}}", manifest, "main", sampleManifestPath},
+		{"production job", "jobs: {sample_noop: project}", manifest, "main", sampleManifestPath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writePackageFixture(t, root, serviceRegistryPath, "version: 1\n"+tc.registry)
+			if tc.sample != "" {
+				writePackageFixture(t, root, sampleManifestPath, tc.sample)
+			}
+			var pkgs []listedPackage
+			if tc.pkg != "" {
+				pkgs = append(pkgs, listedPackage{Name: tc.pkg, ImportPath: "fixture/cmd/sample"})
+			}
+			b, err := readServiceBoundaries(root)
+			if err == nil {
+				err = b.checkEntries("fixture", pkgs)
+			}
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestServiceAssemblies(t *testing.T) {
 	const module = "example.com/fixture"
 	const path = "internal/data/assembly/project"
@@ -309,7 +343,9 @@ func TestServiceEntryRejections(t *testing.T) {
 
 func TestServiceDataPackages(t *testing.T) {
 	b := serviceBoundaries{Domains: map[string]string{"workitem": "workitem", "definition": "project", "identity": "identity"}}
+	b.Services = map[string]serviceEntry{"identity": {Status: "deployed", Entry: "cmd/identity"}}
 	for path, want := range map[string]string{
+		"schema/migrate": archmap.PerServiceInfra, "schema/identity": "identity",
 		"tx/configmodel": "workitem", "tx/definition": "project", "query/workitem": "workitem",
 		"db": archmap.PerServiceInfra, "projectevents": archmap.PerServiceInfra,
 	} {
@@ -317,7 +353,7 @@ func TestServiceDataPackages(t *testing.T) {
 			t.Errorf("%s: got %q, %v, want %q", path, got, err, want)
 		}
 	}
-	for _, path := range []string{"query/roadmap", "tx/unknown", "tx/identity", "db/unknown", "workitem/unknown"} {
+	for _, path := range []string{"query/roadmap", "tx/unknown", "tx/identity", "db/unknown", "workitem/unknown", "schema/unknown"} {
 		pkgs := []listedPackage{{ImportPath: "fixture/internal/data/" + path}}
 		if err := b.checkEntries("fixture", pkgs); err == nil || !strings.Contains(err.Error(), path) ||
 			!strings.Contains(err.Error(), "docs/arch/architecture-guard.md") {

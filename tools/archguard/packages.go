@@ -55,6 +55,9 @@ type packagePolicy struct {
 const (
 	retiredStorePath   = "internal/store"
 	testSupportPath    = "test/testworld"
+	sampleEntry        = "cmd/sample"
+	sampleFixture      = "test/svctemplate"
+	sampleLayer        = "sample_test"
 	productionImport   = "imports"
 	internalTestImport = "internal test imports"
 	externalTestImport = "external test imports"
@@ -288,6 +291,10 @@ func rejectNestedGoModules(root string) error {
 
 func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
+	case sampleEntry:
+		return packagePolicy{layer: sampleLayer}, true
+	case "internal/data/schema/sample":
+		return packagePolicy{layer: sampleLayer, sql: SQLOwned, owner: "platform"}, true
 	case "cmd/business-gateway", "cmd/openapi-gateway":
 		return packagePolicy{layer: "gateway"}, true
 	case "internal/infra/discovery":
@@ -312,6 +319,9 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	if packageBelow(path, testSupportPath) {
 		return packagePolicy{layer: "test", sql: SQLUnmanaged}, true
 	}
+	if packageBelow(path, sampleFixture) {
+		return packagePolicy{layer: sampleLayer, sql: SQLUnmanaged}, true
+	}
 	for _, name := range []string{"api", "pkg", "internal/biz", "internal/service", "internal/server", "internal/conf"} {
 		if packageBelow(path, name) {
 			return packagePolicy{layer: strings.TrimPrefix(name, "internal/")}, true
@@ -322,7 +332,14 @@ func classifyPackage(path string) (packagePolicy, bool) {
 		name, _, _ := strings.Cut(sub, "/")
 		policy := packagePolicy{layer: "data"}
 		switch name {
-		case "db", "files", "filestore", "jobs", "media", "schema":
+		case "schema":
+			// Only the shared schema, its executor and one package per
+			// registered service. checkEntries verifies the service name.
+			if strings.Count(sub, "/") > 1 {
+				return packagePolicy{}, false
+			}
+			policy.sql, policy.owner = SQLOwned, "platform"
+		case "db", "files", "filestore", "jobs", "media":
 			policy.sql, policy.owner = SQLOwned, "platform"
 		case "query", "authzread":
 			policy.sql = SQLReadOnly
@@ -422,7 +439,7 @@ func forbiddenExternal(layer, target string) bool {
 	if packageBelow(target, "github.com/AsterLabsHQ/aster-proto") {
 		return layer != "service" && layer != "server" || strings.HasPrefix(target, "github.com/AsterLabsHQ/aster-proto/api-")
 	}
-	if packageBelow(target, "github.com/nacos-group") || packageBelow(target, "github.com/go-kratos/kratos/contrib/registry/nacos") {
+	if packageBelow(target, "k8s.io") || packageBelow(target, "github.com/nacos-group") || packageBelow(target, "github.com/go-kratos/kratos/contrib/registry/nacos") {
 		return layer != "discovery"
 	}
 	if layer != "biz" && layer != "service" && layer != "server" {
@@ -437,7 +454,7 @@ func forbiddenExternal(layer, target string) bool {
 }
 
 func dependencyViolation(source, target, kind string, origin, destination packagePolicy) string {
-	if (source == target && kind == externalTestImport) || kind != productionImport && destination.layer == "test" {
+	if kind != productionImport && (destination.layer == "test" || destination.layer == sampleLayer || source == target && kind == externalTestImport) {
 		return ""
 	}
 	if kind != productionImport {
@@ -469,6 +486,9 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 				return ""
 			}
 			if origin.layer == "data" {
+				if to == "schema/migrate" && (from == "schema" || strings.HasPrefix(from, "schema/")) {
+					return ""
+				}
 				if slices.Contains(dataPeers[from], to) {
 					return ""
 				}
@@ -503,6 +523,8 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 	// dispatches benchmarks. Application packages cannot import either command.
 	var allowed []string
 	switch origin.layer {
+	case sampleLayer:
+		allowed = []string{sampleLayer, "discovery", "process", "conf", "biz", "data", "server", "service", "pkg", "api"}
 	case "discovery":
 		allowed = []string{"conf"}
 	case "backend":

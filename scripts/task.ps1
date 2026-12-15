@@ -403,6 +403,32 @@ function Assert-PostgresNoResidualTestResources([object]$Pg, [string]$ExternalDs
     Write-Output 'PostgreSQL residual audit passed (0 leaked databases, 0 leaked roles).'
 }
 
+function Assert-MigrationLedger([object]$Audit, [string]$Directory) {
+    $files = @(Get-ChildItem -LiteralPath $Directory -File -Filter '*.sql' | Sort-Object Name)
+    $rows = @($Audit.ledger)
+    if (-not $Audit.schemaExists -or $files.Count -eq 0 -or $rows.Count -ne $files.Count -or
+        $files[0].Name -cne '0001_baseline.sql') {
+        throw "Schema audit expected the complete migration chain from $Directory"
+    }
+    for ($i = 0; $i -lt $files.Count; $i++) {
+        $file = $files[$i]
+        $row = $rows[$i]
+        $version = $i + 1
+        $pattern = '^{0:D4}_[a-z0-9_]+\.sql$' -f $version
+        $sql = [IO.File]::ReadAllText($file.FullName) -replace "`r`n", "`n"
+        if ($file.Name -cnotmatch $pattern -or $row.name -cne $file.Name -or $row.checksum -cne (Get-StringSha256 $sql)) {
+            throw "Migration name or checksum mismatch for $($file.Name)"
+        }
+        if ($rows.Count -eq 1 -and $null -eq $row.version -and $null -eq $row.state -and $null -eq $row.min_compatible_version) {
+            continue # B2
+        }
+        if ($row.version -ne $version -or $row.state -cne 'applied' -or $null -eq $row.min_compatible_version -or
+            $row.min_compatible_version -lt 0 -or $row.min_compatible_version -gt $version) {
+            throw "Invalid migration version, state or compatibility floor for $($file.Name)"
+        }
+    }
+}
+
 function Run-CheckSchema {
     $pg = $null
     $adminDsn = $DatabaseUrl
@@ -438,10 +464,7 @@ function Run-CheckSchema {
 
         $auditSqlPath = Join-Path (Join-Path $RepoRoot 'scripts') 'audit-postgres-schema.sql'
         $auditSql = [IO.File]::ReadAllText($auditSqlPath)
-        $baselineName = '0001_baseline.sql'
-        $baselinePath = Join-Path $BackendPath "internal/data/schema/migrations/$baselineName"
-        $canonicalSql = ([IO.File]::ReadAllText($baselinePath)) -replace "`r`n", "`n"
-        $expectedChecksum = Get-StringSha256 $canonicalSql
+        $migrationDir = Join-Path $BackendPath 'internal/data/schema/migrations'
 
         Push-Location $BackendPath
         try {
@@ -475,15 +498,9 @@ function Run-CheckSchema {
             throw "Schema catalog fingerprint drifted after idempotent re-migrate on DB A ($fpA1 -> $fpA2)"
         }
         $auditJson = ConvertFrom-Json -InputObject $auditA1Raw
-        $installedBaselines = @($auditJson.migrations)
-        if (-not $auditJson.schemaExists -or $installedBaselines.Count -ne 1 -or $installedBaselines[0] -ne $baselineName) {
-            throw "Schema audit expected only $baselineName in the bootstrap ledger"
-        }
-        $recordedChecksum = $auditJson.migrationChecksums.PSObject.Properties[$baselineName].Value
-        if ($recordedChecksum -ne $expectedChecksum) {
-            throw "Baseline checksum mismatch for $baselineName (recorded '$recordedChecksum', expected '$expectedChecksum')"
-        }
-        Write-Output "  Structural fingerprints identical across A1/B1/A2 ($($fpA1.Substring(0,16))) | baseline checksum verified ($($recordedChecksum.Substring(0,16)))"
+        # The fingerprint includes every ledger field except applied_at.
+        Assert-MigrationLedger $auditJson $migrationDir
+        Write-Output "  Structural fingerprints identical across A1/B1/A2 ($($fpA1.Substring(0,16))) | migration chain verified"
         Write-Output "  Audit catalog counts: tables=$($auditJson.tables.Count), views=$($auditJson.views.Count), routines=$($auditJson.routines.Count)"
 
         Write-Output "3/5 Verifying all PostgreSQL function bodies with check_function_bodies = on..."
@@ -498,7 +515,7 @@ ORDER BY p.oid
 \gexec
 SELECT 'public_tables=' || count(*) FROM pg_tables WHERE schemaname = 'public';
 SELECT 'public_functions=' || count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.prokind = 'f';
-SELECT 'baseline=' || name FROM schema_migrations;
+SELECT 'migration=' || name FROM schema_migrations ORDER BY name;
 ROLLBACK;
 '@
         $fnOutput = Invoke-Psql $pg $adminDsn $dbA $fnCheckSql @('-Atq')

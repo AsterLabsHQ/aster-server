@@ -5,8 +5,88 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
+
+func writeMigrationFixture(t *testing.T, root, path, source string) {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(source), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigrationChainsAreContiguousPerDatabase(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"gap", "migrations/0003_expand.sql"},
+		{"duplicate", "migrations/0001_other.sql"},
+		{"wrong width", "migrations/002_expand.sql"},
+		{"down", "migrations/0002_expand.down.sql"},
+		{"invalid slug", "migrations/0002_BAD.sql"},
+		{"service gap", "sample/migrations/0002_domain.sql"},
+		{"service duplicate", "sample/migrations/0001_second.sql"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeMigrationFixture(t, root, ActiveBaselineSQL, "SELECT 1;")
+			writeMigrationFixture(t, root, ActiveSchemaPath+"/"+tc.path, "SELECT 1;")
+			if tc.name == "service duplicate" {
+				writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_infra.sql", "SELECT 1;")
+			}
+			if _, err := sharedMigrationPaths(root); err == nil {
+				t.Fatalf("accepted %s", tc.path)
+			}
+		})
+	}
+}
+
+func TestSharedInventoryIncludesIncrementsButNotServiceTables(t *testing.T) {
+	root := t.TempDir()
+	baseline, err := os.ReadFile(filepath.Join("../..", ActiveBaselineSQL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline))
+	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_infra.sql", "CREATE TABLE unrelated(id int);")
+	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0002_domain.sql", "CREATE TABLE unrelated_domain(id int);")
+	writeMigrationFixture(t, root, ActiveSchemaPath+"/demo.sql", "SELECT 1;")
+	writeMigrationFixture(t, root, ActiveSchemaPath+"/migrate/ledger.go", `package migrate
+const ledger = "CREATE TABLE IF NOT EXISTS schema_migrations (version bigint PRIMARY KEY)"
+func record() { exec("INSERT INTO schema_migrations (version) VALUES (1)") }
+`)
+	const path = ActiveSchemaPath + "/migrations/0002_view.sql"
+	writeMigrationFixture(t, root, path, "-- expand\nCREATE VIEW migration_check AS SELECT id FROM tenants;")
+	inventory, err := InspectServiceSQLInventory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(inventory.Views, func(v SQLView) bool {
+		return v.Name == "migration_check" && v.Source == path+":2" && slices.Equal(v.Reads, []string{"tenants"})
+	}) {
+		t.Fatal("missing incremental view or wrong source")
+	}
+	if inventory.Ledger.Source != ActiveSchemaPath+"/migrate/ledger.go:2" || len(inventory.WritePaths) != 1 ||
+		inventory.WritePaths[0].Entry != "migrate" || inventory.WritePaths[0].Function != "record" ||
+		!slices.Equal(inventory.WritePaths[0].Tables, []string{"schema_migrations"}) {
+		t.Fatalf("unexpected executor inventory: %+v %+v", inventory.Ledger, inventory.WritePaths)
+	}
+	writeMigrationFixture(t, root, path, "-- changed\nCREATE VIEW migration_check AS SELECT id FROM tenants;")
+	changed, err := InspectSQLInventory(root)
+	if err != nil || inventory.SQLSHA256 == changed.SQLSHA256 {
+		t.Fatalf("incremental content must change the registered digest: %v", err)
+	}
+	writeMigrationFixture(t, root, path, "CREATE TABLE unregistered(id int);")
+	if _, err := InspectSQLInventory(root); err == nil || !strings.Contains(err.Error(), "unregistered") {
+		t.Fatalf("unowned incremental table passed inventory: %v", err)
+	}
+}
 
 func TestSQLWritesDistinguishesMutationsFromQuotedContentAndLocks(t *testing.T) {
 	source := `/* DELETE FROM hidden; /* nested */ */

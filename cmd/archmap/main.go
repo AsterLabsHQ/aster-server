@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,12 +13,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 
 	"github.com/AsterLabsHQ/aster-server/tools/archguard"
 	"github.com/AsterLabsHQ/aster-server/tools/archmap"
 )
 
 const frozenBaseline = "0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5"
+const activeWritePaths = "active-write-paths.yaml"
 
 func main() {
 	repo := flag.String("repo", ".", "Git checkout containing the frozen baseline")
@@ -135,8 +138,32 @@ func newReports(ctx context.Context, repo string, baseline baselineDir) []report
 		}},
 		{"table-ownership-frozen.yaml", source, archmap.WriteFrozenSQLInventory},
 		{"table-ownership.yaml", repo, archmap.WriteSQLInventory},
+		{activeWritePaths, repo, writeActivePaths},
 		{"lock-and-cursor-inventory.md", repo, archmap.WriteLockInventory},
 	}
+}
+
+// Only the readiness view digest is generated. Preserve the reviewed schema
+// deltas, write paths, comments and line endings in the register verbatim.
+func writeActivePaths(root string, output io.Writer) error {
+	register, err := os.ReadFile(filepath.Join(root, "docs", "arch", activeWritePaths))
+	if err != nil {
+		return err
+	}
+	status, err := os.ReadFile(filepath.Join(root, archmap.ActiveSchemaPath, "runtime_status.sql"))
+	if err != nil {
+		return err
+	}
+	field := regexp.MustCompile(`(?m)^  runtime_status_sha256: ([0-9a-f]{64})\r?$`)
+	matches := field.FindAllSubmatchIndex(register, 2)
+	section := regexp.MustCompile(`(?m)^active_schema:\r?\n(?:[ \t#].*(?:\n|$)|\r?\n)*`).FindIndex(register)
+	if len(matches) != 1 || section == nil || matches[0][0] < section[0] || matches[0][0] >= section[1] {
+		return errors.New("expected one active_schema.runtime_status_sha256")
+	}
+	digest := sha256.Sum256(bytes.ReplaceAll(status, []byte("\r\n"), []byte("\n")))
+	copy(register[matches[0][2]:matches[0][3]], fmt.Sprintf("%x", digest))
+	_, err = output.Write(register)
+	return err
 }
 
 func unpackBaseline(path, target string) error {
@@ -205,6 +232,9 @@ func deliverReport(path string, generated []byte, check bool) error {
 		return archmap.CheckServiceGrants(current, generated)
 	}
 	// Git checkouts may convert committed LF to CRLF on Windows.
+	if filepath.Base(path) == activeWritePaths {
+		generated = bytes.ReplaceAll(generated, []byte("\r\n"), []byte("\n"))
+	}
 	if !bytes.Equal(bytes.ReplaceAll(current, []byte("\r\n"), []byte("\n")), generated) {
 		return fmt.Errorf("%s differs from the generated inventory", path)
 	}
