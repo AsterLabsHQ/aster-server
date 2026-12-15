@@ -11,6 +11,7 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -142,7 +143,10 @@ func newRPCClient(id *tlsidentity.Loader, d discovery.Source) (*identityClient, 
 			return nil, nil, err
 		}
 		return conn, func() { _ = conn.Close() }, nil
-	})
+	}, discovery.SkipWhen(func(conn *grpc.ClientConn) bool {
+		// The channel keeps reconnecting with backoff in the background.
+		return conn.GetState() == connectivity.TransientFailure
+	}))
 	if err != nil {
 		return nil, nil, err
 	}

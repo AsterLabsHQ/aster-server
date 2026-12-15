@@ -15,6 +15,8 @@ import (
 )
 
 type snapshot struct {
+	// notAfter is the end of the shortest verified chain, at most the leaf's NotAfter.
+	notAfter     time.Time
 	pair         tls.Certificate
 	roots        *x509.CertPool
 	fingerprints []string
@@ -100,6 +102,16 @@ func parseMaterial(ca, cert, key []byte, cfg Config, now time.Time) (*snapshot, 
 	if cfg.RequireSPIFFE && (len(leaf.URIs) != 1 || !workloadURI.MatchString(leaf.URIs[0].String())) {
 		return nil, errors.New("san")
 	}
+	// A server leaf without the name its callers verify would pass every local
+	// check, yet fail each new client handshake.
+	if cfg.Server && cfg.RequireDNS && len(leaf.DNSNames) == 0 {
+		return nil, errors.New("san")
+	}
+	for _, name := range cfg.DNSNames {
+		if leaf.VerifyHostname(name) != nil {
+			return nil, errors.New("san")
+		}
+	}
 	opts := x509.VerifyOptions{Roots: s.roots, Intermediates: x509.NewCertPool(), CurrentTime: now}
 	for _, intermediate := range chain[1:] {
 		opts.Intermediates.AddCert(intermediate)
@@ -124,6 +136,23 @@ func parseMaterial(ca, cert, key []byte, cfg Config, now time.Time) (*snapshot, 
 		chains, err := leaf.Verify(opts)
 		if err != nil {
 			return nil, errors.New("chain")
+		}
+		// An intermediate or root can expire before the leaf. Keep the identity
+		// only while some verified chain for every usage is still valid.
+		var usable time.Time
+		for _, c := range chains {
+			end := c[0].NotAfter
+			for _, cert := range c[1:] {
+				if cert.NotAfter.Before(end) {
+					end = cert.NotAfter
+				}
+			}
+			if end.After(usable) {
+				usable = end
+			}
+		}
+		if s.notAfter.IsZero() || usable.Before(s.notAfter) {
+			s.notAfter = usable
 		}
 		verified := chains[0]
 		// Cross-signed chains can terminate at different roots for each EKU.

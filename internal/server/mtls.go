@@ -23,10 +23,17 @@ func NewBackendIdentity(cfg conf.Config, logger *slog.Logger, p *telemetry.Provi
 		return nil, func() {}, nil
 	}
 	k8s := d.Mode == conf.DiscoveryK8s
+	var names []string
+	if cfg.Role == conf.RoleIdentity {
+		// Callers verify this fixed name on every identity RPC handshake.
+		names = []string{conf.RoleIdentity.ServiceName()}
+	}
 	return tlsidentity.New(tlsidentity.Config{
 		CA: d.CA, Cert: d.Cert, Key: d.Key, RequireSPIFFE: k8s,
 		Server: k8s || cfg.Role == conf.RoleIdentity,
 		Client: k8s || cfg.Role != conf.RoleIdentity,
+		// In k8s mode the gateways verify each backend's Service DNS name.
+		RequireDNS: k8s, DNSNames: names,
 	}, logger, p)
 }
 

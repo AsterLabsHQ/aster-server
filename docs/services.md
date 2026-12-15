@@ -129,7 +129,7 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 滚动升级时，先升级全部 `identity` 副本，再升级四个调用方。回退时先回退调用方，再回退 `identity`。旧版身份服务返回的业务错误 `Unavailable` 不带 `identity.aster` 域的 `ErrorInfo`，新客户端会将其误判为传输失败。
 
-调用方在后台维护连接池，每次 RPC 轮询一次，不在另一副本重放失败请求。摘除地址后立即停止新调用，等在途请求结束再关闭连接。
+调用方在后台维护连接池，每次 RPC 轮询一次，跳过处于 `TransientFailure` 的连接（全部如此时仍按顺序选取），不在另一副本重放失败请求。摘除地址后立即停止新调用，等在途请求结束再关闭连接。
 
 - 首次同步前或快照确认没有可用地址时，立即停发，依赖身份 RPC 的请求返回 502。
 - 仅当本次 3 秒调用和原请求都未取消、未到截止时间，RPC 返回的 `Unavailable` 又不带 `identity.aster` 域的 `ErrorInfo` 时，才判为传输失败。`DeadlineExceeded` 一律不触发隔离。
@@ -143,18 +143,19 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 - `dynamic` 下，identity 的证书需要 `serverAuth` 和 DNS SAN `aster.identity`，其余四个后端需要 `clientAuth`。不要求 URI SAN。
 - `k8s` 下，五个后端的证书都须同时具备 `serverAuth` 和 `clientAuth`，且恰好有一个 SPIFFE URI SAN，格式为 `spiffe://<信任域>/ns/<ns>/sa/<sa>`。identity 须同时包含 `aster.identity` 和实际 Service DNS 两个 DNS SAN，其余后端各自包含实际 Service DNS。
 
-每个进程共用一个[身份加载器](../pkg/tlsidentity)，每 30 秒按文件内容哈希检测变化。加载器检查证钥匹配、叶证有效期、证书链、所需用途和 URI SAN。CA 包至少含一张证书，每张都须可解析且为 CA。全部通过后才原子替换快照。首次加载失败会阻止启动。运行中加载失败只记录原因类别，继续使用仍有效的快照。若叶证到期且没有有效替代，进程撤销就绪、拒绝新握手并主动关闭已跟踪的 mTLS 连接，禁止回退到明文。
+每个进程共用一个[身份加载器](../pkg/tlsidentity)，每 30 秒按文件内容哈希检测变化。加载器检查证钥匹配、叶证有效期、证书链、所需用途、URI SAN 和 DNS SAN。identity 的证书缺少 `aster.identity` 时不予加载，否则调用方重连时会验名失败。`k8s` 下所有后端的证书至少要有一个 DNS SAN。CA 包至少含一张证书，每张都须可解析且为 CA。全部通过后才原子替换快照。首次加载失败会阻止启动。运行中加载失败只记录原因类别，继续使用仍有效的快照。有效期取叶证与中间证书、根证书中最早的到期时间（存在多条可用链时取最晚的一条）。到期且没有有效替代时，进程撤销就绪、拒绝新握手并主动关闭已跟踪的 mTLS 连接，禁止回退到明文。系统时钟回拨时，到期定时器按当前时钟重新安排。
 
 gRPC 和 HTTPS 均要求 TLS 1.3 或更高版本，服务端关闭会话票据。正常换证和更新根包只影响新握手。identity 的 gRPC 服务端将 `MaxConnectionAge` 设为 20 分钟（约 ±10% 抖动），发送 GOAWAY 后给在途调用留出 30 秒宽限（`MaxConnectionAgeGrace`）。HTTPS 连接寿命由调用方控制。
 
 | 指标 | 观察内容 |
 | --- | --- |
 | `ones.tls.connections.active` | 按 `direction`（server/client）、`transport`（grpc/https）、`local_root`（本端链根指纹）和 `peer_root`（对端链根指纹）统计活跃连接数 |
-| `ones.tls.certificate.expires_in` | 当前叶证剩余有效秒数 |
+| `ones.tls.handshakes` | 按与活跃连接相同的四个属性累计成功握手次数，用于发现两次采集之间开关的短连接 |
+| `ones.tls.certificate.expires_in` | 当前身份剩余有效秒数，取证书链中最早的到期时间 |
 | `ones.tls.roots.loaded` | 每个已加载的 `root_fingerprint` 对应一个值为 1 的序列 |
 | `ones.tls.reloads` | 按 `outcome`（ok/failed）统计加载次数，失败时用 `reason` 区分 read、parse、mismatch、expired、usage、chain、san |
 
-根指纹为证书 DER 的 SHA-256 全长小写十六进制值。先下发新旧双根，核对所有实例的已加载指纹和叶证余期，再切换签发方并重签叶证。至少观察一个最大连接寿命（含抖动）及排空宽限。**以所有后端的 `ones.tls.connections.active` 中 `local_root` 或 `peer_root` 为旧根的序列全部归零为准**，确认回滚也不再依赖旧根后再撤旧根。
+根指纹为证书 DER 的 SHA-256 全长小写十六进制值。先下发新旧双根，核对所有实例的已加载指纹和叶证余期，再切换签发方并重签叶证。至少观察一个最大连接寿命（含抖动）及排空宽限。**以所有后端中 `local_root` 或 `peer_root` 为旧根的序列同时满足两点为准：`ones.tls.connections.active` 归零，且 `ones.tls.handshakes` 不再增长**，确认回滚也不再依赖旧根后再撤旧根。
 
 B3-3b 后续部分将交付调用白名单、仅允许两个网关访问 `/healthz` 的限制，以及 Kafka PEM 热加载。
 

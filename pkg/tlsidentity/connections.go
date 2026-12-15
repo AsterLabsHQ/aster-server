@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
+	"time"
 )
 
 // Track registers the underlying socket after authentication. Using the raw
@@ -21,6 +22,7 @@ func (l *Loader) Track(conn net.Conn, state tls.ConnectionState, localRoot, dire
 	}
 	if _, ok := l.active[conn]; !ok {
 		l.active[conn] = tags
+		l.metrics.handshake(tags)
 		l.metrics.connection(1, tags)
 	}
 	return nil
@@ -38,8 +40,18 @@ func (l *Loader) Untrack(conn net.Conn) {
 
 func (l *Loader) expire() {
 	l.mu.Lock()
-	// A timer for an older certificate may race a successful reload.
-	if l.stopped || l.Check() == nil {
+	if l.stopped {
+		l.mu.Unlock()
+		return
+	}
+	// A timer for an older certificate may race a successful reload, and the
+	// wall clock can move back after the timer was armed. Re-arm for the
+	// current snapshot either way.
+	if s, err := l.validSnapshot(); err == nil {
+		if l.expiry != nil {
+			l.expiry.Stop()
+		}
+		l.expiry = time.AfterFunc(s.notAfter.Sub(l.cfg.Now()), l.expire)
 		l.mu.Unlock()
 		return
 	}

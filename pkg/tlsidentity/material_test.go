@@ -18,6 +18,9 @@ import (
 
 const testSPIFFE = "spiffe://aster.test/ns/aster/sa/identity"
 
+// leafDNSNames is the DNS SAN list of issued leaves. Tests may clear it.
+var leafDNSNames = []string{"aster.identity"}
+
 func testMaterial(t *testing.T, now time.Time) (ca, cert, key []byte) {
 	t.Helper()
 	return issueMaterial(t, now, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, testSPIFFE)
@@ -44,7 +47,7 @@ func issueWithRoots(t *testing.T, now time.Time, usages []x509.ExtKeyUsage, uris
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
 	}
 	leaf := &x509.Certificate{
-		SerialNumber: big.NewInt(2), DNSNames: []string{"aster.identity"},
+		SerialNumber: big.NewInt(2), DNSNames: leafDNSNames,
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: usages,
 	}
@@ -168,5 +171,82 @@ func TestRootFingerprintByUsage(t *testing.T) {
 	}
 	if len(s.fingerprints) != 2 || s.serverRoot != s.fingerprints[0] || s.clientRoot != s.fingerprints[1] {
 		t.Fatalf("server root %s, client root %s, bundle %v", s.serverRoot, s.clientRoot, s.fingerprints)
+	}
+}
+
+func TestServerDNSNames(t *testing.T) {
+	now := time.Now()
+	both := []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
+	ca, cert, key := issueMaterial(t, now, both, testSPIFFE)
+	cfg := Config{Server: true, Client: true, RequireSPIFFE: true, RequireDNS: true, DNSNames: []string{"aster.identity"}}
+	if _, err := parseMaterial(ca, cert, key, cfg, now); err != nil {
+		t.Fatal(err)
+	}
+	cfg.DNSNames = []string{"aster.other"}
+	if _, err := parseMaterial(ca, cert, key, cfg, now); err == nil || err.Error() != "san" {
+		t.Fatalf("missing required DNS name: %v", err)
+	}
+	leafDNSNames = nil
+	t.Cleanup(func() { leafDNSNames = []string{"aster.identity"} })
+	ca, cert, key = issueMaterial(t, now, both, testSPIFFE)
+	cfg.DNSNames = nil
+	if _, err := parseMaterial(ca, cert, key, cfg, now); err == nil || err.Error() != "san" {
+		t.Fatalf("server leaf without DNS SAN: %v", err)
+	}
+	// A client-only identity needs no DNS SAN.
+	cfg.Server, cfg.RequireDNS = false, false
+	if _, err := parseMaterial(ca, cert, key, cfg, now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChainExpiryBoundsIdentity(t *testing.T) {
+	now := time.Now()
+	generate := func() *ecdsa.PrivateKey {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	rootKey, leafKey := generate(), generate()
+	// The root expires 90 minutes before the leaf.
+	root := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "short CA"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(30 * time.Minute),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	leaf := &x509.Certificate{
+		SerialNumber: big.NewInt(2), DNSNames: []string{"aster.identity"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(2 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	encode := func(template *x509.Certificate, k *ecdsa.PrivateKey) ([]byte, *x509.Certificate) {
+		der, err := x509.CreateCertificate(rand.Reader, template, root, &k.PublicKey, rootKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), parsed
+	}
+	ca, parsedRoot := encode(root, rootKey)
+	cert, _ := encode(leaf, leafKey)
+	der, err := x509.MarshalPKCS8PrivateKey(leafKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	s, err := parseMaterial(ca, cert, key, Config{Server: true}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.notAfter.Equal(parsedRoot.NotAfter) {
+		t.Fatalf("identity usable until %v, want the root's NotAfter %v", s.notAfter, parsedRoot.NotAfter)
+	}
+	if _, err := parseMaterial(ca, cert, key, Config{Server: true}, now.Add(time.Hour)); err == nil || err.Error() != "chain" {
+		t.Fatalf("expired root accepted: %v", err)
 	}
 }

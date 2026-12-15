@@ -20,7 +20,11 @@ const pollInterval = 30 * time.Second
 type Config struct {
 	CA, Cert, Key                 string
 	Server, Client, RequireSPIFFE bool
-	Now                           func() time.Time // defaults to time.Now
+	// RequireDNS asks a server leaf for at least one DNS SAN. DNSNames must
+	// each verify against the leaf, such as the fixed identity RPC name.
+	RequireDNS bool
+	DNSNames   []string
+	Now        func() time.Time // defaults to time.Now
 }
 
 type Loader struct {
@@ -96,7 +100,7 @@ func (l *Loader) Reload() error {
 	if s != nil {
 		l.metrics.reload("ok", "")
 		leaf := s.pair.Leaf
-		attrs := []any{"not_after", leaf.NotAfter, "roots", s.fingerprints}
+		attrs := []any{"not_after", s.notAfter, "roots", s.fingerprints}
 		if len(leaf.URIs) != 0 {
 			attrs = append(attrs, "uri_san", leaf.URIs[0].String())
 		}
@@ -126,7 +130,7 @@ func (l *Loader) load() (*snapshot, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	remaining := s.pair.Leaf.NotAfter.Sub(l.cfg.Now())
+	remaining := s.notAfter.Sub(l.cfg.Now())
 	if remaining <= 0 || l.stopped {
 		return nil, errExpired
 	}
@@ -143,7 +147,7 @@ func (l *Loader) load() (*snapshot, error) {
 func (l *Loader) validSnapshot() (*snapshot, error) {
 	s := l.current.Load()
 	now := l.cfg.Now()
-	if s == nil || now.Before(s.pair.Leaf.NotBefore) || !now.Before(s.pair.Leaf.NotAfter) {
+	if s == nil || now.Before(s.pair.Leaf.NotBefore) || !now.Before(s.notAfter) {
 		return nil, errExpired
 	}
 	return s, nil

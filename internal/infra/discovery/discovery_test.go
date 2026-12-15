@@ -555,3 +555,40 @@ func TestNacosSnapshotLifetime(t *testing.T) {
 		check(false)
 	})
 }
+
+func TestAcquireSkipsUnusableClients(t *testing.T) {
+	const name = "aster.identity"
+	addrs := []string{"10.0.0.1:9101", "10.0.0.2:9101", "10.0.0.3:9101"}
+	var items []*registry.ServiceInstance
+	for _, addr := range addrs {
+		items = append(items, &registry.ServiceInstance{Name: name, Endpoints: []string{"grpcs://" + addr}})
+	}
+	failing := map[string]bool{addrs[0]: true, addrs[2]: true}
+	p := &Pool[string]{open: openAddress}
+	SkipWhen(func(addr string) bool { return failing[addr] })(p)
+	defer p.close()
+	p.update(items, name, "grpcs", true)
+	pick := func() string {
+		t.Helper()
+		got, release, ok := p.Acquire()
+		if !ok {
+			t.Fatal("missing replica")
+		}
+		release(false)
+		return got
+	}
+	for range 4 {
+		if got := pick(); got != addrs[1] {
+			t.Fatalf("selected %s while a usable replica remained", got)
+		}
+	}
+	// With every client failing, calls still go out in turn.
+	failing[addrs[1]] = true
+	seen := map[string]bool{}
+	for range 3 {
+		seen[pick()] = true
+	}
+	if len(seen) != 3 {
+		t.Fatalf("fallback rotation reached %v", seen)
+	}
+}
