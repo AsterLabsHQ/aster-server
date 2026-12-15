@@ -75,7 +75,7 @@ WorkerShutdown = max(ONES_WORKER_SHUTDOWN_TIMEOUT, 最长有效尝试时间 + 4s
 TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 5s + 3s
 ```
 
-`ONES_DRAIN_WAIT` 默认 API 10 秒、Worker 0 秒。注销为动态 API 预留 10 秒，静态 API 和 Worker 为 0 秒。Kratos 只使用对应的业务停止预算 `ShutdownTimeout`。最后四项依次为管理端关闭、Wire 清理、OTel 刷新和安全余量。默认动态 API 至少需要 50 秒，常规新 Worker 至少需要 39 秒。Compose 通用宽限为 60 秒。调大处理时限或摘流窗口时需同步调整部署宽限。
+`ONES_DRAIN_WAIT` 默认 API 10 秒、Worker 0 秒。注销为 `dynamic` 模式的 API 预留 10 秒，`static`、`k8s` 模式的 API 和 Worker 为 0 秒。Kratos 只使用对应的业务停止预算 `ShutdownTimeout`。最后四项依次为管理端关闭、Wire 清理、OTel 刷新和安全余量。默认动态 API 至少需要 50 秒，常规新 Worker 至少需要 39 秒。Compose 通用宽限为 60 秒。调大处理时限或摘流窗口时需同步调整部署宽限。
 
 ### 队列交接
 
@@ -130,7 +130,8 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 调用方在后台维护连接池，每次 RPC 轮询一次，不在另一副本重放失败请求。摘除地址后立即停止新调用，等在途请求结束再关闭连接。
 
 - 首次同步前或快照确认没有可用地址时，立即停发，依赖身份 RPC 的请求返回 502。
-- 短暂断连时只保留健康连接，传输失败立即剔除。距最近一次成功完整同步满 10 分钟后停发，重新同步到可用地址后恢复。运行中不切换发现模式。
+- 发现服务断连时保留上次快照。传输失败的地址立即隔离 30 秒，到期后仅在快照仍有效且地址仍在时恢复。完整同步会清除全部隔离标记。地址从所有切片消失后再就绪，也可立即恢复。
+- 距最近一次成功完整同步满 10 分钟后停发。增量更新不能续期，须重新完整同步到可用地址后才恢复。运行中不切换发现模式。
 
 ### Kubernetes 发现
 
@@ -139,6 +140,7 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 1. 在目标命名空间（示例为 `aster`）创建名为 `identity` 的 Service，选择身份服务 Pod，TCP 端口命名为 `grpcs`。将 `targetPort` 指向 Pod 可达的 RPC 监听端口，例如 `ONES_IDENTITY_GRPC_ADDR=0.0.0.0:9101` 对应 `targetPort: 9101`。保留默认的 `publishNotReadyAddresses: false`。
 2. 按 [RBAC 示例](../deploy/k8s/discovery-rbac.yaml)为各 API Pod 设置同名的 `spec.serviceAccountName`。仅 project、workitem、planning、insights 需要目标命名空间内 EndpointSlice 的 `list` 和 `watch` 权限。identity、Worker 和网关无需此权限。跨命名空间时将 Role 和 RoleBinding 放在目标命名空间，绑定主体的命名空间填写调用方所在位置。
 3. 四个调用方设置 `ONES_DISCOVERY_NAMESPACE=aster`，使用集群内 ServiceAccount 凭据按 `kubernetes.io/service-name=identity` 过滤 [EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)。标签仅筛选结果，[RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) 允许读取该命名空间内的所有切片。
+4. 在身份服务容器的 `readinessProbe.exec` 中调用 `identity probe ready`，使 EndpointSlice 的 `ready` 条件反映业务监听和排空状态。使用[本仓镜像](../deploy/docker/backend.Dockerfile)并指定 `ASTER_COMMAND=identity` 时，二进制安装为 `ones`，对应的 `command` 为 `["/usr/local/bin/ones", "probe", "ready"]`。
 
 调用方合并各切片的 IPv4 和 IPv6 地址，按地址与端口去重，直接拨号到 Pod。只接收 `ready` 明确为真且 `terminating` 未设置或为假的端点。
 
@@ -193,7 +195,9 @@ curl -i -H 'Host: 127.0.0.1:8080' -d 'grant_type=client_credentials' http://127.
 curl -i http://127.0.0.1:8081/open/v1/auth/session
 curl -i -X POST http://127.0.0.1:8080/oauth/token
 make check-contracts
-go test -race -mod=readonly ./internal/infra/discovery ./internal/conf ./internal/server -run 'Test(Backend|Gateway|IdentityRPC|IdentityClient|Discovery|Pool|Watcher|Registry)'
+go test -race -mod=readonly ./internal/infra/discovery -run 'Test(Discovery|Pool|Watcher|Registry|Kubernetes|EndpointSlice|Nacos)'
+go test -race -mod=readonly ./internal/conf -run 'Test(Backend|Gateway|Discovery)'
+go test -race -mod=readonly ./internal/server -run 'Test(Backend|Gateway|IdentityRPC|IdentityClient|Discovery)'
 ```
 
 预期依次为 200、401（缺少 Basic 凭据）、404、404。使用安装密钥成功换取令牌后，可在同一 Host 上通过开放网关请求 `GET /open/v1/me` 核验安装身份。

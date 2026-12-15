@@ -5,7 +5,6 @@ package discovery
 import (
 	"context"
 	"errors"
-	"math/rand/v2"
 	"net/url"
 	"slices"
 	"strings"
@@ -16,7 +15,10 @@ import (
 	"github.com/go-kratos/kratos/v3/registry"
 )
 
-const snapshotLifetime = 10 * time.Minute
+const (
+	snapshotLifetime = 10 * time.Minute
+	failureIsolation = 30 * time.Second
+)
 
 // Source is the part of registry.Discovery used by RPC clients.
 type Source interface {
@@ -39,7 +41,8 @@ type Pool[T any] struct {
 	open    func(*url.URL) (T, func(), error)
 	expires time.Time
 	timer   *time.Timer
-	failed  map[string]bool
+	present map[string]*url.URL
+	failed  map[string]*time.Timer
 }
 
 type target[T any] struct {
@@ -67,24 +70,17 @@ func Watch[T any](d Source, name, scheme string, open func(*url.URL) (T, func(),
 	go func() {
 		defer close(done)
 		defer p.close()
-		delay := time.Second
 		for ctx.Err() == nil {
 			items, err := w.Next()
 			if ctx.Err() != nil {
 				return
 			}
 			if err != nil {
+				// Providers own retry timing so new notifications can wake a read.
 				log.Warn("discovery read failed", "service", name)
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(delay + rand.N(delay)):
-				}
-				delay = min(2*delay, 15*time.Second)
 				continue
 			}
-			delay = time.Second
-			// Only a full list renews the deadline and readmits failed clients.
+			// Only a full list renews the snapshot deadline.
 			delta, ok := w.(interface{ incremental() bool })
 			p.update(items, name, scheme, !ok || !delta.incremental())
 		}
@@ -105,16 +101,12 @@ func (p *Pool[T]) update(instances []*registry.ServiceInstance, name, scheme str
 		}
 		p.expires = time.Now().Add(snapshotLifetime)
 		p.timer = time.AfterFunc(snapshotLifetime, p.expire)
-		p.failed = nil
 	} else if !time.Now().Before(p.expires) {
 		return
 	}
-	old := make(map[string]*target[T], len(p.live))
-	for _, t := range p.live {
-		old[t.addr] = t
-	}
-	p.live = nil
-	seen := make(map[string]bool)
+	// Count all valid addresses before excluding failures. An address may
+	// still be present in another slice after a deletion.
+	p.present = make(map[string]*url.URL, len(instances))
 	for _, instance := range instances {
 		if instance == nil || instance.Name != name {
 			continue
@@ -122,26 +114,64 @@ func (p *Pool[T]) update(instances []*registry.ServiceInstance, name, scheme str
 		for _, endpoint := range instance.Endpoints {
 			u, err := url.Parse(endpoint)
 			if err != nil || u.Scheme != scheme || u.Hostname() == "" || u.Port() == "" ||
-				u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || seen[u.Host] || p.failed[u.Host] {
+				u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 				continue
 			}
-			t := old[u.Host]
-			if t == nil {
-				client, closeClient, err := p.open(u)
-				if err != nil {
-					continue
-				}
-				t = &target[T]{addr: u.Host, client: client, close: closeClient}
-			}
-			delete(old, u.Host)
-			seen[u.Host] = true
-			p.live = append(p.live, t)
+			p.present[u.Host] = u
 		}
+	}
+	for addr, timer := range p.failed {
+		if full || p.present[addr] == nil {
+			timer.Stop()
+			delete(p.failed, addr)
+		}
+	}
+	p.rebuild()
+}
+
+func (p *Pool[T]) rebuild() {
+	old := make(map[string]*target[T], len(p.live))
+	for _, t := range p.live {
+		old[t.addr] = t
+	}
+	p.live = nil
+	for addr, u := range p.present {
+		if p.failed[addr] != nil {
+			continue
+		}
+		t := old[addr]
+		if t == nil {
+			client, closeClient, err := p.open(u)
+			if err != nil {
+				continue
+			}
+			t = &target[T]{addr: addr, client: client, close: closeClient}
+		}
+		delete(old, addr)
+		p.live = append(p.live, t)
 	}
 	slices.SortFunc(p.live, func(a, b *target[T]) int { return strings.Compare(a.addr, b.addr) })
 	for _, t := range old {
 		t.retire()
 	}
+}
+
+func (p *Pool[T]) isolate(addr string) {
+	if p.failed == nil {
+		p.failed = make(map[string]*time.Timer)
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(failureIsolation, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		// A full list or a removal may have ended this isolation already.
+		if p.failed[addr] != timer || !time.Now().Before(p.expires) {
+			return
+		}
+		delete(p.failed, addr)
+		p.rebuild()
+	})
+	p.failed[addr] = timer
 }
 
 func (t *target[T]) retire() {
@@ -170,6 +200,11 @@ func (p *Pool[T]) expire() {
 }
 
 func (p *Pool[T]) clear() {
+	for _, timer := range p.failed {
+		timer.Stop()
+	}
+	p.failed = nil
+	p.present = nil
 	for _, t := range p.live {
 		t.retire()
 	}
@@ -204,10 +239,7 @@ func (p *Pool[T]) Acquire() (T, func(failed bool), bool) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if failed && !t.retired {
-			if p.failed == nil {
-				p.failed = make(map[string]bool)
-			}
-			p.failed[t.addr] = true
+			p.isolate(t.addr)
 			i := slices.Index(p.live, t)
 			p.live = slices.Delete(p.live, i, i+1)
 			t.retire()

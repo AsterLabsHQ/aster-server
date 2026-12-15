@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"net/url"
@@ -223,6 +224,7 @@ type watcher struct {
 	name    string
 	ctx     context.Context
 	lastRef uint64
+	backoff time.Duration
 	synced  bool
 	failed  atomic.Bool
 	sub     *vo.SubscribeParam
@@ -262,19 +264,26 @@ func (w *watcher) Stop() error { return w.stop() }
 
 func (w *watcher) Next() ([]*registry.ServiceInstance, error) {
 	for {
+		// Poll healthy subscriptions every three seconds. After a failure the
+		// retry replaces that poll, and a fresh notification bypasses either wait.
+		delay := 3 * time.Second
+		if w.backoff > 0 {
+			delay = min(w.backoff+rand.N(w.backoff), 15*time.Second)
+		}
 		select {
 		case <-w.ctx.Done():
 			return nil, w.ctx.Err()
 		case <-w.changed:
-		case <-time.After(3 * time.Second):
+		case <-time.After(delay):
 		}
 		if w.failed.Swap(false) || !w.client.ServerHealthy() {
-			return nil, errors.New("discovery subscription unavailable")
+			return nil, w.retry(errors.New("discovery subscription unavailable"))
 		}
 		items, ref, err := w.snapshot(w.ctx, w.name)
 		if err != nil {
-			return nil, err
+			return nil, w.retry(err)
 		}
+		w.backoff = 0
 		// AsyncUpdateService refreshes LastRefTime even when hosts don't
 		// change. Re-reading the same cached entry must never extend its life.
 		if !w.synced || ref > w.lastRef {
@@ -283,4 +292,9 @@ func (w *watcher) Next() ([]*registry.ServiceInstance, error) {
 			return items, nil
 		}
 	}
+}
+
+func (w *watcher) retry(err error) error {
+	w.backoff = min(max(time.Second, 2*w.backoff), 15*time.Second)
+	return err
 }

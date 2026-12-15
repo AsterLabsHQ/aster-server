@@ -11,9 +11,9 @@ import (
 	"time"
 
 	kratosgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -27,7 +27,11 @@ import (
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
 )
 
-const identityTimeout = 3 * time.Second
+const (
+	identityTimeout           = 3 * time.Second
+	identityErrorDomain       = "identity.aster"
+	identityUnavailableReason = "IDENTITY_UNAVAILABLE"
+)
 
 // Use a dedicated trust root for this internal API. Neither the public
 // gateways nor browser clients should have a certificate from it.
@@ -84,7 +88,13 @@ func (r *identityRPC) Authenticate(ctx context.Context, in *pb.AuthenticateReque
 	if public, ok := errs.As(err); errors.Is(err, identityapi.ErrUnauthenticated) || ok && (public.Status == 401 || public.Status == 403) {
 		return nil, status.Error(codes.Unauthenticated, "invalid credential")
 	}
-	return nil, status.Error(codes.Unavailable, "identity unavailable")
+	st, err := status.New(codes.Unavailable, "identity unavailable").WithDetails(&errdetails.ErrorInfo{
+		Domain: identityErrorDomain, Reason: identityUnavailableReason,
+	})
+	if err != nil {
+		return nil, status.Error(codes.Internal, "identity unavailable")
+	}
+	return nil, st.Err()
 }
 
 // Check the original Host independently, then perform the same live checks as
@@ -155,6 +165,8 @@ func (c *identityClient) resolveRPC(ctx context.Context, host, session, token st
 	if !ok {
 		return nil, errIdentityUnavailable
 	}
+	failed := false
+	defer func() { release(failed) }()
 	parent := ctx
 	ctx, cancel := context.WithTimeout(parent, identityTimeout)
 	defer cancel()
@@ -167,17 +179,14 @@ func (c *identityClient) resolveRPC(ctx context.Context, host, session, token st
 	} else {
 		req.Credential = &pb.AuthenticateRequest_Bearer{Bearer: token}
 	}
-	sub, err := pb.NewIdentityClient(conn).Authenticate(ctx, req)
-	// Identity also returns Unavailable for application errors on a healthy
-	// connection. Caller cancellation must not remove a working replica.
-	state := conn.GetState()
-	dialTimeout := parent.Err() == nil && ctx.Err() == context.DeadlineExceeded
-	release(err != nil && state != connectivity.Ready &&
-		(status.Code(err) == codes.Unavailable || state == connectivity.TransientFailure || dialTimeout))
+	var header metadata.MD
+	sub, err := pb.NewIdentityClient(conn).Authenticate(ctx, req, grpc.Header(&header))
+	st := status.Convert(err)
+	failed = parent.Err() == nil && identityTransportFailure(st, header)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	switch status.Code(err) {
+	switch st.Code() {
 	case codes.OK:
 		return sub, nil
 	case codes.Unauthenticated, codes.PermissionDenied:
@@ -188,5 +197,22 @@ func (c *identityClient) resolveRPC(ctx context.Context, host, session, token st
 		return nil, context.Canceled
 	default:
 		return nil, errIdentityUnavailable
+	}
+}
+
+// Connection state changes asynchronously, so use evidence from this RPC.
+func identityTransportFailure(st *status.Status, header metadata.MD) bool {
+	switch st.Code() {
+	case codes.Unavailable:
+		for _, detail := range st.Details() {
+			if info, ok := detail.(*errdetails.ErrorInfo); ok && info.Domain == identityErrorDomain && info.Reason == identityUnavailableReason {
+				return false
+			}
+		}
+		return true
+	case codes.DeadlineExceeded:
+		return header == nil
+	default:
+		return false
 	}
 }

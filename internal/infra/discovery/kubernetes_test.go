@@ -1,16 +1,22 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/go-kratos/kratos/v3/log"
+	"github.com/go-kratos/kratos/v3/registry"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -24,6 +30,7 @@ import (
 )
 
 func TestKubernetesListWatchScope(t *testing.T) {
+	requests := make(chan string, 8)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if r.Method != "GET" || r.URL.Path != "/apis/discovery.k8s.io/v1/namespaces/aster/endpointslices" ||
@@ -31,17 +38,33 @@ func TestKubernetesListWatchScope(t *testing.T) {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
 		}
 		w.Header().Set("Content-Type", "application/json")
+		kind := "LIST"
 		if q.Get("watch") == "true" {
-			if q.Get("resourceVersion") != "42" {
-				t.Errorf("watch resource version: %s", r.URL)
-			}
-			_, _ = io.WriteString(w, `{"type":"BOOKMARK","object":{"apiVersion":"discovery.k8s.io/v1","kind":"EndpointSlice","metadata":{"resourceVersion":"43"}}}`+"\n")
+			kind = "WATCH"
+		}
+		request := strings.TrimSpace(kind + " " + q.Get("resourceVersion"))
+		select {
+		case requests <- request:
+		case <-r.Context().Done():
 			return
 		}
-		if q.Has("resourceVersion") {
-			t.Errorf("list permits stale data: %s", r.URL)
+		switch request {
+		case "LIST":
+			if q.Has("resourceVersion") {
+				t.Errorf("list permits stale data: %s", r.URL)
+			}
+			_, _ = io.WriteString(w, `{"apiVersion":"discovery.k8s.io/v1","kind":"EndpointSliceList","metadata":{"resourceVersion":"42"},"items":[]}`)
+		case "WATCH 42":
+			_, _ = io.WriteString(w, `{"type":"BOOKMARK","object":{"apiVersion":"discovery.k8s.io/v1","kind":"EndpointSlice","metadata":{"resourceVersion":"43"}}}`+"\n")
+		case "WATCH 43":
+			_, _ = io.WriteString(w, `{"type":"ERROR","object":{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Expired","code":410}}`+"\n")
+		case "LIST 43":
+			_, _ = io.WriteString(w, `{"apiVersion":"discovery.k8s.io/v1","kind":"EndpointSliceList","metadata":{"resourceVersion":"44"},"items":[]}`)
+		case "WATCH 44":
+			<-r.Context().Done()
+		default:
+			t.Errorf("unexpected request: %s", r.URL)
 		}
-		_, _ = io.WriteString(w, `{"apiVersion":"discovery.k8s.io/v1","kind":"EndpointSliceList","metadata":{"resourceVersion":"42"},"items":[]}`)
 	}))
 	defer api.Close()
 	d, stop, err := kubernetesDiscovery("aster", &rest.Config{Host: api.URL})
@@ -49,18 +72,39 @@ func TestKubernetesListWatchScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stop()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	lw := d.GRPC.(sliceSource).listWatch
-	obj, err := lw.ListWithContext(t.Context(), metav1.ListOptions{ResourceVersion: "0"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	stream, err := lw.WatchWithContext(t.Context(), metav1.ListOptions{ResourceVersion: obj.(*discoveryv1.EndpointSliceList).ResourceVersion})
+	// Verify the actual wire type. A decoding failure can also trigger a relist.
+	stream, err := lw.WatchWithContext(ctx, metav1.ListOptions{ResourceVersion: "43"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer stream.Stop()
-	if event := <-stream.ResultChan(); event.Type != watch.Bookmark {
-		t.Fatalf("watch event: %v", event)
+	event := <-stream.ResultChan()
+	status, ok := event.Object.(*metav1.Status)
+	if event.Type != watch.Error || !ok || status.Code != 410 || status.Reason != metav1.StatusReasonExpired {
+		t.Fatalf("watch error: %+v", event)
+	}
+	w, err := d.GRPC.Watch(ctx, "aster.identity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop()
+	for range 2 {
+		if _, err := w.Next(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []string{"WATCH 43", "LIST", "WATCH 42", "WATCH 43", "LIST 43", "WATCH 44"} {
+		select {
+		case got := <-requests:
+			if got != want {
+				t.Fatalf("request = %q, want %q", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("missing %s", want)
+		}
 	}
 }
 
@@ -74,22 +118,48 @@ func rpcSlice(name, addr string) discoveryv1.EndpointSlice {
 }
 
 type fakeSlices struct {
+	mu      sync.Mutex
 	items   []discoveryv1.EndpointSlice
 	offline bool
 	lists   int
 	stream  *watch.RaceFreeFakeWatcher
 }
 
+func (f *fakeSlices) setState(offline bool, items ...discoveryv1.EndpointSlice) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.offline, f.items = offline, items
+}
+
+func (f *fakeSlices) currentStream() *watch.RaceFreeFakeWatcher {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stream
+}
+
+func (f *fakeSlices) listCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lists
+}
+
 func (f *fakeSlices) source(t *testing.T) sliceSource {
 	return sliceSource{"aster", &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
 			f.lists++
 			if f.offline {
-				return nil, apierrors.NewResourceExpired("list unavailable")
+				return nil, apierrors.NewServiceUnavailable("list unavailable")
 			}
-			return &discoveryv1.EndpointSliceList{ListMeta: metav1.ListMeta{ResourceVersion: "42"}, Items: f.items}, nil
+			return &discoveryv1.EndpointSliceList{ListMeta: metav1.ListMeta{ResourceVersion: "42"}, Items: slices.Clone(f.items)}, nil
 		},
 		WatchFuncWithContext: func(ctx context.Context, opts metav1.ListOptions) (watch.Interface, error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.offline {
+				return nil, apierrors.NewServiceUnavailable("watch unavailable")
+			}
 			if opts.ResourceVersion != "42" || !opts.AllowWatchBookmarks {
 				t.Errorf("unexpected watch options: %+v", opts)
 			}
@@ -148,13 +218,14 @@ func TestEndpointSlicePool(t *testing.T) {
 		}
 		defer stop()
 		checkPool(t, p, "10.0.0.1:9101", "[fd00::1]:9101")
-		f.stream.Delete(&a)
+		stream := f.currentStream()
+		stream.Delete(&a)
 		checkPool(t, p, "10.0.0.1:9101", "[fd00::1]:9101")
 		first, release, ok := p.Acquire()
 		if !ok || first != "10.0.0.1:9101" {
 			t.Fatal("expected first replica")
 		}
-		f.stream.Delete(&b)
+		stream.Delete(&b)
 		checkPool(t, p, "[fd00::1]:9101")
 		if len(closed) != 0 {
 			t.Fatal("closed a busy client")
@@ -165,49 +236,123 @@ func TestEndpointSlicePool(t *testing.T) {
 		}
 		modified := v6.DeepCopy()
 		modified.Endpoints[0].Conditions.Terminating = new(true)
-		f.stream.Modify(modified)
+		stream.Modify(modified)
 		checkPool(t, p)
-		f.stream.Add(&a)
+		stream.Add(&a)
 		checkPool(t, p, "10.0.0.1:9101")
-		f.items = nil
-		f.stream.Error(&metav1.Status{Code: 410, Reason: metav1.StatusReasonExpired})
+		f.setState(false)
+		stream.Error(&metav1.Status{Code: 410, Reason: metav1.StatusReasonExpired})
 		time.Sleep(3 * time.Second)
 		checkPool(t, p)
-		if f.lists < 2 {
+		if f.listCount() < 2 {
 			t.Fatal("410 did not trigger a full list")
 		}
 	})
 }
 
-func TestEndpointSliceDisconnectAndRelist(t *testing.T) {
+func TestEndpointSliceFailureIsolation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := &fakeSlices{items: []discoveryv1.EndpointSlice{rpcSlice("a", "10.0.0.1"), rpcSlice("b", "10.0.0.2")}}
+		a, b := rpcSlice("a", "10.0.0.1"), rpcSlice("b", "10.0.0.1")
+		f := &fakeSlices{items: []discoveryv1.EndpointSlice{a, b}}
 		p, stop, err := Watch(f.source(t), "aster.identity", "grpcs", openAddress)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer stop()
+		checkPool(t, p, "10.0.0.1:9101")
+		_, release, ok := p.Acquire()
+		if !ok {
+			t.Fatal("missing replica")
+		}
+		release(true)
+		checkPool(t, p)
+		stream := f.currentStream()
+		stream.Delete(&a)
+		checkPool(t, p) // b still advertises the failed address.
+		other := rpcSlice("other", "10.0.0.2")
+		stream.Add(&other)
+		checkPool(t, p, "10.0.0.2:9101")
+		down := b.DeepCopy()
+		down.Endpoints[0].Conditions.Ready = new(false)
+		stream.Modify(down)
+		checkPool(t, p, "10.0.0.2:9101")
+		stream.Modify(&b)
 		checkPool(t, p, "10.0.0.1:9101", "10.0.0.2:9101")
+	})
+}
+
+func TestEndpointSliceDisconnectAndRelist(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeSlices{items: []discoveryv1.EndpointSlice{rpcSlice("a", "10.0.0.1")}}
+		p, stop, err := Watch(f.source(t), "aster.identity", "grpcs", openAddress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		checkPool(t, p, "10.0.0.1:9101")
+		time.Sleep(time.Minute)
+		b := rpcSlice("b", "10.0.0.2")
+		stream := f.currentStream()
+		stream.Add(&b)
+		checkPool(t, p, "10.0.0.1:9101", "10.0.0.2:9101")
+		f.setState(true)
+		stream.Stop()
+		checkPool(t, p, "10.0.0.1:9101", "10.0.0.2:9101")
+		time.Sleep(snapshotLifetime - time.Minute - 10*time.Second)
+		checkPool(t, p, "10.0.0.1:9101", "10.0.0.2:9101")
+		if f.listCount() < 2 {
+			t.Fatal("no relist attempted while disconnected")
+		}
 		_, release, ok := p.Acquire()
 		if !ok {
 			t.Fatal("no replica")
 		}
 		release(true)
 		checkPool(t, p, "10.0.0.2:9101")
-		f.stream.Modify(&f.items[1])
-		checkPool(t, p, "10.0.0.2:9101")
-		f.offline = true
-		f.stream.Error(&metav1.Status{Code: 410, Reason: metav1.StatusReasonExpired})
-		time.Sleep(snapshotLifetime - time.Second)
+		time.Sleep(9 * time.Second)
 		checkPool(t, p, "10.0.0.2:9101")
 		time.Sleep(time.Second)
 		checkPool(t, p)
-		f.offline = false
-		f.items = []discoveryv1.EndpointSlice{rpcSlice("new", "10.0.0.3")}
+		// A late delta from a stalled stream cannot revive the expired list.
+		p.update([]*registry.ServiceInstance{{Name: "aster.identity", Endpoints: []string{"grpcs://10.0.0.9:9101"}}}, "aster.identity", "grpcs", false)
+		checkPool(t, p)
+		f.setState(false, rpcSlice("new", "10.0.0.3"))
 		time.Sleep(2 * time.Minute)
 		checkPool(t, p, "10.0.0.3:9101")
 		time.Sleep(2 * snapshotLifetime)
 		checkPool(t, p, "10.0.0.3:9101")
+	})
+}
+
+func TestKubernetesWatchRotation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs bytes.Buffer
+		defer log.SetDefault(log.Default())
+		log.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+		f := &fakeSlices{}
+		src := f.source(t)
+		src.listWatch.WatchFuncWithContext = func(ctx context.Context, _ metav1.ListOptions) (watch.Interface, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		_, stop, err := Watch(src, "aster.identity", "grpcs", openAddress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		time.Sleep(4 * time.Minute)
+		synctest.Wait()
+		if f.listCount() != 2 || logs.Len() != 0 {
+			t.Fatalf("rotation: %d lists, logs %s", f.listCount(), &logs)
+		}
+		f.setState(true)
+		time.Sleep(4 * time.Minute)
+		synctest.Wait()
+		got := logs.String()
+		if !strings.Contains(got, `"level":"WARN"`) || !strings.Contains(got, `"service":"aster.identity"`) ||
+			!strings.Contains(got, `"status":503`) || strings.Contains(got, "list unavailable") {
+			t.Fatalf("unexpected watch warning: %s", got)
+		}
 	})
 }
 
@@ -221,8 +366,17 @@ func TestKubernetesScope(t *testing.T) {
 	cfg.Role = conf.RoleProject
 	for _, ns := range []string{"", "bad/namespace", "UPPER"} {
 		t.Setenv("ONES_DISCOVERY_NAMESPACE", ns)
-		if _, _, err := New(cfg); err == nil || err.Error() != "invalid EndpointSlice namespace" {
+		_, _, err := New(cfg)
+		e, ok := err.(interface{ StartupHint() string })
+		if !ok || !strings.Contains(e.StartupHint(), "ONES_DISCOVERY_NAMESPACE is required") ||
+			!strings.Contains(e.StartupHint(), "DNS-1123 label") || ns != "" && strings.Contains(e.StartupHint(), ns) {
 			t.Fatalf("scope %q: %v", ns, err)
 		}
+	}
+	t.Setenv("ONES_DISCOVERY_NAMESPACE", "aster")
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	_, _, err = New(cfg)
+	if e, ok := err.(interface{ StartupHint() string }); !ok || !strings.Contains(e.StartupHint(), "in-cluster configuration is required") {
+		t.Fatalf("missing in-cluster hint: %v", err)
 	}
 }

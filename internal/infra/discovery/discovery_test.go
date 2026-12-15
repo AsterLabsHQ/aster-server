@@ -19,6 +19,7 @@ import (
 
 type fakeNaming struct {
 	naming_client.INamingClient
+	mu      sync.Mutex
 	add     []vo.RegisterInstanceParam
 	remove  []vo.DeregisterInstanceParam
 	fail    int
@@ -32,24 +33,60 @@ type fakeNaming struct {
 }
 
 func (f *fakeNaming) RegisterInstance(v vo.RegisterInstanceParam) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.add = append(f.add, v)
 	return len(f.add) != f.fail, nil
 }
 func (f *fakeNaming) DeregisterInstance(v vo.DeregisterInstanceParam) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.remove = append(f.remove, v)
 	return !f.offline, nil
 }
-func (f *fakeNaming) ServerHealthy() bool                  { return !f.offline }
-func (f *fakeNaming) Subscribe(v *vo.SubscribeParam) error { f.sub = v; return nil }
+func (f *fakeNaming) ServerHealthy() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.offline
+}
+func (f *fakeNaming) Subscribe(v *vo.SubscribeParam) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sub = v
+	return nil
+}
 func (f *fakeNaming) Unsubscribe(v *vo.SubscribeParam) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if v == f.sub {
 		f.unsub++
 	}
 	return nil
 }
 func (f *fakeNaming) GetService(v vo.GetServiceParam) (model.Service, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.get = v
 	return model.Service{Hosts: f.hosts, LastRefTime: f.ref}, f.readErr
+}
+
+func (f *fakeNaming) notify(hosts []model.Instance, err error) {
+	f.mu.Lock()
+	f.readErr = err
+	if err == nil {
+		f.hosts = hosts
+		f.ref++
+	}
+	callback := f.sub.SubscribeCallback
+	f.mu.Unlock()
+	callback(hosts, nil)
+}
+
+func (f *fakeNaming) setOffline(offline bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.offline = offline
+	f.readErr = nil
 }
 
 func TestRegistryProtocolAndLifecycle(t *testing.T) {
@@ -212,6 +249,88 @@ func openAddress(u *url.URL) (string, func(), error) {
 	return u.Host, func() {}, nil
 }
 
+func TestPoolIsolationDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const name = "aster.identity"
+		const addr = "10.0.0.1:9101"
+		items := []*registry.ServiceInstance{{Name: name, Endpoints: []string{"grpcs://" + addr}}}
+		p := &Pool[string]{open: openAddress}
+		defer p.close()
+		fail := func() {
+			t.Helper()
+			_, release, ok := p.Acquire()
+			if !ok {
+				t.Fatal("missing replica")
+			}
+			release(true)
+			checkPool(t, p)
+		}
+		p.update(items, name, "grpcs", true)
+		fail()
+		// Invalid entries with the same host cannot keep an isolation alive.
+		p.update([]*registry.ServiceInstance{
+			{Name: "aster.other", Endpoints: []string{"grpcs://" + addr}},
+			{Name: name, Endpoints: []string{"http://" + addr, "grpcs://" + addr + "/path"}},
+		}, name, "grpcs", false)
+		p.update(items, name, "grpcs", false)
+		fail()
+		time.Sleep(10 * time.Second)
+		p.update(items, name, "grpcs", true)
+		fail()
+		time.Sleep(29 * time.Second)
+		checkPool(t, p) // The first timer must not shorten a later isolation.
+		time.Sleep(time.Second)
+		checkPool(t, p, addr)
+		time.Sleep(snapshotLifetime - 31*time.Second)
+		fail()
+		time.Sleep(30 * time.Second)
+		checkPool(t, p) // Snapshot expired one second after failure.
+	})
+}
+
+func TestNacosNotificationInterruptsBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeNaming{}
+		d := lookup{&provider{client: f, group: "G", cluster: "C"}, "grpcs"}
+		p, stop, err := Watch(d, "aster.identity", "grpcs", openAddress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		checkPool(t, p)
+		f.notify(nil, errors.New("read failed"))
+		synctest.Wait()
+		f.notify([]model.Instance{{Ip: "10.0.0.1", Port: 9101, Enable: true, Healthy: true, Weight: 1,
+			ClusterName: "C", Metadata: map[string]string{"id": "1", "kind": "grpcs"}}}, nil)
+		checkPool(t, p, "10.0.0.1:9101")
+		f.notify(nil, errors.New("read failed"))
+		checkPool(t, p, "10.0.0.1:9101")
+		f.notify(nil, nil)
+		checkPool(t, p)
+	})
+}
+
+func TestNacosRetryLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := lookup{&provider{client: &fakeNaming{offline: true}, group: "G", cluster: "C"}, "grpcs"}
+		w, err := d.Watch(t.Context(), "aster.identity")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.Stop()
+		for i := range 8 {
+			start := time.Now()
+			if _, err := w.Next(); err == nil {
+				t.Fatal("offline watch succeeded")
+			}
+			delay := time.Since(start)
+			if delay > 15*time.Second || i > 0 && delay < time.Second {
+				t.Fatalf("retry %d took %s", i, delay)
+			}
+		}
+	})
+}
+
 func TestNacosSnapshotLifetime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		host := model.Instance{Ip: "10.0.0.1", Port: 9101, Enable: true, Healthy: true, Weight: 1, ClusterName: "C",
@@ -231,21 +350,18 @@ func TestNacosSnapshotLifetime(t *testing.T) {
 			}
 		}
 		check(true)
-		f.readErr = errors.New("read failed")
-		f.sub.SubscribeCallback(nil, nil)
+		f.notify(nil, errors.New("read failed"))
 		check(true)
-		f.readErr = nil
-		f.offline = true
+		f.setOffline(true)
 		time.Sleep(time.Minute)
 		check(true)
-		f.offline = false
+		f.setOffline(false)
 		// The SDK is reachable but still returns the old cached revision.
 		time.Sleep(snapshotLifetime - time.Minute - time.Second)
 		check(true)
 		time.Sleep(time.Second)
 		check(false)
-		f.ref++
-		f.sub.SubscribeCallback(f.hosts, nil)
+		f.notify([]model.Instance{host}, nil)
 		check(true)
 		_, release, ok := p.Acquire()
 		if !ok {
@@ -254,12 +370,9 @@ func TestNacosSnapshotLifetime(t *testing.T) {
 		release(true)
 		time.Sleep(4 * time.Second)
 		check(false)
-		f.ref++
-		f.sub.SubscribeCallback(f.hosts, nil)
+		f.notify([]model.Instance{host}, nil)
 		check(true)
-		f.ref++
-		f.hosts = nil
-		f.sub.SubscribeCallback(nil, nil)
+		f.notify(nil, nil)
 		check(false)
 	})
 }

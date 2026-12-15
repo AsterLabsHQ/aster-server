@@ -7,25 +7,48 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/go-kratos/kratos/v3/log"
 	"github.com/go-kratos/kratos/v3/registry"
+	"github.com/go-logr/logr"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/klog/v2"
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 )
 
+func init() {
+	// Discovery owns client-go in this process. Configure klog before any
+	// goroutines start so raw SDK errors never bypass the Kratos log filter.
+	klog.SetLogger(logr.Discard())
+}
+
+type kubernetesConfigError struct{ message, hint string }
+
+func (e kubernetesConfigError) Error() string       { return e.message }
+func (e kubernetesConfigError) StartupHint() string { return e.hint }
+
 func newKubernetes(namespace string) (Discovery, func(), error) {
 	if len(validation.IsDNS1123Label(namespace)) != 0 {
-		return Discovery{}, nil, errors.New("invalid EndpointSlice namespace")
+		return Discovery{}, nil, kubernetesConfigError{
+			"invalid EndpointSlice namespace",
+			"ONES_DISCOVERY_NAMESPACE is required and must be a DNS-1123 label (1-63 lowercase letters, digits or hyphens, starting and ending with a letter or digit).",
+		}
 	}
 	cfg, err := rest.InClusterConfig()
 	if err != nil {
-		return Discovery{}, nil, errors.New("missing Kubernetes in-cluster configuration")
+		return Discovery{}, nil, kubernetesConfigError{
+			"missing Kubernetes in-cluster configuration",
+			"Kubernetes in-cluster configuration is required. Check the API service environment and mounted service account token.",
+		}
 	}
 	return kubernetesDiscovery(namespace, cfg)
 }
@@ -51,7 +74,9 @@ func kubernetesDiscovery(namespace string, cfg *rest.Config) (Discovery, func(),
 			o.ResourceVersion = ""
 		}
 	})
-	return Discovery{GRPC: sliceSource{namespace, lw}}, client.Client.CloseIdleConnections, nil
+	return Discovery{GRPC: sliceSource{namespace, lw}}, func() {
+		utilnet.CloseIdleConnectionsFor(client.Client.Transport)
+	}, nil
 }
 
 type sliceSource struct {
@@ -77,11 +102,33 @@ func (s sliceSource) Watch(ctx context.Context, name string) (registry.Watcher, 
 			// so a quiet or stalled watch also gets a fresh, authoritative LIST.
 			cycle, stop := context.WithTimeout(ctx, 3*time.Minute+rand.N(time.Minute))
 			store := &sliceStore{ctx: cycle, namespace: s.namespace, updates: w.updates}
-			cache.NewReflector(sliceListWatch{s.listWatch}, &discoveryv1.EndpointSlice{}, store, 0).RunWithContext(cycle)
+			r := cache.NewReflector(sliceListWatch{s.listWatch}, &discoveryv1.EndpointSlice{}, store, 0)
+			runReflector(ctx, cycle, name, r)
 			stop()
 		}
 	}()
 	return w, nil
+}
+
+// In client-go v0.35 a standalone Reflector has no watch error setter.
+// Handle ListAndWatch errors here with the reflector's sliding retry backoff.
+func runReflector(ctx, cycle context.Context, name string, r *cache.Reflector) {
+	backoff := wait.Backoff{Duration: 800 * time.Millisecond, Factor: 2, Jitter: 1, Steps: 6, Cap: 30 * time.Second}
+	_ = backoff.DelayFunc().Until(cycle, true, true, func(cycle context.Context) (bool, error) {
+		err := r.ListAndWatchWithContext(cycle)
+		if cycle.Err() != nil && ctx.Err() == nil {
+			return true, nil // Planned rotation.
+		}
+		if err != nil {
+			var status apierrors.APIStatus
+			if errors.As(err, &status) {
+				log.Warn("EndpointSlice watch failed", "service", name, "status", status.Status().Code)
+			} else {
+				log.Warn("EndpointSlice watch failed", "service", name, "reason", "unknown")
+			}
+		}
+		return false, nil
+	})
 }
 
 type sliceSnapshot struct {
