@@ -13,7 +13,8 @@ func (l *Loader) Track(conn net.Conn, state tls.ConnectionState, localRoot, dire
 	if !state.HandshakeComplete || len(state.VerifiedChains) == 0 || len(state.VerifiedChains[0]) == 0 || localRoot == "" {
 		return errors.New("unverified TLS connection")
 	}
-	chain := state.VerifiedChains[0]
+	// The peer's chains are ordered by the verifier, not by root lifetime.
+	chain, _ := longestChain(state.VerifiedChains)
 	tags := labels{direction, transport, localRoot, fingerprint(chain[len(chain)-1])}
 	l.mu.Lock()
 	defer l.mu.Unlock()

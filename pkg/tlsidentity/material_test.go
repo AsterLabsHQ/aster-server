@@ -252,6 +252,19 @@ func TestChainExpiryBoundsIdentity(t *testing.T) {
 }
 
 func TestLongestChainSetsLocalRoot(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		oldRoot, newRoot time.Duration
+	}{
+		{"old root expires before the leaf", 30 * time.Minute, 48 * time.Hour},
+		// The usual case: the leaf expires first, so both chains end together.
+		{"leaf expires before both roots", 24 * time.Hour, 48 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkRolloverRoots(t, tc.oldRoot, tc.newRoot) })
+	}
+}
+
+func checkRolloverRoots(t *testing.T, oldLifetime, newLifetime time.Duration) {
 	// cert-manager can renew a CA with the same key and subject. During the
 	// rollover the leaf verifies under both roots; the old one expires first.
 	now := time.Now()
@@ -279,8 +292,8 @@ func TestLongestChainSetsLocalRoot(t *testing.T) {
 		}
 		return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), parsed
 	}
-	oldPEM, _ := root(1, 30*time.Minute)
-	newPEM, newRoot := root(2, 48*time.Hour)
+	oldPEM, oldRoot := root(1, oldLifetime)
+	newPEM, newRoot := root(2, newLifetime)
 	leaf := &x509.Certificate{
 		SerialNumber: big.NewInt(3), DNSNames: []string{"aster.identity"},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(2 * time.Hour),
@@ -310,5 +323,18 @@ func TestLongestChainSetsLocalRoot(t *testing.T) {
 	}
 	if !s.notAfter.Equal(parsedLeaf.NotAfter) {
 		t.Fatalf("identity usable until %v, want the leaf's NotAfter %v", s.notAfter, parsedLeaf.NotAfter)
+	}
+	// A peer's verified chains come in the verifier's order.
+	pool := x509.NewCertPool()
+	pool.AddCert(oldRoot)
+	pool.AddCert(newRoot)
+	chains, err := parsedLeaf.Verify(x509.VerifyOptions{Roots: pool, CurrentTime: now})
+	if err != nil || len(chains) != 2 {
+		t.Fatalf("want two verified chains, got %d: %v", len(chains), err)
+	}
+	for _, order := range [][][]*x509.Certificate{chains, {chains[1], chains[0]}} {
+		if best, _ := longestChain(order); fingerprint(best[len(best)-1]) != fingerprint(newRoot) {
+			t.Fatal("peer chain choice depends on the verifier's order")
+		}
 	}
 }

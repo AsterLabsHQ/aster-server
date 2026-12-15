@@ -61,6 +61,28 @@ func certificates(data []byte) ([]*x509.Certificate, error) {
 	}
 }
 
+// longestChain returns the verified chain that stays valid longest, with
+// the end of its validity. On a tie it prefers the root that expires later.
+// A leaf usually expires before both roots of a same-key or cross-signed
+// rollover, so without the tie-break the bundle order would pick the old root.
+func longestChain(chains [][]*x509.Certificate) ([]*x509.Certificate, time.Time) {
+	var best []*x509.Certificate
+	var usable time.Time
+	for _, c := range chains {
+		end := c[0].NotAfter
+		for _, cert := range c[1:] {
+			if cert.NotAfter.Before(end) {
+				end = cert.NotAfter
+			}
+		}
+		if best == nil || end.After(usable) ||
+			end.Equal(usable) && c[len(c)-1].NotAfter.After(best[len(best)-1].NotAfter) {
+			best, usable = c, end
+		}
+	}
+	return best, usable
+}
+
 var workloadURI = regexp.MustCompile(`^spiffe://[a-z0-9._-]+/ns/[a-z0-9-]+/sa/[a-z0-9.-]+$`)
 
 func parseMaterial(ca, cert, key []byte, cfg Config, now time.Time) (*snapshot, error) {
@@ -139,22 +161,8 @@ func parseMaterial(ca, cert, key []byte, cfg Config, now time.Time) (*snapshot, 
 		}
 		// An intermediate or root can expire before the leaf. Keep the identity
 		// only while some verified chain for every usage is still valid, and
-		// report the root of that longest-lived chain. During a dual-root
-		// rollover the old root must not stay the local root after it expires.
-		var usable time.Time
-		var best []*x509.Certificate
-		for _, c := range chains {
-			end := c[0].NotAfter
-			for _, cert := range c[1:] {
-				if cert.NotAfter.Before(end) {
-					end = cert.NotAfter
-				}
-			}
-			if best == nil || end.After(usable) ||
-				end.Equal(usable) && c[len(c)-1].NotAfter.After(best[len(best)-1].NotAfter) {
-				usable, best = end, c
-			}
-		}
+		// report the root of that same chain.
+		best, usable := longestChain(chains)
 		if s.notAfter.IsZero() || usable.Before(s.notAfter) {
 			s.notAfter = usable
 		}
