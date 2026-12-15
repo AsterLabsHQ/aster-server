@@ -149,7 +149,7 @@ gRPC 和 HTTPS 均要求 TLS 1.3 或更高版本，服务端关闭会话票据�
 
 | 指标 | 观察内容 |
 | --- | --- |
-| `ones.tls.connections.active` | 按 `direction`（server/client）、`transport`（grpc/https）、`local_root`（本端链根指纹）和 `peer_root`（对端链根指纹）统计活跃连接数 |
+| `ones.tls.connections.active` | 按 `direction`（server/client）、`transport`（grpc/https）、`local_root`（本端链根指纹；有多条可用链时取到期最晚的一条）和 `peer_root`（对端链根指纹）统计活跃连接数 |
 | `ones.tls.handshakes` | 按与活跃连接相同的四个属性累计成功握手次数，用于发现两次采集之间开关的短连接 |
 | `ones.tls.certificate.expires_in` | 当前身份剩余有效秒数，取证书链中最早的到期时间 |
 | `ones.tls.roots.loaded` | 每个已加载的 `root_fingerprint` 对应一个值为 1 的序列 |

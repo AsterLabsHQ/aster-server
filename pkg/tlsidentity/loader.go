@@ -122,7 +122,13 @@ func (l *Loader) load() (*snapshot, error) {
 		files[i], hashes[i] = b, sha256.Sum256(b)
 	}
 	if hashes == l.hashes && l.current.Load() != nil {
-		return nil, l.Check()
+		// The wall clock can move back into the validity window after expiry
+		// fired. Keep a timer armed for whatever snapshot is valid again.
+		if err := l.Check(); err != nil {
+			return nil, err
+		}
+		l.rearm()
+		return nil, nil
 	}
 	s, err := parseMaterial(files[0], files[1], files[2], l.cfg, l.cfg.Now())
 	if err != nil {

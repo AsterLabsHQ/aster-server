@@ -38,6 +38,27 @@ func (l *Loader) Untrack(conn net.Conn) {
 	}
 }
 
+// rearm points the expiry timer at the current snapshot, if it is valid.
+func (l *Loader) rearm() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.stopped {
+		l.rearmLocked()
+	}
+}
+
+func (l *Loader) rearmLocked() bool {
+	s, err := l.validSnapshot()
+	if err != nil {
+		return false
+	}
+	if l.expiry != nil {
+		l.expiry.Stop()
+	}
+	l.expiry = time.AfterFunc(s.notAfter.Sub(l.cfg.Now()), l.expire)
+	return true
+}
+
 func (l *Loader) expire() {
 	l.mu.Lock()
 	if l.stopped {
@@ -47,11 +68,7 @@ func (l *Loader) expire() {
 	// A timer for an older certificate may race a successful reload, and the
 	// wall clock can move back after the timer was armed. Re-arm for the
 	// current snapshot either way.
-	if s, err := l.validSnapshot(); err == nil {
-		if l.expiry != nil {
-			l.expiry.Stop()
-		}
-		l.expiry = time.AfterFunc(s.notAfter.Sub(l.cfg.Now()), l.expire)
+	if l.rearmLocked() {
 		l.mu.Unlock()
 		return
 	}

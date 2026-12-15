@@ -250,3 +250,65 @@ func TestChainExpiryBoundsIdentity(t *testing.T) {
 		t.Fatalf("expired root accepted: %v", err)
 	}
 }
+
+func TestLongestChainSetsLocalRoot(t *testing.T) {
+	// cert-manager can renew a CA with the same key and subject. During the
+	// rollover the leaf verifies under both roots; the old one expires first.
+	now := time.Now()
+	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := func(serial int64, lifetime time.Duration) ([]byte, *x509.Certificate) {
+		template := &x509.Certificate{
+			SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "rolling CA"},
+			NotBefore: now.Add(-time.Hour), NotAfter: now.Add(lifetime),
+			IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, &rootKey.PublicKey, rootKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), parsed
+	}
+	oldPEM, _ := root(1, 30*time.Minute)
+	newPEM, newRoot := root(2, 48*time.Hour)
+	leaf := &x509.Certificate{
+		SerialNumber: big.NewInt(3), DNSNames: []string{"aster.identity"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(2 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, newRoot, &leafKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsedLeaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+	// Put the old root first so the first verified chain is not the answer.
+	s, err := parseMaterial(slices.Concat(oldPEM, newPEM), cert, key, Config{Server: true}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fingerprint(newRoot); s.serverRoot != want || len(s.fingerprints) != 2 {
+		t.Fatalf("local root %s, want the longer-lived root %s", s.serverRoot, want)
+	}
+	if !s.notAfter.Equal(parsedLeaf.NotAfter) {
+		t.Fatalf("identity usable until %v, want the leaf's NotAfter %v", s.notAfter, parsedLeaf.NotAfter)
+	}
+}

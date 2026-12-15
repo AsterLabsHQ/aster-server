@@ -138,8 +138,11 @@ func parseMaterial(ca, cert, key []byte, cfg Config, now time.Time) (*snapshot, 
 			return nil, errors.New("chain")
 		}
 		// An intermediate or root can expire before the leaf. Keep the identity
-		// only while some verified chain for every usage is still valid.
+		// only while some verified chain for every usage is still valid, and
+		// report the root of that longest-lived chain. During a dual-root
+		// rollover the old root must not stay the local root after it expires.
 		var usable time.Time
+		var best []*x509.Certificate
 		for _, c := range chains {
 			end := c[0].NotAfter
 			for _, cert := range c[1:] {
@@ -147,16 +150,16 @@ func parseMaterial(ca, cert, key []byte, cfg Config, now time.Time) (*snapshot, 
 					end = cert.NotAfter
 				}
 			}
-			if end.After(usable) {
-				usable = end
+			if best == nil || end.After(usable) ||
+				end.Equal(usable) && c[len(c)-1].NotAfter.After(best[len(best)-1].NotAfter) {
+				usable, best = end, c
 			}
 		}
 		if s.notAfter.IsZero() || usable.Before(s.notAfter) {
 			s.notAfter = usable
 		}
-		verified := chains[0]
 		// Cross-signed chains can terminate at different roots for each EKU.
-		root := fingerprint(verified[len(verified)-1])
+		root := fingerprint(best[len(best)-1])
 		if usage == x509.ExtKeyUsageServerAuth {
 			s.serverRoot = root
 		} else {
