@@ -15,6 +15,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	identityproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
 	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
+	planningproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
 	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
@@ -33,6 +34,6 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	panic(wire.Build(
 		server.ProviderSet, service.ProviderSet, biz.ProviderSet,
 		data.ProviderSet, identityproviders.ProviderSet, insightsproviders.ProviderSet,
-		projectproviders.ProviderSet, workitemproviders.ProviderSet, nodecomplete.ProviderSet,
+		planningproviders.ProviderSet, projectproviders.ProviderSet, workitemproviders.ProviderSet, nodecomplete.ProviderSet,
 	))
 }

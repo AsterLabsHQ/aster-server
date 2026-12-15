@@ -82,6 +82,37 @@ BEGIN
         RAISE EXCEPTION 'missing migration or unknown service runtime role: %', target_role;
     END IF;
 
+    -- A locking read needs one UPDATE privilege. Recheck the installed
+    -- columns and keys before changing any ACL, even on retained databases.
+    EXECUTE format($locks$
+        SELECT g.object_name FROM %I.runtime_service_grants g
+        LEFT JOIN pg_class c ON c.relnamespace = $1 AND c.relname::text = g.object_name AND c.relkind IN ('r', 'p')
+        LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname::text = g.lock_column
+            AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = '' AND a.attidentity = ''
+        WHERE (g.permissions ~ 'l' AND g.permissions !~ 'u') <> (g.lock_column IS NOT NULL)
+           OR g.lock_column IS NOT NULL AND (
+               a.attnum IS NULL
+               OR g.lock_column ~* 'tenant|password|passwd|secret|credential|digest|hash|token|salt|key|session|nonce|signature'
+               OR g.lock_column IN ('id','user_id','member_id','tenant_id','role','digest','authorization_id','expires_at','revoked_at')
+               OR NOT (
+                   (g.lock_column IN ('authenticated_at','granted_at','last_seen_at','created_at','updated_at')
+                       AND a.atttypid IN ('timestamp'::regtype, 'timestamptz'::regtype))
+                   OR (g.lock_column = 'runtime_lock' AND a.atttypid = 'boolean'::regtype AND EXISTS (
+                       SELECT FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'c'
+                           AND pg_get_expr(k.conbin, k.conrelid) = '(runtime_lock IS NULL)'
+                   ))
+               )
+               OR EXISTS (SELECT FROM pg_constraint k WHERE k.conrelid = c.oid
+                          AND k.contype IN ('p','u','f') AND a.attnum = ANY(k.conkey))
+               OR EXISTS (SELECT FROM pg_index i WHERE i.indrelid = c.oid
+                          AND i.indisunique AND a.attnum = ANY(i.indkey))
+           )
+        LIMIT 1
+    $locks$, target_schema) INTO mismatch USING namespace.oid;
+    IF mismatch IS NOT NULL THEN
+        RAISE EXCEPTION 'unsafe or missing runtime lock column: %', mismatch;
+    END IF;
+
     EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', target_schema, target_role);
     FOR relation IN EXECUTE format($relations$
         SELECT object_oid AS oid, object_name AS name, kind, owner_oid AS owner,

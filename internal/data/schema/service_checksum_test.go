@@ -12,7 +12,10 @@ func TestEmbeddedRoleChecksums(t *testing.T) {
 			t.Errorf("%s: %q, %v", role, digest, err)
 		}
 	}
-	for _, manifest := range []string{"", "$checksums$ {}$checksums$", "$checksums$invalid$checksums$", serviceGrantsSQL} {
+	if _, err := serviceChecksum(serviceGrantsSQL, "aster_missing_runtime"); !errors.Is(err, RuntimeSchemaInsufficientPrivileges) {
+		t.Errorf("unregistered role: %v", err)
+	}
+	for _, manifest := range []string{"", `$checksums${"aster_missing_runtime":""}$checksums$`, "$checksums$invalid$checksums$"} {
 		if _, err := serviceChecksum(manifest, "aster_missing_runtime"); !errors.Is(err, RuntimeSchemaBehind) {
 			t.Errorf("missing role digest: %v", err)
 		}

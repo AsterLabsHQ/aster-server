@@ -56,8 +56,12 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 			return len(call.Args) == 5 && matchesSchemaSQL(pkg.TypesInfo, statement, insert)
 		}
 	case archmap.ActiveSchemaPath + "/runtime_schema.go":
+		const login = "SELECT pg_catalog.current_schema(), CURRENT_USER, (SELECT pg_catalog.pg_get_userbyid(c.relowner) = CURRENT_USER " +
+			"FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
+			"WHERE n.nspname = pg_catalog.current_schema() AND c.relname = 'schema_migrations' AND c.relkind = 'r')"
 		return function == "CheckServiceRuntimeSchema" && selector.Sel.Name == "QueryRowContext" &&
-			qualifiedRuntimeSchemaQuery(expressions, statement, len(call.Args))
+			(len(call.Args) == 2 && matchesSchemaSQL(pkg.TypesInfo, statement, login) ||
+				qualifiedRuntimeSchemaQuery(expressions, statement, len(call.Args)))
 	}
 	return false
 }

@@ -17,7 +17,7 @@ import (
 func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	panic(wire.Build(
 		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry"),
-		data.NewHTTPResources, data.NewHTTPFileStore,
+		data.NewHTTPResources, data.NewHTTPFileStore, data.NoCalendarAuthorization,
 		server.WorkItemSet, service.ProviderSet, biz.ProviderSet, data.ProviderSet, workitemproviders.ProviderSet,
 	))
 }

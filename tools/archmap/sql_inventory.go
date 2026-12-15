@@ -21,6 +21,8 @@ const (
 )
 
 type SQLInventory struct {
+	LockColumns map[string]string `yaml:"-"`
+	lockTables  map[string][]sqlDefinition
 	Version     int               `yaml:"version"`
 	Baseline    string            `yaml:"baseline"`
 	SQLFile     string            `yaml:"sql_file"`
@@ -101,6 +103,7 @@ type SQLTrigger struct {
 	Scope            string   `yaml:"scope"`
 	MutatesNew       bool     `yaml:"mutates_new_row,omitempty"`
 	Writes           []string `yaml:"write_tables,omitempty"`
+	whenCalls        []string
 }
 
 type SQLForeignKey struct {
@@ -329,11 +332,13 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		return SQLInventory{}, err
 	}
 	if service {
+		inventory.lockTables = make(map[string][]sqlDefinition)
 		for name := range sequenceFunctions {
 			knownRoutines[name] = true
 		}
 		inventory.writeCalls = make(map[string][]string)
 		for _, definition := range slices.Concat(tables, alterTables, indexes) {
+			inventory.lockTables[definition.name] = append(inventory.lockTables[definition.name], definition)
 			calls := sqlRoutineCalls(definition.tokens[definition.start:], knownRoutines)
 			if len(calls) > 0 {
 				inventory.writeCalls[definition.name] = append(inventory.writeCalls[definition.name], calls...)
@@ -387,6 +392,9 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		if err != nil {
 			return SQLInventory{}, err
 		}
+		if service {
+			trigger.whenCalls = triggerWhenCalls(definition.tokens, knownRoutines)
+		}
 		inventory.Triggers = append(inventory.Triggers, trigger)
 		inventory.Counts.TriggerTier[trigger.Tier]++
 	}
@@ -438,6 +446,15 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		}
 	}
 	return inventory, nil
+}
+
+func triggerWhenCalls(tokens []sqlToken, known map[string]bool) []string {
+	for i := range tokens {
+		if sqlIs(tokens, i, "when", "(") {
+			return sqlRoutineCalls(tokens[i+2:sqlGroupEnd(tokens, i+1)], known)
+		}
+	}
+	return nil
 }
 
 func sqlStatementEnd(tokens []sqlToken, start int) int {

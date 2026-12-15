@@ -221,12 +221,13 @@ func runtimeSQLCommand(tokens []sqlToken) int {
 	return skipRuntimeCTEs(tokens, nil)
 }
 
-func skipRuntimeCTEs(tokens []sqlToken, names map[string]bool) int {
+func skipRuntimeCTEs(tokens []sqlToken, names map[string]int) int {
 	if !sqlIs(tokens, 0, "with") {
 		return 0
 	}
 	index := 1
-	if sqlIs(tokens, index, "recursive") {
+	recursive := sqlIs(tokens, index, "recursive")
+	if recursive {
 		index++
 	}
 	for index < len(tokens) {
@@ -249,10 +250,15 @@ func skipRuntimeCTEs(tokens []sqlToken, names map[string]bool) int {
 		if !sqlIs(tokens, next, "(") {
 			break
 		}
-		if names != nil {
-			names[name] = true
-		}
 		index = sqlGroupEnd(tokens, next) + 1
+		if names != nil {
+			// In a non-recursive CTE the body can still read the base
+			// relation of the same name. Scope starts after its definition.
+			names[name] = index
+			if recursive {
+				names[name] = 0
+			}
+		}
 		if !sqlIs(tokens, index, ",") {
 			return index
 		}

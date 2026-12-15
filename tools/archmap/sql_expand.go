@@ -8,7 +8,7 @@ import (
 
 // Keep explicit sequence calls until expansion so CLI-only jobs do not
 // affect HTTP grants. An IDENTITY default has no explicit function call.
-var sequenceFunctions = map[string]bool{"nextval": true, "setval": true}
+var sequenceFunctions = map[string]bool{"nextval": true, "setval": true, "currval": true, "lastval": true}
 
 // ExpandRuntimeSQL follows the application objects invoked by a service.
 // Use the live InspectServiceSQLInventory, which includes implicit DML calls.
@@ -49,6 +49,11 @@ func ExpandRuntimeSQL(inventory SQLInventory, direct RuntimeSQL) (RuntimeSQL, er
 		item := queue[0]
 		queue = queue[1:]
 		for _, relation := range slices.Concat(item.Reads, item.InsertReads) {
+			// The automation time zone lookup uses the built-in catalog
+			// view. Do not exempt application relations of the same name.
+			if relation == "pg_catalog.pg_timezone_names" {
+				continue
+			}
 			name := SQLReadName(relation)
 			if seenReads[name] {
 				continue
@@ -106,6 +111,11 @@ func ExpandRuntimeSQL(inventory SQLInventory, direct RuntimeSQL) (RuntimeSQL, er
 			for _, trigger := range inventory.Triggers {
 				if trigger.Table != write.Table || !slices.Contains(strings.Fields(trigger.Events), write.Operation) {
 					continue
+				}
+				// Unlike the trigger function itself, calls in WHEN are evaluated
+				// by the writer, including for DELETE triggers.
+				if len(trigger.whenCalls) > 0 {
+					queue = append(queue, RuntimeSQL{Routines: trigger.whenCalls})
 				}
 				if err := body(trigger.Function); err != nil {
 					return RuntimeSQL{}, err

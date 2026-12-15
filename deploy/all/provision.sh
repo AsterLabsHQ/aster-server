@@ -8,9 +8,9 @@ sql() { psql -X -v ON_ERROR_STOP=1 "$@"; }
 provision_runtime() {
   local role=$1 password=$2
   # Only fixed role names and locally generated hex passwords reach this job.
-  [[ $password =~ ^[0-9a-f]+$ ]]
+  [[ $role =~ ^[a-z0-9_]+$ && $password =~ ^[0-9a-f]+$ ]]
   if [[ $(sql -Atc "SELECT count(*) FROM pg_roles WHERE rolname='$role'") == 0 ]]; then
-    printf "CREATE ROLE %s LOGIN PASSWORD '%s';\n" "$role" "$password" | sql
+    printf "CREATE ROLE %s LOGIN NOINHERIT PASSWORD '%s';\n" "$role" "$password" | sql
   fi
   sql -v app_schema=public -v runtime_role="$role" -f provision-runtime.sql
 }

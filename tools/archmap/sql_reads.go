@@ -28,6 +28,7 @@ const SQLTemplateEmpty = "\x02"
 // may pool CTE definitions across literals, but never pool relation aliases.
 type SQLTemplate struct {
 	Reads, Targets, Functions, CTEs, Aliases []string
+	Locks, SequenceCalls                     []string
 }
 
 // InspectSQLTemplate also returns names from the complete prefix of a
@@ -61,6 +62,12 @@ func InspectSQLTemplate(source string, complete bool) (SQLTemplate, error) {
 	if dynamic && (complete || hasOperand) || hasOperand && !templateOperands(tokens, source, complete) {
 		return result, fmt.Errorf("dynamic SQL relation name")
 	}
+	result.SequenceCalls = sqlRoutineCalls(tokens, sequenceFunctions)
+	var privileges RuntimeSQL
+	if err := privileges.inspectPrivileges(tokens); err != nil && complete {
+		return result, err
+	}
+	result.Locks = sortedUnique(privileges.Locks)
 	return result, nil
 }
 
@@ -204,12 +211,12 @@ func SQLReadName(source string) string {
 	return source[start:]
 }
 
-func serviceSQLReads(tokens []sqlToken, known map[string]bool) []string {
+// Keep unresolved relations until grant generation. Filtering to known tables
+// here would hide FROM reads of sequences, including implicit IDENTITY ones.
+func serviceSQLReads(tokens []sqlToken, _ map[string]bool) []string {
 	var reads []string
 	for _, source := range runtimeReadSources(tokens) {
-		if name := SQLReadName(source); known[name] {
-			reads = append(reads, name)
-		}
+		reads = append(reads, SQLReadName(source))
 	}
 	return sortedUnique(reads)
 }
@@ -219,18 +226,37 @@ func dynamicRelationName(name string, tokens []sqlToken, next int) bool {
 }
 
 // Keep FROM lists, JOIN conditions and expression syntax local to the current
-// nesting level. A CTE with the same name as a table can still overcount.
+// nesting level. Templates pool CTEs across fragments in their caller.
 func readSources(tokens []sqlToken, template *SQLTemplate) ([]string, bool) {
 	type scope struct {
 		from, allowUsing, expression bool
+		ctes                         map[string]int
 	}
 	var sources []string
 	var dynamic bool
 	copyFrom := -1
 	stack := []scope{{}}
+	local := func(name string, i int) bool {
+		for _, frame := range stack {
+			if start, ok := frame.ctes[name]; ok && start <= i {
+				return true
+			}
+		}
+		return false
+	}
 	for i, token := range tokens {
 		current := &stack[len(stack)-1]
 		switch {
+		case template == nil && token.is("with"):
+			ctes := make(map[string]int)
+			if skipRuntimeCTEs(tokens[i:], ctes) >= 0 {
+				for name, offset := range ctes {
+					ctes[name] = offset + i
+				}
+				current.ctes = ctes
+			}
+		case token.is(";"):
+			*current = scope{}
 		case token.is("("):
 			stack = append(stack, scope{expression: sqlIs(tokens, i-1, "substring") ||
 				sqlIs(tokens, i-1, "extract") || sqlIs(tokens, i-1, "trim") ||
@@ -270,7 +296,7 @@ func readSources(tokens []sqlToken, template *SQLTemplate) ([]string, bool) {
 		case token.is("where"), token.is("group"), token.is("having"), token.is("order"),
 			token.is("window"), token.is("limit"), token.is("offset"), token.is("fetch"),
 			token.is("returning"), token.is("union"), token.is("except"), token.is("intersect"),
-			token.is("for"), token.is(";"):
+			token.is("for"), sqlIs(tokens, i, "on", "conflict"):
 			current.from, current.allowUsing = false, false
 		case template != nil && templateTargetAt(tokens, i):
 			if !template.targets(tokens, i) {
@@ -300,6 +326,9 @@ func readSources(tokens []sqlToken, template *SQLTemplate) ([]string, bool) {
 			if dynamicRelationName(name, tokens, end) {
 				dynamic = true
 			} else if !sqlIs(tokens, end, "(") {
+				if local(name, i) {
+					continue
+				}
 				sources = append(sources, name)
 				if template != nil {
 					template.alias(tokens, end, name)

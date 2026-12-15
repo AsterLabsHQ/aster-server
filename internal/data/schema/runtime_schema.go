@@ -38,21 +38,28 @@ func CheckServiceRuntimeSchema(ctx context.Context, db *sql.DB, service string) 
 	defer tx.Rollback()
 	var schema sql.NullString
 	var role string
-	if err := tx.QueryRowContext(ctx, `SELECT pg_catalog.current_schema(), CURRENT_USER`).Scan(&schema, &role); err != nil {
+	var owner sql.NullBool
+	if err := tx.QueryRowContext(ctx, `SELECT pg_catalog.current_schema(), CURRENT_USER,
+		(SELECT pg_catalog.pg_get_userbyid(c.relowner) = CURRENT_USER
+		 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		 WHERE n.nspname = pg_catalog.current_schema() AND c.relname = 'schema_migrations' AND c.relkind = 'r')`).Scan(&schema, &role, &owner); err != nil {
 		return err
 	}
-	if service != "" && role != "aster_runtime" && role != "aster_"+service+"_runtime" {
+	dedicated := role != "aster_runtime" && strings.HasPrefix(role, "aster_") && strings.HasSuffix(role, "_runtime")
+	if service == "" && dedicated || service != "" && role != "aster_runtime" && role != "aster_"+service+"_runtime" {
 		return RuntimeSchemaInsufficientPrivileges
 	}
-	if !schema.Valid {
+	if !schema.Valid || !owner.Valid {
 		return RuntimeSchemaMissing
+	}
+	if service == "" && role != "aster_runtime" && !strings.HasPrefix(role, "ones_rt_") && !owner.Bool {
+		return RuntimeSchemaInsufficientPrivileges
 	}
 	// Resolve only the first effective schema. An unqualified view name could
 	// instead resolve to a different Ones installation later in the search path.
 	view := pgx.Identifier{schema.String, "runtime_schema_status"}.Sanitize()
 	var baselineReady, privilegesReady bool
-	dedicated := strings.HasPrefix(role, "aster_") && strings.HasSuffix(role, "_runtime")
-	if role == "aster_runtime" || (service == "" && !dedicated) {
+	if !dedicated {
 		// Shared logins and the migration owner use the baseline and the
 		// full effective ACL check, including on pre-split databases.
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(baseline_checksum = $1, false),
@@ -71,7 +78,9 @@ func CheckServiceRuntimeSchema(ctx context.Context, db *sql.DB, service string) 
 	var postgres *pgconn.PgError
 	if errors.As(err, &postgres) {
 		switch postgres.Code {
-		case "42P01", "42703", "3F000":
+		case "42703":
+			return RuntimeSchemaBehind
+		case "42P01", "3F000":
 			return RuntimeSchemaMissing
 		case "42501":
 			return RuntimeSchemaInsufficientPrivileges
@@ -95,7 +104,13 @@ func serviceChecksum(manifest, role string) (string, error) {
 	_, rest, start := strings.Cut(manifest, tag)
 	payload, _, end := strings.Cut(rest, tag)
 	var checksums map[string]string
-	if !start || !end || json.Unmarshal([]byte(payload), &checksums) != nil || checksums[role] == "" {
+	if !start || !end || json.Unmarshal([]byte(payload), &checksums) != nil {
+		return "", RuntimeSchemaBehind
+	}
+	if _, registered := checksums[role]; !registered {
+		return "", RuntimeSchemaInsufficientPrivileges
+	}
+	if checksums[role] == "" {
 		return "", RuntimeSchemaBehind
 	}
 	return checksums[role], nil

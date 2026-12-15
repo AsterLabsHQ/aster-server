@@ -19,6 +19,7 @@ const assemblyPrefix = "internal/data/assembly/"
 const retiring = "retiring"
 
 type serviceBoundaries struct {
+	DBLockColumns    map[string]string                 `yaml:"db_lock_columns"`
 	DBExceptionTasks map[string]archmap.ExceptionTasks `yaml:"db_exception_tasks"`
 	Version          int                               `yaml:"version"`
 	Services         map[string]serviceEntry           `yaml:"services"`

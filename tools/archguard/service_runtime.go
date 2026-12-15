@@ -76,6 +76,7 @@ func (b serviceBoundaries) writeGrants(module string, loaded []*packages.Package
 		}
 		direct[name] = sites.reachable(pkg, positions)
 	}
+	inventory.LockColumns = b.DBLockColumns
 	return archmap.WriteServiceGrants(output, inventory, owners, direct, b.DBExceptionTasks)
 }
 

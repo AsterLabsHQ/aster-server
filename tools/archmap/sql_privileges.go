@@ -69,7 +69,7 @@ func (r *RuntimeSQL) inspectPrivileges(tokens []sqlToken) error {
 // table but not a scalar subquery, EXISTS predicate or WITH definition.
 func lockSources(tokens []sqlToken) map[string][]string {
 	sources := make(map[string][]string)
-	ctes := make(map[string]bool)
+	ctes := make(map[string]int)
 	skipRuntimeCTEs(tokens, ctes)
 	from := false
 	for i := 0; i < len(tokens); i++ {
@@ -87,6 +87,7 @@ func lockSources(tokens []sqlToken) map[string][]string {
 				pos++
 			}
 			name, end := sqlNameAt(tokens, pos)
+			_, cte := ctes[name]
 			var tables []string
 			switch {
 			case sqlIs(tokens, pos, "("):
@@ -106,7 +107,7 @@ func lockSources(tokens []sqlToken) map[string][]string {
 				end++
 			case name == "", sqlIs(tokens, end, "("):
 				continue
-			case ctes[name]:
+			case cte:
 				// An outer locking clause does not propagate into a CTE.
 			default:
 				tables = []string{name}

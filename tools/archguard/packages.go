@@ -111,6 +111,7 @@ var dataPeers = map[string][]string{
 		"db", "definition", "identity", "notification", "planning", "projectevents", "query/metrics", "query/panorama",
 		"query/schedule", "query/search", "query/views", "search", "tx/crossspace", "tx/views", "views", "workitem",
 	},
+	"assembly/planning": {"identity", "planning"},
 	"assembly/project": {
 		"internal/data", "automation", "db", "definition", "identity", "notification", "planning", "projectevents", "query/metrics",
 		"query/workitem", "review", "search", "tx/automation", "tx/crossspace", "tx/definition", "tx/review", "tx/search", "tx/workitem", "workitem",

@@ -8,7 +8,7 @@ package main
 
 import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/cli"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/planning"
+	planning2 "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/review"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workflow"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
@@ -16,6 +16,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
@@ -66,11 +67,12 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	limits := data.NewFileLimits(cfg)
 	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
 	definitionService := data.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
-	planningService := data.NewPlanningRepo(txManager, hooks, identityService, workitemService, cfg)
+	platformCalendarAuthorization := planning.CalendarAuthorization(identityService)
+	planningService := data.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
 	reviewService := data.NewReviewRepo(txManager, workitemService)
 	usecase := review.NewUsecase(reviewService)
-	planningUsecase := planning.NewUsecase(planningService)
+	planningUsecase := planning2.NewUsecase(planningService)
 	openplatformService := openplatform.NewService(txManager)
 	automationService := project.NewAutomationRepo(db, hooks, workitemService)
 	service2 := automation.NewService(automationService)

@@ -2566,9 +2566,12 @@ transaction_collaborators:
     - function: NewNotificationService
       owner: notification
       collaborators: [automation, identity, insights, project, workitem]
+    - function: CalendarAuthorization
+      owner: planning
+      collaborators: [identity]
     - function: NewPlanningRepo
       owner: planning
-      collaborators: [automation, identity, notification, workitem]
+      collaborators: [automation, notification, workitem]
     - function: NewPlanningService
       owner: planning
       collaborators: [automation, notification, workitem]

@@ -138,15 +138,21 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 		for _, source := range values {
 			fragment, err := archmap.InspectSQLTemplate(source, complete)
 			if err != nil {
-				report(node, dynamic)
+				report(node, dynamic+": "+err.Error())
 			}
 			for _, name := range fragment.CTEs {
 				ctes[name] = true
 			}
-			for _, relation := range slices.Concat(fragment.Reads, fragment.Targets) {
+			var reads []string
+			for i, relation := range slices.Concat(fragment.Reads, fragment.Targets) {
 				name := archmap.SQLReadName(relation)
 				_, table := registry.owners[name]
 				_, view := registry.views[name]
+				// Local aliases and CTEs can span multiple template fragments.
+				// Unknown relations are rejected after all fragments are seen.
+				if i < len(fragment.Reads) && (table || view) {
+					reads = append(reads, relation)
+				}
 				if !table && !view && !registry.routines[name] && !ctes[relation] && !slices.Contains(fragment.Aliases, relation) {
 					pending = append(pending, reference{node, relation})
 				}
@@ -165,7 +171,10 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 			registry.recordReads(pkg.PkgPath, fragment.Reads)
 			if registry.recordEffects != nil {
 				calls, _ := archmap.SQLRoutineCalls(source, registry.routines)
-				registry.recordEffects(node, archmap.RuntimeSQL{Reads: fragment.Reads, Routines: calls})
+				registry.recordEffects(node, archmap.RuntimeSQL{
+					Reads: reads, Locks: fragment.Locks,
+					Routines: append(calls, fragment.SequenceCalls...),
+				})
 			}
 		}
 	}

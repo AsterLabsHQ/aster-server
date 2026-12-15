@@ -68,7 +68,7 @@ func TestExpandRuntimeSQL(t *testing.T) {
 	}
 	if !slices.Equal(got.Locks, []string{"members"}) ||
 		!slices.Equal(got.Routines, []string{"helper", "matches", "visible"}) ||
-		!slices.Equal(got.Reads, []string{"a", "active", "inserted", "members", "scope", "users"}) ||
+		!slices.Equal(got.Reads, []string{"a", "active", "members", "scope", "users"}) ||
 		!slices.Contains(got.Writes, SQLWrite{Table: "c", Operation: "insert"}) {
 		t.Fatalf("expanded effects = %+v", got)
 	}

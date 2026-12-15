@@ -1,5 +1,3 @@
-//go:build integration
-
 package server_test
 
 import (
@@ -49,6 +47,38 @@ func TestServiceRuntimeGrants(t *testing.T) {
 		var postgres *pgconn.PgError
 		if !errors.As(err, &postgres) || postgres.Code != "P0001" || !strings.Contains(postgres.Message, "unknown service runtime role") {
 			t.Fatalf("expected unregistered role rejection, got %v", err)
+		}
+	})
+
+	t.Run("reject unsafe lock columns before provisioning", func(t *testing.T) {
+		ctx := t.Context()
+		tx, err := db.BeginTx(ctx, nil)
+		must(t, err)
+		defer tx.Rollback()
+		exec := func(query string, args ...any) {
+			t.Helper()
+			_, err := tx.ExecContext(ctx, query, args...)
+			must(t, err)
+		}
+		exec("CREATE ROLE aster_planning_runtime LOGIN NOINHERIT")
+		exec(`SELECT set_config('ones.provision_app_schema', current_schema(), true),
+			set_config('ones.provision_runtime_role', 'aster_planning_runtime', true)`)
+		exec("CREATE TABLE lock_parent (granted_at timestamptz PRIMARY KEY)")
+		for _, change := range []string{
+			"CREATE UNIQUE INDEX unsafe_lock ON platform_admins (granted_at) WHERE false",
+			"ALTER TABLE platform_admins RENAME COLUMN granted_at TO missing",
+			"ALTER TABLE platform_admins ADD FOREIGN KEY (granted_at) REFERENCES lock_parent(granted_at) NOT VALID",
+		} {
+			exec("SAVEPOINT unsafe")
+			exec(change)
+			exec("SET LOCAL search_path = pg_catalog")
+			_, err := tx.ExecContext(ctx, start+body+end)
+			var postgres *pgconn.PgError
+			if !errors.As(err, &postgres) || postgres.Code != "P0001" || !strings.Contains(postgres.Message, "unsafe or missing runtime lock column") {
+				t.Fatalf("%s: expected unsafe lock column, got %v", change, err)
+			}
+			exec("ROLLBACK TO SAVEPOINT unsafe")
+			exec("RELEASE SAVEPOINT unsafe")
 		}
 	})
 
@@ -107,6 +137,18 @@ func TestServiceRuntimeGrants(t *testing.T) {
 			provision()
 			check(true)
 
+			// Check all lock-only grants, including tables with INSERT/DELETE.
+			var mismatches int
+			must(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM runtime_service_grants g
+				JOIN pg_class c ON c.relname::text = g.object_name AND c.relnamespace = current_schema()::regnamespace
+				JOIN pg_attribute a ON a.attrelid = c.oid
+				WHERE g.role_name = $1 AND g.permissions ~ 'l' AND g.permissions !~ 'u'
+				AND a.attnum > 0 AND NOT a.attisdropped
+				AND has_column_privilege(g.role_name::name, a.attrelid, a.attnum, 'UPDATE')
+					IS DISTINCT FROM (a.attname::text = g.lock_column)`, role).Scan(&mismatches))
+			if mismatches != 0 {
+				t.Fatalf("%s has %d unexpected lock column grants", role, mismatches)
+			}
 			exec("SET LOCAL ROLE " + roleSQL)
 			exec("SELECT * FROM " + tc.own + " WHERE false")
 			exec("INSERT INTO " + tc.own + " (" + tc.column + ") SELECT " + tc.column + " FROM " + tc.own + " WHERE false")
@@ -130,6 +172,8 @@ func TestServiceRuntimeGrants(t *testing.T) {
 				t.Fatal("unexpected EXECUTE on a trigger function after provisioning")
 			}
 			denied := []string{
+				"UPDATE " + tc.cross + " SET id = id WHERE false",
+				"DELETE FROM " + tc.cross + " WHERE false",
 				"SELECT tenant_id FROM " + tc.denied,
 				"INSERT INTO " + tc.denied + " (tenant_id) SELECT 'probe' WHERE false",
 				"SELECT name FROM schema_migrations",
@@ -138,8 +182,26 @@ func TestServiceRuntimeGrants(t *testing.T) {
 				exec("INSERT INTO application_management_audit (tenant_id) SELECT 'probe' WHERE false")
 				denied = append(denied, "SELECT tenant_id FROM application_management_audit")
 			} else {
+				exec("UPDATE application_installations SET created_at = created_at WHERE false")
+				exec("UPDATE tenant_admins SET granted_at = granted_at WHERE false")
+				exec("UPDATE application_project_grants SET runtime_lock = NULL WHERE false")
 				denied = append(denied, "INSERT INTO applications (tenant_id) SELECT 'probe' WHERE false",
+					"UPDATE tenant_admins SET tenant_id = tenant_id WHERE false",
+					"UPDATE application_project_grants SET role = role WHERE false",
+					"UPDATE application_installations SET tenant_id = tenant_id WHERE false",
+					"UPDATE application_installations SET secret_digest = secret_digest WHERE false",
 					"UPDATE application_installations SET application_id = application_id WHERE false")
+			}
+			switch tc.service {
+			case "planning":
+				exec("SELECT * FROM account_sessions WHERE false FOR UPDATE")
+				exec("UPDATE account_sessions SET authenticated_at = authenticated_at WHERE false")
+				exec("UPDATE platform_admins SET granted_at = granted_at WHERE false")
+				denied = append(denied,
+					"UPDATE account_sessions SET digest = digest WHERE false",
+					"UPDATE platform_admins SET user_id = user_id WHERE false")
+			case "workitem":
+				denied = append(denied, "SELECT * FROM account_sessions WHERE false", "SELECT * FROM platform_admins WHERE false")
 			}
 			for _, query := range denied {
 				exec("SAVEPOINT denied")
@@ -206,17 +268,7 @@ func checkServiceStartup(t *testing.T, db *sql.DB, provision string) {
 	legacy := openRole(t, pgfixture.RuntimeRoleName(t))
 	must(t, schema.CheckRuntimeSchema(ctx, legacy))
 	must(t, schema.CheckRuntimeSchema(ctx, shared))
-	// The previous binary compares the original global checksum.
-	checkPrevious := func(t *testing.T, pool *sql.DB, want bool) {
-		t.Helper()
-		const previous = "7e34ced21cb958509f85f51ae67c6621e5c0a53047acbbebcee50f239eefe056"
-		var ready bool
-		must(t, pool.QueryRowContext(ctx, `SELECT COALESCE(grants_checksum = $1 AND privileges_ready, false) FROM runtime_schema_status`, previous).Scan(&ready))
-		if ready != want {
-			t.Fatalf("previous binary ready=%t, want %t", ready, want)
-		}
-	}
-	checkPrevious(t, shared, true)
+	must(t, schema.CheckRuntimeSchema(ctx, db))
 	pools := make(map[string]*sql.DB)
 	for _, service := range services {
 		pools[service] = openRole(t, "aster_"+service+"_runtime")
@@ -233,7 +285,9 @@ func checkServiceStartup(t *testing.T, db *sql.DB, provision string) {
 				}
 			}
 			check(runtime, service, nil)
-			checkPrevious(t, runtime, true)
+			if err := schema.CheckRuntimeSchema(ctx, runtime); !errors.Is(err, schema.RuntimeSchemaInsufficientPrivileges) {
+				t.Fatalf("full startup with %s: %v", role, err)
+			}
 			check(runtime, other, schema.RuntimeSchemaInsufficientPrivileges)
 			check(legacy, service, schema.RuntimeSchemaInsufficientPrivileges)
 			check(shared, service, nil)
@@ -248,15 +302,13 @@ func checkServiceStartup(t *testing.T, db *sql.DB, provision string) {
 			must(t, err)
 			check(runtime, service, schema.RuntimeSchemaBehind)
 			check(pools[other], other, nil)
-			checkPrevious(t, runtime, false)
-			checkPrevious(t, pools[other], true)
 			check(shared, service, nil)
 			_, err = db.ExecContext(ctx, replace+definition)
 			must(t, err)
 			check(runtime, service, nil)
 			_, err = db.ExecContext(ctx, "ALTER VIEW runtime_schema_status RENAME COLUMN role_grants_checksum TO old_checksum")
 			must(t, err)
-			check(runtime, service, schema.RuntimeSchemaMissing)
+			check(runtime, service, schema.RuntimeSchemaBehind)
 			check(shared, service, nil)
 			_, err = db.ExecContext(ctx, "ALTER VIEW runtime_schema_status RENAME COLUMN old_checksum TO role_grants_checksum")
 			must(t, err)

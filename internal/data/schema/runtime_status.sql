@@ -17,7 +17,7 @@ WITH app AS (
 ), requested AS (
     -- Keep missing objects and unlisted objects alike. The former must fail
     -- readiness, the latter must have no privileges for a service account.
-    SELECT role_name, object_name, role_oid, object_oid, kind, owner_oid, security_definer,
+    SELECT role_name, object_name, role_oid, object_oid, kind, owner_oid, security_definer, g.lock_column,
            CASE WHEN object_name = 'schema_migrations' THEN ''
                 -- Only the monolith and the legacy ones_rt_ test roles
                 -- receive full runtime access. Unknown logins get no grants.
@@ -41,12 +41,8 @@ WITH app AS (
            r.rights = 'USAGE' AS can_use,
            r.rights = 'x' AS can_execute,
            CASE WHEN r.rights ~ '[ul]' AND policy.relation_name IS NOT NULL THEN policy.update_column
-                WHEN r.rights LIKE '%l%' AND r.rights NOT LIKE '%u%' THEN (
-                    -- A locking read needs UPDATE on just one column.
-                    SELECT attname FROM pg_attribute
-                    WHERE attrelid = r.object_oid AND attnum > 0 AND NOT attisdropped
-                    ORDER BY attnum LIMIT 1
-                ) END AS update_column
+                WHEN r.rights LIKE '%l%' AND r.rights NOT LIKE '%u%' THEN r.lock_column::name
+           END AS update_column
     FROM requested r
     LEFT JOIN runtime_table_write_policy policy ON policy.relation_name::text = r.object_name
 )
@@ -122,18 +118,6 @@ SELECT baseline_checksum,
                             ELSE to_regclass(format('%I', p.object_name))::oid IS DISTINCT FROM p.object_oid END)
              )
        ) AS privileges_ready,
-       -- dd2d2ad4 clients compare the old global value. Expose it only
-       -- while this login still has its original permission set. Freeze
-       -- these reference digests independently of future regeneration.
-       CASE WHEN current_user = 'aster_runtime' OR starts_with(current_user::text, 'ones_rt_')
-                 OR installed.digest = CASE current_user::text
-                     WHEN 'aster_identity_runtime' THEN 'cbd18427d621657dc09df953e91e2b4699a7b6f645cfbaadf42ddfef6ecb5ffd'
-                     WHEN 'aster_insights_runtime' THEN '290417026dcb4c4d1ec4448097c8cfb859972bb38116238af56453aaa7f40bf4'
-                     WHEN 'aster_planning_runtime' THEN '9220a58b15b8df9c08a27b3f86906ed4d910ff4c0c68ee0e895511b95cb1421b'
-                     WHEN 'aster_project_runtime' THEN '7d7dd414164c96ce6a51b755eaa0be16c1f102f7701cda1cbb6cd6ccb9f2e366'
-                     WHEN 'aster_workitem_runtime' THEN '0edafcb7bfb067c0c9228ece249841226868b6076686d230a181d9fe63ee1ab9'
-                 END
-            THEN '7e34ced21cb958509f85f51ae67c6621e5c0a53047acbbebcee50f239eefe056'::text END AS grants_checksum,
        installed.digest AS role_grants_checksum
 FROM ledger
 CROSS JOIN (

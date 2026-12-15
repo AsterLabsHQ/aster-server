@@ -56,6 +56,7 @@ func TestServiceGrantsFollowSuppliedPorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	bounds := serviceBoundaries{
+		DBLockColumns: map[string]string{"members": "runtime_lock"},
 		DBExceptionTasks: map[string]archmap.ExceptionTasks{
 			"project": {Writes: map[string]string{"identity": "T1"}, Locks: map[string]string{"identity": "T2"}},
 		},

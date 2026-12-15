@@ -18,6 +18,7 @@ func TestRuntimeReadSources(t *testing.T) {
 		{`DELETE FROM records USING projects WHERE records.title IS DISTINCT FROM users;
 			UPDATE records SET title=u.name FROM users u`, []string{"projects", "users"}},
 		{`INSERT INTO users SELECT id FROM tenants UNION SELECT id FROM tenants`, []string{"tenants"}},
+		{`INSERT INTO users SELECT * FROM tenants ON CONFLICT (id) DO UPDATE SET name=excluded.name, active=true`, []string{"tenants"}},
 		{`COPY users(id) TO STDOUT; COPY (SELECT id FROM tenants) TO STDOUT`, []string{"tenants", "users"}},
 		{`COPY users(id) FROM STDIN; COPY records FROM PROGRAM 'input'`, nil},
 		{`WITH t AS (TABLE users) SELECT * FROM (TABLE public.records) r UNION ALL TABLE ONLY projects`,

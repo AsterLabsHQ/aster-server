@@ -42,7 +42,7 @@ func wireMediaQueues(cfg conf.Config, resources *data.Resources, client files.Cl
 
 func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) worker.WorkflowRunner {
 	panic(wire.Build(
-		worker.ProviderSet, biz.ProviderSet, data.ProviderSet,
+		worker.ProviderSet, biz.ProviderSet, data.ProviderSet, data.NoCalendarAuthorization,
 		identityproviders.ProviderSet, workitemproviders.ProviderSet, nodecomplete.ProviderSet,
 	))
 }

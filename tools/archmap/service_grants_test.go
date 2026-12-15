@@ -42,11 +42,14 @@ func TestServiceGrantsCheck(t *testing.T) {
 		t.Helper()
 		var b GrantReports
 		var tasks map[string]ExceptionTasks
+		var inventory SQLInventory
 		if len(effects.Locks) > 0 {
+			inventory.LockColumns = map[string]string{"two": "runtime_lock"}
+			inventory.Tables = []SQLTable{{Name: "two"}}
 			tasks = map[string]ExceptionTasks{"item": {Writes: map[string]string{"other": "C1"}, Locks: map[string]string{"other": "L2"}}}
 		}
 		owners := map[string]string{"one": "other", "two": "other"}
-		if err := WriteServiceGrants(&b, SQLInventory{}, owners, map[string]RuntimeSQL{"item": effects}, tasks); err != nil {
+		if err := WriteServiceGrants(&b, inventory, owners, map[string]RuntimeSQL{"item": effects}, tasks); err != nil {
 			t.Fatal(err)
 		}
 		return b.SQL.Bytes()
@@ -166,7 +169,10 @@ func TestTableExceptionOverrides(t *testing.T) {
 }
 
 func TestExplicitSequencePrivileges(t *testing.T) {
-	for _, query := range []string{`SELECT nextval('ids')`, `SELECT pg_catalog."setval"('ids', 1)`, `INSERT INTO jobs VALUES (pg_catalog.nextval($1))`} {
+	for _, query := range []string{
+		`SELECT nextval('ids')`, `SELECT pg_catalog."setval"('ids', 1)`, `INSERT INTO jobs VALUES (pg_catalog.nextval($1))`,
+		`SELECT currval('ids')`, `SELECT pg_catalog."lastval"()`,
+	} {
 		effects, err := InspectRuntimeSQL(query, nil, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -181,5 +187,60 @@ func TestExplicitSequencePrivileges(t *testing.T) {
 	}
 	if err := WriteServiceGrants(&GrantReports{}, SQLInventory{}, map[string]string{"jobs": "app"}, map[string]RuntimeSQL{"app": plain}, nil); err != nil {
 		t.Fatalf("implicit identity: %v", err)
+	}
+}
+
+func TestSequenceRelationPrivileges(t *testing.T) {
+	owners := map[string]string{"jobs": "other", "registered_seq": "other"}
+	for _, tc := range []struct {
+		query  string
+		reject bool
+	}{
+		{`SELECT last_value FROM public.jobs_id_seq`, true},
+		{`SELECT * FROM jobs JOIN "counter" ON true`, true},
+		{`WITH ids AS (SELECT * FROM ids) SELECT * FROM ids`, true},
+		{`WITH ids AS (SELECT * FROM jobs) SELECT * FROM public.ids`, true},
+		{`SELECT * FROM (WITH ids AS (SELECT * FROM jobs) SELECT * FROM ids) sub, ids`, true},
+		{`WITH ids AS (SELECT * FROM jobs) SELECT * FROM ids`, false},
+		{`SELECT * FROM registered_seq`, false},
+		{`SELECT * FROM pg_catalog.pg_timezone_names`, false},
+		{`SELECT * FROM public.pg_timezone_names`, true},
+	} {
+		effects, err := InspectRuntimeSQL(tc.query, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = serviceGrants(SQLInventory{}, owners, "app", effects)
+		if (err != nil) != tc.reject || err != nil && !strings.Contains(err.Error(), "unregistered runtime read") {
+			t.Errorf("%s: reject=%t, got %v", tc.query, tc.reject, err)
+		}
+	}
+}
+
+func TestTriggerWhenPrivileges(t *testing.T) {
+	tokens, err := tokenizeSQL(`CREATE TRIGGER remove BEFORE DELETE ON jobs FOR EACH ROW
+		WHEN (enabled(public.lookup(OLD.id))) EXECUTE FUNCTION clean()`, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := triggerWhenCalls(tokens, map[string]bool{"enabled": true, "lookup": true, "clean": true})
+	inventory := SQLInventory{
+		Triggers: []SQLTrigger{{Table: "jobs", Events: "before delete", Function: "clean", whenCalls: calls}},
+		Functions: []SQLFunction{
+			{Name: "clean"}, {Name: "enabled"}, {Name: "lookup", Reads: []string{"settings"}},
+		},
+	}
+	for _, operation := range []string{"delete", "update"} {
+		got, err := ExpandRuntimeSQL(inventory, RuntimeSQL{Writes: []SQLWrite{{Table: "jobs", Operation: operation}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if operation == "delete" {
+			if !reflect.DeepEqual(got.Routines, []string{"enabled", "lookup"}) || !reflect.DeepEqual(got.Reads, []string{"settings"}) {
+				t.Errorf("DELETE must expand only WHEN calls for EXECUTE: %+v", got)
+			}
+		} else if len(got.Routines)+len(got.Reads) != 0 {
+			t.Errorf("UPDATE cannot fire a DELETE trigger: %+v", got)
+		}
 	}
 }
