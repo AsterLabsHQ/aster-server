@@ -2,19 +2,17 @@ package server
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
 	"time"
 
 	kratosgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/connectivity"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
@@ -25,6 +23,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server/httpbase"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
+	"github.com/AsterLabsHQ/aster-server/pkg/tlsidentity"
 )
 
 const (
@@ -33,30 +32,28 @@ const (
 	identityUnavailableReason = "IDENTITY_UNAVAILABLE"
 )
 
-// Use a dedicated trust root for this internal API. Neither the public
-// gateways nor browser clients should have a certificate from it.
-func rpcTLS(cfg conf.DiscoveryConfig, server bool) (*tls.Config, error) {
-	cert, err := tls.LoadX509KeyPair(cfg.Cert, cfg.Key)
+// ADR B0 §5 initial values. gRPC adds roughly ±10% jitter to the age.
+const (
+	identityMaxConnectionAge      = 20 * time.Minute
+	identityMaxConnectionAgeGrace = 30 * time.Second
+)
+
+func identityKeepalive() keepalive.ServerParameters {
+	return keepalive.ServerParameters{MaxConnectionAge: identityMaxConnectionAge, MaxConnectionAgeGrace: identityMaxConnectionAgeGrace}
+}
+
+// Kratos infers the endpoint scheme only from its TLSConfig option. We use
+// grpc.Creds exclusively, so preserve the bound address and advertise grpcs.
+type secureRPCServer struct{ *kratosgrpc.Server }
+
+func (s *secureRPCServer) Endpoint() (*url.URL, error) {
+	ep, err := s.Server.Endpoint()
 	if err != nil {
 		return nil, err
 	}
-	ca, err := os.ReadFile(cfg.CA)
-	if err != nil {
-		return nil, err
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(ca) {
-		return nil, errors.New("invalid RPC trust root")
-	}
-	t := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}
-	if server {
-		t.ClientCAs = roots
-		t.ClientAuth = tls.RequireAndVerifyClientCert
-	} else {
-		t.RootCAs = roots
-		t.ServerName = conf.RoleIdentity.ServiceName()
-	}
-	return t, nil
+	secure := *ep
+	secure.Scheme = "grpcs"
+	return &secure, nil
 }
 
 type identityRPC struct {
@@ -64,17 +61,17 @@ type identityRPC struct {
 	svc service
 }
 
-func newIdentityRPC(cfg conf.Config, deps Config) (*kratosgrpc.Server, error) {
-	t, err := rpcTLS(cfg.Discovery, true)
-	if err != nil {
-		return nil, err
+func newIdentityRPC(cfg conf.Config, deps Config, id *tlsidentity.Loader) (*secureRPCServer, error) {
+	if id == nil {
+		return nil, errors.New("missing identity RPC TLS identity")
 	}
 	srv := kratosgrpc.NewServer(kratosgrpc.Address(cfg.Discovery.GRPCAddr), kratosgrpc.Timeout(identityTimeout),
-		kratosgrpc.TLSConfig(t), kratosgrpc.DisableReflection(), kratosgrpc.Options(grpc.MaxRecvMsgSize(8192)))
+		kratosgrpc.DisableReflection(), kratosgrpc.Options(grpc.MaxRecvMsgSize(8192),
+			grpc.Creds(newRPCCredentials(id)), grpc.KeepaliveParams(identityKeepalive())))
 	pb.RegisterIdentityServer(srv, &identityRPC{svc: service{
 		addresses: cfg.HTTP.TenantAddresses, tenantLookup: deps.TenantLookup, identity: deps.Identity, openPlatform: deps.OpenPlatform,
 	}})
-	return srv, nil
+	return &secureRPCServer{srv}, nil
 }
 
 func (r *identityRPC) Authenticate(ctx context.Context, in *pb.AuthenticateRequest) (*pb.Subject, error) {
@@ -138,19 +135,18 @@ func (r *identityRPC) resolve(ctx context.Context, in *pb.AuthenticateRequest) (
 	return out, nil
 }
 
-func newRPCClient(cfg conf.DiscoveryConfig, d discovery.Source) (*identityClient, func(), error) {
-	t, err := rpcTLS(cfg, false)
-	if err != nil {
-		return nil, nil, err
-	}
+func newRPCClient(id *tlsidentity.Loader, d discovery.Source) (*identityClient, func(), error) {
 	pool, stop, err := discovery.Watch(d, conf.RoleIdentity.ServiceName(), "grpcs", func(u *url.URL) (*grpc.ClientConn, func(), error) {
-		conn, err := grpc.NewClient("passthrough:///"+u.Host, grpc.WithTransportCredentials(credentials.NewTLS(t)),
+		conn, err := grpc.NewClient("passthrough:///"+u.Host, grpc.WithTransportCredentials(newRPCCredentials(id)),
 			grpc.WithNoProxy(), grpc.WithDisableRetry(), grpc.WithDisableServiceConfig())
 		if err != nil {
 			return nil, nil, err
 		}
 		return conn, func() { _ = conn.Close() }, nil
-	})
+	}, discovery.SkipWhen(func(conn *grpc.ClientConn) bool {
+		// The channel keeps reconnecting with backoff in the background.
+		return conn.GetState() == connectivity.TransientFailure
+	}))
 	if err != nil {
 		return nil, nil, err
 	}

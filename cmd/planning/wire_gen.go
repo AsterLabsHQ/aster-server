@@ -70,21 +70,30 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	backendHTTPServer, cleanup3, err := server.NewBackendHTTPServer(config, serverConfig, logger, discoveryDiscovery)
+	loader, cleanup3, err := server.NewBackendIdentity(config, logger, provider)
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
-	state := runtime.Lifecycle
-	app, cleanup4, err := server.NewBackendApp(context, config, backendHTTPServer, serverConfig, logger, discoveryDiscovery, state)
+	backendHTTPServer, cleanup4, err := server.NewBackendHTTPServer(config, serverConfig, logger, discoveryDiscovery, loader)
 	if err != nil {
 		cleanup3()
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
+	state := runtime.Lifecycle
+	app, cleanup5, err := server.NewBackendApp(context, config, backendHTTPServer, serverConfig, logger, discoveryDiscovery, state)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	return app, func() {
+		cleanup5()
 		cleanup4()
 		cleanup3()
 		cleanup2()
