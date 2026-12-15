@@ -10,10 +10,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/go-kratos/kratos/v3/registry"
 	kratosgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -128,18 +128,18 @@ func (r *identityRPC) resolve(ctx context.Context, in *pb.AuthenticateRequest) (
 	return out, nil
 }
 
-func newRPCClient(cfg conf.DiscoveryConfig, d registry.Discovery) (*identityClient, func(), error) {
+func newRPCClient(cfg conf.DiscoveryConfig, d discovery.Source) (*identityClient, func(), error) {
 	t, err := rpcTLS(cfg, false)
 	if err != nil {
 		return nil, nil, err
 	}
-	pool, stop, err := discovery.Watch(d, conf.RoleIdentity.ServiceName(), "grpcs", func(u *url.URL) (pb.IdentityClient, func(), error) {
+	pool, stop, err := discovery.Watch(d, conf.RoleIdentity.ServiceName(), "grpcs", func(u *url.URL) (*grpc.ClientConn, func(), error) {
 		conn, err := grpc.NewClient("passthrough:///"+u.Host, grpc.WithTransportCredentials(credentials.NewTLS(t)),
 			grpc.WithNoProxy(), grpc.WithDisableRetry(), grpc.WithDisableServiceConfig())
 		if err != nil {
 			return nil, nil, err
 		}
-		return pb.NewIdentityClient(conn), func() { _ = conn.Close() }, nil
+		return conn, func() { _ = conn.Close() }, nil
 	})
 	if err != nil {
 		return nil, nil, err
@@ -151,12 +151,12 @@ func (c *identityClient) resolveRPC(ctx context.Context, host, session, token st
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	client, release, ok := c.rpc.Acquire()
+	conn, release, ok := c.rpc.Acquire()
 	if !ok {
 		return nil, errIdentityUnavailable
 	}
-	defer release()
-	ctx, cancel := context.WithTimeout(ctx, identityTimeout)
+	parent := ctx
+	ctx, cancel := context.WithTimeout(parent, identityTimeout)
 	defer cancel()
 	if state := httpbase.Current(ctx); state != nil {
 		ctx = metadata.AppendToOutgoingContext(ctx, "x-request-id", state.RequestID)
@@ -167,7 +167,13 @@ func (c *identityClient) resolveRPC(ctx context.Context, host, session, token st
 	} else {
 		req.Credential = &pb.AuthenticateRequest_Bearer{Bearer: token}
 	}
-	sub, err := client.Authenticate(ctx, req)
+	sub, err := pb.NewIdentityClient(conn).Authenticate(ctx, req)
+	// Identity also returns Unavailable for application errors on a healthy
+	// connection. Caller cancellation must not remove a working replica.
+	state := conn.GetState()
+	dialTimeout := parent.Err() == nil && ctx.Err() == context.DeadlineExceeded
+	release(err != nil && state != connectivity.Ready &&
+		(status.Code(err) == codes.Unavailable || state == connectivity.TransientFailure || dialTimeout))
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

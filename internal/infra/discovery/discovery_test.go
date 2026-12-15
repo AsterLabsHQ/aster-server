@@ -1,10 +1,13 @@
 package discovery
 
 import (
+	"errors"
 	"net/url"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/go-kratos/kratos/v3/registry"
 	"github.com/nacos-group/nacos-sdk-go/v2/clients/naming_client"
@@ -24,6 +27,8 @@ type fakeNaming struct {
 	get     vo.GetServiceParam
 	unsub   int
 	offline bool
+	ref     uint64
+	readErr error
 }
 
 func (f *fakeNaming) RegisterInstance(v vo.RegisterInstanceParam) (bool, error) {
@@ -44,7 +49,7 @@ func (f *fakeNaming) Unsubscribe(v *vo.SubscribeParam) error {
 }
 func (f *fakeNaming) GetService(v vo.GetServiceParam) (model.Service, error) {
 	f.get = v
-	return model.Service{Hosts: f.hosts}, nil
+	return model.Service{Hosts: f.hosts, LastRefTime: f.ref}, f.readErr
 }
 
 func TestRegistryProtocolAndLifecycle(t *testing.T) {
@@ -106,6 +111,7 @@ func TestWatcherFiltersAndPublishesZero(t *testing.T) {
 	f.hosts[6].Port = 65536
 	check := func(n int) {
 		t.Helper()
+		f.ref++
 		items, err := w.Next()
 		if err != nil || len(items) != n || f.get.ServiceName != f.sub.ServiceName || f.get.GroupName != "G" || f.get.Clusters[0] != "C" {
 			t.Fatalf("instances: %v, %v", items, err)
@@ -126,7 +132,9 @@ func TestWatcherFiltersAndPublishesZero(t *testing.T) {
 	check(1)
 	f.offline = true
 	f.sub.SubscribeCallback(f.hosts, nil)
-	check(0)
+	if _, err := w.Next(); err == nil {
+		t.Fatal("offline cache reported an empty snapshot")
+	}
 	f.offline = false
 	f.sub.SubscribeCallback(f.hosts, nil)
 	check(1)
@@ -140,21 +148,22 @@ func TestWatcherFiltersAndPublishesZero(t *testing.T) {
 func TestPoolRetiresAfterLastRelease(t *testing.T) {
 	var opened, closed atomic.Int64
 	p := &Pool[string]{open: func(u *url.URL) (string, func(), error) { opened.Add(1); return u.Host, func() { closed.Add(1) }, nil }}
+	defer p.close()
 	const name = "aster.project"
 	a := &registry.ServiceInstance{Name: name, Endpoints: []string{"http://127.0.0.1:1", "grpcs://127.0.0.1:3"}}
 	b := &registry.ServiceInstance{Name: name, Endpoints: []string{"http://127.0.0.1:2"}}
-	p.update([]*registry.ServiceInstance{a, b, b}, name, "http")
+	p.update([]*registry.ServiceInstance{a, b, b}, name, "http", true)
 	x, release, _ := p.Acquire()
 	y, finish, _ := p.Acquire()
 	if x == y || opened.Load() != 2 {
 		t.Fatal("missing round robin or duplicate connection")
 	}
-	finish()
-	p.update([]*registry.ServiceInstance{b}, name, "http")
+	finish(false)
+	p.update([]*registry.ServiceInstance{b}, name, "http", true)
 	if closed.Load() != 0 {
 		t.Fatal("interrupted streaming client")
 	}
-	release()
+	release(false)
 	if closed.Load() != 1 {
 		t.Fatal("retired connection leaked")
 	}
@@ -163,20 +172,20 @@ func TestPoolRetiresAfterLastRelease(t *testing.T) {
 		wg.Go(func() {
 			for range 500 {
 				if _, done, ok := p.Acquire(); ok {
-					done()
+					done(false)
 				}
 			}
 		})
 	}
 	for range 50 {
-		p.update(nil, name, "http")
+		p.update(nil, name, "http", true)
 		if _, _, ok := p.Acquire(); ok {
 			t.Fatal("stale endpoint")
 		}
-		p.update([]*registry.ServiceInstance{a, b}, name, "http")
+		p.update([]*registry.ServiceInstance{a, b}, name, "http", true)
 	}
 	wg.Wait()
-	p.update(nil, name, "http")
+	p.update(nil, name, "http", true)
 	if opened.Load() != closed.Load() {
 		t.Fatal("leaked connections")
 	}
@@ -188,7 +197,7 @@ func TestDiscoveryScopeRequired(t *testing.T) {
 	t.Setenv("ONES_DISCOVERY_PASSWORD", "not-logged")
 	for _, ns := range []string{"", "public", "bad/namespace"} {
 		t.Setenv("ONES_DISCOVERY_NAMESPACE", ns)
-		if _, _, err := New(conf.Config{Discovery: conf.DiscoveryConfig{Dynamic: true}}); err == nil {
+		if _, _, err := New(conf.Config{Discovery: conf.DiscoveryConfig{Mode: conf.DiscoveryDynamic}}); err == nil {
 			t.Fatal("unsafe scope accepted")
 		}
 	}
@@ -197,4 +206,60 @@ func TestDiscoveryScopeRequired(t *testing.T) {
 	} else {
 		stop()
 	}
+}
+
+func openAddress(u *url.URL) (string, func(), error) {
+	return u.Host, func() {}, nil
+}
+
+func TestNacosSnapshotLifetime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		host := model.Instance{Ip: "10.0.0.1", Port: 9101, Enable: true, Healthy: true, Weight: 1, ClusterName: "C",
+			Metadata: map[string]string{"id": "1", "kind": "grpcs"}}
+		f := &fakeNaming{hosts: []model.Instance{host}}
+		d := lookup{&provider{client: f, group: "G", cluster: "C"}, "grpcs"}
+		p, stop, err := Watch(d, "aster.identity", "grpcs", openAddress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		check := func(want bool) {
+			t.Helper()
+			synctest.Wait()
+			if p.Available() != want {
+				t.Fatalf("available = %v, want %v", !want, want)
+			}
+		}
+		check(true)
+		f.readErr = errors.New("read failed")
+		f.sub.SubscribeCallback(nil, nil)
+		check(true)
+		f.readErr = nil
+		f.offline = true
+		time.Sleep(time.Minute)
+		check(true)
+		f.offline = false
+		// The SDK is reachable but still returns the old cached revision.
+		time.Sleep(snapshotLifetime - time.Minute - time.Second)
+		check(true)
+		time.Sleep(time.Second)
+		check(false)
+		f.ref++
+		f.sub.SubscribeCallback(f.hosts, nil)
+		check(true)
+		_, release, ok := p.Acquire()
+		if !ok {
+			t.Fatal("missing client after refresh")
+		}
+		release(true)
+		time.Sleep(4 * time.Second)
+		check(false)
+		f.ref++
+		f.sub.SubscribeCallback(f.hosts, nil)
+		check(true)
+		f.ref++
+		f.hosts = nil
+		f.sub.SubscribeCallback(nil, nil)
+		check(false)
+	})
 }

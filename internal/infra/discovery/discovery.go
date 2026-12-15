@@ -5,27 +5,41 @@ package discovery
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/go-kratos/kratos/v3/log"
 	"github.com/go-kratos/kratos/v3/registry"
 )
 
+const snapshotLifetime = 10 * time.Minute
+
+// Source is the part of registry.Discovery used by RPC clients.
+type Source interface {
+	Watch(context.Context, string) (registry.Watcher, error)
+}
+
 // Discovery is empty in static mode.
 type Discovery struct {
-	Registrar  registry.Registrar
-	HTTP, GRPC registry.Discovery
+	Registrar registry.Registrar
+	HTTP      registry.Discovery
+	GRPC      Source
 }
 
 // Pool owns a single subscription and one reusable client per endpoint.
 // Removing an endpoint immediately stops new calls. Its last caller closes it.
 type Pool[T any] struct {
-	mu   sync.Mutex
-	next int
-	live []*target[T]
-	open func(*url.URL) (T, func(), error)
+	mu      sync.Mutex
+	next    int
+	live    []*target[T]
+	open    func(*url.URL) (T, func(), error)
+	expires time.Time
+	timer   *time.Timer
+	failed  map[string]bool
 }
 
 type target[T any] struct {
@@ -36,9 +50,9 @@ type target[T any] struct {
 	retired bool
 }
 
-// Watch never performs control-plane I/O on the request path. An empty update
-// replaces the whole snapshot, including on a temporary disconnect.
-func Watch[T any](d registry.Discovery, name, scheme string, open func(*url.URL) (T, func(), error)) (*Pool[T], func(), error) {
+// Watch keeps the last successful snapshot across read failures. A successful
+// empty read, unlike a failed read, immediately retires every endpoint.
+func Watch[T any](d Source, name, scheme string, open func(*url.URL) (T, func(), error)) (*Pool[T], func(), error) {
 	if d == nil {
 		return nil, nil, errors.New("missing discovery provider")
 	}
@@ -52,13 +66,27 @@ func Watch[T any](d registry.Discovery, name, scheme string, open func(*url.URL)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		defer p.update(nil, name, scheme)
-		for {
+		defer p.close()
+		delay := time.Second
+		for ctx.Err() == nil {
 			items, err := w.Next()
-			if err != nil || ctx.Err() != nil {
+			if ctx.Err() != nil {
 				return
 			}
-			p.update(items, name, scheme)
+			if err != nil {
+				log.Warn("discovery read failed", "service", name)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(delay + rand.N(delay)):
+				}
+				delay = min(2*delay, 15*time.Second)
+				continue
+			}
+			delay = time.Second
+			// Only a full list renews the deadline and readmits failed clients.
+			delta, ok := w.(interface{ incremental() bool })
+			p.update(items, name, scheme, !ok || !delta.incremental())
 		}
 	}()
 	return p, sync.OnceFunc(func() {
@@ -68,9 +96,19 @@ func Watch[T any](d registry.Discovery, name, scheme string, open func(*url.URL)
 	}), nil
 }
 
-func (p *Pool[T]) update(instances []*registry.ServiceInstance, name, scheme string) {
+func (p *Pool[T]) update(instances []*registry.ServiceInstance, name, scheme string, full bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if full {
+		if p.timer != nil {
+			p.timer.Stop()
+		}
+		p.expires = time.Now().Add(snapshotLifetime)
+		p.timer = time.AfterFunc(snapshotLifetime, p.expire)
+		p.failed = nil
+	} else if !time.Now().Before(p.expires) {
+		return
+	}
 	old := make(map[string]*target[T], len(p.live))
 	for _, t := range p.live {
 		old[t.addr] = t
@@ -84,7 +122,7 @@ func (p *Pool[T]) update(instances []*registry.ServiceInstance, name, scheme str
 		for _, endpoint := range instance.Endpoints {
 			u, err := url.Parse(endpoint)
 			if err != nil || u.Scheme != scheme || u.Hostname() == "" || u.Port() == "" ||
-				u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || seen[u.Host] {
+				u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || seen[u.Host] || p.failed[u.Host] {
 				continue
 			}
 			t := old[u.Host]
@@ -102,11 +140,44 @@ func (p *Pool[T]) update(instances []*registry.ServiceInstance, name, scheme str
 	}
 	slices.SortFunc(p.live, func(a, b *target[T]) int { return strings.Compare(a.addr, b.addr) })
 	for _, t := range old {
-		t.retired = true
-		if t.busy == 0 {
-			t.close()
-		}
+		t.retire()
 	}
+}
+
+func (t *target[T]) retire() {
+	t.retired = true
+	if t.busy == 0 {
+		t.close()
+	}
+}
+
+func (p *Pool[T]) close() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.timer != nil {
+		p.timer.Stop()
+	}
+	p.clear()
+}
+
+func (p *Pool[T]) expire() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// A newer snapshot may have won the lock while this timer was firing.
+	if !time.Now().Before(p.expires) {
+		p.clear()
+	}
+}
+
+func (p *Pool[T]) clear() {
+	for _, t := range p.live {
+		t.retire()
+	}
+	p.live = nil
+}
+
+func (p *Pool[T]) available() bool {
+	return len(p.live) != 0 && time.Now().Before(p.expires)
 }
 
 // Available checks the current snapshot without advancing the rotation or
@@ -114,24 +185,33 @@ func (p *Pool[T]) update(instances []*registry.ServiceInstance, name, scheme str
 func (p *Pool[T]) Available() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return len(p.live) != 0
+	return p.available()
 }
 
 // Acquire selects once. The caller must release after the entire response,
-// including any streaming body. Never retry a failed request on another target.
-func (p *Pool[T]) Acquire() (T, func(), bool) {
+// including any streaming body, reporting transport failures only.
+func (p *Pool[T]) Acquire() (T, func(failed bool), bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.live) == 0 {
+	if !p.available() {
 		var empty T
 		return empty, nil, false
 	}
 	t := p.live[p.next%len(p.live)]
 	p.next = (p.next + 1) % len(p.live)
 	t.busy++
-	return t.client, func() {
+	return t.client, func(failed bool) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
+		if failed && !t.retired {
+			if p.failed == nil {
+				p.failed = make(map[string]bool)
+			}
+			p.failed[t.addr] = true
+			i := slices.Index(p.live, t)
+			p.live = slices.Delete(p.live, i, i+1)
+			t.retire()
+		}
 		t.busy--
 		if t.retired && t.busy == 0 {
 			t.close()

@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,7 +28,9 @@ import (
 	openbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
+	"github.com/AsterLabsHQ/aster-server/internal/server/lifecycle"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
 type rpcAccounts struct {
@@ -51,6 +54,9 @@ func (a *rpcAccounts) ResolveMemberAccessToken(ctx context.Context, tenant, toke
 	if token == "ones_pat_slow" {
 		<-ctx.Done()
 		return authz.Subject{}, ctx.Err()
+	}
+	if token == "ones_pat_unavailable" {
+		return authz.Subject{}, errors.New("identity repository unavailable")
 	}
 	return authz.NewMemberSubject(tenant, "member")
 }
@@ -88,6 +94,13 @@ func (d *rpcDirectory) Next() ([]*registry.ServiceInstance, error) {
 }
 func (*rpcDirectory) Stop() error { return nil }
 
+func (d *rpcDirectory) publish(items []*registry.ServiceInstance) {
+	// The watch loop applies a snapshot before calling Next again.
+	// A second unbuffered send confirms the first update was applied.
+	d.updates <- items
+	d.updates <- items
+}
+
 func rpcTestConfig(t *testing.T) conf.DiscoveryConfig {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -112,12 +125,82 @@ func rpcTestConfig(t *testing.T) conf.DiscoveryConfig {
 		return path
 	}
 	cert := write("CERTIFICATE", der)
-	return conf.DiscoveryConfig{Dynamic: true, GRPCAddr: "127.0.0.1:0", Cert: cert, CA: cert, Key: write("PRIVATE KEY", key)}
+	return conf.DiscoveryConfig{Mode: conf.DiscoveryDynamic, GRPCAddr: "127.0.0.1:0", Cert: cert, CA: cert, Key: write("PRIVATE KEY", key)}
+}
+
+func TestIdentityRPCWithoutRegistrar(t *testing.T) {
+	logtest.PreserveDefault(t)
+	cfg := httpRoleConfig(t, conf.RoleIdentity)
+	cfg.HTTP.Addr = "127.0.0.1:0"
+	cfg.Discovery = rpcTestConfig(t)
+	cfg.Discovery.Mode = conf.DiscoveryK8s
+	accounts := &rpcAccounts{}
+	deps := Config{Identity: accounts, TenantLookup: accounts}
+	logger := slog.New(slog.DiscardHandler)
+	var d discovery.Discovery
+	backend, stop, err := NewBackendHTTPServer(cfg, deps, logger, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	state := lifecycle.New(0)
+	defer state.Cancel()
+	app, cleanup, err := NewBackendApp(t.Context(), cfg, backend, deps, logger, d, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	done := make(chan error, 1)
+	go func() { done <- app.Run() }()
+	select {
+	case err := <-done:
+		t.Fatalf("identity exited before startup: %v", err)
+	case <-state.Started():
+	}
+	defer func() {
+		if err := errors.Join(app.Stop(), <-done, state.Join(t.Context())); err != nil || state.DrainFailed() {
+			t.Errorf("identity shutdown: %v", err)
+		}
+	}()
+	var addr string
+	for _, ep := range app.Endpoint() {
+		if host, ok := strings.CutPrefix(ep, "grpcs://"); ok {
+			addr = host
+		}
+	}
+	if addr == "" || state.DeregisterTimeout() != 0 {
+		t.Fatalf("unexpected endpoints or registrar: %v", app.Endpoint())
+	}
+	clientTLS, err := rpcTLS(cfg.Discovery, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithTransportCredentials(credentials.NewTLS(clientTLS)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	sub, err := pb.NewIdentityClient(conn).Authenticate(t.Context(), &pb.AuthenticateRequest{
+		Host: "localhost", Credential: &pb.AuthenticateRequest_Session{Session: "ones_member_fixture"},
+	})
+	if err != nil || sub.GetMemberId() != "member" {
+		t.Fatalf("identity RPC: %v, %v", sub, err)
+	}
 }
 
 func TestBackendReadyTracksIdentityPool(t *testing.T) {
+	for _, mode := range []conf.DiscoveryMode{conf.DiscoveryDynamic, conf.DiscoveryK8s} {
+		t.Run(string(mode), func(t *testing.T) {
+			checkIdentityPool(t, mode)
+		})
+	}
+}
+
+func checkIdentityPool(t *testing.T, mode conf.DiscoveryMode) {
 	cfg := httpRoleConfig(t, conf.RoleProject)
 	cfg.Discovery = rpcTestConfig(t)
+	cfg.Discovery.Mode = mode
+	cfg.Upstreams = nil
 	d := &rpcDirectory{updates: make(chan []*registry.ServiceInstance)}
 	var dbErr error
 	deps := Config{HealthCheck: func(context.Context) error { return dbErr }}
@@ -132,28 +215,16 @@ func TestBackendReadyTracksIdentityPool(t *testing.T) {
 			t.Fatalf("ready = %v, want %v", err, want)
 		}
 	}
-	update := func(instances []*registry.ServiceInstance) {
-		t.Helper()
-		// The watch loop processes each snapshot before calling Next again.
-		// A second unbuffered send confirms the first update was applied.
-		for range 2 {
-			select {
-			case d.updates <- instances:
-			case <-time.After(5 * time.Second):
-				t.Fatal("identity watch stalled")
-			}
-		}
-	}
 	live := []*registry.ServiceInstance{{Name: "aster.identity", Endpoints: []string{"grpcs://127.0.0.1:1234"}}}
 	check(errIdentityUnavailable)
-	update(live)
+	d.publish(live)
 	check(nil)
 	dbErr = errors.New("database unavailable")
 	check(dbErr)
 	dbErr = nil
-	update(nil)
+	d.publish(nil)
 	check(errIdentityUnavailable)
-	update(live)
+	d.publish(live)
 	check(nil)
 }
 
@@ -192,18 +263,7 @@ func TestIdentityRPC(t *testing.T) {
 		if available {
 			entries = []*registry.ServiceInstance{{Name: "aster.identity", Endpoints: []string{ep.String()}}}
 		}
-		d.updates <- entries
-		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
-			_, release, ok := c.rpc.Acquire()
-			if ok {
-				release()
-			}
-			if ok == available {
-				return
-			}
-			time.Sleep(time.Millisecond)
-		}
-		t.Fatal("discovery update not applied")
+		d.publish(entries)
 	}
 	update(true)
 	for _, token := range []string{"ones_pat_test", "ones_app_test", ""} {
@@ -221,6 +281,9 @@ func TestIdentityRPC(t *testing.T) {
 	}
 	if _, err := auth(t.Context(), "wrong.test", "ones_pat_test"); !errors.Is(err, identityapi.ErrUnauthenticated) {
 		t.Fatalf("foreign host: %v", err)
+	}
+	if _, err := auth(t.Context(), "localhost", "ones_pat_unavailable"); !errors.Is(err, errIdentityUnavailable) || !c.rpc.Available() {
+		t.Fatalf("application failure retired a healthy connection: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
@@ -253,5 +316,12 @@ func TestIdentityRPC(t *testing.T) {
 	defer conn.Close()
 	if _, err := pb.NewIdentityClient(conn).Authenticate(t.Context(), &pb.AuthenticateRequest{Host: "localhost", Credential: &pb.AuthenticateRequest_Session{Session: "ones_member_fixture"}}); err == nil {
 		t.Fatal("accepted missing client certificate")
+	}
+	// A plain HTTP listener cannot complete the RPC handshake.
+	plain := httptest.NewServer(nil)
+	defer plain.Close()
+	d.publish([]*registry.ServiceInstance{{Name: "aster.identity", Endpoints: []string{"grpcs://" + plain.Listener.Addr().String()}}})
+	if _, err := auth(t.Context(), "localhost", "ones_pat_test"); err == nil || c.rpc.Available() {
+		t.Fatalf("broken transport stayed in rotation: %v", err)
 	}
 }

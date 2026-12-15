@@ -8,7 +8,7 @@
 | `business/<领域>/v1`、`business/common/v1` | 321 个业务专用操作及相关模型 |
 | `openapi/oauth/v1` | 令牌交换和成功响应 |
 | `business/support/agent/identity/v1` | 12 个专用 Agent 操作 |
-| `business/support/identity/v1` | [内部身份 RPC](../../internal/server/identity_rpc.go) 的客户端、服务端和消息，仅在动态发现模式下使用双向 TLS |
+| `business/support/identity/v1` | [内部身份 RPC](../../internal/server/identity_rpc.go) 的客户端、服务端和消息，在 `dynamic` 和 `k8s` 模式下使用双向 TLS |
 
 ## 升级与检查
 

@@ -585,7 +585,7 @@ func writePackageFixture(t *testing.T, root, path, source string) {
 
 func TestRegistryProviderBoundary(t *testing.T) {
 	for _, layer := range []string{"backend", "gateway", "process", "main", "conf", "biz", "server", "service", "data", "api", "pkg", "discovery"} {
-		for _, dep := range []string{"github.com/nacos-group/nacos-sdk-go/v2/clients", "github.com/go-kratos/kratos/contrib/registry/nacos/v3"} {
+		for _, dep := range []string{"github.com/nacos-group/nacos-sdk-go/v2/clients", "github.com/go-kratos/kratos/contrib/registry/nacos/v3", "k8s.io/client-go/tools/cache", "k8s.io/api/discovery/v1"} {
 			if forbiddenExternal(layer, dep) != (layer != "discovery") {
 				t.Errorf("unexpected %s access to %s", layer, dep)
 			}
