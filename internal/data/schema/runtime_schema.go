@@ -20,7 +20,21 @@ const (
 	RuntimeSchemaInsufficientPrivileges RuntimeSchemaError = "insufficient_privileges"
 )
 
-func (reason RuntimeSchemaError) Error() string { return "runtime schema not ready: " + string(reason) }
+func (reason RuntimeSchemaError) Error() string {
+	message := "runtime schema not ready: " + string(reason)
+	if hint := reason.StartupHint(); hint != "" {
+		return message + ". " + hint
+	}
+	return message
+}
+
+// StartupHint contains only static operator guidance safe for process logs.
+func (reason RuntimeSchemaError) StartupHint() string {
+	if reason == RuntimeSchemaBehind {
+		return "If the baseline checksum differs, rebuild the database. For the same baseline, rerun migrate and provision."
+	}
+	return ""
+}
 
 // CheckRuntimeSchema verifies the installed baseline and its effective grants
 // through a status view so the runtime role needs no ledger privileges.

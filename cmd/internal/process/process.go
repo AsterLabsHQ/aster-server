@@ -70,9 +70,19 @@ type Runtime struct {
 
 type AppBuilder func(*Runtime) (*kratos.App, func(), error)
 
+// StartupHint exposes static recovery advice without logging raw errors.
+func StartupHint(err error) []slog.Attr {
+	if e, ok := err.(interface{ StartupHint() string }); ok {
+		if hint := e.StartupHint(); hint != "" {
+			return []slog.Attr{slog.String("hint", hint)}
+		}
+	}
+	return nil
+}
+
 func logHTTPFailure(logger *slog.Logger, role conf.Role, message string, err error) {
 	attrs := []slog.Attr{slog.String("role", string(role))}
-	attrs = append(attrs, telemetry.ErrorLogAttrs(err)...)
+	attrs = append(attrs, telemetry.ErrorLogAttrs(err, StartupHint)...)
 	logger.LogAttrs(context.Background(), slog.LevelError, message, attrs...)
 }
 

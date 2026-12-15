@@ -1,5 +1,7 @@
 # 完整后端一键启动
 
+> **B2 修改了 `0001_baseline.sql`。** 已有本地数据库需要重建。确认项目名和 Docker 上下文无误、所有本地数据均可丢弃后，先执行 `docker compose down -v`，再按下方命令启动并重新设置管理员口令。该命令会删除本项目的全部命名卷，包括数据库、对象和凭据。基线校验和不同会触发 `RuntimeSchemaBehind`，重复执行迁移或切换账号都无法升级旧库。
+
 只需本仓的完整源码。在 `aster-server` 根目录执行以下命令。使用支持健康和一次性任务依赖的 Docker Compose v2 与 BuildKit，首次构建需要访问镜像仓库、Go 模块代理和 GitHub codeload。两个网关按[锁定版本](../deploy/docker/gateway.lock)下载公开模块并验证归档和路由摘要，详见[更新与回滚](services.md#网关版本更新)。不需要相邻检出或私仓凭据。构建器会并行编译多个 Go 入口，请预留充足的内存和磁盘空间。确保回环端口 18080、18081、19000 空闲，内网段 `172.28.145.0/24` 可用。精简发现环境也使用两个网关端口，切换前先停机。无需本机 Go、预制镜像、手配 IP、创建环境文件或预先执行初始化脚本。
 
 ```bash
@@ -46,13 +48,13 @@ curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
 
 命名卷分别保存数据库、注册信息、对象、事件、随机密钥与内部证书。重复运行启动命令可重试失败的初始化，`docker compose down` 保留卷。只在明确丢弃整套本机数据时使用 `down -v`。不要单独重置密钥卷、改变已初始化的网段或把凭据交给不受信任的容器。服务镜像以非 root 用户读取对应的只读凭据。开发证书有效期 14 天。到期后先执行 `docker compose down`，再运行启动命令，让初始化任务更换内部证书并让服务重新加载。原账号、口令与业务数据均保留。
 
-从旧版 `aster-infra/compose.all.yaml` 迁移时，在旧目录执行 `docker compose -f compose.all.yaml down`，再到本仓执行开头的启动命令。新入口复用 `aster-all` 项目的原有 15 个卷，另建 5 个服务数据库凭据卷。原账号和密码保留，无需再次设密。曾用 `-p` 或 `COMPOSE_PROJECT_NAME` 指定项目名时，两边都沿用该值。使用相同的容器引擎和上下文，用 `docker compose config --format json | jq -r '.name, .volumes[].name'` 核对项目名和卷名，与 `docker volume ls` 中的已有卷对照，禁止混用其他项目的卷。不要把旧项目的 `.env`、覆盖文件或 `COMPOSE_FILE` 带到本仓。原运维仓的独立 PostgreSQL 和精简发现项目仍由各自入口管理。
+使用过旧版 `aster-infra/compose.all.yaml` 的开发环境也需要重建。先在旧目录核对项目名，确认数据可丢弃后执行 `docker compose -f compose.all.yaml down -v`。不要把旧项目的 `.env`、覆盖文件或 `COMPOSE_FILE` 带到本仓。
 
 ## 数据库账号与回滚
 
 五个领域服务共用 PostgreSQL 的 `ones` 数据库和 `public` schema。每个服务只读挂载自己的 `<服务名>_db` 卷，从 `/secrets/db/env` 读取 `ONES_DATABASE_URL`，账号为 `aster_<服务名>_runtime`。网关不挂载数据库凭据。独立的 `ones` 工作进程和单体模式 `ones serve` 继续使用 `database` 卷中的全量运行账号 `aster_runtime`。
 
-从单账号版本升级前先执行 `docker compose down`，保留所有卷。重新构建启动时，`credentials` 在 `state` 卷中为五个账号分别生成并保存随机口令，后续启动复用。`migrate` 安装[按服务生成的授权清单](arch/architecture-guard.md)，`provision` 创建缺少的账号并逐个重新授权。授权变化后也要重新构建并运行这两个任务。已创建的账号不会自动更改口令。
+首次启动时，`credentials` 在 `state` 卷中为五个账号分别生成并保存随机口令，后续启动复用。`migrate` 安装[按服务生成的授权清单](arch/architecture-guard.md)，`provision` 创建缺少的账号并逐个重新授权。在基线相同的数据库上更新授权时，重新构建并运行这两个任务即可。已创建的账号不会自动更改口令。
 
 如果需要临时回滚到单账号，先确认 `provision` 已正常退出。在本地保存以下内容为 `single-role.yaml`，只覆盖这五个进程的数据库挂载。
 
@@ -67,35 +69,6 @@ services:
 ```
 
 执行 `docker compose -f compose.yaml -f single-role.yaml up -d`，再检查 `docker compose ps -a`。这会取消五个进程之间的表级隔离，保留原服务账号、凭据和数据。修复授权后执行 `docker compose -f compose.yaml up -d --build` 恢复隔离。
-
-### B1a 保卷升级手工验收
-
-准备独立的 Docker 测试环境、B1a（`4b1fbc4f`）与当前 B2 两份源码。以下步骤使用同一 Bash 会话，先设置 `COMPOSE_PROJECT_NAME=aster-b2-upgrade` 并导出，确认此项目尚无卷。全程保持 Docker 上下文和项目名一致，停机只用 `docker compose down`，保留全部卷。
-
-1. 在 B1a 根目录执行 `docker compose up -d --build`。完成上文的首次登录，记录组织与管理员数据。运行下方检查，把 `snapshot` 输出保存到仓库外的临时文件。此时数据库连接使用 `aster_runtime`。
-2. 在 B1a 执行 `docker compose down`，切到 B2 根目录执行 `docker compose up -d --build`。确认 `migrate` 和 `provision` 成功，五个 HTTP 服务分别使用专属账号，工作进程仍使用共享账号。
-3. 在 B2 执行 `docker compose down` 后再次执行 `docker compose up -d`。检查原账号和数据仍可用，五个服务继续使用各自的数据库账号。
-4. 按上文准备 `single-role.yaml`，执行 `docker compose -f compose.yaml -f single-role.yaml up -d --force-recreate`。确认原五个专属账号的连接消失，HTTP 和工作进程均使用 `aster_runtime`。
-
-每轮等待五个初始化任务退出码为 0、17 个常驻进程运行、所有带健康检查的服务健康。检查两个网关均返回成功，使用原管理员口令登录并打开项目列表。升级、二次启动和回滚后分别用 `snapshot | diff -u "$before" -` 对比，结果应为空。账号检查在网关产生请求后执行。
-
-```bash
-export COMPOSE_PROJECT_NAME=aster-b2-upgrade
-snapshot() {
-  docker compose exec -T postgres psql -XAt -v ON_ERROR_STOP=1 -U ones -d ones -c \
-    'SELECT t.id, t.slug, t.created_at, m.id, m.user_id FROM tenants t JOIN tenant_members m ON m.tenant_id=t.id ORDER BY t.id,m.id'
-}
-# 仅在 B1a 首次登录后保存一次
-before=$(mktemp)
-snapshot > "$before" && test -s "$before"
-
-# 每轮执行
-docker compose ps -a
-curl -fsS http://localhost:18080/healthz
-curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
-docker compose exec -T postgres psql -XAt -U ones -d ones -c \
-  "SELECT usename,count(*) FROM pg_stat_activity WHERE datname='ones' AND usename LIKE 'aster%runtime' GROUP BY usename ORDER BY usename"
-```
 
 ## 可选媒体
 

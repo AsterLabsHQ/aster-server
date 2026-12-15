@@ -125,9 +125,11 @@ make check-arch
 | `l` | `FOR SHARE` 等行锁，按查询层次及 `OF` 别名定位。[PostgreSQL 17 的 SELECT 权限要求](https://www.postgresql.org/docs/17/sql-select.html)规定，`FOR UPDATE`、`FOR NO KEY UPDATE`、`FOR SHARE` 和 `FOR KEY SHARE` 对每张被锁定的表至少需要一列 `UPDATE` 权限。没有普通 `UPDATE` 时只授登记列。 |
 | `x` | 按函数签名授 EXECUTE。脚本撤回应用例程默认的 PUBLIC EXECUTE。 |
 
-**锁列只在消除跨服务锁定读取前过渡使用。** [服务边界](service-boundaries.yaml)的 `db_lock_columns` 逐表登记低敏时间戳。生成器检查基线，授权脚本再检查实际目录，两处均拒绝键列、租户隔离列、凭据、摘要和令牌。授权允许真实更新该时间戳。移除最后一处锁定读取时同步撤销登记并重新授权。
+**锁列只在消除跨服务锁定读取前过渡使用。** [服务边界](service-boundaries.yaml)的 `db_lock_columns` 逐表登记 19 张表的 `runtime_lock`。PostgreSQL 的锁定读取需要至少一列的 UPDATE 权限。生成器只接受[单一基线](../../internal/data/schema/migrations/0001_baseline.sql)中直接声明的 `runtime_lock boolean CHECK (runtime_lock IS NULL)`，授权时再核对数据库目录。生成器和架构门禁均禁止在 `service_grants.sql` 中执行表结构 DDL。
 
-`agent_limits`、`agents`、`application_project_grants`、`cross_space_relations`、`project_members` 和 `space_business_line_directories` 缺少合适的时间戳。迁移在原事务内为它们添加 `runtime_lock boolean CHECK (runtime_lock IS NULL)`，该列不能保存业务数据。保卷升级沿用原基线校验值，安排迁移时须为这些表的 DDL 预留锁等待时间。
+仅更新该列为 NULL 不改变业务字段。`users` 的更新触发器在资料未变时保留原时间和版本，其他时间戳和审计触发器按业务列触发。[真实行测试](../../internal/server/service_runtime_locks_integration_test.go)逐账号验证锁读、整行值、列权限和 CHECK。
+
+先消除对目标表的跨服务锁定读取，再删除对应登记、重新生成清单并执行迁移与授权，确认已撤销最后一项专用列授权。随后从基线删除该列并重建开发库，或使用 B3 的迁移机制删除。按服务、按编号的迁移账本留到 B3 设计。
 
 **登记例外**。在[服务边界](service-boundaries.yaml)的 `db_exception_tasks` 下，按入口、`writes` 或 `locks`、目标归属标记默认清理任务。同一入口下的 `write_tables` 和 `lock_tables` 分别按表覆盖写入和锁定任务，未命中实际操作的登记会报错。编号只解释已有 SQL，不能直接授予任何权限。新增服务对缺少任务时生成失败，同一对新增表或操作也会由 `archmap -check` 逐项报告。移除权限同样需要重新生成。评审时逐表核对调用路径、同事务要求和退出条件，移除最后一个调用时同步删除任务登记。按目标服务统计，未拆出的 `split_from` 领域仍算跨服务。
 
@@ -141,7 +143,7 @@ make check-arch
 | B2-G | project 的空间权限组命令经 identity 同事务维护组、成员与部门，后续改由身份服务独立执行。 |
 | B2-L1、B2-L2、B2-L3 | 分别跟踪账号、授权与通知状态锁，文件与配额锁，以及项目、记录、团队与跨空间范围锁。用对应服务的校验、预留或版本检查替代后撤权。 |
 
-`ones migrate` 在原迁移锁内更新授权视图和校验视图，保留单一基线账本。[写路径登记](active-write-paths.yaml)另存 `runtime_status.sql` 的 LF 规范化 SHA-256。更新视图后复核并更新该摘要。每个服务账号只比较自身按对象名排序的对象名、权限代码与锁列的 SHA-256。表归属、任务、来源和其他账号的变动不影响该摘要。`aster_runtime` 走独立检查，只要求基线摘要和全量权限匹配，兼容旧状态视图。服务账号读取 `role_grants_checksum`，旧库缺少该列时返回 `RuntimeSchemaBehind`，部署前先运行迁移。两条路径均检查当前角色、对象、列权限、角色成员关系和账本隔离。缺少或多出权限都会阻止启动。升级与回滚步骤见[部署文档](../compose.md#数据库账号与回滚)。
+`ones migrate` 在原迁移锁内更新授权视图和校验视图，保留单一基线账本。[写路径登记](active-write-paths.yaml)另存 `runtime_status.sql` 的 LF 规范化 SHA-256。更新视图后复核并更新该摘要。每个服务账号只比较自身按对象名排序的对象名、权限代码与锁列的 SHA-256。表归属、任务、来源和其他账号的变动不影响该摘要。`aster_runtime` 走独立检查，只要求基线摘要和全量权限匹配，兼容旧状态视图。服务账号读取 `role_grants_checksum`，旧库缺少该列时返回 `RuntimeSchemaBehind`，基线一致时重新执行迁移与授权。基线校验和不同的旧库必须重建。两条路径均检查当前角色、对象、列权限、角色成员关系和账本隔离。缺少或多出权限都会阻止启动。重建与账号回滚步骤见[部署文档](../compose.md#数据库账号与回滚)。
 
 ## Sync Gate 1 · 统一架构清单（M1）
 

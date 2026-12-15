@@ -92,15 +92,11 @@ BEGIN
         WHERE (g.permissions ~ 'l' AND g.permissions !~ 'u') <> (g.lock_column IS NOT NULL)
            OR g.lock_column IS NOT NULL AND (
                a.attnum IS NULL
-               OR g.lock_column ~* 'tenant|password|passwd|secret|credential|digest|hash|token|salt|key|session|nonce|signature'
-               OR g.lock_column IN ('id','user_id','member_id','tenant_id','role','digest','authorization_id','expires_at','revoked_at')
-               OR NOT (
-                   (g.lock_column IN ('authenticated_at','granted_at','last_seen_at','created_at','updated_at')
-                       AND a.atttypid IN ('timestamp'::regtype, 'timestamptz'::regtype))
-                   OR (g.lock_column = 'runtime_lock' AND a.atttypid = 'boolean'::regtype AND EXISTS (
-                       SELECT FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'c'
-                           AND pg_get_expr(k.conbin, k.conrelid) = '(runtime_lock IS NULL)'
-                   ))
+               OR g.lock_column <> 'runtime_lock' OR a.atttypid <> 'boolean'::regtype
+               OR a.attnotnull OR a.atthasdef
+               OR NOT EXISTS (
+                   SELECT FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'c'
+                       AND k.convalidated AND pg_get_expr(k.conbin, k.conrelid) = '(runtime_lock IS NULL)'
                )
                OR EXISTS (SELECT FROM pg_constraint k WHERE k.conrelid = c.oid
                           AND k.contype IN ('p','u','f') AND a.attnum = ANY(k.conkey))

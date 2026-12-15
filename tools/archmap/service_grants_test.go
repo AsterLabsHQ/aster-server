@@ -46,6 +46,7 @@ func TestServiceGrantsCheck(t *testing.T) {
 		if len(effects.Locks) > 0 {
 			inventory.LockColumns = map[string]string{"two": "runtime_lock"}
 			inventory.Tables = []SQLTable{{Name: "two"}}
+			inventory.lockTables = map[string][]sqlDefinition{"two": {lockDefinition(t, "CREATE TABLE two ("+lockColumnDDL+")")}}
 			tasks = map[string]ExceptionTasks{"item": {Writes: map[string]string{"other": "C1"}, Locks: map[string]string{"other": "L2"}}}
 		}
 		owners := map[string]string{"one": "other", "two": "other"}
@@ -67,6 +68,32 @@ func TestServiceGrantsCheck(t *testing.T) {
 	}
 	if err := CheckServiceGrants(old, generate(RuntimeSQL{})); err == nil || !strings.Contains(err.Error(), "reduced") {
 		t.Fatalf("withdrawal: %v", err)
+	}
+}
+
+func TestServiceGrantStatements(t *testing.T) {
+	const allowed = `-- ALTER TABLE users
+CREATE OR REPLACE VIEW grants AS VALUES ('DROP TABLE t;', $body$ALTER TABLE$body$);
+GRANT SELECT ON TABLE t TO r;
+REVOKE ALL ON TABLE t FROM r;
+INSERT INTO t VALUES (1);`
+	if err := validateServiceGrantsSQL([]byte(allowed)); err != nil {
+		t.Fatal(err)
+	}
+	for _, ddl := range []string{
+		"AlTeR /* nested /* comment */ */ TABLE users ADD COLUMN " + lockColumnDDL,
+		"CREATE TABLE users(id int)",
+		"CREATE UNLOGGED TABLE t(id int)",
+		"DROP TABLE users",
+		"CREATE UNIQUE INDEX idx ON users(runtime_lock)",
+		"DO $$BEGIN ALTER TABLE users DROP COLUMN runtime_lock; END$$",
+		"SELECT 1 INTO t",
+	} {
+		var b GrantReports
+		b.SQL.WriteString(allowed + "\n" + ddl + ";\n")
+		if err := WriteServiceGrants(&b, SQLInventory{}, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "table DDL") {
+			t.Errorf("generated script with %q: %v", ddl, err)
+		}
 	}
 }
 
