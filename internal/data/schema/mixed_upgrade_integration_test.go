@@ -36,7 +36,9 @@ func TestColdMixedUpgradeOnPostgres(t *testing.T) {
 	f := openUpgradeFixture(t)
 	f.resumeMixedUpgrade(mixedUpgradePlan(t), 0)
 	f.activate(identityRole)
-	f.ready(identityRole)
+	if err := CheckServiceRuntimeSchema(t.Context(), f.logins[identityRole], "identity"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRetainedMixedUpgradeOnPostgres(t *testing.T) {
@@ -89,7 +91,14 @@ func TestRetainedMixedUpgradeOnPostgres(t *testing.T) {
 	f.checkB31a(nil, identityRole, "aster_runtime")
 	f.resumeMixedUpgrade(plan, 2)
 	f.checkB31a(nil, identityRole, "aster_runtime")
-	f.ready(identityRole, "aster_runtime")
+	// The current reader may require permissions beyond the v1 backfill.
+	f.activate(identityRole, "aster_runtime")
+	if err := CheckServiceRuntimeSchema(t.Context(), f.logins[identityRole], "identity"); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRuntimeSchema(t.Context(), f.logins["aster_runtime"]); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (f upgradeFixture) resumeMixedUpgrade(plan migrate.Plan, activeRoles int) {

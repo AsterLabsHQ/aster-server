@@ -202,7 +202,7 @@ func migrationChain(root, dir string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := checkMigrationSQL(string(source)); err != nil {
+		if err := checkMigrationFile(dir+"/"+name, string(source)); err != nil {
 			return nil, fmt.Errorf("%s/%s: %w", dir, name, err)
 		}
 		paths = append(paths, dir+"/"+name)
@@ -218,7 +218,7 @@ func migrationChain(root, dir string) ([]string, error) {
 // its name alone, so no edited or appended SQL inherits the exception.
 const grantUpgradeSHA256 = "7598f92b0d9ad4d3c9f9b0c6fa4399bb1d9dd677fbc87170b5225da910917a88"
 
-func checkMigrationSQL(source string) error {
+func checkMigrationFile(file, source string) error {
 	options, _, err := migrate.ParseHeader(source)
 	if err != nil {
 		return err
@@ -250,7 +250,7 @@ func checkMigrationSQL(source string) error {
 				continue
 			}
 		}
-		if err := checkMigrationLedger(statement, false); err != nil {
+		if err := checkMigrationLedger(file, statement, false); err != nil {
 			return err
 		}
 	}
@@ -260,7 +260,7 @@ func checkMigrationSQL(source string) error {
 	return nil
 }
 
-func checkMigrationLedger(statement []sqlToken, procedure bool) error {
+func checkMigrationLedger(file string, statement []sqlToken, procedure bool) error {
 	// Preserve the frozen baseline's status projection. A writable CTE
 	// must not acquire the same exception as a plain ledger read.
 	readOnly := !procedure && sqlIs(statement, 0, "create", "view", "runtime_schema_status") && len(sqlWrites(statement)) == 0
@@ -271,27 +271,15 @@ func checkMigrationLedger(statement []sqlToken, procedure bool) error {
 		if procedure && dynamicExecuteAt(statement, i) {
 			return fmt.Errorf("line %d: dynamic SQL in migration", tok.line)
 		}
-		// Inspect quoted routine bodies (including nested DO). Other
-		// literals, comments and trigger EXECUTE FUNCTION remain inert.
-		if !sqlIs(statement, i-1, "as") && !sqlIs(statement, i-1, "do") && !sqlIs(statement, i-3, "do", "language") {
+		if !tok.is("do") && !tok.is("create") {
 			continue
 		}
-		// Unicode escapes (including an optional UESCAPE clause) cannot
-		// be examined as ordinary quoted SQL by this tokenizer.
-		if sqlIs(statement, i, "u", "&") && i+2 < len(statement) && statement[i+2].kind == sqlLiteral {
-			return fmt.Errorf("line %d: unsupported Unicode routine body in migration", tok.line)
+		body, err := sqlProcedureBody(file, statement[i:])
+		if err != nil {
+			return err
 		}
-		if tok.kind == sqlBody || tok.kind == sqlLiteral {
-			// PostgreSQL joins adjacent strings across a newline, even
-			// in the middle of an identifier. Require a single body.
-			if i+1 < len(statement) && statement[i+1].kind == sqlLiteral {
-				return fmt.Errorf("line %d: split routine body in migration", tok.line)
-			}
-			body, err := tokenizeSQL(tok.value, tok.line)
-			if err != nil {
-				return err
-			}
-			if err := checkMigrationLedger(body, true); err != nil {
+		if len(body) != 0 {
+			if err := checkMigrationLedger(file, body, true); err != nil {
 				return err
 			}
 		}

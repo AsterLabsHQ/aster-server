@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -131,6 +132,9 @@ func (p Plan) limits(ctx context.Context) (time.Duration, time.Duration) {
 	} else if statement == 0 {
 		statement = 5 * time.Minute
 	}
+	// PostgreSQL stores both session limits as signed 32-bit milliseconds.
+	// Keep the caller's full deadline across statements and retries.
+	statement = min(statement, math.MaxInt32*time.Millisecond)
 	return min(p.LockTimeout, statement), statement
 }
 

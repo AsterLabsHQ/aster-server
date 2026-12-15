@@ -2,6 +2,7 @@ package migrate
 
 import (
 	"context"
+	"math"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -26,6 +27,22 @@ func TestMigrationLimitsFollowDeadline(t *testing.T) {
 	defer stop()
 	if lock, stmt := p.limits(short); lock != stmt || stmt > time.Second || stmt < time.Millisecond {
 		t.Fatalf("short migration limits %v, %v", lock, stmt)
+	}
+}
+
+func TestMigrationLimitsCapPostgresTimeouts(t *testing.T) {
+	const maximum = math.MaxInt32 * time.Millisecond
+	const long = 720 * time.Hour
+	ctx, cancel := context.WithTimeout(t.Context(), long)
+	defer cancel()
+	p := Plan{LockTimeout: long}
+	if lock, stmt := p.limits(ctx); lock != maximum || stmt != maximum {
+		t.Fatalf("long deadline limits %v, %v", lock, stmt)
+	}
+	p.StatementTimeout = long
+	p.LockTimeout = time.Second
+	if lock, stmt := p.limits(t.Context()); lock != time.Second || stmt != maximum {
+		t.Fatalf("explicit limits %v, %v", lock, stmt)
 	}
 }
 

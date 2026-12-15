@@ -55,7 +55,7 @@ func CheckRuntimeSchema(ctx context.Context, db *sql.DB) error {
 // The shared account remains available for rolling back a split deployment.
 func CheckServiceRuntimeSchema(ctx context.Context, db *sql.DB, service string) error {
 	return retryRuntimeGrants(ctx, func() (bool, error) {
-		return checkRuntimeSnapshot(ctx, db, service)
+		return checkRuntimeSnapshot(ctx, db, service, runtimeStatus.checkGrants)
 	})
 }
 
@@ -79,7 +79,7 @@ func retryRuntimeGrants(ctx context.Context, check func() (bool, error)) error {
 	}
 }
 
-func checkRuntimeSnapshot(ctx context.Context, db *sql.DB, service string) (bool, error) {
+func checkRuntimeSnapshot(ctx context.Context, db *sql.DB, service string, checkGrants func(runtimeStatus, string) error) (bool, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return false, err
@@ -118,7 +118,7 @@ func checkRuntimeSnapshot(ctx context.Context, db *sql.DB, service string) (bool
 		return false, err
 	}
 	if !owner.Bool {
-		if err := status.checkGrants(role); err != nil {
+		if err := checkGrants(status, role); err != nil {
 			return !errors.Is(err, RuntimeSchemaUpgradeRequired), err
 		}
 	}

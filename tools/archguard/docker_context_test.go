@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,12 +13,25 @@ import (
 	"github.com/moby/patternmatcher/ignorefile"
 )
 
+func backendBuildEntries(b serviceBoundaries) []string {
+	// backend.Dockerfile defaults to server. Both gateways use gateway.Dockerfile.
+	entries := []string{"./cmd/server"}
+	for _, service := range b.Services {
+		if service.Status == "deployed" {
+			entries = append(entries, "./"+service.Entry)
+		}
+	}
+	slices.Sort(entries)
+	return entries
+}
+
 func TestBackendBuildContextEmbeds(t *testing.T) {
 	root := filepath.Join("..", "..")
-	// backend.Dockerfile defaults to server. Compose builds these five
-	// additional ASTER_COMMAND values; both gateways use gateway.Dockerfile.
-	module, packages, err := listPackagesFor(t.Context(), root, serviceTarget,
-		"./cmd/server", "./cmd/identity", "./cmd/project", "./cmd/workitem", "./cmd/planning", "./cmd/insights")
+	b, err := readServiceBoundaries(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	module, packages, err := listPackagesFor(t.Context(), root, serviceTarget, backendBuildEntries(b)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +69,11 @@ func TestBackendBuildContextDependencyUnion(t *testing.T) {
 	writePackageFixture(t, root, "shared/shared_test.go", "package shared\n"+embedded)
 	writePackageFixture(t, root, "shared/data.txt", "test only")
 
-	module, packages, err := listPackagesFor(t.Context(), root, serviceTarget, "./cmd/server", "./cmd/project")
+	b := serviceBoundaries{Services: map[string]serviceEntry{
+		"project":      {Status: "deployed", Entry: "cmd/project"},
+		"notification": {Status: "planned", SplitFrom: "project"},
+	}}
+	module, packages, err := listPackagesFor(t.Context(), root, serviceTarget, backendBuildEntries(b)...)
 	if err != nil {
 		t.Fatal(err)
 	}

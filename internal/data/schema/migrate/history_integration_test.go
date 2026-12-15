@@ -35,6 +35,9 @@ func TestRejectHistoryOnPostgres(t *testing.T) {
 	}
 }
 
+// Use template-filecopy or template-wal, or run packages serially (-p=1)
+// in schema mode. Other schemas in the same database share advisory lock
+// 49464612282 and can interfere with this test's 50 ms lock timeout.
 func TestExecutorLockAndSessionOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	trace := new(pgfixture.QueryTrace)

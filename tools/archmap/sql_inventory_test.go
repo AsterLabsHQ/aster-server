@@ -20,6 +20,10 @@ func writeMigrationFixture(t *testing.T, root, path, source string) {
 	}
 }
 
+func checkMigrationSQL(source string) error {
+	return checkMigrationFile(ActiveSchemaPath+"/migrations/0003_test.sql", source)
+}
+
 func TestMigrationChainsAreContiguousPerDatabase(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -62,7 +66,15 @@ const ledger = "CREATE TABLE IF NOT EXISTS schema_migrations (version bigint PRI
 func record() { exec("INSERT INTO schema_migrations (version) VALUES (1)") }
 `)
 	const path = ActiveSchemaPath + "/migrations/0002_view.sql"
-	writeMigrationFixture(t, root, path, "-- expand\nCREATE VIEW migration_check AS SELECT id FROM tenants;")
+	writeMigrationFixture(t, root, path, `-- expand
+CREATE VIEW migration_check AS SELECT id FROM tenants;
+CREATE OR REPLACE FUNCTION project_scope_is_active() RETURNS void AS $setup$
+BEGIN
+	REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC;
+	CREATE TRIGGER t AFTER UPDATE ON tenants EXECUTE FUNCTION f();
+	PERFORM 1 FROM tenants;
+END
+$setup$ LANGUAGE plpgsql;`)
 	inventory, err := InspectServiceSQLInventory(root)
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +83,17 @@ func record() { exec("INSERT INTO schema_migrations (version) VALUES (1)") }
 		return v.Name == "migration_check" && v.Source == path+":2" && slices.Equal(v.Reads, []string{"tenants"})
 	}) {
 		t.Fatal("missing incremental view or wrong source")
+	}
+	index := slices.IndexFunc(inventory.Functions, func(fn SQLFunction) bool {
+		return fn.Signature == "project_scope_is_active()"
+	})
+	if inventory.Counts.Functions != 63 || index < 0 {
+		t.Fatalf("missing incremental function in %d functions", inventory.Counts.Functions)
+	}
+	fn := inventory.Functions[index]
+	if fn.Source != path+":3" || fn.Language != "plpgsql" || fn.Owner != "authz" ||
+		fn.DefinitionSHA256 == "" || !slices.Equal(fn.Reads, []string{"tenants"}) || len(fn.Dynamic) != 0 {
+		t.Fatalf("unexpected incremental function: %+v", fn)
 	}
 	if inventory.Ledger.Source != ActiveSchemaPath+"/migrate/ledger.go:2" || len(inventory.WritePaths) != 1 ||
 		inventory.WritePaths[0].Entry != "migrate" || inventory.WritePaths[0].Function != "record" ||
@@ -312,7 +335,11 @@ func TestMigrationLedgerWritesAndProcedures(t *testing.T) {
 		"SELECT 'DELETE FROM schema_migrations'; -- TRUNCATE schema_migrations",
 		"DO $$ BEGIN RAISE NOTICE 'EXECUTE schema_migrations'; END $$;",
 		"DO $$ BEGIN REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC; GRANT EXECUTE ON FUNCTION f() TO app; END $$;",
-		"DO LANGUAGE plpgsql 'BEGIN CREATE TRIGGER stamp AFTER UPDATE ON t EXECUTE FUNCTION touch(); END';",
+		"DO LANGUAGE plpgsql $body$ BEGIN CREATE TRIGGER stamp AFTER UPDATE ON t EXECUTE FUNCTION touch(); END $body$;",
+		"INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING;",
+		"SELECT 1 AS do;",
+		"CREATE RULE ignore_update AS ON UPDATE TO t DO INSTEAD NOTHING;",
+		"DO $$ BEGIN INSERT INTO t VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 1; END $$;",
 		"CREATE PROCEDURE p() LANGUAGE plpgsql AS $$ BEGIN CREATE OR REPLACE TRIGGER t AFTER UPDATE ON a EXECUTE PROCEDURE f(); END $$;",
 		"DO $$ BEGIN RAISE NOTICE 'ordinary '\n'literal'; END $$;",
 		"CREATE TRIGGER stamp AFTER UPDATE ON t FOR EACH ROW EXECUTE FUNCTION touch();",
@@ -323,19 +350,81 @@ func TestMigrationLedgerWritesAndProcedures(t *testing.T) {
 	}
 }
 
+func TestMigrationRequiresDollarQuotedBodies(t *testing.T) {
+	const hint = "use dollar quoting for procedure bodies"
+	for _, body := range []string{
+		"'BEGIN NULL; END'",
+		`E'BEGIN\nREVOKE EXECUTE ON FUNCTION f() FROM PUBLIC; END;'`,
+		`U&'BEGIN NULL; END'`,
+		"'BEGIN '\n'NULL; END'",
+	} {
+		for _, prefix := range []string{
+			"DO ", "DO LANGUAGE plpgsql ",
+			"CREATE OR REPLACE PROCEDURE p() LANGUAGE plpgsql AS ",
+			"CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS ",
+		} {
+			sql := prefix + body + ";"
+			if err := checkMigrationSQL(sql); err == nil || !strings.Contains(err.Error(), hint) {
+				t.Errorf("%s: want %q, got %v", sql, hint, err)
+			}
+		}
+	}
+	for _, sql := range []string{
+		"DO $$ BEGIN DO 'BEGIN NULL; END'; END $$;",
+		"DO $$ BEGIN CREATE FUNCTION f() RETURNS int AS 'SELECT 1' LANGUAGE sql; END $$;",
+		"CREATE FUNCTION f() RETURNS int LANGUAGE sql RETURN 1;",
+		"CREATE PROCEDURE p() LANGUAGE sql BEGIN ATOMIC SELECT 1; END;",
+		"CREATE FUNCTION f() RETURNS int AS $$obj$$, 'symbol' LANGUAGE c;",
+	} {
+		if err := checkMigrationSQL(sql); err == nil || !strings.Contains(err.Error(), hint) {
+			t.Errorf("%s: want %q, got %v", sql, hint, err)
+		}
+	}
+}
+
+func TestMigrationBaselineBodyException(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("../..", ActiveBaselineSQL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const prefix = "CREATE FUNCTION automation_extract_node_plan_dates("
+	_, rest, found := strings.Cut(string(raw), prefix)
+	body, _, end := strings.Cut(rest, "END;")
+	if !found || !end {
+		t.Fatal("missing frozen BEGIN ATOMIC function")
+	}
+	definition := prefix + body + "END;"
+	if err := checkMigrationFile(ActiveBaselineSQL, definition); err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range []error{
+		checkMigrationSQL(definition),
+		checkMigrationFile(ActiveBaselineSQL, strings.Replace(definition, "STABLE", "VOLATILE", 1)),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "use dollar quoting for procedure bodies") {
+			t.Errorf("expected a dollar quoting error for copied or edited baseline function, got %v", err)
+		}
+	}
+}
+
 func TestFunctionInventoryRecognizesStaticExecute(t *testing.T) {
 	tokens, err := tokenizeSQL(`CREATE FUNCTION setup() RETURNS void LANGUAGE plpgsql AS $$
 	BEGIN
 		REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC;
+		REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION f() FROM users;
 		CREATE TRIGGER t AFTER UPDATE ON a EXECUTE FUNCTION f();
+		PERFORM 1 FROM tenants;
 	END $$;`, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	definition := sqlDefinition{name: "setup", tokens: tokens, start: 3}
-	routine, err := inspectSQLFunction(definition, "platform", nil, nil, sqlReads)
+	routine, err := inspectSQLFunction(definition, "platform", nil, nil, serviceSQLReads)
 	if err != nil || len(routine.Dynamic) != 0 {
 		t.Fatalf("static trigger or privilege classified as dynamic SQL: %+v, %v", routine.Dynamic, err)
+	}
+	if !slices.Equal(routine.Reads, []string{"tenants"}) {
+		t.Fatalf("expected only the query after REVOKE to read a table, got %v", routine.Reads)
 	}
 }
 
