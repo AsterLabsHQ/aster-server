@@ -359,19 +359,6 @@ func (p *Provider) RegisterDBStats(conn *sql.DB, poolName string) (metric.Regist
 	return reg, nil
 }
 
-// RegisterEventBacklogObserver reports relay and inbox backlog from a read-only probe.
-func (p *Provider) RegisterEventBacklogObserver(probe EventBacklogProbe) (metric.Registration, error) {
-	if p == nil || !p.metricsEnabled {
-		return nil, nil
-	}
-	reg, err := registerEventBacklogObserver(p.MeterProvider(), probe, p.backlogDatabase)
-	if err != nil || reg == nil {
-		return reg, err
-	}
-	p.trackRegistration(reg)
-	return reg, nil
-}
-
 func (p *Provider) trackRegistration(reg metric.Registration) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

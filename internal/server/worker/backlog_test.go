@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -107,6 +108,10 @@ func backlogReader(t *testing.T) (*telemetry.Provider, *sdkmetric.ManualReader) 
 }
 
 func TestBacklogHandoffLifecycle(t *testing.T) {
+	synctest.Test(t, testBacklogHandoffLifecycle)
+}
+
+func testBacklogHandoffLifecycle(t *testing.T) {
 	const queue = "workflow_upgrade"
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -162,6 +167,7 @@ func TestBacklogHandoffLifecycle(t *testing.T) {
 		}}
 		var pause func()
 		var stop func() error
+		var startDone chan error
 		if role == conf.RoleProject {
 			state := lifecycle.New(0)
 			t.Cleanup(state.Cancel)
@@ -169,10 +175,10 @@ func TestBacklogHandoffLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			done := make(chan error, 1)
-			go func() { done <- srv.Start(ctx) }()
+			startDone = make(chan error, 1)
+			go func() { startDone <- srv.Start(ctx) }()
 			pause = srv.PauseAdmission
-			stop = func() error { return errors.Join(srv.Stop(ctx), <-done) }
+			stop = func() error { return srv.Stop(ctx) }
 		} else {
 			if err := RegisterLegacyBacklog(cfg, tel, query); err != nil {
 				t.Fatal(err)
@@ -193,10 +199,25 @@ func TestBacklogHandoffLifecycle(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatalf("%s did not stop admission", role)
 		}
+		// Observe Stop itself before joining Start, which could mask an
+		// early return. The attempt stays blocked until release is closed.
+		stopped := make(chan error, 1)
+		go func() { stopped <- stop() }()
+		synctest.Wait()
+		select {
+		case err := <-stopped:
+			t.Fatalf("%s Stop returned before drain: %v", role, err)
+		default:
+		}
 		check(1, role)
 		close(release)
-		if err := stop(); err != nil {
+		if err := <-stopped; err != nil {
 			t.Fatal(err)
+		}
+		if startDone != nil {
+			if err := <-startDone; err != nil {
+				t.Fatal(err)
+			}
 		}
 		check(0, role)
 		if err := tel.Shutdown(ctx); err != nil {

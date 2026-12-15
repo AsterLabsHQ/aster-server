@@ -68,8 +68,11 @@ Webhook 和通知渠道以持久化的上次认领时间轮转租户及端点。
 ### 自动化告警切换
 
 1. 保留旧版 `ones relay-events` 的 `queue="outbox"` 观测源、看板和告警。它统计每条规则匹配的全部未处理事件。发件归档与中继入队同事务，没有第三条待发队列。
-2. 在同库并行运行[新版只读探针](../../internal/data/query/backlog/worker.go)，只查 `automation_event`，不启动第二个执行循环。将验证样本送到独立看板，排除在生产汇总和告警之外。对照 `ones.worker.backlog.count{queue="automation_event",outcome="queued"}` 和 `ones.worker.backlog.oldest_due_age_seconds{queue="automation_event"}`，验证一条启用规则积压十个事件只计一个队头。分别检查退避和阻塞期间游标未推进时，年龄是否持续从队头的 `occurred_at` 算起。旧版 Worker 在退避时推迟计龄、阻塞时不计龄，生产指标要等新采集端上线才会持续计龄。
-3. 按队头数和最老队头年龄校准阈值，确认两种场景后升级 `run-automation`。核对生产样本，切换告警并标注切换时间，再停用验证探针、撤下旧面板和告警、升级 `relay-events`。新版本不再发送 `outbox`，不要对缺失值补零。
+2. 原位升级唯一的自动化 Worker。先让旧版 `ones run-automation` 停止认领并排空任务，再启动新版。保持 `automation_event` 启用，由新版 Worker 执行并采集。此时仍运行旧版中继。
+3. 观察 `ones.worker.backlog.count{queue="automation_event",outcome="queued"}` 和 `ones.worker.backlog.oldest_due_age_seconds{queue="automation_event"}`。一条启用规则积压十个事件只计一个队头。分别核对退避、阻塞时游标未推进，年龄仍从队头的 `occurred_at` 持续增长，再按队头数和最老年龄校准阈值。
+4. 确认新样本及[缺样告警](#缺样告警与无标签回退)生效后，切换看板和告警，记录切换时间。撤下旧告警后才能升级 `relay-events`，新版中继不再发送 `outbox`。
+
+回退时按相反顺序操作。若中继已升级，先按下文切回兼容规则，再停新中继并恢复旧版。确认 `outbox` 有新样本，恢复旧阈值、看板和告警后再撤下队头告警。最后排空并回退唯一的自动化 Worker。旧版在退避时推迟计龄、阻塞时不计龄，不能沿用新版阈值。
 
 升级后，如需巡检旧口径总量，可在共享库按需执行以下只读 SQL。它沿用旧版的规则版本、事件来源及导入过滤条件，同一事件匹配多条规则时分别计数。`inspect-event-pipeline` 只核对中继积压。
 
@@ -115,7 +118,35 @@ max by (env, queue, tenant_slot) (max by (env, backlog_database, queue, tenant_s
 max by (env, backlog_database, queue) (ones_event_backlog_count{queue="inbox_quarantine",backlog_database!=""}) > 0
 ```
 
-例如交接 `workflow_upgrade` 时，回看窗口里同库的 `ones` 留有 5 条、80 秒，`ones-project` 新报 4 条、90 秒。去重后为 5 条、90 秒，旧样本退出窗口后只剩新值。若另一库报 2 条、55 秒，重叠期全局为 7 条、90 秒。回退时沿用同一库名。
+例如交接 `workflow_upgrade` 时，回看窗口里同库的 `ones` 留有 5 条、80 秒，`ones-project` 新报 4 条、90 秒。去重后为 5 条、90 秒，旧样本退出窗口后只剩新值。若另一库报 2 条、55 秒，重叠期全局为 7 条、90 秒。回退到带标签的版本时沿用同一库名。
+
+### 缺样告警与无标签回退
+
+从部署清单列出每个环境的预期库和启用队列，为每个组合生成一条规则。不要从当前样本反推清单，否则整库消失时也会丢掉检查项。下例用 [`absent_over_time`](https://prometheus.io/docs/prometheus/latest/querying/functions/#absent_over_time) 检查生产共享库的流程升级队列。窗口应覆盖多个采集周期。事件队列换用 `ones_event_backlog_count` 并去掉 `outcome`。
+
+```yaml
+groups:
+  - name: backlog
+    rules:
+      - alert: BacklogSampleMissing
+        expr: absent_over_time(ones_worker_backlog_count{env="prod",backlog_database="shared",queue="workflow_upgrade",outcome="queued"}[5m])
+```
+
+交接空窗超过窗口即告警，即使其他库仍有样本。缺样期间将跨库总量标记为不完整，暂停据此解除积压告警或缩容，不能补零。
+
+回退到无库标签的旧镜像时，**先切规则，再回退镜像**。
+
+1. 为目标库恢复单库告警、缺样检查与扩缩容规则。过渡期同时接受该库的带标签样本和指定来源的无标签样本，按队列取最大值，保留原有的 `outcome` 和 `tenant_slot` 维度。仅当来源唯一对应此库时才可用 `job` 区分，否则先在采集端补固定库标签。其他库保持原规则。
+2. 确认兼容规则收到当前样本后，停用该组合的纯库标签规则，暂停依赖它的跨库汇总告警，再按[队列交接](../services.md#队列交接)回退镜像。核对旧端新样本的时间戳和队列名，自动化按[告警切换](#自动化告警切换)恢复 `outbox`。
+3. 重新升级时先确认每个预期组合都有带库标签的新样本，再恢复按库缺样检查及跨库规则，最后撤下兼容规则。
+
+例如，生产环境的旧 `job="ones"` 只连接共享库时，过渡期仅在新旧两端都缺样时告警。
+
+```promql
+absent_over_time(ones_worker_backlog_count{env="prod",backlog_database="shared",queue="workflow_upgrade",outcome="queued"}[5m])
+and on (env, queue, outcome)
+absent_over_time(ones_worker_backlog_count{env="prod",job="ones",backlog_database="",queue="workflow_upgrade",outcome="queued"}[5m])
+```
 
 ### 按租户观察队列
 

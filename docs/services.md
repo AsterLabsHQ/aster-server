@@ -81,18 +81,26 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 五个共享库服务的 Worker 当前均为空，全部队列仍由旧 `ones` 处理。旧中继和[事件积压采集](arch/background-jobs.md#积压采集与告警)留在 `ones relay-events`，五服务不接管旧中继更新权限。
 
-交接前先在旧进程和目标 Worker 核对 [`backlog_database` 与聚合规则](arch/background-jobs.md#同库去重与跨库汇总)。同库使用相同的 `ONES_OTEL_BACKLOG_DATABASE`，默认均为 `shared`。新旧 `job` 不同也按库去重，回退时保持原值。交接期间仍须保证执行和采集各有唯一归属。
+交接前先在旧进程和目标 Worker 核对 [`backlog_database` 与聚合规则](arch/background-jobs.md#同库去重与跨库汇总)。同库使用相同的 `ONES_OTEL_BACKLOG_DATABASE`，默认均为 `shared`。新旧 `job` 不同也按库去重。按部署清单为每个预期库和启用队列配置[缺样告警](arch/background-jobs.md#缺样告警与无标签回退)。任一组合缺样时，跨库总量不完整，不能据此解除告警或缩容。交接期间仍须保证执行和采集各有唯一归属。
 
-1. 按[边界清单](arch/service-boundaries.yaml)核对调度方和任务类型。受共享装配影响的服务先完成 B1b 拆分。完成下列适配器改造后，为目标 Worker 登记任务和积压查询。[全量入口 `backlog.Observe`](../internal/data/query/backlog/worker.go) 仅供旧 `ones` 使用。独立服务给 [`queues.Observe`](../internal/data/query/backlog/queues/snapshot.go) 只传[本服务的读取函数](../internal/data/query/backlog/queues/readers.go)，例如项目服务传 `queues.Project`。通过 `cmd/archmap` 复核最小读写权限，按角色原子切换授权，验证认领、续租、结算和只读采集。
+1. 按[边界清单](arch/service-boundaries.yaml)核对调度方和任务类型。受共享装配影响的服务先完成 B1b 拆分。完成下列适配器改造后，为目标 Worker 登记任务和积压查询。全量入口 `backlog.Observe` 仅供旧 `ones` 使用。独立服务给 `queues.Observe` 只传本服务的读取函数，例如项目服务传 `queues.Project`。通过 `cmd/archmap` 复核最小读写权限，按角色原子切换授权，验证认领、续租、结算和只读采集。
 2. 在所有旧副本设置 `ONES_WORKER_DISABLED_QUEUES=record_import,workflow_upgrade` 并重启，内联部署包括 `ones serve`。确认旧任务停止认领、在途任务排空，对应查询及全库和租户样本均已停止，再启新进程。
 3. 分别启动 `workitem worker --only=record_import` 和 `project worker --only=workflow_upgrade`，核对新服务的积压与执行指标。以上仅示例交接后的命令。启动时先校验全部已装配队列，未知、重复或归属其他服务的队列均会导致启动失败。默认运行全部已注册队列，`--only` 优先于 `ONES_WORKER_QUEUES`，选择未注册的队列也会导致启动失败。
-4. 回退时先停新 Worker，确认任务排空、采集停止和旧账号权限可用，逐队列从禁用列表移除并重启旧进程。
+4. 回退到带库标签的版本时保持原别名。若旧镜像无库标签，先恢复能覆盖目标库新旧样本的单库告警、缺样和扩缩容规则，确认生效后暂停受影响的跨库告警，再回退镜像。先停新 Worker，确认任务排空、采集停止和旧账号权限可用，逐队列从禁用列表移除并重启旧进程。核对旧端新样本，自动化另按[告警切换顺序](arch/background-jobs.md#自动化告警切换)操作。
 
 新 Worker 默认最多打开 8 个数据库连接、保留 4 个空闲连接，可通过 `ONES_DB_MAX_OPEN_CONNS` 和 `ONES_DB_MAX_IDLE_CONNS` 调整。以下适配器交接前必须完成改造并验证排空行为。
 
 - `eventbus.RunRelay` 须分离领取与在途上下文，停领后继续完成发布和确认。
 - `media_cleanup` 须在批次内每次独立领取前检查停领状态，排空后不再领取后到任务。
 - `file_verify` 须分开任务外层上限和停机结算基准，避免把 168 小时上传期限用作停机等待时间。
+
+### 自动化迁入 project 前的验收条件
+
+`backlog.Automation` 暂只供旧 `ones run-automation` 使用。六条队列仍归 `automation`，调度候选还会读取开放平台授权和工作项记录，详见[跨服务读表清单](arch/service-coupling.yaml)。迁入 `project` 前须逐项验收。
+
+1. 明确六条队列的调度归属与授权，更新边界清单。将跨域读取改为由所属服务提供数据，核对项目服务角色的最小权限。
+2. 从实际装配的 Worker 验证读取函数及完整仓内依赖，断言 SQL 只读且可达表集精确等于核准的本域表与共享基础设施表，禁用队列不再查询其专属表。
+3. 用目标角色验证六队列全开时的查询次数和代表性数据量下的两秒采集预算，核对退避、阻塞计龄，演练双向停领、排空、停采、接管及缺样告警。
 
 ## 路由与凭据
 

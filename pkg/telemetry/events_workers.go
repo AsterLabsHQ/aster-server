@@ -38,19 +38,15 @@ type EventBacklogSnapshot struct {
 // EventBacklogProbe reads a single database's event backlog without claiming work.
 type EventBacklogProbe func(ctx context.Context) (EventBacklogSnapshot, error)
 
-// RegisterEventBacklogObserver reports counts and oldest ages for both event queues.
-func RegisterEventBacklogObserver(mp metric.MeterProvider, probe EventBacklogProbe) (metric.Registration, error) {
-	return registerEventBacklogObserver(mp, probe, attribute.String(AttrBacklogDatabase, defaultBacklogDatabase))
-}
-
-func registerEventBacklogObserver(mp metric.MeterProvider, probe EventBacklogProbe, database attribute.KeyValue) (metric.Registration, error) {
+// RegisterEventBacklogObserver reports relay and inbox backlog using the provider's database label.
+func (p *Provider) RegisterEventBacklogObserver(probe EventBacklogProbe) (metric.Registration, error) {
+	if !p.MetricsEnabled() {
+		return nil, nil
+	}
 	if probe == nil {
 		return nil, errors.New("telemetry: nil EventBacklogProbe")
 	}
-	if mp == nil {
-		mp = otel.GetMeterProvider()
-	}
-	meter := mp.Meter(eventInstrumentationScope)
+	meter := p.MeterProvider().Meter(eventInstrumentationScope)
 
 	countGauge, err := meter.Int64ObservableGauge(
 		"ones.event.backlog.count",
@@ -69,10 +65,10 @@ func registerEventBacklogObserver(mp metric.MeterProvider, probe EventBacklogPro
 		return nil, err
 	}
 
-	relayOpt := metric.WithAttributes(database, attribute.String(AttrQueue, "relay"))
-	inboxOpt := metric.WithAttributes(database, attribute.String(AttrQueue, "inbox_quarantine"))
+	relayOpt := metric.WithAttributes(p.backlogDatabase, attribute.String(AttrQueue, "relay"))
+	inboxOpt := metric.WithAttributes(p.backlogDatabase, attribute.String(AttrQueue, "inbox_quarantine"))
 
-	return meter.RegisterCallback(
+	reg, err := meter.RegisterCallback(
 		func(ctx context.Context, observer metric.Observer) error {
 			probeCtx, cancel := context.WithTimeout(ctx, backlogProbeTimeout)
 			defer cancel()
@@ -89,6 +85,10 @@ func registerEventBacklogObserver(mp metric.MeterProvider, probe EventBacklogPro
 		},
 		countGauge, ageGauge,
 	)
+	if err == nil && reg != nil {
+		p.trackRegistration(reg)
+	}
+	return reg, err
 }
 
 // WorkerInstruments records low-cardinality worker metrics and spans.

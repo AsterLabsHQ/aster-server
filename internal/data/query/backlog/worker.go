@@ -21,6 +21,8 @@ func Observe(ctx context.Context, db *sql.DB, names, tenants []string) ([]teleme
 		queues.Asset, queues.Notification, queues.OpenPlatform, Automation)
 }
 
+// Automation is restricted to the legacy ones entry point while scheduled
+// candidates still require tables outside the project service.
 func Automation(ctx context.Context, s *queues.Snapshot) error {
 	if names := s.Take("automation_event"); len(names) > 0 {
 		if err := s.Collect(s.Tx.QueryContext(ctx, queues.JobInputsSQL+automation.EventBacklogSQL+queues.JobTotalsSQL, s.At, s.Tenants, names)); err != nil {

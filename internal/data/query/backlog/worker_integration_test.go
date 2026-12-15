@@ -98,6 +98,7 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 	}
 	var samples map[key]telemetry.WorkerBacklogSample
 	var elapsed float64
+	const elapsedSQL = "SELECT extract(epoch FROM statement_timestamp()-$1::timestamptz)::double precision"
 	readQueues := func(names []string, tenants ...string) {
 		t.Helper()
 		began := time.Now()
@@ -106,7 +107,7 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.QueryRowContext(ctx, "SELECT extract(epoch FROM statement_timestamp()-$1::timestamptz)::double precision", start).Scan(&elapsed); err != nil {
+		if err := db.QueryRowContext(ctx, elapsedSQL, start).Scan(&elapsed); err != nil {
 			t.Fatal(err)
 		}
 		samples = map[key]telemetry.WorkerBacklogSample{}
@@ -119,7 +120,7 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 		}
 	}
 	read := func(tenants ...string) { t.Helper(); readQueues(allQueues, tenants...) }
-	readSchedules := func(names []string, wantReads int, excluded ...string) {
+	readAutomation := func(names []string, wantReads int, excluded ...string) {
 		t.Helper()
 		statements, err := trace.Capture(func() error {
 			readQueues(names, "worker-b", "demo")
@@ -135,12 +136,13 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 					t.Fatalf("unexpected query on %s for %v", table, names)
 				}
 			}
-			if strings.HasPrefix(stmt.SQL, "SELECT DISTINCT queue") {
+			query := strings.ToUpper(strings.TrimSpace(stmt.SQL))
+			if strings.HasPrefix(query, "SELECT DISTINCT QUEUE") {
 				probes++
 			}
 			// Count the database clock, probe and aggregate queries. Exclude
 			// transaction control and the test's separate elapsed-time bound.
-			if strings.HasPrefix(stmt.SQL, "WITH ") || strings.HasPrefix(stmt.SQL, "SELECT ") && !strings.HasPrefix(stmt.SQL, "SELECT extract(epoch") {
+			if !strings.HasPrefix(query, "BEGIN") && query != "ROLLBACK" && query != "COMMIT" && stmt.SQL != elapsedSQL {
 				reads++
 			}
 		}
@@ -164,7 +166,7 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 	}
 
 	scheduled := []string{"automation_deadline", "automation_recurring_deadline", "automation_dwell", "automation_metric_digest", "automation_collection"}
-	readSchedules(scheduled, 3, "automation_deadline_occurrences", "automation_dwell_occurrences", "automation_deadline_series")
+	readAutomation(scheduled, 3, "automation_deadline_occurrences", "automation_dwell_occurrences", "automation_deadline_series")
 	for _, name := range scheduled {
 		check(0, name, "queued", 0, 0)
 	}
@@ -344,7 +346,7 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 			'{"eventType":"automation.collection_scheduled","collection":{}}','[]','{}',0,'producer',1)`, schema.DemoProjectID)
 	exec(`INSERT INTO automation_collection_batches(tenant_id,project_id,rule_id,generation,rule_revision,occurrence_date,scheduled_for,enrollment_cutoff)
 		VALUES ('demo',$1,'batch',1,1,current_date,$2::timestamptz-interval '1 minute',1)`, schema.DemoProjectID, start)
-	readSchedules(scheduled, 4, "automation_deadline_occurrences", "automation_dwell_occurrences", "automation_deadline_series")
+	readAutomation(scheduled, 4, "automation_deadline_occurrences", "automation_dwell_occurrences", "automation_deadline_series")
 	check(2, "automation_collection", "queued", 1, 60)
 	// Plan each scheduled query independently. Without a project grant these
 	// rules have no candidates, while the running collection still needs work.
@@ -379,12 +381,16 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 		OVERRIDING SYSTEM VALUE VALUES ('demo','worker-install-demo',$1,'editor',1)`, schema.DemoProjectID)
 	exec(`UPDATE records SET planned_due_date=($1::timestamptz AT TIME ZONE 'UTC')::date,
 		status_entered_at=$1::timestamptz-interval '1 minute' WHERE tenant_id='demo' AND type_id='shot' AND status='todo'`, due)
-	readSchedules(scheduled, 7)
+	readAutomation(scheduled, 7)
+	// All six queues have work. One clock, one event query, one shared
+	// probe and five schedule queries cover every tenant in the snapshot.
+	readAutomation(append(scheduled, "automation_event"), 8)
+	check(0, "automation_event", "queued", 3, 20)
 	check(2, "automation_collection", "queued", 1, 60)
 	for _, name := range scheduled[:4] {
 		check(2, name, "queued", 1, start.Sub(due).Seconds())
 	}
-	readSchedules([]string{"automation_deadline", "automation_dwell"}, 4,
+	readAutomation([]string{"automation_deadline", "automation_dwell"}, 4,
 		"automation_collection_batches", "automation_deadline_series", "event_relay_queue")
 	check(2, "automation_deadline", "queued", 1, start.Sub(due).Seconds())
 	check(2, "automation_dwell", "queued", 1, start.Sub(due).Seconds())
