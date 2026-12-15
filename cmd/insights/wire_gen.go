@@ -9,7 +9,6 @@ package main
 import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
-	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/events"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/metrics"
@@ -18,7 +17,6 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/views"
 	search2 "github.com/AsterLabsHQ/aster-server/internal/data/search"
-	"github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/go-kratos/kratos/v3"
@@ -39,10 +37,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
 	viewsService := views.NewService(txManager)
-	bindingCollaborators := _wireBindingCollaboratorsValue
-	crossspaceService := events.NewCrossSpaceService(txManager, bindingCollaborators)
-	hooks := events.NewEventHooks(crossspaceService)
-	service2 := insights.NewViewsRepo(txManager, hooks)
+	service2 := insights.NewViewsRepo(txManager)
 	scheduleService := schedule.NewService(txManager)
 	searchService := search.NewService(txManager)
 	service3 := search2.NewService(txManager)
@@ -86,7 +81,3 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 	}, nil
 }
-
-var (
-	_wireBindingCollaboratorsValue = crossspace.BindingCollaborators{}
-)

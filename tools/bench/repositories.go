@@ -23,18 +23,18 @@ func benchmarkCrossSpace(db *sql.DB) *crossspace.Service {
 }
 
 func benchmarkWorkItems(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks) *workitemdata.Service {
-	return pipeline.NewWorkItemService(tx, crossSpace, nil, workitembiz.NewCreationUsecase(), review.Writer(), nil)
+	return pipeline.NewWorkItemService(tx, crossSpace, nil, workitembiz.NewCreationUsecase(), review.Writer(), pipeline.FullPlanningHooks(), nil)
 }
 
 func benchmarkPlanning(tx *platformdb.TxManager, authorize planning.PlatformCalendarAuthorization) *planning.Service {
 	crossSpaceHooks := benchmarkCrossSpace(tx.DB()).Hooks()
 	svc := scheduling.NewPlanningService(tx, authorize, crossSpaceHooks)
-	pipeline.NewWorkItemService(tx, crossSpaceHooks, svc, workitembiz.NewCreationUsecase(), review.Writer(), nil)
+	pipeline.NewWorkItemService(tx, crossSpaceHooks, svc, workitembiz.NewCreationUsecase(), review.Writer(), pipeline.FullPlanningHooks(), nil)
 	return svc
 }
 
 func benchmarkDefinition(tx *platformdb.TxManager, identities definition.SpacePermissionGroupMutations, hooks crossspacetx.Hooks) *definition.Service {
-	return projectproviders.NewDefinitionRepo(tx, identities, hooks, benchmarkWorkItems(tx, hooks), membership.NewProjectMemberCleanup(hooks))
+	return projectproviders.NewDefinitionRepo(tx, identities, hooks, benchmarkWorkItems(tx, hooks), projectproviders.NewProjectMemberCleanup(hooks, membership.NewDeactivationCleanup()))
 }
 
 func benchmarkAutomation(db *sql.DB) *automation.Service {

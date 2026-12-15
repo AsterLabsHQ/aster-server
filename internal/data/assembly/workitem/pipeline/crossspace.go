@@ -30,7 +30,7 @@ import (
 func NewCrossSpaceRepo(tx *platformdb.TxManager, creation *workitembiz.CreationUsecase) *crossspace.Service {
 	hooks := crossspacetx.Hooks{}
 	reviews := review.Writer()
-	workItems := NewWorkItemService(tx, hooks, nil, creation, reviews, nil)
+	workItems := NewWorkItemService(tx, hooks, nil, creation, reviews, FullPlanningHooks(), nil)
 	notifications := notification.Writer()
 	searches := searchdata.Writer()
 	flows := definition.RecordFlowWriter()

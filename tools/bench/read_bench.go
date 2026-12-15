@@ -284,7 +284,7 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 
 	tx := platformdb.NewTxManager(db)
 	hooks := benchmarkCrossSpace(db).Hooks()
-	identityService := membership.NewIdentityRepo(tx, membership.NewProjectMemberCleanup(hooks))
+	identityService := membership.NewIdentityRepo(tx, membership.NewDeactivationCleanup())
 	viewsSvc := queryviews.NewService(tx)
 	scheduleSvc := queryschedule.NewService(tx)
 	panoramaSvc := querypanorama.NewService(tx)

@@ -40,9 +40,21 @@ func newEmbeddedPlanningService(tx *platformdb.TxManager, crossSpace crossspacet
 	)
 }
 
+// PlanningHooksBuilder binds the selected callbacks to the same planning
+// instance that receives this pipeline's writer.
+type PlanningHooksBuilder func(*planningdata.Service) workitemtx.PlanningHooks
+
+func ProjectPlanningHooks() PlanningHooksBuilder {
+	return (*planningdata.Service).WorkItemPlanningHooks
+}
+
+func FullPlanningHooks() PlanningHooksBuilder {
+	return (*planningdata.Service).RecordCreationPlanningHooks
+}
+
 // NewWorkItemService binds the record pipeline and its planning callbacks in both directions.
 func NewWorkItemService(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks, planningSvc *planningdata.Service,
-	creation *workitembiz.CreationUsecase, reviews reviewtx.Writer, opts []workitemdata.Option,
+	creation *workitembiz.CreationUsecase, reviews reviewtx.Writer, buildHooks PlanningHooksBuilder, opts []workitemdata.Option,
 ) *workitemdata.Service {
 	if planningSvc == nil {
 		planningSvc = newEmbeddedPlanningService(tx, crossSpace)
@@ -57,7 +69,7 @@ func NewWorkItemService(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks,
 			QueryDetailTree:                   queryviews.QueryDetailTreeTx,
 			RequireDeliverableLinkPublication: planningSvc.RequireDeliverableLinkPublication,
 		}),
-		workitemdata.WithPlanningHooks(planningSvc.WorkItemPlanningHooks()),
+		workitemdata.WithPlanningHooks(buildHooks(planningSvc)),
 		workitemdata.WithNotificationWriter(notification.NodeConsentWriter()),
 		workitemdata.WithCrossSpaceHooks(crossSpace),
 	}
@@ -75,9 +87,9 @@ func NewNotificationIntentReader() workitemtx.NotificationIntentReader {
 
 func NewWorkItemRepo(tx *platformdb.TxManager, hooks crossspacetx.Hooks,
 	creation *workitembiz.CreationUsecase, reviews reviewtx.Writer, actions workitemtx.NotificationIntentReader,
-	limits filesbiz.Limits, store filestore.Store,
+	limits filesbiz.Limits, store filestore.Store, buildHooks PlanningHooksBuilder,
 ) *workitemdata.Service {
-	return NewWorkItemService(tx, hooks, nil, creation, reviews, []workitemdata.Option{
+	return NewWorkItemService(tx, hooks, nil, creation, reviews, buildHooks, []workitemdata.Option{
 		workitemdata.WithNotificationIntentReader(actions),
 		workitemdata.WithFileStore(store),
 		workitemdata.WithFileLimits(limits),

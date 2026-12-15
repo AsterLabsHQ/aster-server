@@ -23,9 +23,13 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 `internal/data/assembly/<服务>` 按当前承载路由的进程分组。`identity` 绑定身份、智能体和开放平台，`project` 绑定定义、自动化和通知，`workitem` 绑定工作项、评审、跨空间、查询和导入导出，`insights` 绑定视图、搜索和分析查询，`planning` 绑定排期和日历。仅计划入口和 `ones serve` 注入平台日历授权。工作项入口和独立工作进程不注入此回调。`ones serve` 组合这些依赖集，节点完成任务只由内嵌和独立工作进程装配。仅 [CLI 的事件发布和消费入口](../../cmd/internal/cli/wire.go)选用 [`kafkaevents.ProviderSet`](../../internal/data/kafkaevents/providers.go)，独立 HTTP 服务不再通过数据根包引入 Kafka 客户端。修改依赖后执行 `make wire`，将受影响的 `wire_gen.go` 一并纳入版本控制。`make check-wire` 和 `make check-arch` 都会检查生成文件是否与声明一致。
 
-[成员仓储](../../internal/data/assembly/identity/membership/membership.go)按入口选择。身份服务和 `ones serve` 保留租户成员停用回调。分析、计划、工作项、项目和 CLI 的 `wireIdentity` 使用轻量实例。项目成员移除由项目入口单独注入清理命令。
+[成员仓储](../../internal/data/assembly/identity/membership/membership.go)按入口选择。身份服务、`ones serve` 和独立工作进程保留租户成员停用回调。分析、计划、工作项、项目和 CLI 的 `wireIdentity` 使用轻量实例。租户停用只撤销投票、会签并清理角色默认绑定，单独发送会签撤销通知。[项目成员移除](../../internal/data/assembly/project/member_cleanup.go)还要清理指派、角色和节点执行人，保留 agent 运行通知、关注通知和跨空间同步。
 
-身份、分析和计划使用[跨空间事件生产钩子](../../internal/data/assembly/events/crossspace.go)，保留评审门禁、授权快照及同步入队。项目发布配置时另需字段绑定和流程迁移。计划只读取评审门禁。计划草稿移除节点执行人仍由工作项撤销会签并清除载荷（L1 §5 C3）。计划交付物和项目样本没有跨空间字段值或关联视图输入。初始链接和消费任务仅在工作项、工作进程和 `ones serve` 的[完整装配](../../internal/data/assembly/workitem/pipeline)中提供。计划与工作项共用[排期仓储](../../internal/data/assembly/planning/scheduling)。[项目自动化](../../internal/data/assembly/project/automation.go)在 HTTP 入口只允许试算动作，执行规则由工作进程负责。
+撤销节点确认、共享视图、指标和关联视图设置的项目事件只写审计与发件箱。它们均不匹配 [agent 事件](../../internal/biz/projectevents/agent.go)、[关注通知](../../internal/data/workitem/follower_notifications.go)、[提及和评审通知](../../internal/data/workitem/event_notifications.go)、[导入通知](../../internal/data/importexport/event_notifications.go)或[跨空间事件](../../internal/data/crossspace/event_hooks.go)的消费条件。新增事件时应核对这些条件，再选择发布路径。
+
+计划使用[跨空间事件生产钩子](../../internal/data/assembly/events/crossspace.go)，保留评审门禁、授权快照及同步入队。项目发布配置时另需字段绑定和流程迁移。计划草稿移除节点执行人仍由工作项撤销会签并清除载荷（L1 §5 C3）。计划交付物和项目样本没有跨空间字段值或关联视图输入。初始链接和消费任务仅在工作项、工作进程和 `ones serve` 的[完整装配](../../internal/data/assembly/workitem/pipeline)中提供。计划与工作项共用[排期仓储](../../internal/data/assembly/planning/scheduling)。
+
+[项目自动化](../../internal/data/assembly/project/automation.go)在 HTTP 入口只允许试算动作，执行规则由工作进程负责。项目样本直接分阶段创建工作项，自动化试算只校验创建参数，两者均不应用任务模板，项目入口不注入创建用例的模板和待处理日期规则回调。
 
 [投递队列](../../cmd/internal/cli/delivery.go)、[媒体队列](../../cmd/internal/cli/media.go)及[初始化命令](../../cmd/internal/cli/schema_commands.go)由 CLI 独立装配。禁止在 `cmd/internal/cli` 中新增跨服务的业务事务编排。跨域用例和事务协作者由业务层和受门禁检查的装配包维护。[测试夹具](../../test/testworld/datafixture)不进入生产导入图。
 
@@ -144,10 +148,10 @@ B1b 收窄后，`insights` 在 `records` 上只保留读取和行锁。原整表
 | C1、C2、C3 | L1 §5 的成员停用级联、项目定义与工作项的编号、流程和跨空间字段绑定协作、工作项与排期双向写入。F 阶段解除。 |
 | C4 | D1 阶段将附件配额改为预留、确认和释放。 |
 | C5、C6、C7 | E 阶段将自动化和搜索投影、项目事件消费者、视图与通知等改为事件或领域命令。 |
+| C8 | project 在[空间管理事务](../../internal/data/definition/space_user_groups.go)内调用 identity 维护权限组、成员与部门。F 阶段改由身份服务独立执行命令，解除三表写入。 |
 | D5 | F 阶段处理跨空间事件授权捕获与复核，以及跨项目节点启动函数。启动作业同时经计划协作者写入，保留 C3。 |
 | B1b | 装配收窄已完成，例外为零。剩余协作按 L1 §5 的条目跟踪。identity 的 `record_field_clocks` 是 C1 扫描上界，停用只更新 `records.revision`，触发器只监听插入或 `attributes` 更新。扫描按表和操作展开，保留生成授权。 |
 | B2-H | 目前由 identity 承载 agent、openplatform，由 project 承载 automation、notification。拆出入口后移除。 |
-| B2-G | project 的空间权限组命令经 identity 同事务维护组、成员与部门，后续改由身份服务独立执行。 |
 | B2-L1、B2-L2、B2-L3 | 分别跟踪账号、授权与通知状态锁，文件与配额锁，以及项目、记录、团队与跨空间范围锁。用对应服务的校验、预留或版本检查替代后撤权。 |
 
 `ones migrate` 在原迁移锁内更新授权视图和校验视图，保留单一基线账本。[写路径登记](active-write-paths.yaml)另存 `runtime_status.sql` 的 LF 规范化 SHA-256。更新视图后复核并更新该摘要。每个服务账号只比较自身按对象名排序的对象名、权限代码与锁列的 SHA-256。表归属、任务、来源和其他账号的变动不影响该摘要。`aster_runtime` 走独立检查，只要求基线摘要和全量权限匹配，兼容旧状态视图。服务账号读取 `role_grants_checksum`，旧库缺少该列时返回 `RuntimeSchemaBehind`，基线一致时重新执行迁移与授权。基线校验和不同的旧库必须重建。两条路径均检查当前角色、对象、列权限、角色成员关系和账本隔离。缺少或多出权限都会阻止启动。重建与账号回滚步骤见[部署文档](../compose.md#数据库账号与回滚)。

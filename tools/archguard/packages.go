@@ -113,13 +113,12 @@ var dataPeers = map[string][]string{
 	},
 	"assembly/identity": {"agent", "db", "notification", "openplatform", "webhook"},
 	"assembly/identity/membership": {
-		"assembly/events", "db", "definition", "identity", "notification", "planning", "projectevents",
-		"tx/crossspace", "tx/notification", "tx/workitem", "workitem",
+		"db", "definition", "identity", "notification", "planning", "projectevents", "tx/notification", "workitem",
 	},
 	"assembly/insights": {
-		"assembly/events", "db", "definition", "identity", "notification", "planning", "projectevents",
+		"db", "definition", "identity", "planning", "projectevents",
 		"query/metrics", "query/panorama", "query/schedule", "query/search", "query/views", "search",
-		"tx/crossspace", "tx/views", "views", "workitem",
+		"tx/views", "views", "workitem",
 	},
 	"assembly/planning": {"db", "identity", "planning"},
 	"assembly/planning/scheduling": {

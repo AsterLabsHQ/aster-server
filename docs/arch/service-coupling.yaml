@@ -2418,10 +2418,7 @@ binary_dependencies:
     project:
       - internal/data/definition
     workitem:
-      - internal/data/crossspace
-      - internal/data/crossspace/snapshot
       - internal/data/importexport
-      - internal/data/review
       - internal/data/workitem
   cmd/insights:
     agent:
@@ -2441,10 +2438,7 @@ binary_dependencies:
     project:
       - internal/data/definition
     workitem:
-      - internal/data/crossspace
-      - internal/data/crossspace/snapshot
       - internal/data/importexport
-      - internal/data/review
       - internal/data/workitem
   cmd/planning:
     agent:
@@ -2537,10 +2531,10 @@ transaction_collaborators:
       collaborators: [project]
     - function: NewViewsRepo
       owner: insights
-      collaborators: [identity, notification, planning, project, workitem]
+      collaborators: [identity, planning, project, workitem]
     - function: NewViewsService
       owner: insights
-      collaborators: [identity, notification, project, workitem]
+      collaborators: [identity, project, workitem]
     - function: NewChannelConfig
       owner: notification
       collaborators: [identity]

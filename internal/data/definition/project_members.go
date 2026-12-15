@@ -10,15 +10,18 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
-// ProjectMemberWorkItemCleanup cleans up work-item-owned state inside the
-// caller's write transaction when a project member is demoted, removed, or
-// deactivated (until workitem extracts).
+// ProjectMemberDeactivationCleanup leaves the member's assignments intact.
+type ProjectMemberDeactivationCleanup interface {
+	InvalidateMemberNodeVotes(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, memberID string) error
+	ClearProjectRoleDefaultMember(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error
+}
+
+// ProjectMemberWorkItemCleanup also removes assignments on project removal.
 type ProjectMemberWorkItemCleanup interface {
+	ProjectMemberDeactivationCleanup
 	ClearInactiveMemberAssignments(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, memberID string) error
 	ClearMemberRecordRoles(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, memberID string) error
 	ClearMemberNodeAssignees(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, memberID string) error
-	InvalidateMemberNodeVotes(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, memberID string) error
-	ClearProjectRoleDefaultMember(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error
 }
 
 func (s *Service) ProjectMembers(ctx context.Context, actor definitionbiz.Actor, projectID string) ([]definitionbiz.ProjectMember, error) {
@@ -227,7 +230,7 @@ func (s *Service) ApplyProjectMemberDeactivation(ctx context.Context, tx *sql.Tx
 
 // ApplyProjectMemberDeactivation lets identity perform the same cleanup
 // in the caller's transaction without constructing a definition service.
-func ApplyProjectMemberDeactivation(ctx context.Context, tx *sql.Tx, cleanup ProjectMemberWorkItemCleanup, subject authz.Subject, requestID, projectID, memberID string) error {
+func ApplyProjectMemberDeactivation(ctx context.Context, tx *sql.Tx, cleanup ProjectMemberDeactivationCleanup, subject authz.Subject, requestID, projectID, memberID string) error {
 	if cleanup == nil {
 		return errors.New("definition service has no project member work-item cleanup collaborator")
 	}

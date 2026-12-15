@@ -60,7 +60,7 @@ func New(conn *sql.DB, workItemOptions ...workitem.Option) *World {
 	tx := platformdb.NewTxManager(conn)
 	crossSpace := datafixture.NewCrossSpaceService(conn)
 	hooks := crossSpace.Hooks()
-	identities := membership.NewIdentityRepo(tx, membership.NewProjectMemberCleanup(hooks))
+	identities := membership.NewIdentityRepo(tx, membership.NewDeactivationCleanup())
 	workItems := datafixture.NewWorkItemService(tx, hooks, workItemOptions...)
 	planningService := datafixture.NewPlanningService(tx, nil)
 	return &World{
@@ -77,7 +77,7 @@ func New(conn *sql.DB, workItemOptions ...workitem.Option) *World {
 		PlanSchedule:  planningbiz.NewUsecase(planningService),
 		Nodes:         workitem.NewNativeNodeFixture(workItems),
 		Reviews:       reviewbiz.NewUsecase(workitemproviders.NewReviewRepo(tx, workItems)),
-		Views:         insightsproviders.NewViewsService(tx, planning.LoadRegionalHolidayLookupTx, hooks),
+		Views:         insightsproviders.NewViewsService(tx, planning.LoadRegionalHolidayLookupTx),
 		ViewsRead:     queryviews.NewService(tx),
 		Panorama:      querypanorama.NewService(tx),
 		Metrics:       querymetrics.NewService(tx),

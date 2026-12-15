@@ -17,7 +17,7 @@ import (
 var DeliverySet = wire.NewSet(NewChannelConfig, NewDeliveryChannels, notification.NewNotificationChannelSender)
 
 var repositories = wire.NewSet(
-	NewDefinitionRepo, NewAutomationRepo, NewChannelConfig, NewNotificationRepo,
+	NewDefinitionRepo, NewProjectMemberCleanup, NewAutomationRepo, NewChannelConfig, NewNotificationRepo,
 	wire.Bind(new(definitionbiz.Repo), new(*definition.Service)),
 	wire.Bind(new(workflow.Definition), new(*definition.Service)),
 	wire.Bind(new(automationbiz.Repo), new(*automation.Service)),

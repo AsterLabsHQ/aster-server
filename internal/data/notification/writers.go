@@ -27,9 +27,11 @@ func NodeConsentWriter() notificationtx.Writer {
 	return notificationtx.Writer{NotifyNodeConsentRevoked: NotifyNodeConsentRevokedTx}
 }
 
-// MemberCleanupWriter overrides the project event writer in the transaction context.
+// MemberCleanupWriter handles assignment, role and node changes on project removal.
 func MemberCleanupWriter() notificationtx.Writer {
-	return withEventNotifications(notificationtx.Writer{NotifyNodeConsentRevoked: NotifyNodeConsentRevokedTx})
+	w := AgentWriter()
+	w.AppendFollowerNotifications = AppendFollowerNotificationsTx
+	return w
 }
 
 // RuleWriter cancels pending deliveries when an HTTP rule is deleted.

@@ -23,7 +23,7 @@ assemblies:
 
 # 共享装配包按生产导入图列出全部独立 HTTP 入口，至少由两个入口使用。
 shared_assemblies:
-  internal/data/assembly/events: [identity, insights, planning, project, workitem]
+  internal/data/assembly/events: [planning, project, workitem]
   internal/data/assembly/identity/membership: [identity, insights, planning, project, workitem]
   internal/data/assembly/planning/scheduling: [planning, workitem]
   internal/data/assembly/workitem/pipeline: [planning, project, workitem]
@@ -126,20 +126,18 @@ db_lock_columns:
   users: runtime_lock
 
 # 只登记跨服务协作的清理任务。键为调用进程和目标归属，操作由 SQL 推导，write_tables 和 lock_tables 按表覆盖默认编号。
-# L1 §5 中 C1、C2、C3、D5 在 F 阶段解除，C4 在 D1 解除，C5、C6、C7 在 E 解除。
+# L1 §5 中 C1、C2、C3、C8、D5 在 F 阶段解除，C4 在 D1 解除，C5、C6、C7 在 E 解除。
 # B2-H 为尚未拆出的服务入口。扫描上界仍按可达的表和操作生成授权。
 db_exception_tasks:
   identity:
     writes: {agent: B2-H, notification: C6, openplatform: B2-H, workitem: C1}
     write_tables:
       cross_project_node_start_jobs: C1/C3/D5
-      cross_space_event_authorizations: D5
-      cross_space_sync_jobs: C6
       # C1 仅更新 records.revision。触发器只监听 INSERT 或 UPDATE OF attributes，扫描未区分更新列。
-      record_field_clocks: C1（扫描上界，停用仅更新 revision，触发器只监听插入和 attributes 更新）
+      record_field_clocks: C1
     locks: {agent: B2-L1, openplatform: B2-L1, project: B2-L3, workitem: B2-L3}
   project:
-    writes: {agent: C6, asset: C4, automation: B2-H, identity: B2-G, insights: C7, notification: B2-H, planning: C3, workitem: C2}
+    writes: {agent: C6, asset: C4, automation: B2-H, insights: C7, notification: B2-H, planning: C3, workitem: C2}
     write_tables:
       automation_record_date_values: C5
       automation_record_node_dates: C5
@@ -157,6 +155,10 @@ db_exception_tasks:
       record_node_intents: C1/C2
       record_role_assignments: C1/C2
       search_documents: C5
+      # L1 §5 C8：project 在空间管理事务中调用 identity 维护权限组，F 阶段改由身份服务独立执行。
+      tenant_permission_group_departments: C8
+      tenant_permission_group_members: C8
+      tenant_permission_groups: C8
     locks: {agent: B2-L1, asset: B2-L2, identity: B2-L1, notification: B2-L1, openplatform: B2-L1, workitem: B2-L3}
   workitem:
     writes: {agent: C6, asset: C4, automation: C5, insights: C5, notification: C6, planning: C3, project: C2}
@@ -174,8 +176,5 @@ db_exception_tasks:
       record_node_intents: C3
     locks: {agent: B2-L1, asset: B2-L2, identity: B2-L1, openplatform: B2-L1, project: B2-L3, workitem: B2-L3}
   insights:
-    writes: {agent: C6, notification: C7, project: C7}
-    write_tables:
-      cross_space_event_authorizations: D5
-      cross_space_sync_jobs: C6
-    locks: {agent: B2-L1, identity: B2-L1, openplatform: B2-L1, planning: B2-L3, project: B2-L3, workitem: B2-L3}
+    writes: {project: C7}
+    locks: {identity: B2-L1, openplatform: B2-L1, planning: B2-L3, project: B2-L3, workitem: B2-L3}

@@ -40,8 +40,7 @@ func otherTenantAdmin(t *testing.T, db *sql.DB) testworld.Actor {
 
 func newIdentityTestService(db *sql.DB) *identitydata.Service {
 	tx := platformdb.NewTxManager(db)
-	hooks := datafixture.NewCrossSpaceService(db).Hooks()
-	return membership.NewIdentityRepo(tx, membership.NewProjectMemberCleanup(hooks))
+	return membership.NewIdentityRepo(tx, membership.NewDeactivationCleanup())
 }
 
 func identityTestSubject(t *testing.T, actor testworld.Actor) authz.Subject {
@@ -68,7 +67,7 @@ func definitionActorForAPITest(t *testing.T, principal testworld.Actor) definiti
 }
 
 func newViewsTestService(db *sql.DB) *viewsdata.Service {
-	return insightsproviders.NewViewsService(platformdb.NewTxManager(db), planning.LoadRegionalHolidayLookupTx, datafixture.NewCrossSpaceService(db).Hooks())
+	return insightsproviders.NewViewsService(platformdb.NewTxManager(db), planning.LoadRegionalHolidayLookupTx)
 }
 
 func viewsActorForAPITest(t *testing.T, principal testworld.Actor) viewsmodel.Actor {

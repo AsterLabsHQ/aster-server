@@ -26,7 +26,7 @@ func NewCrossSpaceService(db *sql.DB) *crossspace.Service {
 }
 
 func NewWorkItemService(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks, opts ...workitemdata.Option) *workitemdata.Service {
-	return pipeline.NewWorkItemService(tx, crossSpace, nil, workitembiz.NewCreationUsecase(), review.Writer(), opts)
+	return pipeline.NewWorkItemService(tx, crossSpace, nil, workitembiz.NewCreationUsecase(), review.Writer(), pipeline.FullPlanningHooks(), opts)
 }
 
 func NewPlanningService(tx *platformdb.TxManager, authorize planning.PlatformCalendarAuthorization) *planning.Service {
@@ -36,13 +36,13 @@ func NewPlanningService(tx *platformdb.TxManager, authorize planning.PlatformCal
 	}
 	svc := scheduling.NewPlanningService(tx, authorize, crossSpaceHooks)
 	if tx != nil && tx.DB() != nil {
-		pipeline.NewWorkItemService(tx, crossSpaceHooks, svc, workitembiz.NewCreationUsecase(), review.Writer(), nil)
+		pipeline.NewWorkItemService(tx, crossSpaceHooks, svc, workitembiz.NewCreationUsecase(), review.Writer(), pipeline.FullPlanningHooks(), nil)
 	}
 	return svc
 }
 
 func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpacePermissionGroupMutations, hooks crossspacetx.Hooks, opts ...definition.Option) *definition.Service {
-	return projectproviders.NewDefinitionService(tx, identities, hooks, NewWorkItemService(tx, hooks), membership.NewProjectMemberCleanup(hooks), opts...)
+	return projectproviders.NewDefinitionService(tx, identities, hooks, NewWorkItemService(tx, hooks), projectproviders.NewProjectMemberCleanup(hooks, membership.NewDeactivationCleanup()), opts...)
 }
 
 func NewAutomationService(db *sql.DB) *automation.Service {

@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"reflect"
 	"testing"
 
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
@@ -13,15 +14,23 @@ import (
 
 func TestEmbeddedCommandScopes(t *testing.T) {
 	bindings := NewBindingCollaborators(projectevents.New(notification.ProjectEventWriter()))
-	if bindings.AppendBindingEvent == nil {
+	repo := events.NewCrossSpaceService(platformdb.NewTxManager(nil), bindings)
+	collaborators := reflect.ValueOf(repo).Elem().FieldByName("collaborators")
+	if collaborators.FieldByName("Bindings").FieldByName("AppendBindingEvent").IsNil() {
 		t.Fatal("configuration publication needs the binding event")
 	}
-	repo := events.NewCrossSpaceService(platformdb.NewTxManager(nil), bindings)
 	hooks := NewBindingHooks(repo)
 	if hooks.OnProjectEvent == nil || hooks.Writer.ReplaceFieldBindings == nil || hooks.Writer.WriteInitialLinks != nil {
 		t.Fatal("project needs event production and field bindings only")
 	}
-	full := NewCrossSpaceHooks(NewCrossSpaceRepo(platformdb.NewTxManager(nil), workitembiz.NewCreationUsecase()))
+	consumer := NewCrossSpaceRepo(platformdb.NewTxManager(nil), workitembiz.NewCreationUsecase())
+	worker := reflect.ValueOf(consumer).Elem().FieldByName("collaborators").FieldByName("Worker")
+	for i := 0; i < worker.NumField(); i++ {
+		if worker.Field(i).IsNil() {
+			t.Errorf("cross-space consumer is missing %s", worker.Type().Field(i).Name)
+		}
+	}
+	full := NewCrossSpaceHooks(consumer)
 	if full.OnProjectEvent == nil || full.Writer.ReplaceFieldBindings == nil || full.Writer.WriteInitialLinks == nil {
 		t.Fatal("full pipeline needs both commands")
 	}

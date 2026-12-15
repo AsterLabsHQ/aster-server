@@ -26,15 +26,16 @@ var CrossSpaceSet = wire.NewSet(
 var recordSet = wire.NewSet(wire.Value(workitemtx.NotificationIntentReader{}), NewWorkItemRepo)
 
 // PlanningSet needs only event production and review gate queries.
-var PlanningSet = wire.NewSet(recordSet, events.ProducerSet, review.GateReader)
+var PlanningSet = wire.NewSet(recordSet, FullPlanningHooks, events.ProducerSet, review.GateReader)
 
-// ProjectSet also supports configuration publication and workflow migration.
+// ProjectSet seeds samples directly and previews automation. Neither path
+// runs the public record creation command that selects and applies templates.
 var ProjectSet = wire.NewSet(
-	recordSet, review.Writer, notification.ProjectEventWriter, projectevents.New,
+	recordSet, ProjectPlanningHooks, review.Writer, notification.ProjectEventWriter, projectevents.New,
 	NewBindingCollaborators, events.NewCrossSpaceService, NewBindingHooks,
 )
 
 var ProviderSet = wire.NewSet(
-	CrossSpaceSet, NewNotificationIntentReader, NewWorkItemRepo, review.Writer,
+	CrossSpaceSet, NewNotificationIntentReader, NewWorkItemRepo, FullPlanningHooks, review.Writer,
 	wire.Bind(new(workitembiz.Repo), new(*workitem.Service)),
 )

@@ -64,7 +64,7 @@ func addBenchTreeDefinition(definition *configmodel.ProjectDefinition) {
 }
 
 func buildBenchTreeViewSettings(ctx context.Context, db *sql.DB, admin authz.Subject, projectID string) (tree, schedule []byte, err error) {
-	viewsService := insightsproviders.NewViewsService(platformdb.NewTxManager(db), planning.LoadRegionalHolidayLookupTx, benchmarkCrossSpace(db).Hooks())
+	viewsService := insightsproviders.NewViewsService(platformdb.NewTxManager(db), planning.LoadRegionalHolidayLookupTx)
 	actor := viewsmodel.Actor{Subject: admin}
 	rootColumns := []string{"__status", "__assignees"}
 	childColumns := []string{"__status", "requirement_priority"}
