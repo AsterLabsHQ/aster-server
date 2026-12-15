@@ -82,6 +82,13 @@ func (f *fakeNaming) notify(hosts []model.Instance, err error) {
 	callback(hosts, nil)
 }
 
+func (f *fakeNaming) notifyError(err error) {
+	f.mu.Lock()
+	callback := f.sub.SubscribeCallback
+	f.mu.Unlock()
+	callback(nil, err)
+}
+
 func (f *fakeNaming) setOffline(offline bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -267,6 +274,58 @@ func TestPoolKeepsLastTarget(t *testing.T) {
 	})
 }
 
+func TestPoolKeepsTargetsAfterDelta(t *testing.T) {
+	const name = "aster.identity"
+	const a, b, c = "10.0.0.1:9101", "10.0.0.2:9101", "10.0.0.3:9101"
+	items := []*registry.ServiceInstance{
+		{Name: name, Endpoints: []string{"grpcs://" + a}},
+		{Name: name, Endpoints: []string{"grpcs://" + b}},
+		{Name: name, Endpoints: []string{"grpcs://" + c}},
+	}
+	for _, tc := range []struct {
+		name        string
+		replicas    []string
+		removeFirst bool
+		want        []string
+	}{
+		{"isolate then remove", []string{a, b}, false, []string{a}},
+		{"remove then fail", []string{a, b}, true, []string{a}},
+		{"two isolated", []string{a, b, c}, false, []string{a, b}},
+		{"empty snapshot", []string{a, b}, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := &Pool[string]{open: openAddress}
+				defer p.close()
+				n := len(tc.replicas)
+				p.update(items[:n], name, "grpcs", true)
+				var releases []func(bool)
+				for _, want := range tc.replicas[:n-1] {
+					got, release, ok := p.Acquire()
+					if !ok || got != want {
+						t.Fatalf("acquired %q, want %q", got, want)
+					}
+					releases = append(releases, release)
+				}
+				if tc.removeFirst {
+					p.update(items[:len(tc.want)], name, "grpcs", false)
+				}
+				for _, release := range releases {
+					release(true)
+				}
+				if !tc.removeFirst {
+					checkPool(t, p, tc.replicas[n-1])
+					p.update(items[:len(tc.want)], name, "grpcs", false)
+				}
+				checkPool(t, p, tc.want...)
+				// A later delta must not reapply the old isolation.
+				p.update(items[:n], name, "grpcs", false)
+				checkPool(t, p, tc.replicas...)
+			})
+		})
+	}
+}
+
 func TestPoolIsolationWithInFlightRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const name = "aster.identity"
@@ -399,6 +458,30 @@ func TestNacosNotificationInterruptsBackoff(t *testing.T) {
 		checkPool(t, p, "10.0.0.1:9101")
 		f.notify(nil, nil)
 		checkPool(t, p)
+	})
+}
+
+func TestNacosSubscriptionError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeNaming{}
+		d := lookup{&provider{client: f, group: "G", cluster: "C"}, "grpcs"}
+		w, err := d.Watch(t.Context(), "aster.identity")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.Stop()
+		f.notifyError(errors.New("subscription failed"))
+		if _, err := w.Next(); err == nil || f.get.ServiceName != "" {
+			t.Fatalf("expected subscription error before GetService, got service %q, error %v", f.get.ServiceName, err)
+		}
+		start := time.Now()
+		f.notify([]model.Instance{{Ip: "10.0.0.1", Port: 9101, Enable: true, Healthy: true, Weight: 1,
+			ClusterName: "C", Metadata: map[string]string{"id": "1", "kind": "grpcs"}}}, nil)
+		items, err := w.Next()
+		if err != nil || len(items) != 1 || len(items[0].Endpoints) != 1 ||
+			items[0].Endpoints[0] != "grpcs://10.0.0.1:9101" || time.Since(start) != 0 {
+			t.Fatalf("subscription did not recover immediately: %v, %v", items, err)
+		}
 	})
 }
 

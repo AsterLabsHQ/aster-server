@@ -3,6 +3,7 @@ package discovery
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -102,7 +103,7 @@ func TestKubernetesListWatchScope(t *testing.T) {
 	}
 	defer func() {
 		_ = w.Stop()
-		checkSliceWarning(t, logs.String(), "410")
+		checkSliceWarning(t, logs.String(), `"status":410`)
 	}()
 	for range 2 {
 		if _, err := w.Next(); err != nil {
@@ -372,12 +373,56 @@ func TestKubernetesWatchRotation(t *testing.T) {
 	})
 }
 
-func checkSliceWarning(t *testing.T, got, status string) {
+func checkSliceWarning(t *testing.T, got, field string) {
 	t.Helper()
 	if strings.Count(got, `"level":"WARN"`) != 1 || !strings.Contains(got, `"service":"aster.identity"`) ||
-		!strings.Contains(got, `"status":`+status) || strings.Contains(got, "unavailable") {
-		t.Fatalf("expected one sanitized warning for %s, got %s", status, got)
+		!strings.Contains(got, field) || strings.Contains(got, "unavailable") {
+		t.Fatalf("expected one sanitized warning for %s, got %s", field, got)
 	}
+}
+
+func TestKubernetesEmptyWatchStreams(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("resourceVersion") == "43" {
+			_, _ = io.WriteString(w, `{"type":"BOOKMARK","object":{"apiVersion":"discovery.k8s.io/v1","kind":"EndpointSlice","metadata":{"resourceVersion":"44"}}}`+"\n")
+		}
+	}))
+	defer api.Close()
+	d, stop, err := kubernetesDiscovery("aster", &rest.Config{Host: api.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	logs := captureSliceWarnings(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	lw := &sliceListWatch{ListWatch: d.GRPC.(sliceSource).listWatch, service: "aster.identity"}
+	read := func(version string, want ...watch.EventType) {
+		t.Helper()
+		stream, err := lw.WatchWithContext(ctx, metav1.ListOptions{ResourceVersion: version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stream.Stop()
+		var got []watch.EventType
+		for event := range stream.ResultChan() {
+			got = append(got, event.Type)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("watch events = %v, want %v", got, want)
+		}
+	}
+	read("42")
+	read("42")
+	checkSliceWarning(t, logs.String(), `"reason":"watch_closed"`)
+	logs.Reset()
+	read("43", watch.Bookmark)
+	if logs.Len() != 0 {
+		t.Fatalf("nonempty stream: %s", logs)
+	}
+	read("44")
+	checkSliceWarning(t, logs.String(), `"reason":"watch_closed"`)
 }
 
 func TestKubernetesWatchWarnings(t *testing.T) {
@@ -389,10 +434,10 @@ func TestKubernetesWatchWarnings(t *testing.T) {
 		lw := &sliceListWatch{ListWatch: src.listWatch, service: "aster.identity"}
 		ctx := t.Context()
 		opts := metav1.ListOptions{ResourceVersion: "42", AllowWatchBookmarks: true}
-		check := func(status string) {
+		check := func(field string) {
 			t.Helper()
 			synctest.Wait()
-			checkSliceWarning(t, logs.String(), status)
+			checkSliceWarning(t, logs.String(), field)
 			logs.Reset()
 		}
 		for range 2 {
@@ -400,14 +445,32 @@ func TestKubernetesWatchWarnings(t *testing.T) {
 				t.Fatalf("LIST: %v", err)
 			}
 		}
-		check("503")
+		check(`"status":503`)
 		for range 2 {
 			if _, err := lw.WatchWithContext(ctx, opts); !apierrors.IsServiceUnavailable(err) {
 				t.Fatalf("WATCH: %v", err)
 			}
 		}
-		check("503")
+		check(`"status":503`)
 		f.setState(false)
+		stopped, err := lw.WatchWithContext(ctx, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stopped.Stop()
+		f.currentStream().Stop()
+		<-stopped.ResultChan()
+		child, cancel := context.WithCancel(ctx)
+		canceled, err := lw.WatchWithContext(child, opts)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.currentStream().Stop()
+		<-canceled.ResultChan()
+		if logs.Len() != 0 {
+			t.Fatalf("active stop or cancellation warned: %s", logs)
+		}
 		for i := range 3 {
 			stream, err := lw.WatchWithContext(ctx, opts)
 			if err != nil {
@@ -415,7 +478,7 @@ func TestKubernetesWatchWarnings(t *testing.T) {
 			}
 			defer stream.Stop()
 			if i == 2 {
-				check("410")
+				check(`"status":410`)
 				// Only a successful event resets consecutive stream errors.
 				item := rpcSlice("a", "10.0.0.1")
 				f.currentStream().Add(&item)
@@ -431,15 +494,16 @@ func TestKubernetesWatchWarnings(t *testing.T) {
 			stream.Stop()
 			<-stream.ResultChan()
 		}
-		check("410")
+		check(`"status":410`)
 		f.setState(true)
 		_, _ = lw.WatchWithContext(ctx, opts)
-		check("503")
+		check(`"status":503`)
 	})
 }
 
 func TestKubernetesWatchBackoffReset(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		logs := captureSliceWarnings(t)
 		f := &fakeSlices{offline: true}
 		_, stop, err := Watch(f.source(t), "aster.identity", "grpcs", openAddress)
 		if err != nil {
@@ -451,6 +515,7 @@ func TestKubernetesWatchBackoffReset(t *testing.T) {
 		if f.listCount() < 3 {
 			t.Fatal("expected repeated LIST failures")
 		}
+		checkSliceWarning(t, logs.String(), `"status":503`)
 		f.setState(false)
 		time.Sleep(30 * time.Second)
 		synctest.Wait()
@@ -464,6 +529,31 @@ func TestKubernetesWatchBackoffReset(t *testing.T) {
 		synctest.Wait()
 		if f.currentStream() == stream {
 			t.Fatal("backoff did not reset after two healthy minutes")
+		}
+	})
+}
+
+func TestKubernetesWarningRotation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSliceWarnings(t)
+		src := (&fakeSlices{}).source(t)
+		src.listWatch.ListWithContextFunc = func(context.Context, metav1.ListOptions) (runtime.Object, error) {
+			return nil, errors.New("network unavailable")
+		}
+		_, stop, err := Watch(src, "aster.identity", "grpcs", openAddress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Five minutes crosses exactly one 3–4 minute rotation boundary.
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		stop()
+		lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("expected one warning per cycle, got %s", logs)
+		}
+		for _, line := range lines {
+			checkSliceWarning(t, line, `"reason":"unknown"`)
 		}
 	})
 }

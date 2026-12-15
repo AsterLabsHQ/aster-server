@@ -135,20 +135,31 @@ func (p *Pool[T]) rebuild() {
 		old[t.addr] = t
 	}
 	p.live = nil
-	for addr, u := range p.present {
-		if p.failed[addr] != nil {
-			continue
-		}
+	add := func(addr string) {
 		t := old[addr]
 		if t == nil {
-			client, closeClient, err := p.open(u)
+			client, closeClient, err := p.open(p.present[addr])
 			if err != nil {
-				continue
+				return
 			}
 			t = &target[T]{addr: addr, client: client, close: closeClient}
 		}
 		delete(old, addr)
 		p.live = append(p.live, t)
+	}
+	for addr := range p.present {
+		if p.failed[addr] == nil {
+			add(addr)
+		}
+	}
+	// A delta can remove the last healthy replica after others were isolated.
+	// Only addresses still in the current snapshot retain a failure timer.
+	if len(p.live) == 0 && time.Now().Before(p.expires) {
+		for addr, timer := range p.failed {
+			timer.Stop()
+			delete(p.failed, addr)
+			add(addr)
+		}
 	}
 	slices.SortFunc(p.live, func(a, b *target[T]) int { return strings.Compare(a.addr, b.addr) })
 	for _, t := range old {

@@ -96,6 +96,12 @@ type sliceListWatch struct {
 
 func (*sliceListWatch) IsWatchListSemanticsUnSupported() bool { return true }
 
+// Zero means healthy and positive values are API status codes.
+const (
+	unknownFailure int32 = -1
+	watchClosed    int32 = -2
+)
+
 func (lw *sliceListWatch) report(ctx context.Context, last *atomic.Int32, err error) {
 	if ctx.Err() != nil {
 		return
@@ -110,7 +116,7 @@ func (lw *sliceListWatch) report(ctx context.Context, last *atomic.Int32, err er
 		if last.Swap(code) != code {
 			log.Warn("EndpointSlice watch failed", "service", lw.service, "status", code)
 		}
-	} else if last.Swap(-1) != -1 {
+	} else if last.Swap(unknownFailure) != unknownFailure {
 		log.Warn("EndpointSlice watch failed", "service", lw.service, "reason", "unknown")
 	}
 }
@@ -132,6 +138,7 @@ func (lw *sliceListWatch) WatchWithContext(ctx context.Context, opts metav1.List
 	go func() {
 		defer close(events)
 		defer stream.Stop()
+		received := false
 		for {
 			select {
 			case <-ctx.Done():
@@ -140,8 +147,14 @@ func (lw *sliceListWatch) WatchWithContext(ctx context.Context, opts metav1.List
 				return
 			case event, ok := <-stream.ResultChan():
 				if !ok {
+					// Stop and upstream closure may be ready simultaneously.
+					if !received && ctx.Err() == nil && !proxy.Stopping() &&
+						lw.streamFailure.Swap(watchClosed) != watchClosed {
+						log.Warn("EndpointSlice watch failed", "service", lw.service, "reason", "watch_closed")
+					}
 					return
 				}
+				received = true
 				var eventErr error
 				if event.Type == watch.Error {
 					eventErr = apierrors.FromObject(event.Object)
@@ -168,11 +181,13 @@ func (s sliceSource) Watch(ctx context.Context, name string) (registry.Watcher, 
 	w := &sliceWatcher{ctx: ctx, cancel: cancel, updates: make(chan sliceSnapshot), done: make(chan struct{})}
 	go func() {
 		defer close(w.done)
-		lw := &sliceListWatch{ListWatch: s.listWatch, service: name}
 		for ctx.Err() == nil {
 			// Resync replays a local cache. Bound the reflector lifetime instead
 			// so a quiet or stalled watch also gets a fresh, authoritative LIST.
 			cycle, stop := context.WithTimeout(ctx, 3*time.Minute+rand.N(time.Minute))
+			// Scope deduplication to one cycle so a persistent failure still
+			// warns once every 3–4 minutes, even without a recovery event.
+			lw := &sliceListWatch{ListWatch: s.listWatch, service: name}
 			store := &sliceStore{ctx: cycle, namespace: s.namespace, updates: w.updates}
 			cache.NewReflector(lw, &discoveryv1.EndpointSlice{}, store, 0).RunWithContext(cycle)
 			stop()

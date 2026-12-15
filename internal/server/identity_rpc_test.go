@@ -10,18 +10,22 @@ import (
 	"errors"
 	"log/slog"
 	"math/big"
+	"net"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-kratos/kratos/v3/registry"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
 
@@ -342,6 +346,52 @@ func TestIdentityRPCTransportFailure(t *testing.T) {
 	}
 }
 
+func checkBothReplicas(t *testing.T, c *identityClient, token string) {
+	t.Helper()
+	// Available alone would still be true if one replica were isolated.
+	next := func() *grpc.ClientConn {
+		t.Helper()
+		conn, release, ok := c.rpc.Acquire()
+		if !ok {
+			t.Fatalf("%s: no replicas left", token)
+		}
+		release(false)
+		return conn
+	}
+	if next() == next() {
+		t.Fatalf("%s: isolated a healthy replica", token)
+	}
+}
+
+func TestIdentityRPCUnavailableAtLocalDeadline(t *testing.T) {
+	clientTLS, err := rpcTLS(rpcTestConfig(t), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		disconnect := func(ctx context.Context, _ string, _, _ any, _ *grpc.ClientConn, _ grpc.UnaryInvoker, _ ...grpc.CallOption) error {
+			<-ctx.Done()
+			return status.Error(codes.Unavailable, "disconnected")
+		}
+		d := &rpcDirectory{}
+		pool, stop, err := discovery.Watch(d, "aster.identity", "grpcs", func(u *url.URL) (*grpc.ClientConn, func(), error) {
+			conn, err := grpc.NewClient("passthrough:///"+u.Host, grpc.WithTransportCredentials(credentials.NewTLS(clientTLS)),
+				grpc.WithUnaryInterceptor(disconnect))
+			return conn, func() { _ = conn.Close() }, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		c := &identityClient{rpc: pool}
+		d.publish(t, []*registry.ServiceInstance{{Name: "aster.identity", Endpoints: []string{"grpcs://a:1234", "grpcs://b:1234"}}})
+		if _, err := c.resolveRPC(t.Context(), "localhost", "", "ones_pat_test"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("local deadline: %v", err)
+		}
+		checkBothReplicas(t, c, "local deadline")
+	})
+}
+
 func TestIdentityRPC(t *testing.T) {
 	cfg := httpRoleConfig(t, conf.RoleIdentity)
 	cfg.Discovery = rpcTestConfig(t)
@@ -402,24 +452,12 @@ func TestIdentityRPC(t *testing.T) {
 	if _, err := auth(t.Context(), "wrong.test", "ones_pat_test"); !errors.Is(err, identityapi.ErrUnauthenticated) {
 		t.Fatalf("foreign host: %v", err)
 	}
-	// Available alone would still be true if one of the replicas were isolated.
 	checkFailure := func(ctx context.Context, token string, want error) {
 		t.Helper()
 		if _, err := auth(ctx, "localhost", token); !errors.Is(err, want) {
 			t.Fatalf("%s: got %v, want %v", token, err, want)
 		}
-		next := func() *grpc.ClientConn {
-			t.Helper()
-			conn, release, ok := c.rpc.Acquire()
-			if !ok {
-				t.Fatalf("%s: no replicas left", token)
-			}
-			release(false)
-			return conn
-		}
-		if next() == next() {
-			t.Fatalf("%s: isolated a healthy replica", token)
-		}
+		checkBothReplicas(t, c, token)
 	}
 	checkFailure(t.Context(), "ones_pat_unavailable", errIdentityUnavailable)
 	checkFailure(t.Context(), "ones_pat_deadline", context.DeadlineExceeded)
@@ -461,5 +499,56 @@ func TestIdentityRPC(t *testing.T) {
 	d.publish(t, []*registry.ServiceInstance{{Name: "aster.identity", Endpoints: []string{"grpcs://" + plain.Listener.Addr().String()}}})
 	if _, err := auth(t.Context(), "localhost", "ones_pat_test"); !errors.Is(err, errIdentityUnavailable) || !c.rpc.Available() {
 		t.Fatalf("expected failed request with last replica retained: %v", err)
+	}
+}
+
+func TestIdentityRPCSingleReplicaRecovery(t *testing.T) {
+	cfg := httpRoleConfig(t, conf.RoleIdentity)
+	cfg.Discovery = rpcTestConfig(t)
+	d := &rpcDirectory{}
+	c, stop, err := newRPCClient(cfg.Discovery, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	// Drop the first handshake, keeping the same listener for recovery.
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lis.Close()
+	go func() {
+		if conn, err := lis.Accept(); err == nil {
+			_ = conn.Close()
+		}
+	}()
+	d.publish(t, []*registry.ServiceInstance{{Name: "aster.identity", Endpoints: []string{"grpcs://" + lis.Addr().String()}}})
+	if _, err := c.resolveRPC(t.Context(), "localhost", "", "ones_pat_test"); !errors.Is(err, errIdentityUnavailable) {
+		t.Fatalf("expected failed handshake: %v", err)
+	}
+	conn, release, ok := c.rpc.Acquire()
+	if !ok {
+		t.Fatal("last replica not immediately selectable")
+	}
+	defer release(false)
+	a := &rpcAccounts{}
+	srv, err := newIdentityRPC(cfg, Config{Identity: a, TenantLookup: a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(lis) }()
+	defer func() { srv.Server.Stop(); <-done }()
+	// Selection is immediate, but gRPC backs off before reconnecting.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for state := conn.GetState(); state != connectivity.Ready; state = conn.GetState() {
+		if !conn.WaitForStateChange(ctx, state) {
+			t.Fatalf("gRPC did not reconnect: %v", state)
+		}
+	}
+	sub, err := c.resolveRPC(t.Context(), "localhost", "", "ones_pat_test")
+	if err != nil || sub.GetMemberId() != "member" {
+		t.Fatalf("same address without a snapshot refresh: %v, %v", sub, err)
 	}
 }

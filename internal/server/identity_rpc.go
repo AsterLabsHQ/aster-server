@@ -180,11 +180,13 @@ func (c *identityClient) resolveRPC(ctx context.Context, host, session, token st
 		req.Credential = &pb.AuthenticateRequest_Bearer{Bearer: token}
 	}
 	sub, err := pb.NewIdentityClient(conn).Authenticate(ctx, req)
+	// A disconnect can race the local RPC timeout. A caller-side timeout
+	// must not isolate the replica, even if gRPC returned Unavailable.
+	if err := identityContextError(ctx); err != nil {
+		return nil, err
+	}
 	st := status.Convert(err)
 	failed = identityTransportFailure(parent, st)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
 	switch st.Code() {
 	case codes.OK:
 		return sub, nil
@@ -199,13 +201,20 @@ func (c *identityClient) resolveRPC(ctx context.Context, host, session, token st
 	}
 }
 
-// A slow identity backend can time out without sending any response headers.
-func identityTransportFailure(parent context.Context, st *status.Status) bool {
-	if st.Code() != codes.Unavailable || parent.Err() != nil {
-		return false
+func identityContextError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	// The deadline can pass before the context timer runs.
-	if deadline, ok := parent.Deadline(); ok && !time.Now().Before(deadline) {
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// A slow identity backend can time out without sending any response headers.
+func identityTransportFailure(parent context.Context, st *status.Status) bool {
+	if identityContextError(parent) != nil || st.Code() != codes.Unavailable {
 		return false
 	}
 	for _, detail := range st.Details() {
