@@ -61,8 +61,8 @@ func seedRuntimeLockRows(t *testing.T, db *sql.DB) {
 	must(t, db.QueryRowContext(ctx, `SELECT count(DISTINCT object_name), count(*),
 		count(*) FILTER (WHERE lock_column = 'runtime_lock') FROM runtime_service_grants
 		WHERE permissions ~ 'l' AND permissions !~ 'u'`).Scan(&tables, &grants, &dedicated))
-	if tables != 19 || grants != 67 || dedicated != grants {
-		t.Fatalf("expected 19 tables with 67 runtime_lock grants, got %d tables and %d/%d runtime_lock grants", tables, dedicated, grants)
+	if tables != 20 || grants != 65 || dedicated != grants {
+		t.Fatalf("expected 20 tables with 65 runtime_lock grants, got %d tables and %d/%d runtime_lock grants", tables, dedicated, grants)
 	}
 }
 

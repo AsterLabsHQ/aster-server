@@ -23,7 +23,11 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 `internal/data/assembly/<服务>` 按当前承载路由的进程分组。`identity` 绑定身份、智能体和开放平台，`project` 绑定定义、自动化和通知，`workitem` 绑定工作项、评审、跨空间、查询和导入导出，`insights` 绑定视图、搜索和分析查询，`planning` 绑定排期和日历。仅计划入口和 `ones serve` 注入平台日历授权。工作项入口和独立工作进程不注入此回调。`ones serve` 组合这些依赖集，节点完成任务只由内嵌和独立工作进程装配。仅 [CLI 的事件发布和消费入口](../../cmd/internal/cli/wire.go)选用 [`kafkaevents.ProviderSet`](../../internal/data/kafkaevents/providers.go)，独立 HTTP 服务不再通过数据根包引入 Kafka 客户端。修改依赖后执行 `make wire`，将受影响的 `wire_gen.go` 一并纳入版本控制。`make check-wire` 和 `make check-arch` 都会检查生成文件是否与声明一致。
 
-[成员仓储和清理](../../internal/data/assembly/identity/membership/membership.go)由五个入口共用。身份和分析入口使用[事件生产钩子](../../internal/data/assembly/events/crossspace.go)，保留评审门禁、授权快照及同步入队。项目、计划与工作项共用[完整写入流程](../../internal/data/assembly/workitem/pipeline)，包含初始链接和字段绑定。计划与工作项共用[排期仓储](../../internal/data/assembly/planning/scheduling)。[投递队列](../../cmd/internal/cli/delivery.go)、[媒体队列](../../cmd/internal/cli/media.go)及[初始化命令](../../cmd/internal/cli/schema_commands.go)由 CLI 独立装配。[测试夹具](../../test/testworld/datafixture)不进入生产导入图。
+[成员仓储](../../internal/data/assembly/identity/membership/membership.go)按入口选择。身份服务和 `ones serve` 保留租户成员停用回调。分析、计划、工作项、项目和 CLI 的 `wireIdentity` 使用轻量实例。项目成员移除由项目入口单独注入清理命令。
+
+身份、分析和计划使用[跨空间事件生产钩子](../../internal/data/assembly/events/crossspace.go)，保留评审门禁、授权快照及同步入队。项目发布配置时另需字段绑定和流程迁移。计划只读取评审门禁。计划草稿移除节点执行人仍由工作项撤销会签并清除载荷（L1 §5 C3）。计划交付物和项目样本没有跨空间字段值或关联视图输入。初始链接和消费任务仅在工作项、工作进程和 `ones serve` 的[完整装配](../../internal/data/assembly/workitem/pipeline)中提供。计划与工作项共用[排期仓储](../../internal/data/assembly/planning/scheduling)。[项目自动化](../../internal/data/assembly/project/automation.go)在 HTTP 入口只允许试算动作，执行规则由工作进程负责。
+
+[投递队列](../../cmd/internal/cli/delivery.go)、[媒体队列](../../cmd/internal/cli/media.go)及[初始化命令](../../cmd/internal/cli/schema_commands.go)由 CLI 独立装配。禁止在 `cmd/internal/cli` 中新增跨服务的业务事务编排。跨域用例和事务协作者由业务层和受门禁检查的装配包维护。[测试夹具](../../test/testworld/datafixture)不进入生产导入图。
 
 [程序入口](../../cmd/server/main.go) 调用 Wire 生成的函数构造 [CLI](../../cmd/internal/cli/run.go)，由 CLI 解析命令和管理资源。[日志构造函数](../../cmd/internal/cli/log.go) 使用 Kratos v3 的 `log.NewLogger` 包装 JSON 处理器。CLI、HTTP 中间件和 `kratos.Logger` 使用同一个 `*slog.Logger`。`TestServerEntryPointLayout` 将 `cmd/server` 中的 Go 文件限定为 `main.go`、`wire.go` 和 `wire_gen.go`。测试跟随被测包，压测参数在 [tools/bench](../../tools/bench/command.go) 中解析。
 
@@ -127,9 +131,9 @@ make check-arch
 | `l` | `FOR SHARE` 等行锁，按查询层次及 `OF` 别名定位。[PostgreSQL 17 的 SELECT 权限要求](https://www.postgresql.org/docs/17/sql-select.html)规定，`FOR UPDATE`、`FOR NO KEY UPDATE`、`FOR SHARE` 和 `FOR KEY SHARE` 对每张被锁定的表至少需要一列 `UPDATE` 权限。没有普通 `UPDATE` 时只授登记列。 |
 | `x` | 按函数签名授 EXECUTE。脚本撤回应用例程默认的 PUBLIC EXECUTE。 |
 
-**锁列只在消除跨服务锁定读取前过渡使用。** [服务边界](service-boundaries.yaml)的 `db_lock_columns` 逐表登记 19 张表的 `runtime_lock`。PostgreSQL 的锁定读取需要至少一列的 UPDATE 权限。生成器只接受[单一基线](../../internal/data/schema/migrations/0001_baseline.sql)中直接声明的 `runtime_lock boolean CHECK (runtime_lock IS NULL)`，授权时再核对数据库目录。生成器和架构门禁均禁止在 `service_grants.sql` 中执行表结构 DDL。
+**锁列只在消除跨服务锁定读取前过渡使用。** [服务边界](service-boundaries.yaml)的 `db_lock_columns` 逐表登记 20 张表的 `runtime_lock`。PostgreSQL 的锁定读取需要至少一列的 UPDATE 权限。生成器只接受[单一基线](../../internal/data/schema/migrations/0001_baseline.sql)中直接声明的 `runtime_lock boolean CHECK (runtime_lock IS NULL)`，授权时再核对数据库目录。生成器和架构门禁均禁止在 `service_grants.sql` 中执行表结构 DDL。
 
-仅更新该列为 NULL 不改变业务字段。`users` 的更新触发器在资料未变时保留原时间和版本，其他时间戳和审计触发器按业务列触发。[真实行测试](../../internal/server/service_runtime_locks_integration_test.go)逐账号验证锁读、整行值、列权限和 CHECK。
+B1b 收窄后，`insights` 在 `records` 上只保留读取和行锁。原整表 UPDATE 收窄为仅可更新 `runtime_lock`，单一基线的校验和随之改变。仅更新该列为 NULL 不改变业务字段。`users` 的更新触发器在资料未变时保留原时间和版本，其他时间戳和审计触发器按业务列触发。[真实行测试](../../internal/server/service_runtime_locks_integration_test.go)逐账号验证锁读、整行值、列权限和 CHECK。
 
 先消除对目标表的跨服务锁定读取，再删除对应登记、重新生成清单并执行迁移与授权，确认已撤销最后一项专用列授权。随后从基线删除该列并重建开发库，或使用 B3 的迁移机制删除。按服务、按编号的迁移账本留到 B3 设计。
 
@@ -137,10 +141,11 @@ make check-arch
 
 | 任务 | 当前耦合与清理方向 |
 | --- | --- |
-| C1、C2、C3 | L1 §5 的成员停用级联、定义与工作项的编号及流程协作、工作项与排期双向写入，核心拆分时消除。 |
-| C4、C5、C6、C7 | 附件配额改为预留确认，自动化和搜索投影、项目事件消费者、视图与通知等改为事件或领域命令。 |
-| D5 | 跨空间事件授权捕获与复核，以及跨项目节点启动函数。启动作业同时经计划协作者写入，保留 C3。 |
-| B1b | 共用装配中仍由静态可达回调带入的事务写入器，进一步收窄端口后再核对。与 C 编号并列时表示相应协作者也被其他入口带入。 |
+| C1、C2、C3 | L1 §5 的成员停用级联、项目定义与工作项的编号、流程和跨空间字段绑定协作、工作项与排期双向写入。F 阶段解除。 |
+| C4 | D1 阶段将附件配额改为预留、确认和释放。 |
+| C5、C6、C7 | E 阶段将自动化和搜索投影、项目事件消费者、视图与通知等改为事件或领域命令。 |
+| D5 | F 阶段处理跨空间事件授权捕获与复核，以及跨项目节点启动函数。启动作业同时经计划协作者写入，保留 C3。 |
+| B1b | 装配收窄已完成，例外为零。剩余协作按 L1 §5 的条目跟踪。identity 的 `record_field_clocks` 是 C1 扫描上界，停用只更新 `records.revision`，触发器只监听插入或 `attributes` 更新。扫描按表和操作展开，保留生成授权。 |
 | B2-H | 目前由 identity 承载 agent、openplatform，由 project 承载 automation、notification。拆出入口后移除。 |
 | B2-G | project 的空间权限组命令经 identity 同事务维护组、成员与部门，后续改由身份服务独立执行。 |
 | B2-L1、B2-L2、B2-L3 | 分别跟踪账号、授权与通知状态锁，文件与配额锁，以及项目、记录、团队与跨空间范围锁。用对应服务的校验、预留或版本检查替代后撤权。 |

@@ -16,19 +16,22 @@ func (s *Service) EventHooks() crossspacetx.Hooks {
 	return crossspacetx.Hooks{OnProjectEvent: s.onProjectEvent}
 }
 
+// BindingHooks adds only the configuration publication command.
+func (s *Service) BindingHooks() crossspacetx.Hooks {
+	hooks := s.EventHooks()
+	hooks.Writer.ReplaceFieldBindings = s.persistCrossSpaceFieldBindings
+	return hooks
+}
+
 // Hooks wires Store-originated events and commands into this service's caller-owned transaction.
 func (s *Service) Hooks() crossspacetx.Hooks {
-	return crossspacetx.Hooks{
-		OnProjectEvent: s.onProjectEvent,
-		Writer: crossspacetx.Writer{
-			ReplaceFieldBindings: s.persistCrossSpaceFieldBindings,
-			WriteInitialLinks:    s.WriteInitialLinks,
-		},
-	}
+	hooks := s.BindingHooks()
+	hooks.Writer.WriteInitialLinks = s.WriteInitialLinks
+	return hooks
 }
 
 func (s *Service) transactionContext(ctx context.Context) context.Context {
-	return s.collaborators.WithNotificationWriter(crossspacetx.WithHooks(ctx, s.Hooks()))
+	return s.collaborators.WithNotificationWriter(crossspacetx.WithHooks(ctx, s.EventHooks()))
 }
 
 func (s *Service) onProjectEvent(ctx context.Context, tx *sql.Tx, event crossspacemodel.Event,

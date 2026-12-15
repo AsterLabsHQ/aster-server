@@ -41,7 +41,7 @@ func NewPlanningRepo(tx *platformdb.TxManager, hooks crossspacetx.Hooks, items *
 
 // NewPlanningService sets up the planning side before the record writer is bound.
 func NewPlanningService(tx *platformdb.TxManager, authorize planning.PlatformCalendarAuthorization, crossSpaceHooks crossspacetx.Hooks) *planning.Service {
-	events := eventwriter.NewWriter(crossSpaceHooks, projectevents.New(notification.Writer()))
+	events := eventwriter.NewWriter(crossSpaceHooks, projectevents.New(notification.ProjectEventWriter()))
 	var svc *planning.Service
 	svc = planning.NewService(tx, planning.WorkTimeCollaborators{
 		AuthorizeRecordRead:  workitem.AuthorizeWorkTimeRecordReadTx,

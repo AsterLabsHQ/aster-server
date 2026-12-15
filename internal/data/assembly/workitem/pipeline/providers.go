@@ -7,7 +7,12 @@ import (
 	crossspacebiz "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workflow"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/events"
 	"github.com/AsterLabsHQ/aster-server/internal/data/crossspace"
+	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
+	"github.com/AsterLabsHQ/aster-server/internal/data/projectevents"
+	"github.com/AsterLabsHQ/aster-server/internal/data/review"
+	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 )
 
@@ -17,7 +22,19 @@ var CrossSpaceSet = wire.NewSet(
 	wire.Bind(new(workflow.CrossSpace), new(*crossspace.Service)),
 )
 
+// Embedded pipelines do not accept notification action tokens.
+var recordSet = wire.NewSet(wire.Value(workitemtx.NotificationIntentReader{}), NewWorkItemRepo)
+
+// PlanningSet needs only event production and review gate queries.
+var PlanningSet = wire.NewSet(recordSet, events.ProducerSet, review.GateReader)
+
+// ProjectSet also supports configuration publication and workflow migration.
+var ProjectSet = wire.NewSet(
+	recordSet, review.Writer, notification.ProjectEventWriter, projectevents.New,
+	NewBindingCollaborators, events.NewCrossSpaceService, NewBindingHooks,
+)
+
 var ProviderSet = wire.NewSet(
-	CrossSpaceSet, NewNotificationIntentReader, NewWorkItemRepo,
+	CrossSpaceSet, NewNotificationIntentReader, NewWorkItemRepo, review.Writer,
 	wire.Bind(new(workitembiz.Repo), new(*workitem.Service)),
 )

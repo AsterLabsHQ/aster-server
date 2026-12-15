@@ -73,7 +73,7 @@ func wireSchema(resources *data.Resources) *SchemaCommands {
 }
 
 func wireIdentity(resources *data.Resources) *identity.Service {
-	panic(wire.Build(biz.ProviderSet, data.ProviderSet, membership.ProviderSet, pipeline.CrossSpaceSet))
+	panic(wire.Build(data.ProviderSet, membership.LookupSet))
 }
 
 func wireHolidayImporter(resources *data.Resources) *planning.HolidayCalendarService {

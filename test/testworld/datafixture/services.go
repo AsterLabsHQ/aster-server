@@ -5,22 +5,20 @@ import (
 	"database/sql"
 
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
 	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
 	"github.com/AsterLabsHQ/aster-server/internal/data/crossspace"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
+	"github.com/AsterLabsHQ/aster-server/internal/data/review"
 	crossspacetx "github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
-
-	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
-
-	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
-
-	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
-	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
-	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 )
 
 func NewCrossSpaceService(db *sql.DB) *crossspace.Service {
@@ -28,7 +26,7 @@ func NewCrossSpaceService(db *sql.DB) *crossspace.Service {
 }
 
 func NewWorkItemService(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks, opts ...workitemdata.Option) *workitemdata.Service {
-	return pipeline.NewWorkItemService(tx, crossSpace, nil, workitembiz.NewCreationUsecase(), opts)
+	return pipeline.NewWorkItemService(tx, crossSpace, nil, workitembiz.NewCreationUsecase(), review.Writer(), opts)
 }
 
 func NewPlanningService(tx *platformdb.TxManager, authorize planning.PlatformCalendarAuthorization) *planning.Service {
@@ -38,7 +36,7 @@ func NewPlanningService(tx *platformdb.TxManager, authorize planning.PlatformCal
 	}
 	svc := scheduling.NewPlanningService(tx, authorize, crossSpaceHooks)
 	if tx != nil && tx.DB() != nil {
-		pipeline.NewWorkItemService(tx, crossSpaceHooks, svc, workitembiz.NewCreationUsecase(), nil)
+		pipeline.NewWorkItemService(tx, crossSpaceHooks, svc, workitembiz.NewCreationUsecase(), review.Writer(), nil)
 	}
 	return svc
 }
@@ -49,7 +47,7 @@ func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpaceP
 
 func NewAutomationService(db *sql.DB) *automation.Service {
 	hooks := NewCrossSpaceService(db).Hooks()
-	return projectproviders.NewAutomationRepo(db, hooks, NewWorkItemService(platformdb.NewTxManager(db), hooks))
+	return projectproviders.NewAutomationRepo(db, hooks, NewWorkItemService(platformdb.NewTxManager(db), hooks), projectproviders.AutomationExecution)
 }
 
 func NewImportExportService(tx *platformdb.TxManager, workItems *workitemdata.Service, hooks crossspacetx.Hooks) *importexport.Service {

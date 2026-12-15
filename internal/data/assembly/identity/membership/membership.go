@@ -25,6 +25,14 @@ import (
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 )
 
+// LookupSet omits the tenant member deactivation command and its project cleanup.
+var LookupSet = wire.NewSet(
+	NewLookupService,
+	wire.Bind(new(definition.SpacePermissionGroupMutations), new(*identity.Service)),
+	wire.Bind(new(identitybiz.TenantLookup), new(*identity.Service)),
+	wire.Bind(new(workflow.Identity), new(*identity.Service)),
+)
+
 var ProviderSet = wire.NewSet(
 	NewProjectMemberCleanup, NewIdentityRepo,
 	wire.Bind(new(identitybiz.Repo), new(*identity.Service)),
@@ -33,8 +41,12 @@ var ProviderSet = wire.NewSet(
 	wire.Bind(new(workflow.Identity), new(*identity.Service)),
 )
 
+func NewLookupService(tx *platformdb.TxManager) *identity.Service {
+	return identity.NewService(tx)
+}
+
 func NewProjectMemberCleanup(hooks crossspacetx.Hooks) definition.ProjectMemberWorkItemCleanup {
-	return definitionProjectMemberCleanup{events: eventwriter.NewWriter(hooks, projectevents.New(notification.Writer()))}
+	return definitionProjectMemberCleanup{events: eventwriter.NewWriter(hooks, projectevents.New(notification.ProjectEventWriter()))}
 }
 
 func NewIdentityRepo(tx *platformdb.TxManager, cleanup definition.ProjectMemberWorkItemCleanup) *identity.Service {
@@ -65,7 +77,7 @@ func (c definitionProjectMemberCleanup) ClearMemberNodeAssignees(ctx context.Con
 }
 
 func (c definitionProjectMemberCleanup) InvalidateMemberNodeVotes(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, memberID string) error {
-	ctx = notificationtx.WithWriter(ctx, notification.Writer())
+	ctx = notificationtx.WithWriter(ctx, notification.MemberCleanupWriter())
 	return workitemdata.InvalidateMemberNodeVotesTx(ctx, tx, c.events, planningdata.NodeStartWriter(), memberCleanupActor(actor), projectID, memberID)
 }
 

@@ -18,7 +18,7 @@
 
 独立 HTTP 入口只接受本服务账号或回滚用的 `aster_runtime`。单体、CLI 和独立工作进程的全量自检只接受 `aster_runtime`、`ones_rt_*` 测试账号及迁移属主。入口与账号不符或服务账号未登记时返回 `RuntimeSchemaInsufficientPrivileges`。缺少状态视图时返回 `RuntimeSchemaMissing`。旧库缺少服务自检所需的 `role_grants_checksum` 列（SQLSTATE 42703）、基线或本账号摘要不匹配时返回 `RuntimeSchemaBehind`。基线一致时重新执行迁移和授权即可。
 
-B2 将 19 张表的过渡授权列 `runtime_lock` 纳入单一基线。旧库校验和不匹配，需要重建空库并重新初始化。使用 Compose 时，确认本项目的全部卷可丢弃后执行 `docker compose down -v` 和 `docker compose up -d --build`。切换共享账号只适用于同一基线。详见[重建说明](compose.md)。
+B2 的过渡授权列 `runtime_lock` 已纳入单一基线。B1b 为 `records` 补充该列后共 20 张表使用。旧库校验和不匹配，需要重建空库并重新初始化。使用 Compose 时，确认本项目的全部卷可丢弃后执行 `docker compose down -v` 和 `docker compose up -d --build`。切换共享账号只适用于同一基线。详见[重建说明](compose.md)。
 
 五个服务各使用同一数据库、同一 schema 中的 `aster_<服务名>_runtime` 账号。在仅当前用户可读的 `.ones-db-local/` 目录中按服务名分别存放连接串。每个文件只写一行 URL，例如 `.ones-db-local/project` 只含 `aster_project_runtime` 的连接串。不要提交凭据。在仓库根目录运行以下 Bash 命令，按 Ctrl+C 结束本次启动的所有进程。
 

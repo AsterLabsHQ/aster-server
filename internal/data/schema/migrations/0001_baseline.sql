@@ -3383,6 +3383,7 @@ CREATE TABLE records (
     record_recycle_stamp uuid,
     CONSTRAINT records_recycle_stamp_matches_deletion CHECK ((deleted_at IS NULL) = (record_recycle_stamp IS NULL)),
     record_header_changed_at timestamp with time zone,
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT record_deleted_actor_requires_time CHECK (((deleted_at IS NOT NULL) OR (deleted_by_member_id IS NULL))),
     CONSTRAINT records_attributes_check CHECK ((jsonb_typeof(attributes) = 'object'::text)),
     CONSTRAINT records_business_line_columns_match CHECK (((business_line_id IS NULL) = (business_line_space_id IS NULL))),
@@ -3398,7 +3399,6 @@ CREATE TABLE records (
     CONSTRAINT records_timestamp_order CHECK ((updated_at >= created_at)),
     CONSTRAINT records_title_check CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 200)))
 );
-
 ALTER TABLE records ALTER COLUMN collection_position ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME records_collection_position_seq
     START WITH 1

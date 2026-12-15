@@ -8,7 +8,6 @@ package main
 
 import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/events"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
@@ -19,6 +18,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/views"
 	search2 "github.com/AsterLabsHQ/aster-server/internal/data/search"
+	"github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/go-kratos/kratos/v3"
@@ -35,14 +35,13 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	}
 	txManager := resources.Tx
 	v := data.NewHealthCheck(txManager)
-	creationUsecase := workitem.NewCreationUsecase()
-	service := events.NewCrossSpaceService(txManager, creationUsecase)
-	hooks := events.NewEventHooks(service)
-	projectMemberWorkItemCleanup := membership.NewProjectMemberCleanup(hooks)
-	identityService := membership.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
+	service := membership.NewLookupService(txManager)
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
 	viewsService := views.NewService(txManager)
+	bindingCollaborators := _wireBindingCollaboratorsValue
+	crossspaceService := events.NewCrossSpaceService(txManager, bindingCollaborators)
+	hooks := events.NewEventHooks(crossspaceService)
 	service2 := insights.NewViewsRepo(txManager, hooks)
 	scheduleService := schedule.NewService(txManager)
 	searchService := search.NewService(txManager)
@@ -51,7 +50,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	metricsService := metrics.NewService(txManager)
 	serverConfig := server.Config{
 		HealthCheck:        v,
-		TenantLookup:       identityService,
+		TenantLookup:       service,
 		MemberTokenIsHuman: v2,
 		Views:              viewsService,
 		ViewsWrite:         service2,
@@ -87,3 +86,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 	}, nil
 }
+
+var (
+	_wireBindingCollaboratorsValue = crossspace.BindingCollaborators{}
+)

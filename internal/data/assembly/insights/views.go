@@ -26,7 +26,7 @@ import (
 // NewViewsService connects view commands with the definition, work-item,
 // panorama, and metrics owners inside the caller's write transaction.
 func NewViewsService(tx *platformdb.TxManager, holidays func(context.Context, *sql.Tx, string) (*planningbiz.RegionalHolidayLookup, error), hooks crossspacetx.Hooks) *viewsdata.Service {
-	events := eventwriter.NewWriter(hooks, projectevents.New(notification.Writer()))
+	events := eventwriter.NewWriter(hooks, projectevents.New(notification.ProjectEventWriter()))
 	return viewsdata.NewService(tx, viewstx.Collaborators{
 		SpaceAudit:         definition.AppendSpaceEventTx,
 		CatalogSearchTitle: viewstx.CatalogSearchTitleWriterFunc(searchdata.Writer().WriteCatalogTitle),

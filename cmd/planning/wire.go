@@ -21,6 +21,6 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry"),
 		data.NewHTTPResources, data.NewHTTPFileStore,
 		server.PlanningSet, biz.ProviderSet, data.ProviderSet,
-		membership.ProviderSet, pipeline.ProviderSet, scheduling.ProviderSet, planningproviders.ProviderSet,
+		membership.LookupSet, pipeline.PlanningSet, scheduling.ProviderSet, planningproviders.ProviderSet,
 	))
 }

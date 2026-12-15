@@ -34,7 +34,7 @@ const (
 
 // CrossSpaceEventReaders supplies only the snapshots needed to enqueue sync.
 // Applying a claimed job additionally needs the worker's mutation callbacks.
-func (*Service) CrossSpaceEventReaders() crossspacetx.WorkerCollaborators {
+func CrossSpaceEventReaders() crossspacetx.WorkerCollaborators {
 	return crossspacetx.WorkerCollaborators{
 		LoadSyncRecord:       loadCrossSpaceWorkerRecord,
 		LoadPinnedWorkflow:   loadCrossSpaceWorkerPin,
@@ -44,7 +44,7 @@ func (*Service) CrossSpaceEventReaders() crossspacetx.WorkerCollaborators {
 }
 
 func (s *Service) CrossSpaceWorkerCollaborators() crossspacetx.WorkerCollaborators {
-	worker := s.CrossSpaceEventReaders()
+	worker := CrossSpaceEventReaders()
 	worker.RecoveredSinceEnqueue = crossSpaceWorkItemRecovered
 	worker.TargetActionCheck = crossSpaceTargetActionCheck
 	worker.CurrentSourceFields = currentCrossSpaceSyncSourceFields

@@ -9,7 +9,7 @@ package main
 import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/cli"
 	planning2 "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/review"
+	review2 "github.com/AsterLabsHQ/aster-server/internal/biz/review"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workflow"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
@@ -31,6 +31,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/views"
 	workitem3 "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/data/review"
 	search2 "github.com/AsterLabsHQ/aster-server/internal/data/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
@@ -66,18 +67,20 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	db := resources.DB
 	v3 := data.NewMemberTokenHumanCheck(db)
 	agentService := identity.NewAgentService(txManager)
+	writer := review.Writer()
 	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
-	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store)
 	definitionService := project.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
 	platformCalendarAuthorization := planning.CalendarAuthorization(identityService)
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
 	reviewService := workitem2.NewReviewRepo(txManager, workitemService)
-	usecase := review.NewUsecase(reviewService)
+	usecase := review2.NewUsecase(reviewService)
 	planningUsecase := planning2.NewUsecase(planningService)
 	openplatformService := openplatform.NewService(txManager)
-	automationService := project.NewAutomationRepo(db, hooks, workitemService)
+	automationMode := _wireAutomationModeValue
+	automationService := project.NewAutomationRepo(db, hooks, workitemService, automationMode)
 	service2 := automation.NewService(automationService)
 	crossspaceService := crossspace.NewService(service)
 	channelConfig, err := project.NewChannelConfig(cfg, v2)
@@ -144,3 +147,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 		cleanup()
 	}, nil
 }
+
+var (
+	_wireAutomationModeValue = project.AutomationExecution
+)

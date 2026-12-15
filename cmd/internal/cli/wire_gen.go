@@ -30,6 +30,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
+	"github.com/AsterLabsHQ/aster-server/internal/data/review"
 	"github.com/AsterLabsHQ/aster-server/internal/data/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
 	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
@@ -85,9 +86,10 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	creationUsecase := workitem.NewCreationUsecase()
 	crossspaceService := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
 	hooks := pipeline.NewCrossSpaceHooks(crossspaceService)
+	writer := review.Writer()
 	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
-	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store)
 	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	projectMemberWorkItemCleanup := membership.NewProjectMemberCleanup(hooks)
@@ -114,12 +116,18 @@ func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.
 	creationUsecase := workitem.NewCreationUsecase()
 	service := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
 	hooks := pipeline.NewCrossSpaceHooks(service)
+	writer := review.Writer()
 	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
-	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
-	automationService := project.NewAutomationRepo(db, hooks, workitemService)
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store)
+	automationMode := _wireAutomationModeValue
+	automationService := project.NewAutomationRepo(db, hooks, workitemService, automationMode)
 	return automationService
 }
+
+var (
+	_wireAutomationModeValue = project.AutomationExecution
+)
 
 func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue, error) {
 	txManager := resources.Tx
@@ -168,12 +176,8 @@ func wireSchema(resources *data.Resources) *SchemaCommands {
 
 func wireIdentity(resources *data.Resources) *identity2.Service {
 	txManager := resources.Tx
-	creationUsecase := workitem.NewCreationUsecase()
-	service := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := pipeline.NewCrossSpaceHooks(service)
-	projectMemberWorkItemCleanup := membership.NewProjectMemberCleanup(hooks)
-	identityService := membership.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
-	return identityService
+	service := membership.NewLookupService(txManager)
+	return service
 }
 
 func wireHolidayImporter(resources *data.Resources) *planning.HolidayCalendarService {

@@ -12,10 +12,10 @@ import (
 	planningdata "github.com/AsterLabsHQ/aster-server/internal/data/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/data/projectevents"
 	queryviews "github.com/AsterLabsHQ/aster-server/internal/data/query/views"
-	"github.com/AsterLabsHQ/aster-server/internal/data/review"
 	searchdata "github.com/AsterLabsHQ/aster-server/internal/data/search"
 	crossspacetx "github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
 	planningtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/planning"
+	reviewtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/review"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 )
@@ -42,7 +42,7 @@ func newEmbeddedPlanningService(tx *platformdb.TxManager, crossSpace crossspacet
 
 // NewWorkItemService binds the record pipeline and its planning callbacks in both directions.
 func NewWorkItemService(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks, planningSvc *planningdata.Service,
-	creation *workitembiz.CreationUsecase, opts []workitemdata.Option,
+	creation *workitembiz.CreationUsecase, reviews reviewtx.Writer, opts []workitemdata.Option,
 ) *workitemdata.Service {
 	if planningSvc == nil {
 		planningSvc = newEmbeddedPlanningService(tx, crossSpace)
@@ -51,14 +51,14 @@ func NewWorkItemService(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks,
 		workitemdata.WithSearchWriter(searchdata.Writer()),
 		workitemdata.WithRecordCreation(creation),
 		workitemdata.WithRecordFlowWriter(definition.RecordFlowWriter()),
-		workitemdata.WithReviewWriter(review.Writer()),
+		workitemdata.WithReviewWriter(reviews),
 		workitemdata.WithProjectEvents(newProjectEvents(crossSpace)),
 		workitemdata.WithLinkCollaborators(workitemtx.LinkCollaborators{
 			QueryDetailTree:                   queryviews.QueryDetailTreeTx,
 			RequireDeliverableLinkPublication: planningSvc.RequireDeliverableLinkPublication,
 		}),
 		workitemdata.WithPlanningHooks(planningSvc.WorkItemPlanningHooks()),
-		workitemdata.WithNotificationWriter(notification.Writer()),
+		workitemdata.WithNotificationWriter(notification.NodeConsentWriter()),
 		workitemdata.WithCrossSpaceHooks(crossSpace),
 	}
 	svc := workitemdata.NewService(tx, workItemRecordWrites(), append(options, opts...)...)
@@ -74,10 +74,10 @@ func NewNotificationIntentReader() workitemtx.NotificationIntentReader {
 }
 
 func NewWorkItemRepo(tx *platformdb.TxManager, hooks crossspacetx.Hooks,
-	creation *workitembiz.CreationUsecase, actions workitemtx.NotificationIntentReader,
+	creation *workitembiz.CreationUsecase, reviews reviewtx.Writer, actions workitemtx.NotificationIntentReader,
 	limits filesbiz.Limits, store filestore.Store,
 ) *workitemdata.Service {
-	return NewWorkItemService(tx, hooks, nil, creation, []workitemdata.Option{
+	return NewWorkItemService(tx, hooks, nil, creation, reviews, []workitemdata.Option{
 		workitemdata.WithNotificationIntentReader(actions),
 		workitemdata.WithFileStore(store),
 		workitemdata.WithFileLimits(limits),
@@ -85,5 +85,5 @@ func NewWorkItemRepo(tx *platformdb.TxManager, hooks crossspacetx.Hooks,
 }
 
 func newProjectEvents(hooks crossspacetx.Hooks) eventwriter.Writer {
-	return eventwriter.NewWriter(hooks, projectevents.New(notification.Writer()))
+	return eventwriter.NewWriter(hooks, projectevents.New(notification.ProjectEventWriter()))
 }

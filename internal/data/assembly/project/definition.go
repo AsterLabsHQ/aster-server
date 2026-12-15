@@ -25,7 +25,7 @@ func NewDefinitionRepo(tx *platformdb.TxManager, identities definition.SpacePerm
 }
 
 func NewDefinitionService(tx *platformdb.TxManager, identities definition.SpacePermissionGroupMutations, hooks crossspacetx.Hooks, workItems *workitemdata.Service, cleanup definition.ProjectMemberWorkItemCleanup, opts ...definition.Option) *definition.Service {
-	events := eventwriter.NewWriter(hooks, projectevents.New(notification.Writer()))
+	events := eventwriter.NewWriter(hooks, projectevents.New(notification.ProjectEventWriter()))
 	options := []definition.Option{
 		definition.WithSpacePermissionGroupMutations(identities),
 		definition.WithProjectBusinessLineAccess(func(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID string) error {

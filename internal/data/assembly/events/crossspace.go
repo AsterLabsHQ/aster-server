@@ -7,7 +7,6 @@ import (
 	"github.com/google/wire"
 
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
-	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/crossspace"
 	"github.com/AsterLabsHQ/aster-server/internal/data/crossspace/snapshot"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -18,15 +17,15 @@ import (
 )
 
 // ProducerSet is sufficient for callers that only append project events.
-var ProducerSet = wire.NewSet(NewCrossSpaceService, NewEventHooks)
+var ProducerSet = wire.NewSet(wire.Value(crossspacetx.BindingCollaborators{}), NewCrossSpaceService, NewEventHooks)
 
 // NewCrossSpaceService supplies the review gate, workflow snapshots and
 // catalogs used to enqueue synchronization in the caller's transaction.
-func NewCrossSpaceService(tx *platformdb.TxManager, creation *workitembiz.CreationUsecase) *crossspace.Service {
-	items := workitemdata.NewService(tx, workitemdata.RecordWriteCollaborators{}, workitemdata.WithRecordCreation(creation))
+func NewCrossSpaceService(tx *platformdb.TxManager, bindings crossspacetx.BindingCollaborators) *crossspace.Service {
 	return crossspace.NewService(tx.DB(), crossspacetx.Collaborators{
+		Bindings:                   bindings,
 		Sync:                       definition.CrossSpaceSyncCatalogs(),
-		Worker:                     items.CrossSpaceEventReaders(),
+		Worker:                     workitemdata.CrossSpaceEventReaders(),
 		CaptureEventAuthorizations: snapshot.CaptureAuthorizations,
 		LoadClosedReviewGate: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, issueRecordID string) (crossspacemodel.ReviewGate, error) {
 			gate, err := review.LoadClosedReviewGateTx(ctx, tx, tenantID, projectID, issueRecordID)

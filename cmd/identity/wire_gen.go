@@ -8,12 +8,12 @@ package main
 
 import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/events"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
+	"github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
 	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
@@ -31,8 +31,8 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	}
 	txManager := resources.Tx
 	v := data.NewHealthCheck(txManager)
-	creationUsecase := workitem.NewCreationUsecase()
-	service := events.NewCrossSpaceService(txManager, creationUsecase)
+	bindingCollaborators := _wireBindingCollaboratorsValue
+	service := events.NewCrossSpaceService(txManager, bindingCollaborators)
 	hooks := events.NewEventHooks(service)
 	projectMemberWorkItemCleanup := membership.NewProjectMemberCleanup(hooks)
 	identityService := membership.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
@@ -78,3 +78,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 	}, nil
 }
+
+var (
+	_wireBindingCollaboratorsValue = crossspace.BindingCollaborators{}
+)

@@ -8,7 +8,7 @@ package main
 
 import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/review"
+	review2 "github.com/AsterLabsHQ/aster-server/internal/biz/review"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
@@ -16,6 +16,7 @@ import (
 	workitem3 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
 	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/data/review"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/internal/service/crossspace"
@@ -33,13 +34,13 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	}
 	txManager := resources.Tx
 	v := data.NewHealthCheck(txManager)
-	creationUsecase := workitem.NewCreationUsecase()
-	service := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := pipeline.NewCrossSpaceHooks(service)
-	projectMemberWorkItemCleanup := membership.NewProjectMemberCleanup(hooks)
-	identityService := membership.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
+	service := membership.NewLookupService(txManager)
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
+	creationUsecase := workitem.NewCreationUsecase()
+	crossspaceService := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
+	hooks := pipeline.NewCrossSpaceHooks(crossspaceService)
+	writer := review.Writer()
 	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(config)
 	store, err := data.NewHTTPFileStore(config)
@@ -47,23 +48,23 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store)
 	service2 := workitem2.NewService(txManager)
 	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	importexportService := workitem3.NewImportRepo(txManager, workitemService, planningService, hooks)
 	reviewService := workitem3.NewReviewRepo(txManager, workitemService)
-	usecase := review.NewUsecase(reviewService)
-	crossspaceService := crossspace.NewService(service)
+	usecase := review2.NewUsecase(reviewService)
+	service3 := crossspace.NewService(crossspaceService)
 	serverConfig := server.Config{
 		HealthCheck:        v,
-		TenantLookup:       identityService,
+		TenantLookup:       service,
 		MemberTokenIsHuman: v2,
 		WorkItem:           workitemService,
 		WorkItemQuery:      service2,
 		ImportExport:       importexportService,
 		Review:             usecase,
-		CrossSpace:         crossspaceService,
+		CrossSpace:         service3,
 	}
 	logger := runtime.Logger
 	discoveryDiscovery, cleanup2, err := discovery.New(config)
