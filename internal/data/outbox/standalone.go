@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -12,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
+	eventbusbiz "github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
 
@@ -39,6 +41,11 @@ type AuditEntry struct {
 
 // AppendAuditTx records the audit alongside the business write and its receipt.
 func AppendAuditTx(ctx context.Context, tx *sql.Tx, entry AuditEntry) error {
+	// Validate the same UTC instant and precision that the relay will read.
+	at := entry.OccurredAt.UTC().Truncate(time.Microsecond)
+	if at.IsZero() || at.Year() < 1 || at.Year() > 9999 {
+		return errors.New("event occurrence time is invalid")
+	}
 	var privateChanges any
 	if len(entry.PrivateChanges) > 0 {
 		privateChanges = string(entry.PrivateChanges)
@@ -51,7 +58,7 @@ func AppendAuditTx(ctx context.Context, tx *sql.Tx, entry AuditEntry) error {
 		entry.ActorKind, nullableActorID(entry.ActorID), nullableActorID(entry.OriginKind), nullableActorID(entry.OriginID),
 		nullableActorID(entry.CausedByAutomationProjectID), nullableActorID(entry.CausedByAutomationRunID),
 		entry.RequestID, entry.EventType, entry.ResourceType, entry.ResourceID, entry.ResourceRevision,
-		string(entry.Details), privateChanges, entry.OccurredAt)
+		string(entry.Details), privateChanges, at)
 	return err
 }
 
@@ -72,12 +79,18 @@ type OutboxEntry struct {
 	EventType     string
 	SchemaVersion int
 	Payload       json.RawMessage
-	OccurredAt    time.Time
 }
 
 // AppendOutboxTx pairs a v1 event with its audit in the caller's managed
-// transaction. A missing or mismatched audit returns sql.ErrNoRows.
+// transaction. A missing, mismatched or invalidly dated audit returns sql.ErrNoRows.
 func AppendOutboxTx(ctx context.Context, tx *sql.Tx, entry OutboxEntry) error {
+	event := eventbusbiz.Event{
+		EventID: entry.EventID, TenantID: entry.TenantID, ScopeKind: entry.ScopeKind, ScopeID: entry.ScopeID,
+		Type: entry.EventType, SchemaVersion: entry.SchemaVersion,
+	}
+	if err := event.ValidateMetadata(); err != nil {
+		return err
+	}
 	ctx, span := otel.GetTracerProvider().Tracer(outboxInstrumentationScope).Start(ctx, "event_outbox.append",
 		trace.WithSpanKind(trace.SpanKindProducer),
 		trace.WithAttributes(attribute.String("ones.event.type", entry.EventType),
@@ -86,11 +99,13 @@ func AppendOutboxTx(ctx context.Context, tx *sql.Tx, entry OutboxEntry) error {
 	var position int64
 	err := tx.QueryRowContext(ctx, `INSERT INTO event_outbox
 		(event_id, tenant_id, scope_kind, scope_id, event_type, schema_version, payload, occurred_at)
-		SELECT id, tenant_id, scope_kind, scope_id, event_type, $6, $7, $8
+		SELECT id, tenant_id, scope_kind, scope_id, event_type, $6, $7, occurred_at
 		FROM audit_events
 		WHERE (id, tenant_id, scope_kind, scope_id, event_type) = ($1, $2, $3, $4, $5)
+			AND occurred_at > TIMESTAMPTZ '0001-01-01 00:00:00+00'
+			AND occurred_at < TIMESTAMPTZ '10000-01-01 00:00:00+00'
 		RETURNING position`, entry.EventID, entry.TenantID, entry.ScopeKind, entry.ScopeID,
-		entry.EventType, entry.SchemaVersion, string(entry.Payload), entry.OccurredAt).Scan(&position)
+		entry.EventType, entry.SchemaVersion, string(entry.Payload)).Scan(&position)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "event_outbox_insert_failed")

@@ -157,7 +157,7 @@ func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages 
 	}
 	embedded := make(map[string][]string)
 	for file, owners := range embedOwners(module, packages) {
-		if file == archmap.InfraTemplateSQL {
+		if strings.HasPrefix(file, archmap.ActiveSchemaPath+"/template/") {
 			return fmt.Errorf("%s: copy the template into service migrations before embedding it, got %v", file, owners)
 		}
 		dir := path.Dir(file)

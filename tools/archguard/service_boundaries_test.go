@@ -249,6 +249,20 @@ var migrations embed.FS
 	}
 }
 
+func TestMigrationEmbedsFutureTemplate(t *testing.T) {
+	root := t.TempDir()
+	writePackageFixture(t, root, archmap.InfraTemplateSQL, "SELECT 1;")
+	// Simulate a future template in go list before registering it on disk.
+	pkgs := []listedPackage{{
+		ImportPath: "fixture/" + archmap.ActiveSchemaPath,
+		EmbedFiles: []string{"template/0001_infra_v2.sql"},
+	}}
+	err := (serviceBoundaries{}).checkSchemaDirectories(root, "fixture", pkgs)
+	if err == nil || !strings.Contains(err.Error(), "copy the template") {
+		t.Fatalf("expected template embedding rejection, got %v", err)
+	}
+}
+
 func TestServiceAssemblies(t *testing.T) {
 	const module = "example.com/fixture"
 	const path = "internal/data/assembly/project"

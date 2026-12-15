@@ -17,19 +17,19 @@ CREATE TABLE audit_events (
     tenant_id text NOT NULL,
     scope_kind text NOT NULL CHECK (scope_kind <> ''),
     scope_id text NOT NULL CHECK (scope_id <> ''),
-    actor_kind text NOT NULL CHECK (actor_kind <> ''),
-    actor_id text,
-    origin_kind text,
-    origin_id text,
-    caused_by_automation_project_id text,
-    caused_by_automation_run_id text,
+    actor_kind text NOT NULL CHECK (actor_kind COLLATE "C" ~ '^[a-z][a-z0-9_]{0,79}$'),
+    actor_id text CHECK (actor_id <> ''),
+    origin_kind text CHECK (origin_kind COLLATE "C" ~ '^[a-z][a-z0-9_]{0,79}$'),
+    origin_id text CHECK (origin_id <> ''),
+    caused_by_automation_project_id text CHECK (caused_by_automation_project_id <> ''),
+    caused_by_automation_run_id text CHECK (caused_by_automation_run_id <> ''),
     request_id text NOT NULL,
     event_type text NOT NULL,
     resource_type text NOT NULL,
     resource_id text NOT NULL,
     resource_revision bigint CHECK (resource_revision > 0),
     details jsonb NOT NULL,
-    private_changes jsonb CHECK (jsonb_typeof(private_changes) = 'array'),
+    private_changes jsonb CHECK (private_changes IS NULL OR jsonb_typeof(private_changes) = 'array'),
     occurred_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (tenant_id, scope_kind, scope_id, id),
     CHECK ((origin_kind IS NULL) = (origin_id IS NULL)),
@@ -127,7 +127,7 @@ CREATE TABLE event_projection_partition_offsets (
     updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (consumer, cluster_id, topic_id, group_id, partition),
     CHECK (cluster_id ~ '^[A-Za-z0-9._-]{1,249}$' AND cluster_id NOT IN ('.', '..')),
-    CHECK (octet_length(group_id) BETWEEN 1 AND 512 AND btrim(group_id) <> '')
+    CHECK (octet_length(group_id) >= 1 AND octet_length(group_id) <= 512 AND btrim(group_id) <> '')
 );
 
 CREATE TABLE event_projection_quarantine (

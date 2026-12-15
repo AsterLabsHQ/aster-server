@@ -36,9 +36,10 @@ func infraTemplateFixture(t *testing.T) string {
 func TestInfrastructureTemplate(t *testing.T) {
 	root := t.TempDir()
 	source := infraTemplateFixture(t)
+	const serviceCopy = ActiveSchemaPath + "/sample/migrations/0001_infra.sql"
 	writeMigrationFixture(t, root, ActiveBaselineSQL, "SELECT 1;")
 	writeMigrationFixture(t, root, InfraTemplateSQL, strings.ReplaceAll(source, "\n", "\r\n"))
-	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_infra.sql", source)
+	writeMigrationFixture(t, root, serviceCopy, strings.ReplaceAll(source, "\n", "\r\n"))
 	paths, err := sharedMigrationPaths(root)
 	if err != nil || !slices.Equal(paths, []string{ActiveBaselineSQL}) {
 		t.Fatalf("shared migrations = %v, %v", paths, err)
@@ -48,15 +49,18 @@ func TestInfrastructureTemplate(t *testing.T) {
 			t.Error("shared migration accepted a service template")
 		}
 	}
-	for _, tc := range []struct{ change, want string }{
-		{"\n-- changed", "immutable"},
-		{"\nDO 'BEGIN NULL; END';", "dollar quoting"},
-		{"\nDROP TABLE schema_migrations;", "migration ledger"},
-	} {
-		writeMigrationFixture(t, root, InfraTemplateSQL, source+tc.change)
-		if _, err := sharedMigrationPaths(root); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("template change %q: got %v, want %q", tc.change, err, tc.want)
+	for _, file := range []string{InfraTemplateSQL, serviceCopy} {
+		for _, tc := range []struct{ change, want string }{
+			{"\n-- changed", "immutable"},
+			{"\nDO 'BEGIN NULL; END';", "dollar quoting"},
+			{"\nDROP TABLE schema_migrations;", "migration ledger"},
+		} {
+			writeMigrationFixture(t, root, file, source+tc.change)
+			if _, err := sharedMigrationPaths(root); err == nil || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s change %q: got %v, want %q", file, tc.change, err, tc.want)
+			}
 		}
+		writeMigrationFixture(t, root, file, source)
 	}
 }
 

@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"errors"
@@ -33,52 +34,35 @@ func checkTemplateEvents(t *testing.T, f upgradeFixture, role string) {
 		t.Cleanup(func() { tx.Rollback() })
 		return tx
 	}
-	// Serialize before looking up the receipt so READ COMMITTED sees the
-	// winner's response. The scope ID contains the complete resource path.
-	receipt := func(tx *platformdb.ManagedTx, id, request string) (response string, conflict bool) {
-		t.Helper()
-		args := []any{DemoTenantID, kind, scope, DemoMemberID, id}
-		_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
-			jsonb_build_array($1::text,$2::text,$3::text,'member',$4::text,'sample.create',$5::text)::text,0))`, args...)
-		must(err)
-		hash := sha256.Sum256([]byte(request))
-		err = tx.QueryRowContext(ctx, `SELECT response->>'id', request_hash <> $6 FROM idempotency_keys
-			WHERE (tenant_id,scope_kind,scope_id,actor_kind,actor_id,operation,key)
-			= ($1,$2,$3,'member',$4,'sample.create',$5)`, append(args, hash[:])...).Scan(&response, &conflict)
-		if errors.Is(err, sql.ErrNoRows) {
-			_, err = tx.ExecContext(ctx, `INSERT INTO idempotency_keys
-				(tenant_id,scope_kind,scope_id,actor_kind,actor_id,operation,key,request_hash,response)
-				VALUES ($1,$2,$3,'member',$4,'sample.create',$5,$6,jsonb_build_object('id',$5::text))`, append(args, hash[:])...)
-		}
-		must(err)
-		return response, conflict
-	}
+	// Use a historical instant so defaulting the outbox to now() cannot pass.
+	occurredAt := time.Date(2025, 1, 2, 3, 4, 5, 123456789, time.UTC)
 	appendEvent := func(tx *platformdb.ManagedTx, id string) {
 		t.Helper()
-		now := time.Now().UTC()
 		if role != sampleRole {
 			must(outbox.AppendProjectAuditAndOutboxTx(ctx, tx.Tx, outbox.ProjectAuditAndOutboxEntry{
 				EventID: id, TenantID: DemoTenantID, ProjectID: DemoProjectID,
 				ActorMemberID: DemoMemberID, RequestID: id, EventType: "work_item.updated",
 				ResourceType: "work_item", ResourceID: "relay-test", SchemaVersion: 1,
-				Details: []byte(`{}`), Payload: []byte(`{}`), OccurredAt: now,
+				Details: []byte(`{}`), Payload: []byte(`{}`), OccurredAt: occurredAt,
 			}))
 			return
 		}
-		if response, conflict := receipt(tx, id, id); response != "" || conflict {
+		response, conflict, err := sampleReceipt(ctx, tx.Tx, scope, id, id)
+		must(err)
+		if response != "" || conflict {
 			t.Fatalf("unexpected existing receipt for %s", id)
 		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO sample_items VALUES ($1)", id)
+		_, err = tx.ExecContext(ctx, "INSERT INTO sample_items VALUES ($1)", id)
 		must(err)
 		must(outbox.AppendAuditTx(ctx, tx.Tx, outbox.AuditEntry{
 			EventID: id, TenantID: DemoTenantID, ScopeKind: kind, ScopeID: scope,
 			ActorKind: "member", ActorID: DemoMemberID, RequestID: id, EventType: "sample.created",
 			ResourceType: "item", ResourceID: id, ResourceRevision: 1,
-			Details: []byte(`{}`), PrivateChanges: []byte(`[]`), OccurredAt: now,
+			Details: []byte(`{}`), PrivateChanges: []byte(`[]`), OccurredAt: occurredAt,
 		}))
 		must(outbox.AppendOutboxTx(ctx, tx.Tx, outbox.OutboxEntry{
 			EventID: id, TenantID: DemoTenantID, ScopeKind: kind, ScopeID: scope,
-			EventType: "sample.created", SchemaVersion: 1, Payload: []byte(`{}`), OccurredAt: now,
+			EventType: "sample.created", SchemaVersion: 1, Payload: []byte(`{}`),
 		}))
 	}
 
@@ -125,18 +109,11 @@ func checkTemplateEvents(t *testing.T, f upgradeFixture, role string) {
 	appendEvent(retry, "retry")
 	must(retry.Commit())
 	if role == sampleRole {
-		replay := begin()
-		if response, conflict := receipt(replay, "retry", "retry"); response != "retry" || conflict {
-			t.Fatalf("receipt replay: %q, conflict=%t", response, conflict)
-		}
-		if _, conflict := receipt(replay, "retry", "changed"); !conflict {
-			t.Fatal("same key accepted a different request")
-		}
-		must(replay.Rollback())
+		t.Run("receipts", func(t *testing.T) { checkConcurrentReceipts(t, login) })
 		f.assert(`SELECT count(*) = 4 FROM sample_items i JOIN idempotency_keys k ON k.key = i.id
 			JOIN audit_events a ON a.id = i.id JOIN event_outbox o ON o.event_id = a.id
 			WHERE k.expires_at IS NULL AND a.scope_kind = 'sample' AND a.scope_id = o.scope_id
-			AND a.private_changes = '[]' AND a.resource_revision = 1`)
+			AND a.private_changes = '[]' AND a.resource_revision = 1 AND o.occurred_at = a.occurred_at`)
 	}
 
 	relay := outbox.NewService(platformdb.NewTxManager(login))
@@ -157,6 +134,9 @@ func checkTemplateEvents(t *testing.T, f upgradeFixture, role string) {
 			t.Fatalf("expected %s at %d, got %+v", id, i+1, lease)
 		}
 		must(lease.Event.Validate())
+		if !lease.Event.OccurredAt.Equal(occurredAt.Truncate(time.Microsecond)) {
+			t.Fatalf("relay time for %s differs from audit: %v", id, lease.Event.OccurredAt)
+		}
 		if i == 0 {
 			if ok, err := relay.CompleteEventRelay(ctx, *stale); err != nil || ok || lease.Attempt != 2 {
 				t.Fatalf("stale completion = %v, %v, new attempt = %d", ok, err, lease.Attempt)
@@ -165,6 +145,96 @@ func checkTemplateEvents(t *testing.T, f upgradeFixture, role string) {
 		if ok, err := relay.CompleteEventRelay(ctx, *lease); err != nil || !ok {
 			t.Fatalf("complete %s: %v, %v", id, ok, err)
 		}
+	}
+}
+
+// Serialize before looking up the receipt so READ COMMITTED sees the
+// winner's response. The scope ID contains the complete resource path.
+func sampleReceipt(ctx context.Context, tx *sql.Tx, scope, id, request string) (response string, conflict bool, err error) {
+	args := []any{DemoTenantID, "sample", scope, DemoMemberID, id}
+	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
+		jsonb_build_array($1::text,$2::text,$3::text,'member',$4::text,'sample.create',$5::text)::text,0))`, args...)
+	if err != nil {
+		return "", false, err
+	}
+	hash := sha256.Sum256([]byte(request))
+	args = append(args, hash[:])
+	err = tx.QueryRowContext(ctx, `SELECT response->>'id', request_hash <> $6 FROM idempotency_keys
+		WHERE (tenant_id,scope_kind,scope_id,actor_kind,actor_id,operation,key)
+		= ($1,$2,$3,'member',$4,'sample.create',$5)`, args...).Scan(&response, &conflict)
+	if errors.Is(err, sql.ErrNoRows) {
+		_, err = tx.ExecContext(ctx, `INSERT INTO idempotency_keys
+			(tenant_id,scope_kind,scope_id,actor_kind,actor_id,operation,key,request_hash,response)
+			VALUES ($1,$2,$3,'member',$4,'sample.create',$5,$6,jsonb_build_object('id',$5::text))`, args...)
+	}
+	return response, conflict, err
+}
+
+func checkConcurrentReceipts(t *testing.T, login *sql.DB) {
+	for _, tc := range []struct {
+		key, request string
+		conflict     bool
+	}{
+		{"replay", "original", false},
+		{"conflict", "changed", true},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			begin := func() *sql.Tx {
+				t.Helper()
+				tx, err := login.BeginTx(ctx, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { tx.Rollback() })
+				return tx
+			}
+			winner, waiter := begin(), begin()
+			if id, conflict, err := sampleReceipt(ctx, winner, "item/1", tc.key, "original"); err != nil || id != "" || conflict {
+				t.Fatalf("first receipt: %q, %t, %v", id, conflict, err)
+			}
+			// Change only scope_id. This must finish before the winner commits.
+			if id, conflict, err := sampleReceipt(ctx, waiter, "item/2", tc.key, tc.request); err != nil || id != "" || conflict {
+				t.Fatalf("independent scope: %q, %t, %v", id, conflict, err)
+			}
+			var pid int
+			if err := waiter.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			var id string
+			var conflict bool
+			go func() {
+				var err error
+				id, conflict, err = sampleReceipt(ctx, waiter, "item/1", tc.key, tc.request)
+				done <- err
+			}()
+			// A unique-index wait without the advisory lock must not pass.
+			for {
+				var lock string
+				err := winner.QueryRowContext(ctx, `SELECT locktype FROM pg_locks
+					WHERE pid=$1 AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`, pid).Scan(&lock)
+				if errors.Is(err, sql.ErrNoRows) {
+					select {
+					case err := <-done:
+						t.Fatalf("receipt returned before winner committed: %v", err)
+					case <-time.After(10 * time.Millisecond):
+						continue
+					}
+				}
+				if err != nil || lock != "advisory" {
+					t.Fatalf("expected advisory lock wait, got %q, %v", lock, err)
+				}
+				break
+			}
+			if err := winner.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil || id != tc.key || conflict != tc.conflict {
+				t.Fatalf("receipt after commit: %q, conflict=%t, %v", id, conflict, err)
+			}
+		})
 	}
 }
 
@@ -209,10 +279,18 @@ func checkTemplateOrigins(t *testing.T, login *sql.DB) {
 			t.Fatalf("%s eligible = %v, %v", tc.id, eligible, err)
 		}
 	}
-	for _, id := range []string{"missing", "user"} {
+	// A directly inserted audit must not let Go's zero time reach the relay.
+	_, err = tx.ExecContext(ctx, `INSERT INTO audit_events
+		(id, tenant_id, scope_kind, scope_id, actor_kind, request_id, event_type, resource_type, resource_id, details, occurred_at)
+		VALUES ('zero', $1, 'sample', 'another-item', 'system', 'zero', 'sample.created', 'item', 'zero', '{}', $2)`,
+		DemoTenantID, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"missing", "user", "zero"} {
 		err := outbox.AppendOutboxTx(ctx, tx.Tx, outbox.OutboxEntry{
 			EventID: id, TenantID: DemoTenantID, ScopeKind: "sample", ScopeID: "another-item",
-			EventType: "sample.created", SchemaVersion: 1, Payload: []byte(`{}`), OccurredAt: time.Now(),
+			EventType: "sample.created", SchemaVersion: 1, Payload: []byte(`{}`),
 		})
 		if !errors.Is(err, sql.ErrNoRows) {
 			t.Fatalf("outbox without matching audit %s: %v", id, err)

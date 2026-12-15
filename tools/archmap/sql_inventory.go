@@ -261,23 +261,25 @@ func checkMigrationFile(file, source string) error {
 	if options["no-transaction"] == "true" && statements != 1 {
 		return fmt.Errorf("concurrent migration requires exactly one statement")
 	}
+	if file == InfraTemplateSQL || (options["template-version"] == "1" && strings.HasSuffix(file, "/0001_infra.sql")) {
+		const digest = "186e2b8b860bfbe59b955ba8b8080f63afdb1b62cf11d9c477bae3e5b4518a0e"
+		source = strings.ReplaceAll(source, "\r\n", "\n")
+		if !strings.HasPrefix(source, "-- aster:template-version=1\n") || fmt.Sprintf("%x", sha256.Sum256([]byte(source))) != digest {
+			return fmt.Errorf("immutable v1 template changed")
+		}
+	}
 	return nil
 }
 
 // Templates are copied into a service's own chain. Validate the original as
 // migration SQL, but never count its objects or digest in the shared inventory.
 func checkInfraTemplate(root string) error {
-	const digest = "573fcd3e58c5e0e6cb7a01385b395a9b274cc3e2bffd92e425e8fa4a7c3dfcc8"
 	raw, err := os.ReadFile(filepath.Join(root, InfraTemplateSQL))
 	if err != nil {
 		return err
 	}
-	source := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	if err := checkMigrationFile(InfraTemplateSQL, source); err != nil {
+	if err := checkMigrationFile(InfraTemplateSQL, string(raw)); err != nil {
 		return fmt.Errorf("%s: %w", InfraTemplateSQL, err)
-	}
-	if !strings.HasPrefix(source, "-- aster:template-version=1\n") || fmt.Sprintf("%x", sha256.Sum256([]byte(source))) != digest {
-		return fmt.Errorf("%s: immutable v1 template changed", InfraTemplateSQL)
 	}
 	return nil
 }

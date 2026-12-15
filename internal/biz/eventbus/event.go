@@ -19,6 +19,7 @@ const (
 )
 
 var eventType = validate.ConfigIdentifierPattern
+var errSequenceOrVersion = errors.New("event sequence or version is invalid")
 
 var ErrBrokerOffsetAhead = errors.New("broker offset ahead of PostgreSQL projection")
 
@@ -70,7 +71,9 @@ func (event Event) Key() string {
 	return url.PathEscape(event.TenantID) + "/" + event.ScopeKind + "/" + url.PathEscape(event.ScopeID)
 }
 
-func (event Event) Validate() error {
+// ValidateMetadata checks the fields supplied by an outbox writer before
+// the audit time is copied and the stream sequence is assigned.
+func (event Event) ValidateMetadata() error {
 	if !validID(event.EventID) || !validID(event.TenantID) ||
 		!validID(event.ScopeID) || !eventType.MatchString(event.Type) {
 		return errors.New("event identity or type is invalid")
@@ -79,8 +82,18 @@ func (event Event) Validate() error {
 	if !validate.ConfigIdentifier(event.ScopeKind) {
 		return errors.New("event scope is invalid")
 	}
-	if event.Sequence < 1 || event.SchemaVersion < 1 || event.SchemaVersion > math.MaxInt32 {
-		return errors.New("event sequence or version is invalid")
+	if event.SchemaVersion < 1 || event.SchemaVersion > math.MaxInt32 {
+		return errSequenceOrVersion
+	}
+	return nil
+}
+
+func (event Event) Validate() error {
+	if err := event.ValidateMetadata(); err != nil {
+		return err
+	}
+	if event.Sequence < 1 {
+		return errSequenceOrVersion
 	}
 	if event.OccurredAt.IsZero() || event.OccurredAt.Nanosecond()%1000 != 0 ||
 		event.OccurredAt.Year() < 1 || event.OccurredAt.Year() > 9999 {
