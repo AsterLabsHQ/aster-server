@@ -64,6 +64,34 @@ func TestInfrastructureTemplate(t *testing.T) {
 	}
 }
 
+func TestInfrastructureTemplateServiceCopy(t *testing.T) {
+	source := infraTemplateFixture(t)
+	_, body, _ := strings.Cut(source, "\n")
+	v2 := "-- aster:template-version=2\n" + body
+	for _, tc := range []struct{ name, file, sql, want string }{
+		{"CRLF", "0001_infra.sql", strings.ReplaceAll(source, "\n", "\r\n"), ""},
+		{"missing header", "0001_infra.sql", body, "immutable"},
+		{"header on second line", "0001_infra.sql", "\n" + source, "immutable"},
+		{"changed version", "0001_infra.sql", v2, "unknown template version"},
+		{"unregistered v2", "0001_infra_v2.sql", v2, "unknown template version"},
+		{"unregistered v3", "0001_custom.sql", "-- aster:template-version=3\nSELECT 1;", "unknown template version"},
+		{"renamed", "0001_custom.sql", source, "must be named 0001_infra.sql"},
+		{"renamed and edited", "0001_custom.sql", source + "\nSELECT 1;", "must be named 0001_infra.sql"},
+		{"changed content", "0001_infra.sql", "-- aster:template-version=1\nSELECT 1;", "immutable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkMigrationFile(ActiveSchemaPath+"/sample/migrations/"+tc.file, tc.sql)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestMigrationChainsAreContiguousPerDatabase(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -83,7 +111,7 @@ func TestMigrationChainsAreContiguousPerDatabase(t *testing.T) {
 			writeMigrationFixture(t, root, InfraTemplateSQL, infraTemplateFixture(t))
 			writeMigrationFixture(t, root, ActiveSchemaPath+"/"+tc.path, "SELECT 1;")
 			if tc.name == "service duplicate" {
-				writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_infra.sql", "SELECT 1;")
+				writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_first.sql", "SELECT 1;")
 			}
 			if _, err := sharedMigrationPaths(root); err == nil {
 				t.Fatalf("accepted %s", tc.path)
@@ -100,7 +128,7 @@ func TestSharedInventoryIncludesIncrementsButNotServiceTables(t *testing.T) {
 	}
 	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline)+"\nCREATE TABLE runtime_active_grants(id int);")
 	writeMigrationFixture(t, root, InfraTemplateSQL, infraTemplateFixture(t))
-	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_infra.sql", "CREATE TABLE unrelated(id int);")
+	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_unrelated.sql", "CREATE TABLE unrelated(id int);")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0002_domain.sql", "CREATE TABLE unrelated_domain(id int);")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/demo.sql", "SELECT 1;")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/migrate/ledger.go", `package migrate

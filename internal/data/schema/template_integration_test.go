@@ -268,12 +268,17 @@ func compareTemplateCatalog(t *testing.T, shared, local upgradeFixture) {
 		WHERE conrelid=$1::regclass AND contype='c'`
 	// Drop only the shared checks tied to removed columns or relaxed enums.
 	// Keep all local definitions, including the replacements, in the comparison.
-	const sharedChecks = checks + ` AND conname NOT IN (
-		'audit_events_actor_identity','audit_events_automation_causation_scope',
-		'audit_events_check','audit_events_cross_space_sync_record_canonical',
-		'event_outbox_customer_payload_check','idempotency_keys_actor_identity','idempotency_keys_record_scope',
-		'event_relay_streams_scope_kind_check','event_projection_quarantine_reason_check',
-		'job_delivery_scopes_queue_kind_check')`
+	const sharedChecks = checks + ` AND (conrelid, conname) NOT IN (
+		('audit_events'::regclass, 'audit_events_actor_identity'),
+		('audit_events'::regclass, 'audit_events_automation_causation_scope'),
+		('audit_events'::regclass, 'audit_events_check'),
+		('audit_events'::regclass, 'audit_events_cross_space_sync_record_canonical'),
+		('event_outbox'::regclass, 'event_outbox_customer_payload_check'),
+		('idempotency_keys'::regclass, 'idempotency_keys_actor_identity'),
+		('idempotency_keys'::regclass, 'idempotency_keys_record_scope'),
+		('event_relay_streams'::regclass, 'event_relay_streams_scope_kind_check'),
+		('event_projection_quarantine'::regclass, 'event_projection_quarantine_reason_check'),
+		('job_delivery_scopes'::regclass, 'job_delivery_scopes_queue_kind_check'))`
 	read := func(f upgradeFixture, query, table string) []string {
 		t.Helper()
 		rows, err := f.db.QueryContext(t.Context(), query, table)
@@ -294,6 +299,11 @@ func compareTemplateCatalog(t *testing.T, shared, local upgradeFixture) {
 		}
 		return values
 	}
+	shared.exec("CREATE TABLE check_name_probe (id integer CONSTRAINT audit_events_check CHECK (id > 0))")
+	if len(read(shared, sharedChecks, "check_name_probe")) != 1 {
+		t.Fatal("audit_events_check on another table was excluded from the comparison")
+	}
+	shared.exec("DROP TABLE check_name_probe")
 	for _, table := range []string{"audit_events", "event_outbox", "event_projection_inbox",
 		"event_projection_partition_offsets", "event_projection_quarantine", "event_relay_streams",
 		"event_relay_queue", "background_job_leases", "job_delivery_scopes", "idempotency_keys", "runtime_active_grants"} {

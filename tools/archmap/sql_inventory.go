@@ -224,7 +224,11 @@ func checkMigrationFile(file, source string) error {
 	if err != nil {
 		return err
 	}
-	if strings.HasPrefix(file, ActiveSchemaPath+"/migrations/") && options["template-version"] != "" {
+	version := options["template-version"]
+	if version != "" && version != "1" {
+		return fmt.Errorf("unknown template version %q", version)
+	}
+	if strings.HasPrefix(file, ActiveSchemaPath+"/migrations/") && version != "" {
 		return fmt.Errorf("shared migrations cannot install a service template")
 	}
 	tokens, err := tokenizeSQL(source, 1)
@@ -261,7 +265,11 @@ func checkMigrationFile(file, source string) error {
 	if options["no-transaction"] == "true" && statements != 1 {
 		return fmt.Errorf("concurrent migration requires exactly one statement")
 	}
-	if file == InfraTemplateSQL || (options["template-version"] == "1" && strings.HasSuffix(file, "/0001_infra.sql")) {
+	v1Filename := strings.HasSuffix(file, "/0001_infra.sql")
+	if file == InfraTemplateSQL || v1Filename || version == "1" {
+		if !v1Filename {
+			return fmt.Errorf("v1 template must be named 0001_infra.sql")
+		}
 		const digest = "186e2b8b860bfbe59b955ba8b8080f63afdb1b62cf11d9c477bae3e5b4518a0e"
 		source = strings.ReplaceAll(source, "\r\n", "\n")
 		if !strings.HasPrefix(source, "-- aster:template-version=1\n") || fmt.Sprintf("%x", sha256.Sum256([]byte(source))) != digest {

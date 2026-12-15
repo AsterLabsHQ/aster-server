@@ -173,7 +173,9 @@ B1b 收窄后，`insights` 在 `records` 上只保留读取和行锁。原整表
 
 共享库 `internal/data/schema/migrations` 从 `0001_baseline.sql` 起连续编号，服务库 `internal/data/schema/<svc>/migrations` 各自从 `0001` 起检查，不并入共享库归属。服务名须在 [服务边界](service-boundaries.yaml) 登记，测试专用的 sample 单独登记。每个迁移目录的父包须完整且独占地嵌入磁盘迁移链，祖先包不得重复嵌入。[构建上下文检查](../../tools/archguard/docker_context_test.go)对后端镜像各 `ASTER_COMMAND` 入口执行 Linux 目标的 `go list -deps`，用 Moby 匹配器逐项核对主模块依赖并集的 `EmbedFiles` 与 `.dockerignore`。服务入口及其装配只能引入本服务的迁移资产。写路径扫描覆盖整个 schema 子树，仅根包与 `schema/migrate` 可执行平台 SQL。
 
-[独立库 v1 模板](../../internal/data/schema/template/0001_infra.sql)是过渡用的不可变快照。[archmap](../../tools/archmap/sql_inventory.go) 校验文件头和过程体，对模板原件和声明 `template-version=1` 的服务副本 `0001_infra.sql` 使用同一份 LF 规范化摘要。[archguard](../../tools/archguard/service_boundaries.go) 禁止直接嵌入 `schema/template/` 下的文件。独立库复制到本服务的迁移目录后再嵌入，领域表从 `0002_domain_baseline.sql` 起追加。共享迁移链禁止安装模板。
+[独立库 v1 模板](../../internal/data/schema/template/0001_infra.sql)是过渡用的不可变快照。[archmap](../../tools/archmap/sql_inventory.go) 校验文件头和过程体。模板原件、名为 `0001_infra.sql` 的迁移文件或声明 `template-version=1` 的文件，均须使用文件名 `0001_infra.sql`，首行必须为 `-- aster:template-version=1`，换行统一为 LF 后的 SHA-256 必须与登记值一致。B4 为 `0001_infra_v2.sql` 登记摘要前，`template-version=2` 与其他未知版本均被拒绝。
+
+[archguard](../../tools/archguard/service_boundaries.go) 禁止直接嵌入 `schema/template/` 下的文件。独立库复制到本服务的迁移目录后再嵌入，领域表从 `0002_domain_baseline.sql` 起追加。共享迁移链禁止安装模板。
 
 独立库的[审计与发件](../../internal/data/outbox/standalone.go)使用通用范围列。发件前按中继规则校验事件标识、作用域、类型和版本，发生时间直接取自匹配的审计行。提交尾只读取本库发件箱。两种库共用[运行账号授权脚本](../../deploy/postgres/provision-runtime.sql)，发件箱至少存在一代，所有在场的发件箱均须为迁移账号拥有的普通表。
 
