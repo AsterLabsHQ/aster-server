@@ -40,7 +40,7 @@ func drainWait(worker bool) (time.Duration, error) {
 	return wait, nil
 }
 
-func startAdmin(address string, state *lifecycle.State) (func(), error) {
+func startAdmin(address string, state *lifecycle.State) (func(context.Context) error, error) {
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return nil, err
@@ -77,15 +77,16 @@ func startAdmin(address string, state *lifecycle.State) (func(), error) {
 		defer close(done)
 		_ = srv.Serve(listener)
 	}()
-	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if srv.Shutdown(ctx) != nil {
-			_ = srv.Close()
+	return func(ctx context.Context) error {
+		err := srv.Shutdown(ctx)
+		if err != nil {
+			// Close can succeed while a readiness check is still using Wire resources.
+			err = errors.Join(err, srv.Close())
 		}
 		// Initialization can fail before Serve has registered its listener.
 		// In that case Serve itself closes it on observing Shutdown.
 		<-done
+		return err
 	}, nil
 }
 

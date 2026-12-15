@@ -1,0 +1,155 @@
+package process
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-kratos/kratos/v3"
+	"github.com/go-kratos/kratos/v3/registry"
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/internal/server/lifecycle"
+)
+
+func TestStaticHTTPForcedCloseSkipsWire(t *testing.T) {
+	serviceEnv(t)
+	args := os.Args
+	defer func() { os.Args = args }()
+	os.Args = []string{"project", "serve"}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	entered, release, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	srv := kratoshttp.NewServer(kratoshttp.Listener(listener))
+	srv.HandleFunc("/", func(http.ResponseWriter, *http.Request) {
+		close(entered)
+		<-release // The handler still owns Wire resources after connection close.
+		close(returned)
+	})
+	apps := make(chan *kratos.App, 1)
+	var cleaned, stopped atomic.Bool
+	build := func(rt *Runtime) (*kratos.App, func(), error) {
+		opts := rt.Lifecycle.Options(50*time.Millisecond, nil, nil)
+		opts = append(opts, rt.Lifecycle.TrackServers(srv)...)
+		if rt.Lifecycle.DeregisterTimeout() != 0 {
+			return nil, nil, errors.New("static HTTP reserved a registration budget")
+		}
+		app := kratos.New(append(opts, kratos.AfterStop(func(context.Context) error {
+			stopped.Store(true)
+			return nil
+		}))...)
+		apps <- app
+		return app, func() { cleaned.Store(true) }, nil
+	}
+	exit := make(chan int, 1)
+	go func() { exit <- RunService(conf.RoleProject, ServiceSpec{Serve: build}) }()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var app *kratos.App
+	select {
+	case app = <-apps:
+	case code := <-exit:
+		t.Fatalf("service exited before startup: %d", code)
+	case <-ctx.Done():
+		t.Fatal("startup stalled")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+listener.Addr().String()+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := make(chan error, 1)
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			resp.Body.Close()
+		}
+		request <- err
+	}()
+	select {
+	case <-entered:
+		defer func() {
+			close(release)
+			<-returned
+		}()
+	case err := <-request:
+		close(release)
+		t.Fatalf("request never entered handler: %v", err)
+	case <-ctx.Done():
+		close(release)
+		t.Fatal("request stalled")
+	}
+	// SIGQUIT calls App.Stop inside Kratos, without canceling the outer context.
+	if err := app.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-exit:
+		if code == 0 || cleaned.Load() || !stopped.Load() {
+			t.Fatalf("exit=%d cleaned=%v Kratos stopped=%v", code, cleaned.Load(), stopped.Load())
+		}
+	case <-ctx.Done():
+		t.Fatal("forced stop stalled")
+	}
+	if err := <-request; err == nil || ctx.Err() != nil {
+		t.Fatalf("expected forced connection close, got %v", err)
+	}
+}
+
+type lateRegistrar struct {
+	registering chan struct{}
+	instance    *registry.ServiceInstance
+	calls       atomic.Int32
+}
+
+func (r *lateRegistrar) Register(ctx context.Context, instance *registry.ServiceInstance) error {
+	r.instance = instance
+	close(r.registering)
+	<-ctx.Done()
+	return nil
+}
+
+func (r *lateRegistrar) Deregister(ctx context.Context, instance *registry.ServiceInstance) error {
+	r.calls.Add(1)
+	deadline, ok := ctx.Deadline()
+	if instance != r.instance || ctx.Err() != nil || !ok || time.Until(deadline) > lifecycle.RegistrarTimeout {
+		return errors.New("expected original instance and a fresh bounded context")
+	}
+	return nil
+}
+
+func TestTerminationCompensatesLateRegistrationOnce(t *testing.T) {
+	state := lifecycle.New(time.Hour)
+	defer state.Cancel()
+	r := &lateRegistrar{registering: make(chan struct{})}
+	app := kratos.New(append(state.Options(time.Second, nil, nil), state.Registrar(r))...)
+	ctx, terminate := context.WithCancel(t.Context())
+	defer terminate()
+	done := make(chan error, 1)
+	go func() {
+		_, err := runApp(ctx, app, state)
+		done <- err
+	}()
+	select {
+	case <-r.registering:
+		terminate()
+	case <-time.After(5 * time.Second):
+		t.Fatal("registration did not start")
+	}
+	select {
+	case err := <-done:
+		if err != nil || r.calls.Load() != 1 || state.DrainFailed() {
+			t.Fatalf("deregister calls=%d failed=%v err=%v", r.calls.Load(), state.DrainFailed(), err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("registration cancellation stalled")
+	}
+}

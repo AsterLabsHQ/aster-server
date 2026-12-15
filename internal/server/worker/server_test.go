@@ -43,6 +43,34 @@ func TestWorkerUnexpectedCancellationFailsApp(t *testing.T) {
 	}
 }
 
+func TestWorkerAppReportsSettlementFailureJoinedWithCancellation(t *testing.T) {
+	logtest.PreserveDefault(t)
+	state := lifecycle.New(0)
+	defer state.Cancel()
+	cfg := conf.Config{Role: conf.RoleProject}
+	failure := errors.New("checkpoint failed")
+	claimed := make(chan struct{})
+	work := Workload{Relay: func(admission, _ context.Context) error {
+		close(claimed)
+		<-admission.Done()
+		return errors.Join(admission.Err(), failure)
+	}}
+	server, err := NewServer(cfg, state, work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(cfg, slog.New(slog.DiscardHandler), server, func(context.Context) error { return nil })
+	done := make(chan error, 1)
+	go func() { done <- app.Run() }()
+	<-claimed
+	if err := app.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, failure) || state.DrainFailed() {
+		t.Fatalf("expected checkpoint failure after drain, got %v", err)
+	}
+}
+
 func TestBlockedConsumerDoesNotHoldKratosOpen(t *testing.T) {
 	state := lifecycle.New(0)
 	defer state.Cancel()
@@ -102,6 +130,7 @@ func TestLoopSettlesAfterAdmissionCloses(t *testing.T) {
 		{"success", nil, nil},
 		{"canceled", context.Canceled, nil},
 		{"failed", failure, failure},
+		{"canceled with failure", errors.Join(context.Canceled, failure), failure},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := lifecycle.New(0)

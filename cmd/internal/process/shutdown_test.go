@@ -44,7 +44,7 @@ func TestCleanupReservesFlushAndSafety(t *testing.T) {
 		release := make(chan struct{})
 		defer close(release)
 		block := func() { <-release }
-		err := p.cleanup(func() { time.Sleep(time.Second) }, block, block)
+		err := p.cleanup(func(context.Context) error { time.Sleep(time.Second); return nil }, block, block)
 		if !errors.Is(err, context.DeadlineExceeded) || p.terminateBy.Sub(time.Now()) != safetyMargin+time.Second {
 			t.Fatalf("cleanup took %s, err = %v", time.Since(start), err)
 		}
@@ -57,11 +57,54 @@ func TestAdminTimeoutProtectsWireResources(t *testing.T) {
 		release := make(chan struct{})
 		defer close(release)
 		var cleaned, flushed atomic.Bool
-		err := p.cleanup(func() { <-release }, func() { cleaned.Store(true) }, func() { flushed.Store(true) })
+		err := p.cleanup(func(context.Context) error { <-release; return nil }, func() { cleaned.Store(true) }, func() { flushed.Store(true) })
 		if !errors.Is(err, context.DeadlineExceeded) || cleaned.Load() || !flushed.Load() {
 			t.Fatalf("management timeout: cleaned=%v flushed=%v err=%v", cleaned.Load(), flushed.Load(), err)
 		}
 	})
+}
+
+func TestAdminForcedCloseProtectsWireAfterCallbackReturns(t *testing.T) {
+	address := serviceEnv(t)
+	t.Setenv("ONES_DRAIN_WAIT", "1m")
+	state := lifecycle.New(time.Minute)
+	defer state.Cancel()
+	draining := make(chan struct{})
+	state.Options(time.Second, nil, func() { close(draining) })
+	stop, err := startAdmin(address, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	request := make(chan error, 1)
+	go func() { request <- adminCommand(ctx, address, []string{"drain"}) }()
+	select {
+	case <-draining:
+	case err := <-request:
+		_ = stop(ctx)
+		t.Fatalf("drain returned before shutdown: %v", err)
+	case <-ctx.Done():
+		_ = stop(ctx)
+		t.Fatal("drain never started")
+	}
+
+	// Expire only HTTP shutdown so the callback returns before the outer
+	// budget expires. A successful Close must preserve the Shutdown error.
+	force := func(ctx context.Context) error {
+		expired, cancel := context.WithCancel(ctx)
+		cancel()
+		return stop(expired)
+	}
+	var cleaned, flushed atomic.Bool
+	p := shutdownAfter(time.Now(), 0, 0)
+	err = p.cleanup(force, func() { cleaned.Store(true) }, func() { flushed.Store(true) })
+	if !errors.Is(err, context.Canceled) || cleaned.Load() || !flushed.Load() {
+		t.Fatalf("forced shutdown: cleaned=%v flushed=%v err=%v", cleaned.Load(), flushed.Load(), err)
+	}
+	if err := <-request; err == nil {
+		t.Fatal("drain succeeded despite forced close")
+	}
 }
 
 type brokenRegistry struct {
@@ -118,8 +161,8 @@ func TestRegisterFailureWaitsForTransport(t *testing.T) {
 			failed := errors.New("registration failed")
 			build := func(rt *Runtime) (*kratos.App, func(), error) {
 				opts := rt.Lifecycle.Options(tc.timeout, nil, nil)
-				opts = append(opts, rt.Lifecycle.RegisteredServers(srv)...)
-				app := kratos.New(append(opts, kratos.Registrar(brokenRegistry{srv.started, failed}))...)
+				opts = append(opts, rt.Lifecycle.TrackServers(srv)...)
+				app := kratos.New(append(opts, rt.Lifecycle.Registrar(brokenRegistry{srv.started, failed}))...)
 				return app, func() { cleaned.Store(true) }, nil
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

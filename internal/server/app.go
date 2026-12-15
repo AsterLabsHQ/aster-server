@@ -55,21 +55,20 @@ func newApp(startup context.Context, cfg conf.Config, httpServer *kratoshttp.Ser
 func NewBackendApp(startup context.Context, cfg conf.Config, backend *BackendHTTPServer, deps Config, logger *slog.Logger, d discovery.Discovery, state *lifecycle.State) (*kratos.App, func(), error) {
 	httpServer := backend.Server
 	options := state.Options(GracefulStopTimeout(cfg.HTTP.Timeout), backend.ready, nil)
-	if !cfg.Discovery.Dynamic {
-		return newApp(startup, cfg, httpServer, deps.TenantLookup, nil, logger, options)
-	}
-	if d.Registrar == nil {
-		return nil, nil, errors.New("missing registrar")
-	}
 	servers := []lifecycle.RegisteredServer{httpServer}
-	if cfg.Role == conf.RoleIdentity {
+	if cfg.Discovery.Dynamic {
+		if d.Registrar == nil {
+			return nil, nil, errors.New("missing registrar")
+		}
+		options = append(options, kratos.Name(cfg.Role.ServiceName()), state.Registrar(d.Registrar))
+	}
+	if cfg.Discovery.Dynamic && cfg.Role == conf.RoleIdentity {
 		rpc, err := newIdentityRPC(cfg, deps)
 		if err != nil {
 			return nil, nil, err
 		}
 		servers = append(servers, rpc)
 	}
-	options = append(options, kratos.Name(cfg.Role.ServiceName()), kratos.Registrar(d.Registrar))
-	options = append(options, state.RegisteredServers(servers...)...)
+	options = append(options, state.TrackServers(servers...)...)
 	return newApp(startup, cfg, httpServer, deps.TenantLookup, nil, logger, options)
 }

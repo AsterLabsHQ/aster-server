@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -38,13 +39,16 @@ func TestServiceCommands(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	called := 0
 	migrate := ServiceSpec{Migrate: func(context.Context) error { called++; return nil }}
+	unexpectedBuild := errors.New("allowed shared service to start with a migrate callback")
 	migrate.Serve = func(*Runtime) (*kratos.App, func(), error) {
-		t.Fatal("allowed shared service to start with a migrate callback")
-		return nil, nil, nil
+		return nil, nil, unexpectedBuild
 	}
 	for _, role := range []conf.Role{conf.RoleProject, conf.RolePlanning, conf.RoleInsights, conf.RoleIdentity, conf.RoleWorkItem} {
-		if runService(t.Context(), logger, role, migrate, []string{"migrate"}) == nil || runService(t.Context(), logger, role, migrate, nil) == nil || called != 0 {
-			t.Fatalf("%s registered migration", role)
+		for _, args := range [][]string{{"migrate"}, nil} {
+			err := runService(t.Context(), logger, role, migrate, args)
+			if err == nil || errors.Is(err, unexpectedBuild) || called != 0 {
+				t.Fatalf("%s registered migration: %v", role, err)
+			}
 		}
 	}
 	if err := runService(t.Context(), logger, "independent", migrate, []string{"migrate"}); err != nil || called != 1 {
@@ -63,7 +67,7 @@ func TestServiceCommands(t *testing.T) {
 			built := errors.New("built")
 			build := func(rt *Runtime) (*kratos.App, func(), error) {
 				if !slices.Equal(tc.queues, rt.Config.Worker.Queues) {
-					t.Fatalf("queues %v", rt.Config.Worker.Queues)
+					return nil, nil, fmt.Errorf("queues %v, want %v", rt.Config.Worker.Queues, tc.queues)
 				}
 				return nil, nil, built
 			}
@@ -142,7 +146,8 @@ func (s slowTransport) Stop(ctx context.Context) error {
 
 func TestAdminOutlivesKratos(t *testing.T) {
 	address := serviceEnv(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Setenv("ONES_DB_CONNECT_TIMEOUT", "1m")
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	transport := slowTransport{make(chan struct{}), make(chan struct{})}
 	var pauses atomic.Int32
@@ -153,14 +158,18 @@ func TestAdminOutlivesKratos(t *testing.T) {
 	proceed := make(chan struct{})
 	build := func(rt *Runtime) (*kratos.App, func(), error) {
 		close(initializing)
-		<-proceed
+		select {
+		case <-proceed:
+		case <-rt.Startup.Done():
+			return nil, nil, rt.Startup.Err()
+		}
 		check := func(context.Context) error {
 			if unavailable.Load() {
 				return errors.New("dependency down")
 			}
 			return nil
 		}
-		opts := rt.Lifecycle.Options(time.Second, check, func() { pauses.Add(1) })
+		opts := rt.Lifecycle.Options(30*time.Second, check, func() { pauses.Add(1) })
 		app := kratos.New(append(opts, kratos.Server(transport), kratos.AfterStart(func(context.Context) error { close(started); return nil }))...)
 		return app, func() {
 			closedBeforeCleanup.Store(adminCommand(t.Context(), address, []string{"probe", "live"}) != nil)
@@ -176,7 +185,7 @@ func TestAdminOutlivesKratos(t *testing.T) {
 		case <-ch:
 		case err := <-done:
 			t.Fatalf("early return: %v", err)
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("lifecycle stalled")
 		}
 	}
@@ -214,8 +223,10 @@ func TestAdminOutlivesKratos(t *testing.T) {
 	assertHealth(200, 503)
 	cancel()
 	wait(transport.stopping)
-	assertHealth(200, 503)
-	close(transport.release)
+	func() {
+		defer close(transport.release)
+		assertHealth(200, 503)
+	}()
 	if err := <-done; err != nil || !closedBeforeCleanup.Load() || pauses.Load() != 1 {
 		t.Fatalf("stop: %v, closed at cleanup=%v, pauses=%d", err, closedBeforeCleanup.Load(), pauses.Load())
 	}
@@ -232,7 +243,7 @@ func TestProbesNeedNoDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeAdmin()
+	defer closeAdmin(t.Context())
 	if code := RunService(conf.RoleProject, ServiceSpec{}); code != 0 {
 		t.Fatalf("probe exited %d", code)
 	}

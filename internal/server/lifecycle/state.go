@@ -15,19 +15,22 @@ import (
 const RegistrarTimeout = 10 * time.Second
 
 type State struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	wait       time.Duration
-	shutdown   time.Duration
-	deregister time.Duration
-	exits      chan struct{}
-	started    chan struct{}
-	drained    chan struct{}
-	mu         sync.Mutex
-	draining   bool
-	pause      func()
-	check      func(context.Context) error
-	failed     atomic.Bool
+	ctx              context.Context
+	cancel           context.CancelFunc
+	wait             time.Duration
+	shutdown         time.Duration
+	deregister       time.Duration
+	undoRegistration func() error
+	exits            chan struct{}
+	handlers         int
+	closed           bool
+	started          chan struct{}
+	drained          chan struct{}
+	mu               sync.Mutex
+	draining         bool
+	pause            func()
+	check            func(context.Context) error
+	failed           atomic.Bool
 }
 
 func New(wait time.Duration) *State {
@@ -53,9 +56,37 @@ func (s *State) Options(shutdown time.Duration, check func(context.Context) erro
 		kratos.Signal(syscall.SIGQUIT),
 		kratos.RegistrarTimeout(RegistrarTimeout),
 		kratos.StopTimeout(shutdown),
-		kratos.AfterStart(func(context.Context) error { close(s.started); return nil }),
+		kratos.AfterStart(s.afterStart),
 		kratos.BeforeStop(func(context.Context) error { <-s.Drain(); return nil }),
 	}
+}
+
+// InterruptStartup and afterStart decide together who owns deregistration.
+// Once Started is published, the process must use the normal App.Stop path.
+func (s *State) InterruptStartup() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case <-s.started:
+		return false
+	default:
+		s.cancel()
+		return true
+	}
+}
+
+func (s *State) afterStart(context.Context) error {
+	s.mu.Lock()
+	if s.ctx.Err() == nil {
+		close(s.started)
+		s.mu.Unlock()
+		return nil
+	}
+	s.mu.Unlock()
+	if s.undoRegistration != nil {
+		return s.undoRegistration()
+	}
+	return nil
 }
 
 func (s *State) Started() <-chan struct{} { return s.started }

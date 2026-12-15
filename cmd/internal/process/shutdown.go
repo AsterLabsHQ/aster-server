@@ -30,31 +30,37 @@ func shutdownAfter(now time.Time, deregister, shutdown time.Duration) shutdownPl
 	return shutdownPlan{registry, stop, stop.Add(adminBudget + wireBudget + flushBudget + safetyMargin)}
 }
 
-func (p shutdownPlan) cleanup(admin, release, flush func()) error {
+func (p shutdownPlan) cleanup(admin func(context.Context) error, release, flush func()) error {
 	flushBy := p.terminateBy.Add(-safetyMargin)
 	wireBy := flushBy.Add(-flushBudget)
 	adminBy := wireBy.Add(-wireBudget)
 	// An active readiness check may still be using the database if management
 	// didn't exit. In that case skip Wire but retain the flush window.
 	err := finishBy("management shutdown", admin, adminBudget, adminBy)
-	if err == nil {
-		err = finishBy("Wire cleanup", release, wireBudget, wireBy)
+	if err == nil && release != nil {
+		err = finishBy("Wire cleanup", func(context.Context) error { release(); return nil }, wireBudget, wireBy)
 	}
-	return errors.Join(err, finishBy("telemetry flush", flush, flushBudget, flushBy))
+	if flush == nil {
+		return err
+	}
+	return errors.Join(err, finishBy("telemetry flush", func(context.Context) error { flush(); return nil }, flushBudget, flushBy))
 }
 
-func finishBy(name string, run func(), limit time.Duration, deadline time.Time) error {
-	if run == nil {
-		return nil
-	}
-	done := make(chan struct{})
-	go func() { run(); close(done) }()
+func finishBy(name string, run func(context.Context) error, limit time.Duration, deadline time.Time) error {
+	ctx, cancel := context.WithTimeout(context.Background(), min(limit, time.Until(deadline)))
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- run(ctx) }()
+	var err error
 	select {
-	case <-done:
-		return nil
-	case <-time.After(min(limit, time.Until(deadline))):
-		return fmt.Errorf("%s: %w", name, context.DeadlineExceeded)
+	case err = <-done:
+	case <-ctx.Done():
+		err = ctx.Err()
 	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
 }
 
 func runApp(ctx context.Context, app *kratos.App, state *lifecycle.State) (shutdownPlan, error) {
@@ -79,16 +85,13 @@ func runApp(ctx context.Context, app *kratos.App, state *lifecycle.State) (shutd
 	drained := state.Drain()
 	var plan shutdownPlan
 	var stopErr error
-	select {
-	case <-state.Started():
+	if state.InterruptStartup() {
+		// A registration that still succeeds is undone by the startup hook.
+		plan = shutdownAfter(time.Now(), state.DeregisterTimeout(), state.ShutdownTimeout())
+	} else {
 		<-drained
 		plan = shutdownAfter(time.Now(), state.DeregisterTimeout(), state.ShutdownTimeout())
 		stopErr = stopApp(app, state, plan)
-	default:
-		// Interrupt an unfinished registration without deregistering a
-		// partially constructed instance.
-		state.Cancel()
-		plan = shutdownAfter(time.Now(), state.DeregisterTimeout(), state.ShutdownTimeout())
 	}
 	join, cancel := context.WithDeadline(context.Background(), plan.transportBy)
 	defer cancel()

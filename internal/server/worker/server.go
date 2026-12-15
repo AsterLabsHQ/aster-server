@@ -44,6 +44,7 @@ type Server struct {
 	cancel     context.CancelFunc
 	cancelWork context.CancelFunc
 	loopErr    error // published by closing failed, also visible after done
+	failed     chan struct{}
 	done       chan struct{}
 	started    chan struct{}
 }
@@ -77,7 +78,7 @@ func NewServer(cfg conf.Config, state *lifecycle.State, work Workload) (*Server,
 		startQueues: func(ctx context.Context) *jobrunner.Group {
 			return jobrunner.Start(ctx, config, queues...)
 		},
-		done: make(chan struct{}), started: make(chan struct{}),
+		failed: make(chan struct{}), done: make(chan struct{}), started: make(chan struct{}),
 	}, nil
 }
 
@@ -91,6 +92,16 @@ func NewApp(cfg conf.Config, logger *slog.Logger, srv *Server, check func(contex
 		}
 	}
 	opts := srv.state.Options(srv.config.ShutdownTimeout, ready, srv.PauseAdmission)
+	// Kratos suppresses any transport error matching context.Canceled, even
+	// when joined with a settlement failure. Restore the original cause.
+	opts = append(opts, kratos.AfterStop(func(context.Context) error {
+		select {
+		case <-srv.failed:
+			return srv.loopErr
+		default:
+			return nil
+		}
+	}))
 	return kratos.New(append(opts, kratos.Name(cfg.Role.ServiceName()+".worker"), kratos.Logger(logger), kratos.Server(srv))...)
 }
 
@@ -107,13 +118,12 @@ func (s *Server) Start(ctx context.Context) error {
 	s.group = s.startQueues(admission)
 	// Start must be able to return on Stop even if a loop ignores cancellation.
 	// Stop owns the bounded join, independent of Kratos's Start goroutine.
-	failed := make(chan struct{})
 	var first sync.Once
 	var running sync.WaitGroup
 	for _, run := range s.loops {
 		running.Go(func() {
 			err := run(admission, work)
-			if err == nil || errors.Is(err, context.Canceled) {
+			if err == nil || err == context.Canceled {
 				if admission.Err() != nil {
 					return
 				}
@@ -122,7 +132,7 @@ func (s *Server) Start(ctx context.Context) error {
 			}
 			first.Do(func() {
 				s.loopErr = fmt.Errorf("worker loop stopped: %w", err)
-				close(failed)
+				close(s.failed)
 			})
 		})
 	}
@@ -130,7 +140,7 @@ func (s *Server) Start(ctx context.Context) error {
 	close(s.started)
 	s.mu.Unlock()
 	select {
-	case <-failed:
+	case <-s.failed:
 		s.state.Drain()
 		return s.loopErr
 	case <-admission.Done():

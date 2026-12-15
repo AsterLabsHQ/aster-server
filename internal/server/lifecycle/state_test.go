@@ -2,12 +2,57 @@ package lifecycle
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/go-kratos/kratos/v3"
 )
+
+func TestJoinUsesHandlerStateWhenTransportAndDeadlineAreReady(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		active bool
+	}{
+		{"finished", false},
+		{"in flight", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := New(0)
+			defer state.Cancel()
+			state.exits = make(chan struct{}, 2)
+			state.exits <- struct{}{}
+			state.exits <- struct{}{}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			join := func() {
+				t.Helper()
+				if err := state.Join(ctx); (err != nil) != tc.active || state.DrainFailed() != tc.active {
+					t.Fatalf("active=%t drain failed=%t err=%v", tc.active, state.DrainFailed(), err)
+				}
+			}
+			calls := 0
+			handler := state.trackHandler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				calls++
+				if tc.active {
+					join()
+				}
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			handler.ServeHTTP(httptest.NewRecorder(), req)
+			if !tc.active {
+				join()
+			}
+			late := httptest.NewRecorder()
+			handler.ServeHTTP(late, req)
+			if calls != 1 || late.Code != http.StatusServiceUnavailable {
+				t.Fatal("late request entered after join")
+			}
+		})
+	}
+}
 
 func TestDrainSharesOneWindowBeforeAndAfterInjection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
