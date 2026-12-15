@@ -405,7 +405,7 @@ func TestKubernetesWatchRotation(t *testing.T) {
 
 func checkSliceWarning(t *testing.T, got, field string) {
 	t.Helper()
-	if strings.Count(got, `"level":"WARN"`) != 1 || !strings.Contains(got, `"service":"aster.identity"`) ||
+	if strings.Count(got, `"level":"WARN"`) != 1 || !strings.Contains(got, `"target_service":"aster.identity"`) ||
 		!strings.Contains(got, field) || strings.Contains(got, "unavailable") {
 		t.Fatalf("expected one sanitized warning for %s, got %s", field, got)
 	}
@@ -635,7 +635,7 @@ func TestKubernetesThrottledCycleWarns(t *testing.T) {
 	})
 }
 
-func TestSnapshotExpiryWarns(t *testing.T) {
+func TestPoolSnapshotExpiryWarns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := captureSliceWarnings(t)
 		p := &Pool[string]{name: "aster.identity", open: openAddress}

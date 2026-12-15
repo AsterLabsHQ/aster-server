@@ -115,19 +115,21 @@ func (lw *sliceListWatch) report(ctx context.Context, last *atomic.Int32, err er
 	if errors.As(err, &status) && status.Status().Code > 0 {
 		code := status.Status().Code
 		if last.Swap(code) != code {
-			log.Warn("EndpointSlice watch failed", "service", lw.service, "status", code)
+			log.Warn("EndpointSlice watch failed", "target_service", lw.service, "status", code)
 		}
 	} else if last.Swap(unknownFailure) != unknownFailure {
-		log.Warn("EndpointSlice watch failed", "service", lw.service, "reason", "unknown")
+		log.Warn("EndpointSlice watch failed", "target_service", lw.service, "reason", "unknown")
 	}
 }
 
 func (lw *sliceListWatch) ListWithContext(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
 	items, err := lw.ListWatch.ListWithContext(ctx, opts)
-	lw.report(ctx, &lw.listFailure, err)
 	if err == nil {
+		// Mark success before report clears listFailure, so the end-of-cycle
+		// check always sees at least one of the two.
 		lw.listed.Store(true)
 	}
+	lw.report(ctx, &lw.listFailure, err)
 	return items, err
 }
 
@@ -154,7 +156,7 @@ func (lw *sliceListWatch) WatchWithContext(ctx context.Context, opts metav1.List
 					// Stop and upstream closure may be ready simultaneously.
 					if !received && ctx.Err() == nil && !proxy.Stopping() &&
 						lw.streamFailure.Swap(watchClosed) != watchClosed {
-						log.Warn("EndpointSlice watch failed", "service", lw.service, "reason", "watch_closed")
+						log.Warn("EndpointSlice watch failed", "target_service", lw.service, "reason", "watch_closed")
 					}
 					return
 				}
@@ -197,8 +199,8 @@ func (s sliceSource) Watch(ctx context.Context, name string) (registry.Watcher, 
 			stop()
 			// client-go waits out throttling (Retry-After) inside one LIST, so a
 			// cycle can end before any failure reaches report.
-			if ctx.Err() == nil && !lw.listed.Load() && lw.listFailure.Load() == 0 {
-				log.Warn("EndpointSlice watch failed", "service", name, "reason", "no_list")
+			if ctx.Err() == nil && lw.listFailure.Load() == 0 && !lw.listed.Load() {
+				log.Warn("EndpointSlice watch failed", "target_service", name, "reason", "no_list")
 			}
 		}
 	}()

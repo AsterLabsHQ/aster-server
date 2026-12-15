@@ -78,7 +78,7 @@ func Watch[T any](d Source, name, scheme string, open func(*url.URL) (T, func(),
 			}
 			if err != nil {
 				// Providers own retry timing so new notifications can wake a read.
-				log.Warn("discovery read failed", "service", name)
+				log.Warn("discovery read failed", "target_service", name)
 				continue
 			}
 			// Only a full list renews the snapshot deadline.
@@ -198,20 +198,26 @@ func (p *Pool[T]) close() {
 	defer p.mu.Unlock()
 	if p.timer != nil {
 		p.timer.Stop()
+		p.timer = nil
 	}
 	p.clear()
 }
 
 func (p *Pool[T]) expire() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	// A newer snapshot may have won the lock while this timer was firing.
-	if !time.Now().Before(p.expires) {
-		// Providers can fail without returning an error, for example a Nacos
-		// cache that stops refreshing on a healthy connection.
-		log.Warn("discovery snapshot expired", "service", p.name)
-		p.clear()
+	// close may have won the lock while this timer was firing, and a newer
+	// snapshot may have moved the deadline.
+	if p.timer == nil || time.Now().Before(p.expires) {
+		p.mu.Unlock()
+		return
 	}
+	p.timer = nil
+	p.clear()
+	p.mu.Unlock()
+	// Providers can stop refreshing without returning an error, for example a
+	// Nacos cache on a healthy connection. Warn even for an empty snapshot:
+	// callers would otherwise never see identity come back.
+	log.Warn("discovery snapshot expired", "target_service", p.name)
 }
 
 func (p *Pool[T]) clear() {

@@ -147,7 +147,7 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 调用方合并各切片的 IPv4 和 IPv6 地址，按地址与端口去重，直接拨号到 Pod。只接收 `ready` 明确为真且 `terminating` 未设置或为假的端点。
 
-LIST、WATCH 建流和流内错误记录为 `EndpointSlice watch failed` 告警，只带 HTTP 状态码或原因：`unknown`、`watch_closed`（流自行关闭且没有事件）、`no_list`（整个轮换周期没有一次成功的 LIST，例如被限流后一直等待 `Retry-After`）。同类故障在每个 3–4 分钟的轮换周期内最多记录一次。
+LIST、WATCH 建流和流内错误记录为 `EndpointSlice watch failed` 告警，只带 HTTP 状态码或原因：`unknown`、`watch_closed`（流自行关闭且没有事件）、`no_list`（整个轮换周期既没有成功的 LIST，也没有报过 LIST 失败，例如被限流后一直等待 `Retry-After`）。LIST、建流和流内错误分别去重，连续相同的错误只记录一次，成功或换成别的错误后会再次记录。去重状态在每个 3–4 分钟的轮换周期开始时复位，所以持续的同类故障每个周期最多记录一次。告警字段 `target_service` 是被发现的服务名，进程日志自带的 `service` 字段不变。
 
 ### Nacos 发现
 
