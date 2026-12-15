@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	yaml "gopkg.in/yaml.v3"
+
+	"github.com/AsterLabsHQ/aster-server/internal/data/schema/migrate"
 )
 
 const (
@@ -211,9 +213,16 @@ func migrationChain(root, dir string) ([]string, error) {
 	return paths, nil
 }
 
-// Transaction boundaries and the ledger belong to the executor. Reuse
-// the inventory lexer so PL/pgSQL blocks and quoted text stay opaque.
+// The immutable shared 0002 reads the baseline checksum inside a DO block
+// and uses EXECUTE for a schema-qualified REVOKE. Match its LF digest, never
+// its name alone, so no edited or appended SQL inherits the exception.
+const grantUpgradeSHA256 = "7598f92b0d9ad4d3c9f9b0c6fa4399bb1d9dd677fbc87170b5225da910917a88"
+
 func checkMigrationSQL(source string) error {
+	options, _, err := migrate.ParseHeader(source)
+	if err != nil {
+		return err
+	}
 	tokens, err := tokenizeSQL(source, 1)
 	if err != nil {
 		return err
@@ -234,21 +243,46 @@ func checkMigrationSQL(source string) error {
 			if sqlIs(statement, 1, "transaction") {
 				return fmt.Errorf("line %d: prepared transaction in migration", statement[0].line)
 			}
-		case "alter", "drop", "create":
-			// The frozen runtime_schema_status view reads the ledger.
-			// Only changing the ledger itself belongs to the executor.
-			if sqlIs(statement, 1, "view") || sqlIs(statement, 1, "or", "replace", "view") {
+		case "execute":
+			return fmt.Errorf("line %d: EXECUTE in migration", statement[0].line)
+		case "do":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(source, "\r\n", "\n")))) == grantUpgradeSHA256 {
 				continue
 			}
-			for _, tok := range statement[1:] {
-				if tok.name() && tok.value == "schema_migrations" {
-					return fmt.Errorf("line %d: ledger DDL belongs to schema/migrate", statement[0].line)
-				}
-			}
+		}
+		if err := checkMigrationLedger(statement, false); err != nil {
+			return err
 		}
 	}
-	if strings.Contains(source, "aster:no-transaction=true") && statements != 1 {
+	if options["no-transaction"] == "true" && statements != 1 {
 		return fmt.Errorf("concurrent migration requires exactly one statement")
+	}
+	return nil
+}
+
+func checkMigrationLedger(statement []sqlToken, procedure bool) error {
+	// Preserve the frozen baseline's status projection. A writable CTE
+	// must not acquire the same exception as a plain ledger read.
+	readOnly := !procedure && sqlIs(statement, 0, "create", "view", "runtime_schema_status") && len(sqlWrites(statement)) == 0
+	for i, tok := range statement {
+		if !readOnly && tok.name() && tok.value == "schema_migrations" {
+			return fmt.Errorf("line %d: migration ledger belongs to schema/migrate", tok.line)
+		}
+		if procedure && tok.is("execute") {
+			return fmt.Errorf("line %d: dynamic SQL in migration", tok.line)
+		}
+		// Inspect quoted routine bodies (including nested DO). Other
+		// literals, comments and trigger EXECUTE FUNCTION remain inert.
+		if (tok.kind == sqlBody || tok.kind == sqlLiteral) &&
+			(sqlIs(statement, i-1, "as") || sqlIs(statement, i-1, "do") || sqlIs(statement, i-3, "do", "language")) {
+			body, err := tokenizeSQL(tok.value, tok.line)
+			if err != nil {
+				return err
+			}
+			if err := checkMigrationLedger(body, true); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

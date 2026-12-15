@@ -8330,21 +8330,21 @@ initialization_rebuild_and_dynamic_go_paths:
     operation: insert
     tables:
       - tenant_admins
-    source: internal/data/schema/migrate.go:130
+    source: internal/data/schema/migrate.go:146
   - kind: maintenance
     entry: migrate
     function: record
     operation: insert
     tables:
       - schema_migrations
-    source: internal/data/schema/migrate/ledger.go:119
+    source: internal/data/schema/migrate/ledger.go:124
   - kind: maintenance
     entry: migrate
     function: complete
     operation: update
     tables:
       - schema_migrations
-    source: internal/data/schema/migrate/ledger.go:128
+    source: internal/data/schema/migrate/ledger.go:134
   - kind: maintenance
     entry: create-tenant
     function: findOrCreateOperatorAccount

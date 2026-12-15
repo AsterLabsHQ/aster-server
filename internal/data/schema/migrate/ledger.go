@@ -23,6 +23,7 @@ const ledger = `CREATE TABLE IF NOT EXISTS schema_migrations (
     checksum text NOT NULL,
     min_compatible_version bigint NOT NULL DEFAULT 0 CHECK (min_compatible_version >= 0 AND min_compatible_version <= version),
     state text NOT NULL DEFAULT 'applied' CHECK (state IN ('applying', 'applied')),
+    target_oid oid,
     applied_at timestamptz NOT NULL DEFAULT now()
 )`
 
@@ -36,7 +37,8 @@ ALTER TABLE schema_migrations
     ADD UNIQUE (name),
     ADD CHECK (name ~ '^[0-9]{4}_[a-z0-9_]+\.sql$'),
     ADD COLUMN min_compatible_version bigint NOT NULL DEFAULT 0 CHECK (min_compatible_version >= 0 AND min_compatible_version <= version),
-    ADD COLUMN state text NOT NULL DEFAULT 'applied' CHECK (state IN ('applying', 'applied'));
+    ADD COLUMN state text NOT NULL DEFAULT 'applied' CHECK (state IN ('applying', 'applied')),
+    ADD COLUMN target_oid oid;
 ALTER TABLE schema_migrations ALTER COLUMN version DROP DEFAULT`
 
 func (p Plan) inspect(ctx context.Context, tx *sql.Tx, recovery int64) (int, error) {
@@ -67,6 +69,9 @@ func (p Plan) inspect(ctx context.Context, tx *sql.Tx, recovery int64) (int, err
 		}
 		if !valid {
 			return 0, ErrHistory
+		}
+		if err := checkB2Views(ctx, tx); err != nil {
+			return 0, err
 		}
 		_, err = tx.ExecContext(ctx, upgrade)
 		return 1, err
@@ -115,23 +120,26 @@ func (p Plan) inspect(ctx context.Context, tx *sql.Tx, recovery int64) (int, err
 	return count, nil
 }
 
-func record(ctx context.Context, db *sql.Tx, s step, state string) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, checksum, min_compatible_version, state)
-        VALUES ($1, $2, $3, $4, $5)`, s.Version, s.Name, s.Checksum, s.Minimum, state)
+func record(ctx context.Context, db *sql.Tx, s step, state string, target uint32) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO schema_migrations (version, name, checksum, min_compatible_version, state, target_oid)
+        VALUES ($1, $2, $3, $4, $5, nullif($6::bigint, 0)::oid)`, s.Version, s.Name, s.Checksum, s.Minimum, state, int64(target))
 	return err
 }
 
-func complete(ctx context.Context, conn *sql.Conn, s step, recovering bool) error {
-	if err := s.index.finish(ctx, conn, recovering); err != nil {
+func (p Plan) complete(ctx context.Context, conn *sql.Conn, s step, target, confirmed uint32) error {
+	if err := s.index.finish(ctx, conn, target, confirmed); err != nil {
 		return fmt.Errorf("%w: %s remains applying: %w", ErrPending, s.Name, err)
 	}
-	result, err := conn.ExecContext(ctx, `UPDATE schema_migrations SET state = 'applied', applied_at = now()
-        WHERE version = $1 AND name = $2 AND checksum = $3 AND min_compatible_version = $4 AND state = 'applying'`, s.Version, s.Name, s.Checksum, s.Minimum)
-	if err != nil {
-		return err
-	}
-	if n, err := result.RowsAffected(); err != nil || n != 1 {
-		return ErrHistory
-	}
-	return nil
+	return p.transaction(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE schema_migrations SET state = 'applied', applied_at = now()
+			WHERE version = $1 AND name = $2 AND checksum = $3 AND min_compatible_version = $4 AND state = 'applying'
+			  AND target_oid IS NOT DISTINCT FROM nullif($5::bigint, 0)::oid`, s.Version, s.Name, s.Checksum, s.Minimum, int64(target))
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return ErrHistory
+		}
+		return nil
+	})
 }

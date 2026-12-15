@@ -14,19 +14,28 @@ import (
 // Apply never retries a durable applying row. The caller's deadline (the
 // operator's ONES_MIGRATION_TIMEOUT) bounds acquisition, retries and all DDL.
 func (p Plan) Apply(ctx context.Context, db *sql.DB) error {
-	return p.run(ctx, db, 0)
+	return p.run(ctx, db, 0, 0)
 }
 
 // Recover repairs only the explicitly named pending index. A separate Apply
-// is required for any later migrations.
+// is required to finish the chain and publish grants.
 func (p Plan) Recover(ctx context.Context, db *sql.DB, version int64) error {
+	return p.RecoverWithOID(ctx, db, version, 0)
+}
+
+// RecoverWithOID requires the operator to identify an existing CREATE remnant.
+// DROP must use the OID already recorded before the first attempt.
+func (p Plan) RecoverWithOID(ctx context.Context, db *sql.DB, version int64, confirmed uint32) error {
 	if version <= 0 || version > int64(len(p.steps)) || p.steps[version-1].index == nil {
 		return ErrHistory
 	}
-	return p.run(ctx, db, version)
+	if p.steps[version-1].index.drop && confirmed != 0 {
+		return ErrHistory
+	}
+	return p.run(ctx, db, version, confirmed)
 }
 
-func (p Plan) run(ctx context.Context, db *sql.DB, recovery int64) error {
+func (p Plan) run(ctx context.Context, db *sql.DB, recovery int64, confirmed uint32) error {
 	if len(p.steps) == 0 {
 		return ErrHistory
 	}
@@ -36,14 +45,11 @@ func (p Plan) run(ctx context.Context, db *sql.DB, recovery int64) error {
 	if p.LockTimeout == 0 {
 		p.LockTimeout = 5 * time.Second
 	}
-	if p.StatementTimeout == 0 {
-		p.StatementTimeout = 5 * time.Minute
-	}
-	if p.LockTimeout < time.Millisecond || p.StatementTimeout < time.Millisecond {
+	if p.LockTimeout < time.Millisecond || p.StatementTimeout != 0 && p.StatementTimeout < time.Millisecond {
 		return errors.New("invalid migration timeout")
 	}
 	for attempt := 0; ; attempt++ {
-		retry, err := p.attempt(ctx, db, recovery)
+		retry, err := p.attempt(ctx, db, recovery, confirmed)
 		var pg *pgconn.PgError
 		if !retry || attempt >= 2 || !errors.As(err, &pg) || pg.Code != "55P03" {
 			return err
@@ -56,7 +62,7 @@ func (p Plan) run(ctx context.Context, db *sql.DB, recovery int64) error {
 	}
 }
 
-func (p Plan) attempt(ctx context.Context, db *sql.DB, recovery int64) (bool, error) {
+func (p Plan) attempt(ctx context.Context, db *sql.DB, recovery int64, confirmed uint32) (bool, error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return false, err
@@ -80,14 +86,15 @@ func (p Plan) attempt(ctx context.Context, db *sql.DB, recovery int64) (bool, er
 	if major != 17 {
 		return false, fmt.Errorf("migrations require PostgreSQL 17, got %d", major)
 	}
-	if err := timeouts(ctx, conn, milliseconds(p.LockTimeout), milliseconds(p.StatementTimeout)); err != nil {
+	lockLimit, statementLimit := p.limits(ctx)
+	if err := timeouts(ctx, conn, milliseconds(lockLimit), milliseconds(statementLimit)); err != nil {
 		return false, err
 	}
 	if _, err = conn.ExecContext(ctx, `SELECT pg_advisory_lock(49464612282)`); err != nil {
 		return recovery == 0, err
 	}
 
-	retry, err := p.locked(ctx, conn, recovery)
+	retry, err := p.locked(ctx, conn, recovery, confirmed)
 	if err != nil {
 		return retry, err
 	}
@@ -112,79 +119,130 @@ func timeouts(ctx context.Context, conn *sql.Conn, lock, statement string) error
 	return err
 }
 
-func (p Plan) locked(ctx context.Context, conn *sql.Conn, recovery int64) (bool, error) {
-	next, err := p.batch(ctx, conn, recovery)
+// A deadline supplied by the operator replaces the fallback statement limit.
+// The context also bounds all later statements and retries together.
+func (p Plan) limits(ctx context.Context) (time.Duration, time.Duration) {
+	statement := p.StatementTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := max(time.Millisecond, time.Until(deadline))
+		if statement == 0 || statement > remaining {
+			statement = remaining
+		}
+	} else if statement == 0 {
+		statement = 5 * time.Minute
+	}
+	return min(p.LockTimeout, statement), statement
+}
+
+func (p Plan) locked(ctx context.Context, conn *sql.Conn, recovery int64, confirmed uint32) (bool, error) {
+	next, refreshed, err := p.start(ctx, conn, recovery)
 	if err != nil {
 		return recovery == 0, err
 	}
 	if recovery != 0 {
-		return false, complete(ctx, conn, p.steps[next-1], true)
+		s := p.steps[next-1]
+		var target uint32
+		if s.index.drop {
+			if err := conn.QueryRowContext(ctx, `SELECT target_oid::bigint FROM schema_migrations
+				WHERE version = $1 AND state = 'applying' AND target_oid IS NOT NULL`, recovery).Scan(&target); err != nil {
+				return false, fmt.Errorf("%w: missing DROP identity: %w", ErrHistory, err)
+			}
+		}
+		return false, p.complete(ctx, conn, s, target, confirmed)
 	}
-	for next < len(p.steps) {
-		s := p.steps[next]
-		if err := s.index.preflight(ctx, conn); err != nil {
-			return true, err
+	for _, s := range p.steps[next:] {
+		if s.index == nil {
+			if err := p.transaction(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
+				return applyFile(ctx, tx, s)
+			}); err != nil {
+				return true, err
+			}
+			continue
 		}
-		// Commit applying (including the Contract floor) before concurrent DDL.
-		if err := markApplying(ctx, conn, s); err != nil {
-			return true, err
-		}
-		if err := complete(ctx, conn, s, false); err != nil {
-			return false, err
-		}
-		if next+1 == len(p.steps) {
-			break
-		}
-		next, err = p.batch(ctx, conn, 0)
+		target, err := s.index.preflight(ctx, conn)
 		if err != nil {
 			return true, err
 		}
+		if err := p.transaction(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
+			return record(ctx, tx, s, "applying", target)
+		}); err != nil {
+			return true, err
+		}
+		if err := p.complete(ctx, conn, s, target, 0); err != nil {
+			return false, err
+		}
+	}
+	if !refreshed && p.Refresh != nil {
+		return true, p.transaction(ctx, conn, p.Refresh)
 	}
 	return false, nil
 }
 
-func markApplying(ctx context.Context, conn *sql.Conn, s step) error {
+func (p Plan) transaction(ctx context.Context, conn *sql.Conn, run func(context.Context, *sql.Tx) error) error {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := record(ctx, tx, s, "applying"); err != nil {
+	if err := run(ctx, tx); err != nil {
 		return err
+	}
+	if p.steps[0].Name == sharedBaseline {
+		if err := checkInternalACL(ctx, tx); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
 
-// Consecutive transactional files share a commit. In particular the B2
-// conversion, 0002, initial views and seed hooks cannot be torn apart.
-func (p Plan) batch(ctx context.Context, conn *sql.Conn, recovery int64) (int, error) {
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	next, err := p.inspect(ctx, tx, recovery)
-	if err != nil {
-		return 0, err
-	}
-	if recovery == 0 {
-		for next < len(p.steps) && p.steps[next].index == nil {
-			s := p.steps[next]
-			if err := executeFile(ctx, tx, s); err != nil {
-				return 0, fmt.Errorf("%s: %w", s.Name, err)
-			}
-			if err := record(ctx, tx, s, "applied"); err != nil {
-				return 0, err
+// Only bootstrap can group files. A retained B2 ledger must become versioned
+// together with 0002 so no old writer can mistake it for its single-row ledger.
+func (p Plan) start(ctx context.Context, conn *sql.Conn, recovery int64) (int, bool, error) {
+	var next int
+	var refreshed bool
+	err := p.transaction(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
+		var err error
+		next, err = p.inspect(ctx, tx, recovery)
+		if err != nil {
+			return err
+		}
+		end := 1
+		if p.steps[0].Name == sharedBaseline {
+			end = 2
+		}
+		if next >= end {
+			return nil
+		}
+		retained := next == 1
+		for next < end {
+			if err := applyFile(ctx, tx, p.steps[next]); err != nil {
+				return err
 			}
 			next++
 		}
-		if p.Refresh != nil {
-			if err := p.Refresh(ctx, tx); err != nil {
-				return 0, err
+		if retained {
+			if err := checkBackfill(ctx, tx); err != nil {
+				return err
 			}
 		}
+		if next == len(p.steps) {
+			refreshed = true
+			if p.Refresh != nil {
+				return p.Refresh(ctx, tx)
+			}
+		} else if p.Initialize != nil {
+			return p.Initialize(ctx, tx)
+		}
+		return nil
+	})
+	return next, refreshed, err
+}
+
+func applyFile(ctx context.Context, tx *sql.Tx, s step) error {
+	if err := executeFile(ctx, tx, s); err != nil {
+		return fmt.Errorf("%s: %w", s.Name, err)
 	}
-	return next, tx.Commit()
+	return record(ctx, tx, s, "applied", 0)
 }
 
 func executeFile(ctx context.Context, tx *sql.Tx, s step) error {

@@ -153,7 +153,8 @@ WITH shared_v1(object_name, permissions) AS (
 ), shared_roles(role_name) AS (
     SELECT 'aster_runtime'::text
     UNION ALL
-    SELECT rolname::text FROM pg_roles WHERE starts_with(rolname, 'ones_rt_')
+    -- Match the bootstrap view's runtime_active_grants.role_name collation.
+    SELECT rolname::text COLLATE "default" FROM pg_roles WHERE starts_with(rolname, 'ones_rt_')
 ), manifests AS (
     SELECT role_name, object_name, owner_service, permissions, task, grants_checksum, lock_column,
            role_name AS version_key

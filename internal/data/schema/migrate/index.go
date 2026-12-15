@@ -58,6 +58,7 @@ func parseIndex(body, definition string) (*indexOperation, error) {
 
 type indexState struct {
 	schema         string
+	oid            uint32
 	present, ready bool
 }
 
@@ -68,7 +69,7 @@ func (op *indexOperation) inspect(ctx context.Context, conn *sql.Conn) (indexSta
 	var state indexState
 	var matches bool
 	err := conn.QueryRowContext(ctx, `
-		SELECT n.nspname, c.oid IS NOT NULL,
+		SELECT n.nspname, coalesce(c.oid::bigint, 0), c.oid IS NOT NULL,
 		       coalesce(i.indisvalid AND i.indisready AND i.indislive, false),
 		       coalesce(c.relkind = 'i' AND c.relowner = t.relowner AND i.indrelid = t.oid
 		         AND NOT i.indisreplident
@@ -87,7 +88,7 @@ func (op *indexOperation) inspect(ctx context.Context, conn *sql.Conn) (indexSta
 		LEFT JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid
 		WHERE n.nspname = current_schema AND t.relkind = 'r'
 		  AND pg_catalog.pg_get_userbyid(t.relowner) = current_user`,
-		op.name, op.table, op.unique, strings.Join(op.columns, ",")).Scan(&state.schema, &state.present, &state.ready, &matches)
+		op.name, op.table, op.unique, strings.Join(op.columns, ",")).Scan(&state.schema, &state.oid, &state.present, &state.ready, &matches)
 	if err != nil {
 		return state, fmt.Errorf("inspect index %s on migration-owned table %s: %w", op.name, op.table, err)
 	}
@@ -97,24 +98,30 @@ func (op *indexOperation) inspect(ctx context.Context, conn *sql.Conn) (indexSta
 	return state, nil
 }
 
-func (op *indexOperation) preflight(ctx context.Context, conn *sql.Conn) error {
+func (op *indexOperation) preflight(ctx context.Context, conn *sql.Conn) (uint32, error) {
 	state, err := op.inspect(ctx, conn)
 	if err != nil {
-		return err
+		return 0, err
+	}
+	if op.drop && !state.present {
+		return 0, fmt.Errorf("DROP target %s does not exist", op.name)
 	}
 	if !op.drop && state.present {
-		return fmt.Errorf("index %s predates this migration", op.name)
+		return 0, fmt.Errorf("index %s predates this migration", op.name)
 	}
-	return nil
+	return state.oid, nil
 }
 
-func (op *indexOperation) finish(ctx context.Context, conn *sql.Conn, recovering bool) error {
+func (op *indexOperation) finish(ctx context.Context, conn *sql.Conn, target, confirmed uint32) error {
 	state, err := op.inspect(ctx, conn)
 	if err != nil {
 		return err
 	}
-	if !op.drop && state.present && !recovering {
-		return fmt.Errorf("unexpected index %s after preflight", op.name)
+	if op.drop && state.present && state.oid != target {
+		return fmt.Errorf("DROP target %s changed OID from %d to %d", op.name, target, state.oid)
+	}
+	if !op.drop && state.oid != confirmed {
+		return fmt.Errorf("CREATE target %s has OID %d, verify its origin before recovery with --confirm-index-oid", op.name, state.oid)
 	}
 	if op.drop && !state.present || !op.drop && state.ready {
 		return nil

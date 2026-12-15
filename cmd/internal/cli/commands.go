@@ -16,6 +16,7 @@ type invocation struct {
 	role           conf.Role
 	reindexProject string
 	recovery       int64
+	confirmedOID   uint32
 }
 
 func parseCommand(args []string) (invocation, error) {
@@ -23,23 +24,32 @@ func parseCommand(args []string) (invocation, error) {
 	if len(args) != 0 {
 		command = args[0]
 	}
-	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|run-file-jobs|run-media-jobs|file-lifecycle|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate [--recover=VERSION]|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|M10|L|SQ6 --seed=N|bench-run [--tenant=SLUG] --scenarios=... --duration=...|bench-write [--tenant=SLUG] --duration=60s|bench-fast --seed=42|create-tenant SLUG NAME (--owner-email EMAIL|--owner-login LOGIN) --owner-name NAME|issue-password-setup (--email EMAIL|--phone PHONE|--tenant TENANT --member MEMBER)|create-platform-admin EMAIL NAME|set-account-contact USER_ID (--email EMAIL|--phone PHONE)|import-holidays REGION YEAR FILE_PATH]")
+	usage := operatorInputError("usage: ones [serve|run-workflow-jobs|run-file-jobs|run-media-jobs|file-lifecycle|relay-events|project-events|rebuild-event-projection|inspect-event-pipeline|deliver-events|run-automation|migrate [--recover=VERSION [--confirm-index-oid=OID]]|seed-demo|search-reindex [--project=ID]|bench-seed --scale=S|M|M10|L|SQ6 --seed=N|bench-run [--tenant=SLUG] --scenarios=... --duration=...|bench-write [--tenant=SLUG] --duration=60s|bench-fast --seed=42|create-tenant SLUG NAME (--owner-email EMAIL|--owner-login LOGIN) --owner-name NAME|issue-password-setup (--email EMAIL|--phone PHONE|--tenant TENANT --member MEMBER)|create-platform-admin EMAIL NAME|set-account-contact USER_ID (--email EMAIL|--phone PHONE)|import-holidays REGION YEAR FILE_PATH]")
 	var reindexProject string
 	var recovery int64
+	var confirmedOID uint32
 	switch command {
 	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "file-lifecycle", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "deliver-events", "run-automation", "seed-demo":
 		if len(args) > 1 {
 			return invocation{}, usage
 		}
 	case "migrate":
-		if len(args) == 2 {
+		if len(args) >= 2 {
 			value, ok := strings.CutPrefix(args[1], "--recover=")
 			version, err := strconv.ParseUint(value, 10, 16)
 			if !ok || err != nil || version == 0 || version > 9999 {
 				return invocation{}, usage
 			}
 			recovery = int64(version)
-		} else if len(args) > 2 {
+		}
+		if len(args) == 3 {
+			value, ok := strings.CutPrefix(args[2], "--confirm-index-oid=")
+			oid, err := strconv.ParseUint(value, 10, 32)
+			if !ok || err != nil || oid == 0 {
+				return invocation{}, usage
+			}
+			confirmedOID = uint32(oid)
+		} else if len(args) > 3 {
 			return invocation{}, usage
 		}
 	case "bench-seed", "bench-run", "bench-write", "bench-fast":
@@ -86,5 +96,5 @@ func parseCommand(args []string) (invocation, error) {
 	if !ok {
 		return invocation{}, usage
 	}
-	return invocation{name: command, args: args, role: role, reindexProject: reindexProject, recovery: recovery}, nil
+	return invocation{name: command, args: args, role: role, reindexProject: reindexProject, recovery: recovery, confirmedOID: confirmedOID}, nil
 }

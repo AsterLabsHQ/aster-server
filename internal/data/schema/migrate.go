@@ -59,15 +59,20 @@ type SeedHook func(ctx context.Context, tx *sql.Tx) error
 
 // Migrate upgrades the shared database and publishes the pending grants.
 func Migrate(ctx context.Context, db *sql.DB, hooks ...SeedHook) error {
-	return migrateShared(ctx, db, 0, currentGrantVersions(), installServices, hooks...)
+	return migrateShared(ctx, db, indexRecovery{}, currentGrantVersions(), installServices, hooks...)
+}
+
+type indexRecovery struct {
+	version int64
+	oid     uint32
 }
 
 // RecoverIndex only completes the selected pending migration under the session lock.
-func RecoverIndex(ctx context.Context, db *sql.DB, version int64) error {
+func RecoverIndex(ctx context.Context, db *sql.DB, version int64, confirmedOID uint32) error {
 	if version <= 0 {
 		return migrate.ErrHistory
 	}
-	return migrateShared(ctx, db, version, currentGrantVersions(), installServices)
+	return migrateShared(ctx, db, indexRecovery{version, confirmedOID}, currentGrantVersions(), installServices)
 }
 
 func installServices(ctx context.Context, tx *sql.Tx) error {
@@ -75,12 +80,13 @@ func installServices(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-func migrateShared(ctx context.Context, db *sql.DB, recovery int64, versions map[string]grantVersion, services SeedHook, hooks ...SeedHook) error {
+func migrateShared(ctx context.Context, db *sql.DB, recovery indexRecovery, versions map[string]grantVersion, services SeedHook, hooks ...SeedHook) error {
 	if planError != nil {
 		return planError
 	}
 	plan := sharedPlan
 	plan.Check = func(ctx context.Context, tx *sql.Tx) error { return checkInstalled(ctx, tx, versions) }
+	plan.Initialize = initializeViews
 	plan.Refresh = func(ctx context.Context, tx *sql.Tx) error {
 		if err := services(ctx, tx); err != nil {
 			return fmt.Errorf("install service grants: %w", err)
@@ -98,8 +104,8 @@ func migrateShared(ctx context.Context, db *sql.DB, recovery int64, versions map
 		return nil
 	}
 	var err error
-	if recovery != 0 {
-		err = plan.Recover(ctx, db, recovery)
+	if recovery.version != 0 {
+		err = plan.RecoverWithOID(ctx, db, recovery.version, recovery.oid)
 	} else {
 		err = plan.Apply(ctx, db)
 	}
@@ -109,6 +115,16 @@ func migrateShared(ctx context.Context, db *sql.DB, recovery int64, versions map
 	if errors.Is(err, migrate.ErrHistory) {
 		return fmt.Errorf("%w: %w", RuntimeSchemaBehind, err)
 	}
+	return err
+}
+
+// With a longer chain, expose the new ledger and Contract floor without
+// offering provision any grants beyond those already active on the volume.
+func initializeViews(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `CREATE VIEW runtime_service_grants_desired AS SELECT * FROM runtime_active_grants`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, runtimeStatusSQL)
 	return err
 }
 

@@ -1,10 +1,33 @@
 package migrate
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
+
+func TestMigrationLimitsFollowDeadline(t *testing.T) {
+	p := Plan{LockTimeout: 5 * time.Second}
+	if lock, stmt := p.limits(t.Context()); lock != p.LockTimeout || stmt != 5*time.Minute {
+		t.Fatalf("fallback limits %v, %v", lock, stmt)
+	}
+	long, cancel := context.WithTimeout(t.Context(), time.Hour)
+	defer cancel()
+	if lock, stmt := p.limits(long); lock != p.LockTimeout || stmt <= 5*time.Minute || stmt > time.Hour {
+		t.Fatalf("long migration limits %v, %v", lock, stmt)
+	}
+	p.StatementTimeout = time.Minute
+	if _, stmt := p.limits(long); stmt != p.StatementTimeout {
+		t.Fatalf("explicit statement timeout ignored: %v", stmt)
+	}
+	short, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	if lock, stmt := p.limits(short); lock != stmt || stmt > time.Second || stmt < time.Millisecond {
+		t.Fatalf("short migration limits %v, %v", lock, stmt)
+	}
+}
 
 func testChain(extra string) fstest.MapFS {
 	return fstest.MapFS{"0001_start.sql": {Data: []byte("SELECT 1;")}, "0002_next.sql": {Data: []byte(extra)}}
@@ -30,11 +53,36 @@ func TestForwardOnly(t *testing.T) {
 		"-- aster:no-transaction=true",
 		"-- aster:down=true",
 		"SELECT 1;\n-- aster:phase=expand",
+		"SELECT 1;\n--aster:no-transaction=true",
+		"SELECT 1; --\taster:min-compatible-version=2",
+		"SELECT '--aster:phase=expand'; --aster:phase=expand",
+		"SELECT $tag$--aster:phase=expand$tag$; --aster:phase=expand",
 		"-- aster:no-transaction=true\nCREATE INDEX CONCURRENTLY idx ON t(id);",
 	} {
 		if _, err := load(testChain(header + "\nSELECT 1;")); err == nil {
 			t.Errorf("accepted %q", header)
 		}
+	}
+}
+
+func TestHeaderOnlyRecognizesLeadingLineComments(t *testing.T) {
+	for _, script := range []string{
+		"SELECT '-- aster:no-transaction=true'; SELECT 2;",
+		"SELECT \"-- aster:phase=expand\", 'it''s --aster:phase=contract';",
+		`SELECT E'it\'s -- aster:phase=contract';`,
+		"DO $tag$ BEGIN\n-- aster:no-transaction=true\nPERFORM 1; END $tag$;",
+		"SELECT 1; /* /* nested */ -- aster:no-transaction=true */ SELECT 2;",
+		"SELECT 1; -- about aster:no-transaction=true",
+	} {
+		p, err := load(testChain(script))
+		if err != nil || p.steps[1].index != nil {
+			t.Errorf("expected ordinary transaction for %q, got %v", script, err)
+		}
+	}
+	const script = "/* header */\n--aster:no-transaction=true\n--\taster:min-compatible-version=2\nCREATE INDEX CONCURRENTLY idx ON t(id);"
+	p, err := load(testChain(script))
+	if err != nil || p.steps[1].index == nil || p.steps[1].Minimum != 2 {
+		t.Fatalf("expected concurrent contract, got %v", err)
 	}
 }
 

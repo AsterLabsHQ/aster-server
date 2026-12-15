@@ -57,6 +57,9 @@ func (s runtimeStatus) checkGrants(role string) error {
 	if shared && s.Migrations == nil {
 		return nil
 	}
+	if s.Checksum == "" {
+		return RuntimeSchemaBehind
+	}
 	// Until a binary registers a new role its version is zero. Only
 	// min=0 permits that binary to rely on active and the real ACL alone.
 	versions := currentGrantVersions()
@@ -75,7 +78,7 @@ func (s runtimeStatus) checkGrants(role string) error {
 		return err
 	}
 	same := *s.GrantsVersion == binaryVersion
-	if s.Checksum == "" || same && s.Checksum != want {
+	if same && s.Checksum != want {
 		return RuntimeSchemaBehind
 	}
 	if !shared && binaryVersion != 0 && !s.coversGrants(role, want, same) {

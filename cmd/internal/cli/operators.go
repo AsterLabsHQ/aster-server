@@ -22,7 +22,7 @@ func (cmd invocation) runOperator(processContext, ctx context.Context, cfg conf.
 	case "migrate":
 		migrationContext, cancelMigration := context.WithTimeout(processContext, cfg.Migrate.Timeout)
 		defer cancelMigration()
-		return wireSchema(resources).Migrate(migrationContext, cmd.recovery)
+		return wireSchema(resources).Migrate(migrationContext, cmd.recovery, cmd.confirmedOID)
 	case "seed-demo":
 		return wireSchema(resources).SeedDemo(ctx, cfg.HTTP.TenantAddresses.Single())
 	case "search-reindex":

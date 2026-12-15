@@ -87,6 +87,20 @@ func readServiceBoundaries(root string) (serviceBoundaries, error) {
 	return b, nil
 }
 
+// EmbedFiles are relative to the importing package. Index them by module path
+// so that an ancestor embedding a subtree cannot hide a second copy.
+func embedOwners(module string, packages []listedPackage) map[string][]string {
+	owners := make(map[string][]string)
+	for _, pkg := range packages {
+		dir := path.Clean(strings.TrimPrefix(pkg.ImportPath+"/", module+"/"))
+		for _, file := range pkg.EmbedFiles {
+			name := path.Join(dir, filepath.ToSlash(file))
+			owners[name] = append(owners[name], dir)
+		}
+	}
+	return owners
+}
+
 // go list omits directories without Go files, including SQL-only migration
 // chains. Start from disk and require each chain in its own production package.
 func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages []listedPackage) error {
@@ -126,11 +140,22 @@ func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages 
 		if _, ok := chains[dir]; !ok {
 			return fmt.Errorf("unregistered SQL asset %s/%s", archmap.ActiveSchemaPath, rel)
 		}
-		chains[dir] = append(chains[dir], "migrations/"+entry.Name())
+		chains[dir] = append(chains[dir], entry.Name())
 		return nil
 	})
 	if err != nil {
 		return err
+	}
+	embedded := make(map[string][]string)
+	for file, owners := range embedOwners(module, packages) {
+		dir := path.Dir(file)
+		if _, ok := chains[dir]; !ok {
+			continue
+		}
+		if len(owners) != 1 || owners[0] != path.Dir(dir) {
+			return fmt.Errorf("%s: only %s may go:embed this migration, got %v", file, path.Dir(dir), owners)
+		}
+		embedded[dir] = append(embedded[dir], path.Base(file))
 	}
 	for _, pkg := range packages {
 		dir := strings.TrimPrefix(pkg.ImportPath, module+"/") + "/migrations"
@@ -138,15 +163,9 @@ func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages 
 		if !ok {
 			continue
 		}
-		var embedded []string
-		for _, file := range pkg.EmbedFiles {
-			if strings.HasPrefix(file, "migrations/") {
-				embedded = append(embedded, file)
-			}
-		}
-		slices.Sort(embedded) // WalkDir already visits files in lexical order.
-		if !slices.Equal(embedded, disk) {
-			return fmt.Errorf("%s: go:embed files %v differ from migration chain %v", dir, embedded, disk)
+		slices.Sort(embedded[dir]) // WalkDir already visits files in lexical order.
+		if !slices.Equal(embedded[dir], disk) {
+			return fmt.Errorf("%s: go:embed files %v differ from migration chain %v", dir, embedded[dir], disk)
 		}
 		delete(chains, dir)
 	}

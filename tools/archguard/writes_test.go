@@ -227,6 +227,7 @@ func TestMigrationPackagesRestrictSQLExecution(t *testing.T) {
 		checksum text NOT NULL,
 		min_compatible_version bigint NOT NULL DEFAULT 0 CHECK (min_compatible_version >= 0 AND min_compatible_version <= version),
 		state text NOT NULL DEFAULT 'applied' CHECK (state IN ('applying', 'applied')),
+		target_oid oid,
 		applied_at timestamptz NOT NULL DEFAULT now()
 	)`
 	writeSQL := func(pkg, name, statement string) {

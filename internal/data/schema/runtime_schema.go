@@ -34,7 +34,7 @@ func (reason RuntimeSchemaError) Error() string {
 // StartupHint contains only static operator guidance safe for process logs.
 func (reason RuntimeSchemaError) StartupHint() string {
 	if reason == RuntimeMigrationPending {
-		return "Inspect the applying index and its origin, then use ones migrate --recover=VERSION. Never delete the ledger row."
+		return "Inspect the applying index and its origin, then use ones migrate --recover=VERSION. For an existing CREATE remnant, also pass --confirm-index-oid=OID. Never delete the ledger row."
 	}
 	if reason == RuntimeSchemaUpgradeRequired {
 		return "Please upgrade the binary."

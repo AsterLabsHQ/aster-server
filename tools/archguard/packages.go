@@ -595,6 +595,10 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 	case "server":
 		allowed = []string{"service", "biz", "api", "conf", "pkg", "discovery"}
 	case "tool":
+		// The migration gate and executor share the directive parser.
+		if source == "tools/archmap" && target == "internal/data/schema/migrate" {
+			return ""
+		}
 		if source == "cmd/contractpack" && (target == "internal/biz/authz" || target == "internal/biz/event") {
 			return ""
 		}

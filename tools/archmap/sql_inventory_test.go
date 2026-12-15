@@ -275,3 +275,74 @@ func TestMigrationControlsTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMigrationLedgerWritesAndProcedures(t *testing.T) {
+	for _, sql := range []string{
+		"INSERT INTO schema_migrations DEFAULT VALUES;",
+		`UPDATE ONLY public."schema_migrations" SET state = 'applied';`,
+		"WITH change AS (DELETE FROM public.schema_migrations RETURNING *) SELECT * FROM change;",
+		"MERGE INTO schema_migrations AS m USING t ON true WHEN MATCHED THEN DELETE;",
+		"TRUNCATE TABLE t, ONLY public.schema_migrations CASCADE;",
+		"COPY schema_migrations FROM STDIN;",
+		"CREATE VIEW runtime_schema_status AS WITH changed AS (UPDATE schema_migrations SET version=2 RETURNING version) SELECT * FROM changed;",
+		"DO $$ BEGIN DROP TABLE public.schema_migrations; END $$;",
+		"DO LANGUAGE plpgsql 'BEGIN DELETE FROM schema_migrations; END';",
+		"DO $$ BEGIN DO $x$ BEGIN TRUNCATE schema_migrations; END $x$; END $$;",
+		"CREATE OR REPLACE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $fn$ BEGIN ALTER TABLE schema_migrations ADD COLUMN x int; END $fn$;",
+		"CREATE PROCEDURE p() LANGUAGE sql AS 'UPDATE schema_migrations SET version=2';",
+		"DO $$ BEGIN EXECUTE 'DELETE FROM schema_' || 'migrations'; END $$;",
+		"DO $$ BEGIN EXECUTE format('DROP TABLE %I', target); END $$;",
+		"EXECUTE prepared_change;",
+	} {
+		if err := checkMigrationSQL(sql); err == nil {
+			t.Errorf("accepted %q", sql)
+		}
+	}
+	for _, sql := range []string{
+		"SELECT 'DELETE FROM schema_migrations'; -- TRUNCATE schema_migrations",
+		"DO $$ BEGIN RAISE NOTICE 'EXECUTE schema_migrations'; END $$;",
+		"CREATE TRIGGER stamp AFTER UPDATE ON t FOR EACH ROW EXECUTE FUNCTION touch();",
+	} {
+		if err := checkMigrationSQL(sql); err != nil {
+			t.Errorf("%q: %v", sql, err)
+		}
+	}
+}
+
+func TestMigrationGrantUpgradeExceptionIsImmutable(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("../..", ActiveSchemaPath, "migrations/0002_runtime_grant_state.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	if err := checkMigrationSQL(strings.ReplaceAll(source, "\n", "\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkMigrationSQL(strings.Replace(source, "BEGIN", "BEGIN\nDELETE FROM schema_migrations;", 1)); err == nil {
+		t.Fatal("modified upgrade block retained the frozen exception")
+	}
+}
+
+func TestMigrationDirectivePlacement(t *testing.T) {
+	for _, sql := range []string{
+		"--aster:no-transaction=true\nSELECT 1; SELECT 2;",
+		"SELECT 1; -- aster:no-transaction=true",
+		"SELECT 1;\n--aster:min-compatible-version=2",
+		"--aster:no-transaction=yes\nSELECT 1;",
+		"--aster:phase=expand\n-- aster:phase=contract\nSELECT 1;",
+	} {
+		if err := checkMigrationSQL(sql); err == nil {
+			t.Errorf("accepted %q", sql)
+		}
+	}
+	for _, sql := range []string{
+		"SELECT '-- aster:no-transaction=true'; SELECT 2;",
+		"SELECT $$--aster:no-transaction=true$$; SELECT 2;",
+		"SELECT 1; /* -- aster:no-transaction=true */ SELECT 2;",
+		"-- Example aster:no-transaction=true\nSELECT 1; SELECT 2;",
+	} {
+		if err := checkMigrationSQL(sql); err != nil {
+			t.Errorf("%q: %v", sql, err)
+		}
+	}
+}

@@ -30,12 +30,14 @@ type step struct {
 }
 
 // Plan keeps SQL private. Check runs before any changes to a versioned database.
-// Refresh installs pending grants and seeds in the same transaction as the DDL.
+// Initialize installs only the bootstrap views when further files remain.
+// Refresh publishes final grants and seeds once the whole chain is applied.
 type Plan struct {
 	steps            []step
 	LockTimeout      time.Duration
 	StatementTimeout time.Duration
 	Check            func(context.Context, *sql.Tx) error
+	Initialize       func(context.Context, *sql.Tx) error
 	Refresh          func(context.Context, *sql.Tx) error
 }
 
@@ -89,32 +91,12 @@ func load(files fs.FS) (Plan, error) {
 }
 
 func (s *step) header() error {
-	options := map[string]string{}
-	body := strings.TrimSpace(s.sql)
-	for strings.HasPrefix(body, "--") {
-		line, rest, _ := strings.Cut(body, "\n")
-		body = strings.TrimSpace(rest)
-		directive, ok := strings.CutPrefix(strings.TrimSpace(line[2:]), "aster:")
-		if !ok {
-			continue
-		}
-		key, value, ok := strings.Cut(directive, "=")
-		if !ok || value == "" || options[key] != "" {
-			return fmt.Errorf("invalid or duplicate directive %q", line)
-		}
-		switch key {
-		case "phase", "min-compatible-version", "no-transaction", "index-definition":
-		case "template-version":
-			if s.Version != 1 || (value != "1" && value != "2") {
-				return errors.New("invalid template version")
-			}
-		default:
-			return fmt.Errorf("unknown directive %q", key)
-		}
-		options[key] = value
+	options, body, err := ParseHeader(s.sql)
+	if err != nil {
+		return err
 	}
-	if body == "" || strings.Contains(body, "-- aster:") {
-		return errors.New("missing SQL or misplaced migration header")
+	if value := options["template-version"]; value != "" && (s.Version != 1 || (value != "1" && value != "2")) {
+		return errors.New("invalid template version")
 	}
 	minimum := options["min-compatible-version"]
 	phase := options["phase"]
@@ -153,8 +135,6 @@ func (s *step) header() error {
 		if options["index-definition"] != "" {
 			return errors.New("index-definition requires a concurrent migration")
 		}
-	default:
-		return errors.New("invalid no-transaction flag")
 	}
 	return nil
 }

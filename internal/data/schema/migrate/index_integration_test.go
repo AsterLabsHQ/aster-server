@@ -41,7 +41,7 @@ const (
 	markApplied = "UPDATE schema_migrations"
 )
 
-func indexPlan(t *testing.T, ddl string) (migrate.Plan, int64) {
+func migrationFiles(t *testing.T) fstest.MapFS {
 	t.Helper()
 	files := fstest.MapFS{}
 	entries, err := os.ReadDir("../migrations")
@@ -58,6 +58,12 @@ func indexPlan(t *testing.T, ddl string) (migrate.Plan, int64) {
 		}
 		files[entry.Name()] = &fstest.MapFile{Data: data}
 	}
+	return files
+}
+
+func indexPlan(t *testing.T, ddl string) (migrate.Plan, int64) {
+	t.Helper()
+	files := migrationFiles(t)
 	version := int64(len(files) + 1)
 	header := fmt.Sprintf("-- aster:phase=contract\n-- aster:no-transaction=true\n-- aster:min-compatible-version=%d\n", version)
 	files[fmt.Sprintf("%04d_recovery.sql", version)] = &fstest.MapFile{Data: []byte(header + ddl + ";\n")}
@@ -100,6 +106,33 @@ func checkIndex(t *testing.T, db *sql.DB, present, ready bool) {
 		LEFT JOIN pg_index i ON i.indexrelid = c.oid WHERE n.nspname = current_schema`).Scan(&exists, &valid)
 	if err != nil || exists != present || valid != ready {
 		t.Fatalf("index present=%t ready=%t err=%v, want %t/%t", exists, valid, err, present, ready)
+	}
+}
+
+func indexOID(t *testing.T, db *sql.DB) uint32 {
+	t.Helper()
+	var oid uint32
+	if err := db.QueryRowContext(t.Context(), "SELECT 'recovery_idx'::regclass::oid::bigint").Scan(&oid); err != nil {
+		t.Fatal(err)
+	}
+	return oid
+}
+
+func recoverCreateRemnant(t *testing.T, db *sql.DB, plan migrate.Plan, version int64) {
+	t.Helper()
+	ctx := t.Context()
+	oid := indexOID(t, db)
+	for _, confirmed := range []uint32{0, oid + 1} {
+		if err := plan.RecoverWithOID(ctx, db, version, confirmed); !errors.Is(err, migrate.ErrPending) {
+			t.Fatalf("expected refusal for confirmed OID %d, actual %d: %v", confirmed, oid, err)
+		}
+		if indexOID(t, db) != oid {
+			t.Fatal("unconfirmed CREATE remnant was replaced")
+		}
+		checkContract(t, db, version, "applying")
+	}
+	if err := plan.RecoverWithOID(ctx, db, version, oid); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -147,7 +180,9 @@ func TestConcurrentIndexCrashRecovery(t *testing.T) {
 					t.Fatal("recovery replaced the applying row")
 				}
 			}
-			if err := plan.Recover(ctx, db, version); err != nil {
+			if !tc.drop {
+				recoverCreateRemnant(t, db, plan, version)
+			} else if err := plan.Recover(ctx, db, version); err != nil {
 				t.Fatal(err)
 			}
 			checkIndex(t, db, !tc.drop, !tc.drop)
@@ -171,7 +206,7 @@ func TestConcurrentIndexInvalidAndCollision(t *testing.T) {
 	checkIndex(t, db, true, false)
 	stamp := checkContract(t, db, version, "applying")
 	execProbe(t, db, `DROP INDEX recovery_idx; CREATE UNIQUE INDEX recovery_idx ON recovery_probe (other)`)
-	if err := plan.Recover(ctx, db, version); err == nil {
+	if err := plan.RecoverWithOID(ctx, db, version, indexOID(t, db)); err == nil {
 		t.Fatal("recovery accepted a different index")
 	}
 	checkIndex(t, db, true, true)
@@ -186,9 +221,7 @@ func TestConcurrentIndexInvalidAndCollision(t *testing.T) {
 	}
 	checkIndex(t, db, true, false)
 	execProbe(t, db, "DELETE FROM recovery_probe WHERE other = 2")
-	if err := plan.Recover(ctx, db, version); err != nil {
-		t.Fatal(err)
-	}
+	recoverCreateRemnant(t, db, plan, version)
 	checkIndex(t, db, true, true)
 	checkContract(t, db, version, "applied")
 }
@@ -198,8 +231,11 @@ func TestConcurrentDropRejectsMismatchedTarget(t *testing.T) {
 	crash := new(indexCrash)
 	db := pgfixture.OpenWithTracer(t, ctx, crash)
 	plan, version := indexPlan(t, dropDDL)
-	execProbe(t, db, `CREATE TABLE recovery_probe (id integer);
-		CREATE INDEX recovery_idx ON recovery_probe (id)`)
+	execProbe(t, db, "CREATE TABLE recovery_probe (id integer)")
+	if err := plan.Apply(ctx, db); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("expected missing DROP target to fail preflight: %v", err)
+	}
+	execProbe(t, db, "CREATE INDEX recovery_idx ON recovery_probe (id)")
 	if err := plan.Apply(ctx, db); err == nil {
 		t.Fatal("dropped a different index")
 	}
@@ -210,9 +246,15 @@ func TestConcurrentDropRejectsMismatchedTarget(t *testing.T) {
 	}
 	execProbe(t, db, "DROP INDEX recovery_idx")
 	execProbe(t, db, indexDDL)
+	original := indexOID(t, db)
 	crash.before = "DROP INDEX CONCURRENTLY"
 	if err := plan.Apply(ctx, db); err == nil || crash.before != "" {
 		t.Fatalf("did not disconnect before DROP: %v", err)
+	}
+	stamp := checkContract(t, db, version, "applying")
+	var recorded uint32
+	if err := db.QueryRowContext(ctx, "SELECT target_oid::bigint FROM schema_migrations WHERE version = $1", version).Scan(&recorded); err != nil || recorded != original {
+		t.Fatalf("recorded DROP OID %d, want %d: %v", recorded, original, err)
 	}
 	execProbe(t, db, `DROP INDEX recovery_idx; CREATE INDEX recovery_idx ON recovery_probe (id)`)
 	if err := plan.Recover(ctx, db, version); err == nil {
@@ -221,16 +263,29 @@ func TestConcurrentDropRejectsMismatchedTarget(t *testing.T) {
 	checkIndex(t, db, true, true)
 	checkContract(t, db, version, "applying")
 
-	// A matching INVALID index is still present. DROP recovery must
-	// remove it before the ledger can advance.
+	// Neither a valid replacement nor an INVALID one belongs to this DROP,
+	// even when its definition is identical to the original's.
+	rejectReplacement := func(ready bool) {
+		t.Helper()
+		replacement := indexOID(t, db)
+		if replacement == original {
+			t.Fatal("replacement must have a new OID")
+		}
+		if err := plan.Recover(ctx, db, version); !errors.Is(err, migrate.ErrPending) {
+			t.Fatalf("expected refusal for replacement OID %d: %v", replacement, err)
+		}
+		checkIndex(t, db, true, ready)
+		if indexOID(t, db) != replacement || checkContract(t, db, version, "applying") != stamp {
+			t.Fatal("recovery changed the replacement index or its pending contract")
+		}
+	}
+	execProbe(t, db, "DROP INDEX recovery_idx")
+	execProbe(t, db, indexDDL)
+	rejectReplacement(true)
+
 	execProbe(t, db, `DROP INDEX recovery_idx; INSERT INTO recovery_probe VALUES (1), (1)`)
 	if _, err := db.ExecContext(ctx, indexDDL); err == nil {
 		t.Fatal("expected a failed concurrent build")
 	}
-	checkIndex(t, db, true, false)
-	if err := plan.Recover(ctx, db, version); err != nil {
-		t.Fatal(err)
-	}
-	checkIndex(t, db, false, false)
-	checkContract(t, db, version, "applied")
+	rejectReplacement(false)
 }
