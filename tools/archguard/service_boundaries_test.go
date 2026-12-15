@@ -184,6 +184,9 @@ func TestSchemaDirectoryOwnershipWithoutGoPackages(t *testing.T) {
 		{"runtime_status.sql", ""},
 		{"service_grants.sql", ""},
 		{"migrate/ledger.go", ""},
+		{"template/0001_infra.sql", ""},
+		{"template/other.sql", "unregistered schema template"},
+		{"template/migrations/0001_infra.sql", "unregistered schema template"},
 		{"identity/migrations/0001_infra_v2.sql", "missing Go package"},
 		{"sample/migrations/0001_infra.sql", "missing Go package"},
 		{"unlisted/migrations/0001_infra.sql", "unregistered service schema"},
@@ -214,10 +217,12 @@ func TestMigrationEmbeds(t *testing.T) {
 		{"complete chain", "migrations/*.sql", "", ""},
 		{"missing second migration", "migrations/0001_infra.sql", "", "0002_domain.sql"},
 		{"ancestor duplicates chain", "migrations/*.sql", "identity/migrations/*.sql", "only " + service + " may go:embed"},
+		{"shared embeds original", "migrations/*.sql", "template/*.sql", "copy the template"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			writePackageFixture(t, root, "go.mod", "module example.com/fixture\n\ngo 1.26\n")
+			writePackageFixture(t, root, archmap.InfraTemplateSQL, "SELECT 1;")
 			writePackageFixture(t, root, service+"/migrations/0001_infra.sql", "SELECT 1;")
 			writePackageFixture(t, root, service+"/migrations/0002_domain.sql", "SELECT 2;")
 			writePackageFixture(t, root, service+"/assets.go", `package identity

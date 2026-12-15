@@ -119,6 +119,15 @@ func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages 
 		if entry.Type()&fs.ModeSymlink != 0 {
 			return fmt.Errorf("unexpected link in schema tree: %s", rel)
 		}
+		if top == "template" {
+			if !nested && entry.IsDir() {
+				return nil
+			}
+			if entry.Type().IsRegular() && archmap.ActiveSchemaPath+"/"+rel == archmap.InfraTemplateSQL {
+				return nil
+			}
+			return fmt.Errorf("unregistered schema template %s", rel)
+		}
 		if entry.IsDir() {
 			if !nested && top != "migrations" {
 				_, err := b.dataService(archmap.ActiveSchemaPath + "/" + top)
@@ -148,6 +157,9 @@ func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages 
 	}
 	embedded := make(map[string][]string)
 	for file, owners := range embedOwners(module, packages) {
+		if file == archmap.InfraTemplateSQL {
+			return fmt.Errorf("%s: copy the template into service migrations before embedding it, got %v", file, owners)
+		}
 		dir := path.Dir(file)
 		if _, ok := chains[dir]; !ok {
 			continue

@@ -173,6 +173,8 @@ B1b 收窄后，`insights` 在 `records` 上只保留读取和行锁。原整表
 
 共享库 `internal/data/schema/migrations` 从 `0001_baseline.sql` 起连续编号，服务库 `internal/data/schema/<svc>/migrations` 各自从 `0001` 起检查，不并入共享库归属。服务名须在 [服务边界](service-boundaries.yaml) 登记，测试专用的 sample 单独登记。每个迁移目录的父包须完整且独占地嵌入磁盘迁移链，祖先包不得重复嵌入。[构建上下文检查](../../tools/archguard/docker_context_test.go)对后端镜像各 `ASTER_COMMAND` 入口执行 Linux 目标的 `go list -deps`，用 Moby 匹配器逐项核对主模块依赖并集的 `EmbedFiles` 与 `.dockerignore`。服务入口及其装配只能引入本服务的迁移资产。写路径扫描覆盖整个 schema 子树，仅根包与 `schema/migrate` 可执行平台 SQL。
 
+[独立库 v1 模板](../../internal/data/schema/template/0001_infra.sql)是过渡用的不可变快照。[archmap](../../tools/archmap/sql_inventory.go) 校验文件头、过程体和 LF 规范化摘要。[archguard](../../tools/archguard/service_boundaries.go) 禁止直接嵌入模板原件。独立库复制到本服务的迁移目录后再嵌入，领域表从 `0002_domain_baseline.sql` 起追加。共享迁移链禁止安装模板。独立库的[审计与发件](../../internal/data/outbox/standalone.go)使用通用范围列，提交尾只读取本库发件箱。两种库共用[运行账号授权脚本](../../deploy/postgres/provision-runtime.sql)，发件箱至少存在一代，所有在场的发件箱均须由迁移账号拥有。
+
 #### 非事务索引与恢复
 
 仅首条 SQL 前的行注释可声明 `-- aster:key=value`，重复或错位的指令会被拒绝。默认 Expand 继承下限，Contract 通过 `min-compatible-version` 抬高下限，禁止超过本文件版本。执行 Contract 前确认旧 API、Worker、CLI 均已退出且回滚窗口已过。CLI 的 `ONES_MIGRATION_TIMEOUT` 限制总时长，单条语句默认使用剩余时间，无截止时间时才回退到 5 分钟。单次等锁默认 5 秒且不超过语句时限。仅在尚未落下待恢复行时对等锁超时退避重试两次。锁超时无法保证读请求完全不排队。

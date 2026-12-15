@@ -75,7 +75,8 @@ func (event Event) Validate() error {
 		!validID(event.ScopeID) || !eventType.MatchString(event.Type) {
 		return errors.New("event identity or type is invalid")
 	}
-	if event.ScopeKind != ProjectScope && event.ScopeKind != SpaceScope {
+	// Key uses the scope kind as a literal path segment.
+	if !validate.ConfigIdentifier(event.ScopeKind) {
 		return errors.New("event scope is invalid")
 	}
 	if event.Sequence < 1 || event.SchemaVersion < 1 || event.SchemaVersion > math.MaxInt32 {
