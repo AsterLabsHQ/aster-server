@@ -77,16 +77,26 @@ func (s runtimeStatus) checkGrants(role string) error {
 		}
 		return nil
 	}
-	if s.GrantsVersion == nil || *s.GrantsVersion < 1 || s.GrantsMinimum == nil ||
-		*s.GrantsMinimum < 0 || *s.GrantsMinimum > binaryVersion || s.Checksum == "" {
-		return RuntimeSchemaBehind
+	if err := s.checkGrantVersions(binaryVersion); err != nil {
+		return err
 	}
 	same := *s.GrantsVersion == binaryVersion
-	if same && s.Checksum != want {
+	if s.Checksum == "" || same && s.Checksum != want {
 		return RuntimeSchemaBehind
 	}
 	if !shared && binaryVersion != 0 && !s.coversGrants(role, want, same) {
 		return RuntimeSchemaBehind
+	}
+	return nil
+}
+
+func (s runtimeStatus) checkGrantVersions(binaryVersion int64) error {
+	if s.GrantsVersion == nil || *s.GrantsVersion < 1 || *s.GrantsVersion < binaryVersion ||
+		s.GrantsMinimum == nil || *s.GrantsMinimum < 0 || *s.GrantsMinimum > *s.GrantsVersion {
+		return RuntimeSchemaBehind
+	}
+	if *s.GrantsMinimum > binaryVersion {
+		return RuntimeSchemaUpgradeRequired
 	}
 	return nil
 }
@@ -150,14 +160,17 @@ func (g runtimeGrant) covers(want runtimeGrant) bool {
 	if want.Permissions == "x" || want.Permissions == "USAGE" {
 		return g.Permissions == want.Permissions
 	}
+	// Table UPDATE covers lock reads even if archmap no longer emits l.
+	tableUpdate := strings.ContainsRune(g.Permissions, 'u')
 	for _, mode := range want.Permissions {
+		if mode == 'l' && tableUpdate {
+			continue
+		}
 		if !strings.ContainsRune(g.Permissions, mode) {
 			return false
 		}
 	}
-	// archmap emits a lock column only for l without u. A compatible
-	// expansion to table UPDATE still covers that column.
-	if strings.Contains(g.Permissions, "u") {
+	if tableUpdate {
 		return g.LockColumn == ""
 	}
 	return want.LockColumn == "" || g.LockColumn == want.LockColumn

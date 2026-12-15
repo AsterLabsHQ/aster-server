@@ -179,13 +179,13 @@ func TestSchemaDirectoryOwnershipWithoutGoPackages(t *testing.T) {
 		sample:   sampleManifest{Entry: sampleEntry},
 	}
 	for _, tc := range []struct{ path, want string }{
-		{"migrations/0001_baseline.sql", ""},
+		{"migrations/0001_baseline.sql", "missing Go package"},
 		{"demo.sql", ""},
 		{"runtime_status.sql", ""},
 		{"service_grants.sql", ""},
 		{"migrate/ledger.go", ""},
-		{"identity/migrations/0001_infra_v2.sql", ""},
-		{"sample/migrations/0001_infra.sql", ""},
+		{"identity/migrations/0001_infra_v2.sql", "missing Go package"},
+		{"sample/migrations/0001_infra.sql", "missing Go package"},
 		{"unlisted/migrations/0001_infra.sql", "unregistered service schema"},
 		{"unlisted/README.md", "unregistered service schema"},
 		{"migrate/migrations/0001_infra.sql", "unexpected schema directory"},
@@ -199,7 +199,36 @@ func TestSchemaDirectoryOwnershipWithoutGoPackages(t *testing.T) {
 		t.Run(tc.path, func(t *testing.T) {
 			root := t.TempDir()
 			writePackageFixture(t, root, archmap.ActiveSchemaPath+"/"+tc.path, "")
-			err := b.checkSchemaDirectories(root)
+			err := b.checkSchemaDirectories(root, "fixture", nil)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestMigrationEmbeds(t *testing.T) {
+	b := serviceBoundaries{Services: map[string]serviceEntry{"identity": {Status: "deployed"}}}
+	const service = archmap.ActiveSchemaPath + "/identity"
+	for _, tc := range []struct{ name, pattern, want string }{
+		{"complete chain", "migrations/*.sql", ""},
+		{"missing second migration", "migrations/0001_infra.sql", "0002_domain.sql"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writePackageFixture(t, root, "go.mod", "module example.com/fixture\n\ngo 1.26\n")
+			writePackageFixture(t, root, service+"/migrations/0001_infra.sql", "SELECT 1;")
+			writePackageFixture(t, root, service+"/migrations/0002_domain.sql", "SELECT 2;")
+			writePackageFixture(t, root, service+"/assets.go", `package identity
+import "embed"
+//go:embed `+tc.pattern+`
+var migrations embed.FS
+`)
+			module, packages, err := listPackages(t.Context(), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = b.checkSchemaDirectories(root, module, packages)
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}

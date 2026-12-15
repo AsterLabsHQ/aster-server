@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -87,14 +88,15 @@ func readServiceBoundaries(root string) (serviceBoundaries, error) {
 }
 
 // go list omits directories without Go files, including SQL-only migration
-// chains. Check their ownership and placement on disk before inventorying SQL.
-func (b serviceBoundaries) checkSchemaDirectories(root string) error {
+// chains. Start from disk and require each chain in its own production package.
+func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages []listedPackage) error {
 	base := filepath.Join(root, archmap.ActiveSchemaPath)
-	return filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || path == base {
+	chains := make(map[string][]string)
+	err := filepath.WalkDir(base, func(filename string, entry fs.DirEntry, err error) error {
+		if err != nil || filename == base {
 			return err
 		}
-		rel, err := filepath.Rel(base, path)
+		rel, err := filepath.Rel(base, filename)
 		if err != nil {
 			return err
 		}
@@ -104,16 +106,14 @@ func (b serviceBoundaries) checkSchemaDirectories(root string) error {
 			return fmt.Errorf("unexpected link in schema tree: %s", rel)
 		}
 		if entry.IsDir() {
-			if !nested {
-				if top == "migrations" {
-					return nil
-				}
+			if !nested && top != "migrations" {
 				_, err := b.dataService(archmap.ActiveSchemaPath + "/" + top)
 				return err
 			}
-			if rest != "migrations" || top == "migrate" || top == "migrations" {
+			if nested && (rest != "migrations" || top == "migrate" || top == "migrations") {
 				return fmt.Errorf("unexpected schema directory %s", rel)
 			}
+			chains[archmap.ActiveSchemaPath+"/"+rel] = nil
 			return nil
 		}
 		if !strings.EqualFold(filepath.Ext(rel), ".sql") {
@@ -122,11 +122,38 @@ func (b serviceBoundaries) checkSchemaDirectories(root string) error {
 		if rel == "demo.sql" || rel == "runtime_status.sql" || rel == "service_grants.sql" {
 			return nil
 		}
-		if top != "migrations" && !strings.HasPrefix(rest, "migrations/") {
+		dir := archmap.ActiveSchemaPath + "/" + path.Dir(rel)
+		if _, ok := chains[dir]; !ok {
 			return fmt.Errorf("unregistered SQL asset %s/%s", archmap.ActiveSchemaPath, rel)
 		}
+		chains[dir] = append(chains[dir], "migrations/"+entry.Name())
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	for _, pkg := range packages {
+		dir := strings.TrimPrefix(pkg.ImportPath, module+"/") + "/migrations"
+		disk, ok := chains[dir]
+		if !ok {
+			continue
+		}
+		var embedded []string
+		for _, file := range pkg.EmbedFiles {
+			if strings.HasPrefix(file, "migrations/") {
+				embedded = append(embedded, file)
+			}
+		}
+		slices.Sort(embedded) // WalkDir already visits files in lexical order.
+		if !slices.Equal(embedded, disk) {
+			return fmt.Errorf("%s: go:embed files %v differ from migration chain %v", dir, embedded, disk)
+		}
+		delete(chains, dir)
+	}
+	for dir := range chains {
+		return fmt.Errorf("%s: missing Go package to embed migrations", dir)
+	}
+	return nil
 }
 
 func (b serviceBoundaries) checkEntries(module string, packages []listedPackage) error {
@@ -307,7 +334,11 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer, gr
 	if err != nil {
 		return err
 	}
-	if err := b.checkSchemaDirectories(root); err != nil {
+	module, packages, err := listPackagesFor(ctx, root, serviceTarget)
+	if err != nil {
+		return err
+	}
+	if err := b.checkSchemaDirectories(root, module, packages); err != nil {
 		return err
 	}
 	inventory, err := archmap.InspectServiceSQLInventory(root)
@@ -317,10 +348,6 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer, gr
 	tables, err := b.tableServices(inventory.Tables)
 	if err != nil {
 		return fmt.Errorf("%s: %w", serviceRegistryPath, err)
-	}
-	module, packages, err := listPackagesFor(ctx, root, serviceTarget)
-	if err != nil {
-		return err
 	}
 	if err := b.checkEntries(module, packages); err != nil {
 		return fmt.Errorf("%s: %w", serviceRegistryPath, err)

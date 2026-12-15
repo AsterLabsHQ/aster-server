@@ -33,7 +33,7 @@ func (reason RuntimeSchemaError) Error() string {
 // StartupHint contains only static operator guidance safe for process logs.
 func (reason RuntimeSchemaError) StartupHint() string {
 	if reason == RuntimeSchemaUpgradeRequired {
-		return "请升级二进制。"
+		return "Please upgrade the binary."
 	}
 	if reason == RuntimeSchemaBehind {
 		return "If the baseline checksum differs, rebuild the database. For the same baseline, rerun migrate and provision."
@@ -115,7 +115,7 @@ func checkRuntimeSnapshot(ctx context.Context, db *sql.DB, service string) (bool
 	}
 	if !owner.Bool {
 		if err := status.checkGrants(role); err != nil {
-			return true, err
+			return !errors.Is(err, RuntimeSchemaUpgradeRequired), err
 		}
 	}
 	if !status.PrivilegesReady {

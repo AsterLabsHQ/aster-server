@@ -39,6 +39,7 @@ type listedPackage struct {
 	Name         string
 	Dir          string
 	ImportPath   string
+	EmbedFiles   []string
 	Imports      []string
 	TestImports  []string
 	XTestImports []string
@@ -218,7 +219,7 @@ func CheckArchitecture(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
-	if err := b.checkSchemaDirectories(root); err != nil {
+	if err := b.checkSchemaDirectories(root, module, packages); err != nil {
 		return err
 	}
 	return CheckWrites(ctx, root, managed)
@@ -232,7 +233,7 @@ func listPackagesFor(ctx context.Context, root string, target []string) (string,
 	if err := rejectNestedGoModules(root); err != nil {
 		return "", nil, err
 	}
-	fields := "Name,Dir,ImportPath,Imports,TestImports,XTestImports,Module"
+	fields := "Name,Dir,ImportPath,EmbedFiles,Imports,TestImports,XTestImports,Module"
 	command := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-json="+fields, "./...")
 	command.Dir = root
 	command.Env = append(append(os.Environ(), "GOWORK=off", "GOFLAGS="), target...)

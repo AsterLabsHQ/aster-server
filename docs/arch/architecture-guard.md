@@ -158,13 +158,13 @@ B1b 收窄后，`insights` 在 `records` 上只保留读取和行锁。原整表
 
 `ones migrate` 仍在原迁移锁内更新视图，保留 B2 单行账本。修改 [状态视图](../../internal/data/schema/runtime_status.sql) 后运行 `go run ./cmd/archmap`，它在[写路径登记](active-write-paths.yaml)中仅更新 `active_schema.runtime_status_sha256`（LF 规范化 SHA-256）。其他登记项仍须独立评审。
 
-- **账本**。B2 校验唯一基线的名称与摘要。B3 对已应用迁移逐项核对程序已知前缀的版本、文件名与摘要，允许数据库领先。全部行（含 `applying`）的 `min_compatible_version` 最大值高于程序版本时拒启，提示“请升级二进制”。
-- **授权**。B2 共享账号校验基线和实际权限。服务账号另核对自身按对象名排序的对象名、权限代码与锁列的 SHA-256。B3 将 B2 授权视为 v1，共享账号 v1 以基线摘要标识。当前角色的已生效授权版本须覆盖程序版本，兼容下限不得超过程序版本，同版本还须匹配摘要。期望版本仅供诊断，缺少已生效清单时拒启。
-- **明细**。B3 逐项核对当前角色的 `runtime_active_grants` 和真实 ACL。已登记服务账号同版须与二进制内嵌清单的对象、权限和锁列完全一致。库端领先时可增加授权，但仍须保留本版要求的每一项。版本、摘要、下限各自必须唯一且非空。
+- **账本**。B2 校验唯一基线的名称与摘要。B3 对已应用迁移逐项核对程序已知前缀的版本、文件名与摘要，允许数据库领先。全部行（含 `applying`）的 `min_compatible_version` 最大值高于程序版本时拒启，提示“Please upgrade the binary.”。
+- **授权**。B2 共享账号校验基线和实际权限。服务账号另核对自身按对象名排序的对象名、权限代码与锁列的 SHA-256。B3 将 B2 授权视为 v1，共享账号 v1 以基线摘要标识。当前角色须满足 `min_compatible_grants_version ≤ 程序授权版本 ≤ grants_version`，同版本还须匹配摘要。期望版本仅供诊断，缺少已生效清单时拒启。
+- **明细**。B3 逐项核对当前角色的 `runtime_active_grants` 和真实 ACL。已登记服务账号同版须与二进制内嵌清单的对象、权限和锁列完全一致。仅当库端授权版本领先时，整表 UPDATE（含 `u` 且 `lock_column` 为空）可覆盖锁读 `l`，其余必需权限仍须逐项保留。版本、摘要、下限各自必须唯一且非空。
 - **新角色**。拆分账号 `aster_<svc>_{api,worker}_runtime`、`aster_relay_v2_runtime` 等非共享角色从 v1 开始。未在本二进制的 `service_grants.sql` 登记时，程序授权版本为 0。仅当 `grants_version >= 1` 且 `min_compatible_grants_version = 0` 时，允许仅用已生效明细与真实 ACL 比对。下限升至 1 即拒绝旧程序。自 B3-1b 起，登记了该角色的二进制按自身清单管理。
-- **启动**。保留当前角色、成员关系、属主、对象和列权限、只追加策略与账本隔离检查。授权不一致时先关闭事务，间隔 1 秒用新事务重验，最多重验 3 次，受启动超时约束。权限持续缺失或多出均拒启。基线摘要不同的旧库须重建，步骤见[部署文档](../compose.md#数据库账号与回滚)。
+- **启动**。保留当前角色、成员关系、属主、对象和列权限、只追加策略与账本隔离检查。有效授权清单的兼容下限高于程序授权版本时，拒启并提示升级二进制，不重验。其他授权不一致时先关闭事务，间隔 1 秒用新事务重验，最多重验 3 次，受启动超时约束。权限持续缺失或多出均拒启。基线摘要不同的旧库须重建，步骤见[部署文档](../compose.md#数据库账号与回滚)。
 
-共享库 `internal/data/schema/migrations` 从 `0001_baseline.sql` 起连续编号，服务库 `internal/data/schema/<svc>/migrations` 各自从 `0001` 起检查，不并入共享库归属。服务名须在 [服务边界](service-boundaries.yaml) 登记，测试专用的 sample 单独登记。服务迁移包只用 `//go:embed` 嵌入资产，服务入口及其装配只能引入本服务的迁移资产。写路径扫描覆盖整个 schema 子树，仅根包与 `schema/migrate` 可执行平台 SQL。
+共享库 `internal/data/schema/migrations` 从 `0001_baseline.sql` 起连续编号，服务库 `internal/data/schema/<svc>/migrations` 各自从 `0001` 起检查，不并入共享库归属。服务名须在 [服务边界](service-boundaries.yaml) 登记，测试专用的 sample 单独登记。每个迁移目录的父目录须有 Go 包，`go list` 返回的 `EmbedFiles` 中该目录下的文件须与磁盘迁移链完全一致。服务迁移包只用 `//go:embed` 嵌入资产，服务入口及其装配只能引入本服务的迁移资产。写路径扫描覆盖整个 schema 子树，仅根包与 `schema/migrate` 可执行平台 SQL。
 
 共享库继续用 `make check-schema`。独立库用 `scripts/task.ps1 -Task check-schema` 指定 `-MigrationEntry`、`-MigrationDirectory` 和 `-MigrationFirstFile`（`0001_infra.sql` 或 `0001_infra_v2.sql`），核对两次空库迁移与首次库重跑的结构指纹、账本和文件摘要。
 

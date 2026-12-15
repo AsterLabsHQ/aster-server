@@ -51,7 +51,7 @@ func TestRuntimeSchemaContractHint(t *testing.T) {
 	floor := int64(2)
 	status := runtimeStatus{Minimum: &floor}
 	err := status.checkSchema([]migration{{1, baselineName, baselineChecksum}})
-	if err != RuntimeSchemaUpgradeRequired || RuntimeSchemaUpgradeRequired.StartupHint() != "请升级二进制。" ||
+	if err != RuntimeSchemaUpgradeRequired || RuntimeSchemaUpgradeRequired.StartupHint() != "Please upgrade the binary." ||
 		strings.Contains(err.Error(), "migrate") || strings.Contains(err.Error(), "rebuild") {
 		t.Fatalf("unexpected Contract hint: %v", err)
 	}
@@ -81,14 +81,16 @@ func TestRuntimeStatusActiveGrants(t *testing.T) {
 		{"equal", role, digest, &one, &one, false, nil},
 		{"mismatch", role, "other", &one, &one, false, RuntimeSchemaBehind},
 		{"expand", role, "other", &two, &one, false, nil},
-		{"grants floor", role, digest, &two, &two, false, RuntimeSchemaBehind},
+		{"grants floor", role, digest, &two, &two, false, RuntimeSchemaUpgradeRequired},
+		{"shared grants floor", "aster_runtime", baselineChecksum, &two, &two, false, RuntimeSchemaUpgradeRequired},
+		{"floor above installed version", role, digest, &one, &two, false, RuntimeSchemaBehind},
 		{"behind", role, digest, &zero, &zero, false, RuntimeSchemaBehind},
 		{"desired only", role, digest, nil, nil, false, RuntimeSchemaBehind},
 		{"missing floor", role, digest, &two, nil, false, RuntimeSchemaBehind},
 		{"missing checksum", role, "", &two, &one, false, RuntimeSchemaBehind},
 		{"new role v1", "aster_identity_api_runtime", "new", &one, &zero, false, nil},
 		{"new role ahead", "aster_identity_worker_runtime", "new", &two, &zero, false, nil},
-		{"new role requires v1", "aster_relay_v2_runtime", "new", &two, &one, false, RuntimeSchemaBehind},
+		{"new role requires v1", "aster_relay_v2_runtime", "new", &two, &one, false, RuntimeSchemaUpgradeRequired},
 		{"new role not installed", "aster_relay_v2_runtime", "new", &zero, &zero, false, RuntimeSchemaBehind},
 		{"new role on B2", "aster_identity_api_runtime", "new", nil, nil, true, RuntimeSchemaBehind},
 	} {
@@ -102,6 +104,14 @@ func TestRuntimeStatusActiveGrants(t *testing.T) {
 				t.Fatalf("checkGrants = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestGrantVersionBehindBinary(t *testing.T) {
+	one := int64(1)
+	status := runtimeStatus{GrantsVersion: &one, GrantsMinimum: &one}
+	if err := status.checkGrantVersions(2); !errors.Is(err, RuntimeSchemaBehind) {
+		t.Fatalf("v2 binary with v1 grants: %v", err)
 	}
 }
 
@@ -131,6 +141,12 @@ func TestRequiredActiveGrants(t *testing.T) {
 				t.Fatalf("v%d accepted incomplete or ambiguous grants: %v", version, err)
 			}
 		}
+		s.Active = slices.Clone(required)
+		s.Active[lock].Permissions = "su"
+		s.Active[lock].LockColumn = ""
+		if err := s.checkGrants(role); (err == nil) != (version > 1) {
+			t.Fatalf("v%d table UPDATE replacing lock grant: %v", version, err)
+		}
 		s.Active = append(slices.Clone(required), runtimeGrant{"new_table", "s", ""})
 		slices.Reverse(s.Active)
 		if err := s.checkGrants(role); (err == nil) != (version > 1) {
@@ -148,6 +164,13 @@ func TestGrantExpansion(t *testing.T) {
 		{"s", "si", "", true},
 		{"sl", "sil", "runtime_lock", true},
 		{"sl", "sul", "", true},
+		{"sl", "su", "", true},
+		{"sul", "su", "", true},
+		{"siudl", "siud", "", true},
+		{"sl", "u", "", false},
+		{"sul", "sl", "runtime_lock", false},
+		{"sl", "su", "runtime_lock", false},
+		{"sl", "sul", "runtime_lock", false},
 		{"sl", "sl", "", false},
 		{"sl", "s", "runtime_lock", false},
 	} {

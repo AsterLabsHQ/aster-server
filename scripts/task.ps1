@@ -20,10 +20,6 @@ param(
 
     [string]$BackendDir = '.',
     [string]$DatabaseUrl = '',
-    [string]$MigrationEntry = './cmd/server',
-    [string]$MigrationDirectory = 'internal/data/schema/migrations',
-    [ValidateSet('0001_baseline.sql', '0001_infra.sql', '0001_infra_v2.sql')]
-    [string]$MigrationFirstFile = '0001_baseline.sql',
     [string]$Pkg = './internal/biz/authz',
     [string]$Run = '',
     [string[]]$AllowedSkips = @(
@@ -42,7 +38,11 @@ param(
     [switch]$SkipGuard,
     [switch]$NoEphemeralDb,
     [switch]$StrictLF,
-    [switch]$VerifyDocTargets
+    [switch]$VerifyDocTargets,
+    [string]$MigrationEntry = './cmd/server',
+    [string]$MigrationDirectory = 'internal/data/schema/migrations',
+    [ValidateSet('0001_baseline.sql', '0001_infra.sql', '0001_infra_v2.sql')]
+    [string]$MigrationFirstFile = '0001_baseline.sql'
 )
 
 $ErrorActionPreference = 'Stop'

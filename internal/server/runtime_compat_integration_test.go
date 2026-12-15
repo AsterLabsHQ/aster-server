@@ -136,7 +136,7 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 			exec("UPDATE runtime_active_grants SET grants_version = 2, role_grants_checksum = 'expanded' WHERE role_name = $1", tc.role)
 			must(t, schema.CheckServiceRuntimeSchema(t.Context(), pool, tc.service))
 			exec("UPDATE runtime_active_grants SET min_compatible_grants_version = 1 WHERE role_name = $1", tc.role)
-			if err := schema.CheckServiceRuntimeSchema(t.Context(), pool, tc.service); !errors.Is(err, schema.RuntimeSchemaBehind) {
+			if err := schema.CheckServiceRuntimeSchema(t.Context(), pool, tc.service); !errors.Is(err, schema.RuntimeSchemaUpgradeRequired) {
 				t.Fatalf("v0 binary with min=1 for %s: %v", tc.role, err)
 			}
 		})
@@ -174,7 +174,11 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 	tracer.assertAttempts(t, 4)
 	exec("GRANT SELECT ON grant_probe TO aster_identity_runtime")
 	exec("UPDATE runtime_active_grants SET min_compatible_grants_version = 2 WHERE role_name = 'aster_identity_runtime'")
-	check(schema.RuntimeSchemaBehind)
+	tracer.times = nil
+	if err := schema.CheckServiceRuntimeSchema(ctx, pool, "identity"); !errors.Is(err, schema.RuntimeSchemaUpgradeRequired) {
+		t.Fatalf("grants contract: %v", err)
+	}
+	tracer.assertAttempts(t, 1)
 	exec("DELETE FROM runtime_active_grants WHERE role_name = 'aster_identity_runtime'")
 	checkVersions(sql.NullInt64{})
 	check(schema.RuntimeSchemaBehind)
