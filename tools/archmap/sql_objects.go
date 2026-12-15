@@ -52,11 +52,11 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 			return SQLFunction{}, fmt.Errorf("%s: %w", definition.name, err)
 		}
 	}
-	for index, token := range body {
+	for index := range body {
 		if sqlIs(body, index, "new", ".") && sqlIs(body, index+3, ":", "=") || sqlIs(body, index, "into", "new", ".") {
 			routine.MutatesNew = true
 		}
-		if !token.is("execute") {
+		if !dynamicExecuteAt(body, index) {
 			continue
 		}
 		dynamic, writes, err := inspectDynamicSQL(definition.file, body, index, relations, routines, reads, privileges)
@@ -76,6 +76,32 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 		}
 	}
 	return routine, nil
+}
+
+// Both the migration gate and the function inventory must distinguish
+// PL/pgSQL EXECUTE from a privilege or a trigger action.
+func dynamicExecuteAt(tokens []sqlToken, i int) bool {
+	if !tokens[i].is("execute") {
+		return false
+	}
+	if sqlIs(tokens, i+1, "on") && (sqlIs(tokens, i-1, "grant") || sqlIs(tokens, i-1, "revoke") ||
+		sqlIs(tokens, i-4, "revoke", "grant", "option", "for")) {
+		return false
+	}
+	if sqlIs(tokens, i+1, "function") || sqlIs(tokens, i+1, "procedure") {
+		for j := i - 1; j >= 0 && !tokens[j].is(";"); j-- {
+			if !tokens[j].is("create") {
+				continue
+			}
+			start := j + 1
+			if sqlIs(tokens, start, "or", "replace") {
+				start += 2
+			}
+			return !sqlIs(tokens, start, "trigger") && !sqlIs(tokens, start, "constraint", "trigger") &&
+				!sqlIs(tokens, start, "event", "trigger")
+		}
+	}
+	return true
 }
 
 func inspectDynamicSQL(path string, body []sqlToken, index int, relations, routines map[string]bool, reads sqlReadScanner, privileges *RuntimeSQL) (SQLDynamic, []SQLWrite, error) {

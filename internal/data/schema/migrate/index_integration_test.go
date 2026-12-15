@@ -256,6 +256,14 @@ func TestConcurrentDropRejectsMismatchedTarget(t *testing.T) {
 	if err := db.QueryRowContext(ctx, "SELECT target_oid::bigint FROM schema_migrations WHERE version = $1", version).Scan(&recorded); err != nil || recorded != original {
 		t.Fatalf("recorded DROP OID %d, want %d: %v", recorded, original, err)
 	}
+	execProbe(t, db, "ALTER INDEX recovery_idx RENAME TO renamed_idx")
+	if err := plan.Recover(ctx, db, version); !errors.Is(err, migrate.ErrPending) || !strings.Contains(err.Error(), "still exists") {
+		t.Fatalf("expected refusal for renamed DROP target %d: %v", original, err)
+	}
+	execProbe(t, db, "ALTER INDEX renamed_idx RENAME TO recovery_idx")
+	if indexOID(t, db) != original || checkContract(t, db, version, "applying") != stamp {
+		t.Fatal("recovery changed the renamed index or its pending contract")
+	}
 	execProbe(t, db, `DROP INDEX recovery_idx; CREATE INDEX recovery_idx ON recovery_probe (id)`)
 	if err := plan.Recover(ctx, db, version); err == nil {
 		t.Fatal("recovery dropped the wrong index")

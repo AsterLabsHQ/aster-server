@@ -8330,7 +8330,7 @@ initialization_rebuild_and_dynamic_go_paths:
     operation: insert
     tables:
       - tenant_admins
-    source: internal/data/schema/migrate.go:146
+    source: internal/data/schema/migrate.go:145
   - kind: maintenance
     entry: migrate
     function: record

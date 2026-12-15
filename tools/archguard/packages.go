@@ -229,12 +229,21 @@ func listPackages(ctx context.Context, root string) (string, []listedPackage, er
 	return listPackagesFor(ctx, root, nil)
 }
 
-func listPackagesFor(ctx context.Context, root string, target []string) (string, []listedPackage, error) {
+// With explicit entries, limit the inventory to their production dependency
+// union in the main module. The architecture checks still scan the full tree.
+func listPackagesFor(ctx context.Context, root string, target []string, entries ...string) (string, []listedPackage, error) {
 	if err := rejectNestedGoModules(root); err != nil {
 		return "", nil, err
 	}
 	fields := "Name,Dir,ImportPath,EmbedFiles,Imports,TestImports,XTestImports,Module"
-	command := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-json="+fields, "./...")
+	args := []string{"list", "-mod=readonly", "-json=" + fields}
+	if len(entries) == 0 {
+		args = append(args, "./...")
+	} else {
+		args = append(args, "-deps")
+		args = append(args, entries...)
+	}
+	command := exec.CommandContext(ctx, "go", args...)
 	command.Dir = root
 	command.Env = append(append(os.Environ(), "GOWORK=off", "GOFLAGS="), target...)
 	output, err := command.Output()
@@ -257,6 +266,9 @@ func listPackagesFor(ctx context.Context, root string, target []string) (string,
 		}
 		if err != nil {
 			return "", nil, fmt.Errorf("decode go list output: %w", err)
+		}
+		if len(entries) > 0 && (pkg.Module == nil || !pkg.Module.Main) {
+			continue // -deps also lists the standard library and downloaded modules.
 		}
 		if pkg.Module == nil || !pkg.Module.Main || pkg.Module.Path == "" {
 			return "", nil, fmt.Errorf("go list returned package outside the main module: %s", pkg.ImportPath)

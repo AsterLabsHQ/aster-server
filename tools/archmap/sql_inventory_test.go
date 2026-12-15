@@ -292,6 +292,16 @@ func TestMigrationLedgerWritesAndProcedures(t *testing.T) {
 		"CREATE PROCEDURE p() LANGUAGE sql AS 'UPDATE schema_migrations SET version=2';",
 		"DO $$ BEGIN EXECUTE 'DELETE FROM schema_' || 'migrations'; END $$;",
 		"DO $$ BEGIN EXECUTE format('DROP TABLE %I', target); END $$;",
+		"DO 'BEGIN '\n'DELETE FROM schema_migrations; END';",
+		"DO U&'BEGIN '\n'EXECUTE sql_text; END';",
+		"CREATE PROCEDURE p() LANGUAGE sql AS U&'SELECT 1; '\n'TRUNCATE schema_migrations';",
+		"DO LANGUAGE plpgsql E'BEGIN EXE' -- continued\r\n'CUTE sql_text; END';",
+		"CREATE FUNCTION f() RETURNS void AS 'BEGIN DELETE FROM schema_'\n'migrations; END' LANGUAGE plpgsql;",
+		"CREATE PROCEDURE p() LANGUAGE sql AS 'SELECT 1; '\n'TRUNCATE schema_migrations';",
+		"DO $$ BEGIN DO 'BEGIN '\n'EXECUTE sql_text; END'; END $$;",
+		"DO $$ BEGIN REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC; EXECUTE sql_text; END $$;",
+		"DO $$ BEGIN CREATE TRIGGER t AFTER UPDATE ON a EXECUTE FUNCTION f(); EXECUTE function(); END $$;",
+		"CREATE FUNCTION f() RETURNS SETOF int LANGUAGE plpgsql AS $$ BEGIN RETURN QUERY EXECUTE sql_text; END $$;",
 		"EXECUTE prepared_change;",
 	} {
 		if err := checkMigrationSQL(sql); err == nil {
@@ -301,11 +311,31 @@ func TestMigrationLedgerWritesAndProcedures(t *testing.T) {
 	for _, sql := range []string{
 		"SELECT 'DELETE FROM schema_migrations'; -- TRUNCATE schema_migrations",
 		"DO $$ BEGIN RAISE NOTICE 'EXECUTE schema_migrations'; END $$;",
+		"DO $$ BEGIN REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC; GRANT EXECUTE ON FUNCTION f() TO app; END $$;",
+		"DO LANGUAGE plpgsql 'BEGIN CREATE TRIGGER stamp AFTER UPDATE ON t EXECUTE FUNCTION touch(); END';",
+		"CREATE PROCEDURE p() LANGUAGE plpgsql AS $$ BEGIN CREATE OR REPLACE TRIGGER t AFTER UPDATE ON a EXECUTE PROCEDURE f(); END $$;",
+		"DO $$ BEGIN RAISE NOTICE 'ordinary '\n'literal'; END $$;",
 		"CREATE TRIGGER stamp AFTER UPDATE ON t FOR EACH ROW EXECUTE FUNCTION touch();",
 	} {
 		if err := checkMigrationSQL(sql); err != nil {
 			t.Errorf("%q: %v", sql, err)
 		}
+	}
+}
+
+func TestFunctionInventoryRecognizesStaticExecute(t *testing.T) {
+	tokens, err := tokenizeSQL(`CREATE FUNCTION setup() RETURNS void LANGUAGE plpgsql AS $$
+	BEGIN
+		REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC;
+		CREATE TRIGGER t AFTER UPDATE ON a EXECUTE FUNCTION f();
+	END $$;`, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition := sqlDefinition{name: "setup", tokens: tokens, start: 3}
+	routine, err := inspectSQLFunction(definition, "platform", nil, nil, sqlReads)
+	if err != nil || len(routine.Dynamic) != 0 {
+		t.Fatalf("static trigger or privilege classified as dynamic SQL: %+v, %v", routine.Dynamic, err)
 	}
 }
 

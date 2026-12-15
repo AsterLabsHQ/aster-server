@@ -45,6 +45,11 @@ type upgradeFixture struct {
 // ledger, and independent committed sessions for actual startup checks.
 func openUpgradeFixture(t *testing.T) upgradeFixture {
 	t.Helper()
+	return openUpgradeFixtureWithRoles(t, append(append([]string{}, b2Roles...), relayRole))
+}
+
+func openUpgradeFixtureWithRoles(t *testing.T, roles []string) upgradeFixture {
+	t.Helper()
 	dsn := os.Getenv("ONES_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set ONES_TEST_DATABASE_URL to enable the PostgreSQL integration test")
@@ -79,7 +84,6 @@ func openUpgradeFixture(t *testing.T) upgradeFixture {
 			}
 		})
 	}
-	roles := append(append([]string{}, b2Roles...), relayRole)
 	for _, role := range roles {
 		create("CREATE ROLE "+role+" LOGIN NOINHERIT", "DROP ROLE "+role)
 	}
@@ -143,22 +147,53 @@ func (f upgradeFixture) readStatus(role string) runtimeStatus {
 	return status
 }
 
+func frozenV1(t *testing.T) (string, map[string]grantVersion) {
+	t.Helper()
+	manifest := readFixtureSQL(t, b2Scripts+"service_grants.sql")
+	digests, err := serviceDigests(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions := map[string]grantVersion{"aster_runtime": {1, 0, b2Digest}}
+	for role, digest := range digests {
+		versions[role] = grantVersion{1, 0, digest}
+	}
+	return manifest, versions
+}
+
+func TestFrozenV1GrantRelease(t *testing.T) {
+	manifest, versions := frozenV1(t)
+	v1 := versions[identityRole]
+	two, zero := int64(2), int64(0)
+	status := runtimeStatus{
+		Migrations:    []migration{{1, "0001_baseline.sql", b2Digest}},
+		Active:        append(manifestGrants(manifest, identityRole), runtimeGrant{Object: "future_table", Permissions: "s"}),
+		GrantsVersion: &two, GrantsMinimum: &zero,
+	}
+	status.Checksum = grantChecksum(status.Active)
+	if err := status.checkGrantRelease(identityRole, v1, manifest); err != nil {
+		t.Fatalf("v1 rejected compatible expansion: %v", err)
+	}
+	status.Active = status.Active[1:]
+	if err := status.checkGrantRelease(identityRole, v1, manifest); !errors.Is(err, RuntimeSchemaBehind) {
+		t.Fatalf("v1 accepted loss of a required grant: %v", err)
+	}
+}
+
 // B3-1a (a434c7da) knew only 0001 and the #111 v1 grants.
 func (f upgradeFixture) checkB31a(want error, roles ...string) {
 	f.t.Helper()
-	if len(knownMigrations) == 0 || knownMigrations[0] != (migration{1, "0001_baseline.sql", b2Digest}) ||
-		serviceGrantsSQL != readFixtureSQL(f.t, b2Scripts+"service_grants.sql") {
-		f.t.Fatal("B3-1a requires the frozen #111 schema prefix and v1 manifest")
-	}
+	prefix := []migration{{1, "0001_baseline.sql", b2Digest}}
+	manifest, versions := frozenV1(f.t)
 	for _, role := range roles {
 		status := f.readStatus(role)
-		if err := status.checkSchema(knownMigrations[:1]); err != nil || !status.PrivilegesReady {
+		if err := status.checkSchema(prefix); err != nil || !status.PrivilegesReady {
 			f.t.Fatalf("B3-1a %s: schema %v, ACL ready %t", role, err, status.PrivilegesReady)
 		}
-		if err := status.checkGrants(role); !errors.Is(err, want) {
+		if err := status.checkGrantRelease(role, versions[role], manifest); !errors.Is(err, want) {
 			f.t.Fatalf("B3-1a %s: grants %v, want %v", role, err, want)
 		}
-		if role == "aster_runtime" && status.Migrations != nil {
+		if role == "aster_runtime" && status.GrantsVersion != nil && *status.GrantsVersion == 1 {
 			slices.SortFunc(status.Active, func(a, b runtimeGrant) int { return strings.Compare(a.Object, b.Object) })
 			const sharedV1 = "10c658007dd28981890f78e06126815e403660eff88833ad27ee923e4dd3abd8"
 			if digest := grantChecksum(status.Active); len(status.Active) != 278 || digest != sharedV1 {
@@ -549,7 +584,7 @@ func (f upgradeFixture) checkGrantRollout() {
 }
 
 func migrateWithGrants(ctx context.Context, db *sql.DB, manifest string, versions map[string]grantVersion) error {
-	return migrateShared(ctx, db, indexRecovery{}, versions, func(ctx context.Context, tx *sql.Tx) error {
+	return migrateShared(ctx, db, sharedPlan, indexRecovery{}, versions, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, manifest)
 		return err
 	})

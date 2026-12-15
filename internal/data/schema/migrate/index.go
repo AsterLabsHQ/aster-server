@@ -62,15 +62,18 @@ type indexState struct {
 	present, ready bool
 }
 
-func (op *indexOperation) inspect(ctx context.Context, conn *sql.Conn) (indexState, error) {
+func (op *indexOperation) inspect(ctx context.Context, conn *sql.Conn, target uint32) (indexState, error) {
 	// Start from pg_class so a non-index collision cannot appear absent.
+	// Check the recorded DROP OID in the same snapshot, even if the index
+	// has moved to another schema or no longer has its original name.
 	// Compare the complete PG 17 deparse, including the schema, uniqueness
 	// and key order. Reject attached indexes even if their text matches.
 	var state indexState
-	var matches bool
+	var targetExists, matches bool
 	err := conn.QueryRowContext(ctx, `
 		SELECT n.nspname, coalesce(c.oid::bigint, 0), c.oid IS NOT NULL,
 		       coalesce(i.indisvalid AND i.indisready AND i.indislive, false),
+		       EXISTS (SELECT FROM pg_catalog.pg_class WHERE oid = $5::oid),
 		       coalesce(c.relkind = 'i' AND c.relowner = t.relowner AND i.indrelid = t.oid
 		         AND NOT i.indisreplident
 		         AND NOT EXISTS (SELECT FROM pg_catalog.pg_constraint WHERE conindid = c.oid)
@@ -88,9 +91,13 @@ func (op *indexOperation) inspect(ctx context.Context, conn *sql.Conn) (indexSta
 		LEFT JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid
 		WHERE n.nspname = current_schema AND t.relkind = 'r'
 		  AND pg_catalog.pg_get_userbyid(t.relowner) = current_user`,
-		op.name, op.table, op.unique, strings.Join(op.columns, ",")).Scan(&state.schema, &state.oid, &state.present, &state.ready, &matches)
+		op.name, op.table, op.unique, strings.Join(op.columns, ","), target).
+		Scan(&state.schema, &state.oid, &state.present, &state.ready, &targetExists, &matches)
 	if err != nil {
 		return state, fmt.Errorf("inspect index %s on migration-owned table %s: %w", op.name, op.table, err)
+	}
+	if op.drop && targetExists && state.oid != target {
+		return state, fmt.Errorf("DROP target %s OID %d still exists under a different name or schema", op.name, target)
 	}
 	if state.present && !matches {
 		return state, fmt.Errorf("index %s ownership or definition mismatch, verify its origin before recovery", op.name)
@@ -99,7 +106,7 @@ func (op *indexOperation) inspect(ctx context.Context, conn *sql.Conn) (indexSta
 }
 
 func (op *indexOperation) preflight(ctx context.Context, conn *sql.Conn) (uint32, error) {
-	state, err := op.inspect(ctx, conn)
+	state, err := op.inspect(ctx, conn, 0)
 	if err != nil {
 		return 0, err
 	}
@@ -113,7 +120,7 @@ func (op *indexOperation) preflight(ctx context.Context, conn *sql.Conn) (uint32
 }
 
 func (op *indexOperation) finish(ctx context.Context, conn *sql.Conn, target, confirmed uint32) error {
-	state, err := op.inspect(ctx, conn)
+	state, err := op.inspect(ctx, conn, target)
 	if err != nil {
 		return err
 	}
@@ -139,7 +146,7 @@ func (op *indexOperation) finish(ctx context.Context, conn *sql.Conn, target, co
 			return err
 		}
 	}
-	state, err = op.inspect(ctx, conn)
+	state, err = op.inspect(ctx, conn, target)
 	if err != nil {
 		return err
 	}

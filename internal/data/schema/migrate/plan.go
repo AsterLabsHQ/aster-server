@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -52,7 +51,7 @@ func (p Plan) History() []Entry {
 var filename = regexp.MustCompile(`^[0-9]{4}_[a-z0-9_]+\.sql$`)
 
 // Embedded loads the complete migrations/ directory of one database.
-func Embedded(files embed.FS) (Plan, error) {
+func Embedded(files fs.FS) (Plan, error) {
 	dir, err := fs.Sub(files, "migrations")
 	if err != nil {
 		return Plan{}, err

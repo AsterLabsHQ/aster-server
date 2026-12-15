@@ -231,7 +231,13 @@ func (p Plan) start(ctx context.Context, conn *sql.Conn, recovery int64) (int, b
 				return p.Refresh(ctx, tx)
 			}
 		} else if p.Initialize != nil {
-			return p.Initialize(ctx, tx)
+			if err := p.Initialize(ctx, tx); err != nil {
+				return err
+			}
+			// The next Apply must be able to resume this committed prefix.
+			if p.Check != nil {
+				return p.Check(ctx, tx)
+			}
 		}
 		return nil
 	})

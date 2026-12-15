@@ -59,7 +59,7 @@ type SeedHook func(ctx context.Context, tx *sql.Tx) error
 
 // Migrate upgrades the shared database and publishes the pending grants.
 func Migrate(ctx context.Context, db *sql.DB, hooks ...SeedHook) error {
-	return migrateShared(ctx, db, indexRecovery{}, currentGrantVersions(), installServices, hooks...)
+	return migrateShared(ctx, db, sharedPlan, indexRecovery{}, currentGrantVersions(), installServices, hooks...)
 }
 
 type indexRecovery struct {
@@ -72,7 +72,7 @@ func RecoverIndex(ctx context.Context, db *sql.DB, version int64, confirmedOID u
 	if version <= 0 {
 		return migrate.ErrHistory
 	}
-	return migrateShared(ctx, db, indexRecovery{version, confirmedOID}, currentGrantVersions(), installServices)
+	return migrateShared(ctx, db, sharedPlan, indexRecovery{version, confirmedOID}, currentGrantVersions(), installServices)
 }
 
 func installServices(ctx context.Context, tx *sql.Tx) error {
@@ -80,11 +80,10 @@ func installServices(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-func migrateShared(ctx context.Context, db *sql.DB, recovery indexRecovery, versions map[string]grantVersion, services SeedHook, hooks ...SeedHook) error {
+func migrateShared(ctx context.Context, db *sql.DB, plan migrate.Plan, recovery indexRecovery, versions map[string]grantVersion, services SeedHook, hooks ...SeedHook) error {
 	if planError != nil {
 		return planError
 	}
-	plan := sharedPlan
 	plan.Check = func(ctx context.Context, tx *sql.Tx) error { return checkInstalled(ctx, tx, versions) }
 	plan.Initialize = initializeViews
 	plan.Refresh = func(ctx context.Context, tx *sql.Tx) error {

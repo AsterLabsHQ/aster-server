@@ -268,13 +268,25 @@ func checkMigrationLedger(statement []sqlToken, procedure bool) error {
 		if !readOnly && tok.name() && tok.value == "schema_migrations" {
 			return fmt.Errorf("line %d: migration ledger belongs to schema/migrate", tok.line)
 		}
-		if procedure && tok.is("execute") {
+		if procedure && dynamicExecuteAt(statement, i) {
 			return fmt.Errorf("line %d: dynamic SQL in migration", tok.line)
 		}
 		// Inspect quoted routine bodies (including nested DO). Other
 		// literals, comments and trigger EXECUTE FUNCTION remain inert.
-		if (tok.kind == sqlBody || tok.kind == sqlLiteral) &&
-			(sqlIs(statement, i-1, "as") || sqlIs(statement, i-1, "do") || sqlIs(statement, i-3, "do", "language")) {
+		if !sqlIs(statement, i-1, "as") && !sqlIs(statement, i-1, "do") && !sqlIs(statement, i-3, "do", "language") {
+			continue
+		}
+		// Unicode escapes (including an optional UESCAPE clause) cannot
+		// be examined as ordinary quoted SQL by this tokenizer.
+		if sqlIs(statement, i, "u", "&") && i+2 < len(statement) && statement[i+2].kind == sqlLiteral {
+			return fmt.Errorf("line %d: unsupported Unicode routine body in migration", tok.line)
+		}
+		if tok.kind == sqlBody || tok.kind == sqlLiteral {
+			// PostgreSQL joins adjacent strings across a newline, even
+			// in the middle of an identifier. Require a single body.
+			if i+1 < len(statement) && statement[i+1].kind == sqlLiteral {
+				return fmt.Errorf("line %d: split routine body in migration", tok.line)
+			}
 			body, err := tokenizeSQL(tok.value, tok.line)
 			if err != nil {
 				return err

@@ -1,17 +1,23 @@
 package archguard
 
 import (
-	"fmt"
+	"bytes"
+	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/moby/patternmatcher"
+	"github.com/moby/patternmatcher/ignorefile"
 )
 
 func TestBackendBuildContextEmbeds(t *testing.T) {
 	root := filepath.Join("..", "..")
-	module, packages, err := listPackagesFor(t.Context(), root, serviceTarget)
+	// backend.Dockerfile defaults to server. Compose builds these five
+	// additional ASTER_COMMAND values; both gateways use gateway.Dockerfile.
+	module, packages, err := listPackagesFor(t.Context(), root, serviceTarget,
+		"./cmd/server", "./cmd/identity", "./cmd/project", "./cmd/workitem", "./cmd/planning", "./cmd/insights")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,14 +25,48 @@ func TestBackendBuildContextEmbeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	matcher, err := dockerIgnoreMatcher(bytes.NewReader(ignore))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for file, owners := range embedOwners(module, packages) {
-		included, err := dockerContextIncludes(string(ignore), file)
+		excluded, err := matcher.MatchesOrParentMatches(file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !included {
+		if excluded {
 			t.Errorf(".dockerignore excludes %s required by //go:embed in %v", file, owners)
 		}
+	}
+}
+
+func TestBackendBuildContextDependencyUnion(t *testing.T) {
+	root := t.TempDir()
+	writePackageFixture(t, root, "go.mod", "module example.com/build\n\ngo 1.26\n")
+	const embedded = "import _ \"embed\"\n//go:embed data.txt\nvar data string\n"
+	for _, entry := range []string{"server", "project", "openapi"} {
+		dir := "cmd/" + entry + "/"
+		writePackageFixture(t, root, dir+"data.txt", entry)
+		writePackageFixture(t, root, dir+"main.go", "package main\nimport _ \"example.com/build/shared\"\n"+embedded+"func main() {}\n")
+	}
+	writePackageFixture(t, root, "shared/shared.go", "package shared\nimport _ \"example.com/build/assets\"\n")
+	writePackageFixture(t, root, "assets/assets.go", "package assets\n"+embedded)
+	writePackageFixture(t, root, "assets/data.txt", "shared")
+	writePackageFixture(t, root, "shared/shared_test.go", "package shared\n"+embedded)
+	writePackageFixture(t, root, "shared/data.txt", "test only")
+
+	module, packages, err := listPackagesFor(t.Context(), root, serviceTarget, "./cmd/server", "./cmd/project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners := embedOwners(module, packages)
+	for _, file := range []string{"cmd/server/data.txt", "cmd/project/data.txt", "assets/data.txt"} {
+		if len(owners[file]) != 1 {
+			t.Errorf("expected one owner for %s, got %v", file, owners[file])
+		}
+	}
+	if len(owners) != 3 {
+		t.Errorf("expected only backend embeds, got %v", owners)
 	}
 }
 
@@ -34,55 +74,30 @@ func TestDockerContextRules(t *testing.T) {
 	const file = "internal/data/schema/desired.sql"
 	const base = "**\n!internal/**/*.go\n!internal/data/schema/migrations/*.sql\n"
 	for _, tc := range []struct {
-		rules string
-		want  bool
+		rules        string
+		wantExcluded bool
 	}{
-		{base, false},
-		{base + "!" + file, true},
-		{base + "!internal/**/*.sql\ninternal/data/schema/", false},
-		{base + "!internal/**/*.sql\n**/desired.sql", false},
-		{base + "!internal/data/schema/**/*.sql", true},
+		{base, true},
+		{base + "!" + file, false},
+		{base + "!internal/**/*.sql\ninternal/data/schema/", true},
+		{base + "!internal/**/*.sql\n**/desired.sql", true},
+		{base + "!internal/data/schema/**/*.sql", false},
+		{base + "!**.sql", false},
 	} {
-		if got, err := dockerContextIncludes(tc.rules, file); err != nil || got != tc.want {
-			t.Errorf("rules %q: included = %v, error = %v, want %v", tc.rules, got, err, tc.want)
+		matcher, err := dockerIgnoreMatcher(strings.NewReader(tc.rules))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if excluded, err := matcher.MatchesOrParentMatches(file); err != nil || excluded != tc.wantExcluded {
+			t.Errorf("rules %q: excluded = %v, error = %v, want %v", tc.rules, excluded, err, tc.wantExcluded)
 		}
 	}
 }
 
-// Match the backend's slash-separated globs in order. A rule matching a
-// parent directory also applies to its descendants. The last match wins.
-func dockerContextIncludes(ignore, file string) (bool, error) {
-	included := true
-	parts := strings.Split(file, "/")
-	for line := range strings.Lines(strings.TrimPrefix(ignore, "\ufeff")) {
-		if strings.HasPrefix(line, "#") || strings.TrimSpace(line) == "" {
-			continue
-		}
-		pattern, include := strings.CutPrefix(strings.TrimSpace(line), "!")
-		pattern = strings.TrimPrefix(path.Clean(strings.TrimSpace(pattern)), "/")
-		globs := strings.Split(pattern, "/")
-		for _, glob := range globs {
-			if _, err := path.Match(glob, ""); err != nil || glob != "**" && strings.Contains(glob, "**") {
-				return false, fmt.Errorf("unsupported .dockerignore pattern %q", pattern)
-			}
-		}
-		if dockerGlobMatches(globs, parts) {
-			included = include
-		}
+func dockerIgnoreMatcher(ignore io.Reader) (*patternmatcher.PatternMatcher, error) {
+	patterns, err := ignorefile.ReadAll(ignore)
+	if err != nil {
+		return nil, err
 	}
-	return included, nil
-}
-
-func dockerGlobMatches(globs, parts []string) bool {
-	if len(globs) == 0 {
-		return true
-	}
-	if globs[0] == "**" {
-		return dockerGlobMatches(globs[1:], parts) || len(parts) > 0 && dockerGlobMatches(globs, parts[1:])
-	}
-	if len(parts) == 0 {
-		return false
-	}
-	match, _ := path.Match(globs[0], parts[0]) // Validated by dockerContextIncludes.
-	return match && dockerGlobMatches(globs[1:], parts[1:])
+	return patternmatcher.New(patterns)
 }

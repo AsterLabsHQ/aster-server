@@ -196,7 +196,7 @@
 | [internal/data/query/panorama/view_commands.go:303](../../internal/data/query/panorama/view_commands.go#L303) | `lockPanoramaSourceGroupsForWrite` | `FOR SHARE OF g` |
 | [internal/data/query/panorama/view_commands.go:873](../../internal/data/query/panorama/view_commands.go#L873) | `lockPanoramaWorkloadDefaultTeams` | `FOR SHARE OF team` |
 | [internal/data/schema/migrate/executor.go:93](../../internal/data/schema/migrate/executor.go#L93) | `attempt` | `pg_advisory_lock(49464612282)` |
-| [internal/data/schema/migrate.go:168](../../internal/data/schema/migrate.go#L168) | `seedDemo` | `pg_advisory_xact_lock(20261212, 1)` |
+| [internal/data/schema/migrate.go:167](../../internal/data/schema/migrate.go#L167) | `seedDemo` | `pg_advisory_xact_lock(20261212, 1)` |
 | [internal/data/search/recent_search.go:172](../../internal/data/search/recent_search.go#L172) | `RecordRecentSearchItem` | `pg_advisory_xact_lock($3::int,` |
 | [internal/data/search/recent_search.go:205](../../internal/data/search/recent_search.go#L205) | `lockRecentSearchMember` | `FOR SHARE` |
 | [internal/data/search/recent_search.go:214](../../internal/data/search/recent_search.go#L214) | `lockRecentSearchMember` | `FOR SHARE OF member` |
