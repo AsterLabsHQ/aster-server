@@ -2,10 +2,9 @@ package schema
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -51,12 +50,21 @@ func CheckServiceRuntimeSchema(ctx context.Context, db *sql.DB, service string) 
 	// Resolve only the first effective schema. An unqualified view name could
 	// instead resolve to a different Ones installation later in the search path.
 	view := pgx.Identifier{schema.String, "runtime_schema_status"}.Sanitize()
-	// The generator hashes the VALUES payload, excluding its checksum header.
-	_, rows, _ := strings.Cut(serviceGrantsSQL, "FROM (VALUES\n")
-	grantsChecksum := fmt.Sprintf("%x", sha256.Sum256([]byte(rows)))
 	var baselineReady, privilegesReady bool
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE(baseline_checksum = $1 AND grants_checksum = $2, false),
-		COALESCE(privileges_ready, false) FROM `+view, baselineChecksum, grantsChecksum).Scan(&baselineReady, &privilegesReady)
+	dedicated := strings.HasPrefix(role, "aster_") && strings.HasSuffix(role, "_runtime")
+	if role == "aster_runtime" || (service == "" && !dedicated) {
+		// Shared logins and the migration owner use the baseline and the
+		// full effective ACL check, including on pre-split databases.
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(baseline_checksum = $1, false),
+			COALESCE(privileges_ready, false) FROM `+view, baselineChecksum).Scan(&baselineReady, &privilegesReady)
+	} else {
+		checksum, errChecksum := serviceChecksum(serviceGrantsSQL, role)
+		if errChecksum != nil {
+			return errChecksum
+		}
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(baseline_checksum = $1 AND role_grants_checksum = $2, false),
+			COALESCE(privileges_ready, false) FROM `+view, baselineChecksum, checksum).Scan(&baselineReady, &privilegesReady)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return RuntimeSchemaMissing
 	}
@@ -79,4 +87,16 @@ func CheckServiceRuntimeSchema(ctx context.Context, db *sql.DB, service string) 
 		return RuntimeSchemaInsufficientPrivileges
 	}
 	return tx.Commit()
+}
+
+// The SQL projection and the binary read the same dollar-quoted JSON map.
+func serviceChecksum(manifest, role string) (string, error) {
+	const tag = "$checksums$"
+	_, rest, start := strings.Cut(manifest, tag)
+	payload, _, end := strings.Cut(rest, tag)
+	var checksums map[string]string
+	if !start || !end || json.Unmarshal([]byte(payload), &checksums) != nil || checksums[role] == "" {
+		return "", RuntimeSchemaBehind
+	}
+	return checksums[role], nil
 }

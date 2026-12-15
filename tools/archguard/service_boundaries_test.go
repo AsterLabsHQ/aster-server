@@ -29,6 +29,14 @@ func TestServiceBoundaries(t *testing.T) {
 	if err != nil || !bytes.Equal(bytes.ReplaceAll(report, []byte("\r\n"), []byte("\n")), grants.Exceptions.Bytes()) {
 		t.Errorf("regenerate %s with go run -mod=readonly ./cmd/archmap", archmap.ServiceExceptionsFile)
 	}
+	for row := range strings.Lines(grants.Exceptions.String()) {
+		if strings.HasPrefix(row, "| `") && strings.Contains(row, "``") {
+			t.Errorf("missing SQL origin: %s", row)
+		}
+		if strings.HasPrefix(row, "| `cross_space_event_authorizations`") && !strings.Contains(row, "| D5 | `SQL capture_cross_space_event_authorizations`") {
+			t.Errorf("unexpected capture task or source: %s", row)
+		}
+	}
 	current, err := os.ReadFile(filepath.Join(root, "docs/arch", archmap.ServiceCouplingFile))
 	if err != nil {
 		t.Fatal(err)

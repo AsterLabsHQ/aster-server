@@ -1,0 +1,20 @@
+package schema
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestEmbeddedRoleChecksums(t *testing.T) {
+	for _, service := range []string{"identity", "project", "workitem", "planning", "insights"} {
+		role := "aster_" + service + "_runtime"
+		if digest, err := serviceChecksum(serviceGrantsSQL, role); err != nil || len(digest) != 64 {
+			t.Errorf("%s: %q, %v", role, digest, err)
+		}
+	}
+	for _, manifest := range []string{"", "$checksums$ {}$checksums$", "$checksums$invalid$checksums$", serviceGrantsSQL} {
+		if _, err := serviceChecksum(manifest, "aster_missing_runtime"); !errors.Is(err, RuntimeSchemaBehind) {
+			t.Errorf("missing role digest: %v", err)
+		}
+	}
+}

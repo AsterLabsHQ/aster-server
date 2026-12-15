@@ -13,6 +13,25 @@ type RuntimeSQL struct {
 	Locks       []string
 	Upserts     []string
 	InsertReads []string
+	sources     map[string][]string
+}
+
+// RecordSources associates writes and locking reads with the executing Go
+// function or database object, before deduplication during SQL expansion.
+func (r *RuntimeSQL) RecordSources(site RuntimeSQL, origin string) {
+	add := func(table string) {
+		if r.sources == nil {
+			r.sources = make(map[string][]string)
+		}
+		name := SQLReadName(table)
+		r.sources[name] = append(r.sources[name], origin)
+	}
+	for _, w := range site.Writes {
+		add(w.Table)
+	}
+	for _, table := range site.Locks {
+		add(table)
+	}
 }
 
 const AuthorizationPredicateMarker = "__ones_archguard_authz_predicate__"
@@ -42,6 +61,7 @@ func InspectRuntimeSQL(source string, knownRoutines map[string]bool, predicatePo
 		result.Reads = append(result.Reads, runtimeReadSources(statement)...)
 		result.Writes = append(result.Writes, writes...)
 		result.Routines = append(result.Routines, sqlRoutineCalls(statement, knownRoutines)...)
+		result.Routines = append(result.Routines, sqlRoutineCalls(statement, sequenceFunctions)...)
 		if err := result.inspectPrivileges(statement); err != nil {
 			return RuntimeSQL{}, err
 		}

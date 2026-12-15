@@ -329,6 +329,9 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		return SQLInventory{}, err
 	}
 	if service {
+		for name := range sequenceFunctions {
+			knownRoutines[name] = true
+		}
 		inventory.writeCalls = make(map[string][]string)
 		for _, definition := range slices.Concat(tables, alterTables, indexes) {
 			calls := sqlRoutineCalls(definition.tokens[definition.start:], knownRoutines)

@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
@@ -122,6 +123,7 @@ func (s sqlSites) reachable(pkg *ssa.Package, positions []token.Pos) archmap.Run
 					break
 				}
 				mergeSQL(&result, s[pos])
+				result.RecordSources(s[pos], sqlOrigin(fn))
 			}
 		}
 		for _, block := range fn.Blocks {
@@ -164,4 +166,23 @@ func (s sqlSites) reachable(pkg *ssa.Package, positions []token.Pos) archmap.Run
 		}
 	}
 	return result
+}
+
+// Use the enclosing declared function for nested anonymous functions.
+func sqlOrigin(fn *ssa.Function) string {
+	for fn.Parent() != nil {
+		fn = fn.Parent()
+	}
+	if fn.Pkg == nil {
+		return fn.String()
+	}
+	path := fn.Pkg.Pkg.Path()
+	if _, local, ok := strings.Cut(path, "/internal/"); ok {
+		path = local
+	}
+	name := fn.Name()
+	if recv := fn.Signature.Recv(); recv != nil {
+		name = strings.TrimPrefix(types.TypeString(recv.Type(), func(*types.Package) string { return "" }), "*") + "." + name
+	}
+	return path + "." + name
 }

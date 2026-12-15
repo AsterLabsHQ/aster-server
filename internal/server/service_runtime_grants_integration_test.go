@@ -3,14 +3,19 @@
 package server_test
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
 
@@ -19,7 +24,7 @@ func TestServiceRuntimeGrants(t *testing.T) {
 	script, err := os.ReadFile("../../deploy/postgres/provision-runtime.sql")
 	must(t, err)
 	// Run the deployment block without psql's transaction wrapper. Role creation
-	// and all ACL changes stay uncommitted, even when an assertion fails.
+	// and ACL changes in the SQL-only subtests stay uncommitted.
 	const start, end = "DO $provision$", "$provision$;"
 	_, rest, found := strings.Cut(string(script), start)
 	body, _, complete := strings.Cut(rest, end)
@@ -146,6 +151,115 @@ func TestServiceRuntimeGrants(t *testing.T) {
 				exec("ROLLBACK TO SAVEPOINT denied")
 				exec("RELEASE SAVEPOINT denied")
 			}
+		})
+	}
+
+	t.Run("Go startup", func(t *testing.T) {
+		checkServiceStartup(t, db, start+body+end)
+	})
+}
+
+// Go startup begins its own transaction. Commit the fixture grants and use
+// an independent pgx pool with the selected effective role for each login.
+func checkServiceStartup(t *testing.T, db *sql.DB, provision string) {
+	ctx := t.Context()
+	var namespace string
+	must(t, db.QueryRowContext(ctx, "SELECT current_schema()").Scan(&namespace))
+	openRole := func(t *testing.T, role string) *sql.DB {
+		t.Helper()
+		roleSQL := pgx.Identifier{role}.Sanitize()
+		_, err := db.ExecContext(ctx, "CREATE ROLE "+roleSQL+" LOGIN NOINHERIT")
+		must(t, err)
+		t.Cleanup(func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_, err := db.ExecContext(cleanup, "DROP OWNED BY "+roleSQL)
+			must(t, err)
+			_, err = db.ExecContext(cleanup, "DROP ROLE "+roleSQL)
+			must(t, err)
+		})
+		tx, err := db.BeginTx(ctx, nil)
+		must(t, err)
+		defer tx.Rollback()
+		_, err = tx.ExecContext(ctx, `SELECT set_config('ones.provision_app_schema', current_schema(), true),
+			set_config('ones.provision_runtime_role', $1, true)`, role)
+		must(t, err)
+		_, err = tx.ExecContext(ctx, "SET LOCAL search_path = pg_catalog")
+		must(t, err)
+		_, err = tx.ExecContext(ctx, provision)
+		must(t, err)
+		must(t, tx.Commit())
+		config := pgfixture.ConnectionConfig(t, db)
+		config.RuntimeParams["role"] = role
+		config.RuntimeParams["search_path"] = pgx.Identifier{namespace}.Sanitize()
+		runtime := stdlib.OpenDB(*config)
+		t.Cleanup(func() { must(t, runtime.Close()) })
+		var actual string
+		must(t, runtime.QueryRowContext(ctx, "SELECT current_user").Scan(&actual))
+		if actual != role {
+			t.Fatalf("current user %s, want %s", actual, role)
+		}
+		return runtime
+	}
+	services := []string{"identity", "project", "workitem", "planning", "insights"}
+	shared := openRole(t, "aster_runtime")
+	legacy := openRole(t, pgfixture.RuntimeRoleName(t))
+	must(t, schema.CheckRuntimeSchema(ctx, legacy))
+	must(t, schema.CheckRuntimeSchema(ctx, shared))
+	// The previous binary compares the original global checksum.
+	checkPrevious := func(t *testing.T, pool *sql.DB, want bool) {
+		t.Helper()
+		const previous = "7e34ced21cb958509f85f51ae67c6621e5c0a53047acbbebcee50f239eefe056"
+		var ready bool
+		must(t, pool.QueryRowContext(ctx, `SELECT COALESCE(grants_checksum = $1 AND privileges_ready, false) FROM runtime_schema_status`, previous).Scan(&ready))
+		if ready != want {
+			t.Fatalf("previous binary ready=%t, want %t", ready, want)
+		}
+	}
+	checkPrevious(t, shared, true)
+	pools := make(map[string]*sql.DB)
+	for _, service := range services {
+		pools[service] = openRole(t, "aster_"+service+"_runtime")
+	}
+	for i, service := range services {
+		t.Run(service, func(t *testing.T) {
+			role := "aster_" + service + "_runtime"
+			runtime := pools[service]
+			other := services[(i+1)%len(services)]
+			check := func(pool *sql.DB, name string, want error) {
+				t.Helper()
+				if err := schema.CheckServiceRuntimeSchema(ctx, pool, name); !errors.Is(err, want) {
+					t.Fatalf("startup for %s: got %v, want %v", name, err, want)
+				}
+			}
+			check(runtime, service, nil)
+			checkPrevious(t, runtime, true)
+			check(runtime, other, schema.RuntimeSchemaInsufficientPrivileges)
+			check(legacy, service, schema.RuntimeSchemaInsufficientPrivileges)
+			check(shared, service, nil)
+
+			// Simulate another version of this role's manifest while retaining
+			// the real status projection and all effective grants.
+			var definition, digest string
+			must(t, db.QueryRowContext(ctx, `SELECT pg_get_viewdef('runtime_service_grants'::regclass), grants_checksum
+				FROM runtime_service_grants WHERE role_name=$1 LIMIT 1`, role).Scan(&definition, &digest))
+			const replace = "CREATE OR REPLACE VIEW runtime_service_grants AS "
+			_, err := db.ExecContext(ctx, replace+strings.ReplaceAll(definition, digest, "stale"))
+			must(t, err)
+			check(runtime, service, schema.RuntimeSchemaBehind)
+			check(pools[other], other, nil)
+			checkPrevious(t, runtime, false)
+			checkPrevious(t, pools[other], true)
+			check(shared, service, nil)
+			_, err = db.ExecContext(ctx, replace+definition)
+			must(t, err)
+			check(runtime, service, nil)
+			_, err = db.ExecContext(ctx, "ALTER VIEW runtime_schema_status RENAME COLUMN role_grants_checksum TO old_checksum")
+			must(t, err)
+			check(runtime, service, schema.RuntimeSchemaMissing)
+			check(shared, service, nil)
+			_, err = db.ExecContext(ctx, "ALTER VIEW runtime_schema_status RENAME COLUMN old_checksum TO role_grants_checksum")
+			must(t, err)
 		})
 	}
 }

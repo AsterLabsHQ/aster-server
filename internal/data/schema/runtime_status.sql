@@ -122,5 +122,21 @@ SELECT baseline_checksum,
                             ELSE to_regclass(format('%I', p.object_name))::oid IS DISTINCT FROM p.object_oid END)
              )
        ) AS privileges_ready,
-       (SELECT grants_checksum FROM runtime_service_grants LIMIT 1) AS grants_checksum
-FROM ledger;
+       -- dd2d2ad4 clients compare the old global value. Expose it only
+       -- while this login still has its original permission set. Freeze
+       -- these reference digests independently of future regeneration.
+       CASE WHEN current_user = 'aster_runtime' OR starts_with(current_user::text, 'ones_rt_')
+                 OR installed.digest = CASE current_user::text
+                     WHEN 'aster_identity_runtime' THEN 'cbd18427d621657dc09df953e91e2b4699a7b6f645cfbaadf42ddfef6ecb5ffd'
+                     WHEN 'aster_insights_runtime' THEN '290417026dcb4c4d1ec4448097c8cfb859972bb38116238af56453aaa7f40bf4'
+                     WHEN 'aster_planning_runtime' THEN '9220a58b15b8df9c08a27b3f86906ed4d910ff4c0c68ee0e895511b95cb1421b'
+                     WHEN 'aster_project_runtime' THEN '7d7dd414164c96ce6a51b755eaa0be16c1f102f7701cda1cbb6cd6ccb9f2e366'
+                     WHEN 'aster_workitem_runtime' THEN '0edafcb7bfb067c0c9228ece249841226868b6076686d230a181d9fe63ee1ab9'
+                 END
+            THEN '7e34ced21cb958509f85f51ae67c6621e5c0a53047acbbebcee50f239eefe056'::text END AS grants_checksum,
+       installed.digest AS role_grants_checksum
+FROM ledger
+CROSS JOIN (
+    SELECT max(grants_checksum) AS digest
+    FROM runtime_service_grants WHERE role_name = current_user::text
+) installed;

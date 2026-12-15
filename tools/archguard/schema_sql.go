@@ -57,7 +57,7 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 		}
 	case archmap.ActiveSchemaPath + "/runtime_schema.go":
 		return function == "CheckServiceRuntimeSchema" && selector.Sel.Name == "QueryRowContext" &&
-			len(call.Args) == 4 && qualifiedRuntimeSchemaQuery(expressions, statement)
+			qualifiedRuntimeSchemaQuery(expressions, statement, len(call.Args))
 	}
 	return false
 }
@@ -125,13 +125,14 @@ func schemaAssetVariable(info *types.Info, expression ast.Expr, variable *types.
 	return ok && info.Uses[identifier] == variable
 }
 
-func qualifiedRuntimeSchemaQuery(expressions sqlExpressions, expression ast.Expr) bool {
+func qualifiedRuntimeSchemaQuery(expressions sqlExpressions, expression ast.Expr, argc int) bool {
 	query, ok := expression.(*ast.BinaryExpr)
 	if !ok || query.Op != token.ADD {
 		return false
 	}
-	const prefix = "SELECT COALESCE(baseline_checksum = $1 AND grants_checksum = $2, false), COALESCE(privileges_ready, false) FROM"
-	if !matchesSchemaSQL(expressions.info, query.X, prefix) {
+	const prefix = "SELECT COALESCE(baseline_checksum = $1 AND role_grants_checksum = $2, false), COALESCE(privileges_ready, false) FROM"
+	const shared = "SELECT COALESCE(baseline_checksum = $1, false), COALESCE(privileges_ready, false) FROM"
+	if !(argc == 4 && matchesSchemaSQL(expressions.info, query.X, prefix) || argc == 3 && matchesSchemaSQL(expressions.info, query.X, shared)) {
 		return false
 	}
 	view, ok := ast.Unparen(query.Y).(*ast.Ident)

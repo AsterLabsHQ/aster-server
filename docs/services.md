@@ -16,6 +16,8 @@
 
 使用 PostgreSQL 17。先按[数据库初始化说明](../README.md#database-initialization)迁移并授权运行角色。按[配置样例](../configs/server.env.example)准备 `.env.local`，其中 `ONES_DATABASE_URL` 使用独立工作进程和单体入口的 `aster_runtime` 账号。单租户模式要求恰好一个组织，空库先用 `bin/ones create-tenant` 创建，详见[运行说明](../README.md)。
 
+独立 HTTP 入口只接受本服务账号或回滚用的 `aster_runtime`。其他服务账号及 `ones_rt_*` 测试账号会返回 `RuntimeSchemaInsufficientPrivileges`。`ones_rt_*` 只用于单体、CLI 和独立工作进程的共享自检测试。服务账号缺少状态视图或摘要列时返回 `RuntimeSchemaMissing`，基线或本账号摘要不匹配时返回 `RuntimeSchemaBehind`。
+
 五个服务各使用同一数据库、同一 schema 中的 `aster_<服务名>_runtime` 账号。在仅当前用户可读的 `.ones-db-local/` 目录中按服务名分别存放连接串。每个文件只写一行 URL，例如 `.ones-db-local/project` 只含 `aster_project_runtime` 的连接串。不要提交凭据。在仓库根目录运行以下 Bash 命令，按 Ctrl+C 结束本次启动的所有进程。
 
 ```bash

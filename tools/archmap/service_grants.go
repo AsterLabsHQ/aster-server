@@ -3,6 +3,7 @@ package archmap
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -21,19 +22,28 @@ type GrantReports struct {
 
 // ExceptionTasks annotates existing SQL effects. A task can never add a grant.
 type ExceptionTasks struct {
-	Writes map[string]string `yaml:"writes"`
-	Locks  map[string]string `yaml:"locks"`
+	Writes      map[string]string `yaml:"writes"`
+	Locks       map[string]string `yaml:"locks"`
+	WriteTables map[string]string `yaml:"write_tables"`
+	LockTables  map[string]string `yaml:"lock_tables"`
 }
 
 // The checked-in inventory is also the SQL installed by migrate. Provisioning
 // and readiness therefore consume the same rows, including function overloads.
 func WriteServiceGrants(output *GrantReports, inventory SQLInventory, owners map[string]string, direct map[string]RuntimeSQL, tasks map[string]ExceptionTasks) error {
 	var rows, missing []string
+	checksums := make(map[string]string)
 	type edge struct{ source, kind, owner string }
 	unused := make(map[edge]bool)
 	for source, t := range tasks {
 		for target := range t.Writes {
 			unused[edge{source, "write", target}] = true
+		}
+		for table := range t.WriteTables {
+			unused[edge{source, "write_table", table}] = true
+		}
+		for table := range t.LockTables {
+			unused[edge{source, "lock_table", table}] = true
 		}
 		for target := range t.Locks {
 			unused[edge{source, "lock", target}] = true
@@ -42,13 +52,25 @@ func WriteServiceGrants(output *GrantReports, inventory SQLInventory, owners map
 	report := &output.Exceptions
 	fmt.Fprint(report, "# 服务数据库例外清单\n\n由 `cmd/archmap` 生成。按目标归属统计，每个账号每张表只计一次例外，写入与行锁可同时出现。基础设施、视图、函数另见[完整授权](../../internal/data/schema/service_grants.sql)。\n\n")
 	fmt.Fprint(report, "S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读取。含 L 且不含 U 时，UPDATE 限定到一列。任务编号见[架构门禁](architecture-guard.md#服务数据库授权)。\n")
+	fmt.Fprint(report, "\n来源按 `internal/` 下的包、接收者和函数名列出，匿名函数归入外层函数。`SQL` 表示数据库函数，`VIEW` 表示传递行锁的视图。扫描从各节的 `cmd/<服务名>` 入口展开，也计入自有表允许操作触发的函数。已绑定但未调用的回调、同名同签名接口的其他实现、可达函数内不可达的闭包均可能多计。\n")
 	for _, service := range sortedSQLNames(direct) {
-		grants, err := serviceGrants(inventory, owners, service, direct[service])
+		grants, sources, err := serviceGrants(inventory, owners, service, direct[service])
 		if err != nil {
 			return fmt.Errorf("%s: %w", service, err)
 		}
 		var own, read, exceptions, writes, locks int
 		var detail strings.Builder
+		role := "aster_" + service + "_runtime"
+		digest := sha256.New()
+		taskFor := func(kind, owner, table string, defaults, overrides map[string]string) string {
+			if task, ok := overrides[table]; ok {
+				delete(unused, edge{service, kind + "_table", table})
+				return strings.TrimSpace(task)
+			}
+			delete(unused, edge{service, kind, owner})
+			return strings.TrimSpace(defaults[owner])
+		}
+		t := tasks[service]
 		for _, name := range sortedSQLNames(grants) {
 			modes := grants[name]
 			owner := owners[name]
@@ -63,32 +85,33 @@ func WriteServiceGrants(output *GrantReports, inventory SQLInventory, owners map
 				exceptions++
 				if strings.ContainsAny(modes, "iud") {
 					writes++
-					task = strings.TrimSpace(tasks[service].Writes[owner])
-					delete(unused, edge{service, "write", owner})
+					task = taskFor("write", owner, name, t.Writes, t.WriteTables)
 					if task == "" {
 						missing = append(missing, fmt.Sprintf("%s -> %s.%s write (%s)", service, owner, name, modes))
 					}
 				}
 				if strings.Contains(modes, "l") {
 					locks++
-					lock := strings.TrimSpace(tasks[service].Locks[owner])
-					delete(unused, edge{service, "lock", owner})
+					lock := taskFor("lock", owner, name, t.Locks, t.LockTables)
 					if lock == "" {
 						missing = append(missing, fmt.Sprintf("%s -> %s.%s row lock", service, owner, name))
 					}
 					task = strings.TrimSpace(task + " " + lock)
 				}
-				fmt.Fprintf(&detail, "| `%s` | %s | %s | %s |\n", name, owner, strings.ToUpper(modes), task)
+				fmt.Fprintf(&detail, "| `%s` | %s | %s | %s | `%s` |\n", name, owner, strings.ToUpper(modes), task, strings.Join(sortedUnique(sources[name]), "`、`"))
 			}
-			fields := []string{"aster_" + service + "_runtime", name, owner, modes, task}
+			// Only sorted object names and permission codes form the role contract.
+			fmt.Fprintf(digest, "%s\x00%s\x00", name, modes)
+			fields := []string{role, name, owner, modes, task}
 			for i, v := range fields {
 				fields[i] = "'" + strings.ReplaceAll(v, "'", "''") + "'"
 			}
 			rows = append(rows, "    ("+strings.Join(fields, ", ")+")")
 		}
+		checksums[role] = fmt.Sprintf("%x", digest.Sum(nil))
 		fmt.Fprintf(report, "\n## %s\n\n本服务 %d 张，跨服务只读 %d 张，例外 %d 张（写入 %d 张，锁定读取 %d 张）。\n\n", service, own, read, exceptions, writes, locks)
 		if exceptions > 0 {
-			fmt.Fprint(report, "| 表 | 归属 | 操作 | 任务 |\n| --- | --- | --- | --- |\n", detail.String())
+			fmt.Fprint(report, "| 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |\n| --- | --- | --- | --- | --- |\n", detail.String())
 		}
 	}
 	if len(missing) > 0 {
@@ -103,16 +126,20 @@ func WriteServiceGrants(output *GrantReports, inventory SQLInventory, owners map
 		return fmt.Errorf("remove unused db_exception_tasks from service-boundaries.yaml and regenerate grants: %s", strings.Join(stale, ", "))
 	}
 	body := strings.Join(rows, ",\n") + "\n) AS grants(role_name, object_name, owner_service, permissions, task);\n"
-	_, err := fmt.Fprintf(&output.SQL, `-- Generated by cmd/archmap. See docs/arch/architecture-guard.md.
+	header, err := json.Marshal(checksums)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(&output.SQL, `-- Generated by cmd/archmap. See docs/arch/architecture-guard.md.
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
-SELECT grants.*, '%x'::text AS grants_checksum
+SELECT grants.*, $checksums$%s$checksums$::jsonb ->> grants.role_name AS grants_checksum
 FROM (VALUES
-%s`, sha256.Sum256([]byte(body)), body)
+%s`, header, body)
 	return err
 }
 
-func serviceGrants(inventory SQLInventory, owners map[string]string, service string, direct RuntimeSQL) (map[string]string, error) {
+func serviceGrants(inventory SQLInventory, owners map[string]string, service string, direct RuntimeSQL) (map[string]string, map[string][]string, error) {
 	// Expand all legitimate owner mutations, even when no current handler
 	// performs them. The database may run a trigger on each of these paths.
 	for table, owner := range owners {
@@ -129,7 +156,7 @@ func serviceGrants(inventory SQLInventory, owners map[string]string, service str
 	}
 	effects, err := ExpandRuntimeSQL(inventory, direct)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	views := indexSQLDependencies(inventory).views
 	grants := map[string]string{"runtime_schema_status": "s"}
@@ -141,10 +168,10 @@ func serviceGrants(inventory SQLInventory, owners map[string]string, service str
 	for _, write := range effects.Writes {
 		table := write.Table
 		if owners[table] == "" {
-			return nil, fmt.Errorf("unregistered runtime write %s", table)
+			return nil, nil, fmt.Errorf("unregistered runtime write %s", table)
 		}
 		if write.Operation == "lock" {
-			return nil, fmt.Errorf("LOCK TABLE %s requires explicit review", table)
+			return nil, nil, fmt.Errorf("LOCK TABLE %s requires explicit review", table)
 		}
 		if write.Operation != "insert" {
 			grants[table] += "s"
@@ -153,13 +180,13 @@ func serviceGrants(inventory SQLInventory, owners map[string]string, service str
 	}
 	for _, table := range effects.Locks {
 		if owners[table] == "" {
-			return nil, fmt.Errorf("unregistered row lock %s", table)
+			return nil, nil, fmt.Errorf("unregistered row lock %s", table)
 		}
 		grants[table] += "sl"
 	}
 	for table, modes := range grants {
 		if column, protected := inventory.writePolicy[table]; protected && (strings.Contains(modes, "d") || column == "" && strings.ContainsAny(modes, "ul")) {
-			return nil, fmt.Errorf("runtime_table_write_policy forbids requested privileges on %s", table)
+			return nil, nil, fmt.Errorf("runtime_table_write_policy forbids requested privileges on %s", table)
 		}
 		grants[table] = ""
 		for _, mode := range "siudl" {
@@ -178,7 +205,7 @@ func serviceGrants(inventory SQLInventory, owners map[string]string, service str
 				for _, arg := range strings.Split(args, ",") {
 					_, typ, ok := strings.Cut(strings.TrimSpace(arg), " ")
 					if !ok {
-						return nil, fmt.Errorf("expected named argument in %s", fn.Signature)
+						return nil, nil, fmt.Errorf("expected named argument in %s", fn.Signature)
 					}
 					types = append(types, strings.ReplaceAll(typ, " [ ]", "[]"))
 				}
@@ -186,7 +213,7 @@ func serviceGrants(inventory SQLInventory, owners map[string]string, service str
 			grants[fn.Name+"("+strings.Join(types, ", ")+")"] = "x"
 		}
 	}
-	return grants, nil
+	return grants, effects.sources, nil
 }
 
 // CheckServiceGrants reports each new privilege independently of withdrawals.

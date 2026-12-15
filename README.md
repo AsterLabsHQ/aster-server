@@ -156,7 +156,9 @@ memberships. As the migration owner, provision the shared account and the
 five HTTP accounts in the same schema. The script reconciles existing grants
 and revokes default PUBLIC EXECUTE on application routines.
 Only `aster_runtime` and legacy `ones_rt_*` test roles receive full runtime
-access. All other logins must appear in the generated service manifest.
+access. The five HTTP entry points reject test roles and accept only their
+own service account or `aster_runtime` for rollback. All other logins must
+appear in the generated service manifest.
 
 ```bash
 for role in aster_runtime aster_{identity,project,workitem,planning,insights}_runtime; do

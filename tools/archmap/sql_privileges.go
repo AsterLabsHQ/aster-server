@@ -21,8 +21,9 @@ func (r *RuntimeSQL) inspectPrivileges(tokens []sqlToken) error {
 			*current = scope{start: i + 1}
 		case sqlIs(tokens, i, "insert", "into"):
 			current.insert = sqlWriteTarget(tokens, i+2)
-		case current.insert != "" && (t.is("returning") || sqlIs(tokens, i, "on", "conflict", "(")):
-			// Reading returned columns or inferring a conflict index needs
+		case current.insert != "" && (t.is("returning") || sqlIs(tokens, i, "on", "conflict", "(") ||
+			sqlIs(tokens, i, "on", "conflict", "on", "constraint")):
+			// Returning columns and inferred or named conflict targets need
 			// SELECT. A plain INSERT into a foreign audit log does not.
 			r.InsertReads = append(r.InsertReads, current.insert)
 		case sqlIs(tokens, i, "do", "update"):

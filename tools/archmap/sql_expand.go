@@ -6,6 +6,10 @@ import (
 	"strings"
 )
 
+// Keep explicit sequence calls until expansion so CLI-only jobs do not
+// affect HTTP grants. An IDENTITY default has no explicit function call.
+var sequenceFunctions = map[string]bool{"nextval": true, "setval": true}
+
 // ExpandRuntimeSQL follows the application objects invoked by a service.
 // Use the live InspectServiceSQLInventory, which includes implicit DML calls.
 // A row lock requires UPDATE privilege but does not run UPDATE triggers.
@@ -17,6 +21,10 @@ func ExpandRuntimeSQL(inventory SQLInventory, direct RuntimeSQL) (RuntimeSQL, er
 	execute := make(map[string]bool)
 	seenWrites := make(map[[2]string]bool)
 	var result RuntimeSQL
+	result.sources = make(map[string][]string)
+	for name, origins := range direct.sources {
+		result.sources[name] = slices.Clone(origins)
+	}
 	queue := []RuntimeSQL{direct}
 
 	// PostgreSQL checks trigger EXECUTE when the trigger is created. Its
@@ -32,6 +40,7 @@ func ExpandRuntimeSQL(inventory SQLInventory, direct RuntimeSQL) (RuntimeSQL, er
 		for _, fn := range deps.functions[name] {
 			effects := fn.privileges
 			effects.Reads, effects.Writes, effects.Routines = fn.Reads, fn.Writes, fn.Calls
+			result.RecordSources(effects, "SQL "+fn.Name)
 			queue = append(queue, effects)
 		}
 		return nil
@@ -56,12 +65,17 @@ func ExpandRuntimeSQL(inventory SQLInventory, direct RuntimeSQL) (RuntimeSQL, er
 			}
 			seenLocks[name] = true
 			if view, ok := deps.views[name]; ok {
-				queue = append(queue, RuntimeSQL{Locks: view.Reads})
+				nested := RuntimeSQL{Locks: view.Reads}
+				result.RecordSources(nested, "VIEW "+name)
+				queue = append(queue, nested)
 			} else {
 				result.Locks = append(result.Locks, name)
 			}
 		}
 		for _, name := range item.Routines {
+			if sequenceFunctions[name] {
+				return RuntimeSQL{}, fmt.Errorf("explicit %s requires manual registration of sequence privileges before service deployment", name)
+			}
 			execute[name] = true
 			if err := body(name); err != nil {
 				return RuntimeSQL{}, err

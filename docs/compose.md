@@ -68,6 +68,35 @@ services:
 
 执行 `docker compose -f compose.yaml -f single-role.yaml up -d`，再检查 `docker compose ps -a`。这会取消五个进程之间的表级隔离，保留原服务账号、凭据和数据。修复授权后执行 `docker compose -f compose.yaml up -d --build` 恢复隔离。
 
+### B1a 保卷升级手工验收
+
+准备独立的 Docker 测试环境、B1a（`4b1fbc4f`）与当前 B2 两份源码。以下步骤使用同一 Bash 会话，先设置 `COMPOSE_PROJECT_NAME=aster-b2-upgrade` 并导出，确认此项目尚无卷。全程保持 Docker 上下文和项目名一致，停机只用 `docker compose down`，保留全部卷。
+
+1. 在 B1a 根目录执行 `docker compose up -d --build`。完成上文的首次登录，记录组织与管理员数据。运行下方检查，把 `snapshot` 输出保存到仓库外的临时文件。此时数据库连接使用 `aster_runtime`。
+2. 在 B1a 执行 `docker compose down`，切到 B2 根目录执行 `docker compose up -d --build`。确认 `migrate` 和 `provision` 成功，五个 HTTP 服务分别使用专属账号，工作进程仍使用共享账号。
+3. 在 B2 执行 `docker compose down` 后再次执行 `docker compose up -d`。检查原账号和数据仍可用，五个服务继续使用各自的数据库账号。
+4. 按上文准备 `single-role.yaml`，执行 `docker compose -f compose.yaml -f single-role.yaml up -d --force-recreate`。确认原五个专属账号的连接消失，HTTP 和工作进程均使用 `aster_runtime`。
+
+每轮等待五个初始化任务退出码为 0、17 个常驻进程运行、所有带健康检查的服务健康。检查两个网关均返回成功，使用原管理员口令登录并打开项目列表。升级、二次启动和回滚后分别用 `snapshot | diff -u "$before" -` 对比，结果应为空。账号检查在网关产生请求后执行。
+
+```bash
+export COMPOSE_PROJECT_NAME=aster-b2-upgrade
+snapshot() {
+  docker compose exec -T postgres psql -XAt -v ON_ERROR_STOP=1 -U ones -d ones -c \
+    'SELECT t.id, t.slug, t.created_at, m.id, m.user_id FROM tenants t JOIN tenant_members m ON m.tenant_id=t.id ORDER BY t.id,m.id'
+}
+# 仅在 B1a 首次登录后保存一次
+before=$(mktemp)
+snapshot > "$before" && test -s "$before"
+
+# 每轮执行
+docker compose ps -a
+curl -fsS http://localhost:18080/healthz
+curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
+docker compose exec -T postgres psql -XAt -U ones -d ones -c \
+  "SELECT usename,count(*) FROM pg_stat_activity WHERE datname='ones' AND usename LIKE 'aster%runtime' GROUP BY usename ORDER BY usename"
+```
+
 ## 可选媒体
 
 媒体预览需要按[专用媒体节点说明](media-processing.md)在独立 Linux 主机部署 gVisor 启动器，配置沙箱镜像、资源限制、可信网络和 TLS 1.3 双向认证。准备启动器的 HTTPS 源地址和独立证书目录，目录含 `ca.pem`、`client.pem`、`client.key` 且容器 uid 10001 可读。客户端证书的 DNS SAN 须匹配启动器配置。下列示例的主机名和目录需替换为真实部署值。

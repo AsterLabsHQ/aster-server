@@ -35,6 +35,10 @@ func main() {
 }
 
 func run(ctx context.Context, repo, output string, check bool) error {
+	grantsPath, err := serviceGrantsPath(repo, output)
+	if err != nil {
+		return err
+	}
 	reports, cleanup, err := wireReports(ctx, repo)
 	if err != nil {
 		return err
@@ -52,8 +56,8 @@ func run(ctx context.Context, repo, output string, check bool) error {
 			return fmt.Errorf("generate %s: %w", report.file, err)
 		}
 		path := filepath.Join(output, report.file)
-		if report.file == archmap.ServiceGrantsFile && output == "docs/arch" {
-			path = filepath.Join(repo, report.file)
+		if report.file == archmap.ServiceGrantsFile {
+			path = grantsPath
 		}
 		if err := deliverReport(path, content.Bytes(), check); err != nil {
 			if !check {
@@ -65,6 +69,22 @@ func run(ctx context.Context, repo, output string, check bool) error {
 		fmt.Fprintln(os.Stdout, report.file)
 	}
 	return errors.Join(differences...)
+}
+
+func serviceGrantsPath(repo, output string) (string, error) {
+	defaultDir, err := filepath.Abs(filepath.Join(repo, "docs", "arch"))
+	if err != nil {
+		return "", err
+	}
+	dir, err := filepath.Abs(output)
+	if err != nil {
+		return "", err
+	}
+	// Rel follows platform case rules. A different drive is a custom output.
+	if rel, err := filepath.Rel(defaultDir, dir); err == nil && rel == "." {
+		return filepath.Join(repo, archmap.ServiceGrantsFile), nil
+	}
+	return filepath.Join(output, archmap.ServiceGrantsFile), nil
 }
 
 type baselineDir string

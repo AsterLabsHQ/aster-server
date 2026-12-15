@@ -2,6 +2,7 @@ package archmap
 
 import (
 	"bytes"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ func TestServiceGrants(t *testing.T) {
 		"events": PerServiceInfra, "outbox": PerServiceInfra, "leases": PerServiceInfra,
 	}
 	direct := RuntimeSQL{Reads: []string{"active"}, Locks: []string{"users"}, Writes: []SQLWrite{{Operation: "update", Table: "outbox"}}}
-	got, err := serviceGrants(inventory, owners, "item", direct)
+	got, _, err := serviceGrants(inventory, owners, "item", direct)
 	want := map[string]string{
 		"runtime_schema_status": "s", "items": "siud", "audit": "si", "active": "s", "members": "s", "groups": "s", "users": "sl",
 		"events": "i", "outbox": "su", "check_group(text[], timestamp with time zone)": "x",
@@ -31,7 +32,7 @@ func TestServiceGrants(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, %v; want %v", got, err, want)
 	}
-	if _, err := serviceGrants(inventory, owners, "identity", RuntimeSQL{Locks: []string{"audit"}}); err == nil {
+	if _, _, err := serviceGrants(inventory, owners, "identity", RuntimeSQL{Locks: []string{"audit"}}); err == nil {
 		t.Fatal("row lock must not override append-only policy")
 	}
 }
@@ -100,5 +101,85 @@ func TestGrantTasksExplainOnlyObservedOperations(t *testing.T) {
 	}
 	if err := WriteServiceGrants(&GrantReports{}, SQLInventory{}, owners, map[string]RuntimeSQL{"item": {}}, tasks); err == nil {
 		t.Fatal("task without an access path")
+	}
+}
+
+func TestServiceGrantVersions(t *testing.T) {
+	generate := func(task, owner string, changed bool) map[string]string {
+		t.Helper()
+		var b GrantReports
+		direct := map[string]RuntimeSQL{
+			"project":  {Writes: []SQLWrite{{Table: "jobs", Operation: "insert"}}},
+			"planning": {Reads: []string{"jobs"}},
+		}
+		if changed {
+			direct["project"] = RuntimeSQL{Writes: []SQLWrite{{Table: "jobs", Operation: "update"}}}
+		}
+		tasks := map[string]ExceptionTasks{"project": {Writes: map[string]string{owner: task}}}
+		if err := WriteServiceGrants(&b, SQLInventory{}, map[string]string{"jobs": owner}, direct, tasks); err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]string
+		parts := strings.Split(b.SQL.String(), "$checksums$")
+		if len(parts) != 3 || json.Unmarshal([]byte(parts[1]), &result) != nil || len(result) != 2 {
+			t.Fatalf("bad role checksums: %s", b.SQL.String())
+		}
+		return result
+	}
+	old := generate("C1", "one", false)
+	for _, docs := range []map[string]string{generate("D5", "one", false), generate("C1", "two", false)} {
+		if !reflect.DeepEqual(old, docs) {
+			t.Fatalf("metadata changed the runtime contract: %v vs %v", old, docs)
+		}
+	}
+	next := generate("D5", "two", true)
+	for _, pair := range [][2]map[string]string{{old, next}, {next, old}} {
+		binary, installed := pair[0], pair[1]
+		for role, want := range map[string]bool{"aster_project_runtime": false, "aster_planning_runtime": true} {
+			if binary[role] == "" || (binary[role] == installed[role]) != want {
+				t.Errorf("role %s: binary %v installed %v, want compatible=%t", role, binary, installed, want)
+			}
+		}
+	}
+}
+
+func TestTableExceptionOverrides(t *testing.T) {
+	const table = "cross_space_event_authorizations"
+	inventory := SQLInventory{Functions: []SQLFunction{{Name: "capture_cross_space_event_authorizations", Signature: "capture_cross_space_event_authorizations()", Writes: []SQLWrite{{Table: table, Operation: "insert"}}}}}
+	owners := map[string]string{table: "workitem", "records": "workitem"}
+	direct := map[string]RuntimeSQL{"project": {Routines: []string{"capture_cross_space_event_authorizations"}, Writes: []SQLWrite{{Table: "records", Operation: "update"}}, Locks: []string{"records"}}}
+	overrides := map[string]string{table: "D5"}
+	tasks := map[string]ExceptionTasks{"project": {Writes: map[string]string{"workitem": "C2"}, WriteTables: overrides, LockTables: map[string]string{"records": "L3"}}}
+	var b GrantReports
+	if err := WriteServiceGrants(&b, inventory, owners, direct, tasks); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.SQL.String(), "'cross_space_event_authorizations', 'workitem', 'i', 'D5'") ||
+		!strings.Contains(b.SQL.String(), "'records', 'workitem', 'sul', 'C2 L3'") ||
+		!strings.Contains(b.Exceptions.String(), "SQL capture_cross_space_event_authorizations") {
+		t.Fatalf("wrong task or source: %s", b.Exceptions.String())
+	}
+	overrides["unused"] = "C1"
+	if err := WriteServiceGrants(&GrantReports{}, inventory, owners, direct, tasks); err == nil || !strings.Contains(err.Error(), "unused") {
+		t.Fatalf("stale override: %v", err)
+	}
+}
+
+func TestExplicitSequencePrivileges(t *testing.T) {
+	for _, query := range []string{`SELECT nextval('ids')`, `SELECT pg_catalog."setval"('ids', 1)`, `INSERT INTO jobs VALUES (pg_catalog.nextval($1))`} {
+		effects, err := InspectRuntimeSQL(query, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteServiceGrants(&GrantReports{}, SQLInventory{}, map[string]string{"jobs": "app"}, map[string]RuntimeSQL{"app": effects}, nil); err == nil || !strings.Contains(err.Error(), "manual registration of sequence privileges") {
+			t.Errorf("%s: %v", query, err)
+		}
+	}
+	plain, err := InspectRuntimeSQL(`INSERT INTO jobs (name) VALUES ('nextval(') /* setval() */ RETURNING id`, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteServiceGrants(&GrantReports{}, SQLInventory{}, map[string]string{"jobs": "app"}, map[string]RuntimeSQL{"app": plain}, nil); err != nil {
+		t.Fatalf("implicit identity: %v", err)
 	}
 }
