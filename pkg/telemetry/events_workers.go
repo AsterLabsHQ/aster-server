@@ -40,6 +40,10 @@ type EventBacklogProbe func(ctx context.Context) (EventBacklogSnapshot, error)
 
 // RegisterEventBacklogObserver reports counts and oldest ages for both event queues.
 func RegisterEventBacklogObserver(mp metric.MeterProvider, probe EventBacklogProbe) (metric.Registration, error) {
+	return registerEventBacklogObserver(mp, probe, attribute.String(AttrBacklogDatabase, defaultBacklogDatabase))
+}
+
+func registerEventBacklogObserver(mp metric.MeterProvider, probe EventBacklogProbe, database attribute.KeyValue) (metric.Registration, error) {
 	if probe == nil {
 		return nil, errors.New("telemetry: nil EventBacklogProbe")
 	}
@@ -65,8 +69,8 @@ func RegisterEventBacklogObserver(mp metric.MeterProvider, probe EventBacklogPro
 		return nil, err
 	}
 
-	relayOpt := metric.WithAttributes(SanitizeMetricAttributes(attribute.String(AttrQueue, "relay"))...)
-	inboxOpt := metric.WithAttributes(SanitizeMetricAttributes(attribute.String(AttrQueue, "inbox_quarantine"))...)
+	relayOpt := metric.WithAttributes(database, attribute.String(AttrQueue, "relay"))
+	inboxOpt := metric.WithAttributes(database, attribute.String(AttrQueue, "inbox_quarantine"))
 
 	return meter.RegisterCallback(
 		func(ctx context.Context, observer metric.Observer) error {

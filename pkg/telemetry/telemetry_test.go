@@ -24,6 +24,10 @@ import (
 
 func TestLowCardinalityMetricAttributeEnforcement(t *testing.T) {
 	forbidden := []attribute.KeyValue{
+		attribute.String(AttrBacklogDatabase, "postgres://user:pass@db/ones"),
+		attribute.String(AttrBacklogDatabase, "tenant.123"),
+		attribute.String(AttrBacklogDatabase, "0195c1e2-1111-7222-8333-444455556666"),
+		attribute.Int(AttrBacklogDatabase, 123),
 		attribute.String("tenant_id", "t1"),
 		attribute.String("member_id", "m1"),
 		attribute.String("record_id", "r1"),
@@ -53,6 +57,7 @@ func TestLowCardinalityMetricAttributeEnforcement(t *testing.T) {
 	}
 
 	allowed := []attribute.KeyValue{
+		attribute.String(AttrBacklogDatabase, "shared"),
 		attribute.String(AttrRoute, "/open/v1/projects/{projectId}/records/{recordId}"),
 		attribute.String(AttrRoute, "unmatched"),
 		attribute.String(AttrMethod, "GET"),
@@ -244,24 +249,43 @@ func TestHTTPTracingW3CPropagationAndMetrics(t *testing.T) {
 func TestBacklogResourcesAndAggregation(t *testing.T) {
 	ctx := t.Context()
 	instances := map[string]bool{}
-	byJob := map[string]QueueBacklog{}
+	type key struct{ env, queue, outcome, slot string }
+	type source struct {
+		key
+		database string
+	}
+	counts := map[source]int64{}
+	ages := map[source]float64{}
 	for _, replica := range []struct {
-		job, role string
-		count     int64
-		age       float64
+		env, db, job, role string
+		count              int64
+		age                float64
 	}{
-		{"ones-project", "project", 4, 80},
-		{"ones-project", "project.worker", 6, 40},
-		{"ones-planning", "planning.worker", 3, 55},
+		{"prod", "shared", "ones", "run-workflow-jobs", 5, 80},
+		{"prod", "shared", "ones-project", "project.worker", 4, 90},
+		{"prod", "shared", "ones-project", "project", 3, 30},
+		{"prod", "separate", "ones-project", "project.worker", 2, 55},
+		{"test", "shared", "ones", "run-workflow-jobs", 10, 120},
 	} {
 		reader := sdkmetric.NewManualReader()
-		cfg := Config{Enabled: true, ServiceName: replica.job, ServiceRole: replica.role}
+		cfg := Config{Enabled: true, ServiceName: replica.job, ServiceRole: replica.role, BacklogDatabase: replica.db}
 		provider, err := Init(ctx, cfg, WithMetricReader(reader), WithSetGlobal(false))
 		if err != nil {
 			t.Fatal(err)
 		}
 		_, err = provider.RegisterEventBacklogObserver(func(context.Context) (EventBacklogSnapshot, error) {
 			return EventBacklogSnapshot{Relay: QueueBacklog{Count: replica.count, OldestAgeSeconds: replica.age}}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = provider.RegisterWorkerBacklogObserver([]string{"workflow_upgrade"}, func(context.Context) ([]WorkerBacklogSample, error) {
+			return []WorkerBacklogSample{
+				{Queue: "workflow_upgrade", State: "queued", Count: replica.count + 1, OldestDueAgeSeconds: replica.age},
+				{Queue: "workflow_upgrade", State: "queued", TenantSlot: 1, Count: replica.count, OldestDueAgeSeconds: replica.age},
+				{Queue: "workflow_upgrade", State: "running", TenantSlot: 1, Count: 1},
+				{Queue: "workflow_upgrade", State: "queued", TenantSlot: -1, Count: 1, OldestDueAgeSeconds: 8},
+			}, nil
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -283,28 +307,53 @@ func TestBacklogResourcesAndAggregation(t *testing.T) {
 			t.Fatalf("invalid or reused resource %v", res)
 		}
 		instances[instance] = true
-		// One environment and queue. Prometheus groups by job, never instance.
-		metrics := indexMetrics(rm)
-		db := byJob[job]
-		for _, p := range metrics["ones.event.backlog.count"].Data.(metricdata.Gauge[int64]).DataPoints {
-			if q, _ := p.Attributes.Value(AttrQueue); q.AsString() == "relay" {
-				db.Count = max(db.Count, p.Value)
+		// The collector supplies env. All other grouping keys must come from the gauges.
+		group := func(attrs attribute.Set) source {
+			value := func(k attribute.Key) string { v, _ := attrs.Value(k); return v.AsString() }
+			db := value(AttrBacklogDatabase)
+			if db != replica.db {
+				t.Fatalf("database = %q, want %q", db, replica.db)
+			}
+			return source{key{replica.env, value(AttrQueue), value(AttrOutcome), value("tenant_slot")}, db}
+		}
+		for _, m := range indexMetrics(rm) {
+			switch gauge := m.Data.(type) {
+			case metricdata.Gauge[int64]:
+				for _, point := range gauge.DataPoints {
+					k := group(point.Attributes)
+					counts[k] = max(counts[k], point.Value)
+				}
+			case metricdata.Gauge[float64]:
+				for _, point := range gauge.DataPoints {
+					k := group(point.Attributes)
+					ages[k] = max(ages[k], point.Value)
+				}
 			}
 		}
-		for _, p := range metrics["ones.event.backlog.oldest_age_seconds"].Data.(metricdata.Gauge[float64]).DataPoints {
-			if q, _ := p.Attributes.Value(AttrQueue); q.AsString() == "relay" {
-				db.OldestAgeSeconds = max(db.OldestAgeSeconds, p.Value)
-			}
+	}
+	total := map[key]int64{}
+	oldest := map[key]float64{}
+	for k, count := range counts {
+		total[k.key] += count
+	}
+	for k, age := range ages {
+		oldest[k.key] = max(oldest[k.key], age)
+	}
+	for _, tc := range []struct {
+		env              string
+		count, databases int64
+		age              float64
+	}{{"prod", 7, 2, 90}, {"test", 10, 1, 120}} {
+		if total[key{tc.env, "relay", "", ""}] != tc.count || oldest[key{tc.env, "relay", "", ""}] != tc.age ||
+			total[key{tc.env, "workflow_upgrade", "queued", ""}] != tc.count+tc.databases ||
+			oldest[key{tc.env, "workflow_upgrade", "", ""}] != tc.age ||
+			total[key{tc.env, "workflow_upgrade", "queued", "1"}] != tc.count ||
+			total[key{tc.env, "workflow_upgrade", "running", "1"}] != tc.databases ||
+			total[key{tc.env, "workflow_upgrade", "queued", "other"}] != tc.databases ||
+			oldest[key{tc.env, "workflow_upgrade", "", "1"}] != tc.age ||
+			oldest[key{tc.env, "workflow_upgrade", "", "other"}] != 8 {
+			t.Fatalf("wrong %s backlog: counts=%v ages=%v", tc.env, total, oldest)
 		}
-		byJob[job] = db
-	}
-	var total QueueBacklog
-	for _, db := range byJob {
-		total.Count += db.Count
-		total.OldestAgeSeconds = max(total.OldestAgeSeconds, db.OldestAgeSeconds)
-	}
-	if total.Count != 9 || total.OldestAgeSeconds != 80 {
-		t.Fatalf("wrong global backlog: %+v", total)
 	}
 }
 
@@ -461,16 +510,16 @@ func TestDBStatsEventBacklogAndWorkerMetrics(t *testing.T) {
 	backlogCounts := metricsByName["ones.event.backlog.count"].Data.(metricdata.Gauge[int64])
 	countsByQueue := map[string]int64{}
 	for _, dp := range backlogCounts.DataPoints {
-		if dp.Attributes.Len() != 1 {
-			t.Fatalf("expected only queue on event count, got %v", dp.Attributes.ToSlice())
+		if db, _ := dp.Attributes.Value(AttrBacklogDatabase); db.AsString() != "shared" {
+			t.Fatalf("unexpected default database on event count: %v", dp.Attributes.ToSlice())
 		}
 		q, _ := dp.Attributes.Value(AttrQueue)
 		countsByQueue[q.AsString()] = dp.Value
 	}
 	agesByQueue := map[string]float64{}
 	for _, dp := range metricsByName["ones.event.backlog.oldest_age_seconds"].Data.(metricdata.Gauge[float64]).DataPoints {
-		if dp.Attributes.Len() != 1 {
-			t.Fatalf("expected only queue on event age, got %v", dp.Attributes.ToSlice())
+		if db, _ := dp.Attributes.Value(AttrBacklogDatabase); db.AsString() != "shared" {
+			t.Fatalf("unexpected default database on event age: %v", dp.Attributes.ToSlice())
 		}
 		q, _ := dp.Attributes.Value(AttrQueue)
 		agesByQueue[q.AsString()] = dp.Value
@@ -528,12 +577,12 @@ func assertAllMetricAttributesLowCardinality(t *testing.T, rm metricdata.Resourc
 	// A resource attribute such as service.name must not become a gauge
 	// dimension, even when it passes the general cardinality check.
 	backlogKeys := map[string][]string{
-		"ones.event.backlog.count":                          {AttrQueue},
-		"ones.event.backlog.oldest_age_seconds":             {AttrQueue},
-		"ones.worker.backlog.count":                         {AttrQueue, AttrOutcome},
-		"ones.worker.backlog.oldest_due_age_seconds":        {AttrQueue},
-		"ones.worker.tenant.backlog.count":                  {AttrQueue, AttrOutcome, "tenant_slot"},
-		"ones.worker.tenant.backlog.oldest_due_age_seconds": {AttrQueue, "tenant_slot"},
+		"ones.event.backlog.count":                          {AttrBacklogDatabase, AttrQueue},
+		"ones.event.backlog.oldest_age_seconds":             {AttrBacklogDatabase, AttrQueue},
+		"ones.worker.backlog.count":                         {AttrBacklogDatabase, AttrQueue, AttrOutcome},
+		"ones.worker.backlog.oldest_due_age_seconds":        {AttrBacklogDatabase, AttrQueue},
+		"ones.worker.tenant.backlog.count":                  {AttrBacklogDatabase, AttrQueue, AttrOutcome, "tenant_slot"},
+		"ones.worker.tenant.backlog.oldest_due_age_seconds": {AttrBacklogDatabase, AttrQueue, "tenant_slot"},
 	}
 	checkSet := func(metricName string, set attribute.Set) {
 		if err := ValidateMetricAttributes(set.ToSlice()...); err != nil {

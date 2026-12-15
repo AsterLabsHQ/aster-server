@@ -1,11 +1,76 @@
 package archguard
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
+	"golang.org/x/tools/go/ssa"
+	"golang.org/x/tools/go/ssa/ssautil"
+
 	"github.com/AsterLabsHQ/aster-server/tools/archmap"
 )
+
+// Exercise the actual query functions before the deployed workloads bind them.
+// As in a service main, the only roots are Observe and the supplied reader.
+func TestBacklogServiceSQLReachability(t *testing.T) {
+	const root = "../.."
+	const module = "github.com/AsterLabsHQ/aster-server"
+	const path = module + "/internal/data/query/backlog/queues"
+	loaded, err := loadTypedPackages(t.Context(), root, []string{path}, serviceTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only queues has SSA bodies here. Keep other services' repositories
+	// out of its imports even when no SQL from them is visible to this scan.
+	for dep := range loaded[0].Imports {
+		if strings.HasPrefix(dep, module+"/internal/data/") && dep != module+"/internal/data/db" {
+			t.Errorf("shared backlog readers import %s", dep)
+		}
+	}
+	inventory, err := archmap.InspectServiceSQLInventory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bounds, err := readServiceBoundaries(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners, err := bounds.tableServices(inventory.Tables)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites := make(sqlSites)
+	managed := []ManagedPackage{{ImportPath: path, SQLMode: SQLReadOnly}}
+	if _, err := scanServiceSQL(root, module, managed, loaded, inventory, sites.record); err != nil {
+		t.Fatal(err)
+	}
+	prog, built := ssautil.Packages(loaded, ssa.BuildSerially|ssa.InstantiateGenerics)
+	prog.Build()
+	pkg := built[0]
+	positions := slices.Sorted(maps.Keys(sites))
+	for _, reader := range []string{"Project", "WorkItem", "Planning", "Asset", "Notification", "OpenPlatform"} {
+		direct := sites.reachable(pkg, positions, pkg.Func("Observe"), pkg.Func(reader))
+		effects, err := archmap.ExpandRuntimeSQL(inventory, direct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var own bool
+		for _, name := range effects.Reads {
+			switch owner := owners[name]; owner {
+			case strings.ToLower(reader):
+				own = true
+			case archmap.PerServiceInfra, "":
+			default:
+				t.Errorf("%s can read %s.%s", reader, owner, name)
+			}
+		}
+		if !own {
+			t.Errorf("%s reaches no service tables: %v", reader, effects.Reads)
+		}
+	}
+}
 
 func TestServiceGrantsRejectTableDDL(t *testing.T) {
 	// Independently of drift, even a matching generated file must fail.

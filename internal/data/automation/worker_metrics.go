@@ -21,7 +21,7 @@ const ScheduledBacklogTargetsSQL = `SELECT r.tenant_id,r.project_id,
 
 // Only the collection worker needs to finish batches after a rule is disabled.
 const CollectionBacklogTargetsSQL = ScheduledBacklogTargetsSQL + `
-	UNION SELECT tenant_id,project_id,'automation_collection' FROM automation_collection_batches WHERE status='running'`
+	UNION ALL SELECT tenant_id,project_id,'automation_collection' FROM automation_collection_batches WHERE status='running'`
 
 // Each project contributes its candidates once, regardless of rule count.
 // Keep the worker's receipt checks but leave lease state to the observer.

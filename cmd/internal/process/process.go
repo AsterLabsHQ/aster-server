@@ -29,6 +29,7 @@ func telemetryConfigFromPlatform(role string, cfg conf.TelemetryConfig) telemetr
 		Enabled:             cfg.Enabled,
 		ServiceName:         cfg.ServiceName,
 		ServiceRole:         role,
+		BacklogDatabase:     cfg.BacklogDatabase,
 		OTLPEndpoint:        cfg.OTLPEndpoint,
 		OTLPTracesEndpoint:  cfg.OTLPTracesEndpoint,
 		OTLPMetricsEndpoint: cfg.OTLPMetricsEndpoint,

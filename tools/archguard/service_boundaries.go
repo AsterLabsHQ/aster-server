@@ -150,6 +150,26 @@ func (b serviceBoundaries) checkEntries(module string, packages []listedPackage)
 			return fmt.Errorf("job %s names unknown service %q", name, service)
 		}
 	}
+	classified := make(map[string]string)
+	for kind, names := range b.JobKinds {
+		if kind != "backlog" && kind != "periodic" && kind != "execution" {
+			return fmt.Errorf("job_kinds names unknown kind %q", kind)
+		}
+		for _, name := range names {
+			if _, ok := b.Jobs[name]; !ok {
+				return fmt.Errorf("job_kinds names unregistered job %q", name)
+			}
+			if other := classified[name]; other != "" {
+				return fmt.Errorf("job %q classified twice in job_kinds (%s, %s)", name, other, kind)
+			}
+			classified[name] = kind
+		}
+	}
+	for name := range b.Jobs {
+		if classified[name] == "" {
+			return fmt.Errorf("job %q missing from job_kinds", name)
+		}
+	}
 	for name, service := range b.JobWriters {
 		scheduler, ok := b.Jobs[name]
 		if !ok {
@@ -298,7 +318,7 @@ func (b serviceBoundaries) dataService(path string) (string, error) {
 	switch sub {
 	case "query/metrics", "query/panorama", "query/schedule":
 		domain = "views"
-	case "query/backlog":
+	case "query/backlog", "query/backlog/queues":
 		return "backlog", nil
 	case "crossspace/snapshot":
 		domain = "crossspace"

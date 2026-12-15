@@ -21,13 +21,14 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 	"github.com/AsterLabsHQ/aster-server/pkg/jobrunner"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 )
 
 // Exercise the actual process exit boundary. The child deliberately leaves a
 // job blocked in the timeout case, so only process exit may reclaim its pool.
 func TestWorkerProcess(t *testing.T) {
 	if mode := os.Getenv("ASTER_TEST_WORKER_CHILD"); mode != "" {
-		os.Args = []string{"project", "worker", "--only=selected"}
+		os.Args = []string{"project", "worker", "--only=workflow_upgrade"}
 		os.Exit(process.RunService(conf.RoleProject, process.ServiceSpec{Worker: workerFixture(mode)}))
 	}
 	for _, mode := range []string{"prestop", "direct", "timeout"} {
@@ -101,7 +102,7 @@ func workerFixture(mode string) process.AppBuilder {
 		}
 		jobs := make(chan string, 1)
 		jobs <- "first"
-		queue := jobrunner.Queue{Name: "selected", Run: func(ctx context.Context) (bool, error) {
+		queue := jobrunner.Queue{Name: "workflow_upgrade", Run: func(ctx context.Context) (bool, error) {
 			if <-jobs == "second" {
 				panic("second claimed")
 			}
@@ -123,9 +124,10 @@ func workerFixture(mode string) process.AppBuilder {
 			fmt.Println("first settled")
 			return true, nil
 		}}
-		other := jobrunner.Queue{Name: "other", AttemptTimeout: time.Hour, Run: func(context.Context) (bool, error) { panic("unexpected queue") }}
+		other := jobrunner.Queue{Name: "work_item_type_reuse", AttemptTimeout: time.Hour, Run: func(context.Context) (bool, error) { panic("unexpected queue") }}
 		server, err := worker.NewServer(rt.Config, rt.Lifecycle, rt.Telemetry, worker.Workload{
 			Queues: []jobrunner.Queue{queue, other}, Relay: loop("relay"), Consumers: []worker.Loop{loop("consumer")},
+			Backlog: func(context.Context, []string, []string) ([]telemetry.WorkerBacklogSample, error) { return nil, nil },
 		})
 		if err != nil {
 			return nil, nil, err

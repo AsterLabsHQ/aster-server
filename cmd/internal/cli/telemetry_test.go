@@ -26,20 +26,27 @@ func TestSharedBacklogUpgradeOnPostgres(t *testing.T) {
 	db := pgfixture.OpenWithTracer(t, ctx, trace)
 	tx := data.NewTxManager(db)
 	resources := &data.Resources{DB: db, Tx: tx, Events: outbox.NewService(tx)}
+	workflowQueues := []string{"cross_project_node_start", "cross_space_sync", "record_import", "record_node_intent", "work_item_type_reuse"}
 	for _, tc := range []struct {
 		role   conf.Role
+		inline bool
 		queues []string
 	}{
-		{conf.RoleServe, nil},
-		{conf.RoleProjectEvents, nil},
-		{conf.RoleMediaJobs, nil},
-		{conf.RoleRelayEvents, []string{"inbox_quarantine", "relay"}},
-		{conf.RoleWorkflowJobs, []string{"cross_project_node_start", "cross_space_sync", "record_import", "record_node_intent", "work_item_type_reuse"}},
-		{conf.RoleAutomation, []string{"automation_collection", "automation_deadline", "automation_dwell", "automation_event", "automation_metric_digest", "automation_recurring_deadline"}},
-		{conf.RoleFileJobs, []string{"file_expire", "file_gc", "file_open", "file_reconcile", "file_seal", "file_verify"}},
-		{conf.RoleDeliverEvents, []string{"notification_channel_delivery", "webhook_delivery"}},
+		{conf.RoleServe, false, nil},
+		{conf.RoleServe, true, workflowQueues},
+		{conf.RoleProjectEvents, false, nil},
+		{conf.RoleMediaJobs, false, nil},
+		{conf.RoleRelayEvents, false, []string{"inbox_quarantine", "relay"}},
+		{conf.RoleWorkflowJobs, false, workflowQueues},
+		{conf.RoleAutomation, false, []string{"automation_collection", "automation_deadline", "automation_dwell", "automation_event", "automation_metric_digest", "automation_recurring_deadline"}},
+		{conf.RoleFileJobs, false, []string{"file_expire", "file_gc", "file_open", "file_reconcile", "file_seal", "file_verify"}},
+		{conf.RoleDeliverEvents, false, []string{"notification_channel_delivery", "webhook_delivery"}},
 	} {
-		t.Run(string(tc.role), func(t *testing.T) {
+		name := string(tc.role)
+		if tc.inline {
+			name += "-inline"
+		}
+		t.Run(name, func(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			tel, err := telemetry.Init(ctx, telemetry.Config{Enabled: true}, telemetry.WithMetricReader(reader), telemetry.WithSetGlobal(false))
 			if err != nil {
@@ -47,6 +54,7 @@ func TestSharedBacklogUpgradeOnPostgres(t *testing.T) {
 			}
 			defer tel.Shutdown(context.Background())
 			cfg := conf.Config{Role: tc.role, Worker: conf.WorkerConfig{DisabledQueues: []string{"workflow_upgrade"}, MetricTenants: conf.NewSecretString("demo")}}
+			cfg.Serve.InlineWorkflowJobs = tc.inline
 			if err := registerBacklogObservers(tel, resources, cfg); err != nil {
 				t.Fatal(err)
 			}

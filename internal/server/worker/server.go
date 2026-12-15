@@ -52,18 +52,11 @@ type Server struct {
 var _ transport.Server = (*Server)(nil)
 
 func NewServer(cfg conf.Config, state *lifecycle.State, tel *telemetry.Provider, work Workload) (*Server, error) {
-	queues := work.Queues
-	if only := cfg.Worker.Queues; len(only) > 0 {
-		queues = nil
-		for _, name := range only {
-			i := slices.IndexFunc(work.Queues, func(q jobrunner.Queue) bool { return q.Name == name })
-			if i < 0 {
-				return nil, fmt.Errorf("queue %q is not registered for %s", name, cfg.Role)
-			}
-			queues = append(queues, work.Queues[i])
-		}
+	queues, backlog, err := serviceQueues(cfg, work.Queues)
+	if err != nil {
+		return nil, err
 	}
-	if err := registerServiceBacklog(cfg, tel, queues, work.Backlog); err != nil {
+	if err := registerBacklog(tel, cfg.Worker, backlog, work.Backlog); err != nil {
 		return nil, err
 	}
 	loops := slices.Clone(work.Consumers)

@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -144,6 +145,7 @@ type MigrateConfig struct {
 type TelemetryConfig struct {
 	Enabled             bool
 	ServiceName         string
+	BacklogDatabase     string
 	OTLPEndpoint        string
 	OTLPTracesEndpoint  string
 	OTLPMetricsEndpoint string
@@ -183,12 +185,17 @@ func (t TelemetryConfig) RedactedMetricsEndpoint() string {
 // DefaultTelemetryConfig returns safe-by-default telemetry settings (disabled / noop).
 func DefaultTelemetryConfig(role Role) TelemetryConfig {
 	name := "ones"
-	if role.Backend() {
+	database := "shared"
+	if !isLegacyRole(role) {
 		name += "-" + string(role)
+		if !role.Backend() {
+			database = string(role)
+		}
 	}
 	return TelemetryConfig{
 		Enabled:            false,
 		ServiceName:        name,
+		BacklogDatabase:    database,
 		Insecure:           false,
 		MetricInterval:     30 * time.Second,
 		SampleRatio:        1.0,
@@ -249,7 +256,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	if !isKnownRole(role) {
+	if !role.Backend() && !isLegacyRole(role) {
 		return Config{}, &ValidationError{
 			Role:   role,
 			Issues: []Issue{{EnvVar: "ROLE", Message: fmt.Sprintf("unsupported process role %q", role)}},
@@ -683,7 +690,16 @@ func loadDatabaseConfig(dbCfg *DatabaseConfig, getenv func(string) string, addIs
 	}
 }
 
+var backlogDatabaseName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
 func loadTelemetryConfig(tel *TelemetryConfig, getenv func(string) string, addIssue func(string, string)) {
+	if raw := strings.TrimSpace(getenv("ONES_OTEL_BACKLOG_DATABASE")); raw != "" {
+		if !backlogDatabaseName.MatchString(raw) {
+			addIssue("ONES_OTEL_BACKLOG_DATABASE", "ONES_OTEL_BACKLOG_DATABASE must be a short logical database name matching [a-z][a-z0-9_-]{0,31}")
+		} else {
+			tel.BacklogDatabase = raw
+		}
+	}
 	if raw := strings.TrimSpace(getenv("ONES_OTEL_ENABLED")); raw != "" {
 		enabled, ok := parseConfigBool(raw)
 		if !ok {
@@ -823,10 +839,8 @@ func validOTLPHeaders(raw string) bool {
 	return count > 0
 }
 
-func isKnownRole(role Role) bool {
-	if role.Backend() {
-		return true
-	}
+// isLegacyRole identifies commands hosted by the original ones executable.
+func isLegacyRole(role Role) bool {
 	switch role {
 	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleMediaJobs, RoleAutomation, RoleDeliverEvents,
 		RoleRelayEvents, RoleProjectEvents, RoleMigrate, RoleOperator:

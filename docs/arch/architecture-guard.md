@@ -90,7 +90,7 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 **残余边界**　扫描器不追踪队列值到执行点。对已返回的租约句柄再次解码、反射改写嵌套字段、循环后写并在下一轮读取需人工核对。
 
-新增队列须在[服务边界登记](service-boundaries.yaml)的 `jobs` 中指定调度方，在 `job_kinds` 中分为可观测积压、周期清理或仅记录执行三类。[TestBacklogServiceBoundaries](../../internal/server/worker/backlog_test.go) 校验每项任务只分类一次，且各服务上报的队列属于该服务的可观测子集。改变取值方式时同步更新[队列夹具](../../tools/archguard/service_jobs_test.go)。
+新增队列须在[服务边界登记](service-boundaries.yaml)的 `jobs` 中指定调度方。[分类门禁](../../tools/archguard/service_boundaries.go) 要求 `job_kinds` 对每项任务恰好分类一次，只允许可观测积压、周期清理和仅记录执行三类。[TestBacklogServiceBoundaries](../../internal/server/worker/backlog_test.go) 双向核对积压队列与采集归属，当前无迁移例外。[TestBacklogServiceSQLReachability](../../tools/archguard/service_runtime_test.go) 用运行时授权的 SSA 可达性检查服务读取函数，防止接入积压采集时引入其他服务的表。改变取值方式时同步更新[队列夹具](../../tools/archguard/service_jobs_test.go)。
 
 [耦合基线](service-coupling.yaml)由 [archmap](../../cmd/archmap/main.go) 生成，按目标服务计算，包含以下四类关系。此基线的生产包清单与类型检查固定使用 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0`。独立的 `CheckArchitecture` 仍按当前构建目标检查。
 

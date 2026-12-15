@@ -78,7 +78,7 @@ func (p *Provider) RegisterWorkerBacklogObserver(queues []string, probe WorkerBa
 				continue
 			}
 			countGauge, ageGauge := count, age
-			attrs := []attribute.KeyValue{attribute.String(AttrQueue, sample.Queue)}
+			attrs := []attribute.KeyValue{p.backlogDatabase, attribute.String(AttrQueue, sample.Queue)}
 			if sample.TenantSlot != 0 {
 				countGauge, ageGauge = tenantCount, tenantAge
 				slot := strconv.Itoa(sample.TenantSlot)

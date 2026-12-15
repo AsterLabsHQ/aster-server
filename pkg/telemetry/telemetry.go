@@ -34,6 +34,7 @@ import (
 
 const (
 	defaultServiceName        = "ones"
+	defaultBacklogDatabase    = "shared"
 	defaultMetricInterval     = 30 * time.Second
 	defaultSampleRatio        = 1.0
 	defaultSlowQueryThreshold = 200 * time.Millisecond
@@ -59,6 +60,7 @@ type Config struct {
 	Enabled             bool
 	ServiceName         string
 	ServiceRole         string
+	BacklogDatabase     string
 	OTLPEndpoint        string
 	OTLPTracesEndpoint  string
 	OTLPMetricsEndpoint string
@@ -127,6 +129,7 @@ type Provider struct {
 	sdkMeterProvider   *sdkmetric.MeterProvider
 	propagator         propagation.TextMapPropagator
 	slowQueryThreshold time.Duration
+	backlogDatabase    attribute.KeyValue
 
 	mu            sync.Mutex
 	shutdownDone  bool
@@ -173,6 +176,13 @@ func Init(ctx context.Context, cfg Config, opts ...Option) (*Provider, error) {
 		return provider, nil
 	}
 
+	if cfg.BacklogDatabase == "" {
+		cfg.BacklogDatabase = defaultBacklogDatabase
+	}
+	provider.backlogDatabase = attribute.String(AttrBacklogDatabase, cfg.BacklogDatabase)
+	if err := ValidateMetricAttributes(provider.backlogDatabase); err != nil {
+		return nil, err
+	}
 	serviceName := strings.TrimSpace(cfg.ServiceName)
 	if serviceName == "" {
 		serviceName = defaultServiceName
@@ -354,7 +364,7 @@ func (p *Provider) RegisterEventBacklogObserver(probe EventBacklogProbe) (metric
 	if p == nil || !p.metricsEnabled {
 		return nil, nil
 	}
-	reg, err := RegisterEventBacklogObserver(p.MeterProvider(), probe)
+	reg, err := registerEventBacklogObserver(p.MeterProvider(), probe, p.backlogDatabase)
 	if err != nil || reg == nil {
 		return reg, err
 	}

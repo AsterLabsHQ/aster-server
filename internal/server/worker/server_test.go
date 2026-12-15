@@ -17,8 +17,8 @@ import (
 func TestSelectedQueueShutdownBudget(t *testing.T) {
 	state := lifecycle.New(0)
 	defer state.Cancel()
-	cfg := conf.Config{Worker: conf.WorkerConfig{Queues: []string{"file"}, ShutdownTimeout: 10 * time.Second}}
-	work := Workload{Queues: []jobrunner.Queue{{Name: "file", AttemptTimeout: 11 * time.Minute}, {Name: "media", AttemptTimeout: 30 * time.Minute}}}
+	cfg := conf.Config{Role: "asset", Worker: conf.WorkerConfig{Queues: []string{"media_cleanup"}, ShutdownTimeout: 10 * time.Second}}
+	work := Workload{Queues: []jobrunner.Queue{{Name: "media_cleanup", AttemptTimeout: 11 * time.Minute}, {Name: "media_process", AttemptTimeout: 30 * time.Minute}}}
 	server, err := NewServer(cfg, state, nil, work)
 	if err != nil || server.config.ShutdownTimeout != 11*time.Minute+4*time.Second {
 		t.Fatalf("selected budget: %v %v", server, err)

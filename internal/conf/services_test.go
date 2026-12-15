@@ -28,6 +28,9 @@ func TestServiceTelemetry(t *testing.T) {
 			if api.Telemetry.ServiceName != want || worker.Telemetry.ServiceName != want {
 				t.Fatalf("%s service.name: API %s, worker %s, want %s", role, api.Telemetry.ServiceName, worker.Telemetry.ServiceName, want)
 			}
+			if api.Telemetry.BacklogDatabase != "shared" || worker.Telemetry.BacklogDatabase != "shared" {
+				t.Fatalf("%s: API and worker must default to the shared database", role)
+			}
 			if !api.Worker.MetricTenants.IsEmpty() || worker.Worker.MetricTenants.Value() != "private-a,private-b" {
 				t.Fatalf("%s: incorrect worker slot mapping", role)
 			}
@@ -36,6 +39,45 @@ func TestServiceTelemetry(t *testing.T) {
 	env["ONES_WORKER_METRIC_TENANTS"] = "duplicate,duplicate"
 	if _, err := LoadServiceWorker(RoleProject, envFromMap(env)); err == nil {
 		t.Fatal("worker accepted duplicate tenant slots")
+	}
+}
+
+func TestLegacyTelemetryNames(t *testing.T) {
+	for _, role := range []Role{RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleMediaJobs, RoleAutomation,
+		RoleDeliverEvents, RoleRelayEvents, RoleProjectEvents, RoleMigrate, RoleOperator} {
+		got := DefaultTelemetryConfig(role)
+		if got.ServiceName != "ones" || got.BacklogDatabase != "shared" {
+			t.Errorf("%s service.name = %q, backlog_database = %q, want ones and shared", role, got.ServiceName, got.BacklogDatabase)
+		}
+	}
+	for _, role := range []Role{"sample", RoleBusinessGateway, RoleOpenAPIGateway} {
+		if got := DefaultTelemetryConfig(role).ServiceName; got != "ones-"+string(role) {
+			t.Errorf("%s service.name = %q, want ones-%s", role, got, role)
+		}
+	}
+}
+
+func TestWorkerBacklogDatabase(t *testing.T) {
+	env := map[string]string{"ONES_DATABASE_URL": "postgres://localhost/test"}
+	for _, tc := range []struct {
+		role           Role
+		override, want string
+	}{
+		{"sample", "", "sample"},
+		{"sample", "shared", "shared"},
+		{RoleProject, "app_eu-1", "app_eu-1"},
+	} {
+		env["ONES_OTEL_BACKLOG_DATABASE"] = tc.override
+		cfg, err := LoadServiceWorker(tc.role, envFromMap(env))
+		if err != nil || cfg.Telemetry.BacklogDatabase != tc.want {
+			t.Fatalf("%s backlog_database = %q, want %q, err = %v", tc.role, cfg.Telemetry.BacklogDatabase, tc.want, err)
+		}
+	}
+	for _, invalid := range []string{"postgres://localhost/test", "tenant.123", "123", "abcdefghijklmnopqrstuvwxyz1234567"} {
+		env["ONES_OTEL_BACKLOG_DATABASE"] = invalid
+		if _, err := LoadServiceWorker(RoleProject, envFromMap(env)); err == nil {
+			t.Errorf("accepted invalid database alias %q", invalid)
+		}
 	}
 }
 

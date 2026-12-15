@@ -32,10 +32,20 @@ var backlogGroups = []struct {
 		"automation_dwell", "automation_collection", "automation_metric_digest"}},
 }
 
+// Periodic and execution-only jobs still have a scheduler. agent_run is
+// claimed directly and has no legacy worker loop to disable.
+var nonBacklogQueues = map[string]conf.Role{
+	"record_import_expiry":  conf.RoleWorkItem,
+	"member_session_expiry": conf.RoleIdentity,
+	"agent_run_expiry":      "agent",
+	"agent_run":             "agent",
+	"media_process":         "asset",
+	"media_cleanup":         "asset",
+}
+
 func LegacyQueue(name string) bool {
-	switch name {
-	case "record_import_expiry", "member_session_expiry", "agent_run_expiry", "media_process", "media_cleanup":
-		return true
+	if _, ok := nonBacklogQueues[name]; ok {
+		return name != "agent_run"
 	}
 	for _, group := range backlogGroups {
 		if group.legacy != "" && slices.Contains(group.queues, name) {
@@ -63,19 +73,47 @@ func RegisterLegacyBacklog(cfg conf.Config, tel *telemetry.Provider, query Backl
 	return registerBacklog(tel, cfg.Worker, names, query)
 }
 
-func registerServiceBacklog(cfg conf.Config, tel *telemetry.Provider, queues []jobrunner.Queue, query BacklogQuery) error {
-	var names []string
+// Check the complete wiring before --only can hide a foreign or unknown job.
+func serviceQueues(cfg conf.Config, queues []jobrunner.Queue) ([]jobrunner.Queue, []string, error) {
+	registered := make(map[string]jobrunner.Queue, len(queues))
 	for _, queue := range queues {
-		for _, group := range backlogGroups {
-			if slices.Contains(group.queues, queue.Name) {
-				if group.service != cfg.Role {
-					return fmt.Errorf("backlog queue %q does not belong to %s", queue.Name, cfg.Role)
+		owner := nonBacklogQueues[queue.Name]
+		if owner == "" {
+			for _, group := range backlogGroups {
+				if slices.Contains(group.queues, queue.Name) {
+					owner = group.service
+					break
 				}
-				names = append(names, queue.Name)
 			}
 		}
+		if owner == "" {
+			return nil, nil, fmt.Errorf("unknown worker queue %q", queue.Name)
+		}
+		if owner != cfg.Role {
+			return nil, nil, fmt.Errorf("queue %q does not belong to %s", queue.Name, cfg.Role)
+		}
+		if _, ok := registered[queue.Name]; ok {
+			return nil, nil, fmt.Errorf("duplicate worker queue %q", queue.Name)
+		}
+		registered[queue.Name] = queue
 	}
-	return registerBacklog(tel, cfg.Worker, names, query)
+	if only := cfg.Worker.Queues; len(only) > 0 {
+		queues = nil
+		for _, name := range only {
+			queue, ok := registered[name]
+			if !ok {
+				return nil, nil, fmt.Errorf("queue %q is not registered for %s", name, cfg.Role)
+			}
+			queues = append(queues, queue)
+		}
+	}
+	var names []string
+	for _, queue := range queues {
+		if _, skip := nonBacklogQueues[queue.Name]; !skip {
+			names = append(names, queue.Name)
+		}
+	}
+	return queues, names, nil
 }
 
 func registerBacklog(tel *telemetry.Provider, cfg conf.WorkerConfig, names []string, query BacklogQuery) error {

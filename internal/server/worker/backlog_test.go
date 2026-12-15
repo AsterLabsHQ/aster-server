@@ -2,15 +2,20 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"gopkg.in/yaml.v3"
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/internal/server/lifecycle"
 	"github.com/AsterLabsHQ/aster-server/pkg/jobrunner"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 )
@@ -52,6 +57,42 @@ func TestBacklogServiceBoundaries(t *testing.T) {
 			delete(classified, name)
 		}
 	}
+	// No unobserved backlog queues are exempt during this migration.
+	for name, kind := range classified {
+		if kind == "backlog" {
+			t.Errorf("backlog queue %q has no collector", name)
+		} else if string(nonBacklogQueues[name]) != b.Jobs[name] {
+			t.Errorf("wrong or missing scheduler for %s job %q", kind, name)
+		}
+	}
+	for name := range nonBacklogQueues {
+		if classified[name] == "" {
+			t.Errorf("unexpected non-backlog job %q", name)
+		}
+	}
+}
+
+func TestServiceQueueOwnershipBeforeSelection(t *testing.T) {
+	cfg := conf.Config{Role: conf.RoleWorkItem, Worker: conf.WorkerConfig{Queues: []string{"record_import_expiry"}}}
+	for _, tc := range []struct{ name, want string }{
+		{"unregistered", "unknown worker queue"},
+		{"workflow_upgrade", "does not belong"},
+		{"member_session_expiry", "does not belong"},
+		{"record_import_expiry", "duplicate worker queue"},
+		{"record_import", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work := Workload{Queues: []jobrunner.Queue{{Name: "record_import_expiry"}, {Name: tc.name}}}
+			_, err := NewServer(cfg, nil, nil, work)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("only a periodic job was selected: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %s", err, tc.want)
+			}
+		})
+	}
 }
 
 func backlogReader(t *testing.T) (*telemetry.Provider, *sdkmetric.ManualReader) {
@@ -63,6 +104,106 @@ func backlogReader(t *testing.T) (*telemetry.Provider, *sdkmetric.ManualReader) 
 	}
 	t.Cleanup(func() { _ = tel.Shutdown(context.Background()) })
 	return tel, reader
+}
+
+func TestBacklogHandoffLifecycle(t *testing.T) {
+	const queue = "workflow_upgrade"
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var active atomic.Int32
+	var readers []*sdkmetric.ManualReader
+	var probes []conf.Role
+	check := func(inFlight int32, owners ...conf.Role) {
+		t.Helper()
+		probes = nil
+		// Keep polling retired readers too: a callback left behind would
+		// observe the same queue again during takeover or rollback.
+		for _, reader := range readers {
+			err := reader.Collect(ctx, new(metricdata.ResourceMetrics))
+			if err != nil && !errors.Is(err, sdkmetric.ErrReaderShutdown) {
+				t.Fatal(err)
+			}
+		}
+		if active.Load() != inFlight || !slices.Equal(probes, owners) {
+			t.Fatalf("in flight = %d, collectors = %v, want %d and %v", active.Load(), probes, inFlight, owners)
+		}
+	}
+	for _, role := range []conf.Role{conf.RoleWorkflowJobs, conf.RoleProject, conf.RoleServe} {
+		cfg := conf.Config{Role: role}
+		cfg.Serve.InlineWorkflowJobs = role == conf.RoleServe
+		tel, reader := backlogReader(t)
+		readers = append(readers, reader)
+		query := func(_ context.Context, names, _ []string) ([]telemetry.WorkerBacklogSample, error) {
+			if slices.Contains(names, queue) {
+				probes = append(probes, role)
+			}
+			return nil, nil
+		}
+		claimed, paused, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		job := jobrunner.Queue{Name: queue, Run: func(attempt context.Context) (bool, error) {
+			if active.Add(1) != 1 {
+				t.Error("overlapping attempts")
+			}
+			defer active.Add(-1)
+			admission, cancelClaim := jobrunner.AdmissionContext(attempt)
+			defer cancelClaim()
+			close(claimed)
+			<-admission.Done()
+			close(paused)
+			select {
+			case <-release:
+				if attempt.Err() != nil {
+					t.Errorf("%s canceled the in-flight attempt", role)
+				}
+			case <-ctx.Done():
+				return false, ctx.Err()
+			}
+			return true, nil // progress would trigger another claim if still admitted
+		}}
+		var pause func()
+		var stop func() error
+		if role == conf.RoleProject {
+			state := lifecycle.New(0)
+			t.Cleanup(state.Cancel)
+			srv, err := NewServer(cfg, state, tel, Workload{Queues: []jobrunner.Queue{job}, Backlog: query})
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- srv.Start(ctx) }()
+			pause = srv.PauseAdmission
+			stop = func() error { return errors.Join(srv.Stop(ctx), <-done) }
+		} else {
+			if err := RegisterLegacyBacklog(cfg, tel, query); err != nil {
+				t.Fatal(err)
+			}
+			admission, stopClaims := context.WithCancel(ctx)
+			pause = stopClaims
+			stop = startQueues(admission, cfg.Worker, job)
+		}
+		select {
+		case <-claimed:
+		case <-ctx.Done():
+			t.Fatalf("%s did not claim a job", role)
+		}
+		check(1, role)
+		pause()
+		select {
+		case <-paused:
+		case <-ctx.Done():
+			t.Fatalf("%s did not stop admission", role)
+		}
+		check(1, role)
+		close(release)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		check(0, role)
+		if err := tel.Shutdown(ctx); err != nil {
+			t.Fatal(err)
+		}
+		check(0)
+	}
 }
 
 func TestBacklogHandoff(t *testing.T) {
