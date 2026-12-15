@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,32 @@ func envFromMap(values map[string]string) func(string) string {
 
 func validTestWebhookKey() string {
 	return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x2a}, 32))
+}
+
+func TestLegacyWorkerDisabledQueues(t *testing.T) {
+	env := map[string]string{
+		"ONES_DATABASE_URL":        "postgres://localhost/ones_test",
+		"ONES_WORKFLOW_JOBS":       "external",
+		"ONES_WEBHOOK_SIGNING_KEY": validTestWebhookKey(),
+		"ONES_MEDIA_LAUNCHER_URL":  "https://media.test",
+		"ONES_MEDIA_CA":            "ca", "ONES_MEDIA_CERT": "crt", "ONES_MEDIA_KEY": "key",
+		"ONES_WORKER_DISABLED_QUEUES": " workflow_upgrade , file_verify ",
+	}
+	for _, role := range []Role{RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleMediaJobs, RoleAutomation, RoleDeliverEvents} {
+		cfg, err := Load(role, envFromMap(env))
+		if err != nil || !slices.Equal(cfg.Worker.DisabledQueues, []string{"workflow_upgrade", "file_verify"}) {
+			t.Fatalf("%s: disabled queues %v, err=%v", role, cfg.Worker.DisabledQueues, err)
+		}
+	}
+	for _, raw := range []string{"private,", "private, ,q", "private, private"} {
+		env["ONES_WORKER_DISABLED_QUEUES"] = raw
+		if _, err := Load(RoleWorkflowJobs, envFromMap(env)); err == nil || !strings.Contains(err.Error(), "ONES_WORKER_DISABLED_QUEUES") || strings.Contains(err.Error(), "private") {
+			t.Fatalf("expected redacted validation error, got %v", err)
+		}
+		if _, err := Load(RoleMigrate, envFromMap(env)); err != nil {
+			t.Fatalf("migrate should ignore disabled queues: %v", err)
+		}
+	}
 }
 
 func TestWorkerMetricTenants(t *testing.T) {

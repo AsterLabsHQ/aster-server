@@ -11,13 +11,22 @@ import (
 	identityproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
+	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 )
 
 func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	panic(wire.Build(
-		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry"),
+		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry", "Lifecycle"),
 		data.NewHTTPResources,
 		server.IdentitySet, data.ProviderSet,
 		membership.ProviderSet, identityproviders.ProviderSet,
+	))
+}
+
+func wireWorker(runtime *process.Runtime) (*kratos.App, func(), error) {
+	panic(wire.Build(
+		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry", "Lifecycle"),
+		data.NewHTTPResources, wire.FieldsOf(new(*data.Resources), "Tx"), data.NewHealthCheck,
+		worker.SharedSet,
 	))
 }

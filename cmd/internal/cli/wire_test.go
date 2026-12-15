@@ -15,6 +15,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/kafkaevents"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
+	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 )
 
 func externalConfig(t *testing.T) conf.Config {
@@ -97,6 +98,22 @@ func TestWireInvalidNotificationTemplateFailsBeforeStartup(t *testing.T) {
 	if queues, err := wireDelivery(cfg, resources); queues != nil || !errors.As(err, &validation) ||
 		len(validation.Issues) != 1 || validation.Issues[0].EnvVar != "ONES_NOTIFICATION_WORK_ITEM_URL_TEMPLATE" {
 		t.Fatalf("unexpected delivery startup result: %v", err)
+	}
+}
+
+func TestServeSurfacesInlineDrainFailureOnEarlyReturn(t *testing.T) {
+	startup := errors.New("listener unavailable")
+	build := func(conf.Config, *data.Resources, filestore.Store, *slog.Logger) (*kratos.App, func(), error) {
+		return kratos.New(
+			kratos.BeforeStart(func(context.Context) error { return startup }),
+			kratos.BeforeStop(func(context.Context) error { return worker.ErrDrainTimeout }),
+		), func() {}, nil
+	}
+	cfg := externalConfig(t)
+	cfg.Serve.InlineWorkflowJobs = true
+	err := NewRunner(slog.New(slog.DiscardHandler), build).serve(cfg, nil, nil)
+	if !errors.Is(err, startup) || !errors.Is(err, worker.ErrDrainTimeout) {
+		t.Fatalf("lost startup or drain failure: %v", err)
 	}
 }
 

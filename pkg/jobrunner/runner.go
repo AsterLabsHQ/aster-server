@@ -4,6 +4,7 @@ package jobrunner
 import (
 	"context"
 	"log/slog"
+	"math"
 	"sync"
 	"time"
 
@@ -54,28 +55,45 @@ type RunnerConfig struct {
 	ShutdownTimeout time.Duration
 }
 
-func (c RunnerConfig) defaults() RunnerConfig {
-	if c.AttemptTimeout <= 0 {
-		c.AttemptTimeout = 20 * time.Second
+func (c RunnerConfig) attemptTimeout(queue Queue) time.Duration {
+	if queue.AttemptTimeout > 0 {
+		return queue.AttemptTimeout
 	}
-	if c.PollInterval <= 0 {
-		c.PollInterval = time.Second
+	if c.AttemptTimeout > 0 {
+		return c.AttemptTimeout
 	}
-	if c.ShutdownTimeout <= 0 {
-		c.ShutdownTimeout = c.AttemptTimeout + settlementTimeout
+	return 20 * time.Second
+}
+
+// ShutdownTimeout reserves one settlement window after the longest enabled
+// attempt and honors a larger configured shutdown budget.
+func ShutdownTimeout(config RunnerConfig, queues ...Queue) time.Duration {
+	var longest time.Duration
+	for _, queue := range queues {
+		longest = max(longest, config.attemptTimeout(queue))
 	}
-	return c
+	if len(queues) == 0 {
+		longest = config.attemptTimeout(Queue{})
+	}
+	return max(config.ShutdownTimeout, min(longest, math.MaxInt64-settlementTimeout)+settlementTimeout)
 }
 
 type Group struct {
 	stopAdmission context.CancelFunc
+	stopAttempts  context.CancelFunc
+	complete      <-chan struct{}
 	done          <-chan struct{}
 }
 
 // Start allows in-flight attempts to finish when intake is paused, reserving a
 // bounded interval for rollback and outcome writes if cancellation is needed.
 func Start(parent context.Context, config RunnerConfig, queues ...Queue) *Group {
-	config = config.defaults()
+	if config.PollInterval <= 0 {
+		config.PollInterval = time.Second
+	}
+	if config.ShutdownTimeout <= 0 {
+		config.ShutdownTimeout = ShutdownTimeout(config, queues...)
+	}
 	admission, stopAdmission := context.WithCancel(parent)
 	attempts, stopAttempts := context.WithCancel(context.WithoutCancel(parent))
 	var workers sync.WaitGroup
@@ -113,15 +131,39 @@ func Start(parent context.Context, config RunnerConfig, queues ...Queue) *Group 
 		case <-settle.C:
 		}
 	}()
-	return &Group{stopAdmission: stopAdmission, done: done}
+	return &Group{stopAdmission: stopAdmission, stopAttempts: stopAttempts, complete: complete, done: done}
 }
 
-func (g *Group) Stop() {
-	g.stopAdmission()
+// PauseAdmission prevents new claims and starts the shutdown timer without
+// waiting for in-flight attempts. Repeated calls do not reset the timer.
+func (g *Group) PauseAdmission() { g.stopAdmission() }
+
+// Stop pauses admission and waits at most until ctx expires. A false result
+// means workers may still be using resources owned by the caller.
+func (g *Group) Stop(ctx context.Context) bool {
+	g.PauseAdmission()
+	select {
+	case <-g.done:
+	case <-ctx.Done():
+		g.stopAttempts()
+	}
+	return g.drained()
+}
+
+// Wait waits for completion or expiry of the group's shutdown budget.
+func (g *Group) Wait() bool {
 	<-g.done
+	return g.drained()
 }
 
-func (g *Group) Wait() { <-g.done }
+func (g *Group) drained() bool {
+	select {
+	case <-g.complete:
+		return true
+	default:
+		return false
+	}
+}
 
 type admissionKey struct{}
 
@@ -143,16 +185,14 @@ func AdmissionContext(ctx context.Context) (context.Context, context.CancelFunc)
 
 func runQueue(admission, attempts context.Context, config RunnerConfig, queue Queue) {
 	attempts = context.WithValue(attempts, admissionKey{}, admission)
-	if queue.AttemptTimeout > 0 {
-		config.AttemptTimeout = queue.AttemptTimeout
-	}
+	attemptTimeout := config.attemptTimeout(queue)
 	pollInterval := queue.PollInterval
 	if pollInterval <= 0 {
 		pollInterval = config.PollInterval
 	}
 	var failures int
 	for admission.Err() == nil {
-		progress, err := runAttempt(attempts, config.AttemptTimeout, queue)
+		progress, err := runAttempt(attempts, attemptTimeout, queue)
 		if err == nil {
 			failures = 0
 			if progress {

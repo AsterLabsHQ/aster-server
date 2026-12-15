@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
@@ -57,10 +58,20 @@ func registerBacklogObservers(tel *telemetry.Provider, resources *data.Resources
 			tenants = strings.Split(cfg.Worker.MetricTenants.Value(), ",")
 		}
 		if err := tel.RegisterWorkerBacklogObserver(func(ctx context.Context) ([]telemetry.WorkerBacklogSample, error) {
-			return backlog.Observe(ctx, resources.DB, tenants)
+			samples, err := backlog.Observe(ctx, resources.DB, tenants)
+			return enabledBacklogSamples(samples, cfg.Worker.DisabledQueues), err
 		}); err != nil {
 			return processFailure{operation: "register_worker_backlog_metrics", cause: err}
 		}
 	}
 	return nil
+}
+
+func enabledBacklogSamples(samples []telemetry.WorkerBacklogSample, disabled []string) []telemetry.WorkerBacklogSample {
+	if len(disabled) == 0 {
+		return samples
+	}
+	return slices.DeleteFunc(samples, func(sample telemetry.WorkerBacklogSample) bool {
+		return slices.Contains(disabled, sample.Queue)
+	})
 }

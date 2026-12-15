@@ -21,6 +21,7 @@ import (
 	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
+	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 	"github.com/go-kratos/kratos/v3"
 )
 
@@ -74,7 +75,8 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	app, cleanup4, err := server.NewBackendApp(config, httpServer, serverConfig, logger, discoveryDiscovery)
+	state := runtime.Lifecycle
+	app, cleanup4, err := server.NewBackendApp(config, httpServer, serverConfig, logger, discoveryDiscovery, state)
 	if err != nil {
 		cleanup3()
 		cleanup2()
@@ -92,4 +94,30 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 var (
 	_wireBindingCollaboratorsValue     = crossspace.BindingCollaborators{}
 	_wireNotificationIntentReaderValue = workitem2.NotificationIntentReader{}
+)
+
+func wireWorker(runtime *process.Runtime) (*kratos.App, func(), error) {
+	config := runtime.Config
+	logger := runtime.Logger
+	state := runtime.Lifecycle
+	workload := _wireWorkloadValue
+	workerServer, err := worker.NewServer(config, state, workload)
+	if err != nil {
+		return nil, nil, err
+	}
+	provider := runtime.Telemetry
+	resources, cleanup, err := data.NewHTTPResources(config, provider)
+	if err != nil {
+		return nil, nil, err
+	}
+	txManager := resources.Tx
+	v := data.NewHealthCheck(txManager)
+	app := worker.NewApp(config, logger, workerServer, v)
+	return app, func() {
+		cleanup()
+	}, nil
+}
+
+var (
+	_wireWorkloadValue = worker.Workload{}
 )

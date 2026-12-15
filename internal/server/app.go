@@ -14,6 +14,7 @@ import (
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
+	"github.com/AsterLabsHQ/aster-server/internal/server/lifecycle"
 	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 )
 
@@ -42,19 +43,20 @@ func newApp(cfg conf.Config, httpServer *kratoshttp.Server, tenants identitybiz.
 	}
 	cleanup := func() {}
 	if !cfg.Role.Backend() && cfg.Serve.InlineWorkflowJobs {
-		cleanup = sync.OnceFunc(start(context.Background()))
+		stop := sync.OnceValue(start(context.Background()))
+		cleanup = func() { _ = stop() }
 		opts = append(opts, kratos.BeforeStop(func(context.Context) error {
-			cleanup()
-			return nil
+			return stop()
 		}))
 	}
 	return kratos.New(append(opts, options...)...), cleanup, nil
 }
 
 // NewBackendApp has no worker provider in its graph, even with legacy inline settings.
-func NewBackendApp(cfg conf.Config, httpServer *kratoshttp.Server, deps Config, logger *slog.Logger, d discovery.Discovery) (*kratos.App, func(), error) {
+func NewBackendApp(cfg conf.Config, httpServer *kratoshttp.Server, deps Config, logger *slog.Logger, d discovery.Discovery, state *lifecycle.State) (*kratos.App, func(), error) {
+	options := state.Options(GracefulStopTimeout(cfg.HTTP.Timeout), deps.HealthCheck, nil)
 	if !cfg.Discovery.Dynamic {
-		return NewApp(cfg, httpServer, deps.TenantLookup, nil, logger)
+		return newApp(cfg, httpServer, deps.TenantLookup, nil, logger, options)
 	}
 	if d.Registrar == nil {
 		return nil, nil, errors.New("missing registrar")
@@ -67,15 +69,6 @@ func NewBackendApp(cfg conf.Config, httpServer *kratoshttp.Server, deps Config, 
 		}
 		servers = append(servers, rpc)
 	}
-	// Kratos binds the listener endpoints before registration. Cancel the
-	// servers even if Run returns early on a registration error.
-	ctx, cancel := context.WithCancel(context.Background())
-	app, cleanup, err := newApp(cfg, httpServer, deps.TenantLookup, nil, logger, []kratos.Option{
-		kratos.Name(cfg.Role.ServiceName()), kratos.Context(ctx), kratos.Server(servers...), kratos.Registrar(d.Registrar),
-	})
-	if err != nil {
-		cancel()
-		return nil, nil, err
-	}
-	return app, func() { cancel(); cleanup() }, nil
+	options = append(options, kratos.Name(cfg.Role.ServiceName()), kratos.Server(servers...), kratos.Registrar(d.Registrar))
+	return newApp(cfg, httpServer, deps.TenantLookup, nil, logger, options)
 }

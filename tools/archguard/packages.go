@@ -172,6 +172,7 @@ var dataPeers = map[string][]string{
 // Only these test packages need collaborators beyond the production graph.
 // They cannot make an implementation import legal in production.
 var internalTestPeers = map[string][]string{
+	"cmd/project":                  {"pkg/jobrunner"},
 	"internal/data/query/schedule": {"internal/service/httperr"},
 	"internal/data/query/search":   {"internal/service/httperr"},
 	"internal/data/query/views":    {"internal/service/httperr"},
@@ -419,6 +420,9 @@ func checkPackageDependencies(module string, packages []listedPackage) ([]Manage
 // Domain code owns the contracts. Database drivers and transport frameworks
 // are implementation details of the corresponding adapters.
 func forbiddenExternal(layer, target string) bool {
+	if layer == "process" && packageBelow(target, "github.com/jackc/pgx") {
+		return true
+	}
 	if packageBelow(target, "github.com/AsterLabsHQ/aster-proto") {
 		return layer != "service" && layer != "server" || strings.HasPrefix(target, "github.com/AsterLabsHQ/aster-proto/api-")
 	}
@@ -510,7 +514,10 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 	case "gateway":
 		allowed = []string{"process", "conf", "discovery"}
 	case "process":
-		allowed = []string{"conf", "pkg"}
+		if target == "internal/server/lifecycle" || target == "pkg/telemetry" {
+			return ""
+		}
+		allowed = []string{"conf"}
 	case "main":
 		allowed = []string{"cli", "conf", "biz", "data", "server", "service"}
 	case "cli":

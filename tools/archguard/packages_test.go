@@ -66,13 +66,22 @@ func TestGatewayDependencies(t *testing.T) {
 			t.Errorf("gateway must stay external: %s", name)
 		}
 	}
-	cmd := exec.CommandContext(t.Context(), "go", "list", "-mod=readonly", "-deps", "./cmd/...")
+	const format = `{{.ImportPath}}{{if eq .ImportPath "github.com/AsterLabsHQ/aster-server/cmd/internal/process"}}{{range .Deps}} process={{.}}{{end}}{{end}}`
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-mod=readonly", "-deps", "-f", format, "./cmd/...")
 	cmd.Dir = root
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list: %v: %s", err, output)
 	}
 	for _, dep := range strings.Fields(string(output)) {
+		if target, ok := strings.CutPrefix(dep, "process="); ok {
+			for _, forbidden := range []string{"github.com/AsterLabsHQ/aster-server/internal/data", "github.com/AsterLabsHQ/aster-server/pkg/jobrunner", "github.com/jackc/pgx"} {
+				if packageBelow(target, forbidden) {
+					t.Errorf("service shell includes storage or worker dependency %s", target)
+				}
+			}
+			continue
+		}
 		for _, forbidden := range []string{"github.com/go-kratos/gateway", "github.com/AsterLabsHQ/aster-gateway", "github.com/go-kratos/kratos/v2"} {
 			if packageBelow(dep, forbidden) {
 				t.Errorf("server executable includes external gateway dependency %s", dep)

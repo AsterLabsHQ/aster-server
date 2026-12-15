@@ -8,5 +8,5 @@ import (
 )
 
 func main() {
-	os.Exit(process.RunHTTP(conf.RoleInsights, wireApp))
+	os.Exit(process.RunService(conf.RoleInsights, process.ServiceSpec{Serve: wireApp, Worker: wireWorker}))
 }
