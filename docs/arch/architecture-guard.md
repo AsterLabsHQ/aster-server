@@ -139,7 +139,7 @@ make check-arch
 
 B1b 收窄后，`insights` 在 `records` 上只保留读取和行锁。原整表 UPDATE 收窄为仅可更新 `runtime_lock`，单一基线的校验和随之改变。仅更新该列为 NULL 不改变业务字段。`users` 的更新触发器在资料未变时保留原时间和版本，其他时间戳和审计触发器按业务列触发。[真实行测试](../../internal/server/service_runtime_locks_integration_test.go)逐账号验证锁读、整行值、列权限和 CHECK。
 
-先消除对目标表的跨服务锁定读取，再删除对应登记、重新生成清单并执行迁移与授权，确认已撤销最后一项专用列授权。随后从基线删除该列并重建开发库，或使用 B3 的迁移机制删除。按服务、按编号的迁移账本留到 B3 设计。
+先消除对目标表的跨服务锁定读取，再删除对应登记、重新生成清单并执行迁移与授权，确认已撤销最后一项专用列授权。随后用新的 Contract 迁移删除该列，保留已发布的基线原文。
 
 **登记例外**。在[服务边界](service-boundaries.yaml)的 `db_exception_tasks` 下，按入口、`writes` 或 `locks`、目标归属标记默认清理任务。同一入口下的 `write_tables` 和 `lock_tables` 分别按表覆盖写入和锁定任务，未命中实际操作的登记会报错。编号只解释已有 SQL，不能直接授予任何权限。新增服务对缺少任务时生成失败，同一对新增表或操作也会由 `archmap -check` 逐项报告。移除权限同样需要重新生成。评审时逐表核对调用路径、同事务要求和退出条件，移除最后一个调用时同步删除任务登记。按目标服务统计，未拆出的 `split_from` 领域仍算跨服务。
 
@@ -154,9 +154,13 @@ B1b 收窄后，`insights` 在 `records` 上只保留读取和行锁。原整表
 | B2-H | 目前由 identity 承载 agent、openplatform，由 project 承载 automation、notification。拆出入口后移除。 |
 | B2-L1、B2-L2、B2-L3 | 分别跟踪账号、授权与通知状态锁，文件与配额锁，以及项目、记录、团队与跨空间范围锁。用对应服务的校验、预留或版本检查替代后撤权。 |
 
-### B3-1a 账本与授权兼容
+### B3 账本与授权兼容
 
-`ones migrate` 仍在原迁移锁内更新视图，保留 B2 单行账本。修改 [状态视图](../../internal/data/schema/runtime_status.sql) 后运行 `go run ./cmd/archmap`，它在[写路径登记](active-write-paths.yaml)中仅更新 `active_schema.runtime_status_sha256`（LF 规范化 SHA-256）。其他登记项仍须独立评审。
+[执行器](../../internal/data/schema/migrate)仅支持 PostgreSQL 17。共享库先全量部署 B3-1a 读端，再运行 `ones migrate`。首次升级要求 #111 最终基线的 LF SHA-256 为 `f44273ef255ec9ae2519d64a2f817d42d36b14689dc618f1195fb148c12431ef`，并复核 20 个锁列。旧表切换主键、执行 [0002](../../internal/data/schema/migrations/0002_runtime_grant_state.sql)、回填已授权角色及更新视图在同一事务提交。旧版单行执行器将拒绝新账本。禁止重写旧卷摘要或回退账本。
+
+- **写入顺序**。在同一专属连接上持有会话锁 `49464612282`。核对全部历史及两份清单的角色并集，库中任一角色缺少本地登记、版本领先、同版本摘要或下限不同、兼容下限后退时停止。仅 [schema/migrate](../../internal/data/schema/migrate/ledger.go) 可执行账本 DDL。连续的事务脚本与账本、视图刷新和种子钩子共同提交。新函数在迁移中撤销 PUBLIC EXECUTE。
+- **发布授权**。[期望清单](../../internal/data/schema/desired.sql)从生成清单和共享账号的冻结对象列表投影。新增表须显式登记，修改权限时同步调整[角色版本](../../internal/data/schema/grants.go)。`migrate` 后逐角色执行 [provision-runtime.sql](../../deploy/postgres/provision-runtime.sql)，同键事务锁内按 desired 生成 ACL，替换该角色的 active 后逐对象复核。中断时重跑授权，其他已提交角色无需回退。运行账号不能直接读写账本或 active。
+- **登记**。[写路径登记](active-write-paths.yaml)中的 `sql_sha256` 对按序迁移逐份拼接仓内路径、冒号、LF 规范化后的字节数、冒号与原文后求 SHA-256。`desired_sha256` 单独登记期望视图的 LF 摘要。修改[状态视图](../../internal/data/schema/runtime_status.sql)后用 `go run ./cmd/archmap` 更新 `runtime_status_sha256` 与生成清单。
 
 - **账本**。B2 校验唯一基线的名称与摘要。B3 对已应用迁移逐项核对程序已知前缀的版本、文件名与摘要，允许数据库领先。全部行（含 `applying`）的 `min_compatible_version` 最大值高于程序版本时拒启，提示“Please upgrade the binary.”。
 - **授权**。B2 共享账号校验基线和实际权限。服务账号另核对自身按对象名排序的对象名、权限代码与锁列的 SHA-256。B3 将 B2 授权视为 v1，共享账号 v1 以基线摘要标识。当前角色须满足 `min_compatible_grants_version ≤ 程序授权版本 ≤ grants_version`，同版本还须匹配摘要。期望版本仅供诊断，缺少已生效清单时拒启。
@@ -165,6 +169,22 @@ B1b 收窄后，`insights` 在 `records` 上只保留读取和行锁。原整表
 - **启动**。保留当前角色、成员关系、属主、对象和列权限、只追加策略与账本隔离检查。有效授权清单的兼容下限高于程序授权版本时，拒启并提示升级二进制，不重验。其他授权不一致时先关闭事务，间隔 1 秒用新事务重验，最多重验 3 次，受启动超时约束。权限持续缺失或多出均拒启。基线摘要不同的旧库须重建，步骤见[部署文档](../compose.md#数据库账号与回滚)。
 
 共享库 `internal/data/schema/migrations` 从 `0001_baseline.sql` 起连续编号，服务库 `internal/data/schema/<svc>/migrations` 各自从 `0001` 起检查，不并入共享库归属。服务名须在 [服务边界](service-boundaries.yaml) 登记，测试专用的 sample 单独登记。每个迁移目录的父目录须有 Go 包，`go list` 返回的 `EmbedFiles` 中该目录下的文件须与磁盘迁移链完全一致。服务迁移包只用 `//go:embed` 嵌入资产，服务入口及其装配只能引入本服务的迁移资产。写路径扫描覆盖整个 schema 子树，仅根包与 `schema/migrate` 可执行平台 SQL。
+
+#### 非事务索引与恢复
+
+首条 SQL 前可写多行 `-- aster:key=value`。默认 Expand 继承下限，Contract 通过 `min-compatible-version` 抬高下限，禁止超过本文件版本。执行 Contract 前确认旧 API、Worker、CLI 均已退出且回滚窗口已过。默认单次等锁 5 秒，单条语句 5 分钟，可由 Plan 调整。CLI 的 `ONES_MIGRATION_TIMEOUT` 限制总时长。仅在尚未落下待恢复行时对等锁超时退避重试两次。锁超时无法保证读请求完全不排队。
+
+非事务文件只收一条并发建删索引语句。限当前 schema、普通表、简单列名的 B-tree，可建唯一索引。删除时须在头部固定原索引定义。下面示例假设文件版本为 0003。
+
+```sql
+-- aster:phase=contract
+-- aster:min-compatible-version=3
+-- aster:no-transaction=true
+-- aster:index-definition=CREATE INDEX old_idx ON example_table USING btree (id)
+DROP INDEX CONCURRENTLY old_idx;
+```
+
+常规迁移遇到 `applying` 立即停止。核查失败原因及对象来源后，使用同一版迁移镜像执行 `ones migrate --recover=0003`。锁内复核表、属主与 `pg_get_indexdef`。建索引须有效且就绪，删索引须已不存在。缺失则补建，匹配但无效的索引可清理重建，定义或归属异常则停止并由运维核实。全程保留原行及下限，成功后原地改为 `applied`。再次中断仍按同一版本恢复，禁止删行重跑。恢复完成后再运行常规迁移与授权。
 
 共享库继续用 `make check-schema`。独立库用 `scripts/task.ps1 -Task check-schema` 指定 `-MigrationEntry`、`-MigrationDirectory` 和 `-MigrationFirstFile`（`0001_infra.sql` 或 `0001_infra_v2.sql`），核对两次空库迁移与首次库重跑的结构指纹、账本和文件摘要。
 

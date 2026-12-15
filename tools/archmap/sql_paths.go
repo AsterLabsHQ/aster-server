@@ -47,6 +47,7 @@ var sqlMaintenanceEntries = map[string][]string{
 }
 
 var sqlMutationKeyword = regexp.MustCompile(`(?i)\b(?:insert\s+into|delete\s+from|update|truncate|merge\s+into|copy)\b`)
+var ledgerChange = regexp.MustCompile(`(?i)\b(?:create|alter|drop)\s+table\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?(?:[\w"]+\.)?"?schema_migrations\b`)
 var ledgerDDL = regexp.MustCompile(`(?i)^\s*create\s+table\s+(?:if\s+not\s+exists\s+)?schema_migrations\s*\(`)
 
 func inspectSQLWritePaths(root, schemaPath string) (SQLTable, []SQLWritePath, error) {
@@ -188,11 +189,11 @@ func inspectSQLGoFile(root, path string, maintenanceOnly bool) ([]SQLWritePath, 
 				return false
 			}
 			startLine := lines.Position(literal.Pos()).Line
-			if activeSchema && dir != ActiveSchemaPath && !executor && ledgerDDL.MatchString(text) {
-				scanErr = fmt.Errorf("%s:%d: service migration assets cannot define the migration ledger in Go", path, startLine)
+			if activeSchema && !executor && ledgerChange.MatchString(text) {
+				scanErr = fmt.Errorf("%s:%d: only schema/migrate can define or change the migration ledger", path, startLine)
 				return false
 			}
-			if name == "Migrate" && strings.Contains(text, "CREATE TABLE IF NOT EXISTS schema_migrations") ||
+			if !activeSchema && name == "Migrate" && strings.Contains(text, "CREATE TABLE IF NOT EXISTS schema_migrations") ||
 				executor && ledgerDDL.MatchString(text) {
 				if ledger.Name != "" {
 					scanErr = fmt.Errorf("%s:%d: duplicate migration ledger already at %s", path, startLine, ledger.Source)

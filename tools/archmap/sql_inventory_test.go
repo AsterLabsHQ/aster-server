@@ -53,7 +53,7 @@ func TestSharedInventoryIncludesIncrementsButNotServiceTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline))
+	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline)+"\nCREATE TABLE runtime_active_grants(id int);")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_infra.sql", "CREATE TABLE unrelated(id int);")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0002_domain.sql", "CREATE TABLE unrelated_domain(id int);")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/demo.sql", "SELECT 1;")
@@ -152,7 +152,7 @@ func TestActiveSQLInventory(t *testing.T) {
 	if inventory.SQLFile != ActiveBaselineSQL {
 		t.Fatalf("active inventory uses %q, want %q", inventory.SQLFile, ActiveBaselineSQL)
 	}
-	if counts.Tables != 199 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 422 ||
+	if counts.Tables != 200 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 422 ||
 		!reflect.DeepEqual(counts.TriggerTier, map[string]int{"A": 20, "B": 24, "C": 0}) ||
 		inventory.Ledger.Name != "schema_migrations" {
 		t.Fatalf("unexpected PostgreSQL inventory: %+v", counts)
@@ -245,5 +245,33 @@ func TestInspectRuntimeSQLLockTableEnforcesTargetsAndMode(t *testing.T) {
 		if _, err := InspectRuntimeSQL(bad, nil, nil); err == nil {
 			t.Fatalf("expected error for %q", bad)
 		}
+	}
+}
+
+func TestLedgerDefinitionBelongsToExecutor(t *testing.T) {
+	for _, path := range []string{"/migrate.go", "/identity/asset.go", "/sample/asset.go"} {
+		root := t.TempDir()
+		writeMigrationFixture(t, root, ActiveSchemaPath+path, "package schema\nfunc Migrate(){exec(\"CREATE TABLE IF NOT EXISTS schema_migrations (version bigint)\")}")
+		if _, _, err := inspectSQLGoFile(root, ActiveSchemaPath+path, false); err == nil {
+			t.Errorf("%s accepted ledger", path)
+		}
+	}
+	for _, sql := range []string{"CREATE TABLE schema_migrations (version bigint)", "SELECT 1; ALTER TABLE public.schema_migrations ADD COLUMN extra int", "DROP TABLE schema_migrations"} {
+		root := t.TempDir()
+		writeMigrationFixture(t, root, ActiveBaselineSQL, sql)
+		if _, err := sharedMigrationPaths(root); err == nil {
+			t.Errorf("accepted %q", sql)
+		}
+	}
+}
+
+func TestMigrationControlsTransaction(t *testing.T) {
+	for _, sql := range []string{"BEGIN; SELECT 1;", "SELECT 1; COMMIT", "ROLLBACK", "END", "START TRANSACTION", "PREPARE TRANSACTION 'x'", "-- aster:no-transaction=true\nDROP INDEX CONCURRENTLY idx; SELECT 1;"} {
+		if err := checkMigrationSQL(sql); err == nil {
+			t.Errorf("accepted %q", sql)
+		}
+	}
+	if err := checkMigrationSQL("DO $$ BEGIN PERFORM 1; END $$; SELECT 'COMMIT'; CREATE VIEW runtime_schema_status AS SELECT checksum FROM schema_migrations;"); err != nil {
+		t.Fatal(err)
 	}
 }

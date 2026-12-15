@@ -2,7 +2,6 @@ package schema
 
 import (
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -58,19 +57,14 @@ func (s runtimeStatus) checkGrants(role string) error {
 	if shared && s.Migrations == nil {
 		return nil
 	}
-	want := baselineChecksum
-	binaryVersion := int64(1)
-	if !shared {
-		var err error
-		want, err = serviceChecksum(serviceGrantsSQL, role)
-		// A new role starts at v1. Until a B3-1b or later binary embeds
-		// its manifest we are v0: only min=0 permits active + ACL alone.
-		if errors.Is(err, RuntimeSchemaInsufficientPrivileges) {
-			binaryVersion = 0
-		} else if err != nil {
-			return err
-		}
+	// Until a binary registers a new role its version is zero. Only
+	// min=0 permits that binary to rely on active and the real ACL alone.
+	versions := currentGrantVersions()
+	if versions == nil {
+		return RuntimeSchemaBehind
 	}
+	binary := versions[grantKey(role)]
+	want, binaryVersion := binary.Checksum, binary.Version
 	if s.Migrations == nil {
 		if binaryVersion == 0 || s.Checksum != want {
 			return RuntimeSchemaBehind

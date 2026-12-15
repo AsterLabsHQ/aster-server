@@ -119,7 +119,7 @@ func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages 
 		if !strings.EqualFold(filepath.Ext(rel), ".sql") {
 			return nil
 		}
-		if rel == "demo.sql" || rel == "runtime_status.sql" || rel == "service_grants.sql" {
+		if rel == "demo.sql" || rel == "runtime_status.sql" || rel == "desired.sql" || rel == "service_grants.sql" {
 			return nil
 		}
 		dir := archmap.ActiveSchemaPath + "/" + path.Dir(rel)

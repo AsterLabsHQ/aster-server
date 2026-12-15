@@ -16,6 +16,7 @@ import (
 type RuntimeSchemaError string
 
 const (
+	RuntimeMigrationPending             RuntimeSchemaError = "migration_pending"
 	RuntimeSchemaMissing                RuntimeSchemaError = "missing"
 	RuntimeSchemaBehind                 RuntimeSchemaError = "behind"
 	RuntimeSchemaUpgradeRequired        RuntimeSchemaError = "upgrade_required"
@@ -32,6 +33,9 @@ func (reason RuntimeSchemaError) Error() string {
 
 // StartupHint contains only static operator guidance safe for process logs.
 func (reason RuntimeSchemaError) StartupHint() string {
+	if reason == RuntimeMigrationPending {
+		return "Inspect the applying index and its origin, then use ones migrate --recover=VERSION. Never delete the ledger row."
+	}
 	if reason == RuntimeSchemaUpgradeRequired {
 		return "Please upgrade the binary."
 	}
@@ -107,10 +111,10 @@ func checkRuntimeSnapshot(ctx context.Context, db *sql.DB, service string) (bool
 		return errors.Is(err, RuntimeSchemaInsufficientPrivileges), err
 	}
 	var status runtimeStatus
-	if json.Unmarshal(raw, &status) != nil {
+	if planError != nil || json.Unmarshal(raw, &status) != nil {
 		return false, RuntimeSchemaBehind
 	}
-	if err := status.checkSchema([]migration{{1, baselineName, baselineChecksum}}); err != nil {
+	if err := status.checkSchema(knownMigrations); err != nil {
 		return false, err
 	}
 	if !owner.Bool {
@@ -164,19 +168,30 @@ func runtimeRoleAllowed(service, role string, owner bool) bool {
 }
 
 // The SQL projection and the binary read the same dollar-quoted JSON map.
-func serviceChecksum(manifest, role string) (string, error) {
+func serviceDigests(manifest string) (map[string]string, error) {
 	const tag = "$checksums$"
 	_, rest, start := strings.Cut(manifest, tag)
 	payload, _, end := strings.Cut(rest, tag)
 	var checksums map[string]string
-	if !start || !end || json.Unmarshal([]byte(payload), &checksums) != nil {
-		return "", RuntimeSchemaBehind
+	if !start || !end || json.Unmarshal([]byte(payload), &checksums) != nil || len(checksums) == 0 {
+		return nil, RuntimeSchemaBehind
+	}
+	for _, digest := range checksums {
+		if digest == "" {
+			return nil, RuntimeSchemaBehind
+		}
+	}
+	return checksums, nil
+}
+
+func serviceChecksum(manifest, role string) (string, error) {
+	checksums, err := serviceDigests(manifest)
+	if err != nil {
+		return "", err
 	}
 	if _, registered := checksums[role]; !registered {
 		return "", RuntimeSchemaInsufficientPrivileges
 	}
-	if checksums[role] == "" {
-		return "", RuntimeSchemaBehind
-	}
+
 	return checksums[role], nil
 }

@@ -2,13 +2,13 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: f44273ef255ec9ae2519d64a2f817d42d36b14689dc618f1195fb148c12431ef
+sql_sha256: f9f6473fe651eebeb57561a562aac871ad36b3e395a86681676e5fe82a98f9d9
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
-  application_tables: 199
+  application_tables: 200
   functions: 62
   triggers: 44
   trigger_tiers:
@@ -478,6 +478,9 @@ tables:
   - name: relation_defs
     owner: definition
     source: internal/data/schema/migrations/0001_baseline.sql:3453
+  - name: runtime_active_grants
+    owner: platform
+    source: internal/data/schema/migrations/0002_runtime_grant_state.sql:2
   - name: search_documents
     owner: search
     source: internal/data/schema/migrations/0001_baseline.sql:6506
@@ -619,7 +622,7 @@ tables:
 migration_ledger:
   name: schema_migrations
   owner: platform
-  source: internal/data/schema/migrate.go:49
+  source: internal/data/schema/migrate/ledger.go:20
 views:
   - name: active_spaces
     source: internal/data/schema/migrations/0001_baseline.sql:1382
@@ -8322,19 +8325,26 @@ initialization_rebuild_and_dynamic_go_paths:
       - record_links
     source: internal/data/schema/demo.sql:85
   - kind: maintenance
-    entry: migrate
-    function: Migrate
-    operation: insert
-    tables:
-      - schema_migrations
-    source: internal/data/schema/migrate.go:64
-  - kind: maintenance
     entry: seed-demo
     function: ensureFixtureTenantAdmin
     operation: insert
     tables:
       - tenant_admins
-    source: internal/data/schema/migrate.go:90
+    source: internal/data/schema/migrate.go:130
+  - kind: maintenance
+    entry: migrate
+    function: record
+    operation: insert
+    tables:
+      - schema_migrations
+    source: internal/data/schema/migrate/ledger.go:119
+  - kind: maintenance
+    entry: migrate
+    function: complete
+    operation: update
+    tables:
+      - schema_migrations
+    source: internal/data/schema/migrate/ledger.go:128
   - kind: maintenance
     entry: create-tenant
     function: findOrCreateOperatorAccount

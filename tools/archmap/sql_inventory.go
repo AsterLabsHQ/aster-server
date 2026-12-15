@@ -196,12 +196,61 @@ func migrationChain(root, dir string) ([]string, error) {
 			!strings.HasPrefix(name, fmt.Sprintf("%04d_", len(paths)+1)) {
 			return nil, fmt.Errorf("unexpected SQL migration %s/%s: expected %04d_<slug>.sql", dir, name, len(paths)+1)
 		}
+		source, err := os.ReadFile(filepath.Join(root, dir, name))
+		if err != nil {
+			return nil, err
+		}
+		if err := checkMigrationSQL(string(source)); err != nil {
+			return nil, fmt.Errorf("%s/%s: %w", dir, name, err)
+		}
 		paths = append(paths, dir+"/"+name)
 	}
 	if len(paths) == 0 {
 		return nil, fmt.Errorf("%s: missing first migration", dir)
 	}
 	return paths, nil
+}
+
+// Transaction boundaries and the ledger belong to the executor. Reuse
+// the inventory lexer so PL/pgSQL blocks and quoted text stay opaque.
+func checkMigrationSQL(source string) error {
+	tokens, err := tokenizeSQL(source, 1)
+	if err != nil {
+		return err
+	}
+	statements := 0
+	for start := 0; start < len(tokens); {
+		end := sqlStatementEnd(tokens, start)
+		statement := tokens[start:end]
+		start = end + 1
+		if len(statement) == 0 {
+			continue
+		}
+		statements++
+		switch statement[0].value {
+		case "begin", "end", "start", "abort", "commit", "rollback":
+			return fmt.Errorf("line %d: migration cannot control its transaction", statement[0].line)
+		case "prepare":
+			if sqlIs(statement, 1, "transaction") {
+				return fmt.Errorf("line %d: prepared transaction in migration", statement[0].line)
+			}
+		case "alter", "drop", "create":
+			// The frozen runtime_schema_status view reads the ledger.
+			// Only changing the ledger itself belongs to the executor.
+			if sqlIs(statement, 1, "view") || sqlIs(statement, 1, "or", "replace", "view") {
+				continue
+			}
+			for _, tok := range statement[1:] {
+				if tok.name() && tok.value == "schema_migrations" {
+					return fmt.Errorf("line %d: ledger DDL belongs to schema/migrate", statement[0].line)
+				}
+			}
+		}
+	}
+	if strings.Contains(source, "aster:no-transaction=true") && statements != 1 {
+		return fmt.Errorf("concurrent migration requires exactly one statement")
+	}
+	return nil
 }
 
 func sharedMigrationPaths(root string) ([]string, error) {
