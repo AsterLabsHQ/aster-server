@@ -1,0 +1,128 @@
+# Set spec.serviceAccountName on each API Pod. The aster namespace must exist.
+# identity serves RPCs but does not select peers.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: identity
+  namespace: aster
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: project
+  namespace: aster
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: project-discovery
+  namespace: aster
+rules:
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: project-discovery
+  namespace: aster
+subjects:
+  - kind: ServiceAccount
+    name: project
+    namespace: aster
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: project-discovery
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: workitem
+  namespace: aster
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: workitem-discovery
+  namespace: aster
+rules:
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: workitem-discovery
+  namespace: aster
+subjects:
+  - kind: ServiceAccount
+    name: workitem
+    namespace: aster
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: workitem-discovery
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: planning
+  namespace: aster
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: planning-discovery
+  namespace: aster
+rules:
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: planning-discovery
+  namespace: aster
+subjects:
+  - kind: ServiceAccount
+    name: planning
+    namespace: aster
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: planning-discovery
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: insights
+  namespace: aster
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: insights-discovery
+  namespace: aster
+rules:
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: insights-discovery
+  namespace: aster
+subjects:
+  - kind: ServiceAccount
+    name: insights
+    namespace: aster
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: insights-discovery

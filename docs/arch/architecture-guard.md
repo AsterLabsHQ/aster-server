@@ -17,7 +17,7 @@ go test -mod=readonly -count=1 ./tools/archguard
 | [internal/biz](../../internal/biz) | 定义模型、不变量、业务用例和仓储接口。业务包仅依赖登记过的业务包，禁止依赖 HTTP、Kratos、数据库驱动和存储客户端。 |
 | [internal/data](../../internal/data) | 实现 `biz` 定义的接口，持有事务、锁和外部客户端。`data/query` 下为只读投影，`data/tx` 定义只能在事务内使用的协作接口。根包只提供共享技术资源，[服务装配包](../../internal/data/assembly)按入口绑定仓储、查询与同事务协作者。 |
 | [internal/service](../../internal/service) | 解析请求、转换主体、调用业务接口、映射响应和错误。禁止引用具体的数据实现。 |
-| [internal/infra/discovery](../../internal/infra/discovery) | 服务注册、订阅、实例过滤与连接回收。只允许依赖本仓的 `conf`，禁止 SQL。注册中心 SDK、凭据及协议后缀仅在该包处理。 |
+| [internal/infra/discovery](../../internal/infra/discovery) | 服务注册、订阅、实例过滤与连接回收。只允许依赖本仓的 `conf`，禁止 SQL。Nacos SDK、`k8s.io`、发现凭据及协议后缀仅在该包处理。 |
 | [internal/server](../../internal/server) | 创建 Kratos HTTP 和内部 gRPC 服务并注册路由、中间件和凭据检查。通过接口接收已构造的业务能力。 |
 | [internal/conf](../../internal/conf) | 从环境变量加载、校验并脱敏各进程的配置。配置样例放在 [configs](../../configs/server.env.example)。 |
 

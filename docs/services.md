@@ -65,7 +65,7 @@ set +a
 
 例如 `ONES_ADMIN_ADDR=127.0.0.1:18081 bin/project probe ready`。三个探针对应管理端的 `GET /healthz/live`、`/healthz/startup`、`/healthz/ready`，返回 200 时退出 0，其他情况退出非零。业务端口保留 `/healthz`。
 
-启动检查共用 `ONES_DB_CONNECT_TIMEOUT`（默认 30 秒），包括连库、Schema、文件存储和单租户查询。构建期间收到终止信号立即取消检查并停领，跳过摘流等待。API 就绪要求业务监听正常、数据库可用，动态发现下依赖远端身份服务的 API 还要求身份连接池非空。身份实例全部下线时 ready 返回 503，恢复后返回 200。任一业务监听异常退出或开始停止时，ready 立即返回 503。证书有效性检查留到 B3-3b。
+启动检查共用 `ONES_DB_CONNECT_TIMEOUT`（默认 30 秒），包括连库、Schema、文件存储和单租户查询。构建期间收到终止信号立即取消检查并停领，跳过摘流等待。API 就绪要求业务监听正常、数据库可用，`dynamic` 和 `k8s` 下依赖远端身份服务的 API 还要求身份连接池非空。身份实例全部下线时 ready 返回 503，恢复后返回 200。任一业务监听异常退出或开始停止时，ready 立即返回 503。证书有效性检查留到 B3-3b。
 
 `drain` 不终止主进程。preStop 与 SIGTERM、SIGINT、SIGQUIT 共用一次摘流窗口，终止宽限从 preStop 开始计算。摘流后只注销一次，再停止业务服务。终止信号中断注册时，只有注册器直接返回本次中断引起的 `context.Canceled` 才按正常取消处理。注册失败也要等待已启动的 HTTP 和 gRPC 服务退出。管理端在等待结束后才关闭，仍在等待摘流的 `POST /drain` 会收到 503。随后依次执行 Wire 清理和遥测刷新。超时仍有在途工作时跳过 Wire 清理并非零退出，未结算的任务按各自租约恢复。
 
@@ -75,7 +75,7 @@ WorkerShutdown = max(ONES_WORKER_SHUTDOWN_TIMEOUT, 最长有效尝试时间 + 4s
 TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 5s + 3s
 ```
 
-`ONES_DRAIN_WAIT` 默认 API 10 秒、Worker 0 秒。注销为动态 API 预留 10 秒，静态 API 和 Worker 为 0 秒。Kratos 只使用对应的业务停止预算 `ShutdownTimeout`。最后四项依次为管理端关闭、Wire 清理、OTel 刷新和安全余量。默认动态 API 至少需要 50 秒，常规新 Worker 至少需要 39 秒。Compose 通用宽限为 60 秒。调大处理时限或摘流窗口时需同步调整部署宽限。
+`ONES_DRAIN_WAIT` 默认 API 10 秒、Worker 0 秒。注销为 `dynamic` 模式的 API 预留 10 秒，`static`、`k8s` 模式的 API 和 Worker 为 0 秒。Kratos 只使用对应的业务停止预算 `ShutdownTimeout`。最后四项依次为管理端关闭、Wire 清理、OTel 刷新和安全余量。默认动态 API 至少需要 50 秒，常规新 Worker 至少需要 39 秒。Compose 通用宽限为 60 秒。调大处理时限或摘流窗口时需同步调整部署宽限。
 
 ### 队列交接
 
@@ -119,11 +119,39 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 - 外层入口须保留浏览器或应用原始 Host。单租户模式对两侧使用相同的 `ONES_PRIMARY_DOMAIN`，包含已配置的端口。子域模式使用同一组织或账号域名。生产环境按调用方入口区分网关并保留该 Host。只在网关上用 `ONES_GATEWAY_TRUSTED_PROXY_CIDRS` 信任实际 TLS 终止节点，要求它覆盖转发头。在后端用 `ONES_AUTH_TRUSTED_PROXY_CIDRS` 指定网关及可信代理链的来源，确保限流使用正确客户端 IP。可信服务间调用可沿用网关生成的请求 ID。两处默认均不信任任何来源。
 - 所有拆分入口都不启动内嵌作业。部署一份独立的 `ones run-workflow-jobs`，按需保留 `run-automation`、`deliver-events`、文件、媒体、Kafka 等[现有工作进程](arch/background-jobs.md)。如迁移期间仍运行旧 HTTP 入口，将旧入口设为 `ONES_WORKFLOW_JOBS=external`。
 
-### 静态与动态发现
+### 后端发现模式
 
 `ONES_DISCOVERY_MODE` 默认是 `static`。上面的本机脚本使用各服务的静态 HTTP 源站，身份校验仍走 `GET /open/v1/me`。此模式不开 gRPC 端口。旧版 `ones serve`、迁移和 worker 忽略拆分服务的发现配置。
 
-设为 `dynamic` 时，七个进程只使用一个注册中心，完全忽略 `ONES_*_URL` 中的服务源站。两侧网关先按原有契约验证并选择归属，再从后台订阅维护的本地列表轮询可用 HTTP 实例。网关不注册自身。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。内部传输要求双向 TLS。注册中心只负责实例信息，不接收业务请求。
+设为 `dynamic` 或 `k8s` 时，后端忽略 `ONES_<角色>_URL`。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。
+
+两种模式沿用内部 RPC 双向 TLS。每个后端设置 `ONES_RPC_CA`、`ONES_RPC_CERT` 和 `ONES_RPC_KEY`。身份服务的证书须包含 DNS 名 `aster.identity` 和 serverAuth 用途。专用 CA 只为内部资源服务签发 clientAuth 证书。生产环境按工作负载分别提供私钥。身份 RPC 默认监听 `127.0.0.1:9101`，通过 `ONES_IDENTITY_GRPC_ADDR` 调整。
+
+滚动升级时，先升级全部 `identity` 副本，再升级四个调用方。回退时先回退调用方，再回退 `identity`。旧版身份服务返回的业务错误 `Unavailable` 不带 `identity.aster` 域的 `ErrorInfo`，新客户端会将其误判为传输失败。
+
+调用方在后台维护连接池，每次 RPC 轮询一次，不在另一副本重放失败请求。摘除地址后立即停止新调用，等在途请求结束再关闭连接。
+
+- 首次同步前或快照确认没有可用地址时，立即停发，依赖身份 RPC 的请求返回 502。
+- 仅当本次 3 秒调用和原请求都未取消、未到截止时间，RPC 返回的 `Unavailable` 又不带 `identity.aster` 域的 `ErrorInfo` 时，才判为传输失败。`DeadlineExceeded` 一律不触发隔离。
+- 发现服务断连时保留上次快照。传输失败的地址隔离 30 秒。若只剩一个可用目标，保留该目标，本次请求仍返回错误。增量更新摘除最后一个健康副本时，快照内被隔离的地址立即恢复，不会因隔离而停发。隔离到期后仅在快照仍有效且地址仍在时恢复。完整同步会清除全部隔离标记。地址从所有切片消失后再就绪，也可立即恢复。
+- 距最近一次成功完整同步满 10 分钟后停发，并记录 `discovery snapshot expired` 告警。增量更新不能续期，须重新完整同步到可用地址后才恢复。运行中不切换发现模式。
+
+### Kubernetes 发现
+
+`ONES_DISCOVERY_MODE=k8s` 仅供本阶段发现验证。生产切流须等后端与网关完成 mTLS 联验。五个后端都不连接 Nacos，身份服务直接启动 gRPC 监听。
+
+1. 在目标命名空间（示例为 `aster`）创建名为 `identity` 的 Service，选择身份服务 Pod，TCP 端口命名为 `grpcs`。将 `targetPort` 指向 Pod 可达的 RPC 监听端口，例如 `ONES_IDENTITY_GRPC_ADDR=0.0.0.0:9101` 对应 `targetPort: 9101`。保留默认的 `publishNotReadyAddresses: false`。
+2. 按 [RBAC 示例](../deploy/k8s/discovery-rbac.yaml)为各 API Pod 设置同名的 `spec.serviceAccountName`。仅 project、workitem、planning、insights 需要目标命名空间内 EndpointSlice 的 `list` 和 `watch` 权限。identity、Worker 和网关无需此权限。跨命名空间时将 Role 和 RoleBinding 放在目标命名空间，绑定主体的命名空间填写调用方所在位置。
+3. 四个调用方设置 `ONES_DISCOVERY_NAMESPACE=aster`，使用集群内 ServiceAccount 凭据按 `kubernetes.io/service-name=identity` 过滤 [EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)。标签仅筛选结果，[RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) 允许读取该命名空间内的所有切片。
+4. 在身份服务容器的 `readinessProbe.exec` 中调用 `identity probe ready`，使 EndpointSlice 的 `ready` 条件反映业务监听和排空状态。使用[本仓镜像](../deploy/docker/backend.Dockerfile)并指定 `ASTER_COMMAND=identity` 时，二进制安装为 `ones`，对应的 `command` 为 `["/usr/local/bin/ones", "probe", "ready"]`。
+
+调用方合并各切片的 IPv4 和 IPv6 地址，按地址与端口去重，直接拨号到 Pod。只接收 `ready` 明确为真且 `terminating` 未设置或为假的端点。
+
+LIST、WATCH 建流和流内错误记录为 `EndpointSlice watch failed` 告警，只带 HTTP 状态码或原因：`unknown`、`watch_closed`（流自行关闭且没有事件）、`no_list`（整个轮换周期既没有成功的 LIST，也没有报过 LIST 失败，例如被限流后一直等待 `Retry-After`）。LIST、建流和流内错误分别去重，连续相同的错误只记录一次，成功或换成别的错误后会再次记录。去重状态在每个 3–4 分钟的轮换周期开始时复位，所以持续的同类故障每个周期最多记录一次。告警字段 `target_service` 是被发现的服务名，进程日志自带的 `service` 字段不变。
+
+### Nacos 发现
+
+设为 `dynamic` 时，七个进程使用同一个 Nacos 注册中心，忽略静态服务源站。两个网关按原有契约验证并选择归属，再从后台订阅维护的本地列表轮询可用 HTTP 实例。网关不注册自身，也无需 RPC 证书。服务间 HTTP 和注册中心在受保护的私有网络通信。
 
 | 进程 | 注册的服务名 | 对外提供的内网协议 | 订阅 |
 | --- | --- | --- | --- |
@@ -152,15 +180,13 @@ env -u ONES_DATABASE_URL bin/business-gateway
 env -u ONES_DATABASE_URL bin/openapi-gateway
 ```
 
-身份服务的证书须包含 DNS 名 `aster.identity` 和 serverAuth 用途。专用 CA 只为内部资源服务签发 clientAuth 证书。生产环境按工作负载分别提供私钥。默认身份 RPC 监听 `127.0.0.1:9101`，通过 `ONES_IDENTITY_GRPC_ADDR` 调整。网关无需 RPC 证书。服务间 HTTP 和注册中心在受保护的私有网络通信。
-
 - 数据库、结构与租户启动检查通过后，Kratos 绑定监听端口并用每个进程的实例 ID 注册。单网卡容器可用 `0.0.0.0:端口` 监听，Kratos 选择实际网卡地址。多网卡时显式绑定调用方可达的内网 IP。拒绝把通配地址和零端口注册为目的地。同一主机上的副本须区分端口，identity 还需区分 RPC 端口。
-- 订阅初始为空、所有实例被摘除或发现读取失败时，网关或资源服务返回 502。应用不会在另一副本重放失败请求。已选实例处理完在途请求后回收连接。发现有传播延迟，崩溃与更新之间的请求可能遇到连接失败。注册中心断开被 SDK 检测到前，本地可能仍有上次快照。后台每 3 秒核对连接和缓存，重连后由 SDK 重注册与恢复订阅。启动注册或订阅失败会终止该进程，排查网络、权限和证书后重新启动。
+- 发现有传播延迟，崩溃与更新之间的请求可能遇到连接失败。重连后由 SDK 重注册与恢复订阅。若进程启动注册失败，排查网络、权限和证书后重新启动。
 - 正常退出先注销临时实例，再由 Kratos 排空请求，Wire 停止订阅并释放客户端和数据库资源。注册中心离线时注销失败会记录告警，进程继续排空并关闭临时会话。崩溃由注册中心按临时实例连接状态摘除。运行中的数据库故障请另用各后端 `/healthz` 探测，部署平台应停止不就绪的实例。
 
 ## 生成与检查
 
-五个领域直接导入锁定的 aster-proto Go 模块。[契约导入与检查](arch/proto-contracts.md)说明如何运行 `make check-proto` 并用 `make check-openapi` 复验同版投影。原有 `ones serve` 和独立服务共用生成的 HTTP 处理函数及同一套授权策略。仅动态发现使用的 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto) 注册内部 gRPC 服务。
+五个领域直接导入锁定的 aster-proto Go 模块。[契约导入与检查](arch/proto-contracts.md)说明如何运行 `make check-proto` 并用 `make check-openapi` 复验同版投影。原有 `ones serve` 和独立服务共用生成的 HTTP 处理函数及同一套授权策略。身份服务仅在 `dynamic` 和 `k8s` 模式下提供内部 gRPC 接口。
 
 `make wire` 重新生成 `cmd/...` 内全部注入器，覆盖上述五个领域入口、原 [server](../cmd/server/wire.go)、[archmap](../cmd/archmap/wire.go)、[permission-docs](../cmd/permission-docs/wire.go) 和 CLI 共用库。运行 `make check-wire` 验证生成结果。修改路由归属或权限后运行 `go generate ./internal/server` 同步生成[权限目录](../api/permissions.md)，另按下文更新网关路由。`make check-contracts` 会逐项核对路由归属、凭据边界及生成文件。提交时保留生成文件。
 
@@ -174,7 +200,9 @@ curl -i -H 'Host: 127.0.0.1:8080' -d 'grant_type=client_credentials' http://127.
 curl -i http://127.0.0.1:8081/open/v1/auth/session
 curl -i -X POST http://127.0.0.1:8080/oauth/token
 make check-contracts
-go test -race -mod=readonly ./internal/infra/discovery ./internal/conf ./internal/server -run 'Test(Backend|Gateway|IdentityRPC|IdentityClient|Discovery|Pool|Watcher|Registry)'
+go test -race -mod=readonly ./internal/infra/discovery -run 'Test(Discovery|Pool|Watcher|Registry|Kubernetes|EndpointSlice|Nacos)'
+go test -race -mod=readonly ./internal/conf -run 'Test(Backend|Gateway|Discovery)'
+go test -race -mod=readonly ./internal/server -run 'Test(Backend|Gateway|IdentityRPC|IdentityClient|Discovery)'
 ```
 
 预期依次为 200、401（缺少 Basic 凭据）、404、404。使用安装密钥成功换取令牌后，可在同一 Host 上通过开放网关请求 `GET /open/v1/me` 核验安装身份。

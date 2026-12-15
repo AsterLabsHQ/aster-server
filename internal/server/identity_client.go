@@ -10,7 +10,8 @@ import (
 	"net/url"
 	"strings"
 
-	pb "github.com/AsterLabsHQ/aster-proto/business/support/identity/v1"
+	"google.golang.org/grpc"
+
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
@@ -25,7 +26,7 @@ var errIdentityUnavailable = errors.New("identity service unavailable")
 // /me contract. Only send the selected credential. Never follow redirects,
 // trust actor headers or cache a previously authenticated subject.
 type identityClient struct {
-	rpc       *discovery.Pool[pb.IdentityClient]
+	rpc       *discovery.Pool[*grpc.ClientConn]
 	origin    *url.URL
 	transport http.RoundTripper
 }

@@ -426,7 +426,7 @@ func forbiddenExternal(layer, target string) bool {
 	if packageBelow(target, "github.com/AsterLabsHQ/aster-proto") {
 		return layer != "service" && layer != "server" || strings.HasPrefix(target, "github.com/AsterLabsHQ/aster-proto/api-")
 	}
-	if packageBelow(target, "github.com/nacos-group") || packageBelow(target, "github.com/go-kratos/kratos/contrib/registry/nacos") {
+	if packageBelow(target, "k8s.io") || packageBelow(target, "github.com/nacos-group") || packageBelow(target, "github.com/go-kratos/kratos/contrib/registry/nacos") {
 		return layer != "discovery"
 	}
 	if layer != "biz" && layer != "service" && layer != "server" {

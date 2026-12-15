@@ -34,7 +34,7 @@ func NewBackendHTTPServer(cfg conf.Config, deps Config, logger *slog.Logger, d d
 	cleanup := func() {}
 	ready := deps.HealthCheck
 	var remote *identityClient
-	if cfg.Role != conf.RoleIdentity && cfg.Discovery.Dynamic {
+	if cfg.Role != conf.RoleIdentity && cfg.Discovery.UsesRPC() {
 		client, stop, err := newRPCClient(cfg.Discovery, d.GRPC)
 		if err != nil {
 			return nil, nil, err

@@ -93,7 +93,7 @@ func TestHTTPProcessConfiguration(t *testing.T) {
 	seen := map[string]bool{}
 	for _, role := range backends {
 		cfg, err := Load(role, envFromMap(env))
-		if err != nil || cfg.Serve.InlineWorkflowJobs || seen[cfg.HTTP.Addr] ||
+		if err != nil || cfg.Discovery.Mode != DiscoveryStatic || cfg.Serve.InlineWorkflowJobs || seen[cfg.HTTP.Addr] ||
 			cfg.HTTP.Timeout != 10*time.Second || len(cfg.HTTP.TrustedAuthProxyCIDRs) != 1 ||
 			(role == RoleIdentity) != (cfg.Upstreams[RoleIdentity] == nil) {
 			t.Fatalf("%s: unexpected backend configuration: %v", role, err)
@@ -106,16 +106,33 @@ func TestHTTPProcessConfiguration(t *testing.T) {
 }
 
 func TestDiscoveryConfigIsolation(t *testing.T) {
-	env := map[string]string{"ONES_DISCOVERY_MODE": "dynamic", "ONES_IDENTITY_URL": "invalid", "ONES_DATABASE_URL": "postgres://localhost/test"}
-	if _, err := Load(RoleIdentity, envFromMap(env)); err == nil {
-		t.Fatal("missing mTLS files accepted")
+	for _, mode := range []DiscoveryMode{DiscoveryDynamic, DiscoveryK8s} {
+		t.Run(string(mode), func(t *testing.T) {
+			env := map[string]string{"ONES_DISCOVERY_MODE": string(mode), "ONES_DATABASE_URL": "postgres://localhost/test"}
+			getenv := func(key string) string {
+				for _, role := range backends {
+					if key == role.envPrefix()+"_URL" {
+						t.Fatalf("RPC caller read %s", key)
+					}
+				}
+				return env[key]
+			}
+			if _, err := Load(RoleIdentity, getenv); err == nil {
+				t.Fatal("missing RPC files accepted")
+			}
+			env["ONES_RPC_CA"], env["ONES_RPC_CERT"], env["ONES_RPC_KEY"] = "ca", "cert", "key"
+			for _, role := range backends {
+				cfg, err := Load(role, getenv)
+				if err != nil || len(cfg.Upstreams) != 0 || cfg.Discovery.Mode != mode || (role == RoleIdentity) != (cfg.Discovery.GRPCAddr != "") {
+					t.Fatalf("backend %s discovery: %v", role, err)
+				}
+			}
+		})
 	}
-	env["ONES_RPC_CA"], env["ONES_RPC_CERT"], env["ONES_RPC_KEY"] = "ca", "cert", "key"
-	for _, role := range backends {
-		cfg, err := Load(role, envFromMap(env))
-		if err != nil || len(cfg.Upstreams) != 0 || !cfg.Discovery.Dynamic || (role == RoleIdentity) != (cfg.Discovery.GRPCAddr != "") {
-			t.Fatalf("backend %s discovery: %v", role, err)
-		}
+	env := map[string]string{"ONES_DISCOVERY_MODE": "static", "ONES_DATABASE_URL": "postgres://localhost/test"}
+	cfg, err := Load(RoleProject, envFromMap(env))
+	if err != nil || cfg.Discovery.UsesRPC() || cfg.Upstreams[RoleIdentity] == nil {
+		t.Fatalf("static identity origin: %v", err)
 	}
 	env["ONES_DISCOVERY_MODE"] = "typo"
 	if _, err := Load(RoleProject, envFromMap(env)); err == nil {

@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-kratos/kratos/v3/log"
@@ -40,8 +42,17 @@ var label = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 // New owns one naming client per process. Nothing (including disk snapshots)
 // is shared between environments. Never return raw SDK errors containing credentials.
 func New(cfg conf.Config) (Discovery, func(), error) {
-	if !cfg.Discovery.Dynamic {
+	switch cfg.Discovery.Mode {
+	case conf.DiscoveryK8s:
+		if cfg.Role != conf.RoleIdentity {
+			return newKubernetes(os.Getenv("ONES_DISCOVERY_NAMESPACE"))
+		}
 		return Discovery{}, func() {}, nil
+	case "", conf.DiscoveryStatic:
+		return Discovery{}, func() {}, nil
+	case conf.DiscoveryDynamic:
+	default:
+		return Discovery{}, nil, errors.New("invalid discovery mode")
 	}
 	host, rawPort, err := net.SplitHostPort(os.Getenv("ONES_DISCOVERY_ADDR"))
 	port, parseErr := strconv.ParseUint(rawPort, 10, 16)
@@ -179,14 +190,19 @@ func (p *provider) Deregister(ctx context.Context, s *registry.ServiceInstance) 
 }
 
 func (l lookup) GetService(ctx context.Context, name string) ([]*registry.ServiceInstance, error) {
+	items, _, err := l.snapshot(ctx, name)
+	return items, err
+}
+
+func (l lookup) snapshot(ctx context.Context, name string) ([]*registry.ServiceInstance, uint64, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	s, err := l.client.GetService(vo.GetServiceParam{
 		ServiceName: key(name, l.scheme), GroupName: l.group, Clusters: []string{l.cluster},
 	})
 	if err != nil {
-		return nil, errors.New("discovery read failed")
+		return nil, 0, errors.New("discovery read failed")
 	}
 	items := make([]*registry.ServiceInstance, 0, len(s.Hosts))
 	for _, h := range s.Hosts {
@@ -200,14 +216,17 @@ func (l lookup) GetService(ctx context.Context, name string) ([]*registry.Servic
 			Endpoints: []string{l.scheme + "://" + netip.AddrPortFrom(ip, uint16(h.Port)).String()},
 		})
 	}
-	return items, nil
+	return items, s.LastRefTime, nil
 }
 
 type watcher struct {
 	lookup
 	name    string
 	ctx     context.Context
-	cancel  context.CancelFunc
+	lastRef uint64
+	backoff time.Duration
+	synced  bool
+	failed  atomic.Bool
 	sub     *vo.SubscribeParam
 	changed chan struct{}
 	stop    func() error
@@ -215,10 +234,11 @@ type watcher struct {
 
 func (l lookup) Watch(ctx context.Context, name string) (registry.Watcher, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	w := &watcher{lookup: l, name: name, ctx: ctx, cancel: cancel, changed: make(chan struct{}, 1)}
+	w := &watcher{lookup: l, name: name, ctx: ctx, changed: make(chan struct{}, 1)}
 	// A notification is only a wake-up. Reading the latest SDK snapshot
 	// avoids losing a rapid transition to zero or applying an old callback.
-	notify := func([]model.Instance, error) {
+	notify := func(_ []model.Instance, err error) {
+		w.failed.Store(err != nil)
 		select {
 		case w.changed <- struct{}{}:
 		default:
@@ -233,27 +253,50 @@ func (l lookup) Watch(ctx context.Context, name string) (registry.Watcher, error
 		_ = w.Stop()
 		return nil, errors.New("discovery subscription failed")
 	}
-	notify(nil, nil)
+	select {
+	case w.changed <- struct{}{}:
+	default:
+	}
 	return w, nil
 }
 
 func (w *watcher) Stop() error { return w.stop() }
 
 func (w *watcher) Next() ([]*registry.ServiceInstance, error) {
-	// Reconcile after reconnect even if no push was delivered. A failed
-	// read publishes an empty snapshot and leaves the subscription running.
-	select {
-	case <-w.ctx.Done():
-		return nil, w.ctx.Err()
-	case <-w.changed:
-	case <-time.After(3 * time.Second):
+	for {
+		// Poll healthy subscriptions every three seconds. After a failure the
+		// retry replaces that poll, and a fresh notification bypasses either wait.
+		delay := 3 * time.Second
+		if w.backoff > 0 {
+			half := w.backoff / 2
+			delay = half + rand.N(half)
+		}
+		select {
+		case <-w.ctx.Done():
+			return nil, w.ctx.Err()
+		case <-w.changed:
+		case <-time.After(delay):
+		}
+		if w.failed.Swap(false) || !w.client.ServerHealthy() {
+			return nil, w.retry(errors.New("discovery subscription unavailable"))
+		}
+		items, ref, err := w.snapshot(w.ctx, w.name)
+		if err != nil {
+			return nil, w.retry(err)
+		}
+		w.backoff = 0
+		// AsyncUpdateService refreshes LastRefTime even when hosts don't
+		// change. Re-reading the same cached entry must never extend its life.
+		if !w.synced || ref > w.lastRef {
+			w.synced = true
+			w.lastRef = ref
+			return items, nil
+		}
 	}
-	if !w.client.ServerHealthy() {
-		return nil, w.ctx.Err()
-	}
-	items, err := w.GetService(w.ctx, w.name)
-	if err != nil {
-		return nil, w.ctx.Err()
-	}
-	return items, nil
+}
+
+func (w *watcher) retry(err error) error {
+	// Cap the upper bound before sampling so retries stay jittered at the limit.
+	w.backoff = min(max(2*time.Second, 2*w.backoff), 15*time.Second)
+	return err
 }
