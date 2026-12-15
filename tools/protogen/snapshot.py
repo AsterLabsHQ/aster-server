@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -42,9 +41,6 @@ def sync(repo, sha):
     if not re.fullmatch("[0-9a-f]{40}", sha):
         raise ValueError("expected full reviewed commit SHA")
     old = verify()
-    env = dict(
-        os.environ, GOPRIVATE=MODULE, GONOPROXY=MODULE, GONOSUMDB=MODULE, GOWORK="off"
-    )
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         archive = root / "source.tar"
@@ -56,7 +52,7 @@ def sync(repo, sha):
             tar.extractall(root / "src", filter="data")
         output = root / "export"
         subprocess.run(
-            ["make", "export", f"OUT={output}"], cwd=root / "src", env=env, check=True
+            ["make", "export", f"OUT={output}"], cwd=root / "src", check=True
         )
         files = manifest(output)
         if not files or set(files) != set(old["files"]):

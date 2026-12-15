@@ -1,10 +1,11 @@
 # HTTP 与内部 RPC 契约
 
-领域 Proto 和 OpenAPI 补注由 aster-proto 维护。这里的 [快照清单](../../tools/protogen/snapshot.json)固定来源提交和每个输入的 SHA-256。公开检出直接使用已获准的导出，普通构建、生成和验证均不访问私有仓库。禁止手改快照。完整原始 wire 文件由维护仓将按受众拆分的服务合并生成。
+领域 Proto 和 OpenAPI 补注由公开的 [aster-proto](https://github.com/AsterLabsHQ/aster-proto) 维护。`common/` 定义共享协议，`business/` 和 `openapi/` 分别维护专用协议。维护仓导出时按原有的 35 个文件合并服务并校验完整描述符。本仓的[快照清单](../../tools/protogen/snapshot.json)固定来源提交和每个输入的 SHA-256。日常构建、生成和验证只使用本仓快照，无需另行检出契约仓或配置 GitHub 凭据。禁止手改快照。
 
-只有发布维护者更新输入时才需要读取获批提交。在本机获得有权限的检出，核准该版本允许公开的导出和对应摘要，再执行下列命令。脚本从指定 Git 对象导出到临时目录，忽略工作树中的其他文件，并拒绝覆盖已漂移的快照。新增文件或删除文件需单独审查布局。切回已知版本时传入原提交，连同服务端授权、基线与网关锁一起回滚。
+更新输入时，使用公开检出和审查过的完整提交。脚本从指定 Git 对象导出到临时目录，忽略工作树中的其他文件，并拒绝覆盖已漂移的快照。新增文件或删除文件需单独审查布局。切回已知版本时传入原提交，连同服务端授权、基线与网关锁一起回滚。
 
 ```bash
+git clone https://github.com/AsterLabsHQ/aster-proto.git "$REVIEWED_CHECKOUT"
 make sync-proto PROTO_REPO="$REVIEWED_CHECKOUT" PROTO_REV="$FULL_SHA"
 make proto check-proto
 go generate ./internal/server

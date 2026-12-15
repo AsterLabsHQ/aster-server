@@ -1,6 +1,6 @@
 {
   "module": "github.com/AsterLabsHQ/aster-proto",
-  "commit": "5a58ce0c9a53c9d403d9fb991564ea563a581a39",
+  "commit": "786ddb0102ff4e5691079e4a6227975e8e3b6e6e",
   "files": {
     "api/common/v1/models.proto": "94464c63d8a94bcdc049f7920bd25929b6d687d690ea3101e3eec6261c84aab1",
     "api/common/v1/options.proto": "8d4f776793657973f21d1fc9d74012c0b9fa62fdc42ac5dd120a0044be0bef29",
