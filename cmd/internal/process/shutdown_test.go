@@ -43,6 +43,32 @@ func TestShutdownPlan(t *testing.T) {
 	}
 }
 
+func TestRunAppTimeoutRetainsLoopFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		state := lifecycle.New(0)
+		defer state.Cancel()
+		ctx, terminate := context.WithCancel(t.Context())
+		defer terminate()
+		failure := errors.New("checkpoint failed")
+		release := make(chan struct{})
+		defer close(release)
+		opts := state.Options(time.Second, nil, nil)
+		// Keep Run in the bubble, before Kratos installs its OS signal handler.
+		// After Stop, one loop fails while another outlives the outer deadline.
+		app := kratos.New(append(opts, kratos.AfterStart(func(appCtx context.Context) error {
+			terminate()
+			<-appCtx.Done()
+			state.RecordLoopFailure(failure)
+			<-release
+			return appCtx.Err()
+		}))...)
+		_, err := runApp(ctx, app, state)
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, failure) || !state.DrainFailed() {
+			t.Fatalf("expected timeout and checkpoint failure, got %v, drain failed=%v", err, state.DrainFailed())
+		}
+	})
+}
+
 func TestCleanupReservesFlushAndSafety(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 
@@ -19,6 +18,16 @@ import (
 
 var ErrTenantAddressMode = errors.New("tenant address mode check failed")
 
+// Keep the tenant check identifiable without adding a second failure leaf
+// when startup is canceled during the lookup.
+type tenantAddressError struct{ cause error }
+
+func (e *tenantAddressError) Error() string {
+	return ErrTenantAddressMode.Error() + ": " + e.cause.Error()
+}
+func (e *tenantAddressError) Is(target error) bool { return target == ErrTenantAddressMode }
+func (e *tenantAddressError) Unwrap() error        { return e.cause }
+
 // NewApp starts workers only after all providers and the tenant check succeed.
 func NewApp(cfg conf.Config, httpServer *kratoshttp.Server, tenants identitybiz.TenantLookup, start worker.WorkflowRunner, logger *slog.Logger) (*kratos.App, func(), error) {
 	return newApp(context.Background(), cfg, httpServer, tenants, start, logger, nil)
@@ -27,7 +36,7 @@ func NewApp(cfg conf.Config, httpServer *kratoshttp.Server, tenants identitybiz.
 func newApp(startup context.Context, cfg conf.Config, httpServer *kratoshttp.Server, tenants identitybiz.TenantLookup, start worker.WorkflowRunner, logger *slog.Logger, options []kratos.Option) (*kratos.App, func(), error) {
 	if cfg.HTTP.TenantAddresses.Single() {
 		if _, err := tenants.SingleTenant(startup); err != nil {
-			return nil, nil, fmt.Errorf("%w: %w", ErrTenantAddressMode, err)
+			return nil, nil, &tenantAddressError{cause: err}
 		}
 	}
 	name := "ones-api"

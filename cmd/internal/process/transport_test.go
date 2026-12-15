@@ -14,6 +14,7 @@ import (
 	"github.com/go-kratos/kratos/v3"
 	"github.com/go-kratos/kratos/v3/registry"
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+	"google.golang.org/grpc"
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/server/lifecycle"
@@ -27,6 +28,56 @@ type probeTransport struct {
 func (probeTransport) Endpoint() (*url.URL, error)      { return url.Parse("http://127.0.0.1:8080") }
 func (s probeTransport) Start(context.Context) error    { return s.start() }
 func (s probeTransport) Stop(ctx context.Context) error { return s.stop(ctx) }
+
+func TestTransportStopBeforeServe(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		closed error
+	}{
+		{"gRPC", grpc.ErrServerStopped},
+		{"HTTP", http.ErrServerClosed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := lifecycle.New(0)
+			defer state.Cancel()
+			ctx, terminate := context.WithCancel(t.Context())
+			defer terminate()
+			stopped := make(chan struct{})
+			srv := probeTransport{
+				start: func() error { <-stopped; return tc.closed },
+				stop:  func(context.Context) error { close(stopped); return nil },
+			}
+			opts := state.Options(time.Second, nil, nil)
+			opts = append(opts, state.TrackServers(srv)...)
+			app := kratos.New(append(opts, kratos.AfterStart(func(context.Context) error {
+				terminate()
+				return nil
+			}))...)
+			if _, err := runApp(ctx, app, state); err != nil || state.DrainFailed() {
+				t.Fatalf("normal stop: drain failed=%v err=%v", state.DrainFailed(), err)
+			}
+		})
+	}
+}
+
+func TestDrainAloneDoesNotHideTransportFailure(t *testing.T) {
+	state := lifecycle.New(0)
+	defer state.Cancel()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	srv := probeTransport{
+		start: func() error {
+			state.Drain()
+			return grpc.ErrServerStopped
+		},
+		stop: func(context.Context) error { return nil },
+	}
+	opts := state.Options(time.Second, nil, nil)
+	app := kratos.New(append(opts, state.TrackServers(srv)...)...)
+	if _, err := runApp(ctx, app, state); !errors.Is(err, grpc.ErrServerStopped) {
+		t.Fatalf("unexpected gRPC failure lost: %v", err)
+	}
+}
 
 func TestReadyWithdrawnWhilePeerStops(t *testing.T) {
 	listener := serviceEnv(t)

@@ -111,6 +111,9 @@ func TestWorkerTimeoutRetainsKnownLoopFailure(t *testing.T) {
 	if err := server.Start(t.Context()); !errors.Is(err, failure) {
 		t.Fatalf("expected checkpoint failure from Start, got %v", err)
 	}
+	if err := state.LoopErrors(); !errors.Is(err, failure) {
+		t.Fatalf("checkpoint failure unavailable before Stop: %v", err)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	err = server.Stop(ctx)

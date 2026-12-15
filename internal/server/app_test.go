@@ -45,7 +45,7 @@ func TestBackendTenantCheckUsesStartupContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	cancel()
 	_, _, err = NewBackendApp(ctx, cfg, &BackendHTTPServer{Server: kratoshttp.NewServer()}, Config{TenantLookup: startupLookup{}}, slog.Default(), discovery.Discovery{}, state)
-	if !errors.Is(err, ErrTenantAddressMode) || !errors.Is(err, context.Canceled) {
+	if !errors.Is(err, ErrTenantAddressMode) || !errors.Is(err, context.Canceled) || !lifecycle.OnlyCanceled(err) {
 		t.Fatalf("tenant startup cancellation: %v", err)
 	}
 }
@@ -60,7 +60,7 @@ func TestAppChecksSingleTenantBeforeStartingWorkers(t *testing.T) {
 	cfg.HTTP.TenantAddresses = addresses
 	lookup := failingTenantLookup{err: errors.New("ambiguous tenant")}
 	app, release, err := NewApp(cfg, kratoshttp.NewServer(), lookup, nil, slog.Default())
-	if app != nil || release != nil || !errors.Is(err, lookup.err) || !errors.Is(err, ErrTenantAddressMode) {
+	if app != nil || release != nil || !errors.Is(err, lookup.err) || !errors.Is(err, ErrTenantAddressMode) || lifecycle.OnlyCanceled(err) {
 		t.Fatalf("expected a tenant check failure before starting workers: %v", err)
 	}
 }

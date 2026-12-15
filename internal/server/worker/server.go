@@ -44,7 +44,6 @@ type Server struct {
 	group      *jobrunner.Group
 	cancel     context.CancelFunc
 	cancelWork context.CancelFunc
-	loopErrors []error
 	failed     chan struct{}
 	done       chan struct{}
 	started    chan struct{}
@@ -129,7 +128,7 @@ func (s *Server) Start(ctx context.Context) error {
 	for i, run := range s.loops {
 		running.Go(func() {
 			err := run(admission, work)
-			if err == nil || onlyCanceled(err) {
+			if err == nil || lifecycle.OnlyCanceled(err) {
 				if admission.Err() != nil {
 					return
 				}
@@ -151,41 +150,18 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 }
 
-// errors.Is would also match a cancellation joined with a settlement failure.
-func onlyCanceled(err error) bool {
-	switch wrapped := err.(type) {
-	case interface{ Unwrap() error }:
-		return onlyCanceled(wrapped.Unwrap())
-	case interface{ Unwrap() []error }:
-		children := wrapped.Unwrap()
-		for _, child := range children {
-			if !onlyCanceled(child) {
-				return false
-			}
-		}
-		return len(children) != 0
-	default:
-		return err == context.Canceled
-	}
-}
-
 func (s *Server) recordFailure(ctx context.Context, index int, err error) {
 	failure := fmt.Errorf("worker loop %d stopped: %w", index, err)
-	s.mu.Lock()
-	s.loopErrors = append(s.loopErrors, failure)
-	if len(s.loopErrors) == 1 {
+	if s.state.RecordLoopFailure(failure) {
 		close(s.failed)
 	}
-	s.mu.Unlock()
 
 	attrs := append(telemetry.ErrorLogAttrs(err), slog.Int("loop_index", index))
 	slog.LogAttrs(ctx, slog.LevelError, "worker loop stopped", attrs...)
 }
 
 func (s *Server) drainError() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	err := errors.Join(s.loopErrors...)
+	err := s.state.LoopErrors()
 	if s.state.DrainFailed() {
 		return errors.Join(err, ErrDrainTimeout)
 	}

@@ -86,6 +86,46 @@ func TestServiceCommands(t *testing.T) {
 	}
 }
 
+func TestTerminationDuringBuildExitCode(t *testing.T) {
+	failure := errors.New("connection failed")
+	for _, tc := range []struct {
+		name         string
+		buildErr     error
+		timeoutFirst bool
+		want         int
+	}{
+		{"pure cancellation", fmt.Errorf("connect: %w", context.Canceled), false, 0},
+		{"mixed failure", errors.Join(failure, context.Canceled), false, 1},
+		{"deadline before termination", context.Canceled, true, 1},
+		{"late success after deadline", nil, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, terminate := context.WithCancelCause(t.Context())
+			defer terminate(nil)
+			if tc.timeoutFirst {
+				t.Setenv("ONES_DB_CONNECT_TIMEOUT", "50ms")
+			}
+			var built atomic.Bool
+			build := func(rt *Runtime) (*kratos.App, func(), error) {
+				if tc.timeoutFirst {
+					<-rt.Startup.Done()
+					if rt.Startup.Err() != context.DeadlineExceeded {
+						t.Errorf("expected startup timeout, got %v", rt.Startup.Err())
+					}
+				}
+				terminate(errors.New("SIGTERM"))
+				built.Store(true)
+				return nil, nil, tc.buildErr
+			}
+			spec := ServiceSpec{Serve: build, adminListener: serviceEnv(t)}
+			code := serviceExitCode(ctx, slog.New(slog.DiscardHandler), conf.RoleIdentity, spec, nil)
+			if !built.Load() || code != tc.want {
+				t.Fatalf("built=%v exit=%d, want %d", built.Load(), code, tc.want)
+			}
+		})
+	}
+}
+
 func TestTerminationDuringWorkerBuild(t *testing.T) {
 	listener := serviceEnv(t)
 	ctx, terminate := context.WithCancel(t.Context())

@@ -37,16 +37,18 @@ func (r testRegistrar) Deregister(ctx context.Context, _ *registry.ServiceInstan
 
 func TestServiceTerminationSignals(t *testing.T) {
 	const child = "ASTER_TEST_TERMINATION_CHILD"
+	const late = "SIGTERM after registration timeout"
+	const mixed = "SIGQUIT then SIGTERM during deregistration"
 	mode := os.Getenv(child)
 	if mode == "" {
-		for _, name := range []string{"SIGTERM during registration", "SIGQUIT then SIGTERM during deregistration"} {
+		for _, name := range []string{"SIGTERM during registration", late, mixed} {
 			t.Run(name, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 				defer cancel()
 				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestServiceTerminationSignals$")
 				cmd.Env = append(os.Environ(), child+"="+name)
 				if out, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("expected exit 0: %v\n%s", err, out)
+					t.Fatalf("termination check failed: %v\n%s", err, out)
 				}
 			})
 		}
@@ -70,10 +72,23 @@ func TestServiceTerminationSignals(t *testing.T) {
 		return self.Signal(sig)
 	}
 	var calls atomic.Int32
-	mixed := mode == "SIGQUIT then SIGTERM during deregistration"
+	var interrupted <-chan struct{}
 	r := testRegistrar{
 		register: func(ctx context.Context) error {
-			if mixed {
+			switch mode {
+			case mixed:
+				return nil
+			case late:
+				<-ctx.Done()
+				if ctx.Err() != context.DeadlineExceeded {
+					return fmt.Errorf("expected registration timeout: %w", ctx.Err())
+				}
+				if err := send(syscall.SIGTERM); err != nil {
+					return err
+				}
+				// The registrar deadline has already fired. Wait for the
+				// process to interrupt Kratos before reporting late success.
+				<-interrupted
 				return nil
 			}
 			if err := send(syscall.SIGTERM); err != nil {
@@ -84,6 +99,9 @@ func TestServiceTerminationSignals(t *testing.T) {
 		},
 		deregister: func(stop context.Context) error {
 			calls.Add(1)
+			if mode != mixed {
+				return nil
+			}
 			// Keep the first deregistration in progress until SIGTERM is
 			// delivered, even when signal dispatch lags behind self.Signal.
 			delivered, unsubscribe := signal.NotifyContext(ctx, syscall.SIGTERM)
@@ -101,24 +119,48 @@ func TestServiceTerminationSignals(t *testing.T) {
 	}
 	build := func(rt *Runtime) (*kratos.App, func(), error) {
 		opts := append(rt.Lifecycle.Options(time.Second, nil, nil), rt.Lifecycle.Registrar(r))
-		if mixed {
-			opts = append(opts, kratos.AfterStart(func(context.Context) error { return send(syscall.SIGQUIT) }))
+		switch mode {
+		case late:
+			opts = append(opts, kratos.RegistrarTimeout(10*time.Millisecond), kratos.BeforeStart(func(ctx context.Context) error {
+				interrupted = ctx.Done()
+				return nil
+			}))
+		case mixed:
+			go func() {
+				<-rt.Lifecycle.Started()
+				// Kratos installs its signal listener after AfterStart returns.
+				// Let Run reach eg.Wait before exercising both signals.
+				runtime.Gosched()
+				time.Sleep(10 * time.Millisecond)
+				if err := send(syscall.SIGQUIT); err != nil {
+					t.Errorf("send SIGQUIT: %v", err)
+					rt.Lifecycle.Cancel()
+				}
+			}()
 		}
 		return kratos.New(opts...), nil, nil
 	}
 	spec := ServiceSpec{Serve: build, adminListener: listener}
+	var code int
 	if runtime.GOOS == "windows" {
-		if err := runService(ctx, slog.Default(), conf.RoleIdentity, spec, nil); err != nil {
-			t.Fatal(err)
-		}
+		code = serviceExitCode(ctx, slog.Default(), conf.RoleIdentity, spec, nil)
 	} else {
 		os.Args = []string{"identity", "serve"}
-		if code := RunService(conf.RoleIdentity, spec); code != 0 {
-			t.Fatalf("exit %d", code)
-		}
+		code = RunService(conf.RoleIdentity, spec)
 	}
-	if mixed && calls.Load() != 1 || !mixed && calls.Load() != 0 {
-		t.Fatalf("deregister calls=%d", calls.Load())
+	want := 0
+	if mode == late {
+		want = 1
+	}
+	if code != want {
+		t.Fatalf("exit %d, want %d", code, want)
+	}
+	var wantCalls int32
+	if mode == late || mode == mixed {
+		wantCalls = 1
+	}
+	if calls.Load() != wantCalls {
+		t.Fatalf("deregister calls=%d, want %d", calls.Load(), wantCalls)
 	}
 }
 

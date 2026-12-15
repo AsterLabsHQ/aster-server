@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/go-kratos/kratos/v3"
 	"github.com/go-kratos/kratos/v3/registry"
@@ -49,7 +50,12 @@ func (r registrar) Register(ctx context.Context, instance *registry.ServiceInsta
 			return undo.Err()
 		}
 	}
-	if err := ctx.Err(); err != nil && r.state.ctx.Err() == nil {
+	if err := ctx.Err(); err != nil {
+		// Only an interruption that won the race with the registration
+		// deadline can hand compensation to afterStart.
+		if err == context.Canceled && context.Cause(ctx) == errInterruptStartup {
+			return nil
+		}
 		return errors.Join(err, r.state.undoRegistration())
 	}
 	return nil
@@ -62,7 +68,8 @@ type RegisteredServer interface {
 
 type trackedServer struct {
 	RegisteredServer
-	state *State
+	state    *State
+	stopping atomic.Bool
 }
 
 // Kratos v3 returns immediately on registration failure, before joining Start
@@ -74,7 +81,7 @@ func (s *State) TrackServers(servers ...RegisteredServer) []kratos.Option {
 		if h, ok := srv.(*kratoshttp.Server); ok {
 			h.Handler = s.trackHandler(h.Handler)
 		}
-		tracked[i] = trackedServer{srv, s}
+		tracked[i] = &trackedServer{RegisteredServer: srv, state: s}
 	}
 	return []kratos.Option{kratos.Server(tracked...), kratos.BeforeStart(func(context.Context) error {
 		s.exits = make(chan error, 2*len(servers))
@@ -101,22 +108,25 @@ func (s *State) trackHandler(next http.Handler) http.Handler {
 	})
 }
 
-func (s trackedServer) Start(ctx context.Context) (err error) {
+func (s *trackedServer) Start(ctx context.Context) (err error) {
 	defer func() { s.state.exits <- err }()
 	err = s.RegisteredServer.Start(ctx)
+	// App.Stop can reach this transport before Serve without canceling ctx.
+	if (err == grpc.ErrServerStopped || err == http.ErrServerClosed) && s.stopping.Load() {
+		return nil
+	}
 	if err != nil {
 		// An errgroup failure stops peer transports without BeforeStop.
 		s.state.Drain()
-		// Startup cancellation can trigger Stop before gRPC enters Serve.
-		// Keep all other listener failures even if Register returned first.
-		if ctx.Err() == context.Canceled && (err == context.Canceled || err == grpc.ErrServerStopped) {
+		if err == context.Canceled && ctx.Err() == context.Canceled {
 			return nil
 		}
 	}
 	return err
 }
 
-func (s trackedServer) Stop(ctx context.Context) (err error) {
+func (s *trackedServer) Stop(ctx context.Context) (err error) {
+	s.stopping.Store(true)
 	// Register may have already returned, bypassing Kratos's errgroup wait.
 	defer func() { s.state.exits <- err }()
 	s.state.Drain()

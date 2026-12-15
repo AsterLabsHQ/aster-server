@@ -125,7 +125,7 @@ func runApp(ctx context.Context, app *kratos.App, state *lifecycle.State) (shutd
 		default:
 			state.Cancel()
 			state.FailDrain()
-			return plan, errors.Join(stopErr, join.Err())
+			return plan, errors.Join(stopErr, join.Err(), state.LoopErrors())
 		}
 	}
 	state.Cancel()

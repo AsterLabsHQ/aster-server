@@ -33,6 +33,7 @@ type State struct {
 	draining         bool
 	pause            func()
 	check            func(context.Context) error
+	loopErrors       []error
 	failed           atomic.Bool
 }
 
@@ -140,3 +141,38 @@ func (s *State) Drain() <-chan struct{} {
 // even when another server error wins Kratos's errgroup race.
 func (s *State) FailDrain()        { s.failed.Store(true) }
 func (s *State) DrainFailed() bool { return s.failed.Load() }
+
+// RecordLoopFailure publishes a failure before worker Stop can finish and
+// reports whether the worker should signal the first failure to Start.
+func (s *State) RecordLoopFailure(err error) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loopErrors = append(s.loopErrors, err)
+	return len(s.loopErrors) == 1
+}
+
+// LoopErrors also serves the outer deadline when Stop is still waiting.
+func (s *State) LoopErrors() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return errors.Join(s.loopErrors...)
+}
+
+// OnlyCanceled requires every leaf to be a cancellation. errors.Is would
+// also match a cancellation joined with a real failure.
+func OnlyCanceled(err error) bool {
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() error }:
+		return OnlyCanceled(wrapped.Unwrap())
+	case interface{ Unwrap() []error }:
+		children := wrapped.Unwrap()
+		for _, child := range children {
+			if !OnlyCanceled(child) {
+				return false
+			}
+		}
+		return len(children) != 0
+	default:
+		return err == context.Canceled
+	}
+}

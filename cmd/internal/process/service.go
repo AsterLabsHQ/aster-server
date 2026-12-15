@@ -29,7 +29,11 @@ func RunService(role conf.Role, spec ServiceSpec) int {
 	log.SetDefault(logger)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
 	defer stop()
-	if err := runService(ctx, logger, role, spec, os.Args[1:]); err != nil {
+	return serviceExitCode(ctx, logger, role, spec, os.Args[1:])
+}
+
+func serviceExitCode(ctx context.Context, logger *slog.Logger, role conf.Role, spec ServiceSpec, args []string) int {
+	if err := runService(ctx, logger, role, spec, args); err != nil {
 		logHTTPFailure(logger, role, "service command failed", err)
 		return 1
 	}
@@ -129,14 +133,17 @@ func runService(ctx context.Context, logger *slog.Logger, role conf.Role, spec S
 	if ctx.Err() != nil {
 		// No listener was advertised. Pause admission without waiting for propagation.
 		state.Drain()
-		if err == nil || errors.Is(err, context.Canceled) {
-			return nil
-		}
+	}
+	if err == nil {
+		err = startup.Err()
 	}
 	if err != nil {
-		return err
-	}
-	if err := startup.Err(); err != nil {
+		// A signal can arrive after the startup deadline, or while Wire is
+		// unwinding another failure. Only the signal's own cancellation is clean.
+		if ctx.Err() == context.Canceled && startup.Err() == context.Canceled &&
+			context.Cause(startup) == context.Cause(ctx) && lifecycle.OnlyCanceled(err) {
+			return nil
+		}
 		return err
 	}
 	cancel()
