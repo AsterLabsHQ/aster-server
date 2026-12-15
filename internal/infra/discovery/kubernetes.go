@@ -92,6 +92,7 @@ type sliceListWatch struct {
 	// A successful LIST does not mean WATCH has recovered. A successful
 	// handshake alone does not mean the stream is delivering events either.
 	listFailure, watchFailure, streamFailure atomic.Int32
+	listed                                   atomic.Bool
 }
 
 func (*sliceListWatch) IsWatchListSemanticsUnSupported() bool { return true }
@@ -124,6 +125,9 @@ func (lw *sliceListWatch) report(ctx context.Context, last *atomic.Int32, err er
 func (lw *sliceListWatch) ListWithContext(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
 	items, err := lw.ListWatch.ListWithContext(ctx, opts)
 	lw.report(ctx, &lw.listFailure, err)
+	if err == nil {
+		lw.listed.Store(true)
+	}
 	return items, err
 }
 
@@ -191,6 +195,11 @@ func (s sliceSource) Watch(ctx context.Context, name string) (registry.Watcher, 
 			store := &sliceStore{ctx: cycle, namespace: s.namespace, updates: w.updates}
 			cache.NewReflector(lw, &discoveryv1.EndpointSlice{}, store, 0).RunWithContext(cycle)
 			stop()
+			// client-go waits out throttling (Retry-After) inside one LIST, so a
+			// cycle can end before any failure reaches report.
+			if ctx.Err() == nil && !lw.listed.Load() && lw.listFailure.Load() == 0 {
+				log.Warn("EndpointSlice watch failed", "service", name, "reason", "no_list")
+			}
 		}
 	}()
 	return w, nil

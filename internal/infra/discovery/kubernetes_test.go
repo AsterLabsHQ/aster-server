@@ -32,11 +32,41 @@ import (
 	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
-func captureSliceWarnings(t *testing.T) *bytes.Buffer {
+// Timer callbacks log from their own goroutines, so guard the buffer.
+type warningBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *warningBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *warningBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *warningBuffer) Len() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Len()
+}
+
+func (b *warningBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
+func captureSliceWarnings(t *testing.T) *warningBuffer {
 	logtest.PreserveDefault(t)
-	var logs bytes.Buffer
-	log.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
-	return &logs
+	logs := &warningBuffer{}
+	log.SetDefault(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	return logs
 }
 
 func TestKubernetesListWatchScope(t *testing.T) {
@@ -581,4 +611,44 @@ func TestKubernetesScope(t *testing.T) {
 	if e, ok := err.(interface{ StartupHint() string }); !ok || !strings.Contains(e.StartupHint(), "in-cluster configuration is required") {
 		t.Fatalf("missing in-cluster hint: %v", err)
 	}
+}
+
+func TestKubernetesThrottledCycleWarns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSliceWarnings(t)
+		src := (&fakeSlices{}).source(t)
+		// client-go waits out Retry-After inside one LIST until the cycle ends.
+		src.listWatch.ListWithContextFunc = func(ctx context.Context, _ metav1.ListOptions) (runtime.Object, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		_, stop, err := Watch(src, "aster.identity", "grpcs", openAddress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Five minutes crosses exactly one 3–4 minute rotation boundary. The
+		// cycle cancelled by stop stays silent.
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		stop()
+		checkSliceWarning(t, strings.TrimSpace(logs.String()), `"reason":"no_list"`)
+	})
+}
+
+func TestSnapshotExpiryWarns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSliceWarnings(t)
+		p := &Pool[string]{name: "aster.identity", open: openAddress}
+		defer p.close()
+		p.update([]*registry.ServiceInstance{{Name: "aster.identity", Endpoints: []string{"grpcs://10.0.0.1:9101"}}}, "aster.identity", "grpcs", true)
+		checkPool(t, p, "10.0.0.1:9101")
+		time.Sleep(snapshotLifetime - time.Second)
+		checkPool(t, p, "10.0.0.1:9101")
+		if logs.Len() != 0 {
+			t.Fatalf("warned before expiry: %s", logs)
+		}
+		time.Sleep(time.Second)
+		checkPool(t, p)
+		checkSliceWarning(t, strings.TrimSpace(logs.String()), `"msg":"discovery snapshot expired"`)
+	})
 }

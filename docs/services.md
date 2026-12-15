@@ -132,9 +132,9 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 调用方在后台维护连接池，每次 RPC 轮询一次，不在另一副本重放失败请求。摘除地址后立即停止新调用，等在途请求结束再关闭连接。
 
 - 首次同步前或快照确认没有可用地址时，立即停发，依赖身份 RPC 的请求返回 502。
-- 仅当原请求未取消且未到截止时间，RPC 返回的 `Unavailable` 又不带 `identity.aster` 域的 `ErrorInfo` 时，才判为传输失败。`DeadlineExceeded` 一律不触发隔离。
-- 发现服务断连时保留上次快照。传输失败的地址隔离 30 秒。若只剩一个可用目标，保留该目标，本次请求仍返回错误。隔离到期后仅在快照仍有效且地址仍在时恢复。完整同步会清除全部隔离标记。地址从所有切片消失后再就绪，也可立即恢复。
-- 距最近一次成功完整同步满 10 分钟后停发。增量更新不能续期，须重新完整同步到可用地址后才恢复。运行中不切换发现模式。
+- 仅当本次 3 秒调用和原请求都未取消、未到截止时间，RPC 返回的 `Unavailable` 又不带 `identity.aster` 域的 `ErrorInfo` 时，才判为传输失败。`DeadlineExceeded` 一律不触发隔离。
+- 发现服务断连时保留上次快照。传输失败的地址隔离 30 秒。若只剩一个可用目标，保留该目标，本次请求仍返回错误。增量更新摘除最后一个健康副本时，快照内被隔离的地址立即恢复，不会因隔离而停发。隔离到期后仅在快照仍有效且地址仍在时恢复。完整同步会清除全部隔离标记。地址从所有切片消失后再就绪，也可立即恢复。
+- 距最近一次成功完整同步满 10 分钟后停发，并记录 `discovery snapshot expired` 告警。增量更新不能续期，须重新完整同步到可用地址后才恢复。运行中不切换发现模式。
 
 ### Kubernetes 发现
 
@@ -146,6 +146,8 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 4. 在身份服务容器的 `readinessProbe.exec` 中调用 `identity probe ready`，使 EndpointSlice 的 `ready` 条件反映业务监听和排空状态。使用[本仓镜像](../deploy/docker/backend.Dockerfile)并指定 `ASTER_COMMAND=identity` 时，二进制安装为 `ones`，对应的 `command` 为 `["/usr/local/bin/ones", "probe", "ready"]`。
 
 调用方合并各切片的 IPv4 和 IPv6 地址，按地址与端口去重，直接拨号到 Pod。只接收 `ready` 明确为真且 `terminating` 未设置或为假的端点。
+
+LIST、WATCH 建流和流内错误记录为 `EndpointSlice watch failed` 告警，只带 HTTP 状态码或原因：`unknown`、`watch_closed`（流自行关闭且没有事件）、`no_list`（整个轮换周期没有一次成功的 LIST，例如被限流后一直等待 `Retry-After`）。同类故障在每个 3–4 分钟的轮换周期内最多记录一次。
 
 ### Nacos 发现
 

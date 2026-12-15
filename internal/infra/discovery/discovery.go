@@ -35,6 +35,7 @@ type Discovery struct {
 // Pool owns a single subscription and one reusable client per endpoint.
 // Removing an endpoint immediately stops new calls. Its last caller closes it.
 type Pool[T any] struct {
+	name    string
 	mu      sync.Mutex
 	next    int
 	live    []*target[T]
@@ -65,7 +66,7 @@ func Watch[T any](d Source, name, scheme string, open func(*url.URL) (T, func(),
 		cancel()
 		return nil, nil, err
 	}
-	p := &Pool[T]{open: open}
+	p := &Pool[T]{name: name, open: open}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -206,6 +207,9 @@ func (p *Pool[T]) expire() {
 	defer p.mu.Unlock()
 	// A newer snapshot may have won the lock while this timer was firing.
 	if !time.Now().Before(p.expires) {
+		// Providers can fail without returning an error, for example a Nacos
+		// cache that stops refreshing on a healthy connection.
+		log.Warn("discovery snapshot expired", "service", p.name)
 		p.clear()
 	}
 }
