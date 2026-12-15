@@ -10,6 +10,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	planningpb "github.com/AsterLabsHQ/aster-proto/business/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
@@ -18,7 +19,7 @@ import (
 // MyWorkTimeRoute returns the personal work-time overview HTTP route declaration and handler.
 func (h *Handler) MyWorkTimeRoute() Route {
 	return Route{
-		Entry:   routeauth.HTTPEntry{Method: routeauth.ListMyWorkTimeMethod, Path: routeauth.ListMyWorkTimePath, Credentials: authz.MemberCredentials},
+		Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationWorkTimeAPIListMyWorkTime), Credentials: authz.MemberCredentials},
 		Handler: h.myWorkTime,
 	}
 }
@@ -28,23 +29,23 @@ func (h *Handler) MyWorkTimeRoute() Route {
 func (h *Handler) WorkTimeEntryRoutes() []Route {
 	return []Route{
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.ListWorkTimeEntriesMethod, Path: routeauth.ListWorkTimeEntriesPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationWorkTimeAPIListWorkTimeEntries), Credentials: authz.MemberCredentials},
 			Handler: h.listWorkTimeEntries,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.WorkTimeSummaryMethod, Path: routeauth.WorkTimeSummaryPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationBusinessPlansAPIWorkTimeSummary), Credentials: authz.MemberCredentials},
 			Handler: h.workTimeSummary,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.CreateWorkTimeEntryMethod, Path: routeauth.CreateWorkTimeEntryPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationWorkTimeAPICreateWorkTimeEntry), Credentials: authz.MemberCredentials},
 			Handler: h.createWorkTimeEntry,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.UpdateWorkTimeEntryMethod, Path: routeauth.UpdateWorkTimeEntryPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationWorkTimeAPIUpdateWorkTimeEntry), Credentials: authz.MemberCredentials},
 			Handler: h.updateWorkTimeEntry,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.VoidWorkTimeEntryMethod, Path: routeauth.VoidWorkTimeEntryPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationWorkTimeAPIVoidWorkTimeEntry), Credentials: authz.MemberCredentials},
 			Handler: h.voidWorkTimeEntry,
 		},
 	}

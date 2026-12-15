@@ -6,8 +6,7 @@ import "github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 // ApplicationScopes holds alternative sets of required scopes. A non-empty outer
 // slice containing an empty set accepts an installation token without scope restrictions.
 type HTTPEntry struct {
-	Method            string
-	Path              string
+	Binding
 	Credentials       authz.CredentialSet
 	ApplicationScopes [][]string
 }

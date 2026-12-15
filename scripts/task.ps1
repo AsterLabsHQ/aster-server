@@ -779,6 +779,9 @@ switch ($Task) {
                 $apiTests = @(
                     'TestOpenAPIMatchesRegisteredRoutes',
                     'TestProtoHTTPInventory',
+                    'TestProtoHTTPTypes',
+                    'TestProtoHTTPLiteralPrecedence',
+                    'TestProtoRegistry',
                     'TestProtoHTTPAuthenticationBeforeBody',
                     'TestProtoHTTPCommentRoundTrip',
                     'TestBackendRoutePartition',
@@ -803,7 +806,7 @@ switch ($Task) {
                 )
 
                 Write-Output 'Running OpenAPI YAML and semantic contract tests...'
-                Invoke-GoTestJson @('./api') @('-run', '^TestOpenAPIContract$') $true @('github.com/AsterLabsHQ/aster-server/api/TestOpenAPIContract') @()
+                Invoke-GoTestJson @('./api') @('-run', '^TestOpenAPI(Contract|Baseline)$') $true @('github.com/AsterLabsHQ/aster-server/api/TestOpenAPIContract', 'github.com/AsterLabsHQ/aster-server/api/TestOpenAPIBaseline') @()
                 Write-Output 'Running typed request, response and serialization contract tests...'
                 $transportTests = @(
                     'TestComponentProjections',
@@ -847,6 +850,9 @@ switch ($Task) {
             }
             $reqArch = @(
                 'github.com/AsterLabsHQ/aster-server/tools/archguard/TestArchitecture',
+                'github.com/AsterLabsHQ/aster-server/tools/archguard/TestGatewayDependencies',
+                'github.com/AsterLabsHQ/aster-server/tools/archguard/TestProtoDependencies',
+                'github.com/AsterLabsHQ/aster-server/tools/archguard/TestProtoGuardRejectsLocalGeneration',
                 'github.com/AsterLabsHQ/aster-server/tools/archguard/TestServiceBoundaries',
                 'github.com/AsterLabsHQ/aster-server/tools/archguard/TestServerEntryPointLayout',
                 'github.com/AsterLabsHQ/aster-server/tools/archguard/TestPackageGuardRejectsInvalidImports',

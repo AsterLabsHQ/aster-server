@@ -63,10 +63,10 @@ func (svc service) definitionHandler() *definitionapi.Handler {
 	})
 }
 
-func (svc service) bindDefinition(method, path string, credentials authz.CredentialSet,
+func (svc service) bindDefinition(binding routeauth.Binding, credentials authz.CredentialSet,
 	handle func(kratoshttp.Context, definitionbiz.Actor) error, scopes ...[]string,
 ) authorizationHTTPBinding {
-	entry := routeauth.HTTPEntry{Method: method, Path: path, Credentials: credentials, ApplicationScopes: scopes}
+	entry := routeauth.HTTPEntry{Binding: binding, Credentials: credentials, ApplicationScopes: scopes}
 	return authorizationHTTPBinding{
 		owner: conf.RoleProject,
 		entry: entry,

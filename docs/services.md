@@ -4,8 +4,8 @@
 
 | 二进制 | 默认监听 | 职责 |
 | --- | --- | --- |
-| [business-gateway](../cmd/business-gateway) | 127.0.0.1:8080 | 浏览器、账号中心、成员令牌和接口文档 |
-| [openapi-gateway](../cmd/openapi-gateway) | 127.0.0.1:8081 | 应用凭据交换和已授权的安装调用 |
+| `business-gateway` | 127.0.0.1:8080 | 浏览器、账号中心、成员令牌和接口文档 |
+| `openapi-gateway` | 127.0.0.1:8081 | 应用凭据交换和已授权的安装调用 |
 | [identity](../cmd/identity) | 127.0.0.1:8101 | 租户、账号、会话、Agent、应用、订阅、OAuth、身份查询和接口文档 |
 | [project](../cmd/project) | 127.0.0.1:8102 | 空间、项目、定义、模板、自动化规则和通知 |
 | [workitem](../cmd/workitem) | 127.0.0.1:8103 | 工作项与查询、附件、评审、跨空间同步规则、导入导出 |
@@ -17,7 +17,7 @@
 使用 PostgreSQL 17。先按[数据库初始化说明](../README.md#database-initialization)迁移并授权运行角色。按[配置样例](../configs/server.env.example)准备 `.env.local`，填写运行角色的 `ONES_DATABASE_URL`。单租户模式要求恰好一个组织，空库先用 `bin/ones create-tenant` 创建，详见[运行说明](../README.md)。在仓库根目录运行以下 Bash 命令，按 Ctrl+C 结束本次启动的所有进程。
 
 ```bash
-make build-services
+make build-services fetch-gateways
 set -a
 . ./.env.local
 set +a
@@ -48,7 +48,7 @@ set +a
 
 ## 服务调用与配置
 
-每个入口都由本目录的 `wire.go` 和生成的 `wire_gen.go` 组装，例如[项目服务](../cmd/project/wire.go)、[业务网关](../cmd/business-gateway/wire.go)和[开放网关](../cmd/openapi-gateway/wire.go)。网关无需数据库、对象存储、消息代理或签名密钥。五个服务分别使用连接池，共用已迁移的 PostgreSQL，规划连接预算时计入每个实例的 `ONES_DB_MAX_OPEN_CONNS` 和后台任务。
+每个入口都由本目录的 `wire.go` 和生成的 `wire_gen.go` 组装，例如[项目服务](../cmd/project/wire.go)。两个网关由 [aster-gateway](https://github.com/AsterLabsHQ/aster-gateway) 的独立 kratos 模块维护。网关无需数据库、对象存储、消息代理或签名密钥。五个服务分别使用连接池，共用已迁移的 PostgreSQL，规划连接预算时计入每个实例的 `ONES_DB_MAX_OPEN_CONNS` 和后台任务。
 
 项目、工作项、计划、洞察服务先解析租户 Host，再携带选中的会话或 Bearer 调用身份服务。每次请求重新认证，身份服务不可用时拒绝执行。安装令牌摘要由原凭据重建，资源域仍校验实时授权。账号对节假日的写权限在计划事务内验证。涉及[同步跨域写入](arch/command-consistency.md)的用例继续在本地事务内调用领域协作者，保留审计和发件箱原子性。
 
@@ -60,7 +60,7 @@ set +a
 
 `ONES_DISCOVERY_MODE` 默认是 `static`。上面的本机脚本使用各服务的静态 HTTP 源站，身份校验仍走 `GET /open/v1/me`。此模式不开 gRPC 端口。旧版 `ones serve`、迁移和 worker 忽略拆分服务的发现配置。
 
-设为 `dynamic` 时，七个进程只使用一个注册中心，完全忽略 `ONES_*_URL` 中的服务源站。两侧网关先按原有契约验证并选择归属，再从后台订阅维护的本地列表轮询可用 HTTP 实例。网关不注册自身。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](../api/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。内部传输要求双向 TLS。注册中心只负责实例信息，不接收业务请求。
+设为 `dynamic` 时，七个进程只使用一个注册中心，完全忽略 `ONES_*_URL` 中的服务源站。两侧网关先按原有契约验证并选择归属，再从后台订阅维护的本地列表轮询可用 HTTP 实例。网关不注册自身。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。内部传输要求双向 TLS。注册中心只负责实例信息，不接收业务请求。
 
 | 进程 | 注册的服务名 | 对外提供的内网协议 | 订阅 |
 | --- | --- | --- | --- |
@@ -74,7 +74,7 @@ set +a
 在本仓根目录执行 `docker compose up -d --build` 即可启动[完整后端](compose.md)，自动准备注册中心、凭据和证书。若已有私有注册中心，也可以在本仓使用以下命令。先按本机启动说明导出数据库、Host 和可信代理配置。用私有环境文件提供 `ONES_DISCOVERY_ADDR`（主机和端口）、`ONES_DISCOVERY_NAMESPACE`（专用命名空间 ID）、`ONES_DISCOVERY_USERNAME` 和 `ONES_DISCOVERY_PASSWORD`。可选的 `ONES_DISCOVERY_GROUP` 和 `ONES_DISCOVERY_CLUSTER` 在所有进程中须一致。详见[配置样例](../configs/server.env.example)。
 
 ```bash
-make build-services
+make build-services fetch-gateways
 export ONES_DISCOVERY_MODE=dynamic
 # 在不同终端启动，证书目录由部署环境提供
 ONES_RPC_CA=/run/aster/ca.pem ONES_RPC_CERT=/run/aster/identity.pem \
@@ -94,9 +94,9 @@ env -u ONES_DATABASE_URL bin/openapi-gateway
 
 ## 生成与检查
 
-五个领域都在 `api/<domain>/v1` 定义 RPC、请求、响应及 HTTP 绑定。[生成流程与适配范围](arch/proto-contracts.md)说明如何安装工具、运行 `make proto check-proto` 并核对 OpenAPI。原有 `ones serve` 和独立服务共用生成的 HTTP 处理函数及同一套授权策略。仅动态发现使用的 [Identity.Authenticate](../api/identity/v1/identity.proto) 注册内部 gRPC 服务。仅构建或运行时无需 protoc 和 Python。
+五个领域直接导入锁定的 aster-proto Go 模块。[契约导入与检查](arch/proto-contracts.md)说明如何运行 `make check-proto` 并用 `make check-openapi` 复验同版投影。原有 `ones serve` 和独立服务共用生成的 HTTP 处理函数及同一套授权策略。仅动态发现使用的 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto) 注册内部 gRPC 服务。
 
-`make wire` 重新生成 `cmd/...` 内全部注入器，覆盖上述七个入口、原 [server](../cmd/server/wire.go)、[archmap](../cmd/archmap/wire.go)、[permission-docs](../cmd/permission-docs/wire.go) 和 CLI 共用库。运行 `make check-wire` 验证生成结果。修改路由归属或权限后运行 `go generate ./internal/server` 同步生成[权限目录](../api/permissions.md)和[网关路由表](../internal/server/gateway/routes_gen.go)。`make check-contracts` 会逐项核对路由归属、凭据边界及生成文件。提交时保留生成文件。
+`make wire` 重新生成 `cmd/...` 内全部注入器，覆盖上述五个领域入口、原 [server](../cmd/server/wire.go)、[archmap](../cmd/archmap/wire.go)、[permission-docs](../cmd/permission-docs/wire.go) 和 CLI 共用库。运行 `make check-wire` 验证生成结果。修改路由归属或权限后运行 `go generate ./internal/server` 同步生成[权限目录](../api/permissions.md)，另按下文更新网关路由。`make check-contracts` 会逐项核对路由归属、凭据边界及生成文件。提交时保留生成文件。
 
 ## 验证
 
@@ -112,3 +112,23 @@ go test -race -mod=readonly ./internal/infra/discovery ./internal/conf ./interna
 ```
 
 预期依次为 200、401（缺少 Basic 凭据）、404、404。使用安装密钥成功换取令牌后，可在同一 Host 上通过开放网关请求 `GET /open/v1/me` 核验安装身份。
+
+## 网关版本更新
+
+两个网关以 Kratos v2.9.1 运行官方 Gateway 代理，五个服务保留 Kratos v3。主仓只生成授权投影。服务与网关各自在单独的 Go 模块校验依赖和 Wire，避免同一进程加载两套错误描述符。
+
+- [网关锁](../deploy/docker/gateway.lock)依次记录公开完整提交与归档 SHA-256。[获取脚本](../deploy/docker/gateway-source.sh)校验下载内容、契约版本、网关清单和[本地授权摘要](../api/gateway.sha256)。构建只依赖公开归档与模块。来源无法访问或校验失败时停止，不能回退到浮动分支。请保持已引用的提交长期可访问。
+- `make build-services` 生成本仓 CLI 及五个服务。`make fetch-gateways` 和 `make check-gateways` 分别在临时目录构建独立模块和运行其门禁。需 POSIX shell、tar、sha256sum、curl 或 wget。Compose 使用相同脚本和[单独的 Dockerfile](../deploy/docker/gateway.Dockerfile)，本机无需安装这些工具。
+- 维护者先更新契约版本与授权策略。在授权变更时先将 `go run ./cmd/permission-docs -gateway-out "$TMP/routes_gen.go" -out "$TMP/permissions.md"` 输出到新建的私有临时目录，核对每条新增、移除及阴影路由。用获批内容的 SHA-256 更新 api/gateway.sha256，运行 `make check-contracts`。网关仓用 kratos/tools/sync.sh 导入获批的公开授权提交，校验再提交。不要把私仓工作树、配置或密钥打入公开归档。
+- 选择公开网关提交后按以下步骤更新。先对照已审查的 Git 树核对解压内容，再写锁。回滚时以原提交重新锁定或整体恢复上一个兼容变更，包含授权摘要、策略和对应契约版本。重新构建并验证两个探针。
+
+```sh
+archive=$(mktemp)
+curl -fsSL "https://codeload.github.com/AsterLabsHQ/aster-gateway/tar.gz/$PUBLIC_SHA" -o "$archive"
+tar -tzf "$archive"
+# 核对归档内容后执行
+printf '%s %s\n' "$PUBLIC_SHA" "$(sha256sum "$archive" | cut -d ' ' -f1)" > deploy/docker/gateway.lock
+rm "$archive"
+make check-proto check-contracts check-gateways
+docker compose up -d --build business-gateway openapi-gateway
+```

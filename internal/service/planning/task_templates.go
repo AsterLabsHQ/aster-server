@@ -7,6 +7,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	sharedplanningpb "github.com/AsterLabsHQ/aster-proto/common/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
@@ -22,8 +23,7 @@ func (h *Handler) TaskTemplateRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.ListTaskTemplatesMethod,
-				Path:              routeauth.ListTaskTemplatesPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationPlansAPIListTaskTemplates),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -31,8 +31,7 @@ func (h *Handler) TaskTemplateRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.ApplyTaskTemplateMethod,
-				Path:              routeauth.ApplyTaskTemplatePath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationPlansAPIApplyTaskTemplate),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsWrite},
 			},
@@ -40,8 +39,7 @@ func (h *Handler) TaskTemplateRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.PreviewTaskTemplateScheduleMethod,
-				Path:              routeauth.PreviewTaskTemplateSchedulePath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationSchedulingAPIPreviewTaskTemplateSchedule),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsWrite},
 			},

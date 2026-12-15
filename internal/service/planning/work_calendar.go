@@ -7,6 +7,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	planningpb "github.com/AsterLabsHQ/aster-proto/business/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
@@ -17,15 +18,15 @@ import (
 func (h *Handler) WorkCalendarRoutes() []Route {
 	return []Route{
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.GetTenantWorkCalendarMethod, Path: routeauth.GetTenantWorkCalendarPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPIGetTenantWorkCalendar), Credentials: authz.MemberCredentials},
 			Handler: h.tenantWorkCalendar,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.UpdateTenantWorkCalendarMethod, Path: routeauth.UpdateTenantWorkCalendarPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPIUpdateTenantWorkCalendar), Credentials: authz.MemberCredentials},
 			Handler: h.updateTenantWorkCalendar,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.PreviewTenantWorkCalendarMethod, Path: routeauth.PreviewTenantWorkCalendarPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPIPreviewTenantWorkCalendar), Credentials: authz.MemberCredentials},
 			Handler: h.previewTenantWorkCalendar,
 		},
 	}

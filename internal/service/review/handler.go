@@ -7,6 +7,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	workitempb "github.com/AsterLabsHQ/aster-proto/business/workitem/v1"
+	sharedworkitempb "github.com/AsterLabsHQ/aster-proto/common/workitem/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	reviewbiz "github.com/AsterLabsHQ/aster-server/internal/biz/review"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
@@ -58,23 +60,19 @@ func (h *Handler) Routes(workItemsRead []string) []Route {
 	}
 	return []Route{
 		wrap(routeauth.HTTPEntry{
-			Method:      routeauth.TrimRecordReviewElementMethod,
-			Path:        routeauth.TrimRecordReviewElementPath,
+			Binding:     routeauth.HTTP(workitempb.OperationBusinessWorkflowAPITrimRecordReviewElement),
 			Credentials: authz.MemberCredentials,
 		}, h.trimRecordReviewElement),
 		wrap(routeauth.HTTPEntry{
-			Method:      routeauth.AddRecordReviewElementMethod,
-			Path:        routeauth.AddRecordReviewElementPath,
+			Binding:     routeauth.HTTP(workitempb.OperationBusinessWorkflowAPIAddRecordReviewElement),
 			Credentials: authz.MemberCredentials,
 		}, h.addRecordReviewElement),
 		wrap(routeauth.HTTPEntry{
-			Method:      routeauth.RaiseRecordReviewIssueMethod,
-			Path:        routeauth.RaiseRecordReviewIssuePath,
+			Binding:     routeauth.HTTP(workitempb.OperationBusinessWorkflowAPIRaiseRecordReviewIssue),
 			Credentials: authz.MemberCredentials,
 		}, h.raiseRecordReviewIssue),
 		wrap(routeauth.HTTPEntry{
-			Method:            routeauth.ListRecordReviewIssuesMethod,
-			Path:              routeauth.ListRecordReviewIssuesPath,
+			Binding:           routeauth.HTTP(sharedworkitempb.OperationWorkflowAPIListRecordReviewIssues),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{workItemsRead},
 		}, h.listRecordReviewIssues),

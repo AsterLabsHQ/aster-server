@@ -329,7 +329,7 @@ services:
 
   business-gateway:
     <<: *gateway
-    build: {<<: *backend-build, args: {ASTER_COMMAND: business-gateway}}
+    build: {<<: *backend-build, dockerfile: deploy/docker/gateway.Dockerfile, args: {ASTER_COMMAND: business-gateway}}
     environment:
       <<: *discovery
       ONES_BUSINESS_GATEWAY_ADDR: 0.0.0.0:8080
@@ -343,7 +343,7 @@ services:
 
   openapi-gateway:
     <<: *gateway
-    build: {<<: *backend-build, args: {ASTER_COMMAND: openapi-gateway}}
+    build: {<<: *backend-build, dockerfile: deploy/docker/gateway.Dockerfile, args: {ASTER_COMMAND: openapi-gateway}}
     environment:
       <<: *discovery
       ONES_OPENAPI_GATEWAY_ADDR: 0.0.0.0:8081

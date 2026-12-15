@@ -1,0 +1,5 @@
+**
+!deploy/docker/gateway.lock
+!deploy/docker/gateway-source.sh
+!api/gateway.sha256
+!tools/protogen/revision

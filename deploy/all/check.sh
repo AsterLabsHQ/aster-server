@@ -2,9 +2,9 @@
 # Offline checks only. Do not create resources or render any generated keys.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-for f in deploy/all/*.sh deploy/media/launcher/*.sh scripts/media-test/*.sh; do bash -n "$f"; done
+for f in deploy/docker/*.sh deploy/all/*.sh deploy/media/launcher/*.sh scripts/media-test/*.sh; do bash -n "$f"; done
 # Exercise default selection with only this checkout. A sibling must never supply build inputs.
-for f in compose.yaml deploy/docker/backend.Dockerfile deploy/all/{Dockerfile,Dockerfile.dockerignore,credentials.sh,prepare.sh,provision.sh} deploy/postgres/provision-runtime.sql; do
+for f in compose.yaml api/gateway.sha256 tools/protogen/revision deploy/docker/{gateway-source.sh,gateway.lock,gateway.Dockerfile,gateway.Dockerfile.dockerignore} deploy/docker/backend.Dockerfile deploy/all/{Dockerfile,Dockerfile.dockerignore,credentials.sh,prepare.sh,provision.sh} deploy/postgres/provision-runtime.sql; do
   [[ -f $f && ! -L $f ]] || { echo "Missing local build input: $f" >&2; exit 1; }
 done
 if grep -rilE --exclude="*.md" 'aster[-]infra|[.]infra/' .github/workflows Makefile scripts deploy compose.yaml go.mod tools.mod api cmd internal pkg test tools; then
@@ -23,6 +23,7 @@ docker compose config --format json --no-path-resolution | jq -e '
       .value.build.context == "./deploy" and .value.build.dockerfile == "all/Dockerfile"
     elif (.key == "postgres" or .key == "nacos" or .key == "minio" or .key == "kafka" or .key == "kafka-init") then
       .value.image != null and .value.build == null
+    elif (.key|endswith("-gateway")) then .value.build.context == "." and .value.build.dockerfile == "deploy/docker/gateway.Dockerfile"
     else .value.build.context == "." and .value.build.dockerfile == "deploy/docker/backend.Dockerfile" end)
   )) and
   .networks.services.internal and

@@ -7,14 +7,16 @@ import (
 	"strings"
 	"testing"
 
+	kratos "github.com/go-kratos/kratos/v3/transport/http"
 	"google.golang.org/protobuf/proto"
 	"gopkg.in/yaml.v3"
 
+	business "github.com/AsterLabsHQ/aster-proto/business/common/v1"
+	identity "github.com/AsterLabsHQ/aster-proto/business/identity/v1"
+	insights "github.com/AsterLabsHQ/aster-proto/business/insights/v1"
+	workitem "github.com/AsterLabsHQ/aster-proto/business/workitem/v1"
+	common "github.com/AsterLabsHQ/aster-proto/common/v1"
 	contract "github.com/AsterLabsHQ/aster-server/api"
-	common "github.com/AsterLabsHQ/aster-server/api/common/v1"
-	identity "github.com/AsterLabsHQ/aster-server/api/identity/v1"
-	insights "github.com/AsterLabsHQ/aster-server/api/insights/v1"
-	workitem "github.com/AsterLabsHQ/aster-server/api/workitem/v1"
 )
 
 func TestBodyUsesGeneratedFields(t *testing.T) {
@@ -120,11 +122,13 @@ func TestDocumentExamplesBindToMessages(t *testing.T) {
 }
 
 func TestBindRejectsCatalogDrift(t *testing.T) {
-	c := newCatalog()
+	c, err := registrations()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var policies []Policy
-	for _, r := range c {
-		ep := r.endpoint
-		policies = append(policies, Policy{ep.Method, ep.Path, ep.Owner, ep.Handle})
+	for _, ep := range c {
+		policies = append(policies, Policy{ep.Method, ep.Path, ep.Owner, func(kratos.Context) error { return nil }})
 	}
 	if _, err := Bind(policies); err != nil {
 		t.Fatal(err)
@@ -193,7 +197,7 @@ func TestConditionalHistoryAndFilters(t *testing.T) {
 		t.Fatalf("changed history: %s (%v)", out, err)
 	}
 
-	filter := &common.ProjectDetailRelatedViewCrossSpaceFilter{}
+	filter := &business.ProjectDetailRelatedViewCrossSpaceFilter{}
 	raw = []byte(`{"all":[{"fieldKey":"a","fieldKind":"boolean","operator":"eq","value":true},{"fieldKey":"b","fieldKind":"text","operator":"eq","anchorFieldId":"ref"}]}`)
 	p, err = bindJSON(filter.ProtoReflect(), raw)
 	if err != nil {

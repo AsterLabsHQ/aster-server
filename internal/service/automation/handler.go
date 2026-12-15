@@ -7,6 +7,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	projectpb "github.com/AsterLabsHQ/aster-proto/business/project/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
@@ -55,9 +56,9 @@ type Route struct {
 	Handler func(kratoshttp.Context, authz.Subject, string) error
 }
 
-func (h *Handler) memberRoute(method, path string, handler func(kratoshttp.Context, authz.Subject, string) error) Route {
+func (h *Handler) memberRoute(binding routeauth.Binding, handler func(kratoshttp.Context, authz.Subject, string) error) Route {
 	return Route{
-		Entry: routeauth.HTTPEntry{Method: method, Path: path, Credentials: authz.MemberCredentials},
+		Entry: routeauth.HTTPEntry{Binding: binding, Credentials: authz.MemberCredentials},
 		Handler: func(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
 			if h.service == nil {
 				return h.hooks.HandleError(ctx, requestID, errors.New("automation service not configured"))
@@ -69,23 +70,23 @@ func (h *Handler) memberRoute(method, path string, handler func(kratoshttp.Conte
 
 func (h *Handler) CatalogRoutes() []Route {
 	return []Route{
-		h.memberRoute(routeauth.ListProjectAutomationTemplatesMethod, routeauth.ListProjectAutomationTemplatesPath, h.listProjectAutomationTemplates),
-		h.memberRoute(routeauth.ListProjectAutomationExecutorsMethod, routeauth.ListProjectAutomationExecutorsPath, h.listProjectAutomationExecutors),
-		h.memberRoute(routeauth.ActivateProjectAutomationTemplateMethod, routeauth.ActivateProjectAutomationTemplatePath, h.activateProjectAutomationTemplate),
-		h.memberRoute(routeauth.ListAutomationRulesMethod, routeauth.ListAutomationRulesPath, h.listAutomationRules),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationAutomationAPIListProjectAutomationTemplates), h.listProjectAutomationTemplates),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationAutomationAPIListProjectAutomationExecutors), h.listProjectAutomationExecutors),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationAutomationAPIActivateProjectAutomationTemplate), h.activateProjectAutomationTemplate),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationAutomationAPIListAutomationRules), h.listAutomationRules),
 	}
 }
 
 func (h *Handler) RuleRoutes() []Route {
 	return []Route{
-		h.memberRoute(routeauth.GetAutomationRuleMethod, routeauth.GetAutomationRulePath, h.getAutomationRule),
-		h.memberRoute(routeauth.GetAutomationRuleRevisionMethod, routeauth.GetAutomationRuleRevisionPath, h.getAutomationRuleRevision),
-		h.memberRoute(routeauth.PutAutomationRuleMethod, routeauth.PutAutomationRulePath, h.putAutomationRule),
-		h.memberRoute(routeauth.DeleteAutomationRuleMethod, routeauth.DeleteAutomationRulePath, h.deleteAutomationRule),
-		h.memberRoute(routeauth.PauseAutomationRuleMethod, routeauth.PauseAutomationRulePath, h.pauseAutomationRule),
-		h.memberRoute(routeauth.PreviewAutomationRuleMethod, routeauth.PreviewAutomationRulePath, h.previewAutomationRule),
-		h.memberRoute(routeauth.ListAutomationRunsMethod, routeauth.ListAutomationRunsPath, h.listAutomationRuns),
-		h.memberRoute(routeauth.PreviewAutomationCollectionMethod, routeauth.PreviewAutomationCollectionPath, h.previewAutomationCollection),
-		h.memberRoute(routeauth.ListAutomationCollectionBatchesMethod, routeauth.ListAutomationCollectionBatchesPath, h.listAutomationCollectionBatches),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationAutomationAPIGetAutomationRule), h.getAutomationRule),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationAutomationAPIGetAutomationRuleRevision), h.getAutomationRuleRevision),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationAutomationAPIPutAutomationRule), h.putAutomationRule),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationAutomationAPIDeleteAutomationRule), h.deleteAutomationRule),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationAutomationAPIPauseAutomationRule), h.pauseAutomationRule),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationAutomationAPIPreviewAutomationRule), h.previewAutomationRule),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationAutomationAPIListAutomationRuns), h.listAutomationRuns),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationAutomationAPIPreviewAutomationCollection), h.previewAutomationCollection),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationAutomationAPIListAutomationCollectionBatches), h.listAutomationCollectionBatches),
 	}
 }

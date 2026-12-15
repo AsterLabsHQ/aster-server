@@ -7,6 +7,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	planningpb "github.com/AsterLabsHQ/aster-proto/business/planning/v1"
+	sharedplanningpb "github.com/AsterLabsHQ/aster-proto/common/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
@@ -25,8 +27,7 @@ func (h *Handler) PersonalPlanRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.GetRecordNodePersonalPlanMethod,
-				Path:              routeauth.GetRecordNodePersonalPlanPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationPlansAPIGetRecordNodePersonalPlan),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 			},
@@ -34,8 +35,7 @@ func (h *Handler) PersonalPlanRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.UpdateRecordNodePersonalPlanMethod,
-				Path:        routeauth.UpdateRecordNodePersonalPlanPath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessPlansAPIUpdateRecordNodePersonalPlan),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.updateRecordNodePersonalPlan,

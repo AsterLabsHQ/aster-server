@@ -266,7 +266,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 		return packagePolicy{layer: "main"}, true
 	case "cmd/internal/cli":
 		return packagePolicy{layer: "cli"}, true
-	case "cmd/archmap", "cmd/contractpack", "cmd/permission-docs", "tools/archmap", "tools/archguard", "tools/contractpack":
+	case "cmd/archmap", "cmd/openapi", "cmd/contractpack", "cmd/permission-docs", "tools/archmap", "tools/archguard", "tools/contractpack":
 		return packagePolicy{layer: "tool", sql: SQLUnmanaged}, true
 	case "tools/bench":
 		return packagePolicy{layer: "bench", sql: SQLUnmanaged}, true
@@ -385,6 +385,9 @@ func checkPackageDependencies(module string, packages []listedPackage) ([]Manage
 // Domain code owns the contracts. Database drivers and transport frameworks
 // are implementation details of the corresponding adapters.
 func forbiddenExternal(layer, target string) bool {
+	if packageBelow(target, "github.com/AsterLabsHQ/aster-proto") {
+		return layer != "service" && layer != "server" || strings.HasPrefix(target, "github.com/AsterLabsHQ/aster-proto/api-")
+	}
 	if packageBelow(target, "github.com/nacos-group") || packageBelow(target, "github.com/go-kratos/kratos/contrib/registry/nacos") {
 		return layer != "discovery"
 	}
@@ -471,9 +474,6 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 	case "backend":
 		allowed = []string{"discovery", "process", "conf", "biz", "data", "server", "service"}
 	case "gateway":
-		if target == "internal/server/gateway" {
-			return ""
-		}
 		allowed = []string{"process", "conf", "discovery"}
 	case "process":
 		allowed = []string{"conf", "pkg"}
@@ -489,6 +489,9 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 		allowed = []string{"service", "biz", "api", "conf", "pkg", "discovery"}
 	case "tool":
 		if source == "cmd/contractpack" && (target == "internal/biz/authz" || target == "internal/biz/event") {
+			return ""
+		}
+		if source == "cmd/openapi" && target == "internal/service/protohttp" {
 			return ""
 		}
 		if source == "cmd/permission-docs" && target == "internal/server" {

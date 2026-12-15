@@ -7,6 +7,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	planningpb "github.com/AsterLabsHQ/aster-proto/business/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
@@ -18,11 +19,11 @@ import (
 func (h *Handler) DateRuleBindingsRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.GetProjectCrossProjectDateRuleBindingsMethod, Path: routeauth.GetProjectCrossProjectDateRuleBindingsPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationBusinessSchedulingAPIGetProjectCrossProjectDateRuleBindings), Credentials: authz.MemberCredentials},
 			Handler: h.projectCrossProjectDateRuleBindings,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.ReplaceProjectCrossProjectDateRuleBindingsMethod, Path: routeauth.ReplaceProjectCrossProjectDateRuleBindingsPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationBusinessSchedulingAPIReplaceProjectCrossProjectDateRuleBindings), Credentials: authz.MemberCredentials},
 			Handler: h.replaceProjectCrossProjectDateRuleBindings,
 		},
 	}

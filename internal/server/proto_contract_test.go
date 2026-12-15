@@ -17,7 +17,7 @@ import (
 	kratos "github.com/go-kratos/kratos/v3/transport/http"
 	"google.golang.org/protobuf/proto"
 
-	workitemv1 "github.com/AsterLabsHQ/aster-server/api/workitem/v1"
+	workitemv1 "github.com/AsterLabsHQ/aster-proto/business/workitem/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 )
 

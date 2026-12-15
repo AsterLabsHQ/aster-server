@@ -7,6 +7,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	planningpb "github.com/AsterLabsHQ/aster-proto/business/planning/v1"
+	sharedplanningpb "github.com/AsterLabsHQ/aster-proto/common/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
@@ -20,8 +22,7 @@ func (h *Handler) RecordPlanBaselineRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.ListRecordPlanBaselinesMethod,
-				Path:              routeauth.ListRecordPlanBaselinesPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationBaselinesAPIListRecordPlanBaselines),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -29,16 +30,14 @@ func (h *Handler) RecordPlanBaselineRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.CreateRecordPlanBaselineMethod,
-				Path:        routeauth.CreateRecordPlanBaselinePath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessBaselinesAPICreateRecordPlanBaseline),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.createRecordPlanBaseline,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.GetRecordPlanBaselineMethod,
-				Path:              routeauth.GetRecordPlanBaselinePath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationBaselinesAPIGetRecordPlanBaseline),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -46,24 +45,21 @@ func (h *Handler) RecordPlanBaselineRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.UpdateRecordPlanBaselineMethod,
-				Path:        routeauth.UpdateRecordPlanBaselinePath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessBaselinesAPIUpdateRecordPlanBaseline),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.updateRecordPlanBaseline,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.DeleteRecordPlanBaselineMethod,
-				Path:        routeauth.DeleteRecordPlanBaselinePath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessBaselinesAPIDeleteRecordPlanBaseline),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.deleteRecordPlanBaseline,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.CompareRecordPlanBaselinesMethod,
-				Path:              routeauth.CompareRecordPlanBaselinesPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationBaselinesAPICompareRecordPlanBaselines),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -71,8 +67,7 @@ func (h *Handler) RecordPlanBaselineRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.BatchCreateRecordPlanBaselinesMethod,
-				Path:        routeauth.BatchCreateRecordPlanBaselinesPath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessBaselinesAPIBatchCreateRecordPlanBaselines),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.batchCreateRecordPlanBaselines,

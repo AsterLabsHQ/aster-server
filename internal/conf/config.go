@@ -263,7 +263,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	// Validate role-specific settings first so misconfigured role flags fail
 	// cleanly even before database credentials are inspected.
 	switch role {
-	case RoleIdentity, RoleProject, RoleWorkItem, RolePlanning, RoleInsights, RoleBusinessGateway, RoleOpenAPIGateway:
+	case RoleIdentity, RoleProject, RoleWorkItem, RolePlanning, RoleInsights:
 		loadHTTPConfig(&cfg, getenv, addIssue)
 		loadUpstreams(&cfg, getenv, addIssue)
 	case RoleServe:
@@ -293,7 +293,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	}
 
 	plainHTTP := cfg.HTTP.PlainHTTP
-	if role != RoleServe && !role.Backend() && !role.Gateway() {
+	if role != RoleServe && !role.Backend() {
 		plainHTTP, _ = parseConfigBool(getenv("ONES_PLAIN_HTTP"))
 	}
 	var addressErr error
@@ -351,9 +351,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 			cfg.Worker.MetricTenants = NewSecretString(strings.Join(ids, ","))
 		}
 	}
-	if !role.Gateway() {
-		loadDatabaseConfig(&cfg.Database, getenv, addIssue)
-	}
+	loadDatabaseConfig(&cfg.Database, getenv, addIssue)
 	loadTelemetryConfig(&cfg.Telemetry, getenv, addIssue)
 
 	if len(issues) > 0 {
@@ -383,7 +381,7 @@ func (c Config) LogAttrs() []slog.Attr {
 		slog.Duration("db_slow_query_threshold", c.Telemetry.SlowQueryThreshold),
 	}
 	switch c.Role {
-	case RoleServe, RoleIdentity, RoleProject, RoleWorkItem, RolePlanning, RoleInsights, RoleBusinessGateway, RoleOpenAPIGateway:
+	case RoleServe, RoleIdentity, RoleProject, RoleWorkItem, RolePlanning, RoleInsights:
 		attrs = append(attrs,
 			slog.String("http_addr", c.HTTP.Addr),
 			slog.Duration("http_timeout", c.HTTP.Timeout),
@@ -503,9 +501,6 @@ func loadHTTPConfig(cfg *Config, getenv func(string) string, addIssue func(strin
 	}
 
 	trustedProxyEnv := "ONES_AUTH_TRUSTED_PROXY_CIDRS"
-	if cfg.Role.Gateway() {
-		trustedProxyEnv = "ONES_GATEWAY_TRUSTED_PROXY_CIDRS"
-	}
 	if value := strings.TrimSpace(getenv(trustedProxyEnv)); value != "" {
 		for rawPrefix := range strings.SplitSeq(value, ",") {
 			prefix, err := netip.ParsePrefix(strings.TrimSpace(rawPrefix))
@@ -794,7 +789,7 @@ func validOTLPHeaders(raw string) bool {
 }
 
 func isKnownRole(role Role) bool {
-	if role.Backend() || role.Gateway() {
+	if role.Backend() {
 		return true
 	}
 	switch role {

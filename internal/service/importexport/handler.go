@@ -9,6 +9,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	sharedworkitempb "github.com/AsterLabsHQ/aster-proto/common/workitem/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
@@ -43,10 +44,10 @@ type Route struct {
 }
 
 func (h *Handler) Routes(installationScope []string) []Route {
-	route := func(method, path string, handler func(kratoshttp.Context, importexportbiz.Actor) error) Route {
+	route := func(binding routeauth.Binding, handler func(kratoshttp.Context, importexportbiz.Actor) error) Route {
 		return Route{
 			Entry: routeauth.HTTPEntry{
-				Method: method, Path: path, Credentials: authz.MemberOrInstallationCredentials,
+				Binding: binding, Credentials: authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{installationScope},
 			},
 			Handler: func(ctx kratoshttp.Context, actor importexportbiz.Actor) error {
@@ -58,14 +59,14 @@ func (h *Handler) Routes(installationScope []string) []Route {
 		}
 	}
 	return []Route{
-		route(routeauth.DownloadRecordImportTemplateMethod, routeauth.DownloadRecordImportTemplatePath, h.recordImportTemplate),
-		route(routeauth.CreateRecordImportMethod, routeauth.CreateRecordImportPath, h.createRecordImport),
-		route(routeauth.GetRecordImportMethod, routeauth.GetRecordImportPath, h.recordImport),
-		route(routeauth.UpdateRecordImportMappingMethod, routeauth.UpdateRecordImportMappingPath, h.updateRecordImportMapping),
-		route(routeauth.PreviewRecordImportMethod, routeauth.PreviewRecordImportPath, h.previewRecordImport),
-		route(routeauth.ApplyRecordImportMethod, routeauth.ApplyRecordImportPath, h.applyRecordImport),
-		route(routeauth.CancelRecordImportMethod, routeauth.CancelRecordImportPath, h.cancelRecordImport),
-		route(routeauth.DownloadRecordImportErrorsMethod, routeauth.DownloadRecordImportErrorsPath, h.recordImportErrors),
+		route(routeauth.HTTP(sharedworkitempb.OperationFilesAPIDownloadRecordImportTemplate), h.recordImportTemplate),
+		route(routeauth.HTTP(sharedworkitempb.OperationFilesAPICreateRecordImport), h.createRecordImport),
+		route(routeauth.HTTP(sharedworkitempb.OperationFilesAPIGetRecordImport), h.recordImport),
+		route(routeauth.HTTP(sharedworkitempb.OperationFilesAPIUpdateRecordImportMapping), h.updateRecordImportMapping),
+		route(routeauth.HTTP(sharedworkitempb.OperationFilesAPIPreviewRecordImport), h.previewRecordImport),
+		route(routeauth.HTTP(sharedworkitempb.OperationFilesAPIApplyRecordImport), h.applyRecordImport),
+		route(routeauth.HTTP(sharedworkitempb.OperationFilesAPICancelRecordImport), h.cancelRecordImport),
+		route(routeauth.HTTP(sharedworkitempb.OperationFilesAPIDownloadRecordImportErrors), h.recordImportErrors),
 	}
 }
 

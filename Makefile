@@ -20,13 +20,16 @@ endif
 TASK_SCRIPT := scripts/task.ps1
 COMMON_ARGS := -NoProfile -ExecutionPolicy Bypass -File $(TASK_SCRIPT) -BackendDir "$(BACKEND_DIR)"
 
-.PHONY: help build-services proto check-proto wire check-wire fmt fmt-check vet lint lint-all docs-check check-contracts check-schema check-arch test-unit test-pkg test-all bench-fast docker-build
+.PHONY: help build-services check-proto openapi check-openapi wire check-wire fmt fmt-check vet lint lint-all docs-check check-contracts check-schema check-arch test-unit test-pkg test-all bench-fast docker-build
 
 help:
 	@echo "Ones unified engineering targets:"
-	@echo "  make build-services   Build ones, five HTTP services and two gateways into bin/"
-	@echo "  make proto           Generate API contracts, Go and OpenAPI (protoc 36.1)"
-	@echo "  make check-proto     Verify generated files and the migration baseline"
+	@echo "  make build-services   Build ones and five HTTP services into bin/"
+	@echo "  make fetch-gateways   Build pinned public gateway executables into bin/"
+	@echo "  make check-gateways   Verify and test the independent pinned gateway module"
+	@echo "  make check-proto      Verify imported protocols, registered handlers and OpenAPI"
+	@echo "  make openapi          Export only OpenAPI from the verified Go module"
+	@echo "  make check-openapi    Check the complete OpenAPI projection without writing"
 	@echo "  make wire             Regenerate every cmd injector and the CLI worker graph"
 	@echo "  make check-wire       Verify the generated injectors match their provider sets"
 	@echo "  make fmt              Format Go files with active Go toolchain gofmt"
@@ -46,15 +49,16 @@ help:
 
 build-services:
 	go -C "$(BACKEND_DIR)" build -mod=readonly -o bin/ones ./cmd/server
-	go -C "$(BACKEND_DIR)" build -mod=readonly -o bin/ ./cmd/identity ./cmd/project ./cmd/workitem ./cmd/planning ./cmd/insights ./cmd/business-gateway ./cmd/openapi-gateway
-
-PROTO_OUT ?= .
-PYTHON ?= python3
-proto:
-	cd "$(BACKEND_DIR)" && $(PYTHON) -B tools/protogen/generate.py --out "$(PROTO_OUT)"
+	go -C "$(BACKEND_DIR)" build -mod=readonly -o bin/ ./cmd/identity ./cmd/project ./cmd/workitem ./cmd/planning ./cmd/insights
 
 check-proto:
-	cd "$(BACKEND_DIR)" && $(PYTHON) -B tools/protogen/generate.py --check
+	go -C "$(BACKEND_DIR)" test -count=1 -mod=readonly -run '^Test(Proto|OpenAPI|BackendRoutePartition|GatewayContractIsolation)' ./api ./internal/server ./tools/archguard
+	go -C "$(BACKEND_DIR)" test -count=1 -mod=readonly ./internal/service/protohttp
+
+PYTHON ?= python3
+OPENAPI_OUT ?= api/openapi.yaml
+openapi check-openapi:
+	cd "$(BACKEND_DIR)" && "$(PYTHON)" -I -B tools/openapi/render.py --out "$(OPENAPI_OUT)" $(if $(filter check-openapi,$@),--check)
 
 wire:
 	go -C "$(BACKEND_DIR)" tool wire gen ./cmd/...
@@ -103,3 +107,10 @@ bench-fast:
 
 docker-build:
 	$(PS) $(COMMON_ARGS) -Task docker-build -ImageTag "$(IMAGE_TAG)"
+
+.PHONY: check-gateways fetch-gateways
+check-gateways fetch-gateways:
+	@set -eu; cd "$(BACKEND_DIR)"; temp=$$(mktemp -d); trap 'rm -rf "$$temp"' EXIT; \
+	sh deploy/docker/gateway-source.sh "$$temp"; \
+	if [ "$@" = check-gateways ]; then $(MAKE) -C "$$temp/kratos" check; \
+	else GOWORK=off go -C "$$temp/kratos" build -mod=readonly -trimpath -o "$$PWD/bin/" ./cmd/business-gateway ./cmd/openapi-gateway; fi

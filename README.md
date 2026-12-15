@@ -32,13 +32,13 @@ Read the [development guidelines](AGENTS.md) for layer boundaries, domain owners
 
 The Go module is `github.com/AsterLabsHQ/aster-server`. It follows the
 [Kratos layout](https://github.com/go-kratos/kratos-layout) and uses Google Wire
-for compile-time dependency injection. [Versioned Protobuf services](docs/arch/proto-contracts.md) define the HTTP contract for all five domains and generate [OpenAPI 3.1](api/openapi.yaml).
+for compile-time dependency injection. [Versioned Protobuf services](docs/arch/proto-contracts.md) supply the HTTP bindings for all five domains. The server embeds [OpenAPI 3.1](api/openapi.yaml).
 
 | Path | Responsibility |
 | --- | --- |
 | [api](api) | Versioned HTTP contract, embedded specification and generated permissions |
 | [cmd/server](cmd/server) | Executable entry point and the [Kratos app injector](cmd/server/wire.go) |
-| [Independent HTTP commands](docs/services.md) | Domain services and gateways, each with a local Wire injector |
+| [Independent HTTP commands](docs/services.md) | Five services and two independent external gateway commands, each with its own Wire injector |
 | [cmd/internal/cli](cmd/internal/cli) | Parse commands, check database readiness and dispatch the requested operation |
 | [configs](configs) and [internal/conf](internal/conf) | Example environment and validated, role-specific configuration |
 | [internal/server](internal/server) | Kratos lifecycle, HTTP listener, middleware, routes and [worker coordination](internal/server/worker) |
@@ -74,7 +74,7 @@ Keep `cmd/server` limited to `main.go`, `wire.go` and `wire_gen.go`.
 Every executable under `cmd` has its own `wire.go` and generated `wire_gen.go`.
 Run `make wire` to regenerate all injectors, including the [CLI](cmd/internal/cli/wire_gen.go).
 After route or permission changes, run `go generate ./internal/server` to update
-the [permission catalog](api/permissions.md) and [gateway routes](internal/server/gateway/routes_gen.go).
+the [permission catalog](api/permissions.md). Verify the [external gateway projection](docs/services.md#网关版本更新).
 Commit the affected generated files.
 Run `make check-wire` to detect stale generated code. The Go tool dependency in [go.mod](go.mod)
 pins the generator. A normal build uses the generated code directly.
@@ -104,7 +104,8 @@ The binary still accepts `ones serve`, `ones migrate` and the worker commands.
 ## Run separate HTTP services
 
 Run `make build-services` to build the existing CLI plus `identity`, `project`,
-`workitem`, `planning`, `insights`, `business-gateway` and `openapi-gateway` in
+`workitem`, `planning` and `insights`. Run `make fetch-gateways` to build the pinned public
+`aster-gateway/kratos` executables `business-gateway` and `openapi-gateway` in
 `bin/`. See the [service startup guide](docs/services.md) for local commands,
 upstream addresses, gateway credentials and worker placement. The business
 gateway defaults to port 8080 and the installation API gateway to port 8081.
@@ -112,12 +113,12 @@ Use the same canonical tenant Host on both. Run `ones run-workflow-jobs`
 separately in this mode. Static HTTP origins remain the default. For dynamic
 discovery, set `ONES_DISCOVERY_MODE=dynamic` on the seven split commands and
 configure the registry and internal mTLS files in the [startup guide](docs/services.md).
-Resource services authenticate with [Identity.Authenticate](api/identity/v1/identity.proto).
+Resource services authenticate with [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto).
 
 ## Quick Commands
 
 ```bash
-make proto check-proto # Generate and check Go, HTTP bindings and OpenAPI (see prerequisites below)
+make check-proto      # Verify imported bindings and the published OpenAPI baseline
 make wire             # Regenerate injectors after provider changes
 make check-wire       # Verify the generated code without rewriting it
 make fmt-check        # Verify gofmt with active Go toolchain
@@ -140,7 +141,7 @@ stack also work from a source archive.
 
 - Current table ownership and SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
 - Architecture guard: `tools/archguard` (enforced via `make check-arch`)
-- [Contract generation prerequisites and workflow](docs/arch/proto-contracts.md) cover protoc 36.1, the pinned Go plugins and Python dependencies. Edit the API Proto files and run `make proto check-proto check-contracts`. Keep [the generated HTTP reference](api/openapi.yaml) in source control.
+- [Contract imports and checks](docs/arch/proto-contracts.md) describe how to pin the public aster-proto module. The server imports its messages and Kratos bindings directly. Run `make check-proto check-contracts` and keep [the embedded HTTP reference](api/openapi.yaml) in source control. The optional document environment supports `make check-openapi` for byte-level comparison and `make openapi` to rebuild the YAML from the verified module.
 
 ## Database Initialization
 

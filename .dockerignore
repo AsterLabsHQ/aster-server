@@ -2,9 +2,10 @@
 **
 !go.mod
 !go.sum
-!api/**/*.go
+!api/contract.go
 !api/openapi.yaml
 !cmd/**/*.go
+cmd/openapi/
 !internal/**/*.go
 !internal/data/definition/builtin_templates/*.json
 !internal/data/planning/builtin_holidays/*.json

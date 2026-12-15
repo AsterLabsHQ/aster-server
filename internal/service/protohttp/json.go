@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	api "github.com/AsterLabsHQ/aster-server/api/common/v1"
+	api "github.com/AsterLabsHQ/aster-proto/common/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 	pb "google.golang.org/protobuf/reflect/protoreflect"
 )

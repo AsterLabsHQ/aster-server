@@ -20,7 +20,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
-	pb "github.com/AsterLabsHQ/aster-server/api/identity/v1"
+	pb "github.com/AsterLabsHQ/aster-proto/business/support/identity/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	openbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"

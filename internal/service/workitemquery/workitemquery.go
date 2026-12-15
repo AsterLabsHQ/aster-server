@@ -19,6 +19,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	sharedworkitempb "github.com/AsterLabsHQ/aster-proto/common/workitem/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
@@ -74,8 +75,7 @@ func NewHandler(reader workitemquery.Reader, opts ...Option) *Handler {
 func (h *Handler) ListRecordsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.ListRecordsMethod,
-			Path:              routeauth.ListRecordsPath,
+			Binding:           routeauth.HTTP(sharedworkitempb.OperationRecordsAPIListRecords),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -87,8 +87,7 @@ func (h *Handler) ListRecordsRoute() Route {
 func (h *Handler) QueryRecordsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.QueryRecordsMethod,
-			Path:              routeauth.QueryRecordsPath,
+			Binding:           routeauth.HTTP(sharedworkitempb.OperationRecordsAPIQueryRecords),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -100,8 +99,7 @@ func (h *Handler) QueryRecordsRoute() Route {
 func (h *Handler) QueryRecordsAcrossProjectsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.QueryRecordsAcrossProjectsMethod,
-			Path:              routeauth.QueryRecordsAcrossProjectsPath,
+			Binding:           routeauth.HTTP(sharedworkitempb.OperationRecordsAPIQueryRecordsAcrossProjects),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -113,8 +111,7 @@ func (h *Handler) QueryRecordsAcrossProjectsRoute() Route {
 func (h *Handler) ExportRecordsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.ExportRecordsMethod,
-			Path:              routeauth.ExportRecordsPath,
+			Binding:           routeauth.HTTP(sharedworkitempb.OperationRecordsAPIExportRecords),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},

@@ -4,7 +4,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // HTTP roles are selected by their executable, never by a request or an environment switch.
@@ -21,14 +20,11 @@ const (
 var backends = []Role{RoleIdentity, RoleProject, RoleWorkItem, RolePlanning, RoleInsights}
 
 var loopbackPorts = map[Role]string{
-	RoleBusinessGateway: "8080", RoleOpenAPIGateway: "8081",
 	RoleIdentity: "8101", RoleProject: "8102", RoleWorkItem: "8103",
 	RolePlanning: "8104", RoleInsights: "8105",
 }
 
-func (r Role) Gateway() bool { return r == RoleBusinessGateway || r == RoleOpenAPIGateway }
-
-func (r Role) Backend() bool { return !r.Gateway() && loopbackPorts[r] != "" }
+func (r Role) Backend() bool { return loopbackPorts[r] != "" }
 
 func (r Role) envPrefix() string {
 	return "ONES_" + strings.ReplaceAll(strings.ToUpper(string(r)), "-", "_")
@@ -41,9 +37,6 @@ func (r Role) listener(getenv func(string) string) (string, string) {
 	key := r.envPrefix() + "_ADDR"
 	if addr := getenv(key); addr != "" {
 		return key, addr
-	}
-	if r == RoleBusinessGateway && getenv("ONES_HTTP_ADDR") != "" {
-		return "ONES_HTTP_ADDR", getenv("ONES_HTTP_ADDR")
 	}
 	return key, "127.0.0.1:" + loopbackPorts[r]
 }
@@ -92,7 +85,7 @@ func loadUpstreams(cfg *Config, getenv func(string) string, addIssue func(string
 	loadDiscovery(cfg, getenv, addIssue)
 	cfg.Upstreams = make(map[Role]*url.URL)
 	for _, role := range backends {
-		if cfg.Discovery.Dynamic || !cfg.Role.Gateway() && (cfg.Role == RoleIdentity || role != RoleIdentity) {
+		if cfg.Discovery.Dynamic || cfg.Role == RoleIdentity || role != RoleIdentity {
 			continue
 		}
 		key := role.envPrefix() + "_URL"
@@ -115,18 +108,6 @@ func loadUpstreams(cfg *Config, getenv func(string) string, addIssue func(string
 		}
 		origin.Path = ""
 		cfg.Upstreams[role] = origin
-	}
-	if cfg.Role.Gateway() {
-		// Leave time for the service's classified deadline response.
-		cfg.HTTP.Timeout += 5 * time.Second
-		if raw := getenv("ONES_GATEWAY_TIMEOUT"); raw != "" {
-			timeout, err := time.ParseDuration(raw)
-			if err != nil || timeout <= 0 {
-				addIssue("ONES_GATEWAY_TIMEOUT", "ONES_GATEWAY_TIMEOUT must be a positive Go duration")
-			} else {
-				cfg.HTTP.Timeout = timeout
-			}
-		}
 	}
 }
 

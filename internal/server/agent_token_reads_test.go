@@ -70,7 +70,7 @@ func TestAgentTokenRead(t *testing.T) {
 		{http.MethodGet, project + "/records:query", false},
 		{http.MethodHead, record, false},
 	} {
-		entry := routeauth.HTTPEntry{Method: tc.method, Path: tc.path, Credentials: authz.MemberCredentials}
+		entry := routeauth.HTTPEntry{Binding: routeauth.Binding{Method: tc.method, Path: tc.path}, Credentials: authz.MemberCredentials}
 		if got := agentTokenRead(entry); got != tc.want {
 			t.Errorf("agentTokenRead(%s %s) = %v, want %v", tc.method, tc.path, got, tc.want)
 		}

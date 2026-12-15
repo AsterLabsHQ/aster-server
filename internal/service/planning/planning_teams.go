@@ -9,6 +9,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/google/uuid"
 
+	planningpb "github.com/AsterLabsHQ/aster-proto/business/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
@@ -19,19 +20,19 @@ import (
 func (h *Handler) PlanningTeamRoutes() []Route {
 	return []Route{
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.ListPlanningTeamsMethod, Path: routeauth.ListPlanningTeamsPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPIListPlanningTeams), Credentials: authz.MemberCredentials},
 			Handler: h.listPlanningTeams,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.CreatePlanningTeamMethod, Path: routeauth.CreatePlanningTeamPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPICreatePlanningTeam), Credentials: authz.MemberCredentials},
 			Handler: h.createPlanningTeam,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.GetPlanningTeamMethod, Path: routeauth.GetPlanningTeamPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPIGetPlanningTeam), Credentials: authz.MemberCredentials},
 			Handler: h.getPlanningTeam,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.UpdatePlanningTeamMethod, Path: routeauth.UpdatePlanningTeamPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPIUpdatePlanningTeam), Credentials: authz.MemberCredentials},
 			Handler: h.updatePlanningTeam,
 		},
 	}
