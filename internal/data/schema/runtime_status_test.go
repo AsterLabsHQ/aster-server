@@ -3,6 +3,8 @@ package schema
 import (
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -38,10 +40,23 @@ func TestRuntimeStatusSchemaPrefix(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.row), &status); err != nil {
 				t.Fatal(err)
 			}
-			if got := status.matchesSchema(known[:tc.head]); got != tc.want {
-				t.Fatalf("matchesSchema = %t, want %t", got, tc.want)
+			if err := status.checkSchema(known[:tc.head]); (err == nil) != tc.want {
+				t.Fatalf("checkSchema = %v, want match %t", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestRuntimeSchemaContractHint(t *testing.T) {
+	floor := int64(2)
+	status := runtimeStatus{Minimum: &floor}
+	err := status.checkSchema([]migration{{1, baselineName, baselineChecksum}})
+	if err != RuntimeSchemaUpgradeRequired || RuntimeSchemaUpgradeRequired.StartupHint() != "请升级二进制。" ||
+		strings.Contains(err.Error(), "migrate") || strings.Contains(err.Error(), "rebuild") {
+		t.Fatalf("unexpected Contract hint: %v", err)
+	}
+	if !strings.Contains(RuntimeSchemaBehind.StartupHint(), "rebuild") {
+		t.Fatal("missing baseline recovery hint")
 	}
 }
 
@@ -66,20 +81,83 @@ func TestRuntimeStatusActiveGrants(t *testing.T) {
 		{"equal", role, digest, &one, &one, false, nil},
 		{"mismatch", role, "other", &one, &one, false, RuntimeSchemaBehind},
 		{"expand", role, "other", &two, &one, false, nil},
-		{"contract", role, digest, &two, &two, false, RuntimeSchemaBehind},
+		{"grants floor", role, digest, &two, &two, false, RuntimeSchemaBehind},
 		{"behind", role, digest, &zero, &zero, false, RuntimeSchemaBehind},
 		{"desired only", role, digest, nil, nil, false, RuntimeSchemaBehind},
 		{"missing floor", role, digest, &two, nil, false, RuntimeSchemaBehind},
 		{"missing checksum", role, "", &two, &one, false, RuntimeSchemaBehind},
+		{"new role v1", "aster_identity_api_runtime", "new", &one, &zero, false, nil},
+		{"new role ahead", "aster_identity_worker_runtime", "new", &two, &zero, false, nil},
+		{"new role requires v1", "aster_relay_v2_runtime", "new", &two, &one, false, RuntimeSchemaBehind},
+		{"new role not installed", "aster_relay_v2_runtime", "new", &zero, &zero, false, RuntimeSchemaBehind},
+		{"new role on B2", "aster_identity_api_runtime", "new", nil, nil, true, RuntimeSchemaBehind},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status := runtimeStatus{Checksum: tc.checksum, GrantsVersion: tc.version, GrantsMinimum: tc.minimum}
 			if !tc.legacy {
 				status.Migrations = []migration{{1, baselineName, baselineChecksum}}
+				status.Active = embeddedGrants(role)
 			}
 			if got := status.checkGrants(tc.login); !errors.Is(got, tc.want) {
 				t.Fatalf("checkGrants = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestRequiredActiveGrants(t *testing.T) {
+	const role = "aster_identity_runtime"
+	required := embeddedGrants(role)
+	lock := slices.IndexFunc(required, func(g runtimeGrant) bool { return g.LockColumn != "" })
+	if lock < 0 {
+		t.Fatal("fixture needs a lock-only update grant")
+	}
+	digest, err := serviceChecksum(serviceGrantsSQL, role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := int64(1)
+	for _, version := range []int64{1, 2} {
+		s := runtimeStatus{Migrations: []migration{}, GrantsVersion: &version, GrantsMinimum: &one, Checksum: digest}
+		for _, change := range []func([]runtimeGrant) []runtimeGrant{
+			func(g []runtimeGrant) []runtimeGrant { return g[1:] },
+			func(g []runtimeGrant) []runtimeGrant { g[0].Permissions = "s"; return g },
+			func(g []runtimeGrant) []runtimeGrant { g[lock].LockColumn = ""; return g },
+			func(g []runtimeGrant) []runtimeGrant { g[lock].LockColumn = "other"; return g },
+			func(g []runtimeGrant) []runtimeGrant { return append(g, g[0]) },
+		} {
+			s.Active = change(slices.Clone(required))
+			if err := s.checkGrants(role); !errors.Is(err, RuntimeSchemaBehind) {
+				t.Fatalf("v%d accepted incomplete or ambiguous grants: %v", version, err)
+			}
+		}
+		s.Active = append(slices.Clone(required), runtimeGrant{"new_table", "s", ""})
+		slices.Reverse(s.Active)
+		if err := s.checkGrants(role); (err == nil) != (version > 1) {
+			t.Fatalf("v%d expanded grants: %v", version, err)
+		}
+	}
+}
+
+func TestGrantExpansion(t *testing.T) {
+	for _, tc := range []struct {
+		want, active, lock string
+		allowed            bool
+	}{
+		{"x", "xs", "", false},
+		{"s", "si", "", true},
+		{"sl", "sil", "runtime_lock", true},
+		{"sl", "sul", "", true},
+		{"sl", "sl", "", false},
+		{"sl", "s", "runtime_lock", false},
+	} {
+		required := runtimeGrant{Permissions: tc.want}
+		if tc.want == "sl" {
+			required.LockColumn = "runtime_lock"
+		}
+		active := runtimeGrant{Permissions: tc.active, LockColumn: tc.lock}
+		if active.covers(required) != tc.allowed {
+			t.Errorf("%+v covers %+v: want %t", active, required, tc.allowed)
+		}
 	}
 }

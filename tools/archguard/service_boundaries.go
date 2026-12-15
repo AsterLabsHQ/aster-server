@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -83,6 +84,49 @@ func readServiceBoundaries(root string) (serviceBoundaries, error) {
 		return b, fmt.Errorf("%s: expected one version 1 document with entry %s and jobs {sample_noop: sample}", sampleManifestPath, sampleEntry)
 	}
 	return b, nil
+}
+
+// go list omits directories without Go files, including SQL-only migration
+// chains. Check their ownership and placement on disk before inventorying SQL.
+func (b serviceBoundaries) checkSchemaDirectories(root string) error {
+	base := filepath.Join(root, archmap.ActiveSchemaPath)
+	return filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || path == base {
+			return err
+		}
+		rel, err := filepath.Rel(base, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		top, rest, nested := strings.Cut(rel, "/")
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("unexpected link in schema tree: %s", rel)
+		}
+		if entry.IsDir() {
+			if !nested {
+				if top == "migrations" {
+					return nil
+				}
+				_, err := b.dataService(archmap.ActiveSchemaPath + "/" + top)
+				return err
+			}
+			if rest != "migrations" || top == "migrate" || top == "migrations" {
+				return fmt.Errorf("unexpected schema directory %s", rel)
+			}
+			return nil
+		}
+		if !strings.EqualFold(filepath.Ext(rel), ".sql") {
+			return nil
+		}
+		if rel == "demo.sql" || rel == "runtime_status.sql" || rel == "service_grants.sql" {
+			return nil
+		}
+		if top != "migrations" && !strings.HasPrefix(rest, "migrations/") {
+			return fmt.Errorf("unregistered SQL asset %s/%s", archmap.ActiveSchemaPath, rel)
+		}
+		return nil
+	})
 }
 
 func (b serviceBoundaries) checkEntries(module string, packages []listedPackage) error {
@@ -261,6 +305,9 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer, gr
 	}
 	b, err := readServiceBoundaries(root)
 	if err != nil {
+		return err
+	}
+	if err := b.checkSchemaDirectories(root); err != nil {
 		return err
 	}
 	inventory, err := archmap.InspectServiceSQLInventory(root)

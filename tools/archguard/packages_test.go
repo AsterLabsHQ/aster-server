@@ -580,9 +580,14 @@ func TestServiceTemplatePackageBoundaries(t *testing.T) {
 			t.Errorf("expected test-only package %s, got %+v", path, policy)
 		}
 	}
-	for _, path := range []string{"internal/data/schema/migrate", "internal/data/schema/project"} {
+	for _, path := range []string{"internal/data/schema", "internal/data/schema/migrate"} {
 		if policy, ok := classifyPackage(path); !ok || policy.sql != SQLOwned || policy.owner != "platform" {
 			t.Errorf("expected platform-owned schema package %s, got %+v", path, policy)
+		}
+	}
+	for _, path := range []string{"internal/data/schema/project", "internal/data/schema/sample"} {
+		if policy, ok := classifyPackage(path); !ok || policy.sql != SQLForbidden || policy.owner != "" {
+			t.Errorf("expected asset-only schema package %s, got %+v", path, policy)
 		}
 	}
 	for _, tc := range []struct {
@@ -595,6 +600,13 @@ func TestServiceTemplatePackageBoundaries(t *testing.T) {
 		{"internal/data/schema/sample", "internal/data/schema/migrate", true},
 		{sampleEntry, "cmd/internal/process", true},
 		{sampleEntry, "pkg/jobrunner", true},
+		{sampleEntry, "internal/data/schema/sample", true},
+		{sampleEntry, "internal/data/schema/identity", false},
+		{"cmd/project", "internal/data/schema/project", true},
+		{"cmd/identity", "internal/data/schema/project", false},
+		{"internal/data/assembly/project", "internal/data/schema/project", true},
+		{"internal/data/assembly/identity", "internal/data/schema/project", false},
+		{"internal/data/assembly/identity/membership", "internal/data/schema/identity", false},
 		{"cmd/project", sampleEntry, false},
 		{"cmd/project", "internal/data/schema/sample", false},
 		{"internal/server", sampleFixture, false},
@@ -605,6 +617,22 @@ func TestServiceTemplatePackageBoundaries(t *testing.T) {
 		}
 		if _, err := checkPackageDependencies("fixture", pkgs); (err == nil) != tc.allow {
 			t.Errorf("%s -> %s: allow=%t, got %v", tc.from, tc.to, tc.allow, err)
+		}
+	}
+}
+
+func TestMigrationImportsThroughAnotherAssembly(t *testing.T) {
+	const assembly = "fixture/internal/data/assembly/project"
+	const assets = "fixture/internal/data/schema/project"
+	for _, entry := range []string{"cmd/identity", sampleEntry} {
+		pkgs := []listedPackage{
+			{ImportPath: "fixture/" + entry, Imports: []string{assembly}},
+			{ImportPath: assembly, Imports: []string{assets}},
+			{ImportPath: assets},
+		}
+		if _, err := checkPackageDependencies("fixture", pkgs); err == nil ||
+			!strings.Contains(err.Error(), entry+" -> internal/data/assembly/project -> internal/data/schema/project") {
+			t.Errorf("expected transitive migration rejection for %s, got %v", entry, err)
 		}
 	}
 }

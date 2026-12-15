@@ -26,19 +26,29 @@ BEGIN
             max(min_compatible_version) AS min_compatible_version
         $b3$;
         grant_fields := $b3$
+            -- A lock-only grant without its column would otherwise look
+            -- like a matching absence of UPDATE, even for a new role.
             CASE WHEN count(*) = count(role_grants_checksum) AND count(DISTINCT role_grants_checksum) = 1
+                      AND count(*) = count(DISTINCT object_name)
+                      AND bool_and(permissions IS NOT NULL AND
+                          CASE WHEN permissions LIKE '%l%' AND permissions NOT LIKE '%u%'
+                               THEN lock_column IS NOT DISTINCT FROM 'runtime_lock'
+                               ELSE lock_column IS NULL END)
                  THEN max(role_grants_checksum) END AS digest,
             CASE WHEN count(*) = count(grants_version) AND count(DISTINCT grants_version) = 1
                  THEN max(grants_version) END AS grants_version,
             CASE WHEN count(*) = count(min_compatible_grants_version) AND count(DISTINCT min_compatible_grants_version) = 1
-                 THEN max(min_compatible_grants_version) END AS min_compatible_grants_version
+                 THEN max(min_compatible_grants_version) END AS min_compatible_grants_version,
+            jsonb_agg(jsonb_build_object('object', object_name, 'permissions', permissions,
+                                         'lock_column', lock_column)) AS active_grants
         $b3$;
         -- The desired version is diagnostic only. It may lead active or be
         -- the only manifest for a role that has never been provisioned.
         version_fields := ', ledger.migrations, ledger.min_compatible_version,
                             installed.grants_version, installed.min_compatible_grants_version,
                             (SELECT max(grants_version) FROM runtime_service_grants_desired
-                             WHERE role_name = current_user::text) AS desired_grants_version';
+                             WHERE role_name = current_user::text) AS desired_grants_version,
+                            installed.active_grants';
     END IF;
 
     EXECUTE $view$
@@ -108,7 +118,12 @@ SELECT e.*,
              AND has_any_column_privilege(role_oid, object_oid, 'INSERT') = can_insert
              AND CASE WHEN update_column IS NULL THEN
                      has_any_column_privilege(role_oid, object_oid, 'UPDATE') = can_update
-                 ELSE has_column_privilege(role_oid, object_oid, update_column, 'UPDATE')
+                 ELSE EXISTS (
+                         SELECT FROM pg_attribute
+                         WHERE attrelid = object_oid AND attnum > 0 AND NOT attisdropped
+                           AND attname = update_column
+                           AND has_column_privilege(role_oid, object_oid, attnum, 'UPDATE')
+                     )
                      AND NOT EXISTS (
                          SELECT FROM pg_attribute
                          WHERE attrelid = object_oid AND attnum > 0 AND NOT attisdropped

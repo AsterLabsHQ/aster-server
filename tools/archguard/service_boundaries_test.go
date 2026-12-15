@@ -173,6 +173,40 @@ func TestSampleRegistration(t *testing.T) {
 	}
 }
 
+func TestSchemaDirectoryOwnershipWithoutGoPackages(t *testing.T) {
+	b := serviceBoundaries{
+		Services: map[string]serviceEntry{"identity": {Status: "deployed"}},
+		sample:   sampleManifest{Entry: sampleEntry},
+	}
+	for _, tc := range []struct{ path, want string }{
+		{"migrations/0001_baseline.sql", ""},
+		{"demo.sql", ""},
+		{"runtime_status.sql", ""},
+		{"service_grants.sql", ""},
+		{"migrate/ledger.go", ""},
+		{"identity/migrations/0001_infra_v2.sql", ""},
+		{"sample/migrations/0001_infra.sql", ""},
+		{"unlisted/migrations/0001_infra.sql", "unregistered service schema"},
+		{"unlisted/README.md", "unregistered service schema"},
+		{"migrate/migrations/0001_infra.sql", "unexpected schema directory"},
+		{"identity/extra/0001_infra.sql", "unexpected schema directory"},
+		{"sample/migrations/extra/0001_infra.sql", "unexpected schema directory"},
+		{"orphan.sql", "unregistered SQL asset"},
+		{"identity/orphan.sql", "unregistered SQL asset"},
+		{"sample/orphan.sql", "unregistered SQL asset"},
+		{"migrate/orphan.sql", "unregistered SQL asset"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			root := t.TempDir()
+			writePackageFixture(t, root, archmap.ActiveSchemaPath+"/"+tc.path, "")
+			err := b.checkSchemaDirectories(root)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestServiceAssemblies(t *testing.T) {
 	const module = "example.com/fixture"
 	const path = "internal/data/assembly/project"

@@ -88,6 +88,32 @@ func record() { exec("INSERT INTO schema_migrations (version) VALUES (1)") }
 	}
 }
 
+func TestWritePathsIncludeUnreferencedSchemaPackages(t *testing.T) {
+	root := t.TempDir()
+	writeMigrationFixture(t, root, ActiveSchemaPath+"/demo.sql", "SELECT 1;")
+	writeMigrationFixture(t, root, ActiveSchemaPath+"/migrate/ledger.go", `package migrate
+const ledger = "CREATE TABLE IF NOT EXISTS schema_migrations (version bigint PRIMARY KEY)"`)
+	for _, name := range []string{"identity", "sample"} {
+		writeMigrationFixture(t, root, ActiveSchemaPath+"/"+name+"/assets.go", `package assets
+const change = "UPDATE schema_migrations SET state = 'applied'"
+func hidden() { exec("DELETE FROM file_objects") }`)
+	}
+	_, paths, err := inspectSQLWritePaths(root, ActiveSchemaPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"identity", "sample"} {
+		for line, table := range map[string]string{"2": "schema_migrations", "3": "file_objects"} {
+			source := ActiveSchemaPath + "/" + name + "/assets.go:" + line
+			if !slices.ContainsFunc(paths, func(path SQLWritePath) bool {
+				return path.Source == source && path.Entry == "migrate" && slices.Equal(path.Tables, []string{table})
+			}) {
+				t.Errorf("missing write to %s at %s: %+v", table, source, paths)
+			}
+		}
+	}
+}
+
 func TestSQLWritesDistinguishesMutationsFromQuotedContentAndLocks(t *testing.T) {
 	source := `/* DELETE FROM hidden; /* nested */ */
 WITH changed AS (UPDATE ONLY public."records" AS r SET title=$1 RETURNING id),

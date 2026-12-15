@@ -18,6 +18,7 @@ type RuntimeSchemaError string
 const (
 	RuntimeSchemaMissing                RuntimeSchemaError = "missing"
 	RuntimeSchemaBehind                 RuntimeSchemaError = "behind"
+	RuntimeSchemaUpgradeRequired        RuntimeSchemaError = "upgrade_required"
 	RuntimeSchemaInsufficientPrivileges RuntimeSchemaError = "insufficient_privileges"
 )
 
@@ -31,6 +32,9 @@ func (reason RuntimeSchemaError) Error() string {
 
 // StartupHint contains only static operator guidance safe for process logs.
 func (reason RuntimeSchemaError) StartupHint() string {
+	if reason == RuntimeSchemaUpgradeRequired {
+		return "请升级二进制。"
+	}
 	if reason == RuntimeSchemaBehind {
 		return "If the baseline checksum differs, rebuild the database. For the same baseline, rerun migrate and provision."
 	}
@@ -103,8 +107,11 @@ func checkRuntimeSnapshot(ctx context.Context, db *sql.DB, service string) (bool
 		return errors.Is(err, RuntimeSchemaInsufficientPrivileges), err
 	}
 	var status runtimeStatus
-	if json.Unmarshal(raw, &status) != nil || !status.matchesSchema([]migration{{1, baselineName, baselineChecksum}}) {
+	if json.Unmarshal(raw, &status) != nil {
 		return false, RuntimeSchemaBehind
+	}
+	if err := status.checkSchema([]migration{{1, baselineName, baselineChecksum}}); err != nil {
+		return false, err
 	}
 	if !owner.Bool {
 		if err := status.checkGrants(role); err != nil {
@@ -151,6 +158,7 @@ func runtimeRoleAllowed(service, role string, owner bool) bool {
 		return role == "aster_relay_v2_runtime"
 	}
 	prefix := "aster_" + service
+	// B3-2a/B3-4a will narrow API and worker logins by process type.
 	return role == "aster_runtime" || role == prefix+"_runtime" ||
 		role == prefix+"_api_runtime" || role == prefix+"_worker_runtime"
 }

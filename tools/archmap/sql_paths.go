@@ -109,15 +109,17 @@ func inspectSQLWritePaths(root, schemaPath string) (SQLTable, []SQLWritePath, er
 	for _, ownedRoot := range roots {
 		if _, err := os.Stat(ownedRoot); err == nil {
 			if err := filepath.WalkDir(ownedRoot, func(fullPath string, entry fs.DirEntry, walkErr error) error {
-				if walkErr == nil && entry.IsDir() && fullPath == filepath.Join(root, filepath.FromSlash(schemaPath)) {
-					return fs.SkipDir
-				}
 				if walkErr != nil || entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
 					return walkErr
 				}
 				rel, err := filepath.Rel(root, fullPath)
 				if err != nil {
 					return err
+				}
+				// Only the two packages scanned for the ledger above are done.
+				// Service asset packages need scanning even when no binary imports them.
+				if slices.Contains(dirs, filepath.ToSlash(filepath.Dir(rel))) {
+					return nil
 				}
 				items, _, err := inspectSQLGoFile(root, filepath.ToSlash(rel), true)
 				if err != nil {
@@ -143,23 +145,25 @@ func inspectSQLGoFile(root, path string, maintenanceOnly bool) ([]SQLWritePath, 
 	if err != nil {
 		return nil, ledger, err
 	}
-	executor := filepath.ToSlash(filepath.Dir(path)) == ActiveSchemaPath+"/migrate"
+	dir := filepath.ToSlash(filepath.Dir(path))
+	executor := dir == ActiveSchemaPath+"/migrate"
+	activeSchema := dir == ActiveSchemaPath || strings.HasPrefix(dir, ActiveSchemaPath+"/")
 	for _, declaration := range file.Decls {
-		// An executor can keep the ledger DDL and DML in package constants
-		// or split them between helpers instead of a single Migrate function.
+		// Include helpers and package constants throughout the active schema
+		// tree. Asset packages may not hide writes outside Migrate.
 		var node ast.Node
 		var name string
 		function, _ := declaration.(*ast.FuncDecl)
 		if function != nil && function.Body != nil {
 			name = function.Name.Name
 			node = function.Body
-		} else if group, ok := declaration.(*ast.GenDecl); executor && ok && (group.Tok == token.CONST || group.Tok == token.VAR) {
+		} else if group, ok := declaration.(*ast.GenDecl); activeSchema && ok && (group.Tok == token.CONST || group.Tok == token.VAR) {
 			node = group
 		} else {
 			continue
 		}
 		entries := sqlMaintenanceEntries[name]
-		if executor {
+		if activeSchema && (dir != ActiveSchemaPath || len(entries) == 0) {
 			entries = []string{"migrate"}
 		}
 		if name == "issuePasswordSetup" && path == "internal/data/identity/password_setups.go" {
@@ -184,6 +188,10 @@ func inspectSQLGoFile(root, path string, maintenanceOnly bool) ([]SQLWritePath, 
 				return false
 			}
 			startLine := lines.Position(literal.Pos()).Line
+			if activeSchema && dir != ActiveSchemaPath && !executor && ledgerDDL.MatchString(text) {
+				scanErr = fmt.Errorf("%s:%d: service migration assets cannot define the migration ledger in Go", path, startLine)
+				return false
+			}
 			if name == "Migrate" && strings.Contains(text, "CREATE TABLE IF NOT EXISTS schema_migrations") ||
 				executor && ledgerDDL.MatchString(text) {
 				if ledger.Name != "" {

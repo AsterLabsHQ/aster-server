@@ -20,6 +20,10 @@ param(
 
     [string]$BackendDir = '.',
     [string]$DatabaseUrl = '',
+    [string]$MigrationEntry = './cmd/server',
+    [string]$MigrationDirectory = 'internal/data/schema/migrations',
+    [ValidateSet('0001_baseline.sql', '0001_infra.sql', '0001_infra_v2.sql')]
+    [string]$MigrationFirstFile = '0001_baseline.sql',
     [string]$Pkg = './internal/biz/authz',
     [string]$Run = '',
     [string[]]$AllowedSkips = @(
@@ -403,12 +407,16 @@ function Assert-PostgresNoResidualTestResources([object]$Pg, [string]$ExternalDs
     Write-Output 'PostgreSQL residual audit passed (0 leaked databases, 0 leaked roles).'
 }
 
-function Assert-MigrationLedger([object]$Audit, [string]$Directory) {
+function Assert-MigrationLedger(
+    [object]$Audit,
+    [string]$Directory = (Join-Path $BackendPath 'internal/data/schema/migrations'),
+    [string]$FirstFile = '0001_baseline.sql'
+) {
     $files = @(Get-ChildItem -LiteralPath $Directory -File -Filter '*.sql' | Sort-Object Name)
     $rows = @($Audit.ledger)
     if (-not $Audit.schemaExists -or $files.Count -eq 0 -or $rows.Count -ne $files.Count -or
-        $files[0].Name -cne '0001_baseline.sql') {
-        throw "Schema audit expected the complete migration chain from $Directory"
+        $files[0].Name -cne $FirstFile) {
+        throw "Schema audit expected the complete migration chain starting with $FirstFile in $Directory"
     }
     for ($i = 0; $i -lt $files.Count; $i++) {
         $file = $files[$i]
@@ -419,8 +427,9 @@ function Assert-MigrationLedger([object]$Audit, [string]$Directory) {
         if ($file.Name -cnotmatch $pattern -or $row.name -cne $file.Name -or $row.checksum -cne (Get-StringSha256 $sql)) {
             throw "Migration name or checksum mismatch for $($file.Name)"
         }
-        if ($rows.Count -eq 1 -and $null -eq $row.version -and $null -eq $row.state -and $null -eq $row.min_compatible_version) {
-            continue # B2
+        if ($FirstFile -ceq '0001_baseline.sql' -and $rows.Count -eq 1 -and
+            $null -eq $row.version -and $null -eq $row.state -and $null -eq $row.min_compatible_version) {
+            continue # Only the shared B2 ledger predates versioned migrations.
         }
         if ($row.version -ne $version -or $row.state -cne 'applied' -or $null -eq $row.min_compatible_version -or
             $row.min_compatible_version -lt 0 -or $row.min_compatible_version -gt $version) {
@@ -429,7 +438,7 @@ function Assert-MigrationLedger([object]$Audit, [string]$Directory) {
     }
 }
 
-function Run-CheckSchema {
+function Run-CheckSchema([string]$Entry, [string]$Directory, [string]$FirstFile) {
     $pg = $null
     $adminDsn = $DatabaseUrl
     $runId = [Guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -464,24 +473,26 @@ function Run-CheckSchema {
 
         $auditSqlPath = Join-Path (Join-Path $RepoRoot 'scripts') 'audit-postgres-schema.sql'
         $auditSql = [IO.File]::ReadAllText($auditSqlPath)
-        $migrationDir = Join-Path $BackendPath 'internal/data/schema/migrations'
+        if (-not [IO.Path]::IsPathRooted($Directory)) {
+            $Directory = Join-Path $BackendPath $Directory
+        }
 
         Push-Location $BackendPath
         try {
             Write-Output "1/5 Loading baseline into empty template0 database A ($dbA)..."
             $env:ONES_DATABASE_URL = $dsnAStr
-            & go run -mod=readonly ./cmd/server migrate
+            & go run -mod=readonly $Entry migrate
             Assert-LastExitCode "migrate empty database A ($dbA)"
             $auditA1Raw = (Invoke-Psql $pg $adminDsn $dbA $auditSql) -join "`n"
 
             Write-Output "2/5 Loading baseline into empty template0 database B ($dbB) and verifying idempotent re-run on A..."
             $env:ONES_DATABASE_URL = $dsnBStr
-            & go run -mod=readonly ./cmd/server migrate
+            & go run -mod=readonly $Entry migrate
             Assert-LastExitCode "migrate empty database B ($dbB)"
             $auditB1Raw = (Invoke-Psql $pg $adminDsn $dbB $auditSql) -join "`n"
 
             $env:ONES_DATABASE_URL = $dsnAStr
-            & go run -mod=readonly ./cmd/server migrate
+            & go run -mod=readonly $Entry migrate
             Assert-LastExitCode "idempotent re-migrate on database A ($dbA)"
             $auditA2Raw = (Invoke-Psql $pg $adminDsn $dbA $auditSql) -join "`n"
         } finally {
@@ -499,12 +510,55 @@ function Run-CheckSchema {
         }
         $auditJson = ConvertFrom-Json -InputObject $auditA1Raw
         # The fingerprint includes every ledger field except applied_at.
-        Assert-MigrationLedger $auditJson $migrationDir
+        Assert-MigrationLedger $auditJson $Directory $FirstFile
         Write-Output "  Structural fingerprints identical across A1/B1/A2 ($($fpA1.Substring(0,16))) | migration chain verified"
         Write-Output "  Audit catalog counts: tables=$($auditJson.tables.Count), views=$($auditJson.views.Count), routines=$($auditJson.routines.Count)"
 
-        Write-Output "3/5 Verifying all PostgreSQL function bodies with check_function_bodies = on..."
-        $fnCheckSql = @'
+        # Steps 3-5 assume the shared catalog and CLI. The independent database
+        # end-to-end fixture belongs to B3-4a, when cmd/sample is available.
+        if ($FirstFile -ceq '0001_baseline.sql') {
+            Invoke-SharedSchemaChecks $pg $adminDsn $dbA $auditJson $runtimeRole $runtimePass
+        } else {
+            Write-Output 'Independent database migration chain and structural fingerprints passed.'
+        }
+    } catch {
+        $mainError = $_
+    } finally {
+        $env:ONES_DATABASE_URL = $prevDbUrl
+        if ($null -ne $pg) {
+            Stop-EphemeralPostgres $pg
+        } elseif (-not [string]::IsNullOrWhiteSpace($adminDsn)) {
+            $cleanup = @(
+                @{ Label = "drop $dbA"; Sql = "DROP DATABASE IF EXISTS $dbA WITH (FORCE);" },
+                @{ Label = "drop $dbB"; Sql = "DROP DATABASE IF EXISTS $dbB WITH (FORCE);" }
+            )
+            if ($FirstFile -ceq '0001_baseline.sql') {
+                $cleanup += @{ Label = "drop $runtimeRole"; Sql = "DROP ROLE IF EXISTS $runtimeRole;" }
+            }
+            foreach ($stmt in $cleanup) {
+                try {
+                    Invoke-Psql $null $adminDsn $baseDb $stmt.Sql | Out-Null
+                } catch {
+                    $cleanupErrors.Add("$($stmt.Label): $_")
+                }
+            }
+        }
+    }
+
+    if ($null -ne $mainError -and $cleanupErrors.Count -gt 0) {
+        throw "$mainError; additionally cleanup failed: $($cleanupErrors -join ' | ')"
+    }
+    if ($null -ne $mainError) {
+        throw $mainError
+    }
+    if ($cleanupErrors.Count -gt 0) {
+        throw "Schema check cleanup failed (blocking acceptance): $($cleanupErrors -join ' | ')"
+    }
+}
+
+function Invoke-SharedSchemaChecks($pg, $adminDsn, $dbA, $auditJson, $runtimeRole, $runtimePass) {
+    Write-Output "3/5 Verifying all PostgreSQL function bodies with check_function_bodies = on..."
+    $fnCheckSql = @'
 BEGIN;
 SET LOCAL check_function_bodies = on;
 SELECT pg_get_functiondef(p.oid)
@@ -518,48 +572,48 @@ SELECT 'public_functions=' || count(*) FROM pg_proc p JOIN pg_namespace n ON n.o
 SELECT 'migration=' || name FROM schema_migrations ORDER BY name;
 ROLLBACK;
 '@
-        $fnOutput = Invoke-Psql $pg $adminDsn $dbA $fnCheckSql @('-Atq')
-        $fnOutput | ForEach-Object { Write-Output "  $_" }
+    $fnOutput = Invoke-Psql $pg $adminDsn $dbA $fnCheckSql @('-Atq')
+    $fnOutput | ForEach-Object { Write-Output "  $_" }
 
-        $tablesLine = $fnOutput | Where-Object { $_ -match '^public_tables=(\d+)$' } | Select-Object -First 1
-        $funcsLine = $fnOutput | Where-Object { $_ -match '^public_functions=(\d+)$' } | Select-Object -First 1
-        if (-not $tablesLine -or [int]($tablesLine -replace 'public_tables=', '') -ne $auditJson.tables.Count -or $auditJson.tables.Count -lt 179) {
-            throw "Unexpected public table count: $tablesLine (audit=$($auditJson.tables.Count))"
-        }
-        if (-not $funcsLine -or [int]($funcsLine -replace 'public_functions=', '') -ne $auditJson.routines.Count -or $auditJson.routines.Count -ne 62) {
-            throw "Unexpected public function count: $funcsLine (audit=$($auditJson.routines.Count))"
-        }
+    $tablesLine = $fnOutput | Where-Object { $_ -match '^public_tables=(\d+)$' } | Select-Object -First 1
+    $funcsLine = $fnOutput | Where-Object { $_ -match '^public_functions=(\d+)$' } | Select-Object -First 1
+    if (-not $tablesLine -or [int]($tablesLine -replace 'public_tables=', '') -ne $auditJson.tables.Count -or $auditJson.tables.Count -lt 179) {
+        throw "Unexpected public table count: $tablesLine (audit=$($auditJson.tables.Count))"
+    }
+    if (-not $funcsLine -or [int]($funcsLine -replace 'public_functions=', '') -ne $auditJson.routines.Count -or $auditJson.routines.Count -ne 62) {
+        throw "Unexpected public function count: $funcsLine (audit=$($auditJson.routines.Count))"
+    }
 
-        Write-Output "4/5 Provisioning unprivileged runtime role ($runtimeRole) via deploy/postgres/provision-runtime.sql..."
-        $createRoleSql = @"
+    Write-Output "4/5 Provisioning unprivileged runtime role ($runtimeRole) via deploy/postgres/provision-runtime.sql..."
+    $createRoleSql = @"
 CREATE ROLE $runtimeRole LOGIN NOINHERIT PASSWORD '$runtimePass';
 REVOKE ALL ON DATABASE $dbA FROM PUBLIC;
 GRANT CONNECT ON DATABASE $dbA TO $runtimeRole;
 "@
-        Invoke-Psql $pg $adminDsn $dbA $createRoleSql | Out-Null
+    Invoke-Psql $pg $adminDsn $dbA $createRoleSql | Out-Null
 
-        $provisionPath = Join-Path (Join-Path (Join-Path $RepoRoot 'deploy') 'postgres') 'provision-runtime.sql'
-        $provisionSql = [IO.File]::ReadAllText($provisionPath)
-        Invoke-Psql $pg $adminDsn $dbA $provisionSql @('-v', 'app_schema=public', '-v', "runtime_role=$runtimeRole") | Out-Null
+    $provisionPath = Join-Path (Join-Path (Join-Path $RepoRoot 'deploy') 'postgres') 'provision-runtime.sql'
+    $provisionSql = [IO.File]::ReadAllText($provisionPath)
+    Invoke-Psql $pg $adminDsn $dbA $provisionSql @('-v', 'app_schema=public', '-v', "runtime_role=$runtimeRole") | Out-Null
 
-        $rtUri = [UriBuilder]::new($baseUri)
-        $rtUri.UserName = $runtimeRole
-        $rtUri.Password = $runtimePass
-        $rtUri.Path = "/$dbA"
-        $rtDsnStr = $rtUri.Uri.AbsoluteUri
+    $rtUri = [UriBuilder]::new([Uri]$adminDsn)
+    $rtUri.UserName = $runtimeRole
+    $rtUri.Password = $runtimePass
+    $rtUri.Path = "/$dbA"
+    $rtDsnStr = $rtUri.Uri.AbsoluteUri
 
-        Write-Output "5/5 Verifying runtime role CheckRuntimeSchema and append-only/ledger privilege denials..."
-        Push-Location $BackendPath
-        try {
-            $env:ONES_DATABASE_URL = $rtDsnStr
-            # search-reindex executes schema.CheckRuntimeSchema on startup and exits cleanly on an empty database.
-            & go run -mod=readonly ./cmd/server search-reindex
-            Assert-LastExitCode 'ones CLI CheckRuntimeSchema as unprivileged runtime role'
-        } finally {
-            Pop-Location
-        }
+    Write-Output "5/5 Verifying runtime role CheckRuntimeSchema and append-only/ledger privilege denials..."
+    Push-Location $BackendPath
+    try {
+        $env:ONES_DATABASE_URL = $rtDsnStr
+        # search-reindex executes schema.CheckRuntimeSchema on startup and exits cleanly on an empty database.
+        & go run -mod=readonly ./cmd/server search-reindex
+        Assert-LastExitCode 'ones CLI CheckRuntimeSchema as unprivileged runtime role'
+    } finally {
+        Pop-Location
+    }
 
-        $negPrivSql = @"
+    $negPrivSql = @"
 SET ROLE $runtimeRole;
 DO `$`$
 BEGIN
@@ -585,41 +639,8 @@ END
 `$`$;
 RESET ROLE;
 "@
-        Invoke-Psql $pg $adminDsn $dbA $negPrivSql | Out-Null
-        Write-Output 'Schema, structural fingerprints, 62 function bodies, audit snapshot, and runtime role checks ALL PASSED.'
-    } catch {
-        $mainError = $_
-    } finally {
-        $env:ONES_DATABASE_URL = $prevDbUrl
-        if ($null -ne $pg) {
-            Stop-EphemeralPostgres $pg
-        } elseif (-not [string]::IsNullOrWhiteSpace($adminDsn)) {
-            $baseUri = [Uri]$adminDsn
-            $baseDb = $baseUri.AbsolutePath.TrimStart('/')
-            if ([string]::IsNullOrWhiteSpace($baseDb)) { $baseDb = 'postgres' }
-            foreach ($stmt in @(
-                @{ Label = "drop $dbA"; Sql = "DROP DATABASE IF EXISTS $dbA WITH (FORCE);" },
-                @{ Label = "drop $dbB"; Sql = "DROP DATABASE IF EXISTS $dbB WITH (FORCE);" },
-                @{ Label = "drop $runtimeRole"; Sql = "DROP ROLE IF EXISTS $runtimeRole;" }
-            )) {
-                try {
-                    Invoke-Psql $null $adminDsn $baseDb $stmt.Sql | Out-Null
-                } catch {
-                    $cleanupErrors.Add("$($stmt.Label): $_")
-                }
-            }
-        }
-    }
-
-    if ($null -ne $mainError -and $cleanupErrors.Count -gt 0) {
-        throw "$mainError; additionally cleanup failed: $($cleanupErrors -join ' | ')"
-    }
-    if ($null -ne $mainError) {
-        throw $mainError
-    }
-    if ($cleanupErrors.Count -gt 0) {
-        throw "Schema check cleanup failed (blocking acceptance): $($cleanupErrors -join ' | ')"
-    }
+    Invoke-Psql $pg $adminDsn $dbA $negPrivSql | Out-Null
+    Write-Output 'Schema, structural fingerprints, 62 function bodies, audit snapshot, and runtime role checks ALL PASSED.'
 }
 
 function Run-DocsCheck {
@@ -850,7 +871,7 @@ switch ($Task) {
     }
 
     'check-schema' {
-        Run-CheckSchema
+        Run-CheckSchema $MigrationEntry $MigrationDirectory $MigrationFirstFile
     }
 
     'check-arch' {
