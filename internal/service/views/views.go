@@ -16,6 +16,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	insightspb "github.com/AsterLabsHQ/aster-proto/business/insights/v1"
+	sharedinsightspb "github.com/AsterLabsHQ/aster-proto/common/insights/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
@@ -72,8 +74,7 @@ func NewHandler(reader viewsquery.Reader, opts ...Option) *Handler {
 func (h *Handler) ListViewsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      routeauth.ListSavedViewsMethod,
-			Path:        routeauth.ListSavedViewsPath,
+			Binding:     routeauth.HTTP(insightspb.OperationBusinessViewsAPIListSavedViews),
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.listViews,
@@ -84,8 +85,7 @@ func (h *Handler) ListViewsRoute() Route {
 func (h *Handler) GetViewRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      routeauth.GetSavedViewMethod,
-			Path:        routeauth.GetSavedViewPath,
+			Binding:     routeauth.HTTP(insightspb.OperationBusinessViewsAPIGetSavedView),
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.getView,
@@ -96,8 +96,7 @@ func (h *Handler) GetViewRoute() Route {
 func (h *Handler) QueryProjectViewTreeRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.QueryProjectViewTreeMethod,
-			Path:              routeauth.QueryProjectViewTreePath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationViewsAPIQueryProjectViewTree),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},

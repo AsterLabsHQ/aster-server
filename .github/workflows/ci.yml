@@ -125,15 +125,13 @@ jobs:
 
       - name: Verify Protobuf, HTTP and OpenAPI contracts
         run: |
-          curl -fsSL --retry 3 https://github.com/protocolbuffers/protobuf/releases/download/v36.1/protoc-36.1-linux-x86_64.zip -o "$RUNNER_TEMP/protoc.zip"
-          echo "c4bc672d9d49214dc8cafdceadf4df92182d6ca8e3ec65a56b2d7de5602669b4  $RUNNER_TEMP/protoc.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
-          python3 -m venv "$RUNNER_TEMP/protoenv"
-          "$RUNNER_TEMP/protoenv/bin/pip" install -r tools/protogen/requirements.txt
-          export PATH="$RUNNER_TEMP/protoc/bin:$RUNNER_TEMP/protoenv/bin:$PATH"
+          export GOWORK=off
+          go mod download
+          go mod verify
+          go mod tidy -diff
+          make check-proto check-gateways
           make check-proto
-          make check-gateways
-          python -B tools/protogen/verify.py
+          git diff --exit-code
 
       - name: Check standalone Compose and initialization scripts
         run: bash deploy/all/check.sh

@@ -7,6 +7,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	sharedplanningpb "github.com/AsterLabsHQ/aster-proto/common/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
@@ -21,8 +22,7 @@ func (h *Handler) RecordNodeTaskRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.ListRecordNodeTasksMethod,
-				Path:              routeauth.ListRecordNodeTasksPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationPlansAPIListRecordNodeTasks),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -30,8 +30,7 @@ func (h *Handler) RecordNodeTaskRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.GetRecordTaskNodeBindingMethod,
-				Path:              routeauth.GetRecordTaskNodeBindingPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationPlansAPIGetRecordTaskNodeBinding),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -39,8 +38,7 @@ func (h *Handler) RecordNodeTaskRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.SetRecordTaskNodeMethod,
-				Path:              routeauth.SetRecordTaskNodePath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationPlansAPISetRecordTaskNode),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},

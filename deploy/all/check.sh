@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 for f in deploy/docker/*.sh deploy/all/*.sh deploy/media/launcher/*.sh scripts/media-test/*.sh; do bash -n "$f"; done
 # Exercise default selection with only this checkout. A sibling must never supply build inputs.
-for f in compose.yaml api/gateway.sha256 tools/protogen/snapshot.json deploy/docker/{gateway-source.sh,gateway.lock,gateway.Dockerfile,gateway.Dockerfile.dockerignore} deploy/docker/backend.Dockerfile deploy/all/{Dockerfile,Dockerfile.dockerignore,credentials.sh,prepare.sh,provision.sh} deploy/postgres/provision-runtime.sql; do
+for f in compose.yaml api/gateway.sha256 tools/protogen/revision deploy/docker/{gateway-source.sh,gateway.lock,gateway.Dockerfile,gateway.Dockerfile.dockerignore} deploy/docker/backend.Dockerfile deploy/all/{Dockerfile,Dockerfile.dockerignore,credentials.sh,prepare.sh,provision.sh} deploy/postgres/provision-runtime.sql; do
   [[ -f $f && ! -L $f ]] || { echo "Missing local build input: $f" >&2; exit 1; }
 done
 if grep -rilE --exclude="*.md" 'aster[-]infra|[.]infra/' .github/workflows Makefile scripts deploy compose.yaml go.mod tools.mod api cmd internal pkg test tools; then

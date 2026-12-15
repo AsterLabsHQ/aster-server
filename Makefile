@@ -20,15 +20,14 @@ endif
 TASK_SCRIPT := scripts/task.ps1
 COMMON_ARGS := -NoProfile -ExecutionPolicy Bypass -File $(TASK_SCRIPT) -BackendDir "$(BACKEND_DIR)"
 
-.PHONY: help build-services proto check-proto wire check-wire fmt fmt-check vet lint lint-all docs-check check-contracts check-schema check-arch test-unit test-pkg test-all bench-fast docker-build
+.PHONY: help build-services check-proto wire check-wire fmt fmt-check vet lint lint-all docs-check check-contracts check-schema check-arch test-unit test-pkg test-all bench-fast docker-build
 
 help:
 	@echo "Ones unified engineering targets:"
 	@echo "  make build-services   Build ones and five HTTP services into bin/"
 	@echo "  make fetch-gateways   Build pinned public gateway executables into bin/"
 	@echo "  make check-gateways   Verify and test the independent pinned gateway module"
-	@echo "  make proto           Generate API contracts, Go and OpenAPI (protoc 36.1)"
-	@echo "  make check-proto     Verify generated files and the migration baseline"
+	@echo "  make check-proto     Verify imported protocols, registered handlers and OpenAPI"
 	@echo "  make wire             Regenerate every cmd injector and the CLI worker graph"
 	@echo "  make check-wire       Verify the generated injectors match their provider sets"
 	@echo "  make fmt              Format Go files with active Go toolchain gofmt"
@@ -50,18 +49,9 @@ build-services:
 	go -C "$(BACKEND_DIR)" build -mod=readonly -o bin/ones ./cmd/server
 	go -C "$(BACKEND_DIR)" build -mod=readonly -o bin/ ./cmd/identity ./cmd/project ./cmd/workitem ./cmd/planning ./cmd/insights
 
-PROTO_OUT ?= .
-PYTHON ?= python3
-proto:
-	cd "$(BACKEND_DIR)" && $(PYTHON) -B tools/protogen/generate.py --out "$(PROTO_OUT)"
-
 check-proto:
-	cd "$(BACKEND_DIR)" && $(PYTHON) -B tools/protogen/generate.py --check
-	cd "$(BACKEND_DIR)" && $(PYTHON) -B tools/protogen/snapshot.py
-
-.PHONY: sync-proto
-sync-proto:
-	cd "$(BACKEND_DIR)" && $(PYTHON) -B tools/protogen/snapshot.py --sync "$(PROTO_REPO)" "$(PROTO_REV)"
+	go -C "$(BACKEND_DIR)" test -count=1 -mod=readonly -run '^Test(Proto|OpenAPI|BackendRoutePartition|GatewayContractIsolation)' ./api ./internal/server ./tools/archguard
+	go -C "$(BACKEND_DIR)" test -count=1 -mod=readonly ./internal/service/protohttp
 
 wire:
 	go -C "$(BACKEND_DIR)" tool wire gen ./cmd/...

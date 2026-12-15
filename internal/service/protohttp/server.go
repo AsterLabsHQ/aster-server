@@ -7,12 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"net/http"
 	"net/url"
 	"reflect"
 
+	"github.com/go-kratos/kratos/v3/middleware"
+	"github.com/go-kratos/kratos/v3/transport"
 	kratos "github.com/go-kratos/kratos/v3/transport/http"
 	"google.golang.org/genproto/googleapis/api/httpbody"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 // Policy is the authenticated domain entry point, in first-match order.
@@ -22,43 +28,36 @@ type Policy struct {
 }
 
 type Endpoint struct {
-	Method, Path, Owner, ID, RPC, Adapter string
-	Handle                                kratos.HandlerFunc
-}
-
-type registration struct {
-	endpoint Endpoint
-	action   *kratos.HandlerFunc
-}
-type catalog map[kratos.RouteInfo]registration
-
-func (c catalog) add(method, path, owner, id, rpc, adapter string, action *kratos.HandlerFunc, generated kratos.HandlerFunc) {
-	key := kratos.RouteInfo{Method: method, Path: path}
-	if _, duplicate := c[key]; duplicate {
-		panic("duplicate generated binding: " + id)
-	}
-	c[key] = registration{Endpoint{method, path, owner, id, rpc, adapter, func(ctx kratos.Context) error {
-		return generated(&exchange{Context: ctx})
-	}}, action}
+	route.Operation
+	Handle kratos.HandlerFunc
 }
 
 // Bind fails closed on orphaned, duplicate or misowned actions. Registrations
 // use the method and path from google.api.http, in the policy catalog's order.
 func Bind(policies []Policy) ([]Endpoint, error) {
-	c := newCatalog()
+	all, err := registrations()
+	if err != nil {
+		return nil, err
+	}
+	c := maps.Clone(all)
 	endpoints := make([]Endpoint, 0, len(policies))
 	for _, policy := range policies {
-		key := kratos.RouteInfo{Method: policy.Method, Path: policy.Path}
+		key := route.Binding{Method: policy.Method, Path: policy.Path}
 		r, ok := c[key]
-		if !ok || policy.Owner != r.endpoint.Owner || policy.Action == nil {
+		if !ok || policy.Owner != r.Owner || policy.Action == nil {
 			return nil, fmt.Errorf("unmatched HTTP policy: %s %s (%s)", policy.Method, policy.Path, policy.Owner)
 		}
-		*r.action = policy.Action
-		endpoints = append(endpoints, r.endpoint)
+		endpoints = append(endpoints, Endpoint{r.Operation, func(ctx kratos.Context) error {
+			e := &exchange{Context: ctx, registration: r, action: policy.Action}
+			req := ctx.Request()
+			ctxWithExchange := context.WithValue(req.Context(), contextKey{}, e)
+			r.handler.ServeHTTP(&blobWriter{exchange: e, header: make(http.Header)}, req.WithContext(ctxWithExchange))
+			return e.err
+		}})
 		delete(c, key)
 	}
 	for _, r := range c {
-		return nil, fmt.Errorf("missing HTTP policy for %s", r.endpoint.RPC)
+		return nil, fmt.Errorf("missing HTTP policy for %s", r.RPC)
 	}
 	return endpoints, nil
 }
@@ -69,6 +68,9 @@ type contextKey struct{}
 // The domain adapter selects its byte limit and checks raw JSON before binding.
 type exchange struct {
 	kratos.Context
+	registration   registration
+	action         kratos.HandlerFunc
+	err            error
 	bodyTarget     any
 	request, reply proto.Message
 	vars, query    url.Values
@@ -77,11 +79,59 @@ type exchange struct {
 	blob           bool
 }
 
-func (e *exchange) Value(key any) any {
-	if key == (contextKey{}) {
-		return e
+func current(ctx context.Context) *exchange {
+	return ctx.Value(contextKey{}).(*exchange)
+}
+
+func bindingServer() *kratos.Server {
+	return kratos.NewServer(
+		kratos.RequestDecoder(func(r *http.Request, v any) error { return current(r.Context()).Bind(v) }),
+		kratos.RequestQueryDecoder(func(r *http.Request, v any) error { return current(r.Context()).BindQuery(v) }),
+		kratos.RequestVarsDecoder(func(r *http.Request, v any) error { return current(r.Context()).BindVars(v) }),
+		kratos.ResponseEncoder(func(_ http.ResponseWriter, r *http.Request, v any) error { return current(r.Context()).Result(0, v) }),
+		kratos.ErrorEncoder(func(_ http.ResponseWriter, r *http.Request, err error) { current(r.Context()).err = err }),
+		kratos.Middleware(func(_ middleware.Handler) middleware.Handler { return dispatch }),
+	)
+}
+
+// The generated handler has set the wire operation and constructed the typed
+// input. Run the real server's middleware before the action. Do not automatically
+// Validate requests: the authenticated adapter owns body limits and validation.
+func dispatch(ctx context.Context, request any) (any, error) {
+	e := current(ctx)
+	tr, ok := transport.FromServerContext(ctx)
+	if !ok || tr.Operation() != e.registration.RPC {
+		return nil, errors.New("unexpected Kratos operation")
 	}
-	return e.Context.Value(key)
+	return e.Middleware(func(_ context.Context, input any) (any, error) {
+		in, ok := input.(proto.Message)
+		if !ok || in.ProtoReflect().Descriptor() != e.registration.Descriptor.Input() {
+			return nil, errors.New("unexpected generated request")
+		}
+		e.request, e.reply = in, e.registration.output.New().Interface()
+		e.vars, e.query = e.Context.Vars(), e.Context.Query()
+		projectParameters(in.ProtoReflect(), e.vars, e.query)
+		return e.reply, e.action(e)
+	})(e, request)
+}
+
+// HttpBody handlers use Blob directly instead of the response encoder.
+// Only forward a blob when the domain actually supplied one: HTML, redirects
+// and authentication failures may already have committed their own response.
+type blobWriter struct {
+	exchange *exchange
+	header   http.Header
+}
+
+func (w *blobWriter) Header() http.Header { return w.header }
+func (*blobWriter) WriteHeader(int)       {}
+func (w *blobWriter) Write(data []byte) (int, error) {
+	if e := w.exchange; e.blob {
+		if err := e.Context.Blob(e.status, w.header.Get("Content-Type"), data); err != nil {
+			return 0, err
+		}
+	}
+	return len(data), nil
 }
 
 func (e *exchange) Bind(target any) error {
@@ -102,17 +152,6 @@ func (e *exchange) BindVars(target any) error {
 
 func (e *exchange) Vars() url.Values  { return e.vars }
 func (e *exchange) Query() url.Values { return e.query }
-
-func invoke[T proto.Message](ctx context.Context, in proto.Message, out T, action kratos.HandlerFunc) (T, error) {
-	e, ok := ctx.Value(contextKey{}).(*exchange)
-	if !ok || action == nil {
-		return out, errors.New("missing HTTP exchange or action")
-	}
-	e.request, e.reply = in, out
-	e.vars, e.query = e.Context.Vars(), e.Context.Query()
-	projectParameters(in.ProtoReflect(), e.vars, e.query)
-	return out, action(e)
-}
 
 // BindValidatedJSON runs after size, content type, duplicate and null checks.
 // Decode the generated body first, then supply the domain's strict DTO decoder.
@@ -169,9 +208,6 @@ func (e *exchange) Result(_ int, v any) error {
 func (e *exchange) Blob(status int, contentType string, data []byte) error {
 	// HTML is written directly by html/template. File and YAML responses pass
 	// through google.api.HttpBody, including the negotiated content type.
-	if e.blob {
-		return e.Context.Blob(e.status, contentType, data)
-	}
 	if data == nil {
 		return nil
 	}

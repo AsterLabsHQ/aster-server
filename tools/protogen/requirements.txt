@@ -1,2 +1,0 @@
-protobuf==7.36.1
-PyYAML==6.0.4

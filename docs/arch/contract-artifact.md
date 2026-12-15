@@ -18,7 +18,7 @@ OCI manifest 的 `org.opencontainers.image.source` 为 `https://github.com/Aster
 
 ## 文件格式
 
-HTTP 层收录[由 Proto 生成](proto-contracts.md)并已提交的 [OpenAPI 3.1](../../api/openapi.yaml) 原始字节。打包阶段直接使用这些字节。
+HTTP 层收录[由维护仓发布](proto-contracts.md)并已提交的 [OpenAPI 3.1](../../api/openapi.yaml) 原始字节。打包阶段直接使用这些字节。
 
 [打包入口](../../cmd/contractpack/main.go)直接读取权限和事件目录，[打包库](../../tools/contractpack)负责排序、计算差异、编码和校验。四个 JSON 文件统一使用无 BOM 的 UTF-8，所有对象的键按字典序排列，缩进两个空格，换行用 LF，文件末尾保留一个换行。嵌套 JSON Schema 也遵守这一规则。
 

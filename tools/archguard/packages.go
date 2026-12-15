@@ -385,6 +385,9 @@ func checkPackageDependencies(module string, packages []listedPackage) ([]Manage
 // Domain code owns the contracts. Database drivers and transport frameworks
 // are implementation details of the corresponding adapters.
 func forbiddenExternal(layer, target string) bool {
+	if packageBelow(target, "github.com/AsterLabsHQ/aster-proto") {
+		return layer != "service" && layer != "server" || strings.HasPrefix(target, "github.com/AsterLabsHQ/aster-proto/api-")
+	}
 	if packageBelow(target, "github.com/nacos-group") || packageBelow(target, "github.com/go-kratos/kratos/contrib/registry/nacos") {
 		return layer != "discovery"
 	}

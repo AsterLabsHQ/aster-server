@@ -16,6 +16,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	sharedinsightspb "github.com/AsterLabsHQ/aster-proto/common/insights/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
@@ -74,8 +75,7 @@ func NewHandler(reader schedulequery.Reader, opts ...Option) *Handler {
 func (h *Handler) QueryProjectViewScheduleRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.QueryProjectViewScheduleMethod,
-			Path:              routeauth.QueryProjectViewSchedulePath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationViewsAPIQueryProjectViewSchedule),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},

@@ -62,10 +62,10 @@ func (svc service) viewsWriteHandler() *viewsapi.WriteHandler {
 	return viewsapi.NewWriteHandler(svc.viewsWrite, hooks)
 }
 
-func (svc service) bindViews(method, path string, credentials authz.CredentialSet,
+func (svc service) bindViews(binding routeauth.Binding, credentials authz.CredentialSet,
 	handle func(kratoshttp.Context, viewsmodel.Actor) error, scopes ...[]string,
 ) authorizationHTTPBinding {
-	entry := routeauth.HTTPEntry{Method: method, Path: path, Credentials: credentials, ApplicationScopes: scopes}
+	entry := routeauth.HTTPEntry{Binding: binding, Credentials: credentials, ApplicationScopes: scopes}
 	return authorizationHTTPBinding{
 		owner: conf.RoleInsights,
 		entry: entry,

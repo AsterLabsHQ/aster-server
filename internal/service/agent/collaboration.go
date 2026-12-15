@@ -9,6 +9,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	controlpb "github.com/AsterLabsHQ/aster-proto/business/support/agent/identity/v1"
 	agentbiz "github.com/AsterLabsHQ/aster-server/internal/biz/agent"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
@@ -16,11 +17,11 @@ import (
 
 // AllowsRunBearer identifies the only route that accepts a run credential.
 func AllowsRunBearer(entry routeauth.HTTPEntry) bool {
-	return entry.Method == routeauth.AskAgentRunQuestionMethod && entry.Path == routeauth.AskAgentRunQuestionPath && entry.Credentials == authz.CredentialAgentRun
+	return entry.Binding == routeauth.HTTP(controlpb.OperationControlAgentsAPIAskAgentRunQuestion) && entry.Credentials == authz.CredentialAgentRun
 }
 
-func (h *Handler) runAction(path, action string, credentials authz.CredentialSet, fields ...string) Route {
-	entry := routeauth.HTTPEntry{Method: http.MethodPost, Path: path, Credentials: credentials}
+func (h *Handler) runAction(binding routeauth.Binding, action string, credentials authz.CredentialSet, fields ...string) Route {
+	entry := routeauth.HTTPEntry{Binding: binding, Credentials: credentials}
 	handler := func(ctx kratoshttp.Context, caller Caller) error {
 		subject := caller.Subject
 		if ctx.Request().URL.RawQuery != "" {

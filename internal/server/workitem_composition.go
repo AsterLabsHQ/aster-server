@@ -86,10 +86,10 @@ func (svc service) workItemHandler() *workitemapi.Handler {
 	})
 }
 
-func (svc service) bindWorkItem(method, path string, credentials authz.CredentialSet,
+func (svc service) bindWorkItem(binding routeauth.Binding, credentials authz.CredentialSet,
 	handle func(kratoshttp.Context, workitemmodel.Actor) error, scopes ...[]string,
 ) authorizationHTTPBinding {
-	entry := routeauth.HTTPEntry{Method: method, Path: path, Credentials: credentials, ApplicationScopes: scopes}
+	entry := routeauth.HTTPEntry{Binding: binding, Credentials: credentials, ApplicationScopes: scopes}
 	return authorizationHTTPBinding{
 		owner: conf.RoleWorkItem,
 		entry: entry,

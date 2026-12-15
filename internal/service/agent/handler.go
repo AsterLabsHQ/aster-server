@@ -8,6 +8,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	identitypb "github.com/AsterLabsHQ/aster-proto/business/identity/v1"
+	controlpb "github.com/AsterLabsHQ/aster-proto/business/support/agent/identity/v1"
 	agentbiz "github.com/AsterLabsHQ/aster-server/internal/biz/agent"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
@@ -58,9 +60,9 @@ type runtimeRevision struct {
 
 func (h *Handler) Routes() []Route {
 	type read func(kratoshttp.Context, authz.Subject) (any, error)
-	get := func(path string, load read) Route {
+	get := func(binding routeauth.Binding, load read) Route {
 		return Route{
-			Entry: routeauth.HTTPEntry{Method: http.MethodGet, Path: path, Credentials: authz.MemberCredentials},
+			Entry: routeauth.HTTPEntry{Binding: binding, Credentials: authz.MemberCredentials},
 			Handler: func(ctx kratoshttp.Context, caller Caller) error {
 				if h.repo == nil {
 					return h.hooks.HandleError(ctx, caller.RequestID, errors.New("agent service unavailable"))
@@ -75,51 +77,51 @@ func (h *Handler) Routes() []Route {
 	}
 	routes := []Route{
 		h.startRunRoute(),
-		h.runAction(routeauth.AskAgentRunQuestionPath, "ask", authz.CredentialAgentRun, "question"),
-		h.runAction(routeauth.AnswerAgentRunQuestionPath, "answer", authz.MemberCredentials, "expectedRevision", "answer"),
-		h.runAction(routeauth.CancelAgentRunPath, "cancel", authz.MemberCredentials, "expectedRevision"),
-		h.runAction(routeauth.SuspendAgentRunPath, "suspend", authz.MemberCredentials, "expectedRevision"),
-		h.runAction(routeauth.ResumeAgentRunPath, "resume", authz.MemberCredentials, "expectedRevision"),
-		h.runAction(routeauth.ConfirmStoppedAgentAttemptPath, "confirm-stopped", authz.CredentialMemberSession, "expectedRevision", "reason"),
-		get(routeauth.ListAgentRunsPath, h.listRuns),
-		get(routeauth.GetAgentRunPath, func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
+		h.runAction(routeauth.HTTP(controlpb.OperationControlAgentsAPIAskAgentRunQuestion), "ask", authz.CredentialAgentRun, "question"),
+		h.runAction(routeauth.HTTP(identitypb.OperationAgentsAPIAnswerAgentRunQuestion), "answer", authz.MemberCredentials, "expectedRevision", "answer"),
+		h.runAction(routeauth.HTTP(identitypb.OperationAgentsAPICancelAgentRun), "cancel", authz.MemberCredentials, "expectedRevision"),
+		h.runAction(routeauth.HTTP(identitypb.OperationAgentsAPISuspendAgentRun), "suspend", authz.MemberCredentials, "expectedRevision"),
+		h.runAction(routeauth.HTTP(identitypb.OperationAgentsAPIResumeAgentRun), "resume", authz.MemberCredentials, "expectedRevision"),
+		h.runAction(routeauth.HTTP(identitypb.OperationAgentsAPIConfirmStoppedAgentAttempt), "confirm-stopped", authz.CredentialMemberSession, "expectedRevision", "reason"),
+		get(routeauth.HTTP(identitypb.OperationAgentsAPIListAgentRuns), h.listRuns),
+		get(routeauth.HTTP(identitypb.OperationAgentsAPIGetAgentRun), func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
 			return h.repo.Run(ctx, subject, ctx.Vars().Get("projectId"), ctx.Vars().Get("runId"))
 		}),
-		get(routeauth.ListAgentRunActivitiesPath, h.runActivities),
-		get(routeauth.ListAgentRuntimesPath, func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
+		get(routeauth.HTTP(identitypb.OperationAgentsAPIListAgentRunActivities), h.runActivities),
+		get(routeauth.HTTP(identitypb.OperationAgentsAPIListAgentRuntimes), func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
 			items, err := h.repo.ListRuntimes(ctx, subject)
 			return map[string]any{"items": items}, err
 		}),
-		get(routeauth.GetAgentRuntimePath, func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
+		get(routeauth.HTTP(identitypb.OperationAgentsAPIGetAgentRuntime), func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
 			return h.repo.Runtime(ctx, subject, ctx.Vars().Get("runtimeId"))
 		}),
-		get(routeauth.ListAgentConfigurationsPath, func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
+		get(routeauth.HTTP(identitypb.OperationAgentsAPIListAgentConfigurations), func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
 			items, err := h.repo.ListAgents(ctx, subject)
 			return map[string]any{"items": items}, err
 		}),
-		get(routeauth.GetAgentConfigurationPath, func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
+		get(routeauth.HTTP(identitypb.OperationAgentsAPIGetAgentConfiguration), func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
 			return h.repo.Agent(ctx, subject, ctx.Vars().Get("agentId"))
 		}),
-		get(routeauth.GetAgentLimitsPath, func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
+		get(routeauth.HTTP(identitypb.OperationAgentsAPIGetAgentLimits), func(ctx kratoshttp.Context, subject authz.Subject) (any, error) {
 			return h.repo.Limits(ctx, subject)
 		}),
-		command(h, routeauth.IssueAgentRuntimeMethod, routeauth.IssueAgentRuntimePath, http.StatusCreated, true, h.agentFields("name"),
+		command(h, routeauth.HTTP(identitypb.OperationAgentsAPIIssueAgentRuntime), http.StatusCreated, true, h.agentFields("name"),
 			func(ctx kratoshttp.Context, cmd agentbiz.Command, input agentbiz.IssueInput) (agentbiz.IssuedRuntime, error) {
 				return h.repo.IssueRuntime(ctx, cmd, input)
 			}),
-		command(h, routeauth.RotateAgentRuntimeMethod, routeauth.RotateAgentRuntimePath, http.StatusOK, true, h.runtimeRevisionBody,
+		command(h, routeauth.HTTP(identitypb.OperationAgentsAPIRotateAgentRuntime), http.StatusOK, true, h.runtimeRevisionBody,
 			func(ctx kratoshttp.Context, cmd agentbiz.Command, input runtimeRevision) (agentbiz.IssuedRuntime, error) {
 				return h.repo.RotateRuntime(ctx, cmd, ctx.Vars().Get("runtimeId"), input.ExpectedRevision)
 			}),
-		command(h, routeauth.RevokeAgentRuntimeMethod, routeauth.RevokeAgentRuntimePath, http.StatusOK, false, h.runtimeRevisionBody,
+		command(h, routeauth.HTTP(identitypb.OperationAgentsAPIRevokeAgentRuntime), http.StatusOK, false, h.runtimeRevisionBody,
 			func(ctx kratoshttp.Context, cmd agentbiz.Command, input runtimeRevision) (agentbiz.Result, error) {
 				return h.repo.RevokeRuntime(ctx, cmd, ctx.Vars().Get("runtimeId"), input.ExpectedRevision)
 			}),
-		command(h, routeauth.PublishAgentConfigurationMethod, routeauth.PublishAgentConfigurationPath, http.StatusOK, false, h.validateAgentConfig,
+		command(h, routeauth.HTTP(identitypb.OperationAgentsAPIPublishAgentConfiguration), http.StatusOK, false, h.validateAgentConfig,
 			func(ctx kratoshttp.Context, cmd agentbiz.Command, input agentbiz.ConfigInput) (agentbiz.Result, error) {
 				return h.repo.Publish(ctx, cmd, ctx.Vars().Get("agentId"), input)
 			}),
-		command(h, routeauth.UpdateAgentLimitsMethod, routeauth.UpdateAgentLimitsPath, http.StatusOK, false, h.agentFields("expectedRevision", "maxParallel", "maxSeconds"),
+		command(h, routeauth.HTTP(identitypb.OperationAgentsAPIUpdateAgentLimits), http.StatusOK, false, h.agentFields("expectedRevision", "maxParallel", "maxSeconds"),
 			func(ctx kratoshttp.Context, cmd agentbiz.Command, input agentbiz.LimitsInput) (agentbiz.Result, error) {
 				return h.repo.SetLimits(ctx, cmd, input)
 			}),
@@ -127,10 +129,10 @@ func (h *Handler) Routes() []Route {
 	return append(routes, h.runtimeRoutes()...)
 }
 
-func command[T, R any](h *Handler, method, path string, status int, returnsSecret bool, validateBody func([]byte) error,
+func command[T, R any](h *Handler, binding routeauth.Binding, status int, returnsSecret bool, validateBody func([]byte) error,
 	run func(kratoshttp.Context, agentbiz.Command, T) (R, error),
 ) Route {
-	entry := routeauth.HTTPEntry{Method: method, Path: path, Credentials: authz.CredentialMemberSession}
+	entry := routeauth.HTTPEntry{Binding: binding, Credentials: authz.CredentialMemberSession}
 	handler := func(ctx kratoshttp.Context, caller Caller) error {
 		origins := ctx.Request().Header.Values("Origin")
 		if len(origins) != 1 || origins[0] != caller.Origin {

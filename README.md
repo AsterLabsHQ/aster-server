@@ -32,7 +32,7 @@ Read the [development guidelines](AGENTS.md) for layer boundaries, domain owners
 
 The Go module is `github.com/AsterLabsHQ/aster-server`. It follows the
 [Kratos layout](https://github.com/go-kratos/kratos-layout) and uses Google Wire
-for compile-time dependency injection. [Versioned Protobuf services](docs/arch/proto-contracts.md) define the HTTP contract for all five domains and generate [OpenAPI 3.1](api/openapi.yaml).
+for compile-time dependency injection. [Versioned Protobuf services](docs/arch/proto-contracts.md) supply the HTTP bindings for all five domains. The server embeds [OpenAPI 3.1](api/openapi.yaml).
 
 | Path | Responsibility |
 | --- | --- |
@@ -113,12 +113,12 @@ Use the same canonical tenant Host on both. Run `ones run-workflow-jobs`
 separately in this mode. Static HTTP origins remain the default. For dynamic
 discovery, set `ONES_DISCOVERY_MODE=dynamic` on the seven split commands and
 configure the registry and internal mTLS files in the [startup guide](docs/services.md).
-Resource services authenticate with [Identity.Authenticate](api/identity/v1/identity.proto).
+Resource services authenticate with [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto).
 
 ## Quick Commands
 
 ```bash
-make proto check-proto # Generate and check Go, HTTP bindings and OpenAPI (see prerequisites below)
+make check-proto      # Verify imported bindings and the published OpenAPI baseline
 make wire             # Regenerate injectors after provider changes
 make check-wire       # Verify the generated code without rewriting it
 make fmt-check        # Verify gofmt with active Go toolchain
@@ -141,7 +141,7 @@ stack also work from a source archive.
 
 - Current table ownership and SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
 - Architecture guard: `tools/archguard` (enforced via `make check-arch`)
-- [Contract generation prerequisites and workflow](docs/arch/proto-contracts.md) cover protoc 36.1, the pinned Go plugins and Python dependencies. Import the verified aster-proto snapshot, then run `make proto check-proto check-contracts`. Keep [the generated HTTP reference](api/openapi.yaml) in source control.
+- [Contract imports and checks](docs/arch/proto-contracts.md) describe how to pin the public aster-proto module. The server imports its messages and Kratos bindings directly. Run `make check-proto check-contracts` and keep [the embedded HTTP reference](api/openapi.yaml) in source control.
 
 ## Database Initialization
 

@@ -8,6 +8,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	planningpb "github.com/AsterLabsHQ/aster-proto/business/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
@@ -18,8 +19,7 @@ import (
 func (h *Handler) RecordPlanDateRulesRoute() ActorRoute {
 	return ActorRoute{
 		Entry: routeauth.HTTPEntry{
-			Method:      routeauth.UpdateRecordPlanDateRulesMethod,
-			Path:        routeauth.UpdateRecordPlanDateRulesPath,
+			Binding:     routeauth.HTTP(planningpb.OperationBusinessPlansAPIUpdateRecordPlanDateRules),
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.updateRecordPlanDateRules,

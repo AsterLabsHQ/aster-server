@@ -21,7 +21,7 @@ printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
 tar -xzf "$archive" -C "$dest" --strip-components=1 "aster-gateway-$revision/kratos"
 rm "$archive"
 routes=$(cat api/gateway.sha256)
-contract=$(sed -n 's/^  "commit": "\([0-9a-f]*\)",$/\1/p' tools/protogen/snapshot.json)
+contract=$(cat tools/protogen/revision)
 cd "$dest/kratos"
 printf '%s\n' "$contract" | grep -Eq '^[0-9a-f]{40}$'
 grep -Fxq "# Approved contract revision $contract" contracts.version

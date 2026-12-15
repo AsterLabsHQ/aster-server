@@ -10,6 +10,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	sharedplanningpb "github.com/AsterLabsHQ/aster-proto/common/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
@@ -22,8 +23,7 @@ func (h *Handler) RecordPlanDraftRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.GetRecordPlanDraftMethod,
-				Path:              routeauth.GetRecordPlanDraftPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationBaselinesAPIGetRecordPlanDraft),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -31,8 +31,7 @@ func (h *Handler) RecordPlanDraftRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.SaveRecordPlanDraftMethod,
-				Path:              routeauth.SaveRecordPlanDraftPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationBaselinesAPISaveRecordPlanDraft),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -40,8 +39,7 @@ func (h *Handler) RecordPlanDraftRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.ResetRecordPlanDraftMethod,
-				Path:              routeauth.ResetRecordPlanDraftPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationBaselinesAPIResetRecordPlanDraft),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -49,8 +47,7 @@ func (h *Handler) RecordPlanDraftRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.PreviewRecordPlanDraftMethod,
-				Path:              routeauth.PreviewRecordPlanDraftPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationBaselinesAPIPreviewRecordPlanDraft),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -58,8 +55,7 @@ func (h *Handler) RecordPlanDraftRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.PublishRecordPlanDraftMethod,
-				Path:              routeauth.PublishRecordPlanDraftPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationBaselinesAPIPublishRecordPlanDraft),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},

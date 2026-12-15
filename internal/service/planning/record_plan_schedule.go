@@ -8,6 +8,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	planningpb "github.com/AsterLabsHQ/aster-proto/business/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
@@ -25,56 +26,49 @@ func (h *Handler) RecordPlanScheduleRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.PreviewCrossProjectPlanScheduleMethod,
-				Path:        routeauth.PreviewCrossProjectPlanSchedulePath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessSchedulingAPIPreviewCrossProjectPlanSchedule),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.previewCrossProjectPlanSchedule,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.ApplyCrossProjectPlanScheduleMethod,
-				Path:        routeauth.ApplyCrossProjectPlanSchedulePath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessSchedulingAPIApplyCrossProjectPlanSchedule),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.applyCrossProjectPlanSchedule,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.UndoCrossProjectPlanScheduleMethod,
-				Path:        routeauth.UndoCrossProjectPlanSchedulePath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessSchedulingAPIUndoCrossProjectPlanSchedule),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.undoCrossProjectPlanSchedule,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.DiscoverRecordPlanScheduleScopeMethod,
-				Path:        routeauth.DiscoverRecordPlanScheduleScopePath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessSchedulingAPIDiscoverRecordPlanScheduleScope),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.discoverRecordPlanScheduleScope,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.PreviewRecordPlanScheduleMethod,
-				Path:        routeauth.PreviewRecordPlanSchedulePath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessSchedulingAPIPreviewRecordPlanSchedule),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.previewRecordPlanSchedule,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.ApplyRecordPlanScheduleMethod,
-				Path:        routeauth.ApplyRecordPlanSchedulePath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessSchedulingAPIApplyRecordPlanSchedule),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.applyRecordPlanSchedule,
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.UndoRecordPlanScheduleMethod,
-				Path:        routeauth.UndoRecordPlanSchedulePath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessSchedulingAPIUndoRecordPlanSchedule),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.undoRecordPlanSchedule,

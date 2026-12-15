@@ -111,13 +111,13 @@ type Route struct {
 	Handler func(kratoshttp.Context, authz.Subject, string) error
 }
 
-func (h *Handler) route(method, path string, handler func(kratoshttp.Context, authz.Subject, string) error, appScopes ...[]string) Route {
+func (h *Handler) route(binding routeauth.Binding, handler func(kratoshttp.Context, authz.Subject, string) error, appScopes ...[]string) Route {
 	credentials := authz.MemberCredentials
 	if len(appScopes) != 0 {
 		credentials = authz.MemberOrInstallationCredentials
 	}
 	return Route{
-		Entry: routeauth.HTTPEntry{Method: method, Path: path, Credentials: credentials, ApplicationScopes: appScopes},
+		Entry: routeauth.HTTPEntry{Binding: binding, Credentials: credentials, ApplicationScopes: appScopes},
 		Handler: func(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
 			if h.service == nil {
 				return h.handleError(ctx, requestID, errors.New("cross-space HTTP service not configured"))

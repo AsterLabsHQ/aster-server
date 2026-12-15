@@ -7,6 +7,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	planningpb "github.com/AsterLabsHQ/aster-proto/business/planning/v1"
+	sharedplanningpb "github.com/AsterLabsHQ/aster-proto/common/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
@@ -21,8 +23,7 @@ func (h *Handler) RecordPlanCoreRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.GetRecordPlanMethod,
-				Path:              routeauth.GetRecordPlanPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationPlansAPIGetRecordPlan),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -30,8 +31,7 @@ func (h *Handler) RecordPlanCoreRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.UpdateRecordPlanMethod,
-				Path:        routeauth.UpdateRecordPlanPath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessPlansAPIUpdateRecordPlan),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.updateRecordPlan,
@@ -47,8 +47,7 @@ func (h *Handler) RecordPlanDependencyRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.UpdateRecordPlanTaskDependenciesMethod,
-				Path:              routeauth.UpdateRecordPlanTaskDependenciesPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationPlansAPIUpdateRecordPlanTaskDependencies),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -56,8 +55,7 @@ func (h *Handler) RecordPlanDependencyRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.UpdateRecordPlanActivityDependenciesMethod,
-				Path:              routeauth.UpdateRecordPlanActivityDependenciesPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationPlansAPIUpdateRecordPlanActivityDependencies),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -65,8 +63,7 @@ func (h *Handler) RecordPlanDependencyRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.GetRecordPlanActivityRevisionMethod,
-				Path:              routeauth.GetRecordPlanActivityRevisionPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationPlansAPIGetRecordPlanActivityRevision),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},

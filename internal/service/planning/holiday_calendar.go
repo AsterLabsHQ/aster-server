@@ -18,6 +18,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	planningpb "github.com/AsterLabsHQ/aster-proto/business/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
@@ -256,11 +257,11 @@ func NewHandler(calendars planningbiz.HolidayCalendarRepo, opts ...Option) *Hand
 func (h *Handler) Routes() []Route {
 	return []Route{
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.ListHolidayCalendarsMethod, Path: routeauth.ListHolidayCalendarsPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPIListHolidayCalendars), Credentials: authz.MemberCredentials},
 			Handler: h.listHolidayCalendars,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.GetHolidayCalendarMethod, Path: routeauth.GetHolidayCalendarPath, Credentials: authz.MemberCredentials},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPIGetHolidayCalendar), Credentials: authz.MemberCredentials},
 			Handler: h.holidayCalendar,
 		},
 	}
@@ -274,11 +275,11 @@ type AccountRoute struct {
 func (h *Handler) AccountRoutes() []AccountRoute {
 	return []AccountRoute{
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.ReplaceHolidayCalendarMethod, Path: routeauth.ReplaceHolidayCalendarPath, Credentials: authz.CredentialAccountSession},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPIReplaceHolidayCalendar), Credentials: authz.CredentialAccountSession},
 			Handler: h.replaceHolidayCalendar,
 		},
 		{
-			Entry:   routeauth.HTTPEntry{Method: routeauth.DeleteHolidayCalendarMethod, Path: routeauth.DeleteHolidayCalendarPath, Credentials: authz.CredentialAccountSession},
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPIDeleteHolidayCalendar), Credentials: authz.CredentialAccountSession},
 			Handler: h.deleteHolidayCalendar,
 		},
 	}

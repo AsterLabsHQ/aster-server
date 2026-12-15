@@ -19,6 +19,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/google/uuid"
 
+	insightspb "github.com/AsterLabsHQ/aster-proto/business/insights/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
@@ -79,8 +80,7 @@ func NewHandler(reader panoramaquery.Reader, opts ...Option) *Handler {
 func (h *Handler) QueryPanoramaViewRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      routeauth.QueryPanoramaViewRecordsMethod,
-			Path:        routeauth.QueryPanoramaViewRecordsPath,
+			Binding:     routeauth.HTTP(insightspb.OperationPanoramaAPIQueryPanoramaViewRecords),
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.queryPanoramaView,
@@ -91,8 +91,7 @@ func (h *Handler) QueryPanoramaViewRoute() Route {
 func (h *Handler) QueryPanoramaWorkloadTimelineRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      routeauth.QueryPanoramaWorkloadTimelineMethod,
-			Path:        routeauth.QueryPanoramaWorkloadTimelinePath,
+			Binding:     routeauth.HTTP(insightspb.OperationPanoramaAPIQueryPanoramaWorkloadTimeline),
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.queryPanoramaWorkloadTimeline,
@@ -103,8 +102,7 @@ func (h *Handler) QueryPanoramaWorkloadTimelineRoute() Route {
 func (h *Handler) PanoramaWorkloadNavigationRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      routeauth.GetPanoramaWorkloadNavigationMethod,
-			Path:        routeauth.GetPanoramaWorkloadNavigationPath,
+			Binding:     routeauth.HTTP(insightspb.OperationPanoramaAPIGetPanoramaWorkloadNavigation),
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.panoramaWorkloadNavigation,
@@ -115,8 +113,7 @@ func (h *Handler) PanoramaWorkloadNavigationRoute() Route {
 func (h *Handler) QuerySpaceWorkloadTimelineRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      routeauth.QuerySpaceWorkloadTimelineMethod,
-			Path:        routeauth.QuerySpaceWorkloadTimelinePath,
+			Binding:     routeauth.HTTP(insightspb.OperationPanoramaAPIQuerySpaceWorkloadTimeline),
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.querySpaceWorkloadTimeline,
@@ -127,8 +124,7 @@ func (h *Handler) QuerySpaceWorkloadTimelineRoute() Route {
 func (h *Handler) PanoramaWorkloadSourceOptionsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      routeauth.GetPanoramaWorkloadSourceOptionsMethod,
-			Path:        routeauth.GetPanoramaWorkloadSourceOptionsPath,
+			Binding:     routeauth.HTTP(insightspb.OperationPanoramaAPIGetPanoramaWorkloadSourceOptions),
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.panoramaWorkloadSourceOptions,

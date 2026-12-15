@@ -8,6 +8,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	planningpb "github.com/AsterLabsHQ/aster-proto/business/planning/v1"
+	sharedplanningpb "github.com/AsterLabsHQ/aster-proto/common/planning/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
@@ -22,8 +24,7 @@ func (h *Handler) CrossProjectPlanRoutes() []ActorRoute {
 	return []ActorRoute{
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.ListCrossProjectPlanDependenciesMethod,
-				Path:              routeauth.ListCrossProjectPlanDependenciesPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationSchedulingAPIListCrossProjectPlanDependencies),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -31,8 +32,7 @@ func (h *Handler) CrossProjectPlanRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.UpdateCrossProjectPlanDependencyMethod,
-				Path:              routeauth.UpdateCrossProjectPlanDependencyPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationSchedulingAPIUpdateCrossProjectPlanDependency),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -40,8 +40,7 @@ func (h *Handler) CrossProjectPlanRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.ListCrossProjectPlanDateRulesMethod,
-				Path:              routeauth.ListCrossProjectPlanDateRulesPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationSchedulingAPIListCrossProjectPlanDateRules),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsRead},
 			},
@@ -49,8 +48,7 @@ func (h *Handler) CrossProjectPlanRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.UpdateCrossProjectPlanDateRuleMethod,
-				Path:              routeauth.UpdateCrossProjectPlanDateRulePath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationSchedulingAPIUpdateCrossProjectPlanDateRule),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -58,8 +56,7 @@ func (h *Handler) CrossProjectPlanRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:            routeauth.ApplyRecordPlanCrossProjectDateRulePresetsMethod,
-				Path:              routeauth.ApplyRecordPlanCrossProjectDateRulePresetsPath,
+				Binding:           routeauth.HTTP(sharedplanningpb.OperationSchedulingAPIApplyRecordPlanCrossProjectDateRulePresets),
 				Credentials:       authz.MemberOrInstallationCredentials,
 				ApplicationScopes: [][]string{workItemsReadWrite},
 			},
@@ -67,8 +64,7 @@ func (h *Handler) CrossProjectPlanRoutes() []ActorRoute {
 		},
 		{
 			Entry: routeauth.HTTPEntry{
-				Method:      routeauth.ApplyRecordPlanPendingDateRulesMethod,
-				Path:        routeauth.ApplyRecordPlanPendingDateRulesPath,
+				Binding:     routeauth.HTTP(planningpb.OperationBusinessPlansAPIApplyRecordPlanPendingDateRules),
 				Credentials: authz.MemberCredentials,
 			},
 			Handler: h.applyRecordPlanPendingDateRules,

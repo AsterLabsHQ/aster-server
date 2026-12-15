@@ -16,6 +16,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	insightspb "github.com/AsterLabsHQ/aster-proto/business/insights/v1"
+	sharedinsightspb "github.com/AsterLabsHQ/aster-proto/common/insights/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
@@ -82,8 +84,7 @@ func NewHandler(reader searchquery.Reader, opts ...Option) *Handler {
 func (h *Handler) RecentSearchItemsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      routeauth.ListRecentSearchItemsMethod,
-			Path:        routeauth.ListRecentSearchItemsPath,
+			Binding:     routeauth.HTTP(insightspb.OperationBusinessSearchAPIListRecentSearchItems),
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.recentSearchItems,
@@ -94,8 +95,7 @@ func (h *Handler) RecentSearchItemsRoute() Route {
 func (h *Handler) RecordRecentSearchItemRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      routeauth.RecordRecentSearchItemMethod,
-			Path:        routeauth.RecordRecentSearchItemPath,
+			Binding:     routeauth.HTTP(insightspb.OperationBusinessSearchAPIRecordRecentSearchItem),
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.recordRecentSearchItem,
@@ -106,8 +106,7 @@ func (h *Handler) RecordRecentSearchItemRoute() Route {
 func (h *Handler) GlobalSearchRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.GlobalSearchMethod,
-			Path:              routeauth.GlobalSearchPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationSearchAPIGlobalSearch),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}, {scopeProjectsRead}},
 		},
@@ -119,8 +118,7 @@ func (h *Handler) GlobalSearchRoute() Route {
 func (h *Handler) SuggestSearchRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.SuggestSearchMethod,
-			Path:              routeauth.SuggestSearchPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationSearchAPISuggestSearch),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}, {scopeProjectsRead}},
 		},

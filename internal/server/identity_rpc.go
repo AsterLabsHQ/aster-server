@@ -18,7 +18,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	pb "github.com/AsterLabsHQ/aster-server/api/identity/v1"
+	pb "github.com/AsterLabsHQ/aster-proto/business/support/identity/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"

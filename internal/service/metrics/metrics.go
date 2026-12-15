@@ -19,6 +19,8 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 	"github.com/google/uuid"
 
+	insightspb "github.com/AsterLabsHQ/aster-proto/business/insights/v1"
+	sharedinsightspb "github.com/AsterLabsHQ/aster-proto/common/insights/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	metricsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/metrics"
@@ -88,8 +90,7 @@ type metricChartReferenceInput struct {
 func (h *Handler) QueryPanoramaMetricsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      routeauth.QueryPanoramaMetricsMethod,
-			Path:        routeauth.QueryPanoramaMetricsPath,
+			Binding:     routeauth.HTTP(insightspb.OperationBusinessChartsAPIQueryPanoramaMetrics),
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.queryPanoramaMetrics,
@@ -99,8 +100,7 @@ func (h *Handler) QueryPanoramaMetricsRoute() Route {
 func (h *Handler) DrilldownPanoramaMetricsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:      routeauth.DrilldownPanoramaMetricsMethod,
-			Path:        routeauth.DrilldownPanoramaMetricsPath,
+			Binding:     routeauth.HTTP(insightspb.OperationBusinessChartsAPIDrilldownPanoramaMetrics),
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.drilldownPanoramaMetrics,
@@ -110,8 +110,7 @@ func (h *Handler) DrilldownPanoramaMetricsRoute() Route {
 func (h *Handler) QueryPanoramaMetricChartRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.QueryPanoramaMetricChartMethod,
-			Path:              routeauth.QueryPanoramaMetricChartPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationChartsAPIQueryPanoramaMetricChart),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -122,8 +121,7 @@ func (h *Handler) QueryPanoramaMetricChartRoute() Route {
 func (h *Handler) DrilldownPanoramaMetricChartRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.DrilldownPanoramaMetricChartMethod,
-			Path:              routeauth.DrilldownPanoramaMetricChartPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationChartsAPIDrilldownPanoramaMetricChart),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -134,8 +132,7 @@ func (h *Handler) DrilldownPanoramaMetricChartRoute() Route {
 func (h *Handler) QueryProjectViewMetricChartRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.QueryProjectViewMetricChartMethod,
-			Path:              routeauth.QueryProjectViewMetricChartPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationChartsAPIQueryProjectViewMetricChart),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -146,8 +143,7 @@ func (h *Handler) QueryProjectViewMetricChartRoute() Route {
 func (h *Handler) DrilldownProjectViewMetricChartRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.DrilldownProjectViewMetricChartMethod,
-			Path:              routeauth.DrilldownProjectViewMetricChartPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationChartsAPIDrilldownProjectViewMetricChart),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -158,8 +154,7 @@ func (h *Handler) DrilldownProjectViewMetricChartRoute() Route {
 func (h *Handler) QueryMetricBoardChartRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.QueryMetricBoardChartMethod,
-			Path:              routeauth.QueryMetricBoardChartPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationBoardsAPIQueryMetricBoardChart),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -170,8 +165,7 @@ func (h *Handler) QueryMetricBoardChartRoute() Route {
 func (h *Handler) DrilldownMetricBoardChartRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.DrilldownMetricBoardChartMethod,
-			Path:              routeauth.DrilldownMetricBoardChartPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationBoardsAPIDrilldownMetricBoardChart),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -182,8 +176,7 @@ func (h *Handler) DrilldownMetricBoardChartRoute() Route {
 func (h *Handler) RecordDetailMetricChartsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.ListRecordDetailMetricChartsMethod,
-			Path:              routeauth.ListRecordDetailMetricChartsPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationChartsAPIListRecordDetailMetricCharts),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -194,8 +187,7 @@ func (h *Handler) RecordDetailMetricChartsRoute() Route {
 func (h *Handler) QueryRecordDetailMetricChartRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.QueryRecordDetailMetricChartMethod,
-			Path:              routeauth.QueryRecordDetailMetricChartPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationChartsAPIQueryRecordDetailMetricChart),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -206,8 +198,7 @@ func (h *Handler) QueryRecordDetailMetricChartRoute() Route {
 func (h *Handler) DrilldownRecordDetailMetricChartRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.DrilldownRecordDetailMetricChartMethod,
-			Path:              routeauth.DrilldownRecordDetailMetricChartPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationChartsAPIDrilldownRecordDetailMetricChart),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -218,8 +209,7 @@ func (h *Handler) DrilldownRecordDetailMetricChartRoute() Route {
 func (h *Handler) MetricChartSnapshotHistoryRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.ListMetricChartSnapshotHistoryMethod,
-			Path:              routeauth.ListMetricChartSnapshotHistoryPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationChartsAPIListMetricChartSnapshotHistory),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -230,8 +220,7 @@ func (h *Handler) MetricChartSnapshotHistoryRoute() Route {
 func (h *Handler) MetricChartSnapshotRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.GetMetricChartSnapshotMethod,
-			Path:              routeauth.GetMetricChartSnapshotPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationChartsAPIGetMetricChartSnapshot),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
@@ -242,8 +231,7 @@ func (h *Handler) MetricChartSnapshotRoute() Route {
 func (h *Handler) ExportMetricChartCSVRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Method:            routeauth.ExportMetricChartCSVMethod,
-			Path:              routeauth.ExportMetricChartCSVPath,
+			Binding:           routeauth.HTTP(sharedinsightspb.OperationChartsAPIExportMetricChartCSV),
 			Credentials:       authz.MemberOrInstallationCredentials,
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},

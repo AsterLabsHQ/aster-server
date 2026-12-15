@@ -10,6 +10,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	identitypb "github.com/AsterLabsHQ/aster-proto/business/identity/v1"
 	agentbiz "github.com/AsterLabsHQ/aster-server/internal/biz/agent"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
@@ -21,7 +22,7 @@ import (
 
 func (h *Handler) startRunRoute() Route {
 	entry := routeauth.HTTPEntry{
-		Method: routeauth.StartAgentRunMethod, Path: routeauth.StartAgentRunPath,
+		Binding:     routeauth.HTTP(identitypb.OperationAgentsAPIStartAgentRun),
 		Credentials: authz.MemberCredentials,
 	}
 	handler := func(ctx kratoshttp.Context, caller Caller) error {

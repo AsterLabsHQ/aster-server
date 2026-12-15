@@ -10,7 +10,7 @@
 
 | 位置 | 应放入的内容 | 边界 |
 | --- | --- | --- |
-| [api](api) | [Proto 契约与生成流程](docs/arch/proto-contracts.md)、[OpenAPI](api/openapi.yaml)、事件和权限契约 | Proto 与补注由 aster-proto 维护，按锁定版本同步后生成 |
+| [api](api) | [Proto 导入与检查](docs/arch/proto-contracts.md)、[OpenAPI](api/openapi.yaml)、事件和权限契约 | Proto 与补注由 aster-proto 维护，直接导入锁定的公开 Go 模块，禁止本地再生成协议代码 |
 | [internal/server](internal/server) | Kratos 应用、路由、中间件、生命周期、[工作进程协调](internal/server/worker) | 依赖业务接口，不写领域规则或 SQL |
 | [internal/service](internal/service) | 按领域解码、转换调用主体、调用用例、映射响应与错误 | 不直接依赖具体仓储 |
 | [internal/biz](internal/biz) | 按限界上下文组织模型、不变量、用例、仓储接口 | 不依赖 HTTP、Kratos、数据库驱动或具体存储 |
@@ -43,7 +43,7 @@
 | --- | --- | --- |
 | 架构 | [分层与 SQL 规则](docs/arch/architecture-guard.md) · [入口约束](tools/archguard/packages_test.go) | 新的依赖规则或架构决策补到架构门禁文档并在本行引用 |
 | 领域 | [上下文地图](docs/arch/context-map.md) · [命令一致性](docs/arch/command-consistency.md) | 新领域在地图登记职责、接口与交互方式，专属规范从对应领域链接 |
-| 服务发现 | [注册适配器](internal/infra/discovery/registry.go) · [身份 RPC](api/identity/v1/identity.proto) · [运行与验证](docs/services.md) | 内部契约变更运行 `make proto check-proto`，检查[依赖边界](docs/arch/architecture-guard.md) |
+| 服务发现 | [注册适配器](internal/infra/discovery/registry.go) · [身份 RPC](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto) · [运行与验证](docs/services.md) | 内部契约变更运行 `make check-proto`，检查[依赖边界](docs/arch/architecture-guard.md) |
 | 契约发布 | [HTTP、权限与事件的 OCI 制品](docs/arch/contract-artifact.md) | 制品格式、差异报告和消费方校验流程在此维护 |
 | 应用基建 | [数据库](internal/data/db) · [文件存储](docs/attachment-storage.md) · [媒体处理](docs/media-processing.md) · [数据保留](docs/retention-inventory.md) · [消息投递](internal/data/delivery.go) · [任务运行器](pkg/jobrunner) · [可观测性](pkg/telemetry) | 新接入的组件在本行补充适配器、配置和验证文档 |
 | 部署与验收 | [默认 Compose](compose.yaml) · [启动和迁移](docs/compose.md) · [容器构建](deploy/docker/backend.Dockerfile) · [网关来源](deploy/docker/gateway-source.sh) · [初始化](deploy/all/) | 本仓独立构建、启动和自测。跨仓验收和外部运维由 `aster-infra` 维护 |
@@ -56,5 +56,5 @@
 - 修改 Compose、镜像或初始化逻辑时执行 `bash deploy/all/check.sh`，在单仓隔离环境验证冷启动和保卷重建。修改媒体启动器时执行 `go -C deploy/media/launcher test ./...`，在一次性 Linux 节点运行隔离验收。
 - 修改构造函数、接口绑定或注入器后执行 `make wire` 和 `make check-wire`，一并提交受影响的生成文件，不手改 `wire_gen.go`。
 - 修改领域规则时补齐成功、拒绝与失败路径测试。修改依赖或写入归属时运行 `make check-arch`。涉及数据库结构时加跑 `make check-schema` 和 `go run -mod=readonly ./cmd/archmap -check`。
-- 修改 API 后运行 `make proto check-proto`。修改路由或权限后运行 `go generate ./internal/server`。HTTP、权限或 CLI 变更运行 `make check-contracts`。涉及跨仓行为时同步验收场景。
+- 修改 API 后运行 `make check-proto`。修改路由或权限后运行 `go generate ./internal/server`。HTTP、权限或 CLI 变更运行 `make check-contracts`。涉及跨仓行为时同步验收场景。
 - 文档引用用 `make docs-check` 验证。提交前按[贡献指南](CONTRIBUTING.md)执行检查，完整 PostgreSQL 17 回归用 `make test-all`。

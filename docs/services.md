@@ -60,7 +60,7 @@ set +a
 
 `ONES_DISCOVERY_MODE` 默认是 `static`。上面的本机脚本使用各服务的静态 HTTP 源站，身份校验仍走 `GET /open/v1/me`。此模式不开 gRPC 端口。旧版 `ones serve`、迁移和 worker 忽略拆分服务的发现配置。
 
-设为 `dynamic` 时，七个进程只使用一个注册中心，完全忽略 `ONES_*_URL` 中的服务源站。两侧网关先按原有契约验证并选择归属，再从后台订阅维护的本地列表轮询可用 HTTP 实例。网关不注册自身。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](../api/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。内部传输要求双向 TLS。注册中心只负责实例信息，不接收业务请求。
+设为 `dynamic` 时，七个进程只使用一个注册中心，完全忽略 `ONES_*_URL` 中的服务源站。两侧网关先按原有契约验证并选择归属，再从后台订阅维护的本地列表轮询可用 HTTP 实例。网关不注册自身。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。内部传输要求双向 TLS。注册中心只负责实例信息，不接收业务请求。
 
 | 进程 | 注册的服务名 | 对外提供的内网协议 | 订阅 |
 | --- | --- | --- | --- |
@@ -94,7 +94,7 @@ env -u ONES_DATABASE_URL bin/openapi-gateway
 
 ## 生成与检查
 
-五个领域从版本化的 `api/<domain>/v1` 快照读取 RPC、请求、响应及 HTTP 绑定。[生成流程与适配范围](arch/proto-contracts.md)说明如何安装工具、运行 `make proto check-proto` 并核对 OpenAPI。原有 `ones serve` 和独立服务共用生成的 HTTP 处理函数及同一套授权策略。仅动态发现使用的 [Identity.Authenticate](../api/identity/v1/identity.proto) 注册内部 gRPC 服务。仅构建或运行时无需 protoc 和 Python。
+五个领域直接导入锁定的 aster-proto Go 模块。[契约导入与检查](arch/proto-contracts.md)说明如何运行 `make check-proto` 并核对 OpenAPI。原有 `ones serve` 和独立服务共用生成的 HTTP 处理函数及同一套授权策略。仅动态发现使用的 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto) 注册内部 gRPC 服务。
 
 `make wire` 重新生成 `cmd/...` 内全部注入器，覆盖上述五个领域入口、原 [server](../cmd/server/wire.go)、[archmap](../cmd/archmap/wire.go)、[permission-docs](../cmd/permission-docs/wire.go) 和 CLI 共用库。运行 `make check-wire` 验证生成结果。修改路由归属或权限后运行 `go generate ./internal/server` 同步生成[权限目录](../api/permissions.md)，另按下文更新网关路由。`make check-contracts` 会逐项核对路由归属、凭据边界及生成文件。提交时保留生成文件。
 
@@ -119,8 +119,8 @@ go test -race -mod=readonly ./internal/infra/discovery ./internal/conf ./interna
 
 - [网关锁](../deploy/docker/gateway.lock)依次记录公开完整提交与归档 SHA-256。[获取脚本](../deploy/docker/gateway-source.sh)校验下载内容、契约版本、网关清单和[本地授权摘要](../api/gateway.sha256)。构建只依赖公开归档与模块。来源无法访问或校验失败时停止，不能回退到浮动分支。请保持已引用的提交长期可访问。
 - `make build-services` 生成本仓 CLI 及五个服务。`make fetch-gateways` 和 `make check-gateways` 分别在临时目录构建独立模块和运行其门禁。需 POSIX shell、tar、sha256sum、curl 或 wget。Compose 使用相同脚本和[单独的 Dockerfile](../deploy/docker/gateway.Dockerfile)，本机无需安装这些工具。
-- 维护者先更新契约快照与授权策略。在授权变更时先将 `go run ./cmd/permission-docs -gateway-out "$TMP/routes_gen.go" -out "$TMP/permissions.md"` 输出到新建的私有临时目录，核对每条新增、移除及阴影路由。用获批内容的 SHA-256 更新 api/gateway.sha256，运行 `make check-contracts`。网关仓用 kratos/tools/sync.sh 导入获批的公开授权提交，校验再提交。不要把私仓工作树、配置或密钥打入公开归档。
-- 选择公开网关提交后按以下步骤更新。先对照已审查的 Git 树核对解压内容，再写锁。回滚时以原提交重新锁定或整体恢复上一个兼容变更，包含授权摘要、策略和对应契约快照。重新构建并验证两个探针。
+- 维护者先更新契约版本与授权策略。在授权变更时先将 `go run ./cmd/permission-docs -gateway-out "$TMP/routes_gen.go" -out "$TMP/permissions.md"` 输出到新建的私有临时目录，核对每条新增、移除及阴影路由。用获批内容的 SHA-256 更新 api/gateway.sha256，运行 `make check-contracts`。网关仓用 kratos/tools/sync.sh 导入获批的公开授权提交，校验再提交。不要把私仓工作树、配置或密钥打入公开归档。
+- 选择公开网关提交后按以下步骤更新。先对照已审查的 Git 树核对解压内容，再写锁。回滚时以原提交重新锁定或整体恢复上一个兼容变更，包含授权摘要、策略和对应契约版本。重新构建并验证两个探针。
 
 ```sh
 archive=$(mktemp)
