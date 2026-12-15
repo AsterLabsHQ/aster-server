@@ -7,6 +7,7 @@ import (
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	eventwriter "github.com/AsterLabsHQ/aster-server/internal/data/assembly/events"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
@@ -25,7 +26,7 @@ import (
 // NewViewsService connects view commands with the definition, work-item,
 // panorama, and metrics owners inside the caller's write transaction.
 func NewViewsService(tx *platformdb.TxManager, holidays func(context.Context, *sql.Tx, string) (*planningbiz.RegionalHolidayLookup, error), hooks crossspacetx.Hooks) *viewsdata.Service {
-	events := projectevents.NewWriter(hooks, notification.Writer())
+	events := eventwriter.NewWriter(hooks, projectevents.New(notification.Writer()))
 	return viewsdata.NewService(tx, viewstx.Collaborators{
 		SpaceAudit:         definition.AppendSpaceEventTx,
 		CatalogSearchTitle: viewstx.CatalogSearchTitleWriterFunc(searchdata.Writer().WriteCatalogTitle),

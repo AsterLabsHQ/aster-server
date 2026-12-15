@@ -21,6 +21,13 @@ assemblies:
   internal/data/assembly/workitem: workitem
   internal/data/assembly/insights: insights
 
+# ?????????????????????????????????????
+shared_assemblies:
+  internal/data/assembly/events: [identity, insights, planning, project, workitem]
+  internal/data/assembly/identity/membership: [identity, insights, planning, project, workitem]
+  internal/data/assembly/planning/scheduling: [planning, workitem]
+  internal/data/assembly/workitem/pipeline: [planning, project, workitem]
+
 candidates:
   crossspace: workitem
   importexport: workitem
@@ -121,7 +128,7 @@ db_lock_columns:
 # B1b 标记共享装配带入的协作者，B2-H 为尚未拆出的服务入口。
 db_exception_tasks:
   identity:
-    writes: {agent: B2-H, asset: B1b/C4, automation: B1b/C5, insights: B1b/C5, notification: C6, openplatform: B2-H, planning: B1b/C3, project: B1b/C2, workitem: B1b}
+    writes: {agent: B2-H, notification: C6, openplatform: B2-H, workitem: B1b}
     write_tables:
       cross_project_node_start_jobs: B1b/C3/D5
       cross_space_event_authorizations: D5
@@ -134,13 +141,11 @@ db_exception_tasks:
       member_record_import_notifications: B1b/C6
       member_review_issue_notifications: B1b/C6
       member_space_access_notifications: B1b/C6
-      project_record_number_series: B1b/C2
       project_role_default_binding_members: C1/B1b
       project_role_default_binding_revisions: C1/B1b
       record_node_intent_items: C1/B1b
       record_node_intents: C1/B1b
-      record_review_issues: B1b/C2
-    locks: {agent: B2-L1, asset: B2-L2, openplatform: B2-L1, project: B2-L3, workitem: B2-L3}
+    locks: {agent: B2-L1, openplatform: B2-L1, project: B2-L3, workitem: B2-L3}
   project:
     writes: {agent: C6, asset: B1b/C4, automation: B2-H, identity: B2-G, insights: C7, notification: B2-H, planning: B1b/C3, workitem: C2}
     write_tables:
@@ -182,16 +187,13 @@ db_exception_tasks:
       record_review_issues: B1b/C2
     locks: {agent: B2-L1, asset: B2-L2, identity: B2-L1, notification: B2-L1, openplatform: B2-L1, project: B2-L3, workitem: B2-L3}
   insights:
-    writes: {agent: B1b/C6, asset: B1b/C4, automation: B1b/C5, notification: C7, planning: B1b/C3, project: C7, workitem: B1b}
+    writes: {agent: B1b/C6, notification: C7, project: C7, workitem: B1b}
     write_tables:
       cross_project_node_start_jobs: B1b/C3/D5
       cross_space_event_authorizations: D5
       cross_space_sync_jobs: B1b/C6
-      project_record_flows: B1b/C2
-      project_record_number_series: B1b/C2
       project_role_default_binding_members: B1b/C1
       project_role_default_binding_revisions: B1b/C1
       record_node_intent_items: B1b/C1
       record_node_intents: B1b/C1
-      record_review_issues: B1b/C2
-    locks: {agent: B1b/B2-L1, asset: B2-L2, identity: B2-L1, openplatform: B2-L1, planning: B2-L3, project: B2-L3, workitem: B2-L3}
+    locks: {agent: B1b/B2-L1, identity: B2-L1, openplatform: B2-L1, planning: B2-L3, project: B2-L3, workitem: B2-L3}

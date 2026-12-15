@@ -11,6 +11,11 @@ import (
 	crossspacetx "github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
 )
 
+// EventHooks exposes the producer without the field-binding and link commands.
+func (s *Service) EventHooks() crossspacetx.Hooks {
+	return crossspacetx.Hooks{OnProjectEvent: s.onProjectEvent}
+}
+
 // Hooks wires Store-originated events and commands into this service's caller-owned transaction.
 func (s *Service) Hooks() crossspacetx.Hooks {
 	return crossspacetx.Hooks{

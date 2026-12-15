@@ -32,31 +32,36 @@ const (
 	crossSpaceSyncFailed    = "failed"
 )
 
-// CrossSpaceWorkerCollaborators returns crossspacetx.WorkerCollaborators
-// backed directly by this workitem Service with zero delegation to store.
-func (s *Service) CrossSpaceWorkerCollaborators() crossspacetx.WorkerCollaborators {
+// CrossSpaceEventReaders supplies only the snapshots needed to enqueue sync.
+// Applying a claimed job additionally needs the worker's mutation callbacks.
+func (*Service) CrossSpaceEventReaders() crossspacetx.WorkerCollaborators {
 	return crossspacetx.WorkerCollaborators{
-		RecoveredSinceEnqueue:    crossSpaceWorkItemRecovered,
-		LoadSyncRecord:           loadCrossSpaceWorkerRecord,
-		TargetActionCheck:        crossSpaceTargetActionCheck,
-		CurrentSourceFields:      currentCrossSpaceSyncSourceFields,
-		ReadSourceFieldValues:    readCrossSpaceSyncSource,
-		GuardTargetFieldValues:   protectCrossSpaceSyncTarget,
-		PrepareFieldWrite:        s.prepareCrossSpaceFieldWrite,
-		LoadPinnedWorkflow:       loadCrossSpaceWorkerPin,
-		MatchFlowOrigin:          currentCrossSpaceFlowOrigin,
-		MatchFlowTargetWake:      currentCrossSpaceFlowTargetWake,
-		EvaluateDeliverableWake:  s.evaluateCrossSpaceDeliverableWake,
-		TargetWorkflowMigrated:   crossSpaceTargetWorkflowMigrated,
-		TargetStatusCurrent:      crossSpaceTargetStatusCurrent,
-		PrepareNodeCompletion:    s.prepareCrossSpaceNodeCompletion,
-		PrepareStatusTransition:  s.prepareCrossSpaceStatusTransition,
-		CaptureNodeSnapshot:      captureCrossSpaceWorkerNode,
-		ChangedNodeSchedules:     changedCrossSpaceNodeSchedules,
-		MatchNodeSyncOrigin:      matchesCrossSpaceNodeSyncOrigin,
-		TargetNodeHistoryChanged: crossSpaceNodeSyncTargetHistoryChanged,
-		WriteNodeAssignments:     s.writeCrossSpaceWorkerAssignments,
+		LoadSyncRecord:       loadCrossSpaceWorkerRecord,
+		LoadPinnedWorkflow:   loadCrossSpaceWorkerPin,
+		CaptureNodeSnapshot:  captureCrossSpaceWorkerNode,
+		ChangedNodeSchedules: changedCrossSpaceNodeSchedules,
 	}
+}
+
+func (s *Service) CrossSpaceWorkerCollaborators() crossspacetx.WorkerCollaborators {
+	worker := s.CrossSpaceEventReaders()
+	worker.RecoveredSinceEnqueue = crossSpaceWorkItemRecovered
+	worker.TargetActionCheck = crossSpaceTargetActionCheck
+	worker.CurrentSourceFields = currentCrossSpaceSyncSourceFields
+	worker.ReadSourceFieldValues = readCrossSpaceSyncSource
+	worker.GuardTargetFieldValues = protectCrossSpaceSyncTarget
+	worker.PrepareFieldWrite = s.prepareCrossSpaceFieldWrite
+	worker.MatchFlowOrigin = currentCrossSpaceFlowOrigin
+	worker.MatchFlowTargetWake = currentCrossSpaceFlowTargetWake
+	worker.EvaluateDeliverableWake = s.evaluateCrossSpaceDeliverableWake
+	worker.TargetWorkflowMigrated = crossSpaceTargetWorkflowMigrated
+	worker.TargetStatusCurrent = crossSpaceTargetStatusCurrent
+	worker.PrepareNodeCompletion = s.prepareCrossSpaceNodeCompletion
+	worker.PrepareStatusTransition = s.prepareCrossSpaceStatusTransition
+	worker.MatchNodeSyncOrigin = matchesCrossSpaceNodeSyncOrigin
+	worker.TargetNodeHistoryChanged = crossSpaceNodeSyncTargetHistoryChanged
+	worker.WriteNodeAssignments = s.writeCrossSpaceWorkerAssignments
+	return worker
 }
 
 func crossSpaceSystemActor(actor workitembiz.Actor, tenantID string) bool {

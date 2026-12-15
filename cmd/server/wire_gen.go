@@ -15,10 +15,13 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/nodecomplete"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
@@ -56,21 +59,21 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	v2 := data.NewWebhookKey(cfg)
 	client := webhook.NewClient()
 	creationUsecase := workitem.NewCreationUsecase()
-	service := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(service)
-	projectMemberWorkItemCleanup := data.NewProjectMemberCleanup(hooks)
-	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
+	service := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
+	hooks := pipeline.NewCrossSpaceHooks(service)
+	projectMemberWorkItemCleanup := membership.NewProjectMemberCleanup(hooks)
+	identityService := membership.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
 	db := resources.DB
 	v3 := data.NewMemberTokenHumanCheck(db)
 	agentService := identity.NewAgentService(txManager)
-	notificationIntentReader := data.NewNotificationIntentReader()
+	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
-	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
-	definitionService := data.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
+	definitionService := project.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
 	platformCalendarAuthorization := planning.CalendarAuthorization(identityService)
-	planningService := data.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
+	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
-	reviewService := data.NewReviewRepo(txManager, workitemService)
+	reviewService := workitem2.NewReviewRepo(txManager, workitemService)
 	usecase := review.NewUsecase(reviewService)
 	planningUsecase := planning2.NewUsecase(planningService)
 	openplatformService := openplatform.NewService(txManager)

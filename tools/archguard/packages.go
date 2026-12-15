@@ -106,18 +106,39 @@ var bizPeers = map[string][]string{
 }
 
 var dataPeers = map[string][]string{
-	"assembly/identity": {"agent", "db", "jobs", "notification", "openplatform", "webhook"},
-	"assembly/insights": {
-		"db", "definition", "identity", "notification", "planning", "projectevents", "query/metrics", "query/panorama",
-		"query/schedule", "query/search", "query/views", "search", "tx/crossspace", "tx/views", "views", "workitem",
+	"internal/data": {"authzread", "db", "filestore", "outbox", "schema"},
+	"assembly/events": {
+		"crossspace", "crossspace/snapshot", "db", "definition", "projectevents", "review", "tx/crossspace",
+		"tx/workitem", "workitem",
 	},
-	"assembly/planning": {"identity", "planning"},
+	"assembly/identity": {"agent", "db", "notification", "openplatform", "webhook"},
+	"assembly/identity/membership": {
+		"assembly/events", "db", "definition", "identity", "notification", "planning", "projectevents",
+		"tx/crossspace", "tx/notification", "tx/workitem", "workitem",
+	},
+	"assembly/insights": {
+		"assembly/events", "db", "definition", "identity", "notification", "planning", "projectevents",
+		"query/metrics", "query/panorama", "query/schedule", "query/search", "query/views", "search",
+		"tx/crossspace", "tx/views", "views", "workitem",
+	},
+	"assembly/planning": {"db", "identity", "planning"},
+	"assembly/planning/scheduling": {
+		"assembly/events", "assembly/workitem/pipeline", "automation", "db", "notification", "planning",
+		"projectevents", "tx/crossspace", "tx/planning", "workitem",
+	},
 	"assembly/project": {
-		"internal/data", "automation", "db", "definition", "identity", "notification", "planning", "projectevents", "query/metrics",
-		"query/workitem", "review", "search", "tx/automation", "tx/crossspace", "tx/definition", "tx/review", "tx/search", "tx/workitem", "workitem",
+		"assembly/events", "automation", "db", "definition", "identity", "notification", "planning", "projectevents",
+		"query/metrics", "query/workitem", "review", "search", "tx/automation", "tx/crossspace", "tx/definition",
+		"tx/planning", "tx/review", "tx/search", "tx/workitem", "views", "workitem",
 	},
 	"assembly/workitem": {
-		"internal/data", "db", "importexport", "importsession", "notification", "planning", "projectevents", "query/workitem", "tx/crossspace", "workitem",
+		"assembly/events", "db", "importexport", "importsession", "notification", "planning", "projectevents",
+		"query/workitem", "review", "tx/crossspace", "workitem",
+	},
+	"assembly/workitem/pipeline": {
+		"assembly/events", "automation", "crossspace", "crossspace/snapshot", "db", "definition", "filestore",
+		"notification", "planning", "projectevents", "query/views", "review", "search", "tx/crossspace",
+		"tx/definition", "tx/notification", "tx/planning", "tx/review", "tx/search", "tx/workitem", "workitem",
 	},
 
 	"agent":          {"authzread", "authzsql", "db", "jobs", "tx/notification"},
@@ -449,7 +470,7 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 				return ""
 			}
 			if origin.layer == "data" {
-				if source == "internal/data" || slices.Contains(dataPeers[from], to) {
+				if slices.Contains(dataPeers[from], to) {
 					return ""
 				}
 				if strings.HasPrefix(from, "query/") && (to == "db" || to == "authzread" || to == "authzsql") {

@@ -12,11 +12,11 @@ import (
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	queryworkitem "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
 
@@ -53,7 +53,7 @@ func TestAuthorizationReadBaselineOnPostgres(t *testing.T) {
 	subject := identityTestSubject(t, actor)
 	workItems := newWorkItemTestService(db)
 	tx := platformdb.NewTxManager(db)
-	planning := providers.NewPlanningService(tx, nil)
+	planning := datafixture.NewPlanningService(tx, nil)
 	planning.BindWorkItemWriter(workItems.Writer())
 	query := queryworkitem.NewService(tx)
 	caller := workitemquery.MemberCaller(subject)

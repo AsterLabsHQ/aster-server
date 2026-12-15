@@ -2408,12 +2408,6 @@ binary_dependencies:
       - internal/data/files
       - internal/data/filestore
       - internal/data/media
-    automation:
-      - internal/data/automation
-    insights:
-      - internal/data/query/views
-      - internal/data/search
-      - internal/data/views
     notification:
       - internal/data/notification
     openplatform:
@@ -2436,8 +2430,6 @@ binary_dependencies:
       - internal/data/files
       - internal/data/filestore
       - internal/data/media
-    automation:
-      - internal/data/automation
     identity:
       - internal/data/identity
     notification:
@@ -2468,7 +2460,6 @@ binary_dependencies:
     insights:
       - internal/data/query/views
       - internal/data/search
-      - internal/data/views
     notification:
       - internal/data/notification
     openplatform:
@@ -2525,7 +2516,6 @@ binary_dependencies:
     insights:
       - internal/data/query/views
       - internal/data/search
-      - internal/data/views
     notification:
       - internal/data/notification
     openplatform:
@@ -2540,9 +2530,6 @@ transaction_collaborators:
       owner: agent
       collaborators: [notification]
     - function: NewAutomationRepo
-      owner: automation
-      collaborators: [insights, notification, project, workitem]
-    - function: NewAutomationService
       owner: automation
       collaborators: [insights, notification, project, workitem]
     - function: NewIdentityRepo
@@ -2578,9 +2565,6 @@ transaction_collaborators:
     - function: newEmbeddedPlanningService
       owner: planning
       collaborators: [automation, notification, workitem]
-    - function: newPlanningService
-      owner: planning
-      collaborators: [automation, notification, workitem]
     - function: NewDefinitionRepo
       owner: project
       collaborators: [insights, notification, planning, workitem]
@@ -2590,9 +2574,6 @@ transaction_collaborators:
     - function: NewProjectMemberCleanup
       owner: project
       collaborators: [notification, workitem]
-    - function: newDefinitionService
-      owner: project
-      collaborators: [insights, notification, planning, workitem]
     - function: wire.Bind(new(internal/data/definition.SpacePermissionGroupMutations), new(*internal/data/identity.Service))
       owner: project
       collaborators: [identity]
@@ -2601,10 +2582,7 @@ transaction_collaborators:
       collaborators: [automation, insights, notification, planning, project]
     - function: NewCrossSpaceService
       owner: workitem
-      collaborators: [automation, insights, notification, planning, project]
-    - function: NewImportExportService
-      owner: workitem
-      collaborators: [notification, planning]
+      collaborators: [project]
     - function: NewImportRepo
       owner: workitem
       collaborators: [notification, planning]
@@ -2620,18 +2598,10 @@ transaction_collaborators:
     - function: WorkItemWriter
       owner: workitem
       collaborators: [automation, planning]
-    - function: composeWorkItemService
-      owner: workitem
-      collaborators: [automation, insights, notification, planning, project]
-    - function: newWorkItemPipelineService
-      owner: workitem
-      collaborators: [automation, insights, notification, planning, project]
     - function: workItemRecordWrites
       owner: workitem
       collaborators: [automation, planning]
   composition:
-    - function: NewDeliveryQueues
-      services: [notification, openplatform]
     - function: authorizeAutomationMetricDigest
       services: [insights, notification]
     - function: definitionProjectMemberCleanup.InvalidateMemberNodeVotes

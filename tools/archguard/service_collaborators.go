@@ -106,7 +106,7 @@ func (b serviceBoundaries) collectAssemblies(module string, loaded []*packages.P
 		body  *ast.BlockStmt
 		info  *types.Info
 		owner string
-		name  string // Empty for helpers expanded only through their callers.
+		name  string
 	}
 	constructors := make(map[*types.Func]constructor)
 	// The inventory omits package paths, so names must be unique across roots.
@@ -114,8 +114,8 @@ func (b serviceBoundaries) collectAssemblies(module string, loaded []*packages.P
 	for _, pkg := range loaded {
 		path := strings.TrimPrefix(pkg.PkgPath, module+"/")
 		_, assembly := b.Assemblies[path]
-		projectEvents := path == "internal/data/projectevents"
-		if path != "internal/data" && !assembly && !projectEvents {
+		_, shared := b.SharedAssemblies[path]
+		if path != "internal/data" && !assembly && !shared {
 			continue
 		}
 		info := pkg.TypesInfo
@@ -130,15 +130,6 @@ func (b serviceBoundaries) collectAssemblies(module string, loaded []*packages.P
 				if recv := fn.Signature().Recv(); recv != nil {
 					name = namedType(recv.Type()) + "." + name
 				}
-				// Only the Writer wrapper moved out of the data root. Expand
-				// NewWriter through its callers (including newProjectEvents)
-				// without counting the split constructor a second time.
-				if projectEvents && !strings.HasPrefix(name, "Writer.") {
-					if name == "NewWriter" && f.Body != nil {
-						constructors[fn] = constructor{body: f.Body, info: info, owner: assemblyOwner(fn, f.Body, info, typeService)}
-					}
-					continue
-				}
 				if prev, ok := names[name]; ok && prev != pkg.PkgPath && name != "init" {
 					return fmt.Errorf("duplicate assembly function %s in %s and %s: rename one of them", name, prev, pkg.PkgPath)
 				}
@@ -150,9 +141,6 @@ func (b serviceBoundaries) collectAssemblies(module string, loaded []*packages.P
 		}
 	}
 	for fn, root := range constructors {
-		if root.name == "" {
-			continue
-		}
 		name := root.name
 		owner := root.owner
 		services := make(map[string]bool)

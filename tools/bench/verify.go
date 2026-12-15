@@ -13,7 +13,6 @@ import (
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	querymetrics "github.com/AsterLabsHQ/aster-server/internal/data/query/metrics"
 	querypanorama "github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
@@ -155,7 +154,7 @@ func verifyTenant(ctx context.Context, db *sql.DB, m Manifest) error {
 	}
 
 	// 4. Record detail, history, comments, and plan with criticalPath=true
-	workItems := providers.NewWorkItemService(txMgr, providers.NewCrossSpaceService(db).Hooks())
+	workItems := benchmarkWorkItems(txMgr, benchmarkCrossSpace(db).Hooks())
 	adminWorkItemSubject := m.Admin.Subject
 	adminWorkItemActor := m.Admin
 	if _, err := workItems.Record(ctx, adminWorkItemActor, m.LargestProjectID, m.DetailRecordID); err != nil {
@@ -168,7 +167,7 @@ func verifyTenant(ctx context.Context, db *sql.DB, m Manifest) error {
 	if len(hist.Items) < 20 {
 		return fmt.Errorf("expected at least 20 history items on detail record, got %d", len(hist.Items))
 	}
-	planningSvc := providers.NewPlanningService(txMgr, nil)
+	planningSvc := benchmarkPlanning(txMgr, nil)
 	planningSvc.BindWorkItemWriter(workItems.Writer())
 	plan, err := planningSvc.RecordPlanWithOptions(ctx, planningmodel.Actor{Subject: adminWorkItemSubject, RequestID: m.Admin.RequestID}, m.LargestProjectID, m.PlanRootRecordID, planningmodel.RecordPlanOptions{CriticalPath: true})
 	if err != nil {

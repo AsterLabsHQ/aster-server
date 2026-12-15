@@ -5,8 +5,11 @@ import (
 	"github.com/google/wire"
 
 	automationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/automation"
+	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
 	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/workflow"
 	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
+	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 )
 
@@ -14,7 +17,9 @@ import (
 var DeliverySet = wire.NewSet(NewChannelConfig, NewDeliveryChannels, notification.NewNotificationChannelSender)
 
 var ProviderSet = wire.NewSet(
-	NewAutomationRepo, NewChannelConfig, NewNotificationRepo,
+	NewDefinitionRepo, NewAutomationRepo, NewChannelConfig, NewNotificationRepo,
+	wire.Bind(new(definitionbiz.Repo), new(*definition.Service)),
+	wire.Bind(new(workflow.Definition), new(*definition.Service)),
 	wire.Bind(new(automationbiz.Repo), new(*automation.Service)),
 	wire.Bind(new(notificationbiz.Repo), new(*notification.Service)),
 )

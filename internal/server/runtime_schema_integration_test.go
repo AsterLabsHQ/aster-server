@@ -19,11 +19,11 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
 	"github.com/AsterLabsHQ/aster-server/internal/data/agent"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	platformschema "github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
 
@@ -398,6 +398,6 @@ func assertRuntimeRolePublishes(t *testing.T, db *sql.DB) {
 	must(t, err)
 	_, err = definitions.PublishTemplateDraft(ctx, actor, template.ID, configmodel.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
-	_, err = providers.NewPlanningService(platformdb.NewTxManager(db), nil).UpdateTenantWorkCalendar(ctx, subject, "", planningbiz.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4}})
+	_, err = datafixture.NewPlanningService(platformdb.NewTxManager(db), nil).UpdateTenantWorkCalendar(ctx, subject, "", planningbiz.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4}})
 	must(t, err)
 }

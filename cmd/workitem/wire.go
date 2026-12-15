@@ -9,7 +9,10 @@ import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/biz"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
 	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/internal/service"
 )
@@ -17,7 +20,8 @@ import (
 func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	panic(wire.Build(
 		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry"),
-		data.NewHTTPResources, data.NewHTTPFileStore, data.NoCalendarAuthorization,
-		server.WorkItemSet, service.ProviderSet, biz.ProviderSet, data.ProviderSet, workitemproviders.ProviderSet,
+		data.NewHTTPResources, data.NewHTTPFileStore, scheduling.NoCalendarAuthorization,
+		server.WorkItemSet, service.ProviderSet, biz.ProviderSet, data.ProviderSet,
+		membership.ProviderSet, pipeline.ProviderSet, scheduling.ProviderSet, workitemproviders.ProviderSet,
 	))
 }

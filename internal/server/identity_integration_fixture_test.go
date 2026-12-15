@@ -12,7 +12,7 @@ import (
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
@@ -22,6 +22,7 @@ import (
 	viewsdata "github.com/AsterLabsHQ/aster-server/internal/data/views"
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 )
 
 var tenantFixtureSequence atomic.Int64
@@ -39,8 +40,8 @@ func otherTenantAdmin(t *testing.T, db *sql.DB) testworld.Actor {
 
 func newIdentityTestService(db *sql.DB) *identitydata.Service {
 	tx := platformdb.NewTxManager(db)
-	hooks := providers.NewCrossSpaceService(db).Hooks()
-	return providers.NewIdentityRepo(tx, providers.NewProjectMemberCleanup(hooks))
+	hooks := datafixture.NewCrossSpaceService(db).Hooks()
+	return membership.NewIdentityRepo(tx, membership.NewProjectMemberCleanup(hooks))
 }
 
 func identityTestSubject(t *testing.T, actor testworld.Actor) authz.Subject {
@@ -53,7 +54,7 @@ func identityTestSubject(t *testing.T, actor testworld.Actor) authz.Subject {
 }
 
 func newDefinitionTestService(db *sql.DB, identities *identitydata.Service, opts ...definition.Option) *definition.Service {
-	return providers.NewDefinitionService(platformdb.NewTxManager(db), identities, providers.NewCrossSpaceService(db).Hooks(), opts...)
+	return datafixture.NewDefinitionService(platformdb.NewTxManager(db), identities, datafixture.NewCrossSpaceService(db).Hooks(), opts...)
 }
 
 func definitionActorForAPITest(t *testing.T, principal testworld.Actor) definitionbiz.Actor {
@@ -67,7 +68,7 @@ func definitionActorForAPITest(t *testing.T, principal testworld.Actor) definiti
 }
 
 func newViewsTestService(db *sql.DB) *viewsdata.Service {
-	return insightsproviders.NewViewsService(platformdb.NewTxManager(db), planning.LoadRegionalHolidayLookupTx, providers.NewCrossSpaceService(db).Hooks())
+	return insightsproviders.NewViewsService(platformdb.NewTxManager(db), planning.LoadRegionalHolidayLookupTx, datafixture.NewCrossSpaceService(db).Hooks())
 }
 
 func viewsActorForAPITest(t *testing.T, principal testworld.Actor) viewsmodel.Actor {
@@ -78,7 +79,7 @@ func viewsActorForAPITest(t *testing.T, principal testworld.Actor) viewsmodel.Ac
 }
 
 func newWorkItemTestService(db *sql.DB) *workitemdata.Service {
-	return providers.NewWorkItemService(platformdb.NewTxManager(db), providers.NewCrossSpaceService(db).Hooks())
+	return datafixture.NewWorkItemService(platformdb.NewTxManager(db), datafixture.NewCrossSpaceService(db).Hooks())
 }
 
 func workItemActorForAPITest(t *testing.T, principal testworld.Actor) workitemmodel.Actor {

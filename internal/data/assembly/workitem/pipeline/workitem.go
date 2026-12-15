@@ -1,12 +1,16 @@
-package data
+package pipeline
 
 import (
+	filesbiz "github.com/AsterLabsHQ/aster-server/internal/biz/files"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	eventwriter "github.com/AsterLabsHQ/aster-server/internal/data/assembly/events"
 	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
+	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 	planningdata "github.com/AsterLabsHQ/aster-server/internal/data/planning"
+	"github.com/AsterLabsHQ/aster-server/internal/data/projectevents"
 	queryviews "github.com/AsterLabsHQ/aster-server/internal/data/query/views"
 	"github.com/AsterLabsHQ/aster-server/internal/data/review"
 	searchdata "github.com/AsterLabsHQ/aster-server/internal/data/search"
@@ -36,25 +40,13 @@ func newEmbeddedPlanningService(tx *platformdb.TxManager, crossSpace crossspacet
 	)
 }
 
-// NewWorkItemService assembles work-item commands and their transaction-bound collaborators.
-func NewWorkItemService(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks, opts ...workitemdata.Option) *workitemdata.Service {
-	return composeWorkItemService(tx, crossSpace, newEmbeddedPlanningService(tx, crossSpace), workitembiz.NewCreationUsecase(), opts)
-}
-
-func newWorkItemPipelineService(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks, planningServices ...*planningdata.Service) *workitemdata.Service {
-	var planningSvc *planningdata.Service
-	if len(planningServices) > 0 {
-		planningSvc = planningServices[0]
-	}
+// NewWorkItemService binds the record pipeline and its planning callbacks in both directions.
+func NewWorkItemService(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks, planningSvc *planningdata.Service,
+	creation *workitembiz.CreationUsecase, opts []workitemdata.Option,
+) *workitemdata.Service {
 	if planningSvc == nil {
 		planningSvc = newEmbeddedPlanningService(tx, crossSpace)
 	}
-	return composeWorkItemService(tx, crossSpace, planningSvc, workitembiz.NewCreationUsecase(), nil)
-}
-
-func composeWorkItemService(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks, planningSvc *planningdata.Service,
-	creation *workitembiz.CreationUsecase, opts []workitemdata.Option,
-) *workitemdata.Service {
 	options := []workitemdata.Option{
 		workitemdata.WithSearchWriter(searchdata.Writer()),
 		workitemdata.WithRecordCreation(creation),
@@ -72,4 +64,26 @@ func composeWorkItemService(tx *platformdb.TxManager, crossSpace crossspacetx.Ho
 	svc := workitemdata.NewService(tx, workItemRecordWrites(), append(options, opts...)...)
 	planningSvc.BindWorkItemWriter(svc.Writer())
 	return svc
+}
+
+func NewNotificationIntentReader() workitemtx.NotificationIntentReader {
+	return workitemtx.NotificationIntentReader{
+		Seed:           notification.NotificationActionSeedTx,
+		CheckCandidate: notification.CheckNotificationActionCandidateTx,
+	}
+}
+
+func NewWorkItemRepo(tx *platformdb.TxManager, hooks crossspacetx.Hooks,
+	creation *workitembiz.CreationUsecase, actions workitemtx.NotificationIntentReader,
+	limits filesbiz.Limits, store filestore.Store,
+) *workitemdata.Service {
+	return NewWorkItemService(tx, hooks, nil, creation, []workitemdata.Option{
+		workitemdata.WithNotificationIntentReader(actions),
+		workitemdata.WithFileStore(store),
+		workitemdata.WithFileLimits(limits),
+	})
+}
+
+func newProjectEvents(hooks crossspacetx.Hooks) eventwriter.Writer {
+	return eventwriter.NewWriter(hooks, projectevents.New(notification.Writer()))
 }

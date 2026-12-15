@@ -8,9 +8,8 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	"github.com/AsterLabsHQ/aster-server/internal/data"
+	eventwriter "github.com/AsterLabsHQ/aster-server/internal/data/assembly/events"
 	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
-	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 	"github.com/AsterLabsHQ/aster-server/internal/data/projectevents"
@@ -26,20 +25,13 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 )
 
-// NewAutomationService assembles automation with workspace policy, notification
-// commands, and the work-item writer.
-func NewAutomationService(db *sql.DB) *automation.Service {
-	hooks := data.NewCrossSpaceService(db).Hooks()
-	return NewAutomationRepo(db, hooks, data.NewWorkItemService(platformdb.NewTxManager(db), hooks))
-}
-
 // NewAutomationRepo reuses the injected command pipeline and event hooks.
 func NewAutomationRepo(db *sql.DB, crossSpaceHooks crossspacetx.Hooks, workItems *workitem.Service) *automation.Service {
 	reviewWriter := review.Writer()
 	searchWriter := searchdata.Writer()
 	recordFlowWriter := definition.RecordFlowWriter()
 	workItemWriter := workItems.Writer()
-	events := projectevents.NewWriter(crossSpaceHooks, notification.Writer())
+	events := eventwriter.NewWriter(crossSpaceHooks, projectevents.New(notification.Writer()))
 	withWriters := func(ctx context.Context) context.Context {
 		return workitemtx.WithWriter(definitiontx.WithProjectRecordFlowWriter(reviewtx.WithWriter(searchtx.WithWriter(crossspacetx.WithHooks(ctx, crossSpaceHooks), searchWriter), reviewWriter), recordFlowWriter), workItemWriter)
 	}

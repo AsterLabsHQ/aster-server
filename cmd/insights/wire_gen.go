@@ -10,6 +10,8 @@ import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/events"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/metrics"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
@@ -34,10 +36,10 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	txManager := resources.Tx
 	v := data.NewHealthCheck(txManager)
 	creationUsecase := workitem.NewCreationUsecase()
-	service := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(service)
-	projectMemberWorkItemCleanup := data.NewProjectMemberCleanup(hooks)
-	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
+	service := events.NewCrossSpaceService(txManager, creationUsecase)
+	hooks := events.NewEventHooks(service)
+	projectMemberWorkItemCleanup := membership.NewProjectMemberCleanup(hooks)
+	identityService := membership.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
 	viewsService := views.NewService(txManager)

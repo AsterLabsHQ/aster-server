@@ -177,6 +177,68 @@ func TestServiceAssemblies(t *testing.T) {
 	}
 }
 
+func TestSharedAssemblies(t *testing.T) {
+	const module = "example.com/fixture"
+	const shared = assemblyPrefix + "events"
+	const service = assemblyPrefix + "project"
+	b := serviceBoundaries{
+		Services: map[string]serviceEntry{
+			"project":  {Status: "deployed", Entry: "cmd/project"},
+			"identity": {Status: "deployed", Entry: "cmd/identity"},
+			"planning": {Status: "deployed", Entry: "cmd/planning"},
+		},
+		Assemblies:       map[string]string{service: "project"},
+		SharedAssemblies: map[string][]string{shared: {"project", "identity"}},
+		Domains:          map[string]string{"planning": "planning"},
+	}
+	pkgs := []listedPackage{
+		{Name: "main", ImportPath: module + "/cmd/project", Imports: []string{module + "/" + service}},
+		{Name: "main", ImportPath: module + "/cmd/identity", Imports: []string{module + "/" + shared}},
+		{Name: "main", ImportPath: module + "/cmd/planning"},
+		{ImportPath: module + "/" + service, Imports: []string{module + "/" + shared}},
+		{ImportPath: module + "/" + shared, Imports: []string{module + "/internal/data/planning"}},
+		{ImportPath: module + "/internal/data/planning"},
+	}
+	if err := b.checkEntries(module, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	if policy, ok := classifyPackage(shared); !ok || policy.sql != SQLForbidden {
+		t.Fatalf("shared assembly SQL policy: %+v", policy)
+	}
+	deps := b.binaryDependencies(module, pkgs)
+	for _, entry := range []string{"cmd/identity", "cmd/project"} {
+		if !slices.Equal(deps[entry]["planning"], []string{"internal/data/planning"}) {
+			t.Fatalf("lost transitive dependency: %v", deps)
+		}
+	}
+	pkgs[2].Imports = []string{module + "/" + shared}
+	if err := b.checkEntries(module, pkgs); err == nil || !strings.Contains(err.Error(), "cmd/planning") {
+		t.Fatalf("unexpected consumer: %v", err)
+	}
+	pkgs[2].Imports = nil
+	pkgs[3].Imports = nil
+	if err := b.checkEntries(module, pkgs); err == nil || !strings.Contains(err.Error(), "cmd/project") {
+		t.Fatalf("stale consumer: %v", err)
+	}
+	b.SharedAssemblies[shared] = []string{"identity", "identity"}
+	if err := b.checkEntries(module, pkgs); err == nil || !strings.Contains(err.Error(), "invalid shared assembly consumer") {
+		t.Fatalf("duplicate consumer: %v", err)
+	}
+	delete(b.Assemblies, service)
+	b.SharedAssemblies[shared] = []string{"identity", "project"}
+	b.SharedAssemblies[service] = []string{"identity", "project"}
+	pkgs[3].Imports = []string{module + "/" + shared}
+	if err := b.checkEntries(module, pkgs); err == nil || !strings.Contains(err.Error(), "separate package") {
+		t.Fatalf("service assembly must not be shared: %v", err)
+	}
+	delete(b.SharedAssemblies, service)
+	b.Assemblies[service] = "project"
+	delete(b.SharedAssemblies, shared)
+	if err := b.checkEntries(module, pkgs); err == nil || !strings.Contains(err.Error(), "unregistered assembly") {
+		t.Fatalf("unregistered package: %v", err)
+	}
+}
+
 func TestServiceInfrastructureAndJobWriters(t *testing.T) {
 	b := serviceBoundaries{
 		Services:   map[string]serviceEntry{"workitem": {Status: "deployed", Entry: "cmd/workitem"}},

@@ -13,9 +13,9 @@ import (
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/metricsfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/notificationfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/openplatformfixture"
@@ -115,7 +115,7 @@ func TestNotificationChannelPublicDescendantsFormulasOnPostgres(t *testing.T) {
 	definitions := newDefinitionTestService(db, newIdentityTestService(db))
 	workItems := newWorkItemTestService(db)
 	channels := metricDigestTestChannels(t, db, 3, "https://workspace.example.test/projects/{projectId}/items/{workItemId}", workItems.Pipeline())
-	automations := projectproviders.NewAutomationService(db)
+	automations := datafixture.NewAutomationService(db)
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	adminDef := definitionActorForAPITest(t, admin)
 	adminWork := workItemActorForAPITest(t, admin)

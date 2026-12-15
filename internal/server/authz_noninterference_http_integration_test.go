@@ -27,9 +27,7 @@ import (
 	searchbiz "github.com/AsterLabsHQ/aster-server/internal/biz/search"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
 	identityproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
-	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
@@ -41,6 +39,7 @@ import (
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 )
 
 type authzWorkItemWorld struct {
@@ -69,7 +68,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	db := workItemConfigurationHTTPDB(t, ctx)
 	identity := newIdentityTestService(db)
 	workItems := newWorkItemTestService(db)
-	importer := workitemproviders.NewImportExportService(platformdb.NewTxManager(db), workItems, providers.NewCrossSpaceService(db).Hooks())
+	importer := datafixture.NewImportExportService(platformdb.NewTxManager(db), workItems, datafixture.NewCrossSpaceService(db).Hooks())
 	platform := newOpenPlatformTestService(db)
 	tenant := authzWorldResult(identity.CreateTenant(ctx, identitydata.CreateTenantInput{
 		Slug: "noninterference", Name: "授权观察测试", OwnerLogin: "world-admin", OwnerName: "测试管理员",
@@ -112,17 +111,17 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	serverOptions := append([]kratoshttp.ServerOption{kratoshttp.Timeout(10 * time.Second)}, options...)
 	handler := kratoshttp.NewServer(serverOptions...)
 	planningTx := platformdb.NewTxManager(db)
-	planningSvc := providers.NewPlanningService(planningTx, nil)
+	planningSvc := datafixture.NewPlanningService(planningTx, nil)
 	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{
 		HealthCheck: db.PingContext,
 		Identity:    identity, Definition: definitions,
 		Agents:       identityproviders.NewAgentService(planningTx),
 		OpenPlatform: platform, Planning: planningbiz.NewUsecase(planningSvc),
-		Views: insightsproviders.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
-		Schedule: insightsproviders.NewScheduleReader(db), Search: insightsproviders.NewSearchReader(db), SearchWriter: insightsproviders.NewSearchWriter(db),
-		Panorama: insightsproviders.NewPanoramaReader(db), Metrics: insightsproviders.NewMetricsReader(db),
-		WorkItemQuery: workitemproviders.NewWorkItemQueryReader(db), WorkItem: workItems, ImportExport: importer,
-		Review: reviewbiz.NewUsecase(providers.NewReviewRepo(platformdb.NewTxManager(db), workItems)),
+		Views: datafixture.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
+		Schedule: datafixture.NewScheduleReader(db), Search: datafixture.NewSearchReader(db), SearchWriter: datafixture.NewSearchWriter(db),
+		Panorama: datafixture.NewPanoramaReader(db), Metrics: datafixture.NewMetricsReader(db),
+		WorkItemQuery: datafixture.NewWorkItemQueryReader(db), WorkItem: workItems, ImportExport: importer,
+		Review: reviewbiz.NewUsecase(workitemproviders.NewReviewRepo(platformdb.NewTxManager(db), workItems)),
 	}, identity)); err != nil {
 		t.Fatal(err)
 	}

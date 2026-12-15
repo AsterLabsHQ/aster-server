@@ -14,11 +14,13 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	planningproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
 
@@ -61,7 +63,7 @@ func TestSplitCalendarAuthorizationOnPostgres(t *testing.T) {
 		return srv
 	}
 	backend(conf.RoleIdentity, api.Config{Identity: accounts})
-	plans := data.NewPlanningRepo(platformdb.NewTxManager(db), data.NewCrossSpaceService(db).Hooks(), newWorkItemTestService(db), planningproviders.CalendarAuthorization(accounts))
+	plans := scheduling.NewPlanningRepo(platformdb.NewTxManager(db), datafixture.NewCrossSpaceService(db).Hooks(), newWorkItemTestService(db), planningproviders.CalendarAuthorization(accounts))
 	planning := backend(conf.RolePlanning, api.Config{Planning: planningbiz.NewUsecase(plans)})
 	const path = "https://localhost/open/v1/holiday-calendars"
 	check := func(req *http.Request, status int) {

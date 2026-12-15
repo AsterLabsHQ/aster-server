@@ -10,7 +10,9 @@ import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/internal/service/automation"
@@ -29,21 +31,21 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	txManager := resources.Tx
 	v := data.NewHealthCheck(txManager)
 	creationUsecase := workitem.NewCreationUsecase()
-	service := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(service)
-	projectMemberWorkItemCleanup := data.NewProjectMemberCleanup(hooks)
-	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
+	service := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
+	hooks := pipeline.NewCrossSpaceHooks(service)
+	projectMemberWorkItemCleanup := membership.NewProjectMemberCleanup(hooks)
+	identityService := membership.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
-	notificationIntentReader := data.NewNotificationIntentReader()
+	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(config)
 	store, err := data.NewHTTPFileStore(config)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
-	definitionService := data.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
+	definitionService := project.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
 	automationService := project.NewAutomationRepo(db, hooks, workitemService)
 	service2 := automation.NewService(automationService)
 	v3 := data.NewWebhookKey(config)

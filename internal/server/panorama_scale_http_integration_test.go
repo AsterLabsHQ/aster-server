@@ -17,10 +17,10 @@ import (
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 )
 
 func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
@@ -122,7 +122,7 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		}
 	}
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeLimit))
-	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), ViewsWrite: newViewsTestService(db), Panorama: insightsproviders.NewPanoramaReader(db), Metrics: insightsproviders.NewMetricsReader(db)}, identity)); err != nil {
+	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), ViewsWrite: newViewsTestService(db), Panorama: datafixture.NewPanoramaReader(db), Metrics: datafixture.NewMetricsReader(db)}, identity)); err != nil {
 		t.Fatal(err)
 	}
 	server := orgHTTPTestServer(t, handler, identity, tenant.TenantID)

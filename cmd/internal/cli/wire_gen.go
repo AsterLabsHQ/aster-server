@@ -14,8 +14,12 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
+	planning2 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
 	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
 	"github.com/AsterLabsHQ/aster-server/internal/data/files"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
@@ -67,7 +71,7 @@ func wireFileClient(ctx context.Context, cfg conf.Config) (files.Client, error) 
 }
 
 func wireMediaQueues(cfg conf.Config, resources *data.Resources, client files.Client) ([]jobrunner.Queue, error) {
-	v, err := data.NewMediaQueues(cfg, resources, client)
+	v, err := NewMediaQueues(cfg, resources, client)
 	if err != nil {
 		return nil, err
 	}
@@ -79,16 +83,16 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	txManager := resources.Tx
 	service := identity.NewAgentService(txManager)
 	creationUsecase := workitem.NewCreationUsecase()
-	crossspaceService := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(crossspaceService)
-	notificationIntentReader := data.NewNotificationIntentReader()
+	crossspaceService := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
+	hooks := pipeline.NewCrossSpaceHooks(crossspaceService)
+	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
-	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
-	platformCalendarAuthorization := data.NoCalendarAuthorization()
-	planningService := data.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
-	projectMemberWorkItemCleanup := data.NewProjectMemberCleanup(hooks)
-	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
-	definitionService := data.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
+	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
+	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
+	projectMemberWorkItemCleanup := membership.NewProjectMemberCleanup(hooks)
+	identityService := membership.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
+	definitionService := project.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
 	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
 	nodecompleteService := nodecomplete.New(txManager, workitemService)
 	workers := workflow.Workers{
@@ -108,11 +112,11 @@ func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.
 	db := resources.DB
 	txManager := resources.Tx
 	creationUsecase := workitem.NewCreationUsecase()
-	service := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(service)
-	notificationIntentReader := data.NewNotificationIntentReader()
+	service := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
+	hooks := pipeline.NewCrossSpaceHooks(service)
+	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
-	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
 	automationService := project.NewAutomationRepo(db, hooks, workitemService)
 	return automationService
 }
@@ -128,7 +132,7 @@ func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue
 	}
 	notificationService := project.NewDeliveryChannels(txManager, channelConfig)
 	notificationChannelSender := notification.NewNotificationChannelSender()
-	v2, err := identity.NewDeliveryQueues(service, client, v, notificationService, notificationChannelSender)
+	v2, err := NewDeliveryQueues(service, client, v, notificationService, notificationChannelSender)
 	if err != nil {
 		return nil, err
 	}
@@ -155,26 +159,26 @@ func wireEventConsumer(ctx context.Context, cfg kafkaevents.Config, projector ka
 	}, nil
 }
 
-func wireSchema(resources *data.Resources) *data.SchemaCommands {
+func wireSchema(resources *data.Resources) *SchemaCommands {
 	db := resources.DB
 	writer := search.Writer()
-	schemaCommands := data.NewSchemaCommands(db, writer)
+	schemaCommands := NewSchemaCommands(db, writer)
 	return schemaCommands
 }
 
 func wireIdentity(resources *data.Resources) *identity2.Service {
 	txManager := resources.Tx
 	creationUsecase := workitem.NewCreationUsecase()
-	service := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(service)
-	projectMemberWorkItemCleanup := data.NewProjectMemberCleanup(hooks)
-	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
+	service := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
+	hooks := pipeline.NewCrossSpaceHooks(service)
+	projectMemberWorkItemCleanup := membership.NewProjectMemberCleanup(hooks)
+	identityService := membership.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
 	return identityService
 }
 
 func wireHolidayImporter(resources *data.Resources) *planning.HolidayCalendarService {
 	txManager := resources.Tx
-	holidayCalendarService := data.NewHolidayImporter(txManager)
+	holidayCalendarService := planning2.NewHolidayImporter(txManager)
 	return holidayCalendarService
 }
 

@@ -1,4 +1,4 @@
-package data
+package pipeline
 
 import (
 	"context"
@@ -23,17 +23,11 @@ import (
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 )
 
-// NewCrossSpaceService assembles the cross-space domain with workspace policy
-// and supplies the work-item writer and review gate reader used by workers.
-func NewCrossSpaceService(db *sql.DB) *crossspace.Service {
-	return NewCrossSpaceRepo(platformdb.NewTxManager(db), workitembiz.NewCreationUsecase())
-}
-
 // NewCrossSpaceRepo uses a pipeline without cross-space hooks so synchronized
 // edits cannot enqueue another copy of the same synchronization.
 func NewCrossSpaceRepo(tx *platformdb.TxManager, creation *workitembiz.CreationUsecase) *crossspace.Service {
 	hooks := crossspacetx.Hooks{}
-	workItems := composeWorkItemService(tx, hooks, newEmbeddedPlanningService(tx, hooks), creation, nil)
+	workItems := NewWorkItemService(tx, hooks, nil, creation, nil)
 	reviews := review.Writer()
 	notifications := notification.Writer()
 	searches := searchdata.Writer()
@@ -85,3 +79,5 @@ func NewCrossSpaceRepo(tx *platformdb.TxManager, creation *workitembiz.CreationU
 	collaborators.CaptureEventAuthorizations = snapshot.CaptureAuthorizations
 	return crossspace.NewService(tx.DB(), collaborators)
 }
+
+func NewCrossSpaceHooks(repo *crossspace.Service) crossspacetx.Hooks { return repo.Hooks() }

@@ -30,7 +30,8 @@ import (
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	providers "github.com/AsterLabsHQ/aster-server/internal/data"
-	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
@@ -282,15 +283,15 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 	}
 
 	tx := platformdb.NewTxManager(db)
-	hooks := providers.NewCrossSpaceService(db).Hooks()
-	identityService := providers.NewIdentityRepo(tx, providers.NewProjectMemberCleanup(hooks))
+	hooks := benchmarkCrossSpace(db).Hooks()
+	identityService := membership.NewIdentityRepo(tx, membership.NewProjectMemberCleanup(hooks))
 	viewsSvc := queryviews.NewService(tx)
 	scheduleSvc := queryschedule.NewService(tx)
 	panoramaSvc := querypanorama.NewService(tx)
 	metricsSvc := querymetrics.NewService(tx)
 	workItemSvc := queryworkitem.NewService(tx)
-	workItemDomainSvc := providers.NewWorkItemService(tx, hooks)
-	planningSvc := providers.NewPlanningService(tx, nil)
+	workItemDomainSvc := benchmarkWorkItems(tx, hooks)
+	planningSvc := benchmarkPlanning(tx, nil)
 	planningSvc.BindWorkItemWriter(workItemDomainSvc.Writer())
 	notifications := newBenchNotificationService(db)
 	identities := manifest.identities()
@@ -333,7 +334,7 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 			HolidayCalendars:   planningSvc,
 			Planning:           planningbiz.NewUsecase(planningSvc),
 			Identity:           identityService,
-			Definition:         providers.NewDefinitionService(tx, identityService, hooks),
+			Definition:         benchmarkDefinition(tx, identityService, hooks),
 			OpenPlatform:       platform,
 			Views:              viewsSvc,
 			Schedule:           scheduleSvc,
@@ -344,9 +345,9 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 			WorkItemQuery:      workItemSvc,
 			WorkItem:           workItemDomainSvc,
 			Notifications:      notifications,
-			Review:             reviewbiz.NewUsecase(providers.NewReviewRepo(tx, workItemDomainSvc)),
-			Automation:         automationapi.NewService(projectproviders.NewAutomationService(db)),
-			CrossSpace:         crossspaceapi.NewService(providers.NewCrossSpaceService(db)),
+			Review:             reviewbiz.NewUsecase(workitemproviders.NewReviewRepo(tx, workItemDomainSvc)),
+			Automation:         automationapi.NewService(benchmarkAutomation(db)),
+			CrossSpace:         crossspaceapi.NewService(benchmarkCrossSpace(db)),
 		}); err != nil {
 			return ReadBenchReport{}, fmt.Errorf("register benchmark HTTP API: %w", err)
 		}
@@ -376,8 +377,8 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 			defer tracedDB.Close()
 			tracedTx := platformdb.NewTxManager(tracedDB)
 			tracedWorkItem = queryworkitem.NewService(tracedTx)
-			tracedWorkItemDomain = providers.NewWorkItemService(tracedTx, providers.NewCrossSpaceService(tracedDB).Hooks())
-			tracedPlanning = providers.NewPlanningService(tracedTx, nil)
+			tracedWorkItemDomain = benchmarkWorkItems(tracedTx, benchmarkCrossSpace(tracedDB).Hooks())
+			tracedPlanning = benchmarkPlanning(tracedTx, nil)
 			tracedPlanning.BindWorkItemWriter(tracedWorkItemDomain.Writer())
 			tracedViews = queryviews.NewService(tracedTx)
 			tracedSchedule = queryschedule.NewService(tracedTx)
