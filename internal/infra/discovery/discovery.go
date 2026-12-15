@@ -238,7 +238,8 @@ func (p *Pool[T]) Acquire() (T, func(failed bool), bool) {
 	return t.client, func(failed bool) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if failed && !t.retired {
+		// A shared outage must not eject the last remaining replica.
+		if failed && !t.retired && len(p.live) > 1 {
 			p.isolate(t.addr)
 			i := slices.Index(p.live, t)
 			p.live = slices.Delete(p.live, i, i+1)

@@ -127,10 +127,13 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 两种模式沿用内部 RPC 双向 TLS。每个后端设置 `ONES_RPC_CA`、`ONES_RPC_CERT` 和 `ONES_RPC_KEY`。身份服务的证书须包含 DNS 名 `aster.identity` 和 serverAuth 用途。专用 CA 只为内部资源服务签发 clientAuth 证书。生产环境按工作负载分别提供私钥。身份 RPC 默认监听 `127.0.0.1:9101`，通过 `ONES_IDENTITY_GRPC_ADDR` 调整。
 
+滚动升级时，先升级全部 `identity` 副本，再升级四个调用方。回退时先回退调用方，再回退 `identity`。旧版身份服务返回的业务错误 `Unavailable` 不带 `identity.aster` 域的 `ErrorInfo`，新客户端会将其误判为传输失败。
+
 调用方在后台维护连接池，每次 RPC 轮询一次，不在另一副本重放失败请求。摘除地址后立即停止新调用，等在途请求结束再关闭连接。
 
 - 首次同步前或快照确认没有可用地址时，立即停发，依赖身份 RPC 的请求返回 502。
-- 发现服务断连时保留上次快照。传输失败的地址立即隔离 30 秒，到期后仅在快照仍有效且地址仍在时恢复。完整同步会清除全部隔离标记。地址从所有切片消失后再就绪，也可立即恢复。
+- 仅当原请求未取消且未到截止时间，RPC 返回的 `Unavailable` 又不带 `identity.aster` 域的 `ErrorInfo` 时，才判为传输失败。`DeadlineExceeded` 一律不触发隔离。
+- 发现服务断连时保留上次快照。传输失败的地址隔离 30 秒。若只剩一个可用目标，保留该目标，本次请求仍返回错误。隔离到期后仅在快照仍有效且地址仍在时恢复。完整同步会清除全部隔离标记。地址从所有切片消失后再就绪，也可立即恢复。
 - 距最近一次成功完整同步满 10 分钟后停发。增量更新不能续期，须重新完整同步到可用地址后才恢复。运行中不切换发现模式。
 
 ### Kubernetes 发现

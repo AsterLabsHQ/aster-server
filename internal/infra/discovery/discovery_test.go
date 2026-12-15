@@ -249,21 +249,113 @@ func openAddress(u *url.URL) (string, func(), error) {
 	return u.Host, func() {}, nil
 }
 
+func TestPoolKeepsLastTarget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const name = "aster.identity"
+		const addr = "10.0.0.1:9101"
+		p := &Pool[string]{open: openAddress}
+		defer p.close()
+		p.update([]*registry.ServiceInstance{{Name: name, Endpoints: []string{"grpcs://" + addr}}}, name, "grpcs", true)
+		for _, failed := range []bool{true, false} {
+			got, release, ok := p.Acquire()
+			if !ok || got != addr {
+				t.Fatalf("expected immediate access to the only replica, got %q", got)
+			}
+			release(failed)
+		}
+		checkPool(t, p, addr)
+	})
+}
+
+func TestPoolIsolationWithInFlightRequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const name = "aster.identity"
+		items := []*registry.ServiceInstance{
+			{Name: name, Endpoints: []string{"grpcs://10.0.0.1:9101"}},
+			{Name: name, Endpoints: []string{"grpcs://10.0.0.2:9101"}},
+		}
+		type client struct {
+			addr   string
+			closed int
+		}
+		p := &Pool[*client]{open: func(u *url.URL) (*client, func(), error) {
+			c := &client{addr: u.Host}
+			return c, func() { c.closed++ }, nil
+		}}
+		defer p.close()
+		acquire := func() (*client, func(bool)) {
+			t.Helper()
+			c, release, ok := p.Acquire()
+			if !ok || c.closed != 0 {
+				t.Fatal("no usable client")
+			}
+			return c, release
+		}
+		p.update(items, name, "grpcs", true)
+		old, fail := acquire()
+		healthy, finish := acquire()
+		finish(false)
+		inFlight, late := acquire()
+		if inFlight != old || healthy == old {
+			t.Fatal("expected two leases on the first replica")
+		}
+		fail(true)
+		for _, failed := range []bool{true, false} {
+			c, release := acquire()
+			if c != healthy {
+				t.Fatal("isolated replica still serving")
+			}
+			release(failed)
+		}
+		p.update(items, name, "grpcs", true)
+		fresh, release := acquire()
+		if fresh == old || fresh.addr != old.addr || old.closed != 0 {
+			t.Fatal("full list did not reopen the replica while draining the old client")
+		}
+		late(true)
+		if old.closed != 1 {
+			t.Fatalf("old client closed %d times after its last release", old.closed)
+		}
+		release(false)
+		for _, want := range []*client{healthy, fresh} {
+			c, done := acquire()
+			if c != want {
+				t.Fatal("late failure disrupted the new rotation")
+			}
+			done(false)
+		}
+		p.update(nil, name, "grpcs", true)
+		if old.closed != 1 || fresh.closed != 1 || healthy.closed != 1 {
+			t.Fatalf("close counts: old=%d fresh=%d healthy=%d", old.closed, fresh.closed, healthy.closed)
+		}
+	})
+}
+
 func TestPoolIsolationDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const name = "aster.identity"
 		const addr = "10.0.0.1:9101"
-		items := []*registry.ServiceInstance{{Name: name, Endpoints: []string{"grpcs://" + addr}}}
+		const other = "10.0.0.2:9101"
+		items := []*registry.ServiceInstance{
+			{Name: name, Endpoints: []string{"grpcs://" + addr}},
+			{Name: name, Endpoints: []string{"grpcs://" + other}},
+		}
 		p := &Pool[string]{open: openAddress}
 		defer p.close()
 		fail := func() {
 			t.Helper()
-			_, release, ok := p.Acquire()
-			if !ok {
-				t.Fatal("missing replica")
+			checkPool(t, p, addr, other)
+			for range 2 {
+				got, release, ok := p.Acquire()
+				if !ok {
+					t.Fatal("missing replica")
+				}
+				release(got == addr)
+				if got == addr {
+					break
+				}
 			}
-			release(true)
-			checkPool(t, p)
+			checkPool(t, p, other)
 		}
 		p.update(items, name, "grpcs", true)
 		fail()
@@ -278,9 +370,9 @@ func TestPoolIsolationDeadline(t *testing.T) {
 		p.update(items, name, "grpcs", true)
 		fail()
 		time.Sleep(29 * time.Second)
-		checkPool(t, p) // The first timer must not shorten a later isolation.
+		checkPool(t, p, other) // The first timer must not shorten a later isolation.
 		time.Sleep(time.Second)
-		checkPool(t, p, addr)
+		checkPool(t, p, addr, other)
 		time.Sleep(snapshotLifetime - 31*time.Second)
 		fail()
 		time.Sleep(30 * time.Second)
@@ -318,14 +410,15 @@ func TestNacosRetryLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer w.Stop()
-		for i := range 8 {
+		for i, seconds := range []time.Duration{0, 2, 4, 8, 15, 15, 15, 15} {
 			start := time.Now()
 			if _, err := w.Next(); err == nil {
 				t.Fatal("offline watch succeeded")
 			}
 			delay := time.Since(start)
-			if delay > 15*time.Second || i > 0 && delay < time.Second {
-				t.Fatalf("retry %d took %s", i, delay)
+			limit := seconds * time.Second
+			if i == 0 && delay != 0 || i > 0 && (delay < limit/2 || delay >= limit) {
+				t.Fatalf("retry %d took %s with limit %s", i, delay, limit)
 			}
 		}
 	})
@@ -361,17 +454,20 @@ func TestNacosSnapshotLifetime(t *testing.T) {
 		check(true)
 		time.Sleep(time.Second)
 		check(false)
-		f.notify([]model.Instance{host}, nil)
-		check(true)
+		second := host
+		second.Ip = "10.0.0.2"
+		second.Metadata = map[string]string{"id": "2", "kind": "grpcs"}
+		f.notify([]model.Instance{host, second}, nil)
+		checkPool(t, p, "10.0.0.1:9101", "10.0.0.2:9101")
 		_, release, ok := p.Acquire()
 		if !ok {
 			t.Fatal("missing client after refresh")
 		}
 		release(true)
 		time.Sleep(4 * time.Second)
-		check(false)
-		f.notify([]model.Instance{host}, nil)
-		check(true)
+		checkPool(t, p, "10.0.0.2:9101")
+		f.notify([]model.Instance{host, second}, nil)
+		checkPool(t, p, "10.0.0.1:9101", "10.0.0.2:9101")
 		f.notify(nil, nil)
 		check(false)
 	})

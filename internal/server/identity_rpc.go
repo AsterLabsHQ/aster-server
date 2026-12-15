@@ -179,10 +179,9 @@ func (c *identityClient) resolveRPC(ctx context.Context, host, session, token st
 	} else {
 		req.Credential = &pb.AuthenticateRequest_Bearer{Bearer: token}
 	}
-	var header metadata.MD
-	sub, err := pb.NewIdentityClient(conn).Authenticate(ctx, req, grpc.Header(&header))
+	sub, err := pb.NewIdentityClient(conn).Authenticate(ctx, req)
 	st := status.Convert(err)
-	failed = parent.Err() == nil && identityTransportFailure(st, header)
+	failed = identityTransportFailure(parent, st)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -200,19 +199,19 @@ func (c *identityClient) resolveRPC(ctx context.Context, host, session, token st
 	}
 }
 
-// Connection state changes asynchronously, so use evidence from this RPC.
-func identityTransportFailure(st *status.Status, header metadata.MD) bool {
-	switch st.Code() {
-	case codes.Unavailable:
-		for _, detail := range st.Details() {
-			if info, ok := detail.(*errdetails.ErrorInfo); ok && info.Domain == identityErrorDomain && info.Reason == identityUnavailableReason {
-				return false
-			}
-		}
-		return true
-	case codes.DeadlineExceeded:
-		return header == nil
-	default:
+// A slow identity backend can time out without sending any response headers.
+func identityTransportFailure(parent context.Context, st *status.Status) bool {
+	if st.Code() != codes.Unavailable || parent.Err() != nil {
 		return false
 	}
+	// The deadline can pass before the context timer runs.
+	if deadline, ok := parent.Deadline(); ok && !time.Now().Before(deadline) {
+		return false
+	}
+	for _, detail := range st.Details() {
+		if info, ok := detail.(*errdetails.ErrorInfo); ok && info.Domain == identityErrorDomain {
+			return false
+		}
+	}
+	return true
 }

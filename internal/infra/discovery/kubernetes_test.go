@@ -22,12 +22,21 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
+
+func captureSliceWarnings(t *testing.T) *bytes.Buffer {
+	logtest.PreserveDefault(t)
+	var logs bytes.Buffer
+	log.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	return &logs
+}
 
 func TestKubernetesListWatchScope(t *testing.T) {
 	requests := make(chan string, 8)
@@ -57,7 +66,7 @@ func TestKubernetesListWatchScope(t *testing.T) {
 		case "WATCH 42":
 			_, _ = io.WriteString(w, `{"type":"BOOKMARK","object":{"apiVersion":"discovery.k8s.io/v1","kind":"EndpointSlice","metadata":{"resourceVersion":"43"}}}`+"\n")
 		case "WATCH 43":
-			_, _ = io.WriteString(w, `{"type":"ERROR","object":{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Expired","code":410}}`+"\n")
+			_, _ = io.WriteString(w, `{"type":"ERROR","object":{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Expired","message":"history unavailable","code":410}}`+"\n")
 		case "LIST 43":
 			_, _ = io.WriteString(w, `{"apiVersion":"discovery.k8s.io/v1","kind":"EndpointSliceList","metadata":{"resourceVersion":"44"},"items":[]}`)
 		case "WATCH 44":
@@ -86,11 +95,15 @@ func TestKubernetesListWatchScope(t *testing.T) {
 	if event.Type != watch.Error || !ok || status.Code != 410 || status.Reason != metav1.StatusReasonExpired {
 		t.Fatalf("watch error: %+v", event)
 	}
+	logs := captureSliceWarnings(t)
 	w, err := d.GRPC.Watch(ctx, "aster.identity")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer w.Stop()
+	defer func() {
+		_ = w.Stop()
+		checkSliceWarning(t, logs.String(), "410")
+	}()
 	for range 2 {
 		if _, err := w.Next(); err != nil {
 			t.Fatal(err)
@@ -144,6 +157,13 @@ func (f *fakeSlices) listCount() int {
 }
 
 func (f *fakeSlices) source(t *testing.T) sliceSource {
+	// apimachinery's global error throttle captures wall time at init and
+	// would sleep for decades under synctest. These serial tests keep only
+	// the SDK's log handler, leaving the Reflector's retry backoff intact.
+	handlers := utilruntime.ErrorHandlers
+	utilruntime.ErrorHandlers = handlers[:1]
+	t.Cleanup(func() { utilruntime.ErrorHandlers = handlers })
+
 	return sliceSource{"aster", &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
 			f.mu.Lock()
@@ -253,22 +273,23 @@ func TestEndpointSlicePool(t *testing.T) {
 func TestEndpointSliceFailureIsolation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		a, b := rpcSlice("a", "10.0.0.1"), rpcSlice("b", "10.0.0.1")
-		f := &fakeSlices{items: []discoveryv1.EndpointSlice{a, b}}
+		spare := rpcSlice("spare", "10.0.0.2")
+		f := &fakeSlices{items: []discoveryv1.EndpointSlice{a, b, spare}}
 		p, stop, err := Watch(f.source(t), "aster.identity", "grpcs", openAddress)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer stop()
-		checkPool(t, p, "10.0.0.1:9101")
+		checkPool(t, p, "10.0.0.1:9101", "10.0.0.2:9101")
 		_, release, ok := p.Acquire()
 		if !ok {
 			t.Fatal("missing replica")
 		}
 		release(true)
-		checkPool(t, p)
+		checkPool(t, p, "10.0.0.2:9101")
 		stream := f.currentStream()
 		stream.Delete(&a)
-		checkPool(t, p) // b still advertises the failed address.
+		checkPool(t, p, "10.0.0.2:9101") // b still advertises the failed address.
 		other := rpcSlice("other", "10.0.0.2")
 		stream.Add(&other)
 		checkPool(t, p, "10.0.0.2:9101")
@@ -326,9 +347,7 @@ func TestEndpointSliceDisconnectAndRelist(t *testing.T) {
 
 func TestKubernetesWatchRotation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var logs bytes.Buffer
-		defer log.SetDefault(log.Default())
-		log.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+		logs := captureSliceWarnings(t)
 		f := &fakeSlices{}
 		src := f.source(t)
 		src.listWatch.WatchFuncWithContext = func(ctx context.Context, _ metav1.ListOptions) (watch.Interface, error) {
@@ -343,15 +362,108 @@ func TestKubernetesWatchRotation(t *testing.T) {
 		time.Sleep(4 * time.Minute)
 		synctest.Wait()
 		if f.listCount() != 2 || logs.Len() != 0 {
-			t.Fatalf("rotation: %d lists, logs %s", f.listCount(), &logs)
+			t.Fatalf("rotation: %d lists, logs %s", f.listCount(), logs)
 		}
-		f.setState(true)
-		time.Sleep(4 * time.Minute)
+		stop()
 		synctest.Wait()
-		got := logs.String()
-		if !strings.Contains(got, `"level":"WARN"`) || !strings.Contains(got, `"service":"aster.identity"`) ||
-			!strings.Contains(got, `"status":503`) || strings.Contains(got, "list unavailable") {
-			t.Fatalf("unexpected watch warning: %s", got)
+		if logs.Len() != 0 {
+			t.Fatalf("shutdown: %s", logs)
+		}
+	})
+}
+
+func checkSliceWarning(t *testing.T, got, status string) {
+	t.Helper()
+	if strings.Count(got, `"level":"WARN"`) != 1 || !strings.Contains(got, `"service":"aster.identity"`) ||
+		!strings.Contains(got, `"status":`+status) || strings.Contains(got, "unavailable") {
+		t.Fatalf("expected one sanitized warning for %s, got %s", status, got)
+	}
+}
+
+func TestKubernetesWatchWarnings(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSliceWarnings(t)
+		f := &fakeSlices{}
+		f.setState(true)
+		src := f.source(t)
+		lw := &sliceListWatch{ListWatch: src.listWatch, service: "aster.identity"}
+		ctx := t.Context()
+		opts := metav1.ListOptions{ResourceVersion: "42", AllowWatchBookmarks: true}
+		check := func(status string) {
+			t.Helper()
+			synctest.Wait()
+			checkSliceWarning(t, logs.String(), status)
+			logs.Reset()
+		}
+		for range 2 {
+			if _, err := lw.ListWithContext(ctx, opts); !apierrors.IsServiceUnavailable(err) {
+				t.Fatalf("LIST: %v", err)
+			}
+		}
+		check("503")
+		for range 2 {
+			if _, err := lw.WatchWithContext(ctx, opts); !apierrors.IsServiceUnavailable(err) {
+				t.Fatalf("WATCH: %v", err)
+			}
+		}
+		check("503")
+		f.setState(false)
+		for i := range 3 {
+			stream, err := lw.WatchWithContext(ctx, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stream.Stop()
+			if i == 2 {
+				check("410")
+				// Only a successful event resets consecutive stream errors.
+				item := rpcSlice("a", "10.0.0.1")
+				f.currentStream().Add(&item)
+				if got := <-stream.ResultChan(); got.Type != watch.Added || got.Object != &item {
+					t.Fatalf("changed event: %+v", got)
+				}
+			}
+			status := &metav1.Status{Code: 410, Message: "unavailable"}
+			f.currentStream().Error(status)
+			if got := <-stream.ResultChan(); got.Type != watch.Error || got.Object != status {
+				t.Fatalf("changed error: %+v", got)
+			}
+			stream.Stop()
+			<-stream.ResultChan()
+		}
+		check("410")
+		f.setState(true)
+		_, _ = lw.WatchWithContext(ctx, opts)
+		check("503")
+	})
+}
+
+func TestKubernetesWatchBackoffReset(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeSlices{offline: true}
+		_, stop, err := Watch(f.source(t), "aster.identity", "grpcs", openAddress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		if f.listCount() < 3 {
+			t.Fatal("expected repeated LIST failures")
+		}
+		f.setState(false)
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		stream := f.currentStream()
+		if stream == nil {
+			t.Fatal("watch did not recover")
+		}
+		time.Sleep(125 * time.Second)
+		stream.Error(&metav1.Status{Code: 410, Reason: metav1.StatusReasonExpired})
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if f.currentStream() == stream {
+			t.Fatal("backoff did not reset after two healthy minutes")
 		}
 	})
 }

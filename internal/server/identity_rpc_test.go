@@ -23,7 +23,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	pb "github.com/AsterLabsHQ/aster-proto/business/support/identity/v1"
@@ -65,12 +64,6 @@ func (a *rpcAccounts) ResolveMemberAccessToken(ctx context.Context, tenant, toke
 	}
 	if token == "ones_pat_unavailable" {
 		return authz.Subject{}, errors.New("identity repository unavailable")
-	}
-	if token == "ones_pat_deadline_with_header" {
-		if err := grpc.SendHeader(ctx, metadata.Pairs("x-identity", "ok")); err != nil {
-			return authz.Subject{}, err
-		}
-		return authz.Subject{}, context.DeadlineExceeded
 	}
 	if token == "ones_pat_deadline" {
 		return authz.Subject{}, context.DeadlineExceeded
@@ -322,23 +315,54 @@ func TestIdentityRPCDisconnect(t *testing.T) {
 	checkHealthy() // Both turns must now go to the remaining replica.
 }
 
+// Model gRPC observing the deadline before the context's cancellation callback.
+type elapsedDeadline struct{ context.Context }
+
+func (elapsedDeadline) Deadline() (time.Time, bool) { return time.Unix(0, 0), true }
+
+func TestIdentityRPCTransportFailure(t *testing.T) {
+	st := status.New(codes.Unavailable, "disconnected")
+	if !identityTransportFailure(t.Context(), st) {
+		t.Fatal("unmarked Unavailable did not count as a transport failure")
+	}
+	if identityTransportFailure(elapsedDeadline{t.Context()}, st) {
+		t.Fatal("elapsed parent deadline counted as a transport failure")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if identityTransportFailure(ctx, st) {
+		t.Fatal("caller cancellation counted as a transport failure")
+	}
+	marked, err := st.WithDetails(&errdetails.ErrorInfo{Domain: "identity.aster", Reason: "OTHER_REASON"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identityTransportFailure(t.Context(), marked) {
+		t.Fatal("identity error counted as a transport failure")
+	}
+}
+
 func TestIdentityRPC(t *testing.T) {
 	cfg := httpRoleConfig(t, conf.RoleIdentity)
 	cfg.Discovery = rpcTestConfig(t)
 	caller, cancelCaller := context.WithCancel(t.Context())
 	defer cancelCaller()
 	a := &rpcAccounts{onSlow: cancelCaller}
-	srv, err := newIdentityRPC(cfg, Config{Identity: a, OpenPlatform: rpcApps{}, TenantLookup: a})
-	if err != nil {
-		t.Fatal(err)
+	var endpoints []string
+	for range 2 {
+		srv, err := newIdentityRPC(cfg, Config{Identity: a, OpenPlatform: rpcApps{}, TenantLookup: a})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ep, err := srv.Endpoint()
+		if err != nil || ep.Scheme != "grpcs" {
+			t.Fatalf("invalid RPC endpoint: %v %v", ep, err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- srv.Start(t.Context()) }()
+		defer func() { _ = srv.Stop(context.Background()); <-done }()
+		endpoints = append(endpoints, ep.String())
 	}
-	ep, err := srv.Endpoint()
-	if err != nil || ep.Scheme != "grpcs" {
-		t.Fatalf("invalid RPC endpoint: %v %v", ep, err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- srv.Start(t.Context()) }()
-	defer func() { _ = srv.Stop(context.Background()); <-done }()
 	d := &rpcDirectory{}
 	c, stop, err := newRPCClient(cfg.Discovery, d)
 	if err != nil {
@@ -357,7 +381,7 @@ func TestIdentityRPC(t *testing.T) {
 		t.Helper()
 		var entries []*registry.ServiceInstance
 		if available {
-			entries = []*registry.ServiceInstance{{Name: "aster.identity", Endpoints: []string{ep.String()}}}
+			entries = []*registry.ServiceInstance{{Name: "aster.identity", Endpoints: endpoints}}
 		}
 		d.publish(t, entries)
 	}
@@ -378,25 +402,36 @@ func TestIdentityRPC(t *testing.T) {
 	if _, err := auth(t.Context(), "wrong.test", "ones_pat_test"); !errors.Is(err, identityapi.ErrUnauthenticated) {
 		t.Fatalf("foreign host: %v", err)
 	}
-	if _, err := auth(t.Context(), "localhost", "ones_pat_unavailable"); !errors.Is(err, errIdentityUnavailable) || !c.rpc.Available() {
-		t.Fatalf("application failure retired a healthy connection: %v", err)
+	// Available alone would still be true if one of the replicas were isolated.
+	checkFailure := func(ctx context.Context, token string, want error) {
+		t.Helper()
+		if _, err := auth(ctx, "localhost", token); !errors.Is(err, want) {
+			t.Fatalf("%s: got %v, want %v", token, err, want)
+		}
+		next := func() *grpc.ClientConn {
+			t.Helper()
+			conn, release, ok := c.rpc.Acquire()
+			if !ok {
+				t.Fatalf("%s: no replicas left", token)
+			}
+			release(false)
+			return conn
+		}
+		if next() == next() {
+			t.Fatalf("%s: isolated a healthy replica", token)
+		}
 	}
-	if _, err := auth(t.Context(), "localhost", "ones_pat_deadline_with_header"); !errors.Is(err, context.DeadlineExceeded) || !c.rpc.Available() {
-		t.Fatalf("deadline after response headers: %v", err)
-	}
-	if _, err := auth(caller, "localhost", "ones_pat_slow"); !errors.Is(err, context.Canceled) || !c.rpc.Available() {
-		t.Fatalf("canceled during RPC: %v", err)
-	}
+	checkFailure(t.Context(), "ones_pat_unavailable", errIdentityUnavailable)
+	checkFailure(t.Context(), "ones_pat_deadline", context.DeadlineExceeded)
+	checkFailure(caller, "ones_pat_slow", context.Canceled)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := auth(ctx, "localhost", "ones_pat_slow"); !errors.Is(err, context.DeadlineExceeded) || !c.rpc.Available() {
-		t.Fatalf("deadline: %v", err)
-	}
-	if _, err := auth(caller, "localhost", "ones_pat_test"); !errors.Is(err, context.Canceled) || !c.rpc.Available() {
-		t.Fatalf("cancel: %v", err)
-	}
-	if _, err := auth(t.Context(), "localhost", "ones_pat_deadline"); !errors.Is(err, context.DeadlineExceeded) || c.rpc.Available() {
-		t.Fatalf("deadline without response headers: %v", err)
+	checkFailure(ctx, "ones_pat_slow", context.DeadlineExceeded)
+	checkFailure(caller, "ones_pat_test", context.Canceled)
+	start := time.Now()
+	checkFailure(t.Context(), "ones_pat_slow", context.DeadlineExceeded)
+	if elapsed := time.Since(start); elapsed < 3*time.Second {
+		t.Fatalf("slow RPC returned before the client timeout: %s", elapsed)
 	}
 	update(false)
 	if _, err := auth(t.Context(), "localhost", "ones_pat_test"); !errors.Is(err, errIdentityUnavailable) {
@@ -412,7 +447,7 @@ func TestIdentityRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	tlsConfig.Certificates = nil
-	conn, err := grpc.NewClient("passthrough:///"+ep.Host, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)))
+	conn, err := grpc.NewClient("passthrough:///"+strings.TrimPrefix(endpoints[0], "grpcs://"), grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +459,7 @@ func TestIdentityRPC(t *testing.T) {
 	plain := httptest.NewServer(nil)
 	defer plain.Close()
 	d.publish(t, []*registry.ServiceInstance{{Name: "aster.identity", Endpoints: []string{"grpcs://" + plain.Listener.Addr().String()}}})
-	if _, err := auth(t.Context(), "localhost", "ones_pat_test"); err == nil || c.rpc.Available() {
-		t.Fatalf("broken transport stayed in rotation: %v", err)
+	if _, err := auth(t.Context(), "localhost", "ones_pat_test"); !errors.Is(err, errIdentityUnavailable) || !c.rpc.Available() {
+		t.Fatalf("expected failed request with last replica retained: %v", err)
 	}
 }

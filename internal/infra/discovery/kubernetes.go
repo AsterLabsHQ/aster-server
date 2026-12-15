@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math/rand/v2"
 	"net/netip"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-kratos/kratos/v3/log"
@@ -17,7 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
@@ -25,11 +27,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 )
 
-func init() {
-	// Discovery owns client-go in this process. Configure klog before any
-	// goroutines start so raw SDK errors never bypass the Kratos log filter.
-	klog.SetLogger(logr.Discard())
-}
+var configureKlog sync.Once
 
 type kubernetesConfigError struct{ message, hint string }
 
@@ -37,6 +35,9 @@ func (e kubernetesConfigError) Error() string       { return e.message }
 func (e kubernetesConfigError) StartupHint() string { return e.hint }
 
 func newKubernetes(namespace string) (Discovery, func(), error) {
+	// klog is process-wide. Only configure it in Kubernetes mode, before
+	// starting client-go. The ListWatch below logs sanitized errors via Kratos.
+	configureKlog.Do(func() { klog.SetLogger(logr.Discard()) })
 	if len(validation.IsDNS1123Label(namespace)) != 0 {
 		return Discovery{}, nil, kubernetesConfigError{
 			"invalid EndpointSlice namespace",
@@ -85,9 +86,79 @@ type sliceSource struct {
 }
 
 // Keep LIST separate from WATCH so only a complete Replace renews the lease.
-type sliceListWatch struct{ *cache.ListWatch }
+type sliceListWatch struct {
+	*cache.ListWatch
+	service string
+	// A successful LIST does not mean WATCH has recovered. A successful
+	// handshake alone does not mean the stream is delivering events either.
+	listFailure, watchFailure, streamFailure atomic.Int32
+}
 
-func (sliceListWatch) IsWatchListSemanticsUnSupported() bool { return true }
+func (*sliceListWatch) IsWatchListSemanticsUnSupported() bool { return true }
+
+func (lw *sliceListWatch) report(ctx context.Context, last *atomic.Int32, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	if err == nil {
+		last.Store(0)
+		return
+	}
+	var status apierrors.APIStatus
+	if errors.As(err, &status) && status.Status().Code > 0 {
+		code := status.Status().Code
+		if last.Swap(code) != code {
+			log.Warn("EndpointSlice watch failed", "service", lw.service, "status", code)
+		}
+	} else if last.Swap(-1) != -1 {
+		log.Warn("EndpointSlice watch failed", "service", lw.service, "reason", "unknown")
+	}
+}
+
+func (lw *sliceListWatch) ListWithContext(ctx context.Context, opts metav1.ListOptions) (runtime.Object, error) {
+	items, err := lw.ListWatch.ListWithContext(ctx, opts)
+	lw.report(ctx, &lw.listFailure, err)
+	return items, err
+}
+
+func (lw *sliceListWatch) WatchWithContext(ctx context.Context, opts metav1.ListOptions) (watch.Interface, error) {
+	stream, err := lw.ListWatch.WatchWithContext(ctx, opts)
+	lw.report(ctx, &lw.watchFailure, err)
+	if err != nil {
+		return nil, err
+	}
+	events := make(chan watch.Event)
+	proxy := watch.NewProxyWatcher(events)
+	go func() {
+		defer close(events)
+		defer stream.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-proxy.StopChan():
+				return
+			case event, ok := <-stream.ResultChan():
+				if !ok {
+					return
+				}
+				var eventErr error
+				if event.Type == watch.Error {
+					eventErr = apierrors.FromObject(event.Object)
+				}
+				lw.report(ctx, &lw.streamFailure, eventErr)
+				select {
+				case events <- event:
+				case <-ctx.Done():
+					return
+				case <-proxy.StopChan():
+					return
+				}
+			}
+		}
+	}()
+	return proxy, nil
+}
 
 func (s sliceSource) Watch(ctx context.Context, name string) (registry.Watcher, error) {
 	if name != conf.RoleIdentity.ServiceName() {
@@ -97,38 +168,17 @@ func (s sliceSource) Watch(ctx context.Context, name string) (registry.Watcher, 
 	w := &sliceWatcher{ctx: ctx, cancel: cancel, updates: make(chan sliceSnapshot), done: make(chan struct{})}
 	go func() {
 		defer close(w.done)
+		lw := &sliceListWatch{ListWatch: s.listWatch, service: name}
 		for ctx.Err() == nil {
 			// Resync replays a local cache. Bound the reflector lifetime instead
 			// so a quiet or stalled watch also gets a fresh, authoritative LIST.
 			cycle, stop := context.WithTimeout(ctx, 3*time.Minute+rand.N(time.Minute))
 			store := &sliceStore{ctx: cycle, namespace: s.namespace, updates: w.updates}
-			r := cache.NewReflector(sliceListWatch{s.listWatch}, &discoveryv1.EndpointSlice{}, store, 0)
-			runReflector(ctx, cycle, name, r)
+			cache.NewReflector(lw, &discoveryv1.EndpointSlice{}, store, 0).RunWithContext(cycle)
 			stop()
 		}
 	}()
 	return w, nil
-}
-
-// In client-go v0.35 a standalone Reflector has no watch error setter.
-// Handle ListAndWatch errors here with the reflector's sliding retry backoff.
-func runReflector(ctx, cycle context.Context, name string, r *cache.Reflector) {
-	backoff := wait.Backoff{Duration: 800 * time.Millisecond, Factor: 2, Jitter: 1, Steps: 6, Cap: 30 * time.Second}
-	_ = backoff.DelayFunc().Until(cycle, true, true, func(cycle context.Context) (bool, error) {
-		err := r.ListAndWatchWithContext(cycle)
-		if cycle.Err() != nil && ctx.Err() == nil {
-			return true, nil // Planned rotation.
-		}
-		if err != nil {
-			var status apierrors.APIStatus
-			if errors.As(err, &status) {
-				log.Warn("EndpointSlice watch failed", "service", name, "status", status.Status().Code)
-			} else {
-				log.Warn("EndpointSlice watch failed", "service", name, "reason", "unknown")
-			}
-		}
-		return false, nil
-	})
 }
 
 type sliceSnapshot struct {

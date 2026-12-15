@@ -268,7 +268,8 @@ func (w *watcher) Next() ([]*registry.ServiceInstance, error) {
 		// retry replaces that poll, and a fresh notification bypasses either wait.
 		delay := 3 * time.Second
 		if w.backoff > 0 {
-			delay = min(w.backoff+rand.N(w.backoff), 15*time.Second)
+			half := w.backoff / 2
+			delay = half + rand.N(half)
 		}
 		select {
 		case <-w.ctx.Done():
@@ -295,6 +296,7 @@ func (w *watcher) Next() ([]*registry.ServiceInstance, error) {
 }
 
 func (w *watcher) retry(err error) error {
-	w.backoff = min(max(time.Second, 2*w.backoff), 15*time.Second)
+	// Cap the upper bound before sampling so retries stay jittered at the limit.
+	w.backoff = min(max(2*time.Second, 2*w.backoff), 15*time.Second)
 	return err
 }
