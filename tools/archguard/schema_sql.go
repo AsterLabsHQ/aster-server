@@ -46,7 +46,9 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 		case "Migrate":
 			const ledger = "CREATE TABLE IF NOT EXISTS schema_migrations ( name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now() )"
 			return len(call.Args) == 2 && (matchesSchemaSQL(pkg.TypesInfo, statement, ledger) ||
-				embeddedSchemaAsset(pkg, file, statement, "baselineSQL", "migrations/0001_baseline.sql"))
+				embeddedSchemaAsset(pkg, file, statement, "baselineSQL", "migrations/0001_baseline.sql") ||
+				embeddedSchemaAsset(pkg, file, statement, "serviceGrantsSQL", "service_grants.sql") ||
+				embeddedSchemaAsset(pkg, file, statement, "runtimeStatusSQL", "runtime_status.sql"))
 		case "seedDemo":
 			return len(call.Args) == 2 && embeddedSchemaAsset(pkg, file, statement, "demoSQL", "demo.sql")
 		case "ensureFixtureTenantAdmin":
@@ -54,8 +56,8 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 			return len(call.Args) == 5 && matchesSchemaSQL(pkg.TypesInfo, statement, insert)
 		}
 	case archmap.ActiveSchemaPath + "/runtime_schema.go":
-		return function == "CheckRuntimeSchema" && selector.Sel.Name == "QueryRowContext" &&
-			len(call.Args) == 3 && qualifiedRuntimeSchemaQuery(expressions, statement)
+		return function == "CheckServiceRuntimeSchema" && selector.Sel.Name == "QueryRowContext" &&
+			len(call.Args) == 4 && qualifiedRuntimeSchemaQuery(expressions, statement)
 	}
 	return false
 }
@@ -128,7 +130,7 @@ func qualifiedRuntimeSchemaQuery(expressions sqlExpressions, expression ast.Expr
 	if !ok || query.Op != token.ADD {
 		return false
 	}
-	const prefix = "SELECT COALESCE(baseline_checksum = $1, false), COALESCE(privileges_ready, false) FROM"
+	const prefix = "SELECT COALESCE(baseline_checksum = $1 AND grants_checksum = $2, false), COALESCE(privileges_ready, false) FROM"
 	if !matchesSchemaSQL(expressions.info, query.X, prefix) {
 		return false
 	}

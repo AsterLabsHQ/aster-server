@@ -14,6 +14,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
+  runtime_status_sha256: 7d5a651439d274149e4f50f2ec848099fd4cf55c96ae58da964165821175170c
   sql_sha256: 0e77fc3df25b828cb2f545e1fbf64e303bf829ad1dc9bad7b7fbe45c8a97e9a3
   removed_tables:
     - name: project_attachments

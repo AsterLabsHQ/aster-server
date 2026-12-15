@@ -34,6 +34,11 @@ type SQLInventory struct {
 	Triggers    []SQLTrigger      `yaml:"triggers"`
 	ForeignKeys []SQLForeignKey   `yaml:"foreign_keys"`
 	WritePaths  []SQLWritePath    `yaml:"initialization_rebuild_and_dynamic_go_paths"`
+
+	// Predicate indexes, defaults and checks can call application routines
+	// implicitly during DML. Only the service inventory needs these edges.
+	writeCalls  map[string][]string
+	writePolicy map[string]string
 }
 
 type SQLCounts struct {
@@ -72,6 +77,7 @@ type SQLFunction struct {
 	TransitiveWrites []string     `yaml:"transitive_write_tables,omitempty"`
 	MutatesNew       bool         `yaml:"mutates_new_row,omitempty"`
 	Dynamic          []SQLDynamic `yaml:"dynamic_sql,omitempty"`
+	privileges       RuntimeSQL
 }
 
 type SQLDynamic struct {
@@ -126,7 +132,7 @@ func WriteFrozenSQLInventory(sourceRoot string, output io.Writer) error {
 }
 
 func writeSQLInventory(sourceRoot string, output io.Writer, frozen bool) error {
-	inventory, err := inspectSQLInventory(sourceRoot, frozen, sqlReads)
+	inventory, err := inspectSQLInventory(sourceRoot, frozen, false)
 	if err != nil {
 		return err
 	}
@@ -146,10 +152,11 @@ func writeSQLInventory(sourceRoot string, output io.Writer, frozen bool) error {
 }
 
 type sqlDefinition struct {
-	name   string
-	file   string
-	tokens []sqlToken
-	start  int
+	name    string
+	file    string
+	tokens  []sqlToken
+	start   int
+	service bool
 }
 
 func (definition sqlDefinition) location(line int) string {
@@ -157,19 +164,23 @@ func (definition sqlDefinition) location(line int) string {
 }
 
 func InspectSQLInventory(sourceRoot string) (SQLInventory, error) {
-	return inspectSQLInventory(sourceRoot, false, sqlReads)
+	return inspectSQLInventory(sourceRoot, false, false)
 }
 
 // InspectServiceSQLInventory uses the runtime relation scanner. The ownership
 // inventories retain their original read semantics (including DELETE targets)
 // so their frozen and active comparisons remain reproducible.
 func InspectServiceSQLInventory(sourceRoot string) (SQLInventory, error) {
-	return inspectSQLInventory(sourceRoot, false, serviceSQLReads)
+	return inspectSQLInventory(sourceRoot, false, true)
 }
 
 type sqlReadScanner func([]sqlToken, map[string]bool) []string
 
-func inspectSQLInventory(sourceRoot string, frozen bool, reads sqlReadScanner) (SQLInventory, error) {
+func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory, error) {
+	reads := sqlReads
+	if service {
+		reads = serviceSQLReads
+	}
 	schemaPath, baselinePath := ActiveSchemaPath, ActiveBaselineSQL
 	if frozen {
 		schemaPath, baselinePath = FrozenSchemaPath, FrozenBaselineSQL
@@ -238,7 +249,7 @@ func inspectSQLInventory(sourceRoot string, frozen bool, reads sqlReadScanner) (
 		TierPolicy: sqlTriggerTierDescriptions,
 		Counts:     SQLCounts{TriggerTier: map[string]int{"A": 0, "B": 0, "C": 0}},
 	}
-	var tables, views, functions, triggers, alterTables []sqlDefinition
+	var tables, views, functions, triggers, alterTables, indexes []sqlDefinition
 	for start := 0; start < len(tokens); {
 		end := sqlStatementEnd(tokens, start)
 		statement := tokens[start:end]
@@ -271,13 +282,22 @@ func inspectSQLInventory(sourceRoot string, frozen bool, reads sqlReadScanner) (
 			if sqlIs(statement, 2, "only") {
 				nameIndex = 3
 			}
+		case service && (sqlIs(statement, 0, "create", "index") || sqlIs(statement, 0, "create", "unique", "index")):
+			destinations = &indexes
+			for nameIndex < len(statement) && !sqlIs(statement, nameIndex, "on") {
+				nameIndex++
+			}
+			nameIndex++
+			if sqlIs(statement, nameIndex, "only") {
+				nameIndex++
+			}
 		}
 		if destinations != nil {
 			name, next := sqlNameAt(statement, nameIndex)
 			if name == "" {
 				return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlFileAt(baselinePath, statement[0].line))
 			}
-			*destinations = append(*destinations, sqlDefinition{name: SQLReadName(name), file: baselinePath, tokens: statement, start: next})
+			*destinations = append(*destinations, sqlDefinition{name: SQLReadName(name), file: baselinePath, tokens: statement, start: next, service: service})
 		}
 	}
 	knownTables := make(map[string]bool)
@@ -308,8 +328,31 @@ func inspectSQLInventory(sourceRoot string, frozen bool, reads sqlReadScanner) (
 	if err := verifySQLPolicy(knownRoutines, routineOwners, "function"); err != nil {
 		return SQLInventory{}, err
 	}
+	if service {
+		inventory.writeCalls = make(map[string][]string)
+		for _, definition := range slices.Concat(tables, alterTables, indexes) {
+			calls := sqlRoutineCalls(definition.tokens[definition.start:], knownRoutines)
+			if len(calls) > 0 {
+				inventory.writeCalls[definition.name] = append(inventory.writeCalls[definition.name], calls...)
+			}
+		}
+	}
 	for _, definition := range views {
 		body := definition.tokens[definition.start:]
+		if service && definition.name == "runtime_table_write_policy" {
+			inventory.writePolicy = make(map[string]string)
+			// VALUES ('relation'::name, NULL::name | 'column'::name).
+			for i, tok := range body {
+				if tok.kind != sqlLiteral || !knownTables[tok.value] || !sqlIs(body, i+1, ":", ":", "name", ",") {
+					continue
+				}
+				column := ""
+				if body[i+5].kind == sqlLiteral {
+					column = body[i+5].value
+				}
+				inventory.writePolicy[tok.value] = column
+			}
+		}
 		inventory.Views = append(inventory.Views, SQLView{
 			Name: definition.name, Source: definition.location(definition.tokens[0].line),
 			Reads: reads(body, knownRelations), Calls: sqlRoutineCalls(body, knownRoutines),

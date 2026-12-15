@@ -20,6 +20,9 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 	}
 	var body []sqlToken
 	for index := bodyStart + 1; index < len(tokens); index++ {
+		if definition.service && sqlIs(tokens, index, "security", "definer") {
+			return SQLFunction{}, fmt.Errorf("%s: service grants forbid SECURITY DEFINER function %s", source, definition.name)
+		}
 		if sqlIs(tokens, index, "language") {
 			routine.Language, _ = sqlNameAt(tokens, index+1)
 		}
@@ -42,6 +45,13 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 	routine.Writes = sqlWrites(body)
 	routine.Reads = reads(body, relations)
 	routine.Calls = sqlRoutineCalls(body, routines)
+	var privileges *RuntimeSQL
+	if definition.service {
+		privileges = &routine.privileges
+		if err := privileges.inspectPrivileges(body); err != nil {
+			return SQLFunction{}, fmt.Errorf("%s: %w", definition.name, err)
+		}
+	}
 	for index, token := range body {
 		if sqlIs(body, index, "new", ".") && sqlIs(body, index+3, ":", "=") || sqlIs(body, index, "into", "new", ".") {
 			routine.MutatesNew = true
@@ -49,7 +59,7 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 		if !token.is("execute") {
 			continue
 		}
-		dynamic, writes, err := inspectDynamicSQL(definition.file, body, index, relations, routines, reads)
+		dynamic, writes, err := inspectDynamicSQL(definition.file, body, index, relations, routines, reads, privileges)
 		if err != nil {
 			return SQLFunction{}, fmt.Errorf("%s: %w", definition.name, err)
 		}
@@ -68,7 +78,7 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 	return routine, nil
 }
 
-func inspectDynamicSQL(path string, body []sqlToken, index int, relations, routines map[string]bool, reads sqlReadScanner) (SQLDynamic, []SQLWrite, error) {
+func inspectDynamicSQL(path string, body []sqlToken, index int, relations, routines map[string]bool, reads sqlReadScanner, privileges *RuntimeSQL) (SQLDynamic, []SQLWrite, error) {
 	templateIndex := index + 1
 	if sqlIs(body, templateIndex, "format", "(") {
 		templateIndex += 2
@@ -81,6 +91,11 @@ func inspectDynamicSQL(path string, body []sqlToken, index int, relations, routi
 	tokens, err := tokenizeSQL(sqlFormatObject(template), template.line)
 	if err != nil {
 		return SQLDynamic{}, nil, err
+	}
+	if privileges != nil {
+		if err := privileges.inspectPrivileges(tokens); err != nil {
+			return SQLDynamic{}, nil, err
+		}
 	}
 	entry := SQLDynamic{
 		Line: line, Template: strings.Join(strings.Fields(template.value), " "),

@@ -29,7 +29,11 @@ func NewHTTPResources(cfg conf.Config, tel *telemetry.Provider) (*Resources, fun
 		closeDB()
 		return nil, nil, fmt.Errorf("connect postgres: %w", err)
 	}
-	if err := schema.CheckRuntimeSchema(ctx, db); err != nil {
+	var service string
+	if cfg.Role.Backend() {
+		service = string(cfg.Role)
+	}
+	if err := schema.CheckServiceRuntimeSchema(ctx, db, service); err != nil {
 		closeDB()
 		return nil, nil, err
 	}

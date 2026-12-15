@@ -348,6 +348,12 @@ func (s *SQLTemplate) targets(tokens []sqlToken, i int) bool {
 }
 
 func (s *SQLTemplate) alias(tokens []sqlToken, next int, source string) {
+	if name := relationAlias(tokens, next); name != "" && name != source {
+		s.Aliases = append(s.Aliases, name)
+	}
+}
+
+func relationAlias(tokens []sqlToken, next int) string {
 	if sqlIs(tokens, next, "as") {
 		next++
 	} else {
@@ -357,11 +363,12 @@ func (s *SQLTemplate) alias(tokens []sqlToken, next int, source string) {
 			"set", "returning", "select", "values", "from", "window", "fetch",
 		} {
 			if sqlIs(tokens, next, keyword) {
-				return
+				return ""
 			}
 		}
 	}
-	if next < len(tokens) && tokens[next].name() && sqlNamePart(tokens[next]) != source {
-		s.Aliases = append(s.Aliases, sqlNamePart(tokens[next]))
+	if next < len(tokens) && tokens[next].name() {
+		return sqlNamePart(tokens[next])
 	}
+	return ""
 }

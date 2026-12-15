@@ -46,7 +46,27 @@ curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
 
 命名卷分别保存数据库、注册信息、对象、事件、随机密钥与内部证书。重复运行启动命令可重试失败的初始化，`docker compose down` 保留卷。只在明确丢弃整套本机数据时使用 `down -v`。不要单独重置密钥卷、改变已初始化的网段或把凭据交给不受信任的容器。服务镜像以非 root 用户读取对应的只读凭据。开发证书有效期 14 天。到期后先执行 `docker compose down`，再运行启动命令，让初始化任务更换内部证书并让服务重新加载。原账号、口令与业务数据均保留。
 
-从旧版 `aster-infra/compose.all.yaml` 迁移时，在旧目录执行 `docker compose -f compose.all.yaml down`，再到本仓执行开头的启动命令。新旧入口使用同一个 `aster-all` 项目和同一组 15 个卷，保留原账号和密码，无需再次设密。曾用 `-p` 或 `COMPOSE_PROJECT_NAME` 指定项目名时，两边都沿用该值。使用相同的容器引擎和上下文，用 `docker compose config --format json | jq -r '.name, .volumes[].name'` 核对项目名和卷名，与 `docker volume ls` 中的已有卷对照，禁止混用其他项目的卷。不要把旧项目的 `.env`、覆盖文件或 `COMPOSE_FILE` 带到本仓。原运维仓的独立 PostgreSQL 和精简发现项目仍由各自入口管理。
+从旧版 `aster-infra/compose.all.yaml` 迁移时，在旧目录执行 `docker compose -f compose.all.yaml down`，再到本仓执行开头的启动命令。新入口复用 `aster-all` 项目的原有 15 个卷，另建 5 个服务数据库凭据卷。原账号和密码保留，无需再次设密。曾用 `-p` 或 `COMPOSE_PROJECT_NAME` 指定项目名时，两边都沿用该值。使用相同的容器引擎和上下文，用 `docker compose config --format json | jq -r '.name, .volumes[].name'` 核对项目名和卷名，与 `docker volume ls` 中的已有卷对照，禁止混用其他项目的卷。不要把旧项目的 `.env`、覆盖文件或 `COMPOSE_FILE` 带到本仓。原运维仓的独立 PostgreSQL 和精简发现项目仍由各自入口管理。
+
+## 数据库账号与回滚
+
+五个领域服务共用 PostgreSQL 的 `ones` 数据库和 `public` schema。每个服务只读挂载自己的 `<服务名>_db` 卷，从 `/secrets/db/env` 读取 `ONES_DATABASE_URL`，账号为 `aster_<服务名>_runtime`。网关不挂载数据库凭据。独立的 `ones` 工作进程和单体模式 `ones serve` 继续使用 `database` 卷中的全量运行账号 `aster_runtime`。
+
+从单账号版本升级前先执行 `docker compose down`，保留所有卷。重新构建启动时，`credentials` 在 `state` 卷中为五个账号分别生成并保存随机口令，后续启动复用。`migrate` 安装[按服务生成的授权清单](arch/architecture-guard.md)，`provision` 创建缺少的账号并逐个重新授权。授权变化后也要重新构建并运行这两个任务。已创建的账号不会自动更改口令。
+
+如果需要临时回滚到单账号，先确认 `provision` 已正常退出。在本地保存以下内容为 `single-role.yaml`，只覆盖这五个进程的数据库挂载。
+
+```yaml
+services:
+  identity: &shared
+    volumes: [database:/secrets/db:ro]
+  project: *shared
+  workitem: *shared
+  planning: *shared
+  insights: *shared
+```
+
+执行 `docker compose -f compose.yaml -f single-role.yaml up -d`，再检查 `docker compose ps -a`。这会取消五个进程之间的表级隔离，保留原服务账号、凭据和数据。修复授权后执行 `docker compose -f compose.yaml up -d --build` 恢复隔离。
 
 ## 可选媒体
 

@@ -110,6 +110,34 @@ go run -mod=readonly ./cmd/archmap -check
 make check-arch
 ```
 
+## 服务数据库授权
+
+同一 PostgreSQL 17 数据库、同一业务 schema 内，每个已部署入口使用 `aster_<服务名>_runtime`。[授权清单](../../internal/data/schema/service_grants.sql)是可执行的视图定义，供迁移、[授权脚本](../../deploy/postgres/provision-runtime.sql)和[启动自检](../../internal/data/schema/runtime_status.sql)共用。[逐表例外](service-db-exceptions.md)按账号列出写入和锁定读取，并分别统计。两份文件由上面的 `archmap` 命令一次生成，禁止手改。
+
+[入口扫描](../../tools/archguard/service_runtime.go)复用 `binary_dependencies` 的生产包图、Linux 构建目标和写归属检查的 SQL 执行点。共享包还含其他入口和 CLI 的方法。扫描从各入口的 `main` 和初始化函数沿 Go SSA 追踪直接调用、函数值、闭包、已注入接口和方法调用，包含授权谓词及实际使用的基础设施。生成结果是静态上界。构造器绑定的回调、同名同签名接口方法和条件分支可能多计，反射调用或将 `any` 重新断言为新接口需要另行核查。装配变化后须复核清单差异。
+
+[SQL 展开](../../tools/archmap/sql_expand.go)沿嵌套视图、函数调用、写操作触发的触发器和索引表达式递归计算。当前重载按同名函数合并依赖，清单按参数类型逐一登记。触发器函数本身无需直接授权，调用方仍需要其函数体所用的表和函数权限。继续拒绝 `SECURITY DEFINER`。只读视图和状态视图只授 SELECT，服务账号无账本访问权。
+
+| 标记 | 权限含义 |
+| --- | --- |
+| `s` | SELECT。跨服务普通读取只授此项。 |
+| `i u d` | 分别表示 INSERT、UPDATE、DELETE。自有表按写策略开放，其他表按操作生成，普通追加不自动授 SELECT，读取目标、返回列及推断冲突索引时授 SELECT。UPSERT 计入 UPDATE。只追加表不授 DELETE，`event_outbox` 只允许更新 `cross_space_authorizations_captured`。 |
+| `l` | `FOR SHARE` 等行锁，按查询层次及 `OF` 别名定位。[PostgreSQL 行锁](https://www.postgresql.org/docs/17/sql-select.html)至少要求一列 UPDATE。无普通 UPDATE 时限到第一列，并服从写策略。该列确实可写，锁定读取仍是待消除的耦合。 |
+| `x` | 按函数签名授 EXECUTE。脚本撤回应用例程默认的 PUBLIC EXECUTE。 |
+
+**登记例外**。在[服务边界](service-boundaries.yaml)的 `db_exception_tasks` 下，按入口、`writes` 或 `locks`、目标归属标记清理任务。编号只解释已有 SQL，不能直接授予任何权限。新增服务对缺少任务时生成失败，同一对新增表或操作也会由 `archmap -check` 逐项报告。移除权限同样需要重新生成。评审时逐表核对调用路径、同事务要求和退出条件，移除最后一个调用时同步删除任务登记。按目标服务统计，未拆出的 `split_from` 领域仍算跨服务。
+
+| 任务 | 当前耦合与清理方向 |
+| --- | --- |
+| C1、C2、C3 | L1 §5 的成员停用级联、定义与工作项的编号及流程协作、工作项与排期双向写入，核心拆分时消除。 |
+| C4、C5、C6、C7 | 附件配额改为预留确认，自动化和搜索投影、项目事件消费者、视图与通知等改为事件或领域命令。 |
+| B1b | 共享核心装配额外引入的事务写入器，按服务拆装配后缩减。与 C 编号并列时表示相应协作者也被其他入口带入。 |
+| B2-H | 目前由 identity 承载 agent、openplatform，由 project 承载 automation、notification。拆出入口后移除。 |
+| B2-G | project 的空间权限组命令经 identity 同事务维护组、成员与部门，后续改由身份服务独立执行。 |
+| B2-L1、B2-L2、B2-L3 | 分别跟踪账号、授权与通知状态锁，文件与配额锁，以及项目、记录、团队与跨空间范围锁。用对应服务的校验、预留或版本检查替代后撤权。 |
+
+`ones migrate` 在原迁移锁内更新授权视图和校验视图，保留单一基线账本。[写路径登记](active-write-paths.yaml)另存 `runtime_status.sql` 的 LF 规范化 SHA-256。更新视图后复核并更新该摘要。运行时比较内嵌清单与数据库的摘要，检查当前角色、对象、列权限、角色成员关系和账本隔离。缺少或多出权限都会阻止启动。升级与回滚步骤见[部署文档](../compose.md#数据库账号与回滚)。
+
 ## Sync Gate 1 · 统一架构清单（M1）
 
 合仓后由仓库根目录 `docs/arch/` 维护架构文档和表归属。同步调整 `archmap` 的输出位置、`archguard` 的登记读取路径和自测夹具。自测在独立临时目录中按合仓后的父子目录布局建夹具。候选仓从干净检出验证守卫和 `archmap -check`，并确认原冻结提交 `0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5` 仍可按原 SHA 归档。切换完成后移除模块目录副本。

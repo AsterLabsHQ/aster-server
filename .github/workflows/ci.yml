@@ -252,6 +252,11 @@ jobs:
           pwsh -NoProfile -File scripts/task.ps1 -Task check-schema -BackendDir . `
             -DatabaseUrl "postgres://ones:ones_ci_password@127.0.0.1:5432/ones_test?sslmode=disable"
 
+      - name: PostgreSQL service account grants and startup checks
+        env:
+          ONES_TEST_DATABASE_URL: postgres://ones:ones_ci_password@127.0.0.1:5432/ones_test?sslmode=disable
+        run: go test -mod=readonly -tags integration -p 1 -count=1 -run '^TestServiceRuntimeGrants$' -v ./internal/server
+
       - name: Read-only retention inventory on an isolated two-tenant fixture
         env:
           PGHOST: 127.0.0.1

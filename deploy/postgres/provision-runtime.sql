@@ -19,6 +19,8 @@ DECLARE
     ledger oid;
     relation record;
     routine record;
+    privileges text;
+    mismatch text;
     table_grant_options constant text := 'SELECT WITH GRANT OPTION, INSERT WITH GRANT OPTION, UPDATE WITH GRANT OPTION, DELETE WITH GRANT OPTION';
     column_grant_options constant text := 'SELECT WITH GRANT OPTION, INSERT WITH GRANT OPTION, UPDATE WITH GRANT OPTION';
 BEGIN
@@ -68,19 +70,26 @@ BEGIN
         OR has_any_column_privilege(runtime.oid, ledger, 'SELECT, INSERT, UPDATE, REFERENCES') THEN
         RAISE EXCEPTION 'runtime_role can access schema_migrations (check existing grants, column grants and PUBLIC)';
     END IF;
-    IF to_regclass(format('%I.runtime_table_write_policy', target_schema)) IS NULL THEN
-        RAISE EXCEPTION 'initialize the Ones database baseline before provisioning the runtime role';
+    IF (SELECT count(*) FROM pg_class WHERE relnamespace = namespace.oid AND relkind = 'v' AND relowner = migrator
+        AND relname IN ('runtime_table_write_policy', 'runtime_service_grants', 'runtime_object_privileges', 'runtime_schema_status')) <> 4 THEN
+        RAISE EXCEPTION 'run Ones migrations as the owner before provisioning the runtime role';
+    END IF;
+    -- Unknown service logins do not inherit the monolith's grants.
+    EXECUTE format('SELECT role_name FROM %I.runtime_object_privileges
+                    WHERE role_name = $1 AND object_name = ''runtime_schema_status'' AND kind = ''v'' AND can_select',
+                   target_schema) INTO mismatch USING target_role;
+    IF mismatch IS NULL THEN
+        RAISE EXCEPTION 'missing migration or unknown service runtime role: %', target_role;
     END IF;
 
     EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', target_schema, target_role);
     FOR relation IN EXECUTE format($relations$
-        SELECT c.oid, c.relname AS name, c.relkind AS kind, c.relowner AS owner,
-               policy.relation_name IS NOT NULL AS append_only, policy.update_column
-        FROM pg_class c
-        LEFT JOIN %I.runtime_table_write_policy policy ON policy.relation_name = c.relname
-        WHERE c.relnamespace = $1 AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f') AND c.oid <> $2
-        ORDER BY c.relname
-    $relations$, target_schema) USING namespace.oid, ledger
+        SELECT object_oid AS oid, object_name AS name, kind, owner_oid AS owner,
+               can_select, can_insert, can_update, can_delete, can_use, append_only, update_column
+        FROM %I.runtime_object_privileges
+        WHERE role_name = $1 AND kind <> 'routine' AND object_oid <> $2
+        ORDER BY object_name
+    $relations$, target_schema) USING target_role, ledger
     LOOP
         IF relation.owner <> migrator OR relation.kind = 'f' THEN
             RAISE EXCEPTION 'unexpected owner or foreign relation in the application schema: %', relation.name;
@@ -89,7 +98,11 @@ BEGIN
             IF has_sequence_privilege(runtime.oid, relation.oid, 'SELECT, UPDATE, USAGE WITH GRANT OPTION') THEN
                 RAISE EXCEPTION 'runtime_role has excessive sequence privileges: %', relation.name;
             END IF;
-            EXECUTE format('GRANT USAGE ON SEQUENCE %I.%I TO %I', target_schema, relation.name, target_role);
+            IF relation.can_use THEN
+                EXECUTE format('GRANT USAGE ON SEQUENCE %I.%I TO %I', target_schema, relation.name, target_role);
+            ELSE
+                EXECUTE format('REVOKE USAGE ON SEQUENCE %I.%I FROM %I', target_schema, relation.name, target_role);
+            END IF;
             CONTINUE;
         END IF;
         IF has_table_privilege(runtime.oid, relation.oid, 'TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')
@@ -104,32 +117,51 @@ BEGIN
                 OR has_any_column_privilege(runtime.oid, relation.oid, 'INSERT, UPDATE') THEN
                 RAISE EXCEPTION 'runtime_role has mutation privileges on an application view: %', relation.name;
             END IF;
-            EXECUTE format('GRANT SELECT ON TABLE %I.%I TO %I', target_schema, relation.name, target_role);
-        ELSIF relation.append_only THEN
-            -- REVOKE at table level also removes corresponding column grants to this role.
-            EXECUTE format('REVOKE UPDATE, DELETE ON TABLE %I.%I FROM %I', target_schema, relation.name, target_role);
-            IF has_table_privilege(runtime.oid, relation.oid, 'DELETE') OR has_any_column_privilege(runtime.oid, relation.oid, 'UPDATE') THEN
-                RAISE EXCEPTION 'runtime_role can still modify an append-only relation: % (check PUBLIC and other grantors)', relation.name;
-            END IF;
-            EXECUTE format('GRANT SELECT, INSERT ON TABLE %I.%I TO %I', target_schema, relation.name, target_role);
-            IF relation.update_column IS NOT NULL THEN
-                EXECUTE format('GRANT UPDATE (%I) ON TABLE %I.%I TO %I', relation.update_column, target_schema, relation.name, target_role);
-            END IF;
-        ELSE
-            EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE %I.%I TO %I', target_schema, relation.name, target_role);
+        END IF;
+        -- Table-level REVOKE removes corresponding column grants as well.
+        EXECUTE format('REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLE %I.%I FROM %I',
+                       target_schema, relation.name, target_role);
+        IF relation.append_only AND (has_table_privilege(runtime.oid, relation.oid, 'DELETE')
+            OR has_any_column_privilege(runtime.oid, relation.oid, 'UPDATE')) THEN
+            RAISE EXCEPTION 'runtime_role can still modify an append-only relation: % (check PUBLIC and other grantors)', relation.name;
+        END IF;
+        privileges := concat_ws(', ',
+            CASE WHEN relation.can_select THEN 'SELECT' END,
+            CASE WHEN relation.can_insert THEN 'INSERT' END,
+            CASE WHEN relation.can_update THEN 'UPDATE' END,
+            CASE WHEN relation.can_delete THEN 'DELETE' END,
+            CASE WHEN relation.update_column IS NOT NULL THEN format('UPDATE (%I)', relation.update_column) END);
+        IF privileges <> '' THEN
+            EXECUTE format('GRANT %s ON TABLE %I.%I TO %I', privileges, target_schema, relation.name, target_role);
         END IF;
     END LOOP;
 
-    FOR routine IN SELECT p.oid, p.proname AS name, p.proowner AS owner, p.prosecdef AS security_definer
-        FROM pg_proc p WHERE p.pronamespace = namespace.oid ORDER BY p.oid
+    FOR routine IN EXECUTE format($routines$
+        SELECT p.oid, p.proname AS name, p.proowner AS owner, p.prosecdef AS security_definer, expected.can_execute
+        FROM pg_proc p JOIN %I.runtime_object_privileges expected ON expected.object_oid = p.oid
+        WHERE p.pronamespace = $1 AND expected.role_name = $2 AND expected.kind = 'routine' ORDER BY p.oid
+    $routines$, target_schema) USING namespace.oid, target_role
     LOOP
         IF routine.owner <> migrator OR routine.security_definer
             OR has_function_privilege(runtime.oid, routine.oid, 'EXECUTE WITH GRANT OPTION') THEN
             RAISE EXCEPTION 'unexpected owner, security definer or grant option on application routine: %', routine.name;
         END IF;
-        EXECUTE format('GRANT EXECUTE ON ROUTINE %I.%I(%s) TO %I', target_schema, routine.name,
-            pg_get_function_identity_arguments(routine.oid), target_role);
+        -- PostgreSQL grants EXECUTE to PUBLIC by default, even for trigger functions.
+        EXECUTE format('REVOKE EXECUTE ON ROUTINE %I.%I(%s) FROM PUBLIC, %I', target_schema, routine.name,
+                       pg_get_function_identity_arguments(routine.oid), target_role);
+        IF routine.can_execute THEN
+            EXECUTE format('GRANT EXECUTE ON ROUTINE %I.%I(%s) TO %I', target_schema, routine.name,
+                           pg_get_function_identity_arguments(routine.oid), target_role);
+        END IF;
     END LOOP;
+
+    -- Fail atomically if PUBLIC or another grantor still confers extra rights.
+    EXECUTE format('SELECT object_name FROM %I.runtime_object_privileges
+                    WHERE role_name = $1 AND privileges_match IS NOT TRUE LIMIT 1', target_schema)
+        INTO mismatch USING target_role;
+    IF mismatch IS NOT NULL THEN
+        RAISE EXCEPTION 'runtime_role privileges do not match the manifest: % (check PUBLIC and other grantors)', mismatch;
+    END IF;
 END
 $provision$;
 COMMIT;

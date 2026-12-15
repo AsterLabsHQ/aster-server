@@ -619,7 +619,7 @@ tables:
 migration_ledger:
   name: schema_migrations
   owner: platform
-  source: internal/data/schema/migrate.go:43
+  source: internal/data/schema/migrate.go:49
 views:
   - name: active_spaces
     source: internal/data/schema/migrations/0001_baseline.sql:1380
@@ -8327,14 +8327,14 @@ initialization_rebuild_and_dynamic_go_paths:
     operation: insert
     tables:
       - schema_migrations
-    source: internal/data/schema/migrate.go:58
+    source: internal/data/schema/migrate.go:64
   - kind: maintenance
     entry: seed-demo
     function: ensureFixtureTenantAdmin
     operation: insert
     tables:
       - tenant_admins
-    source: internal/data/schema/migrate.go:76
+    source: internal/data/schema/migrate.go:90
   - kind: maintenance
     entry: create-tenant
     function: findOrCreateOperatorAccount

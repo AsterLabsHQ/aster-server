@@ -8,6 +8,11 @@ type RuntimeSQL struct {
 	Reads    []string
 	Writes   []SQLWrite
 	Routines []string
+	// Keep lock and conflict privileges separate from the direct write
+	// targets used by the ownership gate.
+	Locks       []string
+	Upserts     []string
+	InsertReads []string
 }
 
 const AuthorizationPredicateMarker = "__ones_archguard_authz_predicate__"
@@ -37,12 +42,17 @@ func InspectRuntimeSQL(source string, knownRoutines map[string]bool, predicatePo
 		result.Reads = append(result.Reads, runtimeReadSources(statement)...)
 		result.Writes = append(result.Writes, writes...)
 		result.Routines = append(result.Routines, sqlRoutineCalls(statement, knownRoutines)...)
+		if err := result.inspectPrivileges(statement); err != nil {
+			return RuntimeSQL{}, err
+		}
 	}
 	if statementCount == 0 {
 		return RuntimeSQL{}, fmt.Errorf("empty SQL statement")
 	}
 	result.Reads = sortedUnique(result.Reads)
 	result.Routines = sortedUnique(result.Routines)
+	result.Locks = sortedUnique(result.Locks)
+	result.Upserts = sortedUnique(result.Upserts)
 	return result, nil
 }
 
@@ -188,6 +198,10 @@ func parseRuntimeLockMode(tokens []sqlToken, index int) (int, bool) {
 }
 
 func runtimeSQLCommand(tokens []sqlToken) int {
+	return skipRuntimeCTEs(tokens, nil)
+}
+
+func skipRuntimeCTEs(tokens []sqlToken, names map[string]bool) int {
 	if !sqlIs(tokens, 0, "with") {
 		return 0
 	}
@@ -214,6 +228,9 @@ func runtimeSQLCommand(tokens []sqlToken) int {
 		}
 		if !sqlIs(tokens, next, "(") {
 			break
+		}
+		if names != nil {
+			names[name] = true
 		}
 		index = sqlGroupEnd(tokens, next) + 1
 		if !sqlIs(tokens, index, ",") {

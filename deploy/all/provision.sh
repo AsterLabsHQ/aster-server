@@ -5,10 +5,19 @@ umask 077
 source /state/keys/discovery.env
 export PGHOST=postgres PGDATABASE=ones PGUSER=ones PGPASSWORD=$ONES_POSTGRES_PASSWORD
 sql() { psql -X -v ON_ERROR_STOP=1 "$@"; }
-if [[ $(sql -Atc "SELECT count(*) FROM pg_roles WHERE rolname='aster_runtime'") == 0 ]]; then
-  printf "CREATE ROLE aster_runtime LOGIN PASSWORD '%s';\n" "$ASTER_RUNTIME_PASSWORD" | sql
-fi
-sql -v app_schema=public -v runtime_role=aster_runtime -f provision-runtime.sql
+provision_runtime() {
+  local role=$1 password=$2
+  # Only fixed role names and locally generated hex passwords reach this job.
+  [[ $password =~ ^[0-9a-f]+$ ]]
+  if [[ $(sql -Atc "SELECT count(*) FROM pg_roles WHERE rolname='$role'") == 0 ]]; then
+    printf "CREATE ROLE %s LOGIN PASSWORD '%s';\n" "$role" "$password" | sql
+  fi
+  sql -v app_schema=public -v runtime_role="$role" -f provision-runtime.sql
+}
+provision_runtime aster_runtime "$ASTER_RUNTIME_PASSWORD"
+for service in identity project workitem planning insights; do
+  provision_runtime "aster_${service}_runtime" "$(< "/state/keys/$service.password")"
+done
 # Recover the initial setup link if create-tenant committed before its file
 # was written. Existing owner links and established passwords are untouched.
 sql -AtF ' ' -c "SELECT t.id,m.id FROM tenants t JOIN managed_logins l ON l.tenant_id=t.id

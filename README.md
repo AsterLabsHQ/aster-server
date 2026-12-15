@@ -145,11 +145,29 @@ stack also work from a source archive.
 
 ## Database Initialization
 
-Run `ones migrate` against an empty PostgreSQL 17 database using the schema owner
-connection, then apply `deploy/postgres/provision-runtime.sql` to grant the
-runtime role its privileges. The command loads the single `0001_baseline.sql`
-and may be rerun against the same baseline. When the baseline changes, initialize
-a fresh development database and regenerate any needed development data.
+Run `ones migrate` as the schema owner against an empty PostgreSQL 17 database.
+It loads the single `0001_baseline.sql` and installs the generated service grants
+and startup checks. Rerun it on an existing database with the same baseline
+before deploying changed grants. A changed data baseline requires a fresh
+development database and regenerated development data.
+
+Create unprivileged LOGIN roles with separate credentials, CONNECT and no
+memberships. As the migration owner, provision the shared account and the
+five HTTP accounts in the same schema. The script reconciles existing grants
+and revokes default PUBLIC EXECUTE on application routines.
+Only `aster_runtime` and legacy `ones_rt_*` test roles receive full runtime
+access. All other logins must appear in the generated service manifest.
+
+```bash
+for role in aster_runtime aster_{identity,project,workitem,planning,insights}_runtime; do
+  psql -X -v app_schema=public -v runtime_role="$role" -f deploy/postgres/provision-runtime.sql
+done
+```
+
+Set `ONES_DATABASE_URL` separately for each [HTTP service](docs/services.md).
+Use `aster_runtime` for `ones serve`, CLI workers or a temporary rollback.
+See the [grant inventory and exception process](docs/arch/architecture-guard.md#服务数据库授权)
+and [Compose upgrade and rollback](docs/compose.md#数据库账号与回滚).
 
 ## File uploads
 

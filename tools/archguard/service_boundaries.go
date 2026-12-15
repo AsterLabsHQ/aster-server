@@ -19,14 +19,15 @@ const assemblyPrefix = "internal/data/assembly/"
 const retiring = "retiring"
 
 type serviceBoundaries struct {
-	Version    int                     `yaml:"version"`
-	Services   map[string]serviceEntry `yaml:"services"`
-	Assemblies map[string]string       `yaml:"assemblies"`
-	Candidates map[string]string       `yaml:"candidates"`
-	Domains    map[string]string       `yaml:"domains"`
-	Tables     map[string]string       `yaml:"tables"`
-	Jobs       map[string]string       `yaml:"jobs"`
-	JobWriters map[string]string       `yaml:"job_writers"`
+	DBExceptionTasks map[string]archmap.ExceptionTasks `yaml:"db_exception_tasks"`
+	Version          int                               `yaml:"version"`
+	Services         map[string]serviceEntry           `yaml:"services"`
+	Assemblies       map[string]string                 `yaml:"assemblies"`
+	Candidates       map[string]string                 `yaml:"candidates"`
+	Domains          map[string]string                 `yaml:"domains"`
+	Tables           map[string]string                 `yaml:"tables"`
+	Jobs             map[string]string                 `yaml:"jobs"`
+	JobWriters       map[string]string                 `yaml:"job_writers"`
 }
 
 type serviceEntry struct {
@@ -181,7 +182,7 @@ func loadProduction(ctx context.Context, root string, listed []listedPackage) ([
 }
 
 // WriteServiceCoupling generates the target-service inventory for the working tree.
-func WriteServiceCoupling(ctx context.Context, root string, output io.Writer) error {
+func WriteServiceCoupling(ctx context.Context, root string, output io.Writer, grants *archmap.GrantReports) error {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return err
@@ -216,7 +217,8 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer) er
 	if err := checkServiceJobs(root, module, loaded, b.Jobs); err != nil {
 		return fmt.Errorf("%s: %w", serviceRegistryPath, err)
 	}
-	reads, err := serviceReads(root, module, managed, loaded, inventory)
+	effects := make(sqlSites)
+	reads, err := scanServiceSQL(root, module, managed, loaded, inventory, effects.record)
 	if err != nil {
 		return err
 	}
@@ -238,7 +240,10 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer) er
 	if err != nil {
 		return err
 	}
-	return report.Write(output)
+	if err := report.Write(output); err != nil {
+		return err
+	}
+	return b.writeGrants(module, loaded, inventory, tables, effects, grants)
 }
 
 // Query adapters follow their domain. Shared readers have their own labels and

@@ -163,6 +163,10 @@ func recordAuthzReads(root string, pkg *packages.Package, registry writeRegistry
 				}
 			}
 			registry.recordReads(pkg.PkgPath, fragment.Reads)
+			if registry.recordEffects != nil {
+				calls, _ := archmap.SQLRoutineCalls(source, registry.routines)
+				registry.recordEffects(node, archmap.RuntimeSQL{Reads: fragment.Reads, Routines: calls})
+			}
 		}
 	}
 	for _, file := range pkg.Syntax {
