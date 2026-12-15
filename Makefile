@@ -55,6 +55,11 @@ proto:
 
 check-proto:
 	cd "$(BACKEND_DIR)" && $(PYTHON) -B tools/protogen/generate.py --check
+	cd "$(BACKEND_DIR)" && $(PYTHON) -B tools/protogen/snapshot.py
+
+.PHONY: sync-proto
+sync-proto:
+	cd "$(BACKEND_DIR)" && $(PYTHON) -B tools/protogen/snapshot.py --sync "$(PROTO_REPO)" "$(PROTO_REV)"
 
 wire:
 	go -C "$(BACKEND_DIR)" tool wire gen ./cmd/...
