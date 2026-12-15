@@ -17,7 +17,6 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
-	edge "github.com/AsterLabsHQ/aster-server/internal/server/gateway"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
@@ -38,9 +37,14 @@ func TestSplitCalendarAuthorizationOnPostgres(t *testing.T) {
 	must(t, err)
 
 	logger := slog.New(slog.DiscardHandler)
-	cfg, err := conf.Load(conf.RoleBusinessGateway, func(string) string { return "" })
+	cfg, err := conf.Load(conf.RolePlanning, func(key string) string {
+		if key == "ONES_DATABASE_URL" {
+			return "postgres://localhost/unused"
+		}
+		return ""
+	})
 	must(t, err)
-	backend := func(role conf.Role, ports api.Config) {
+	backend := func(role conf.Role, ports api.Config) http.Handler {
 		t.Helper()
 		ports.TenantLookup = accounts
 		ports.MemberTokenIsHuman = data.NewMemberTokenHumanCheck(db)
@@ -53,19 +57,16 @@ func TestSplitCalendarAuthorizationOnPostgres(t *testing.T) {
 		t.Cleanup(listener.Close)
 		cfg.Upstreams[role], err = url.Parse(listener.URL)
 		must(t, err)
+		return srv
 	}
 	backend(conf.RoleIdentity, api.Config{Identity: accounts})
 	plans := data.NewPlanningRepo(platformdb.NewTxManager(db), data.NewCrossSpaceService(db).Hooks(), accounts, newWorkItemTestService(db), conf.Config{Role: conf.RolePlanning})
-	backend(conf.RolePlanning, api.Config{Planning: planningbiz.NewUsecase(plans)})
-	gateway, cleanup, err := edge.NewHTTPServer(cfg, logger, edge.BusinessRoutes(), discovery.Discovery{})
-	must(t, err)
-	defer cleanup()
-
+	planning := backend(conf.RolePlanning, api.Config{Planning: planningbiz.NewUsecase(plans)})
 	const path = "https://localhost/open/v1/holiday-calendars"
 	check := func(req *http.Request, status int) {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		gateway.ServeHTTP(rec, req)
+		planning.ServeHTTP(rec, req)
 		if rec.Code != status {
 			t.Fatalf("%s %s: status %d, want %d: %s", req.Method, req.URL.Path, rec.Code, status, rec.Body)
 		}

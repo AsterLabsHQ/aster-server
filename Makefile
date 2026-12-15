@@ -24,7 +24,7 @@ COMMON_ARGS := -NoProfile -ExecutionPolicy Bypass -File $(TASK_SCRIPT) -BackendD
 
 help:
 	@echo "Ones unified engineering targets:"
-	@echo "  make build-services   Build ones, five HTTP services and two gateways into bin/"
+	@echo "  make build-services   Build ones and five HTTP services into bin/"
 	@echo "  make proto           Generate API contracts, Go and OpenAPI (protoc 36.1)"
 	@echo "  make check-proto     Verify generated files and the migration baseline"
 	@echo "  make wire             Regenerate every cmd injector and the CLI worker graph"
@@ -46,7 +46,7 @@ help:
 
 build-services:
 	go -C "$(BACKEND_DIR)" build -mod=readonly -o bin/ones ./cmd/server
-	go -C "$(BACKEND_DIR)" build -mod=readonly -o bin/ ./cmd/identity ./cmd/project ./cmd/workitem ./cmd/planning ./cmd/insights ./cmd/business-gateway ./cmd/openapi-gateway
+	go -C "$(BACKEND_DIR)" build -mod=readonly -o bin/ ./cmd/identity ./cmd/project ./cmd/workitem ./cmd/planning ./cmd/insights
 
 PROTO_OUT ?= .
 PYTHON ?= python3

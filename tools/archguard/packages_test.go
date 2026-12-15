@@ -57,28 +57,25 @@ func TestServerEntryPointLayout(t *testing.T) {
 	}
 }
 
-// Include transitive dependencies. A shared helper must not pull the worker,
-// database driver, application handlers or command dispatcher into a gateway.
+// The positive gateway dependency allowlist lives alongside its executables.
+// Reject reintroducing either entry point or proxy library into this module.
 func TestGatewayDependencies(t *testing.T) {
-	cmd := exec.CommandContext(t.Context(), "go", "list", "-mod=readonly", "-deps", "./cmd/business-gateway", "./cmd/openapi-gateway")
-	cmd.Dir = filepath.Join("..", "..")
+	root := filepath.Join("..", "..")
+	for _, name := range []string{"cmd/business-gateway", "cmd/openapi-gateway", "internal/server/gateway"} {
+		if _, err := os.Stat(filepath.Join(root, name)); !os.IsNotExist(err) {
+			t.Errorf("gateway must stay external: %s", name)
+		}
+	}
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-mod=readonly", "-deps", "./cmd/...")
+	cmd.Dir = root
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list: %v: %s", err, output)
 	}
 	for _, dep := range strings.Fields(string(output)) {
-		if local, ok := strings.CutPrefix(dep, "github.com/AsterLabsHQ/aster-server/"); ok {
-			switch local {
-			case "cmd/business-gateway", "cmd/openapi-gateway", "cmd/internal/process",
-				"internal/infra/discovery", "internal/conf", "internal/server/gateway", "internal/server/httpbase",
-				"internal/biz/errs", "internal/biz/id", "internal/service/httperr", "pkg/telemetry":
-			default:
-				t.Errorf("unexpected gateway dependency %s", local)
-			}
-		}
-		for _, driver := range []string{"github.com/jackc/pgx", "github.com/aws/aws-sdk-go-v2", "github.com/twmb/franz-go"} {
-			if packageBelow(dep, driver) {
-				t.Errorf("gateway must not include %s", dep)
+		for _, forbidden := range []string{"github.com/go-kratos/gateway", "github.com/AsterLabsHQ/aster-gateway", "github.com/go-kratos/kratos/v2"} {
+			if packageBelow(dep, forbidden) {
+				t.Errorf("server executable includes external gateway dependency %s", dep)
 			}
 		}
 	}

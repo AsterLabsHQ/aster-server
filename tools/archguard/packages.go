@@ -471,9 +471,6 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 	case "backend":
 		allowed = []string{"discovery", "process", "conf", "biz", "data", "server", "service"}
 	case "gateway":
-		if target == "internal/server/gateway" {
-			return ""
-		}
 		allowed = []string{"process", "conf", "discovery"}
 	case "process":
 		allowed = []string{"conf", "pkg"}
