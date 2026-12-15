@@ -1984,10 +1984,6 @@ sql_reads:
   internal/data/outbox:
     service: per_service_infra
     tables_by_service:
-      automation:
-        - automation_rule_progress
-        - automation_rule_revisions
-        - automation_rules
       project:
         - space_event_outbox
   internal/data/planning:

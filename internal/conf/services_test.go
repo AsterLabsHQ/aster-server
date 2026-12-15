@@ -5,6 +5,40 @@ import (
 	"time"
 )
 
+func TestServiceTelemetry(t *testing.T) {
+	env := map[string]string{
+		"ONES_DATABASE_URL":          "postgres://localhost/test",
+		"ONES_WORKER_METRIC_TENANTS": " private-a, private-b ",
+	}
+	for _, role := range backends {
+		for _, override := range []string{"", "custom"} {
+			env["ONES_OTEL_SERVICE_NAME"] = override
+			api, err := Load(role, envFromMap(env))
+			if err != nil {
+				t.Fatal(err)
+			}
+			worker, err := LoadServiceWorker(role, envFromMap(env))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "ones-" + string(role)
+			if override != "" {
+				want = override
+			}
+			if api.Telemetry.ServiceName != want || worker.Telemetry.ServiceName != want {
+				t.Fatalf("%s service.name: API %s, worker %s, want %s", role, api.Telemetry.ServiceName, worker.Telemetry.ServiceName, want)
+			}
+			if !api.Worker.MetricTenants.IsEmpty() || worker.Worker.MetricTenants.Value() != "private-a,private-b" {
+				t.Fatalf("%s: incorrect worker slot mapping", role)
+			}
+		}
+	}
+	env["ONES_WORKER_METRIC_TENANTS"] = "duplicate,duplicate"
+	if _, err := LoadServiceWorker(RoleProject, envFromMap(env)); err == nil {
+		t.Fatal("worker accepted duplicate tenant slots")
+	}
+}
+
 func TestHTTPProcessConfiguration(t *testing.T) {
 	env := map[string]string{
 		"ONES_WORKFLOW_JOBS": "inline", "ONES_WORKER_ATTEMPT_TIMEOUT": "invalid",

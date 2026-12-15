@@ -30,6 +30,6 @@ func wireWorker(runtime *process.Runtime) (*kratos.App, func(), error) {
 	panic(wire.Build(
 		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry", "Lifecycle", "Startup"),
 		data.NewHTTPResources, wire.FieldsOf(new(*data.Resources), "Tx"), data.NewHealthCheck,
-		worker.SharedSet,
+		worker.ServerSet, wire.Value(worker.Workload{}),
 	))
 }

@@ -77,7 +77,14 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 `ONES_DRAIN_WAIT` 默认 API 10 秒、Worker 0 秒。注销为动态 API 预留 10 秒，静态 API 和 Worker 为 0 秒。Kratos 只使用对应的业务停止预算 `ShutdownTimeout`。最后四项依次为管理端关闭、Wire 清理、OTel 刷新和安全余量。默认动态 API 至少需要 50 秒，常规新 Worker 至少需要 39 秒。Compose 通用宽限为 60 秒。调大处理时限或摘流窗口时需同步调整部署宽限。
 
-交接前先为目标服务登记队列并确认授权。旧 `ones` 用 `ONES_WORKER_DISABLED_QUEUES=record_import,workflow_upgrade` 禁用指定队列与对应积压样本。先停旧队列，再启动新 Worker。新 Worker 默认运行全部已注册队列，`--only=q1,q2` 优先于 `ONES_WORKER_QUEUES=q1,q2`，未注册的队列会导致启动失败。回退时先停新 Worker 并确认排空，再恢复旧队列。当前部署继续由旧 `ones` 处理所有任务。
+### 队列交接
+
+五个共享库服务的 Worker 当前均为空，全部队列仍由旧 `ones` 处理。旧中继和[事件积压采集](arch/background-jobs.md#积压采集与告警)留在 `ones relay-events`，五服务不接管旧中继更新权限。
+
+1. 按[边界清单](arch/service-boundaries.yaml)核对调度方和任务类型。受共享装配影响的服务先完成 B1b 拆分。为目标 Worker 登记任务和积压查询，通过 `cmd/archmap` 复核最小读写权限，按角色原子切换授权，验证认领、续租、结算和只读采集。先完成下列适配器改造。
+2. 在所有旧副本设置 `ONES_WORKER_DISABLED_QUEUES=record_import,workflow_upgrade` 并重启，内联部署包括 `ones serve`。确认旧任务停止认领、在途任务排空，对应查询及全库和租户样本均已停止，再启新进程。
+3. 分别启动 `workitem worker --only=record_import` 和 `project worker --only=workflow_upgrade`，核对新服务的积压与执行指标。以上仅示例交接后的命令。默认运行全部已注册队列，`--only` 优先于 `ONES_WORKER_QUEUES`，未注册的队列会导致启动失败。
+4. 回退时先停新 Worker，确认任务排空、采集停止和旧账号权限可用，逐队列从禁用列表移除并重启旧进程。
 
 新 Worker 默认最多打开 8 个数据库连接、保留 4 个空闲连接，可通过 `ONES_DB_MAX_OPEN_CONNS` 和 `ONES_DB_MAX_IDLE_CONNS` 调整。以下适配器交接前必须完成改造并验证排空行为。
 

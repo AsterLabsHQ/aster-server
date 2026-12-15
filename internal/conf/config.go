@@ -181,10 +181,14 @@ func (t TelemetryConfig) RedactedMetricsEndpoint() string {
 }
 
 // DefaultTelemetryConfig returns safe-by-default telemetry settings (disabled / noop).
-func DefaultTelemetryConfig() TelemetryConfig {
+func DefaultTelemetryConfig(role Role) TelemetryConfig {
+	name := "ones"
+	if role.Backend() {
+		name += "-" + string(role)
+	}
 	return TelemetryConfig{
 		Enabled:            false,
-		ServiceName:        "ones",
+		ServiceName:        name,
 		Insecure:           false,
 		MetricInterval:     30 * time.Second,
 		SampleRatio:        1.0,
@@ -255,7 +259,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	cfg := Config{
 		Role:      role,
 		Database:  DefaultDatabaseConfig(role),
-		Telemetry: DefaultTelemetryConfig(),
+		Telemetry: DefaultTelemetryConfig(role),
 	}
 	var issues []Issue
 	addIssue := func(envVar, message string) {
@@ -347,19 +351,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	}
 	switch role {
 	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleAutomation, RoleDeliverEvents:
-		if raw := strings.TrimSpace(getenv("ONES_WORKER_METRIC_TENANTS")); raw != "" {
-			ids := strings.Split(raw, ",")
-			seen := make(map[string]bool)
-			for i, id := range ids {
-				id = strings.TrimSpace(id)
-				if len(ids) > 16 || id == "" || seen[id] || strings.ContainsAny(id, "\x00\r\n") {
-					addIssue("ONES_WORKER_METRIC_TENANTS", "ONES_WORKER_METRIC_TENANTS expects at most 16 distinct, non-empty tenant IDs")
-					break
-				}
-				ids[i], seen[id] = id, true
-			}
-			cfg.Worker.MetricTenants = NewSecretString(strings.Join(ids, ","))
-		}
+		loadMetricTenants(&cfg.Worker, getenv, addIssue)
 	}
 	loadDatabaseConfig(&cfg.Database, getenv, addIssue)
 	loadTelemetryConfig(&cfg.Telemetry, getenv, addIssue)
@@ -581,6 +573,22 @@ func ParseWorkerQueues(raw string) ([]string, error) {
 		names[i], seen[name] = name, true
 	}
 	return names, nil
+}
+
+func loadMetricTenants(worker *WorkerConfig, getenv func(string) string, addIssue func(string, string)) {
+	if raw := strings.TrimSpace(getenv("ONES_WORKER_METRIC_TENANTS")); raw != "" {
+		ids := strings.Split(raw, ",")
+		seen := make(map[string]bool)
+		for i, id := range ids {
+			id = strings.TrimSpace(id)
+			if len(ids) > 16 || id == "" || seen[id] || strings.ContainsAny(id, "\x00\r\n") {
+				addIssue("ONES_WORKER_METRIC_TENANTS", "ONES_WORKER_METRIC_TENANTS expects at most 16 distinct, non-empty tenant IDs")
+				break
+			}
+			ids[i], seen[id] = id, true
+		}
+		worker.MetricTenants = NewSecretString(strings.Join(ids, ","))
+	}
 }
 
 func loadWorkerConfig(worker *WorkerConfig, defaultAttempt, defaultPoll time.Duration, getenv func(string) string, addIssue func(string, string)) {

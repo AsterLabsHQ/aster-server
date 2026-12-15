@@ -124,7 +124,7 @@ func workerFixture(mode string) process.AppBuilder {
 			return true, nil
 		}}
 		other := jobrunner.Queue{Name: "other", AttemptTimeout: time.Hour, Run: func(context.Context) (bool, error) { panic("unexpected queue") }}
-		server, err := worker.NewServer(rt.Config, rt.Lifecycle, worker.Workload{
+		server, err := worker.NewServer(rt.Config, rt.Lifecycle, rt.Telemetry, worker.Workload{
 			Queues: []jobrunner.Queue{queue, other}, Relay: loop("relay"), Consumers: []worker.Loop{loop("consumer")},
 		})
 		if err != nil {

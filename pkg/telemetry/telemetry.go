@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
@@ -176,7 +177,7 @@ func Init(ctx context.Context, cfg Config, opts ...Option) (*Provider, error) {
 	if serviceName == "" {
 		serviceName = defaultServiceName
 	}
-	resAttrs := []attribute.KeyValue{semconv.ServiceName(serviceName)}
+	resAttrs := []attribute.KeyValue{semconv.ServiceName(serviceName), semconv.ServiceInstanceID(uuid.NewString())}
 	if role := strings.TrimSpace(cfg.ServiceRole); role != "" {
 		resAttrs = append(resAttrs, attribute.String("ones.role", role))
 	}
@@ -348,8 +349,7 @@ func (p *Provider) RegisterDBStats(conn *sql.DB, poolName string) (metric.Regist
 	return reg, nil
 }
 
-// RegisterEventBacklogObserver registers periodic observable gauges for
-// event_outbox and event_relay_queue backlog using a caller-supplied read-only probe.
+// RegisterEventBacklogObserver reports relay and inbox backlog from a read-only probe.
 func (p *Provider) RegisterEventBacklogObserver(probe EventBacklogProbe) (metric.Registration, error) {
 	if p == nil || !p.metricsEnabled {
 		return nil, nil

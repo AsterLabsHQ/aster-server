@@ -19,11 +19,11 @@ func TestSelectedQueueShutdownBudget(t *testing.T) {
 	defer state.Cancel()
 	cfg := conf.Config{Worker: conf.WorkerConfig{Queues: []string{"file"}, ShutdownTimeout: 10 * time.Second}}
 	work := Workload{Queues: []jobrunner.Queue{{Name: "file", AttemptTimeout: 11 * time.Minute}, {Name: "media", AttemptTimeout: 30 * time.Minute}}}
-	server, err := NewServer(cfg, state, work)
+	server, err := NewServer(cfg, state, nil, work)
 	if err != nil || server.config.ShutdownTimeout != 11*time.Minute+4*time.Second {
 		t.Fatalf("selected budget: %v %v", server, err)
 	}
-	if _, err := NewServer(cfg, state, Workload{}); err == nil {
+	if _, err := NewServer(cfg, state, nil, Workload{}); err == nil {
 		t.Fatal("unregistered queue accepted")
 	}
 }
@@ -34,7 +34,7 @@ func TestWorkerUnexpectedCancellationFailsApp(t *testing.T) {
 	defer state.Cancel()
 	cfg := conf.Config{Role: conf.RoleProject}
 	work := Workload{Relay: func(context.Context, context.Context) error { return context.Canceled }}
-	server, err := NewServer(cfg, state, work)
+	server, err := NewServer(cfg, state, nil, work)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestWorkerAppReportsSettlementFailureJoinedWithCancellation(t *testing.T) {
 		<-admission.Done()
 		return errors.Join(admission.Err(), failure)
 	}}
-	server, err := NewServer(cfg, state, work)
+	server, err := NewServer(cfg, state, nil, work)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestWorkerAppReportsEveryLoopFailure(t *testing.T) {
 			return errors.Join(admission.Err(), checkpoint)
 		}},
 	}
-	server, err := NewServer(cfg, state, work)
+	server, err := NewServer(cfg, state, nil, work)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestWorkerTimeoutRetainsKnownLoopFailure(t *testing.T) {
 		Relay:     func(context.Context, context.Context) error { return failure },
 		Consumers: []Loop{func(context.Context, context.Context) error { <-release; return nil }},
 	}
-	server, err := NewServer(conf.Config{}, state, work)
+	server, err := NewServer(conf.Config{}, state, nil, work)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestWorkerAppRestoresTimeoutJoinedWithCancellation(t *testing.T) {
 		Relay:     func(context.Context, context.Context) error { return errors.Join(context.Canceled, failure) },
 		Consumers: []Loop{func(context.Context, context.Context) error { <-release; return nil }},
 	}
-	server, err := NewServer(cfg, state, work)
+	server, err := NewServer(cfg, state, nil, work)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestBlockedConsumerDoesNotHoldKratosOpen(t *testing.T) {
 	defer state.Cancel()
 	entered, release := make(chan struct{}), make(chan struct{})
 	work := Workload{Consumers: []Loop{func(context.Context, context.Context) error { close(entered); <-release; return nil }}}
-	server, err := NewServer(conf.Config{}, state, work)
+	server, err := NewServer(conf.Config{}, state, nil, work)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestBlockedConsumerDoesNotHoldKratosOpen(t *testing.T) {
 func TestCompletedWorkerWinsCanceledStop(t *testing.T) {
 	state := lifecycle.New(0)
 	defer state.Cancel()
-	server, err := NewServer(conf.Config{}, state, Workload{})
+	server, err := NewServer(conf.Config{}, state, nil, Workload{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestLoopSettlesAfterAdmissionCloses(t *testing.T) {
 				}
 				return tc.result
 			}
-			server, err := NewServer(conf.Config{}, state, Workload{Relay: relay})
+			server, err := NewServer(conf.Config{}, state, nil, Workload{Relay: relay})
 			if err != nil {
 				t.Fatal(err)
 			}

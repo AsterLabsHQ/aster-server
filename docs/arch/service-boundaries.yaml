@@ -97,6 +97,32 @@ jobs:
   media_process: asset
   media_cleanup: asset
 
+# 只有 backlog 任务上报队列快照。周期清理和独立执行路径只记录执行指标。
+job_kinds:
+  backlog:
+    - workflow_upgrade
+    - work_item_type_reuse
+    - record_node_intent
+    - cross_space_sync
+    - record_import
+    - cross_project_node_start
+    - notification_channel_delivery
+    - automation_event
+    - automation_deadline
+    - automation_recurring_deadline
+    - automation_dwell
+    - automation_collection
+    - automation_metric_digest
+    - webhook_delivery
+    - file_open
+    - file_seal
+    - file_verify
+    - file_expire
+    - file_gc
+    - file_reconcile
+  periodic: [member_session_expiry, record_import_expiry, agent_run_expiry]
+  execution: [agent_run, media_process, media_cleanup]
+
 # 仅在业务写入方与调度方不同时补充说明。
 job_writers:
   cross_project_node_start: workitem

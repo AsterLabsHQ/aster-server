@@ -31,6 +31,7 @@ type serviceBoundaries struct {
 	Domains          map[string]string                 `yaml:"domains"`
 	Tables           map[string]string                 `yaml:"tables"`
 	Jobs             map[string]string                 `yaml:"jobs"`
+	JobKinds         map[string][]string               `yaml:"job_kinds"`
 	JobWriters       map[string]string                 `yaml:"job_writers"`
 }
 

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
@@ -240,6 +241,82 @@ func TestHTTPTracingW3CPropagationAndMetrics(t *testing.T) {
 	}
 }
 
+func TestBacklogResourcesAndAggregation(t *testing.T) {
+	ctx := t.Context()
+	instances := map[string]bool{}
+	byJob := map[string]QueueBacklog{}
+	for _, replica := range []struct {
+		job, role string
+		count     int64
+		age       float64
+	}{
+		{"ones-project", "project", 4, 80},
+		{"ones-project", "project.worker", 6, 40},
+		{"ones-planning", "planning.worker", 3, 55},
+	} {
+		reader := sdkmetric.NewManualReader()
+		cfg := Config{Enabled: true, ServiceName: replica.job, ServiceRole: replica.role}
+		provider, err := Init(ctx, cfg, WithMetricReader(reader), WithSetGlobal(false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = provider.RegisterEventBacklogObserver(func(context.Context) (EventBacklogSnapshot, error) {
+			return EventBacklogSnapshot{Relay: QueueBacklog{Count: replica.count, OldestAgeSeconds: replica.age}}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rm metricdata.ResourceMetrics
+		if err := reader.Collect(ctx, &rm); err != nil {
+			t.Fatal(err)
+		}
+		if err := provider.Shutdown(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertAllMetricAttributesLowCardinality(t, rm)
+		res := rm.Resource.Set()
+		name, _ := res.Value("service.name")
+		id, _ := res.Value("service.instance.id")
+		role, _ := res.Value("ones.role")
+		job, instance := name.AsString(), id.AsString()
+		if job != replica.job || role.AsString() != replica.role || uuid.Validate(instance) != nil || instances[instance] {
+			t.Fatalf("invalid or reused resource %v", res)
+		}
+		instances[instance] = true
+		// One environment and queue. Prometheus groups by job, never instance.
+		metrics := indexMetrics(rm)
+		db := byJob[job]
+		for _, p := range metrics["ones.event.backlog.count"].Data.(metricdata.Gauge[int64]).DataPoints {
+			if q, _ := p.Attributes.Value(AttrQueue); q.AsString() == "relay" {
+				db.Count = max(db.Count, p.Value)
+			}
+		}
+		for _, p := range metrics["ones.event.backlog.oldest_age_seconds"].Data.(metricdata.Gauge[float64]).DataPoints {
+			if q, _ := p.Attributes.Value(AttrQueue); q.AsString() == "relay" {
+				db.OldestAgeSeconds = max(db.OldestAgeSeconds, p.Value)
+			}
+		}
+		byJob[job] = db
+	}
+	var total QueueBacklog
+	for _, db := range byJob {
+		total.Count += db.Count
+		total.OldestAgeSeconds = max(total.OldestAgeSeconds, db.OldestAgeSeconds)
+	}
+	if total.Count != 9 || total.OldestAgeSeconds != 80 {
+		t.Fatalf("wrong global backlog: %+v", total)
+	}
+}
+
+func TestBacklogQueueAttributes(t *testing.T) {
+	probe := func(context.Context) ([]WorkerBacklogSample, error) { return nil, nil }
+	for _, names := range [][]string{{""}, {"record_import", "record_import"}, {"queue?private"}, {"0195c1e2-1111-7222-8333-444455556666"}} {
+		if err := new(Provider).RegisterWorkerBacklogObserver(names, probe); err == nil {
+			t.Errorf("invalid queue selection accepted: %v", names)
+		}
+	}
+}
+
 func TestWorkerBacklogTenantSlots(t *testing.T) {
 	ctx := t.Context()
 	reader := sdkmetric.NewManualReader()
@@ -250,9 +327,13 @@ func TestWorkerBacklogTenantSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer provider.Shutdown(ctx)
-	if err := provider.RegisterWorkerBacklogObserver(func(context.Context) ([]WorkerBacklogSample, error) {
+	queues := []string{"record_import"}
+	if err := provider.RegisterWorkerBacklogObserver(queues, func(context.Context) ([]WorkerBacklogSample, error) {
 		return []WorkerBacklogSample{
 			{Queue: "record_import", State: "queued", Count: 3, OldestDueAgeSeconds: 90},
+			{Queue: "record_import", State: "private_value", Count: 999},
+			{Queue: "file_verify", State: "queued", Count: 999},
+			{Queue: "file_verify", State: "queued", TenantSlot: 1, Count: 999},
 			{Queue: "record_import", State: "queued", TenantSlot: 1, Count: 1, OldestDueAgeSeconds: 45},
 			{Queue: "record_import", State: "queued", TenantSlot: 2},
 			{Queue: "record_import", State: "queued", TenantSlot: -1, Count: 2, OldestDueAgeSeconds: 90},
@@ -261,6 +342,7 @@ func TestWorkerBacklogTenantSlots(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	queues[0] = "file_verify"
 	var data metricdata.ResourceMetrics
 	if err := reader.Collect(ctx, &data); err != nil {
 		t.Fatal(err)
@@ -322,14 +404,14 @@ func TestDBStatsEventBacklogAndWorkerMetrics(t *testing.T) {
 			return EventBacklogSnapshot{}, errors.New("transient db timeout")
 		}
 		return EventBacklogSnapshot{
-			Outbox: QueueBacklog{Count: 7, OldestAgeSeconds: 12.5},
-			Relay:  QueueBacklog{Count: 3, OldestAgeSeconds: 4.25},
+			Relay:           QueueBacklog{Count: 3, OldestAgeSeconds: 4.25},
+			InboxQuarantine: QueueBacklog{Count: 7, OldestAgeSeconds: 12.5},
 		}, nil
 	}); err != nil {
 		t.Fatalf("RegisterEventBacklogObserver failed: %v", err)
 	}
 
-	if err := provider.RegisterWorkerBacklogObserver(func(context.Context) ([]WorkerBacklogSample, error) {
+	if err := provider.RegisterWorkerBacklogObserver([]string{"automation_event", "webhook_delivery"}, func(context.Context) ([]WorkerBacklogSample, error) {
 		return []WorkerBacklogSample{
 			{Queue: "automation_event", State: "dead_letter", Count: 2},
 			{Queue: "webhook_delivery", State: "circuit_open", Count: 1},
@@ -379,11 +461,23 @@ func TestDBStatsEventBacklogAndWorkerMetrics(t *testing.T) {
 	backlogCounts := metricsByName["ones.event.backlog.count"].Data.(metricdata.Gauge[int64])
 	countsByQueue := map[string]int64{}
 	for _, dp := range backlogCounts.DataPoints {
+		if dp.Attributes.Len() != 1 {
+			t.Fatalf("expected only queue on event count, got %v", dp.Attributes.ToSlice())
+		}
 		q, _ := dp.Attributes.Value(AttrQueue)
 		countsByQueue[q.AsString()] = dp.Value
 	}
-	if countsByQueue["outbox"] != 7 || countsByQueue["relay"] != 3 {
-		t.Fatalf("unexpected backlog counts: %+v", countsByQueue)
+	agesByQueue := map[string]float64{}
+	for _, dp := range metricsByName["ones.event.backlog.oldest_age_seconds"].Data.(metricdata.Gauge[float64]).DataPoints {
+		if dp.Attributes.Len() != 1 {
+			t.Fatalf("expected only queue on event age, got %v", dp.Attributes.ToSlice())
+		}
+		q, _ := dp.Attributes.Value(AttrQueue)
+		agesByQueue[q.AsString()] = dp.Value
+	}
+	if !maps.Equal(countsByQueue, map[string]int64{"relay": 3, "inbox_quarantine": 7}) ||
+		!maps.Equal(agesByQueue, map[string]float64{"relay": 4.25, "inbox_quarantine": 12.5}) {
+		t.Fatalf("unexpected event backlog counts=%v ages=%v", countsByQueue, agesByQueue)
 	}
 
 	// Probe errors must not fail metric collection.
@@ -431,9 +525,26 @@ func indexMetrics(rm metricdata.ResourceMetrics) map[string]metricdata.Metrics {
 
 func assertAllMetricAttributesLowCardinality(t *testing.T, rm metricdata.ResourceMetrics) {
 	t.Helper()
+	// A resource attribute such as service.name must not become a gauge
+	// dimension, even when it passes the general cardinality check.
+	backlogKeys := map[string][]string{
+		"ones.event.backlog.count":                          {AttrQueue},
+		"ones.event.backlog.oldest_age_seconds":             {AttrQueue},
+		"ones.worker.backlog.count":                         {AttrQueue, AttrOutcome},
+		"ones.worker.backlog.oldest_due_age_seconds":        {AttrQueue},
+		"ones.worker.tenant.backlog.count":                  {AttrQueue, AttrOutcome, "tenant_slot"},
+		"ones.worker.tenant.backlog.oldest_due_age_seconds": {AttrQueue, "tenant_slot"},
+	}
 	checkSet := func(metricName string, set attribute.Set) {
 		if err := ValidateMetricAttributes(set.ToSlice()...); err != nil {
 			t.Errorf("metric %q emitted forbidden high-cardinality attributes %v: %v", metricName, set.ToSlice(), err)
+		}
+		keys := backlogKeys[metricName]
+		for _, key := range keys {
+			if len(keys) != set.Len() || !set.HasValue(attribute.Key(key)) {
+				t.Errorf("metric %q emitted %v, want only %v", metricName, set.ToSlice(), keys)
+				break
+			}
 		}
 	}
 	for _, sm := range rm.ScopeMetrics {

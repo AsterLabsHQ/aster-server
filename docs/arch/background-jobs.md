@@ -52,16 +52,45 @@ Webhook 和通知渠道以持久化的上次认领时间轮转租户及端点。
 
 部署前执行 `migrate`，再以迁移角色执行 [运行时授权脚本](../../deploy/postgres/provision-runtime.sql)。架构门禁登记租约表和轮转表的写归属，锁位点收录于 [SQL 显式锁位点索引](lock-and-cursor-inventory.md)。
 
-### 按租户观察队列
+### 积压采集与告警
 
-`serve`、`run-workflow-jobs`、`run-file-jobs`、`run-automation` 和 `deliver-events` 通过 OpenTelemetry 导出同一数据库的积压快照。每次采集在一个只读可重复读事务内完成，所有队列共用 PostgreSQL 在首次查询时给出的 `statement_timestamp()`。空队列报告零，探测失败或超过两秒时跳过本次采集。多个进程观测同一数据库时，选定一个实例对账。
+共享库的每条队列只由运行它的进程采集。流程队列由 `run-workflow-jobs` 采集，内联部署改由 `serve` 采集，两者只启一个。文件、自动化和渠道投递分别由 `run-file-jobs`、`run-automation` 和 `deliver-events` 采集。独立 Worker 只采集[本服务](service-boundaries.yaml)已接管且本次选中的可观测队列。周期清理、`agent_run` 和两个媒体任务不报积压。交接时[先禁旧再启新](../services.md#队列交接)。
+
+每次任务采集共用一个只读可重复读事务和首次查询的 `statement_timestamp()`。事件采集只执行一条只读语句。两者均不认领任务，空队列报零，查询失败或超过两秒跳过该次采集。看板应区分零值和缺失样本。
+
+共享库仅 `ones relay-events` 上报 `ones.event.backlog.count` 和 `ones.event.backlog.oldest_age_seconds`，只有 `queue` 维度。
+
+| 队列 | 计数和年龄 | 处置 |
+|---|---|---|
+| `relay` | v1 中所有 `published_at IS NULL` 的行，包括阻塞、退避和持有租约的条目。年龄从最早的 `occurred_at` 算起。 | 用 `ones inspect-event-pipeline` 核对事件总数和阻塞队头。双轨期由 B4-2 在同一入口合并两条队列，新中继不另报。 |
+| `inbox_quarantine` | 未安装 B4-3 时数量和年龄均为零。B4-3 接入后只计 v2 的 `paused=true`，年龄从最早的 `failed_at` 算起。 | 数量大于零即告警。v1 隔离后仍推进位移，历史记录只供巡检。 |
+
+旧 `queue="outbox"` 统计自动化规则匹配的全部未处理事件。发件归档与中继入队同事务，没有第三条待发队列。升级前先并行展示 `ones.worker.backlog.count{queue="automation_event",outcome="queued"}` 和 `ones.worker.backlog.oldest_due_age_seconds{queue="automation_event"}`。按活跃规则队头数和最老队头年龄重新设定告警阈值。一条规则积压十个事件只计一个队头，重试退避不重置年龄。核对重叠期数据后，在看板标注切换时间，撤下旧面板和告警，再升级采集端。新版本不再发送 `outbox`，不要对缺失值补零。
+
+### 同库去重与跨库汇总
+
+每个逻辑服务的 API 和 Worker 共用 [OTel 服务名](https://opentelemetry.io/docs/specs/semconv/resource/service/) `ones-<svc>`。例如项目服务用 `ones-project`，资源属性 `ones.role` 分别为 `project` 和 `project.worker`。旧 `ones` 保留服务名 `ones`。每次启动生成独立的 `service.instance.id`。按 [Prometheus OTLP 映射](https://prometheus.io/docs/guides/opentelemetry/)，服务名和实例 ID 对应 `job` 和 `instance`。在采集端补齐 `env`。如覆盖 `ONES_OTEL_SERVICE_NAME`，同库同队列所有副本须共用一个 `job`，不同库须区分。
+
+看板和告警使用下列 PromQL。内层按服务取最大值去掉副本重复，单服务告警和 KEDA 直接用内层。由 Worker 采集时至少保留一个副本，缩零前先把采集移交常驻进程。全局看板在去重后合计数量、取最长等待时间。租户版使用相应的 `ones_worker_tenant_backlog_*` 指标，两层分组均保留 `tenant_slot`，并保证各库槽位映射一致。
+
+```promql
+sum by (env, queue) (max by (env, job, queue) (ones_event_backlog_count))
+max by (env, queue) (max by (env, job, queue) (ones_event_backlog_oldest_age_seconds))
+sum by (env, queue, outcome) (max by (env, job, queue, outcome) (ones_worker_backlog_count))
+max by (env, queue) (max by (env, job, queue) (ones_worker_backlog_oldest_due_age_seconds))
+max by (env, job, queue) (ones_event_backlog_count{queue="inbox_quarantine"}) > 0
+```
+
+例如同一库两个副本的 `relay` 分别报 4 条、80 秒和 6 条、40 秒，去重后为 6 条、80 秒。另一库报 3 条、55 秒，全局为 9 条、80 秒。
+
+### 按租户观察队列
 
 | 全库指标 | 按租户槽位的指标 | 含义 |
 |---|---|---|
 | `ones.worker.backlog.count` | `ones.worker.tenant.backlog.count` | 按 `queue` 和 `outcome` 统计数量。积压 `queued` 包括未来任务和运行中的任务，可能与 `running`、`retry_pending`、`dead_letter` 重叠。`circuit_open` 统计熔断中的投递目标。 |
-| `ones.worker.backlog.oldest_due_age_seconds` | `ones.worker.tenant.backlog.oldest_due_age_seconds` | 按 `queue` 取当前时间距最早到期且尚未完成任务的秒数。到期后仍在运行的任务继续计时。未来到期、已终结、死信、过期导入及待审批的类型复用不计。 |
+| `ones.worker.backlog.oldest_due_age_seconds` | `ones.worker.tenant.backlog.oldest_due_age_seconds` | 按 `queue` 取当前时间距最早到期且尚未完成任务的秒数。到期后仍在运行的任务继续计时。未来到期、已终结、过期导入及待审批的类型复用不计。除自动化事件队头外，死信不计。 |
 
-等待时间从当前轮次的计划执行时间算起。流程升级和导入使用 `available_at`，导入最早从入队时算起。跨项目启动使用 `ready_at`，节点意图、跨空间同步、类型复用和投递使用 `next_attempt_at`。Webhook 和通知渠道投递在认领时将本轮到期时间保存在 `last_due_at`，等待时间延续到投递完成或重新排期。同代任务失败退避后取业务时间与租约重试时间的较晚者。到期任务可能还需等待锁、配额或熔断恢复。
+等待时间从当前轮次的计划执行时间算起。流程升级和导入使用 `available_at`，导入最早从入队时算起。跨项目启动使用 `ready_at`，节点意图、跨空间同步、类型复用和投递使用 `next_attempt_at`。Webhook 和通知渠道投递在认领时将本轮到期时间保存在 `last_due_at`，等待时间延续到投递完成或重新排期。同代任务失败退避后取业务时间与租约重试时间的较晚者，`automation_event` 在退避或阻塞期间仍按队头发生时间计龄。到期任务可能还需等待锁、配额或熔断恢复。
 
 文件任务按租户、项目、上传 ID 和阶段关联租约。`file_open`、`file_seal`、`file_verify` 从 `stage_due_at` 计时，认领和续租更新的 `job_ready_at` 只用于轮询。会话过期后仅计入 `file_expire`，从 `expires_at` 计时。进入清理阶段后，仅在 `delete_after` 已到且仍可重试时计入 `file_gc`，从该删除期限计时。`file_reconcile` 只统计存储清单核对中已发现且保留租约记录的残留对象和分片上传，各自按独立任务键计数，从 `available_at` 计时。每日扫描本身和未发现的残留不计入积压。
 

@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"slices"
 	"syscall"
 
 	"github.com/go-kratos/kratos/v3/log"
@@ -17,7 +16,6 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/kafkaevents"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
-	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 	"github.com/AsterLabsHQ/aster-server/tools/bench"
 )
 
@@ -95,10 +93,8 @@ func (r *Runner) run(args []string) (runErr error) {
 // A shared environment can disable queues from several commands. Reject typos
 // before connecting so a misspelled queue never runs on both sides of a handoff.
 func validateDisabledQueues(names []string) error {
-	queues := append(telemetry.WorkerBacklogQueues(),
-		"record_import_expiry", "member_session_expiry", "agent_run_expiry", "media_process", "media_cleanup")
 	for _, name := range names {
-		if !slices.Contains(queues, name) {
+		if !worker.LegacyQueue(name) {
 			return operatorInputError("ONES_WORKER_DISABLED_QUEUES contains an unknown queue")
 		}
 	}
@@ -140,7 +136,7 @@ func (r *Runner) execute(processContext context.Context, cmd invocation, cfg con
 			}
 			return processFailure{operation: "check_runtime_schema", cause: err}
 		}
-		if err := registerBacklogObservers(tel, resources, cfg, command); err != nil {
+		if err := registerBacklogObservers(tel, resources, cfg); err != nil {
 			return err
 		}
 	}

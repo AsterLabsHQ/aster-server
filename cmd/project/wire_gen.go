@@ -114,13 +114,13 @@ func wireWorker(runtime *process.Runtime) (*kratos.App, func(), error) {
 	config := runtime.Config
 	logger := runtime.Logger
 	state := runtime.Lifecycle
+	provider := runtime.Telemetry
 	workload := _wireWorkloadValue
-	workerServer, err := worker.NewServer(config, state, workload)
+	workerServer, err := worker.NewServer(config, state, provider, workload)
 	if err != nil {
 		return nil, nil, err
 	}
 	context := runtime.Startup
-	provider := runtime.Telemetry
 	resources, cleanup, err := data.NewHTTPResources(context, config, provider)
 	if err != nil {
 		return nil, nil, err

@@ -2,6 +2,7 @@ package backlog_test
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,9 +14,68 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(pgfixture.Run(m)) }
 
+func TestEmptySelectionDoesNotOpenTransaction(t *testing.T) {
+	samples, err := backlog.Observe(t.Context(), nil, nil, nil)
+	if err != nil || len(samples) != 0 {
+		t.Fatalf("no queues selected: samples=%v, err=%v", samples, err)
+	}
+}
+
+func TestWorkerBacklogHandoffOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	trace := new(pgfixture.QueryTrace)
+	db := pgfixture.OpenWithTracer(t, ctx, trace)
+	for _, tc := range []struct {
+		queue, source string
+		excluded      []string
+	}{
+		{"workflow_upgrade", "project_workflow_upgrade_jobs", []string{"work_item_type_reuses", "record_node_intents", "automation_rules", "file_uploads", "job_delivery_scopes"}},
+		{"webhook_delivery", "event_webhook_deliveries", []string{"notification_channel_deliveries", "background_job_leases", "automation_rules"}},
+		{"file_verify", "file_uploads", []string{"automation_rules", "job_delivery_scopes"}},
+		{"file_reconcile", "background_job_leases", []string{"file_uploads", "automation_rules", "job_delivery_scopes"}},
+		{"automation_event", "event_relay_queue", []string{"automation_collection_batches", "automation_deadline_occurrences", "file_uploads"}},
+		{"automation_deadline", "automation_rules", []string{"automation_collection_batches", "event_relay_queue", "automation_dwell_occurrences"}},
+	} {
+		t.Run(tc.queue, func(t *testing.T) {
+			var samples []telemetry.WorkerBacklogSample
+			statements, err := trace.Capture(func() error {
+				var err error
+				samples, err = backlog.Observe(ctx, db, []string{tc.queue}, nil)
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var found bool
+			for _, statement := range statements {
+				found = found || strings.Contains(statement.SQL, tc.source)
+				for _, table := range tc.excluded {
+					if strings.Contains(statement.SQL, table) {
+						t.Fatalf("query still requires access to %s after handoff", table)
+					}
+				}
+			}
+			if !found || len(samples) == 0 {
+				t.Fatalf("missing %s probe or samples", tc.source)
+			}
+			for _, sample := range samples {
+				if sample.Queue != tc.queue {
+					t.Fatalf("observed unselected queue %s", sample.Queue)
+				}
+			}
+		})
+	}
+}
+
 func TestWorkerBacklogOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := pgfixture.Open(t, ctx)
+	queues := []string{
+		"file_open", "file_seal", "file_verify", "file_expire", "file_gc", "file_reconcile",
+		"automation_event", "automation_deadline", "automation_recurring_deadline", "automation_dwell",
+		"automation_collection", "automation_metric_digest", "workflow_upgrade", "record_node_intent", "cross_space_sync",
+		"cross_project_node_start", "work_item_type_reuse", "record_import", "webhook_delivery", "notification_channel_delivery",
+	}
 	var start time.Time
 	if err := db.QueryRowContext(ctx, "SELECT statement_timestamp()").Scan(&start); err != nil {
 		t.Fatal(err)
@@ -35,7 +95,7 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 	read := func(tenants ...string) {
 		t.Helper()
 		began := time.Now()
-		snapshot, err := backlog.Observe(ctx, db, tenants)
+		snapshot, err := backlog.Observe(ctx, db, queues, tenants)
 		t.Logf("worker backlog snapshot (%d configured slots): %s", len(tenants), time.Since(began))
 		if err != nil {
 			t.Fatal(err)
@@ -63,7 +123,7 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 		}
 	}
 	read()
-	for _, q := range telemetry.WorkerBacklogQueues() {
+	for _, q := range queues {
 		check(0, q, "queued", 0, 0)
 	}
 
@@ -170,6 +230,8 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
             CASE WHEN state='delivered' THEN $1::timestamptz END
         FROM (VALUES ('leased',1,interval '45 seconds'),('retrying',2,interval '1 hour'),('delivered',3,interval '1 day')) f(state,n,delay)`, start)
 
+	// Each rule has two pending events. Only the first unprocessed event
+	// contributes to the count and age, even if its lease is retrying.
 	read("worker-b", "demo", "worker-idle")
 	check(0, "automation_event", "queued", 3, 30)
 	check(1, "automation_event", "queued", 1, 30)
@@ -199,10 +261,10 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 		VALUES ('automation_event','worker-b',$1,jsonb_build_object('ruleId','head','revision',1,'sequence',2)::text,1,
 			$2::timestamptz+interval '1 day')`, schema.DemoProjectID, start)
 	read("worker-b", "demo")
-	check(1, "automation_event", "queued", 1, 0)
+	check(1, "automation_event", "queued", 1, 30)
 	check(1, "automation_event", "retry_pending", 1, 0)
 	check(2, "automation_event", "queued", 1, 10)
-	check(0, "automation_event", "queued", 3, 20)
+	check(0, "automation_event", "queued", 3, 30)
 	exec(`UPDATE automation_rule_progress SET last_position=2 WHERE tenant_id='worker-b'`)
 	// A running batch still needs settlement after its rule is disabled.
 	exec(`WITH rule AS (
@@ -213,7 +275,29 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 			'{"eventType":"automation.collection_scheduled","collection":{}}','[]','{}',0,'producer',1)`, schema.DemoProjectID)
 	exec(`INSERT INTO automation_collection_batches(tenant_id,project_id,rule_id,generation,rule_revision,occurrence_date,scheduled_for,enrollment_cutoff)
 		VALUES ('demo',$1,'batch',1,1,current_date,$2::timestamptz-interval '1 minute',1)`, schema.DemoProjectID, start)
+	// Plan each scheduled query independently. Without a project grant these
+	// rules have no candidates, while the running collection still needs work.
+	exec(`WITH heads AS (
+		INSERT INTO automation_rules(tenant_id,project_id,id,current_revision)
+		SELECT 'demo',$1,id,1 FROM unnest(ARRAY['deadline','recurring','dwell','digest']) q(id)
+		RETURNING tenant_id,project_id,id
+	) INSERT INTO automation_rule_revisions(tenant_id,project_id,rule_id,revision,name,installation_id,authorization_id,
+		enabled,trigger,conditions,action,start_position,created_by_member_id,
+		recurrence_generation,recurrence_started_at,recurrence_active_since,schedule_generation,schedule_active_since)
+		SELECT tenant_id,project_id,id,1,id,'worker-install-demo',1,true,trigger::jsonb,'[]',
+			CASE WHEN id='digest' THEN '{"kind":"send_metric_digest"}' ELSE '{}' END::jsonb,0,'producer',
+			CASE WHEN id='recurring' THEN 1 END,CASE WHEN id='recurring' THEN now() END,CASE WHEN id='recurring' THEN now() END,
+			CASE WHEN id='digest' THEN 1 END,CASE WHEN id='digest' THEN now() END
+		FROM heads JOIN (VALUES
+			('deadline','{"eventType":"work_item.date_reached"}'),
+			('recurring','{"eventType":"work_item.date_reached","deadline":{"recurrence":{}}}'),
+			('dwell','{"eventType":"work_item.dwell_elapsed"}'),
+			('digest','{"eventType":"automation.recurring_scheduled","schedule":{}}')
+		) rules(id,trigger) USING (id)`, schema.DemoProjectID)
 	read("worker-b", "demo")
 	check(1, "automation_event", "queued", 1, 5)
 	check(2, "automation_collection", "queued", 1, 60)
+	for _, queue := range []string{"automation_deadline", "automation_recurring_deadline", "automation_dwell", "automation_metric_digest"} {
+		check(0, queue, "queued", 0, 0)
+	}
 }
