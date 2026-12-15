@@ -94,7 +94,7 @@ env -u ONES_DATABASE_URL bin/openapi-gateway
 
 ## 生成与检查
 
-五个领域直接导入锁定的 aster-proto Go 模块。[契约导入与检查](arch/proto-contracts.md)说明如何运行 `make check-proto` 并核对 OpenAPI。原有 `ones serve` 和独立服务共用生成的 HTTP 处理函数及同一套授权策略。仅动态发现使用的 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto) 注册内部 gRPC 服务。
+五个领域直接导入锁定的 aster-proto Go 模块。[契约导入与检查](arch/proto-contracts.md)说明如何运行 `make check-proto` 并用 `make check-openapi` 复验同版投影。原有 `ones serve` 和独立服务共用生成的 HTTP 处理函数及同一套授权策略。仅动态发现使用的 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto) 注册内部 gRPC 服务。
 
 `make wire` 重新生成 `cmd/...` 内全部注入器，覆盖上述五个领域入口、原 [server](../cmd/server/wire.go)、[archmap](../cmd/archmap/wire.go)、[permission-docs](../cmd/permission-docs/wire.go) 和 CLI 共用库。运行 `make check-wire` 验证生成结果。修改路由归属或权限后运行 `go generate ./internal/server` 同步生成[权限目录](../api/permissions.md)，另按下文更新网关路由。`make check-contracts` 会逐项核对路由归属、凭据边界及生成文件。提交时保留生成文件。
 

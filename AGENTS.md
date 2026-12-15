@@ -56,5 +56,5 @@
 - 修改 Compose、镜像或初始化逻辑时执行 `bash deploy/all/check.sh`，在单仓隔离环境验证冷启动和保卷重建。修改媒体启动器时执行 `go -C deploy/media/launcher test ./...`，在一次性 Linux 节点运行隔离验收。
 - 修改构造函数、接口绑定或注入器后执行 `make wire` 和 `make check-wire`，一并提交受影响的生成文件，不手改 `wire_gen.go`。
 - 修改领域规则时补齐成功、拒绝与失败路径测试。修改依赖或写入归属时运行 `make check-arch`。涉及数据库结构时加跑 `make check-schema` 和 `go run -mod=readonly ./cmd/archmap -check`。
-- 修改 API 后运行 `make check-proto`。修改路由或权限后运行 `go generate ./internal/server`。HTTP、权限或 CLI 变更运行 `make check-contracts`。涉及跨仓行为时同步验收场景。
+- 修改 API 后运行 `make check-proto`。按[文档导出流程](docs/arch/proto-contracts.md)用 `make check-openapi` 复验投影，只有批准后的文档更新才执行 `make openapi`。修改路由或权限后运行 `go generate ./internal/server`。HTTP、权限或 CLI 变更运行 `make check-contracts`。涉及跨仓行为时同步验收场景。
 - 文档引用用 `make docs-check` 验证。提交前按[贡献指南](CONTRIBUTING.md)执行检查，完整 PostgreSQL 17 回归用 `make test-all`。

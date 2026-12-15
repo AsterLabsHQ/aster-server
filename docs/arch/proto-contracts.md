@@ -27,6 +27,25 @@ go test -count=1 -v ./internal/server -run '^TestProtoHTTPTypes$'
 3. [依赖门禁](../../tools/archguard/proto_test.go)比对维护仓携带的原始[合并描述符锁](../../tools/protogen/descriptors.sha256)、授权表和组件锁，检查本地生成痕迹与可执行文件依赖。[注册表检查](../../internal/server/imported_contract_test.go)对实际链接的 61 个文件描述符执行确定性序列化，逐个核对[运行时摘要](../../tools/protogen/registry.sha256)，包括无 HTTP 绑定的类型和内部身份服务。该清单只覆盖服务端实际导入的包。额外的客户端转发视图不参与服务端构建。
 4. 所有检查只读。新增、删除或修改协议时，逐项核对旧版、新版及线上兼容性，单独评审受影响的锁和基线。检查失败不能自动批准新协议。修改路由或权限后运行 `go generate ./internal/server` 更新[权限文档](../../api/permissions.md)，按[网关版本更新](../services.md#网关版本更新)核对两个入口。依赖注入有变化时执行 `make wire check-wire`。回滚须一起恢复模块锁、契约基线、授权与网关版本。
 
+## 仅导出 OpenAPI 文档
+
+服务构建、普通测试和 `make check-proto` 不用 Python。[CI](../../.github/workflows/ci.yml) 单独复验整个投影，再移走已有 YAML，验证可以从空白重建。复现这一步时在仓库外创建 Python 3 虚拟环境。
+
+```bash
+export GOWORK=off
+docenv=$(mktemp -d)
+python3 -m venv "$docenv"
+"$docenv/bin/pip" install --only-binary=:all: -r tools/openapi/requirements.txt
+export PYTHON="$docenv/bin/python"
+make check-openapi
+make openapi OPENAPI_OUT="$docenv/rebuilt.yaml"
+cmp api/openapi.yaml "$docenv/rebuilt.yaml"
+```
+
+[导出器](../../tools/openapi/render.py)校验模块路径、版本、Go 校验和及缓存完整性，拒绝本地替换。[独立命令](../../cmd/openapi/main.go)通过服务使用的原生 Go 包读取描述符，以管道传给导出器。导出器在内存解析扩展，使用同一模块的 [tools/layout.json](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/tools/layout.json) 恢复顺序，调用[投影器](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/tools/projection.py)读取 28 份[补注](https://github.com/AsterLabsHQ/aster-proto/tree/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/annotations)。不读取邻接仓、不创建协议代码或中间描述符文件。`make check-openapi` 只比较字节，缺失或不一致即失败。省略 `OPENAPI_OUT` 的 `make openapi` 可从头写出 `api/openapi.yaml`，不会更新任何批准基线。
+
+原 `aster-server/api` 根包只嵌入 YAML。曾使用域子包的 Go 调用方须按上表切换到公开消息包。原业务 gRPC 桩从未在进程中提供业务 RPC，HTTP 调用地址与权限不变。只有内部身份服务注册 gRPC，仍使用 `/aster.identity.v1.Identity/Authenticate`。
+
 ## 路由与消息如何进入业务
 
 [授权声明](../../internal/server/authorization_http_routes.go)引用生成的 Kratos 操作常量，例如 `routeauth.HTTP(workitempb.OperationCollaborationAPICreateRecordComment)`。[HTTP](../../internal/service/route/operations.go)读取 `google.api.http` 和共享操作扩展。分拆后的互补服务在描述符中带 Business、OAuth 或 Control 前缀，线上 RPC 名保持不变。

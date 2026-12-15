@@ -141,7 +141,7 @@ stack also work from a source archive.
 
 - Current table ownership and SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
 - Architecture guard: `tools/archguard` (enforced via `make check-arch`)
-- [Contract imports and checks](docs/arch/proto-contracts.md) describe how to pin the public aster-proto module. The server imports its messages and Kratos bindings directly. Run `make check-proto check-contracts` and keep [the embedded HTTP reference](api/openapi.yaml) in source control.
+- [Contract imports and checks](docs/arch/proto-contracts.md) describe how to pin the public aster-proto module. The server imports its messages and Kratos bindings directly. Run `make check-proto check-contracts` and keep [the embedded HTTP reference](api/openapi.yaml) in source control. The optional document environment supports `make check-openapi` for byte-level comparison and `make openapi` to rebuild the YAML from the verified module.
 
 ## Database Initialization
 

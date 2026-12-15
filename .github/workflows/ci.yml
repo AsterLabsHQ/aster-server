@@ -133,6 +133,20 @@ jobs:
           make check-proto
           git diff --exit-code
 
+      - name: Verify the document projection without any protocol compilers
+        run: |
+          python3 -m venv "$RUNNER_TEMP/docenv"
+          "$RUNNER_TEMP/docenv/bin/pip" install --only-binary=:all: -r tools/openapi/requirements.txt
+          export PYTHON="$RUNNER_TEMP/docenv/bin/python"
+          make check-openapi
+          mv api/openapi.yaml "$RUNNER_TEMP/original.yaml"
+          if make check-openapi; then exit 1; fi
+          make openapi
+          cmp "$RUNNER_TEMP/original.yaml" api/openapi.yaml
+          echo '# changed' >> "$RUNNER_TEMP/original.yaml"
+          if make check-openapi OPENAPI_OUT="$RUNNER_TEMP/original.yaml"; then exit 1; fi
+          git diff --exit-code
+
       - name: Check standalone Compose and initialization scripts
         run: bash deploy/all/check.sh
 
