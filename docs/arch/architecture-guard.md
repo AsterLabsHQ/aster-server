@@ -13,11 +13,27 @@ go test -mod=readonly -count=1 ./tools/archguard
 | 目录 | 职责和依赖边界 |
 | --- | --- |
 | [internal/biz](../../internal/biz) | 定义模型、不变量、业务用例和仓储接口。业务包仅依赖登记过的业务包，禁止依赖 HTTP、Kratos、数据库驱动和存储客户端。 |
-| [internal/data](../../internal/data) | 实现 `biz` 定义的接口，管理事务、锁、迁移和外部客户端。SQL 由数据所属子包执行。[data/query](../../internal/data/query) 实现 [biz/query](../../internal/biz/query) 声明的只读投影，[data/tx](../../internal/data/tx) 定义只能在事务内使用的协作接口。根包负责组装数据访问对象。 |
+| [internal/data](../../internal/data) | 实现 `biz` 定义的接口，持有事务、锁和外部客户端。`data/query` 下为只读投影，`data/tx` 定义只能在事务内使用的协作接口。根包负责组装数据访问对象。 |
 | [internal/service](../../internal/service) | 解析请求、转换主体、调用业务接口、映射响应和错误。禁止引用具体的数据实现。 |
 | [internal/infra/discovery](../../internal/infra/discovery) | 服务注册、订阅、实例过滤与连接回收。仓内只依赖 `conf`，禁止 SQL。Nacos SDK、认证选项、注册键和协议后缀仅在该包处理。 |
 | [internal/server](../../internal/server) | 创建 Kratos HTTP 和内部 gRPC 服务并注册路由、中间件和凭据检查。通过接口接收已构造的业务能力，负责生命周期与[工作进程协调](../../internal/server/worker)，不写领域规则或 SQL。 |
 | [internal/conf](../../internal/conf) | 从环境变量加载、校验并脱敏各进程的配置。配置样例放在 [configs](../../configs/server.env.example)。 |
+
+各层在本包的 `ProviderSet` 中声明构造函数。[data](../../internal/data/data.go) 通过 `wire.Bind` 将仓储实现绑定到业务接口，[biz](../../internal/biz/biz.go) 提供用例，[service](../../internal/service/service.go) 提供调用方适配器，[server](../../internal/server/providers.go) 提供 HTTP 服务。[cmd/server/wire.go](../../cmd/server/wire.go) 通过 `wire.Build` 组装 Kratos 应用。[命令行注入入口](../../cmd/internal/cli/wire.go) 选择进程资源、独立工作进程和运维命令需要的依赖。修改依赖后执行 `make wire`，将受影响的 `wire_gen.go` 一并纳入版本控制。`make check-wire` 和 `make check-arch` 都会检查生成文件是否与声明一致。
+
+### 入口与装配
+
+Wire 使用 [Go 模块](../../go.mod)锁定的工具版本。[分层说明](#分层与依赖方向)中的装配依赖变更包括修改构造函数、接口绑定或注入器。各层用 `wire.NewSet` 组织依赖，应用注入器只用 `wire.Build` 组合依赖集。不要在入口手工创建仓储或工作进程。
+
+[入口检查](../../tools/archguard/packages_test.go)中的 `TestServerEntryPointLayout` 通过 `go list` 发现 `cmd` 下所有可执行包。每个可执行包在本目录维护 `main.go`、`wire.go` 和 Wire 生成的 `wire_gen.go`，入口调用本包注入器。[cmd/server](../../cmd/server) 只保留这三个文件，[main](../../cmd/server/main.go) 只调用注入器、运行命令并返回退出码。[CLI](../../cmd/internal/cli) 解析参数和调度命令，[server.NewApp](../../internal/server/app.go) 管理应用生命周期。
+
+构造函数显式接收依赖，资源初始化返回清理函数，启动失败也要清理。同一命令的各个组件共用[数据库连接池和事务管理器](../../internal/data/resources.go)。[Kratos 应用](../../internal/server/app.go) 在租户检查通过后按配置启动内嵌工作进程。Kratos 停机钩子与 Wire 生成的清理函数共用一次关闭操作，确保工作进程退出后再关闭数据库。
+
+[进程日志](../../cmd/internal/process/process.go)与 [CLI 日志](../../cmd/internal/cli/log.go) 统一使用 `github.com/go-kratos/kratos/v3/log`。用 `log.NewLogger` 包装 JSON 处理器，返回 `*slog.Logger`。[CLI](../../cmd/internal/cli/run.go) 解析配置前调用 `log.SetDefault`，HTTP 中间件和 `kratos.Logger` 共用该实例。保留请求上下文、链路字段和敏感字段过滤，避免各层自行初始化日志器。
+
+### 用例与包依赖
+
+迁移由数据层管理，SQL 由负责该表的数据子包执行。[data/query](../../internal/data/query) 实现 [biz/query](../../internal/biz/query) 声明的只读投影，跨域事务通过 [data/tx](../../internal/data/tx) 中的接口协作。
 
 在 `internal/biz/<领域>` 定义业务规则和最小接口。HTTP、CLI 和工作进程复用同一用例，历史数据适配器中的业务编排逐步移入用例。新增用例参照[开发步骤](../../CONTRIBUTING.md#adding-a-use-case)。
 
@@ -28,18 +44,6 @@ go test -mod=readonly -count=1 ./tools/archguard
 测试跟随被测包，跨包夹具放 [test/testworld](../../test/testworld)。通用工具放 [tools](../../tools)，压测参数在 [tools/bench](../../tools/bench/command.go) 中解析。
 
 [通用故障诊断](../../pkg/telemetry/diagnostics.go)在一次有界遍历中收集错误类型和分类。只有 `internal/server` 根包、`cmd/internal/cli`、`internal/data/eventbus` 和 `pkg/jobrunner` 可以传入 [PostgreSQL 标识符提取器](../../pkg/telemetry/pglog)。网关、共享 HTTP 过滤器和进程入口只依赖通用诊断，避免把数据库驱动带入网关。
-
-### 入口与装配
-
-[入口检查](../../tools/archguard/packages_test.go)中的 `TestServerEntryPointLayout` 通过 `go list` 发现 `cmd` 下所有可执行包。每个可执行包在本目录维护 `main.go`、`wire.go` 和 Wire 生成的 `wire_gen.go`，入口调用本包注入器。[cmd/server](../../cmd/server) 只保留这三个文件，[main](../../cmd/server/main.go) 只调用注入器、运行命令并返回退出码。[CLI](../../cmd/internal/cli) 解析参数和调度命令，[server.NewApp](../../internal/server/app.go) 管理应用生命周期。
-
-各层用 `wire.NewSet` 将本层构造函数组织成 `ProviderSet`。[data](../../internal/data/data.go) 用 `wire.Bind` 将仓储实现绑定到业务接口，[biz](../../internal/biz/biz.go) 提供用例，[service](../../internal/service/service.go) 提供调用方适配器，[server](../../internal/server/providers.go) 提供 HTTP 服务。[应用注入器](../../cmd/server/wire.go) 只用 `wire.Build` 组合依赖集，[CLI 注入器](../../cmd/internal/cli/wire.go) 按需选择进程资源、独立工作进程和运维命令的依赖。不要在入口手工创建仓储或工作进程。
-
-构造函数显式接收依赖，资源初始化返回清理函数，启动失败也要清理。同一命令的各个组件共用[数据库连接池和事务管理器](../../internal/data/resources.go)。[Kratos 应用](../../internal/server/app.go) 在租户检查通过后按配置启动内嵌工作进程。Kratos 停机钩子与 Wire 生成的清理函数共用一次关闭操作，确保工作进程退出后再关闭数据库。
-
-[进程日志](../../cmd/internal/process/process.go)与 [CLI 日志](../../cmd/internal/cli/log.go) 统一使用 `github.com/go-kratos/kratos/v3/log`。用 `log.NewLogger` 包装 JSON 处理器，返回 `*slog.Logger`。[CLI](../../cmd/internal/cli/run.go) 解析配置前调用 `log.SetDefault`，HTTP 中间件和 `kratos.Logger` 共用该实例。保留请求上下文、链路字段和敏感字段过滤，避免各层自行初始化日志器。
-
-Wire 使用 [Go 模块](../../go.mod)锁定的工具版本。修改构造函数、接口绑定或注入器后执行 `make wire`，将受影响的 `wire_gen.go` 一并纳入版本控制。`make check-wire` 和 `make check-arch` 都会检查生成文件是否与声明一致。
 
 ### 服务入口与契约
 
@@ -57,8 +61,8 @@ Wire 使用 [Go 模块](../../go.mod)锁定的工具版本。修改构造函数�
 
 ### 应用基建与部署
 
-- 修改[数据库](../../internal/data/db)、[消息投递](../../internal/data/delivery.go)、[任务运行器](../../pkg/jobrunner)或[可观测性](../../pkg/telemetry)时，查对应实现并运行相关包测试。存储和媒体按[附件契约测试](../attachment-storage.md#契约测试)、[媒体验收](../media-processing.md#验收)或[数据保留回归](../retention-inventory.md#回归验证)选择检查。新接入的组件在此补充适配器、配置与验证文档。
-- 改 [Compose](../../compose.yaml)、[容器构建](../../deploy/docker/backend.Dockerfile)、[网关来源](../../deploy/docker/gateway-source.sh)或[初始化](../../deploy/all/)时，读[构建与校验](../compose.md#构建与校验)及[迁移说明](../compose.md#停机保留卷和迁移)。执行 `bash deploy/all/check.sh`，在单仓隔离环境验证冷启动和保卷重建。
+- 修改数据库、消息投递、任务运行器或可观测性时，查对应实现并运行相关包测试。存储和媒体按[附件契约测试](../attachment-storage.md#契约测试)、[媒体验收](../media-processing.md#验收)或[数据保留回归](../retention-inventory.md#回归验证)选择检查。
+- 修改 Compose、镜像、网关来源或初始化逻辑时，读[构建与校验](../compose.md#构建与校验)及[迁移说明](../compose.md#停机保留卷和迁移)。执行 `bash deploy/all/check.sh`，在单仓隔离环境验证冷启动和保卷重建。
 - 专用 Linux 媒体节点和测试共用本仓[启动器模块](../../deploy/media/launcher/go.mod)，保持与业务进程的权限边界。修改启动器前读[部署说明](../media-processing.md#上线顺序)，执行 `go -C deploy/media/launcher test ./...`，再在一次性 Linux 节点运行[隔离验收](../../scripts/media-test/ci.sh)。
 
 ## SQL 所有权

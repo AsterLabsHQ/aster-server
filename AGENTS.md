@@ -19,9 +19,15 @@
 | 改服务、配置或发现 | 查[服务配置](docs/services.md#服务调用与配置)或[动态发现](docs/services.md#静态与动态发现)。新增配置同步[样例](configs/server.env.example)，仅 `internal/infra/discovery` 接入 Nacos。 | 按[服务验证](docs/services.md#验证)运行相关 Go 测试。 |
 | 改 API 或内部 RPC | 读[契约升级](docs/arch/proto-contracts.md#升级与检查)。Proto 和补注归 aster-proto，协议代码只在该仓生成。生产代码仅在 `service`、`server` 直接导入锁定的生成包，不用客户端 SDK。 | `make check-proto`，按[导出流程](docs/arch/proto-contracts.md#仅导出-openapi-文档)复验 OpenAPI，获批后才更新。 |
 | 改 HTTP、路由或权限 | 读[服务入口与契约](docs/arch/architecture-guard.md#服务入口与契约)。路由或权限变化时同步权限文档和网关投影。 | `make check-contracts` 检查服务分区和双网关隔离。 |
-| 改 OCI 契约制品 | 按[制品文档](docs/arch/contract-artifact.md#文件格式)维护格式、差异报告和消费方校验流程。 | `go test -mod=readonly ./tools/contractpack` |
-| 改基建、部署或媒体节点 | 读[应用基建与部署](docs/arch/architecture-guard.md#应用基建与部署)中的对应项。 | 按该项在本仓验证。跨仓行为变更同步验收场景，跨仓验收与外部运维归 aster-infra。 |
+| 改 OCI 契约制品 | 读[文件格式](docs/arch/contract-artifact.md#文件格式)。 | `go test -mod=readonly ./tools/contractpack` |
+| 改基建、部署或媒体节点 | 按下表找实现，读[应用基建与部署](docs/arch/architecture-guard.md#应用基建与部署)中的对应项。 | 按该项在本仓验证。跨仓行为变更同步验收场景。 |
 
-架构决策与依赖规则写入架构门禁。新领域在地图登记职责、接口、交互及专属规范。新增架构、领域或基建规范时在上表补充引用。
+| 范围 | 维护入口 | 约定 |
+| --- | --- | --- |
+| 契约发布 | [HTTP、权限与事件的 OCI 制品](docs/arch/contract-artifact.md) | 制品格式、差异报告和消费方校验流程在此维护 |
+| 应用基建 | [数据库](internal/data/db) · [文件存储](docs/attachment-storage.md) · [媒体处理](docs/media-processing.md) · [数据保留](docs/retention-inventory.md) · [消息投递](internal/data/delivery.go) · [任务运行器](pkg/jobrunner) · [可观测性](pkg/telemetry) | 新接入的组件在本行补充适配器、配置和验证文档 |
+| 部署与验收 | [默认 Compose](compose.yaml) · [启动和迁移](docs/compose.md) · [容器构建](deploy/docker/backend.Dockerfile) · [网关来源](deploy/docker/gateway-source.sh) · [初始化](deploy/all/) | 本仓独立构建、启动和自测。跨仓验收和外部运维由 `aster-infra` 维护 |
+
+架构决策与依赖规则写入架构门禁。新领域在地图登记职责、接口、交互及专属规范。新增架构、领域或基建规范时在对应任务行补充引用。
 
 分支、提交与评审遵循[贡献指南](CONTRIBUTING.md#branch--pr-discipline)。提交前按[检查清单](CONTRIBUTING.md#local-pre-pr-checklist)执行，完整 PostgreSQL 17 回归用 `make test-all`。
