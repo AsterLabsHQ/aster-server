@@ -21,9 +21,9 @@
 
 | 通道 | 方向和边界 | 当前源码 |
 |---|---|---|
-| 同步命令编排 | `service` → `biz` 用例 → 各域仓储接口。编排明确租户、应用或成员权限、事务、锁和保存点。域拥有自己的写表，编排多个域在同一 PG 事务完成需要原子的动作。 | 导入 → 工作项创建 → 生成计划交付物。节点完成 → 评审/计划门禁 → 工作项节点台账。跨空间同步 → 双端验证 → 目标命令。 [导入](../../internal/data/importexport/worker.go#L728) · [节点](../../internal/data/workitem/record_node_runtime.go#L858) · [写回](../../internal/data/crossspace/worker.go#L275) |
-| 只读查询投影 | `service` → `biz/query` 读取接口 → `data/query` 实现。按主体和范围合并数据，排序前裁剪，保留稳定游标/投影修订。查询之间共享谓词，域的写事务保留当前数据验证。 | 项目列表、树形、全景、搜索及跨项目查询。 [列表](../../internal/data/query/workitem/query_sql.go) · [树形](../../internal/data/query/views/tree_sql.go) · [搜索](../../internal/data/query/search/records_sql.go) |
-| 异步领域事件 | 业务命令 → 审计/事务发件协议 → 通知、自动化、开放平台等各自消费者。事件可见范围与排序的调整单独验收。 | 项目事件用例写入审计及发件箱，并在同事务调用原生业务生产器。项目和空间 relay 由发件命令分配分区序号。补拉与自动化使用项目出箱位置。 [事务内事件编排](../../internal/data/projectevents/service.go#L40) · [发件与取号](../../internal/data/outbox/outbox.go) · [消费水位](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
+| 同步命令编排 | `service` → `biz` 用例 → 各域仓储接口。按[命令一致性表](command-consistency.md)和[写归属](table-ownership.yaml)核对租户、应用或成员权限、锁序、保存点与回滚范围。各域只写自己的表。需原子提交的跨域操作在同一 PG 事务中调用所属域命令，一并提交业务、审计与发件箱。 | 导入 → 工作项创建 → 生成计划交付物。节点完成 → 评审/计划门禁 → 工作项节点台账。跨空间同步 → 双端验证 → 目标命令。 [导入](../../internal/data/importexport/worker.go#L728) · [节点](../../internal/data/workitem/record_node_runtime.go#L858) · [写回](../../internal/data/crossspace/worker.go#L275) |
+| 只读查询投影 | `service` → `biz/query` 读取接口 → `data/query` 实现。先按主体、租户和授权范围裁剪，再排序、分页或聚合，保留稳定游标/投影修订。查询之间共享谓词，域的写事务保留当前数据验证。 | 项目列表、树形、全景、搜索及跨项目查询。 [列表](../../internal/data/query/workitem/query_sql.go) · [树形](../../internal/data/query/views/tree_sql.go) · [搜索](../../internal/data/query/search/records_sql.go) |
+| 异步领域事件 | 业务命令 → 审计/事务发件协议 → 通知、自动化、开放平台等各自消费者。按[事件契约](../../api/events.md)和[任务租约](background-jobs.md#租约和失败)核对顺序、幂等键、租约和失败恢复位置。事件可见范围与排序的调整单独验收。 | 项目事件用例写入审计及发件箱，并在同事务调用原生业务生产器。项目和空间 relay 由发件命令分配分区序号。补拉与自动化使用项目出箱位置。 [事务内事件编排](../../internal/data/projectevents/service.go#L40) · [发件与取号](../../internal/data/outbox/outbox.go) · [消费水位](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
 
 [组装入口](../../cmd/server/wire.go) 选用各层提供的 `ProviderSet`。Wire 在[生成代码](../../cmd/server/wire_gen.go) 中将仓储实现注入业务用例和 HTTP 适配器。源代码依赖方向为 `server → service → biz` 和 `data → biz`。业务用例通过仓储接口调用数据实现。同层读取依赖登记为单向契约。业务跨域写需要通过域命令，由上层协同事务和事件，不通过直接 SQL 越过写归属。Tier C 的业务副作用由领域命令在同一事务执行，数据库继续维护登记的约束和 Tier A、Tier B 触发器。 [写归属登记](table-ownership.yaml)
 
