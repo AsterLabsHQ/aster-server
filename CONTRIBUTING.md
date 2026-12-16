@@ -14,6 +14,13 @@
 - **No silent test skips**: `make test-all` parses `go test -json` and fails on any unexpected top-level or subtest skip.
 - **No personal emails or secrets**: Configure git with your GitHub noreply email and never commit credentials.
 
+## File naming
+
+- Keep filenames short and clear. Avoid redundant directory or package names and unnecessary qualifiers.
+- Every test file must match a source file in the same directory. Keep the full stem and insert only the language's test suffix before the extension. Go tests end in `_test.go`.
+- Each source file may have at most one test file. If it exists, append new cases there. Never split tests by feature, scenario or type (unit, integration). Use test function names and subtests to distinguish them.
+- Do not add extra labels or numbers to test filenames. For `user.go`, use only `user_test.go`. Both `user_integration_test.go` and `user_2_test.go` are invalid.
+
 ## Adding a use case
 
 1. Define the domain values, rules and narrow repository interfaces in `internal/biz/<context>`. Test the decision paths with in-memory fakes.
