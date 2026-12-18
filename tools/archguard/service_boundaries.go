@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,11 +18,13 @@ import (
 )
 
 const serviceRegistryPath = "docs/arch/service-boundaries.yaml"
+const sampleManifestPath = sampleFixture + "/manifest.yaml"
 const assemblyPrefix = "internal/data/assembly/"
 const sharedAssembly = "shared_assembly"
 const retiring = "retiring"
 
 type serviceBoundaries struct {
+	sample           sampleManifest
 	DBLockColumns    map[string]string                 `yaml:"db_lock_columns"`
 	DBExceptionTasks map[string]archmap.ExceptionTasks `yaml:"db_exception_tasks"`
 	Version          int                               `yaml:"version"`
@@ -32,6 +36,14 @@ type serviceBoundaries struct {
 	Tables           map[string]string                 `yaml:"tables"`
 	Jobs             map[string]string                 `yaml:"jobs"`
 	JobWriters       map[string]string                 `yaml:"job_writers"`
+}
+
+// The sample is a test executable. Its jobs must never become production
+// service registrations or affect the generated dependency and grant reports.
+type sampleManifest struct {
+	Version int               `yaml:"version"`
+	Entry   string            `yaml:"entry"`
+	Jobs    map[string]string `yaml:"jobs"`
 }
 
 type serviceEntry struct {
@@ -55,14 +67,111 @@ func readServiceBoundaries(root string) (serviceBoundaries, error) {
 	if decoder.Decode(new(any)) != io.EOF || b.Version != 1 {
 		return b, fmt.Errorf("%s: expected one version 1 document", serviceRegistryPath)
 	}
+	sampleFile, err := os.Open(filepath.Join(root, sampleManifestPath))
+	if os.IsNotExist(err) {
+		return b, nil // checkEntries rejects an executable without its manifest.
+	}
+	if err != nil {
+		return b, err
+	}
+	defer sampleFile.Close()
+	decoder = yaml.NewDecoder(sampleFile)
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&b.sample); err != nil {
+		return b, fmt.Errorf("%s: %w", sampleManifestPath, err)
+	}
+	if decoder.Decode(new(any)) != io.EOF || b.sample.Version != 1 || b.sample.Entry != sampleEntry ||
+		len(b.sample.Jobs) != 1 || b.sample.Jobs["sample_noop"] != "sample" {
+		return b, fmt.Errorf("%s: expected one version 1 document with entry %s and jobs {sample_noop: sample}", sampleManifestPath, sampleEntry)
+	}
 	return b, nil
 }
 
+// go list omits directories without Go files, including SQL-only migration
+// chains. Start from disk and require each chain in its own production package.
+func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages []listedPackage) error {
+	base := filepath.Join(root, archmap.ActiveSchemaPath)
+	chains := make(map[string][]string)
+	err := filepath.WalkDir(base, func(filename string, entry fs.DirEntry, err error) error {
+		if err != nil || filename == base {
+			return err
+		}
+		rel, err := filepath.Rel(base, filename)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		top, rest, nested := strings.Cut(rel, "/")
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("unexpected link in schema tree: %s", rel)
+		}
+		if entry.IsDir() {
+			if !nested && top != "migrations" {
+				_, err := b.dataService(archmap.ActiveSchemaPath + "/" + top)
+				return err
+			}
+			if nested && (rest != "migrations" || top == "migrate" || top == "migrations") {
+				return fmt.Errorf("unexpected schema directory %s", rel)
+			}
+			chains[archmap.ActiveSchemaPath+"/"+rel] = nil
+			return nil
+		}
+		if !strings.EqualFold(filepath.Ext(rel), ".sql") {
+			return nil
+		}
+		if rel == "demo.sql" || rel == "runtime_status.sql" || rel == "service_grants.sql" {
+			return nil
+		}
+		dir := archmap.ActiveSchemaPath + "/" + path.Dir(rel)
+		if _, ok := chains[dir]; !ok {
+			return fmt.Errorf("unregistered SQL asset %s/%s", archmap.ActiveSchemaPath, rel)
+		}
+		chains[dir] = append(chains[dir], "migrations/"+entry.Name())
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for _, pkg := range packages {
+		dir := strings.TrimPrefix(pkg.ImportPath, module+"/") + "/migrations"
+		disk, ok := chains[dir]
+		if !ok {
+			continue
+		}
+		var embedded []string
+		for _, file := range pkg.EmbedFiles {
+			if strings.HasPrefix(file, "migrations/") {
+				embedded = append(embedded, file)
+			}
+		}
+		slices.Sort(embedded) // WalkDir already visits files in lexical order.
+		if !slices.Equal(embedded, disk) {
+			return fmt.Errorf("%s: go:embed files %v differ from migration chain %v", dir, embedded, disk)
+		}
+		delete(chains, dir)
+	}
+	for dir := range chains {
+		return fmt.Errorf("%s: missing Go package to embed migrations", dir)
+	}
+	return nil
+}
+
 func (b serviceBoundaries) checkEntries(module string, packages []listedPackage) error {
+	if _, exists := b.Services["sample"]; exists {
+		return fmt.Errorf("test service sample belongs only in %s", sampleManifestPath)
+	}
+	if _, exists := b.Jobs["sample_noop"]; exists {
+		return fmt.Errorf("test job sample_noop belongs only in %s", sampleManifestPath)
+	}
 	mains := make(map[string]bool)
 	assemblies := make(map[string]bool)
 	for _, pkg := range packages {
 		path := strings.TrimPrefix(pkg.ImportPath, module+"/")
+		if policy, _ := classifyPackage(path); policy.layer == sampleLayer {
+			if b.sample.Entry == "" || (pkg.Name == "main") != (path == b.sample.Entry) {
+				return fmt.Errorf("%s: expected executable %s registered in %s", path, sampleEntry, sampleManifestPath)
+			}
+		}
 		// Validate even unreachable packages and adapters without SQL.
 		if _, err := b.dataService(path); err != nil {
 			return err
@@ -76,6 +185,9 @@ func (b serviceBoundaries) checkEntries(module string, packages []listedPackage)
 				return fmt.Errorf("unregistered deployed service entry %s", path)
 			}
 		}
+	}
+	if b.sample.Entry != "" && !mains[b.sample.Entry] {
+		return fmt.Errorf("%s: missing executable %s", sampleManifestPath, b.sample.Entry)
 	}
 	for path, service := range b.Assemblies {
 		if path != assemblyPrefix+service || b.Services[service].Status != "deployed" {
@@ -222,6 +334,13 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer, gr
 	if err != nil {
 		return err
 	}
+	module, packages, err := listPackagesFor(ctx, root, serviceTarget)
+	if err != nil {
+		return err
+	}
+	if err := b.checkSchemaDirectories(root, module, packages); err != nil {
+		return err
+	}
 	inventory, err := archmap.InspectServiceSQLInventory(root)
 	if err != nil {
 		return err
@@ -229,10 +348,6 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer, gr
 	tables, err := b.tableServices(inventory.Tables)
 	if err != nil {
 		return fmt.Errorf("%s: %w", serviceRegistryPath, err)
-	}
-	module, packages, err := listPackagesFor(ctx, root, serviceTarget)
-	if err != nil {
-		return err
 	}
 	if err := b.checkEntries(module, packages); err != nil {
 		return fmt.Errorf("%s: %w", serviceRegistryPath, err)
@@ -245,7 +360,7 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer, gr
 	if err != nil {
 		return err
 	}
-	if err := checkServiceJobs(root, module, loaded, b.Jobs); err != nil {
+	if err := checkServiceJobs(root, module, loaded, b.Jobs, b.sample.Jobs); err != nil {
 		return fmt.Errorf("%s: %w", serviceRegistryPath, err)
 	}
 	effects := make(sqlSites)
@@ -283,6 +398,15 @@ func (b serviceBoundaries) dataService(path string) (string, error) {
 	sub, ok := strings.CutPrefix(path, "internal/data/")
 	if !ok {
 		return "", nil
+	}
+	if name, ok := strings.CutPrefix(sub, "schema/"); ok {
+		if name == "migrate" || name == "sample" && b.sample.Entry != "" {
+			return archmap.PerServiceInfra, nil
+		}
+		if _, registered := b.Services[name]; registered {
+			return name, nil
+		}
+		return "", fmt.Errorf("unregistered service schema %s: see docs/arch/architecture-guard.md for service registration", path)
 	}
 	if strings.HasPrefix(path, assemblyPrefix) {
 		if _, shared := b.SharedAssemblies[path]; shared {

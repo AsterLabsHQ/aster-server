@@ -1,6 +1,57 @@
 -- Both deployment and startup use the same projection of the manifest onto
 -- the installed catalog. Bind the namespace via the ledger, even when psql
 -- provisions a role with only pg_catalog in its search path.
+-- Keep the B2 view signature intact: an older CREATE OR REPLACE VIEW cannot
+-- remove appended columns on rollback. Only splice fixed SQL fragments, never
+-- catalog values. Both formats share exactly the same effective ACL checks.
+DO $install$
+DECLARE
+    grants_source text := 'runtime_service_grants';
+    explicit_policy text := $b2$role_name <> 'aster_runtime' AND NOT starts_with(role_name, 'ones_rt_')$b2$;
+    ledger_fields text := $b2$
+        CASE WHEN count(*) = 1 THEN max(checksum) FILTER (WHERE name = '0001_baseline.sql') END AS baseline_checksum
+    $b2$;
+    grant_fields text := 'max(grants_checksum) AS digest';
+    version_fields text := '';
+BEGIN
+    IF EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'schema_migrations'::regclass
+               AND attname = 'version' AND NOT attisdropped) THEN
+        -- Pending desired grants never describe the currently installed ACL.
+        grants_source := 'runtime_active_grants';
+        explicit_policy := 'true';
+        ledger_fields := $b3$
+            NULL::text AS baseline_checksum,
+            jsonb_agg(jsonb_build_object('version', version, 'name', name, 'checksum', checksum)
+                      ORDER BY version) FILTER (WHERE state = 'applied') AS migrations,
+            max(min_compatible_version) AS min_compatible_version
+        $b3$;
+        grant_fields := $b3$
+            -- A lock-only grant without its column would otherwise look
+            -- like a matching absence of UPDATE, even for a new role.
+            CASE WHEN count(*) = count(role_grants_checksum) AND count(DISTINCT role_grants_checksum) = 1
+                      AND count(*) = count(DISTINCT object_name)
+                      AND bool_and(permissions IS NOT NULL AND
+                          CASE WHEN permissions LIKE '%l%' AND permissions NOT LIKE '%u%'
+                               THEN lock_column IS NOT DISTINCT FROM 'runtime_lock'
+                               ELSE lock_column IS NULL END)
+                 THEN max(role_grants_checksum) END AS digest,
+            CASE WHEN count(*) = count(grants_version) AND count(DISTINCT grants_version) = 1
+                 THEN max(grants_version) END AS grants_version,
+            CASE WHEN count(*) = count(min_compatible_grants_version) AND count(DISTINCT min_compatible_grants_version) = 1
+                 THEN max(min_compatible_grants_version) END AS min_compatible_grants_version,
+            jsonb_agg(jsonb_build_object('object', object_name, 'permissions', permissions,
+                                         'lock_column', lock_column)) AS active_grants
+        $b3$;
+        -- The desired version is diagnostic only. It may lead active or be
+        -- the only manifest for a role that has never been provisioned.
+        version_fields := ', ledger.migrations, ledger.min_compatible_version,
+                            installed.grants_version, installed.min_compatible_grants_version,
+                            (SELECT max(grants_version) FROM runtime_service_grants_desired
+                             WHERE role_name = current_user::text) AS desired_grants_version,
+                            installed.active_grants';
+    END IF;
+
+    EXECUTE $view$
 CREATE OR REPLACE VIEW runtime_object_privileges AS
 WITH app AS (
     SELECT relnamespace FROM pg_class
@@ -18,11 +69,9 @@ WITH app AS (
     -- Keep missing objects and unlisted objects alike. The former must fail
     -- readiness, the latter must have no privileges for a service account.
     SELECT role_name, object_name, role_oid, object_oid, kind, owner_oid, security_definer, g.lock_column,
-           CASE WHEN object_name = 'schema_migrations' THEN ''
-                -- Only the monolith and the legacy ones_rt_ test roles
-                -- receive full runtime access. Unknown logins get no grants.
-                WHEN role_name <> 'aster_runtime' AND NOT starts_with(role_name, 'ones_rt_')
-                    THEN coalesce(g.permissions, '')
+           CASE WHEN object_name IN ('schema_migrations', 'runtime_active_grants') THEN ''
+                -- Only B2 shared logins use an implicit baseline policy.
+                WHEN $view$ || explicit_policy || $view$ THEN coalesce(g.permissions, '')
                 WHEN kind = 'routine' THEN 'x'
                 WHEN kind = 'S' THEN 'USAGE'
                 WHEN kind IN ('v', 'm') THEN 's'
@@ -30,7 +79,7 @@ WITH app AS (
     FROM (
         SELECT r.rolname::text AS role_name, r.oid AS role_oid, o.*
         FROM pg_roles r CROSS JOIN objects o
-    ) catalog FULL JOIN runtime_service_grants g USING (role_name, object_name)
+    ) catalog FULL JOIN $view$ || grants_source || $view$ g USING (role_name, object_name)
 ), expected AS (
     SELECT r.role_name, r.role_oid, r.object_name, r.object_oid, r.kind, r.owner_oid, r.security_definer,
            policy.relation_name IS NOT NULL AS append_only,
@@ -69,7 +118,12 @@ SELECT e.*,
              AND has_any_column_privilege(role_oid, object_oid, 'INSERT') = can_insert
              AND CASE WHEN update_column IS NULL THEN
                      has_any_column_privilege(role_oid, object_oid, 'UPDATE') = can_update
-                 ELSE has_column_privilege(role_oid, object_oid, update_column, 'UPDATE')
+                 ELSE EXISTS (
+                         SELECT FROM pg_attribute
+                         WHERE attrelid = object_oid AND attnum > 0 AND NOT attisdropped
+                           AND attname = update_column
+                           AND has_column_privilege(role_oid, object_oid, attnum, 'UPDATE')
+                     )
                      AND NOT EXISTS (
                          SELECT FROM pg_attribute
                          WHERE attrelid = object_oid AND attnum > 0 AND NOT attisdropped
@@ -78,12 +132,13 @@ SELECT e.*,
                      )
                  END
     END AS privileges_match
-FROM expected e;
+FROM expected e
+$view$;
 
+    EXECUTE $view$
 CREATE OR REPLACE VIEW runtime_schema_status WITH (security_barrier=true, security_invoker=false) AS
 WITH ledger AS (
-    SELECT CASE WHEN count(*) = 1 THEN max(checksum) FILTER (WHERE name = '0001_baseline.sql') END AS baseline_checksum,
-           (array_agg(DISTINCT tableoid))[1] AS relation_oid
+    SELECT (array_agg(DISTINCT tableoid))[1] AS relation_oid, $view$ || ledger_fields || $view$
     FROM schema_migrations
 )
 SELECT baseline_checksum,
@@ -95,7 +150,7 @@ SELECT baseline_checksum,
            WHERE l.oid = ledger.relation_oid AND n.nspname = current_schema
              AND CASE WHEN l.relowner = r.oid THEN
                  r.rolname <> 'aster_runtime' AND NOT starts_with(r.rolname, 'ones_rt_')
-                 AND NOT EXISTS (SELECT FROM runtime_service_grants g WHERE g.role_name = r.rolname::text)
+                 AND NOT EXISTS (SELECT FROM $view$ || grants_source || $view$ g WHERE g.role_name = r.rolname::text)
              ELSE
                  r.rolcanlogin AND NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls)
                  AND r.oid NOT IN (d.datdba, n.nspowner)
@@ -118,9 +173,12 @@ SELECT baseline_checksum,
                             ELSE to_regclass(format('%I', p.object_name))::oid IS DISTINCT FROM p.object_oid END)
              )
        ) AS privileges_ready,
-       installed.digest AS role_grants_checksum
+       installed.digest AS role_grants_checksum $view$ || version_fields || $view$
 FROM ledger
 CROSS JOIN (
-    SELECT max(grants_checksum) AS digest
-    FROM runtime_service_grants WHERE role_name = current_user::text
-) installed;
+    SELECT $view$ || grant_fields || $view$
+    FROM $view$ || grants_source || $view$ WHERE role_name = current_user::text
+) installed
+$view$;
+END
+$install$;

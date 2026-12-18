@@ -47,7 +47,7 @@ func (jobs serviceJobTypes) isJobPointer(t types.Type) bool {
 	return pointer && (jobs.field(t) != "" || sameJobLayout(t, jobs.task))
 }
 
-func checkServiceJobs(root, module string, loaded []*packages.Package, jobs map[string]string) error {
+func checkServiceJobs(root, module string, loaded []*packages.Package, jobs, sampleJobs map[string]string) error {
 	kinds := serviceJobTypes{runner: module + "/pkg/jobrunner", leases: module + "/internal/data/jobs", files: module + "/internal/data/files"}
 	for _, pkg := range loaded {
 		switch pkg.PkgPath {
@@ -74,16 +74,28 @@ func checkServiceJobs(root, module string, loaded []*packages.Package, jobs map[
 	}
 	kinds.indexGenericAddresses(loaded)
 	found := make(map[string]string)
+	sampleFound := make(map[string]string)
 	for _, pkg := range loaded {
-		if packageBelow(pkg.PkgPath, module+"/test") {
+		path := strings.TrimPrefix(pkg.PkgPath, module+"/")
+		target := found
+		if policy, _ := classifyPackage(path); policy.layer == sampleLayer {
+			target = sampleFound
+		} else if packageBelow(path, "test") {
 			continue
 		}
 		for _, file := range pkg.Syntax {
-			if err := collectServiceJobs(root, pkg, file, kinds, found); err != nil {
+			if err := collectServiceJobs(root, pkg, file, kinds, target); err != nil {
 				return err
 			}
 		}
 	}
+	if err := checkRegisteredJobs(sampleFound, sampleJobs); err != nil {
+		return fmt.Errorf("%s: %w", sampleManifestPath, err)
+	}
+	return checkRegisteredJobs(found, jobs)
+}
+
+func checkRegisteredJobs(found, jobs map[string]string) error {
 	for _, name := range slices.Sorted(maps.Keys(found)) {
 		if _, ok := jobs[name]; !ok {
 			return fmt.Errorf("unregistered %s %q", found[name], name)

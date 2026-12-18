@@ -320,6 +320,12 @@ func checkServiceStartup(t *testing.T, db *sql.DB, provision string) {
 
 	t.Run("old baseline requires database rebuild", func(t *testing.T) {
 		ctx := t.Context()
+		var original string
+		must(t, db.QueryRowContext(ctx, "SELECT checksum FROM schema_migrations").Scan(&original))
+		t.Cleanup(func() {
+			_, err := db.ExecContext(context.Background(), "UPDATE schema_migrations SET checksum = $1", original)
+			must(t, err)
+		})
 		// Keep the real role checksums and grants so only the baseline differs.
 		_, err := db.ExecContext(ctx, `UPDATE schema_migrations SET checksum = repeat('0', 64)
 			WHERE name = '0001_baseline.sql'`)
@@ -337,5 +343,8 @@ func checkServiceStartup(t *testing.T, db *sql.DB, provision string) {
 		for _, service := range services {
 			check(service, schema.CheckServiceRuntimeSchema(ctx, pools[service], service))
 		}
+	})
+	t.Run("versioned runtime status", func(t *testing.T) {
+		checkVersionedRuntime(t, db, shared, pools["identity"], pools["insights"], openRole)
 	})
 }

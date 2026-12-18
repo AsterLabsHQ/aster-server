@@ -20,7 +20,7 @@ const schemaImport = "github.com/AsterLabsHQ/aster-server/" + archmap.ActiveSche
 func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expressions sqlExpressions,
 	call *ast.CallExpr, selector *ast.SelectorExpr, unit ManagedPackage, sink sqlSink,
 ) bool {
-	if pkg.PkgPath != schemaImport || unit.SQLMode != SQLOwned || unit.Owner != "platform" ||
+	if (pkg.PkgPath != schemaImport && pkg.PkgPath != schemaImport+"/migrate") || unit.SQLMode != SQLOwned || unit.Owner != "platform" ||
 		sink.kind != sqlTextSink || sink.argument != 1 || len(call.Args) < 2 {
 		return false
 	}
@@ -37,6 +37,20 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 		}
 	}
 	statement := ast.Unparen(call.Args[1])
+	if pkg.PkgPath == schemaImport+"/migrate" {
+		// Moving the executor must not turn its package into a blanket DDL
+		// exemption. Only the registered ledger definition can bootstrap it.
+		const ledger = `CREATE TABLE IF NOT EXISTS schema_migrations (
+			version bigint PRIMARY KEY CHECK (version > 0),
+			name text NOT NULL UNIQUE CHECK (name ~ '^[0-9]{4}_[a-z0-9_]+\.sql$'),
+			checksum text NOT NULL,
+			min_compatible_version bigint NOT NULL DEFAULT 0 CHECK (min_compatible_version >= 0 AND min_compatible_version <= version),
+			state text NOT NULL DEFAULT 'applied' CHECK (state IN ('applying', 'applied')),
+			applied_at timestamptz NOT NULL DEFAULT now()
+		)`
+		return selector.Sel.Name == "ExecContext" && len(call.Args) == 2 &&
+			matchesSchemaSQL(pkg.TypesInfo, statement, strings.Join(strings.Fields(ledger), " "))
+	}
 	switch filepath.ToSlash(path) {
 	case archmap.ActiveSchemaPath + "/migrate.go":
 		if selector.Sel.Name != "ExecContext" {
@@ -59,7 +73,7 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 		const login = "SELECT pg_catalog.current_schema(), CURRENT_USER, (SELECT pg_catalog.pg_get_userbyid(c.relowner) = CURRENT_USER " +
 			"FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
 			"WHERE n.nspname = pg_catalog.current_schema() AND c.relname = 'schema_migrations' AND c.relkind = 'r')"
-		return function == "CheckServiceRuntimeSchema" && selector.Sel.Name == "QueryRowContext" &&
+		return function == "checkRuntimeSnapshot" && selector.Sel.Name == "QueryRowContext" &&
 			(len(call.Args) == 2 && matchesSchemaSQL(pkg.TypesInfo, statement, login) ||
 				qualifiedRuntimeSchemaQuery(expressions, statement, len(call.Args)))
 	}
@@ -134,9 +148,8 @@ func qualifiedRuntimeSchemaQuery(expressions sqlExpressions, expression ast.Expr
 	if !ok || query.Op != token.ADD {
 		return false
 	}
-	const prefix = "SELECT COALESCE(baseline_checksum = $1 AND role_grants_checksum = $2, false), COALESCE(privileges_ready, false) FROM"
-	const shared = "SELECT COALESCE(baseline_checksum = $1, false), COALESCE(privileges_ready, false) FROM"
-	if !(argc == 4 && matchesSchemaSQL(expressions.info, query.X, prefix) || argc == 3 && matchesSchemaSQL(expressions.info, query.X, shared)) {
+	const prefix = "SELECT pg_catalog.to_jsonb(runtime_schema_status) FROM"
+	if argc != 2 || !matchesSchemaSQL(expressions.info, query.X, prefix) {
 		return false
 	}
 	view, ok := ast.Unparen(query.Y).(*ast.Ident)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -17,6 +18,7 @@ type RuntimeSchemaError string
 const (
 	RuntimeSchemaMissing                RuntimeSchemaError = "missing"
 	RuntimeSchemaBehind                 RuntimeSchemaError = "behind"
+	RuntimeSchemaUpgradeRequired        RuntimeSchemaError = "upgrade_required"
 	RuntimeSchemaInsufficientPrivileges RuntimeSchemaError = "insufficient_privileges"
 )
 
@@ -30,6 +32,9 @@ func (reason RuntimeSchemaError) Error() string {
 
 // StartupHint contains only static operator guidance safe for process logs.
 func (reason RuntimeSchemaError) StartupHint() string {
+	if reason == RuntimeSchemaUpgradeRequired {
+		return "Please upgrade the binary."
+	}
 	if reason == RuntimeSchemaBehind {
 		return "If the baseline checksum differs, rebuild the database. For the same baseline, rerun migrate and provision."
 	}
@@ -45,9 +50,35 @@ func CheckRuntimeSchema(ctx context.Context, db *sql.DB) error {
 // CheckServiceRuntimeSchema also rejects a different service's credentials.
 // The shared account remains available for rolling back a split deployment.
 func CheckServiceRuntimeSchema(ctx context.Context, db *sql.DB, service string) error {
+	return retryRuntimeGrants(ctx, func() (bool, error) {
+		return checkRuntimeSnapshot(ctx, db, service)
+	})
+}
+
+// PostgreSQL privilege functions can see newer ACLs than the manifest in our
+// repeatable-read snapshot. Release the transaction before waiting for a retry.
+func retryRuntimeGrants(ctx context.Context, check func() (bool, error)) error {
+	const maxRetries = 3
+	for retries := 0; ; retries++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		retry, err := check()
+		if !retry || retries == maxRetries {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func checkRuntimeSnapshot(ctx context.Context, db *sql.DB, service string) (bool, error) {
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 	var schema sql.NullString
@@ -57,35 +88,43 @@ func CheckServiceRuntimeSchema(ctx context.Context, db *sql.DB, service string) 
 		(SELECT pg_catalog.pg_get_userbyid(c.relowner) = CURRENT_USER
 		 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		 WHERE n.nspname = pg_catalog.current_schema() AND c.relname = 'schema_migrations' AND c.relkind = 'r')`).Scan(&schema, &role, &owner); err != nil {
-		return err
-	}
-	dedicated := role != "aster_runtime" && strings.HasPrefix(role, "aster_") && strings.HasSuffix(role, "_runtime")
-	if service == "" && dedicated || service != "" && role != "aster_runtime" && role != "aster_"+service+"_runtime" {
-		return RuntimeSchemaInsufficientPrivileges
+		return false, err
 	}
 	if !schema.Valid || !owner.Valid {
-		return RuntimeSchemaMissing
+		return false, RuntimeSchemaMissing
 	}
-	if service == "" && role != "aster_runtime" && !strings.HasPrefix(role, "ones_rt_") && !owner.Bool {
-		return RuntimeSchemaInsufficientPrivileges
+	if !runtimeRoleAllowed(service, role, owner.Bool) {
+		return false, RuntimeSchemaInsufficientPrivileges
 	}
 	// Resolve only the first effective schema. An unqualified view name could
 	// instead resolve to a different Ones installation later in the search path.
 	view := pgx.Identifier{schema.String, "runtime_schema_status"}.Sanitize()
-	var baselineReady, privilegesReady bool
-	if !dedicated {
-		// Shared logins and the migration owner use the baseline and the
-		// full effective ACL check, including on pre-split databases.
-		err = tx.QueryRowContext(ctx, `SELECT COALESCE(baseline_checksum = $1, false),
-			COALESCE(privileges_ready, false) FROM `+view, baselineChecksum).Scan(&baselineReady, &privilegesReady)
-	} else {
-		checksum, errChecksum := serviceChecksum(serviceGrantsSQL, role)
-		if errChecksum != nil {
-			return errChecksum
-		}
-		err = tx.QueryRowContext(ctx, `SELECT COALESCE(baseline_checksum = $1 AND role_grants_checksum = $2, false),
-			COALESCE(privileges_ready, false) FROM `+view, baselineChecksum, checksum).Scan(&baselineReady, &privilegesReady)
+	// Select the whole row so an installed B2 view need not have B3 columns.
+	var raw []byte
+	err = tx.QueryRowContext(ctx, `SELECT pg_catalog.to_jsonb(runtime_schema_status) FROM `+view).Scan(&raw)
+	if err != nil {
+		err = runtimeStatusError(err)
+		return errors.Is(err, RuntimeSchemaInsufficientPrivileges), err
 	}
+	var status runtimeStatus
+	if json.Unmarshal(raw, &status) != nil {
+		return false, RuntimeSchemaBehind
+	}
+	if err := status.checkSchema([]migration{{1, baselineName, baselineChecksum}}); err != nil {
+		return false, err
+	}
+	if !owner.Bool {
+		if err := status.checkGrants(role); err != nil {
+			return !errors.Is(err, RuntimeSchemaUpgradeRequired), err
+		}
+	}
+	if !status.PrivilegesReady {
+		return true, RuntimeSchemaInsufficientPrivileges
+	}
+	return false, tx.Commit()
+}
+
+func runtimeStatusError(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return RuntimeSchemaMissing
 	}
@@ -100,16 +139,28 @@ func CheckServiceRuntimeSchema(ctx context.Context, db *sql.DB, service string) 
 			return RuntimeSchemaInsufficientPrivileges
 		}
 	}
-	if err != nil {
-		return err
+	return err
+}
+
+func sharedRuntime(role string) bool {
+	return role == "aster_runtime" || strings.HasPrefix(role, "ones_rt_")
+}
+
+func runtimeRoleAllowed(service, role string, owner bool) bool {
+	if owner {
+		dedicated := strings.HasPrefix(role, "aster_") && strings.HasSuffix(role, "_runtime")
+		return service == "" && !dedicated && !sharedRuntime(role)
 	}
-	if !baselineReady {
-		return RuntimeSchemaBehind
+	if service == "" {
+		return sharedRuntime(role)
 	}
-	if !privilegesReady {
-		return RuntimeSchemaInsufficientPrivileges
+	if service == "relay_v2" {
+		return role == "aster_relay_v2_runtime"
 	}
-	return tx.Commit()
+	prefix := "aster_" + service
+	// B3-2a/B3-4a will narrow API and worker logins by process type.
+	return role == "aster_runtime" || role == prefix+"_runtime" ||
+		role == prefix+"_api_runtime" || role == prefix+"_worker_runtime"
 }
 
 // The SQL projection and the binary read the same dollar-quoted JSON map.
