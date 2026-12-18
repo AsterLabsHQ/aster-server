@@ -182,6 +182,7 @@ var internalTestPeers = map[string][]string{
 	"internal/data/query/search":   {"internal/service/httperr"},
 	"internal/data/query/views":    {"internal/service/httperr"},
 	"internal/data/query/workitem": {"internal/service/httperr"},
+	"internal/data/schema":         {"internal/data/db", "internal/data/jobs", "internal/data/outbox"},
 	"internal/data/workitem":       {"internal/service/httperr"},
 	"internal/service/definition":  {"internal/service/httperr"},
 	"internal/service/workitem":    {"internal/data/workitem"},

@@ -184,6 +184,9 @@ func TestSchemaDirectoryOwnershipWithoutGoPackages(t *testing.T) {
 		{"runtime_status.sql", ""},
 		{"service_grants.sql", ""},
 		{"migrate/ledger.go", ""},
+		{"template/0001_infra.sql", ""},
+		{"template/other.sql", "unregistered schema template"},
+		{"template/migrations/0001_infra.sql", "unregistered schema template"},
 		{"identity/migrations/0001_infra_v2.sql", "missing Go package"},
 		{"sample/migrations/0001_infra.sql", "missing Go package"},
 		{"unlisted/migrations/0001_infra.sql", "unregistered service schema"},
@@ -214,10 +217,12 @@ func TestMigrationEmbeds(t *testing.T) {
 		{"complete chain", "migrations/*.sql", "", ""},
 		{"missing second migration", "migrations/0001_infra.sql", "", "0002_domain.sql"},
 		{"ancestor duplicates chain", "migrations/*.sql", "identity/migrations/*.sql", "only " + service + " may go:embed"},
+		{"shared embeds original", "migrations/*.sql", "template/*.sql", "copy the template"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			writePackageFixture(t, root, "go.mod", "module example.com/fixture\n\ngo 1.26\n")
+			writePackageFixture(t, root, archmap.InfraTemplateSQL, "SELECT 1;")
 			writePackageFixture(t, root, service+"/migrations/0001_infra.sql", "SELECT 1;")
 			writePackageFixture(t, root, service+"/migrations/0002_domain.sql", "SELECT 2;")
 			writePackageFixture(t, root, service+"/assets.go", `package identity
@@ -241,6 +246,20 @@ var migrations embed.FS
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestMigrationEmbedsFutureTemplate(t *testing.T) {
+	root := t.TempDir()
+	writePackageFixture(t, root, archmap.InfraTemplateSQL, "SELECT 1;")
+	// Simulate a future template in go list before registering it on disk.
+	pkgs := []listedPackage{{
+		ImportPath: "fixture/" + archmap.ActiveSchemaPath,
+		EmbedFiles: []string{"template/0001_infra_v2.sql"},
+	}}
+	err := (serviceBoundaries{}).checkSchemaDirectories(root, "fixture", pkgs)
+	if err == nil || !strings.Contains(err.Error(), "copy the template") {
+		t.Fatalf("expected template embedding rejection, got %v", err)
 	}
 }
 

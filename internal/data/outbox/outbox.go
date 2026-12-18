@@ -155,17 +155,25 @@ func flushRelayBatch(ctx context.Context, tx *sql.Tx, references []outboxReferen
 	defer span.End()
 	carrier := propagation.MapCarrier{}
 	propagation.TraceContext{}.Inject(ctx, carrier)
-	// Rolled-back outbox rows are no longer visible to this transaction. Lock
-	// the surviving streams in C order and allocate one interval per stream.
 	_, err := tx.ExecContext(ctx, `WITH outgoing AS MATERIALIZED (
 		SELECT tenant_id, 'project'::text AS scope_kind, project_id AS scope_id,
 			position, event_id, event_type, schema_version, occurred_at
-		FROM event_outbox WHERE position = ANY($1::bigint[])
+		FROM event_outbox WHERE position = ANY($3::bigint[])
 		UNION ALL
 		SELECT tenant_id, 'space'::text, space_id,
 			position, event_id, event_type, schema_version, occurred_at
-		FROM space_event_outbox WHERE position = ANY($2::bigint[])
-	), allocated AS (
+		FROM space_event_outbox WHERE position = ANY($4::bigint[])
+	)`+enqueueRelaySQL, carrier.Get("traceparent"), carrier.Get("tracestate"), projectPositions, spacePositions)
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "event_relay_enqueue_failed")
+	}
+	return err
+}
+
+// Both v1 schemas select surviving rows into outgoing after savepoint rollbacks.
+// Lock streams in C order and allocate a single interval per stream.
+const enqueueRelaySQL = `, allocated AS (
 		INSERT INTO event_relay_streams AS stream (tenant_id, scope_kind, scope_id, last_sequence)
 		SELECT tenant_id, scope_kind, scope_id, count(*) FROM outgoing
 		GROUP BY tenant_id, scope_kind, scope_id
@@ -178,17 +186,10 @@ func flushRelayBatch(ctx context.Context, tx *sql.Tx, references []outboxReferen
 		event_id, event_type, schema_version, occurred_at, outbox_position, trace_parent, trace_state)
 	SELECT o.tenant_id, o.scope_kind, o.scope_id,
 		a.last_sequence - count(*) OVER stream + row_number() OVER stream_order,
-		o.event_id, o.event_type, o.schema_version, o.occurred_at, o.position, NULLIF($3, ''), NULLIF($4, '')
+		o.event_id, o.event_type, o.schema_version, o.occurred_at, o.position, NULLIF($1, ''), NULLIF($2, '')
 	FROM outgoing o JOIN allocated a USING (tenant_id, scope_kind, scope_id)
 	WINDOW stream AS (PARTITION BY o.tenant_id, o.scope_kind, o.scope_id),
-		stream_order AS (stream ORDER BY o.position)`, projectPositions, spacePositions,
-		carrier.Get("traceparent"), carrier.Get("tracestate"))
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, "event_relay_enqueue_failed")
-	}
-	return err
-}
+		stream_order AS (stream ORDER BY o.position)`
 
 // LockProjectStream returns the committed stream head after fencing concurrent
 // allocation, including the project's first event. The caller holds its

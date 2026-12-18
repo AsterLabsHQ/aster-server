@@ -64,7 +64,9 @@ BEGIN
     SELECT oid INTO ledger FROM pg_class
     WHERE relnamespace = namespace.oid AND relname = 'schema_migrations' AND relkind = 'r' AND relowner = migrator;
     IF NOT FOUND OR NOT EXISTS (
-        SELECT FROM pg_class WHERE relnamespace = namespace.oid AND relname = 'event_outbox' AND relkind = 'r' AND relowner = migrator
+        SELECT FROM pg_class
+        WHERE relnamespace = namespace.oid AND relname IN ('event_outbox', 'event_outbox_v2')
+        HAVING bool_and(relkind = 'r' AND relowner = migrator)
     ) THEN
         RAISE EXCEPTION 'use the effective migration owner and the migrated Ones schema';
     END IF;

@@ -20,6 +20,7 @@ const (
 	ActiveSchemaPath  = "internal/data/schema"
 	FrozenBaselineSQL = FrozenSchemaPath + "/migrations/0001_baseline.sql"
 	ActiveBaselineSQL = ActiveSchemaPath + "/migrations/0001_baseline.sql"
+	InfraTemplateSQL  = ActiveSchemaPath + "/template/0001_infra.sql"
 	sqlFreeze         = "0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5"
 )
 
@@ -223,6 +224,13 @@ func checkMigrationFile(file, source string) error {
 	if err != nil {
 		return err
 	}
+	version := options["template-version"]
+	if version != "" && version != "1" {
+		return fmt.Errorf("unknown template version %q", version)
+	}
+	if strings.HasPrefix(file, ActiveSchemaPath+"/migrations/") && version != "" {
+		return fmt.Errorf("shared migrations cannot install a service template")
+	}
 	tokens, err := tokenizeSQL(source, 1)
 	if err != nil {
 		return err
@@ -257,6 +265,30 @@ func checkMigrationFile(file, source string) error {
 	if options["no-transaction"] == "true" && statements != 1 {
 		return fmt.Errorf("concurrent migration requires exactly one statement")
 	}
+	v1Filename := strings.HasSuffix(file, "/0001_infra.sql")
+	if file == InfraTemplateSQL || v1Filename || version == "1" {
+		if !v1Filename {
+			return fmt.Errorf("v1 template must be named 0001_infra.sql")
+		}
+		const digest = "186e2b8b860bfbe59b955ba8b8080f63afdb1b62cf11d9c477bae3e5b4518a0e"
+		source = strings.ReplaceAll(source, "\r\n", "\n")
+		if !strings.HasPrefix(source, "-- aster:template-version=1\n") || fmt.Sprintf("%x", sha256.Sum256([]byte(source))) != digest {
+			return fmt.Errorf("immutable v1 template changed")
+		}
+	}
+	return nil
+}
+
+// Templates are copied into a service's own chain. Validate the original as
+// migration SQL, but never count its objects or digest in the shared inventory.
+func checkInfraTemplate(root string) error {
+	raw, err := os.ReadFile(filepath.Join(root, InfraTemplateSQL))
+	if err != nil {
+		return err
+	}
+	if err := checkMigrationFile(InfraTemplateSQL, string(raw)); err != nil {
+		return fmt.Errorf("%s: %w", InfraTemplateSQL, err)
+	}
 	return nil
 }
 
@@ -265,6 +297,9 @@ func checkMigrationLedger(file string, statement []sqlToken, procedure bool) err
 	// must not acquire the same exception as a plain ledger read.
 	readOnly := !procedure && sqlIs(statement, 0, "create", "view", "runtime_schema_status") && len(sqlWrites(statement)) == 0
 	for i, tok := range statement {
+		if tok.is("\\") {
+			return fmt.Errorf("line %d: migration cannot use psql commands", tok.line)
+		}
 		if !readOnly && tok.name() && tok.value == "schema_migrations" {
 			return fmt.Errorf("line %d: migration ledger belongs to schema/migrate", tok.line)
 		}
@@ -295,12 +330,15 @@ func sharedMigrationPaths(root string) ([]string, error) {
 	if paths[0] != ActiveBaselineSQL {
 		return nil, fmt.Errorf("shared migrations must start with %s", ActiveBaselineSQL)
 	}
+	if err := checkInfraTemplate(root); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(filepath.Join(root, ActiveSchemaPath))
 	if err != nil {
 		return nil, err
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == "migrations" {
+		if !entry.IsDir() || entry.Name() == "migrations" || entry.Name() == "template" {
 			continue
 		}
 		dir := ActiveSchemaPath + "/" + entry.Name() + "/migrations"

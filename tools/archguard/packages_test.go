@@ -575,6 +575,19 @@ func writePackageFixture(t *testing.T, root, path, source string) {
 }
 
 func TestServiceTemplatePackageBoundaries(t *testing.T) {
+	for _, target := range []string{"internal/data/db", "internal/data/jobs", "internal/data/outbox"} {
+		pkgs := []listedPackage{
+			{ImportPath: "fixture/internal/data/schema", TestImports: []string{"fixture/" + target}},
+			{ImportPath: "fixture/" + target},
+		}
+		if _, err := checkPackageDependencies("fixture", pkgs); err != nil {
+			t.Error(err)
+		}
+		pkgs[0].Imports = pkgs[0].TestImports
+		if _, err := checkPackageDependencies("fixture", pkgs); err == nil {
+			t.Errorf("schema test dependency %s allowed in production", target)
+		}
+	}
 	for _, path := range []string{sampleEntry, sampleFixture, "internal/data/schema/sample"} {
 		if policy, ok := classifyPackage(path); !ok || policy.layer != sampleLayer {
 			t.Errorf("expected test-only package %s, got %+v", path, policy)
