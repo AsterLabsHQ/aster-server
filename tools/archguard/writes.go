@@ -342,6 +342,9 @@ func checkSQLCall(expressions sqlExpressions, call *ast.CallExpr, unit ManagedPa
 		if err != nil {
 			return err
 		}
+		if registry.recordEffects != nil {
+			registry.recordEffects(call, archmap.RuntimeSQL{Writes: []archmap.SQLWrite{{Table: target, Operation: "copy"}}})
+		}
 		return registry.verifyWrite(unit, "CopyFrom", target)
 	}
 	source, ok := expressions.resolve(statement)
@@ -354,6 +357,9 @@ func checkSQLCall(expressions sqlExpressions, call *ast.CallExpr, unit ManagedPa
 	}
 	if registry.recordReads != nil {
 		registry.recordReads(unit.ImportPath, effects.Reads)
+	}
+	if registry.recordEffects != nil {
+		registry.recordEffects(call, effects)
 	}
 	if unit.SQLMode == SQLAuthorizationSnapshot {
 		return registry.checkAuthorizationSnapshot(source.text, effects)

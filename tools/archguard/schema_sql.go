@@ -46,7 +46,9 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 		case "Migrate":
 			const ledger = "CREATE TABLE IF NOT EXISTS schema_migrations ( name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now() )"
 			return len(call.Args) == 2 && (matchesSchemaSQL(pkg.TypesInfo, statement, ledger) ||
-				embeddedSchemaAsset(pkg, file, statement, "baselineSQL", "migrations/0001_baseline.sql"))
+				embeddedSchemaAsset(pkg, file, statement, "baselineSQL", "migrations/0001_baseline.sql") ||
+				embeddedSchemaAsset(pkg, file, statement, "serviceGrantsSQL", "service_grants.sql") ||
+				embeddedSchemaAsset(pkg, file, statement, "runtimeStatusSQL", "runtime_status.sql"))
 		case "seedDemo":
 			return len(call.Args) == 2 && embeddedSchemaAsset(pkg, file, statement, "demoSQL", "demo.sql")
 		case "ensureFixtureTenantAdmin":
@@ -54,8 +56,12 @@ func approvedSchemaSQL(root string, pkg *packages.Package, file *ast.File, expre
 			return len(call.Args) == 5 && matchesSchemaSQL(pkg.TypesInfo, statement, insert)
 		}
 	case archmap.ActiveSchemaPath + "/runtime_schema.go":
-		return function == "CheckRuntimeSchema" && selector.Sel.Name == "QueryRowContext" &&
-			len(call.Args) == 3 && qualifiedRuntimeSchemaQuery(expressions, statement)
+		const login = "SELECT pg_catalog.current_schema(), CURRENT_USER, (SELECT pg_catalog.pg_get_userbyid(c.relowner) = CURRENT_USER " +
+			"FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
+			"WHERE n.nspname = pg_catalog.current_schema() AND c.relname = 'schema_migrations' AND c.relkind = 'r')"
+		return function == "CheckServiceRuntimeSchema" && selector.Sel.Name == "QueryRowContext" &&
+			(len(call.Args) == 2 && matchesSchemaSQL(pkg.TypesInfo, statement, login) ||
+				qualifiedRuntimeSchemaQuery(expressions, statement, len(call.Args)))
 	}
 	return false
 }
@@ -123,13 +129,14 @@ func schemaAssetVariable(info *types.Info, expression ast.Expr, variable *types.
 	return ok && info.Uses[identifier] == variable
 }
 
-func qualifiedRuntimeSchemaQuery(expressions sqlExpressions, expression ast.Expr) bool {
+func qualifiedRuntimeSchemaQuery(expressions sqlExpressions, expression ast.Expr, argc int) bool {
 	query, ok := expression.(*ast.BinaryExpr)
 	if !ok || query.Op != token.ADD {
 		return false
 	}
-	const prefix = "SELECT COALESCE(baseline_checksum = $1, false), COALESCE(privileges_ready, false) FROM"
-	if !matchesSchemaSQL(expressions.info, query.X, prefix) {
+	const prefix = "SELECT COALESCE(baseline_checksum = $1 AND role_grants_checksum = $2, false), COALESCE(privileges_ready, false) FROM"
+	const shared = "SELECT COALESCE(baseline_checksum = $1, false), COALESCE(privileges_ready, false) FROM"
+	if !(argc == 4 && matchesSchemaSQL(expressions.info, query.X, prefix) || argc == 3 && matchesSchemaSQL(expressions.info, query.X, shared)) {
 		return false
 	}
 	view, ok := ast.Unparen(query.Y).(*ast.Ident)

@@ -35,18 +35,32 @@ write_env() {
   for key; do printf '%s=%s\n' "$key" "${!key}"; done > "$dest/.next"
   mv "$dest/.next" "$dest/env"
 }
+write_database_env() {
+  local ONES_DATABASE_URL="postgres://$2:$3@postgres:5432/ones?sslmode=disable"
+  write_env "$1" ONES_DATABASE_URL
+}
 write_env /registry NACOS_AUTH_TOKEN NACOS_AUTH_IDENTITY_KEY NACOS_AUTH_IDENTITY_VALUE
 write_env /storage MINIO_ROOT_USER MINIO_ROOT_PASSWORD
 write_env /sdk ONES_DISCOVERY_NAMESPACE ONES_DISCOVERY_USERNAME ONES_DISCOVERY_PASSWORD ONES_DISCOVERY_GROUP ONES_DISCOVERY_CLUSTER
 write_env /files ONES_FILESTORE_S3_ACCESS_KEY_ID ONES_FILESTORE_S3_SECRET_ACCESS_KEY
 write_env /webhook ONES_WEBHOOK_SIGNING_KEY
 printf '%s\n' "$ONES_POSTGRES_PASSWORD" > /postgres/password
-printf 'ONES_DATABASE_URL=postgres://ones:%s@postgres:5432/ones?sslmode=disable\n' "$ONES_POSTGRES_PASSWORD" > /seed/env
-printf 'ONES_DATABASE_URL=postgres://aster_runtime:%s@postgres:5432/ones?sslmode=disable\n' "$ASTER_RUNTIME_PASSWORD" > /database/env
+write_database_env /seed ones "$ONES_POSTGRES_PASSWORD"
+write_database_env /database aster_runtime "$ASTER_RUNTIME_PASSWORD"
+# Upgrade retained state in place. Recreating a service volume must reuse the
+# password used to create its LOGIN, even after an interrupted first startup.
+for service in identity project workitem planning insights; do
+  key="keys/$service.password"
+  if [[ ! -f $key ]]; then
+    openssl rand -hex 24 > keys/.next
+    mv keys/.next "$key"
+  fi
+  write_database_env "/db/$service" "aster_${service}_runtime" "$(< "$key")"
+done
 for role in identity resource; do
   cp keys/ca.pem "/$role/ca.pem"
   cp "keys/$role.pem" "/$role/rpc.pem"
   cp "keys/$role.key" "/$role/rpc.key"
   chmod 0400 "/$role/"*
 done
-chown -R 10001:10001 /seed /database /sdk /files /webhook /identity /resource
+chown -R 10001:10001 /seed /database /db /sdk /files /webhook /identity /resource

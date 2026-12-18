@@ -45,9 +45,15 @@ docker compose config --format json --no-path-resolution | jq -e '
       .value.build.args.ASTER_COMMAND==.key and (.value.healthcheck.test[-1]|endswith("/healthz")) and
       (.value.volumes | all(.read_only)) and
       (if (.key|endswith("-gateway")) then (.value.volumes|map(.source)==["sdk"]) else
-       (.value.volumes|any(.target=="/rpc")) end))) and
+       .key as $service | (.value.volumes|any(.target=="/rpc")) and
+       ([.value.volumes[] | select(.target=="/secrets/db" or .source=="database" or (.source|endswith("_db"))) | .source]
+          == [$service + "_db"]) and
+       (.value.volumes|any(.target=="/secrets/db")) end))) and
+  (.services.credentials.volumes | [ .[] | select(.source|endswith("_db")) ] |
+    length==5 and all(.target==("/db/" + (.source|rtrimstr("_db"))))) and
   (.services | [.["workflow-jobs"],.automation,.["deliver-events"],.["file-jobs"],.["relay-events"],.["project-events"]]
-    | all(.depends_on.tenant.condition=="service_completed_successfully")
+    | all(.depends_on.tenant.condition=="service_completed_successfully" and
+          (.volumes|any(.source=="database" and .target=="/secrets/db" and .read_only)))
       and (map(.command[0])|sort)==(["run-workflow-jobs","run-automation","deliver-events","run-file-jobs","relay-events","project-events"]|sort)) and
   (.services | [.["relay-events"],.["project-events"]] | all(
     .depends_on["kafka-init"].condition=="service_completed_successfully" and

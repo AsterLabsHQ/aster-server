@@ -13,6 +13,7 @@ import (
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	planningproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
@@ -60,7 +61,7 @@ func TestSplitCalendarAuthorizationOnPostgres(t *testing.T) {
 		return srv
 	}
 	backend(conf.RoleIdentity, api.Config{Identity: accounts})
-	plans := data.NewPlanningRepo(platformdb.NewTxManager(db), data.NewCrossSpaceService(db).Hooks(), accounts, newWorkItemTestService(db), conf.Config{Role: conf.RolePlanning})
+	plans := data.NewPlanningRepo(platformdb.NewTxManager(db), data.NewCrossSpaceService(db).Hooks(), newWorkItemTestService(db), planningproviders.CalendarAuthorization(accounts))
 	planning := backend(conf.RolePlanning, api.Config{Planning: planningbiz.NewUsecase(plans)})
 	const path = "https://localhost/open/v1/holiday-calendars"
 	check := func(req *http.Request, status int) {

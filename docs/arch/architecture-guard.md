@@ -21,7 +21,7 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 各层在本包的 `ProviderSet` 中声明构造函数。[data](../../internal/data/data.go) 通过 `wire.Bind` 将仓储实现绑定到业务接口，[biz](../../internal/biz/biz.go) 提供用例，[service](../../internal/service/service.go) 提供调用方适配器，[server](../../internal/server/providers.go) 提供 HTTP 服务。[cmd/server/wire.go](../../cmd/server/wire.go) 通过 `wire.Build` 组装 Kratos 应用。[命令行注入入口](../../cmd/internal/cli/wire.go) 选择进程资源、独立工作进程和运维命令需要的依赖。
 
-`internal/data/assembly/<服务>` 按当前承载路由的进程分组。`identity` 绑定智能体和开放平台，`project` 绑定自动化和通知，`workitem` 绑定工作项查询和导入导出，`insights` 绑定视图、搜索和分析查询。`planning` 只需根包的核心仓储。`ones serve` 组合这些依赖集，节点完成任务只由内嵌和独立工作进程装配。仅 [CLI 的事件发布和消费入口](../../cmd/internal/cli/wire.go)选用 [`kafkaevents.ProviderSet`](../../internal/data/kafkaevents/providers.go)，独立 HTTP 服务不再通过数据根包引入 Kafka 客户端。修改依赖后执行 `make wire`，将受影响的 `wire_gen.go` 一并纳入版本控制。`make check-wire` 和 `make check-arch` 都会检查生成文件是否与声明一致。
+`internal/data/assembly/<服务>` 按当前承载路由的进程分组。`identity` 绑定智能体和开放平台，`project` 绑定自动化和通知，`workitem` 绑定工作项查询和导入导出，`insights` 绑定视图、搜索和分析查询。`planning` 的专用装配只为计划服务和 `ones serve` 注入平台日历授权。工作项入口和独立工作进程不注入此回调。`ones serve` 组合这些依赖集，节点完成任务只由内嵌和独立工作进程装配。仅 [CLI 的事件发布和消费入口](../../cmd/internal/cli/wire.go)选用 [`kafkaevents.ProviderSet`](../../internal/data/kafkaevents/providers.go)，独立 HTTP 服务不再通过数据根包引入 Kafka 客户端。修改依赖后执行 `make wire`，将受影响的 `wire_gen.go` 一并纳入版本控制。`make check-wire` 和 `make check-arch` 都会检查生成文件是否与声明一致。
 
 ### 入口与装配
 
@@ -141,6 +141,41 @@ go run -mod=readonly ./cmd/archmap
 go run -mod=readonly ./cmd/archmap -check
 make check-arch
 ```
+
+## 服务数据库授权
+
+同一 PostgreSQL 17 数据库、同一业务 schema 内，每个已部署入口使用 `aster_<服务名>_runtime`。[授权清单](../../internal/data/schema/service_grants.sql)是可执行的视图定义，供迁移、[授权脚本](../../deploy/postgres/provision-runtime.sql)和[启动自检](../../internal/data/schema/runtime_status.sql)共用。[逐表例外](service-db-exceptions.md)按账号列出写入和锁定读取，并分别统计。两份文件由上面的 `archmap` 命令一次生成，禁止手改。
+
+[入口扫描](../../tools/archguard/service_runtime.go)复用 `binary_dependencies` 的生产包图、Linux 构建目标和写归属检查的 SQL 执行点。共享包还含其他入口和 CLI 的方法。扫描从各入口的 `main` 和初始化函数沿 Go SSA 追踪直接调用、函数值、闭包、已注入接口和方法调用，包含授权谓词及实际使用的基础设施。生成结果是静态上界。已绑定但未调用的回调、同名同签名接口的其他实现、可达函数内不可达的闭包和条件分支可能多计，反射调用或将 `any` 重新断言为新接口需要另行核查。装配变化后须复核清单差异。
+
+[SQL 展开](../../tools/archmap/sql_expand.go)沿嵌套视图、函数调用、写操作触发的触发器（含 `WHEN` 条件）和索引表达式递归计算。当前重载按同名函数合并依赖，清单按参数类型逐一登记。触发器函数本身无需直接授权，调用方仍需要其函数体所用的表和函数权限。服务路径（含 `authzsql` 片段）显式调用 `nextval`、`setval`、`currval`、`lastval` 或通过 `FROM` 读取未登记的序列时生成失败，须先人工登记序列和所需权限并扩展授权模型。普通 IDENTITY 插入不受影响。继续拒绝 `SECURITY DEFINER`。只读视图和状态视图只授 SELECT，服务账号无账本访问权。
+
+| 标记 | 权限含义 |
+| --- | --- |
+| `s` | SELECT。跨服务普通读取只授此项。 |
+| `i u d` | 分别表示 INSERT、UPDATE、DELETE。自有表按写策略开放，其他表按操作生成，普通追加不自动授 SELECT，读取目标、返回列、推断冲突索引或指定冲突约束时授 SELECT。UPSERT 计入 UPDATE。只追加表不授 DELETE，`event_outbox` 只允许更新 `cross_space_authorizations_captured`。 |
+| `l` | `FOR SHARE` 等行锁，按查询层次及 `OF` 别名定位。[PostgreSQL 17 的 SELECT 权限要求](https://www.postgresql.org/docs/17/sql-select.html)规定，`FOR UPDATE`、`FOR NO KEY UPDATE`、`FOR SHARE` 和 `FOR KEY SHARE` 对每张被锁定的表至少需要一列 `UPDATE` 权限。没有普通 `UPDATE` 时只授登记列。 |
+| `x` | 按函数签名授 EXECUTE。脚本撤回应用例程默认的 PUBLIC EXECUTE。 |
+
+**锁列只在消除跨服务锁定读取前过渡使用。** [服务边界](service-boundaries.yaml)的 `db_lock_columns` 逐表登记 19 张表的 `runtime_lock`。PostgreSQL 的锁定读取需要至少一列的 UPDATE 权限。生成器只接受[单一基线](../../internal/data/schema/migrations/0001_baseline.sql)中直接声明的 `runtime_lock boolean CHECK (runtime_lock IS NULL)`，授权时再核对数据库目录。生成器和架构门禁均禁止在 `service_grants.sql` 中执行表结构 DDL。
+
+仅更新该列为 NULL 不改变业务字段。`users` 的更新触发器在资料未变时保留原时间和版本，其他时间戳和审计触发器按业务列触发。[真实行测试](../../internal/server/service_runtime_locks_integration_test.go)逐账号验证锁读、整行值、列权限和 CHECK。
+
+先消除对目标表的跨服务锁定读取，再删除对应登记、重新生成清单并执行迁移与授权，确认已撤销最后一项专用列授权。随后从基线删除该列并重建开发库，或使用 B3 的迁移机制删除。按服务、按编号的迁移账本留到 B3 设计。
+
+**登记例外**。在[服务边界](service-boundaries.yaml)的 `db_exception_tasks` 下，按入口、`writes` 或 `locks`、目标归属标记默认清理任务。同一入口下的 `write_tables` 和 `lock_tables` 分别按表覆盖写入和锁定任务，未命中实际操作的登记会报错。编号只解释已有 SQL，不能直接授予任何权限。新增服务对缺少任务时生成失败，同一对新增表或操作也会由 `archmap -check` 逐项报告。移除权限同样需要重新生成。评审时逐表核对调用路径、同事务要求和退出条件，移除最后一个调用时同步删除任务登记。按目标服务统计，未拆出的 `split_from` 领域仍算跨服务。
+
+| 任务 | 当前耦合与清理方向 |
+| --- | --- |
+| C1、C2、C3 | L1 §5 的成员停用级联、定义与工作项的编号及流程协作、工作项与排期双向写入，核心拆分时消除。 |
+| C4、C5、C6、C7 | 附件配额改为预留确认，自动化和搜索投影、项目事件消费者、视图与通知等改为事件或领域命令。 |
+| D5 | 跨空间事件授权捕获与复核，以及跨项目节点启动函数。启动作业同时经计划协作者写入，保留 C3。 |
+| B1b | 共享核心装配额外引入的事务写入器，按服务拆装配后缩减。与 C 编号并列时表示相应协作者也被其他入口带入。 |
+| B2-H | 目前由 identity 承载 agent、openplatform，由 project 承载 automation、notification。拆出入口后移除。 |
+| B2-G | project 的空间权限组命令经 identity 同事务维护组、成员与部门，后续改由身份服务独立执行。 |
+| B2-L1、B2-L2、B2-L3 | 分别跟踪账号、授权与通知状态锁，文件与配额锁，以及项目、记录、团队与跨空间范围锁。用对应服务的校验、预留或版本检查替代后撤权。 |
+
+`ones migrate` 在原迁移锁内更新授权视图和校验视图，保留单一基线账本。[写路径登记](active-write-paths.yaml)另存 `runtime_status.sql` 的 LF 规范化 SHA-256。更新视图后复核并更新该摘要。每个服务账号只比较自身按对象名排序的对象名、权限代码与锁列的 SHA-256。表归属、任务、来源和其他账号的变动不影响该摘要。`aster_runtime` 走独立检查，只要求基线摘要和全量权限匹配，兼容旧状态视图。服务账号读取 `role_grants_checksum`，旧库缺少该列时返回 `RuntimeSchemaBehind`，基线一致时重新执行迁移与授权。基线校验和不同的旧库必须重建。两条路径均检查当前角色、对象、列权限、角色成员关系和账本隔离。缺少或多出权限都会阻止启动。重建与账号回滚步骤见[部署文档](../compose.md#数据库账号与回滚)。
 
 ## Sync Gate 1 · 统一架构清单（M1）
 

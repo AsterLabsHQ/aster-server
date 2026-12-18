@@ -8,6 +8,30 @@ type RuntimeSQL struct {
 	Reads    []string
 	Writes   []SQLWrite
 	Routines []string
+	// Keep lock and conflict privileges separate from the direct write
+	// targets used by the ownership gate.
+	Locks       []string
+	Upserts     []string
+	InsertReads []string
+	sources     map[string][]string
+}
+
+// RecordSources associates writes and locking reads with the executing Go
+// function or database object, before deduplication during SQL expansion.
+func (r *RuntimeSQL) RecordSources(site RuntimeSQL, origin string) {
+	add := func(table string) {
+		if r.sources == nil {
+			r.sources = make(map[string][]string)
+		}
+		name := SQLReadName(table)
+		r.sources[name] = append(r.sources[name], origin)
+	}
+	for _, w := range site.Writes {
+		add(w.Table)
+	}
+	for _, table := range site.Locks {
+		add(table)
+	}
 }
 
 const AuthorizationPredicateMarker = "__ones_archguard_authz_predicate__"
@@ -37,12 +61,18 @@ func InspectRuntimeSQL(source string, knownRoutines map[string]bool, predicatePo
 		result.Reads = append(result.Reads, runtimeReadSources(statement)...)
 		result.Writes = append(result.Writes, writes...)
 		result.Routines = append(result.Routines, sqlRoutineCalls(statement, knownRoutines)...)
+		result.Routines = append(result.Routines, sqlRoutineCalls(statement, sequenceFunctions)...)
+		if err := result.inspectPrivileges(statement); err != nil {
+			return RuntimeSQL{}, err
+		}
 	}
 	if statementCount == 0 {
 		return RuntimeSQL{}, fmt.Errorf("empty SQL statement")
 	}
 	result.Reads = sortedUnique(result.Reads)
 	result.Routines = sortedUnique(result.Routines)
+	result.Locks = sortedUnique(result.Locks)
+	result.Upserts = sortedUnique(result.Upserts)
 	return result, nil
 }
 
@@ -188,11 +218,16 @@ func parseRuntimeLockMode(tokens []sqlToken, index int) (int, bool) {
 }
 
 func runtimeSQLCommand(tokens []sqlToken) int {
+	return skipRuntimeCTEs(tokens, nil)
+}
+
+func skipRuntimeCTEs(tokens []sqlToken, names map[string]int) int {
 	if !sqlIs(tokens, 0, "with") {
 		return 0
 	}
 	index := 1
-	if sqlIs(tokens, index, "recursive") {
+	recursive := sqlIs(tokens, index, "recursive")
+	if recursive {
 		index++
 	}
 	for index < len(tokens) {
@@ -216,6 +251,14 @@ func runtimeSQLCommand(tokens []sqlToken) int {
 			break
 		}
 		index = sqlGroupEnd(tokens, next) + 1
+		if names != nil {
+			// In a non-recursive CTE the body can still read the base
+			// relation of the same name. Scope starts after its definition.
+			names[name] = index
+			if recursive {
+				names[name] = 0
+			}
+		}
 		if !sqlIs(tokens, index, ",") {
 			return index
 		}

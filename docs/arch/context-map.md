@@ -29,7 +29,7 @@
 
 ## Wave B 首个端到端切片
 
-首个切片是 `planning` 域的**区域节假日维护**。冻结版仅涉及 `platform_holiday_calendars` 和 `platform_holiday_calendar_days` 两张写表。两条相关外键分别是日历维护者关联 `users` 的 `SET NULL` 和日历头到明细的 `CASCADE`。没有入站工作项或项目外键。对照切片 `tenant_planning_teams` 至少有自身到租户及四张表到团队的五条基线外键，影响成员、部门、空间、事件的关联。 [节假日 DDL](../../internal/data/schema/migrations/0001_baseline.sql#L6334) · [团队外键](../../internal/data/schema/migrations/0001_baseline.sql#L6077)
+首个切片是 `planning` 域的**区域节假日维护**。冻结版仅涉及 `platform_holiday_calendars` 和 `platform_holiday_calendar_days` 两张写表。两条相关外键分别是日历维护者关联 `users` 的 `SET NULL` 和日历头到明细的 `CASCADE`。没有入站工作项或项目外键。对照切片 `tenant_planning_teams` 至少有自身到租户及四张表到团队的五条基线外键，影响成员、部门、空间、事件的关联。 [节假日 DDL](../../internal/data/schema/migrations/0001_baseline.sql#L6368) · [团队外键](../../internal/data/schema/migrations/0001_baseline.sql#L6105)
 
 该切片已有四个会员 HTTP 入口、一个受信 CLI 导入入口、迁移种子入口，以及租户工作日历的两个查询调用点。写路径通过头表 UPSERT 稳定 `(region, year)` 后替换日期行；保留平台管理员检查、CLI 独立权限入口、种子幂等性和未来排期重新计算时的读约束。已完成窄领域接口与 API/CLI/种子/查询调用迁移，并移除旧 Store 方法。验收覆盖节假日维护、排期预览及既有排期不会被自动重排的集成用例。 [HTTP](../../internal/service/planning/holiday_calendar.go#L259) · [CLI](../../cmd/internal/cli/holidays.go#L17) · [种子](../../internal/data/schema/migrate.go#L64) · [查询](../../internal/data/planning/work_calendar.go) · [写事务](../../internal/data/planning/holiday_calendar.go) · [排期回归](../../internal/server/holiday_calendar_integration_test.go#L326)
 
@@ -39,6 +39,6 @@
 
 `tasks` 的单一写入所有者是 `workitem`。工作项创建与节点绑定修订走领域命令，规划域保有依赖和排期表。需要原子跨域变更时，由用例在同一事务调用窄命令。切片内同步修改当前归属登记，并验证创建、节点绑定、排期与事件一起提交或回滚。 [工作项创建](../../internal/biz/workitem/record_creation_usecase.go#L38) · [节点绑定修订](../../internal/data/planning/record_node_tasks.go#L41)
 
-`idempotency_keys` 通过事务内共享操作写入幂等收据。共享接口保留操作、成员或应用安装、项目与适用的工作项范围，收据与业务结果同事务提交。验收覆盖重复键、不同操作和主体的隔离，以及事务失败时收据回滚。 [工作项收据](../../internal/data/workitem/record_creation.go#L255) · [工时收据](../../internal/data/planning/work_time_entries.go#L422) · [收据约束](../../internal/data/schema/migrations/0001_baseline.sql#L2336)
+`idempotency_keys` 通过事务内共享操作写入幂等收据。共享接口保留操作、成员或应用安装、项目与适用的工作项范围，收据与业务结果同事务提交。验收覆盖重复键、不同操作和主体的隔离，以及事务失败时收据回滚。 [工作项收据](../../internal/data/workitem/record_creation.go#L255) · [工时收据](../../internal/data/planning/work_time_entries.go#L422) · [收据约束](../../internal/data/schema/migrations/0001_baseline.sql#L2346)
 
 Wave B 的查询层和 [`internal/data/db`](../../internal/data/db) 接入按 [架构门禁的 SQL 契约](architecture-guard.md#wave-b--sql-与平台依赖契约m5) 验收。

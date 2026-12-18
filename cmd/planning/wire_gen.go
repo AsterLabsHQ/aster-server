@@ -8,9 +8,10 @@ package main
 
 import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/planning"
+	planning2 "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/go-kratos/kratos/v3"
@@ -42,8 +43,9 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		return nil, nil, err
 	}
 	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
-	planningService := data.NewPlanningRepo(txManager, hooks, identityService, workitemService, config)
-	usecase := planning.NewUsecase(planningService)
+	platformCalendarAuthorization := planning.CalendarAuthorization(identityService)
+	planningService := data.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
+	usecase := planning2.NewUsecase(planningService)
 	serverConfig := server.Config{
 		HealthCheck:        v,
 		TenantLookup:       identityService,

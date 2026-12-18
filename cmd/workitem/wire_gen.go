@@ -46,7 +46,8 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	}
 	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
 	service2 := workitem2.NewService(txManager)
-	planningService := data.NewPlanningRepo(txManager, hooks, identityService, workitemService, config)
+	platformCalendarAuthorization := data.NoCalendarAuthorization()
+	planningService := data.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	importexportService := workitem3.NewImportRepo(txManager, workitemService, planningService, hooks)
 	reviewService := data.NewReviewRepo(txManager, workitemService)
 	usecase := review.NewUsecase(reviewService)

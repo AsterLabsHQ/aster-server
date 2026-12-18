@@ -24,6 +24,12 @@ var baselineSQL string
 
 var baselineChecksum = fmt.Sprintf("%x", sha256.Sum256([]byte(baselineSQL)))
 
+//go:embed service_grants.sql
+var serviceGrantsSQL string
+
+//go:embed runtime_status.sql
+var runtimeStatusSQL string
+
 //go:embed demo.sql
 var demoSQL string
 
@@ -60,6 +66,14 @@ func Migrate(ctx context.Context, db *sql.DB, hooks ...SeedHook) error {
 		}
 	} else if entries != 1 || applied.String != baselineChecksum {
 		return RuntimeSchemaBehind
+	}
+	// Runtime grants follow the service binaries, independently of the
+	// immutable data baseline. Refresh both views on retained databases too.
+	if _, err := tx.ExecContext(ctx, serviceGrantsSQL); err != nil {
+		return fmt.Errorf("install service grants: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, runtimeStatusSQL); err != nil {
+		return fmt.Errorf("install runtime privilege checks: %w", err)
 	}
 	for _, hook := range hooks {
 		if hook == nil {

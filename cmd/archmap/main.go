@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -34,6 +35,10 @@ func main() {
 }
 
 func run(ctx context.Context, repo, output string, check bool) error {
+	grantsPath, err := serviceGrantsPath(repo, output)
+	if err != nil {
+		return err
+	}
 	reports, cleanup, err := wireReports(ctx, repo)
 	if err != nil {
 		return err
@@ -44,17 +49,42 @@ func run(ctx context.Context, repo, output string, check bool) error {
 			return err
 		}
 	}
+	var differences []error
 	for _, report := range reports {
 		var content bytes.Buffer
 		if err := report.generate(report.source, &content); err != nil {
 			return fmt.Errorf("generate %s: %w", report.file, err)
 		}
-		if err := deliverReport(filepath.Join(output, report.file), content.Bytes(), check); err != nil {
-			return err
+		path := filepath.Join(output, report.file)
+		if report.file == archmap.ServiceGrantsFile {
+			path = grantsPath
+		}
+		if err := deliverReport(path, content.Bytes(), check); err != nil {
+			if !check {
+				return err
+			}
+			differences = append(differences, err)
+			continue
 		}
 		fmt.Fprintln(os.Stdout, report.file)
 	}
-	return nil
+	return errors.Join(differences...)
+}
+
+func serviceGrantsPath(repo, output string) (string, error) {
+	defaultDir, err := filepath.Abs(filepath.Join(repo, "docs", "arch"))
+	if err != nil {
+		return "", err
+	}
+	dir, err := filepath.Abs(output)
+	if err != nil {
+		return "", err
+	}
+	// Rel follows platform case rules. A different drive is a custom output.
+	if rel, err := filepath.Rel(defaultDir, dir); err == nil && rel == "." {
+		return filepath.Join(repo, archmap.ServiceGrantsFile), nil
+	}
+	return filepath.Join(output, archmap.ServiceGrantsFile), nil
 }
 
 type baselineDir string
@@ -87,9 +117,18 @@ type report struct {
 
 func newReports(ctx context.Context, repo string, baseline baselineDir) []report {
 	source := string(baseline)
+	var grants archmap.GrantReports
 	return []report{
 		{archmap.ServiceCouplingFile, repo, func(root string, writer io.Writer) error {
-			return archguard.WriteServiceCoupling(ctx, root, writer)
+			return archguard.WriteServiceCoupling(ctx, root, writer, &grants)
+		}},
+		{archmap.ServiceGrantsFile, repo, func(_ string, writer io.Writer) error {
+			_, err := grants.SQL.WriteTo(writer)
+			return err
+		}},
+		{archmap.ServiceExceptionsFile, repo, func(_ string, writer io.Writer) error {
+			_, err := grants.Exceptions.WriteTo(writer)
+			return err
 		}},
 		{"dependency-map.md", source, func(root string, writer io.Writer) error {
 			return archmap.WriteGoDependencyMap(ctx, root, frozenBaseline, writer)
@@ -150,6 +189,9 @@ func copyArchiveFile(entry *zip.File, destination string) error {
 
 func deliverReport(path string, generated []byte, check bool) error {
 	if !check {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return err
+		}
 		return os.WriteFile(path, generated, 0644)
 	}
 	current, err := os.ReadFile(path)
@@ -158,6 +200,9 @@ func deliverReport(path string, generated []byte, check bool) error {
 	}
 	if filepath.Base(path) == archmap.ServiceCouplingFile {
 		return archmap.CheckServiceCoupling(current, generated)
+	}
+	if filepath.Base(path) == filepath.Base(archmap.ServiceGrantsFile) {
+		return archmap.CheckServiceGrants(current, generated)
 	}
 	// Git checkouts may convert committed LF to CRLF on Windows.
 	if !bytes.Equal(bytes.ReplaceAll(current, []byte("\r\n"), []byte("\n")), generated) {

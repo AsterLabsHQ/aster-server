@@ -195,8 +195,8 @@
 | [internal/data/query/panorama/view_commands.go:273](../../internal/data/query/panorama/view_commands.go#L273) | `lockPanoramaProjectsForWrite` | `FOR UPDATE` |
 | [internal/data/query/panorama/view_commands.go:303](../../internal/data/query/panorama/view_commands.go#L303) | `lockPanoramaSourceGroupsForWrite` | `FOR SHARE OF g` |
 | [internal/data/query/panorama/view_commands.go:873](../../internal/data/query/panorama/view_commands.go#L873) | `lockPanoramaWorkloadDefaultTeams` | `FOR SHARE OF team` |
-| [internal/data/schema/migrate.go:40](../../internal/data/schema/migrate.go#L40) | `Migrate` | `pg_advisory_xact_lock(49464612282)` |
-| [internal/data/schema/migrate.go:98](../../internal/data/schema/migrate.go#L98) | `seedDemo` | `pg_advisory_xact_lock(20261212, 1)` |
+| [internal/data/schema/migrate.go:46](../../internal/data/schema/migrate.go#L46) | `Migrate` | `pg_advisory_xact_lock(49464612282)` |
+| [internal/data/schema/migrate.go:112](../../internal/data/schema/migrate.go#L112) | `seedDemo` | `pg_advisory_xact_lock(20261212, 1)` |
 | [internal/data/search/recent_search.go:172](../../internal/data/search/recent_search.go#L172) | `RecordRecentSearchItem` | `pg_advisory_xact_lock($3::int,` |
 | [internal/data/search/recent_search.go:205](../../internal/data/search/recent_search.go#L205) | `lockRecentSearchMember` | `FOR SHARE` |
 | [internal/data/search/recent_search.go:214](../../internal/data/search/recent_search.go#L214) | `lockRecentSearchMember` | `FOR SHARE OF member` |

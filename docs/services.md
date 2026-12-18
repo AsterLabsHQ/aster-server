@@ -14,7 +14,13 @@
 
 ## 本机启动
 
-使用 PostgreSQL 17。先按[数据库初始化说明](../README.md#database-initialization)迁移并授权运行角色。按[配置样例](../configs/server.env.example)准备 `.env.local`，填写运行角色的 `ONES_DATABASE_URL`。单租户模式要求恰好一个组织，空库先用 `bin/ones create-tenant` 创建，详见[运行说明](../README.md)。在仓库根目录运行以下 Bash 命令，按 Ctrl+C 结束本次启动的所有进程。
+使用 PostgreSQL 17。先按[数据库初始化说明](../README.md#database-initialization)迁移并授权运行角色。按[配置样例](../configs/server.env.example)准备 `.env.local`，其中 `ONES_DATABASE_URL` 使用独立工作进程和单体入口的 `aster_runtime` 账号。单租户模式要求恰好一个组织，空库先用 `bin/ones create-tenant` 创建，详见[运行说明](../README.md)。
+
+独立 HTTP 入口只接受本服务账号或回滚用的 `aster_runtime`。单体、CLI 和独立工作进程的全量自检只接受 `aster_runtime`、`ones_rt_*` 测试账号及迁移属主。入口与账号不符或服务账号未登记时返回 `RuntimeSchemaInsufficientPrivileges`。缺少状态视图时返回 `RuntimeSchemaMissing`。旧库缺少服务自检所需的 `role_grants_checksum` 列（SQLSTATE 42703）、基线或本账号摘要不匹配时返回 `RuntimeSchemaBehind`。基线一致时重新执行迁移和授权即可。
+
+B2 将 19 张表的过渡授权列 `runtime_lock` 纳入单一基线。旧库校验和不匹配，需要重建空库并重新初始化。使用 Compose 时，确认本项目的全部卷可丢弃后执行 `docker compose down -v` 和 `docker compose up -d --build`。切换共享账号只适用于同一基线。详见[重建说明](compose.md)。
+
+五个服务各使用同一数据库、同一 schema 中的 `aster_<服务名>_runtime` 账号。在仅当前用户可读的 `.ones-db-local/` 目录中按服务名分别存放连接串。每个文件只写一行 URL，例如 `.ones-db-local/project` 只含 `aster_project_runtime` 的连接串。不要提交凭据。在仓库根目录运行以下 Bash 命令，按 Ctrl+C 结束本次启动的所有进程。
 
 ```bash
 make build-services fetch-gateways
@@ -27,7 +33,8 @@ set +a
   trap 'kill "${pids[@]}" 2>/dev/null || true; wait' EXIT
   trap 'exit' INT TERM
   for svc in identity project workitem planning insights; do
-    "bin/$svc" & pids+=("$!")
+    [[ -s .ones-db-local/$svc ]] || exit 1
+    ONES_DATABASE_URL="$(< ".ones-db-local/$svc")" "bin/$svc" & pids+=("$!")
   done
   bin/ones run-workflow-jobs & pids+=("$!")
   for svc in business-gateway openapi-gateway; do
@@ -36,6 +43,8 @@ set +a
   wait -n
 )
 ```
+
+临时回滚到单账号时，停机后让五个服务直接继承 `.env.local` 中的 `ONES_DATABASE_URL`。这会取消表级隔离。使用 Compose 时按[数据库账号与回滚](compose.md#数据库账号与回滚)切换挂载。
 
 也可逐个执行 `go run -mod=readonly ./cmd/project` 等命令。新入口只接受无参数或 `serve`。单独构建镜像可执行 `docker build -f deploy/docker/backend.Dockerfile --build-arg ASTER_COMMAND=project -t aster-project:local .`，参数取上表任一二进制名，默认 `server` 保留原 CLI。容器内按需将相应监听地址改为 `0.0.0.0:端口`，取消 `ONES_PLAIN_HTTP=1`，配置实际可达的内网服务地址和外部 TLS 终止。
 
@@ -77,11 +86,14 @@ set +a
 make build-services fetch-gateways
 export ONES_DISCOVERY_MODE=dynamic
 # 在不同终端启动，证书目录由部署环境提供
+ONES_DATABASE_URL="$(< .ones-db-local/identity)" \
 ONES_RPC_CA=/run/aster/ca.pem ONES_RPC_CERT=/run/aster/identity.pem \
   ONES_RPC_KEY=/run/aster/identity.key bin/identity
-# 以下命令同样适用于 workitem、planning、insights
+# 在各自的终端把 svc 依次设为 project、workitem、planning、insights
+svc=project
+ONES_DATABASE_URL="$(< ".ones-db-local/$svc")" \
 ONES_RPC_CA=/run/aster/ca.pem ONES_RPC_CERT=/run/aster/resource.pem \
-  ONES_RPC_KEY=/run/aster/resource.key bin/project
+  ONES_RPC_KEY=/run/aster/resource.key "bin/$svc"
 env -u ONES_DATABASE_URL bin/business-gateway
 env -u ONES_DATABASE_URL bin/openapi-gateway
 ```

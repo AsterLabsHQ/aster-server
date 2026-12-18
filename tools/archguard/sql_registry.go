@@ -1,9 +1,11 @@
 package archguard
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"go/ast"
 	"io"
 	"maps"
 	"os"
@@ -31,6 +33,7 @@ type activeWritePathsRegister struct {
 }
 
 type activeSchemaRegister struct {
+	RuntimeStatusSHA256     string                         `yaml:"runtime_status_sha256"`
 	SQLSHA256               string                         `yaml:"sql_sha256"`
 	ForeignKeyDeleteActions []foreignKeyDeleteActionChange `yaml:"foreign_key_delete_actions"`
 	AddedTables             []archmap.SQLTable             `yaml:"added_tables"`
@@ -82,11 +85,12 @@ type writePathMigration struct {
 }
 
 type writeRegistry struct {
-	owners      map[string]string
-	views       map[string][]string
-	routines    map[string]bool
-	writes      map[string][]string
-	recordReads func(importPath string, sources []string)
+	owners        map[string]string
+	views         map[string][]string
+	routines      map[string]bool
+	writes        map[string][]string
+	recordReads   func(importPath string, sources []string)
+	recordEffects func(ast.Node, archmap.RuntimeSQL)
 }
 
 func checkSQLRegistry(root string) (writeRegistry, error) {
@@ -101,6 +105,15 @@ func checkSQLRegistry(root string) (writeRegistry, error) {
 	expected, err := applyActiveWritePathMigrations(root, frozen, activeRegister)
 	if err != nil {
 		return writeRegistry{}, err
+	}
+	// The generated grants are checked by TestServiceBoundaries. Pin the
+	// hand-written readiness views like the other embedded migration assets.
+	status, err := os.ReadFile(filepath.Join(root, archmap.ActiveSchemaPath, "runtime_status.sql"))
+	if err != nil {
+		return writeRegistry{}, err
+	}
+	if fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(string(status), "\r\n", "\n")))) != activeRegister.Schema.RuntimeStatusSHA256 {
+		return writeRegistry{}, errors.New("runtime_status.sql differs from active_schema.runtime_status_sha256")
 	}
 	if err := applyActiveSchemaRegister(&expected, activeRegister.Schema); err != nil {
 		return writeRegistry{}, err

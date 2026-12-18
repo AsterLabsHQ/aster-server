@@ -1368,6 +1368,8 @@ CREATE TABLE spaces (
     lifecycle_revision bigint DEFAULT 1 NOT NULL,
     deleted_at timestamp with time zone,
     deleted_by_member_id text,
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT spaces_base_time_zone_check CHECK (((char_length(base_time_zone) >= 1) AND (char_length(base_time_zone) <= 128))),
     CONSTRAINT spaces_icon_key_check CHECK ((icon_key = ANY (ARRAY[''::text, 'building'::text, 'code'::text, 'film'::text, 'layers'::text, 'rocket'::text, 'shapes'::text]))),
     CONSTRAINT spaces_name_check CHECK (name = btrim(name) AND char_length(name) BETWEEN 1 AND 120),
@@ -1405,6 +1407,8 @@ CREATE TABLE projects (
     lifecycle_revision bigint DEFAULT 1 NOT NULL,
     deleted_at timestamp with time zone,
     deleted_by_member_id text,
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT project_template_revision_pair CHECK (((template_id IS NULL) = (template_revision IS NULL))),
     CONSTRAINT projects_current_config_revision_check CHECK ((current_config_revision > 0)),
     CONSTRAINT projects_name_check CHECK (name = btrim(name) AND char_length(name) BETWEEN 1 AND 120),
@@ -1450,6 +1454,8 @@ CREATE TABLE application_installations (
     secret_digest bytea NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     revoked_at timestamp with time zone,
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT application_installations_authorized_scopes_check CHECK (((cardinality(authorized_scopes) >= 1) AND (cardinality(authorized_scopes) <= 5) AND (array_position(authorized_scopes, NULL::text) IS NULL) AND (authorized_scopes <@ ARRAY['projects:read'::text, 'work_items:read'::text, 'work_items:write'::text, 'events:read'::text, 'events:manage'::text]))),
     CONSTRAINT application_installations_credential_revision_check CHECK ((credential_revision > 0)),
     CONSTRAINT application_installations_secret_digest_check CHECK ((octet_length(secret_digest) = 32))
@@ -1484,6 +1490,8 @@ CREATE TABLE application_project_grants (
     project_id text NOT NULL,
     role text NOT NULL,
     authorization_id bigint NOT NULL,
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT application_project_grants_role_check CHECK ((role = ANY (ARRAY['editor'::text, 'viewer'::text])))
 );
 
@@ -1969,6 +1977,8 @@ CREATE TABLE cross_space_relations (
     revision bigint NOT NULL,
     source_project_id text NOT NULL,
     target_project_id text NOT NULL,
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT cross_space_relations_check CHECK ((source_space_id <> target_space_id)),
     CONSTRAINT cross_space_relations_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120))),
     CONSTRAINT cross_space_relations_reverse_name_check CHECK (((length(btrim(reverse_name)) >= 1) AND (length(btrim(reverse_name)) <= 120))),
@@ -2698,6 +2708,8 @@ CREATE TABLE project_members (
     project_id text NOT NULL,
     member_id text NOT NULL,
     role text NOT NULL,
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT project_members_role_check CHECK ((role = ANY (ARRAY['admin'::text, 'editor'::text, 'viewer'::text])))
 );
 
@@ -3548,6 +3560,8 @@ CREATE TABLE space_business_line_directories (
     tenant_id text NOT NULL,
     space_id text NOT NULL,
     revision bigint NOT NULL,
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT space_business_line_directories_revision_check CHECK ((revision > 0))
 );
 
@@ -3646,6 +3660,8 @@ CASE
     WHEN (disabled_at IS NOT NULL) THEN 'suspended'::text
     ELSE 'active'::text
 END) STORED,
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT tenant_members_account_matches_kind CHECK (((kind = 'human'::text) = (user_id IS NOT NULL))),
     CONSTRAINT tenant_members_agent_name CHECK (((kind = 'human'::text) OR (name IS NOT NULL))),
     CONSTRAINT tenant_members_kind_check CHECK ((kind = ANY (ARRAY['human'::text, 'agent'::text]))),
@@ -3698,7 +3714,9 @@ CREATE TABLE tenant_admins (
     tenant_id text NOT NULL,
     member_id text NOT NULL,
     granted_at timestamp with time zone DEFAULT now() NOT NULL,
-    role text NOT NULL CHECK (role IN ('owner', 'admin'))
+    role text NOT NULL CHECK (role IN ('owner', 'admin')),
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL)
 );
 
 CREATE TABLE tenant_departments (
@@ -3803,6 +3821,8 @@ CREATE TABLE tenant_permission_groups (
     space_id text,
     created_at timestamp with time zone DEFAULT statement_timestamp(),
     updated_at timestamp with time zone DEFAULT statement_timestamp(),
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT tenant_permission_groups_name_check CHECK (((char_length(btrim(name)) >= 1) AND (char_length(btrim(name)) <= 120))),
     CONSTRAINT tenant_permission_groups_revision_check CHECK ((revision > 0)),
     CONSTRAINT tenant_permission_groups_timestamp_order CHECK ((updated_at >= created_at))
@@ -3868,6 +3888,8 @@ CREATE TABLE tenant_planning_teams (
     cursor_salt uuid DEFAULT gen_random_uuid() NOT NULL,
     created_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     updated_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT tenant_planning_teams_check CHECK ((updated_at >= created_at)),
     CONSTRAINT tenant_planning_teams_cursor_salt_check CHECK ((cursor_salt <> '00000000-0000-0000-0000-000000000000'::uuid)),
     CONSTRAINT tenant_planning_teams_id_check CHECK ((id <> '00000000-0000-0000-0000-000000000000'::uuid)),
@@ -3906,6 +3928,8 @@ CREATE TABLE tenants (
     slug text NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT tenants_slug_check CHECK ((slug COLLATE "C") ~ '^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
         AND slug NOT IN ('account', 'api', 'www', 'admin')),
     CONSTRAINT tenants_timestamp_order CHECK ((updated_at >= created_at))
@@ -3974,6 +3998,8 @@ CREATE TABLE account_sessions (
     authenticated_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
     revoked_at timestamptz,
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     UNIQUE (digest, user_id),
     CHECK (expires_at > authenticated_at),
     CHECK (revoked_at >= authenticated_at)
@@ -4015,6 +4041,8 @@ CREATE TABLE users (
     revision bigint DEFAULT 1 NOT NULL,
     suspended_at timestamp with time zone,
     closed_at timestamp with time zone,
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     CONSTRAINT users_avatar_url_check CHECK (((octet_length(avatar_url) >= 1) AND (octet_length(avatar_url) <= 2048))),
     CONSTRAINT users_name_check CHECK (name = btrim(name) AND char_length(name) BETWEEN 1 AND 120),
     CONSTRAINT users_nickname_check CHECK (nickname = btrim(nickname) AND char_length(nickname) BETWEEN 1 AND 120),
@@ -6332,7 +6360,9 @@ CREATE INDEX metric_chart_snapshots_by_capturer ON metric_chart_snapshots
 
 CREATE TABLE platform_admins (
     user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    granted_at timestamptz NOT NULL DEFAULT statement_timestamp()
+    granted_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL)
 );
 
 CREATE TABLE platform_holiday_calendars (
@@ -6975,6 +7005,8 @@ CREATE TABLE file_objects (
   tenant_id text NOT NULL, project_id text NOT NULL, id uuid NOT NULL,
   use_kind text NOT NULL CHECK (use_kind='attachment'),
   created_at timestamptz NOT NULL DEFAULT now(),
+  -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+  runtime_lock boolean CHECK (runtime_lock IS NULL),
   PRIMARY KEY (tenant_id,project_id,id), UNIQUE (tenant_id,project_id,id,use_kind),
   FOREIGN KEY (tenant_id,project_id,id) REFERENCES file_uploads(tenant_id,project_id,id)
 );
@@ -7017,7 +7049,9 @@ CREATE TABLE agent_limits (
     tenant_id text PRIMARY KEY REFERENCES tenants(id),
     revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
     max_parallel integer NOT NULL DEFAULT 4 CHECK (max_parallel > 0),
-    max_seconds integer NOT NULL DEFAULT 86400 CHECK (max_seconds > 0)
+    max_seconds integer NOT NULL DEFAULT 86400 CHECK (max_seconds > 0),
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL)
 );
 
 CREATE TABLE agent_runtimes (
@@ -7034,6 +7068,8 @@ CREATE TABLE agent_runtimes (
     capabilities jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(capabilities) = 'object'),
     heartbeat_keys jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(heartbeat_keys) = 'array'
         AND jsonb_array_length(heartbeat_keys) <= 16),
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     PRIMARY KEY (tenant_id, id)
 );
 
@@ -7065,6 +7101,8 @@ CREATE TABLE agents (
     revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
     max_parallel integer NOT NULL DEFAULT 1 CHECK (max_parallel > 0),
     max_seconds integer NOT NULL DEFAULT 86400 CHECK (max_seconds > 0),
+    -- Temporary UPDATE grant for cross-service locking reads until those reads are removed.
+    runtime_lock boolean CHECK (runtime_lock IS NULL),
     PRIMARY KEY (tenant_id, agent_id),
     FOREIGN KEY (tenant_id, agent_id, current_version)
         REFERENCES agent_configs(tenant_id, agent_id, version)

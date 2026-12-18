@@ -4,8 +4,8 @@ name: CI
 # All path filtering happens internally via `changes` so the single aggregate
 # job `ci-gate` ALWAYS runs and reports status to GitHub.
 on:
+  # Any base branch, so stacked pull requests get checks too.
   pull_request:
-    branches: [master]
   push:
     branches: [master]
     tags: ['v*']

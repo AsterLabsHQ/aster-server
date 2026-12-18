@@ -123,7 +123,8 @@ func TestRuntimeSchemaProcessLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	if event["event"] != "process.failed" || event["operation"] != "check_runtime_schema" || event["error_code"] != "runtime_schema_not_ready" ||
-		event["reason"] != "behind" || strings.Contains(output.String(), "private connection detail") {
+		event["reason"] != "behind" || event["hint"] != schema.RuntimeSchemaBehind.StartupHint() ||
+		strings.Contains(output.String(), "private connection detail") {
 		t.Fatalf("incorrect or unsafe readiness log: %s", &output)
 	}
 }

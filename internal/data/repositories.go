@@ -7,7 +7,6 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	filesbiz "github.com/AsterLabsHQ/aster-server/internal/biz/files"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
-	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data/crossspace"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
@@ -41,11 +40,10 @@ func NewHolidayImporter(tx *platformdb.TxManager) *planning.HolidayCalendarServi
 	return planning.NewHolidayCalendarService(tx, nil)
 }
 
-func NewPlanningRepo(tx *platformdb.TxManager, hooks crossspacetx.Hooks, identities *identity.Service, items *workitem.Service, cfg conf.Config) *planning.Service {
-	var authorize planning.PlatformCalendarAuthorization
-	if cfg.Role == conf.RoleServe || cfg.Role == conf.RolePlanning {
-		authorize = identities.RequirePlatformAdminSessionTx
-	}
+// NoCalendarAuthorization is used by workflow workers and workitem only.
+func NoCalendarAuthorization() planning.PlatformCalendarAuthorization { return nil }
+
+func NewPlanningRepo(tx *platformdb.TxManager, hooks crossspacetx.Hooks, items *workitem.Service, authorize planning.PlatformCalendarAuthorization) *planning.Service {
 	plans := newPlanningService(tx, authorize, hooks)
 	plans.BindWorkItemWriter(items.Writer())
 	return plans

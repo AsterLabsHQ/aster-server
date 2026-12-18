@@ -1,8 +1,10 @@
 package archguard
 
 import (
+	"go/ast"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,6 +102,33 @@ func query(db *sql.DB) *sql.Row {
 	}
 	if !reflect.DeepEqual(reads, want) {
 		t.Fatalf("service reads = %v, want %v", reads, want)
+	}
+}
+
+func TestAuthzPredicatePrivileges(t *testing.T) {
+	root := t.TempDir()
+	writePackageFixture(t, root, "go.mod", "module github.com/AsterLabsHQ/aster-server\n\ngo 1.26\n")
+	writePackageFixture(t, root, "internal/data/authzsql/predicate.go", `package authzsql
+func Locked() string { return "EXISTS (SELECT 1 FROM members m JOIN users u ON true FOR KEY SHARE OF m)" }
+func Sequence() string { return "pg_catalog.curr" + "val('ids') > lastval()" }
+`)
+	loaded, err := loadProduction(t.Context(), root, []listedPackage{{ImportPath: authzSQLImport}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory := archmap.SQLInventory{Tables: []archmap.SQLTable{
+		{Name: "members", Owner: "identity"}, {Name: "users", Owner: "identity"},
+	}}
+	var calls, locks []string
+	_, err = scanServiceSQL(root, "", []ManagedPackage{{ImportPath: authzSQLImport}}, loaded, inventory, func(_ ast.Node, effects archmap.RuntimeSQL) {
+		calls = append(calls, effects.Routines...)
+		locks = append(locks, effects.Locks...)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(calls, "currval") || !slices.Contains(calls, "lastval") || !slices.Equal(slices.Compact(locks), []string{"members"}) {
+		t.Fatalf("authzsql calls %v, locks %v", calls, locks)
 	}
 }
 
