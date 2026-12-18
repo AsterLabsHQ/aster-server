@@ -13,16 +13,24 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
+	planning2 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
+	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
 	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
 	"github.com/AsterLabsHQ/aster-server/internal/data/files"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
-	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
+	identity2 "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/kafkaevents"
 	"github.com/AsterLabsHQ/aster-server/internal/data/nodecomplete"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
+	"github.com/AsterLabsHQ/aster-server/internal/data/review"
 	"github.com/AsterLabsHQ/aster-server/internal/data/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
 	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
@@ -64,7 +72,7 @@ func wireFileClient(ctx context.Context, cfg conf.Config) (files.Client, error) 
 }
 
 func wireMediaQueues(cfg conf.Config, resources *data.Resources, client files.Client) ([]jobrunner.Queue, error) {
-	v, err := data.NewMediaQueues(cfg, resources, client)
+	v, err := NewMediaQueues(cfg, resources, client)
 	if err != nil {
 		return nil, err
 	}
@@ -74,18 +82,22 @@ func wireMediaQueues(cfg conf.Config, resources *data.Resources, client files.Cl
 func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) worker.WorkflowRunner {
 	workerConfig := cfg.Worker
 	txManager := resources.Tx
-	service := data.NewAgentService(txManager)
+	service := identity.NewAgentService(txManager)
 	creationUsecase := workitem.NewCreationUsecase()
-	crossspaceService := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(crossspaceService)
-	projectMemberWorkItemCleanup := data.NewProjectMemberCleanup(hooks)
-	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
-	notificationIntentReader := data.NewNotificationIntentReader()
+	crossspaceService := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
+	hooks := pipeline.NewCrossSpaceHooks(crossspaceService)
+	writer := review.Writer()
+	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
-	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
-	planningService := data.NewPlanningRepo(txManager, hooks, identityService, workitemService, cfg)
-	definitionService := data.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
-	importexportService := data.NewImportRepo(txManager, workitemService, planningService, hooks)
+	planningHooksBuilder := pipeline.FullPlanningHooks()
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder)
+	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
+	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
+	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
+	identityService := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup)
+	projectMemberWorkItemCleanup := project.NewProjectMemberCleanup(hooks, projectMemberDeactivationCleanup)
+	definitionService := project.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
+	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
 	nodecompleteService := nodecomplete.New(txManager, workitemService)
 	workers := workflow.Workers{
 		Agent:          service,
@@ -104,27 +116,34 @@ func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.
 	db := resources.DB
 	txManager := resources.Tx
 	creationUsecase := workitem.NewCreationUsecase()
-	service := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(service)
-	notificationIntentReader := data.NewNotificationIntentReader()
+	service := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
+	hooks := pipeline.NewCrossSpaceHooks(service)
+	writer := review.Writer()
+	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
-	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
-	automationService := data.NewAutomationRepo(db, hooks, workitemService)
+	planningHooksBuilder := pipeline.FullPlanningHooks()
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder)
+	automationMode := _wireAutomationModeValue
+	automationService := project.NewAutomationRepo(db, hooks, workitemService, automationMode)
 	return automationService
 }
+
+var (
+	_wireAutomationModeValue = project.AutomationExecution
+)
 
 func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue, error) {
 	txManager := resources.Tx
 	service := openplatform.NewService(txManager)
 	client := webhook.NewClient()
 	v := data.NewWebhookKey(cfg)
-	channelConfig, err := data.NewChannelConfig(cfg, v)
+	channelConfig, err := project.NewChannelConfig(cfg, v)
 	if err != nil {
 		return nil, err
 	}
-	notificationService := data.NewDeliveryChannels(txManager, channelConfig)
+	notificationService := project.NewDeliveryChannels(txManager, channelConfig)
 	notificationChannelSender := notification.NewNotificationChannelSender()
-	v2, err := data.NewDeliveryQueues(service, client, v, notificationService, notificationChannelSender)
+	v2, err := NewDeliveryQueues(service, client, v, notificationService, notificationChannelSender)
 	if err != nil {
 		return nil, err
 	}
@@ -151,26 +170,22 @@ func wireEventConsumer(ctx context.Context, cfg kafkaevents.Config, projector ka
 	}, nil
 }
 
-func wireSchema(resources *data.Resources) *data.SchemaCommands {
+func wireSchema(resources *data.Resources) *SchemaCommands {
 	db := resources.DB
 	writer := search.Writer()
-	schemaCommands := data.NewSchemaCommands(db, writer)
+	schemaCommands := NewSchemaCommands(db, writer)
 	return schemaCommands
 }
 
-func wireIdentity(resources *data.Resources) *identity.Service {
+func wireIdentity(resources *data.Resources) *identity2.Service {
 	txManager := resources.Tx
-	creationUsecase := workitem.NewCreationUsecase()
-	service := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(service)
-	projectMemberWorkItemCleanup := data.NewProjectMemberCleanup(hooks)
-	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
-	return identityService
+	service := membership.NewLookupService(txManager)
+	return service
 }
 
 func wireHolidayImporter(resources *data.Resources) *planning.HolidayCalendarService {
 	txManager := resources.Tx
-	holidayCalendarService := data.NewHolidayImporter(txManager)
+	holidayCalendarService := planning2.NewHolidayImporter(txManager)
 	return holidayCalendarService
 }
 

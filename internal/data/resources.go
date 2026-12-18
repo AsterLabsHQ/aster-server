@@ -9,7 +9,6 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
-	"github.com/AsterLabsHQ/aster-server/internal/data/files"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
 )
@@ -42,9 +41,6 @@ func NewTxManager(db *sql.DB) *platformdb.TxManager {
 }
 
 func NewHealthCheck(tx *platformdb.TxManager) func(context.Context) error { return tx.Ping }
-
-// FileSet is initialized after the database readiness check, with its timeout.
-var FileSet = wire.NewSet(wire.FieldsOf(new(conf.Config), "FileStore"), NewFileStore, NewFileLimits, wire.Struct(new(files.Client), "Store", "Limits"))
 
 func NewFileStore(ctx context.Context, cfg conf.FileStoreConfig) (filestore.Store, error) {
 	if cfg.Driver != "s3" {

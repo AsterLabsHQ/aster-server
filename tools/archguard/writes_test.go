@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -141,7 +142,7 @@ func copyArchitectureFixture(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	for _, file := range []string{"go.mod", "go.sum", tableRegistryPath, activeTableRegistryPath, activeWritePathsPath} {
+	for _, file := range []string{"go.mod", "go.sum", tableRegistryPath, activeTableRegistryPath, activeWritePathsPath, serviceRegistryPath} {
 		data, err := os.ReadFile(filepath.Join(source, filepath.FromSlash(file)))
 		if err != nil {
 			t.Fatal(err)
@@ -181,7 +182,7 @@ import (
 	"database/sql"
 )
 
-func assignBaseline() { baselineSQL = "SELECT 1" }
+func assignGrants() { serviceGrantsSQL = "SELECT 1" }
 
 func unrelatedSQL(ctx context.Context, tx *sql.Tx) {
 	_, _ = tx.ExecContext(ctx, demoSQL)
@@ -204,6 +205,73 @@ func unrelatedSQL(ctx context.Context, tx *sql.Tx) {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("expected %q in guard errors: %v", want, err)
 			}
+		}
+	}
+}
+
+func TestMigrationPackagesRestrictSQLExecution(t *testing.T) {
+	root := t.TempDir()
+	const module = "github.com/AsterLabsHQ/aster-server"
+	writePackageFixture(t, root, "go.mod", "module "+module+"\n\ngo 1.26\n")
+	var pkgs []listedPackage
+	for _, name := range []string{"migrate", "identity", "sample"} {
+		pkgs = append(pkgs, listedPackage{ImportPath: schemaImport + "/" + name})
+	}
+	managed, err := checkPackageDependencies(module, pkgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ledger = `CREATE TABLE IF NOT EXISTS schema_migrations (
+		version bigint PRIMARY KEY CHECK (version > 0),
+		name text NOT NULL UNIQUE CHECK (name ~ '^[0-9]{4}_[a-z0-9_]+\.sql$'),
+		checksum text NOT NULL,
+		min_compatible_version bigint NOT NULL DEFAULT 0 CHECK (min_compatible_version >= 0 AND min_compatible_version <= version),
+		state text NOT NULL DEFAULT 'applied' CHECK (state IN ('applying', 'applied')),
+		target_oid oid,
+		applied_at timestamptz NOT NULL DEFAULT now()
+	)`
+	writeSQL := func(pkg, name, statement string) {
+		t.Helper()
+		writePackageFixture(t, root, archmap.ActiveSchemaPath+"/"+pkg+"/"+name+".go",
+			"package "+pkg+"\nimport (\"context\"; \"database/sql\")\nfunc "+name+"(ctx context.Context, tx *sql.Tx) {\n"+
+				"const statement = "+strconv.Quote(statement)+"\ntx.ExecContext(ctx, statement)\n}\n")
+	}
+	writeSQL("migrate", "bootstrap", ledger)
+	writeSQL("migrate", "modified", strings.Replace(ledger, "version > 0", "version >= 0", 1))
+	writeSQL("migrate", "other", "CREATE TABLE other(id bigint)")
+	writeSQL("migrate", "extra", ledger+"; DROP TABLE file_objects")
+	writeSQL("migrate", "alter", "ALTER TABLE schema_migrations ADD COLUMN bad text")
+	writePackageFixture(t, root, archmap.ActiveSchemaPath+"/migrate/discard.go", `package migrate
+import ("database/sql"; "database/sql/driver")
+func discard(c *sql.Conn) {
+ c.Raw(func(any)error{return driver.ErrBadConn})
+ c.Raw(func(conn any)error{println(conn);return driver.ErrBadConn})
+ c.Raw(func(any)error{return nil})
+}
+`)
+	for _, name := range []string{"identity", "sample"} {
+		writeSQL(name, "updateLedger", "UPDATE schema_migrations SET state = 'applied'")
+		writeSQL(name, "deleteFiles", "DELETE FROM file_objects")
+	}
+	registry := indexSQLRegistry(archmap.SQLInventory{
+		Ledger: archmap.SQLTable{Name: "schema_migrations", Owner: "platform"},
+		Tables: []archmap.SQLTable{{Name: "file_objects", Owner: "platform"}},
+	})
+	err = checkPackageWrites(t.Context(), root, managed, registry)
+	if err == nil || strings.Contains(err.Error(), "bootstrap.go:") {
+		t.Fatalf("expected only the exact ledger DDL to pass, got %v", err)
+	}
+	if strings.Count(err.Error(), "Raw: opaque SQL execution path") != 2 {
+		t.Errorf("only an unconditional ErrBadConn may pass: %v", err)
+	}
+	for _, name := range []string{"modified", "other", "extra", "alter"} {
+		if !strings.Contains(err.Error(), "migrate/"+name+".go:") {
+			t.Errorf("missing DDL rejection for %s: %v", name, err)
+		}
+	}
+	for _, name := range []string{"identity", "sample"} {
+		if strings.Count(err.Error(), schemaImport+"/"+name+" cannot execute SQL directly") != 2 {
+			t.Errorf("expected both platform writes rejected in %s: %v", name, err)
 		}
 	}
 }

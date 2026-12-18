@@ -7,15 +7,26 @@ import (
 	"github.com/google/wire"
 
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
-	"github.com/AsterLabsHQ/aster-server/internal/biz"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
+	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
+	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 )
 
 func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	panic(wire.Build(
-		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry"),
+		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry", "Lifecycle", "Startup"),
 		data.NewHTTPResources,
-		server.InsightsSet, biz.ProviderSet, data.ProviderSet,
+		server.InsightsSet, data.ProviderSet,
+		membership.LookupSet, insightsproviders.ProviderSet,
+	))
+}
+
+func wireWorker(runtime *process.Runtime) (*kratos.App, func(), error) {
+	panic(wire.Build(
+		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry", "Lifecycle", "Startup"),
+		data.NewHTTPResources, wire.FieldsOf(new(*data.Resources), "Tx"), data.NewHealthCheck,
+		worker.ServerSet, wire.Value(worker.Workload{}),
 	))
 }

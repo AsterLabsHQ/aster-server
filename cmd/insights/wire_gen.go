@@ -8,8 +8,9 @@ package main
 
 import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/metrics"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/schedule"
@@ -18,29 +19,27 @@ import (
 	search2 "github.com/AsterLabsHQ/aster-server/internal/data/search"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
+	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 	"github.com/go-kratos/kratos/v3"
 )
 
 // Injectors from wire.go:
 
 func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
+	context := runtime.Startup
 	config := runtime.Config
 	provider := runtime.Telemetry
-	resources, cleanup, err := data.NewHTTPResources(config, provider)
+	resources, cleanup, err := data.NewHTTPResources(context, config, provider)
 	if err != nil {
 		return nil, nil, err
 	}
 	txManager := resources.Tx
 	v := data.NewHealthCheck(txManager)
-	creationUsecase := workitem.NewCreationUsecase()
-	service := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(service)
-	projectMemberWorkItemCleanup := data.NewProjectMemberCleanup(hooks)
-	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
+	service := membership.NewLookupService(txManager)
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
 	viewsService := views.NewService(txManager)
-	service2 := data.NewViewsRepo(txManager, hooks)
+	service2 := insights.NewViewsRepo(txManager)
 	scheduleService := schedule.NewService(txManager)
 	searchService := search.NewService(txManager)
 	service3 := search2.NewService(txManager)
@@ -48,7 +47,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	metricsService := metrics.NewService(txManager)
 	serverConfig := server.Config{
 		HealthCheck:        v,
-		TenantLookup:       identityService,
+		TenantLookup:       service,
 		MemberTokenIsHuman: v2,
 		Views:              viewsService,
 		ViewsWrite:         service2,
@@ -64,13 +63,14 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	httpServer, cleanup3, err := server.NewBackendHTTPServer(config, serverConfig, logger, discoveryDiscovery)
+	backendHTTPServer, cleanup3, err := server.NewBackendHTTPServer(config, serverConfig, logger, discoveryDiscovery)
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
-	app, cleanup4, err := server.NewBackendApp(config, httpServer, serverConfig, logger, discoveryDiscovery)
+	state := runtime.Lifecycle
+	app, cleanup4, err := server.NewBackendApp(context, config, backendHTTPServer, serverConfig, logger, discoveryDiscovery, state)
 	if err != nil {
 		cleanup3()
 		cleanup2()
@@ -84,3 +84,30 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 	}, nil
 }
+
+func wireWorker(runtime *process.Runtime) (*kratos.App, func(), error) {
+	config := runtime.Config
+	logger := runtime.Logger
+	state := runtime.Lifecycle
+	provider := runtime.Telemetry
+	workload := _wireWorkloadValue
+	workerServer, err := worker.NewServer(config, state, provider, workload)
+	if err != nil {
+		return nil, nil, err
+	}
+	context := runtime.Startup
+	resources, cleanup, err := data.NewHTTPResources(context, config, provider)
+	if err != nil {
+		return nil, nil, err
+	}
+	txManager := resources.Tx
+	v := data.NewHealthCheck(txManager)
+	app := worker.NewApp(config, logger, workerServer, v)
+	return app, func() {
+		cleanup()
+	}, nil
+}
+
+var (
+	_wireWorkloadValue = worker.Workload{}
+)

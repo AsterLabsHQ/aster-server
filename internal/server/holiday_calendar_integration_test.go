@@ -33,6 +33,7 @@ import (
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
 
@@ -89,7 +90,7 @@ func TestHolidayCalendarMigrationAndHTTPOnPostgres(t *testing.T) {
 	}
 
 	identity := newIdentityTestService(db)
-	planningSvc := providers.NewPlanningService(platformdb.NewTxManager(db), identity.RequirePlatformAdminSessionTx)
+	planningSvc := datafixture.NewPlanningService(platformdb.NewTxManager(db), identity.RequirePlatformAdminSessionTx)
 
 	tenant, err := identity.CreateTenant(ctx, identitydata.CreateTenantInput{
 		Slug: "holiday-http", Name: "节假日验证组织", OwnerLogin: "holiday-admin", OwnerName: "租户管理员",
@@ -334,7 +335,7 @@ func TestRecordPlanScheduleUsesRegionalHolidaysWithoutAutoRescheduleOnPostgres(t
 	}
 
 	identity := newIdentityTestService(db)
-	planningSvc := providers.NewPlanningService(platformdb.NewTxManager(db), nil)
+	planningSvc := datafixture.NewPlanningService(platformdb.NewTxManager(db), nil)
 
 	tenant, err := identity.CreateTenant(ctx, identitydata.CreateTenantInput{
 		Slug: "holiday-schedule", Name: "节假日排期组织", OwnerLogin: "schedule-admin", OwnerName: "排期管理员",

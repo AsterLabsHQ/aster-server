@@ -1984,10 +1984,6 @@ sql_reads:
   internal/data/outbox:
     service: per_service_infra
     tables_by_service:
-      automation:
-        - automation_rule_progress
-        - automation_rule_revisions
-        - automation_rules
       project:
         - space_event_outbox
   internal/data/planning:
@@ -2034,8 +2030,6 @@ sql_reads:
   internal/data/query/backlog:
     service: backlog
     tables_by_service:
-      asset:
-        - file_uploads
       automation:
         - automation_collection_batches
         - automation_deadline_occurrences
@@ -2047,33 +2041,43 @@ sql_reads:
         - automation_rule_revisions
         - automation_rules
         - automation_runs
-      notification:
-        - notification_channel_deliveries
       openplatform:
         - application_installations
         - application_project_grants
-        - event_webhook_deliveries
       per_service_infra:
         - audit_events
         - background_job_leases
         - event_relay_queue
-        - job_delivery_scopes
-      planning:
-        - cross_project_node_start_jobs
       project:
         - entity_types
         - field_defs
         - project_record_flows
-        - project_workflow_upgrade_jobs
         - projects
         - spaces
+      workitem:
+        - record_node_attempts
+        - records
+  internal/data/query/backlog/queues:
+    service: backlog
+    tables_by_service:
+      asset:
+        - file_uploads
+      notification:
+        - notification_channel_deliveries
+      openplatform:
+        - event_webhook_deliveries
+      per_service_infra:
+        - background_job_leases
+        - job_delivery_scopes
+      planning:
+        - cross_project_node_start_jobs
+      project:
+        - project_workflow_upgrade_jobs
         - work_item_type_reuses
       workitem:
         - cross_space_sync_jobs
         - record_import_sessions
-        - record_node_attempts
         - record_node_intents
-        - records
   internal/data/query/metrics:
     service: insights
     tables_by_service:
@@ -2408,16 +2412,6 @@ binary_dependencies:
       - internal/data/files
       - internal/data/filestore
       - internal/data/media
-    automation:
-      - internal/data/automation
-    insights:
-      - internal/data/query/metrics
-      - internal/data/query/panorama
-      - internal/data/query/schedule
-      - internal/data/query/search
-      - internal/data/query/views
-      - internal/data/search
-      - internal/data/views
     notification:
       - internal/data/notification
     openplatform:
@@ -2428,13 +2422,7 @@ binary_dependencies:
     project:
       - internal/data/definition
     workitem:
-      - internal/data/crossspace
-      - internal/data/crossspace/snapshot
       - internal/data/importexport
-      - internal/data/importsession
-      - internal/data/nodecomplete
-      - internal/data/query/workitem
-      - internal/data/review
       - internal/data/workitem
   cmd/insights:
     agent:
@@ -2443,27 +2431,18 @@ binary_dependencies:
       - internal/data/files
       - internal/data/filestore
       - internal/data/media
-    automation:
-      - internal/data/automation
     identity:
       - internal/data/identity
     notification:
       - internal/data/notification
     openplatform:
-      - internal/data/openplatform
       - internal/data/webhook
     planning:
       - internal/data/planning
     project:
       - internal/data/definition
     workitem:
-      - internal/data/crossspace
-      - internal/data/crossspace/snapshot
       - internal/data/importexport
-      - internal/data/importsession
-      - internal/data/nodecomplete
-      - internal/data/query/workitem
-      - internal/data/review
       - internal/data/workitem
   cmd/planning:
     agent:
@@ -2477,17 +2456,11 @@ binary_dependencies:
     identity:
       - internal/data/identity
     insights:
-      - internal/data/query/metrics
-      - internal/data/query/panorama
-      - internal/data/query/schedule
-      - internal/data/query/search
       - internal/data/query/views
       - internal/data/search
-      - internal/data/views
     notification:
       - internal/data/notification
     openplatform:
-      - internal/data/openplatform
       - internal/data/webhook
     project:
       - internal/data/definition
@@ -2495,9 +2468,6 @@ binary_dependencies:
       - internal/data/crossspace
       - internal/data/crossspace/snapshot
       - internal/data/importexport
-      - internal/data/importsession
-      - internal/data/nodecomplete
-      - internal/data/query/workitem
       - internal/data/review
       - internal/data/workitem
   cmd/project:
@@ -2514,15 +2484,12 @@ binary_dependencies:
     insights:
       - internal/data/query/metrics
       - internal/data/query/panorama
-      - internal/data/query/schedule
-      - internal/data/query/search
       - internal/data/query/views
       - internal/data/search
       - internal/data/views
     notification:
       - internal/data/notification
     openplatform:
-      - internal/data/openplatform
       - internal/data/webhook
     planning:
       - internal/data/planning
@@ -2530,8 +2497,6 @@ binary_dependencies:
       - internal/data/crossspace
       - internal/data/crossspace/snapshot
       - internal/data/importexport
-      - internal/data/importsession
-      - internal/data/nodecomplete
       - internal/data/query/workitem
       - internal/data/review
       - internal/data/workitem
@@ -2547,17 +2512,11 @@ binary_dependencies:
     identity:
       - internal/data/identity
     insights:
-      - internal/data/query/metrics
-      - internal/data/query/panorama
-      - internal/data/query/schedule
-      - internal/data/query/search
       - internal/data/query/views
       - internal/data/search
-      - internal/data/views
     notification:
       - internal/data/notification
     openplatform:
-      - internal/data/openplatform
       - internal/data/webhook
     planning:
       - internal/data/planning
@@ -2571,18 +2530,15 @@ transaction_collaborators:
     - function: NewAutomationRepo
       owner: automation
       collaborators: [insights, notification, project, workitem]
-    - function: NewAutomationService
-      owner: automation
-      collaborators: [insights, notification, project, workitem]
     - function: NewIdentityRepo
       owner: identity
       collaborators: [project]
     - function: NewViewsRepo
       owner: insights
-      collaborators: [identity, notification, planning, project, workitem]
+      collaborators: [identity, planning, project, workitem]
     - function: NewViewsService
       owner: insights
-      collaborators: [identity, notification, project, workitem]
+      collaborators: [identity, project, workitem]
     - function: NewChannelConfig
       owner: notification
       collaborators: [identity]
@@ -2595,16 +2551,16 @@ transaction_collaborators:
     - function: NewNotificationService
       owner: notification
       collaborators: [automation, identity, insights, project, workitem]
+    - function: CalendarAuthorization
+      owner: planning
+      collaborators: [identity]
     - function: NewPlanningRepo
       owner: planning
-      collaborators: [automation, identity, notification, workitem]
+      collaborators: [automation, notification, workitem]
     - function: NewPlanningService
       owner: planning
       collaborators: [automation, notification, workitem]
     - function: newEmbeddedPlanningService
-      owner: planning
-      collaborators: [automation, notification, workitem]
-    - function: newPlanningService
       owner: planning
       collaborators: [automation, notification, workitem]
     - function: NewDefinitionRepo
@@ -2616,9 +2572,6 @@ transaction_collaborators:
     - function: NewProjectMemberCleanup
       owner: project
       collaborators: [notification, workitem]
-    - function: newDefinitionService
-      owner: project
-      collaborators: [insights, notification, planning, workitem]
     - function: wire.Bind(new(internal/data/definition.SpacePermissionGroupMutations), new(*internal/data/identity.Service))
       owner: project
       collaborators: [identity]
@@ -2627,10 +2580,7 @@ transaction_collaborators:
       collaborators: [automation, insights, notification, planning, project]
     - function: NewCrossSpaceService
       owner: workitem
-      collaborators: [automation, insights, notification, planning, project]
-    - function: NewImportExportService
-      owner: workitem
-      collaborators: [notification, planning]
+      collaborators: [project]
     - function: NewImportRepo
       owner: workitem
       collaborators: [notification, planning]
@@ -2646,18 +2596,10 @@ transaction_collaborators:
     - function: WorkItemWriter
       owner: workitem
       collaborators: [automation, planning]
-    - function: composeWorkItemService
-      owner: workitem
-      collaborators: [automation, insights, notification, planning, project]
-    - function: newWorkItemPipelineService
-      owner: workitem
-      collaborators: [automation, insights, notification, planning, project]
     - function: workItemRecordWrites
       owner: workitem
       collaborators: [automation, planning]
   composition:
-    - function: NewDeliveryQueues
-      services: [notification, openplatform]
     - function: authorizeAutomationMetricDigest
       services: [insights, notification]
     - function: definitionProjectMemberCleanup.InvalidateMemberNodeVotes

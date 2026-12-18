@@ -11,11 +11,20 @@ import (
 	eventbusbiz "github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	identityproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
+	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
+	planningproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
 	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
 	"github.com/AsterLabsHQ/aster-server/internal/data/files"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/kafkaevents"
+	"github.com/AsterLabsHQ/aster-server/internal/data/nodecomplete"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/data/search"
 	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
@@ -28,45 +37,49 @@ func wireResources(cfg conf.DatabaseConfig) (*data.Resources, func(), error) {
 }
 
 func wireFileClient(ctx context.Context, cfg conf.Config) (files.Client, error) {
-	panic(wire.Build(data.FileSet))
+	panic(wire.Build(FileSet))
 }
 
 func wireMediaQueues(cfg conf.Config, resources *data.Resources, client files.Client) ([]jobrunner.Queue, error) {
-	panic(wire.Build(data.MediaSet))
+	panic(wire.Build(MediaSet))
 }
 
 func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) worker.WorkflowRunner {
-	panic(wire.Build(worker.ProviderSet, biz.ProviderSet, data.ProviderSet))
+	panic(wire.Build(
+		worker.ProviderSet, biz.ProviderSet, data.ProviderSet, scheduling.NoCalendarAuthorization,
+		membership.ProviderSet, pipeline.ProviderSet, scheduling.ProviderSet,
+		identityproviders.ProviderSet, projectproviders.ProviderSet, workitemproviders.ProviderSet, nodecomplete.ProviderSet,
+	))
 }
 
 func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.Store) *automation.Service {
-	panic(wire.Build(biz.ProviderSet, data.ProviderSet))
+	panic(wire.Build(biz.ProviderSet, data.ProviderSet, pipeline.ProviderSet, projectproviders.ProviderSet))
 }
 
 func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue, error) {
-	panic(wire.Build(data.DeliverySet))
+	panic(wire.Build(data.ProviderSet, identityproviders.DeliverySet, projectproviders.DeliverySet, NewDeliveryQueues))
 }
 
 func wireEventPublisher(ctx context.Context, cfg kafkaevents.Config) (eventbusbiz.Publisher, func(), error) {
-	panic(wire.Build(data.BrokerSet))
+	panic(wire.Build(kafkaevents.ProviderSet))
 }
 
 func wireEventConsumer(ctx context.Context, cfg kafkaevents.Config, projector kafkaevents.Projector) (*kafkaevents.Consumer, func(), error) {
-	panic(wire.Build(data.BrokerSet))
+	panic(wire.Build(kafkaevents.ProviderSet))
 }
 
-func wireSchema(resources *data.Resources) *data.SchemaCommands {
-	panic(wire.Build(data.SchemaSet))
+func wireSchema(resources *data.Resources) *SchemaCommands {
+	panic(wire.Build(SchemaSet))
 }
 
 func wireIdentity(resources *data.Resources) *identity.Service {
-	panic(wire.Build(biz.ProviderSet, data.ProviderSet))
+	panic(wire.Build(data.ProviderSet, membership.LookupSet))
 }
 
 func wireHolidayImporter(resources *data.Resources) *planning.HolidayCalendarService {
-	panic(wire.Build(data.ProviderSet))
+	panic(wire.Build(data.ProviderSet, planningproviders.ProviderSet))
 }
 
 func wireSearch(resources *data.Resources) *search.Service {
-	panic(wire.Build(data.ProviderSet))
+	panic(wire.Build(data.ProviderSet, insightsproviders.ProviderSet))
 }

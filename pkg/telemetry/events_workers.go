@@ -28,32 +28,29 @@ type QueueBacklog struct {
 	OldestAgeSeconds float64
 }
 
-// EventBacklogSnapshot carries low-cardinality aggregate backlog counts for
-// event_outbox and event_relay_queue.
+// EventBacklogSnapshot describes unpublished relay events and paused inbox work.
 type EventBacklogSnapshot struct {
-	Outbox QueueBacklog
-	Relay  QueueBacklog
+	Relay QueueBacklog
+	// InboxQuarantine counts only current v2 pauses. Historical v1 failures never pause consumption.
+	InboxQuarantine QueueBacklog
 }
 
-// EventBacklogProbe reads aggregate event_outbox and event_relay_queue backlog
-// snapshots. Callers register a read-only SQL callback from the composition root
-// so pkg/telemetry stays decoupled from business tables.
+// EventBacklogProbe reads a single database's event backlog without claiming work.
 type EventBacklogProbe func(ctx context.Context) (EventBacklogSnapshot, error)
 
-// RegisterEventBacklogObserver registers periodic observable gauges for
-// event_outbox and event_relay_queue backlog count and oldest event age.
-func RegisterEventBacklogObserver(mp metric.MeterProvider, probe EventBacklogProbe) (metric.Registration, error) {
+// RegisterEventBacklogObserver reports relay and inbox backlog using the provider's database label.
+func (p *Provider) RegisterEventBacklogObserver(probe EventBacklogProbe) (metric.Registration, error) {
+	if !p.MetricsEnabled() {
+		return nil, nil
+	}
 	if probe == nil {
 		return nil, errors.New("telemetry: nil EventBacklogProbe")
 	}
-	if mp == nil {
-		mp = otel.GetMeterProvider()
-	}
-	meter := mp.Meter(eventInstrumentationScope)
+	meter := p.MeterProvider().Meter(eventInstrumentationScope)
 
 	countGauge, err := meter.Int64ObservableGauge(
 		"ones.event.backlog.count",
-		metric.WithDescription("Number of pending unprocessed events in outbox and relay queues."),
+		metric.WithDescription("Unpublished relay events or paused inbox entries."),
 		metric.WithUnit("{event}"),
 	)
 	if err != nil {
@@ -61,17 +58,17 @@ func RegisterEventBacklogObserver(mp metric.MeterProvider, probe EventBacklogPro
 	}
 	ageGauge, err := meter.Float64ObservableGauge(
 		"ones.event.backlog.oldest_age_seconds",
-		metric.WithDescription("Age in seconds of the oldest unprocessed event in outbox and relay queues."),
+		metric.WithDescription("Age of the oldest unpublished relay event or inbox pause."),
 		metric.WithUnit("s"),
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	outboxOpt := metric.WithAttributes(SanitizeMetricAttributes(attribute.String(AttrQueue, "outbox"))...)
-	relayOpt := metric.WithAttributes(SanitizeMetricAttributes(attribute.String(AttrQueue, "relay"))...)
+	relayOpt := metric.WithAttributes(p.backlogDatabase, attribute.String(AttrQueue, "relay"))
+	inboxOpt := metric.WithAttributes(p.backlogDatabase, attribute.String(AttrQueue, "inbox_quarantine"))
 
-	return meter.RegisterCallback(
+	reg, err := meter.RegisterCallback(
 		func(ctx context.Context, observer metric.Observer) error {
 			probeCtx, cancel := context.WithTimeout(ctx, backlogProbeTimeout)
 			defer cancel()
@@ -80,14 +77,18 @@ func RegisterEventBacklogObserver(mp metric.MeterProvider, probe EventBacklogPro
 				// Avoid failing the entire OTel metric scrape on transient DB errors.
 				return nil
 			}
-			observer.ObserveInt64(countGauge, maxInt64(0, snapshot.Outbox.Count), outboxOpt)
-			observer.ObserveFloat64(ageGauge, maxFloat64(0, snapshot.Outbox.OldestAgeSeconds), outboxOpt)
-			observer.ObserveInt64(countGauge, maxInt64(0, snapshot.Relay.Count), relayOpt)
-			observer.ObserveFloat64(ageGauge, maxFloat64(0, snapshot.Relay.OldestAgeSeconds), relayOpt)
+			observer.ObserveInt64(countGauge, max(0, snapshot.Relay.Count), relayOpt)
+			observer.ObserveFloat64(ageGauge, max(0, snapshot.Relay.OldestAgeSeconds), relayOpt)
+			observer.ObserveInt64(countGauge, max(0, snapshot.InboxQuarantine.Count), inboxOpt)
+			observer.ObserveFloat64(ageGauge, max(0, snapshot.InboxQuarantine.OldestAgeSeconds), inboxOpt)
 			return nil
 		},
 		countGauge, ageGauge,
 	)
+	if err == nil && reg != nil {
+		p.trackRegistration(reg)
+	}
+	return reg, err
 }
 
 // WorkerInstruments records low-cardinality worker metrics and spans.
@@ -235,7 +236,10 @@ func RecordWorkerRetry(ctx context.Context, workerName, reason string) {
 
 // RecordWorkerRunnable records a bounded eligibility observation from a real poll.
 func RecordWorkerRunnable(ctx context.Context, queue string, found bool) {
-	if !observedWorkerQueue(queue) {
+	switch queue {
+	case "automation_event", "automation_deadline", "automation_recurring_deadline",
+		"automation_dwell", "automation_collection", "automation_metric_digest":
+	default:
 		return
 	}
 	if runnable := defaultWorkerInstruments().runnable; runnable != nil {
@@ -245,18 +249,4 @@ func RecordWorkerRunnable(ctx context.Context, queue string, found bool) {
 		}
 		runnable.Record(ctx, value, metric.WithAttributes(attribute.String(AttrQueue, queue)))
 	}
-}
-
-func maxInt64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
-}
-
-func maxFloat64(a, b float64) float64 {
-	if a > b {
-		return a
-	}
-	return b
 }

@@ -78,6 +78,20 @@ func TestEventKeyEscapesLegacyScopeIdentity(t *testing.T) {
 	}
 }
 
+func TestRelayPublishesStandaloneScope(t *testing.T) {
+	event := eventbusbiz.Event{EventID: "event-1", TenantID: "tenant", ScopeKind: "sample", ScopeID: "item-1",
+		Type: "sample.created", SchemaVersion: 1, Sequence: 1, OccurredAt: time.Unix(1, 0)}
+	queue := &relayTestQueue{lease: &eventbusbiz.Lease{Event: event, Token: "first", Attempt: 1}}
+	var received eventbusbiz.Event
+	worked, err := relayNext(t.Context(), queue, relayTestPublisher(func(_ context.Context, got eventbusbiz.Event) error {
+		received = got
+		return nil
+	}))
+	if err != nil || !worked || received != event || queue.completed != 1 || queue.blocked != 0 {
+		t.Fatalf("standalone relay: worked=%t err=%v event=%+v queue=%+v", worked, err, received, queue)
+	}
+}
+
 func TestRelayRetriesBrokerFailureAndUncertainSettlement(t *testing.T) {
 	event := eventbusbiz.Event{EventID: "event-1", TenantID: "tenant", ScopeKind: eventbusbiz.ProjectScope, ScopeID: "project",
 		Type: "work_item.created", SchemaVersion: 1, Sequence: 1, OccurredAt: time.Now().UTC().Truncate(time.Microsecond)}

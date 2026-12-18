@@ -6,7 +6,10 @@ import (
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	reviewbiz "github.com/AsterLabsHQ/aster-server/internal/biz/review"
 
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
+	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
 	"github.com/AsterLabsHQ/aster-server/internal/data/crossspace"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -24,6 +27,7 @@ import (
 	searchdata "github.com/AsterLabsHQ/aster-server/internal/data/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/views"
 	"github.com/AsterLabsHQ/aster-server/internal/data/workitem"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 )
 
 type World struct {
@@ -54,26 +58,26 @@ func (w *World) DB() *sql.DB { return w.db }
 
 func New(conn *sql.DB, workItemOptions ...workitem.Option) *World {
 	tx := platformdb.NewTxManager(conn)
-	crossSpace := providers.NewCrossSpaceService(conn)
+	crossSpace := datafixture.NewCrossSpaceService(conn)
 	hooks := crossSpace.Hooks()
-	identities := providers.NewIdentityRepo(tx, providers.NewProjectMemberCleanup(hooks))
-	workItems := providers.NewWorkItemService(tx, hooks, workItemOptions...)
-	planningService := providers.NewPlanningService(tx, nil)
+	identities := membership.NewIdentityRepo(tx, membership.NewDeactivationCleanup())
+	workItems := datafixture.NewWorkItemService(tx, hooks, workItemOptions...)
+	planningService := datafixture.NewPlanningService(tx, nil)
 	return &World{
 		db:            conn,
-		Automation:    providers.NewAutomationService(conn),
+		Automation:    datafixture.NewAutomationService(conn),
 		CrossSpace:    crossSpace,
-		Definition:    providers.NewDefinitionService(tx, identities, hooks),
+		Definition:    datafixture.NewDefinitionService(tx, identities, hooks),
 		Identity:      identities,
-		ImportExport:  providers.NewImportExportService(tx, workItems, hooks),
-		Notifications: providers.NewNotificationService(tx, notification.ChannelConfig{}, nil, workItems.Pipeline()),
+		ImportExport:  datafixture.NewImportExportService(tx, workItems, hooks),
+		Notifications: projectproviders.NewNotificationService(tx, notification.ChannelConfig{}, nil, workItems.Pipeline()),
 		OpenPlatform:  openplatform.NewService(tx),
 		WorkItems:     workItems,
 		Planning:      planningService,
 		PlanSchedule:  planningbiz.NewUsecase(planningService),
 		Nodes:         workitem.NewNativeNodeFixture(workItems),
-		Reviews:       reviewbiz.NewUsecase(providers.NewReviewRepo(tx, workItems)),
-		Views:         providers.NewViewsService(tx, planning.LoadRegionalHolidayLookupTx, hooks),
+		Reviews:       reviewbiz.NewUsecase(workitemproviders.NewReviewRepo(tx, workItems)),
+		Views:         insightsproviders.NewViewsService(tx, planning.LoadRegionalHolidayLookupTx),
 		ViewsRead:     queryviews.NewService(tx),
 		Panorama:      querypanorama.NewService(tx),
 		Metrics:       querymetrics.NewService(tx),

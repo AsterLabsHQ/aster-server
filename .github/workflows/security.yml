@@ -1,8 +1,8 @@
 name: Security & Supply Chain
 
 on:
+  # Any base branch, so stacked pull requests get checks too.
   pull_request:
-    branches: [master]
   push:
     branches: [master]
   schedule:

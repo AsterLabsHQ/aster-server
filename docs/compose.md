@@ -1,5 +1,7 @@
 # 完整后端一键启动
 
+> **B2 和 B1b 修改了 `0001_baseline.sql`。** 已有本地数据库需要重建。确认项目名和 Docker 上下文无误、所有本地数据均可丢弃后，先执行 `docker compose down -v`，再按下方命令启动并重新设置管理员口令。该命令会删除本项目的全部命名卷，包括数据库、对象和凭据。基线校验和不同会触发 `RuntimeSchemaBehind`，重复执行迁移或切换账号都无法升级旧库。
+
 只需本仓的完整源码。在 `aster-server` 根目录执行以下命令。使用支持健康和一次性任务依赖的 Docker Compose v2 与 BuildKit，首次构建需要访问镜像仓库、Go 模块代理和 GitHub codeload。两个网关按[锁定版本](../deploy/docker/gateway.lock)下载公开模块并验证归档和路由摘要，详见[更新与回滚](services.md#网关版本更新)。不需要相邻检出或私仓凭据。构建器会并行编译多个 Go 入口，请预留充足的内存和磁盘空间。确保回环端口 18080、18081、19000 空闲，内网段 `172.28.145.0/24` 可用。精简发现环境也使用两个网关端口，切换前先停机。无需本机 Go、预制镜像、手配 IP、创建环境文件或预先执行初始化脚本。
 
 ```bash
@@ -46,7 +48,29 @@ curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
 
 命名卷分别保存数据库、注册信息、对象、事件、随机密钥与内部证书。重复运行启动命令可重试失败的初始化，`docker compose down` 保留卷。只在明确丢弃整套本机数据时使用 `down -v`。不要单独重置密钥卷、改变已初始化的网段或把凭据交给不受信任的容器。服务镜像以非 root 用户读取对应的只读凭据。开发证书有效期 14 天。到期后先执行 `docker compose down`，再运行启动命令，让初始化任务更换内部证书并让服务重新加载。原账号、口令与业务数据均保留。
 
-从旧版 `aster-infra/compose.all.yaml` 迁移时，在旧目录执行 `docker compose -f compose.all.yaml down`，再到本仓执行开头的启动命令。新旧入口使用同一个 `aster-all` 项目和同一组 15 个卷，保留原账号和密码，无需再次设密。曾用 `-p` 或 `COMPOSE_PROJECT_NAME` 指定项目名时，两边都沿用该值。使用相同的容器引擎和上下文，用 `docker compose config --format json | jq -r '.name, .volumes[].name'` 核对项目名和卷名，与 `docker volume ls` 中的已有卷对照，禁止混用其他项目的卷。不要把旧项目的 `.env`、覆盖文件或 `COMPOSE_FILE` 带到本仓。原运维仓的独立 PostgreSQL 和精简发现项目仍由各自入口管理。
+使用过旧版 `aster-infra/compose.all.yaml` 的开发环境也需要重建。先在旧目录核对项目名，确认数据可丢弃后执行 `docker compose -f compose.all.yaml down -v`。不要把旧项目的 `.env`、覆盖文件或 `COMPOSE_FILE` 带到本仓。
+
+## 数据库账号与回滚
+
+五个领域服务共用 PostgreSQL 的 `ones` 数据库和 `public` schema。每个服务只读挂载自己的 `<服务名>_db` 卷，从 `/secrets/db/env` 读取 `ONES_DATABASE_URL`，账号为 `aster_<服务名>_runtime`。网关不挂载数据库凭据。独立的 `ones` 工作进程和单体模式 `ones serve` 继续使用 `database` 卷中的共享运行账号 `aster_runtime`（新增对象默认无权）。
+
+首次启动时，`credentials` 在 `state` 卷中为五个账号分别生成并保存随机口令，后续启动复用。`migrate` 安装[按服务生成的授权清单](arch/architecture-guard.md)，`provision` 创建缺少的账号并逐个重新授权。在基线相同的数据库上更新授权时，重新构建并运行这两个任务即可。已创建的账号不会自动更改口令。
+
+保卷升级前先部署兼容读端。账本从 #111 单行基线升级后仅允许向前修正。授权按角色分别提交，失败可重跑。若并发索引留下 `applying` 行，按[迁移恢复说明](arch/architecture-guard.md#非事务索引与恢复)核实并处理，再继续发布。
+
+如果需要临时回滚到单账号，先确认 `provision` 已正常退出。在本地保存以下内容为 `single-role.yaml`，只覆盖这五个进程的数据库挂载。
+
+```yaml
+services:
+  identity: &shared
+    volumes: [database:/secrets/db:ro]
+  project: *shared
+  workitem: *shared
+  planning: *shared
+  insights: *shared
+```
+
+执行 `docker compose -f compose.yaml -f single-role.yaml up -d`，再检查 `docker compose ps -a`。这会取消五个进程之间的表级隔离，保留原服务账号、凭据和数据。修复授权后执行 `docker compose -f compose.yaml up -d --build` 恢复隔离。
 
 ## 可选媒体
 

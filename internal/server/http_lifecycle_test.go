@@ -44,7 +44,7 @@ func TestGracefulStopTimeoutBounds(t *testing.T) {
 		{5 * time.Second, 15 * time.Second},
 		{10 * time.Second, 15 * time.Second},
 		{12 * time.Second, 17 * time.Second},
-		{30 * time.Second, 20 * time.Second},
+		{30 * time.Second, 35 * time.Second},
 	}
 	for _, tc := range cases {
 		if got := GracefulStopTimeout(tc.in); got != tc.want {

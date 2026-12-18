@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -19,11 +18,11 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
 	"github.com/AsterLabsHQ/aster-server/internal/data/agent"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	platformschema "github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
 
@@ -130,7 +129,7 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 			_, err = db.ExecContext(cleanup, "DROP ROLE "+roleSQL)
 			must(t, err)
 		})
-		grantRuntimeFixtureAccess(t, db, schema, roleSQL)
+		grantRuntimeFixtureAccess(t, db, role)
 		config := pgfixture.ConnectionConfig(t, db)
 		config.RuntimeParams["search_path"] = pgx.Identifier{schema}.Sanitize()
 		config.RuntimeParams["role"] = role
@@ -263,47 +262,18 @@ func TestRuntimeSchemaReadinessOnPostgres(t *testing.T) {
 	})
 }
 
-// Grants the effective role for the readiness test. Deployment exercises the
-// psql provision script separately, while this fixture isolates readiness.
-func grantRuntimeFixtureAccess(t *testing.T, db *sql.DB, schema, roleSQL string) {
+func grantRuntimeFixtureAccess(t *testing.T, db *sql.DB, role string) {
 	t.Helper()
 	ctx := t.Context()
-	schemaSQL := pgx.Identifier{schema}.Sanitize()
-	for _, grantee := range []string{"USAGE ON SCHEMA " + schemaSQL,
-		"USAGE ON ALL SEQUENCES IN SCHEMA " + schemaSQL, "EXECUTE ON ALL ROUTINES IN SCHEMA " + schemaSQL} {
-		_, err := db.ExecContext(ctx, "GRANT "+grantee+" TO "+roleSQL)
-		must(t, err)
-	}
-	rows, err := db.QueryContext(ctx, `SELECT c.relname::text, c.relkind::text, p.relation_name IS NOT NULL, COALESCE(p.update_column::text,'')
-		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		LEFT JOIN runtime_table_write_policy p ON p.relation_name = c.relname
-		WHERE n.nspname = current_schema() AND c.relkind IN ('r','p','v','m') AND c.relname <> 'schema_migrations'`)
+	tx, err := db.BeginTx(ctx, nil)
 	must(t, err)
-	defer rows.Close()
-	grants := make(map[string][]string)
-	for rows.Next() {
-		var relation, kind, updateColumn string
-		var appendOnly bool
-		must(t, rows.Scan(&relation, &kind, &appendOnly, &updateColumn))
-		permissions := "SELECT"
-		if kind == "r" || kind == "p" {
-			permissions += ", INSERT"
-			if !appendOnly {
-				permissions += ", UPDATE, DELETE"
-			}
-		}
-		relationSQL := pgx.Identifier{schema, relation}.Sanitize()
-		grants[permissions] = append(grants[permissions], relationSQL)
-		if updateColumn != "" {
-			columnGrant := "UPDATE(" + pgx.Identifier{updateColumn}.Sanitize() + ")"
-			grants[columnGrant] = append(grants[columnGrant], relationSQL)
-		}
-	}
-	must(t, rows.Err())
-	for privileges, relations := range grants {
-		_, err := db.ExecContext(ctx, "GRANT "+privileges+" ON "+strings.Join(relations, ", ")+" TO "+roleSQL)
-		must(t, err)
-	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `SELECT set_config('ones.provision_app_schema', current_schema(), true),
+ set_config('ones.provision_runtime_role', $1, true)`, role)
+	must(t, err)
+	_, err = tx.ExecContext(ctx, "SET LOCAL search_path = pg_catalog;"+runtimeProvisionBlock(t))
+	must(t, err)
+	must(t, tx.Commit())
 }
 
 func assertRuntimeMutationDenied(t *testing.T, db *sql.DB, statement string) {
@@ -398,6 +368,6 @@ func assertRuntimeRolePublishes(t *testing.T, db *sql.DB) {
 	must(t, err)
 	_, err = definitions.PublishTemplateDraft(ctx, actor, template.ID, configmodel.PublishProjectTemplateDraftInput{DraftRevision: templateDraft.DraftRevision})
 	must(t, err)
-	_, err = providers.NewPlanningService(platformdb.NewTxManager(db), nil).UpdateTenantWorkCalendar(ctx, subject, "", planningbiz.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4}})
+	_, err = datafixture.NewPlanningService(platformdb.NewTxManager(db), nil).UpdateTenantWorkCalendar(ctx, subject, "", planningbiz.TenantWorkCalendar{WorkingWeekdays: []int{1, 2, 3, 4}})
 	must(t, err)
 }

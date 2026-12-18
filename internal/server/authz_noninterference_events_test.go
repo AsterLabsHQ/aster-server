@@ -17,7 +17,7 @@ import (
 	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
@@ -39,7 +39,7 @@ func TestAuthorizationNotificationNoninterferenceHTTPOnPostgres(t *testing.T) {
 	db := nativeHTTPTestDB(t, ctx)
 	channelConfig, err := notificationfixture.NewChannelConfig(nil, "")
 	requireAuthzEventSuccess(t, err)
-	notifications := providers.NewNotificationService(platformdb.NewTxManager(db), channelConfig, nil, nil)
+	notifications := projectproviders.NewNotificationService(platformdb.NewTxManager(db), channelConfig, nil, nil)
 	identity := newIdentityTestService(db)
 	definitions := newDefinitionTestService(db, identity)
 	workItems := newWorkItemTestService(db)

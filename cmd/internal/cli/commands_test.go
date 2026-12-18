@@ -27,6 +27,18 @@ func TestWorkflowJobsCommandIgnoresServeMode(t *testing.T) {
 	}
 }
 
+func TestLegacyQueueHandoffRejectsUnknownNames(t *testing.T) {
+	if err := validateDisabledQueues([]string{"file_verify", "record_import_expiry", "media_cleanup", "automation_dwell", "webhook_delivery"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ONES_DATABASE_URL", "postgres://localhost:1/ones_test")
+	t.Setenv("ONES_WORKER_DISABLED_QUEUES", "workflow_upgrade,private_typo")
+	err := NewRunner(slog.Default(), nil).run([]string{"run-workflow-jobs"})
+	if err == nil || !strings.Contains(err.Error(), "ONES_WORKER_DISABLED_QUEUES") || strings.Contains(err.Error(), "private_typo") {
+		t.Fatalf("expected redacted queue validation failure before connecting, got %v", err)
+	}
+}
+
 func TestMigrationTimeoutSetting(t *testing.T) {
 	for value, want := range map[string]time.Duration{"": 30 * time.Second, "2m15s": 2*time.Minute + 15*time.Second} {
 		got, err := conf.ParseMigrationTimeout(value)
@@ -123,7 +135,8 @@ func TestRuntimeSchemaProcessLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	if event["event"] != "process.failed" || event["operation"] != "check_runtime_schema" || event["error_code"] != "runtime_schema_not_ready" ||
-		event["reason"] != "behind" || strings.Contains(output.String(), "private connection detail") {
+		event["reason"] != "behind" || event["hint"] != schema.RuntimeSchemaBehind.StartupHint() ||
+		strings.Contains(output.String(), "private connection detail") {
 		t.Fatalf("incorrect or unsafe readiness log: %s", &output)
 	}
 }
@@ -134,5 +147,26 @@ func TestRetiredRecordIdentityCommands(t *testing.T) {
 		if err := NewRunner(slog.Default(), nil).run([]string{command}); err == nil || !strings.HasPrefix(err.Error(), "usage: ones") {
 			t.Errorf("retired command %s should be rejected before database configuration, got %v", command, err)
 		}
+	}
+}
+
+func TestMigrationRecoveryArgument(t *testing.T) {
+	for _, arg := range []string{"--recover=0", "--recover=-1", "--recover=10000", "--recover", "--recover=abc", "2", "--confirm-index-oid=42"} {
+		if _, err := parseCommand([]string{"migrate", arg}); err == nil {
+			t.Errorf("accepted %q", arg)
+		}
+	}
+	cmd, err := parseCommand([]string{"migrate", "--recover=0003"})
+	if err != nil || cmd.recovery != 3 {
+		t.Fatalf("recovery=%d err=%v", cmd.recovery, err)
+	}
+	for _, arg := range []string{"--confirm-index-oid=0", "--confirm-index-oid=-1", "--confirm-index-oid=4294967296", "--recover=3", "--confirm-index-oid"} {
+		if _, err := parseCommand([]string{"migrate", "--recover=3", arg}); err == nil {
+			t.Errorf("accepted %q", arg)
+		}
+	}
+	cmd, err = parseCommand([]string{"migrate", "--recover=0003", "--confirm-index-oid=4294967295"})
+	if err != nil || cmd.recovery != 3 || cmd.confirmedOID != 4294967295 {
+		t.Fatalf("recovery=%d oid=%d err=%v", cmd.recovery, cmd.confirmedOID, err)
 	}
 }

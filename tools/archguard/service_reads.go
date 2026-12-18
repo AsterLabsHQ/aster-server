@@ -14,8 +14,13 @@ import (
 // serviceReads uses the same typed execution sites, static expressions and
 // predicate checks as the write guard, indexed by the current schema.
 func serviceReads(root, module string, managed []ManagedPackage, loaded []*packages.Package, inventory archmap.SQLInventory) (map[string]map[string]bool, error) {
+	return scanServiceSQL(root, module, managed, loaded, inventory, nil)
+}
+
+func scanServiceSQL(root, module string, managed []ManagedPackage, loaded []*packages.Package, inventory archmap.SQLInventory, record func(ast.Node, archmap.RuntimeSQL)) (map[string]map[string]bool, error) {
 	reads := make(map[string]map[string]bool)
 	registry := indexSQLRegistry(inventory)
+	registry.recordEffects = record
 	registry.views = archmap.ViewTables(inventory)
 	registry.recordReads = func(importPath string, sources []string) {
 		path := strings.TrimPrefix(importPath, module+"/")

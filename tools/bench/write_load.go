@@ -18,7 +18,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/nodecomplete"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
@@ -440,7 +440,7 @@ func (b *opBucket) stats(name string) OpLatencyStats {
 }
 
 func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, label string, writers int, projectIDs []string, duration, drainTimeout time.Duration) (WriteScenarioResult, error) {
-	automations := providers.NewAutomationService(db)
+	automations := benchmarkAutomation(db)
 
 	// Drain any leftover automation events before taking baseline counters.
 	for i := 0; i < 200; i++ {
@@ -451,7 +451,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	}
 
 	txManager := platformdb.NewTxManager(db)
-	workItems := providers.NewWorkItemService(txManager, providers.NewCrossSpaceService(db).Hooks())
+	workItems := benchmarkWorkItems(txManager, benchmarkCrossSpace(db).Hooks())
 	nodeCompletion := nodecomplete.New(txManager, workItems)
 	adminWorkItemActor := m.Admin
 
@@ -510,7 +510,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	var workerWG sync.WaitGroup
 
 	// 2 automation worker goroutines
-	planningSvc := providers.NewPlanningService(txManager, nil)
+	planningSvc := benchmarkPlanning(txManager, nil)
 	planningSvc.BindWorkItemWriter(workItems.Writer())
 	for w := 0; w < 2; w++ {
 		workerWG.Add(1)
@@ -535,7 +535,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	}
 
 	// Notification & webhook delivery worker goroutine
-	channels := providers.NewNotificationService(txManager, notification.ChannelConfig{}, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
+	channels := projectproviders.NewNotificationService(txManager, notification.ChannelConfig{}, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
 	channelSender := notification.NewNotificationChannelSender()
 	platform := openplatform.NewService(txManager)
 	workerWG.Add(1)

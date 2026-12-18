@@ -28,6 +28,10 @@ CREATE VIEW "a.b" AS SELECT id FROM records;
 CREATE VIEW public.dotted AS SELECT id FROM projects;
 CREATE OR REPLACE VIEW public.dotted AS SELECT id FROM "a.b";
 CREATE VIEW nested_dotted AS SELECT id FROM public.dotted;
+CREATE SEQUENCE IF NOT EXISTS public.counter;
+CREATE VIEW explicit_counter AS SELECT last_value FROM public.counter;
+CREATE VIEW named_counter AS SELECT last_value FROM event_outbox_position_seq;
+CREATE VIEW implicit_counter AS SELECT last_value FROM account_credential_audit_events_id_seq;
 `
 	if err := os.WriteFile(path, append(ddl, extra...), 0644); err != nil {
 		t.Fatal(err)
@@ -37,6 +41,12 @@ CREATE VIEW nested_dotted AS SELECT id FROM public.dotted;
 		t.Fatal(err)
 	}
 	views := ViewTables(inventory)
+	for _, view := range []string{"explicit_counter", "named_counter", "implicit_counter"} {
+		_, _, err := serviceGrants(inventory, nil, "app", RuntimeSQL{Reads: []string{view}})
+		if err == nil || !strings.Contains(err.Error(), "unregistered runtime read") {
+			t.Errorf("sequence read through %s: %v", view, err)
+		}
+	}
 	for _, name := range []string{`"a.b"`, "dotted", "nested_dotted"} {
 		if !slices.Equal(views[name], []string{"records"}) {
 			t.Errorf("view %s reads %v, want [records]", name, views[name])
@@ -132,6 +142,16 @@ func TestDatabaseObjectClosure(t *testing.T) {
 	}
 	if !reflect.DeepEqual(report.DatabaseObjects, want) {
 		t.Fatalf("got %+v, want %+v", report.DatabaseObjects, want)
+	}
+}
+
+func TestDuplicateAssemblyAddsServiceCoupling(t *testing.T) {
+	const entry = "    - {function: compose, owner: workitem, collaborators: [project]}\n"
+	const current = "transaction_collaborators:\n  assemblies:\n" + entry
+	err := CheckServiceCoupling([]byte(current), []byte(current+entry))
+	const want = "new service coupling:\n- transaction collaborator workitem -> project (compose)"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("got %v, want %q", err, want)
 	}
 }
 

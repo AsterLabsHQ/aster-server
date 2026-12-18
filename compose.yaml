@@ -34,7 +34,9 @@ x-application: &application
   security_opt: [no-new-privileges:true]
   read_only: true
   tmpfs: [/tmp]
-  stop_grace_period: 45s
+  # Default dynamic API needs 50s (10 drain + 10 deregister + 15 stop +
+  # 3 admin + 4 Wire + 5 OTel + 3 safety). See docs/services.md for overrides.
+  stop_grace_period: 60s
   restart: "on-failure:3"
 
 x-discovery: &discovery
@@ -64,11 +66,6 @@ x-resource: &resource
   depends_on:
     identity: {condition: service_healthy}
     tenant: {condition: service_completed_successfully}
-  volumes:
-    - database:/secrets/db:ro
-    - sdk:/secrets/sdk:ro
-    - resource_rpc:/rpc:ro
-    - files:/secrets/files:ro
 
 x-gateway: &gateway
   <<: *application
@@ -112,6 +109,11 @@ services:
       - storage_secret:/storage
       - seed:/seed
       - database:/database
+      - identity_db:/db/identity
+      - project_db:/db/project
+      - workitem_db:/db/workitem
+      - planning_db:/db/planning
+      - insights_db:/db/insights
       - sdk:/sdk
       - files:/files
       - webhook:/webhook
@@ -272,7 +274,7 @@ services:
       ONES_IDENTITY_ADDR: 0.0.0.0:8101
       ONES_IDENTITY_GRPC_ADDR: 0.0.0.0:9101
     volumes:
-      - database:/secrets/db:ro
+      - identity_db:/secrets/db:ro
       - sdk:/secrets/sdk:ro
       - identity_rpc:/rpc:ro
       - webhook:/secrets/webhook:ro
@@ -287,7 +289,7 @@ services:
       <<: [*backend, *store]
       ONES_PROJECT_ADDR: 0.0.0.0:8102
     volumes:
-      - database:/secrets/db:ro
+      - project_db:/secrets/db:ro
       - sdk:/secrets/sdk:ro
       - resource_rpc:/rpc:ro
       - files:/secrets/files:ro
@@ -302,6 +304,11 @@ services:
     environment:
       <<: [*backend, *store]
       ONES_WORKITEM_ADDR: 0.0.0.0:8103
+    volumes:
+      - workitem_db:/secrets/db:ro
+      - sdk:/secrets/sdk:ro
+      - resource_rpc:/rpc:ro
+      - files:/secrets/files:ro
     healthcheck:
       <<: *http-health
       test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8103/healthz]
@@ -312,6 +319,11 @@ services:
     environment:
       <<: [*backend, *store]
       ONES_PLANNING_ADDR: 0.0.0.0:8104
+    volumes:
+      - planning_db:/secrets/db:ro
+      - sdk:/secrets/sdk:ro
+      - resource_rpc:/rpc:ro
+      - files:/secrets/files:ro
     healthcheck:
       <<: *http-health
       test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8104/healthz]
@@ -322,7 +334,7 @@ services:
     environment:
       <<: *backend
       ONES_INSIGHTS_ADDR: 0.0.0.0:8105
-    volumes: [database:/secrets/db:ro, sdk:/secrets/sdk:ro, resource_rpc:/rpc:ro]
+    volumes: [insights_db:/secrets/db:ro, sdk:/secrets/sdk:ro, resource_rpc:/rpc:ro]
     healthcheck:
       <<: *http-health
       test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8105/healthz]
@@ -418,6 +430,11 @@ volumes:
   storage_secret:
   seed:
   database:
+  identity_db:
+  project_db:
+  workitem_db:
+  planning_db:
+  insights_db:
   sdk:
   files:
   webhook:

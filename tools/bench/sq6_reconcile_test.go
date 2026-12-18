@@ -8,7 +8,6 @@ import (
 
 	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
@@ -165,7 +164,7 @@ func TestSQ6ExactPostgresLedgerIncludesUnexpectedAuditAndExcludesOldEvents(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := providers.NewWorkItemService(platformdb.NewTxManager(db), providers.NewCrossSpaceService(db).Hooks())
+	service := benchmarkWorkItems(platformdb.NewTxManager(db), benchmarkCrossSpace(db).Hooks())
 	create := func(projectID, requestID string) workitemmodel.Record {
 		t.Helper()
 		actor := manifest.Admin

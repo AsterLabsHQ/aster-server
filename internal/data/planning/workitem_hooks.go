@@ -74,8 +74,87 @@ func (s *Service) RequireDeliverableLinkPublication(ctx context.Context, tx *sql
 	return requireDeliverableLinkPublication(ctx, access, configRevision, link)
 }
 
-// WorkItemPlanningHooks exposes the transaction-bound planning domain hooks
-// consumed by the work-item repository.
+// RecordCreationPlanningHooks extends the common hooks with template selection,
+// application, receipt replay and date rules for the public and import commands.
+func (s *Service) RecordCreationPlanningHooks() workitemtx.PlanningHooks {
+	hooks := s.WorkItemPlanningHooks()
+	bindCtx := func(ctx context.Context) context.Context {
+		return planningtx.WithWriter(ctx, s.Writer())
+	}
+	hooks.RecordPendingDateRuleOnCreate = workitemtx.PendingDateRuleOnCreateHooks{
+		Plan: func(ctx context.Context, actor workitemmodel.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string) workitemmodel.DateRulePlan {
+			ctx = bindCtx(ctx)
+			return s.planCreateRecordDateRules(ctx, planningActorFromWorkItem(actor), projectID, input, key)
+		},
+		Apply: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, record workitemmodel.Record, nodeFlow *configmodel.ProjectNodeFlow, plan workitemmodel.DateRulePlan, peersLocked bool) (workitemmodel.Record, error) {
+			ctx = bindCtx(ctx)
+			access := s.hookAccess(ctx, tx, actor, projectID, admin, writing)
+			var flow *workitemmodel.RecordFlowSnapshot
+			if nodeFlow != nil {
+				flow = &workitemmodel.RecordFlowSnapshot{NodeFlow: nodeFlow}
+			}
+			datePlan, _ := plan.(createRecordDateRulePlan)
+			if err := s.applyCreateRecordDateRules(ctx, access, &record, flow, datePlan, peersLocked); err != nil {
+				return workitemmodel.Record{}, err
+			}
+			return record, nil
+		},
+	}
+	hooks.PlanDeliverableAndSchedule.NormalizeCreateTaskTemplate = func(actor workitemmodel.Actor, selection *workitemmodel.CreateRecordTaskTemplateInput) (*workitemmodel.CreateRecordTaskTemplateInput, error) {
+		return normalizeCreateRecordTaskTemplate(planningActorFromWorkItem(actor), selection)
+	}
+	hooks.PlanDeliverableAndSchedule.SelectCreateTaskTemplate = func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, configRevision int64, parent workitemmodel.Record, selection *workitemmodel.CreateRecordTaskTemplateInput) (workitemmodel.SelectedTaskTemplate, error) {
+		ctx = bindCtx(ctx)
+		access := s.hookAccess(ctx, tx, actor, projectID, admin, writing)
+		tmpl, err := selectCreateRecordTaskTemplate(ctx, access, configRevision, parent, selection)
+		if err != nil || tmpl == nil {
+			return workitemmodel.SelectedTaskTemplate{}, err
+		}
+		holdsInitial := false
+		if parent.HasNodeFlow {
+			holdsInitial = len(tmpl.NodeDependencies) != 0
+		}
+		var selectorFieldID string
+		if tmpl.CreateCondition != nil {
+			selectorFieldID = tmpl.CreateCondition.FieldID
+		}
+		return workitemmodel.SelectedTaskTemplate{
+			Template:         *tmpl,
+			HoldsInitialNode: holdsInitial,
+			SelectorFieldID:  selectorFieldID,
+		}, nil
+	}
+	hooks.PlanDeliverableAndSchedule.ApplyCreateTaskTemplate = func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, configRevision int64, parent workitemmodel.Record, selected workitemmodel.SelectedTaskTemplate, options *workitemmodel.CreateRecordTaskTemplateInput) (*workitemmodel.CreatedTaskTemplateApplication, error) {
+		tmpl, ok := selected.Template.(configmodel.TaskTemplate)
+		if !ok {
+			return nil, nil
+		}
+		ctx = bindCtx(ctx)
+		access := s.hookAccess(ctx, tx, actor, projectID, admin, writing)
+		input := createRecordTaskTemplateApplyInput(options)
+		digest, err := taskTemplateRequestDigest(input)
+		if err != nil {
+			return nil, err
+		}
+		result, err := applyTaskTemplateInTransaction(ctx, access, parent, configRevision, tmpl, input, digest, true)
+		if err != nil {
+			return nil, err
+		}
+		taskIDs := make([]string, 0, len(result.Items))
+		for _, task := range result.Items {
+			taskIDs = append(taskIDs, task.ID)
+		}
+		return &workitemmodel.CreatedTaskTemplateApplication{TemplateID: tmpl.ID, TaskIDs: taskIDs}, nil
+	}
+	hooks.PlanDeliverableAndSchedule.CheckTaskTemplateReplayNodeAccess = func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, parentID, templateID string, requireUpdate bool) error {
+		ctx = bindCtx(ctx)
+		return checkTaskTemplateReplayNodeAccess(ctx, s.hookAccess(ctx, tx, actor, projectID, admin, writing), parentID, templateID, requireUpdate)
+	}
+	return hooks
+}
+
+// WorkItemPlanningHooks connects task insertion, deliverables and scheduling.
+// Project samples use the stage and finish operations directly.
 func (s *Service) WorkItemPlanningHooks() workitemtx.PlanningHooks {
 	bindCtx := func(ctx context.Context) context.Context {
 		return planningtx.WithWriter(ctx, s.Writer())
@@ -111,25 +190,6 @@ func (s *Service) WorkItemPlanningHooks() workitemtx.PlanningHooks {
 				return appendRecordTaskNodeChanged(ctx, access, ownerID, task.ID, task.Revision, previousNodeID, nodeID)
 			},
 		},
-		RecordPendingDateRuleOnCreate: workitemtx.PendingDateRuleOnCreateHooks{
-			Plan: func(ctx context.Context, actor workitemmodel.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string) workitemmodel.DateRulePlan {
-				ctx = bindCtx(ctx)
-				return s.planCreateRecordDateRules(ctx, planningActorFromWorkItem(actor), projectID, input, key)
-			},
-			Apply: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, record workitemmodel.Record, nodeFlow *configmodel.ProjectNodeFlow, plan workitemmodel.DateRulePlan, peersLocked bool) (workitemmodel.Record, error) {
-				ctx = bindCtx(ctx)
-				access := s.hookAccess(ctx, tx, actor, projectID, admin, writing)
-				var flow *workitemmodel.RecordFlowSnapshot
-				if nodeFlow != nil {
-					flow = &workitemmodel.RecordFlowSnapshot{NodeFlow: nodeFlow}
-				}
-				datePlan, _ := plan.(createRecordDateRulePlan)
-				if err := s.applyCreateRecordDateRules(ctx, access, &record, flow, datePlan, peersLocked); err != nil {
-					return workitemmodel.Record{}, err
-				}
-				return record, nil
-			},
-		},
 		InsertNodePresetDependencies: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, flow configmodel.ProjectNodeFlow) error {
 			ctx = bindCtx(ctx)
 			return insertRecordNodePresets(ctx, tx, tenantID, projectID, recordID, flow)
@@ -143,56 +203,6 @@ func (s *Service) WorkItemPlanningHooks() workitemtx.PlanningHooks {
 			return deleteRecordPlanBaselinesForRecordTx(ctx, tx, tenantID, projectID, recordID)
 		},
 		PlanDeliverableAndSchedule: workitemtx.PlanDeliverableAndScheduleHooks{
-			NormalizeCreateTaskTemplate: func(actor workitemmodel.Actor, selection *workitemmodel.CreateRecordTaskTemplateInput) (*workitemmodel.CreateRecordTaskTemplateInput, error) {
-				return normalizeCreateRecordTaskTemplate(planningActorFromWorkItem(actor), selection)
-			},
-			SelectCreateTaskTemplate: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, configRevision int64, parent workitemmodel.Record, selection *workitemmodel.CreateRecordTaskTemplateInput) (workitemmodel.SelectedTaskTemplate, error) {
-				ctx = bindCtx(ctx)
-				access := s.hookAccess(ctx, tx, actor, projectID, admin, writing)
-				tmpl, err := selectCreateRecordTaskTemplate(ctx, access, configRevision, parent, selection)
-				if err != nil || tmpl == nil {
-					return workitemmodel.SelectedTaskTemplate{}, err
-				}
-				holdsInitial := false
-				if parent.HasNodeFlow {
-					holdsInitial = len(tmpl.NodeDependencies) != 0
-				}
-				var selectorFieldID string
-				if tmpl.CreateCondition != nil {
-					selectorFieldID = tmpl.CreateCondition.FieldID
-				}
-				return workitemmodel.SelectedTaskTemplate{
-					Template:         *tmpl,
-					HoldsInitialNode: holdsInitial,
-					SelectorFieldID:  selectorFieldID,
-				}, nil
-			},
-			ApplyCreateTaskTemplate: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, configRevision int64, parent workitemmodel.Record, selected workitemmodel.SelectedTaskTemplate, options *workitemmodel.CreateRecordTaskTemplateInput) (*workitemmodel.CreatedTaskTemplateApplication, error) {
-				tmpl, ok := selected.Template.(configmodel.TaskTemplate)
-				if !ok {
-					return nil, nil
-				}
-				ctx = bindCtx(ctx)
-				access := s.hookAccess(ctx, tx, actor, projectID, admin, writing)
-				input := createRecordTaskTemplateApplyInput(options)
-				digest, err := taskTemplateRequestDigest(input)
-				if err != nil {
-					return nil, err
-				}
-				result, err := applyTaskTemplateInTransaction(ctx, access, parent, configRevision, tmpl, input, digest, true)
-				if err != nil {
-					return nil, err
-				}
-				taskIDs := make([]string, 0, len(result.Items))
-				for _, task := range result.Items {
-					taskIDs = append(taskIDs, task.ID)
-				}
-				return &workitemmodel.CreatedTaskTemplateApplication{TemplateID: tmpl.ID, TaskIDs: taskIDs}, nil
-			},
-			CheckTaskTemplateReplayNodeAccess: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, parentID, templateID string, requireUpdate bool) error {
-				ctx = bindCtx(ctx)
-				return checkTaskTemplateReplayNodeAccess(ctx, s.hookAccess(ctx, tx, actor, projectID, admin, writing), parentID, templateID, requireUpdate)
-			},
 			GenerateDeliverables: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, source workitemmodel.DeliverableSource) error {
 				ctx = bindCtx(ctx)
 				return generateRecordPlanDeliverablesAtEpoch(ctx, s.hookAccess(ctx, tx, actor, projectID, admin, writing), deliverableSourceFromWorkItem(source), 0)

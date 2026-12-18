@@ -54,8 +54,14 @@ func NewService(tx *platformdb.TxManager, collaborators reviewtx.Collaborators) 
 
 // Writer returns the review domain's transaction-bound hooks for workflow migration and gate queries.
 func Writer() reviewtx.Writer {
+	w := GateReader()
+	w.MoveReviewIssueGates = MoveReviewIssueGatesTx
+	return w
+}
+
+// GateReader provides gate queries without workflow migration.
+func GateReader() reviewtx.Writer {
 	return reviewtx.Writer{
-		MoveReviewIssueGates: MoveReviewIssueGatesTx,
 		HasOpenReviewIssues:  HasOpenReviewIssuesTx,
 		ClosedIssueSources:   ClosedIssueSourcesTx,
 		LoadClosedReviewGate: LoadClosedReviewGateTx,

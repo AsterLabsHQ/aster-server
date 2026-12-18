@@ -21,11 +21,22 @@ type WorkerBacklogSample struct {
 
 type WorkerBacklogProbe func(context.Context) ([]WorkerBacklogSample, error)
 
-func (p *Provider) RegisterWorkerBacklogObserver(probe WorkerBacklogProbe) error {
+// RegisterWorkerBacklogObserver accepts only the static queues selected by the
+// worker. A probe cannot introduce additional dimensions from database rows.
+func (p *Provider) RegisterWorkerBacklogObserver(queues []string, probe WorkerBacklogProbe) error {
 	if probe == nil {
 		return errors.New("telemetry: nil WorkerBacklogProbe")
 	}
-	if !p.MetricsEnabled() {
+	queues = slices.Clone(queues)
+	for i, queue := range queues {
+		if !safeLabelValueMask.MatchString(queue) || slices.Contains(queues[:i], queue) {
+			return errors.New("telemetry: invalid or duplicate backlog queue")
+		}
+		if err := ValidateMetricAttributes(attribute.String(AttrQueue, queue)); err != nil {
+			return err
+		}
+	}
+	if len(queues) == 0 || !p.MetricsEnabled() {
 		return nil
 	}
 	meter := p.MeterProvider().Meter(workerInstrumentationScope)
@@ -58,11 +69,16 @@ func (p *Provider) RegisterWorkerBacklogObserver(probe WorkerBacklogProbe) error
 			return nil
 		}
 		for _, sample := range samples {
-			if !observedWorkerQueue(sample.Queue) || sample.TenantSlot < -1 || sample.TenantSlot > 16 {
+			if !slices.Contains(queues, sample.Queue) || sample.TenantSlot < -1 || sample.TenantSlot > 16 {
+				continue
+			}
+			switch sample.State {
+			case "queued", "running", "retry_pending", "dead_letter", "circuit_open":
+			default:
 				continue
 			}
 			countGauge, ageGauge := count, age
-			attrs := []attribute.KeyValue{attribute.String(AttrQueue, sample.Queue)}
+			attrs := []attribute.KeyValue{p.backlogDatabase, attribute.String(AttrQueue, sample.Queue)}
 			if sample.TenantSlot != 0 {
 				countGauge, ageGauge = tenantCount, tenantAge
 				slot := strconv.Itoa(sample.TenantSlot)
@@ -74,8 +90,8 @@ func (p *Provider) RegisterWorkerBacklogObserver(probe WorkerBacklogProbe) error
 			if sample.State == "queued" {
 				observer.ObserveFloat64(ageGauge, max(0, sample.OldestDueAgeSeconds), metric.WithAttributes(attrs...))
 			}
-			attrs = append(attrs, attribute.String(AttrOutcome, SanitizeLabel(sample.State, "unknown")))
-			observer.ObserveInt64(countGauge, sample.Count, metric.WithAttributes(SanitizeMetricAttributes(attrs...)...))
+			attrs = append(attrs, attribute.String(AttrOutcome, sample.State))
+			observer.ObserveInt64(countGauge, sample.Count, metric.WithAttributes(attrs...))
 		}
 		return nil
 	}, count, age, tenantCount, tenantAge)
@@ -83,16 +99,4 @@ func (p *Provider) RegisterWorkerBacklogObserver(probe WorkerBacklogProbe) error
 		p.trackRegistration(registration)
 	}
 	return err
-}
-
-// WorkerBacklogQueues is the complete set of queues, including idle ones.
-func WorkerBacklogQueues() []string {
-	return []string{"file_open", "file_seal", "file_verify", "file_expire", "file_gc", "file_reconcile",
-		"automation_event", "automation_deadline", "automation_recurring_deadline", "automation_dwell",
-		"automation_collection", "automation_metric_digest", "workflow_upgrade", "record_node_intent", "cross_space_sync",
-		"cross_project_node_start", "work_item_type_reuse", "record_import", "webhook_delivery", "notification_channel_delivery"}
-}
-
-func observedWorkerQueue(name string) bool {
-	return slices.Contains(WorkerBacklogQueues(), name)
 }

@@ -14,7 +14,13 @@
 
 ## 本机启动
 
-使用 PostgreSQL 17。先按[数据库初始化说明](../README.md#database-initialization)迁移并授权运行角色。按[配置样例](../configs/server.env.example)准备 `.env.local`，填写运行角色的 `ONES_DATABASE_URL`。单租户模式要求恰好一个组织，空库先用 `bin/ones create-tenant` 创建，详见[运行说明](../README.md)。在仓库根目录运行以下 Bash 命令，按 Ctrl+C 结束本次启动的所有进程。
+使用 PostgreSQL 17。先按[数据库初始化说明](../README.md#database-initialization)迁移并授权运行角色。按[配置样例](../configs/server.env.example)准备 `.env.local`，其中 `ONES_DATABASE_URL` 使用独立工作进程和单体入口的 `aster_runtime` 账号。单租户模式要求恰好一个组织，空库先用 `bin/ones create-tenant` 创建，详见[运行说明](../README.md)。
+
+独立 HTTP 入口只接受本服务账号或回滚用的 `aster_runtime`。单体、CLI 和独立工作进程的全量自检只接受 `aster_runtime`、`ones_rt_*` 测试账号及迁移属主。入口与账号不符或服务账号未登记时返回 `RuntimeSchemaInsufficientPrivileges`。缺少状态视图时返回 `RuntimeSchemaMissing`。旧库缺少服务自检所需的 `role_grants_checksum` 列（SQLSTATE 42703）、基线或本账号摘要不匹配时返回 `RuntimeSchemaBehind`。基线一致时重新执行迁移和授权即可。
+
+B2 的过渡授权列 `runtime_lock` 已纳入单一基线。B1b 为 `records` 补充该列后共 20 张表使用。旧库校验和不匹配，需要重建空库并重新初始化。使用 Compose 时，确认本项目的全部卷可丢弃后执行 `docker compose down -v` 和 `docker compose up -d --build`。切换共享账号只适用于同一基线。详见[重建说明](compose.md)。
+
+五个服务各使用同一数据库、同一 schema 中的 `aster_<服务名>_runtime` 账号。在仅当前用户可读的 `.ones-db-local/` 目录中按服务名分别存放连接串。每个文件只写一行 URL，例如 `.ones-db-local/project` 只含 `aster_project_runtime` 的连接串。不要提交凭据。在仓库根目录运行以下 Bash 命令，按 Ctrl+C 结束本次启动的所有进程。
 
 ```bash
 make build-services fetch-gateways
@@ -26,8 +32,11 @@ set +a
   pids=()
   trap 'kill "${pids[@]}" 2>/dev/null || true; wait' EXIT
   trap 'exit' INT TERM
+  port=18080
   for svc in identity project workitem planning insights; do
-    "bin/$svc" & pids+=("$!")
+    [[ -s .ones-db-local/$svc ]] || exit 1
+    ONES_ADMIN_ADDR="127.0.0.1:$port" ONES_DATABASE_URL="$(< ".ones-db-local/$svc")" "bin/$svc" & pids+=("$!")
+    port=$((port + 1))
   done
   bin/ones run-workflow-jobs & pids+=("$!")
   for svc in business-gateway openapi-gateway; do
@@ -37,7 +46,61 @@ set +a
 )
 ```
 
-也可逐个执行 `go run -mod=readonly ./cmd/project` 等命令。新入口只接受无参数或 `serve`。单独构建镜像可执行 `docker build -f deploy/docker/backend.Dockerfile --build-arg ASTER_COMMAND=project -t aster-project:local .`，参数取上表任一二进制名，默认 `server` 保留原 CLI。容器内按需将相应监听地址改为 `0.0.0.0:端口`，取消 `ONES_PLAIN_HTTP=1`，配置实际可达的内网服务地址和外部 TLS 终止。
+临时回滚到单账号时，停机后让五个服务直接继承 `.env.local` 中的 `ONES_DATABASE_URL`。这会取消表级隔离。使用 Compose 时按[数据库账号与回滚](compose.md#数据库账号与回滚)切换挂载。
+
+也可逐个执行 `go run -mod=readonly ./cmd/project` 等命令。无参数时默认执行 `serve`。单独构建镜像可执行 `docker build -f deploy/docker/backend.Dockerfile --build-arg ASTER_COMMAND=project -t aster-project:local .`，参数取上表任一二进制名，默认 `server` 保留原 CLI。容器内按需将相应监听地址改为 `0.0.0.0:端口`，取消 `ONES_PLAIN_HTTP=1`，配置实际可达的内网服务地址和外部 TLS 终止。
+
+## 后端进程与排空
+
+五个共享库后端的 `serve` 和 `worker` 均先启动独立管理端。它只接受回环 IP 与端口，默认 `ONES_ADMIN_ADDR=127.0.0.1:18080`，不注册到服务发现。同机多进程需分配不同端口。探针和排空命令使用与目标进程相同的地址，无需数据库配置。按上面的本机脚本，项目服务使用 18081。
+
+| 命令 | 行为 |
+| --- | --- |
+| `probe live` | 进程存活即成功，停机排空期间仍可用 |
+| `probe startup` | Kratos 启动和必要的注册完成后成功 |
+| `probe ready` | 初始化完成、必要依赖可用且未排空时成功 |
+| `drain` | 向管理端发送 `POST /drain`，立即撤就绪、停领，等待摘流窗口。重复请求共用同一窗口 |
+| `worker` | 只启动本服务注册的队列、中继和消费者，不开业务端口。共享库五服务当前均未接管队列或中继 |
+| `migrate` | 仅供独立库服务注册。五个共享库服务拒绝该命令，共享库仍由 `ones migrate` 迁移 |
+
+例如 `ONES_ADMIN_ADDR=127.0.0.1:18081 bin/project probe ready`。三个探针对应管理端的 `GET /healthz/live`、`/healthz/startup`、`/healthz/ready`，返回 200 时退出 0，其他情况退出非零。业务端口保留 `/healthz`。
+
+启动检查共用 `ONES_DB_CONNECT_TIMEOUT`（默认 30 秒），包括连库、Schema、文件存储和单租户查询。构建期间收到终止信号立即取消检查并停领，跳过摘流等待。API 就绪要求业务监听正常、数据库可用，动态发现下依赖远端身份服务的 API 还要求身份连接池非空。身份实例全部下线时 ready 返回 503，恢复后返回 200。任一业务监听异常退出或开始停止时，ready 立即返回 503。证书有效性检查留到 B3-3b。
+
+`drain` 不终止主进程。preStop 与 SIGTERM、SIGINT、SIGQUIT 共用一次摘流窗口，终止宽限从 preStop 开始计算。摘流后只注销一次，再停止业务服务。终止信号中断注册时，只有注册器直接返回本次中断引起的 `context.Canceled` 才按正常取消处理。注册失败也要等待已启动的 HTTP 和 gRPC 服务退出。管理端在等待结束后才关闭，仍在等待摘流的 `POST /drain` 会收到 503。随后依次执行 Wire 清理和遥测刷新。超时仍有在途工作时跳过 Wire 清理并非零退出，未结算的任务按各自租约恢复。
+
+```text
+APIShutdown    = max(15s, ONES_HTTP_TIMEOUT + 5s)
+WorkerShutdown = max(ONES_WORKER_SHUTDOWN_TIMEOUT, 最长有效尝试时间 + 4s)
+TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 5s + 3s
+```
+
+`ONES_DRAIN_WAIT` 默认 API 10 秒、Worker 0 秒。注销为动态 API 预留 10 秒，静态 API 和 Worker 为 0 秒。Kratos 只使用对应的业务停止预算 `ShutdownTimeout`。最后四项依次为管理端关闭、Wire 清理、OTel 刷新和安全余量。默认动态 API 至少需要 50 秒，常规新 Worker 至少需要 39 秒。Compose 通用宽限为 60 秒。调大处理时限或摘流窗口时需同步调整部署宽限。
+
+### 队列交接
+
+五个共享库服务的 Worker 当前均为空，全部队列仍由旧 `ones` 处理。旧中继和[事件积压采集](arch/background-jobs.md#积压采集与告警)留在 `ones relay-events`，五服务不接管旧中继更新权限。
+
+交接前先在旧进程和目标 Worker 核对 [`backlog_database` 与聚合规则](arch/background-jobs.md#同库去重与跨库汇总)。同库使用相同的 `ONES_OTEL_BACKLOG_DATABASE`，默认均为 `shared`。新旧 `job` 不同也按库去重。按部署清单为每个预期库和启用队列配置[缺样告警](arch/background-jobs.md#缺样告警与无标签回退)。任一组合缺样时，跨库总量不完整，不能据此解除告警或缩容。交接期间仍须保证执行和采集各有唯一归属。
+
+1. 按[边界清单](arch/service-boundaries.yaml)核对调度方和任务类型。受共享装配影响的服务先完成 B1b 拆分。完成下列适配器改造后，为目标 Worker 登记任务和积压查询。全量入口 `backlog.Observe` 仅供旧 `ones` 使用。独立服务给 `queues.Observe` 只传本服务的读取函数，例如项目服务传 `queues.Project`。通过 `cmd/archmap` 复核最小读写权限，按角色原子切换授权，验证认领、续租、结算和只读采集。
+2. 在所有旧副本设置 `ONES_WORKER_DISABLED_QUEUES=record_import,workflow_upgrade` 并重启，内联部署包括 `ones serve`。确认旧任务停止认领、在途任务排空，对应查询及全库和租户样本均已停止，再启新进程。
+3. 分别启动 `workitem worker --only=record_import` 和 `project worker --only=workflow_upgrade`，核对新服务的积压与执行指标。以上仅示例交接后的命令。启动时先校验全部已装配队列，未知、重复或归属其他服务的队列均会导致启动失败。默认运行全部已注册队列，`--only` 优先于 `ONES_WORKER_QUEUES`，选择未注册的队列也会导致启动失败。
+4. 回退到带库标签的版本时保持原别名。若旧镜像无库标签，先恢复能覆盖目标库新旧样本的单库告警、缺样和扩缩容规则，确认生效后暂停受影响的跨库告警，再回退镜像。先停新 Worker，确认任务排空、采集停止和旧账号权限可用，逐队列从禁用列表移除并重启旧进程。核对旧端新样本，自动化另按[告警切换顺序](arch/background-jobs.md#自动化告警切换)操作。
+
+新 Worker 默认最多打开 8 个数据库连接、保留 4 个空闲连接，可通过 `ONES_DB_MAX_OPEN_CONNS` 和 `ONES_DB_MAX_IDLE_CONNS` 调整。以下适配器交接前必须完成改造并验证排空行为。
+
+- `eventbus.RunRelay` 须分离领取与在途上下文，停领后继续完成发布和确认。
+- `media_cleanup` 须在批次内每次独立领取前检查停领状态，排空后不再领取后到任务。
+- `file_verify` 须分开任务外层上限和停机结算基准，避免把 168 小时上传期限用作停机等待时间。
+
+### 自动化迁入 project 前的验收条件
+
+`backlog.Automation` 暂只供旧 `ones run-automation` 使用。六条队列仍归 `automation`，调度候选还会读取开放平台授权和工作项记录，详见[跨服务读表清单](arch/service-coupling.yaml)。迁入 `project` 前须逐项验收。
+
+1. 明确六条队列的调度归属与授权，更新边界清单。将跨域读取改为由所属服务提供数据，核对项目服务角色的最小权限。
+2. 从实际装配的 Worker 验证读取函数及完整仓内依赖，断言 SQL 只读且可达表集精确等于核准的本域表与共享基础设施表，禁用队列不再查询其专属表。
+3. 用目标角色验证六队列全开时的查询次数和代表性数据量下的两秒采集预算，核对退避、阻塞计龄，演练双向停领、排空、停采、接管及缺样告警。
 
 ## 路由与凭据
 
@@ -77,11 +140,14 @@ set +a
 make build-services fetch-gateways
 export ONES_DISCOVERY_MODE=dynamic
 # 在不同终端启动，证书目录由部署环境提供
+ONES_DATABASE_URL="$(< .ones-db-local/identity)" \
 ONES_RPC_CA=/run/aster/ca.pem ONES_RPC_CERT=/run/aster/identity.pem \
   ONES_RPC_KEY=/run/aster/identity.key bin/identity
-# 以下命令同样适用于 workitem、planning、insights
+# 在各自的终端把 svc 依次设为 project、workitem、planning、insights
+svc=project
+ONES_DATABASE_URL="$(< ".ones-db-local/$svc")" \
 ONES_RPC_CA=/run/aster/ca.pem ONES_RPC_CERT=/run/aster/resource.pem \
-  ONES_RPC_KEY=/run/aster/resource.key bin/project
+  ONES_RPC_KEY=/run/aster/resource.key "bin/$svc"
 env -u ONES_DATABASE_URL bin/business-gateway
 env -u ONES_DATABASE_URL bin/openapi-gateway
 ```

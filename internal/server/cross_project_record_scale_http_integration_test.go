@@ -18,10 +18,10 @@ import (
 	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 )
 
 func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
@@ -117,7 +117,7 @@ func TestCrossProjectRecordQueryHTTP200ProjectsOnPostgres(t *testing.T) {
 	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
 		OpenPlatform:  platform,
-		WorkItemQuery: providers.NewWorkItemQueryReader(db),
+		WorkItemQuery: datafixture.NewWorkItemQueryReader(db),
 	}, identity)); err != nil {
 		t.Fatal(err)
 	}

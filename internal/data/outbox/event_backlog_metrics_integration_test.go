@@ -1,8 +1,9 @@
 package outbox_test
 
 import (
+	"maps"
+	"strings"
 	"testing"
-	"time"
 
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -15,71 +16,82 @@ import (
 
 func TestEventBacklogSnapshotOnPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := pgfixture.Open(t, ctx)
+	trace := &pgfixture.QueryTrace{}
+	db := pgfixture.OpenWithTracer(t, ctx, trace)
 	events := outbox.NewService(platformdb.NewTxManager(db))
 
+	// A shared v1 database can already have quarantine history at upgrade.
+	_, err := db.ExecContext(ctx, `INSERT INTO event_projection_quarantine
+		(consumer, stream, partition, offset_id, reason)
+		VALUES ('scope-activity-v1', 'events', 0, 1, 'invalid_key')`)
+	must(t, err)
 	empty, err := events.EventBacklogSnapshot(ctx)
 	must(t, err)
-	if empty.Outbox.Count != 0 || empty.Outbox.OldestAgeSeconds != 0 ||
-		empty.Relay.Count != 0 || empty.Relay.OldestAgeSeconds != 0 {
+	if empty != (telemetry.EventBacklogSnapshot{}) {
 		t.Fatalf("expected empty event backlog snapshot, got %+v", empty)
 	}
 
-	// Insert two unpublished and one published event_relay_queue rows.
-	oldest := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Second)
-	recent := time.Now().UTC().Add(-10 * time.Second).Truncate(time.Second)
-	publishedAt := recent
 	_, err = db.ExecContext(ctx, `INSERT INTO event_relay_streams (tenant_id, scope_kind, scope_id, last_sequence)
-		VALUES ('tenant-metrics', 'project', 'proj-metrics', 3)`)
+		VALUES ('tenant-metrics', 'project', 'proj-metrics', 5)`)
 	must(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO event_relay_queue
-		(tenant_id, scope_kind, scope_id, stream_sequence, event_id, event_type, schema_version, occurred_at, published_at)
-		VALUES
-		('tenant-metrics', 'project', 'proj-metrics', 1, 'evt-pub-1', 'work_item.created', 1, $1, $2),
-		('tenant-metrics', 'project', 'proj-metrics', 2, 'evt-pend-2', 'work_item.created', 1, $1, NULL),
-		('tenant-metrics', 'project', 'proj-metrics', 3, 'evt-pend-3', 'work_item.updated', 1, $3, NULL)`,
-		oldest, publishedAt, recent)
+		(tenant_id, scope_kind, scope_id, stream_sequence, event_id, event_type, schema_version, occurred_at,
+		published_at, blocked_at, blocked_reason, attempt_count, available_at, lease_token)
+		SELECT 'tenant-metrics', 'project', 'proj-metrics', seq, id, 'work_item.created', 1,
+			now() - age, published, blocked, reason, attempts, available, token
+		FROM (VALUES
+			(1, 'published', interval '1 day', now(), NULL, NULL, 1, now(), NULL),
+			(2, 'blocked', interval '2 minutes', NULL, now(), 'invalid_metadata', 1, now(), NULL),
+			(3, 'retry', interval '30 seconds', NULL, NULL, NULL, 1, now() + interval '1 hour', NULL),
+			(4, 'leased', interval '20 seconds', NULL, NULL, NULL, 1, now() + interval '1 hour', gen_random_uuid()),
+			(5, 'pending', interval '10 seconds', NULL, NULL, NULL, 0, now(), NULL)
+		) AS q(seq, id, age, published, blocked, reason, attempts, available, token)`)
 	must(t, err)
 
-	snapshot, err := events.EventBacklogSnapshot(ctx)
-	must(t, err)
-	if snapshot.Relay.Count != 2 || snapshot.Relay.OldestAgeSeconds < 60 {
-		t.Fatalf("unexpected relay backlog snapshot: %+v", snapshot)
-	}
-
-	// Verify OTel observable gauge collection via RegisterEventBacklogObserver.
 	reader := sdkmetric.NewManualReader()
 	cfg := telemetry.DefaultConfig()
 	cfg.Enabled = true
 	provider, err := telemetry.Init(ctx, cfg, telemetry.WithMetricReader(reader), telemetry.WithSetGlobal(false))
 	must(t, err)
 	defer func() { must(t, provider.Shutdown(ctx)) }()
-
 	_, err = provider.RegisterEventBacklogObserver(events.EventBacklogSnapshot)
 	must(t, err)
 
 	var rm metricdata.ResourceMetrics
-	must(t, reader.Collect(ctx, &rm))
-	var sawRelayCount, sawRelayAge bool
+	statements, err := trace.Capture(func() error { return reader.Collect(ctx, &rm) })
+	must(t, err)
+	if len(statements) != 1 {
+		t.Fatalf("want one event backlog query, got %d", len(statements))
+	}
+	query := strings.ToLower(statements[0].SQL)
+	if !strings.Contains(query, "event_relay_queue") || strings.Contains(query, "_v2") ||
+		strings.Contains(query, "quarantine") || strings.Contains(query, "automation") || strings.Contains(query, "event_outbox") {
+		t.Fatalf("expected a v1 relay-only query, got %s", query)
+	}
+
+	counts := map[string]int64{}
+	ages := map[string]float64{}
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			switch m.Name {
 			case "ones.event.backlog.count":
 				for _, dp := range m.Data.(metricdata.Gauge[int64]).DataPoints {
-					if q, _ := dp.Attributes.Value(telemetry.AttrQueue); q.AsString() == "relay" && dp.Value == 2 {
-						sawRelayCount = true
-					}
+					q, _ := dp.Attributes.Value(telemetry.AttrQueue)
+					counts[q.AsString()] = dp.Value
 				}
 			case "ones.event.backlog.oldest_age_seconds":
 				for _, dp := range m.Data.(metricdata.Gauge[float64]).DataPoints {
-					if q, _ := dp.Attributes.Value(telemetry.AttrQueue); q.AsString() == "relay" && dp.Value >= 60 {
-						sawRelayAge = true
-					}
+					q, _ := dp.Attributes.Value(telemetry.AttrQueue)
+					ages[q.AsString()] = dp.Value
 				}
 			}
 		}
 	}
-	if !sawRelayCount || !sawRelayAge {
-		t.Fatalf("missing expected OTel backlog metrics from Postgres: count=%t age=%t", sawRelayCount, sawRelayAge)
+	if !maps.Equal(counts, map[string]int64{"relay": 4, "inbox_quarantine": 0}) ||
+		len(ages) != 2 || ages["relay"] < 120 || ages["relay"] >= 86400 {
+		t.Fatalf("unexpected event backlog counts=%v ages=%v", counts, ages)
+	}
+	if age, ok := ages["inbox_quarantine"]; !ok || age != 0 {
+		t.Fatalf("v1 quarantine history affected backlog ages: %v", ages)
 	}
 }

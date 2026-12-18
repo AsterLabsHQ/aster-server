@@ -8,11 +8,9 @@ import (
 )
 
 func TestRunnerStopsNewClaimsDuringGrace(t *testing.T) {
-	parent, stop := context.WithCancel(t.Context())
-	defer stop()
 	started, resume := make(chan struct{}), make(chan struct{})
 	checked := make(chan error, 1)
-	group := Start(parent, RunnerConfig{AttemptTimeout: time.Second, ShutdownTimeout: 5 * time.Second},
+	group := Start(t.Context(), RunnerConfig{AttemptTimeout: time.Second, ShutdownTimeout: 5 * time.Second},
 		Queue{Name: "discovering", Run: func(ctx context.Context) (bool, error) {
 			close(started)
 			<-resume
@@ -34,9 +32,12 @@ func TestRunnerStopsNewClaimsDuringGrace(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("attempt never entered discovery")
 	}
-	stop()
+	group.PauseAdmission()
+	group.PauseAdmission()
 	close(resume)
-	group.Wait()
+	if !group.Stop(t.Context()) {
+		t.Fatal("worker failed to drain")
+	}
 	if err := <-checked; err != nil {
 		t.Fatal(err)
 	}

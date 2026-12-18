@@ -4,116 +4,91 @@ package backlog
 import (
 	"context"
 	"database/sql"
-	"time"
+	"fmt"
+	"slices"
 
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/query/backlog/queues"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 )
 
-// Observe uses one snapshot and database clock for the schedule check, candidate
-// selection, retry eligibility and all tenant slots.
-func Observe(ctx context.Context, db *sql.DB, tenants []string) ([]telemetry.WorkerBacklogSample, error) {
-	// Avoid registering or recording transaction instruments from inside OTel collection.
-	tx, err := platformdb.BeginManaged(ctx, db, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+// Observe combines all readers for the legacy ones process only. Independent
+// services pass only their own reader to queues.Observe.
+func Observe(ctx context.Context, db *sql.DB, names, tenants []string) ([]telemetry.WorkerBacklogSample, error) {
+	return queues.Observe(ctx, db, names, tenants, queues.Project, queues.WorkItem, queues.Planning,
+		queues.Asset, queues.Notification, queues.OpenPlatform, Automation)
+}
+
+// Automation is restricted to the legacy ones entry point while scheduled
+// candidates still require tables outside the project service.
+func Automation(ctx context.Context, s *queues.Snapshot) error {
+	if names := s.Take("automation_event"); len(names) > 0 {
+		if err := s.Collect(s.Tx.QueryContext(ctx, queues.JobInputsSQL+automation.EventBacklogSQL+queues.JobTotalsSQL, s.At, s.Tenants, names)); err != nil {
+			return err
+		}
+	}
+	names := s.Take("automation_deadline", "automation_recurring_deadline", "automation_dwell", "automation_collection", "automation_metric_digest")
+	if len(names) == 0 {
+		return nil
+	}
+	active, err := activeSchedules(ctx, s.Tx, names)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer tx.Rollback()
-	var at time.Time
-	var scheduled bool
-	if err := tx.QueryRowContext(ctx, `SELECT statement_timestamp(), EXISTS(`+automation.ScheduledBacklogTargetsSQL+`)`).Scan(&at, &scheduled); err != nil {
-		return nil, err
+	var idle []string
+	for _, name := range names {
+		if !slices.Contains(active, name) {
+			idle = append(idle, name)
+			continue
+		}
+		if err := s.Collect(querySchedule(ctx, s, name)); err != nil {
+			return err
+		}
 	}
+	// Idle queues can still have outstanding leases. Report those and zero
+	// series together without planning any of the candidate scans.
+	if len(idle) > 0 {
+		return s.Collect(s.Tx.QueryContext(ctx, queues.LeasesSQL, s.At, s.Tenants, idle))
+	}
+	return nil
+}
+
+func activeSchedules(ctx context.Context, tx *sql.Tx, names []string) ([]string, error) {
 	var rows *sql.Rows
-	queues := telemetry.WorkerBacklogQueues()
-	if scheduled {
-		rows, err = tx.QueryContext(ctx, `WITH inputs AS (SELECT $3::text[] AS tenant_ids, $4::text[] AS names), `+
-			workerQueueSQL+` UNION ALL `+automation.ScheduledBacklogSQL+workerTotalsSQL, at, automationmodel.ExecutorScopes(), tenants, queues)
+	var err error
+	if slices.Contains(names, "automation_collection") {
+		rows, err = tx.QueryContext(ctx, `SELECT DISTINCT queue FROM (`+automation.CollectionBacklogTargetsSQL+`) t WHERE queue=ANY($1::text[])`, names)
 	} else {
-		rows, err = tx.QueryContext(ctx, `WITH inputs AS (SELECT $2::text[] AS tenant_ids, $3::text[] AS names), `+
-			workerQueueSQL+workerTotalsSQL, at, tenants, queues)
+		rows, err = tx.QueryContext(ctx, `SELECT DISTINCT queue FROM (`+automation.ScheduledBacklogTargetsSQL+`) t WHERE queue=ANY($1::text[])`, names)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (telemetry.WorkerBacklogSample, error) {
-		var sample telemetry.WorkerBacklogSample
-		err := row.Scan(&sample.Queue, &sample.TenantSlot, &sample.State, &sample.Count, &sample.OldestDueAgeSeconds)
-		return sample, err
+	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
+		var queue string
+		err := row.Scan(&queue)
+		return queue, err
 	})
 }
 
-const workerQueueSQL = `scheduled(queue,tenant_id,scope_id,job_key,due_at) AS (
-		SELECT 'workflow_upgrade',tenant_id,project_id,definition_revision::text,available_at
-			FROM project_workflow_upgrade_jobs WHERE state='pending'
-		UNION ALL SELECT 'record_node_intent',tenant_id,project_id,id::text,next_attempt_at
-			FROM record_node_intents WHERE state='pending' AND next_attempt_at IS NOT NULL
-		UNION ALL SELECT 'cross_space_sync',tenant_id,target_project_id,id,next_attempt_at
-			FROM cross_space_sync_jobs WHERE status='pending'
-		UNION ALL SELECT 'cross_project_node_start',tenant_id,project_id,id::text,ready_at
-			FROM cross_project_node_start_jobs
-		UNION ALL SELECT 'work_item_type_reuse',tenant_id,target_project_id,
-			CASE WHEN isfinite(next_attempt_at) THEN id||':'||((extract(epoch FROM next_attempt_at)*1000000)::bigint)::text END,
-			CASE WHEN state IN ('active','blocked') THEN next_attempt_at END
-			FROM work_item_type_reuses WHERE next_attempt_at IS NOT NULL
-		UNION ALL SELECT 'record_import',tenant_id,project_id,id::text,
-			CASE WHEN expires_at>$1::timestamptz THEN greatest(queued_at,available_at) END
-			FROM record_import_sessions WHERE queued_at IS NOT NULL AND status IN ('pending','running')
-		-- Claims and renewals move the polling hint job_ready_at to the lease end.
-		-- Keep the original stage time and let the lease below postpone failed attempts.
-		UNION ALL SELECT q.queue,u.tenant_id,u.project_id,u.id::text,
-			CASE q.queue WHEN 'file_expire' THEN u.expires_at
-				WHEN 'file_gc' THEN u.delete_after
-				ELSE u.stage_due_at END
-			FROM file_uploads u CROSS JOIN LATERAL (SELECT CASE
-				WHEN u.state='discarding' THEN 'file_gc'
-				WHEN u.expires_at<=$1::timestamptz THEN 'file_expire'
-				WHEN u.state='opening' THEN 'file_open'
-				WHEN u.state='sealing' THEN 'file_seal'
-				WHEN u.state='verifying' THEN 'file_verify' END AS queue) q
-			WHERE u.state NOT IN ('committed','discarded') AND q.queue IS NOT NULL
-				AND (q.queue<>'file_gc' OR (u.delete_after<=$1::timestamptz AND u.job_ready_at IS NOT NULL))
-		UNION ALL ` + automation.EventBacklogSQL
+const scheduleSQL = `WITH inputs AS (SELECT $3::text[] AS tenant_ids, ARRAY[$4::text] AS names), ` + queues.JobsSQL
 
-// An initial claim must not reset the due time. A retry can postpone it.
-const workerTotalsSQL = `), deliveries(queue,tenant_id,status,due_at,lease_expires_at) AS (
-		SELECT 'webhook_delivery',tenant_id,status,coalesce(next_attempt_at,last_due_at),lease_expires_at
-			FROM event_webhook_deliveries WHERE status IN ('pending','retrying','leased')
-		UNION ALL SELECT 'notification_channel_delivery',tenant_id,status,coalesce(next_attempt_at,last_due_at),lease_expires_at
-			FROM notification_channel_deliveries WHERE status IN ('pending','retrying','leased')
-	), entries(queue,tenant_id,outcome,due_at) AS (
-		SELECT s.queue,s.tenant_id,'queued',CASE WHEN s.due_at IS NOT NULL AND l.blocked_at IS NULL
-			THEN greatest(s.due_at,CASE WHEN l.attempts>0 THEN l.available_at END) END
-		FROM scheduled s LEFT JOIN background_job_leases l
-			ON (l.queue_kind,l.tenant_id,l.scope_id,l.job_key)=(s.queue,s.tenant_id,s.scope_id,s.job_key)
-		UNION ALL SELECT d.queue,d.tenant_id,states.outcome,d.due_at
-		FROM deliveries d CROSS JOIN LATERAL (VALUES
-			('queued',true),('running',d.lease_expires_at>$1::timestamptz),('retry_pending',d.status='retrying')
-		) states(outcome,include) WHERE states.include
-		UNION ALL SELECT l.queue_kind,l.tenant_id,states.outcome,l.available_at
-		FROM background_job_leases l CROSS JOIN LATERAL (VALUES
-			('queued',l.queue_kind='file_reconcile' AND l.blocked_at IS NULL),
-			('running',l.leased_until>$1::timestamptz),
-			('retry_pending',l.attempts>0 AND l.blocked_at IS NULL AND coalesce(l.leased_until<=$1::timestamptz,true)),
-			('dead_letter',l.blocked_at IS NOT NULL)
-		) states(outcome,include) WHERE states.include
-		UNION ALL SELECT queue_kind,tenant_id,'circuit_open',NULL FROM job_delivery_scopes
-			WHERE blocked_until>$1::timestamptz
-	), buckets AS (
-		SELECT queue,coalesce(array_position((SELECT tenant_ids FROM inputs),tenant_id),-1) AS slot,outcome,due_at FROM entries
-	), totals AS (
-		SELECT queue,coalesce(slot,0) AS slot,outcome,count(*) AS jobs,
-			min(due_at) FILTER (WHERE outcome='queued' AND isfinite(due_at) AND due_at<=$1::timestamptz) AS oldest
-		FROM buckets GROUP BY GROUPING SETS ((queue,slot,outcome),(queue,outcome))
-	), dimensions AS (
-		SELECT queue,slot,outcome FROM unnest((SELECT names FROM inputs)) AS queues(queue)
-		CROSS JOIN generate_series(CASE WHEN cardinality((SELECT tenant_ids FROM inputs))>0 THEN -1 ELSE 0 END,
-			coalesce(cardinality((SELECT tenant_ids FROM inputs)),0)) AS slots(slot)
-		CROSS JOIN unnest(ARRAY['queued','running','retry_pending','dead_letter','circuit_open']) AS states(outcome)
-		WHERE outcome<>'circuit_open' OR queue IN ('webhook_delivery','notification_channel_delivery')
-	)
-	SELECT queue,slot,outcome,coalesce(jobs,0),
-		coalesce(extract(epoch FROM $1::timestamptz-oldest),0)::double precision
-	FROM dimensions LEFT JOIN totals USING (queue,slot,outcome)`
+func querySchedule(ctx context.Context, s *queues.Snapshot, queue string) (*sql.Rows, error) {
+	scopes := automationmodel.ExecutorScopes()
+	switch queue {
+	case "automation_deadline":
+		return s.Tx.QueryContext(ctx, scheduleSQL+automation.DeadlineBacklogSQL+queues.JobTotalsSQL, s.At, scopes, s.Tenants, queue)
+	case "automation_recurring_deadline":
+		return s.Tx.QueryContext(ctx, scheduleSQL+automation.RecurringDeadlineBacklogSQL+queues.JobTotalsSQL, s.At, scopes, s.Tenants, queue)
+	case "automation_dwell":
+		return s.Tx.QueryContext(ctx, scheduleSQL+automation.DwellBacklogSQL+queues.JobTotalsSQL, s.At, scopes, s.Tenants, queue)
+	case "automation_collection":
+		return s.Tx.QueryContext(ctx, scheduleSQL+automation.CollectionBacklogSQL+queues.JobTotalsSQL, s.At, scopes, s.Tenants, queue)
+	case "automation_metric_digest":
+		return s.Tx.QueryContext(ctx, scheduleSQL+automation.MetricDigestBacklogSQL+queues.JobTotalsSQL, s.At, scopes, s.Tenants, queue)
+	default:
+		return nil, fmt.Errorf("unknown scheduled backlog queue %q", queue)
+	}
+}

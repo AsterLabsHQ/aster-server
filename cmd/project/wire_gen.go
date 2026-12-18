@@ -10,8 +10,17 @@ import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/events"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
+	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
+	"github.com/AsterLabsHQ/aster-server/internal/data/projectevents"
+	"github.com/AsterLabsHQ/aster-server/internal/data/review"
+	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
+	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 	"github.com/AsterLabsHQ/aster-server/internal/service/automation"
 	"github.com/go-kratos/kratos/v3"
 )
@@ -19,42 +28,50 @@ import (
 // Injectors from wire.go:
 
 func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
+	context := runtime.Startup
 	config := runtime.Config
 	provider := runtime.Telemetry
-	resources, cleanup, err := data.NewHTTPResources(config, provider)
+	resources, cleanup, err := data.NewHTTPResources(context, config, provider)
 	if err != nil {
 		return nil, nil, err
 	}
 	txManager := resources.Tx
 	v := data.NewHealthCheck(txManager)
-	creationUsecase := workitem.NewCreationUsecase()
-	service := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(service)
-	projectMemberWorkItemCleanup := data.NewProjectMemberCleanup(hooks)
-	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
+	service := membership.NewLookupService(txManager)
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
-	notificationIntentReader := data.NewNotificationIntentReader()
+	writer := notification.ProjectEventWriter()
+	projecteventsService := projectevents.New(writer)
+	bindingCollaborators := pipeline.NewBindingCollaborators(projecteventsService)
+	crossspaceService := events.NewCrossSpaceService(txManager, bindingCollaborators)
+	hooks := pipeline.NewBindingHooks(crossspaceService)
+	creationUsecase := workitem.NewCreationUsecase()
+	reviewWriter := review.Writer()
+	notificationIntentReader := _wireNotificationIntentReaderValue
 	limits := data.NewFileLimits(config)
-	store, err := data.NewHTTPFileStore(config)
+	store, err := data.NewHTTPFileStore(context, config)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
-	definitionService := data.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
-	automationService := data.NewAutomationRepo(db, hooks, workitemService)
+	planningHooksBuilder := pipeline.ProjectPlanningHooks()
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, reviewWriter, notificationIntentReader, limits, store, planningHooksBuilder)
+	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
+	projectMemberWorkItemCleanup := project.NewProjectMemberCleanup(hooks, projectMemberDeactivationCleanup)
+	definitionService := project.NewDefinitionRepo(txManager, service, hooks, workitemService, projectMemberWorkItemCleanup)
+	automationMode := _wireAutomationModeValue
+	automationService := project.NewAutomationRepo(db, hooks, workitemService, automationMode)
 	service2 := automation.NewService(automationService)
 	v3 := data.NewWebhookKey(config)
-	channelConfig, err := data.NewChannelConfig(config, v3)
+	channelConfig, err := project.NewChannelConfig(config, v3)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	notificationService := data.NewNotificationRepo(txManager, channelConfig, workitemService)
+	notificationService := project.NewNotificationRepo(txManager, channelConfig, workitemService)
 	serverConfig := server.Config{
 		HealthCheck:        v,
-		TenantLookup:       identityService,
+		TenantLookup:       service,
 		MemberTokenIsHuman: v2,
 		Definition:         definitionService,
 		Automation:         service2,
@@ -66,13 +83,14 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	httpServer, cleanup3, err := server.NewBackendHTTPServer(config, serverConfig, logger, discoveryDiscovery)
+	backendHTTPServer, cleanup3, err := server.NewBackendHTTPServer(config, serverConfig, logger, discoveryDiscovery)
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
-	app, cleanup4, err := server.NewBackendApp(config, httpServer, serverConfig, logger, discoveryDiscovery)
+	state := runtime.Lifecycle
+	app, cleanup4, err := server.NewBackendApp(context, config, backendHTTPServer, serverConfig, logger, discoveryDiscovery, state)
 	if err != nil {
 		cleanup3()
 		cleanup2()
@@ -86,3 +104,35 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 	}, nil
 }
+
+var (
+	_wireNotificationIntentReaderValue = workitem2.NotificationIntentReader{}
+	_wireAutomationModeValue           = project.AutomationHTTP
+)
+
+func wireWorker(runtime *process.Runtime) (*kratos.App, func(), error) {
+	config := runtime.Config
+	logger := runtime.Logger
+	state := runtime.Lifecycle
+	provider := runtime.Telemetry
+	workload := _wireWorkloadValue
+	workerServer, err := worker.NewServer(config, state, provider, workload)
+	if err != nil {
+		return nil, nil, err
+	}
+	context := runtime.Startup
+	resources, cleanup, err := data.NewHTTPResources(context, config, provider)
+	if err != nil {
+		return nil, nil, err
+	}
+	txManager := resources.Tx
+	v := data.NewHealthCheck(txManager)
+	app := worker.NewApp(config, logger, workerServer, v)
+	return app, func() {
+		cleanup()
+	}, nil
+}
+
+var (
+	_wireWorkloadValue = worker.Workload{}
+)

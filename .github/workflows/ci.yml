@@ -4,8 +4,8 @@ name: CI
 # All path filtering happens internally via `changes` so the single aggregate
 # job `ci-gate` ALWAYS runs and reports status to GitHub.
 on:
+  # Any base branch, so stacked pull requests get checks too.
   pull_request:
-    branches: [master]
   push:
     branches: [master]
     tags: ['v*']
@@ -149,6 +149,9 @@ jobs:
 
       - name: Check standalone Compose and initialization scripts
         run: bash deploy/all/check.sh
+
+      - name: Test schema migration and audit dispatch
+        run: pwsh -NoProfile -File scripts/task-schema.test.ps1
 
       - name: Format check (strict LF)
         shell: pwsh

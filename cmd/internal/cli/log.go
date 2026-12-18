@@ -13,6 +13,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry/pglog"
 )
@@ -63,6 +64,8 @@ func logProcessFailure(err error) {
 	var kafka *kerr.Error
 	var schema schema.RuntimeSchemaError
 	switch {
+	case errors.Is(err, worker.ErrDrainTimeout):
+		attrs = append(attrs, slog.String("error_code", "worker_drain_timeout"), slog.String("detail", worker.ErrDrainTimeout.Error()))
 	case errors.Is(err, context.DeadlineExceeded):
 		attrs = append(attrs, slog.String("error_code", "timeout"))
 	case errors.Is(err, context.Canceled):
@@ -76,6 +79,6 @@ func logProcessFailure(err error) {
 	default:
 		attrs = append(attrs, slog.String("error_code", "unexpected"))
 	}
-	attrs = append(attrs, telemetry.ErrorLogAttrs(err, pglog.Details)...)
+	attrs = append(attrs, telemetry.ErrorLogAttrs(err, process.StartupHint, pglog.Details)...)
 	log.LogAttrs(context.Background(), slog.LevelError, "process stopped", attrs...)
 }

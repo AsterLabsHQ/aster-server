@@ -15,6 +15,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kerr"
 
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
@@ -53,6 +54,7 @@ func TestLogProcessFailureRedactsCause(t *testing.T) {
 		{errors.New("hidden-message"), "unexpected"},
 		{context.DeadlineExceeded, "timeout"},
 		{context.Canceled, "cancelled"},
+		{worker.ErrDrainTimeout, "worker_drain_timeout"},
 		{schema.RuntimeSchemaBehind, "runtime_schema_not_ready"},
 		{kerr.UnknownTopicOrPartition, "kafka"},
 	} {

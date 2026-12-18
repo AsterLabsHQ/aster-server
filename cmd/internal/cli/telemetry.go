@@ -2,28 +2,19 @@ package cli
 
 import (
 	"context"
-	"strings"
 
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/backlog"
+	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 )
 
 func requiresRuntimeSchema(command string) bool {
 	switch command {
 	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "search-reindex":
-		return true
-	default:
-		return false
-	}
-}
-
-func shouldObserveEventBacklog(command string) bool {
-	switch command {
-	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-events", "project-events":
 		return true
 	default:
 		return false
@@ -44,23 +35,18 @@ func startTelemetry(processContext context.Context, cfg conf.Config, resources *
 	return tel, shutdown, nil
 }
 
-func registerBacklogObservers(tel *telemetry.Provider, resources *data.Resources, cfg conf.Config, command string) error {
-	if shouldObserveEventBacklog(command) {
+func registerBacklogObservers(tel *telemetry.Provider, resources *data.Resources, cfg conf.Config) error {
+	if cfg.Role == conf.RoleRelayEvents {
 		if _, err := tel.RegisterEventBacklogObserver(resources.Events.EventBacklogSnapshot); err != nil {
 			return processFailure{operation: "register_event_backlog_metrics", cause: err}
 		}
+		return nil
 	}
-	switch command {
-	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "run-automation", "deliver-events":
-		var tenants []string
-		if !cfg.Worker.MetricTenants.IsEmpty() {
-			tenants = strings.Split(cfg.Worker.MetricTenants.Value(), ",")
-		}
-		if err := tel.RegisterWorkerBacklogObserver(func(ctx context.Context) ([]telemetry.WorkerBacklogSample, error) {
-			return backlog.Observe(ctx, resources.DB, tenants)
-		}); err != nil {
-			return processFailure{operation: "register_worker_backlog_metrics", cause: err}
-		}
+	err := worker.RegisterLegacyBacklog(cfg, tel, func(ctx context.Context, queues, tenants []string) ([]telemetry.WorkerBacklogSample, error) {
+		return backlog.Observe(ctx, resources.DB, queues, tenants)
+	})
+	if err != nil {
+		return processFailure{operation: "register_worker_backlog_metrics", cause: err}
 	}
 	return nil
 }
