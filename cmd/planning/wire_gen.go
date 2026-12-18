@@ -11,7 +11,14 @@ import (
 	planning2 "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/events"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
+	"github.com/AsterLabsHQ/aster-server/internal/data/review"
+	"github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
+	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/go-kratos/kratos/v3"
@@ -28,27 +35,29 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	}
 	txManager := resources.Tx
 	v := data.NewHealthCheck(txManager)
-	creationUsecase := workitem.NewCreationUsecase()
-	service := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(service)
-	projectMemberWorkItemCleanup := data.NewProjectMemberCleanup(hooks)
-	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
+	service := membership.NewLookupService(txManager)
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
-	notificationIntentReader := data.NewNotificationIntentReader()
+	bindingCollaborators := _wireBindingCollaboratorsValue
+	crossspaceService := events.NewCrossSpaceService(txManager, bindingCollaborators)
+	hooks := events.NewEventHooks(crossspaceService)
+	creationUsecase := workitem.NewCreationUsecase()
+	writer := review.GateReader()
+	notificationIntentReader := _wireNotificationIntentReaderValue
 	limits := data.NewFileLimits(config)
 	store, err := data.NewHTTPFileStore(config)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
-	platformCalendarAuthorization := planning.CalendarAuthorization(identityService)
-	planningService := data.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
+	planningHooksBuilder := pipeline.FullPlanningHooks()
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder)
+	platformCalendarAuthorization := planning.CalendarAuthorization(service)
+	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	usecase := planning2.NewUsecase(planningService)
 	serverConfig := server.Config{
 		HealthCheck:        v,
-		TenantLookup:       identityService,
+		TenantLookup:       service,
 		MemberTokenIsHuman: v2,
 		HolidayCalendars:   usecase,
 		Planning:           usecase,
@@ -79,3 +88,8 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 	}, nil
 }
+
+var (
+	_wireBindingCollaboratorsValue     = crossspace.BindingCollaborators{}
+	_wireNotificationIntentReaderValue = workitem2.NotificationIntentReader{}
+)

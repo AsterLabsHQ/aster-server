@@ -26,12 +26,12 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/webhook"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 )
 
 const archiveWebhookEndpoint = "https://recovery.example.test/ones"
@@ -172,9 +172,9 @@ func openWebhookArchiveDatabase(t *testing.T, ctx context.Context, mode string) 
 func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platform *openplatform.Service, administrator authz.Subject, suffix string, key []byte) webhookArchiveFixture {
 	t.Helper()
 	txManager := platformdb.NewTxManager(db)
-	hooks := providers.NewCrossSpaceService(db).Hooks()
-	definitions := providers.NewDefinitionService(txManager, identity.NewService(txManager), hooks)
-	workItems := providers.NewWorkItemService(txManager, hooks)
+	hooks := datafixture.NewCrossSpaceService(db).Hooks()
+	definitions := datafixture.NewDefinitionService(txManager, identity.NewService(txManager), hooks)
+	workItems := datafixture.NewWorkItemService(txManager, hooks)
 	definitionActor := definitionbiz.Actor{Subject: administrator}
 	space, err := definitions.CreateSpace(ctx, definitionActor, "Webhook archive recovery")
 	archiveMust(t, err)

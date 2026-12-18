@@ -13,7 +13,6 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
@@ -33,7 +32,7 @@ func TestSQ6DeliveryReconcilesRealCursorAndTerminalSinksOnPostgres(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := providers.NewWorkItemService(platformdb.NewTxManager(conn), providers.NewCrossSpaceService(conn).Hooks())
+	service := benchmarkWorkItems(platformdb.NewTxManager(conn), benchmarkCrossSpace(conn).Hooks())
 	create := func(project, title string) workitembiz.Record {
 		t.Helper()
 		rec, err := service.CreateRecord(ctx, m.Admin, project, workitembiz.CreateWorkItemInput{

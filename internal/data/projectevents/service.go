@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
 	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
@@ -27,6 +28,29 @@ type Service struct {
 
 func New(notifications notificationtx.Writer) *Service {
 	return &Service{notifications: notifications, agents: agent.NewService(nil).WithNotifications(notifications)}
+}
+
+// AuditWriter records events with no synchronous consumers. Keep this list
+// explicit so a new command cannot silently bypass transaction-bound hooks.
+type AuditWriter struct{}
+
+func (AuditWriter) AppendProjectEvent(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID, eventType string,
+	resource workitemmodel.ProjectEventResource, data any,
+) error {
+	switch eventType {
+	case "project.view_created", "project.view_updated", "project.view_deleted", "project.view_restored",
+		"project.metric_chart_created", "project.metric_chart_updated", "project.metric_chart_deleted", "project.metric_chart_restored",
+		"project.metric_board_created", "project.metric_board_updated", "project.metric_board_deleted", "project.metric_board_restored", "project.metric_board_access_updated",
+		"work_item.related_view_settings_updated", "work_item.node_confirmations_revoked":
+	default:
+		return fmt.Errorf("project event %q requires consumer dispatch", eventType)
+	}
+	input, err := authorizeAttribution(ctx, tx, actor, projectID, eventType, resource, data, nil, nil)
+	if err != nil {
+		return err
+	}
+	_, _, err = outbox.WriteProjectEventTx(ctx, tx, input)
+	return err
 }
 
 // AppendProjectEvent records an event with the authority already verified by the command.

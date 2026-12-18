@@ -24,6 +24,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/notificationfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/openplatformfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
@@ -77,7 +78,7 @@ func TestMetricDigestInboxAndChannelUseCurrentAudienceOnPostgres(t *testing.T) {
 	definitions := newDefinitionTestService(db, newIdentityTestService(db))
 	workItems := newWorkItemTestService(db)
 	views := newViewsTestService(db)
-	automations := projectproviders.NewAutomationService(db)
+	automations := datafixture.NewAutomationService(db)
 	openPlatform := openplatformfixture.New(db)
 	channels := metricDigestTestChannels(t, db, 7, "https://ones.example/#/projects/{projectId}/work/{workItemId}", workItems.Pipeline())
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
@@ -269,7 +270,7 @@ func TestMetricDigestChannelChecksEveryPanoramaAndSpaceBoardSourceOnPostgres(t *
 	definitions := newDefinitionTestService(db, newIdentityTestService(db))
 	workItems := newWorkItemTestService(db)
 	views := newViewsTestService(db)
-	automations := projectproviders.NewAutomationService(db)
+	automations := datafixture.NewAutomationService(db)
 	openPlatform := openplatformfixture.New(db)
 	channels := metricDigestTestChannels(t, db, 8, "https://ones.example/#/projects/{projectId}/records/{workItemId}", workItems.Pipeline())
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}

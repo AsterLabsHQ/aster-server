@@ -14,7 +14,6 @@ import (
 	schedulequery "github.com/AsterLabsHQ/aster-server/internal/biz/query/schedule"
 	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
 	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
@@ -65,7 +64,7 @@ func addBenchTreeDefinition(definition *configmodel.ProjectDefinition) {
 }
 
 func buildBenchTreeViewSettings(ctx context.Context, db *sql.DB, admin authz.Subject, projectID string) (tree, schedule []byte, err error) {
-	viewsService := insightsproviders.NewViewsService(platformdb.NewTxManager(db), planning.LoadRegionalHolidayLookupTx, providers.NewCrossSpaceService(db).Hooks())
+	viewsService := insightsproviders.NewViewsService(platformdb.NewTxManager(db), planning.LoadRegionalHolidayLookupTx)
 	actor := viewsmodel.Actor{Subject: admin}
 	rootColumns := []string{"__status", "__assignees"}
 	childColumns := []string{"__status", "requirement_priority"}

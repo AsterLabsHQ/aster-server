@@ -32,8 +32,6 @@ import (
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
-	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	platformschema "github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -41,6 +39,7 @@ import (
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	crossspaceapi "github.com/AsterLabsHQ/aster-server/internal/service/crossspace"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 )
 
 func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
@@ -48,7 +47,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	defer cancel()
 	db := workItemConfigurationHTTPDB(t, ctx)
 	identity := newIdentityTestService(db)
-	crossSpace := providers.NewCrossSpaceService(db)
+	crossSpace := datafixture.NewCrossSpaceService(db)
 
 	tenant, err := identity.CreateTenant(ctx, identitydata.CreateTenantInput{
 		Slug: "delivery-acceptance", Name: "软件交付组织", OwnerLogin: "delivery-admin", OwnerName: "交付管理员",
@@ -72,10 +71,10 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
 		OpenPlatform:  newOpenPlatformTestService(db),
-		Planning:      planningbiz.NewUsecase(providers.NewPlanningService(planningTx, nil)),
+		Planning:      planningbiz.NewUsecase(datafixture.NewPlanningService(planningTx, nil)),
 		CrossSpace:    crossspaceapi.NewService(crossSpace),
 		ViewsWrite:    newViewsTestService(db),
-		WorkItemQuery: workitemproviders.NewWorkItemQueryReader(db),
+		WorkItemQuery: datafixture.NewWorkItemQueryReader(db),
 		WorkItem:      newWorkItemTestService(db),
 	}, identity)); err != nil {
 		t.Fatal(err)

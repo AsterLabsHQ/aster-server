@@ -22,11 +22,11 @@ import (
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 )
 
 func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
@@ -55,7 +55,7 @@ func TestRecordRelatedViewDefaultsHTTPOnPostgres(t *testing.T) {
 		Identity: identity, Definition: newDefinitionTestService(db, identity),
 		OpenPlatform:  newOpenPlatformTestService(db),
 		ViewsWrite:    newViewsTestService(db),
-		WorkItemQuery: workitemproviders.NewWorkItemQueryReader(db),
+		WorkItemQuery: datafixture.NewWorkItemQueryReader(db),
 		WorkItem:      newWorkItemTestService(db),
 	}, identity)); err != nil {
 		t.Fatal(err)

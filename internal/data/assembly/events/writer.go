@@ -1,4 +1,5 @@
-package projectevents
+// Package events connects project event writers to transaction-scoped hooks.
+package events
 
 import (
 	"context"
@@ -6,19 +7,19 @@ import (
 
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/projectevents"
 	crossspacetx "github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
-	notificationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/notification"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
 // Writer propagates the caller's cross-space hooks before appending a project event.
 type Writer struct {
-	service *Service
+	service *projectevents.Service
 	hooks   crossspacetx.Hooks
 }
 
-func NewWriter(hooks crossspacetx.Hooks, notifications notificationtx.Writer) Writer {
-	return Writer{service: New(notifications), hooks: hooks}
+func NewWriter(hooks crossspacetx.Hooks, service *projectevents.Service) Writer {
+	return Writer{service: service, hooks: hooks}
 }
 
 func (w Writer) AppendProjectEvent(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor,

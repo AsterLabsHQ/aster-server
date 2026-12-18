@@ -1,4 +1,4 @@
-package data
+package cli
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/wire"
 
+	"github.com/AsterLabsHQ/aster-server/internal/data"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/internal/data/search"
@@ -14,7 +15,7 @@ import (
 
 // SchemaSet keeps bootstrap hooks separate from normal request processing.
 var SchemaSet = wire.NewSet(
-	wire.FieldsOf(new(*Resources), "DB"),
+	wire.FieldsOf(new(*data.Resources), "DB"),
 	search.Writer, NewSchemaCommands,
 )
 

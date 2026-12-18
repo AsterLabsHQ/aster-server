@@ -8,9 +8,8 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	"github.com/AsterLabsHQ/aster-server/internal/data"
+	eventwriter "github.com/AsterLabsHQ/aster-server/internal/data/assembly/events"
 	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
-	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 	"github.com/AsterLabsHQ/aster-server/internal/data/projectevents"
@@ -26,23 +25,27 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 )
 
-// NewAutomationService assembles automation with workspace policy, notification
-// commands, and the work-item writer.
-func NewAutomationService(db *sql.DB) *automation.Service {
-	hooks := data.NewCrossSpaceService(db).Hooks()
-	return NewAutomationRepo(db, hooks, data.NewWorkItemService(platformdb.NewTxManager(db), hooks))
+// AutomationMode distinguishes HTTP rule previews from worker execution.
+type AutomationMode bool
+
+const (
+	AutomationHTTP      AutomationMode = false
+	AutomationExecution AutomationMode = true
+)
+
+// PreviewAutomationRule uses the same validation as execution, including
+// transition, field update and creation checks. HTTP must never apply them.
+func (mode AutomationMode) action(withWriters func(context.Context) context.Context, run automationtx.WorkItemMutation) automationtx.WorkItemMutation {
+	return func(ctx context.Context, tx *sql.Tx, input automationtx.WorkItemMutationInput) (string, error) {
+		if mode == AutomationHTTP && !input.DryRun {
+			return "", automationmodel.AuthorityUnavailable()
+		}
+		return run(withWriters(ctx), tx, input)
+	}
 }
 
-// NewAutomationRepo reuses the injected command pipeline and event hooks.
-func NewAutomationRepo(db *sql.DB, crossSpaceHooks crossspacetx.Hooks, workItems *workitem.Service) *automation.Service {
-	reviewWriter := review.Writer()
-	searchWriter := searchdata.Writer()
-	recordFlowWriter := definition.RecordFlowWriter()
-	workItemWriter := workItems.Writer()
-	events := projectevents.NewWriter(crossSpaceHooks, notification.Writer())
-	withWriters := func(ctx context.Context) context.Context {
-		return workitemtx.WithWriter(definitiontx.WithProjectRecordFlowWriter(reviewtx.WithWriter(searchtx.WithWriter(crossspacetx.WithHooks(ctx, crossSpaceHooks), searchWriter), reviewWriter), recordFlowWriter), workItemWriter)
-	}
+func NewAutomationRepo(db *sql.DB, crossSpaceHooks crossspacetx.Hooks, workItems *workitem.Service, mode AutomationMode) *automation.Service {
+	events := eventwriter.NewWriter(crossSpaceHooks, projectevents.New(notification.ProjectEventWriter()))
 	collaborators := automationtx.Collaborators{
 		AuthorizeConfiguration: definition.AuthorizeAutomationConfigurationTx,
 		LoadProjectTemplates:   definition.LoadAutomationTemplatesTx,
@@ -76,36 +79,40 @@ func NewAutomationRepo(db *sql.DB, crossSpaceHooks crossspacetx.Hooks, workItems
 			},
 			LoadChannelReceipts: notification.LoadAutomationRunChannelDeliveriesTx,
 		},
-		Worker: automationtx.WorkerCollaborators{
-			LockedProjectScopeActive: automation.LockedProjectScopeActiveTx,
-			LoadExecution: func(ctx context.Context, tx *sql.Tx, rule automationtx.AutomationRuleRevision, lock bool) (context.Context, automationmodel.Actor, error) {
-				scoped, actor, err := automation.LoadAutomationRuleExecutionTx(ctx, tx, rule, lock)
-				if err != nil {
-					return scoped, actor, err
-				}
-				return withWriters(scoped), actor, nil
-			},
-			LoadSource:                   workitem.LoadAutomationWorkerSourceTx,
-			ValidateExecutionDefinition:  definition.ValidateAutomationExecutionDefinitionTx,
-			ValidateRecurrenceConditions: definition.ValidateAutomationRecurrenceConditionsTx,
-			ValidateMetricDigest:         configengine.ValidateMetricDigestAutomation,
-			LoadNotificationRecipients:   workitem.LoadAutomationWorkerRecipientsTx,
-			LoadNotificationChannel: func(ctx context.Context, tx *sql.Tx, input automationtx.WorkItemMutationInput) (notificationmodel.ChannelDelivery, error) {
-				return workitem.LoadAutomationWorkerChannelTx(ctx, tx, input, notification.ProjectAutomationChannelTx)
-			},
-			MetricDigestChannel: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, channelID string) (notificationmodel.ChannelDelivery, error) {
-				return notification.ProjectAutomationChannelTx(ctx, tx, tenantID, projectID, channelID, true)
-			},
+	}
+	reviewWriter := review.Writer()
+	searchWriter := searchdata.Writer()
+	recordFlowWriter := definition.RecordFlowWriter()
+	workItemWriter := workItems.Writer()
+	withWriters := func(ctx context.Context) context.Context {
+		return workitemtx.WithWriter(definitiontx.WithProjectRecordFlowWriter(reviewtx.WithWriter(searchtx.WithWriter(crossspacetx.WithHooks(ctx, crossSpaceHooks), searchWriter), reviewWriter), recordFlowWriter), workItemWriter)
+	}
+	collaborators.Worker = automationtx.WorkerCollaborators{
+		LoadExecution: func(ctx context.Context, tx *sql.Tx, rule automationtx.AutomationRuleRevision, lock bool) (context.Context, automationmodel.Actor, error) {
+			scoped, actor, err := automation.LoadAutomationRuleExecutionTx(ctx, tx, rule, lock)
+			if err != nil {
+				return scoped, actor, err
+			}
+			return withWriters(scoped), actor, nil
 		},
+		LoadSource:                   workitem.LoadAutomationWorkerSourceTx,
+		ValidateExecutionDefinition:  definition.ValidateAutomationExecutionDefinitionTx,
+		ValidateRecurrenceConditions: definition.ValidateAutomationRecurrenceConditionsTx,
+		LoadNotificationRecipients:   workitem.LoadAutomationWorkerRecipientsTx,
+		LoadNotificationChannel: func(ctx context.Context, tx *sql.Tx, input automationtx.WorkItemMutationInput) (notificationmodel.ChannelDelivery, error) {
+			return workitem.LoadAutomationWorkerChannelTx(ctx, tx, input, notification.ProjectAutomationChannelTx)
+		},
+		TransitionWorkItem:   mode.action(withWriters, workItems.TransitionAutomationWorkItemTx),
+		UpdateWorkItemFields: mode.action(withWriters, workItems.UpdateAutomationWorkItemFieldsTx),
+		CreateWorkItem:       mode.action(withWriters, workItems.CreateAutomationWorkItemTx),
 	}
-	collaborators.Worker.TransitionWorkItem = func(ctx context.Context, tx *sql.Tx, input automationtx.WorkItemMutationInput) (string, error) {
-		return workItems.TransitionAutomationWorkItemTx(withWriters(ctx), tx, input)
+	if mode == AutomationHTTP {
+		return automation.NewService(db, collaborators, notification.RuleWriter())
 	}
-	collaborators.Worker.UpdateWorkItemFields = func(ctx context.Context, tx *sql.Tx, input automationtx.WorkItemMutationInput) (string, error) {
-		return workItems.UpdateAutomationWorkItemFieldsTx(withWriters(ctx), tx, input)
-	}
-	collaborators.Worker.CreateWorkItem = func(ctx context.Context, tx *sql.Tx, input automationtx.WorkItemMutationInput) (string, error) {
-		return workItems.CreateAutomationWorkItemTx(withWriters(ctx), tx, input)
+	collaborators.Worker.LockedProjectScopeActive = automation.LockedProjectScopeActiveTx
+	collaborators.Worker.ValidateMetricDigest = configengine.ValidateMetricDigestAutomation
+	collaborators.Worker.MetricDigestChannel = func(ctx context.Context, tx *sql.Tx, tenantID, projectID, channelID string) (notificationmodel.ChannelDelivery, error) {
+		return notification.ProjectAutomationChannelTx(ctx, tx, tenantID, projectID, channelID, true)
 	}
 	return automation.NewService(db, collaborators, notification.Writer())
 }

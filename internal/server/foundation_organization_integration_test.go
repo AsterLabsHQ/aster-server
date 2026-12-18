@@ -20,14 +20,13 @@ import (
 	metricsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/metrics"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
-	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
-	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/datafixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/notificationfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/openplatformfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
@@ -51,7 +50,7 @@ func TestFoundationOrganizationIsolationOnPostgres(t *testing.T) {
 	workItems := newWorkItemTestService(db)
 	views := newViewsTestService(db)
 	platform := openplatformfixture.New(db)
-	automations := projectproviders.NewAutomationService(db)
+	automations := datafixture.NewAutomationService(db)
 	cfg, err := notificationfixture.NewChannelConfig(bytes.Repeat([]byte{7}, 32),
 		"https://template.example/#/projects/{projectId}/work/{workItemId}")
 	must(t, err)
@@ -62,7 +61,7 @@ func TestFoundationOrganizationIsolationOnPostgres(t *testing.T) {
 	handler := kratoshttp.NewServer()
 	must(t, api.Register(handler, tenantHTTPConfig(db, api.Config{
 		Identity: identities, OpenPlatform: platform, Notifications: notifications,
-		WorkItemQuery: workitemproviders.NewWorkItemQueryReader(db), Metrics: insightsproviders.NewMetricsReader(db),
+		WorkItemQuery: datafixture.NewWorkItemQueryReader(db), Metrics: datafixture.NewMetricsReader(db),
 	}, identities)))
 
 	// One personal account is the first organization's owner and only an

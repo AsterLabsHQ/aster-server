@@ -12,7 +12,6 @@ import (
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
 )
@@ -118,7 +117,7 @@ func buildPrototypeProjectConfig(ctx context.Context, db *sql.DB) (prototypeProj
 		return prototypeProjectConfig{}, fmt.Errorf("create prototype space actor: %w", err)
 	}
 	actor := definitionbiz.Actor{Subject: subject}
-	definitions := providers.NewDefinitionService(tx, identities, providers.NewCrossSpaceService(db).Hooks())
+	definitions := benchmarkDefinition(tx, identities, benchmarkCrossSpace(db).Hooks())
 	space, err := definitions.CreateSpace(ctx, actor, "Prototype Space")
 	if err != nil {
 		return prototypeProjectConfig{}, fmt.Errorf("create prototype space: %w", err)

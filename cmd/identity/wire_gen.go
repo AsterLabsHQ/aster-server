@@ -8,9 +8,9 @@ package main
 
 import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
@@ -29,11 +29,8 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	}
 	txManager := resources.Tx
 	v := data.NewHealthCheck(txManager)
-	creationUsecase := workitem.NewCreationUsecase()
-	service := data.NewCrossSpaceRepo(txManager, creationUsecase)
-	hooks := data.NewCrossSpaceHooks(service)
-	projectMemberWorkItemCleanup := data.NewProjectMemberCleanup(hooks)
-	identityService := data.NewIdentityRepo(txManager, projectMemberWorkItemCleanup)
+	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
+	service := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup)
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
 	openplatformService := openplatform.NewService(txManager)
@@ -42,9 +39,9 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	client := webhook.NewClient()
 	serverConfig := server.Config{
 		HealthCheck:        v,
-		TenantLookup:       identityService,
+		TenantLookup:       service,
 		MemberTokenIsHuman: v2,
-		Identity:           identityService,
+		Identity:           service,
 		OpenPlatform:       openplatformService,
 		Agents:             agentService,
 		WebhookSigningKey:  v3,

@@ -1,4 +1,4 @@
-package data
+package workitem
 
 import (
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"

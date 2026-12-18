@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
@@ -16,6 +17,7 @@ import (
 
 const serviceRegistryPath = "docs/arch/service-boundaries.yaml"
 const assemblyPrefix = "internal/data/assembly/"
+const sharedAssembly = "shared_assembly"
 const retiring = "retiring"
 
 type serviceBoundaries struct {
@@ -23,6 +25,7 @@ type serviceBoundaries struct {
 	DBExceptionTasks map[string]archmap.ExceptionTasks `yaml:"db_exception_tasks"`
 	Version          int                               `yaml:"version"`
 	Services         map[string]serviceEntry           `yaml:"services"`
+	SharedAssemblies map[string][]string               `yaml:"shared_assemblies"`
 	Assemblies       map[string]string                 `yaml:"assemblies"`
 	Candidates       map[string]string                 `yaml:"candidates"`
 	Domains          map[string]string                 `yaml:"domains"`
@@ -82,6 +85,33 @@ func (b serviceBoundaries) checkEntries(module string, packages []listedPackage)
 			return fmt.Errorf("missing registered assembly package %s", path)
 		}
 	}
+	// Shared providers have multiple entry points. Check their exact production
+	// consumers separately, including dependencies through other assemblies.
+	if len(b.SharedAssemblies) != 0 {
+		actual := make(map[string][]string)
+		b.walkBinaries(module, packages, func(entry, path, target string) {
+			if target == sharedAssembly {
+				actual[entry] = append(actual[entry], path)
+			}
+		})
+		for path, consumers := range b.SharedAssemblies {
+			_, reserved := b.Services[strings.TrimPrefix(path, assemblyPrefix)]
+			if reserved || !assemblies[path] || b.Assemblies[path] != "" || len(consumers) < 2 {
+				return fmt.Errorf("shared assembly %s requires a separate package and at least two deployed consumers", path)
+			}
+			for i, name := range consumers {
+				if b.Services[name].Status != "deployed" || slices.Contains(consumers[:i], name) {
+					return fmt.Errorf("invalid shared assembly consumer %q for %s", name, path)
+				}
+			}
+			for name, service := range b.Services {
+				entry := service.Entry
+				if service.Status == "deployed" && slices.Contains(actual[entry], path) != slices.Contains(consumers, name) {
+					return fmt.Errorf("shared assembly %s consumer mismatch for %s", path, entry)
+				}
+			}
+		}
+	}
 	owns := make(map[string]bool)
 	for _, entries := range []map[string]string{b.Domains, b.Tables, b.Jobs} {
 		for _, service := range entries {
@@ -90,7 +120,7 @@ func (b serviceBoundaries) checkEntries(module string, packages []listedPackage)
 	}
 	for name, service := range b.Services {
 		path := "cmd/" + name
-		if name == "" || name == archmap.PerServiceInfra || name == retiring || strings.Contains(name, "/") {
+		if name == "" || name == archmap.PerServiceInfra || name == retiring || name == sharedAssembly || strings.Contains(name, "/") {
 			return fmt.Errorf("invalid service name %q", name)
 		}
 		switch service.Status {
@@ -255,6 +285,9 @@ func (b serviceBoundaries) dataService(path string) (string, error) {
 		return "", nil
 	}
 	if strings.HasPrefix(path, assemblyPrefix) {
+		if _, shared := b.SharedAssemblies[path]; shared {
+			return sharedAssembly, nil
+		}
 		if service := b.Assemblies[path]; service != "" {
 			return service, nil
 		}
@@ -295,16 +328,29 @@ func (b serviceBoundaries) dataService(path string) (string, error) {
 }
 
 func (b serviceBoundaries) binaryDependencies(module string, packages []listedPackage) map[string]map[string][]string {
+	result := make(map[string]map[string][]string)
+	b.walkBinaries(module, packages, func(entry, path, target string) {
+		if result[entry] == nil {
+			result[entry] = make(map[string][]string)
+		}
+		if _, ok := b.Services[target]; ok && entry != "cmd/"+target && !strings.HasPrefix(path, "internal/data/tx/") {
+			result[entry][target] = append(result[entry][target], path)
+		}
+	})
+	return result
+}
+
+func (b serviceBoundaries) walkBinaries(module string, packages []listedPackage, record func(entry, path, target string)) {
 	imports := make(map[string][]string)
 	for _, pkg := range packages {
 		imports[pkg.ImportPath] = pkg.Imports
 	}
-	result := make(map[string]map[string][]string)
-	for name, service := range b.Services {
+
+	for _, service := range b.Services {
 		if service.Status != "deployed" {
 			continue
 		}
-		deps := make(map[string][]string)
+
 		seen := make(map[string]bool)
 		var visit func(string)
 		visit = func(path string) {
@@ -316,9 +362,7 @@ func (b serviceBoundaries) binaryDependencies(module string, packages []listedPa
 			// checkEntries already validated all packages. Transaction contracts
 			// are classified for assembly, but aren't data implementations.
 			target, _ := b.dataService(local)
-			if _, ok := b.Services[target]; ok && name != target && !strings.HasPrefix(local, "internal/data/tx/") {
-				deps[target] = append(deps[target], local)
-			}
+			record(service.Entry, local, target)
 			for _, dep := range imports[path] {
 				if _, ok := imports[dep]; ok {
 					visit(dep)
@@ -326,7 +370,5 @@ func (b serviceBoundaries) binaryDependencies(module string, packages []listedPa
 			}
 		}
 		visit(module + "/" + service.Entry)
-		result[service.Entry] = deps
 	}
-	return result
 }

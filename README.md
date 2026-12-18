@@ -148,9 +148,10 @@ stack also work from a source archive.
 Run `ones migrate` as the schema owner against an empty PostgreSQL 17 database.
 It loads the single `0001_baseline.sql` and installs the generated service grants
 and startup checks. Rerun it on an existing database with the same baseline
-before deploying changed grants. B2 adds a nullable, CHECK-constrained
-`runtime_lock` column to 19 tables in the baseline. Existing local databases
-will fail startup with `RuntimeSchemaBehind`. Rebuild from an empty database.
+before deploying changed grants. B1b extends the B2 baseline with `records.runtime_lock`,
+bringing the total to 20 tables with a NULL-only `runtime_lock` column.
+Rebuild local databases created with the B2 or an earlier baseline from an
+empty database. Otherwise, startup fails with `RuntimeSchemaBehind`.
 For [Compose](docs/compose.md), run `docker compose down -v` followed by
 `docker compose up -d --build` only after confirming that all project volumes,
 including data and credentials, can be discarded.

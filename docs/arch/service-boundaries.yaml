@@ -21,6 +21,13 @@ assemblies:
   internal/data/assembly/workitem: workitem
   internal/data/assembly/insights: insights
 
+# 共享装配包按生产导入图列出全部独立 HTTP 入口，至少由两个入口使用。
+shared_assemblies:
+  internal/data/assembly/events: [planning, project, workitem]
+  internal/data/assembly/identity/membership: [identity, insights, planning, project, workitem]
+  internal/data/assembly/planning/scheduling: [planning, workitem]
+  internal/data/assembly/workitem/pipeline: [planning, project, workitem]
+
 candidates:
   crossspace: workitem
   importexport: workitem
@@ -108,6 +115,7 @@ db_lock_columns:
   platform_admins: runtime_lock
   project_members: runtime_lock
   projects: runtime_lock
+  records: runtime_lock
   space_business_line_directories: runtime_lock
   spaces: runtime_lock
   tenant_admins: runtime_lock
@@ -118,40 +126,27 @@ db_lock_columns:
   users: runtime_lock
 
 # 只登记跨服务协作的清理任务。键为调用进程和目标归属，操作由 SQL 推导，write_tables 和 lock_tables 按表覆盖默认编号。
-# B1b 标记共享装配带入的协作者，B2-H 为尚未拆出的服务入口。
+# L1 §5 中 C1、C2、C3、C8、D5 在 F 阶段解除，C4 在 D1 解除，C5、C6、C7 在 E 解除。
+# B2-H 为尚未拆出的服务入口。扫描上界仍按可达的表和操作生成授权。
 db_exception_tasks:
   identity:
-    writes: {agent: B2-H, asset: B1b/C4, automation: B1b/C5, insights: B1b/C5, notification: C6, openplatform: B2-H, planning: B1b/C3, project: B1b/C2, workitem: B1b}
+    writes: {agent: B2-H, notification: C6, openplatform: B2-H, workitem: C1}
     write_tables:
-      cross_project_node_start_jobs: B1b/C3/D5
-      cross_space_event_authorizations: D5
-      cross_space_sync_jobs: B1b/C6
-      member_automation_notifications: B1b/C6
-      member_comment_mention_notifications: B1b/C6
-      member_follower_notifications: B1b/C6
-      member_metric_digest_notifications: B1b/C6
-      member_notifications: B1b/C6
-      member_record_import_notifications: B1b/C6
-      member_review_issue_notifications: B1b/C6
-      member_space_access_notifications: B1b/C6
-      project_record_number_series: B1b/C2
-      project_role_default_binding_members: C1/B1b
-      project_role_default_binding_revisions: C1/B1b
-      record_node_intent_items: C1/B1b
-      record_node_intents: C1/B1b
-      record_review_issues: B1b/C2
-    locks: {agent: B2-L1, asset: B2-L2, openplatform: B2-L1, project: B2-L3, workitem: B2-L3}
+      cross_project_node_start_jobs: C1/C3/D5
+      # C1 仅更新 records.revision。触发器只监听 INSERT 或 UPDATE OF attributes，扫描未区分更新列。
+      record_field_clocks: C1
+    locks: {agent: B2-L1, openplatform: B2-L1, project: B2-L3, workitem: B2-L3}
   project:
-    writes: {agent: C6, asset: B1b/C4, automation: B2-H, identity: B2-G, insights: C7, notification: B2-H, planning: B1b/C3, workitem: C2}
+    writes: {agent: C6, asset: C4, automation: B2-H, insights: C7, notification: B2-H, planning: C3, workitem: C2}
     write_tables:
-      automation_record_date_values: B1b/C5
-      automation_record_node_dates: B1b/C5
-      cross_project_node_start_jobs: B1b/C3/D5
+      automation_record_date_values: C5
+      automation_record_node_dates: C5
+      cross_project_node_start_jobs: C3/D5
       cross_space_event_authorizations: D5
-      cross_space_record_links: B1b
       cross_space_sync_jobs: C6
-      project_cross_space_field_binding_revisions: B1b
-      project_cross_space_field_bindings: B1b
+      # L1 §5 C2：配置发布移除失效字段绑定，同事务更新绑定及其修订，F 阶段解除。
+      project_cross_space_field_binding_revisions: C2
+      project_cross_space_field_bindings: C2
       project_role_default_binding_members: C1/C2
       project_role_default_binding_revisions: C1/C2
       record_assignees: C1/C2
@@ -159,7 +154,11 @@ db_exception_tasks:
       record_node_intent_items: C1/C2
       record_node_intents: C1/C2
       record_role_assignments: C1/C2
-      search_documents: B1b/C5
+      search_documents: C5
+      # L1 §5 C8：project 在空间管理事务中调用 identity 维护权限组，F 阶段改由身份服务独立执行。
+      tenant_permission_group_departments: C8
+      tenant_permission_group_members: C8
+      tenant_permission_groups: C8
     locks: {agent: B2-L1, asset: B2-L2, identity: B2-L1, notification: B2-L1, openplatform: B2-L1, workitem: B2-L3}
   workitem:
     writes: {agent: C6, asset: C4, automation: C5, insights: C5, notification: C6, planning: C3, project: C2}
@@ -167,31 +166,15 @@ db_exception_tasks:
       cross_project_node_start_jobs: C3/D5
     locks: {agent: B2-L1, asset: B2-L2, identity: B2-L1, notification: B2-L1, openplatform: B2-L1, project: B2-L3}
   planning:
-    writes: {agent: C6, asset: B1b/C4, automation: C5, insights: C5, notification: C6, project: B1b/C2, workitem: C3}
+    writes: {agent: C6, asset: C4, automation: C5, insights: C5, notification: C6, project: C2, workitem: C3}
     write_tables:
       cross_space_event_authorizations: D5
-      cross_space_record_links: B1b
       cross_space_sync_jobs: C6
-      project_cross_space_field_binding_revisions: B1b
-      project_cross_space_field_bindings: B1b
-      project_record_number_series: B1b/C2
-      project_role_default_binding_members: B1b/C1
-      project_role_default_binding_revisions: B1b/C1
-      record_node_intent_items: B1b/C1
-      record_node_intents: B1b/C1
-      record_review_issues: B1b/C2
-    locks: {agent: B2-L1, asset: B2-L2, identity: B2-L1, notification: B2-L1, openplatform: B2-L1, project: B2-L3, workitem: B2-L3}
+      project_record_number_series: C2
+      # L1 §5 C3：排期草稿移除节点执行人时，同事务撤销其待处理会签并清除载荷。
+      record_node_intent_items: C3
+      record_node_intents: C3
+    locks: {agent: B2-L1, asset: B2-L2, identity: B2-L1, openplatform: B2-L1, project: B2-L3, workitem: B2-L3}
   insights:
-    writes: {agent: B1b/C6, asset: B1b/C4, automation: B1b/C5, notification: C7, planning: B1b/C3, project: C7, workitem: B1b}
-    write_tables:
-      cross_project_node_start_jobs: B1b/C3/D5
-      cross_space_event_authorizations: D5
-      cross_space_sync_jobs: B1b/C6
-      project_record_flows: B1b/C2
-      project_record_number_series: B1b/C2
-      project_role_default_binding_members: B1b/C1
-      project_role_default_binding_revisions: B1b/C1
-      record_node_intent_items: B1b/C1
-      record_node_intents: B1b/C1
-      record_review_issues: B1b/C2
-    locks: {agent: B1b/B2-L1, asset: B2-L2, identity: B2-L1, openplatform: B2-L1, planning: B2-L3, project: B2-L3, workitem: B2-L3}
+    writes: {project: C7}
+    locks: {identity: B2-L1, openplatform: B2-L1, planning: B2-L3, project: B2-L3, workitem: B2-L3}
