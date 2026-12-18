@@ -47,7 +47,7 @@ func newPlanningService(tx *platformdb.TxManager, authorize planning.PlatformCal
 		},
 	},
 		planning.WithPlatformCalendarAuthorization(authorize),
-		planning.WithProjectEvents(planningtx.ProjectEventWriterFunc(events.appendPlanningEvent)),
+		planning.WithProjectEvents(planningtx.ProjectEventWriterFunc(events.AppendPlanningEvent)),
 		planning.WithWorkItemWriter(WorkItemWriter()),
 		planning.WithAutomationWriter(automation.Writer()),
 		planning.WithDateRuleBindingsCollaborators(planningtx.DateRuleBindingsCollaborators{

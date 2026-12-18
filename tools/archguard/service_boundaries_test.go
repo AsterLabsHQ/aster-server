@@ -119,6 +119,44 @@ import _ "example.com/fixture/internal/data/notification"
 	}
 }
 
+func TestServiceAssemblies(t *testing.T) {
+	const module = "example.com/fixture"
+	const path = "internal/data/assembly/project"
+	b := serviceBoundaries{
+		Services: map[string]serviceEntry{
+			"project":  {Status: "deployed", Entry: "cmd/project"},
+			"identity": {Status: "deployed", Entry: "cmd/identity"},
+		},
+		Assemblies: map[string]string{path: "project"},
+	}
+	pkgs := []listedPackage{
+		{Name: "main", ImportPath: module + "/cmd/project", Imports: []string{module + "/" + path}},
+		{Name: "main", ImportPath: module + "/cmd/identity", Imports: []string{module + "/" + path}},
+		{ImportPath: module + "/" + path},
+	}
+	if err := b.checkEntries(module, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	deps := b.binaryDependencies(module, pkgs)
+	if len(deps["cmd/project"]) != 0 || !slices.Equal(deps["cmd/identity"]["project"], []string{path}) {
+		t.Fatalf("unexpected assembly dependencies: %v", deps)
+	}
+	if policy, ok := classifyPackage(path); !ok || policy.sql != SQLForbidden {
+		t.Fatalf("assembly must not execute SQL: %+v", policy)
+	}
+	if err := b.checkEntries(module, pkgs[:2]); err == nil || !strings.Contains(err.Error(), "missing registered assembly") {
+		t.Fatalf("expected stale assembly error, got %v", err)
+	}
+	b.Assemblies[path] = "identity"
+	if err := b.checkEntries(module, pkgs); err == nil || !strings.Contains(err.Error(), "matching deployed service") {
+		t.Fatalf("expected wrong assembly owner error, got %v", err)
+	}
+	delete(b.Assemblies, path)
+	if err := b.checkEntries(module, pkgs); err == nil || !strings.Contains(err.Error(), "unregistered assembly") {
+		t.Fatalf("expected missing owner error, got %v", err)
+	}
+}
+
 func TestServiceInfrastructureAndJobWriters(t *testing.T) {
 	b := serviceBoundaries{
 		Services:   map[string]serviceEntry{"workitem": {Status: "deployed", Entry: "cmd/workitem"}},

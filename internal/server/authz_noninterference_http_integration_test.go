@@ -28,6 +28,9 @@ import (
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	identityproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
@@ -66,7 +69,7 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	db := workItemConfigurationHTTPDB(t, ctx)
 	identity := newIdentityTestService(db)
 	workItems := newWorkItemTestService(db)
-	importer := providers.NewImportExportService(platformdb.NewTxManager(db), workItems, providers.NewCrossSpaceService(db).Hooks())
+	importer := workitemproviders.NewImportExportService(platformdb.NewTxManager(db), workItems, providers.NewCrossSpaceService(db).Hooks())
 	platform := newOpenPlatformTestService(db)
 	tenant := authzWorldResult(identity.CreateTenant(ctx, identitydata.CreateTenantInput{
 		Slug: "noninterference", Name: "授权观察测试", OwnerLogin: "world-admin", OwnerName: "测试管理员",
@@ -113,12 +116,12 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{
 		HealthCheck: db.PingContext,
 		Identity:    identity, Definition: definitions,
-		Agents:       providers.NewAgentService(planningTx),
+		Agents:       identityproviders.NewAgentService(planningTx),
 		OpenPlatform: platform, Planning: planningbiz.NewUsecase(planningSvc),
-		Views: providers.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
-		Schedule: providers.NewScheduleReader(db), Search: providers.NewSearchReader(db), SearchWriter: providers.NewSearchWriter(db),
-		Panorama: providers.NewPanoramaReader(db), Metrics: providers.NewMetricsReader(db),
-		WorkItemQuery: providers.NewWorkItemQueryReader(db), WorkItem: workItems, ImportExport: importer,
+		Views: insightsproviders.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
+		Schedule: insightsproviders.NewScheduleReader(db), Search: insightsproviders.NewSearchReader(db), SearchWriter: insightsproviders.NewSearchWriter(db),
+		Panorama: insightsproviders.NewPanoramaReader(db), Metrics: insightsproviders.NewMetricsReader(db),
+		WorkItemQuery: workitemproviders.NewWorkItemQueryReader(db), WorkItem: workItems, ImportExport: importer,
 		Review: reviewbiz.NewUsecase(providers.NewReviewRepo(platformdb.NewTxManager(db), workItems)),
 	}, identity)); err != nil {
 		t.Fatal(err)

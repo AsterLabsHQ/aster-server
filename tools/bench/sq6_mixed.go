@@ -16,6 +16,7 @@ import (
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	queryworkitem "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
@@ -176,7 +177,7 @@ func executeSQ6Mixed(ctx context.Context, db, observer *sql.DB, manifest Manifes
 	}
 	runtime, stopRuntime := context.WithCancel(ctx)
 	defer stopRuntime()
-	automations := providers.NewAutomationService(db)
+	automations := projectproviders.NewAutomationService(db)
 	workersDone := make(chan error, 3)
 	go func() { workersDone <- delivery.Run(runtime) }()
 	for range 2 {

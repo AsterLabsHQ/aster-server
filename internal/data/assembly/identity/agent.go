@@ -1,4 +1,4 @@
-package data
+package identity
 
 import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/agent"

@@ -10,6 +10,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
@@ -36,7 +37,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
 	openplatformService := openplatform.NewService(txManager)
-	agentService := data.NewAgentService(txManager)
+	agentService := identity.NewAgentService(txManager)
 	v3 := data.NewWebhookKey(config)
 	client := webhook.NewClient()
 	serverConfig := server.Config{

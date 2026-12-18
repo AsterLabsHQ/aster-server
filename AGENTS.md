@@ -25,7 +25,7 @@
 | 范围 | 维护入口 | 约定 |
 | --- | --- | --- |
 | 契约发布 | [HTTP、权限与事件的 OCI 制品](docs/arch/contract-artifact.md) | 制品格式、差异报告和消费方校验流程在此维护 |
-| 应用基建 | [数据库](internal/data/db) · [文件存储](docs/attachment-storage.md) · [媒体处理](docs/media-processing.md) · [数据保留](docs/retention-inventory.md) · [消息投递](internal/data/delivery.go) · [任务运行器](pkg/jobrunner) · [可观测性](pkg/telemetry) | 新接入的组件在本行补充适配器、配置和验证文档 |
+| 应用基建 | [数据库](internal/data/db) · [文件存储](docs/attachment-storage.md) · [媒体处理](docs/media-processing.md) · [数据保留](docs/retention-inventory.md) · [Kafka 消息代理](internal/data/kafkaevents/providers.go) · [投递队列](internal/data/assembly/identity/delivery.go) · [任务运行器](pkg/jobrunner) · [可观测性](pkg/telemetry) | 新接入的组件在本行补充适配器、配置和验证文档 |
 | 部署与验收 | [默认 Compose](compose.yaml) · [启动和迁移](docs/compose.md) · [容器构建](deploy/docker/backend.Dockerfile) · [网关来源](deploy/docker/gateway-source.sh) · [初始化](deploy/all/) | 本仓独立构建、启动和自测。跨仓验收和外部运维由 `aster-infra` 维护 |
 
 架构决策与依赖规则写入架构门禁。新领域在地图登记职责、接口、交互及专属规范。新增架构、领域或基建规范时在对应任务行补充引用。

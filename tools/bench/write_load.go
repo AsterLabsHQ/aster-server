@@ -19,6 +19,7 @@ import (
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/nodecomplete"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
@@ -440,7 +441,7 @@ func (b *opBucket) stats(name string) OpLatencyStats {
 }
 
 func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, label string, writers int, projectIDs []string, duration, drainTimeout time.Duration) (WriteScenarioResult, error) {
-	automations := providers.NewAutomationService(db)
+	automations := projectproviders.NewAutomationService(db)
 
 	// Drain any leftover automation events before taking baseline counters.
 	for i := 0; i < 200; i++ {
@@ -535,7 +536,7 @@ func executeWriteScenario(ctx context.Context, db *sql.DB, m Manifest, name, lab
 	}
 
 	// Notification & webhook delivery worker goroutine
-	channels := providers.NewNotificationService(txManager, notification.ChannelConfig{}, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
+	channels := projectproviders.NewNotificationService(txManager, notification.ChannelConfig{}, planning.LoadRegionalHolidayLookupTx, workItems.Pipeline())
 	channelSender := notification.NewNotificationChannelSender()
 	platform := openplatform.NewService(txManager)
 	workerWG.Add(1)

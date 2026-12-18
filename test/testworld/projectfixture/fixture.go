@@ -7,6 +7,9 @@ import (
 	reviewbiz "github.com/AsterLabsHQ/aster-server/internal/biz/review"
 
 	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
 	"github.com/AsterLabsHQ/aster-server/internal/data/crossspace"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -61,19 +64,19 @@ func New(conn *sql.DB, workItemOptions ...workitem.Option) *World {
 	planningService := providers.NewPlanningService(tx, nil)
 	return &World{
 		db:            conn,
-		Automation:    providers.NewAutomationService(conn),
+		Automation:    projectproviders.NewAutomationService(conn),
 		CrossSpace:    crossSpace,
 		Definition:    providers.NewDefinitionService(tx, identities, hooks),
 		Identity:      identities,
-		ImportExport:  providers.NewImportExportService(tx, workItems, hooks),
-		Notifications: providers.NewNotificationService(tx, notification.ChannelConfig{}, nil, workItems.Pipeline()),
+		ImportExport:  workitemproviders.NewImportExportService(tx, workItems, hooks),
+		Notifications: projectproviders.NewNotificationService(tx, notification.ChannelConfig{}, nil, workItems.Pipeline()),
 		OpenPlatform:  openplatform.NewService(tx),
 		WorkItems:     workItems,
 		Planning:      planningService,
 		PlanSchedule:  planningbiz.NewUsecase(planningService),
 		Nodes:         workitem.NewNativeNodeFixture(workItems),
 		Reviews:       reviewbiz.NewUsecase(providers.NewReviewRepo(tx, workItems)),
-		Views:         providers.NewViewsService(tx, planning.LoadRegionalHolidayLookupTx, hooks),
+		Views:         insightsproviders.NewViewsService(tx, planning.LoadRegionalHolidayLookupTx, hooks),
 		ViewsRead:     queryviews.NewService(tx),
 		Panorama:      querypanorama.NewService(tx),
 		Metrics:       querymetrics.NewService(tx),

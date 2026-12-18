@@ -17,7 +17,7 @@ import (
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
@@ -122,7 +122,7 @@ func TestSavedPanoramaViewHTTP200ProjectsOnPostgres(t *testing.T) {
 		}
 	}
 	handler := kratoshttp.NewServer(kratoshttp.Timeout(routeLimit))
-	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), ViewsWrite: newViewsTestService(db), Panorama: providers.NewPanoramaReader(db), Metrics: providers.NewMetricsReader(db)}, identity)); err != nil {
+	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{Identity: identity, Definition: newDefinitionTestService(db, identity), ViewsWrite: newViewsTestService(db), Panorama: insightsproviders.NewPanoramaReader(db), Metrics: insightsproviders.NewMetricsReader(db)}, identity)); err != nil {
 		t.Fatal(err)
 	}
 	server := orgHTTPTestServer(t, handler, identity, tenant.TenantID)

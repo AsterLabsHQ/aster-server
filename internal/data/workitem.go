@@ -30,7 +30,7 @@ func WorkItemWriter() workitemtx.Writer {
 
 func newEmbeddedPlanningService(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks) *planningdata.Service {
 	return planningdata.NewService(tx, planningdata.WorkTimeCollaborators{},
-		planningdata.WithProjectEvents(planningtx.ProjectEventWriterFunc(newProjectEvents(crossSpace).appendPlanningEvent)),
+		planningdata.WithProjectEvents(planningtx.ProjectEventWriterFunc(newProjectEvents(crossSpace).AppendPlanningEvent)),
 		planningdata.WithWorkItemWriter(WorkItemWriter()),
 		planningdata.WithAutomationWriter(automation.Writer()),
 	)

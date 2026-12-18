@@ -1,4 +1,4 @@
-package data
+package insights
 
 import (
 	"context"
@@ -10,6 +10,9 @@ import (
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
+	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
+	"github.com/AsterLabsHQ/aster-server/internal/data/projectevents"
 	querymetrics "github.com/AsterLabsHQ/aster-server/internal/data/query/metrics"
 	querypanorama "github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
 	searchdata "github.com/AsterLabsHQ/aster-server/internal/data/search"
@@ -22,7 +25,7 @@ import (
 // NewViewsService connects view commands with the definition, work-item,
 // panorama, and metrics owners inside the caller's write transaction.
 func NewViewsService(tx *platformdb.TxManager, holidays func(context.Context, *sql.Tx, string) (*planningbiz.RegionalHolidayLookup, error), hooks crossspacetx.Hooks) *viewsdata.Service {
-	events := newProjectEvents(hooks)
+	events := projectevents.NewWriter(hooks, notification.Writer())
 	return viewsdata.NewService(tx, viewstx.Collaborators{
 		SpaceAudit:         definition.AppendSpaceEventTx,
 		CatalogSearchTitle: viewstx.CatalogSearchTitleWriterFunc(searchdata.Writer().WriteCatalogTitle),
@@ -37,4 +40,8 @@ func NewViewsService(tx *platformdb.TxManager, holidays func(context.Context, *s
 			viewsdata.FindPanoramaMetricCommandSourceTx),
 		RelatedViewSettings: workitem.RelatedViewSettingsCommands(),
 	})
+}
+
+func NewViewsRepo(tx *platformdb.TxManager, hooks crossspacetx.Hooks) *viewsdata.Service {
+	return NewViewsService(tx, planning.LoadRegionalHolidayLookupTx, hooks)
 }

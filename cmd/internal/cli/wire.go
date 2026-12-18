@@ -11,11 +11,16 @@ import (
 	eventbusbiz "github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	identityproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/automation"
 	"github.com/AsterLabsHQ/aster-server/internal/data/files"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/kafkaevents"
+	"github.com/AsterLabsHQ/aster-server/internal/data/nodecomplete"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/data/search"
 	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
@@ -36,23 +41,26 @@ func wireMediaQueues(cfg conf.Config, resources *data.Resources, client files.Cl
 }
 
 func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) worker.WorkflowRunner {
-	panic(wire.Build(worker.ProviderSet, biz.ProviderSet, data.ProviderSet))
+	panic(wire.Build(
+		worker.ProviderSet, biz.ProviderSet, data.ProviderSet,
+		identityproviders.ProviderSet, workitemproviders.ProviderSet, nodecomplete.ProviderSet,
+	))
 }
 
 func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.Store) *automation.Service {
-	panic(wire.Build(biz.ProviderSet, data.ProviderSet))
+	panic(wire.Build(biz.ProviderSet, data.ProviderSet, projectproviders.ProviderSet))
 }
 
 func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue, error) {
-	panic(wire.Build(data.DeliverySet))
+	panic(wire.Build(data.ProviderSet, identityproviders.DeliverySet, projectproviders.DeliverySet))
 }
 
 func wireEventPublisher(ctx context.Context, cfg kafkaevents.Config) (eventbusbiz.Publisher, func(), error) {
-	panic(wire.Build(data.BrokerSet))
+	panic(wire.Build(kafkaevents.ProviderSet))
 }
 
 func wireEventConsumer(ctx context.Context, cfg kafkaevents.Config, projector kafkaevents.Projector) (*kafkaevents.Consumer, func(), error) {
-	panic(wire.Build(data.BrokerSet))
+	panic(wire.Build(kafkaevents.ProviderSet))
 }
 
 func wireSchema(resources *data.Resources) *data.SchemaCommands {
@@ -68,5 +76,5 @@ func wireHolidayImporter(resources *data.Resources) *planning.HolidayCalendarSer
 }
 
 func wireSearch(resources *data.Resources) *search.Service {
-	panic(wire.Build(data.ProviderSet))
+	panic(wire.Build(data.ProviderSet, insightsproviders.ProviderSet))
 }

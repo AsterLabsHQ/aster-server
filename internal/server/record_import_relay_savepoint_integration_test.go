@@ -12,6 +12,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
 	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
@@ -62,7 +63,7 @@ func TestRecordImportDiscardsStagedEventWithFailedRowOnPostgres(t *testing.T) {
 		return errs.Conflict("test_import_row_rejected", "测试在工作项事件暂存后拒绝导入行")
 	}
 	manager := platformdb.NewTxManager(db)
-	importer := providers.NewImportExportService(manager, providers.NewWorkItemService(manager, hooks), hooks)
+	importer := workitemproviders.NewImportExportService(manager, providers.NewWorkItemService(manager, hooks), hooks)
 	actor := importexportbiz.Actor{Subject: identityTestSubject(t, admin), RequestID: admin.RequestID}
 	session, err := importer.CreateRecordImport(ctx, actor, project.ID, importexportbiz.CreateRecordImportInput{
 		TypeID: "bug", FileName: "relay.csv",

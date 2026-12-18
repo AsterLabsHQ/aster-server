@@ -10,6 +10,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/metrics"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/schedule"
@@ -40,7 +41,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
 	viewsService := views.NewService(txManager)
-	service2 := data.NewViewsRepo(txManager, hooks)
+	service2 := insights.NewViewsRepo(txManager, hooks)
 	scheduleService := schedule.NewService(txManager)
 	searchService := search.NewService(txManager)
 	service3 := search2.NewService(txManager)

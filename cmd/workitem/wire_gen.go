@@ -11,6 +11,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/review"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	workitem3 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
@@ -46,7 +47,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	workitemService := data.NewWorkItemRepo(txManager, hooks, creationUsecase, notificationIntentReader, limits, store)
 	service2 := workitem2.NewService(txManager)
 	planningService := data.NewPlanningRepo(txManager, hooks, identityService, workitemService, config)
-	importexportService := data.NewImportRepo(txManager, workitemService, planningService, hooks)
+	importexportService := workitem3.NewImportRepo(txManager, workitemService, planningService, hooks)
 	reviewService := data.NewReviewRepo(txManager, workitemService)
 	usecase := review.NewUsecase(reviewService)
 	crossspaceService := crossspace.NewService(service)

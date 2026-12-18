@@ -35,7 +35,7 @@ func newDefinitionService(tx *platformdb.TxManager, identities definition.SpaceP
 		definition.WithSearchWriter(searchdata.Writer()),
 		definition.WithNotificationWriter(notificationdata.Writer()),
 		definition.WithViewsWriter(viewsdata.Writer()),
-		definition.WithPlanningWriter(planningdata.NewDateRuleBindingsWriter(planningtx.ProjectEventWriterFunc(events.appendPlanningEvent), workItems.Writer().RecordNodeReads)),
+		definition.WithPlanningWriter(planningdata.NewDateRuleBindingsWriter(planningtx.ProjectEventWriterFunc(events.AppendPlanningEvent), workItems.Writer().RecordNodeReads)),
 		definition.WithRecordNumberSeriesWriter(workitemdata.PersistRecordNumberSeriesTx),
 		definition.WithTemplateSampleSeeder(workItems.TemplateSampleSeeder()),
 		definition.WithProjectRoleDefaultCollaborator(workitemdata.ProjectRoleDefaultCollaborator()),

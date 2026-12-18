@@ -13,7 +13,12 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	identityproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
+	"github.com/AsterLabsHQ/aster-server/internal/data/nodecomplete"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/internal/service"
 )
@@ -25,5 +30,9 @@ func wireCLI(output io.Writer, build cli.AppBuilder) *cli.Runner {
 
 // wireApp composes the Kratos application from layer-owned provider sets.
 func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, logger *slog.Logger) (*kratos.App, func(), error) {
-	panic(wire.Build(server.ProviderSet, service.ProviderSet, biz.ProviderSet, data.ProviderSet))
+	panic(wire.Build(
+		server.ProviderSet, service.ProviderSet, biz.ProviderSet,
+		data.ProviderSet, identityproviders.ProviderSet, insightsproviders.ProviderSet,
+		projectproviders.ProviderSet, workitemproviders.ProviderSet, nodecomplete.ProviderSet,
+	))
 }

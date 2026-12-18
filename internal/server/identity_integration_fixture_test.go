@@ -13,6 +13,7 @@ import (
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
@@ -66,7 +67,7 @@ func definitionActorForAPITest(t *testing.T, principal testworld.Actor) definiti
 }
 
 func newViewsTestService(db *sql.DB) *viewsdata.Service {
-	return providers.NewViewsService(platformdb.NewTxManager(db), planning.LoadRegionalHolidayLookupTx, providers.NewCrossSpaceService(db).Hooks())
+	return insightsproviders.NewViewsService(platformdb.NewTxManager(db), planning.LoadRegionalHolidayLookupTx, providers.NewCrossSpaceService(db).Hooks())
 }
 
 func viewsActorForAPITest(t *testing.T, principal testworld.Actor) viewsmodel.Actor {

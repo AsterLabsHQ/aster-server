@@ -33,6 +33,7 @@ import (
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	platformschema "github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -74,7 +75,7 @@ func TestWorkItemConfigurationHTTPOnPostgres(t *testing.T) {
 		Planning:      planningbiz.NewUsecase(providers.NewPlanningService(planningTx, nil)),
 		CrossSpace:    crossspaceapi.NewService(crossSpace),
 		ViewsWrite:    newViewsTestService(db),
-		WorkItemQuery: providers.NewWorkItemQueryReader(db),
+		WorkItemQuery: workitemproviders.NewWorkItemQueryReader(db),
 		WorkItem:      newWorkItemTestService(db),
 	}, identity)); err != nil {
 		t.Fatal(err)

@@ -16,7 +16,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	projectproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -50,7 +50,7 @@ func TestNotificationChannelDeliveryLifecycleOnPostgres(t *testing.T) {
 		}
 		return nil
 	})
-	channels := providers.NewNotificationService(platformdb.NewTxManager(db), cfg, planning.LoadRegionalHolidayLookupTx, repo.WorkItems.Pipeline())
+	channels := projectproviders.NewNotificationService(platformdb.NewTxManager(db), cfg, planning.LoadRegionalHolidayLookupTx, repo.WorkItems.Pipeline())
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	definition := projectfixture.BatchWorkflowMigrationDefinition()
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "通知渠道投递")

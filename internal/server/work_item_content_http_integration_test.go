@@ -23,6 +23,7 @@ import (
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	providers "github.com/AsterLabsHQ/aster-server/internal/data"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
@@ -75,7 +76,7 @@ func TestContentProductionHTTPOnPostgres(t *testing.T) {
 		OpenPlatform:  newOpenPlatformTestService(db),
 		Planning:      planningbiz.NewUsecase(providers.NewPlanningService(planningTx, nil)),
 		ViewsWrite:    newViewsTestService(db),
-		WorkItemQuery: providers.NewWorkItemQueryReader(db),
+		WorkItemQuery: workitemproviders.NewWorkItemQueryReader(db),
 		WorkItem:      newWorkItemTestService(db),
 	}, identity)); err != nil {
 		t.Fatal(err)

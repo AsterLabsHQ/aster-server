@@ -135,6 +135,16 @@ func TestDatabaseObjectClosure(t *testing.T) {
 	}
 }
 
+func TestDuplicateAssemblyAddsServiceCoupling(t *testing.T) {
+	const entry = "    - {function: compose, owner: workitem, collaborators: [project]}\n"
+	const current = "transaction_collaborators:\n  assemblies:\n" + entry
+	err := CheckServiceCoupling([]byte(current), []byte(current+entry))
+	const want = "new service coupling:\n- transaction collaborator workitem -> project (compose)"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("got %v, want %q", err, want)
+	}
+}
+
 func TestNewTransactionAndFunctionCoupling(t *testing.T) {
 	const sql = "CREATE FUNCTION lookup() RETURNS int LANGUAGE sql AS $$ SELECT 1 FROM users JOIN records ON true $$"
 	tokens, err := tokenizeSQL(sql, 1)

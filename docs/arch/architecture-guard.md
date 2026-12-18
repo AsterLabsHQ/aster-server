@@ -13,13 +13,15 @@ go test -mod=readonly -count=1 ./tools/archguard
 | 目录 | 职责和依赖边界 |
 | --- | --- |
 | [internal/biz](../../internal/biz) | 定义模型、不变量、业务用例和仓储接口。业务包仅依赖登记过的业务包，禁止依赖 HTTP、Kratos、数据库驱动和存储客户端。 |
-| [internal/data](../../internal/data) | 实现 `biz` 定义的接口，持有事务、锁和外部客户端。`data/query` 下为只读投影，`data/tx` 定义只能在事务内使用的协作接口。根包负责组装数据访问对象。 |
+| [internal/data](../../internal/data) | 实现 `biz` 定义的接口，持有事务、锁和外部客户端。`data/query` 下为只读投影，`data/tx` 定义只能在事务内使用的协作接口。根包组装共享资源和核心仓储，[服务装配包](../../internal/data/assembly)按入口绑定查询与外围仓储。 |
 | [internal/service](../../internal/service) | 解析请求、转换主体、调用业务接口、映射响应和错误。禁止引用具体的数据实现。 |
 | [internal/infra/discovery](../../internal/infra/discovery) | 服务注册、订阅、实例过滤与连接回收。仓内只依赖 `conf`，禁止 SQL。Nacos SDK、认证选项、注册键和协议后缀仅在该包处理。 |
 | [internal/server](../../internal/server) | 创建 Kratos HTTP 和内部 gRPC 服务并注册路由、中间件和凭据检查。通过接口接收已构造的业务能力，负责生命周期与[工作进程协调](../../internal/server/worker)，不写领域规则或 SQL。 |
 | [internal/conf](../../internal/conf) | 从环境变量加载、校验并脱敏各进程的配置。配置样例放在 [configs](../../configs/server.env.example)。 |
 
-各层在本包的 `ProviderSet` 中声明构造函数。[data](../../internal/data/data.go) 通过 `wire.Bind` 将仓储实现绑定到业务接口，[biz](../../internal/biz/biz.go) 提供用例，[service](../../internal/service/service.go) 提供调用方适配器，[server](../../internal/server/providers.go) 提供 HTTP 服务。[cmd/server/wire.go](../../cmd/server/wire.go) 通过 `wire.Build` 组装 Kratos 应用。[命令行注入入口](../../cmd/internal/cli/wire.go) 选择进程资源、独立工作进程和运维命令需要的依赖。修改依赖后执行 `make wire`，将受影响的 `wire_gen.go` 一并纳入版本控制。`make check-wire` 和 `make check-arch` 都会检查生成文件是否与声明一致。
+各层在本包的 `ProviderSet` 中声明构造函数。[data](../../internal/data/data.go) 通过 `wire.Bind` 将仓储实现绑定到业务接口，[biz](../../internal/biz/biz.go) 提供用例，[service](../../internal/service/service.go) 提供调用方适配器，[server](../../internal/server/providers.go) 提供 HTTP 服务。[cmd/server/wire.go](../../cmd/server/wire.go) 通过 `wire.Build` 组装 Kratos 应用。[命令行注入入口](../../cmd/internal/cli/wire.go) 选择进程资源、独立工作进程和运维命令需要的依赖。
+
+`internal/data/assembly/<服务>` 按当前承载路由的进程分组。`identity` 绑定智能体和开放平台，`project` 绑定自动化和通知，`workitem` 绑定工作项查询和导入导出，`insights` 绑定视图、搜索和分析查询。`planning` 只需根包的核心仓储。`ones serve` 组合这些依赖集，节点完成任务只由内嵌和独立工作进程装配。仅 [CLI 的事件发布和消费入口](../../cmd/internal/cli/wire.go)选用 [`kafkaevents.ProviderSet`](../../internal/data/kafkaevents/providers.go)，独立 HTTP 服务不再通过数据根包引入 Kafka 客户端。修改依赖后执行 `make wire`，将受影响的 `wire_gen.go` 一并纳入版本控制。`make check-wire` 和 `make check-arch` 都会检查生成文件是否与声明一致。
 
 ### 入口与装配
 
@@ -119,13 +121,15 @@ Wire 使用 [Go 模块](../../go.mod)锁定的工具版本。[分层说明](#分
   - 调用处保留谓词占位并从执行点回溯 `authzsql` 常量。包内按上方封闭清单独立检查各处字符串表达式，即使片段随后被覆盖或从未执行。若需在几张表中选择，按分支返回各自完整的静态 SQL。
   - 授权包 `authzread`、`authzsql` 和任务积压查询 `backlog` 各自列出。涉及 `per_service_infra` 的跨归属读取也保留，统计业务服务之间的读取时排除上述共享来源和基础设施表。
   - 运行时与迁移的服务读取统一支持 `表`、`schema.表` 和 `数据库.schema.表`。任意数据库名和 schema 均按末段匹配，双引号内的点保留。扫描不解析当前数据库或搜索路径，异库、异 schema 的同名表可能多报。写入归属检查仍按原有限定名规则执行。
-- **二进制依赖**从每个已部署入口沿 `go list` 的生产导入关系递归遍历，只统计其他服务在 `internal/data` 下的实现包和查询包。`biz` 和 `service` 层的跨服务导入不在这项门禁范围内。共享设施、授权包、事务协作接口和测试依赖不计入。`internal/data` 根包组装多个领域，因而一个入口可能带入全部其他服务的数据包。
+- **二进制依赖**从每个已部署入口沿 `go list` 的生产导入关系递归遍历，只统计其他服务在 `internal/data` 下的实现包和查询包。`biz` 和 `service` 层的跨服务导入不在这项门禁范围内。共享设施、授权包、事务协作接口和测试依赖不计入。`assemblies` 在[服务边界登记](service-boundaries.yaml)中逐包记录承载入口。装配包禁止执行 SQL，必须按同名已部署服务登记。跨服务导入装配包时，装配包及其传递依赖分别按各自归属统计。
   - 新增数据子包须能按[数据包路径](../../tools/archguard/service_boundaries.go)确定归属，共享包和 `tx/*` 接口包须显式列明。未分类的包即使没有 SQL 或未被入口引用也会报错。`tx/configmodel` 归 `workitem`，度量、全景和甘特图查询归 `insights`，工作项查询归 `workitem`。
 - **同事务协作者与数据库对象**记录本地事务拆分前需要核对的装配和隐式依赖。静态引用只能说明存在协作路径，实际写入与事务范围仍需对照用例确认。
-  - [同事务协作者](../../tools/archguard/service_collaborators.go)记在 `transaction_collaborators`。`assemblies` 用 `go/types` 从 `internal/data` 根包函数的返回类型或返回表达式确定所属服务。按函数体中引用的数据实现、查询包、`tx/<领域>` 接口和实际使用的变量类型归集其他服务。递归展开同一服务及无明确归属的本地辅助函数，遇到其他服务的构造函数只记该服务。
-  - 根包在包级声明中用 `wire.Bind(new(I), new(*T))` 绑定跨服务接口时，按接口所在服务（消费方）指向具体类型所在服务（实现方）记录。除 `per_service_infra` 和共享接口包 `biz/workflow`、`biz/eventbus` 外，两端都必须能确定所属服务。根包自定义的包装类型也须满足这一要求。每个绑定在 `assemblies` 中用绑定表达式作函数名。例如 [SpacePermissionGroupMutations 绑定](../../internal/data/data.go)记为 `project → identity`。
-  - `wire.NewSet` 直接注册数据子包构造函数时，按构造函数所在服务指向其参数中的 `tx/*` 接口所属服务记录，多处注册同一函数只计一次。根包的包级函数变量（如 `var hidden = func() { ... }`）不会像具名辅助函数一样递归展开，需人工核对其中的协作调用。
-  - 无法确定唯一归属的多服务函数及共享组装包单列在 `composition`，例如 `NewDeliveryQueues` 和 `internal/data/projectevents`。`direct_imports` 按生产包路径对记录领域实现之间的跨服务直接导入，排除查询包和事务接口。`files`、`filestore`、`media` 归 `asset`，`webhook` 归 `openplatform`。
+  - [同事务协作者](../../tools/archguard/service_collaborators.go)记在 `transaction_collaborators`。函数级扫描覆盖 `internal/data` 根包、已登记的装配包和[项目事件包装类型](../../internal/data/projectevents/writer.go) `projectevents.Writer` 的方法。`projectevents.NewWriter` 只随调用方展开，避免与根包的 `newProjectEvents` 重复计数。`projectevents` 的其他实现仍按包级导入汇总。
+  - `assemblies` 用 `go/types` 从返回类型或返回表达式确定所属服务，按函数体中引用的数据实现、查询包、`tx/<领域>` 接口和实际使用的变量类型归集其他服务。跨装配包递归展开同一服务及无明确归属的具名辅助函数，遇到其他服务的构造函数只记该服务。包级函数变量（如 `var hidden = func() { ... }`）中的协作调用需人工核对。
+  - 基线省略装配函数的包路径。所有扫描根之间，除 `init` 外的函数名必须唯一，方法按 `类型名.方法名` 判重。门禁按服务对逐次核对函数名，同名条目多出一次也会报告新增耦合。
+  - 包级 Wire 声明扫描覆盖 `internal/data` 根包及其所有生产子包，包括实现包自行声明的 [`nodecomplete.ProviderSet`](../../internal/data/nodecomplete/providers.go) 和 `kafkaevents.ProviderSet`。`wire.NewSet` 直接注册数据子包构造函数时，按构造函数所在服务指向其参数中的 `tx/*` 接口所属服务记录。所有包共用一张去重表，同一构造函数在多个包中注册只计一次。
+  - 包级声明中用 `wire.Bind(new(I), new(*T))` 绑定跨服务接口时，按接口所在服务（消费方）指向具体类型所在服务（实现方）记录。除 `per_service_infra` 和共享接口包 `biz/workflow`、`biz/eventbus` 外，两端都必须能确定所属服务。装配时自定义的包装类型也须满足这一要求。每个绑定在 `assemblies` 中用绑定表达式作函数名。消费方、实现方和绑定表达式都相同的声明跨包只计一次。例如 [SpacePermissionGroupMutations 绑定](../../internal/data/data.go)记为 `project → identity`。
+  - 无法确定唯一归属的多服务函数及共享组装包单列在 `composition`，例如 `NewDeliveryQueues` 和 `internal/data/projectevents`。`direct_imports` 按生产包路径对记录领域实现之间的跨服务直接导入，排除已按函数扫描的装配包、查询包和事务接口。`files`、`filestore`、`media` 归 `asset`，`webhook` 归 `openplatform`。
   - [数据库对象](../../tools/archmap/service_objects.go)记在 `database_objects`。服务基线对视图和函数使用与运行时读取相同的词法扫描，沿视图引用和函数调用展开读写表，同名重载合并。表写入归属清单保留原有读表口径。触发器按执行函数分组，合并挂载表及函数读写表。只列涉及至少两个业务服务的对象，基础设施表保留在表清单中，不计入服务数。
 
 若授权 SQL 或租约队列必须保留特殊构造方式，在 PR 中说明调用点、允许的表或队列全集及约束依据。在[授权模板检查](../../tools/archguard/service_authz.go)或[队列检查](../../tools/archguard/service_jobs.go)中登记范围明确的例外，同时补齐可识别来源和拒绝未知来源的测试，随登记一起评审。单独更新队列清单或耦合基线无法放行未知来源。
