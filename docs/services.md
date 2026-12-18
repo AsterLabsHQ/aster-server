@@ -32,9 +32,11 @@ set +a
   pids=()
   trap 'kill "${pids[@]}" 2>/dev/null || true; wait' EXIT
   trap 'exit' INT TERM
+  port=18080
   for svc in identity project workitem planning insights; do
     [[ -s .ones-db-local/$svc ]] || exit 1
-    ONES_DATABASE_URL="$(< ".ones-db-local/$svc")" "bin/$svc" & pids+=("$!")
+    ONES_ADMIN_ADDR="127.0.0.1:$port" ONES_DATABASE_URL="$(< ".ones-db-local/$svc")" "bin/$svc" & pids+=("$!")
+    port=$((port + 1))
   done
   bin/ones run-workflow-jobs & pids+=("$!")
   for svc in business-gateway openapi-gateway; do
@@ -46,7 +48,42 @@ set +a
 
 临时回滚到单账号时，停机后让五个服务直接继承 `.env.local` 中的 `ONES_DATABASE_URL`。这会取消表级隔离。使用 Compose 时按[数据库账号与回滚](compose.md#数据库账号与回滚)切换挂载。
 
-也可逐个执行 `go run -mod=readonly ./cmd/project` 等命令。新入口只接受无参数或 `serve`。单独构建镜像可执行 `docker build -f deploy/docker/backend.Dockerfile --build-arg ASTER_COMMAND=project -t aster-project:local .`，参数取上表任一二进制名，默认 `server` 保留原 CLI。容器内按需将相应监听地址改为 `0.0.0.0:端口`，取消 `ONES_PLAIN_HTTP=1`，配置实际可达的内网服务地址和外部 TLS 终止。
+也可逐个执行 `go run -mod=readonly ./cmd/project` 等命令。无参数时默认执行 `serve`。单独构建镜像可执行 `docker build -f deploy/docker/backend.Dockerfile --build-arg ASTER_COMMAND=project -t aster-project:local .`，参数取上表任一二进制名，默认 `server` 保留原 CLI。容器内按需将相应监听地址改为 `0.0.0.0:端口`，取消 `ONES_PLAIN_HTTP=1`，配置实际可达的内网服务地址和外部 TLS 终止。
+
+## 后端进程与排空
+
+五个共享库后端的 `serve` 和 `worker` 均先启动独立管理端。它只接受回环 IP 与端口，默认 `ONES_ADMIN_ADDR=127.0.0.1:18080`，不注册到服务发现。同机多进程需分配不同端口。探针和排空命令使用与目标进程相同的地址，无需数据库配置。按上面的本机脚本，项目服务使用 18081。
+
+| 命令 | 行为 |
+| --- | --- |
+| `probe live` | 进程存活即成功，停机排空期间仍可用 |
+| `probe startup` | Kratos 启动和必要的注册完成后成功 |
+| `probe ready` | 初始化完成、必要依赖可用且未排空时成功 |
+| `drain` | 向管理端发送 `POST /drain`，立即撤就绪、停领，等待摘流窗口。重复请求共用同一窗口 |
+| `worker` | 只启动本服务注册的队列、中继和消费者，不开业务端口。共享库五服务当前均未接管队列或中继 |
+| `migrate` | 仅供独立库服务注册。五个共享库服务拒绝该命令，共享库仍由 `ones migrate` 迁移 |
+
+例如 `ONES_ADMIN_ADDR=127.0.0.1:18081 bin/project probe ready`。三个探针对应管理端的 `GET /healthz/live`、`/healthz/startup`、`/healthz/ready`，返回 200 时退出 0，其他情况退出非零。业务端口保留 `/healthz`。
+
+启动检查共用 `ONES_DB_CONNECT_TIMEOUT`（默认 30 秒），包括连库、Schema、文件存储和单租户查询。构建期间收到终止信号立即取消检查并停领，跳过摘流等待。API 就绪要求业务监听正常、数据库可用，动态发现下依赖远端身份服务的 API 还要求身份连接池非空。身份实例全部下线时 ready 返回 503，恢复后返回 200。任一业务监听异常退出或开始停止时，ready 立即返回 503。证书有效性检查留到 B3-3b。
+
+`drain` 不终止主进程。preStop 与 SIGTERM、SIGINT、SIGQUIT 共用一次摘流窗口，终止宽限从 preStop 开始计算。摘流后只注销一次，再停止业务服务。终止信号中断注册时，只有注册器直接返回本次中断引起的 `context.Canceled` 才按正常取消处理。注册失败也要等待已启动的 HTTP 和 gRPC 服务退出。管理端在等待结束后才关闭，仍在等待摘流的 `POST /drain` 会收到 503。随后依次执行 Wire 清理和遥测刷新。超时仍有在途工作时跳过 Wire 清理并非零退出，未结算的任务按各自租约恢复。
+
+```text
+APIShutdown    = max(15s, ONES_HTTP_TIMEOUT + 5s)
+WorkerShutdown = max(ONES_WORKER_SHUTDOWN_TIMEOUT, 最长有效尝试时间 + 4s)
+TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 5s + 3s
+```
+
+`ONES_DRAIN_WAIT` 默认 API 10 秒、Worker 0 秒。注销为动态 API 预留 10 秒，静态 API 和 Worker 为 0 秒。Kratos 只使用对应的业务停止预算 `ShutdownTimeout`。最后四项依次为管理端关闭、Wire 清理、OTel 刷新和安全余量。默认动态 API 至少需要 50 秒，常规新 Worker 至少需要 39 秒。Compose 通用宽限为 60 秒。调大处理时限或摘流窗口时需同步调整部署宽限。
+
+交接前先为目标服务登记队列并确认授权。旧 `ones` 用 `ONES_WORKER_DISABLED_QUEUES=record_import,workflow_upgrade` 禁用指定队列与对应积压样本。先停旧队列，再启动新 Worker。新 Worker 默认运行全部已注册队列，`--only=q1,q2` 优先于 `ONES_WORKER_QUEUES=q1,q2`，未注册的队列会导致启动失败。回退时先停新 Worker 并确认排空，再恢复旧队列。当前部署继续由旧 `ones` 处理所有任务。
+
+新 Worker 默认最多打开 8 个数据库连接、保留 4 个空闲连接，可通过 `ONES_DB_MAX_OPEN_CONNS` 和 `ONES_DB_MAX_IDLE_CONNS` 调整。以下适配器交接前必须完成改造并验证排空行为。
+
+- `eventbus.RunRelay` 须分离领取与在途上下文，停领后继续完成发布和确认。
+- `media_cleanup` 须在批次内每次独立领取前检查停领状态，排空后不再领取后到任务。
+- `file_verify` 须分开任务外层上限和停机结算基准，避免把 168 小时上传期限用作停机等待时间。
 
 ## 路由与凭据
 

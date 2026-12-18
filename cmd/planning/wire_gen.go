@@ -21,15 +21,17 @@ import (
 	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
+	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 	"github.com/go-kratos/kratos/v3"
 )
 
 // Injectors from wire.go:
 
 func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
+	context := runtime.Startup
 	config := runtime.Config
 	provider := runtime.Telemetry
-	resources, cleanup, err := data.NewHTTPResources(config, provider)
+	resources, cleanup, err := data.NewHTTPResources(context, config, provider)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -45,7 +47,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	writer := review.GateReader()
 	notificationIntentReader := _wireNotificationIntentReaderValue
 	limits := data.NewFileLimits(config)
-	store, err := data.NewHTTPFileStore(config)
+	store, err := data.NewHTTPFileStore(context, config)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
@@ -68,13 +70,14 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	httpServer, cleanup3, err := server.NewBackendHTTPServer(config, serverConfig, logger, discoveryDiscovery)
+	backendHTTPServer, cleanup3, err := server.NewBackendHTTPServer(config, serverConfig, logger, discoveryDiscovery)
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
-	app, cleanup4, err := server.NewBackendApp(config, httpServer, serverConfig, logger, discoveryDiscovery)
+	state := runtime.Lifecycle
+	app, cleanup4, err := server.NewBackendApp(context, config, backendHTTPServer, serverConfig, logger, discoveryDiscovery, state)
 	if err != nil {
 		cleanup3()
 		cleanup2()
@@ -92,4 +95,31 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 var (
 	_wireBindingCollaboratorsValue     = crossspace.BindingCollaborators{}
 	_wireNotificationIntentReaderValue = workitem2.NotificationIntentReader{}
+)
+
+func wireWorker(runtime *process.Runtime) (*kratos.App, func(), error) {
+	config := runtime.Config
+	logger := runtime.Logger
+	state := runtime.Lifecycle
+	workload := _wireWorkloadValue
+	workerServer, err := worker.NewServer(config, state, workload)
+	if err != nil {
+		return nil, nil, err
+	}
+	context := runtime.Startup
+	provider := runtime.Telemetry
+	resources, cleanup, err := data.NewHTTPResources(context, config, provider)
+	if err != nil {
+		return nil, nil, err
+	}
+	txManager := resources.Tx
+	v := data.NewHealthCheck(txManager)
+	app := worker.NewApp(config, logger, workerServer, v)
+	return app, func() {
+		cleanup()
+	}, nil
+}
+
+var (
+	_wireWorkloadValue = worker.Workload{}
 )

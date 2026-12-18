@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"time"
@@ -18,12 +19,20 @@ func NewHTTPServer(cfg conf.HTTPConfig, deps Config, logger *slog.Logger) (*krat
 	return newHTTPServer(cfg, deps, logger, conf.RoleServe, nil)
 }
 
+// BackendHTTPServer keeps the management readiness check with the same
+// identity subscription that authenticates business requests.
+type BackendHTTPServer struct {
+	*kratoshttp.Server
+	ready func(context.Context) error
+}
+
 // NewBackendHTTPServer mounts just the handlers owned by one service.
-func NewBackendHTTPServer(cfg conf.Config, deps Config, logger *slog.Logger, d discovery.Discovery) (*kratoshttp.Server, func(), error) {
+func NewBackendHTTPServer(cfg conf.Config, deps Config, logger *slog.Logger, d discovery.Discovery) (*BackendHTTPServer, func(), error) {
 	if !cfg.Role.Backend() {
 		return nil, nil, errors.New("invalid backend role")
 	}
 	cleanup := func() {}
+	ready := deps.HealthCheck
 	var remote *identityClient
 	if cfg.Role != conf.RoleIdentity && cfg.Discovery.Dynamic {
 		client, stop, err := newRPCClient(cfg.Discovery, d.GRPC)
@@ -31,6 +40,16 @@ func NewBackendHTTPServer(cfg conf.Config, deps Config, logger *slog.Logger, d d
 			return nil, nil, err
 		}
 		remote, cleanup = client, stop
+		ready = func(ctx context.Context) error {
+			// B3-3b will also check certificate validity with the mTLS watcher.
+			if !client.rpc.Available() {
+				return errIdentityUnavailable
+			}
+			if deps.HealthCheck != nil {
+				return deps.HealthCheck(ctx)
+			}
+			return nil
+		}
 	} else if cfg.Role != conf.RoleIdentity {
 		origin := cfg.Upstreams[conf.RoleIdentity]
 		if origin == nil {
@@ -45,7 +64,7 @@ func NewBackendHTTPServer(cfg conf.Config, deps Config, logger *slog.Logger, d d
 		cleanup()
 		return nil, nil, err
 	}
-	return srv, cleanup, nil
+	return &BackendHTTPServer{Server: srv, ready: ready}, cleanup, nil
 }
 
 func newHTTPServer(cfg conf.HTTPConfig, deps Config, logger *slog.Logger, role conf.Role, remote *identityClient) (*kratoshttp.Server, error) {

@@ -131,6 +131,8 @@ type WorkerConfig struct {
 	PollInterval    time.Duration
 	ShutdownTimeout time.Duration
 	MetricTenants   SecretString
+	DisabledQueues  []string
+	Queues          []string
 }
 
 // MigrateConfig holds migration timeout settings for the migrate role.
@@ -334,6 +336,14 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 				}
 			}
 		}
+	}
+	switch role {
+	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleMediaJobs, RoleAutomation, RoleDeliverEvents:
+		disabled, err := ParseWorkerQueues(getenv("ONES_WORKER_DISABLED_QUEUES"))
+		if err != nil {
+			addIssue("ONES_WORKER_DISABLED_QUEUES", "ONES_WORKER_DISABLED_QUEUES "+err.Error())
+		}
+		cfg.Worker.DisabledQueues = disabled
 	}
 	switch role {
 	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleAutomation, RoleDeliverEvents:
@@ -554,6 +564,23 @@ func loadDeliverEventsConfig(cfg *Config, getenv func(string) string, addIssue f
 	}
 	cfg.Webhook.NotificationWorkItemURLTemplate = getenv("ONES_NOTIFICATION_WORK_ITEM_URL_TEMPLATE")
 	loadWorkerConfig(&cfg.Worker, 20*time.Second, time.Second, getenv, addIssue)
+}
+
+// ParseWorkerQueues parses a queue selection. The caller owns its queue catalog.
+func ParseWorkerQueues(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	names := strings.Split(raw, ",")
+	seen := make(map[string]bool, len(names))
+	for i, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] || strings.ContainsAny(name, "\x00\r\n") {
+			return nil, fmt.Errorf("expects distinct, non-empty queue names")
+		}
+		names[i], seen[name] = name, true
+	}
+	return names, nil
 }
 
 func loadWorkerConfig(worker *WorkerConfig, defaultAttempt, defaultPoll time.Duration, getenv func(string) string, addIssue func(string, string)) {

@@ -6,17 +6,18 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
-
-	"github.com/AsterLabsHQ/aster-server/internal/data/files"
 
 	"github.com/go-kratos/kratos/v3/log"
 	"github.com/google/wire"
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/internal/data/files"
 	"github.com/AsterLabsHQ/aster-server/internal/data/kafkaevents"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 	"github.com/AsterLabsHQ/aster-server/tools/bench"
 )
 
@@ -77,6 +78,9 @@ func (r *Runner) run(args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
+	if err := validateDisabledQueues(cfg.Worker.DisabledQueues); err != nil {
+		return err
+	}
 	if command == "bench-seed" || command == "bench-run" || command == "bench-write" || command == "bench-fast" {
 		err := bench.RunCommand(processContext, command, cfg.Database.URL.Value(), args[1:])
 		var input bench.InputError
@@ -88,13 +92,31 @@ func (r *Runner) run(args []string) (runErr error) {
 	return r.execute(processContext, cmd, cfg, eventConfig)
 }
 
-func (r *Runner) execute(processContext context.Context, cmd invocation, cfg conf.Config, eventConfig kafkaevents.Config) error {
+// A shared environment can disable queues from several commands. Reject typos
+// before connecting so a misspelled queue never runs on both sides of a handoff.
+func validateDisabledQueues(names []string) error {
+	queues := append(telemetry.WorkerBacklogQueues(),
+		"record_import_expiry", "member_session_expiry", "agent_run_expiry", "media_process", "media_cleanup")
+	for _, name := range names {
+		if !slices.Contains(queues, name) {
+			return operatorInputError("ONES_WORKER_DISABLED_QUEUES contains an unknown queue")
+		}
+	}
+	return nil
+}
+
+func (r *Runner) execute(processContext context.Context, cmd invocation, cfg conf.Config, eventConfig kafkaevents.Config) (runErr error) {
 	command := cmd.name
 	resources, closeResources, err := wireResources(cfg.Database)
 	if err != nil {
 		return operatorInputError("invalid ONES_DATABASE_URL")
 	}
-	defer closeResources()
+	defer func() {
+		// On timeout the process must reclaim the pool after the last attempt.
+		if !errors.Is(runErr, worker.ErrDrainTimeout) {
+			closeResources()
+		}
+	}()
 	db, events := resources.DB, resources.Events
 
 	tel, stopTelemetry, err := startTelemetry(processContext, cfg, resources)
@@ -137,25 +159,25 @@ func (r *Runner) execute(processContext context.Context, cmd invocation, cfg con
 		if err != nil {
 			return err
 		}
-		worker.RunQueues(processContext, cfg.Worker, queues...)
+		return worker.RunQueues(processContext, cfg.Worker, queues...)
 	case "run-automation":
-		worker.RunAutomation(processContext, wireAutomation(cfg, resources, fileClient.Store), cfg.Worker)
+		return worker.RunAutomation(processContext, wireAutomation(cfg, resources, fileClient.Store), cfg.Worker)
 	case "run-media-jobs":
 		queues, err := wireMediaQueues(cfg, resources, fileClient)
 		if err != nil {
 			return err
 		}
-		worker.RunQueues(processContext, cfg.Worker, queues...)
+		return worker.RunQueues(processContext, cfg.Worker, queues...)
 	case "run-file-jobs":
 		if fileClient.Store == nil {
 			return errors.New("run-file-jobs requires ONES_FILESTORE_DRIVER=s3")
 		}
-		worker.RunQueues(processContext, cfg.Worker, fileClient.Queues(db)...)
+		return worker.RunQueues(processContext, cfg.Worker, fileClient.Queues(db)...)
 	case "run-workflow-jobs":
 		start := wireWorkflowJobs(cfg, resources, fileClient.Store)
 		stop := start(processContext)
 		<-processContext.Done()
-		stop()
+		return stop()
 	case "relay-events":
 		return runEventRelay(processContext, events, eventConfig)
 	case "project-events":
@@ -167,5 +189,4 @@ func (r *Runner) execute(processContext context.Context, cmd invocation, cfg con
 	default:
 		return cmd.runOperator(processContext, ctx, cfg, resources)
 	}
-	return nil
 }

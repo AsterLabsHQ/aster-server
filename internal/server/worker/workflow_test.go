@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -83,6 +84,69 @@ func (jobs observedWorkflowJobs) observe(ctx context.Context, name string) (bool
 	return false, ctx.Err()
 }
 
+func TestWorkflowHandoffDoesNotStartDisabledQueues(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		jobs := observedWorkflowJobs{started: make(chan string, 6), stopped: make(chan string, 6)}
+		start := NewWorkflowRunner(conf.WorkerConfig{DisabledQueues: []string{"workflow_upgrade", "record_import"}}, workflow.Workers{
+			Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs,
+		})
+		stop := start(t.Context())
+		synctest.Wait()
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		close(jobs.started)
+		seen := map[string]bool{}
+		for name := range jobs.started {
+			seen[name] = true
+		}
+		if len(seen) != 4 || seen["workflow-upgrade"] || seen["record-import"] {
+			t.Fatalf("unexpected workflow jobs after handoff: %v", seen)
+		}
+	})
+}
+
+func TestLegacyQueuesReturnTimeoutForInFlightWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		release := make(chan struct{})
+		defer close(release)
+		done := make(chan error, 1)
+		go func() {
+			done <- RunQueues(ctx, conf.WorkerConfig{ShutdownTimeout: time.Second, DisabledQueues: []string{"file_open"}},
+				jobrunner.Queue{Name: "file_open", Run: func(context.Context) (bool, error) {
+					t.Error("disabled queue polled")
+					return false, nil
+				}},
+				jobrunner.Queue{Name: "file_gc", Run: func(context.Context) (bool, error) {
+					<-release
+					return false, nil
+				}})
+		}()
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, ErrDrainTimeout) {
+			t.Fatalf("expected drain timeout, got %v", err)
+		}
+	})
+}
+
+func TestLegacyFileQueuesRetainRoleShutdownBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		stop := startQueues(t.Context(), conf.WorkerConfig{AttemptTimeout: 11 * time.Minute},
+			jobrunner.Queue{Name: "file_verify", AttemptTimeout: 7 * 24 * time.Hour, Run: func(ctx context.Context) (bool, error) {
+				<-ctx.Done()
+				return false, nil
+			}})
+		synctest.Wait()
+		start := time.Now()
+		if err := stop(); err != nil || time.Since(start) != 11*time.Minute {
+			t.Fatalf("legacy file worker stopped after %v with %v", time.Since(start), err)
+		}
+	})
+}
+
 func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -105,7 +169,9 @@ func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 		t.Fatalf("unexpected workflow workers: %v", started)
 	}
 
-	stop()
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
 	if len(jobs.stopped) != 6 {
 		t.Fatal("stop returned before all workflow workers exited")
 	}

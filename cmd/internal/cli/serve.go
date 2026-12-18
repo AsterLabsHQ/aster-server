@@ -26,5 +26,11 @@ func (r *Runner) serve(cfg conf.Config, resources *data.Resources, store filesto
 	}
 	defer cleanup()
 	r.logger.LogAttrs(context.Background(), slog.LevelInfo, "process configured", cfg.LogAttrs()...)
-	return app.Run()
+	err = app.Run()
+	if err != nil && cfg.Serve.InlineWorkflowJobs {
+		// Run may return before Kratos calls BeforeStop, e.g. if binding fails.
+		// Surface the inline drain result before the outer command closes its DB.
+		return errors.Join(err, app.Stop())
+	}
+	return err
 }

@@ -109,6 +109,14 @@ func (p *Pool[T]) update(instances []*registry.ServiceInstance, name, scheme str
 	}
 }
 
+// Available checks the current snapshot without advancing the rotation or
+// holding a lease. It makes no network calls.
+func (p *Pool[T]) Available() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.live) != 0
+}
+
 // Acquire selects once. The caller must release after the entire response,
 // including any streaming body. Never retry a failed request on another target.
 func (p *Pool[T]) Acquire() (T, func(), bool) {

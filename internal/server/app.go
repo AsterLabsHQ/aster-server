@@ -3,31 +3,40 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 
 	"github.com/go-kratos/kratos/v3"
-	"github.com/go-kratos/kratos/v3/transport"
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
+	"github.com/AsterLabsHQ/aster-server/internal/server/lifecycle"
 	"github.com/AsterLabsHQ/aster-server/internal/server/worker"
 )
 
 var ErrTenantAddressMode = errors.New("tenant address mode check failed")
 
+// Keep the tenant check identifiable without adding a second failure leaf
+// when startup is canceled during the lookup.
+type tenantAddressError struct{ cause error }
+
+func (e *tenantAddressError) Error() string {
+	return ErrTenantAddressMode.Error() + ": " + e.cause.Error()
+}
+func (e *tenantAddressError) Is(target error) bool { return target == ErrTenantAddressMode }
+func (e *tenantAddressError) Unwrap() error        { return e.cause }
+
 // NewApp starts workers only after all providers and the tenant check succeed.
 func NewApp(cfg conf.Config, httpServer *kratoshttp.Server, tenants identitybiz.TenantLookup, start worker.WorkflowRunner, logger *slog.Logger) (*kratos.App, func(), error) {
-	return newApp(cfg, httpServer, tenants, start, logger, nil)
+	return newApp(context.Background(), cfg, httpServer, tenants, start, logger, nil)
 }
 
-func newApp(cfg conf.Config, httpServer *kratoshttp.Server, tenants identitybiz.TenantLookup, start worker.WorkflowRunner, logger *slog.Logger, options []kratos.Option) (*kratos.App, func(), error) {
+func newApp(startup context.Context, cfg conf.Config, httpServer *kratoshttp.Server, tenants identitybiz.TenantLookup, start worker.WorkflowRunner, logger *slog.Logger, options []kratos.Option) (*kratos.App, func(), error) {
 	if cfg.HTTP.TenantAddresses.Single() {
-		if _, err := tenants.SingleTenant(context.Background()); err != nil {
-			return nil, nil, fmt.Errorf("%w: %w", ErrTenantAddressMode, err)
+		if _, err := tenants.SingleTenant(startup); err != nil {
+			return nil, nil, &tenantAddressError{cause: err}
 		}
 	}
 	name := "ones-api"
@@ -42,40 +51,33 @@ func newApp(cfg conf.Config, httpServer *kratoshttp.Server, tenants identitybiz.
 	}
 	cleanup := func() {}
 	if !cfg.Role.Backend() && cfg.Serve.InlineWorkflowJobs {
-		cleanup = sync.OnceFunc(start(context.Background()))
+		stop := sync.OnceValue(start(context.Background()))
+		cleanup = func() { _ = stop() }
 		opts = append(opts, kratos.BeforeStop(func(context.Context) error {
-			cleanup()
-			return nil
+			return stop()
 		}))
 	}
 	return kratos.New(append(opts, options...)...), cleanup, nil
 }
 
 // NewBackendApp has no worker provider in its graph, even with legacy inline settings.
-func NewBackendApp(cfg conf.Config, httpServer *kratoshttp.Server, deps Config, logger *slog.Logger, d discovery.Discovery) (*kratos.App, func(), error) {
-	if !cfg.Discovery.Dynamic {
-		return NewApp(cfg, httpServer, deps.TenantLookup, nil, logger)
+func NewBackendApp(startup context.Context, cfg conf.Config, backend *BackendHTTPServer, deps Config, logger *slog.Logger, d discovery.Discovery, state *lifecycle.State) (*kratos.App, func(), error) {
+	httpServer := backend.Server
+	options := state.Options(GracefulStopTimeout(cfg.HTTP.Timeout), backend.ready, nil)
+	servers := []lifecycle.RegisteredServer{httpServer}
+	if cfg.Discovery.Dynamic {
+		if d.Registrar == nil {
+			return nil, nil, errors.New("missing registrar")
+		}
+		options = append(options, kratos.Name(cfg.Role.ServiceName()), state.Registrar(d.Registrar))
 	}
-	if d.Registrar == nil {
-		return nil, nil, errors.New("missing registrar")
-	}
-	servers := []transport.Server{httpServer}
-	if cfg.Role == conf.RoleIdentity {
+	if cfg.Discovery.Dynamic && cfg.Role == conf.RoleIdentity {
 		rpc, err := newIdentityRPC(cfg, deps)
 		if err != nil {
 			return nil, nil, err
 		}
 		servers = append(servers, rpc)
 	}
-	// Kratos binds the listener endpoints before registration. Cancel the
-	// servers even if Run returns early on a registration error.
-	ctx, cancel := context.WithCancel(context.Background())
-	app, cleanup, err := newApp(cfg, httpServer, deps.TenantLookup, nil, logger, []kratos.Option{
-		kratos.Name(cfg.Role.ServiceName()), kratos.Context(ctx), kratos.Server(servers...), kratos.Registrar(d.Registrar),
-	})
-	if err != nil {
-		cancel()
-		return nil, nil, err
-	}
-	return app, func() { cancel(); cleanup() }, nil
+	options = append(options, state.TrackServers(servers...)...)
+	return newApp(startup, cfg, httpServer, deps.TenantLookup, nil, logger, options)
 }

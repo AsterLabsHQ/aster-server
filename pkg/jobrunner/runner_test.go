@@ -38,7 +38,7 @@ func TestRunnerIsolatesQueuesAndDrainsWithoutCancelingInFlight(t *testing.T) {
 			return false, errors.New("retry independently")
 		}},
 	)
-	defer group.Stop()
+	defer group.Stop(t.Context())
 	for _, signal := range []chan struct{}{started, fast} {
 		select {
 		case <-signal:
@@ -48,7 +48,9 @@ func TestRunnerIsolatesQueuesAndDrainsWithoutCancelingInFlight(t *testing.T) {
 	}
 	stop()
 	close(release)
-	group.Wait()
+	if !group.Wait() {
+		t.Fatal("workers failed to drain after parent cancellation")
+	}
 	if err := <-finished; err != nil || calls.Load() != 1 {
 		t.Fatalf("want one gracefully drained attempt: calls=%d, err=%v", calls.Load(), err)
 	}
@@ -72,11 +74,74 @@ func TestRunnerCancelsInFlightWithinShutdownBudget(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("attempt never started")
 	}
-	group.Stop()
+	if !group.Stop(t.Context()) {
+		t.Fatal("canceled attempt did not finish settlement")
+	}
 	select {
 	case <-settled:
 	default:
 		t.Fatal("shutdown did not reserve room to settle")
+	}
+}
+
+func TestRunnerReportsInFlightAfterTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		budget       time.Duration
+		cancelCaller bool
+	}{
+		{"runner budget", 20 * time.Millisecond, false},
+		{"caller cancellation", time.Hour, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			group := Start(t.Context(), RunnerConfig{ShutdownTimeout: tc.budget},
+				Queue{Name: "blocked", Run: func(context.Context) (bool, error) {
+					close(started)
+					<-release
+					return false, nil
+				}})
+			t.Cleanup(func() {
+				close(release)
+				<-group.complete
+			})
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				t.Fatal("attempt never started")
+			}
+			wait, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if tc.cancelCaller {
+				cancel()
+			}
+			if group.Stop(wait) {
+				t.Fatal("reported a drain while a queue was still running")
+			}
+			if !tc.cancelCaller && (wait.Err() != nil || group.Wait()) {
+				t.Fatal("runner did not report its own drain timeout")
+			}
+		})
+	}
+}
+
+func TestShutdownTimeoutUsesEffectiveAttempts(t *testing.T) {
+	cfg := RunnerConfig{AttemptTimeout: time.Minute}
+	short := Queue{AttemptTimeout: time.Second}
+	long := Queue{AttemptTimeout: 30 * time.Minute}
+	if got := ShutdownTimeout(cfg, short); got != 5*time.Second {
+		t.Fatalf("unused default counted: %s", got)
+	}
+	if got := ShutdownTimeout(cfg, short, Queue{}); got != 64*time.Second {
+		t.Fatalf("default attempt omitted: %s", got)
+	}
+	cfg.ShutdownTimeout = time.Second
+	if got := ShutdownTimeout(cfg, long, short); got != 30*time.Minute+4*time.Second {
+		t.Fatalf("longest attempt plus one settlement window: %s", got)
+	}
+	cfg.ShutdownTimeout = time.Hour
+	if got := ShutdownTimeout(cfg, long); got != time.Hour {
+		t.Fatalf("explicit larger budget ignored: %s", got)
 	}
 }
 
@@ -129,7 +194,7 @@ func TestQueueTimeoutIsIndependentAndStillDrains(t *testing.T) {
 	}
 	group := Start(t.Context(), RunnerConfig{AttemptTimeout: time.Minute, ShutdownTimeout: time.Second},
 		queue("global", 0), queue("override", time.Hour))
-	defer group.Stop()
+	defer group.Stop(t.Context())
 	for range 2 {
 		select {
 		case d := <-deadlines:
@@ -141,7 +206,9 @@ func TestQueueTimeoutIsIndependentAndStillDrains(t *testing.T) {
 			t.Fatal("queue never started")
 		}
 	}
-	group.Stop()
+	if !group.Stop(t.Context()) {
+		t.Fatal("workers failed to stop")
+	}
 	if len(canceled) != 2 {
 		t.Fatal("queue ceiling overrode shutdown")
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
 )
 
@@ -24,6 +25,28 @@ func TestWorkflowJobsCommandIgnoresServeMode(t *testing.T) {
 		if err := NewRunner(slog.Default(), nil).run([]string{command}); err == nil || !strings.Contains(err.Error(), "ONES_DATABASE_URL") {
 			t.Errorf("%s should reach database configuration, got %v", command, err)
 		}
+	}
+}
+
+func TestLegacyQueueHandoffRejectsUnknownNames(t *testing.T) {
+	if err := validateDisabledQueues([]string{"file_verify", "record_import_expiry", "media_cleanup", "automation_dwell", "webhook_delivery"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ONES_DATABASE_URL", "postgres://localhost:1/ones_test")
+	t.Setenv("ONES_WORKER_DISABLED_QUEUES", "workflow_upgrade,private_typo")
+	err := NewRunner(slog.Default(), nil).run([]string{"run-workflow-jobs"})
+	if err == nil || !strings.Contains(err.Error(), "ONES_WORKER_DISABLED_QUEUES") || strings.Contains(err.Error(), "private_typo") {
+		t.Fatalf("expected redacted queue validation failure before connecting, got %v", err)
+	}
+}
+
+func TestLegacyQueueHandoffDropsGlobalAndTenantSamples(t *testing.T) {
+	samples := []telemetry.WorkerBacklogSample{
+		{Queue: "file_verify"}, {Queue: "file_gc"}, {Queue: "file_verify", TenantSlot: 1},
+	}
+	got := enabledBacklogSamples(samples, []string{"file_verify"})
+	if len(got) != 1 || got[0].Queue != "file_gc" {
+		t.Fatalf("unexpected legacy samples after handoff: %v", got)
 	}
 }
 

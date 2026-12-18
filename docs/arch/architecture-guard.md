@@ -8,6 +8,8 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 ## 分层与依赖方向
 
+[进程壳](../../cmd/internal/process/service.go)通过回调接入 Wire，和 [Worker](../../internal/server/worker/server.go)、业务服务共享[生命周期状态](../../internal/server/lifecycle/state.go)。`TestGatewayDependencies` 同时检查进程壳的传递依赖，禁止引入 data、jobrunner 和 pgx。项目入口的子进程测试单独允许构造 jobrunner 测试队列。
+
 `aster-server` 采用 [Kratos Layout](https://github.com/go-kratos/kratos-layout) 的顶层结构。`internal` 下面按职责分层，`biz`、`service` 和 `data` 内部再按限界上下文划分。依赖方向由 [包检查器](../../tools/archguard/packages.go) 的 `TestArchitecture` 验证。
 
 | 目录 | 职责和依赖边界 |

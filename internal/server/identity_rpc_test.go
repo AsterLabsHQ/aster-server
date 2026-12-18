@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"log/slog"
 	"math/big"
 	"net/http/httptest"
 	"os"
@@ -25,6 +26,7 @@ import (
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	openbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
 )
 
@@ -111,6 +113,48 @@ func rpcTestConfig(t *testing.T) conf.DiscoveryConfig {
 	}
 	cert := write("CERTIFICATE", der)
 	return conf.DiscoveryConfig{Dynamic: true, GRPCAddr: "127.0.0.1:0", Cert: cert, CA: cert, Key: write("PRIVATE KEY", key)}
+}
+
+func TestBackendReadyTracksIdentityPool(t *testing.T) {
+	cfg := httpRoleConfig(t, conf.RoleProject)
+	cfg.Discovery = rpcTestConfig(t)
+	d := &rpcDirectory{updates: make(chan []*registry.ServiceInstance)}
+	var dbErr error
+	deps := Config{HealthCheck: func(context.Context) error { return dbErr }}
+	srv, cleanup, err := NewBackendHTTPServer(cfg, deps, slog.New(slog.DiscardHandler), discovery.Discovery{GRPC: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	check := func(want error) {
+		t.Helper()
+		if err := srv.ready(t.Context()); !errors.Is(err, want) {
+			t.Fatalf("ready = %v, want %v", err, want)
+		}
+	}
+	update := func(instances []*registry.ServiceInstance) {
+		t.Helper()
+		// The watch loop processes each snapshot before calling Next again.
+		// A second unbuffered send confirms the first update was applied.
+		for range 2 {
+			select {
+			case d.updates <- instances:
+			case <-time.After(5 * time.Second):
+				t.Fatal("identity watch stalled")
+			}
+		}
+	}
+	live := []*registry.ServiceInstance{{Name: "aster.identity", Endpoints: []string{"grpcs://127.0.0.1:1234"}}}
+	check(errIdentityUnavailable)
+	update(live)
+	check(nil)
+	dbErr = errors.New("database unavailable")
+	check(dbErr)
+	dbErr = nil
+	update(nil)
+	check(errIdentityUnavailable)
+	update(live)
+	check(nil)
 }
 
 func TestIdentityRPC(t *testing.T) {

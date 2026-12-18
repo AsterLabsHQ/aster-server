@@ -11,7 +11,6 @@ const (
 	defaultHTTPIdleTimeout       = 60 * time.Second
 	minHTTPReadTimeout           = 15 * time.Second
 	minGracefulStopTimeout       = 15 * time.Second
-	maxGracefulStopTimeout       = 20 * time.Second
 )
 
 func ConfigureTimeouts(server *kratoshttp.Server, requestTimeout time.Duration) {
@@ -32,9 +31,6 @@ func GracefulStopTimeout(requestTimeout time.Duration) time.Duration {
 	timeout := requestTimeout + 5*time.Second
 	if timeout < minGracefulStopTimeout {
 		timeout = minGracefulStopTimeout
-	}
-	if timeout > maxGracefulStopTimeout {
-		timeout = maxGracefulStopTimeout
 	}
 	return timeout
 }

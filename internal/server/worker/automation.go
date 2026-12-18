@@ -18,8 +18,8 @@ type automationWorker interface {
 }
 
 // RunAutomation polls each automation queue independently.
-func RunAutomation(ctx context.Context, data automationWorker, cfg conf.WorkerConfig) {
-	RunQueues(ctx, cfg,
+func RunAutomation(ctx context.Context, data automationWorker, cfg conf.WorkerConfig) error {
+	return RunQueues(ctx, cfg,
 		jobrunner.Queue{Name: "automation_event", Run: data.RunNextAutomation},
 		jobrunner.Queue{Name: "automation_deadline", Run: timedAutomation(data.RunNextDeadlineAutomation)},
 		jobrunner.Queue{Name: "automation_recurring_deadline", Run: timedAutomation(data.RunNextRecurringDeadlineAutomation)},

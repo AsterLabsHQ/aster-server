@@ -14,11 +14,11 @@ import (
 var ProviderSet = wire.NewSet(wire.FieldsOf(new(conf.Config), "Worker"), NewWorkflowRunner)
 
 // WorkflowRunner starts the configured queues and returns a function that drains them.
-type WorkflowRunner func(context.Context) func()
+type WorkflowRunner func(context.Context) func() error
 
 func NewWorkflowRunner(cfg conf.WorkerConfig, workers workflow.Workers) WorkflowRunner {
-	return func(parent context.Context) func() {
-		group := jobrunner.Start(parent, workerRunnerConfig(cfg),
+	return func(parent context.Context) func() error {
+		return startQueues(parent, cfg,
 			jobrunner.Queue{Name: "cross_project_node_start", Run: workers.Planning.RunNextCrossProjectNodeStart},
 			jobrunner.Queue{Name: "cross_space_sync", Run: workers.CrossSpace.RunNextCrossSpaceSync},
 			jobrunner.Queue{Name: "workflow_upgrade", Run: workers.Definition.RunNextProjectWorkflowUpgrade},
@@ -29,6 +29,5 @@ func NewWorkflowRunner(cfg conf.WorkerConfig, workers workflow.Workers) Workflow
 			jobrunner.Periodic("member_session_expiry", time.Minute, workers.Identity.CleanupExpiredMemberSessions),
 			jobrunner.Periodic("agent_run_expiry", 5*time.Second, workers.Agent.CleanupExpiredAgentRuns),
 		)
-		return group.Stop
 	}
 }
