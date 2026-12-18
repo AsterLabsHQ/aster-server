@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -144,6 +145,7 @@ type MigrateConfig struct {
 type TelemetryConfig struct {
 	Enabled             bool
 	ServiceName         string
+	BacklogDatabase     string
 	OTLPEndpoint        string
 	OTLPTracesEndpoint  string
 	OTLPMetricsEndpoint string
@@ -181,10 +183,19 @@ func (t TelemetryConfig) RedactedMetricsEndpoint() string {
 }
 
 // DefaultTelemetryConfig returns safe-by-default telemetry settings (disabled / noop).
-func DefaultTelemetryConfig() TelemetryConfig {
+func DefaultTelemetryConfig(role Role) TelemetryConfig {
+	name := "ones"
+	database := "shared"
+	if !isLegacyRole(role) {
+		name += "-" + string(role)
+		if !role.Backend() {
+			database = string(role)
+		}
+	}
 	return TelemetryConfig{
 		Enabled:            false,
-		ServiceName:        "ones",
+		ServiceName:        name,
+		BacklogDatabase:    database,
 		Insecure:           false,
 		MetricInterval:     30 * time.Second,
 		SampleRatio:        1.0,
@@ -245,7 +256,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	if !isKnownRole(role) {
+	if !role.Backend() && !isLegacyRole(role) {
 		return Config{}, &ValidationError{
 			Role:   role,
 			Issues: []Issue{{EnvVar: "ROLE", Message: fmt.Sprintf("unsupported process role %q", role)}},
@@ -255,7 +266,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	cfg := Config{
 		Role:      role,
 		Database:  DefaultDatabaseConfig(role),
-		Telemetry: DefaultTelemetryConfig(),
+		Telemetry: DefaultTelemetryConfig(role),
 	}
 	var issues []Issue
 	addIssue := func(envVar, message string) {
@@ -347,19 +358,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 	}
 	switch role {
 	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleAutomation, RoleDeliverEvents:
-		if raw := strings.TrimSpace(getenv("ONES_WORKER_METRIC_TENANTS")); raw != "" {
-			ids := strings.Split(raw, ",")
-			seen := make(map[string]bool)
-			for i, id := range ids {
-				id = strings.TrimSpace(id)
-				if len(ids) > 16 || id == "" || seen[id] || strings.ContainsAny(id, "\x00\r\n") {
-					addIssue("ONES_WORKER_METRIC_TENANTS", "ONES_WORKER_METRIC_TENANTS expects at most 16 distinct, non-empty tenant IDs")
-					break
-				}
-				ids[i], seen[id] = id, true
-			}
-			cfg.Worker.MetricTenants = NewSecretString(strings.Join(ids, ","))
-		}
+		loadMetricTenants(&cfg.Worker, getenv, addIssue)
 	}
 	loadDatabaseConfig(&cfg.Database, getenv, addIssue)
 	loadTelemetryConfig(&cfg.Telemetry, getenv, addIssue)
@@ -583,6 +582,22 @@ func ParseWorkerQueues(raw string) ([]string, error) {
 	return names, nil
 }
 
+func loadMetricTenants(worker *WorkerConfig, getenv func(string) string, addIssue func(string, string)) {
+	if raw := strings.TrimSpace(getenv("ONES_WORKER_METRIC_TENANTS")); raw != "" {
+		ids := strings.Split(raw, ",")
+		seen := make(map[string]bool)
+		for i, id := range ids {
+			id = strings.TrimSpace(id)
+			if len(ids) > 16 || id == "" || seen[id] || strings.ContainsAny(id, "\x00\r\n") {
+				addIssue("ONES_WORKER_METRIC_TENANTS", "ONES_WORKER_METRIC_TENANTS expects at most 16 distinct, non-empty tenant IDs")
+				break
+			}
+			ids[i], seen[id] = id, true
+		}
+		worker.MetricTenants = NewSecretString(strings.Join(ids, ","))
+	}
+}
+
 func loadWorkerConfig(worker *WorkerConfig, defaultAttempt, defaultPoll time.Duration, getenv func(string) string, addIssue func(string, string)) {
 	worker.AttemptTimeout = defaultAttempt
 	worker.PollInterval = defaultPoll
@@ -675,7 +690,16 @@ func loadDatabaseConfig(dbCfg *DatabaseConfig, getenv func(string) string, addIs
 	}
 }
 
+var backlogDatabaseName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
 func loadTelemetryConfig(tel *TelemetryConfig, getenv func(string) string, addIssue func(string, string)) {
+	if raw := strings.TrimSpace(getenv("ONES_OTEL_BACKLOG_DATABASE")); raw != "" {
+		if !backlogDatabaseName.MatchString(raw) {
+			addIssue("ONES_OTEL_BACKLOG_DATABASE", "ONES_OTEL_BACKLOG_DATABASE must be a short logical database name matching [a-z][a-z0-9_-]{0,31}")
+		} else {
+			tel.BacklogDatabase = raw
+		}
+	}
 	if raw := strings.TrimSpace(getenv("ONES_OTEL_ENABLED")); raw != "" {
 		enabled, ok := parseConfigBool(raw)
 		if !ok {
@@ -815,10 +839,8 @@ func validOTLPHeaders(raw string) bool {
 	return count > 0
 }
 
-func isKnownRole(role Role) bool {
-	if role.Backend() {
-		return true
-	}
+// isLegacyRole identifies commands hosted by the original ones executable.
+func isLegacyRole(role Role) bool {
 	switch role {
 	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleMediaJobs, RoleAutomation, RoleDeliverEvents,
 		RoleRelayEvents, RoleProjectEvents, RoleMigrate, RoleOperator:

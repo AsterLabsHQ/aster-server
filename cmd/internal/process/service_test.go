@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"sync/atomic"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/go-kratos/kratos/v3"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/logtest"
@@ -83,6 +86,53 @@ func TestServiceCommands(t *testing.T) {
 		if runService(t.Context(), logger, conf.RoleProject, ServiceSpec{}, args) == nil {
 			t.Errorf("accepted %v", args)
 		}
+	}
+}
+
+func TestServiceTelemetryResources(t *testing.T) {
+	defer otel.SetTracerProvider(otel.GetTracerProvider())
+	defer otel.SetMeterProvider(otel.GetMeterProvider())
+	defer otel.SetTextMapPropagator(otel.GetTextMapPropagator())
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-protobuf")
+	}))
+	defer collector.Close()
+	t.Setenv("ONES_OTEL_ENABLED", "true")
+	t.Setenv("ONES_OTEL_SERVICE_NAME", "")
+	t.Setenv("ONES_OTEL_SAMPLE_RATIO", "1")
+	t.Setenv("ONES_OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	t.Setenv("ONES_OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
+	t.Setenv("ONES_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", collector.URL)
+	for _, tc := range []struct {
+		role                        conf.Role
+		command, name, resourceRole string
+	}{
+		{conf.RoleIdentity, "serve", "ones-identity", "identity"},
+		{conf.RoleIdentity, "worker", "ones-identity", "identity.worker"},
+		{"sample", "worker", "ones-sample", "sample.worker"},
+	} {
+		t.Run(string(tc.role)+"/"+tc.command, func(t *testing.T) {
+			built := errors.New("built")
+			build := func(rt *Runtime) (*kratos.App, func(), error) {
+				_, span := rt.Telemetry.TracerProvider().Tracer("test").Start(rt.Startup, "build")
+				defer span.End()
+				recorded, ok := span.(sdktrace.ReadOnlySpan)
+				if !ok {
+					return nil, nil, errors.New("no SDK span recorded")
+				}
+				res := recorded.Resource().Set()
+				name, _ := res.Value("service.name")
+				role, _ := res.Value("ones.role")
+				if name.AsString() != tc.name || role.AsString() != tc.resourceRole {
+					return nil, nil, fmt.Errorf("service.name=%q ones.role=%q, want %q and %q", name.AsString(), role.AsString(), tc.name, tc.resourceRole)
+				}
+				return nil, nil, built
+			}
+			spec := ServiceSpec{Serve: build, Worker: build, adminListener: serviceEnv(t)}
+			if err := runService(t.Context(), slog.New(slog.DiscardHandler), tc.role, spec, []string{tc.command}); !errors.Is(err, built) {
+				t.Fatalf("service build: %v", err)
+			}
+		})
 	}
 }
 

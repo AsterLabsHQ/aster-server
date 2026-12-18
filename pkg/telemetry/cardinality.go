@@ -17,18 +17,19 @@ var ErrHighCardinalityAttribute = errors.New("telemetry: high-cardinality metric
 
 // Metric attribute keys allowed across Ones metrics.
 const (
-	AttrRoute       = "route"
-	AttrMethod      = "method"
-	AttrStatusClass = "status_class"
-	AttrErrorCode   = "error_code"
-	AttrPool        = "pool"
-	AttrState       = "state"
-	AttrOperation   = "operation"
-	AttrMode        = "mode"
-	AttrOutcome     = "outcome"
-	AttrQueue       = "queue"
-	AttrWorker      = "worker"
-	AttrReason      = "reason"
+	AttrRoute           = "route"
+	AttrMethod          = "method"
+	AttrStatusClass     = "status_class"
+	AttrErrorCode       = "error_code"
+	AttrPool            = "pool"
+	AttrState           = "state"
+	AttrOperation       = "operation"
+	AttrMode            = "mode"
+	AttrOutcome         = "outcome"
+	AttrQueue           = "queue"
+	AttrBacklogDatabase = "backlog_database"
+	AttrWorker          = "worker"
+	AttrReason          = "reason"
 )
 
 // forbiddenMetricAttributeKeys lists high-cardinality identifiers and raw URL/SQL
@@ -76,10 +77,11 @@ var forbiddenMetricAttributeKeys = map[string]struct{}{
 }
 
 var (
-	uuidPattern        = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
-	longHexPattern     = regexp.MustCompile(`(?i)(?:^|/)[0-9a-f]{16,}(?:/|$)`)
-	numericSegPattern  = regexp.MustCompile(`(?:^|/)[0-9]+(?:/|$)`)
-	safeLabelValueMask = regexp.MustCompile(`^[A-Za-z0-9_.:/{}-]{1,128}$`)
+	uuidPattern         = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	longHexPattern      = regexp.MustCompile(`(?i)(?:^|/)[0-9a-f]{16,}(?:/|$)`)
+	numericSegPattern   = regexp.MustCompile(`(?:^|/)[0-9]+(?:/|$)`)
+	safeLabelValueMask  = regexp.MustCompile(`^[A-Za-z0-9_.:/{}-]{1,128}$`)
+	backlogDatabaseMask = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 )
 
 // ValidateMetricAttributes enforces the low-cardinality redline on metric attributes.
@@ -100,6 +102,9 @@ func ValidateMetricAttributes(attrs ...attribute.KeyValue) error {
 		}
 		if strings.HasSuffix(normalized, "_id") || strings.HasSuffix(lower, ".id") {
 			return fmt.Errorf("%w: identifier key %q is forbidden on metrics", ErrHighCardinalityAttribute, key)
+		}
+		if lower == AttrBacklogDatabase && (kv.Value.Type() != attribute.STRING || !backlogDatabaseMask.MatchString(kv.Value.AsString())) {
+			return fmt.Errorf("%w: invalid logical database name", ErrHighCardinalityAttribute)
 		}
 		if kv.Value.Type() == attribute.STRING {
 			val := kv.Value.AsString()

@@ -122,7 +122,11 @@ func runService(ctx context.Context, logger *slog.Logger, role conf.Role, spec S
 	cfg.Worker.Queues = only
 	startup, cancel := context.WithTimeout(ctx, cfg.Database.ConnectTimeout)
 	defer cancel()
-	tel, stop, err := StartTelemetry(startup, cfg)
+	roleName := string(role)
+	if worker {
+		roleName += ".worker"
+	}
+	tel, stop, err := startTelemetry(startup, roleName, cfg.Telemetry)
 	if err != nil {
 		return err
 	}

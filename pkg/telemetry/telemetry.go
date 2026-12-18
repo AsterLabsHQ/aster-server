@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
@@ -33,6 +34,7 @@ import (
 
 const (
 	defaultServiceName        = "ones"
+	defaultBacklogDatabase    = "shared"
 	defaultMetricInterval     = 30 * time.Second
 	defaultSampleRatio        = 1.0
 	defaultSlowQueryThreshold = 200 * time.Millisecond
@@ -58,6 +60,7 @@ type Config struct {
 	Enabled             bool
 	ServiceName         string
 	ServiceRole         string
+	BacklogDatabase     string
 	OTLPEndpoint        string
 	OTLPTracesEndpoint  string
 	OTLPMetricsEndpoint string
@@ -126,6 +129,7 @@ type Provider struct {
 	sdkMeterProvider   *sdkmetric.MeterProvider
 	propagator         propagation.TextMapPropagator
 	slowQueryThreshold time.Duration
+	backlogDatabase    attribute.KeyValue
 
 	mu            sync.Mutex
 	shutdownDone  bool
@@ -172,11 +176,18 @@ func Init(ctx context.Context, cfg Config, opts ...Option) (*Provider, error) {
 		return provider, nil
 	}
 
+	if cfg.BacklogDatabase == "" {
+		cfg.BacklogDatabase = defaultBacklogDatabase
+	}
+	provider.backlogDatabase = attribute.String(AttrBacklogDatabase, cfg.BacklogDatabase)
+	if err := ValidateMetricAttributes(provider.backlogDatabase); err != nil {
+		return nil, err
+	}
 	serviceName := strings.TrimSpace(cfg.ServiceName)
 	if serviceName == "" {
 		serviceName = defaultServiceName
 	}
-	resAttrs := []attribute.KeyValue{semconv.ServiceName(serviceName)}
+	resAttrs := []attribute.KeyValue{semconv.ServiceName(serviceName), semconv.ServiceInstanceID(uuid.NewString())}
 	if role := strings.TrimSpace(cfg.ServiceRole); role != "" {
 		resAttrs = append(resAttrs, attribute.String("ones.role", role))
 	}
@@ -341,20 +352,6 @@ func (p *Provider) RegisterDBStats(conn *sql.DB, poolName string) (metric.Regist
 		return nil, nil
 	}
 	reg, err := RegisterDBStats(p.MeterProvider(), conn, poolName)
-	if err != nil || reg == nil {
-		return reg, err
-	}
-	p.trackRegistration(reg)
-	return reg, nil
-}
-
-// RegisterEventBacklogObserver registers periodic observable gauges for
-// event_outbox and event_relay_queue backlog using a caller-supplied read-only probe.
-func (p *Provider) RegisterEventBacklogObserver(probe EventBacklogProbe) (metric.Registration, error) {
-	if p == nil || !p.metricsEnabled {
-		return nil, nil
-	}
-	reg, err := RegisterEventBacklogObserver(p.MeterProvider(), probe)
 	if err != nil || reg == nil {
 		return reg, err
 	}

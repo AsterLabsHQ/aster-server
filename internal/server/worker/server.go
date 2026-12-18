@@ -26,12 +26,12 @@ type Loop func(admission, work context.Context) error
 
 type Workload struct {
 	Queues    []jobrunner.Queue
+	Backlog   BacklogQuery
 	Relay     Loop
 	Consumers []Loop
 }
 
-// No queue or relay has been handed off from ones to a shared DB role yet.
-var SharedSet = wire.NewSet(wire.Value(Workload{}), NewServer, NewApp)
+var ServerSet = wire.NewSet(NewServer, NewApp)
 
 type Server struct {
 	state       *lifecycle.State
@@ -51,17 +51,13 @@ type Server struct {
 
 var _ transport.Server = (*Server)(nil)
 
-func NewServer(cfg conf.Config, state *lifecycle.State, work Workload) (*Server, error) {
-	queues := work.Queues
-	if only := cfg.Worker.Queues; len(only) > 0 {
-		queues = nil
-		for _, name := range only {
-			i := slices.IndexFunc(work.Queues, func(q jobrunner.Queue) bool { return q.Name == name })
-			if i < 0 {
-				return nil, fmt.Errorf("queue %q is not registered for %s", name, cfg.Role)
-			}
-			queues = append(queues, work.Queues[i])
-		}
+func NewServer(cfg conf.Config, state *lifecycle.State, tel *telemetry.Provider, work Workload) (*Server, error) {
+	queues, backlog, err := serviceQueues(cfg, work.Queues)
+	if err != nil {
+		return nil, err
+	}
+	if err := registerBacklog(tel, cfg.Worker, backlog, work.Backlog); err != nil {
+		return nil, err
 	}
 	loops := slices.Clone(work.Consumers)
 	if work.Relay != nil {

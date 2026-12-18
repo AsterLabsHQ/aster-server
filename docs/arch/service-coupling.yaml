@@ -1984,10 +1984,6 @@ sql_reads:
   internal/data/outbox:
     service: per_service_infra
     tables_by_service:
-      automation:
-        - automation_rule_progress
-        - automation_rule_revisions
-        - automation_rules
       project:
         - space_event_outbox
   internal/data/planning:
@@ -2034,8 +2030,6 @@ sql_reads:
   internal/data/query/backlog:
     service: backlog
     tables_by_service:
-      asset:
-        - file_uploads
       automation:
         - automation_collection_batches
         - automation_deadline_occurrences
@@ -2047,33 +2041,43 @@ sql_reads:
         - automation_rule_revisions
         - automation_rules
         - automation_runs
-      notification:
-        - notification_channel_deliveries
       openplatform:
         - application_installations
         - application_project_grants
-        - event_webhook_deliveries
       per_service_infra:
         - audit_events
         - background_job_leases
         - event_relay_queue
-        - job_delivery_scopes
-      planning:
-        - cross_project_node_start_jobs
       project:
         - entity_types
         - field_defs
         - project_record_flows
-        - project_workflow_upgrade_jobs
         - projects
         - spaces
+      workitem:
+        - record_node_attempts
+        - records
+  internal/data/query/backlog/queues:
+    service: backlog
+    tables_by_service:
+      asset:
+        - file_uploads
+      notification:
+        - notification_channel_deliveries
+      openplatform:
+        - event_webhook_deliveries
+      per_service_infra:
+        - background_job_leases
+        - job_delivery_scopes
+      planning:
+        - cross_project_node_start_jobs
+      project:
+        - project_workflow_upgrade_jobs
         - work_item_type_reuses
       workitem:
         - cross_space_sync_jobs
         - record_import_sessions
-        - record_node_attempts
         - record_node_intents
-        - records
   internal/data/query/metrics:
     service: insights
     tables_by_service:

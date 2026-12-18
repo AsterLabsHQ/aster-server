@@ -1,11 +1,129 @@
 package archguard
 
 import (
+	"maps"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
+	"golang.org/x/tools/go/packages"
+	"golang.org/x/tools/go/ssa"
+	"golang.org/x/tools/go/ssa/ssautil"
+
 	"github.com/AsterLabsHQ/aster-server/tools/archmap"
 )
+
+// The deployed Workloads are still empty. Exercise each reader with the shared
+// snapshot, including SQL reached through its transitive in-module dependencies.
+func TestBacklogServiceSQLReachability(t *testing.T) {
+	const root = "../.."
+	const module = "github.com/AsterLabsHQ/aster-server"
+	const legacy = module + "/internal/data/query/backlog"
+	const path = legacy + "/queues"
+	bounds, err := readServiceBoundaries(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := backlogDependencies(t, root, module, legacy, path, bounds)
+	managed, err := checkPackageDependencies(module, listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imports := make([]string, 0, len(managed))
+	for _, unit := range managed {
+		imports = append(imports, unit.ImportPath)
+	}
+	loaded, err := loadTypedPackages(t.Context(), root, imports, append(slices.Clone(serviceTarget), "GOFLAGS=-p=1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := archmap.InspectServiceSQLInventory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners, err := bounds.tableServices(inventory.Tables)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites := make(sqlSites)
+	if _, err := scanServiceSQL(root, module, managed, loaded, inventory, sites.record); err != nil {
+		t.Fatal(err)
+	}
+	prog, _ := ssautil.Packages(loaded, ssa.BuildSerially|ssa.InstantiateGenerics)
+	prog.Build()
+	pkg := prog.ImportedPackage(path)
+	if pkg == nil || pkg.Func("Observe") == nil {
+		t.Fatal("missing queues.Observe")
+	}
+	positions := slices.Sorted(maps.Keys(sites))
+	for reader, want := range map[string][]string{
+		"Project":      {"background_job_leases", "project_workflow_upgrade_jobs", "work_item_type_reuses"},
+		"WorkItem":     {"background_job_leases", "cross_space_sync_jobs", "record_import_sessions", "record_node_intents"},
+		"Planning":     {"background_job_leases", "cross_project_node_start_jobs"},
+		"Asset":        {"background_job_leases", "file_uploads"},
+		"Notification": {"job_delivery_scopes", "notification_channel_deliveries"},
+		"OpenPlatform": {"event_webhook_deliveries", "job_delivery_scopes"},
+	} {
+		if pkg.Func(reader) == nil {
+			t.Fatalf("missing queues.%s", reader)
+		}
+		direct := sites.reachable(pkg, positions, pkg.Func("Observe"), pkg.Func(reader))
+		effects, err := archmap.ExpandRuntimeSQL(inventory, direct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(effects.Reads, want) || len(effects.Writes) != 0 || len(effects.Locks) != 0 {
+			t.Errorf("%s reads %v, writes %v, locks %v; want only reads %v", reader, effects.Reads, effects.Writes, effects.Locks, want)
+		}
+		for _, name := range effects.Reads {
+			if owner := owners[name]; owner != strings.ToLower(reader) && owner != archmap.PerServiceInfra {
+				t.Errorf("%s can read %s.%s", reader, owner, name)
+			}
+		}
+	}
+}
+
+func backlogDependencies(t *testing.T, root, module, legacy, path string, bounds serviceBoundaries) []listedPackage {
+	t.Helper()
+	roots := []string{path}
+	for _, service := range bounds.Services {
+		if service.Status == "deployed" {
+			roots = append(roots, module+"/"+service.Entry)
+		}
+	}
+	// Get only the import graph for the binaries. Request syntax and build SSA
+	// separately for the local reader closure, leaving external packages opaque.
+	graph, err := packages.Load(&packages.Config{
+		Context: t.Context(), Dir: root, Mode: packages.NeedName | packages.NeedImports | packages.NeedDeps,
+		BuildFlags: []string{"-mod=readonly"},
+		Env:        append(append(os.Environ(), "GOWORK=off", "GOPACKAGESDRIVER=off"), serviceTarget...),
+	}, roots...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if packages.PrintErrors(graph) != 0 || len(graph) != len(roots) {
+		t.Fatal("incomplete production backlog import graph")
+	}
+	var listed []listedPackage
+	for _, entry := range graph {
+		packages.Visit([]*packages.Package{entry}, func(p *packages.Package) bool {
+			if !strings.HasPrefix(p.PkgPath, module+"/") {
+				return false
+			}
+			if entry.PkgPath == path {
+				listed = append(listed, listedPackage{ImportPath: p.PkgPath, Imports: slices.Sorted(maps.Keys(p.Imports))})
+			} else if p.PkgPath == legacy {
+				// Automation spans multiple services and is restricted to legacy ones.
+				t.Errorf("%s imports legacy backlog.Automation", entry.PkgPath)
+			} else if p.PkgPath == path {
+				t.Errorf("%s binds backlog readers; check the real workload binding before handoff", entry.PkgPath)
+			}
+			return true
+		}, nil)
+	}
+	return listed
+}
 
 func TestServiceGrantsRejectTableDDL(t *testing.T) {
 	// Independently of drift, even a matching generated file must fail.

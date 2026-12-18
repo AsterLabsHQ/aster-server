@@ -24,11 +24,12 @@ func NewLogger(output io.Writer) *slog.Logger {
 	).With("service", "ones")
 }
 
-func telemetryConfigFromPlatform(role conf.Role, cfg conf.TelemetryConfig) telemetry.Config {
+func telemetryConfigFromPlatform(role string, cfg conf.TelemetryConfig) telemetry.Config {
 	return telemetry.Config{
 		Enabled:             cfg.Enabled,
 		ServiceName:         cfg.ServiceName,
-		ServiceRole:         string(role),
+		ServiceRole:         role,
+		BacklogDatabase:     cfg.BacklogDatabase,
 		OTLPEndpoint:        cfg.OTLPEndpoint,
 		OTLPTracesEndpoint:  cfg.OTLPTracesEndpoint,
 		OTLPMetricsEndpoint: cfg.OTLPMetricsEndpoint,
@@ -41,7 +42,11 @@ func telemetryConfigFromPlatform(role conf.Role, cfg conf.TelemetryConfig) telem
 }
 
 func StartTelemetry(processContext context.Context, cfg conf.Config) (*telemetry.Provider, func(), error) {
-	tel, err := telemetry.Init(processContext, telemetryConfigFromPlatform(cfg.Role, cfg.Telemetry))
+	return startTelemetry(processContext, string(cfg.Role), cfg.Telemetry)
+}
+
+func startTelemetry(ctx context.Context, role string, cfg conf.TelemetryConfig) (*telemetry.Provider, func(), error) {
+	tel, err := telemetry.Init(ctx, telemetryConfigFromPlatform(role, cfg))
 	if err != nil {
 		return nil, nil, err
 	}

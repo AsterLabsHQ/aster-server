@@ -172,13 +172,13 @@ var dataPeers = map[string][]string{
 	"tx/views":       {"tx/definition"},
 	"views":          {"authzread", "authzsql", "db", "tx/views"},
 	"workitem":       {"authzread", "authzsql", "db", "files", "filestore", "jobs", "media", "tx/automation", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification", "tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem"},
-	"query/backlog":  {"automation"},
+	"query/backlog":  {"automation", "query/backlog/queues"},
 }
 
 // Only these test packages need collaborators beyond the production graph.
 // They cannot make an implementation import legal in production.
 var internalTestPeers = map[string][]string{
-	"cmd/project":                  {"pkg/jobrunner"},
+	"cmd/project":                  {"pkg/jobrunner", "pkg/telemetry"},
 	"internal/data/query/schedule": {"internal/service/httperr"},
 	"internal/data/query/search":   {"internal/service/httperr"},
 	"internal/data/query/views":    {"internal/service/httperr"},

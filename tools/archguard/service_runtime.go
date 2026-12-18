@@ -74,7 +74,7 @@ func (b serviceBoundaries) writeGrants(module string, loaded []*packages.Package
 		if name == "" {
 			continue
 		}
-		direct[name] = sites.reachable(pkg, positions)
+		direct[name] = sites.reachable(pkg, positions, pkg.Func("main"))
 	}
 	inventory.LockColumns = b.DBLockColumns
 	return archmap.WriteServiceGrants(output, inventory, owners, direct, b.DBExceptionTasks)
@@ -84,7 +84,7 @@ func (b serviceBoundaries) writeGrants(module string, loaded []*packages.Package
 // and the methods of each interface actually supplied by the binary. Following
 // every method of the concrete receiver would e.g. turn TenantLookup into the
 // entire identity repository. No external dependency imports the data layer.
-func (s sqlSites) reachable(pkg *ssa.Package, positions []token.Pos) archmap.RuntimeSQL {
+func (s sqlSites) reachable(pkg *ssa.Package, positions []token.Pos, roots ...*ssa.Function) archmap.RuntimeSQL {
 	var result archmap.RuntimeSQL
 	seen := make(map[*ssa.Function]bool)
 	// An assembled writer can satisfy many transaction ports. A method
@@ -109,7 +109,7 @@ func (s sqlSites) reachable(pkg *ssa.Package, positions []token.Pos) archmap.Run
 		set.Set(method.Type(), entry)
 		return entry
 	}
-	queue := []*ssa.Function{pkg.Func("main"), pkg.Func("init")}
+	queue := append(roots, pkg.Func("init"))
 	for len(queue) > 0 {
 		fn := queue[0]
 		queue = queue[1:]

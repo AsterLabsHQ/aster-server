@@ -381,6 +381,7 @@ func TestServiceInfrastructureAndJobWriters(t *testing.T) {
 		t.Fatalf("expected orphan writer error, got %v", err)
 	}
 	b.Jobs = map[string]string{"upgrade": "workitem"}
+	b.JobKinds = map[string][]string{"backlog": {"upgrade"}}
 	if err := b.checkEntries("example.com/fixture", packages); err == nil || !strings.Contains(err.Error(), "differ from scheduler") {
 		t.Fatalf("expected redundant writer error, got %v", err)
 	}
@@ -392,6 +393,33 @@ func TestServiceInfrastructureAndJobWriters(t *testing.T) {
 	b.JobWriters["upgrade"] = retiring
 	if err := b.checkEntries("example.com/fixture", packages); err == nil || !strings.Contains(err.Error(), "unknown writer service") {
 		t.Fatalf("expected invalid writer service, got %v", err)
+	}
+}
+
+func TestServiceJobKinds(t *testing.T) {
+	const module = "example.com/fixture"
+	pkgs := []listedPackage{{Name: "main", ImportPath: module + "/cmd/project"}}
+	b := serviceBoundaries{
+		Services: map[string]serviceEntry{"project": {Status: "deployed", Entry: "cmd/project"}},
+		Jobs:     map[string]string{"upgrade": "project"},
+	}
+	for _, tc := range []struct {
+		name  string
+		kinds map[string][]string
+		want  string
+	}{
+		{"missing", nil, "missing from job_kinds"},
+		{"unknown kind", map[string][]string{"new": {"upgrade"}}, "unknown kind"},
+		{"unknown job", map[string][]string{"periodic": {"other"}}, "unregistered job"},
+		{"repeated", map[string][]string{"backlog": {"upgrade", "upgrade"}}, "classified twice"},
+		{"multiple kinds", map[string][]string{"execution": {"upgrade"}, "periodic": {"upgrade"}}, "classified twice"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b.JobKinds = tc.kinds
+			if err := b.checkEntries(module, pkgs); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %s", err, tc.want)
+			}
+		})
 	}
 }
 
