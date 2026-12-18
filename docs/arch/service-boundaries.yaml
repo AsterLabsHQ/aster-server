@@ -55,6 +55,7 @@ tables:
   file_uploads: asset
   media_runs: asset
   media_staging: asset
+  runtime_active_grants: per_service_infra
   background_job_leases: per_service_infra
   job_delivery_scopes: per_service_infra
   audit_events: per_service_infra

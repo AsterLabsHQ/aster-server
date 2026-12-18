@@ -182,7 +182,7 @@ import (
 	"database/sql"
 )
 
-func assignBaseline() { baselineSQL = "SELECT 1" }
+func assignGrants() { serviceGrantsSQL = "SELECT 1" }
 
 func unrelatedSQL(ctx context.Context, tx *sql.Tx) {
 	_, _ = tx.ExecContext(ctx, demoSQL)
@@ -227,6 +227,7 @@ func TestMigrationPackagesRestrictSQLExecution(t *testing.T) {
 		checksum text NOT NULL,
 		min_compatible_version bigint NOT NULL DEFAULT 0 CHECK (min_compatible_version >= 0 AND min_compatible_version <= version),
 		state text NOT NULL DEFAULT 'applied' CHECK (state IN ('applying', 'applied')),
+		target_oid oid,
 		applied_at timestamptz NOT NULL DEFAULT now()
 	)`
 	writeSQL := func(pkg, name, statement string) {
@@ -240,6 +241,14 @@ func TestMigrationPackagesRestrictSQLExecution(t *testing.T) {
 	writeSQL("migrate", "other", "CREATE TABLE other(id bigint)")
 	writeSQL("migrate", "extra", ledger+"; DROP TABLE file_objects")
 	writeSQL("migrate", "alter", "ALTER TABLE schema_migrations ADD COLUMN bad text")
+	writePackageFixture(t, root, archmap.ActiveSchemaPath+"/migrate/discard.go", `package migrate
+import ("database/sql"; "database/sql/driver")
+func discard(c *sql.Conn) {
+ c.Raw(func(any)error{return driver.ErrBadConn})
+ c.Raw(func(conn any)error{println(conn);return driver.ErrBadConn})
+ c.Raw(func(any)error{return nil})
+}
+`)
 	for _, name := range []string{"identity", "sample"} {
 		writeSQL(name, "updateLedger", "UPDATE schema_migrations SET state = 'applied'")
 		writeSQL(name, "deleteFiles", "DELETE FROM file_objects")
@@ -251,6 +260,9 @@ func TestMigrationPackagesRestrictSQLExecution(t *testing.T) {
 	err = checkPackageWrites(t.Context(), root, managed, registry)
 	if err == nil || strings.Contains(err.Error(), "bootstrap.go:") {
 		t.Fatalf("expected only the exact ledger DDL to pass, got %v", err)
+	}
+	if strings.Count(err.Error(), "Raw: opaque SQL execution path") != 2 {
+		t.Errorf("only an unconditional ErrBadConn may pass: %v", err)
 	}
 	for _, name := range []string{"modified", "other", "extra", "alter"} {
 		if !strings.Contains(err.Error(), "migrate/"+name+".go:") {

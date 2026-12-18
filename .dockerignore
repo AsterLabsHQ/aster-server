@@ -10,6 +10,7 @@ cmd/openapi/
 !internal/data/definition/builtin_templates/*.json
 !internal/data/planning/builtin_holidays/*.json
 !internal/data/schema/demo.sql
+!internal/data/schema/desired.sql
 !internal/data/schema/service_grants.sql
 !internal/data/schema/runtime_status.sql
 !internal/data/schema/migrations/*.sql

@@ -21,17 +21,12 @@ import (
 
 func TestServiceRuntimeGrants(t *testing.T) {
 	db := pgfixture.Open(t, t.Context())
-	script, err := os.ReadFile("../../deploy/postgres/provision-runtime.sql")
+	admin, err := sql.Open("pgx", os.Getenv("ONES_TEST_DATABASE_URL"))
 	must(t, err)
-	// Run the deployment block without psql's transaction wrapper. Role creation
-	// and ACL changes in the SQL-only subtests stay uncommitted.
-	const start, end = "DO $provision$", "$provision$;"
-	_, rest, found := strings.Cut(string(script), start)
-	body, _, complete := strings.Cut(rest, end)
-	if !found || !complete {
-		t.Fatal("missing deployment provisioning block")
-	}
-	block := start + body + end
+	t.Cleanup(func() { must(t, admin.Close()) })
+	_, err = admin.ExecContext(t.Context(), "SELECT pg_advisory_lock(49464612283)")
+	must(t, err)
+	block := runtimeProvisionBlock(t)
 	seedRuntimeLockRows(t, db)
 
 	t.Run("reject unregistered login", func(t *testing.T) {
@@ -297,22 +292,21 @@ func checkServiceStartup(t *testing.T, db *sql.DB, provision string) {
 
 			// Simulate another version of this role's manifest while retaining
 			// the real status projection and all effective grants.
-			var definition, digest string
-			must(t, db.QueryRowContext(ctx, `SELECT pg_get_viewdef('runtime_service_grants'::regclass), grants_checksum
-				FROM runtime_service_grants WHERE role_name=$1 LIMIT 1`, role).Scan(&definition, &digest))
-			const replace = "CREATE OR REPLACE VIEW runtime_service_grants AS "
-			_, err := db.ExecContext(ctx, replace+strings.ReplaceAll(definition, digest, "stale"))
+			var digest string
+			must(t, db.QueryRowContext(ctx, "SELECT role_grants_checksum FROM runtime_active_grants WHERE role_name=$1 LIMIT 1", role).Scan(&digest))
+			const change = "UPDATE runtime_active_grants SET role_grants_checksum=$1 WHERE role_name=$2"
+			_, err := db.ExecContext(ctx, change, "stale", role)
 			must(t, err)
 			check(runtime, service, schema.RuntimeSchemaBehind)
 			check(pools[other], other, nil)
 			check(shared, service, nil)
-			_, err = db.ExecContext(ctx, replace+definition)
+			_, err = db.ExecContext(ctx, change, digest, role)
 			must(t, err)
 			check(runtime, service, nil)
 			_, err = db.ExecContext(ctx, "ALTER VIEW runtime_schema_status RENAME COLUMN role_grants_checksum TO old_checksum")
 			must(t, err)
 			check(runtime, service, schema.RuntimeSchemaBehind)
-			check(shared, service, nil)
+			check(shared, service, schema.RuntimeSchemaBehind)
 			_, err = db.ExecContext(ctx, "ALTER VIEW runtime_schema_status RENAME COLUMN old_checksum TO role_grants_checksum")
 			must(t, err)
 		})
@@ -321,9 +315,9 @@ func checkServiceStartup(t *testing.T, db *sql.DB, provision string) {
 	t.Run("old baseline requires database rebuild", func(t *testing.T) {
 		ctx := t.Context()
 		var original string
-		must(t, db.QueryRowContext(ctx, "SELECT checksum FROM schema_migrations").Scan(&original))
+		must(t, db.QueryRowContext(ctx, "SELECT checksum FROM schema_migrations WHERE version=1").Scan(&original))
 		t.Cleanup(func() {
-			_, err := db.ExecContext(context.Background(), "UPDATE schema_migrations SET checksum = $1", original)
+			_, err := db.ExecContext(context.Background(), "UPDATE schema_migrations SET checksum = $1 WHERE version=1", original)
 			must(t, err)
 		})
 		// Keep the real role checksums and grants so only the baseline differs.
@@ -347,4 +341,19 @@ func checkServiceStartup(t *testing.T, db *sql.DB, provision string) {
 	t.Run("versioned runtime status", func(t *testing.T) {
 		checkVersionedRuntime(t, db, shared, pools["identity"], pools["insights"], openRole)
 	})
+}
+
+func runtimeProvisionBlock(t *testing.T) string {
+	t.Helper()
+	script, err := os.ReadFile("../../deploy/postgres/provision-runtime.sql")
+	must(t, err)
+	// Run the deployment block without psql's transaction wrapper. Role creation
+	// and ACL changes in the SQL-only subtests stay uncommitted.
+	const start, end = "DO $provision$", "$provision$;"
+	_, rest, found := strings.Cut(string(script), start)
+	body, _, complete := strings.Cut(rest, end)
+	if !found || !complete {
+		t.Fatal("missing deployment provisioning block")
+	}
+	return start + body + end
 }

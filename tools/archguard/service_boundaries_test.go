@@ -210,9 +210,10 @@ func TestSchemaDirectoryOwnershipWithoutGoPackages(t *testing.T) {
 func TestMigrationEmbeds(t *testing.T) {
 	b := serviceBoundaries{Services: map[string]serviceEntry{"identity": {Status: "deployed"}}}
 	const service = archmap.ActiveSchemaPath + "/identity"
-	for _, tc := range []struct{ name, pattern, want string }{
-		{"complete chain", "migrations/*.sql", ""},
-		{"missing second migration", "migrations/0001_infra.sql", "0002_domain.sql"},
+	for _, tc := range []struct{ name, pattern, ancestor, want string }{
+		{"complete chain", "migrations/*.sql", "", ""},
+		{"missing second migration", "migrations/0001_infra.sql", "", "0002_domain.sql"},
+		{"ancestor duplicates chain", "migrations/*.sql", "identity/migrations/*.sql", "only " + service + " may go:embed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -224,6 +225,13 @@ import "embed"
 //go:embed `+tc.pattern+`
 var migrations embed.FS
 `)
+			if tc.ancestor != "" {
+				writePackageFixture(t, root, archmap.ActiveSchemaPath+"/assets.go", `package schema
+import "embed"
+//go:embed `+tc.ancestor+`
+var migrations embed.FS
+`)
+			}
 			module, packages, err := listPackages(t.Context(), root)
 			if err != nil {
 				t.Fatal(err)

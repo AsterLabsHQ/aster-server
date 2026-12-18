@@ -598,6 +598,8 @@ func TestServiceTemplatePackageBoundaries(t *testing.T) {
 		{"internal/data/schema/project", "internal/data/schema/migrate", true},
 		{"internal/data/schema/migrate", "internal/data/schema/project", false},
 		{"internal/data/schema/sample", "internal/data/schema/migrate", true},
+		{"tools/archmap", "internal/data/schema/migrate", true},
+		{"tools/archmap", "internal/data/schema", false},
 		{sampleEntry, "cmd/internal/process", true},
 		{sampleEntry, "pkg/jobrunner", true},
 		{sampleEntry, "internal/data/schema/sample", true},

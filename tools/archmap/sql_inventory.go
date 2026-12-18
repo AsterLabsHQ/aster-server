@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	yaml "gopkg.in/yaml.v3"
+
+	"github.com/AsterLabsHQ/aster-server/internal/data/schema/migrate"
 )
 
 const (
@@ -196,12 +198,93 @@ func migrationChain(root, dir string) ([]string, error) {
 			!strings.HasPrefix(name, fmt.Sprintf("%04d_", len(paths)+1)) {
 			return nil, fmt.Errorf("unexpected SQL migration %s/%s: expected %04d_<slug>.sql", dir, name, len(paths)+1)
 		}
+		source, err := os.ReadFile(filepath.Join(root, dir, name))
+		if err != nil {
+			return nil, err
+		}
+		if err := checkMigrationFile(dir+"/"+name, string(source)); err != nil {
+			return nil, fmt.Errorf("%s/%s: %w", dir, name, err)
+		}
 		paths = append(paths, dir+"/"+name)
 	}
 	if len(paths) == 0 {
 		return nil, fmt.Errorf("%s: missing first migration", dir)
 	}
 	return paths, nil
+}
+
+// The immutable shared 0002 reads the baseline checksum inside a DO block
+// and uses EXECUTE for a schema-qualified REVOKE. Match its LF digest, never
+// its name alone, so no edited or appended SQL inherits the exception.
+const grantUpgradeSHA256 = "7598f92b0d9ad4d3c9f9b0c6fa4399bb1d9dd677fbc87170b5225da910917a88"
+
+func checkMigrationFile(file, source string) error {
+	options, _, err := migrate.ParseHeader(source)
+	if err != nil {
+		return err
+	}
+	tokens, err := tokenizeSQL(source, 1)
+	if err != nil {
+		return err
+	}
+	statements := 0
+	for start := 0; start < len(tokens); {
+		end := sqlStatementEnd(tokens, start)
+		statement := tokens[start:end]
+		start = end + 1
+		if len(statement) == 0 {
+			continue
+		}
+		statements++
+		switch statement[0].value {
+		case "begin", "end", "start", "abort", "commit", "rollback":
+			return fmt.Errorf("line %d: migration cannot control its transaction", statement[0].line)
+		case "prepare":
+			if sqlIs(statement, 1, "transaction") {
+				return fmt.Errorf("line %d: prepared transaction in migration", statement[0].line)
+			}
+		case "execute":
+			return fmt.Errorf("line %d: EXECUTE in migration", statement[0].line)
+		case "do":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(source, "\r\n", "\n")))) == grantUpgradeSHA256 {
+				continue
+			}
+		}
+		if err := checkMigrationLedger(file, statement, false); err != nil {
+			return err
+		}
+	}
+	if options["no-transaction"] == "true" && statements != 1 {
+		return fmt.Errorf("concurrent migration requires exactly one statement")
+	}
+	return nil
+}
+
+func checkMigrationLedger(file string, statement []sqlToken, procedure bool) error {
+	// Preserve the frozen baseline's status projection. A writable CTE
+	// must not acquire the same exception as a plain ledger read.
+	readOnly := !procedure && sqlIs(statement, 0, "create", "view", "runtime_schema_status") && len(sqlWrites(statement)) == 0
+	for i, tok := range statement {
+		if !readOnly && tok.name() && tok.value == "schema_migrations" {
+			return fmt.Errorf("line %d: migration ledger belongs to schema/migrate", tok.line)
+		}
+		if procedure && dynamicExecuteAt(statement, i) {
+			return fmt.Errorf("line %d: dynamic SQL in migration", tok.line)
+		}
+		if !tok.is("do") && !tok.is("create") {
+			continue
+		}
+		body, err := sqlProcedureBody(file, statement[i:])
+		if err != nil {
+			return err
+		}
+		if len(body) != 0 {
+			if err := checkMigrationLedger(file, body, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func sharedMigrationPaths(root string) ([]string, error) {

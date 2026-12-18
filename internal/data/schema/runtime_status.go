@@ -2,7 +2,6 @@ package schema
 
 import (
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -54,23 +53,24 @@ func (s runtimeStatus) checkSchema(known []migration) error {
 // frozen baseline, so its v1 identity is the baseline digest. Compare only the
 // active manifest; desired may have advanced before this role is provisioned.
 func (s runtimeStatus) checkGrants(role string) error {
+	versions := currentGrantVersions()
+	if versions == nil {
+		return RuntimeSchemaBehind
+	}
+	return s.checkGrantRelease(role, versions[grantKey(role)], serviceGrantsSQL)
+}
+
+func (s runtimeStatus) checkGrantRelease(role string, binary grantVersion, manifest string) error {
 	shared := sharedRuntime(role)
 	if shared && s.Migrations == nil {
 		return nil
 	}
-	want := baselineChecksum
-	binaryVersion := int64(1)
-	if !shared {
-		var err error
-		want, err = serviceChecksum(serviceGrantsSQL, role)
-		// A new role starts at v1. Until a B3-1b or later binary embeds
-		// its manifest we are v0: only min=0 permits active + ACL alone.
-		if errors.Is(err, RuntimeSchemaInsufficientPrivileges) {
-			binaryVersion = 0
-		} else if err != nil {
-			return err
-		}
+	if s.Checksum == "" {
+		return RuntimeSchemaBehind
 	}
+	// Until a binary registers a new role its version is zero. Only
+	// min=0 permits that binary to rely on active and the real ACL alone.
+	want, binaryVersion := binary.Checksum, binary.Version
 	if s.Migrations == nil {
 		if binaryVersion == 0 || s.Checksum != want {
 			return RuntimeSchemaBehind
@@ -81,10 +81,10 @@ func (s runtimeStatus) checkGrants(role string) error {
 		return err
 	}
 	same := *s.GrantsVersion == binaryVersion
-	if s.Checksum == "" || same && s.Checksum != want {
+	if same && s.Checksum != want {
 		return RuntimeSchemaBehind
 	}
-	if !shared && binaryVersion != 0 && !s.coversGrants(role, want, same) {
+	if !shared && binaryVersion != 0 && !s.coversGrants(manifestGrants(manifest, role), want, same) {
 		return RuntimeSchemaBehind
 	}
 	return nil
@@ -113,8 +113,12 @@ type runtimeGrant struct {
 var grantRow = regexp.MustCompile(`^    \('([^']+)', '((?:[^']|'')+)', '(?:[^']|'')*', '([^']+)', '(?:[^']|'')*', (?:NULL|'([^']+)')\),?\r?$`)
 
 func embeddedGrants(role string) []runtimeGrant {
+	return manifestGrants(serviceGrantsSQL, role)
+}
+
+func manifestGrants(manifest, role string) []runtimeGrant {
 	var grants []runtimeGrant
-	for line := range strings.SplitSeq(serviceGrantsSQL, "\n") {
+	for line := range strings.SplitSeq(manifest, "\n") {
 		if row := grantRow.FindStringSubmatch(line); row != nil && row[1] == role {
 			grants = append(grants, runtimeGrant{strings.ReplaceAll(row[2], "''", "'"), row[3], row[4]})
 		}
@@ -133,8 +137,7 @@ func grantChecksum(grants []runtimeGrant) string {
 	return fmt.Sprintf("%x", digest.Sum(nil))
 }
 
-func (s runtimeStatus) coversGrants(role, checksum string, same bool) bool {
-	required := embeddedGrants(role)
+func (s runtimeStatus) coversGrants(required []runtimeGrant, checksum string, same bool) bool {
 	if grantChecksum(required) != checksum || same && len(s.Active) != len(required) {
 		return false
 	}
