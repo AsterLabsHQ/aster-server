@@ -41,24 +41,37 @@ func (r Role) listener(getenv func(string) string) (string, string) {
 	return key, "127.0.0.1:" + loopbackPorts[r]
 }
 
-// DiscoveryConfig is limited to process and transport settings. The registry
+type DiscoveryMode string
+
+const (
+	DiscoveryStatic  DiscoveryMode = "static"
+	DiscoveryDynamic DiscoveryMode = "dynamic"
+	DiscoveryK8s     DiscoveryMode = "k8s"
+)
+
+// DiscoveryConfig is limited to process and transport settings. The discovery
 // adapter owns its provider configuration and credentials.
 type DiscoveryConfig struct {
-	Dynamic       bool
+	Mode          DiscoveryMode
 	GRPCAddr      string
 	CA, Cert, Key string
+}
+
+func (d DiscoveryConfig) UsesRPC() bool {
+	return d.Mode == DiscoveryDynamic || d.Mode == DiscoveryK8s
 }
 
 func (r Role) ServiceName() string { return "aster." + string(r) }
 
 func loadDiscovery(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
-	switch getenv("ONES_DISCOVERY_MODE") {
-	case "", "static":
+	switch mode := DiscoveryMode(getenv("ONES_DISCOVERY_MODE")); mode {
+	case "", DiscoveryStatic:
+		cfg.Discovery.Mode = DiscoveryStatic
 		return
-	case "dynamic":
-		cfg.Discovery.Dynamic = true
+	case DiscoveryDynamic, DiscoveryK8s:
+		cfg.Discovery.Mode = mode
 	default:
-		addIssue("ONES_DISCOVERY_MODE", "ONES_DISCOVERY_MODE must be static or dynamic")
+		addIssue("ONES_DISCOVERY_MODE", "ONES_DISCOVERY_MODE must be static, dynamic or k8s")
 		return
 	}
 	if !cfg.Role.Backend() {
@@ -80,12 +93,12 @@ func loadDiscovery(cfg *Config, getenv func(string) string, addIssue func(string
 	}
 }
 
-// Static origins are never consulted in dynamic mode.
+// Only static callers read the identity HTTP origin.
 func loadUpstreams(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
 	loadDiscovery(cfg, getenv, addIssue)
 	cfg.Upstreams = make(map[Role]*url.URL)
 	for _, role := range backends {
-		if cfg.Discovery.Dynamic || cfg.Role == RoleIdentity || role != RoleIdentity {
+		if cfg.Discovery.Mode != DiscoveryStatic || cfg.Role == RoleIdentity || role != RoleIdentity {
 			continue
 		}
 		key := role.envPrefix() + "_URL"

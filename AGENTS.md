@@ -16,7 +16,7 @@
 | 新增包或调整依赖 | 查[分层与依赖方向](docs/arch/architecture-guard.md#分层与依赖方向)和[包检查器](tools/archguard/packages.go)，只登记必要的单向依赖。 | `make check-arch` |
 | 改写入归属或表结构 | 查[SQL 所有权](docs/arch/architecture-guard.md#sql-所有权)及受影响的表。 | `make check-arch`，改结构再按该节检查基线。 |
 | 改入口、构造函数、Wire 或日志 | 读[入口与装配](docs/arch/architecture-guard.md#入口与装配)。各命令独立注入，不手改生成文件。 | 跑相关包测试。装配变更跑 `make wire check-wire` 并提交生成文件。CLI 变更跑 `make check-contracts`。 |
-| 改服务、配置或发现 | 查[服务配置](docs/services.md#服务调用与配置)或[动态发现](docs/services.md#静态与动态发现)。新增配置同步[样例](configs/server.env.example)，仅 `internal/infra/discovery` 接入 Nacos。 | 按[服务验证](docs/services.md#验证)运行相关 Go 测试。 |
+| 改服务、配置或发现 | 查[服务配置](docs/services.md#服务调用与配置)或[后端发现模式](docs/services.md#后端发现模式)。新增配置同步[样例](configs/server.env.example)，仅 `internal/infra/discovery` 接入 Nacos 和 `k8s.io`。 | 按[服务验证](docs/services.md#验证)运行相关 Go 测试。 |
 | 改 API 或内部 RPC | 读[契约升级](docs/arch/proto-contracts.md#升级与检查)。Proto 和补注归 aster-proto，协议代码只在该仓生成。生产代码仅在 `service`、`server` 直接导入锁定的生成包，不用客户端 SDK。 | `make check-proto`，按[导出流程](docs/arch/proto-contracts.md#仅导出-openapi-文档)复验 OpenAPI，获批后才更新。 |
 | 改 HTTP、路由或权限 | 读[服务入口与契约](docs/arch/architecture-guard.md#服务入口与契约)。路由或权限变化时同步权限文档和网关投影。 | `make check-contracts` 检查服务分区和双网关隔离。 |
 | 改 OCI 契约制品 | 读[文件格式](docs/arch/contract-artifact.md#文件格式)。 | `go test -mod=readonly ./tools/contractpack` |

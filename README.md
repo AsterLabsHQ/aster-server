@@ -110,10 +110,20 @@ Run `make build-services` to build the existing CLI plus `identity`, `project`,
 upstream addresses, gateway credentials and worker placement. The business
 gateway defaults to port 8080 and the installation API gateway to port 8081.
 Use the same canonical tenant Host on both. Run `ones run-workflow-jobs`
-separately in this mode. Static HTTP origins remain the default. For dynamic
-discovery, set `ONES_DISCOVERY_MODE=dynamic` on the seven split commands and
-configure the registry and internal mTLS files in the [startup guide](docs/services.md).
-Resource services authenticate with [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto).
+separately in this mode.
+
+Set `ONES_DISCOVERY_MODE` on the split backends to select how resource services
+reach identity. See the [startup guide](docs/services.md) and [example settings](configs/server.env.example).
+
+| Mode | Identity discovery |
+| --- | --- |
+| `static` (default) | Use `ONES_IDENTITY_URL` for HTTP requests. |
+| `dynamic` | Register and discover instances through Nacos. Compose uses this mode for all five backends and both gateways. |
+| `k8s` | Watch EndpointSlices for Service `identity` in `ONES_DISCOVERY_NAMESPACE`. Grant the four callers [namespaced access](deploy/k8s/discovery-rbac.yaml). |
+
+Both `dynamic` and `k8s` use [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto)
+with the existing RPC certificates. Backends ignore service URL settings in these modes.
+Use `k8s` for discovery testing only until the backend and gateway mTLS rollout is verified.
 
 ## Quick Commands
 

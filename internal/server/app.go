@@ -65,13 +65,13 @@ func NewBackendApp(startup context.Context, cfg conf.Config, backend *BackendHTT
 	httpServer := backend.Server
 	options := state.Options(GracefulStopTimeout(cfg.HTTP.Timeout), backend.ready, nil)
 	servers := []lifecycle.RegisteredServer{httpServer}
-	if cfg.Discovery.Dynamic {
+	if cfg.Discovery.Mode == conf.DiscoveryDynamic {
 		if d.Registrar == nil {
 			return nil, nil, errors.New("missing registrar")
 		}
 		options = append(options, kratos.Name(cfg.Role.ServiceName()), state.Registrar(d.Registrar))
 	}
-	if cfg.Discovery.Dynamic && cfg.Role == conf.RoleIdentity {
+	if cfg.Role == conf.RoleIdentity && cfg.Discovery.UsesRPC() {
 		rpc, err := newIdentityRPC(cfg, deps)
 		if err != nil {
 			return nil, nil, err
