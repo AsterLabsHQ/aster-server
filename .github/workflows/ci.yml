@@ -150,6 +150,9 @@ jobs:
       - name: Check standalone Compose and initialization scripts
         run: bash deploy/all/check.sh
 
+      - name: Test schema migration and audit dispatch
+        run: pwsh -NoProfile -File scripts/task-schema.test.ps1
+
       - name: Format check (strict LF)
         shell: pwsh
         run: pwsh -NoProfile -File scripts/task.ps1 -Task fmt-check -BackendDir . -StrictLF

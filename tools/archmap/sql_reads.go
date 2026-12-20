@@ -229,8 +229,8 @@ func dynamicRelationName(name string, tokens []sqlToken, next int) bool {
 // nesting level. Templates pool CTEs across fragments in their caller.
 func readSources(tokens []sqlToken, template *SQLTemplate) ([]string, bool) {
 	type scope struct {
-		from, allowUsing, expression bool
-		ctes                         map[string]int
+		from, allowUsing, expression, revokeExecute bool
+		ctes                                        map[string]int
 	}
 	var sources []string
 	var dynamic bool
@@ -257,6 +257,9 @@ func readSources(tokens []sqlToken, template *SQLTemplate) ([]string, bool) {
 			}
 		case token.is(";"):
 			*current = scope{}
+		case sqlIs(tokens, i, "revoke", "execute", "on"), sqlIs(tokens, i, "revoke", "grant", "option", "for", "execute", "on"):
+			// FROM in REVOKE EXECUTE introduces grantees, not relations.
+			current.revokeExecute = true
 		case token.is("("):
 			stack = append(stack, scope{expression: sqlIs(tokens, i-1, "substring") ||
 				sqlIs(tokens, i-1, "extract") || sqlIs(tokens, i-1, "trim") ||
@@ -302,7 +305,7 @@ func readSources(tokens []sqlToken, template *SQLTemplate) ([]string, bool) {
 			if !template.targets(tokens, i) {
 				dynamic = true
 			}
-		case token.is("from") && !current.expression && i != copyFrom && !sqlIs(tokens, i-1, "delete") &&
+		case token.is("from") && !current.expression && !current.revokeExecute && i != copyFrom && !sqlIs(tokens, i-1, "delete") &&
 			!sqlIs(tokens, i-2, "is", "distinct") && !sqlIs(tokens, i-3, "is", "not", "distinct"),
 			token.is("join"), token.is("using") && (current.allowUsing || template != nil && i+1 < len(tokens) && tokens[i+1].name()), token.is(",") && current.from,
 			token.is("table") && !sqlIs(tokens, i-1, "lock") && !sqlIs(tokens, i-1, "truncate"):

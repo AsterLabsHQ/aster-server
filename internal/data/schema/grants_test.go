@@ -1,0 +1,40 @@
+package schema
+
+import "testing"
+
+func TestInstalledGrantsAreMonotone(t *testing.T) {
+	v := grantVersion{2, 1, "abc"}
+	for _, test := range []struct {
+		installed grantVersion
+		ok        bool
+	}{
+		{v, true}, {grantVersion{1, 0, "older"}, true}, {grantVersion{2, 1, "other"}, false},
+		{grantVersion{2, 0, "abc"}, false}, {grantVersion{3, 1, "newer"}, false}, {grantVersion{0, 0, ""}, false},
+	} {
+		if v.accepts(test.installed) != test.ok {
+			t.Errorf("unexpected result for %+v", test.installed)
+		}
+	}
+	if (grantVersion{}).accepts(v) {
+		t.Fatal("omitted role accepted")
+	}
+}
+
+func TestSharedPlan(t *testing.T) {
+	if planError != nil || len(knownMigrations) < 2 || knownMigrations[0].Checksum != b2Digest || knownMigrations[1].Name != "0002_runtime_grant_state.sql" {
+		t.Fatalf("invalid shared chain: %v %+v", planError, knownMigrations)
+	}
+	versions := currentGrantVersions()
+	if _, err := grantPayload(versions); err != nil {
+		t.Fatal(err)
+	}
+	for role, v := range versions {
+		if v.Version != 1 || v.Minimum != 0 {
+			t.Errorf("%s release %+v", role, v)
+		}
+	}
+	versions["aster_new_runtime"] = grantVersion{1, 1, baselineChecksum}
+	if _, err := grantPayload(versions); err == nil {
+		t.Fatal("new role must accept v0")
+	}
+}

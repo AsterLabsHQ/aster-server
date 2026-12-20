@@ -239,7 +239,7 @@
 
 ## 内部 Kafka 传输
 
-版本一信封字段为 `event_id`、`tenant_id`、`scope_kind`、`scope_id`、`type`、`schema_version`、`sequence` 和 `occurred_at`。`scope_kind` 取 `project` 或 `space`。分区键由转义后的租户 ID、作用域类型和转义后的作用域 ID 用 `/` 拼接。`sequence` 在同一租户和作用域内分配，事务回滚同时撤回序号和转发待办。业务数据从所属领域的授权接口读取。
+版本一信封字段为 `event_id`、`tenant_id`、`scope_kind`、`scope_id`、`type`、`schema_version`、`sequence` 和 `occurred_at`。共享库的 `scope_kind` 取 `project` 或 `space`。独立库可使用服务定义的作用域类型，如 `sample`，限 1 至 128 个 ASCII 字母、数字、点、下划线或连字符。分区键由转义后的租户 ID、作用域类型和转义后的作用域 ID 用 `/` 拼接。`sequence` 在同一租户和作用域内分配，事务回滚同时撤回序号和转发待办。业务数据从所属领域的授权接口读取。
 
 中继可在发送结果不确定时重发同一事件。消费端在数据库持久化去重记录和投影，再提交 Kafka 偏移。客户使用前述订阅目录、签名回调和补拉 API。 [内部事件服务设计](../../docs/technical-design.md#521-内部事件服务与消息传输)
 

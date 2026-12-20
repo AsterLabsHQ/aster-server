@@ -149,3 +149,24 @@ func TestRetiredRecordIdentityCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrationRecoveryArgument(t *testing.T) {
+	for _, arg := range []string{"--recover=0", "--recover=-1", "--recover=10000", "--recover", "--recover=abc", "2", "--confirm-index-oid=42"} {
+		if _, err := parseCommand([]string{"migrate", arg}); err == nil {
+			t.Errorf("accepted %q", arg)
+		}
+	}
+	cmd, err := parseCommand([]string{"migrate", "--recover=0003"})
+	if err != nil || cmd.recovery != 3 {
+		t.Fatalf("recovery=%d err=%v", cmd.recovery, err)
+	}
+	for _, arg := range []string{"--confirm-index-oid=0", "--confirm-index-oid=-1", "--confirm-index-oid=4294967296", "--recover=3", "--confirm-index-oid"} {
+		if _, err := parseCommand([]string{"migrate", "--recover=3", arg}); err == nil {
+			t.Errorf("accepted %q", arg)
+		}
+	}
+	cmd, err = parseCommand([]string{"migrate", "--recover=0003", "--confirm-index-oid=4294967295"})
+	if err != nil || cmd.recovery != 3 || cmd.confirmedOID != 4294967295 {
+		t.Fatalf("recovery=%d oid=%d err=%v", cmd.recovery, cmd.confirmedOID, err)
+	}
+}

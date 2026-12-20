@@ -6,6 +6,55 @@ import (
 	"strings"
 )
 
+// sqlProcedureBody parses a DO or CREATE [OR REPLACE] FUNCTION/PROCEDURE
+// at the start of tokens. Ignore unrelated CREATE statements and upserts.
+func sqlProcedureBody(file string, tokens []sqlToken) ([]sqlToken, error) {
+	i := 1
+	switch {
+	case sqlIs(tokens, 0, "do"):
+		if sqlIs(tokens, i, "language") {
+			i += 2
+		} else if i == len(tokens) || tokens[i].kind != sqlBody && tokens[i].kind != sqlLiteral && !sqlIs(tokens, i, "u", "&") {
+			// DO also occurs in ON CONFLICT, rules and column aliases.
+			return nil, nil
+		}
+	case sqlIs(tokens, 0, "create"):
+		if sqlIs(tokens, i, "or", "replace") {
+			i += 2
+		}
+		if !sqlIs(tokens, i, "function") && !sqlIs(tokens, i, "procedure") {
+			return nil, nil
+		}
+		// Skip arguments and RETURNS TABLE columns, including default expressions.
+		for i++; i < len(tokens); i++ {
+			if tokens[i].is("(") {
+				i = sqlGroupEnd(tokens, i)
+				continue
+			}
+			if tokens[i].is("as") {
+				i++
+				break
+			}
+			if sqlIs(tokens, i, "begin", "atomic") || tokens[i].is("return") {
+				// Only the unchanged automation_extract_node_plan_dates
+				// in the two baseline inventories uses SQL-standard syntax.
+				const baselineDefinition = "b2b39fdf2687fd2385ce8ad8419601203093fdcc9c01b6dd466f9bc2ac8acaea"
+				if (file == ActiveBaselineSQL || file == FrozenBaselineSQL) && sqlDefinitionHash(tokens) == baselineDefinition {
+					return tokens[i:], nil
+				}
+				break
+			}
+		}
+	default:
+		return nil, nil
+	}
+	if i >= len(tokens) || tokens[i].kind != sqlBody || sqlIs(tokens, i+1, ",") ||
+		i+1 < len(tokens) && tokens[i+1].kind == sqlLiteral {
+		return nil, fmt.Errorf("line %d: use dollar quoting for procedure bodies", tokens[0].line)
+	}
+	return tokenizeSQL(tokens[i].value, tokens[i].line)
+}
+
 func inspectSQLFunction(definition sqlDefinition, owner string, relations, routines map[string]bool, reads sqlReadScanner) (SQLFunction, error) {
 	tokens := definition.tokens
 	bodyStart := sqlGroupEnd(tokens, definition.start)
@@ -18,7 +67,10 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 		Signature:        definition.name + "(" + sqlDisplay(tokens[definition.start+1:bodyStart]) + ")",
 		DefinitionSHA256: sqlDefinitionHash(tokens),
 	}
-	var body []sqlToken
+	body, err := sqlProcedureBody(definition.file, tokens)
+	if err != nil {
+		return SQLFunction{}, fmt.Errorf("%s in %s: %w", source, definition.name, err)
+	}
 	for index := bodyStart + 1; index < len(tokens); index++ {
 		if definition.service && sqlIs(tokens, index, "security", "definer") {
 			return SQLFunction{}, fmt.Errorf("%s: service grants forbid SECURITY DEFINER function %s", source, definition.name)
@@ -27,16 +79,7 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 			routine.Language, _ = sqlNameAt(tokens, index+1)
 		}
 		if sqlIs(tokens, index, "begin", "atomic") || sqlIs(tokens, index, "return") {
-			body = tokens[index:]
 			break
-		}
-		if sqlIs(tokens, index, "as") && index+1 < len(tokens) && tokens[index+1].kind == sqlBody {
-			token := tokens[index+1]
-			var err error
-			body, err = tokenizeSQL(token.value, token.line)
-			if err != nil {
-				return SQLFunction{}, fmt.Errorf("%s in %s: %w", source, definition.name, err)
-			}
 		}
 	}
 	if routine.Language == "" || len(body) == 0 {
@@ -52,11 +95,11 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 			return SQLFunction{}, fmt.Errorf("%s: %w", definition.name, err)
 		}
 	}
-	for index, token := range body {
+	for index := range body {
 		if sqlIs(body, index, "new", ".") && sqlIs(body, index+3, ":", "=") || sqlIs(body, index, "into", "new", ".") {
 			routine.MutatesNew = true
 		}
-		if !token.is("execute") {
+		if !dynamicExecuteAt(body, index) {
 			continue
 		}
 		dynamic, writes, err := inspectDynamicSQL(definition.file, body, index, relations, routines, reads, privileges)
@@ -76,6 +119,32 @@ func inspectSQLFunction(definition sqlDefinition, owner string, relations, routi
 		}
 	}
 	return routine, nil
+}
+
+// Both the migration gate and the function inventory must distinguish
+// PL/pgSQL EXECUTE from a privilege or a trigger action.
+func dynamicExecuteAt(tokens []sqlToken, i int) bool {
+	if !tokens[i].is("execute") {
+		return false
+	}
+	if sqlIs(tokens, i+1, "on") && (sqlIs(tokens, i-1, "grant") || sqlIs(tokens, i-1, "revoke") ||
+		sqlIs(tokens, i-4, "revoke", "grant", "option", "for")) {
+		return false
+	}
+	if sqlIs(tokens, i+1, "function") || sqlIs(tokens, i+1, "procedure") {
+		for j := i - 1; j >= 0 && !tokens[j].is(";"); j-- {
+			if !tokens[j].is("create") {
+				continue
+			}
+			start := j + 1
+			if sqlIs(tokens, start, "or", "replace") {
+				start += 2
+			}
+			return !sqlIs(tokens, start, "trigger") && !sqlIs(tokens, start, "constraint", "trigger") &&
+				!sqlIs(tokens, start, "event", "trigger")
+		}
+	}
+	return true
 }
 
 func inspectDynamicSQL(path string, body []sqlToken, index int, relations, routines map[string]bool, reads sqlReadScanner, privileges *RuntimeSQL) (SQLDynamic, []SQLWrite, error) {
