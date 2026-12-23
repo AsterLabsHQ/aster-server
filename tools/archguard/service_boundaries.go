@@ -492,7 +492,7 @@ func (b serviceBoundaries) dataService(path string) (string, error) {
 		domain = "openplatform"
 	case "authzread", "authzsql":
 		return sub, nil
-	case "db", "jobs", "outbox", "schema", "eventbus", "kafkaevents", "projectevents":
+	case "db", "jobs", "outbox", "schema", "eventbus", "filtersql", "kafkaevents", "projectevents":
 		return archmap.PerServiceInfra, nil
 	default:
 		domain = strings.TrimPrefix(sub, "query/")
