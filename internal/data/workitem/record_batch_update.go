@@ -14,9 +14,12 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	searchmodel "github.com/AsterLabsHQ/aster-server/internal/biz/search/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
+	automationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/automation"
+	searchtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/search"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
@@ -454,13 +457,20 @@ func (s *Service) applyRecordBatchUpdate(ctx context.Context, actor workitembiz.
 				return err
 			}
 		}
+		writes, flush := s, func() error { return nil }
+		if plan.operation == recordBatchUpdateOperation {
+			writes, flush = s.collectingBatchEffects(ctx, tx, actor.TenantID(), projectID)
+		}
 		var usedArchiveTopology bool
 		for _, row := range plan.items {
-			updated, err := s.updateRecordInTransaction(ctx, access, revision, row.id, row.update, false)
+			updated, err := writes.updateRecordInTransaction(ctx, access, revision, row.id, row.update, false)
 			if err != nil {
 				return err
 			}
 			usedArchiveTopology = usedArchiveTopology || updated.ArchivedAt != nil
+		}
+		if err := flush(); err != nil {
+			return err
 		}
 		if plan.placement != nil {
 			if err := access.placeRecords(ctx, plan.placed, *plan.placement); err != nil {
@@ -487,6 +497,50 @@ func (s *Service) applyRecordBatchUpdate(ctx context.Context, actor workitembiz.
 		return workitembiz.WorkItemBatchResult{}, err
 	}
 	return result, nil
+}
+
+// batchDates and batchSearchTexts collect what the items of a field batch would
+// each write. Nothing in the batch reads these rows.
+type batchDates struct {
+	automationtx.Writer
+	recordIDs []string
+}
+
+func (batch *batchDates) RefreshRecordDatesTx(_ context.Context, _ *sql.Tx, _, _ string, recordIDs ...string) error {
+	batch.recordIDs = append(batch.recordIDs, recordIDs...)
+	return nil
+}
+
+type batchSearchTexts struct {
+	searchtx.Writer
+	changes []searchmodel.RecordTextChange
+}
+
+func (batch *batchSearchTexts) SyncRecordTexts(_ context.Context, _ *sql.Tx, _, _ string, changes ...searchmodel.RecordTextChange) error {
+	batch.changes = append(batch.changes, changes...)
+	return nil
+}
+
+// collectingBatchEffects returns a service that leaves these rows to flush.
+func (s *Service) collectingBatchEffects(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (*Service, func() error) {
+	writes, dates, texts := *s, &batchDates{Writer: s.recordWrites.AutomationDates}, &batchSearchTexts{Writer: s.searchDocuments(ctx)}
+	if dates.Writer != nil {
+		writes.recordWrites.AutomationDates = dates
+	}
+	if texts.Writer != nil {
+		writes.searchWriter = texts
+	}
+	return &writes, func() error {
+		if len(dates.recordIDs) > 0 {
+			if err := dates.Writer.RefreshRecordDatesTx(ctx, tx, tenantID, projectID, dates.recordIDs...); err != nil {
+				return err
+			}
+		}
+		if len(texts.changes) == 0 {
+			return nil
+		}
+		return texts.Writer.SyncRecordTexts(ctx, tx, tenantID, projectID, texts.changes...)
+	}
 }
 
 func staleRecordBatchConfig() error {

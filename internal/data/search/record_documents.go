@@ -4,12 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 
 	searchmodel "github.com/AsterLabsHQ/aster-server/internal/biz/search/model"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
 
-const recordSearchTextFieldKinds = "('text','rich_text')"
+const (
+	recordSearchTextFieldKinds = "('text','rich_text')"
+	searchDocumentBatchSize    = 256
+)
 
 func recordSearchKey(tenantID, projectID, recordID, fragmentKind, fragmentID string) searchDocumentKey {
 	return searchDocumentKey{
@@ -20,45 +24,63 @@ func recordSearchKey(tenantID, projectID, recordID, fragmentKind, fragmentID str
 
 // Index only source text. Search queries apply the current record, field and
 // project permissions and read lifecycle state from the source row.
-func syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
-	record searchmodel.RecordTextInput, titleChanged bool, fieldIDs []string,
-) error {
-	if !titleChanged && len(fieldIDs) == 0 {
-		return nil
+func syncRecordSearchTexts(ctx context.Context, tx *sql.Tx, tenantID, projectID string, changes []searchmodel.RecordTextChange) error {
+	type fieldKey struct{ typeID, id string }
+	rich := make(map[fieldKey]bool)
+	for _, change := range changes {
+		for _, id := range change.FieldIDs {
+			rich[fieldKey{change.TypeID, id}] = false
+		}
 	}
-	documents := make([]searchDocumentWrite, 0, len(fieldIDs)+1)
-	if titleChanged {
-		documents = append(documents, searchDocumentWrite{
-			key: recordSearchKey(tenantID, projectID, record.ID, "title", ""), raw: record.Title,
-		})
-	}
-	if len(fieldIDs) > 0 {
-		rows, err := tx.QueryContext(ctx, `SELECT id,kind='rich_text' FROM field_defs
-			WHERE (tenant_id,project_id,type_id)=($1,$2,$3) AND id=ANY($4::text[])
-			AND kind IN `+recordSearchTextFieldKinds+` ORDER BY id COLLATE "C"`,
-			tenantID, projectID, record.TypeID, fieldIDs)
+	if len(rich) > 0 {
+		var typeIDs, ids []string
+		for field := range rich {
+			typeIDs, ids = append(typeIDs, field.typeID), append(ids, field.id)
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT type_id,id,kind='rich_text' FROM field_defs
+			WHERE (tenant_id,project_id)=($1,$2) AND (type_id,id) IN (SELECT * FROM unnest($3::text[],$4::text[]))
+			AND kind IN `+recordSearchTextFieldKinds, tenantID, projectID, typeIDs, ids)
 		if err != nil {
 			return err
 		}
-		fields, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (searchDocumentWrite, error) {
-			document := searchDocumentWrite{key: recordSearchKey(tenantID, projectID, record.ID, "description", "")}
-			err := row.Scan(&document.key.fragmentID, &document.rich)
-			return document, err
-		})
-		if err != nil {
+		clear(rich)
+		if _, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (field fieldKey, err error) {
+			var isRich bool
+			err = row.Scan(&field.typeID, &field.id, &isRich)
+			rich[field] = isRich
+			return field, err
+		}); err != nil {
 			return err
 		}
-		for _, field := range fields {
+	}
+	var documents []searchDocumentWrite
+	for _, change := range changes {
+		if change.TitleChanged {
+			documents = append(documents, searchDocumentWrite{
+				key: recordSearchKey(tenantID, projectID, change.ID, "title", ""), raw: change.Title,
+			})
+		}
+		for _, id := range slices.Sorted(slices.Values(change.FieldIDs)) {
+			isRich, indexed := rich[fieldKey{change.TypeID, id}]
+			if !indexed {
+				continue
+			}
+			document := searchDocumentWrite{key: recordSearchKey(tenantID, projectID, change.ID, "description", id), rich: isRich}
 			// Empty or cleared values are represented by an absent fragment.
-			if raw, present := record.Values[field.key.fragmentID]; present {
-				if err := json.Unmarshal(raw, &field.raw); err != nil {
+			if raw, present := change.Values[id]; present {
+				if err := json.Unmarshal(raw, &document.raw); err != nil {
 					return err
 				}
 			}
-			documents = append(documents, field)
+			documents = append(documents, document)
 		}
 	}
-	return upsertSearchDocuments(ctx, tx, documents)
+	for batch := range slices.Chunk(documents, searchDocumentBatchSize) {
+		if err := upsertSearchDocuments(ctx, tx, batch); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func syncRecordCommentSearchDocument(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
@@ -86,7 +108,6 @@ func syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, p
 	if err := removeRecordSearchDocuments(ctx, tx, tenantID, projectID, recordIDs); err != nil {
 		return err
 	}
-	const fragmentBatchSize = 256
 	var after searchDocumentKey
 	for {
 		rows, err := tx.QueryContext(ctx, `WITH selected AS MATERIALIZED (
@@ -129,7 +150,7 @@ func syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, p
 		WHERE ($4='' OR (fragment.record_id,fragment.kind COLLATE "C",fragment.id COLLATE "C")>
 			(NULLIF($4,'')::uuid,$5::text COLLATE "C",$6::text COLLATE "C"))
 		ORDER BY fragment.record_id,fragment.kind COLLATE "C",fragment.id COLLATE "C" LIMIT $7`,
-			tenantID, projectID, recordIDs, after.objectID, after.fragmentKind, after.fragmentID, fragmentBatchSize)
+			tenantID, projectID, recordIDs, after.objectID, after.fragmentKind, after.fragmentID, searchDocumentBatchSize)
 		if err != nil {
 			return err
 		}
@@ -144,7 +165,7 @@ func syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, p
 		if err := upsertSearchDocuments(ctx, tx, documents); err != nil {
 			return err
 		}
-		if len(documents) < fragmentBatchSize {
+		if len(documents) < searchDocumentBatchSize {
 			return nil
 		}
 		after = documents[len(documents)-1].key

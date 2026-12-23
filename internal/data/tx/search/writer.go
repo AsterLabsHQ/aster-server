@@ -11,7 +11,7 @@ import (
 // domain inside the caller's *sql.Tx.
 type Writer interface {
 	WriteCatalogTitle(ctx context.Context, tx *sql.Tx, tenantID, projectID, kind, id, title string) error
-	SyncRecordText(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record searchmodel.RecordTextInput, titleChanged bool, fieldIDs []string) error
+	SyncRecordTexts(ctx context.Context, tx *sql.Tx, tenantID, projectID string, changes ...searchmodel.RecordTextChange) error
 	SyncRecordComment(ctx context.Context, tx *sql.Tx, tenantID, projectID string, comment searchmodel.RecordCommentInput) error
 	RemoveRecordDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error
 	SyncRecordDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error

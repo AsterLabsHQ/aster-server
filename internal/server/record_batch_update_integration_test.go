@@ -283,6 +283,9 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 		FROM records r CROSS JOIN generate_series(1,$4::int) AS fixture(ordinal)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, owner.TenantID, project.ID, first.ID, rowCount-1)
 	must(t, err)
+	// Without statistics, the planner scans the whole project for every row.
+	_, err = db.ExecContext(ctx, `ANALYZE`)
+	must(t, err)
 	ids := []string{first.ID}
 	for i := 1; i < rowCount; i++ {
 		ids = append(ids, fmt.Sprintf("019232bc-0080-7000-8002-%012x", i))
@@ -386,7 +389,7 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 			t.Errorf("%s ran %d statements, want at most %d per row", operation, len(statements), limit)
 		}
 	}
-	measure("preview", 40, func() error {
+	measure("preview", 5, func() error {
 		result, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, input)
 		if err == nil && !result.CanApply {
 			t.Fatalf("the paste was rejected: %+v", result.Items[0])
@@ -395,7 +398,7 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 		return err
 	})
 	var applied workitemmodel.WorkItemBatchResult
-	measure("apply", 80, func() (err error) {
+	measure("apply", 21, func() (err error) {
 		applied, err = world.WorkItems.ApplyRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, input)
 		return err
 	})

@@ -192,10 +192,10 @@ func TestSearchDomainWriterRecentAndReindexOnPostgres(t *testing.T) {
 		if err := writer.SeedDemoCatalogDocuments(ctx, tx, tenantID, projectID); err != nil {
 			return err
 		}
-		if err := writer.SyncRecordText(ctx, tx, tenantID, projectID, searchmodel.RecordTextInput{
+		if err := writer.SyncRecordTexts(ctx, tx, tenantID, projectID, searchmodel.RecordTextChange{RecordTextInput: searchmodel.RecordTextInput{
 			ID: recID, TypeID: "bug", Title: "接口评审",
 			Values: map[string]json.RawMessage{"notes": json.RawMessage(`"**说明正文**"`)},
-		}, true, []string{"notes"}); err != nil {
+		}, TitleChanged: true, FieldIDs: []string{"notes"}}); err != nil {
 			return err
 		}
 		return writer.SyncRecordComment(ctx, tx, tenantID, projectID, searchmodel.RecordCommentInput{

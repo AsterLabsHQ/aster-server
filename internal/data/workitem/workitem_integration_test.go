@@ -48,7 +48,7 @@ func (r *recordingSearchWriter) WriteCatalogTitle(_ context.Context, _ *sql.Tx, 
 	return nil
 }
 
-func (r *recordingSearchWriter) SyncRecordText(_ context.Context, _ *sql.Tx, _, _ string, _ searchmodel.RecordTextInput, _ bool, _ []string) error {
+func (r *recordingSearchWriter) SyncRecordTexts(context.Context, *sql.Tx, string, string, ...searchmodel.RecordTextChange) error {
 	return nil
 }
 
