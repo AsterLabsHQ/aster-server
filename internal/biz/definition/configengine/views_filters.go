@@ -557,8 +557,8 @@ func RecordFilterOperand(filter RecordQueryFilter, field RecordFilterField) (kin
 			return "", "", invalidRecordFilter("属于和包含全部条件至少需要一个值")
 		}
 	case "within":
-		if field.Kind != "date" {
-			return "", "", invalidRecordFilter("日期区间条件只支持日期字段")
+		if field.Kind != "date" && field.Kind != "date_range" {
+			return "", "", invalidRecordFilter("日期区间条件只支持日期和日期区间字段")
 		}
 		comparisonKind = "date_range"
 	case "contains", "not_contains":
@@ -853,6 +853,15 @@ func NormalizeProjectViewScheduleSettings(settings *ProjectViewScheduleSettings,
 	if len(settings.Levels) > MaxProjectHierarchyTreeLevels {
 		return nil, invalidViewScheduleLevel()
 	}
+	switch settings.Layout {
+	case "", "table", "gantt", "calendar":
+	default:
+		return nil, invalid("invalid_view_schedule", "布局须为 table、gantt 或 calendar")
+	}
+	if calendar := settings.Calendar; calendar != nil && (!configIdentifier.MatchString(calendar.StartFieldID) ||
+		calendar.EndFieldID == calendar.StartFieldID || calendar.EndFieldID != "" && !configIdentifier.MatchString(calendar.EndFieldID)) {
+		return nil, invalidViewCalendar()
+	}
 	result := *settings
 	var err error
 	result.Columns, err = NormalizeProjectViewColumns(settings.Columns)
@@ -897,6 +906,10 @@ func normalizeProjectViewScheduleNodeFilter(filter *ProjectViewScheduleNodeFilte
 	return &result, nil
 }
 
+func invalidViewCalendar() error {
+	return invalid("invalid_view_schedule_calendar", "日历须使用所选工作项类型的一个日期区间字段，或一至两个日期字段")
+}
+
 func invalidViewScheduleLevel() error {
 	return invalid("invalid_view_schedule_level", "每组排期列须引用一个不重复的已显示子层")
 }
@@ -907,6 +920,16 @@ func RewriteProjectViewScheduleSettings(settings *ProjectViewScheduleSettings, r
 	}
 	result := *settings
 	result.Columns = RewriteProjectViewColumns(result.Columns, rewrite)
+	if result.Calendar != nil {
+		calendar := *result.Calendar
+		if rewrite != nil {
+			calendar.StartFieldID = rewrite(ProjectDefinitionField, calendar.StartFieldID)
+			if calendar.EndFieldID != "" {
+				calendar.EndFieldID = rewrite(ProjectDefinitionField, calendar.EndFieldID)
+			}
+		}
+		result.Calendar = &calendar
+	}
 	result.Levels = slices.Clone(result.Levels)
 	for i := range result.Levels {
 		result.Levels[i].Columns = RewriteProjectViewColumns(result.Levels[i].Columns, rewrite)
@@ -1231,6 +1254,13 @@ func (catalog ViewCatalog) ValidateSchedule(settings *ProjectViewScheduleSetting
 	}
 	if err := validateViewColumns(settings.Columns, rootFields); err != nil {
 		return err
+	}
+	if calendar := settings.Calendar; calendar != nil {
+		start := rootFields[calendar.StartFieldID].Kind
+		if start != "date" && (start != "date_range" || calendar.EndFieldID != "") ||
+			calendar.EndFieldID != "" && rootFields[calendar.EndFieldID].Kind != "date" {
+			return invalidViewCalendar()
+		}
 	}
 	for _, id := range settings.Assignees() {
 		if !catalog.Members[id] {

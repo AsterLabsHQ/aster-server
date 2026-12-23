@@ -154,7 +154,8 @@ func TestRecordExportOnPostgres(t *testing.T) {
 			admin.TenantID, project.ID, denied.ID, start, end)
 		must(t, err)
 	}
-	insertRows(1, 497)
+	const limit = workitemquery.MaxRecordExportRows
+	insertRows(1, limit-3)
 	paged := workitemquery.RecordExportInput{Query: &workitemquery.RecordQueryInput{TypeIDs: []string{"bug"}, Sort: "title_asc"}, Columns: []string{"__id"}}
 	result, err = repo.WorkItemQuery.ExportRecords(ctx, viewFixtureWorkItemCaller(t, admin), project.ID, paged)
 	must(t, err)
@@ -165,7 +166,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 		unique[row[0]] = true
 		ids = append(ids, row[0])
 	}
-	if result.Count != 500 || len(unique) != 500 {
+	if result.Count != limit || len(unique) != limit {
 		t.Fatalf("paging exported %d rows with %d distinct IDs", result.Count, len(unique))
 	}
 	slices.Reverse(ids)
@@ -176,7 +177,7 @@ func TestRecordExportOnPostgres(t *testing.T) {
 			t.Fatalf("selection did not preserve ID order at row %d: got %s, want %s", index, row[0], ids[index])
 		}
 	}
-	insertRows(498, 498)
+	insertRows(limit-2, limit-2)
 	result, err = repo.WorkItemQuery.ExportRecords(ctx, viewFixtureWorkItemCaller(t, admin), project.ID, paged)
 	requireDomainError(t, err, http.StatusBadRequest, "record_export_limit")
 	if result.Count != 0 || len(result.CSV) != 0 {

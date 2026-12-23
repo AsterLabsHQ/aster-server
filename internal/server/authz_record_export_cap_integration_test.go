@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
@@ -59,7 +60,8 @@ func TestAuthorizationExportCapCountsOnlyExportableRowsOnPostgres(t *testing.T) 
 		}
 		return firstID
 	}
-	insertDenied(1, 499)
+	const limit = workitemquery.MaxRecordExportRows
+	insertDenied(1, limit-1)
 	exportPath := "/open/v1/projects/" + world.project.ID + "/records:export"
 	cases := []struct {
 		name  string
@@ -80,28 +82,29 @@ func TestAuthorizationExportCapCountsOnlyExportableRowsOnPostgres(t *testing.T) 
 	}
 	before := make([][]testworld.Response, len(cases))
 	for i, test := range cases {
-		before[i] = capture(t, test.name+" with 500 readable rows", test.input)
+		before[i] = capture(t, test.name+" at the limit of readable rows", test.input)
 		page := before[i][0]
 		rows, err := csv.NewReader(bytes.NewReader(page.Body)).ReadAll()
 		if err != nil || page.Headers["X-Exported-Records"] != "1" || len(rows) != 2 || !slices.Equal(rows[1], []string{allowed.ID, allowed.Title}) {
 			t.Fatalf("%s fixture must export just the single authorized work item, got %q (%v)", test.name, page.Body, err)
 		}
 	}
-	deniedID := insertDenied(500, 500)
+	deniedID := insertDenied(limit, limit)
 	world.http.request(http.MethodGet, "/open/v1/projects/"+world.project.ID+"/records/"+deniedID, world.reader, nil, http.StatusOK)
 	world.http.expectProblem(http.MethodPost, exportPath, world.reader, workitemquery.RecordExportInput{RecordIDs: []string{deniedID}},
 		http.StatusNotFound, "record_export_unavailable")
 	for i, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
-			after := capture(t, "same single exportable row among 501 readable rows", test.input)
+			after := capture(t, "same single exportable row above the limit of readable rows", test.input)
 			if err := testworld.Equal(before[i], after); err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
 
-	// Positive boundary controls with the same actor and requests. Grant the
-	// first 499 rows, verify 500 exportable, then grant the last one.
+	// Positive boundary controls with the same actor and requests. Grant all rows
+	// but one, export exactly the limit, then grant the last one. Formula queries
+	// have a lower limit of their own.
 	grant := func(last bool, want int64) {
 		t.Helper()
 		insert := authzWorldResult(world.db.ExecContext(world.ctx, `INSERT INTO record_assignees (tenant_id,project_id,record_id,member_id)
@@ -112,15 +115,21 @@ func TestAuthorizationExportCapCountsOnlyExportableRowsOnPostgres(t *testing.T) 
 			t.Fatalf("granted export on %d rows, want %d", count, want)
 		}
 	}
-	grant(false, 499)
-	for _, test := range cases {
-		response := capture(t, test.name+" with 500 exportable rows", test.input)
-		if count := response[0].Headers["X-Exported-Records"]; count != "500" {
-			t.Fatalf("%s: last permitted export contains %s rows, want 500", test.name, count)
-		}
+	grant(false, limit-1)
+	response := capture(t, "the limit of exportable rows", cases[0].input)
+	if count := response[0].Headers["X-Exported-Records"]; count != strconv.Itoa(limit) {
+		t.Fatalf("last permitted export contains %s rows, want %d", count, limit)
+	}
+	world.http.expectProblem(http.MethodPost, exportPath, world.reader, cases[1].input, http.StatusBadRequest, "formula_query_limit")
+	var selected []string
+	lines := authzWorldResult(csv.NewReader(bytes.NewReader(response[0].Body)).ReadAll()).require(t)
+	for _, line := range lines[1:] {
+		selected = append(selected, line[0])
+	}
+	response = capture(t, "the limit of selected rows", workitemquery.RecordExportInput{RecordIDs: selected, Columns: []string{"__id"}})
+	if count := response[0].Headers["X-Exported-Records"]; count != strconv.Itoa(limit) {
+		t.Fatalf("the selection exported %s rows, want %d", count, limit)
 	}
 	grant(true, 1)
-	for _, test := range cases {
-		world.http.expectProblem(http.MethodPost, exportPath, world.reader, test.input, http.StatusBadRequest, "record_export_limit")
-	}
+	world.http.expectProblem(http.MethodPost, exportPath, world.reader, cases[0].input, http.StatusBadRequest, "record_export_limit")
 }

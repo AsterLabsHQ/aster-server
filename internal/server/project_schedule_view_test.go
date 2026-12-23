@@ -93,12 +93,18 @@ func TestScheduleViewSettingsRejectMalformedNestedProperties(t *testing.T) {
 		`{"nodeFilter":{"scheduled":"false"}}`,
 		`{"nodeFilter":{"scheduled":false,"Scheduled":true}}`,
 		`{"showDependencies":0}`,
+		`{"layout":"month"}`,
+		`{"layout":null}`,
+		`{"calendar":null}`,
+		`{"calendar":{"endFieldId":"due"}}`,
+		`{"calendar":{"startFieldId":"due","endFieldId":null}}`,
+		`{"calendar":{"startFieldId":"due","fieldId":"due"}}`,
 	} {
 		if err := validateProjectViewScheduleSettingsJSON([]byte(raw), false); err == nil {
 			t.Errorf("accepted malformed schedule settings %s", raw)
 		}
 	}
-	const settings = `{"columns":[],"levels":[{"level":2,"columns":["severity"]}],"nodeFilter":{"assigneeIds":["reviewer"],"scheduled":false,"scheduleRequired":true,"statuses":["active"]},"showTasks":true}`
+	const settings = `{"columns":[],"levels":[{"level":2,"columns":["severity"]}],"nodeFilter":{"assigneeIds":["reviewer"],"scheduled":false,"scheduleRequired":true,"statuses":["active"]},"showTasks":true,"layout":"gantt","calendar":{"startFieldId":"began","endFieldId":"due"}}`
 	if err := validateProjectViewScheduleSettingsJSON([]byte(settings), false); err != nil {
 		t.Fatalf("valid project settings failed: %v", err)
 	}

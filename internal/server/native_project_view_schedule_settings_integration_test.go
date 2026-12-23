@@ -30,6 +30,14 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 		definition.Fields = append(definition.Fields, configmodel.ProjectField{ID: id, Key: id, Name: id, Kind: "text"})
 		definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, configmodel.ProjectFieldBinding{FieldID: id, ReadRoleIDs: []string{"reviewer"}})
 	}
+	for _, id := range []string{"due", "private-due"} {
+		definition.Fields = append(definition.Fields, configmodel.ProjectField{ID: id, Key: id, Name: id, Kind: "date"})
+		binding := configmodel.ProjectFieldBinding{FieldID: id}
+		if id == "private-due" {
+			binding.ReadRoleIDs = []string{"reviewer"}
+		}
+		definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, binding)
+	}
 	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
 	must(t, err)
 	ordinary := []string{"__assignees"}
@@ -40,7 +48,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 		Tree: &viewsmodel.ProjectTreeViewSettings{TreeID: "delivery", Depth: 2},
 		Schedule: &viewsmodel.ProjectViewScheduleSettings{Columns: &rootColumns,
 			Levels:     []viewsmodel.ProjectViewScheduleLevel{{Level: 2, Columns: &childColumns}},
-			NodeFilter: &viewsmodel.ProjectViewScheduleNodeFilter{Statuses: []string{"active"}}, ShowTasks: true},
+			NodeFilter: &viewsmodel.ProjectViewScheduleNodeFilter{Statuses: []string{"active"}}, ShowTasks: true, Layout: "gantt"},
 		Access: &viewsmodel.ViewAccessSettings{Mode: "restricted", Grants: []viewsmodel.ViewAccessGrant{{MemberID: editor.MemberID, Role: "collaborator"}}},
 	})
 	must(t, err)
@@ -68,10 +76,47 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 		!slices.Equal(*adminView.Schedule.Levels[0].Columns, []string{"private-a", "__schedule"}) {
 		t.Fatalf("scoped schedule column replacement lost protected slots: %+v", adminView.Schedule)
 	}
+	// A collaborator may choose the layout and the calendar dates, but only from
+	// readable fields. A calendar on a protected field stays out of their reach.
+	calendarEdit := func(actor testworld.Actor, schedule viewsmodel.ProjectViewScheduleSettings) (*viewsmodel.ProjectViewScheduleSettings, error) {
+		t.Helper()
+		current, err := viewsReader.View(ctx, actor, project.ID, view.ID)
+		must(t, err)
+		input := current.ViewInput
+		schedule.ShowTasks = true
+		input.Schedule = &schedule
+		saved, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, actor), project.ID, view.ID, viewsmodel.ProjectViewEditInput{ViewInput: input, Revision: current.SettingsRevision})
+		return saved.Schedule, err
+	}
+	schedule, err := calendarEdit(editor, viewsmodel.ProjectViewScheduleSettings{Layout: "calendar", Calendar: &viewsmodel.ProjectViewCalendarSettings{StartFieldID: "due"}})
+	must(t, err)
+	if schedule.Layout != "calendar" || schedule.Calendar == nil || schedule.Calendar.StartFieldID != "due" {
+		t.Fatalf("the layout and calendar dates were not saved: %+v", schedule)
+	}
+	_, err = calendarEdit(editor, viewsmodel.ProjectViewScheduleSettings{Calendar: &viewsmodel.ProjectViewCalendarSettings{StartFieldID: "private-due"}})
+	requireDomainError(t, err, http.StatusForbidden, "project_view_criteria_forbidden")
+	schedule, err = calendarEdit(admin, viewsmodel.ProjectViewScheduleSettings{Calendar: &viewsmodel.ProjectViewCalendarSettings{StartFieldID: "private-due"}})
+	must(t, err)
+	if schedule.Layout != "calendar" || schedule.Calendar.StartFieldID != "private-due" {
+		t.Fatalf("an omitted layout did not keep the saved one: %+v", schedule)
+	}
+	visible, err = viewsReader.View(ctx, editor, project.ID, view.ID)
+	must(t, err)
+	if visible.Schedule.Layout != "calendar" || visible.Schedule.Calendar != nil || visible.Stale {
+		t.Fatalf("the calendar shows a protected field: %+v", visible.Schedule)
+	}
+	_, err = calendarEdit(editor, viewsmodel.ProjectViewScheduleSettings{Calendar: &viewsmodel.ProjectViewCalendarSettings{StartFieldID: "due"}})
+	requireDomainError(t, err, http.StatusForbidden, "project_view_criteria_forbidden")
+	updated.ViewInput = visible.ViewInput
+	updated.SettingsRevision = visible.SettingsRevision
+	adminView, err = viewsReader.View(ctx, admin, project.ID, view.ID)
+	must(t, err)
+
 	adminEdit := adminView.ViewInput
 	rootColumns, childColumns = []string{"__schedule", "private-b"}, []string{"private-b", "__schedule"}
 	adminEdit.Schedule = &viewsmodel.ProjectViewScheduleSettings{Columns: &rootColumns,
-		Levels: []viewsmodel.ProjectViewScheduleLevel{{Level: 2, Columns: &childColumns}}, NodeFilter: adminView.Schedule.NodeFilter, ShowTasks: true}
+		Levels: []viewsmodel.ProjectViewScheduleLevel{{Level: 2, Columns: &childColumns}}, NodeFilter: adminView.Schedule.NodeFilter, ShowTasks: true,
+		Layout: "calendar", Calendar: adminView.Schedule.Calendar}
 	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewsmodel.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	newVisible, err := viewsReader.View(ctx, editor, project.ID, view.ID)

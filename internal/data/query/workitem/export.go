@@ -57,7 +57,7 @@ func normalizeRecordExport(input *workitemquery.RecordExportInput) (workitemquer
 	input.Format = format
 	if input.RecordIDs != nil {
 		if input.Query != nil || len(input.RecordIDs) == 0 || !validRecordIDs(input.RecordIDs, workitemquery.MaxRecordExportRows) {
-			return workitemquery.RecordQueryInput{}, "", errs.Invalid("invalid_record_export", "请选择至多 500 个不同的工作项，或按查询条件导出")
+			return workitemquery.RecordQueryInput{}, "", errs.Invalid("invalid_record_export", "请选择至多 5000 个不同的工作项，或按查询条件导出")
 		}
 	} else if input.OmitUnavailable {
 		return workitemquery.RecordQueryInput{}, "", errs.Invalid("invalid_record_export", "仅按工作项标识导出时可忽略不可用的记录")
@@ -486,7 +486,7 @@ func (export *recordExportWriter) finish() ([]byte, error) {
 }
 
 func recordExportRowLimit() error {
-	return errs.Invalid("record_export_limit", "查询命中的可导出工作项超过 500 条，请缩小范围后重试")
+	return errs.Invalid("record_export_limit", "查询命中的可导出工作项超过 5000 条，请缩小范围后重试")
 }
 
 func recordExportUnavailable() error {

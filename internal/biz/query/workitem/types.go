@@ -43,7 +43,7 @@ const (
 	maxFormulaNumberBits            = 4096
 	maxFormulaTextBytes             = 32768
 
-	MaxRecordExportRows  = 500
+	MaxRecordExportRows  = 5000
 	MaxRecordExportBytes = 10 << 20
 	RecordExportPageSize = 50
 	RecordImportSheet    = "工作项导入"

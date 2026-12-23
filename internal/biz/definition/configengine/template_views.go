@@ -177,8 +177,11 @@ func templateViewFieldsReadable(input ViewInput, definition *ProjectDefinition, 
 		}
 		return columns == nil || !slices.ContainsFunc(*columns, func(id string) bool { return !ProjectViewSystemColumn(id) && !canRead(id) })
 	}
-	if input.Schedule != nil && !visible(input.TypeID, ViewInput{}, input.Schedule.Columns) {
-		return false
+	if input.Schedule != nil {
+		calendar := input.Schedule.Calendar.FieldIDs()
+		if !visible(input.TypeID, ViewInput{}, input.Schedule.Columns) || !visible(input.TypeID, ViewInput{}, &calendar) {
+			return false
+		}
 	}
 	if input.Mode != projectViewModeTree {
 		return visible(input.TypeID, ViewInput{Filter: input.Filter, FormulaSort: input.FormulaSort, FieldSorts: input.FieldSorts}, nil)

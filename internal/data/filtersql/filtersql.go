@@ -70,8 +70,8 @@ const MatchR = `CASE n.operator
 		END, false)
 	WHEN 'within' THEN
 		jsonb_typeof((r.attributes->n.field_id)) = n.json_kind
-		AND (r.attributes->>n.field_id) COLLATE "C" >= (n.val->>'startDate') COLLATE "C"
-		AND (r.attributes->>n.field_id) COLLATE "C" <= (n.val->>'endDate') COLLATE "C"
+		AND CASE WHEN n.field_kind = 'date_range' THEN (r.attributes->n.field_id)->>'endDate' ELSE (r.attributes->>n.field_id) END COLLATE "C" >= (n.val->>'startDate') COLLATE "C"
+		AND CASE WHEN n.field_kind = 'date_range' THEN (r.attributes->n.field_id)->>'startDate' ELSE (r.attributes->>n.field_id) END COLLATE "C" <= (n.val->>'endDate') COLLATE "C"
 	ELSE false END`
 
 // MatchNR is MatchR for record alias nr.
@@ -136,8 +136,8 @@ const MatchNR = `CASE n.operator
 		END, false)
 	WHEN 'within' THEN
 		jsonb_typeof((nr.attributes->n.field_id)) = n.json_kind
-		AND (nr.attributes->>n.field_id) COLLATE "C" >= (n.val->>'startDate') COLLATE "C"
-		AND (nr.attributes->>n.field_id) COLLATE "C" <= (n.val->>'endDate') COLLATE "C"
+		AND CASE WHEN n.field_kind = 'date_range' THEN (nr.attributes->n.field_id)->>'endDate' ELSE (nr.attributes->>n.field_id) END COLLATE "C" >= (n.val->>'startDate') COLLATE "C"
+		AND CASE WHEN n.field_kind = 'date_range' THEN (nr.attributes->n.field_id)->>'startDate' ELSE (nr.attributes->>n.field_id) END COLLATE "C" <= (n.val->>'endDate') COLLATE "C"
 	ELSE false END`
 
 // MatchComputed reads formula nodes from computed.values and other nodes from
@@ -210,6 +210,6 @@ const MatchComputed = `CASE n.operator
 		END, false)
 	WHEN 'within' THEN
 		jsonb_typeof((CASE WHEN n.formula THEN computed.values->n.field_id ELSE r.attributes->n.field_id END)) = n.json_kind
-		AND (CASE WHEN n.formula THEN computed.values->>n.field_id ELSE r.attributes->>n.field_id END) COLLATE "C" >= (n.val->>'startDate') COLLATE "C"
-		AND (CASE WHEN n.formula THEN computed.values->>n.field_id ELSE r.attributes->>n.field_id END) COLLATE "C" <= (n.val->>'endDate') COLLATE "C"
+		AND CASE WHEN n.field_kind = 'date_range' THEN (CASE WHEN n.formula THEN computed.values->n.field_id ELSE r.attributes->n.field_id END)->>'endDate' ELSE (CASE WHEN n.formula THEN computed.values->>n.field_id ELSE r.attributes->>n.field_id END) END COLLATE "C" >= (n.val->>'startDate') COLLATE "C"
+		AND CASE WHEN n.field_kind = 'date_range' THEN (CASE WHEN n.formula THEN computed.values->n.field_id ELSE r.attributes->n.field_id END)->>'startDate' ELSE (CASE WHEN n.formula THEN computed.values->>n.field_id ELSE r.attributes->>n.field_id END) END COLLATE "C" <= (n.val->>'endDate') COLLATE "C"
 	ELSE false END`

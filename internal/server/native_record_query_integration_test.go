@@ -223,6 +223,7 @@ func TestRecordQueryFilterOperatorsOnPostgres(t *testing.T) {
 		{ID: "team", Key: "team", Name: "协作人", Kind: "multi_member"},
 		{ID: "labels", Key: "labels", Name: "标签", Kind: "tags"},
 		{ID: "due", Key: "due", Name: "截止日期", Kind: "date"},
+		{ID: "span", Key: "span", Name: "周期", Kind: "date_range"},
 	} {
 		draft.Fields = append(draft.Fields, field)
 		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, configmodel.ProjectFieldBinding{FieldID: field.ID})
@@ -249,10 +250,12 @@ func TestRecordQueryFilterOperatorsOnPostgres(t *testing.T) {
 	create("a", map[string]any{
 		"priority": "urgent", "evidence": "Release Notes", "owner": editor.MemberID, "team": []string{editor.MemberID, admin.MemberID},
 		"labels": []string{"api", "beta"}, "due": today.Format(time.DateOnly),
+		"span": map[string]string{"startDate": "2026-03-10", "endDate": "2026-04-20"},
 	})
 	create("b", map[string]any{
 		"priority": "normal", "evidence": "plan", "owner": admin.MemberID, "team": []string{admin.MemberID},
 		"labels": []string{"beta"}, "due": today.AddDate(0, 0, -40).Format(time.DateOnly),
+		"span": map[string]string{"startDate": "2026-04-20", "endDate": "2026-05-02"},
 	})
 	create("c", nil)
 	run := func(actor testworld.Actor, input workitemquery.RecordQueryInput) string {
@@ -284,6 +287,10 @@ func TestRecordQueryFilterOperatorsOnPostgres(t *testing.T) {
 		`{"fieldId":"due","operator":"lt","relativeDate":{"unit":"day","from":-5,"to":0}}`:                                              "b",
 		`{"fieldId":"due","operator":"gt","relativeDate":{"unit":"month","from":2,"to":2}}`:                                             "",
 		`{"fieldId":"due","operator":"within","value":{"startDate":"2000-01-01","endDate":"2999-12-31"}}`:                               "ab",
+		`{"fieldId":"span","operator":"within","value":{"startDate":"2026-04-01","endDate":"2026-04-19"}}`:                              "a",
+		`{"fieldId":"span","operator":"within","value":{"startDate":"2026-04-20","endDate":"2026-04-20"}}`:                              "ab",
+		`{"fieldId":"span","operator":"within","value":{"startDate":"2026-05-02","endDate":"2026-12-31"}}`:                              "b",
+		`{"fieldId":"span","operator":"within","value":{"startDate":"2026-01-01","endDate":"2026-03-09"}}`:                              "",
 		`{"any":[{"fieldId":"labels","operator":"all_of","value":["api"]},{"fieldId":"due","operator":"is_empty"}]}`:                    "ac",
 		`{"all":[{"fieldId":"labels","operator":"any_of","value":["beta"]},{"fieldId":"owner","operator":"none_of","value":["zhou"]}]}`: "b",
 	} {

@@ -196,7 +196,7 @@ func TestResolveRecordFilterCurrentMember(t *testing.T) {
 func TestRecordFilterListAndRangeOperators(t *testing.T) {
 	week := &RelativeDateRange{Unit: "week"}
 	fields := map[string]RecordFilterField{
-		"text": {Kind: "text"}, "date": {Kind: "date"}, "member": {Kind: "member"}, "tags": {Kind: "tags"}, "number": {Kind: "number"},
+		"text": {Kind: "text"}, "date": {Kind: "date"}, "date_range": {Kind: "date_range"}, "member": {Kind: "member"}, "tags": {Kind: "tags"}, "number": {Kind: "number"},
 		"select": {Kind: "select", Options: []string{"low", "high"}}, "multi_select": {Kind: "multi_select", Options: []string{"low", "high"}},
 	}
 	for _, test := range []struct {
@@ -219,6 +219,9 @@ func TestRecordFilterListAndRangeOperators(t *testing.T) {
 		{RecordQueryFilter{FieldID: "date", Operator: "within", Value: json.RawMessage(`{"startDate":"2028-01-01","endDate":"2028-01-31"}`)}, true},
 		{RecordQueryFilter{FieldID: "date", Operator: "within", Value: json.RawMessage(`{"startDate":"2028-02-01","endDate":"2028-01-31"}`)}, false},
 		{RecordQueryFilter{FieldID: "date", Operator: "within", RelativeDate: week}, true},
+		{RecordQueryFilter{FieldID: "date_range", Operator: "within", RelativeDate: week}, true},
+		{RecordQueryFilter{FieldID: "date_range", Operator: "lt", RelativeDate: week}, false},
+		{RecordQueryFilter{FieldID: "text", Operator: "within", RelativeDate: week}, false},
 		{RecordQueryFilter{FieldID: "number", Operator: "gt", RelativeDate: week}, false},
 		{RecordQueryFilter{FieldID: "date", Operator: "eq", RelativeDate: week}, false},
 		{RecordQueryFilter{FieldID: "date", Operator: "gt", Value: json.RawMessage(`"2028-01-01"`), RelativeDate: week}, false},

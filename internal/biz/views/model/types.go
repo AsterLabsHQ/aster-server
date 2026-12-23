@@ -91,6 +91,27 @@ type ProjectViewScheduleSettings struct {
 	NodeFilter       *ProjectViewScheduleNodeFilter `json:"nodeFilter,omitempty"`
 	ShowTasks        bool                           `json:"showTasks,omitempty"`
 	ShowDependencies bool                           `json:"showDependencies,omitempty"`
+	Layout           string                         `json:"layout,omitempty"`
+	Calendar         *ProjectViewCalendarSettings   `json:"calendar,omitempty"`
+}
+
+// ProjectViewCalendarSettings names the date fields that place a work item on the
+// calendar. Without it the calendar uses the schedule dates.
+type ProjectViewCalendarSettings struct {
+	StartFieldID string `json:"startFieldId"`
+	EndFieldID   string `json:"endFieldId,omitempty"`
+}
+
+// FieldIDs returns the fields that the calendar reads.
+func (settings *ProjectViewCalendarSettings) FieldIDs() []string {
+	switch {
+	case settings == nil:
+		return nil
+	case settings.EndFieldID == "":
+		return []string{settings.StartFieldID}
+	default:
+		return []string{settings.StartFieldID, settings.EndFieldID}
+	}
 }
 
 type ProjectViewScheduleLevel struct {

@@ -299,6 +299,9 @@ func (projection projectViewSettingsProjection) metadata(ctx context.Context, vi
 			if view.CriteriaAudience == projectViewCriteriaAdmins {
 				schedule.NodeFilter = nil
 			}
+			if slices.ContainsFunc(schedule.Calendar.FieldIDs(), func(id string) bool { return !fields[id] }) {
+				schedule.Calendar = nil
+			}
 			view.Schedule = &schedule
 		}
 	}
@@ -726,7 +729,8 @@ func (projection projectViewSettingsProjection) validateSubmittedScheduleColumns
 	if err != nil {
 		return err
 	}
-	if viewScheduleColumnsUnreadable(submitted.Columns, fields) {
+	calendar := submitted.Calendar.FieldIDs()
+	if viewScheduleColumnsUnreadable(submitted.Columns, fields) || viewScheduleColumnsUnreadable(&calendar, fields) {
 		return projectViewCriteriaForbidden()
 	}
 	if len(submitted.Levels) == 0 {
@@ -770,6 +774,15 @@ func (projection projectViewSettingsProjection) prepareScheduleUpdate(ctx contex
 		return projectViewCriteriaForbidden()
 	}
 	merged := *stored.Schedule
+	if input.Schedule.Layout != "" {
+		merged.Layout = input.Schedule.Layout
+	}
+	if input.Schedule.Calendar != nil {
+		if stored.Schedule.Calendar != nil && visible.Schedule.Calendar == nil {
+			return projectViewCriteriaForbidden()
+		}
+		merged.Calendar = input.Schedule.Calendar
+	}
 	var err error
 	if input.Schedule.Columns != nil {
 		if projection.access.admin {

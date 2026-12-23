@@ -492,6 +492,9 @@ func (projection viewSettingsProjection) metadata(ctx context.Context, view *vie
 			if view.CriteriaAudience == projectViewCriteriaAdmins {
 				schedule.NodeFilter = nil
 			}
+			if slices.ContainsFunc(schedule.Calendar.FieldIDs(), func(id string) bool { return !fields[id] }) {
+				schedule.Calendar = nil
+			}
 			view.Schedule = &schedule
 		}
 	}
@@ -921,6 +924,15 @@ func normalizeProjectViewScheduleSettings(settings *viewsquery.ProjectViewSchedu
 	if len(settings.Levels) > maxProjectHierarchyTreeLevels {
 		return nil, invalidViewScheduleLevel()
 	}
+	switch settings.Layout {
+	case "", "table", "gantt", "calendar":
+	default:
+		return nil, errs.Invalid("invalid_view_schedule", "布局须为 table、gantt 或 calendar")
+	}
+	if calendar := settings.Calendar; calendar != nil && (!configIdentifier.MatchString(calendar.StartFieldID) ||
+		calendar.EndFieldID == calendar.StartFieldID || calendar.EndFieldID != "" && !configIdentifier.MatchString(calendar.EndFieldID)) {
+		return nil, invalidViewCalendar()
+	}
 	result := *settings
 	var err error
 	result.Columns, err = normalizeProjectViewColumns(settings.Columns)
@@ -963,6 +975,10 @@ func normalizeProjectViewScheduleNodeFilter(filter *viewsquery.ProjectViewSchedu
 	result.Statuses = slices.Sorted(slices.Values(result.Statuses))
 	result.AssigneeIDs = slices.Sorted(slices.Values(result.AssigneeIDs))
 	return &result, nil
+}
+
+func invalidViewCalendar() error {
+	return errs.Invalid("invalid_view_schedule_calendar", "日历须使用所选工作项类型的一个日期区间字段，或一至两个日期字段")
 }
 
 func invalidViewScheduleLevel() error {
@@ -1066,6 +1082,13 @@ func (catalog viewCatalog) validateSchedule(settings *viewsquery.ProjectViewSche
 	}
 	if err := validateViewColumns(settings.Columns, rootFields); err != nil {
 		return err
+	}
+	if calendar := settings.Calendar; calendar != nil {
+		start := rootFields[calendar.StartFieldID].Kind
+		if start != "date" && (start != "date_range" || calendar.EndFieldID != "") ||
+			calendar.EndFieldID != "" && rootFields[calendar.EndFieldID].Kind != "date" {
+			return invalidViewCalendar()
+		}
 	}
 	for _, id := range settings.Assignees() {
 		if !catalog.members[id] {
