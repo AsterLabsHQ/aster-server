@@ -93,8 +93,8 @@
 | [internal/data/identity/account_operator.go:54](../../internal/data/identity/account_operator.go#L54) | `SetAccountContact` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/account_operator.go:66](../../internal/data/identity/account_operator.go#L66) | `lockOperatorContact` | `pg_advisory_xact_lock(20261213,hashtext($1))` |
 | [internal/data/identity/account_operator.go:76](../../internal/data/identity/account_operator.go#L76) | `lockPersonalAccountByContact` | `FOR NO KEY UPDATE OF u` |
-| [internal/data/identity/account_sessions.go:142](../../internal/data/identity/account_sessions.go#L142) | `RequirePlatformAdminSessionTx` | `FOR SHARE OF s` |
-| [internal/data/identity/account_sessions.go:146](../../internal/data/identity/account_sessions.go#L146) | `RequirePlatformAdminSessionTx` | `FOR SHARE` |
+| [internal/data/identity/account_sessions.go:169](../../internal/data/identity/account_sessions.go#L169) | `RequirePlatformAdminSessionTx` | `FOR SHARE OF s` |
+| [internal/data/identity/account_sessions.go:173](../../internal/data/identity/account_sessions.go#L173) | `RequirePlatformAdminSessionTx` | `FOR SHARE` |
 | [internal/data/identity/authorization.go:72](../../internal/data/identity/authorization.go#L72) | `RequireTenantAdminTx` | `FOR SHARE OF account` |
 | [internal/data/identity/authorization.go:77](../../internal/data/identity/authorization.go#L77) | `RequireTenantAdminTx` | `FOR SHARE` |
 | [internal/data/identity/authorization.go:111](../../internal/data/identity/authorization.go#L111) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
@@ -106,7 +106,7 @@
 | [internal/data/identity/member_login.go:201](../../internal/data/identity/member_login.go#L201) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/identity/member_login.go:210](../../internal/data/identity/member_login.go#L210) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF sign SKIP LOCKED` |
 | [internal/data/identity/member_login.go:219](../../internal/data/identity/member_login.go#L219) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF a SKIP LOCKED` |
-| [internal/data/identity/member_sessions.go:133](../../internal/data/identity/member_sessions.go#L133) | `RequireRecentMemberSession` | `FOR SHARE OF session` |
+| [internal/data/identity/member_sessions.go:178](../../internal/data/identity/member_sessions.go#L178) | `RequireRecentMemberSession` | `FOR SHARE OF session` |
 | [internal/data/identity/organization_directory.go:328](../../internal/data/identity/organization_directory.go#L328) | `lockOrganizationDirectorySpaces` | `FOR UPDATE OF space NOWAIT` |
 | [internal/data/identity/organization_directory.go:344](../../internal/data/identity/organization_directory.go#L344) | `lockOrganizationDepartmentGroups` | `FOR UPDATE OF permission_group NOWAIT` |
 | [internal/data/identity/organization_reporting_lines.go:108](../../internal/data/identity/organization_reporting_lines.go#L108) | `lockOrganizationReportingProjects` | `FOR UPDATE OF project NOWAIT` |
@@ -266,7 +266,7 @@
 
 ## 命名的游标编解码入口
 
-当前 Go 源码共找到 37 个 `encode` / `decode` 命名入口。直接内联编码的游标及无编解码器的工作水位见锁序地图。
+当前 Go 源码共找到 38 个 `encode` / `decode` 命名入口。直接内联编码的游标及无编解码器的工作水位见锁序地图。
 
 | 源码 | 函数 |
 |---|---|
@@ -295,6 +295,7 @@
 | [internal/data/query/views/tree.go:122](../../internal/data/query/views/tree.go#L122) | `encodeRecordQueryCursor` |
 | [internal/data/query/views/tree.go:142](../../internal/data/query/views/tree.go#L142) | `decodeRecordQueryCursor` |
 | [internal/data/query/views/tree.go:673](../../internal/data/query/views/tree.go#L673) | `encodeCursor` |
+| [internal/data/query/workitem/changes.go:39](../../internal/data/query/workitem/changes.go#L39) | `decodeRecordChangeCursor` |
 | [internal/data/query/workitem/cross_project.go:1016](../../internal/data/query/workitem/cross_project.go#L1016) | `encodeCrossProjectRecordCursor` |
 | [internal/data/query/workitem/cross_project.go:1024](../../internal/data/query/workitem/cross_project.go#L1024) | `decodeCrossProjectRecordCursor` |
 | [internal/data/query/workitem/query_sql.go:290](../../internal/data/query/workitem/query_sql.go#L290) | `encodeRecordQueryCursor` |

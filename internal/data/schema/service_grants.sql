@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"316b69fe56a179c05b10c0f4d6386c8cf7d789a9a228e3a3a43b959a214e7a08","aster_insights_runtime":"08a46ad6f19d726b2513bf40d2d285173e38027fec39c7cf4bb7236b95f02ea9","aster_planning_runtime":"c21126a33fe6155dc94e2370ece444b78f93243966c5acf01ecaa63f55100849","aster_project_runtime":"c39934719ab3a8d24b57d4c6d72efac6b9fa47c1d3650368b3f9c75d34a27372","aster_workitem_runtime":"8d52b7cd4eccab0c50d9d652016eb7462e5120a7aac08e0ab909075253c7dfc4"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"316b69fe56a179c05b10c0f4d6386c8cf7d789a9a228e3a3a43b959a214e7a08","aster_insights_runtime":"08a46ad6f19d726b2513bf40d2d285173e38027fec39c7cf4bb7236b95f02ea9","aster_planning_runtime":"c21126a33fe6155dc94e2370ece444b78f93243966c5acf01ecaa63f55100849","aster_project_runtime":"c39934719ab3a8d24b57d4c6d72efac6b9fa47c1d3650368b3f9c75d34a27372","aster_workitem_runtime":"68a73f6f4623d00a41d13d9b7243d26d7af74e354d771d721e2b1f9b6d86cf75"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -628,7 +628,7 @@ FROM (VALUES
     ('aster_workitem_runtime', 'enqueue_cross_project_node_start_jobs(text, text, uuid, text)', '', 'x', '', NULL),
     ('aster_workitem_runtime', 'entity_types', 'project', 's', '', NULL),
     ('aster_workitem_runtime', 'event_outbox', 'per_service_infra', 'siu', '', NULL),
-    ('aster_workitem_runtime', 'event_relay_queue', 'per_service_infra', 'i', '', NULL),
+    ('aster_workitem_runtime', 'event_relay_queue', 'per_service_infra', 'si', '', NULL),
     ('aster_workitem_runtime', 'event_relay_streams', 'per_service_infra', 'siu', '', NULL),
     ('aster_workitem_runtime', 'field_defs', 'project', 's', '', NULL),
     ('aster_workitem_runtime', 'field_options', 'project', 's', '', NULL),

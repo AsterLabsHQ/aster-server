@@ -2269,6 +2269,9 @@ sql_reads:
         - application_installations
         - application_project_grants
         - applications
+      per_service_infra:
+        - audit_events
+        - event_relay_queue
       planning:
         - tasks
       project:
