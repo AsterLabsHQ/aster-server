@@ -81,6 +81,7 @@ func (s *Service) QueryRecords(ctx context.Context, caller workitemquery.Caller,
 		for i, summary := range hierarchy {
 			item := &page.Items[i]
 			item.Parent, item.ChildCount = summary.parent, &summary.childCount
+			item.Schedule, item.StatusName, item.StatusCategory = summary.Schedule, summary.StatusName, summary.StatusCategory
 			item.WorkItemRevision = revisions[item.ID]
 			if item.WorkItemRevision == "" {
 				return invisibleRecord()
@@ -798,10 +799,12 @@ const (
 			el->>'jsonKind' AS json_kind,
 			el->>'operator' AS operator,
 			el->'value' AS val,
-			COALESCE(el->>'valueText', '') AS val_text
+			COALESCE(el->>'valueText', '') AS val_text,
+			COALESCE(el->>'part', '') AS part,
+			COALESCE(el->>'zone', '') AS zone
 		FROM jsonb_array_elements(`
 
-	sqlFilterValueMatchR = `COALESCE((` + filtersql.MatchR + `), false)`
+	sqlFilterValueMatchR = `COALESCE((` + filtersql.MatchRecordR + `), false)`
 
 	sqlFilterNodesCTERef = `WITH leaf AS (
 		SELECT n.idx, n.parent, n.depth, n.op,
@@ -810,19 +813,19 @@ const (
 			WHEN 'false' THEN false
 			WHEN 'leaf' THEN COALESCE((`
 
-	sqlFilterLeafFieldPrefix = `(` + sqlFilterValueMatchR + `) AND EXISTS (
+	sqlFilterLeafFieldPrefix = `(` + sqlFilterValueMatchR + `) AND (n.part = 'property' OR EXISTS (
 				SELECT 1 FROM field_defs filter_field
 				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 					= (r.tenant_id, r.project_id, r.type_id, n.field_id)
 				  AND (`
 
-	sqlFilterLeafFieldSuffix = `))), false)
+	sqlFilterLeafFieldSuffix = `)))), false)
 			ELSE NULL::boolean END AS ok
 		FROM filter_nodes n
 	)`
 
 	sqlFilterLeafComputedBodyPrefix = `
-				(CASE WHEN n.formula THEN (computed.values ? n.field_id) ELSE EXISTS (
+				(CASE WHEN n.formula THEN (computed.values ? n.field_id) ELSE n.part = 'property' OR EXISTS (
 					SELECT 1 FROM field_defs filter_field
 					WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 						= (r.tenant_id, r.project_id, r.type_id, n.field_id)
@@ -1316,7 +1319,7 @@ func (plan projectRecordQuery) queryRowsFiltered(
 	switch {
 	case plan.hasFlatAnd:
 		prefix := `WITH ` + sqlFilterNodesCTE + `$12::jsonb) AS el), selected AS MATERIALIZED (` + commonWhere +
-			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 				SELECT 1 FROM field_defs filter_field
 				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 					= (r.tenant_id, r.project_id, r.type_id, n.field_id)
@@ -1483,7 +1486,7 @@ func (plan projectRecordQuery) queryRowsFilteredLight(
 	var rows *sql.Rows
 	if plan.hasFlatAnd {
 		prefix := `WITH ` + sqlFilterNodesCTE + `$12::jsonb) AS el), selected AS MATERIALIZED (` + commonWhere +
-			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 				SELECT 1 FROM field_defs filter_field
 				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 					= (r.tenant_id, r.project_id, r.type_id, n.field_id)
@@ -1630,6 +1633,8 @@ func (plan projectRecordQuery) queryCandidateIDs(ctx context.Context, limit int)
 					el->>'operator' AS operator,
 					el->'value' AS val,
 					COALESCE(el->>'valueText', '') AS val_text,
+					COALESCE(el->>'part', '') AS part,
+					COALESCE(el->>'zone', '') AS zone,
 					(filter_field.id IS NOT NULL) AS has_field,
 					COALESCE(filter_field.read_role_ids, '{}'::text[]) AS read_role_ids,
 					COALESCE(filter_field.read_group_ids, '{}'::text[]) AS read_group_ids
@@ -1641,7 +1646,7 @@ func (plan projectRecordQuery) queryCandidateIDs(ctx context.Context, limit int)
 				SELECT r.id FROM records r
 				WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.type_id = $4 AND ` + visMember + `
 				  AND (cardinality($5::text[]) = 0 OR r.status = ANY($5::text[]))
-				  AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND n.has_field AND (` + filterReadMember + `)))
+				  AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND (n.part = 'property' OR n.has_field AND (` + filterReadMember + `))))
 				ORDER BY r.id LIMIT $7`
 			rows, err = plan.access.tx.QueryContext(ctx, stmt, tenantID, projectID, memberID, plan.typeIDs[0], statusIDs, string(filterJSON), limit)
 		}
@@ -1650,7 +1655,7 @@ func (plan projectRecordQuery) queryCandidateIDs(ctx context.Context, limit int)
 			return nil, err
 		}
 		stmt := `WITH ` + sqlFilterNodesCTE + `$11::jsonb) AS el), ` + sqlPortableNodesCTE + `$10::jsonb) AS el) ` + commonWhere +
-			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 				SELECT 1 FROM field_defs filter_field
 				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 					= (r.tenant_id, r.project_id, r.type_id, n.field_id)
@@ -1871,10 +1876,12 @@ type recordHierarchyScope struct {
 }
 
 type recordHierarchySummary struct {
+	queryviews.RowDetails
 	parent     *workitemquery.RecordHierarchyParent
 	childCount int64
 }
 
+// loadRecordHierarchySummaries reads what a listed row shows besides its columns.
 func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, subject authz.Subject, scopes []recordHierarchyScope) ([]recordHierarchySummary, error) {
 	if len(scopes) == 0 {
 		return nil, nil
@@ -1920,7 +1927,7 @@ func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, subject authz
 	if err != nil {
 		return nil, err
 	}
-	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (recordHierarchySummary, error) {
+	summaries, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (recordHierarchySummary, error) {
 		var parent workitemquery.RecordHierarchyParent
 		var summary recordHierarchySummary
 		err := row.Scan(&parent.ID, &parent.Title, &parent.RelationID, &summary.childCount)
@@ -1929,4 +1936,15 @@ func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, subject authz
 		}
 		return summary, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	details, err := queryviews.ReadRowDetailsTx(ctx, tx, subject.TenantID(), projects, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range summaries {
+		summaries[i].RowDetails = details[i]
+	}
+	return summaries, nil
 }

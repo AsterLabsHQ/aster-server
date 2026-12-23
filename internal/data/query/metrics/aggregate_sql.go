@@ -29,7 +29,9 @@ const (
 			el->>'jsonKind' AS json_kind,
 			el->>'operator' AS operator,
 			el->'value' AS val,
-			COALESCE(el->>'valueText', '') AS val_text
+			COALESCE(el->>'valueText', '') AS val_text,
+			COALESCE(el->>'part', '') AS part,
+			COALESCE(el->>'zone', '') AS zone
 		FROM jsonb_array_elements(`
 
 	sqlNativeFilterLeafMid = `) AS el
@@ -39,14 +41,14 @@ const (
 			WHEN 'true' THEN true
 			WHEN 'false' THEN false
 			WHEN 'leaf' THEN COALESCE((
-				EXISTS (
+				(n.part = 'property' OR EXISTS (
 					SELECT 1 FROM field_defs filter_field
 					WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 						= (r.tenant_id, r.project_id, r.type_id, n.field_id)
 					  AND (`
 
 	sqlNativeFilterLeafEnd = `)
-				) AND ` + filtersql.MatchR + `
+				)) AND ` + filtersql.MatchRecordR + `
 			), false)
 			ELSE NULL::boolean END AS ok
 		FROM nodes n

@@ -125,6 +125,9 @@ type RecordGroupInput struct {
 type RecordGroup struct {
 	Key   *string `json:"key,omitempty"`
 	Count int64   `json:"count"`
+	// The status of a group by status.
+	StatusName     string `json:"statusName,omitempty"`
+	StatusCategory string `json:"statusCategory,omitempty"`
 }
 
 // RecordGroupResult lists the groups in display order. Unreadable records are in no group.
@@ -226,6 +229,9 @@ type RecordQueryItem struct {
 	CreatedAt             time.Time                  `json:"createdAt"`
 	CanEdit               bool                       `json:"canEdit"`
 	HasNewWorkflowVersion *bool                      `json:"hasNewWorkflowVersion,omitempty"`
+	Schedule              *viewsquery.Schedule       `json:"schedule,omitempty"`
+	StatusName            string                     `json:"statusName,omitempty"`
+	StatusCategory        string                     `json:"statusCategory,omitempty"`
 }
 
 // RecordQueryPage is one paginated single-project query response.

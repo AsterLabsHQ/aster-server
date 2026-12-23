@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -85,7 +86,7 @@ func TestProjectTreeViewRoute(t *testing.T) {
 	wantDigest := sha256.Sum256([]byte(oauthTestAccessToken))
 	if data.caller.Subject.InstallationID() != "installation" || data.caller.InstallationTokenDigest != wantDigest ||
 		data.project != "project" || data.view != "portfolio" ||
-		data.query != (viewsquery.TreeQuery{ParentID: httpTestRecordID, ParentLevel: 1, Cursor: "opaque", Limit: 2, ExpandDepth: 3, Search: "需求"}) {
+		!reflect.DeepEqual(data.query, viewsquery.TreeQuery{ParentID: httpTestRecordID, ParentLevel: 1, Cursor: "opaque", Limit: 2, ExpandDepth: 3, Search: "需求"}) {
 		t.Fatalf("tree request lost authority or paging coordinates: %+v", data)
 	}
 }

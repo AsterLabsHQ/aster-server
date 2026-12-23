@@ -157,14 +157,19 @@ func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller,
 			}
 		}
 		plan.sortKeys = []recordSortKey{key}
-		if err := plan.countGroups(ctx, grouping, &result); err != nil || len(result.Groups) <= limit {
+		if err := plan.countGroups(ctx, grouping, &result); err != nil {
 			return err
 		}
-		if !truncate {
-			return errs.Invalid("too_many_record_groups", "分组超过 1000 个，请缩小查询范围")
+		if len(result.Groups) > limit {
+			if !truncate {
+				return errs.Invalid("too_many_record_groups", "分组超过 1000 个，请缩小查询范围")
+			}
+			result.Groups, result.HasMore = result.Groups[:limit], true
 		}
-		result.Groups, result.HasMore = result.Groups[:limit], true
-		return nil
+		if key.Kind != "record.status" {
+			return nil
+		}
+		return plan.nameStatusGroups(ctx, result.Groups)
 	})
 	if err != nil {
 		return workitemquery.RecordGroupResult{}, err
@@ -227,6 +232,39 @@ func (plan projectRecordQuery) groupKey(ctx context.Context, by workitemquery.Re
 		}
 	}
 	return recordSortKey{}, errs.Invalid("invalid_record_group", "分组字段须属于当前工作项类型，并且是选项、成员、标签或布尔字段")
+}
+
+// nameStatusGroups reads the statuses from the latest workflow version that has
+// an item in them, because the published workflow can lack a status.
+func (plan projectRecordQuery) nameStatusGroups(ctx context.Context, groups []workitemquery.RecordGroup) error {
+	byStatus := make(map[string]*workitemquery.RecordGroup, len(groups))
+	ids := make([]string, 0, len(groups))
+	for i, group := range groups {
+		if group.Key != nil {
+			byStatus[*group.Key] = &groups[i]
+			ids = append(ids, *group.Key)
+		}
+	}
+	rows, err := plan.access.tx.QueryContext(ctx, `SELECT DISTINCT ON (used.status) used.status, definition->>'name', definition->>'category'
+		FROM (SELECT DISTINCT r.status, r.type_id, r.flow_key, r.flow_config_revision FROM records r
+			WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.status = ANY($3::text[])) used
+		JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+			= ($1, $2, used.flow_config_revision, used.type_id, used.flow_key)
+		CROSS JOIN LATERAL jsonb_array_elements(flow.snapshot->'statuses') AS definition
+		WHERE definition->>'id' = used.status
+		ORDER BY used.status, used.flow_config_revision DESC, used.type_id, used.flow_key`, plan.access.tenantID(), plan.access.projectID, ids)
+	if err != nil {
+		return err
+	}
+	_, err = platformdb.ScanRows(rows, func(row platformdb.RowScanner) (struct{}, error) {
+		var id, name, category string
+		if err := row.Scan(&id, &name, &category); err != nil {
+			return struct{}{}, err
+		}
+		byStatus[id].StatusName, byStatus[id].StatusCategory = name, category
+		return struct{}{}, nil
+	})
+	return err
 }
 
 func (plan projectRecordQuery) countGroups(ctx context.Context, grouping recordSortRange, result *workitemquery.RecordGroupResult) error {

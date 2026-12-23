@@ -244,6 +244,9 @@ func normalizeTreeQuery(input *viewsquery.TreeQuery, depth int) error {
 	if input.ExpandDepth < 1 || input.ExpandDepth > maxRecordHierarchyDepth {
 		return errs.Invalid("invalid_tree_expand_depth", "树形查询一次可展开 1 至 10 层")
 	}
+	if err := validateWindowInput(*input); err != nil {
+		return err
+	}
 	if input.ParentID == "" && input.ParentLevel != 0 || input.ParentID != "" &&
 		(!platformid.IsValidUUIDv7(input.ParentID) || input.ParentLevel < 1 || input.ParentLevel >= depth) {
 		return errs.Invalid("invalid_tree_parent", "请选择当前树中可展开的父项及其层级")
@@ -291,16 +294,19 @@ func queryRecordTreeWithScope(ctx context.Context, access readAccess, tree hiera
 			return viewsquery.TreePage{}, err
 		}
 	}
+	page := viewsquery.TreePage{
+		Rows:           []viewsquery.TreeRow{},
+		ConfigRevision: configRevision,
+		ViewRevision:   viewRevision,
+	}
+	if input.Windowed() {
+		return plan.window(ctx, page, input)
+	}
 	picks, next, err := plan.page(ctx, level, input)
 	if err != nil {
 		return viewsquery.TreePage{}, err
 	}
-	page := viewsquery.TreePage{
-		Rows:           []viewsquery.TreeRow{},
-		NextCursor:     next,
-		ConfigRevision: configRevision,
-		ViewRevision:   viewRevision,
-	}
+	page.NextCursor = next
 	return plan.expand(ctx, page, level, input.ExpandDepth, picks)
 }
 
@@ -775,9 +781,17 @@ func (plan *treePlan) expand(ctx context.Context, page viewsquery.TreePage, leve
 			}
 		}
 	}
-	ids := make([]string, 0, len(all))
-	seen := make(map[string]bool, len(all))
-	for _, node := range all {
+	if err := plan.readRevisions(ctx, all); err != nil {
+		return viewsquery.TreePage{}, err
+	}
+	page.Rows = appendTreeRows(page.Rows, roots)
+	return page, plan.access.completeRows(ctx, page.Rows)
+}
+
+func (plan *treePlan) readRevisions(ctx context.Context, nodes []*treeNode) error {
+	ids := make([]string, 0, len(nodes))
+	seen := make(map[string]bool, len(nodes))
+	for _, node := range nodes {
 		id := node.row.Record.ID
 		if !seen[id] {
 			ids = append(ids, id)
@@ -786,16 +800,36 @@ func (plan *treePlan) expand(ctx context.Context, page viewsquery.TreePage, leve
 	}
 	revisions, err := plan.access.loadWorkItemRevisions(ctx, ids)
 	if err != nil {
-		return viewsquery.TreePage{}, err
+		return err
 	}
-	for _, node := range all {
+	for _, node := range nodes {
 		node.row.Record.Revision = revisions[node.row.Record.ID]
 		if node.row.Record.Revision == "" {
-			return viewsquery.TreePage{}, invisibleRecord()
+			return invisibleRecord()
 		}
 	}
-	page.Rows = appendTreeRows(page.Rows, roots)
-	return page, nil
+	return nil
+}
+
+// countChildren tells each row whether it can be expanded.
+func (plan *treePlan) countChildren(ctx context.Context, level int, nodes []*treeNode) error {
+	if level+1 == len(plan.layers) {
+		return nil
+	}
+	parents := make([]string, 0, len(nodes))
+	for _, node := range nodes {
+		parents = append(parents, node.row.Record.ID)
+	}
+	summaries, err := plan.summaries(ctx, level+1, parents)
+	if err != nil {
+		return err
+	}
+	byParent := indexBy(summaries, func(summary treeSummary) string { return summary.parentID })
+	for _, node := range nodes {
+		summary := byParent[node.row.Record.ID]
+		node.row.ChildCount, node.row.HasChildren = summary.matched, summary.kept != 0
+	}
+	return nil
 }
 
 func (plan *treePlan) prefetch(ctx context.Context, level int, parents []string, remaining int) ([]treePick, error) {

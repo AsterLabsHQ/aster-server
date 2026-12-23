@@ -359,7 +359,7 @@ func (plan projectRecordQuery) queryMatches(ctx context.Context, sorted *recordS
 		` AND (cardinality($7::text[]) = 0 OR r.status = ANY($7::text[]))` +
 		` AND (` + sqlCriteriaSpecPrefix + searchRead + sqlCriteriaSpecSuffix + `)` +
 		` AND (NOT $9::boolean OR CASE WHEN $10::boolean THEN NOT EXISTS (
-			SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+			SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 				SELECT 1 FROM field_defs filter_field
 				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id) = (r.tenant_id, r.project_id, r.type_id, n.field_id)
 				  AND (` + filterRead + `))))

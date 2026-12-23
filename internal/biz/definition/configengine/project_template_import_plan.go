@@ -120,6 +120,7 @@ func rewriteImportedTemplateView(view ProjectTemplateSharedView, id, name string
 	view.GroupFieldID = rewrite(projectDefinitionField, view.GroupFieldID)
 	view.Columns = RewriteProjectViewColumns(view.Columns, rewrite)
 	view.Filter = CloneRecordFilter(view.Filter, func(id string) string { return rewrite(projectDefinitionField, id) })
+	rewriteRecordFilterTypes(view.Filter, func(id string) string { return rewrite(projectDefinitionType, id) })
 	if view.FormulaSort != nil {
 		sort := *view.FormulaSort
 		sort.FieldID = rewrite(projectDefinitionField, sort.FieldID)

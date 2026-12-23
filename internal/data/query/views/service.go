@@ -229,7 +229,7 @@ func ResolveRecordFilterTx(
 	filter *viewsquery.RecordQueryFilter,
 	fields map[string]configengine.RecordFilterField,
 ) (*viewsquery.RecordQueryFilter, error) {
-	if !configengine.RecordFilterIsDynamic(filter) {
+	if !configengine.RecordFilterIsDynamic(filter) && !configengine.RecordFilterNeedsZone(filter) {
 		return filter, nil
 	}
 	var zone string
@@ -242,6 +242,7 @@ func ResolveRecordFilterTx(
 	if err != nil {
 		return nil, err
 	}
+	configengine.AllowRecordFilterProperties(fields, zone)
 	return configengine.ResolveRecordFilter(filter, fields, caller.Subject.MemberID(), time.Now().In(location))
 }
 

@@ -252,7 +252,15 @@ type TreeQuery struct {
 	ParentLevel int    `json:"parentLevel,omitempty"`
 	ExpandDepth int    `json:"expandDepth,omitempty"`
 	Search      string `json:"search,omitempty"`
+	// Offset and PositionOf address the displayed rows from top to bottom.
+	Offset     *int   `json:"offset,omitempty"`
+	PositionOf string `json:"positionOf,omitempty"`
+	// ToggledIDs are the items whose expansion differs from ExpandDepth.
+	ToggledIDs []string `json:"toggledIds,omitempty"`
 }
+
+// Windowed reports whether the query addresses rows by their position.
+func (query TreeQuery) Windowed() bool { return query.Offset != nil || query.PositionOf != "" }
 
 // TreePage is one page of hierarchical work item rows returned by QueryProjectViewTree.
 type TreePage struct {
@@ -261,6 +269,10 @@ type TreePage struct {
 	Truncated      bool                    `json:"truncated"`
 	ConfigRevision int64                   `json:"configRevision"`
 	ViewRevision   ProjectViewReadRevision `json:"viewRevision,omitempty"`
+	Total          *int64                  `json:"total,omitempty"`
+	Position       *int64                  `json:"position,omitempty"`
+	// LayoutRevision changes when a row is added, removed or moved.
+	LayoutRevision string `json:"layoutRevision,omitempty"`
 }
 
 // TreeRow is one positioned work item inside a tree query response.
@@ -273,6 +285,15 @@ type TreeRow struct {
 	HasChildren bool                  `json:"hasChildren"`
 	Context     bool                  `json:"context"`
 	ChildCursor string                `json:"childCursor,omitempty"`
+	PosInSet    int                   `json:"posInSet,omitempty"`
+	SetSize     int                   `json:"setSize,omitempty"`
+}
+
+// Schedule holds the planned dates and effort of a work item itself.
+type Schedule struct {
+	StartDate       string `json:"startDate,omitempty"`
+	DueDate         string `json:"dueDate,omitempty"`
+	EstimateMinutes *int   `json:"estimateMinutes,omitempty"`
 }
 
 // WorkItemQuerySnapshot is the compact authorized work item projection returned
@@ -289,5 +310,8 @@ type WorkItemQuerySnapshot struct {
 	CreatedAt             time.Time                  `json:"createdAt"`
 	CanEdit               bool                       `json:"canEdit"`
 	HasNewWorkflowVersion *bool                      `json:"hasNewWorkflowVersion,omitempty"`
+	Schedule              *Schedule                  `json:"schedule,omitempty"`
+	StatusName            string                     `json:"statusName,omitempty"`
+	StatusCategory        string                     `json:"statusCategory,omitempty"`
 	Revision              WorkItemRevision           `json:"revision"`
 }

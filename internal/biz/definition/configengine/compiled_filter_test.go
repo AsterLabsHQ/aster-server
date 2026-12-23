@@ -246,3 +246,62 @@ func TestRecordFilterListAndRangeOperators(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileRecordFilterProperties(t *testing.T) {
+	fields := map[string]RecordFilterField{"span": {Kind: "date_range"}, "sum": {Kind: "date", Formula: true}}
+	filter, err := NormalizeRecordQueryFilter(&RecordQueryFilter{All: []RecordQueryFilter{
+		{Property: "status", Operator: "any_of", Value: json.RawMessage(`["gone"]`)},
+		{Property: "created_at", Operator: "within", RelativeDate: &RelativeDateRange{Unit: "day"}},
+		{FieldID: "span", Part: "end", Operator: "lt", Value: json.RawMessage(`"2028-03-05"`)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := CollectRecordFilterFields(*filter, nil); len(ids) != 1 || ids[0] != "span" || !RecordFilterNeedsZone(filter) {
+		t.Fatalf("the filter uses the fields %v", ids)
+	}
+	today := time.Date(2028, 3, 5, 0, 0, 0, 0, time.UTC)
+	resolved, err := ResolveRecordFilter(filter, fields, "", today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the queries that evaluate properties allow them.
+	if _, err := CompileRecordFilter(*resolved, fields, RecordFilterNative); !errs.HasCode(err, "invalid_record_filter") {
+		t.Fatalf("a query without properties returned %v", err)
+	}
+	AllowRecordFilterProperties(fields, "Asia/Shanghai")
+	nodes, err := CompileRecordFilter(*resolved, fields, RecordFilterNative)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := nodes[1]; status.FieldID != "record.status" || status.Part != "property" || status.FieldKind != "select" || string(status.Value) != `["gone"]` {
+		t.Errorf("unexpected status node: %+v", status)
+	}
+	if created := nodes[2]; created.FieldID != "record.created_at" || created.Zone != "Asia/Shanghai" || string(created.Value) != `{"startDate":"2028-03-05","endDate":"2028-03-05"}` {
+		t.Errorf("unexpected creation node: %+v", created)
+	}
+	if end := nodes[3]; end.FieldID != "span" || end.Part != "end" || end.FieldKind != "date" || end.ValueText != "2028-03-05" {
+		t.Errorf("unexpected range node: %+v", end)
+	}
+	basic := RecordQueryFilter{Property: "title", Operator: "is_set"}
+	if _, err := NormalizeBasicRecordQueryFilter(&basic); !errs.HasCode(err, "invalid_record_filter") {
+		t.Errorf("a basic filter accepted a property: %v", err)
+	}
+
+	types := &RecordQueryFilter{Any: []RecordQueryFilter{
+		{Property: "type", Operator: "eq", Value: json.RawMessage(`"bug"`)},
+		{Property: "type", Operator: "none_of", Value: json.RawMessage(`["bug","task"]`)},
+		{Property: "status", Operator: "eq", Value: json.RawMessage(`"bug"`)},
+	}}
+	copied := CloneRecordFilter(types, nil)
+	rewriteRecordFilterTypes(copied, func(id string) string { return "new-" + id })
+	if string(copied.Any[0].Value) != `"new-bug"` || string(copied.Any[1].Value) != `["new-bug","new-task"]` || string(copied.Any[2].Value) != `"bug"` ||
+		string(types.Any[0].Value) != `"bug"` {
+		t.Errorf("unexpected rewritten types: %+v from %+v", copied, types)
+	}
+	for operator, want := range map[string]bool{"none_of": true, "is_empty": false} {
+		if got := templateViewFilterUsesMember(RecordQueryFilter{Property: "assignee", Operator: operator, Value: json.RawMessage(`["zhou"]`)}, nil); got != want {
+			t.Errorf("%s names a member: %t", operator, got)
+		}
+	}
+}

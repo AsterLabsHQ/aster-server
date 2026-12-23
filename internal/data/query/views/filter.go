@@ -16,6 +16,11 @@ import (
 )
 
 func loadRecordFilterFields(ctx context.Context, access readAccess, typeID string, fieldIDs []string) (map[string]configengine.RecordFilterField, error) {
+	fields := make(map[string]configengine.RecordFilterField, len(fieldIDs))
+	configengine.AllowRecordFilterProperties(fields, "")
+	if len(fieldIDs) == 0 {
+		return fields, nil
+	}
 	if typeID == "" {
 		return nil, errs.Invalid("record_filter_requires_type", "按字段筛选时必须选择一个工作项类型")
 	}
@@ -36,7 +41,6 @@ func loadRecordFilterFields(ctx context.Context, access readAccess, typeID strin
 		return nil, err
 	}
 	defer rows.Close()
-	fields := make(map[string]configengine.RecordFilterField, len(fieldIDs))
 	for rows.Next() {
 		var id, resultKind string
 		var field configengine.RecordFilterField

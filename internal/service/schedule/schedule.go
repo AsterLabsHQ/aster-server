@@ -155,6 +155,8 @@ func validateScheduleQueryJSON(raw []byte) error {
 			if json.Unmarshal(value, &date) != nil {
 				return errors.New("schedule dates must be strings")
 			}
+		case "offset", "positionOf", "toggledIds":
+			// The query checks the values.
 		case "limit", "parentLevel", "expandDepth":
 			if name == "parentLevel" {
 				level = true

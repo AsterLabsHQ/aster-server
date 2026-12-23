@@ -45,7 +45,11 @@ func QueryDetailTreeTx(ctx context.Context, tx *sql.Tx, actor workitemmodel.Acto
 	}
 	digest := sha256.Sum256([]byte("record-related-tree:v1\x00" + input.FormID + "\x00" + string(input.AnchorRevision)))
 	revision := viewsquery.ProjectViewReadRevision(hex.EncodeToString(digest[:]))
-	page, err := queryRecordTreeWithScope(ctx, access, tree, view, input.ConfigRevision, revision, view.ID, input.AnchorID, viewsquery.TreeQuery(input.Query))
+	query := viewsquery.TreeQuery{
+		Limit: input.Query.Limit, Cursor: input.Query.Cursor, ParentID: input.Query.ParentID, ParentLevel: input.Query.ParentLevel,
+		ExpandDepth: input.Query.ExpandDepth, Search: input.Query.Search,
+	}
+	page, err := queryRecordTreeWithScope(ctx, access, tree, view, input.ConfigRevision, revision, view.ID, input.AnchorID, query)
 	if err != nil {
 		return workitemmodel.RecordTreePage{}, err
 	}
@@ -60,6 +64,7 @@ func QueryDetailTreeTx(ctx context.Context, tx *sql.Tx, actor workitemmodel.Acto
 				ID: item.ID, DisplayCode: item.DisplayCode, TypeID: item.TypeID, BusinessLineID: item.BusinessLineID,
 				Title: item.Title, Status: item.Status, Values: item.Values, AssigneeIDs: item.AssigneeIDs,
 				CreatedAt: item.CreatedAt, CanEdit: item.CanEdit, HasNewWorkflowVersion: item.HasNewWorkflowVersion,
+				Schedule: (*workitemmodel.Schedule)(item.Schedule), StatusName: item.StatusName, StatusCategory: item.StatusCategory,
 				Revision: workitemmodel.WorkItemRevision(item.Revision),
 			},
 			ProjectID: row.ProjectID, Level: row.Level, ParentID: row.ParentID, ChildCount: row.ChildCount,

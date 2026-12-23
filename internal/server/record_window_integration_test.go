@@ -101,23 +101,29 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		created_at='2026-01-01' WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID, ids["a"], ids["b"], ids["c"], long, ids["d"])
 	must(t, err)
 	positive := &viewsmodel.RecordQueryFilter{FieldID: "doubled", Operator: "gte", Value: json.RawMessage("2")}
+	open := viewsmodel.RecordQueryFilter{Property: "status", Operator: "none_of", Value: json.RawMessage(`["closed"]`)}
+	shut := viewsmodel.RecordQueryFilter{Property: "status", Operator: "eq", Value: json.RawMessage(`"closed"`)}
+	high := viewsmodel.RecordQueryFilter{FieldID: "doubled", Operator: "gte", Value: json.RawMessage("3")}
 	for name, test := range map[string]struct {
 		actor testworld.Actor
 		input workitemquery.RecordQueryInput
 		want  string
 	}{
-		"default":        {admin, workitemquery.RecordQueryInput{}, "fedcba"},
-		"hidden items":   {editor, workitemquery.RecordQueryInput{}, "edcba"},
-		"oldest first":   {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryCreatedAsc}, "abcde"},
-		"titles":         {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryTitleAsc}, "eabcd"},
-		"titles down":    {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryTitleDesc}, "dcbae"},
-		"title field":    {editor, workitemquery.RecordQueryInput{FieldSorts: []workitemquery.RecordFieldSort{{Property: "title", Direction: "asc"}}}, "ebadc"},
-		"few titles":     {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive, Sort: workitemquery.RecordQueryTitleAsc}, "bcd"},
-		"field sort":     {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, FieldSorts: []workitemquery.RecordFieldSort{{FieldID: "score", Direction: "desc"}}}, "dcbae"},
-		"formula filter": {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive}, "dcb"},
-		"formula sort":   {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive, FormulaSort: &workitemquery.RecordFormulaSort{FieldID: "doubled", Direction: "asc"}}, "bcd"},
-		"unassigned":     {editor, workitemquery.RecordQueryInput{Unassigned: true}, "edc"},
-		"no match":       {editor, workitemquery.RecordQueryInput{Search: "zzz"}, ""},
+		"status":             {editor, workitemquery.RecordQueryInput{Filter: &open}, "edc"},
+		"status and formula": {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: &viewsmodel.RecordQueryFilter{All: []viewsmodel.RecordQueryFilter{open, high}}}, "dc"},
+		"status or formula":  {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: &viewsmodel.RecordQueryFilter{Any: []viewsmodel.RecordQueryFilter{shut, high}}}, "dcba"},
+		"default":            {admin, workitemquery.RecordQueryInput{}, "fedcba"},
+		"hidden items":       {editor, workitemquery.RecordQueryInput{}, "edcba"},
+		"oldest first":       {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryCreatedAsc}, "abcde"},
+		"titles":             {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryTitleAsc}, "eabcd"},
+		"titles down":        {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryTitleDesc}, "dcbae"},
+		"title field":        {editor, workitemquery.RecordQueryInput{FieldSorts: []workitemquery.RecordFieldSort{{Property: "title", Direction: "asc"}}}, "ebadc"},
+		"few titles":         {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive, Sort: workitemquery.RecordQueryTitleAsc}, "bcd"},
+		"field sort":         {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, FieldSorts: []workitemquery.RecordFieldSort{{FieldID: "score", Direction: "desc"}}}, "dcbae"},
+		"formula filter":     {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive}, "dcb"},
+		"formula sort":       {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive, FormulaSort: &workitemquery.RecordFormulaSort{FieldID: "doubled", Direction: "asc"}}, "bcd"},
+		"unassigned":         {editor, workitemquery.RecordQueryInput{Unassigned: true}, "edc"},
+		"no match":           {editor, workitemquery.RecordQueryInput{Search: "zzz"}, ""},
 	} {
 		if got, _ := query(test.actor, test.input); got != test.want {
 			t.Errorf("%s: the cursor page is %q, want %q", name, got, test.want)
@@ -177,6 +183,9 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		}
 		summary := fmt.Sprintf("%d/%d", result.Total, result.Unreadable)
 		for _, group := range result.Groups {
+			if (input.GroupBy.Property == "status") != (group.StatusName != "" && group.StatusCategory != "") {
+				t.Errorf("the group %+v of %+v has the wrong status", group, input.GroupBy)
+			}
 			key := "-"
 			if group.Key != nil {
 				key = *group.Key
@@ -285,7 +294,7 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 
 	handler := memberTestHandler(t, world, editor, api.Config{WorkItemQuery: world.WorkItemQuery})
 	for path, bodies := range map[string][2]string{
-		"group":  {`{"query":{"typeIds":["bug"]},"groupBy":{"property":"status"}}`, `"total":5,"unreadable":0,"groups":[{"key":"open","count":3},{"key":"closed","count":2}]`},
+		"group":  {`{"query":{"typeIds":["bug"]},"groupBy":{"property":"status"}}`, `"total":5,"unreadable":0,"groups":[{"key":"open","count":3,"statusName":"待处理","statusCategory":"todo"},{"key":"closed","count":2,"statusName":"已关闭","statusCategory":"done"}]`},
 		"group ": {`{"query":{"typeIds":["bug"]},"groupBy":{"fieldId":"labels"},"search":"网关","limit":10}`, `"groups":[{"key":"api 网关","count":1}]}`},
 		"query":  {`{"offset":4,"positionOf":"` + ids["b"] + `","includeTotal":true}`, `"total":5,"position":3`},
 	} {

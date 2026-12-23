@@ -20,12 +20,16 @@ type RecordPageQuery struct {
 }
 
 type RecordQueryFilter struct {
-	All           []RecordQueryFilter `json:"all,omitempty"`
-	Any           []RecordQueryFilter `json:"any,omitempty"`
-	FieldID       string              `json:"fieldId,omitempty"`
-	Operator      string              `json:"operator,omitempty"`
-	Value         json.RawMessage     `json:"value,omitempty"`
-	AnchorFieldID string              `json:"anchorFieldId,omitempty"`
+	All      []RecordQueryFilter `json:"all,omitempty"`
+	Any      []RecordQueryFilter `json:"any,omitempty"`
+	FieldID  string              `json:"fieldId,omitempty"`
+	Operator string              `json:"operator,omitempty"`
+	// Property names a built-in property in place of FieldID.
+	Property string `json:"property,omitempty"`
+	// Part compares only the start or the end of a date range field.
+	Part          string          `json:"part,omitempty"`
+	Value         json.RawMessage `json:"value,omitempty"`
+	AnchorFieldID string          `json:"anchorFieldId,omitempty"`
 	// These two depend on who asks and when. A query resolves them first.
 	IncludeCurrentMember bool               `json:"includeCurrentMember,omitempty"`
 	RelativeDate         *RelativeDateRange `json:"relativeDate,omitempty"`

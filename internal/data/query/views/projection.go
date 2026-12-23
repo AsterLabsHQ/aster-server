@@ -1155,7 +1155,7 @@ func validateViewColumns(columns *[]string, fields map[string]fieldDef) error {
 
 func validateViewFieldCriteria(input viewsquery.ViewInput, fields map[string]fieldDef) error {
 	if input.TypeID == "" {
-		if input.Filter != nil {
+		if input.Filter != nil && len(configengine.CollectRecordFilterFields(*input.Filter, nil)) != 0 {
 			return errs.Invalid("record_filter_requires_type", "按字段筛选时请为视图选择一个工作项类型")
 		}
 		if input.FormulaSort != nil {
@@ -1184,10 +1184,11 @@ func validateViewFieldCriteria(input viewsquery.ViewInput, fields map[string]fie
 	if input.Filter != nil {
 		ids = configengine.CollectRecordFilterFields(*input.Filter, ids)
 	}
-	if len(ids) == 0 {
+	if len(ids) == 0 && input.Filter == nil {
 		return nil
 	}
 	filterFields := make(map[string]configengine.RecordFilterField, len(ids))
+	configengine.AllowRecordFilterProperties(filterFields, "")
 	for _, id := range ids {
 		field, exists := fields[id]
 		if !exists {

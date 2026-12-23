@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -75,7 +76,7 @@ func TestProjectScheduleViewRoute(t *testing.T) {
 	expected := schedulequery.Query{StartDate: "2026-01-01", EndDate: "2027-01-01", TreeQuery: viewsquery.TreeQuery{
 		ParentID: httpTestRecordID, ParentLevel: 1, Limit: 2, Cursor: "opaque", ExpandDepth: 3, Search: "范围",
 	}}
-	if data.caller.Subject.InstallationID() != "installation" || data.project != "project" || data.view != "portfolio" || data.query != expected {
+	if data.caller.Subject.InstallationID() != "installation" || data.project != "project" || data.view != "portfolio" || !reflect.DeepEqual(data.query, expected) {
 		t.Fatalf("schedule lost caller, date window, or tree coordinate: %+v", data)
 	}
 }

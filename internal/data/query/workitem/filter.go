@@ -32,6 +32,11 @@ func combinedRecordQueryFilter(saved, requested *workitemquery.RecordQueryFilter
 }
 
 func loadRecordFilterFields(ctx context.Context, access readAccess, typeIDs []string, fieldIDs []string) (map[string]configengine.RecordFilterField, error) {
+	fields := make(map[string]configengine.RecordFilterField, len(fieldIDs))
+	configengine.AllowRecordFilterProperties(fields, "")
+	if len(fieldIDs) == 0 {
+		return fields, nil
+	}
 	if len(typeIDs) != 1 {
 		return nil, errs.Invalid("record_filter_requires_type", "按字段筛选时必须选择一个工作项类型")
 	}
@@ -52,7 +57,6 @@ func loadRecordFilterFields(ctx context.Context, access readAccess, typeIDs []st
 		return nil, err
 	}
 	defer rows.Close()
-	fields := make(map[string]configengine.RecordFilterField, len(fieldIDs))
 	for rows.Next() {
 		var id, resultKind string
 		field := configengine.RecordFilterField{MaxTagValues: maxFilterTagValues}

@@ -678,7 +678,7 @@ func (plan projectRecordQuery) queryExportPage(
 		FROM selected r`
 
 	filterPred := ` AND (NOT $17::boolean OR CASE WHEN $18::boolean THEN NOT EXISTS (
-		SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+		SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 			SELECT 1 FROM field_defs filter_field
 			WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id) = (r.tenant_id, r.project_id, r.type_id, n.field_id)
 			  AND (` + filterRead + `))))
@@ -793,7 +793,7 @@ func (plan projectRecordQuery) queryExportCandidateIDs(ctx context.Context, limi
 		    ), false)) END)))`
 
 	filterPred := ` AND (NOT $12::boolean OR CASE WHEN $13::boolean THEN NOT EXISTS (
-		SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+		SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 			SELECT 1 FROM field_defs filter_field
 			WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id) = (r.tenant_id, r.project_id, r.type_id, n.field_id)
 			  AND (` + filterRead + `))))

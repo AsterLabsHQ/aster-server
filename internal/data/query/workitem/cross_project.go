@@ -145,6 +145,7 @@ func (s *Service) QueryRecordsAcrossProjects(ctx context.Context, caller workite
 		for i, summary := range hierarchy {
 			item := &page.Items[i]
 			item.Parent, item.ChildCount = summary.parent, &summary.childCount
+			item.Schedule, item.StatusName, item.StatusCategory = summary.Schedule, summary.StatusName, summary.StatusCategory
 			item.WorkItemRevision = revisions[workItemRevisionKey{item.ProjectID, item.ID}]
 			if item.WorkItemRevision == "" {
 				return invisibleRecord()
@@ -1207,7 +1208,7 @@ func (source crossProjectRecordSource) createdCandidates(ctx context.Context, so
 	switch {
 	case source.plan.hasFlatAnd:
 		base := `WITH ` + sqlFilterNodesCTE + `$13::jsonb) AS el), ` + sqlPortableNodesCTE + `$10::jsonb) AS el) ` + commonWhere +
-			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 				SELECT 1 FROM field_defs filter_field
 				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 					= (r.tenant_id, r.project_id, r.type_id, n.field_id)
@@ -1300,7 +1301,7 @@ func (source crossProjectRecordSource) createdCandidatesLight(ctx context.Contex
 		cursorRecordID = "00000000-0000-0000-0000-000000000000"
 	}
 	cursorAndOrder := ` AND (NOT $9::boolean OR CASE WHEN $10::boolean THEN (r.created_at, r.id) <= ($11::timestamptz, $12::uuid) ELSE (r.created_at, r.id) < ($11::timestamptz, $12::uuid) END) ORDER BY r.created_at DESC, r.id DESC LIMIT $8`
-	flatLocalPred := ` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+	flatLocalPred := ` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 		SELECT 1 FROM field_defs filter_field
 		WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id) = (r.tenant_id, r.project_id, r.type_id, n.field_id)
 		  AND (` + filterRead + `)))))`
@@ -1639,7 +1640,7 @@ func (plan crossProjectRecordSortSource) queryAnchorRow(ctx context.Context, rec
 			sqlCrossProjectSortSelect + sqlCrossProjectSortValueNumeric + sqlCrossProjectSortFieldJoin + sortRead + sqlCrossProjectSortFieldClose + commonPred
 		switch {
 		case plan.source.plan.hasFlatAnd:
-			row = access.tx.QueryRowContext(ctx, head+` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((`+sqlFilterValueMatchR+`) AND ($4::boolean OR EXISTS (
+			row = access.tx.QueryRowContext(ctx, head+` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((`+sqlFilterValueMatchR+`) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 				SELECT 1 FROM field_defs filter_field
 				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id) = (r.tenant_id, r.project_id, r.type_id, n.field_id)
 				  AND (`+filterRead+`))))) LIMIT $9`,
@@ -1656,7 +1657,7 @@ func (plan crossProjectRecordSortSource) queryAnchorRow(ctx context.Context, rec
 			sqlCrossProjectSortSelect + sqlCrossProjectSortValueBool + sqlCrossProjectSortFieldJoin + sortRead + sqlCrossProjectSortFieldClose + commonPred
 		switch {
 		case plan.source.plan.hasFlatAnd:
-			row = access.tx.QueryRowContext(ctx, head+` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((`+sqlFilterValueMatchR+`) AND ($4::boolean OR EXISTS (
+			row = access.tx.QueryRowContext(ctx, head+` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((`+sqlFilterValueMatchR+`) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 				SELECT 1 FROM field_defs filter_field
 				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id) = (r.tenant_id, r.project_id, r.type_id, n.field_id)
 				  AND (`+filterRead+`))))) LIMIT $9`,
@@ -1673,7 +1674,7 @@ func (plan crossProjectRecordSortSource) queryAnchorRow(ctx context.Context, rec
 			sqlCrossProjectSortSelect + sqlCrossProjectSortValueText + sqlCrossProjectSortFieldJoin + sortRead + sqlCrossProjectSortFieldClose + commonPred
 		switch {
 		case plan.source.plan.hasFlatAnd:
-			row = access.tx.QueryRowContext(ctx, head+` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((`+sqlFilterValueMatchR+`) AND ($4::boolean OR EXISTS (
+			row = access.tx.QueryRowContext(ctx, head+` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((`+sqlFilterValueMatchR+`) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 				SELECT 1 FROM field_defs filter_field
 				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id) = (r.tenant_id, r.project_id, r.type_id, n.field_id)
 				  AND (`+filterRead+`))))) LIMIT $9`,
@@ -1774,7 +1775,7 @@ func (plan crossProjectRecordSortSource) candidates(ctx context.Context, index i
 	}
 
 	filterPred := ` AND (NOT $17::boolean OR CASE WHEN $18::boolean THEN NOT EXISTS (
-		SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+		SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 			SELECT 1 FROM field_defs filter_field
 			WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id) = (r.tenant_id, r.project_id, r.type_id, n.field_id)
 			  AND (` + filterRead + `))))

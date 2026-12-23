@@ -258,6 +258,23 @@ func TestRecordQueryFilterOperatorsOnPostgres(t *testing.T) {
 		"span": map[string]string{"startDate": "2026-04-20", "endDate": "2026-05-02"},
 	})
 	create("c", nil)
+	ids := make(map[string]string)
+	for id, name := range names {
+		ids[name] = id
+	}
+	_, err = db.ExecContext(ctx, `UPDATE spaces SET base_time_zone='Asia/Shanghai' WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, space.ID)
+	must(t, err)
+	// The first moment of February in the time zone of the space.
+	_, err = db.ExecContext(ctx, `UPDATE records SET status=CASE id WHEN $3 THEN 'closed' ELSE status END,
+		planned_start_date=CASE id WHEN $3 THEN date '2026-03-10' END, planned_due_date=CASE id WHEN $3 THEN date '2026-03-12' WHEN $4 THEN date '2026-04-01' END,
+		estimate_minutes=CASE id WHEN $3 THEN 120 END, created_at=CASE id WHEN $3 THEN timestamptz '2026-01-31 16:00:00Z' ELSE '2026-01-31 15:59:59Z' END
+		WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID, ids["a"], ids["b"])
+	must(t, err)
+	_, err = db.ExecContext(ctx, `DELETE FROM record_assignees WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO record_assignees (tenant_id,project_id,record_id,member_id) VALUES ($1,$2,$3,$4),($1,$2,$3,$5),($1,$2,$6,$5)`,
+		admin.TenantID, project.ID, ids["a"], admin.MemberID, editor.MemberID, ids["b"])
+	must(t, err)
 	run := func(actor testworld.Actor, input workitemquery.RecordQueryInput) string {
 		t.Helper()
 		page, err := repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, input)
@@ -293,12 +310,80 @@ func TestRecordQueryFilterOperatorsOnPostgres(t *testing.T) {
 		`{"fieldId":"span","operator":"within","value":{"startDate":"2026-01-01","endDate":"2026-03-09"}}`:                              "",
 		`{"any":[{"fieldId":"labels","operator":"all_of","value":["api"]},{"fieldId":"due","operator":"is_empty"}]}`:                    "ac",
 		`{"all":[{"fieldId":"labels","operator":"any_of","value":["beta"]},{"fieldId":"owner","operator":"none_of","value":["zhou"]}]}`: "b",
+		`{"fieldId":"span","part":"start","operator":"gte","value":"2026-04-20"}`:                                                       "b",
+		`{"fieldId":"span","part":"end","operator":"lt","value":"2026-05-01"}`:                                                          "a",
+		`{"fieldId":"span","part":"end","operator":"eq","value":"2026-05-02"}`:                                                          "b",
+		`{"fieldId":"span","part":"start","operator":"is_empty"}`:                                                                       "c",
+		`{"fieldId":"span","part":"end","operator":"within","value":{"startDate":"2026-04-20","endDate":"2026-04-20"}}`:                 "a",
+		`{"any":[{"property":"status","operator":"eq","value":"closed"},{"fieldId":"labels","operator":"is_empty"}]}`:                   "ac",
+		`{"all":[{"property":"status","operator":"ne","value":"closed"},{"fieldId":"labels","operator":"is_set"}]}`:                     "b",
 	} {
 		var filter viewsmodel.RecordQueryFilter
 		must(t, json.Unmarshal([]byte(raw), &filter))
-		if got := run(editor, workitemquery.RecordQueryInput{TypeIDs: []string{"bug"}, Filter: &filter}); got != want {
+		for _, actor := range []testworld.Actor{editor, admin} {
+			if strings.Contains(raw, "includeCurrentMember") && actor == admin {
+				continue
+			}
+			if got := run(actor, workitemquery.RecordQueryInput{TypeIDs: []string{"bug"}, Filter: &filter}); got != want {
+				t.Errorf("%s returned %q to %s, want %q", raw, got, actor.MemberID, want)
+			}
+		}
+	}
+	// Built-in properties need no work item type.
+	for raw, want := range map[string]string{
+		`{"property":"title","operator":"not_contains","value":"B"}`:                                            "ac",
+		`{"property":"title","operator":"contains","value":"A"}`:                                                "a",
+		`{"property":"status","operator":"none_of","value":["closed","gone"]}`:                                  "bc",
+		`{"property":"type","operator":"any_of","value":["bug","gone"]}`:                                        "abc",
+		`{"property":"type","operator":"ne","value":"bug"}`:                                                     "",
+		`{"property":"assignee","operator":"any_of","includeCurrentMember":true}`:                               "ab",
+		`{"property":"assignee","operator":"all_of","value":["zhou","` + admin.MemberID + `"]}`:                 "a",
+		`{"property":"assignee","operator":"contains","value":"zhou"}`:                                          "ab",
+		`{"property":"assignee","operator":"none_of","value":["` + admin.MemberID + `"]}`:                       "bc",
+		`{"property":"assignee","operator":"is_empty"}`:                                                         "c",
+		`{"property":"assignee","operator":"is_set"}`:                                                           "ab",
+		`{"property":"start_date","operator":"is_set"}`:                                                         "a",
+		`{"property":"due_date","operator":"lt","value":"2026-04-01"}`:                                          "a",
+		`{"property":"due_date","operator":"within","value":{"startDate":"2026-03-12","endDate":"2026-04-01"}}`: "ab",
+		`{"property":"due_date","operator":"lt","relativeDate":{"unit":"day","from":0,"to":0}}`:                 "ab",
+		`{"property":"estimate_minutes","operator":"gte","value":120}`:                                          "a",
+		`{"property":"estimate_minutes","operator":"is_empty"}`:                                                 "bc",
+		`{"property":"created_at","operator":"eq","value":"2026-02-01"}`:                                        "a",
+		`{"property":"created_at","operator":"lt","value":"2026-02-01"}`:                                        "bc",
+		`{"property":"updated_at","operator":"within","relativeDate":{"unit":"day","from":-1,"to":1}}`:          "abc",
+		`{"any":[{"property":"due_date","operator":"is_empty"},{"all":[{"property":"status","operator":"eq","value":"closed"},{"property":"number","operator":"is_empty"}]}]}`: "ac",
+	} {
+		var filter viewsmodel.RecordQueryFilter
+		must(t, json.Unmarshal([]byte(raw), &filter))
+		if got := run(editor, workitemquery.RecordQueryInput{Filter: &filter}); got != want {
 			t.Errorf("%s returned %q, want %q", raw, got, want)
 		}
+	}
+	for _, raw := range []string{
+		`{"property":"title","fieldId":"span","operator":"is_set"}`, `{"property":"priority","operator":"is_set"}`, `{"property":"start_date","part":"start","operator":"is_set"}`,
+		`{"property":"assignee","operator":"eq","value":["zhou"]}`, `{"property":"estimate_minutes","operator":"eq","value":"1"}`, `{"property":"status","operator":"lt","value":"closed"}`,
+		`{"property":"title","operator":"any_of","includeCurrentMember":true}`, `{"fieldId":"due","part":"start","operator":"is_set"}`, `{"fieldId":"span","part":"middle","operator":"is_set"}`,
+	} {
+		var filter viewsmodel.RecordQueryFilter
+		must(t, json.Unmarshal([]byte(raw), &filter))
+		_, err := repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, workitemquery.RecordQueryInput{TypeIDs: []string{"bug"}, Filter: &filter})
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_record_filter")
+	}
+	page, err := repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, workitemquery.RecordQueryInput{FieldIDs: &[]string{}})
+	must(t, err)
+	for _, item := range page.Items {
+		planned := item.Schedule != nil && item.Schedule.StartDate == "2026-03-10" && item.Schedule.DueDate == "2026-03-12" && *item.Schedule.EstimateMinutes == 120
+		if name := names[item.ID]; item.StatusName == "" || (item.StatusCategory == "done") != (name == "a") || planned != (name == "a") || (item.Schedule == nil) != (name == "c") {
+			t.Errorf("the row %s has the status %q %q and the schedule %+v", name, item.StatusName, item.StatusCategory, item.Schedule)
+		}
+	}
+	unfinished, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewsmodel.ViewInput{
+		Name: "未完成的全部类型", Visibility: "shared", Mode: "list",
+		Filter: &viewsmodel.RecordQueryFilter{Property: "status", Operator: "none_of", Value: json.RawMessage(`["closed"]`)},
+	})
+	must(t, err)
+	if got := run(editor, workitemquery.RecordQueryInput{ViewID: unfinished.ID}); got != "bc" || unfinished.Filter.Property != "status" {
+		t.Errorf("the saved view returned %q with %+v", got, unfinished.Filter)
 	}
 
 	mine, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewsmodel.ViewInput{

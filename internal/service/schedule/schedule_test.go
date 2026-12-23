@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -172,7 +173,7 @@ func TestScheduleAdapterValidationErrorsAndCallerForwarding(t *testing.T) {
 			Search:      "范围",
 		},
 	}
-	if stub.lastCaller.InstallationTokenDigest != digest || stub.lastProjectID != "project" || stub.lastViewID != "portfolio" || stub.lastQuery != wantQuery {
+	if stub.lastCaller.InstallationTokenDigest != digest || stub.lastProjectID != "project" || stub.lastViewID != "portfolio" || !reflect.DeepEqual(stub.lastQuery, wantQuery) {
 		t.Fatalf("unexpected forwarded call: %+v", stub)
 	}
 

@@ -194,6 +194,8 @@ func validateTreeQueryJSON(raw []byte) error {
 	var parent, level bool
 	err := validateObjectMembers(raw, func(name string, value json.RawMessage) error {
 		switch name {
+		case "offset", "positionOf", "toggledIds":
+			// The query checks the values.
 		case "limit", "parentLevel", "expandDepth":
 			if name == "parentLevel" {
 				level = true

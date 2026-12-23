@@ -175,6 +175,9 @@ func readScheduleListRows(
 	if input.ParentID != "" || input.ParentLevel != 0 || (input.ExpandDepth != 0 && input.ExpandDepth != 1) {
 		return viewsquery.TreePage{}, errs.Invalid("invalid_record_query", "列表排期不支持父项展开")
 	}
+	if err := validateWindowInput(input); err != nil {
+		return viewsquery.TreePage{}, err
+	}
 	search, ok := normalizeRecordQuerySearch(input.Search)
 	if !ok {
 		return viewsquery.TreePage{}, errs.Invalid("invalid_record_query", "搜索词最多 200 字")
@@ -330,7 +333,7 @@ func readScheduleListRows(
 			}
 			ranked = ranked[index+1:]
 		}
-		if len(ranked) > limit {
+		if len(ranked) > limit && !input.Windowed() {
 			ranked = ranked[:limit]
 			nextCursor, err = encodeRecordQueryCursor(listScope, configRevision, viewRevision, dirRev,
 				formulaRecordCursorOrder, ranked[len(ranked)-1], time.Time{}, membership)
@@ -344,11 +347,15 @@ func readScheduleListRows(
 		if err != nil {
 			return viewsquery.TreePage{}, err
 		}
-		picks, err := plan.selectScheduleListPicks(ctx, spec, order, limit+1, position)
+		wanted := limit
+		if input.Windowed() {
+			wanted = maxWindowRows
+		}
+		picks, err := plan.selectScheduleListPicks(ctx, spec, order, wanted+1, position)
 		if err != nil {
 			return viewsquery.TreePage{}, err
 		}
-		if len(picks) > limit {
+		if len(picks) > limit && !input.Windowed() {
 			picks = picks[:limit]
 			last := picks[len(picks)-1]
 			nextCursor, err = encodeRecordQueryCursor(listScope, configRevision, viewRevision, dirRev,
@@ -369,6 +376,22 @@ func readScheduleListRows(
 		ConfigRevision: configRevision,
 		ViewRevision:   viewRevision,
 	}
+	var window []displayedRow
+	if input.Windowed() {
+		if len(ids) > maxWindowRows {
+			return viewsquery.TreePage{}, windowTooLarge()
+		}
+		window = make([]displayedRow, len(ids))
+		for i, id := range ids {
+			window[i] = displayedRow{pick: treePick{id: id}, place: i + 1, siblings: len(ids)}
+		}
+		input.Limit = limit
+		window = cutWindow(&result, window, input)
+		ids = ids[:0]
+		for _, row := range window {
+			ids = append(ids, row.pick.id)
+		}
+	}
 	if len(ids) == 0 {
 		return result, nil
 	}
@@ -385,7 +408,7 @@ func readScheduleListRows(
 	}
 	byID := indexBy(projected, func(row projectedRecordRow) string { return row.ID })
 	canEdit := access.admin || access.projectEditor
-	for _, id := range ids {
+	for i, id := range ids {
 		row, ok := byID[id]
 		if !ok {
 			return viewsquery.TreePage{}, invisibleRecord()
@@ -400,8 +423,11 @@ func readScheduleListRows(
 			ProjectID: access.projectID,
 			Level:     1,
 		})
+		if window != nil {
+			result.Rows[i].PosInSet, result.Rows[i].SetSize = window[i].place, window[i].siblings
+		}
 	}
-	return result, nil
+	return result, access.completeRows(ctx, result.Rows)
 }
 
 func scheduleListQueryFingerprint(subject authz.Subject, projectID, viewID, search string) (string, error) {

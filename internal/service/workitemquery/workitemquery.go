@@ -764,7 +764,7 @@ func ValidateRecordFilterWithAnchorJSON(raw []byte, depth int, nodes *int, allow
 	}
 	for key, value := range fields {
 		switch key {
-		case "fieldId", "operator", "value":
+		case "fieldId", "property", "part", "operator", "value":
 		case "includeCurrentMember":
 			if string(value) != "true" {
 				return errors.New("includeCurrentMember must be true")

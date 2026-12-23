@@ -499,7 +499,9 @@ func formulaRankedRecordIDsSQL(ctx context.Context, access readAccess, fplan *fo
 			el->>'jsonKind' AS json_kind,
 			el->>'operator' AS operator,
 			el->'value' AS val,
-			COALESCE(el->>'valueText', '') AS val_text
+			COALESCE(el->>'valueText', '') AS val_text,
+			COALESCE(el->>'part', '') AS part,
+			COALESCE(el->>'zone', '') AS zone
 		FROM jsonb_array_elements($6::jsonb) AS el
 	)
 	SELECT r.id FROM records r

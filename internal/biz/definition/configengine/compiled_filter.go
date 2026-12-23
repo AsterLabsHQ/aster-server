@@ -17,11 +17,60 @@ type CompiledRecordFilterNode struct {
 	Op        string          `json:"op"`
 	Formula   bool            `json:"formula,omitempty"`
 	FieldID   string          `json:"fieldId,omitempty"`
+	Part      string          `json:"part,omitempty"`
+	Zone      string          `json:"zone,omitempty"`
 	FieldKind string          `json:"fieldKind,omitempty"`
 	JSONKind  string          `json:"jsonKind,omitempty"`
 	Operator  string          `json:"operator,omitempty"`
 	Value     json.RawMessage `json:"value,omitempty"`
 	ValueText string          `json:"valueText,omitempty"`
+}
+
+// recordPropertyPrefix cannot occur in a field ID, so built-in properties and
+// custom fields share one map and one column of the evaluator.
+const recordPropertyPrefix = "record."
+
+func recordFilterProperty(name string) (RecordFilterField, bool) {
+	switch name {
+	case "title":
+		return RecordFilterField{Kind: "text"}, true
+	case "number", "estimate_minutes":
+		return RecordFilterField{Kind: "number"}, true
+	case "type", "status":
+		return RecordFilterField{Kind: "select", AnyOption: true}, true
+	case "assignee":
+		return RecordFilterField{Kind: "multi_member"}, true
+	case "created_at", "updated_at", "start_date", "due_date":
+		return RecordFilterField{Kind: "date"}, true
+	}
+	return RecordFilterField{}, false
+}
+
+// AllowRecordFilterProperties lets a filter over these fields use the built-in
+// properties and the ends of date ranges. Only the queries of work items and
+// views evaluate them. zone is the time zone of the space, in which times
+// become days.
+func AllowRecordFilterProperties(fields map[string]RecordFilterField, zone string) {
+	for _, name := range []string{"title", "number", "estimate_minutes", "type", "status", "assignee", "created_at", "updated_at", "start_date", "due_date"} {
+		field, _ := recordFilterProperty(name)
+		field.Zone = zone
+		fields[recordPropertyPrefix+name] = field
+	}
+}
+
+// RecordFilterNeedsZone reports whether evaluating a filter depends on the time
+// zone of the space.
+func RecordFilterNeedsZone(filter *RecordQueryFilter) bool {
+	return filter != nil && (filter.RelativeDate != nil || filter.Property == "created_at" || filter.Property == "updated_at" ||
+		slices.ContainsFunc(filter.All, func(child RecordQueryFilter) bool { return RecordFilterNeedsZone(&child) }) ||
+		slices.ContainsFunc(filter.Any, func(child RecordQueryFilter) bool { return RecordFilterNeedsZone(&child) }))
+}
+
+func recordFilterKey(filter RecordQueryFilter) string {
+	if filter.Property != "" {
+		return recordPropertyPrefix + filter.Property
+	}
+	return filter.FieldID
 }
 
 // RecordFilterIsDynamic reports whether a filter depends on the caller or date.
@@ -65,7 +114,7 @@ func resolveRecordFilterNode(filter *RecordQueryFilter, fields map[string]Record
 	var operand any
 	switch {
 	case filter.IncludeCurrentMember:
-		if field, ok := fields[filter.FieldID]; ok && field.Kind != "member" && field.Kind != "multi_member" {
+		if field, ok := fields[recordFilterKey(*filter)]; ok && field.Kind != "member" && field.Kind != "multi_member" {
 			return invalidRecordFilter("当前成员条件只支持成员字段")
 		}
 		if memberID == "" {
@@ -137,12 +186,29 @@ func CompileRecordFilter(filter RecordQueryFilter, fields map[string]RecordFilte
 			}
 			return nil
 		}
-		field, ok := fields[filter.FieldID]
+		if _, allowed := fields[recordPropertyPrefix+"title"]; !allowed && (filter.Property != "" || filter.Part != "") {
+			return invalidRecordFilter("此处不支持内置属性条件，也不支持单独比较日期范围的开始或结束")
+		}
+		field, ok := fields[recordFilterKey(filter)]
 		if !ok {
 			return invalidRecordFilter("字段不属于当前工作项类型")
 		}
+		node.FieldID, node.Part, node.Zone = recordFilterKey(filter), filter.Part, field.Zone
+		if filter.Property != "" {
+			node.Part = "property"
+			if filter.Property == "assignee" && (filter.Operator == "eq" || filter.Operator == "ne") {
+				return invalidRecordFilter("负责人条件须使用属于任一、都不属于或包含全部")
+			}
+		}
+		if filter.Part != "" {
+			if field.Kind != "date_range" {
+				return invalidRecordFilter("只有日期范围字段可以单独比较开始或结束")
+			}
+			field.Kind = "date"
+		}
+		filter.Property, filter.Part = "", ""
 		if filter.AnchorFieldID != "" {
-			node.Op = "false"
+			node = CompiledRecordFilterNode{Idx: node.Idx, Parent: node.Parent, Depth: node.Depth, Op: "false"}
 			nodes = append(nodes, node)
 			return nil
 		}
@@ -154,10 +220,10 @@ func CompileRecordFilter(filter RecordQueryFilter, fields map[string]RecordFilte
 			return err
 		}
 		if field.Formula && mode == RecordFilterCandidate {
-			node.Op = "true"
+			node = CompiledRecordFilterNode{Idx: node.Idx, Parent: node.Parent, Depth: node.Depth, Op: "true"}
 		} else {
 			node.Op = "leaf"
-			node.Formula, node.FieldID, node.FieldKind = field.Formula, filter.FieldID, field.Kind
+			node.Formula, node.FieldKind = field.Formula, field.Kind
 			node.JSONKind, node.Operator, node.Value, node.ValueText = kind, filter.Operator, value, text
 		}
 		nodes = append(nodes, node)

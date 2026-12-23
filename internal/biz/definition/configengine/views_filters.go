@@ -292,6 +292,9 @@ func requireBasicRecordFilter(filter *RecordQueryFilter) error {
 	if filter.IncludeCurrentMember || filter.RelativeDate != nil {
 		return invalidRecordFilter("此处不支持当前成员和相对日期条件")
 	}
+	if filter.Property != "" || filter.Part != "" {
+		return invalidRecordFilter("此处不支持内置属性条件，也不支持单独比较日期范围的开始或结束")
+	}
 	return nil
 }
 
@@ -325,7 +328,7 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, a
 		return RecordQueryFilter{}, invalidRecordFilter("筛选条件最多 4 层、32 个节点")
 	}
 	if input.All != nil || input.Any != nil {
-		if (input.All != nil && input.Any != nil) || input.FieldID != "" || input.Operator != "" || input.Value != nil || input.AnchorFieldID != "" ||
+		if (input.All != nil && input.Any != nil) || input.FieldID != "" || input.Property != "" || input.Part != "" || input.Operator != "" || input.Value != nil || input.AnchorFieldID != "" ||
 			input.IncludeCurrentMember || input.RelativeDate != nil {
 			return RecordQueryFilter{}, invalidRecordFilter("每个筛选节点只能是一个条件组或字段条件")
 		}
@@ -347,8 +350,15 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, a
 		*target = group
 		return input, nil
 	}
-	if !configIdentifier.MatchString(input.FieldID) {
+	if input.Property != "" {
+		if _, ok := recordFilterProperty(input.Property); !ok || input.FieldID != "" || input.Part != "" || input.AnchorFieldID != "" {
+			return RecordQueryFilter{}, invalidRecordFilter("每个条件须指定一个字段或一个有效的内置属性")
+		}
+	} else if !configIdentifier.MatchString(input.FieldID) {
 		return RecordQueryFilter{}, invalidRecordFilter("字段筛选条件需要有效的字段标识")
+	}
+	if input.Part != "" && (input.Part != "start" && input.Part != "end" || input.AnchorFieldID != "") {
+		return RecordQueryFilter{}, invalidRecordFilter("日期范围只能单独比较 start 或 end")
 	}
 	if input.AnchorFieldID != "" {
 		if !allowAnchor || input.IncludeCurrentMember || input.RelativeDate != nil ||
@@ -454,6 +464,9 @@ type RecordFilterField struct {
 	Formula      bool
 	Options      []string
 	MaxTagValues int
+	// AnyOption accepts IDs that are no longer among the options.
+	AnyOption bool
+	Zone      string
 }
 
 type RecordFormulaQueryPredicateMode uint8
@@ -464,6 +477,7 @@ const (
 	RecordFilterComputed
 )
 
+// CollectRecordFilterFields lists the custom fields that a filter compares.
 func CollectRecordFilterFields(filter RecordQueryFilter, fields []string) []string {
 	for _, child := range filter.All {
 		fields = CollectRecordFilterFields(child, fields)
@@ -506,9 +520,46 @@ func CloneRecordFilter(filter *RecordQueryFilter, rewriteField func(string) stri
 	return &copied
 }
 
+// rewriteRecordFilterTypes gives the work item types of a cloned filter their
+// IDs in another project.
+func rewriteRecordFilterTypes(filter *RecordQueryFilter, rewrite func(string) string) {
+	if filter == nil {
+		return
+	}
+	for i := range filter.All {
+		rewriteRecordFilterTypes(&filter.All[i], rewrite)
+	}
+	for i := range filter.Any {
+		rewriteRecordFilterTypes(&filter.Any[i], rewrite)
+	}
+	if filter.Property != "type" {
+		return
+	}
+	var id string
+	var ids []string
+	var value any
+	switch {
+	case json.Unmarshal(filter.Value, &id) == nil:
+		value = rewrite(id)
+	case json.Unmarshal(filter.Value, &ids) == nil:
+		for i := range ids {
+			ids[i] = rewrite(ids[i])
+		}
+		value = ids
+	default:
+		return
+	}
+	if raw, err := json.Marshal(value); err == nil {
+		filter.Value = raw
+	}
+}
+
 func RecordFilterOperand(filter RecordQueryFilter, field RecordFilterField) (kind, value string, err error) {
 	if filter.IncludeCurrentMember || filter.RelativeDate != nil {
 		return "", "", invalidRecordFilter("此处不支持当前成员和相对日期条件")
+	}
+	if filter.Property != "" || filter.Part != "" {
+		return "", "", invalidRecordFilter("此处不支持内置属性条件，也不支持单独比较日期范围的开始或结束")
 	}
 	switch field.Kind {
 	case "text", "rich_text", "select", "date", "url", "member":
@@ -592,6 +643,9 @@ func RecordFilterOperand(filter RecordQueryFilter, field RecordFilterField) (kin
 	}
 	if len(filter.Value) == 0 {
 		return "", "", invalidRecordFilter("筛选比较值不能为空")
+	}
+	if field.AnyOption {
+		comparisonKind = strings.Replace(comparisonKind, "select", "member", 1)
 	}
 	value = string(filter.Value)
 	if comparisonKind == "number" {
@@ -773,6 +827,7 @@ func RewriteProjectTreeViewSettings(settings *ProjectTreeViewSettings, rewrite f
 	for i := range result.Levels {
 		level := &result.Levels[i]
 		level.Filter = CloneRecordFilter(level.Filter, rewriteField)
+		rewriteRecordFilterTypes(level.Filter, func(id string) string { return rewrite(ProjectDefinitionType, id) })
 		if level.FormulaSort != nil {
 			sort := *level.FormulaSort
 			sort.FieldID = rewriteField(sort.FieldID)
@@ -1039,7 +1094,7 @@ func NormalizeProjectViewColumns(input *[]string) (*[]string, error) {
 
 func NormalizeViewFieldCriteria(input *ViewInput) error {
 	if input.TypeID == "" {
-		if input.Filter != nil {
+		if input.Filter != nil && len(CollectRecordFilterFields(*input.Filter, nil)) != 0 {
 			return invalid("record_filter_requires_type", "按字段筛选时请为视图选择一个工作项类型")
 		}
 		if input.FormulaSort != nil {
@@ -1323,10 +1378,11 @@ func validateViewFieldCriteria(input ViewInput, fields map[string]Field) error {
 	if input.Filter != nil {
 		ids = CollectRecordFilterFields(*input.Filter, ids)
 	}
-	if len(ids) == 0 {
+	if len(ids) == 0 && input.Filter == nil {
 		return nil
 	}
 	filterFields := make(map[string]RecordFilterField, len(ids))
+	AllowRecordFilterProperties(filterFields, "")
 	for _, id := range ids {
 		field, exists := fields[id]
 		if !exists {
