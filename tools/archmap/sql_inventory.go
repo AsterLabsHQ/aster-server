@@ -6,10 +6,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	yaml "gopkg.in/yaml.v3"
+
+	"github.com/AsterLabsHQ/aster-server/internal/data/schema/migrate"
 )
 
 const (
@@ -17,6 +20,7 @@ const (
 	ActiveSchemaPath  = "internal/data/schema"
 	FrozenBaselineSQL = FrozenSchemaPath + "/migrations/0001_baseline.sql"
 	ActiveBaselineSQL = ActiveSchemaPath + "/migrations/0001_baseline.sql"
+	InfraTemplateSQL  = ActiveSchemaPath + "/template/0001_infra.sql"
 	sqlFreeze         = "0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5"
 )
 
@@ -179,6 +183,172 @@ func InspectServiceSQLInventory(sourceRoot string) (SQLInventory, error) {
 
 type sqlReadScanner func([]sqlToken, map[string]bool) []string
 
+var migrationFilename = regexp.MustCompile(`^[0-9]{4}_[a-z0-9_]+\.sql$`)
+
+// Each database starts at 0001. A service's tables and versions belong to
+// its own database and must never enter the shared ownership inventory.
+func migrationChain(root, dir string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, entry := range entries { // ReadDir sorts by filename.
+		name := entry.Name()
+		if !entry.Type().IsRegular() || !migrationFilename.MatchString(name) ||
+			!strings.HasPrefix(name, fmt.Sprintf("%04d_", len(paths)+1)) {
+			return nil, fmt.Errorf("unexpected SQL migration %s/%s: expected %04d_<slug>.sql", dir, name, len(paths)+1)
+		}
+		source, err := os.ReadFile(filepath.Join(root, dir, name))
+		if err != nil {
+			return nil, err
+		}
+		if err := checkMigrationFile(dir+"/"+name, string(source)); err != nil {
+			return nil, fmt.Errorf("%s/%s: %w", dir, name, err)
+		}
+		paths = append(paths, dir+"/"+name)
+	}
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("%s: missing first migration", dir)
+	}
+	return paths, nil
+}
+
+// The immutable shared 0002 reads the baseline checksum inside a DO block
+// and uses EXECUTE for a schema-qualified REVOKE. Match its LF digest, never
+// its name alone, so no edited or appended SQL inherits the exception.
+const grantUpgradeSHA256 = "7598f92b0d9ad4d3c9f9b0c6fa4399bb1d9dd677fbc87170b5225da910917a88"
+
+func checkMigrationFile(file, source string) error {
+	options, _, err := migrate.ParseHeader(source)
+	if err != nil {
+		return err
+	}
+	version := options["template-version"]
+	if version != "" && version != "1" {
+		return fmt.Errorf("unknown template version %q", version)
+	}
+	if strings.HasPrefix(file, ActiveSchemaPath+"/migrations/") && version != "" {
+		return fmt.Errorf("shared migrations cannot install a service template")
+	}
+	tokens, err := tokenizeSQL(source, 1)
+	if err != nil {
+		return err
+	}
+	statements := 0
+	for start := 0; start < len(tokens); {
+		end := sqlStatementEnd(tokens, start)
+		statement := tokens[start:end]
+		start = end + 1
+		if len(statement) == 0 {
+			continue
+		}
+		statements++
+		switch statement[0].value {
+		case "begin", "end", "start", "abort", "commit", "rollback":
+			return fmt.Errorf("line %d: migration cannot control its transaction", statement[0].line)
+		case "prepare":
+			if sqlIs(statement, 1, "transaction") {
+				return fmt.Errorf("line %d: prepared transaction in migration", statement[0].line)
+			}
+		case "execute":
+			return fmt.Errorf("line %d: EXECUTE in migration", statement[0].line)
+		case "do":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(source, "\r\n", "\n")))) == grantUpgradeSHA256 {
+				continue
+			}
+		}
+		if err := checkMigrationLedger(file, statement, false); err != nil {
+			return err
+		}
+	}
+	if options["no-transaction"] == "true" && statements != 1 {
+		return fmt.Errorf("concurrent migration requires exactly one statement")
+	}
+	v1Filename := strings.HasSuffix(file, "/0001_infra.sql")
+	if file == InfraTemplateSQL || v1Filename || version == "1" {
+		if !v1Filename {
+			return fmt.Errorf("v1 template must be named 0001_infra.sql")
+		}
+		const digest = "186e2b8b860bfbe59b955ba8b8080f63afdb1b62cf11d9c477bae3e5b4518a0e"
+		source = strings.ReplaceAll(source, "\r\n", "\n")
+		if !strings.HasPrefix(source, "-- aster:template-version=1\n") || fmt.Sprintf("%x", sha256.Sum256([]byte(source))) != digest {
+			return fmt.Errorf("immutable v1 template changed")
+		}
+	}
+	return nil
+}
+
+// Templates are copied into a service's own chain. Validate the original as
+// migration SQL, but never count its objects or digest in the shared inventory.
+func checkInfraTemplate(root string) error {
+	raw, err := os.ReadFile(filepath.Join(root, InfraTemplateSQL))
+	if err != nil {
+		return err
+	}
+	if err := checkMigrationFile(InfraTemplateSQL, string(raw)); err != nil {
+		return fmt.Errorf("%s: %w", InfraTemplateSQL, err)
+	}
+	return nil
+}
+
+func checkMigrationLedger(file string, statement []sqlToken, procedure bool) error {
+	// Preserve the frozen baseline's status projection. A writable CTE
+	// must not acquire the same exception as a plain ledger read.
+	readOnly := !procedure && sqlIs(statement, 0, "create", "view", "runtime_schema_status") && len(sqlWrites(statement)) == 0
+	for i, tok := range statement {
+		if tok.is("\\") {
+			return fmt.Errorf("line %d: migration cannot use psql commands", tok.line)
+		}
+		if !readOnly && tok.name() && tok.value == "schema_migrations" {
+			return fmt.Errorf("line %d: migration ledger belongs to schema/migrate", tok.line)
+		}
+		if procedure && dynamicExecuteAt(statement, i) {
+			return fmt.Errorf("line %d: dynamic SQL in migration", tok.line)
+		}
+		if !tok.is("do") && !tok.is("create") {
+			continue
+		}
+		body, err := sqlProcedureBody(file, statement[i:])
+		if err != nil {
+			return err
+		}
+		if len(body) != 0 {
+			if err := checkMigrationLedger(file, body, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func sharedMigrationPaths(root string) ([]string, error) {
+	paths, err := migrationChain(root, ActiveSchemaPath+"/migrations")
+	if err != nil {
+		return nil, err
+	}
+	if paths[0] != ActiveBaselineSQL {
+		return nil, fmt.Errorf("shared migrations must start with %s", ActiveBaselineSQL)
+	}
+	if err := checkInfraTemplate(root); err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(filepath.Join(root, ActiveSchemaPath))
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == "migrations" || entry.Name() == "template" {
+			continue
+		}
+		dir := ActiveSchemaPath + "/" + entry.Name() + "/migrations"
+		if _, err := migrationChain(root, dir); err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	return paths, nil
+}
+
 func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory, error) {
 	reads := sqlReads
 	if service {
@@ -188,14 +358,13 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 	if frozen {
 		schemaPath, baselinePath = FrozenSchemaPath, FrozenBaselineSQL
 	}
-	source, err := os.ReadFile(filepath.Join(sourceRoot, filepath.FromSlash(baselinePath)))
-	if err != nil {
-		return SQLInventory{}, err
-	}
-	canonicalSQL := strings.ReplaceAll(string(source), "\r\n", "\n")
-	tokens, err := tokenizeSQL(canonicalSQL, 1)
-	if err != nil {
-		return SQLInventory{}, err
+	paths := []string{baselinePath}
+	if !frozen {
+		var err error
+		paths, err = sharedMigrationPaths(sourceRoot)
+		if err != nil {
+			return SQLInventory{}, err
+		}
 	}
 	tableOwners, err := sqlTableOwners()
 	if err != nil {
@@ -248,61 +417,79 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 	}
 	inventory := SQLInventory{
 		Version: 1, Baseline: sqlFreeze, SQLFile: baselinePath,
-		SQLSHA256:  fmt.Sprintf("%x", sha256.Sum256([]byte(canonicalSQL))),
 		TierPolicy: sqlTriggerTierDescriptions,
 		Counts:     SQLCounts{TriggerTier: map[string]int{"A": 0, "B": 0, "C": 0}},
 	}
 	var tables, views, functions, triggers, alterTables, indexes []sqlDefinition
-	for start := 0; start < len(tokens); {
-		end := sqlStatementEnd(tokens, start)
-		statement := tokens[start:end]
-		start = end + 1
-		if len(statement) == 0 {
-			continue
+	hash := sha256.New()
+	for _, path := range paths {
+		source, err := os.ReadFile(filepath.Join(sourceRoot, filepath.FromSlash(path)))
+		if err != nil {
+			return SQLInventory{}, err
 		}
-		nameIndex := 2
-		var destinations *[]sqlDefinition
-		switch {
-		case sqlIs(statement, 0, "create", "table"):
-			destinations = &tables
-			if sqlIs(statement, 2, "if", "not", "exists") {
-				nameIndex = 5
-			}
-		case sqlIs(statement, 0, "create", "view"):
-			destinations = &views
-		case sqlIs(statement, 0, "create", "or", "replace", "view"):
-			destinations, nameIndex = &views, 4
-		case sqlIs(statement, 0, "create", "function"):
-			destinations = &functions
-		case sqlIs(statement, 0, "create", "or", "replace", "function"):
-			destinations, nameIndex = &functions, 4
-		case sqlIs(statement, 0, "create", "trigger"):
-			destinations = &triggers
-		case sqlIs(statement, 0, "create", "constraint", "trigger"):
-			destinations, nameIndex = &triggers, 3
-		case sqlIs(statement, 0, "alter", "table"):
-			destinations = &alterTables
-			if sqlIs(statement, 2, "only") {
-				nameIndex = 3
-			}
-		case service && (sqlIs(statement, 0, "create", "index") || sqlIs(statement, 0, "create", "unique", "index")):
-			destinations = &indexes
-			for nameIndex < len(statement) && !sqlIs(statement, nameIndex, "on") {
-				nameIndex++
-			}
-			nameIndex++
-			if sqlIs(statement, nameIndex, "only") {
-				nameIndex++
-			}
+		canonicalSQL := strings.ReplaceAll(string(source), "\r\n", "\n")
+		// Preserve the published one-file digest. Frame each file with its
+		// name and byte count once the inventory covers multiple migrations.
+		if len(paths) > 1 {
+			fmt.Fprintf(hash, "%s:%d:", path, len(canonicalSQL))
 		}
-		if destinations != nil {
-			name, next := sqlNameAt(statement, nameIndex)
-			if name == "" {
-				return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlFileAt(baselinePath, statement[0].line))
+		io.WriteString(hash, canonicalSQL)
+		tokens, err := tokenizeSQL(canonicalSQL, 1)
+		if err != nil {
+			return SQLInventory{}, fmt.Errorf("%s: %w", path, err)
+		}
+		for start := 0; start < len(tokens); {
+			end := sqlStatementEnd(tokens, start)
+			statement := tokens[start:end]
+			start = end + 1
+			if len(statement) == 0 {
+				continue
 			}
-			*destinations = append(*destinations, sqlDefinition{name: SQLReadName(name), file: baselinePath, tokens: statement, start: next, service: service})
+			nameIndex := 2
+			var destinations *[]sqlDefinition
+			switch {
+			case sqlIs(statement, 0, "create", "table"):
+				destinations = &tables
+				if sqlIs(statement, 2, "if", "not", "exists") {
+					nameIndex = 5
+				}
+			case sqlIs(statement, 0, "create", "view"):
+				destinations = &views
+			case sqlIs(statement, 0, "create", "or", "replace", "view"):
+				destinations, nameIndex = &views, 4
+			case sqlIs(statement, 0, "create", "function"):
+				destinations = &functions
+			case sqlIs(statement, 0, "create", "or", "replace", "function"):
+				destinations, nameIndex = &functions, 4
+			case sqlIs(statement, 0, "create", "trigger"):
+				destinations = &triggers
+			case sqlIs(statement, 0, "create", "constraint", "trigger"):
+				destinations, nameIndex = &triggers, 3
+			case sqlIs(statement, 0, "alter", "table"):
+				destinations = &alterTables
+				if sqlIs(statement, 2, "only") {
+					nameIndex = 3
+				}
+			case service && (sqlIs(statement, 0, "create", "index") || sqlIs(statement, 0, "create", "unique", "index")):
+				destinations = &indexes
+				for nameIndex < len(statement) && !sqlIs(statement, nameIndex, "on") {
+					nameIndex++
+				}
+				nameIndex++
+				if sqlIs(statement, nameIndex, "only") {
+					nameIndex++
+				}
+			}
+			if destinations != nil {
+				name, next := sqlNameAt(statement, nameIndex)
+				if name == "" {
+					return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlFileAt(path, statement[0].line))
+				}
+				*destinations = append(*destinations, sqlDefinition{name: SQLReadName(name), file: path, tokens: statement, start: next, service: service})
+			}
 		}
 	}
+	inventory.SQLSHA256 = fmt.Sprintf("%x", hash.Sum(nil))
 	knownTables := make(map[string]bool)
 	for _, definition := range tables {
 		owner := tableOwners[definition.name]
@@ -431,17 +618,6 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		for _, target := range path.Tables {
 			if !knownTables[target] && target != inventory.Ledger.Name {
 				return SQLInventory{}, fmt.Errorf("%s: write path %s has no owner for %q", path.Source, path.Entry, target)
-			}
-		}
-	}
-	if !frozen {
-		files, err := os.ReadDir(filepath.Join(sourceRoot, filepath.Dir(ActiveBaselineSQL)))
-		if err != nil {
-			return SQLInventory{}, err
-		}
-		for _, file := range files {
-			if !file.IsDir() && filepath.Ext(file.Name()) == ".sql" && file.Name() != filepath.Base(ActiveBaselineSQL) {
-				return SQLInventory{}, fmt.Errorf("unexpected SQL migration %q: define the schema in %s", file.Name(), ActiveBaselineSQL)
 			}
 		}
 	}

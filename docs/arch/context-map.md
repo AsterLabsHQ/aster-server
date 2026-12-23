@@ -21,9 +21,9 @@
 
 | 通道 | 方向和边界 | 当前源码 |
 |---|---|---|
-| 同步命令编排 | `service` → `biz` 用例 → 各域仓储接口。编排明确租户、应用或成员权限、事务、锁和保存点。域拥有自己的写表，编排多个域在同一 PG 事务完成需要原子的动作。 | 导入 → 工作项创建 → 生成计划交付物。节点完成 → 评审/计划门禁 → 工作项节点台账。跨空间同步 → 双端验证 → 目标命令。 [导入](../../internal/data/importexport/worker.go#L728) · [节点](../../internal/data/workitem/record_node_runtime.go#L858) · [写回](../../internal/data/crossspace/worker.go#L275) |
-| 只读查询投影 | `service` → `biz/query` 读取接口 → `data/query` 实现。按主体和范围合并数据，排序前裁剪，保留稳定游标/投影修订。查询之间共享谓词，域的写事务保留当前数据验证。 | 项目列表、树形、全景、搜索及跨项目查询。 [列表](../../internal/data/query/workitem/query_sql.go) · [树形](../../internal/data/query/views/tree_sql.go) · [搜索](../../internal/data/query/search/records_sql.go) |
-| 异步领域事件 | 业务命令 → 审计/事务发件协议 → 通知、自动化、开放平台等各自消费者。事件可见范围与排序的调整单独验收。 | 项目事件用例写入审计及发件箱，并在同事务调用原生业务生产器。项目和空间 relay 由发件命令分配分区序号。补拉与自动化使用项目出箱位置。 [事务内事件编排](../../internal/data/projectevents/service.go#L40) · [发件与取号](../../internal/data/outbox/outbox.go) · [消费水位](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
+| 同步命令编排 | `service` → `biz` 用例 → 各域仓储接口。按[命令一致性表](command-consistency.md)和[写归属](table-ownership.yaml)核对租户、应用或成员权限、锁序、保存点与回滚范围。各域只写自己的表。需原子提交的跨域操作在同一 PG 事务中调用所属域命令，一并提交业务、审计与发件箱。 | 导入 → 工作项创建 → 生成计划交付物。节点完成 → 评审/计划门禁 → 工作项节点台账。跨空间同步 → 双端验证 → 目标命令。 [导入](../../internal/data/importexport/worker.go#L728) · [节点](../../internal/data/workitem/record_node_runtime.go#L858) · [写回](../../internal/data/crossspace/worker.go#L275) |
+| 只读查询投影 | `service` → `biz/query` 读取接口 → `data/query` 实现。先按主体、租户和授权范围裁剪，再排序、分页或聚合，保留稳定游标/投影修订。查询之间共享谓词，域的写事务保留当前数据验证。 | 项目列表、树形、全景、搜索及跨项目查询。 [列表](../../internal/data/query/workitem/query_sql.go) · [树形](../../internal/data/query/views/tree_sql.go) · [搜索](../../internal/data/query/search/records_sql.go) |
+| 异步领域事件 | 业务命令 → 审计/事务发件协议 → 通知、自动化、开放平台等各自消费者。按[事件契约](../../api/events.md)和[任务租约](background-jobs.md#租约和失败)核对顺序、幂等键、租约和失败恢复位置。事件可见范围与排序的调整单独验收。 | 项目事件用例写入审计及发件箱，并在同事务调用原生业务生产器。项目和空间 relay 由发件命令分配分区序号。补拉与自动化使用项目出箱位置。 [事务内事件编排](../../internal/data/projectevents/service.go#L40) · [发件与取号](../../internal/data/outbox/outbox.go) · [消费水位](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
 
 [组装入口](../../cmd/server/wire.go) 选用各层提供的 `ProviderSet`。Wire 在[生成代码](../../cmd/server/wire_gen.go) 中将仓储实现注入业务用例和 HTTP 适配器。源代码依赖方向为 `server → service → biz` 和 `data → biz`。业务用例通过仓储接口调用数据实现。同层读取依赖登记为单向契约。业务跨域写需要通过域命令，由上层协同事务和事件，不通过直接 SQL 越过写归属。Tier C 的业务副作用由领域命令在同一事务执行，数据库继续维护登记的约束和 Tier A、Tier B 触发器。 [写归属登记](table-ownership.yaml)
 
@@ -31,9 +31,9 @@
 
 首个切片是 `planning` 域的**区域节假日维护**。冻结版仅涉及 `platform_holiday_calendars` 和 `platform_holiday_calendar_days` 两张写表。两条相关外键分别是日历维护者关联 `users` 的 `SET NULL` 和日历头到明细的 `CASCADE`。没有入站工作项或项目外键。对照切片 `tenant_planning_teams` 至少有自身到租户及四张表到团队的五条基线外键，影响成员、部门、空间、事件的关联。 [节假日 DDL](../../internal/data/schema/migrations/0001_baseline.sql#L6368) · [团队外键](../../internal/data/schema/migrations/0001_baseline.sql#L6105)
 
-该切片已有四个会员 HTTP 入口、一个受信 CLI 导入入口、迁移种子入口，以及租户工作日历的两个查询调用点。写路径通过头表 UPSERT 稳定 `(region, year)` 后替换日期行；保留平台管理员检查、CLI 独立权限入口、种子幂等性和未来排期重新计算时的读约束。已完成窄领域接口与 API/CLI/种子/查询调用迁移，并移除旧 Store 方法。验收覆盖节假日维护、排期预览及既有排期不会被自动重排的集成用例。 [HTTP](../../internal/service/planning/holiday_calendar.go#L259) · [CLI](../../cmd/internal/cli/holidays.go#L17) · [种子](../../internal/data/schema/migrate.go#L64) · [查询](../../internal/data/planning/work_calendar.go) · [写事务](../../internal/data/planning/holiday_calendar.go) · [排期回归](../../internal/server/holiday_calendar_integration_test.go#L326)
+该切片已有四个会员 HTTP 入口、一个受信 CLI 导入入口、迁移种子入口，以及租户工作日历的两个查询调用点。写路径通过头表 UPSERT 稳定 `(region, year)` 后替换日期行；保留平台管理员检查、CLI 独立权限入口、种子幂等性和未来排期重新计算时的读约束。已完成窄领域接口与 API/CLI/种子/查询调用迁移，并移除旧 Store 方法。验收覆盖节假日维护、排期预览及既有排期不会被自动重排的集成用例。 [HTTP](../../internal/service/planning/holiday_calendar.go#L259) · [CLI](../../cmd/internal/cli/holidays.go#L17) · [种子](../../internal/data/schema/migrate.go) · [查询](../../internal/data/planning/work_calendar.go) · [写事务](../../internal/data/planning/holiday_calendar.go) · [排期回归](../../internal/server/holiday_calendar_integration_test.go#L326)
 
-**首切片事务契约（M3）**。由启动和测试组装入口接入 `planning` 的专用种子操作，保持迁移 advisory 锁、迁移账本和内置种子在同一事务中。重复迁移跳过已存在的区域年份。租户日历的两个查询入口沿用调用方事务和快照。种子迁出时同步修改活跃维护写路径扫描和归属登记（[活跃写路径迁移登记](active-write-paths.yaml)），保留冻结清单的复现能力。验收包括空库首次迁移、重复迁移、种子失败回滚和既有排期不自动重排。 [迁移锁和事务](../../internal/data/schema/migrate.go#L34) · [种子实现](../../internal/data/planning/holiday_calendar.go#L36) · [写路径扫描](../../tools/archmap/sql_paths.go#L51)
+**首切片事务契约（M3）**。由启动和测试组装入口接入 `planning` 的专用种子操作，在迁移会话锁内将初建账本与内置种子放在同一事务中。重复迁移跳过已存在的区域年份。租户日历的两个查询入口沿用调用方事务和快照。种子迁出时同步修改活跃维护写路径扫描和归属登记（[活跃写路径迁移登记](active-write-paths.yaml)），保留冻结清单的复现能力。验收包括空库首次迁移、重复迁移、种子失败回滚和既有排期不自动重排。 [迁移锁和事务](../../internal/data/schema/migrate/executor.go) · [种子实现](../../internal/data/planning/holiday_calendar.go#L36) · [写路径扫描](../../tools/archmap/sql_paths.go#L51)
 
 ## Wave B · 核心域单一写入归属（M4）
 

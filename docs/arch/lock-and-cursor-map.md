@@ -30,7 +30,7 @@
 | Webhook 入队、出站和通知渠道 | 按订阅排他 `SKIP LOCKED` 领取出箱扫描范围；Webhook 投递按 `(outbox_position, id)` 锁定单条到期候选，并在锁内复核授权及期限，据此发放租约或终结失效记录。发出前复核租约、活动范围及客户载荷，完成时在锁内再次核对租约。批量归档可以独立运行。通知渠道持渠道配置及项目共享锁进行本地复核，发送和收尾凭租约区分。 [Webhook 入队](../../internal/data/openplatform/webhook_delivery_enqueue.go#L56) · [投递领取](../../internal/data/openplatform/webhook_delivery_worker.go#L142) · [通知渠道](../../internal/data/notification/notification_channel_delivery.go#L136) |
 | 文件上传、挂载和回收 | 建会话先锁项目配额行。字段替换沿用业务记录锁，再锁配额，按文件 ID 排序消费或注销。任务认领、续租和取消先锁会话，再由 jobs 操作租约。存储 I/O 在事务外进行，回收结算依次锁配额、会话和租约，校验修订和令牌后退还用量。软删除保留绑定。 [挂载](../../internal/data/workitem/attachments.go) · [配额](../../internal/data/files/bindings.go) · [回收](../../internal/data/files/worker.go) |
 | 搜索、视图和投影重建 | 搜索重建对项目与目录对象分批取排他锁，涉及视图受众时根据视图作用域按 ID 共享锁定所需组。事件投影单记录锁分区 offset，重建路径同时锁 inbox 和 counts 两张表，按本地入箱历史重新计算。 [索引重建](../../internal/data/search/reindex.go#L142) · [视图受众](../../internal/data/views/project_view_commands.go#L434) · [投影重建](../../internal/data/outbox/projection_rebuild.go#L17) |
-| 初建和演示数据种子 | 迁移与 `SeedDemo` 使用各自固定事务 advisory lock。迁移事务加载基线和必要节假日数据。演示与基准造数属于受控入口，触发器与外键带来的后续写入应计入实际写集合。 [迁移和种子](../../internal/data/schema/migrate.go#L34) |
+| 初建和演示数据种子 | 迁移在[专属连接](../../internal/data/schema/migrate/executor.go)上持有会话锁 `49464612282`，运行账号授权使用同键事务锁。`SeedDemo` 使用独立事务锁。初建事务加载基线和必要节假日数据。演示与基准造数属于受控入口，触发器与外键带来的后续写入应计入实际写集合。 [迁移和种子](../../internal/data/schema/migrate.go) |
 
 ### 排期与区域假日的提交顺序
 

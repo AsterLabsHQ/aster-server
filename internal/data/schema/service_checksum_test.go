@@ -8,7 +8,7 @@ import (
 func TestEmbeddedRoleChecksums(t *testing.T) {
 	for _, service := range []string{"identity", "project", "workitem", "planning", "insights"} {
 		role := "aster_" + service + "_runtime"
-		if digest, err := serviceChecksum(serviceGrantsSQL, role); err != nil || len(digest) != 64 {
+		if digest, err := serviceChecksum(serviceGrantsSQL, role); err != nil || len(digest) != 64 || grantChecksum(embeddedGrants(role)) != digest {
 			t.Errorf("%s: %q, %v", role, digest, err)
 		}
 	}

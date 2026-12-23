@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/AsterLabsHQ/aster-server/tools/archmap"
 )
 
 // SQLMode governs executed SQL. Building a predicate fragment does not execute it.
@@ -37,6 +39,7 @@ type listedPackage struct {
 	Name         string
 	Dir          string
 	ImportPath   string
+	EmbedFiles   []string
 	Imports      []string
 	TestImports  []string
 	XTestImports []string
@@ -55,6 +58,9 @@ type packagePolicy struct {
 const (
 	retiredStorePath   = "internal/store"
 	testSupportPath    = "test/testworld"
+	sampleEntry        = "cmd/sample"
+	sampleFixture      = "test/svctemplate"
+	sampleLayer        = "sample_test"
 	productionImport   = "imports"
 	internalTestImport = "internal test imports"
 	externalTestImport = "external test imports"
@@ -177,6 +183,7 @@ var internalTestPeers = map[string][]string{
 	"internal/data/query/search":   {"internal/service/httperr"},
 	"internal/data/query/views":    {"internal/service/httperr"},
 	"internal/data/query/workitem": {"internal/service/httperr"},
+	"internal/data/schema":         {"internal/data/db", "internal/data/jobs", "internal/data/outbox"},
 	"internal/data/workitem":       {"internal/service/httperr"},
 	"internal/service/definition":  {"internal/service/httperr"},
 	"internal/service/workitem":    {"internal/data/workitem"},
@@ -210,6 +217,13 @@ func CheckArchitecture(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
+	b, err := readServiceBoundaries(root)
+	if err != nil {
+		return err
+	}
+	if err := b.checkSchemaDirectories(root, module, packages); err != nil {
+		return err
+	}
 	return CheckWrites(ctx, root, managed)
 }
 
@@ -217,12 +231,21 @@ func listPackages(ctx context.Context, root string) (string, []listedPackage, er
 	return listPackagesFor(ctx, root, nil)
 }
 
-func listPackagesFor(ctx context.Context, root string, target []string) (string, []listedPackage, error) {
+// With explicit entries, limit the inventory to their production dependency
+// union in the main module. The architecture checks still scan the full tree.
+func listPackagesFor(ctx context.Context, root string, target []string, entries ...string) (string, []listedPackage, error) {
 	if err := rejectNestedGoModules(root); err != nil {
 		return "", nil, err
 	}
-	fields := "Name,Dir,ImportPath,Imports,TestImports,XTestImports,Module"
-	command := exec.CommandContext(ctx, "go", "list", "-mod=readonly", "-json="+fields, "./...")
+	fields := "Name,Dir,ImportPath,EmbedFiles,Imports,TestImports,XTestImports,Module"
+	args := []string{"list", "-mod=readonly", "-json=" + fields}
+	if len(entries) == 0 {
+		args = append(args, "./...")
+	} else {
+		args = append(args, "-deps")
+		args = append(args, entries...)
+	}
+	command := exec.CommandContext(ctx, "go", args...)
 	command.Dir = root
 	command.Env = append(append(os.Environ(), "GOWORK=off", "GOFLAGS="), target...)
 	output, err := command.Output()
@@ -245,6 +268,9 @@ func listPackagesFor(ctx context.Context, root string, target []string) (string,
 		}
 		if err != nil {
 			return "", nil, fmt.Errorf("decode go list output: %w", err)
+		}
+		if len(entries) > 0 && (pkg.Module == nil || !pkg.Module.Main) {
+			continue // -deps also lists the standard library and downloaded modules.
 		}
 		if pkg.Module == nil || !pkg.Module.Main || pkg.Module.Path == "" {
 			return "", nil, fmt.Errorf("go list returned package outside the main module: %s", pkg.ImportPath)
@@ -289,6 +315,10 @@ func rejectNestedGoModules(root string) error {
 
 func classifyPackage(path string) (packagePolicy, bool) {
 	switch path {
+	case sampleEntry:
+		return packagePolicy{layer: sampleLayer}, true
+	case "internal/data/schema/sample":
+		return packagePolicy{layer: sampleLayer, sql: SQLForbidden}, true
 	case "cmd/business-gateway", "cmd/openapi-gateway":
 		return packagePolicy{layer: "gateway"}, true
 	case "internal/infra/discovery":
@@ -313,6 +343,9 @@ func classifyPackage(path string) (packagePolicy, bool) {
 	if packageBelow(path, testSupportPath) {
 		return packagePolicy{layer: "test", sql: SQLUnmanaged}, true
 	}
+	if packageBelow(path, sampleFixture) {
+		return packagePolicy{layer: sampleLayer, sql: SQLUnmanaged}, true
+	}
 	for _, name := range []string{"api", "pkg", "internal/biz", "internal/service", "internal/server", "internal/conf"} {
 		if packageBelow(path, name) {
 			return packagePolicy{layer: strings.TrimPrefix(name, "internal/")}, true
@@ -323,7 +356,18 @@ func classifyPackage(path string) (packagePolicy, bool) {
 		name, _, _ := strings.Cut(sub, "/")
 		policy := packagePolicy{layer: "data"}
 		switch name {
-		case "db", "files", "filestore", "jobs", "media", "schema":
+		case "schema":
+			// Service packages only embed assets. The shared schema and
+			// executor are the only schema packages allowed to execute SQL.
+			if strings.Count(sub, "/") > 1 {
+				return packagePolicy{}, false
+			}
+			if sub == "schema" || sub == "schema/migrate" {
+				policy.sql, policy.owner = SQLOwned, "platform"
+			} else {
+				policy.sql = SQLForbidden
+			}
+		case "db", "files", "filestore", "jobs", "media":
 			policy.sql, policy.owner = SQLOwned, "platform"
 		case "query", "authzread":
 			policy.sql = SQLReadOnly
@@ -402,8 +446,18 @@ func checkPackageDependencies(module string, packages []listedPackage) ([]Manage
 				violations = append(violations, fmt.Sprintf("%s (%s) -> %s: %s", source, edge.kind, target, reason))
 			}
 		}
-		if path := retiredStorePathFrom(source, modulePrefix, byPath); len(path) > 2 {
+		if path := dependencyPathFrom(source, modulePrefix, byPath, func(target string) bool {
+			return packageBelow(target, retiredStorePath)
+		}); len(path) > 2 {
 			violations = append(violations, "transitive legacy Store dependency: "+strings.Join(path, " -> "))
+		}
+		if owner, scoped := migrationConsumer(source, policy); scoped {
+			if path := dependencyPathFrom(source, modulePrefix, byPath, func(target string) bool {
+				service, asset := migrationAsset(target)
+				return asset && service != owner
+			}); len(path) > 2 {
+				violations = append(violations, "transitive cross-service migration dependency: "+strings.Join(path, " -> "))
+			}
 		}
 	}
 
@@ -440,8 +494,35 @@ func forbiddenExternal(layer, target string) bool {
 	return layer == "biz" && (packageBelow(target, "net/http") || packageBelow(target, "github.com/go-kratos/kratos") || packageBelow(target, "google.golang.org/grpc"))
 }
 
+func migrationAsset(path string) (string, bool) {
+	name, ok := strings.CutPrefix(path, archmap.ActiveSchemaPath+"/")
+	return name, ok && name != "migrate"
+}
+
+func migrationConsumer(path string, policy packagePolicy) (string, bool) {
+	switch policy.layer {
+	case "backend":
+		return strings.TrimPrefix(path, "cmd/"), true
+	case sampleLayer:
+		return "sample", true
+	case "main", "cli":
+		return "", true // The shared entry has no private migration assets.
+	}
+	return strings.CutPrefix(path, assemblyPrefix)
+}
+
 func dependencyViolation(source, target, kind string, origin, destination packagePolicy) string {
-	if (source == target && kind == externalTestImport) || kind != productionImport && destination.layer == "test" {
+	if service, asset := migrationAsset(target); asset {
+		if owner, scoped := migrationConsumer(source, origin); scoped {
+			if owner != service {
+				return "cross-service migration dependency"
+			}
+			if strings.HasPrefix(source, assemblyPrefix) && destination.layer == "data" {
+				return "" // A private assembly may load its own migration assets.
+			}
+		}
+	}
+	if kind != productionImport && (destination.layer == "test" || destination.layer == sampleLayer || source == target && kind == externalTestImport) {
 		return ""
 	}
 	if kind != productionImport {
@@ -473,6 +554,9 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 				return ""
 			}
 			if origin.layer == "data" {
+				if to == "schema/migrate" && (from == "schema" || strings.HasPrefix(from, "schema/")) {
+					return ""
+				}
 				if slices.Contains(dataPeers[from], to) {
 					return ""
 				}
@@ -507,6 +591,8 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 	// dispatches benchmarks. Application packages cannot import either command.
 	var allowed []string
 	switch origin.layer {
+	case sampleLayer:
+		allowed = []string{sampleLayer, "discovery", "process", "conf", "biz", "data", "server", "service", "pkg", "api"}
 	case "discovery":
 		allowed = []string{"conf"}
 	case "backend":
@@ -529,6 +615,10 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 	case "server":
 		allowed = []string{"service", "biz", "api", "conf", "pkg", "discovery"}
 	case "tool":
+		// The migration gate and executor share the directive parser.
+		if source == "tools/archmap" && target == "internal/data/schema/migrate" {
+			return ""
+		}
 		if source == "cmd/contractpack" && (target == "internal/biz/authz" || target == "internal/biz/event") {
 			return ""
 		}
@@ -549,7 +639,7 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 
 // A root's tests may introduce an import; dependencies' tests are not linked
 // into the root and therefore cannot extend a transitive import path.
-func retiredStorePathFrom(source, modulePrefix string, packages map[string]listedPackage) []string {
+func dependencyPathFrom(source, modulePrefix string, packages map[string]listedPackage, matches func(string) bool) []string {
 	queue := [][]string{{source}}
 	seen := map[string]bool{source: true}
 	for index := 0; index < len(queue); index++ {
@@ -565,7 +655,7 @@ func retiredStorePathFrom(source, modulePrefix string, packages map[string]liste
 				continue
 			}
 			next := append(slices.Clone(path), target)
-			if packageBelow(target, retiredStorePath) {
+			if matches(target) {
 				return next
 			}
 			seen[target] = true

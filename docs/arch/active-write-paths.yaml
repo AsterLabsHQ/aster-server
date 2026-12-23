@@ -14,8 +14,9 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
-  runtime_status_sha256: 3e2fd50839f887ba434f980243d5367cc124653a5a4203cbdf8ce9d186353107
-  sql_sha256: f44273ef255ec9ae2519d64a2f817d42d36b14689dc618f1195fb148c12431ef
+  runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
+  desired_sha256: 783bb9c1e9d462e3851c979286a9d682833c0daf7d5bb248e88d51e394d666e5
+  sql_sha256: f9f6473fe651eebeb57561a562aac871ad36b3e395a86681676e5fe82a98f9d9
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -57,6 +58,8 @@ active_schema:
       on_delete: no action
       on_update: no action
   added_tables:
+    - name: runtime_active_grants
+      owner: platform
     - name: file_quotas
       owner: platform
     - name: file_uploads

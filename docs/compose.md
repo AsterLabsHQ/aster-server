@@ -52,9 +52,11 @@ curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
 
 ## 数据库账号与回滚
 
-五个领域服务共用 PostgreSQL 的 `ones` 数据库和 `public` schema。每个服务只读挂载自己的 `<服务名>_db` 卷，从 `/secrets/db/env` 读取 `ONES_DATABASE_URL`，账号为 `aster_<服务名>_runtime`。网关不挂载数据库凭据。独立的 `ones` 工作进程和单体模式 `ones serve` 继续使用 `database` 卷中的全量运行账号 `aster_runtime`。
+五个领域服务共用 PostgreSQL 的 `ones` 数据库和 `public` schema。每个服务只读挂载自己的 `<服务名>_db` 卷，从 `/secrets/db/env` 读取 `ONES_DATABASE_URL`，账号为 `aster_<服务名>_runtime`。网关不挂载数据库凭据。独立的 `ones` 工作进程和单体模式 `ones serve` 继续使用 `database` 卷中的共享运行账号 `aster_runtime`（新增对象默认无权）。
 
 首次启动时，`credentials` 在 `state` 卷中为五个账号分别生成并保存随机口令，后续启动复用。`migrate` 安装[按服务生成的授权清单](arch/architecture-guard.md)，`provision` 创建缺少的账号并逐个重新授权。在基线相同的数据库上更新授权时，重新构建并运行这两个任务即可。已创建的账号不会自动更改口令。
+
+保卷升级前先部署兼容读端。账本从 #111 单行基线升级后仅允许向前修正。授权按角色分别提交，失败可重跑。若并发索引留下 `applying` 行，按[迁移恢复说明](arch/architecture-guard.md#非事务索引与恢复)核实并处理，再继续发布。
 
 如果需要临时回滚到单账号，先确认 `provision` 已正常退出。在本地保存以下内容为 `single-role.yaml`，只覆盖这五个进程的数据库挂载。
 

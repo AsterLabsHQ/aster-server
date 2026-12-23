@@ -15,7 +15,47 @@ func checkJobFixture(t *testing.T, root, module string, listed []listedPackage, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return checkServiceJobs(root, module, loaded, jobs)
+	return checkServiceJobs(root, module, loaded, jobs, nil)
+}
+
+func TestSampleJobsAreCheckedSeparately(t *testing.T) {
+	const module = "example.com/fixture"
+	root := t.TempDir()
+	writePackageFixture(t, root, "go.mod", "module "+module+"\n\ngo 1.26\n")
+	writePackageFixture(t, root, "pkg/jobrunner/runner.go", "package jobrunner\ntype Queue struct { Name string }")
+	writePackageFixture(t, root, serviceRegistryPath, "version: 1\njobs: {cleanup: project}\n")
+	writePackageFixture(t, root, sampleManifestPath, "version: 1\nentry: cmd/sample\njobs: {sample_noop: sample}\n")
+	b, err := readServiceBoundaries(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const source = `package main
+import "example.com/fixture/pkg/jobrunner"
+func main() { _ = jobrunner.Queue{Name: "QUEUE"} }
+`
+	for _, tc := range []struct{ name, production, sample, want string }{
+		{"separate", "cleanup", "sample_noop", ""},
+		{"test job in production", "sample_noop", "sample_noop", `unregistered jobrunner job "sample_noop"`},
+		{"production job in sample", "cleanup", "cleanup", sampleManifestPath},
+		{"stale sample registration", "cleanup", "", `unknown job or lease queue "sample_noop"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writePackageFixture(t, root, "cmd/project/main.go", strings.ReplaceAll(source, "QUEUE", tc.production))
+			writePackageFixture(t, root, "cmd/sample/main.go", strings.ReplaceAll(source, "QUEUE", tc.sample))
+			_, listed, err := listPackages(t.Context(), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := loadProduction(t.Context(), root, listed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = checkServiceJobs(root, module, loaded, b.Jobs, b.sample.Jobs)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
 }
 
 func TestServiceJobs(t *testing.T) {
