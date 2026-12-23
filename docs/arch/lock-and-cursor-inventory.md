@@ -184,7 +184,7 @@
 | [internal/data/planning/record_plan_baselines.go:191](../../internal/data/planning/record_plan_baselines.go#L191) | `createRecordPlanBaselineInTx` | `FOR UPDATE` |
 | [internal/data/planning/record_plan_baselines.go:609](../../internal/data/planning/record_plan_baselines.go#L609) | `UpdateRecordPlanBaseline` | `FOR UPDATE` |
 | [internal/data/planning/record_plan_draft_dependencies.go:200](../../internal/data/planning/record_plan_draft_dependencies.go#L200) | `requireAcyclicDraftDependencies` | `pg_advisory_xact_lock(20261126, hashtext($1))` |
-| [internal/data/planning/record_plan_schedule_locks.go:83](../../internal/data/planning/record_plan_schedule_locks.go#L83) | `lockScheduleRecordClosure` | `FOR NO KEY UPDATE OF r` |
+| [internal/data/planning/record_plan_schedule_locks.go:83](../../internal/data/planning/record_plan_schedule_locks.go#L83) | `lockScheduleRecords` | `FOR NO KEY UPDATE OF r` |
 | [internal/data/planning/record_plan_schedule_snapshot.go:196](../../internal/data/planning/record_plan_schedule_snapshot.go#L196) | `lockCrossProjectWriteProjects` | `FOR UPDATE OF p` |
 | [internal/data/planning/record_plan_schedule_undo.go:224](../../internal/data/planning/record_plan_schedule_undo.go#L224) | `loadRecordPlanScheduleApplication` | `FOR UPDATE` |
 | [internal/data/planning/service.go:280](../../internal/data/planning/service.go#L280) | `lockTenantDirectoryTx` | `FOR NO KEY UPDATE` |
