@@ -898,6 +898,13 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	if err := access.checkFieldWrites(ctx, before, input.Values); err != nil {
 		return workitembiz.Record{}, err
 	}
+	if input.batch && dryRun && input.workItemRevision != "" {
+		// A stale item is rejected as a whole, before its values are compared
+		// with values that the caller has not seen.
+		if err := access.requireWorkItemRevision(ctx, before.ID, input.workItemRevision); err != nil {
+			return workitembiz.Record{}, err
+		}
+	}
 	result := before
 	var businessLineSpaceID, nextLineKey string
 	businessLineChanged := input.BusinessLineID != nil && *input.BusinessLineID != before.BusinessLineID
@@ -1013,11 +1020,8 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	} else if input.TransitionValues != nil {
 		return workitembiz.Record{}, invalid("unexpected_transition_values", "提交流转表单时须变更工作项状态")
 	}
-	values, historicalSubmission, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
-		access.memberID(), before, input, form, input.removedDeliverableLinks, access.projectDefinitions)
-	if err != nil {
-		return workitembiz.Record{}, err
-	}
+	// These conditions do not depend on the form, so they come before its values.
+	// Otherwise a member fills in a form for a transition that cannot succeed.
 	if statusChanged {
 		collectCause := crossSpaceStatus != nil
 		if enteredRecordDone(before, result) && s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPlanDeliverablesCompleted != nil {
@@ -1040,6 +1044,11 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 		archivedAt := recordArchiveTime()
 		result.ArchivedAt = &archivedAt
+	}
+	values, historicalSubmission, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
+		access.memberID(), before, input, form, input.removedDeliverableLinks, access.projectDefinitions)
+	if err != nil {
+		return workitembiz.Record{}, err
 	}
 	result.Values = values
 	assigneesChanged := !slices.Equal(before.AssigneeIDs, result.AssigneeIDs)

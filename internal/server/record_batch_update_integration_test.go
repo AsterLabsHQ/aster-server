@@ -263,7 +263,8 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 			{ID: "level", Key: "level", Name: "级别", Kind: "select", Options: []configmodel.Option{{ID: "high", Label: "高"}, {ID: "low", Label: "低"}}},
 			{ID: "reviewer", Key: "reviewer", Name: "评审人", Kind: "member"}, {ID: "guarded", Key: "guarded", Name: "受控", Kind: "text"}},
 		Types: []configmodel.ProjectWorkItemType{{ID: "story", Key: "story", Name: "需求", FieldBindings: []configmodel.ProjectFieldBinding{
-			{FieldID: "notes"}, {FieldID: "points"}, {FieldID: "level"}, {FieldID: "reviewer"}, {FieldID: "guarded", WriteGroupIDs: []string{group.ID}}}}},
+			{FieldID: "notes"}, {FieldID: "points"}, {FieldID: "level"}, {FieldID: "reviewer"}, {FieldID: "guarded", WriteGroupIDs: []string{group.ID}}}},
+			{ID: "sealed", Key: "sealed", Name: "已封存", ActionPolicy: &configmodel.WorkItemActionPolicy{BatchUpdate: &configmodel.WorkItemActionRule{Creator: true}}}},
 	})
 	project, err := createAPITestProjectFromTemplate(t, ctx, world, owner, configmodel.CreateProjectInput{Name: "表格粘贴验收项目", SpaceID: space.ID}, release)
 	must(t, err)
@@ -303,10 +304,16 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 	if a, b := preview(kept), preview(emptied); !a.CanApply || !b.CanApply || a.PreviewHash == b.PreviewHash {
 		t.Fatalf("clearing the assignees hashed like keeping them: %+v %+v", a, b)
 	}
+	crowded := row(1)
+	crowded.Values = make(map[string]json.RawMessage)
+	for i := range 81 {
+		crowded.Values[fmt.Sprintf("unknown-%d", i)] = json.RawMessage(`1`)
+	}
 	for name, input := range map[string]workitemfixture.RecordBatchUpdateInput{
 		"a row without changes":  {Items: []workitemmodel.RecordBatchUpdateItem{kept, row(1)}},
 		"shared and row changes": {Items: []workitemmodel.RecordBatchUpdateItem{kept}, Schedule: &workitemfixture.Schedule{}},
 		"too many rows":          {Items: make([]workitemmodel.RecordBatchUpdateItem, rowCount+1)},
+		"too many cells":         {Items: []workitemmodel.RecordBatchUpdateItem{crowded}},
 	} {
 		input.ExpectedConfigRevision = config.Revision
 		if _, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, input); err == nil {
@@ -337,8 +344,18 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 	}
 	stale := kept
 	stale.Revision = workitemmodel.WorkItemRevision(strings.Repeat("0", 64))
-	if result := preview(stale); result.CanApply || result.Items[0].Code != "stale_revision" || result.Items[0].FieldErrors != nil {
-		t.Fatalf("a stale row must be rejected as a whole: %+v", result)
+	staleCell, staleSchedule := stale, stale
+	staleCell.Values, staleSchedule.Schedule = map[string]json.RawMessage{"points": json.RawMessage(`"3"`)}, tooEarly.Schedule
+	for _, item := range []workitemmodel.RecordBatchUpdateItem{stale, staleCell, staleSchedule} {
+		if result := preview(item); result.CanApply || result.Items[0].Code != "stale_revision" || result.Items[0].FieldErrors != nil {
+			t.Fatalf("a stale row must be rejected as a whole: %+v", result)
+		}
+	}
+	sealed, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "sealed", Title: "不可批量修改"}, "")
+	must(t, err)
+	if result := preview(workitemmodel.RecordBatchUpdateItem{ID: sealed.ID, Revision: currentWorkItemRevision(t, world, editor, project.ID, sealed.ID),
+		Values: map[string]json.RawMessage{"missing": json.RawMessage(`1`)}, Schedule: tooEarly.Schedule}); result.Items[0].Code != "record_action_forbidden" || result.Items[0].FieldErrors != nil {
+		t.Fatalf("invalid input explained the cells of a row that the caller may not change: %+v", result)
 	}
 
 	input := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, IdempotencyKey: "paste"}
@@ -392,11 +409,20 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 	if written != rowCount {
 		t.Fatalf("%d rows hold their own values, want %d", written, rowCount)
 	}
-	var sealed int
+	var published int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2) AND event_type='work_item.updated'
-		AND customer_payload IS NOT NULL AND customer_payload=project_customer_event(tenant_id,project_id,event_type,customer_payload)`,
-		owner.TenantID, project.ID).Scan(&sealed))
-	if sealed != rowCount {
-		t.Fatalf("%d customer events match the general projection, want %d", sealed, rowCount)
+		AND customer_payload#>'{data,fieldIds}'=payload#>'{data,fieldIds}'`, owner.TenantID, project.ID).Scan(&published))
+	if published != rowCount {
+		t.Fatalf("%d customer events name the changed fields, want %d", published, rowCount)
+	}
+	// The outbox skips the general projection for these types, so both must agree.
+	var agreeing int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE project_customer_event($1,$2,kind,body)=project_customer_work_item_event($1,$2,kind,body))
+		FROM (SELECT payload FROM event_outbox WHERE (tenant_id,project_id)=($1,$2) AND event_type='work_item.updated' LIMIT 1) source
+		CROSS JOIN unnest(ARRAY['work_item.created','work_item.updated','work_item.status_changed','work_item.assignees_changed',
+			'work_item.roles_changed','work_item.business_line_changed']) AS types(kind)
+		CROSS JOIN LATERAL (SELECT jsonb_set(payload,'{type}',to_jsonb(kind)) AS body) event`, owner.TenantID, project.ID).Scan(&agreeing))
+	if agreeing != 6 {
+		t.Fatalf("%d of 6 event types match the general projection", agreeing)
 	}
 }

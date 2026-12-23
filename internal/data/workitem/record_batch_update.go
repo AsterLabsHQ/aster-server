@@ -131,6 +131,12 @@ func prepareRecordBatchUpdate(actor workitembiz.Actor, projectID string, input w
 		if row.Changed() == shared.Changed() {
 			return recordBatchUpdatePlan{}, invalid("invalid_record_batch_update", "请为全部工作项提交相同的变更，或为每条工作项分别提交至少一项变更")
 		}
+		if err := checkRecordBatchFieldIDs(row.Values); err != nil {
+			return recordBatchUpdatePlan{}, err
+		}
+	}
+	if err := checkRecordBatchFieldIDs(shared.Values); err != nil {
+		return recordBatchUpdatePlan{}, err
 	}
 	entries := make([]recordBatchUpdateEntry, 0, len(rows))
 	// The two explicit presence cases distinguish clearing from omission in the hash.
@@ -177,15 +183,21 @@ func prepareRecordBatchUpdate(actor workitembiz.Actor, projectID string, input w
 		operation: recordBatchUpdateOperation, digest: sha256.Sum256(raw)}, nil
 }
 
-func normalizeRecordBatchChanges(actor workitembiz.Actor, configRevision int64, changes workitembiz.RecordBatchUpdateItem) (recordUpdate, error) {
-	if len(changes.Values) > 80 {
-		return recordUpdate{}, invalid("invalid_record_batch_update", "每条工作项最多修改 80 个自定义字段")
+// checkRecordBatchFieldIDs rejects the whole request, because these mistakes come
+// from the client and not from a cell.
+func checkRecordBatchFieldIDs(values map[string]json.RawMessage) error {
+	if len(values) > 80 {
+		return invalid("invalid_record_batch_update", "每条工作项最多修改 80 个自定义字段")
 	}
-	for id := range changes.Values {
+	for id := range values {
 		if !workitembiz.ConfigIdentifier.MatchString(id) {
-			return recordUpdate{}, invalid("invalid_fields", "字段标识无效")
+			return invalid("invalid_fields", "字段标识无效")
 		}
 	}
+	return nil
+}
+
+func normalizeRecordBatchChanges(actor workitembiz.Actor, configRevision int64, changes workitembiz.RecordBatchUpdateItem) (recordUpdate, error) {
 	if len(changes.Values) == 0 {
 		changes.Values = nil
 	}
@@ -277,7 +289,7 @@ func (s *Service) previewRecordBatchUpdate(ctx context.Context, actor workitembi
 // checkRecordBatchRow dry-runs one item against the state before the batch.
 func (s *Service) checkRecordBatchRow(ctx context.Context, access recordAccess, configRevision int64, row recordBatchUpdateEntry, attachmentClaims map[string]string) (workitembiz.Record, error) {
 	if row.rejected != nil {
-		if err := access.requireVisible(ctx, row.id); err != nil {
+		if err := access.requireBatchUpdate(ctx, row); err != nil {
 			return workitembiz.Record{}, err
 		}
 		return workitembiz.Record{}, row.rejected
@@ -285,6 +297,28 @@ func (s *Service) checkRecordBatchRow(ctx context.Context, access recordAccess, 
 	update := row.update
 	update.batchTransitionAttachmentClaims = attachmentClaims
 	return s.updateRecordInTransaction(ctx, access, configRevision, row.id, update, true)
+}
+
+// requireBatchUpdate checks what concerns the item as a whole. Without it, an item
+// with invalid input would explain its cells to a caller who may not change it.
+func (access recordAccess) requireBatchUpdate(ctx context.Context, row recordBatchUpdateEntry) error {
+	if err := access.requireVisible(ctx, row.id); err != nil {
+		return err
+	}
+	record, err := access.fullRecord(ctx, row.id)
+	if err != nil {
+		return err
+	}
+	action, err := access.loadRecordActionAccess(ctx, row.id)
+	if err != nil {
+		return err
+	}
+	for _, rule := range []*configmodel.WorkItemActionRule{action.policy.BatchUpdate, action.policy.Update} {
+		if err := action.require(ctx, access, record, rule, access.writing); err != nil {
+			return err
+		}
+	}
+	return access.requireWorkItemRevision(ctx, row.id, row.update.workItemRevision)
 }
 
 // recordBatchFieldErrors names the changes of a rejected item that fail on their
@@ -337,6 +371,10 @@ func (access recordAccess) recordBatchFieldErrors(ctx context.Context, configRev
 		return nil, err
 	}
 	fields := projectTypeFields(definition, kind)
+	// One query answers for all cells. The access keeps the policies that it read.
+	if _, err := access.fieldPoliciesFor(ctx, record.TypeID, mapKeys(row.changes.Values)); err != nil {
+		return nil, err
+	}
 	for _, id := range slices.Sorted(maps.Keys(row.changes.Values)) {
 		if err := report(id, "", access.checkRecordBatchField(ctx, record, fields, id, row.changes.Values[id])); err != nil {
 			return nil, err

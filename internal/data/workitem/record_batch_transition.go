@@ -171,10 +171,13 @@ func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recor
 			slices.ContainsFunc(item.Targets, func(target workitembiz.RecordTransitionTarget) bool { return target.Status == edge.To }) {
 			continue
 		}
-		target := workitembiz.RecordTransitionTarget{Status: edge.To, Allowed: true, WillArchive: statusArchivesOnEnter(record.Workflow, edge.To),
-			HasForm: slices.ContainsFunc(record.FlowTransitions, func(flow configmodel.RecordFlowTransition) bool {
-				return flow.From == edge.From && flow.To == edge.To && flow.Form != nil
-			})}
+		var form *configmodel.RecordTransitionForm
+		for _, flow := range record.FlowTransitions {
+			if flow.From == edge.From && flow.To == edge.To {
+				form = flow.Form
+			}
+		}
+		target := workitembiz.RecordTransitionTarget{Status: edge.To, WillArchive: statusArchivesOnEnter(record.Workflow, edge.To), HasForm: form != nil}
 		update, err := normalizeRecordUpdateInput(access.actor, workitemtx.UpdateRecordTxInput{
 			ExpectedConfigRevision: &configRevision, Revision: record.Revision, Status: &edge.To}, true)
 		if err == nil {
@@ -185,7 +188,18 @@ func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recor
 			return err
 		}
 		if target.Code == "transition_required_field" {
-			target.RequiresForm, target.Code, target.Message = true, "", ""
+			// The caller can go on only if they may fill in what is missing.
+			target.RequiresForm = true
+			missing := make(map[string]json.RawMessage)
+			for _, field := range form.Fields {
+				if field.Required && !recordFormHasRequiredValue(field, record.Values[field.ID]) {
+					missing[field.ID] = nil
+				}
+			}
+			target.Code, target.Message, err = rejectionReason(access.checkPinnedFieldWrites(ctx, record, form, missing))
+			if err != nil {
+				return err
+			}
 		}
 		target.Allowed = target.Code == ""
 		item.Targets = append(item.Targets, target)

@@ -57,6 +57,12 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		BatchUpdate: &configmodel.WorkItemActionRule{RoleIDs: []string{"developer"}},
 		Transition:  &configmodel.WorkItemActionRule{Assignees: true},
 	}
+	// The form of this transition needs a field that only its readers may fill in.
+	definition.Workflows[1].Statuses = append(definition.Workflows[1].Statuses, configmodel.WorkflowStatus{ID: "sealed", Name: "已封存", Category: "done"})
+	definition.Workflows[1].Transitions = append(definition.Workflows[1].Transitions,
+		configmodel.ProjectWorkflowTransition{From: "open", To: "sealed", FormID: "seal"})
+	definition.Forms = append(definition.Forms, configmodel.ProjectForm{ID: "seal", Key: "seal", Name: "封存表单", TypeID: "bug", Context: "transition",
+		Fields: []configmodel.ProjectFormField{{FieldID: privateField, Required: true}}})
 	definition.Workflows[1].Statuses[1].Name = "旧版已通过"
 	definition.Types = append(definition.Types, configmodel.ProjectWorkItemType{ID: "delivery", Key: "delivery", Name: "节点交付",
 		RoleIDs: []string{"qa"}, WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow"})
@@ -222,12 +228,13 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		return items
 	}
 	const unknown = "019232bc-0080-7000-8003-000000000001"
+	sealed := workitembiz.RecordTransitionTarget{Status: "sealed", HasForm: true, RequiresForm: true, Code: "field_write_forbidden"}
 	reachable := targets(editorServer, http.StatusOK, missingValue.ID, batchDenied.ID, transitionDenied.ID, roleDenied.ID, node.ID, old.ID, unknown)
 	for id, want := range map[string]workitembiz.RecordTransitionTargetItem{
-		missingValue.ID:     {Status: "open", BatchAllowed: true, Targets: []workitembiz.RecordTransitionTarget{{Status: target, Allowed: true, HasForm: true, RequiresForm: true}}},
-		batchDenied.ID:      {Status: "open", Targets: []workitembiz.RecordTransitionTarget{{Status: target, Allowed: true, HasForm: true, RequiresForm: true}}},
+		missingValue.ID:     {Status: "open", BatchAllowed: true, Targets: []workitembiz.RecordTransitionTarget{{Status: target, Allowed: true, HasForm: true, RequiresForm: true}, sealed}},
+		batchDenied.ID:      {Status: "open", Targets: []workitembiz.RecordTransitionTarget{{Status: target, Allowed: true, HasForm: true, RequiresForm: true}, sealed}},
 		transitionDenied.ID: {Status: "open", Code: "record_action_forbidden"},
-		roleDenied.ID:       {Status: "open", BatchAllowed: true, Targets: []workitembiz.RecordTransitionTarget{{Status: target, HasForm: true, Code: "transition_role_required"}}},
+		roleDenied.ID:       {Status: "open", BatchAllowed: true, Targets: []workitembiz.RecordTransitionTarget{{Status: target, HasForm: true, Code: "transition_role_required"}, sealed}},
 		node.ID:             {Status: "queued", Code: "record_uses_node_flow"},
 		unknown:             {Code: "record_not_found"},
 	} {
