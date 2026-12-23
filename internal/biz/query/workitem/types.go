@@ -132,6 +132,27 @@ type RecordGroupResult struct {
 	Groups         []RecordGroup           `json:"groups"`
 }
 
+// RecordSelectionInput selects a range of the records of a query.
+type RecordSelectionInput struct {
+	Query  *RecordQueryInput `json:"query,omitempty"`
+	Offset int               `json:"offset,omitempty"`
+	Limit  int               `json:"limit,omitempty"`
+}
+
+// RecordSelection holds the selected records in query order.
+type RecordSelection struct {
+	ConfigRevision int64                   `json:"configRevision"`
+	ViewRevision   ProjectViewReadRevision `json:"viewRevision,omitempty"`
+	Total          int64                   `json:"total"`
+	Items          []RecordSelectionItem   `json:"items"`
+}
+
+// RecordSelectionItem is what a batch command needs to know about a record.
+type RecordSelectionItem struct {
+	ID               string           `json:"id"`
+	WorkItemRevision WorkItemRevision `json:"revision"`
+}
+
 // RecordQueryInput specifies filters, saved view, sorting, field projection, and pagination
 // for single-project work-item list/query operations.
 type RecordQueryInput struct {

@@ -16295,6 +16295,36 @@ paths:
                 $ref: '#/components/schemas/RecordGroupResult'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records:select:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: selectRecords
+      tags:
+      - Records
+      summary: Select the IDs and revisions of the work items of a query
+      description: Fixes the result of a query for a batch command, for "select all" and for a range of rows that is
+        not loaded yet. Items that match later are not part of the selection. Remove unwanted items and send the rest
+        to a batch command in parts of at most 500; each part is applied completely or not at all, and an item that changed
+        after the selection is rejected as stale. When using a member session cookie, send its CSRF header.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordSelectionInput'
+      responses:
+        '200':
+          description: The selected items, read in one snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordSelection'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -43126,28 +43156,79 @@ components:
         - required:
           - assigneeId
           - unassigned
+    RecordSetQuery:
+      allOf:
+      - $ref: '#/components/schemas/RecordQueryInput'
+      - not:
+          anyOf:
+          - required:
+            - cursor
+          - required:
+            - limit
+          - required:
+            - fieldIds
+          - required:
+            - includeTotal
+          - required:
+            - offset
+          - required:
+            - positionOf
+      description: The conditions and the order of a record query, without its paging members.
+    RecordSelectionInput:
+      type: object
+      properties:
+        query:
+          $ref: '#/components/schemas/RecordSetQuery'
+        offset:
+          type: integer
+          description: The first position to select, counted from 0.
+          minimum: 0
+          maximum: 1000000
+          default: 0
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 5000
+          default: 5000
+      additionalProperties: false
+    RecordSelection:
+      type: object
+      required:
+      - configRevision
+      - total
+      - items
+      properties:
+        configRevision:
+          $ref: '#/components/schemas/Revision'
+        viewRevision:
+          $ref: '#/components/schemas/ProjectViewReadRevision'
+        total:
+          type: integer
+          description: The number of items that match the query, which can be more than were selected.
+          minimum: 0
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordSelectionItem'
+          description: The selected items in query order.
+          maxItems: 5000
+    RecordSelectionItem:
+      type: object
+      required:
+      - id
+      - revision
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkItemId'
+        revision:
+          $ref: '#/components/schemas/WorkItemRevision'
     RecordGroupInput:
       type: object
       required:
       - groupBy
       properties:
         query:
-          allOf:
-          - $ref: '#/components/schemas/RecordQueryInput'
-          - not:
-              anyOf:
-              - required:
-                - cursor
-              - required:
-                - limit
-              - required:
-                - fieldIds
-              - required:
-                - includeTotal
-              - required:
-                - offset
-              - required:
-                - positionOf
+          $ref: '#/components/schemas/RecordSetQuery'
           description: The items to group. Omit to group every active item. The sort has no effect.
         groupBy:
           $ref: '#/components/schemas/RecordGroupBy'
@@ -44416,10 +44497,28 @@ components:
           $ref: '#/components/schemas/RecordHistoryActor'
         data:
           type: object
-          description: Event-specific details, such as the previous and new status or the linked record IDs. Link history
-            includes events for a visible peer only when the caller can read the current relation selector. Review history
-            hides inaccessible deliverable and issue IDs. It omits all identifiers for a restricted node the caller cannot
-            access.
+          description: Event-specific details. The response has no names for the IDs in it. work_item.created has typeId,
+            ownerId (empty without a task owner, absent when the owner is hidden) and, when set, workflowId, businessLineId,
+            displayCode, origin (import) and importId. work_item.updated has titleChanged and fieldIds. work_item.status_changed
+            has the status IDs previousStatus and status. work_item.schedule_changed has previousSchedule and schedule,
+            each null or an object with startDate, dueDate and estimateMinutes. work_item.assignees_changed has previousAssigneeIds
+            and assigneeIds. work_item.roles_changed has roleIds, and work_item.role_appearance_changed has activatedRoleIds
+            and deactivatedRoleIds. work_item.business_line_changed has previousBusinessLineId and businessLineId, null
+            when unset. work_item.archived has archivedAt, work_item.restored previousArchivedAt, work_item.deleted deletedAt
+            and work_item.recovered previousDeletedAt. work_item.workflow_migrated has previousWorkflowId, workflowId,
+            previousStatus, status, previousProjectRevision and projectRevision. work_item.linked and work_item.unlinked
+            have relationId, sourceId and targetId. work_item.comment_created, comment_updated and comment_deleted have
+            recordId, commentId and commentRevision. work_item.plan_baseline_created and plan_baseline_deleted have baselineId.
+            The node events node_activated, node_confirmed, node_completed and node_returned have nodeId, attempt and
+            workflowId. node_confirmed adds completed and may add conclusionId and conclusionRevised, both only for the
+            voter and administrators, and conclusionBlocked. node_completed adds selectedSuccessorIds and may add confirmationOverridden,
+            completionTrigger (deliverables), conclusionId, conclusionOutcome (passed, failed or neutral) and conclusionSource
+            (single, rule, independent or override). node_returned adds targetNodeId and targetAttempt and may add delegated.
+            node_assignees_changed has nodeId and workflowId. review_element_added and review_element_trimmed have workflowId,
+            nodeId and deliverableId, and review_issue_raised has workflowId, nodeId and issueRecordId. Other event types,
+            such as work_item.comment_mentioned, may have no details. Link history includes events for a visible peer
+            only when the caller can read the current relation selector. Review history hides inaccessible deliverable
+            and issue IDs. It omits all identifiers for a restricted node the caller cannot access.
           additionalProperties: true
         changes:
           type: array

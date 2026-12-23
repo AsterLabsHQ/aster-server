@@ -19,6 +19,7 @@ import (
 type fakeReader struct {
 	queryFn  func(context.Context, workitemquery.Caller, string, workitemquery.RecordQueryInput) (workitemquery.RecordQueryPage, error)
 	groupFn  func(context.Context, workitemquery.Caller, string, workitemquery.RecordGroupInput) (workitemquery.RecordGroupResult, error)
+	selectFn func(context.Context, workitemquery.Caller, string, workitemquery.RecordSelectionInput) (workitemquery.RecordSelection, error)
 	crossFn  func(context.Context, workitemquery.Caller, workitemquery.CrossProjectRecordQueryInput) (workitemquery.CrossProjectRecordQueryPage, error)
 	exportFn func(context.Context, workitemquery.Caller, string, workitemquery.RecordExportInput) (workitemquery.RecordExportResult, error)
 }
@@ -35,6 +36,13 @@ func (f fakeReader) GroupRecords(ctx context.Context, caller workitemquery.Calle
 		return workitemquery.RecordGroupResult{}, nil
 	}
 	return f.groupFn(ctx, caller, projectID, input)
+}
+
+func (f fakeReader) SelectRecords(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordSelectionInput) (workitemquery.RecordSelection, error) {
+	if f.selectFn == nil {
+		return workitemquery.RecordSelection{}, nil
+	}
+	return f.selectFn(ctx, caller, projectID, input)
 }
 
 func (f fakeReader) QueryRecordsAcrossProjects(ctx context.Context, caller workitemquery.Caller, input workitemquery.CrossProjectRecordQueryInput) (workitemquery.CrossProjectRecordQueryPage, error) {
@@ -65,6 +73,7 @@ func newTestServer(t *testing.T, reader workitemquery.Reader, opts ...workitemqu
 		handler.ListRecordsRoute(),
 		handler.QueryRecordsRoute(),
 		handler.GroupRecordsRoute(),
+		handler.SelectRecordsRoute(),
 		handler.QueryRecordsAcrossProjectsRoute(),
 		handler.ExportRecordsRoute(),
 	} {
@@ -289,6 +298,42 @@ func TestGroupRecordsRoute(t *testing.T) {
 		`{"groupBy":{"property":"status"},"query":{"cursor":"x"}}`, `{"groupBy":{"property":"status"},"query":{"limit":5}}`,
 		`{"groupBy":{"property":"status"},"query":{"offset":0}}`, `{"groupBy":{"property":"status"},"query":{"positionOf":"item"}}`,
 		`{"groupBy":{"property":"status"},"query":{"includeTotal":true}}`, `{"groupBy":{"property":"status"},"query":{"fieldIds":[]}}`,
+	} {
+		if response := post("proj-1", body); response.Code != http.StatusBadRequest || calls != 0 {
+			t.Errorf("%s returned %d after %d calls", body, response.Code, calls)
+		}
+	}
+}
+
+func TestSelectRecordsRoute(t *testing.T) {
+	var last workitemquery.RecordSelectionInput
+	calls := 0
+	srv := newTestServer(t, fakeReader{selectFn: func(_ context.Context, _ workitemquery.Caller, projectID string, input workitemquery.RecordSelectionInput) (workitemquery.RecordSelection, error) {
+		calls++
+		last = input
+		if projectID == "empty" {
+			return workitemquery.RecordSelection{ConfigRevision: 1}, nil
+		}
+		return workitemquery.RecordSelection{ConfigRevision: 2, Total: 9, Items: []workitemquery.RecordSelectionItem{{ID: "one", WorkItemRevision: "r"}}}, nil
+	}})
+	post := func(project, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project+"/records:select", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		srv.ServeHTTP(response, request)
+		return response
+	}
+	response := post("proj-1", `{"query":{"typeIds":["bug"]},"offset":4,"limit":5000}`)
+	if want := `{"configRevision":2,"total":9,"items":[{"id":"one","revision":"r"}]}`; response.Code != http.StatusOK ||
+		strings.TrimSpace(response.Body.String()) != want || last.Offset != 4 || last.Limit != 5000 || last.Query == nil {
+		t.Fatalf("select returned %d %s for %+v", response.Code, response.Body, last)
+	}
+	if response = post("empty", `{}`); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"items":[]`) || last.Query != nil {
+		t.Fatalf("an empty selection returned %d %s", response.Code, response.Body)
+	}
+	calls = 0
+	for _, body := range []string{
+		`[]`, `{"limit":0}`, `{"limit":5001}`, `{"limit":null}`, `{"offset":-1}`, `{"offset":"1"}`, `{"query":null}`, `{"query":{"limit":5}}`, `{"query":{"cursor":"x"}}`, `{"ids":[]}`,
 	} {
 		if response := post("proj-1", body); response.Code != http.StatusBadRequest || calls != 0 {
 			t.Errorf("%s returned %d after %d calls", body, response.Code, calls)

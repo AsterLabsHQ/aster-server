@@ -132,6 +132,34 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		}
 	}
 
+	for name, test := range map[string]struct {
+		actor testworld.Actor
+		input workitemquery.RecordSelectionInput
+		want  string
+		total int64
+	}{
+		"everything":     {editor, workitemquery.RecordSelectionInput{}, "edcba", 5},
+		"a range":        {editor, workitemquery.RecordSelectionInput{Offset: 1, Limit: 2}, "dc", 5},
+		"behind the end": {admin, workitemquery.RecordSelectionInput{Offset: 9}, "", 6},
+		"formula":        {editor, workitemquery.RecordSelectionInput{Query: &workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive}, Limit: 2}, "dc", 3},
+		"nothing":        {editor, workitemquery.RecordSelectionInput{Query: &workitemquery.RecordQueryInput{Search: "zzz"}}, "", 0},
+	} {
+		selection, err := world.WorkItemQuery.SelectRecords(ctx, viewFixtureWorkItemCaller(t, test.actor), project.ID, test.input)
+		must(t, err)
+		var order strings.Builder
+		for _, item := range selection.Items {
+			order.WriteString(names[item.ID])
+			if want := currentWorkItemRevision(t, world, test.actor, project.ID, item.ID); string(item.WorkItemRevision) != string(want) {
+				t.Errorf("%s: the revision of %s is %s, want %s", name, names[item.ID], item.WorkItemRevision, want)
+			}
+		}
+		if order.String() != test.want || selection.Total != test.total {
+			t.Errorf("%s: selected %q of %d, want %q of %d", name, order.String(), selection.Total, test.want, test.total)
+		}
+	}
+	_, err = world.WorkItemQuery.SelectRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, workitemquery.RecordSelectionInput{Limit: 5001})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_query")
+
 	group := func(actor testworld.Actor, input workitemquery.RecordGroupInput) (string, error) {
 		result, err := world.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, input)
 		if err != nil {

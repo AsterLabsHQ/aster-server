@@ -643,6 +643,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		mountWorkItemQuery(workItemQueryHandler.ListRecordsRoute()),
 		mountWorkItemQuery(workItemQueryHandler.QueryRecordsRoute()),
 		mountWorkItemQuery(workItemQueryHandler.GroupRecordsRoute()),
+		mountWorkItemQuery(workItemQueryHandler.SelectRecordsRoute()),
 		mountViews(viewsHandler.QueryProjectViewTreeRoute()),
 		mountSchedule(scheduleHandler.QueryProjectViewScheduleRoute()),
 		mountWorkItemQuery(workItemQueryHandler.QueryRecordsAcrossProjectsRoute()),

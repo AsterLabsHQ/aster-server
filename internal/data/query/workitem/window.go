@@ -13,62 +13,81 @@ import (
 const (
 	maxRecordQueryOffset = 1_000_000
 	maxRecordGroups      = 1000
+	maxRecordSelection   = 5000
 )
+
+type recordWindow struct {
+	ids []string
+	// total is known without another count when a formula decides the result.
+	total *int64
+	// position is absent when the wanted record is not in the result.
+	position *int64
+}
 
 // windowPage reads the rows at fixed positions of the result, for a list that
 // scrolls to any row.
 func (plan projectRecordQuery) windowPage(ctx context.Context, input workitemquery.RecordQueryInput, configRevision int64) (workitemquery.RecordQueryPage, error) {
-	page := workitemquery.RecordQueryPage{Items: []workitemquery.RecordQueryItem{}, ConfigRevision: configRevision, ViewRevision: plan.viewRevision}
 	offset := 0
 	if input.Offset != nil {
 		offset = *input.Offset
 	}
-	var ids []string
-	switch {
-	case plan.formulaPlan != nil:
-		all, err := plan.formulaRecordIDs(ctx)
-		if err != nil {
-			return workitemquery.RecordQueryPage{}, err
-		}
-		if input.IncludeTotal {
-			total := int64(len(all))
-			page.Total = &total
-		}
-		if at := slices.Index(all, input.PositionOf); at >= 0 {
-			position := int64(at)
-			page.Position = &position
-		}
-		ids = all[min(offset, len(all)):min(offset+input.Limit, len(all))]
-	case !plan.spec.AlwaysFalse:
-		if len(plan.sortKeys) == 0 {
-			plan.sortKeys = plan.order.sortKeys()
-		}
-		matches, err := plan.queryMatches(ctx, &recordSortRange{offset: offset, limit: input.Limit})
-		if err != nil {
-			return workitemquery.RecordQueryPage{}, err
-		}
-		ranked, err := scanSortedRecords(matches, len(plan.sortKeys))
-		if err != nil {
-			return workitemquery.RecordQueryPage{}, err
-		}
-		for _, row := range ranked {
-			ids = append(ids, row.id)
-		}
-		if input.PositionOf != "" {
-			if page.Position, err = plan.recordPosition(ctx, input.PositionOf); err != nil {
-				return workitemquery.RecordQueryPage{}, err
-			}
-		}
-	}
-	rows, err := readFormulaQueryRows(ctx, plan.access, ids, recordQueryFields(input, plan.view), true)
+	window, err := plan.window(ctx, offset, input.Limit, input.PositionOf)
 	if err != nil {
 		return workitemquery.RecordQueryPage{}, err
+	}
+	rows, err := readFormulaQueryRows(ctx, plan.access, window.ids, recordQueryFields(input, plan.view), true)
+	if err != nil {
+		return workitemquery.RecordQueryPage{}, err
+	}
+	page := workitemquery.RecordQueryPage{Items: make([]workitemquery.RecordQueryItem, 0, len(rows)),
+		ConfigRevision: configRevision, ViewRevision: plan.viewRevision, Position: window.position}
+	if input.IncludeTotal {
+		page.Total = window.total
 	}
 	for _, row := range rows {
 		row.CanEdit = plan.access.canEdit
 		page.Items = append(page.Items, row.RecordQueryItem)
 	}
 	return page, nil
+}
+
+func (plan projectRecordQuery) window(ctx context.Context, offset, limit int, positionOf string) (recordWindow, error) {
+	var window recordWindow
+	if plan.formulaPlan != nil {
+		ids, err := plan.formulaRecordIDs(ctx)
+		if err != nil {
+			return recordWindow{}, err
+		}
+		total := int64(len(ids))
+		window.total = &total
+		if at := slices.Index(ids, positionOf); at >= 0 {
+			position := int64(at)
+			window.position = &position
+		}
+		window.ids = ids[min(offset, len(ids)):min(offset+limit, len(ids))]
+		return window, nil
+	}
+	if plan.spec.AlwaysFalse {
+		return window, nil
+	}
+	if len(plan.sortKeys) == 0 {
+		plan.sortKeys = plan.order.sortKeys()
+	}
+	matches, err := plan.queryMatches(ctx, &recordSortRange{offset: offset, limit: limit})
+	if err != nil {
+		return recordWindow{}, err
+	}
+	rows, err := scanSortedRecords(matches, len(plan.sortKeys))
+	if err != nil {
+		return recordWindow{}, err
+	}
+	for _, row := range rows {
+		window.ids = append(window.ids, row.id)
+	}
+	if positionOf != "" {
+		window.position, err = plan.recordPosition(ctx, positionOf)
+	}
+	return window, err
 }
 
 func (plan projectRecordQuery) recordPosition(ctx context.Context, recordID string) (*int64, error) {
@@ -103,29 +122,8 @@ func (order recordQueryOrder) sortKeys() []recordSortKey {
 
 // GroupRecords counts the records of each group of a query.
 func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordGroupInput) (workitemquery.RecordGroupResult, error) {
-	if s == nil || s.tx == nil {
-		return workitemquery.RecordGroupResult{}, platformdb.ErrNilDB
-	}
-	var query workitemquery.RecordQueryInput
-	if input.Query != nil {
-		query = *input.Query
-	}
-	if err := normalizeRecordQuery(&query); err != nil {
-		return workitemquery.RecordGroupResult{}, err
-	}
-	if query.Cursor != "" || query.Windowed() {
-		return workitemquery.RecordGroupResult{}, errs.Invalid("invalid_record_query", "分组查询不能指定分页位置")
-	}
 	var result workitemquery.RecordGroupResult
-	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
-		access, configRevision, err := authorizeProjectRead(ctx, tx, caller, projectID)
-		if err != nil {
-			return err
-		}
-		plan, err := prepareProjectRecordQuery(ctx, access, query, true, false)
-		if err != nil {
-			return err
-		}
+	err := s.readRecordSet(ctx, caller, projectID, input.Query, func(plan projectRecordQuery, configRevision int64) error {
 		result = workitemquery.RecordGroupResult{ConfigRevision: configRevision, ViewRevision: plan.viewRevision, Groups: []workitemquery.RecordGroup{}}
 		key, err := plan.groupKey(ctx, input.GroupBy)
 		if err != nil || plan.spec.AlwaysFalse {
@@ -145,6 +143,36 @@ func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller,
 		return workitemquery.RecordGroupResult{}, err
 	}
 	return result, nil
+}
+
+// readRecordSet plans a query without paging members in a read transaction.
+func (s *Service) readRecordSet(ctx context.Context, caller workitemquery.Caller, projectID string, query *workitemquery.RecordQueryInput,
+	read func(plan projectRecordQuery, configRevision int64) error,
+) error {
+	if s == nil || s.tx == nil {
+		return platformdb.ErrNilDB
+	}
+	var input workitemquery.RecordQueryInput
+	if query != nil {
+		input = *query
+	}
+	if err := normalizeRecordQuery(&input); err != nil {
+		return err
+	}
+	if input.Cursor != "" || input.Windowed() {
+		return errs.Invalid("invalid_record_query", "此查询不能指定分页位置")
+	}
+	return s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
+		access, configRevision, err := authorizeProjectRead(ctx, tx, caller, projectID)
+		if err != nil {
+			return err
+		}
+		plan, err := prepareProjectRecordQuery(ctx, access, input, true, false)
+		if err != nil {
+			return err
+		}
+		return read(plan, configRevision)
+	})
 }
 
 func (plan projectRecordQuery) groupKey(ctx context.Context, by workitemquery.RecordGroupBy) (recordSortKey, error) {
@@ -196,4 +224,44 @@ func (plan projectRecordQuery) countGroups(ctx context.Context, grouping recordS
 		return errs.Invalid("too_many_record_groups", "分组超过 1000 个，请缩小查询范围")
 	}
 	return err
+}
+
+// SelectRecords reads the identifiers and revisions of the records at a range
+// of positions, so that a batch command can act on rows that were not loaded.
+func (s *Service) SelectRecords(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordSelectionInput) (workitemquery.RecordSelection, error) {
+	if input.Limit == 0 {
+		input.Limit = maxRecordSelection
+	}
+	if input.Limit < 1 || input.Limit > maxRecordSelection || input.Offset < 0 || input.Offset > maxRecordQueryOffset {
+		return workitemquery.RecordSelection{}, errs.Invalid("invalid_record_query", "每次可从 0 至 1000000 的位置起选择 1 至 5000 条工作项")
+	}
+	var selection workitemquery.RecordSelection
+	err := s.readRecordSet(ctx, caller, projectID, input.Query, func(plan projectRecordQuery, configRevision int64) error {
+		selection = workitemquery.RecordSelection{ConfigRevision: configRevision, ViewRevision: plan.viewRevision, Items: []workitemquery.RecordSelectionItem{}}
+		window, err := plan.window(ctx, input.Offset, input.Limit, "")
+		if err != nil {
+			return err
+		}
+		if window.total != nil {
+			selection.Total = *window.total
+		} else if selection.Total, err = plan.countRecords(ctx); err != nil {
+			return err
+		}
+		revisions, err := plan.access.loadWorkItemRevisions(ctx, window.ids)
+		if err != nil {
+			return err
+		}
+		for _, id := range window.ids {
+			revision := revisions[id]
+			if revision == "" {
+				return invisibleRecord()
+			}
+			selection.Items = append(selection.Items, workitemquery.RecordSelectionItem{ID: id, WorkItemRevision: revision})
+		}
+		return nil
+	})
+	if err != nil {
+		return workitemquery.RecordSelection{}, err
+	}
+	return selection, nil
 }

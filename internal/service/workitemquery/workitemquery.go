@@ -107,6 +107,17 @@ func (h *Handler) GroupRecordsRoute() Route {
 	}
 }
 
+// SelectRecordsRoute returns the POST /open/v1/projects/{projectId}/records:select route.
+func (h *Handler) SelectRecordsRoute() Route {
+	return Route{
+		Entry: routeauth.HTTPEntry{
+			Binding:     routeauth.HTTP(workitempb.OperationBusinessRecordsAPISelectRecords),
+			Credentials: authz.MemberCredentials,
+		},
+		Handler: h.selectRecords,
+	}
+}
+
 // QueryRecordsAcrossProjectsRoute returns the POST /open/v1/records:query route.
 func (h *Handler) QueryRecordsAcrossProjectsRoute() Route {
 	return Route{
@@ -225,6 +236,58 @@ func (h *Handler) groupRecords(ctx kratoshttp.Context, caller workitemquery.Call
 	return ctx.JSON(http.StatusOK, result)
 }
 
+func (h *Handler) selectRecords(ctx kratoshttp.Context, caller workitemquery.Caller, requestID string) error {
+	var input workitemquery.RecordSelectionInput
+	if !h.readJSON(ctx, validateRecordSelectionJSON, &input) {
+		return nil
+	}
+	projectID := ctx.Vars().Get("projectId")
+	if !validIdentifier(projectID) {
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier", nil)
+	}
+	if h.reader == nil {
+		return h.handleError(ctx, requestID, errors.New("workitem query service not configured"))
+	}
+	result, err := h.reader.SelectRecords(ctx, caller, projectID, input)
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	if result.Items == nil {
+		result.Items = []workitemquery.RecordSelectionItem{}
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+func validateRecordSelectionJSON(raw []byte) error {
+	if err := validateObjectProperties(raw, "query", "offset", "limit"); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for name, bounds := range map[string][2]int{"offset": {0, 1_000_000}, "limit": {1, 5000}} {
+		var number int
+		if value := fields[name]; value != nil &&
+			(json.Unmarshal(value, &number) != nil || string(value) == "null" || number < bounds[0] || number > bounds[1]) {
+			return errors.New(name + " is out of range")
+		}
+	}
+	return validateRecordSetJSON(fields["query"])
+}
+
+// validateRecordSetJSON accepts an absent query or one without paging members.
+func validateRecordSetJSON(raw json.RawMessage) error {
+	if raw == nil {
+		return nil
+	}
+	if err := validateObjectProperties(raw, "typeIds", "statusIds", "search", "assigneeId", "unassigned", "businessLineId", "businessLineFilter",
+		"hasNewWorkflowVersion", "displayCode", "viewId", "filter", "sort", "formulaSort", "fieldSorts"); err != nil {
+		return err
+	}
+	return ValidateRecordQueryJSON(raw)
+}
+
 func validateRecordGroupJSON(raw []byte) error {
 	if err := validateObjectProperties(raw, "query", "groupBy"); err != nil {
 		return err
@@ -233,14 +296,8 @@ func validateRecordGroupJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	if query := fields["query"]; query != nil {
-		if err := validateObjectProperties(query, "typeIds", "statusIds", "search", "assigneeId", "unassigned", "businessLineId", "businessLineFilter",
-			"hasNewWorkflowVersion", "displayCode", "viewId", "filter", "sort", "formulaSort", "fieldSorts"); err != nil {
-			return err
-		}
-		if err := ValidateRecordQueryJSON(query); err != nil {
-			return err
-		}
+	if err := validateRecordSetJSON(fields["query"]); err != nil {
+		return err
 	}
 	if err := validateObjectProperties(fields["groupBy"], "fieldId", "property"); err != nil {
 		return errors.New("groupBy requires fieldId or property")
