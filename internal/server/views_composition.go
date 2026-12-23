@@ -33,6 +33,7 @@ func viewsValidationOnlyHooks() viewsapi.Hooks {
 			return validateRecordFilterJSON(raw, 1, &nodes)
 		},
 		ValidateFormulaSort:      validateRecordFormulaSortJSON,
+		ValidateFieldSorts:       validateRecordFieldSortsJSON,
 		ValidateBusinessLine:     validateBusinessLineFilterJSON,
 		ValidateTreeSettings:     validateProjectTreeViewSettingsJSON,
 		ValidateScheduleSettings: validateProjectViewScheduleSettingsJSON,

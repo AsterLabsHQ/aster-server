@@ -269,6 +269,11 @@ func (hooks Hooks) validateSavedViewJSON(raw []byte, operation savedViewJSONOper
 			}
 			requiresType = true
 			return hooks.ValidateFormulaSort(value)
+		case strings.EqualFold(name, "fieldSorts"):
+			if name != "fieldSorts" {
+				return errors.New("invalid saved view fieldSorts property")
+			}
+			return hooks.ValidateFieldSorts(value)
 		}
 		return nil
 	})

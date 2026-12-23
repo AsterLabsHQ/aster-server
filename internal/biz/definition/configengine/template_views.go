@@ -138,7 +138,7 @@ func normalizeTemplateViewSnapshots(views []templateViewSnapshot) error {
 // its preview cannot be mistaken for a wider, unfiltered view.
 func redactRestrictedTemplateViews(views []templateViewSnapshot, config *ProjectConfig, definition *ProjectDefinition) []templateViewSnapshot {
 	if !slices.ContainsFunc(views, func(view templateViewSnapshot) bool {
-		return view.CriteriaAudience == projectViewCriteriaAdmins || view.Filter != nil || view.FormulaSort != nil || view.Mode == projectViewModeTree || view.Schedule != nil
+		return view.CriteriaAudience == projectViewCriteriaAdmins || view.Filter != nil || view.FormulaSort != nil || len(view.FieldSorts) != 0 || view.Mode == projectViewModeTree || view.Schedule != nil
 	}) {
 		return views
 	}
@@ -181,7 +181,7 @@ func templateViewFieldsReadable(input ViewInput, definition *ProjectDefinition, 
 		return false
 	}
 	if input.Mode != projectViewModeTree {
-		return visible(input.TypeID, ViewInput{Filter: input.Filter, FormulaSort: input.FormulaSort}, nil)
+		return visible(input.TypeID, ViewInput{Filter: input.Filter, FormulaSort: input.FormulaSort, FieldSorts: input.FieldSorts}, nil)
 	}
 	tree, _, err := ProjectTreeViewDefinition(definition, input)
 	if err != nil || !visible(input.TypeID, input, input.Columns) {

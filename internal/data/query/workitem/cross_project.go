@@ -331,7 +331,8 @@ func normalizeCrossProjectRecordSourceQueries(project *workitemquery.CrossRecord
 }
 
 func normalizeCrossProjectRecordSourceQuery(query *workitemquery.RecordQueryInput) error {
-	if query.Limit != 0 || query.Cursor != "" || query.Sort != "" || query.FormulaSort != nil || query.ViewID != "" {
+	if query.Limit != 0 || query.Cursor != "" || query.Sort != "" || query.FormulaSort != nil || len(query.FieldSorts) != 0 ||
+		query.IncludeTotal || query.ViewID != "" {
 		return errs.Invalid("invalid_cross_project_record_query", "跨项目查询统一使用创建时间倒序和查询级分页")
 	}
 	return normalizeRecordQuery(query)

@@ -154,6 +154,9 @@ func testWriteHooks() Hooks {
 		ValidateFormulaSort: func(json.RawMessage) error {
 			return nil
 		},
+		ValidateFieldSorts: func(json.RawMessage) error {
+			return nil
+		},
 		ValidateBusinessLine: func(json.RawMessage) error {
 			return nil
 		},

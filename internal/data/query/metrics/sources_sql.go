@@ -515,7 +515,7 @@ func prepareProjectViewMetricPlan(
 	if err := validateMetricPlanApplicationAccess(plan, caller); err != nil {
 		return metricPlan{}, err
 	}
-	view.FormulaSort = nil
+	view.FormulaSort, view.FieldSorts = nil, nil
 	state := []any{projectID, revision}
 	for i := range plan.sources {
 		criteriaState, err := plan.applyProjectViewSourceCriteria(ctx, tx, caller, &plan.sources[i], view, execute)
@@ -750,7 +750,7 @@ func resolveMetricBoardSource(
 		}
 		var savedPtr *viewsquery.SavedView
 		if view.ID != "" {
-			view.FormulaSort = nil
+			view.FormulaSort, view.FieldSorts = nil, nil
 			vCopy := view
 			savedPtr = &vCopy
 		}

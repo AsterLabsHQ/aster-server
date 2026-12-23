@@ -39,6 +39,13 @@ type RelativeDateRange struct {
 	To   int    `json:"to"`
 }
 
+// RecordFieldSort is one ordering key: a custom field or a built-in property.
+type RecordFieldSort struct {
+	FieldID   string `json:"fieldId,omitempty"`
+	Property  string `json:"property,omitempty"`
+	Direction string `json:"direction"`
+}
+
 type RecordFormulaSort struct {
 	FieldID   string `json:"fieldId"`
 	Direction string `json:"direction"`
@@ -181,6 +188,7 @@ type ViewInput struct {
 	BusinessLineFilter *BusinessLineFilter          `json:"businessLineFilter,omitempty"`
 	Filter             *RecordQueryFilter           `json:"filter,omitempty"`
 	FormulaSort        *RecordFormulaSort           `json:"formulaSort,omitempty"`
+	FieldSorts         []RecordFieldSort            `json:"fieldSorts,omitempty"`
 	GroupFieldID       string                       `json:"groupFieldId,omitempty"`
 	Tree               *ProjectTreeViewSettings     `json:"tree,omitempty"`
 	Schedule           *ProjectViewScheduleSettings `json:"schedule,omitempty"`

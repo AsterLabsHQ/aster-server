@@ -97,6 +97,7 @@ type (
 	BusinessLineFilter      = viewsquery.BusinessLineFilter
 	RecordQueryFilter       = viewsquery.RecordQueryFilter
 	RecordFormulaSort       = viewsquery.RecordFormulaSort
+	RecordFieldSort         = viewsquery.RecordFieldSort
 	ProjectViewReadRevision = viewsquery.ProjectViewReadRevision
 	WorkItemRevision        = viewsquery.WorkItemRevision
 )
@@ -117,6 +118,8 @@ type RecordQueryInput struct {
 	FieldIDs              *[]string           `json:"fieldIds,omitempty"`
 	Sort                  string              `json:"sort,omitempty"`
 	FormulaSort           *RecordFormulaSort  `json:"formulaSort,omitempty"`
+	FieldSorts            []RecordFieldSort   `json:"fieldSorts,omitempty"`
+	IncludeTotal          bool                `json:"includeTotal,omitempty"`
 	Limit                 int                 `json:"limit,omitempty"`
 	Cursor                string              `json:"cursor,omitempty"`
 }
@@ -154,6 +157,7 @@ type RecordQueryPage struct {
 	NextCursor     string                  `json:"nextCursor,omitempty"`
 	ConfigRevision int64                   `json:"configRevision"`
 	ViewRevision   ProjectViewReadRevision `json:"viewRevision,omitempty"`
+	Total          *int64                  `json:"total,omitempty"`
 }
 
 // PortableFilter represents a cross-project field-key filter tree.

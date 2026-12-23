@@ -144,6 +144,7 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 				input.BusinessLineFilter, input.Descending = item.BusinessLineFilter, item.Descending
 				if fullCriteria {
 					input.Filter, input.FormulaSort, input.GroupFieldID = item.Filter, item.FormulaSort, item.GroupFieldID
+					input.FieldSorts = item.FieldSorts
 				}
 			}
 			candidate.TreeBinding, err = projection.prepareTreeViewUpdate(ctx, item, visible, &input, edit.ReplaceCriteria)
@@ -168,6 +169,7 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 					return viewsmodel.ProjectViewUpdatePlan{}, err
 				}
 				validation.Filter, validation.FormulaSort, validation.GroupFieldID = nil, nil, ""
+				validation.FieldSorts = nil
 				validation.Schedule = submittedSchedule
 				if validation.Tree != nil {
 					settings := *validation.Tree
@@ -465,6 +467,9 @@ func projectSavedViewFieldSettings(input ViewInput, fields map[string]bool) View
 	if input.FormulaSort != nil && !fields[input.FormulaSort.FieldID] {
 		input.FormulaSort = nil
 	}
+	input.FieldSorts = slices.DeleteFunc(slices.Clone(input.FieldSorts), func(sort viewsmodel.RecordFieldSort) bool {
+		return sort.FieldID != "" && !fields[sort.FieldID]
+	})
 	if input.GroupFieldID != "" && !fields[input.GroupFieldID] {
 		input.GroupFieldID = ""
 	}
@@ -545,6 +550,7 @@ func (projection projectViewSettingsProjection) validateSubmittedFields(ctx cont
 	projected := projectSavedViewFieldSettings(input, fields)
 	if (input.Filter != nil && savedViewFilterHasUnreadableField(*input.Filter, fields)) ||
 		input.FormulaSort != projected.FormulaSort || input.GroupFieldID != projected.GroupFieldID ||
+		len(input.FieldSorts) != len(projected.FieldSorts) ||
 		(input.Columns != nil && slices.ContainsFunc(*input.Columns, func(id string) bool {
 			return !configengine.ProjectViewSystemColumn(id) && !fields[id]
 		})) {
@@ -669,10 +675,12 @@ func (projection projectViewSettingsProjection) prepareTreeViewUpdate(ctx contex
 func mergeScopedProjectViewSettings(stored, visible, input ViewInput, fields map[string]bool) (ViewInput, error) {
 	if (input.Filter != nil && !reflect.DeepEqual(projectSavedViewFilter(input.Filter, fields), visible.Filter)) ||
 		(input.FormulaSort != nil && !reflect.DeepEqual(input.FormulaSort, visible.FormulaSort)) ||
+		(len(input.FieldSorts) != 0 && !slices.Equal(input.FieldSorts, visible.FieldSorts)) ||
 		(input.GroupFieldID != "" && input.GroupFieldID != visible.GroupFieldID) {
 		return ViewInput{}, projectViewCriteriaForbidden()
 	}
 	input.Filter, input.FormulaSort, input.GroupFieldID = stored.Filter, stored.FormulaSort, stored.GroupFieldID
+	input.FieldSorts = stored.FieldSorts
 	var err error
 	input.Columns, err = mergeScopedProjectViewColumns(stored.Columns, visible.Columns, input.Columns, fields)
 	return input, err

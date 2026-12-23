@@ -50,6 +50,13 @@ func (s *Service) QueryRecords(ctx context.Context, caller workitemquery.Caller,
 		if err != nil {
 			return err
 		}
+		if input.IncludeTotal && page.Total == nil {
+			total, err := plan.countRecords(ctx)
+			if err != nil {
+				return err
+			}
+			page.Total = &total
+		}
 		if len(page.Items) == 0 {
 			return nil
 		}
@@ -144,9 +151,15 @@ func normalizeRecordQuery(input *workitemquery.RecordQueryInput) error {
 	if err := configengine.NormalizeRecordFormulaSort(input.FormulaSort); err != nil {
 		return err
 	}
+	if input.FieldSorts, err = configengine.NormalizeRecordFieldSorts(input.FieldSorts); err != nil {
+		return err
+	}
+	if len(input.FieldSorts) != 0 && (input.FormulaSort != nil || input.Sort != "") {
+		return errs.Invalid("invalid_record_query", "字段排序须单独使用")
+	}
 	switch input.Sort {
 	case "":
-		if input.ViewID == "" && input.FormulaSort == nil {
+		if input.ViewID == "" && input.FormulaSort == nil && len(input.FieldSorts) == 0 {
 			input.Sort = workitemquery.RecordQueryCreatedDesc
 		}
 	case workitemquery.RecordQueryCreatedDesc, workitemquery.RecordQueryCreatedAsc, workitemquery.RecordQueryTitleAsc, workitemquery.RecordQueryTitleDesc:
@@ -183,11 +196,12 @@ func recordQueryOrderFor(sort string, view viewsquery.SavedView) recordQueryOrde
 	}
 }
 
-func effectiveRecordFormulaSort(input workitemquery.RecordQueryInput, view viewsquery.SavedView) *workitemquery.RecordFormulaSort {
-	if input.Sort != "" || input.FormulaSort != nil {
-		return input.FormulaSort
+// effectiveRecordSorts prefers any explicit ordering to the ordering of the view.
+func effectiveRecordSorts(input workitemquery.RecordQueryInput, view viewsquery.SavedView) (*workitemquery.RecordFormulaSort, []workitemquery.RecordFieldSort) {
+	if input.Sort != "" || input.FormulaSort != nil || len(input.FieldSorts) != 0 {
+		return input.FormulaSort, input.FieldSorts
 	}
-	return view.FormulaSort
+	return view.FormulaSort, view.FieldSorts
 }
 
 func recordQueryFields(input workitemquery.RecordQueryInput, view viewsquery.SavedView) *[]string {
@@ -214,6 +228,7 @@ type recordQueryPosition struct {
 	ID                            string                                `json:"id"`
 	At                            *time.Time                            `json:"at,omitempty"`
 	Title                         *string                               `json:"title,omitempty"`
+	Sort                          []recordSortValue                     `json:"sort,omitempty"`
 }
 
 func recordQueryChecksum(raw []byte) string {
@@ -233,7 +248,7 @@ func subjectIdentityParts(subject authz.Subject) (memberID, appID, installationI
 }
 
 func recordQueryFingerprint(subject authz.Subject, projectID string, input workitemquery.RecordQueryInput) (string, error) {
-	input.Cursor, input.Limit = "", 0
+	input.Cursor, input.Limit, input.IncludeTotal = "", 0, false
 	memberID, appID, installationID := subjectIdentityParts(subject)
 	scope := struct {
 		Identity [5]string
@@ -266,6 +281,7 @@ func encodeRecordQueryCursor(scope string, configRevision int64, viewRevision wo
 		ViewRevision:                  viewRevision,
 		BusinessLineDirectoryRevision: directoryRevision,
 		ID:                            row.ID,
+		Sort:                          row.sortValues,
 	}
 	position.Scope = position.fingerprint(scope)
 	if order.title {
@@ -372,6 +388,7 @@ type projectRecordQuery struct {
 	hasPortableFlatChoice         bool
 	hasPortableTree               bool
 	formulaPlan                   *formulaQueryPlan
+	sortKeys                      []recordSortKey
 	businessLineDirectoryRevision *int64
 	exportOnly                    bool
 }
@@ -426,9 +443,9 @@ func prepareProjectRecordQuery(ctx context.Context, access readAccess, input wor
 		return projectRecordQuery{}, err
 	}
 	filter := combinedRecordQueryFilter(view.Filter, input.Filter)
-	formulaSort := effectiveRecordFormulaSort(input, view)
-	if filter != nil || formulaSort != nil {
-		if err := plan.compileFieldCriteria(ctx, filter, formulaSort); err != nil {
+	formulaSort, fieldSorts := effectiveRecordSorts(input, view)
+	if filter != nil || formulaSort != nil || len(fieldSorts) != 0 {
+		if err := plan.compileFieldCriteria(ctx, filter, formulaSort, fieldSorts); err != nil {
 			return projectRecordQuery{}, err
 		}
 	}
@@ -463,10 +480,22 @@ func (plan *projectRecordQuery) addBusinessLineCriteria(ctx context.Context, adH
 	return nil
 }
 
-func (plan *projectRecordQuery) compileFieldCriteria(ctx context.Context, filter *workitemquery.RecordQueryFilter, sort *workitemquery.RecordFormulaSort) error {
-	var ids []string
+func (plan *projectRecordQuery) compileFieldCriteria(ctx context.Context, filter *workitemquery.RecordQueryFilter, sort *workitemquery.RecordFormulaSort,
+	fieldSorts []workitemquery.RecordFieldSort,
+) error {
+	if len(fieldSorts) != 0 {
+		plan.order = recordQueryOrder{sort: workitemquery.RecordQueryCreatedDesc}
+	}
+	ids := configengine.RecordFieldSortFields(fieldSorts)
+	if len(ids) != 0 && len(plan.typeIDs) != 1 {
+		return errs.Invalid("record_field_sort_requires_type", "按字段排序时必须选择一个工作项类型")
+	}
+	if len(ids) == 0 && filter == nil && sort == nil {
+		plan.sortKeys = resolveRecordSortKeys(fieldSorts, nil, nil)
+		return nil
+	}
 	if filter != nil {
-		ids = configengine.CollectRecordFilterFields(*filter, nil)
+		ids = configengine.CollectRecordFilterFields(*filter, ids)
 	}
 	if sort != nil {
 		if len(plan.typeIDs) != 1 {
@@ -484,6 +513,10 @@ func (plan *projectRecordQuery) compileFieldCriteria(ctx context.Context, filter
 	if err != nil {
 		return err
 	}
+	if err := configengine.ValidateRecordFieldSorts(fieldSorts, fields); err != nil {
+		return err
+	}
+	plan.sortKeys = resolveRecordSortKeys(fieldSorts, fields, plan.typeIDs)
 	if sort != nil && !fields[sort.FieldID].Formula {
 		return errs.Invalid("invalid_record_formula_sort", "排序字段须为当前工作项类型的公式字段")
 	}
@@ -548,6 +581,9 @@ func (plan projectRecordQuery) page(ctx context.Context, input workitemquery.Rec
 	if plan.formulaPlan != nil {
 		return plan.formulaPage(ctx, input, scope, configRevision)
 	}
+	if len(plan.sortKeys) != 0 {
+		return plan.sortedPage(ctx, input, scope, configRevision)
+	}
 	position, err := decodeRecordQueryCursor(input.Cursor, scope, configRevision, plan.viewRevision, plan.businessLineDirectoryRevision, plan.order)
 	if err != nil {
 		return workitemquery.RecordQueryPage{}, err
@@ -592,6 +628,7 @@ func (plan projectRecordQuery) formulaPage(ctx context.Context, input workitemqu
 	if err != nil {
 		return workitemquery.RecordQueryPage{}, err
 	}
+	total := int64(len(ids))
 	snapshot := recordQueryChecksum([]byte(strings.Join(ids, "\n")))
 	if position.Title != nil {
 		index := slices.Index(ids, position.ID)
@@ -609,6 +646,9 @@ func (plan projectRecordQuery) formulaPage(ctx context.Context, input workitemqu
 		Items:          make([]workitemquery.RecordQueryItem, 0, len(rows)),
 		ConfigRevision: configRevision,
 		ViewRevision:   plan.viewRevision,
+	}
+	if input.IncludeTotal {
+		page.Total = &total
 	}
 	if len(ids) > input.Limit {
 		last := rows[len(rows)-1]
@@ -640,7 +680,11 @@ func (plan projectRecordQuery) formulaRecordIDs(ctx context.Context) ([]string, 
 	if err != nil {
 		return nil, err
 	}
-	return formulaRankedRecordIDsSQL(ctx, plan.access, plan.formulaPlan, operands, plan.order)
+	ids, err = formulaRankedRecordIDsSQL(ctx, plan.access, plan.formulaPlan, operands, plan.order)
+	if err != nil || len(plan.sortKeys) == 0 {
+		return ids, err
+	}
+	return plan.sortRecordIDs(ctx, ids)
 }
 
 func readFormulaQueryRows(ctx context.Context, access readAccess, ids []string, requested *[]string, includeProjectMetadata bool) ([]recordQueryRow, error) {
@@ -895,6 +939,7 @@ const (
 type recordQueryRow struct {
 	workitemquery.RecordQueryItem
 	titleKey        string
+	sortValues      []recordSortValue
 	formulaReadable []string
 }
 

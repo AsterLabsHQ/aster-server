@@ -228,7 +228,7 @@
 | [internal/data/views/panorama_view_access.go:599](../../internal/data/views/panorama_view_access.go#L599) | `PinPanoramaWorkloadView` | `FOR SHARE OF v` |
 | [internal/data/views/project_view_access.go:309](../../internal/data/views/project_view_access.go#L309) | `validateViewAccessGroups` | `FOR SHARE OF permission_group` |
 | [internal/data/views/project_view_commands.go:59](../../internal/data/views/project_view_commands.go#L59) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
-| [internal/data/views/project_view_commands.go:446](../../internal/data/views/project_view_commands.go#L446) | `lockProjectViewReadableGroups` | `FOR SHARE OF g` |
+| [internal/data/views/project_view_commands.go:448](../../internal/data/views/project_view_commands.go#L448) | `lockProjectViewReadableGroups` | `FOR SHARE OF g` |
 | [internal/data/views/service.go:327](../../internal/data/views/service.go#L327) | `lockTenantDirectory` | `FOR SHARE` |
 | [internal/data/views/service.go:360](../../internal/data/views/service.go#L360) | `spaceAccess` | `FOR UPDATE OF s` |
 | [internal/data/workitem/access.go:48](../../internal/data/workitem/access.go#L48) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
@@ -295,10 +295,10 @@
 | [internal/data/query/views/tree.go:122](../../internal/data/query/views/tree.go#L122) | `encodeRecordQueryCursor` |
 | [internal/data/query/views/tree.go:142](../../internal/data/query/views/tree.go#L142) | `decodeRecordQueryCursor` |
 | [internal/data/query/views/tree.go:673](../../internal/data/query/views/tree.go#L673) | `encodeCursor` |
-| [internal/data/query/workitem/cross_project.go:1015](../../internal/data/query/workitem/cross_project.go#L1015) | `encodeCrossProjectRecordCursor` |
-| [internal/data/query/workitem/cross_project.go:1023](../../internal/data/query/workitem/cross_project.go#L1023) | `decodeCrossProjectRecordCursor` |
-| [internal/data/query/workitem/query_sql.go:262](../../internal/data/query/workitem/query_sql.go#L262) | `encodeRecordQueryCursor` |
-| [internal/data/query/workitem/query_sql.go:280](../../internal/data/query/workitem/query_sql.go#L280) | `decodeRecordQueryCursor` |
+| [internal/data/query/workitem/cross_project.go:1016](../../internal/data/query/workitem/cross_project.go#L1016) | `encodeCrossProjectRecordCursor` |
+| [internal/data/query/workitem/cross_project.go:1024](../../internal/data/query/workitem/cross_project.go#L1024) | `decodeCrossProjectRecordCursor` |
+| [internal/data/query/workitem/query_sql.go:277](../../internal/data/query/workitem/query_sql.go#L277) | `encodeRecordQueryCursor` |
+| [internal/data/query/workitem/query_sql.go:296](../../internal/data/query/workitem/query_sql.go#L296) | `decodeRecordQueryCursor` |
 | [internal/data/review/issues.go:327](../../internal/data/review/issues.go#L327) | `decodeReviewIssueCursor` |
 | [internal/data/workitem/link_filter.go:142](../../internal/data/workitem/link_filter.go#L142) | `encodeRecordCandidateCursor` |
 | [internal/data/workitem/link_filter.go:151](../../internal/data/workitem/link_filter.go#L151) | `decodeRecordCandidateCursor` |

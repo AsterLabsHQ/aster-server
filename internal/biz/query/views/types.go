@@ -77,6 +77,9 @@ type RecordQueryFilter = viewsmodel.RecordQueryFilter
 // RecordFormulaSort specifies sorting by a formula field.
 type RecordFormulaSort = viewsmodel.RecordFormulaSort
 
+// RecordFieldSort is one ordering key: a custom field or a built-in property.
+type RecordFieldSort = viewsmodel.RecordFieldSort
+
 // ProjectTreeViewSettings configures the hierarchy tree and level overrides for a tree view.
 type ProjectTreeViewSettings struct {
 	TreeID             string                 `json:"treeId"`
@@ -169,6 +172,7 @@ type ViewInput struct {
 	BusinessLineFilter *BusinessLineFilter          `json:"businessLineFilter,omitempty"`
 	Filter             *RecordQueryFilter           `json:"filter,omitempty"`
 	FormulaSort        *RecordFormulaSort           `json:"formulaSort,omitempty"`
+	FieldSorts         []RecordFieldSort            `json:"fieldSorts,omitempty"`
 	GroupFieldID       string                       `json:"groupFieldId,omitempty"`
 	Tree               *ProjectTreeViewSettings     `json:"tree,omitempty"`
 	Schedule           *ProjectViewScheduleSettings `json:"schedule,omitempty"`

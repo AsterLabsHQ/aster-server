@@ -129,6 +129,7 @@ type (
 	Record                             = workitemmodel.Record
 	RecordFlowSnapshot                 = workitemmodel.RecordFlowSnapshot
 	RecordFormulaSort                  = viewsmodel.RecordFormulaSort
+	RecordFieldSort                    = viewsmodel.RecordFieldSort
 	RecordNodeActionInput              = workitemmodel.RecordNodeActionInput
 	RecordNodeAttempt                  = configmodel.RecordNodeAttempt
 	RecordNodeConclusion               = configmodel.RecordNodeConclusion

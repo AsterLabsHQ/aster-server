@@ -142,6 +142,84 @@ func NormalizeRecordFormulaSort(sort *RecordFormulaSort) error {
 	return nil
 }
 
+const maxRecordFieldSorts = 3
+
+// NormalizeRecordFieldSorts checks the shape of the ordering keys. An empty
+// list means that no ordering was chosen.
+func NormalizeRecordFieldSorts(sorts []RecordFieldSort) ([]RecordFieldSort, error) {
+	if len(sorts) == 0 {
+		return nil, nil
+	}
+	if len(sorts) > maxRecordFieldSorts {
+		return nil, invalid("invalid_record_query", "最多按 3 个字段排序")
+	}
+	seen := make(map[RecordFieldSort]bool, len(sorts))
+	for _, sort := range sorts {
+		valid := configIdentifier.MatchString(sort.FieldID) && sort.Property == ""
+		if sort.FieldID == "" {
+			switch sort.Property {
+			case "title", "number", "status", "created_at", "updated_at", "start_date", "due_date":
+				valid = true
+			}
+		}
+		if !valid || (sort.Direction != "asc" && sort.Direction != "desc") {
+			return nil, invalid("invalid_record_query", "排序须指定一个有效字段或内置属性，以及排序方向")
+		}
+		key := RecordFieldSort{FieldID: sort.FieldID, Property: sort.Property}
+		if seen[key] {
+			return nil, invalid("invalid_record_query", "同一字段只能排序一次")
+		}
+		seen[key] = true
+	}
+	return slices.Clone(sorts), nil
+}
+
+// RecordFieldSortFields lists the custom fields among the ordering keys.
+func RecordFieldSortFields(sorts []RecordFieldSort) []string {
+	var ids []string
+	for _, sort := range sorts {
+		if sort.FieldID != "" {
+			ids = append(ids, sort.FieldID)
+		}
+	}
+	return ids
+}
+
+// ValidateRecordFieldSorts checks custom ordering keys against the fields of
+// the single effective work item type.
+func ValidateRecordFieldSorts(sorts []RecordFieldSort, fields map[string]RecordFilterField) error {
+	for _, id := range RecordFieldSortFields(sorts) {
+		field := fields[id]
+		valid := false
+		switch field.Kind {
+		case "text", "url", "number", "percentage", "date", "date_range", "boolean", "select", "member":
+			valid = !field.Formula
+		}
+		if !valid {
+			return invalid("invalid_record_field_sort", "排序字段须属于当前工作项类型，并且支持排序")
+		}
+	}
+	return nil
+}
+
+// NormalizeViewFieldSorts checks the saved ordering keys of a view before its
+// fields are known.
+func NormalizeViewFieldSorts(input ViewInput) ([]RecordFieldSort, error) {
+	if len(input.FieldSorts) == 0 {
+		return nil, nil
+	}
+	if input.FormulaSort != nil {
+		return nil, invalid("invalid_record_query", "公式排序和字段排序须单独使用")
+	}
+	if input.Mode == ProjectViewModeTree {
+		return nil, invalid("invalid_tree_view_settings", "树形视图须使用各层级的排序设置")
+	}
+	if input.TypeID == "" && len(RecordFieldSortFields(input.FieldSorts)) != 0 {
+		return nil, invalid("record_field_sort_requires_type", "按字段排序时请为视图选择一个工作项类型")
+	}
+	return NormalizeRecordFieldSorts(input.FieldSorts)
+}
+
 func NormalizeRecordQueryIDs(input []string, maxItems int) ([]string, error) {
 	if len(input) > maxItems {
 		return nil, invalid("invalid_record_query", "查询的类型、状态或字段数量超出限制")
@@ -734,6 +812,7 @@ func ProjectViewExplicitCriteria(input ViewInput) []string {
 	if input.FormulaSort != nil {
 		ids = append(ids, input.FormulaSort.FieldID)
 	}
+	ids = append(ids, RecordFieldSortFields(input.FieldSorts)...)
 	if input.GroupFieldID != "" {
 		ids = append(ids, input.GroupFieldID)
 	}
@@ -949,6 +1028,10 @@ func NormalizeViewFieldCriteria(input *ViewInput) error {
 		return err
 	}
 	input.Filter = filter
+	input.FieldSorts, err = NormalizeViewFieldSorts(*input)
+	if err != nil {
+		return err
+	}
 	return NormalizeRecordFormulaSort(input.FormulaSort)
 }
 
@@ -1206,24 +1289,30 @@ func validateViewFieldCriteria(input ViewInput, fields map[string]Field) error {
 			return invalid("invalid_record_formula_sort", "排序字段须为当前工作项类型的公式字段")
 		}
 	}
-	if filter := input.Filter; filter != nil {
-		ids := CollectRecordFilterFields(*filter, nil)
-		filterFields := make(map[string]RecordFilterField, len(ids))
-		for _, id := range ids {
-			field, exists := fields[id]
-			if !exists {
-				continue
-			}
-			definition := RecordFilterField{Kind: field.Kind, Formula: field.Kind == FormulaFieldKind}
-			if definition.Formula && field.Formula != nil && formulaexpr.IsResultKind(field.Formula.ResultKind) {
-				definition.Kind = field.Formula.ResultKind
-			}
-			for _, option := range field.Options {
-				definition.Options = append(definition.Options, option.ID)
-			}
-			filterFields[id] = definition
-		}
-		return ValidateRecordFilter(*filter, filterFields)
+	ids := RecordFieldSortFields(input.FieldSorts)
+	if input.Filter != nil {
+		ids = CollectRecordFilterFields(*input.Filter, ids)
 	}
-	return nil
+	if len(ids) == 0 {
+		return nil
+	}
+	filterFields := make(map[string]RecordFilterField, len(ids))
+	for _, id := range ids {
+		field, exists := fields[id]
+		if !exists {
+			continue
+		}
+		definition := RecordFilterField{Kind: field.Kind, Formula: field.Kind == FormulaFieldKind}
+		if definition.Formula && field.Formula != nil && formulaexpr.IsResultKind(field.Formula.ResultKind) {
+			definition.Kind = field.Formula.ResultKind
+		}
+		for _, option := range field.Options {
+			definition.Options = append(definition.Options, option.ID)
+		}
+		filterFields[id] = definition
+	}
+	if err := ValidateRecordFieldSorts(input.FieldSorts, filterFields); err != nil || input.Filter == nil {
+		return err
+	}
+	return ValidateRecordFilter(*input.Filter, filterFields)
 }

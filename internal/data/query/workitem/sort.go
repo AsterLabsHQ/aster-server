@@ -1,0 +1,353 @@
+package workitem
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"regexp"
+	"slices"
+	"time"
+	"unicode/utf8"
+
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+)
+
+// recordSortKey is one resolved ordering key. Every kind compares either as a
+// number or as text, so one static statement serves all of them.
+type recordSortKey struct {
+	Kind       string `json:"kind"`
+	FieldID    string `json:"fieldId,omitempty"`
+	TypeID     string `json:"typeId,omitempty"`
+	Descending bool   `json:"descending,omitempty"`
+}
+
+// recordSortValue is the comparable value of one key. Both members stay empty
+// for a missing value. A descending number is negated.
+type recordSortValue struct {
+	Number string `json:"n,omitempty"`
+	Text   []byte `json:"t,omitempty"`
+}
+
+type recordSortRow struct {
+	id        string
+	createdAt time.Time
+	values    []recordSortValue
+}
+
+const maxRecordSortKeys = 3
+
+var recordSortNumber = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+
+// resolveRecordSortKeys expects sorts that match the given fields.
+func resolveRecordSortKeys(sorts []workitemquery.RecordFieldSort, fields map[string]configengine.RecordFilterField, typeIDs []string) []recordSortKey {
+	keys := make([]recordSortKey, len(sorts))
+	for i, sort := range sorts {
+		keys[i] = recordSortKey{Kind: "record." + sort.Property, Descending: sort.Direction == "desc"}
+		if sort.FieldID != "" {
+			keys[i].Kind, keys[i].FieldID, keys[i].TypeID = fields[sort.FieldID].Kind, sort.FieldID, typeIDs[0]
+		}
+	}
+	return keys
+}
+
+func validRecordSortValues(values []recordSortValue, keys []recordSortKey) bool {
+	return len(values) == len(keys) && !slices.ContainsFunc(values, func(value recordSortValue) bool {
+		return (value.Number != "" && (len(value.Text) != 0 || !recordSortNumber.MatchString(value.Number))) ||
+			!utf8.Valid(value.Text) || slices.Contains(value.Text, 0)
+	})
+}
+
+// sortedPage selects one page of identifiers by the ordering keys, then reads
+// the projected rows for these identifiers in the same snapshot.
+func (plan projectRecordQuery) sortedPage(ctx context.Context, input workitemquery.RecordQueryInput, scope string, configRevision int64) (workitemquery.RecordQueryPage, error) {
+	position, err := decodeRecordQueryCursor(input.Cursor, scope, configRevision, plan.viewRevision, plan.businessLineDirectoryRevision, plan.order)
+	if err != nil {
+		return workitemquery.RecordQueryPage{}, err
+	}
+	if position.ID != "" && !validRecordSortValues(position.Sort, plan.sortKeys) {
+		return workitemquery.RecordQueryPage{}, errs.Invalid("invalid_cursor", "工作项查询分页标识无效或不属于此查询")
+	}
+	page := workitemquery.RecordQueryPage{Items: []workitemquery.RecordQueryItem{}, ConfigRevision: configRevision, ViewRevision: plan.viewRevision}
+	if plan.spec.AlwaysFalse {
+		return page, nil
+	}
+	matches, err := plan.queryMatches(ctx, &recordSortRange{after: position, limit: input.Limit + 1})
+	if err != nil {
+		return workitemquery.RecordQueryPage{}, err
+	}
+	ranked, err := scanSortedRecords(matches, len(plan.sortKeys))
+	if err != nil {
+		return workitemquery.RecordQueryPage{}, err
+	}
+	more := len(ranked) > input.Limit
+	ranked = ranked[:min(len(ranked), input.Limit)]
+	ids := make([]string, len(ranked))
+	for i, row := range ranked {
+		ids[i] = row.id
+	}
+	rows, err := readFormulaQueryRows(ctx, plan.access, ids, recordQueryFields(input, plan.view), true)
+	if err != nil {
+		return workitemquery.RecordQueryPage{}, err
+	}
+	for _, row := range rows {
+		row.CanEdit = plan.access.canEdit
+		page.Items = append(page.Items, row.RecordQueryItem)
+	}
+	if more {
+		last := rows[len(rows)-1]
+		last.sortValues = ranked[len(ranked)-1].values
+		page.NextCursor, err = encodeRecordQueryCursor(scope, configRevision, plan.viewRevision, plan.businessLineDirectoryRevision, plan.order, last)
+	}
+	return page, err
+}
+
+// sortRecordIDs orders an already selected set of matching identifiers.
+func (plan projectRecordQuery) sortRecordIDs(ctx context.Context, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	matches, err := plan.queryMatches(ctx, &recordSortRange{ids: ids, limit: len(ids)})
+	if err != nil {
+		return nil, err
+	}
+	ranked, err := scanSortedRecords(matches, len(plan.sortKeys))
+	if err != nil {
+		return nil, err
+	}
+	if len(ranked) != len(ids) {
+		return nil, invisibleRecord()
+	}
+	sorted := make([]string, len(ranked))
+	for i, row := range ranked {
+		sorted[i] = row.id
+	}
+	return sorted, nil
+}
+
+// countRecords counts all matching records without a formula condition.
+func (plan projectRecordQuery) countRecords(ctx context.Context) (int64, error) {
+	if plan.spec.AlwaysFalse {
+		return 0, nil
+	}
+	matches, err := plan.queryMatches(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	totals, err := platformdb.ScanRows(matches, func(row platformdb.RowScanner) (int64, error) {
+		var total int64
+		err := row.Scan(&total)
+		return total, err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return totals[0], nil
+}
+
+func scanSortedRecords(rows *sql.Rows, keys int) ([]recordSortRow, error) {
+	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (recordSortRow, error) {
+		var numbers, texts [maxRecordSortKeys]sql.NullString
+		result := recordSortRow{values: make([]recordSortValue, keys)}
+		if err := row.Scan(&result.id, &result.createdAt, &numbers[0], &texts[0], &numbers[1], &texts[1], &numbers[2], &texts[2]); err != nil {
+			return recordSortRow{}, err
+		}
+		for i := range result.values {
+			result.values[i] = recordSortValue{Number: numbers[i].String, Text: []byte(texts[i].String)}
+		}
+		return result, nil
+	})
+}
+
+const (
+	// A field that is missing here can never supply a value.
+	sqlSortKeysCTE = `sort_keys AS MATERIALIZED (
+		SELECT el.position AS idx, el.item->>'kind' AS kind, el.item->>'fieldId' AS field_id,
+			COALESCE((el.item->>'descending')::boolean, false) AS descending, (el.item->>'weight')::int AS weight,
+			(el.item->>'afterNumber')::numeric AS after_number, (el.item->>'afterText') COLLATE "C" AS after_text,
+			(el.item->>'fieldId' IS NULL OR sort_field.id IS NOT NULL) AS known,
+			COALESCE(sort_field.read_role_ids, '{}'::text[]) AS read_role_ids,
+			COALESCE(sort_field.read_group_ids, '{}'::text[]) AS read_group_ids
+		FROM jsonb_array_elements($11::jsonb) WITH ORDINALITY AS el(item, position)
+		LEFT JOIN field_defs sort_field ON (sort_field.tenant_id, sort_field.project_id, sort_field.type_id, sort_field.id)
+			= ($1, $2, el.item->>'typeId', el.item->>'fieldId')
+	), status_ranks AS MATERIALIZED (
+		SELECT flow.config_revision, flow.type_id, flow.flow_key, state.item->>'id' AS status_id,
+			min(CASE state.item->>'category' WHEN 'todo' THEN 0 WHEN 'in_progress' THEN 10000 ELSE 20000 END + state.position) AS rank
+		FROM project_record_flows flow
+		CROSS JOIN LATERAL jsonb_array_elements(flow.snapshot->'statuses') WITH ORDINALITY AS state(item, position)
+		WHERE EXISTS (SELECT 1 FROM sort_keys WHERE kind = 'record.status')
+		  AND (flow.tenant_id, flow.project_id) = ($1, $2)
+		  AND (flow.config_revision, flow.type_id, flow.flow_key) IN (
+			SELECT used.flow_config_revision, used.type_id, used.flow_key FROM records used WHERE (used.tenant_id, used.project_id) = ($1, $2))
+		GROUP BY flow.config_revision, flow.type_id, flow.flow_key, state.item->>'id'
+	)`
+
+	// Text compares by its first 128 lowercase characters, which also bounds the cursor.
+	sqlSortValueJoin = ` LEFT JOIN LATERAL (
+			SELECT CASE sort_key.kind
+				WHEN 'record.number' THEN r.record_number::numeric
+				WHEN 'record.status' THEN status_ranks.rank::numeric
+				WHEN 'record.created_at' THEN extract(epoch FROM r.created_at)
+				WHEN 'record.updated_at' THEN extract(epoch FROM r.updated_at)
+				WHEN 'record.start_date' THEN extract(epoch FROM r.planned_start_date)
+				WHEN 'record.due_date' THEN extract(epoch FROM r.planned_due_date)
+				WHEN 'number' THEN CASE WHEN jsonb_typeof(r.attributes->sort_key.field_id) = 'number' THEN (r.attributes->>sort_key.field_id)::numeric END
+				WHEN 'percentage' THEN CASE WHEN jsonb_typeof(r.attributes->sort_key.field_id) = 'number' THEN (r.attributes->>sort_key.field_id)::numeric END
+				WHEN 'boolean' THEN CASE r.attributes->sort_key.field_id WHEN 'true'::jsonb THEN 1::numeric WHEN 'false'::jsonb THEN 0::numeric END
+				WHEN 'select' THEN (SELECT choice.position::numeric FROM field_options choice
+					WHERE (choice.tenant_id, choice.project_id, choice.type_id, choice.field_id, choice.id)
+						= (r.tenant_id, r.project_id, r.type_id, sort_key.field_id, r.attributes->>sort_key.field_id))
+			END AS number,
+			NULLIF(CASE sort_key.kind
+				WHEN 'record.title' THEN left(lower(r.title), 128)
+				WHEN 'text' THEN left(lower(r.attributes->>sort_key.field_id), 128)
+				WHEN 'url' THEN left(lower(r.attributes->>sort_key.field_id), 128)
+				WHEN 'date' THEN left(r.attributes->>sort_key.field_id, 128)
+				WHEN 'date_range' THEN left(concat_ws('/', r.attributes->sort_key.field_id->>'startDate', r.attributes->sort_key.field_id->>'endDate'), 128)
+				WHEN 'member' THEN (SELECT left(lower(COALESCE(member.name, account.nickname, account.name)), 128)
+					FROM tenant_members member LEFT JOIN users account ON account.id = member.user_id
+					WHERE (member.tenant_id, member.id) = (r.tenant_id, r.attributes->>sort_key.field_id))
+			END, '') COLLATE "C" AS text
+		) value ON sort_key.known AND `
+
+	// following is positive for rows after the cursor and zero when all keys
+	// are equal. The weights make the first different key decide.
+	sqlSortValuesSelect = ` CROSS JOIN LATERAL (
+		SELECT
+			max(part.number) FILTER (WHERE part.idx = 1) AS number1,
+			max(part.text) FILTER (WHERE part.idx = 1 AND NOT part.descending) AS up1,
+			max(part.text) FILTER (WHERE part.idx = 1 AND part.descending) AS down1,
+			max(part.number) FILTER (WHERE part.idx = 2) AS number2,
+			max(part.text) FILTER (WHERE part.idx = 2 AND NOT part.descending) AS up2,
+			max(part.text) FILTER (WHERE part.idx = 2 AND part.descending) AS down2,
+			max(part.number) FILTER (WHERE part.idx = 3) AS number3,
+			max(part.text) FILTER (WHERE part.idx = 3 AND NOT part.descending) AS up3,
+			max(part.text) FILTER (WHERE part.idx = 3 AND part.descending) AS down3,
+			sum(part.weight * CASE
+				WHEN part.number IS NULL AND part.text IS NULL THEN CASE WHEN part.after_number IS NULL AND part.after_text IS NULL THEN 0 ELSE 1 END
+				WHEN part.after_number IS NULL AND part.after_text IS NULL THEN -1
+				WHEN part.number IS NOT NULL THEN sign(part.number - part.after_number)
+				WHEN part.text = part.after_text THEN 0
+				WHEN (part.text > part.after_text) <> part.descending THEN 1
+				ELSE -1 END) AS following
+		FROM (
+			SELECT sort_key.idx, sort_key.weight, sort_key.descending, sort_key.after_number, sort_key.after_text,
+				CASE WHEN sort_key.descending THEN -value.number ELSE value.number END AS number, value.text
+			FROM sort_keys sort_key`
+
+	sqlSortValuesClose = `) part
+	) keys`
+
+	sqlSortOrder = ` ORDER BY keys.number1, keys.up1, keys.down1 DESC NULLS LAST,
+		keys.number2, keys.up2, keys.down2 DESC NULLS LAST,
+		keys.number3, keys.up3, keys.down3 DESC NULLS LAST, r.created_at DESC, r.id DESC`
+)
+
+// recordSortRange selects the ordered identifiers to read. A nil ids means all
+// matching records.
+type recordSortRange struct {
+	ids   []string
+	after recordQueryPosition
+	limit int
+}
+
+func (plan projectRecordQuery) encodeSortKeys(after recordQueryPosition) ([]byte, error) {
+	type item struct {
+		recordSortKey
+		Weight      int     `json:"weight"`
+		AfterNumber *string `json:"afterNumber,omitempty"`
+		AfterText   *string `json:"afterText,omitempty"`
+	}
+	items := make([]item, len(plan.sortKeys))
+	weight := 1
+	for i := len(items) - 1; i >= 0; i-- {
+		items[i] = item{recordSortKey: plan.sortKeys[i], Weight: weight}
+		weight *= 3
+		if after.ID == "" {
+			continue
+		}
+		if value := after.Sort[i]; value.Number != "" {
+			items[i].AfterNumber = &value.Number
+		} else if len(value.Text) != 0 {
+			text := string(value.Text)
+			items[i].AfterText = &text
+		}
+	}
+	return json.Marshal(items)
+}
+
+// queryMatches counts all matching records, or selects them in the order of
+// the sort keys when a range is given.
+func (plan projectRecordQuery) queryMatches(ctx context.Context, sorted *recordSortRange) (*sql.Rows, error) {
+	specJSON, err := json.Marshal(plan.spec)
+	if err != nil {
+		return nil, err
+	}
+	filterJSON := []byte("[]")
+	switch {
+	case plan.hasFlatAnd:
+		filterJSON, err = json.Marshal(plan.flatAndLeaves)
+	case plan.hasTreeFilter:
+		filterJSON, err = json.Marshal(plan.filterNodes)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := plan.access.tx.ExecContext(ctx, `SET LOCAL jit = off`); err != nil {
+		return nil, err
+	}
+	tenantID, projectID := plan.access.tenantID(), plan.access.projectID
+	memberID, admin := plan.access.memberID(), plan.access.admin
+	typeIDs, statusIDs := sliceOrEmpty(plan.typeIDs), sliceOrEmpty(plan.statusIDs)
+	hasFilter := plan.hasFlatAnd || plan.hasTreeFilter
+
+	visible := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)
+	searchRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("search_field"), authzsql.Param(3), authzsql.Param(4))
+	filterRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(3), authzsql.Param(4))
+	sortRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("sort_key"), authzsql.Param(3), authzsql.Param(4))
+
+	matched := ` WHERE r.tenant_id = $1 AND r.project_id = $2 AND ` + visible +
+		` AND (cardinality($6::text[]) = 0 OR r.type_id = ANY($6::text[]))` +
+		` AND (cardinality($7::text[]) = 0 OR r.status = ANY($7::text[]))` +
+		` AND (` + sqlCriteriaSpecPrefix + searchRead + sqlCriteriaSpecSuffix + `)` +
+		` AND (NOT $9::boolean OR CASE WHEN $10::boolean THEN NOT EXISTS (
+			SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+				SELECT 1 FROM field_defs filter_field
+				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id) = (r.tenant_id, r.project_id, r.type_id, n.field_id)
+				  AND (` + filterRead + `))))
+		) ELSE (` + sqlFilterNodesCTERef + sqlFilterLeafFieldPrefix + filterRead + sqlFilterLeafFieldSuffix + sqlFilterNodesRollupSuffix + `) END)`
+	nodes := `WITH ` + sqlFilterNodesCTE + `$8::jsonb) AS el)`
+
+	if sorted == nil {
+		stmt := nodes + ` SELECT count(*) FROM records r` + matched
+		return plan.access.tx.QueryContext(ctx, stmt,
+			tenantID, projectID, memberID, admin, string(specJSON), typeIDs, statusIDs, string(filterJSON), hasFilter, plan.hasFlatAnd)
+	}
+	keysJSON, err := plan.encodeSortKeys(sorted.after)
+	if err != nil {
+		return nil, err
+	}
+	hasCursor := sorted.after.ID != ""
+	afterID, afterCreatedAt := "00000000-0000-0000-0000-000000000000", time.Unix(0, 0).UTC()
+	if hasCursor {
+		afterID, afterCreatedAt = sorted.after.ID, *sorted.after.At
+	}
+	stmt := nodes + `, ` + sqlSortKeysCTE + `
+		SELECT r.id, r.created_at, keys.number1::text, COALESCE(keys.up1, keys.down1),
+			keys.number2::text, COALESCE(keys.up2, keys.down2), keys.number3::text, COALESCE(keys.up3, keys.down3)
+		FROM records r
+		LEFT JOIN status_ranks ON (status_ranks.config_revision, status_ranks.type_id, status_ranks.flow_key, status_ranks.status_id)
+			= (r.flow_config_revision, r.type_id, r.flow_key, r.status)` +
+		sqlSortValuesSelect + sqlSortValueJoin + sortRead + sqlSortValuesClose + matched + `
+		AND (NOT $12::boolean OR r.id = ANY($13::uuid[]))
+		AND (NOT $14::boolean OR keys.following > 0 OR (keys.following = 0 AND (r.created_at, r.id) < ($15::timestamptz, $16::uuid)))` +
+		sqlSortOrder + ` LIMIT $17`
+	return plan.access.tx.QueryContext(ctx, stmt,
+		tenantID, projectID, memberID, admin, string(specJSON), typeIDs, statusIDs, string(filterJSON), hasFilter, plan.hasFlatAnd,
+		string(keysJSON), sorted.ids != nil, sliceOrEmpty(sorted.ids), hasCursor, afterCreatedAt, afterID, sorted.limit)
+}

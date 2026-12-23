@@ -212,3 +212,23 @@ func TestValidateRecordFilterJSONDynamicOperands(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRecordQueryJSONFieldSorts(t *testing.T) {
+	for raw, valid := range map[string]bool{
+		`{"fieldSorts":[{"fieldId":"due","direction":"asc"},{"property":"title","direction":"desc"}],"includeTotal":true}`: true,
+		`{"includeTotal":1}`:  false,
+		`{"fieldSorts":[]}`:   false,
+		`{"fieldSorts":null}`: false,
+		`{"fieldSorts":{"fieldId":"due","direction":"asc"}}`:                                                          false,
+		`{"fieldSorts":[{"fieldId":"due"}]}`:                                                                          false,
+		`{"fieldSorts":[{"direction":"asc"}]}`:                                                                        false,
+		`{"fieldSorts":[{"fieldId":"due","property":"title","direction":"asc"}]}`:                                     false,
+		`{"fieldSorts":[{"fieldId":"due","direction":"asc","nulls":"first"}]}`:                                        false,
+		`{"sort":"title_asc","fieldSorts":[{"property":"title","direction":"asc"}]}`:                                  false,
+		`{"formulaSort":{"fieldId":"score","direction":"asc"},"fieldSorts":[{"property":"title","direction":"asc"}]}`: false,
+	} {
+		if err := workitemqueryapi.ValidateRecordQueryJSON([]byte(raw)); (err == nil) != valid {
+			t.Errorf("%s returned %v", raw, err)
+		}
+	}
+}

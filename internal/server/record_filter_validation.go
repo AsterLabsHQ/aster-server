@@ -25,3 +25,7 @@ func validateRecordFilterWithAnchorJSON(raw []byte, depth int, nodes *int, allow
 func validatePortableFilterWithAnchorJSON(raw []byte, depth int, remaining *int, allowAnchor bool) error {
 	return workitemqueryapi.ValidatePortableFilterWithAnchorJSON(raw, depth, remaining, allowAnchor)
 }
+
+func validateRecordFieldSortsJSON(raw json.RawMessage) error {
+	return workitemqueryapi.ValidateRecordFieldSortsJSON(raw)
+}

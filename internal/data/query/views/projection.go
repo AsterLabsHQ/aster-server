@@ -623,6 +623,7 @@ func projectSavedViewFieldSettings(input viewsquery.ViewInput, fields map[string
 	if input.FormulaSort != nil && !fields[input.FormulaSort.FieldID] {
 		input.FormulaSort = nil
 	}
+	input.FieldSorts = readableFieldSorts(input.FieldSorts, fields)
 	if input.GroupFieldID != "" && !fields[input.GroupFieldID] {
 		input.GroupFieldID = ""
 	}
@@ -633,6 +634,12 @@ func projectSavedViewFieldSettings(input viewsquery.ViewInput, fields map[string
 		input.Columns = &columns
 	}
 	return input
+}
+
+func readableFieldSorts(sorts []viewsquery.RecordFieldSort, fields map[string]bool) []viewsquery.RecordFieldSort {
+	return slices.DeleteFunc(slices.Clone(sorts), func(sort viewsquery.RecordFieldSort) bool {
+		return sort.FieldID != "" && !fields[sort.FieldID]
+	})
 }
 
 func projectViewSystemColumn(id string) bool {
@@ -1140,32 +1147,42 @@ func validateViewFieldCriteria(input viewsquery.ViewInput, fields map[string]fie
 	if err := configengine.NormalizeRecordFormulaSort(input.FormulaSort); err != nil {
 		return err
 	}
+	if input.FieldSorts, err = configengine.NormalizeViewFieldSorts(configengine.ViewInput{TypeID: input.TypeID, Mode: input.Mode,
+		FormulaSort: input.FormulaSort, FieldSorts: input.FieldSorts}); err != nil {
+		return err
+	}
 	if sort := input.FormulaSort; sort != nil {
 		field := fields[sort.FieldID]
 		if field.Kind != formulaFieldKind || field.Formula == nil || !isFormulaResultKind(field.Formula.ResultKind) {
 			return errs.Invalid("invalid_record_formula_sort", "排序字段须为当前工作项类型的公式字段")
 		}
 	}
+	ids := configengine.RecordFieldSortFields(input.FieldSorts)
 	if input.Filter != nil {
-		ids := configengine.CollectRecordFilterFields(*input.Filter, nil)
-		filterFields := make(map[string]configengine.RecordFilterField, len(ids))
-		for _, id := range ids {
-			field, exists := fields[id]
-			if !exists {
-				continue
-			}
-			definition := configengine.RecordFilterField{Kind: field.Kind, Formula: field.Kind == formulaFieldKind}
-			if definition.Formula && field.Formula != nil && isFormulaResultKind(field.Formula.ResultKind) {
-				definition.Kind = field.Formula.ResultKind
-			}
-			for _, option := range field.Options {
-				definition.Options = append(definition.Options, option.ID)
-			}
-			filterFields[id] = definition
-		}
-		return configengine.ValidateRecordFilter(*input.Filter, filterFields)
+		ids = configengine.CollectRecordFilterFields(*input.Filter, ids)
 	}
-	return nil
+	if len(ids) == 0 {
+		return nil
+	}
+	filterFields := make(map[string]configengine.RecordFilterField, len(ids))
+	for _, id := range ids {
+		field, exists := fields[id]
+		if !exists {
+			continue
+		}
+		definition := configengine.RecordFilterField{Kind: field.Kind, Formula: field.Kind == formulaFieldKind}
+		if definition.Formula && field.Formula != nil && isFormulaResultKind(field.Formula.ResultKind) {
+			definition.Kind = field.Formula.ResultKind
+		}
+		for _, option := range field.Options {
+			definition.Options = append(definition.Options, option.ID)
+		}
+		filterFields[id] = definition
+	}
+	if err := configengine.ValidateRecordFieldSorts(input.FieldSorts, filterFields); err != nil || input.Filter == nil {
+		return err
+	}
+	return configengine.ValidateRecordFilter(*input.Filter, filterFields)
 }
 
 func validProjectViewCriteriaAudience(input viewsquery.ViewInput) bool {
@@ -1187,6 +1204,7 @@ func projectViewExplicitCriteria(input viewsquery.ViewInput) []string {
 	if input.FormulaSort != nil {
 		ids = append(ids, input.FormulaSort.FieldID)
 	}
+	ids = append(ids, configengine.RecordFieldSortFields(input.FieldSorts)...)
 	if input.GroupFieldID != "" {
 		ids = append(ids, input.GroupFieldID)
 	}

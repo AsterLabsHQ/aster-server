@@ -420,8 +420,14 @@ func ValidateRecordQueryJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	if fields["sort"] != nil && fields["formulaSort"] != nil {
-		return errors.New("choose either sort or formulaSort")
+	orders := 0
+	for _, name := range []string{"sort", "formulaSort", "fieldSorts"} {
+		if fields[name] != nil {
+			orders++
+		}
+	}
+	if orders > 1 {
+		return errors.New("choose one of sort, formulaSort and fieldSorts")
 	}
 	for key, value := range fields {
 		switch key {
@@ -429,6 +435,14 @@ func ValidateRecordQueryJSON(raw []byte) error {
 		case "formulaSort":
 			if err := ValidateRecordFormulaSortJSON(value); err != nil {
 				return err
+			}
+		case "fieldSorts":
+			if err := ValidateRecordFieldSortsJSON(value); err != nil {
+				return err
+			}
+		case "includeTotal":
+			if string(value) != "true" && string(value) != "false" {
+				return errors.New("includeTotal must be a boolean")
 			}
 		case "displayCode":
 			var code string
@@ -476,6 +490,29 @@ func ValidateRecordFormulaSortJSON(raw json.RawMessage) error {
 	}
 	if json.Unmarshal(raw, &sort) != nil || !validIdentifier(sort.FieldID) || (sort.Direction != "asc" && sort.Direction != "desc") {
 		return errors.New("formulaSort requires a valid fieldId and direction asc or desc")
+	}
+	return nil
+}
+
+// ValidateRecordFieldSortsJSON validates a fieldSorts list.
+func ValidateRecordFieldSortsJSON(raw json.RawMessage) error {
+	var sorts []json.RawMessage
+	if json.Unmarshal(raw, &sorts) != nil || len(sorts) == 0 || len(sorts) > 3 {
+		return errors.New("fieldSorts requires one to three sort keys")
+	}
+	for _, item := range sorts {
+		if err := validateObjectProperties(item, "fieldId", "property", "direction"); err != nil {
+			return err
+		}
+		var sort struct {
+			FieldID   *string `json:"fieldId"`
+			Property  *string `json:"property"`
+			Direction string  `json:"direction"`
+		}
+		if json.Unmarshal(item, &sort) != nil || (sort.FieldID == nil) == (sort.Property == nil) ||
+			(sort.FieldID != nil && !validIdentifier(*sort.FieldID)) || (sort.Direction != "asc" && sort.Direction != "desc") {
+			return errors.New("a sort key requires either fieldId or property and direction asc or desc")
+		}
 	}
 	return nil
 }
@@ -971,7 +1008,7 @@ func validateRecordExportJSON(raw []byte) error {
 			return nil
 		case "query":
 			query = true
-			if err := validateObjectProperties(value, "typeIds", "statusIds", "search", "assigneeId", "businessLineId", "businessLineFilter", "viewId", "filter", "sort", "formulaSort"); err != nil {
+			if err := validateObjectProperties(value, "typeIds", "statusIds", "search", "assigneeId", "businessLineId", "businessLineFilter", "viewId", "filter", "sort", "formulaSort", "fieldSorts"); err != nil {
 				return err
 			}
 			return ValidateRecordQueryJSON(value)

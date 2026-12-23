@@ -71,8 +71,8 @@ func normalizeRecordExport(input *workitemquery.RecordExportInput) (workitemquer
 	var query workitemquery.RecordQueryInput
 	if input.Query != nil {
 		query = *input.Query
-		if query.Cursor != "" || query.Limit != 0 || query.FieldIDs != nil {
-			return workitemquery.RecordQueryInput{}, "", errs.Invalid("invalid_record_export", "导出查询不能指定分页或字段投影")
+		if query.Cursor != "" || query.Limit != 0 || query.FieldIDs != nil || query.IncludeTotal {
+			return workitemquery.RecordQueryInput{}, "", errs.Invalid("invalid_record_export", "导出查询不能指定分页、总数或字段投影")
 		}
 	}
 	query.Limit = workitemquery.RecordExportPageSize
@@ -524,13 +524,10 @@ func (export *recordExportWriter) run(ctx context.Context, plan projectRecordQue
 		}
 		return nil
 	}
-	if plan.formulaPlan != nil {
-		ids, err := plan.formulaRecordIDs(ctx)
+	if plan.formulaPlan != nil || len(plan.sortKeys) != 0 {
+		ids, err := plan.exportRecordIDs(ctx)
 		if err != nil {
 			return err
-		}
-		if len(ids) > workitemquery.MaxRecordExportRows {
-			return recordExportRowLimit()
 		}
 		for batch := range slices.Chunk(ids, input.Limit) {
 			rows, err := readFormulaQueryRows(ctx, plan.access, batch, requested, false)
@@ -565,6 +562,29 @@ func (export *recordExportWriter) run(ctx context.Context, plan projectRecordQue
 		last := page[len(page)-1]
 		position = recordQueryPosition{ID: last.ID, At: &last.CreatedAt, Title: &last.titleKey}
 	}
+}
+
+// exportRecordIDs lists the ordered records of a query that uses formulas or
+// field sorting.
+func (plan projectRecordQuery) exportRecordIDs(ctx context.Context) ([]string, error) {
+	var ids []string
+	var err error
+	switch {
+	case plan.formulaPlan != nil:
+		ids, err = plan.formulaRecordIDs(ctx)
+	case !plan.spec.AlwaysFalse:
+		ids, err = plan.queryCandidateIDs(ctx, workitemquery.MaxRecordExportRows+1)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) > workitemquery.MaxRecordExportRows {
+		return nil, recordExportRowLimit()
+	}
+	if plan.formulaPlan != nil {
+		return ids, nil
+	}
+	return plan.sortRecordIDs(ctx, ids)
 }
 
 // Static SQL export queries enforcing export action policy.

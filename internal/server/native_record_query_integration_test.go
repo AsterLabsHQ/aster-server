@@ -308,3 +308,200 @@ func TestRecordQueryFilterOperatorsOnPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordFieldSortsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openViewIntegrationDB(t, ctx)
+	repo := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "字段排序")
+	must(t, err)
+	draft := projectfixture.SampleDefinition()
+	draft.Revision = 1
+	for _, field := range []configmodel.ProjectField{
+		{ID: "owner", Key: "owner", Name: "负责人", Kind: "member"},
+		{ID: "due", Key: "due", Name: "截止日期", Kind: "date"},
+		{ID: "span", Key: "span", Name: "周期", Kind: "date_range"},
+		{ID: "score", Key: "score", Name: "估分", Kind: "number"},
+		{ID: "ready", Key: "ready", Name: "就绪", Kind: "boolean"},
+		{ID: "secret", Key: "secret", Name: "受限内容", Kind: "text"},
+		{ID: "doubled", Key: "doubled", Name: "公式估分", Kind: "formula",
+			Formula: &configmodel.FormulaDefinition{ResultKind: "number", Expression: configmodel.FormulaExpression{Op: "field", FieldID: "score"}}},
+	} {
+		draft.Fields = append(draft.Fields, field)
+		binding := configmodel.ProjectFieldBinding{FieldID: field.ID}
+		if field.ID == "secret" {
+			binding.ReadRoleIDs = []string{"qa"}
+		}
+		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, binding)
+	}
+	release := publishViewFixtureTemplate(t, repo, admin, space.ID, draft)
+	project, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "字段排序", SpaceID: space.ID}, release)
+	must(t, err)
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
+	must(t, err)
+	names, ids := make(map[string]string), make(map[string]string)
+	create := func(name string, values map[string]any) {
+		t.Helper()
+		input := workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: name, Values: make(map[string]json.RawMessage)}
+		for id, value := range values {
+			raw, err := json.Marshal(value)
+			must(t, err)
+			input.Values[id] = raw
+		}
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, input, "")
+		must(t, err)
+		names[record.ID], ids[name] = name, record.ID
+	}
+	create("a", map[string]any{"priority": "urgent", "evidence": "Beta", "owner": editor.MemberID, "due": "2026-01-05",
+		"span": map[string]string{"startDate": "2026-01-01", "endDate": "2026-01-10"}, "score": 2, "ready": true, "secret": "1"})
+	create("b", map[string]any{"priority": "normal", "evidence": "alpha", "owner": admin.MemberID, "due": "2026-01-03",
+		"span": map[string]string{"startDate": "2026-01-01", "endDate": "2026-01-05"}, "score": 10, "ready": false, "secret": "2"})
+	create("c", map[string]any{"priority": "normal"})
+	create("d", map[string]any{"priority": "urgent", "evidence": "beta", "owner": editor.MemberID, "due": "2026-01-05", "score": -1.5, "ready": true})
+	_, err = db.ExecContext(ctx, `UPDATE records SET status='closed' WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, ids["a"])
+	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE records SET planned_due_date='2026-02-01' WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, ids["b"])
+	must(t, err)
+
+	query := func(actor testworld.Actor, input workitemquery.RecordQueryInput) (string, workitemquery.RecordQueryPage) {
+		t.Helper()
+		page, err := repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, input)
+		must(t, err)
+		var order strings.Builder
+		for _, item := range page.Items {
+			order.WriteString(names[item.ID])
+		}
+		return order.String(), page
+	}
+	// A key is a field or property name with an optional minus for descending.
+	sorts := func(keys ...string) []workitemquery.RecordFieldSort {
+		var result []workitemquery.RecordFieldSort
+		for _, key := range keys {
+			name, descending := strings.CutPrefix(key, "-")
+			sort := workitemquery.RecordFieldSort{FieldID: name, Direction: "asc"}
+			if property, ok := strings.CutPrefix(name, "@"); ok {
+				sort.FieldID, sort.Property = "", property
+			}
+			if descending {
+				sort.Direction = "desc"
+			}
+			result = append(result, sort)
+		}
+		return result
+	}
+	// Records without a value come last in both directions, equal ones newest first.
+	for _, test := range []struct {
+		actor testworld.Actor
+		keys  []string
+		want  string
+	}{
+		{editor, []string{"priority"}, "dacb"}, {editor, []string{"-priority"}, "cbda"},
+		{editor, []string{"evidence"}, "bdac"}, {editor, []string{"-evidence"}, "dabc"},
+		{editor, []string{"due"}, "bdac"}, {editor, []string{"-due"}, "dabc"},
+		{editor, []string{"span"}, "badc"}, {editor, []string{"-span"}, "abdc"},
+		{editor, []string{"score"}, "dabc"}, {editor, []string{"-score"}, "badc"},
+		{editor, []string{"ready"}, "bdac"}, {editor, []string{"-ready"}, "dabc"},
+		{editor, []string{"@title"}, "abcd"}, {editor, []string{"-@title"}, "dcba"},
+		{editor, []string{"@created_at"}, "abcd"}, {editor, []string{"-@created_at"}, "dcba"},
+		{editor, []string{"@status"}, "dcba"}, {editor, []string{"-@status"}, "adcb"},
+		{editor, []string{"@due_date"}, "bdca"}, {editor, []string{"-@due_date"}, "bdca"}, {editor, []string{"@start_date"}, "dcba"},
+		{editor, []string{"due", "score"}, "bdac"}, {editor, []string{"due", "-score"}, "badc"},
+		{editor, []string{"-priority", "@title"}, "bcad"}, {editor, []string{"@status", "priority", "-score"}, "dbca"},
+		{admin, []string{"secret"}, "abdc"}, {admin, []string{"-secret"}, "badc"}, {editor, []string{"secret"}, "dcba"},
+	} {
+		input := workitemquery.RecordQueryInput{TypeIDs: []string{"bug"}, FieldSorts: sorts(test.keys...)}
+		if got, _ := query(test.actor, input); got != test.want {
+			t.Errorf("%v returned %q, want %q", test.keys, got, test.want)
+			continue
+		}
+		var walked string
+		input.Limit = 1
+		for range len(names) {
+			part, page := query(test.actor, input)
+			walked += part
+			if input.Cursor = page.NextCursor; input.Cursor == "" {
+				break
+			}
+		}
+		if walked != test.want || input.Cursor != "" {
+			t.Errorf("%v paged through %q, want %q", test.keys, walked, test.want)
+		}
+	}
+	ascending, _ := query(editor, workitemquery.RecordQueryInput{TypeIDs: []string{"bug"}, FieldSorts: sorts("owner")})
+	descending, _ := query(editor, workitemquery.RecordQueryInput{TypeIDs: []string{"bug"}, FieldSorts: sorts("-owner")})
+	if !(ascending == "dabc" && descending == "bdac") && !(ascending == "bdac" && descending == "dabc") {
+		t.Errorf("member names sorted as %q and %q", ascending, descending)
+	}
+	numbered, _ := query(editor, workitemquery.RecordQueryInput{FieldSorts: sorts("@number", "@updated_at")})
+	if len(numbered) != len(names) {
+		t.Errorf("all types sorted by properties returned %q", numbered)
+	}
+
+	total := func(input workitemquery.RecordQueryInput) int64 {
+		t.Helper()
+		input.IncludeTotal, input.Limit = true, 1
+		_, page := query(editor, input)
+		if page.Total == nil {
+			t.Fatal("query omitted the requested total")
+		}
+		input.IncludeTotal, input.Cursor = false, page.NextCursor
+		if _, next := query(editor, input); next.Total != nil {
+			t.Fatal("query returned a total that was not requested")
+		}
+		return *page.Total
+	}
+	bugs := []string{"bug"}
+	normal := &viewsmodel.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"normal"`)}
+	either := &viewsmodel.RecordQueryFilter{Any: []viewsmodel.RecordQueryFilter{*normal, {FieldID: "ready", Operator: "eq", Value: json.RawMessage("true")}}}
+	large := &viewsmodel.RecordQueryFilter{FieldID: "doubled", Operator: "gte", Value: json.RawMessage("0")}
+	for name, test := range map[string]struct {
+		input workitemquery.RecordQueryInput
+		want  int64
+	}{
+		"all":           {workitemquery.RecordQueryInput{}, 4},
+		"sorted":        {workitemquery.RecordQueryInput{TypeIDs: bugs, FieldSorts: sorts("due")}, 4},
+		"one condition": {workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: normal}, 2},
+		"nested":        {workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: either}, 4},
+		"formula":       {workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: large}, 2},
+		"title":         {workitemquery.RecordQueryInput{Search: "a"}, 1},
+		"status":        {workitemquery.RecordQueryInput{StatusIDs: []string{"open"}}, 3},
+	} {
+		if got := total(test.input); got != test.want {
+			t.Errorf("%s counted %d records, want %d", name, got, test.want)
+		}
+	}
+	if got, _ := query(editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: either, FieldSorts: sorts("-score")}); got != "badc" {
+		t.Errorf("filtered sort returned %q", got)
+	}
+	if got, _ := query(editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: large, FieldSorts: sorts("-score")}); got != "ba" {
+		t.Errorf("sort after a formula filter returned %q", got)
+	}
+
+	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewsmodel.ViewInput{
+		Name: "按优先级", TypeID: "bug", Visibility: "shared", Mode: "list", FieldSorts: sorts("-priority", "@title"),
+	})
+	must(t, err)
+	if got, _ := query(editor, workitemquery.RecordQueryInput{ViewID: view.ID}); got != "bcad" {
+		t.Errorf("saved sort returned %q", got)
+	}
+	if got, _ := query(editor, workitemquery.RecordQueryInput{ViewID: view.ID, FieldSorts: sorts("@title")}); got != "abcd" {
+		t.Errorf("explicit sort over a saved one returned %q", got)
+	}
+	exported, err := repo.WorkItemQuery.ExportRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, workitemquery.RecordExportInput{
+		Query: &workitemquery.RecordQueryInput{ViewID: view.ID}, Columns: []string{"__title"},
+	})
+	must(t, err)
+	if lines := strings.Fields(string(exported.CSV)); exported.Count != 4 || strings.Join(lines[len(lines)-4:], "") != "bcad" {
+		t.Errorf("export returned %q", exported.CSV)
+	}
+
+	for want, input := range map[string]workitemquery.RecordQueryInput{
+		"record_field_sort_requires_type": {FieldSorts: sorts("due")},
+		"invalid_record_field_sort":       {TypeIDs: bugs, FieldSorts: sorts("doubled")},
+	} {
+		_, err := repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, input)
+		requireDomainError(t, err, http.StatusBadRequest, want)
+	}
+}

@@ -125,6 +125,12 @@ func rewriteImportedTemplateView(view ProjectTemplateSharedView, id, name string
 		sort.FieldID = rewrite(projectDefinitionField, sort.FieldID)
 		view.FormulaSort = &sort
 	}
+	view.FieldSorts = slices.Clone(view.FieldSorts)
+	for i, sort := range view.FieldSorts {
+		if sort.FieldID != "" {
+			view.FieldSorts[i].FieldID = rewrite(projectDefinitionField, sort.FieldID)
+		}
+	}
 	return view
 }
 
