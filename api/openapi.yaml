@@ -23907,15 +23907,32 @@ components:
           - contains
           - is_empty
           - is_set
+          - any_of
+          - none_of
+          - all_of
+          - not_contains
+          - within
           description: Ordering comparisons apply to numbers, percentages and calendar dates. Contains checks a case-insensitive
             literal substring in text or Markdown, or an exact ID or case-sensitive label in a multi-value field. Missing
-            values do not match eq or ne.
+            values do not match eq or ne. any_of and none_of take a list of option IDs, member IDs or tag labels for
+            select, member and multi-value fields. all_of takes the same list for multi-value fields. not_contains is
+            the opposite of contains. none_of and not_contains also match missing values. within matches a calendar date
+            in a range that includes both ends.
         value:
           $ref: '#/components/schemas/FieldValue'
           description: Omit for is_empty and is_set. Attachments and compound fields support only these two operators.
             Multi-value contains takes one option ID, member ID or tag label. Equality of array values includes their
             order. Use an exact JSON number when comparing numeric formula results. Projected numeric formula values
             are returned as decimal strings.
+        includeCurrentMember:
+          type: boolean
+          description: Adds the calling member to the list of any_of, none_of or all_of on a member field, so a shared
+            view follows its viewer. value can then be omitted. Applications have no current member and cannot use it.
+          const: true
+        relativeDate:
+          $ref: '#/components/schemas/RelativeDateRange'
+          description: Replaces value for lt, lte, gt, gte and within on a date field. lt and gte compare with the first
+            day of the range, lte and gt with the last day.
       description: 'One leaf or one nonempty logical group. At most four levels and 32 nodes.
 
         Field predicates require exactly one effective type. Record queries and
@@ -23929,6 +23946,12 @@ components:
         is_empty operator matches an authorized empty result, including an empty
 
         string from a readable text formula.
+
+        Record queries, query exports and saved project views accept includeCurrentMember
+
+        and relativeDate. Other filters reject them. Detail form, panorama column
+
+        and metric filters also reject any_of, none_of, all_of, not_contains and within.
 
         '
       additionalProperties: false
@@ -23945,6 +23968,10 @@ components:
             - operator
           - required:
             - value
+          - required:
+            - includeCurrentMember
+          - required:
+            - relativeDate
       - required:
         - any
         not:
@@ -23957,6 +23984,10 @@ components:
             - operator
           - required:
             - value
+          - required:
+            - includeCurrentMember
+          - required:
+            - relativeDate
       - required:
         - fieldId
         - operator
@@ -23974,11 +24005,52 @@ components:
               - is_set
         then:
           not:
+            anyOf:
+            - required:
+              - value
+            - required:
+              - includeCurrentMember
+            - required:
+              - relativeDate
+        else:
+          anyOf:
+          - required:
+            - value
+          - required:
+            - includeCurrentMember
+          - required:
+            - relativeDate
+          not:
             required:
             - value
-        else:
-          required:
-          - value
+            - relativeDate
+    RelativeDateRange:
+      type: object
+      required:
+      - unit
+      - from
+      - to
+      properties:
+        unit:
+          type: string
+          enum:
+          - day
+          - week
+          - month
+        from:
+          type: integer
+          minimum: -999
+          maximum: 999
+        to:
+          type: integer
+          description: At least from.
+          minimum: -999
+          maximum: 999
+      description: 'Whole days, weeks or months counted from today, both ends included. Today follows the base time zone
+        of the project''s space. Weeks start on Monday.
+
+        For example, day -6 to 0 is the last seven days, week 0 to 0 is this week, and month -1 to -1 is last month.'
+      additionalProperties: false
     BusinessLineFilter:
       type: object
       properties:
