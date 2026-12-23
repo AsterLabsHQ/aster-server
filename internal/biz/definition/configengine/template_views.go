@@ -78,7 +78,7 @@ func validateTemplateViewPortability(input ViewInput, catalog viewCatalog) error
 
 func templateViewFilterUsesMember(filter RecordQueryFilter, fields []Field) bool {
 	if filter.FieldID != "" {
-		if filter.Operator == "is_set" || filter.Operator == "is_empty" {
+		if filter.Operator == "is_set" || filter.Operator == "is_empty" || (filter.IncludeCurrentMember && filter.Value == nil) {
 			return false
 		}
 		for _, field := range fields {

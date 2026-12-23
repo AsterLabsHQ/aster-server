@@ -764,7 +764,7 @@ func ValidDefaultOperations(operations ViewOperations, kinds map[string]string) 
 
 // NormalizeRecordQueryFilter validates and canonicalizes a RecordQueryFilter tree.
 func NormalizeRecordQueryFilter(input *panoramaquery.RecordQueryFilter) (*panoramaquery.RecordQueryFilter, error) {
-	return configengine.NormalizeRecordQueryFilterForRead(input)
+	return configengine.NormalizeBasicRecordQueryFilter(input)
 }
 
 // ValidateTaskOwnerNodeTx verifies that nodeID is an accessible manual node on recordID's current workflow.

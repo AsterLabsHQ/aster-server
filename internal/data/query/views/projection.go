@@ -1163,8 +1163,7 @@ func validateViewFieldCriteria(input viewsquery.ViewInput, fields map[string]fie
 			}
 			filterFields[id] = definition
 		}
-		_, err := configengine.CompileRecordFilter(*input.Filter, filterFields, configengine.RecordFilterCandidate)
-		return err
+		return configengine.ValidateRecordFilter(*input.Filter, filterFields)
 	}
 	return nil
 }

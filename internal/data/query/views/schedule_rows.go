@@ -242,6 +242,10 @@ func readScheduleListRows(
 		if err != nil {
 			return viewsquery.TreePage{}, err
 		}
+		view.Filter, err = ResolveRecordFilterTx(ctx, access.tx, access.caller, access.projectID, view.Filter, fields)
+		if err != nil {
+			return viewsquery.TreePage{}, err
+		}
 		if view.FormulaSort != nil && !fields[view.FormulaSort.FieldID].Formula {
 			return viewsquery.TreePage{}, errs.Invalid("invalid_record_formula_sort", "排序字段须为当前工作项类型的公式字段")
 		}

@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
@@ -203,5 +205,106 @@ func TestRecordQueryPaginationAndAuthorizationOnPostgres(t *testing.T) {
 	must(t, err)
 	if page := query(editor, workitemquery.RecordQueryInput{ViewID: closedView.ID}); !slices.Equal(ids(page), []string{assigned.ID}) {
 		t.Fatalf("untyped view ignored an item’s pinned status category: %+v", page)
+	}
+}
+
+func TestRecordQueryFilterOperatorsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openViewIntegrationDB(t, ctx)
+	repo := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "integration"}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "筛选运算符")
+	must(t, err)
+	draft := projectfixture.SampleDefinition()
+	draft.Revision = 1
+	for _, field := range []configmodel.ProjectField{
+		{ID: "owner", Key: "owner", Name: "负责人", Kind: "member"},
+		{ID: "team", Key: "team", Name: "协作人", Kind: "multi_member"},
+		{ID: "labels", Key: "labels", Name: "标签", Kind: "tags"},
+		{ID: "due", Key: "due", Name: "截止日期", Kind: "date"},
+	} {
+		draft.Fields = append(draft.Fields, field)
+		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, configmodel.ProjectFieldBinding{FieldID: field.ID})
+	}
+	release := publishViewFixtureTemplate(t, repo, admin, space.ID, draft)
+	project, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "筛选运算符", SpaceID: space.ID}, release)
+	must(t, err)
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
+	must(t, err)
+	names := make(map[string]string)
+	create := func(name string, values map[string]any) {
+		t.Helper()
+		input := workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: name, Values: make(map[string]json.RawMessage)}
+		for id, value := range values {
+			raw, err := json.Marshal(value)
+			must(t, err)
+			input.Values[id] = raw
+		}
+		record, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, input, "")
+		must(t, err)
+		names[record.ID] = name
+	}
+	today := time.Now().UTC()
+	create("a", map[string]any{
+		"priority": "urgent", "evidence": "Release Notes", "owner": editor.MemberID, "team": []string{editor.MemberID, admin.MemberID},
+		"labels": []string{"api", "beta"}, "due": today.Format(time.DateOnly),
+	})
+	create("b", map[string]any{
+		"priority": "normal", "evidence": "plan", "owner": admin.MemberID, "team": []string{admin.MemberID},
+		"labels": []string{"beta"}, "due": today.AddDate(0, 0, -40).Format(time.DateOnly),
+	})
+	create("c", nil)
+	run := func(actor testworld.Actor, input workitemquery.RecordQueryInput) string {
+		t.Helper()
+		page, err := repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, input)
+		must(t, err)
+		var result []string
+		for _, item := range page.Items {
+			result = append(result, names[item.ID])
+		}
+		slices.Sort(result)
+		return strings.Join(result, "")
+	}
+	for raw, want := range map[string]string{
+		`{"fieldId":"priority","operator":"any_of","value":["normal","urgent"]}`:                                                        "abc",
+		`{"fieldId":"priority","operator":"any_of","value":["normal"]}`:                                                                 "b",
+		`{"fieldId":"priority","operator":"none_of","value":["normal"]}`:                                                                "ac",
+		`{"fieldId":"owner","operator":"any_of","value":["zhou"]}`:                                                                      "a",
+		`{"fieldId":"owner","operator":"none_of","value":["zhou"]}`:                                                                     "bc",
+		`{"fieldId":"owner","operator":"any_of","includeCurrentMember":true}`:                                                           "a",
+		`{"fieldId":"team","operator":"none_of","includeCurrentMember":true}`:                                                           "bc",
+		`{"fieldId":"labels","operator":"any_of","value":["api","gone"]}`:                                                               "a",
+		`{"fieldId":"labels","operator":"all_of","value":["api","beta"]}`:                                                               "a",
+		`{"fieldId":"labels","operator":"all_of","value":["beta"]}`:                                                                     "ab",
+		`{"fieldId":"labels","operator":"none_of","value":["api"]}`:                                                                     "bc",
+		`{"fieldId":"labels","operator":"not_contains","value":"api"}`:                                                                  "bc",
+		`{"fieldId":"evidence","operator":"not_contains","value":"release"}`:                                                            "bc",
+		`{"fieldId":"due","operator":"within","relativeDate":{"unit":"day","from":-1,"to":1}}`:                                          "a",
+		`{"fieldId":"due","operator":"lt","relativeDate":{"unit":"day","from":-5,"to":0}}`:                                              "b",
+		`{"fieldId":"due","operator":"gt","relativeDate":{"unit":"month","from":2,"to":2}}`:                                             "",
+		`{"fieldId":"due","operator":"within","value":{"startDate":"2000-01-01","endDate":"2999-12-31"}}`:                               "ab",
+		`{"any":[{"fieldId":"labels","operator":"all_of","value":["api"]},{"fieldId":"due","operator":"is_empty"}]}`:                    "ac",
+		`{"all":[{"fieldId":"labels","operator":"any_of","value":["beta"]},{"fieldId":"owner","operator":"none_of","value":["zhou"]}]}`: "b",
+	} {
+		var filter viewsmodel.RecordQueryFilter
+		must(t, json.Unmarshal([]byte(raw), &filter))
+		if got := run(editor, workitemquery.RecordQueryInput{TypeIDs: []string{"bug"}, Filter: &filter}); got != want {
+			t.Errorf("%s returned %q, want %q", raw, got, want)
+		}
+	}
+
+	mine, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewsmodel.ViewInput{
+		Name: "我负责的", TypeID: "bug", Visibility: "shared", Mode: "list",
+		Filter: &viewsmodel.RecordQueryFilter{FieldID: "owner", Operator: "any_of", IncludeCurrentMember: true},
+	})
+	must(t, err)
+	if !mine.Filter.IncludeCurrentMember || mine.Filter.Value != nil {
+		t.Fatalf("saved view fixed its current member: %+v", mine.Filter)
+	}
+	for actor, want := range map[testworld.Actor]string{editor: "a", admin: "b"} {
+		if got := run(actor, workitemquery.RecordQueryInput{ViewID: mine.ID}); got != want {
+			t.Errorf("shared view returned %q to %s, want %q", got, actor.MemberID, want)
+		}
 	}
 }

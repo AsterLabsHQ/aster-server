@@ -191,3 +191,24 @@ func TestWorkItemQueryRoutesAndValidation(t *testing.T) {
 		t.Fatal("expected error code observer to be invoked")
 	}
 }
+
+func TestValidateRecordFilterJSONDynamicOperands(t *testing.T) {
+	for raw, valid := range map[string]bool{
+		`{"fieldId":"owner","operator":"any_of","includeCurrentMember":true}`:                                      true,
+		`{"fieldId":"owner","operator":"any_of","value":["zhou"],"includeCurrentMember":true}`:                     true,
+		`{"all":[{"fieldId":"due","operator":"within","relativeDate":{"unit":"week","from":0,"to":0}}]}`:           true,
+		`{"fieldId":"owner","operator":"any_of","includeCurrentMember":false}`:                                     false,
+		`{"fieldId":"owner","operator":"any_of","includeCurrentMember":null}`:                                      false,
+		`{"fieldId":"due","operator":"within","relativeDate":null}`:                                                false,
+		`{"fieldId":"due","operator":"within","relativeDate":{"unit":"day","from":0}}`:                             false,
+		`{"fieldId":"due","operator":"within","relativeDate":{"unit":"day","from":0,"to":1.5}}`:                    false,
+		`{"fieldId":"due","operator":"within","relativeDate":{"unit":"day","from":0,"to":1,"zone":"UTC"}}`:         false,
+		`{"any":[{"fieldId":"due","operator":"is_set"}],"relativeDate":{"unit":"day","from":0,"to":1}}`:            false,
+		`{"fieldId":"due","operator":"within","relativeDate":{"unit":"day","from":0,"to":1},"currentMember":true}`: false,
+	} {
+		nodes := 32
+		if err := workitemqueryapi.ValidateRecordFilterJSON([]byte(raw), 1, &nodes); (err == nil) != valid {
+			t.Errorf("%s: valid = %v, want %v (%v)", raw, err == nil, valid, err)
+		}
+	}
+}

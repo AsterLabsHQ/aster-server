@@ -551,7 +551,7 @@ func readRecordRelatedViewSettings(ctx context.Context, anchor crossSpaceLinkRea
 }
 
 func normalizeRecordRelatedViewOperations(input workitembiz.RecordRelatedViewQuery) (RecordRelatedViewOperations, error) {
-	filter, err := configengine.NormalizeRecordQueryFilter(input.Filter)
+	filter, err := configengine.NormalizeBasicRecordQueryFilter(input.Filter)
 	if err != nil {
 		return RecordRelatedViewOperations{}, err
 	}

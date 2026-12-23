@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 )
@@ -121,5 +122,124 @@ func TestNormalizeRecordQueryFilterAnchorPolicies(t *testing.T) {
 	normalized, err := NormalizeRecordQueryFilterWithAnchor(filter, true)
 	if err != nil || normalized.All[0].AnchorFieldID != anchor.AnchorFieldID {
 		t.Fatalf("valid related-view anchor = %+v, %v", normalized, err)
+	}
+}
+
+func TestResolveRecordFilterRelativeDates(t *testing.T) {
+	// A Sunday, so the week started six days earlier.
+	today := time.Date(2028, 3, 5, 23, 30, 0, 0, time.FixedZone("east", 8*3600))
+	fields := map[string]RecordFilterField{"due": {Kind: "date"}}
+	for _, test := range []struct {
+		operator string
+		dates    RelativeDateRange
+		want     string
+	}{
+		{"within", RelativeDateRange{Unit: "day", From: -6, To: 0}, `{"startDate":"2028-02-28","endDate":"2028-03-05"}`},
+		{"within", RelativeDateRange{Unit: "week"}, `{"startDate":"2028-02-28","endDate":"2028-03-05"}`},
+		{"within", RelativeDateRange{Unit: "week", From: 1, To: 2}, `{"startDate":"2028-03-06","endDate":"2028-03-19"}`},
+		{"within", RelativeDateRange{Unit: "month", From: -1, To: -1}, `{"startDate":"2028-02-01","endDate":"2028-02-29"}`},
+		{"within", RelativeDateRange{Unit: "month", From: -3, To: 10}, `{"startDate":"2027-12-01","endDate":"2029-01-31"}`},
+		{"lt", RelativeDateRange{Unit: "month"}, `"2028-03-01"`},
+		{"gte", RelativeDateRange{Unit: "month"}, `"2028-03-01"`},
+		{"lte", RelativeDateRange{Unit: "month"}, `"2028-03-31"`},
+		{"gt", RelativeDateRange{Unit: "month"}, `"2028-03-31"`},
+	} {
+		filter := &RecordQueryFilter{All: []RecordQueryFilter{{FieldID: "due", Operator: test.operator, RelativeDate: &test.dates}}}
+		normalized, err := NormalizeRecordQueryFilter(filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := CompileRecordFilter(*normalized, fields, RecordFilterNative); !errs.HasCode(err, "invalid_record_filter") {
+			t.Fatalf("unresolved filter compiled: %v", err)
+		}
+		resolved, err := ResolveRecordFilter(normalized, fields, "", today)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(resolved.All[0].Value); got != test.want || resolved.All[0].RelativeDate != nil {
+			t.Errorf("%s %+v = %s, want %s", test.operator, test.dates, got, test.want)
+		}
+		if _, err := CompileRecordFilter(*resolved, fields, RecordFilterNative); err != nil {
+			t.Errorf("%s %+v: %v", test.operator, test.dates, err)
+		}
+		if normalized.All[0].RelativeDate == nil || normalized.All[0].Value != nil {
+			t.Fatal("resolving changed the saved filter")
+		}
+	}
+}
+
+func TestResolveRecordFilterCurrentMember(t *testing.T) {
+	fields := map[string]RecordFilterField{"owner": {Kind: "member"}, "labels": {Kind: "tags"}}
+	for value, want := range map[string]string{"": `["zhou"]`, `["chen"]`: `["chen","zhou"]`, `["zhou"]`: `["zhou"]`} {
+		filter := &RecordQueryFilter{FieldID: "owner", Operator: "any_of", IncludeCurrentMember: true}
+		if value != "" {
+			filter.Value = json.RawMessage(value)
+		}
+		resolved, err := ResolveRecordFilter(filter, fields, "zhou", time.Now())
+		if err != nil || string(resolved.Value) != want || RecordFilterIsDynamic(resolved) {
+			t.Fatalf("current member with %q = %+v, %v", value, resolved, err)
+		}
+	}
+	filter := RecordQueryFilter{FieldID: "owner", Operator: "any_of", IncludeCurrentMember: true}
+	if _, err := ResolveRecordFilter(&filter, fields, "", time.Now()); !errs.HasCode(err, "invalid_record_filter") {
+		t.Fatalf("caller without a member: %v", err)
+	}
+	if err := ValidateRecordFilter(filter, fields); err != nil {
+		t.Fatal(err)
+	}
+	filter.FieldID = "labels"
+	if err := ValidateRecordFilter(filter, fields); !errs.HasCode(err, "invalid_record_filter") {
+		t.Fatalf("current member on a tag field: %v", err)
+	}
+}
+
+func TestRecordFilterListAndRangeOperators(t *testing.T) {
+	week := &RelativeDateRange{Unit: "week"}
+	fields := map[string]RecordFilterField{
+		"text": {Kind: "text"}, "date": {Kind: "date"}, "member": {Kind: "member"}, "tags": {Kind: "tags"}, "number": {Kind: "number"},
+		"select": {Kind: "select", Options: []string{"low", "high"}}, "multi_select": {Kind: "multi_select", Options: []string{"low", "high"}},
+	}
+	for _, test := range []struct {
+		filter RecordQueryFilter
+		valid  bool
+	}{
+		{RecordQueryFilter{FieldID: "select", Operator: "any_of", Value: json.RawMessage(`["low","high"]`)}, true},
+		{RecordQueryFilter{FieldID: "select", Operator: "none_of", Value: json.RawMessage(`["low"]`)}, true},
+		{RecordQueryFilter{FieldID: "select", Operator: "any_of", Value: json.RawMessage(`["gone"]`)}, false},
+		{RecordQueryFilter{FieldID: "select", Operator: "any_of", Value: json.RawMessage(`[]`)}, false},
+		{RecordQueryFilter{FieldID: "select", Operator: "any_of", Value: json.RawMessage(`"low"`)}, false},
+		{RecordQueryFilter{FieldID: "select", Operator: "any_of"}, false},
+		{RecordQueryFilter{FieldID: "select", Operator: "all_of", Value: json.RawMessage(`["low"]`)}, false},
+		{RecordQueryFilter{FieldID: "multi_select", Operator: "all_of", Value: json.RawMessage(`["low","high"]`)}, true},
+		{RecordQueryFilter{FieldID: "tags", Operator: "none_of", Value: json.RawMessage(`["beta"]`)}, true},
+		{RecordQueryFilter{FieldID: "text", Operator: "any_of", Value: json.RawMessage(`["a"]`)}, false},
+		{RecordQueryFilter{FieldID: "text", Operator: "not_contains", Value: json.RawMessage(`"a"`)}, true},
+		{RecordQueryFilter{FieldID: "tags", Operator: "not_contains", Value: json.RawMessage(`"beta"`)}, true},
+		{RecordQueryFilter{FieldID: "date", Operator: "not_contains", Value: json.RawMessage(`"2028"`)}, false},
+		{RecordQueryFilter{FieldID: "date", Operator: "within", Value: json.RawMessage(`{"startDate":"2028-01-01","endDate":"2028-01-31"}`)}, true},
+		{RecordQueryFilter{FieldID: "date", Operator: "within", Value: json.RawMessage(`{"startDate":"2028-02-01","endDate":"2028-01-31"}`)}, false},
+		{RecordQueryFilter{FieldID: "date", Operator: "within", RelativeDate: week}, true},
+		{RecordQueryFilter{FieldID: "number", Operator: "gt", RelativeDate: week}, false},
+		{RecordQueryFilter{FieldID: "date", Operator: "eq", RelativeDate: week}, false},
+		{RecordQueryFilter{FieldID: "date", Operator: "gt", Value: json.RawMessage(`"2028-01-01"`), RelativeDate: week}, false},
+		{RecordQueryFilter{FieldID: "date", Operator: "within", RelativeDate: &RelativeDateRange{Unit: "year"}}, false},
+		{RecordQueryFilter{FieldID: "date", Operator: "within", RelativeDate: &RelativeDateRange{Unit: "day", From: 1}}, false},
+		{RecordQueryFilter{FieldID: "date", Operator: "within", RelativeDate: &RelativeDateRange{Unit: "day", To: 1000}}, false},
+		{RecordQueryFilter{FieldID: "member", Operator: "eq", IncludeCurrentMember: true}, false},
+		{RecordQueryFilter{All: []RecordQueryFilter{{FieldID: "date", Operator: "is_set"}}, RelativeDate: week}, false},
+	} {
+		normalized, err := NormalizeRecordQueryFilter(&test.filter)
+		if err == nil {
+			err = ValidateRecordFilter(*normalized, fields)
+		}
+		if (err == nil) != test.valid || (err != nil && !errs.HasCode(err, "invalid_record_filter")) {
+			raw, _ := json.Marshal(test.filter)
+			t.Errorf("%s: valid = %v, want %v (%v)", raw, err == nil, test.valid, err)
+		}
+		if test.filter.Operator != "eq" && test.filter.Operator != "gt" && test.filter.All == nil {
+			if _, err := NormalizeBasicRecordQueryFilter(&test.filter); !errs.HasCode(err, "invalid_record_filter") {
+				t.Errorf("detail filter accepted %s: %v", test.filter.Operator, err)
+			}
+		}
 	}
 }

@@ -480,6 +480,10 @@ func (plan *projectRecordQuery) compileFieldCriteria(ctx context.Context, filter
 	if err != nil {
 		return err
 	}
+	filter, err = queryviews.ResolveRecordFilterTx(ctx, plan.access.tx, plan.access.caller, plan.access.projectID, filter, fields)
+	if err != nil {
+		return err
+	}
 	if sort != nil && !fields[sort.FieldID].Formula {
 		return errs.Invalid("invalid_record_formula_sort", "排序字段须为当前工作项类型的公式字段")
 	}

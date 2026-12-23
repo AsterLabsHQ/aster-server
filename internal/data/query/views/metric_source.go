@@ -258,6 +258,10 @@ func PrepareProjectViewMetricCriteriaTx(
 	if err != nil {
 		return MetricViewCriteria{}, err
 	}
+	view.Filter, err = ResolveRecordFilterTx(ctx, tx, caller, projectID, view.Filter, fields)
+	if err != nil {
+		return MetricViewCriteria{}, err
+	}
 	formulaIDs := slices.DeleteFunc(slices.Clone(fieldIDs), func(id string) bool { return !fields[id].Formula })
 	if len(formulaIDs) == 0 {
 		nodes, err := configengine.CompileRecordFilter(*view.Filter, fields, configengine.RecordFilterNative)

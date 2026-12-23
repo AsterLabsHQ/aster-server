@@ -470,6 +470,10 @@ func (plan *treePlan) compileLayerSpec(ctx context.Context, level int, layer tre
 	if err != nil {
 		return treeLevelSpec{}, nil, nil, err
 	}
+	view.Filter, err = ResolveRecordFilterTx(ctx, plan.access.tx, plan.access.caller, plan.access.projectID, view.Filter, fields)
+	if err != nil {
+		return treeLevelSpec{}, nil, nil, err
+	}
 	formulaIDs := slices.DeleteFunc(slices.Clone(fieldIDs), func(id string) bool { return !fields[id].Formula })
 	if len(formulaIDs) == 0 {
 		nodes, err := configengine.CompileRecordFilter(*view.Filter, fields, configengine.RecordFilterNative)

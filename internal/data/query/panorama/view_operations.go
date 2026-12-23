@@ -16,7 +16,7 @@ import (
 )
 
 func normalizePanoramaOperations(input ViewOperations) (ViewOperations, error) {
-	filter, err := configengine.NormalizeRecordQueryFilterForRead(input.Filter)
+	filter, err := configengine.NormalizeBasicRecordQueryFilter(input.Filter)
 	if err != nil {
 		return ViewOperations{}, err
 	}

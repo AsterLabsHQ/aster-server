@@ -28,6 +28,7 @@ const (
 
 	MaxProjectViewScheduleAssignees = 100
 	MaxBusinessLineFilterSelectors  = 40
+	maxRelativeDate                 = 999
 
 	RecordQueryCreatedDesc   = "created_desc"
 	RecordQueryCreatedAsc    = "created_asc"
@@ -185,6 +186,37 @@ func NormalizeRecordQueryFilter(input *RecordQueryFilter) (*RecordQueryFilter, e
 	return NormalizeRecordQueryFilterWithAnchor(input, false)
 }
 
+// NormalizeBasicRecordQueryFilter also rejects the operators that only the shared
+// record filter SQL evaluates. Detail forms, metric measures and panorama column
+// filters compare mapped values with their own SQL.
+func NormalizeBasicRecordQueryFilter(input *RecordQueryFilter) (*RecordQueryFilter, error) {
+	if err := requireBasicRecordFilter(input); err != nil {
+		return nil, err
+	}
+	return NormalizeRecordQueryFilterForRead(input)
+}
+
+func requireBasicRecordFilter(filter *RecordQueryFilter) error {
+	if filter == nil {
+		return nil
+	}
+	for _, group := range [][]RecordQueryFilter{filter.All, filter.Any} {
+		for i := range group {
+			if err := requireBasicRecordFilter(&group[i]); err != nil {
+				return err
+			}
+		}
+	}
+	switch filter.Operator {
+	case "any_of", "none_of", "all_of", "not_contains", "within":
+		return invalidRecordFilter("此处不支持该筛选运算符")
+	}
+	if filter.IncludeCurrentMember || filter.RelativeDate != nil {
+		return invalidRecordFilter("此处不支持当前成员和相对日期条件")
+	}
+	return nil
+}
+
 // NormalizeRecordQueryFilterForRead validates a work-item, saved-view, or
 // panorama query. Query filters reject anchors with the read API's error code.
 func NormalizeRecordQueryFilterForRead(input *RecordQueryFilter) (*RecordQueryFilter, error) {
@@ -215,7 +247,8 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, a
 		return RecordQueryFilter{}, invalidRecordFilter("筛选条件最多 4 层、32 个节点")
 	}
 	if input.All != nil || input.Any != nil {
-		if (input.All != nil && input.Any != nil) || input.FieldID != "" || input.Operator != "" || input.Value != nil || input.AnchorFieldID != "" {
+		if (input.All != nil && input.Any != nil) || input.FieldID != "" || input.Operator != "" || input.Value != nil || input.AnchorFieldID != "" ||
+			input.IncludeCurrentMember || input.RelativeDate != nil {
 			return RecordQueryFilter{}, invalidRecordFilter("每个筛选节点只能是一个条件组或字段条件")
 		}
 		children, target := input.All, &input.All
@@ -240,17 +273,24 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, a
 		return RecordQueryFilter{}, invalidRecordFilter("字段筛选条件需要有效的字段标识")
 	}
 	if input.AnchorFieldID != "" {
-		if !allowAnchor || !ValidRelatedViewAnchorOperand(input.AnchorFieldID, input.Operator, input.Value) {
+		if !allowAnchor || input.IncludeCurrentMember || input.RelativeDate != nil ||
+			!ValidRelatedViewAnchorOperand(input.AnchorFieldID, input.Operator, input.Value) {
 			return RecordQueryFilter{}, anchorError()
 		}
 		return input, nil
+	}
+	if err := checkDynamicOperand(input); err != nil {
+		return RecordQueryFilter{}, err
 	}
 	switch input.Operator {
 	case "is_empty", "is_set":
 		if input.Value != nil {
 			return RecordQueryFilter{}, invalidRecordFilter("为空和有值条件无需提供比较值")
 		}
-	case "eq", "ne", "lt", "lte", "gt", "gte", "contains":
+	case "eq", "ne", "lt", "lte", "gt", "gte", "contains", "not_contains", "any_of", "none_of", "all_of", "within":
+		if input.Value == nil && (input.IncludeCurrentMember || input.RelativeDate != nil) {
+			return input, nil
+		}
 		var err error
 		input.Value, err = NormalizeRecordFilterValue(input.Value)
 		if err != nil {
@@ -260,6 +300,35 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, a
 		return RecordQueryFilter{}, invalidRecordFilter("筛选运算符不受支持")
 	}
 	return input, nil
+}
+
+func checkDynamicOperand(filter RecordQueryFilter) error {
+	if filter.IncludeCurrentMember {
+		switch filter.Operator {
+		case "any_of", "none_of", "all_of":
+		default:
+			return invalidRecordFilter("当前成员只能用于属于任一、都不属于和包含全部条件")
+		}
+	}
+	dates := filter.RelativeDate
+	if dates == nil {
+		return nil
+	}
+	switch filter.Operator {
+	case "lt", "lte", "gt", "gte", "within":
+	default:
+		return invalidRecordFilter("相对日期只能用于日期的先后和区间条件")
+	}
+	if filter.Value != nil {
+		return invalidRecordFilter("相对日期不能与比较值同时使用")
+	}
+	if dates.Unit != "day" && dates.Unit != "week" && dates.Unit != "month" {
+		return invalidRecordFilter("相对日期的单位须为 day、week 或 month")
+	}
+	if dates.From > dates.To || dates.From < -maxRelativeDate || dates.To > maxRelativeDate {
+		return invalidRecordFilter("相对日期须为 -999 至 999，且结束不早于开始")
+	}
+	return nil
 }
 
 func NormalizeRecordFilterValue(raw json.RawMessage) (json.RawMessage, error) {
@@ -344,6 +413,10 @@ func CloneRecordFilter(filter *RecordQueryFilter, rewriteField func(string) stri
 		}
 	}
 	copied.Value = slices.Clone(copied.Value)
+	if copied.RelativeDate != nil {
+		dates := *copied.RelativeDate
+		copied.RelativeDate = &dates
+	}
 	copied.All = slices.Clone(copied.All)
 	for i := range copied.All {
 		copied.All[i] = *CloneRecordFilter(&copied.All[i], rewriteField)
@@ -356,6 +429,9 @@ func CloneRecordFilter(filter *RecordQueryFilter, rewriteField func(string) stri
 }
 
 func RecordFilterOperand(filter RecordQueryFilter, field RecordFilterField) (kind, value string, err error) {
+	if filter.IncludeCurrentMember || filter.RelativeDate != nil {
+		return "", "", invalidRecordFilter("此处不支持当前成员和相对日期条件")
+	}
 	switch field.Kind {
 	case "text", "rich_text", "select", "date", "url", "member":
 		kind = "string"
@@ -387,7 +463,27 @@ func RecordFilterOperand(filter RecordQueryFilter, field RecordFilterField) (kin
 	switch filter.Operator {
 	case "is_empty", "is_set":
 		return kind, "", nil
-	case "contains":
+	case "any_of", "none_of", "all_of":
+		switch field.Kind {
+		case "select", "member":
+			if filter.Operator == "all_of" {
+				return "", "", invalidRecordFilter("包含全部条件只支持多值字段")
+			}
+			comparisonKind = "multi_" + field.Kind
+		case "multi_select", "multi_member", "tags":
+		default:
+			return "", "", invalidRecordFilter("属于和包含全部条件只支持选项、成员和标签字段")
+		}
+		var items []string
+		if json.Unmarshal(filter.Value, &items) != nil || len(items) == 0 {
+			return "", "", invalidRecordFilter("属于和包含全部条件至少需要一个值")
+		}
+	case "within":
+		if field.Kind != "date" {
+			return "", "", invalidRecordFilter("日期区间条件只支持日期字段")
+		}
+		comparisonKind = "date_range"
+	case "contains", "not_contains":
 		textOperand = true
 		switch field.Kind {
 		case "text", "url":
@@ -1127,8 +1223,7 @@ func validateViewFieldCriteria(input ViewInput, fields map[string]Field) error {
 			}
 			filterFields[id] = definition
 		}
-		_, err := CompileRecordFilter(*filter, filterFields, RecordFilterCandidate)
-		return err
+		return ValidateRecordFilter(*filter, filterFields)
 	}
 	return nil
 }

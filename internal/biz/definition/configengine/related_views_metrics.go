@@ -416,6 +416,9 @@ func NormalizeProjectRelatedViewSource(source *ProjectDetailRelatedViewSource) e
 		(source.Direction != RecordLinkOutbound && source.Direction != RecordLinkInbound) {
 		return invalid("invalid_project_related_view_sources", "项目内关联来源须指定有效的关系和方向")
 	}
+	if err := requireBasicRecordFilter(source.Filter); err != nil {
+		return err
+	}
 	filter, err := NormalizeRecordQueryFilterWithAnchor(source.Filter, true)
 	if err != nil {
 		return err
@@ -635,7 +638,7 @@ func ConfiguredRelatedViewColumns(definitions []ProjectRelatedViewColumn) []Reco
 }
 
 func NormalizeRecordRelatedViewOperations(input RecordRelatedViewQuery) (RecordRelatedViewOperations, error) {
-	filter, err := NormalizeRecordQueryFilter(input.Filter)
+	filter, err := NormalizeBasicRecordQueryFilter(input.Filter)
 	if err != nil {
 		return RecordRelatedViewOperations{}, err
 	}

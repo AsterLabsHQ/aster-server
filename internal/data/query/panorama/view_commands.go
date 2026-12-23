@@ -160,6 +160,9 @@ func NormalizePanoramaSourceMappings(inputSources []PanoramaViewSource, inputCol
 		if err != nil {
 			return nil, nil, err
 		}
+		if configengine.RecordFilterIsDynamic(filter) {
+			return nil, nil, invalidRecordFilter("全景来源不支持当前成员和相对日期条件")
+		}
 		source.Filter = filter
 	}
 	columnIDs := make(map[string]bool, len(inputColumns))

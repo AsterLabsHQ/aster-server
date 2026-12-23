@@ -26,6 +26,17 @@ type RecordQueryFilter struct {
 	Operator      string              `json:"operator,omitempty"`
 	Value         json.RawMessage     `json:"value,omitempty"`
 	AnchorFieldID string              `json:"anchorFieldId,omitempty"`
+	// These two depend on who asks and when. A query resolves them first.
+	IncludeCurrentMember bool               `json:"includeCurrentMember,omitempty"`
+	RelativeDate         *RelativeDateRange `json:"relativeDate,omitempty"`
+}
+
+// RelativeDateRange counts whole days, weeks or months from today and includes
+// both ends. Weeks start on Monday.
+type RelativeDateRange struct {
+	Unit string `json:"unit"`
+	From int    `json:"from"`
+	To   int    `json:"to"`
 }
 
 type RecordFormulaSort struct {

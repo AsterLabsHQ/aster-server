@@ -192,9 +192,9 @@
 | [internal/data/planning/work_time_entries.go:510](../../internal/data/planning/work_time_entries.go#L510) | `lockWorkTimeDailyLimitTx` | `pg_advisory_xact_lock($1::integer,` |
 | [internal/data/query/metrics/notification_digest.go:270](../../internal/data/query/metrics/notification_digest.go#L270) | `lockDigestInstallationProjects` | `FOR SHARE OF g` |
 | [internal/data/query/metrics/notification_digest.go:289](../../internal/data/query/metrics/notification_digest.go#L289) | `lockDigestPublisherProjects` | `FOR SHARE OF m` |
-| [internal/data/query/panorama/view_commands.go:273](../../internal/data/query/panorama/view_commands.go#L273) | `lockPanoramaProjectsForWrite` | `FOR UPDATE` |
-| [internal/data/query/panorama/view_commands.go:303](../../internal/data/query/panorama/view_commands.go#L303) | `lockPanoramaSourceGroupsForWrite` | `FOR SHARE OF g` |
-| [internal/data/query/panorama/view_commands.go:873](../../internal/data/query/panorama/view_commands.go#L873) | `lockPanoramaWorkloadDefaultTeams` | `FOR SHARE OF team` |
+| [internal/data/query/panorama/view_commands.go:276](../../internal/data/query/panorama/view_commands.go#L276) | `lockPanoramaProjectsForWrite` | `FOR UPDATE` |
+| [internal/data/query/panorama/view_commands.go:306](../../internal/data/query/panorama/view_commands.go#L306) | `lockPanoramaSourceGroupsForWrite` | `FOR SHARE OF g` |
+| [internal/data/query/panorama/view_commands.go:876](../../internal/data/query/panorama/view_commands.go#L876) | `lockPanoramaWorkloadDefaultTeams` | `FOR SHARE OF team` |
 | [internal/data/schema/migrate/executor.go:94](../../internal/data/schema/migrate/executor.go#L94) | `attempt` | `pg_advisory_lock(49464612282)` |
 | [internal/data/schema/migrate.go:167](../../internal/data/schema/migrate.go#L167) | `seedDemo` | `pg_advisory_xact_lock(20261212, 1)` |
 | [internal/data/search/recent_search.go:172](../../internal/data/search/recent_search.go#L172) | `RecordRecentSearchItem` | `pg_advisory_xact_lock($3::int,` |
@@ -294,7 +294,7 @@
 | [internal/data/query/search/types.go:152](../../internal/data/query/search/types.go#L152) | `encodeSearchPosition` |
 | [internal/data/query/views/tree.go:122](../../internal/data/query/views/tree.go#L122) | `encodeRecordQueryCursor` |
 | [internal/data/query/views/tree.go:142](../../internal/data/query/views/tree.go#L142) | `decodeRecordQueryCursor` |
-| [internal/data/query/views/tree.go:669](../../internal/data/query/views/tree.go#L669) | `encodeCursor` |
+| [internal/data/query/views/tree.go:673](../../internal/data/query/views/tree.go#L673) | `encodeCursor` |
 | [internal/data/query/workitem/cross_project.go:1015](../../internal/data/query/workitem/cross_project.go#L1015) | `encodeCrossProjectRecordCursor` |
 | [internal/data/query/workitem/cross_project.go:1023](../../internal/data/query/workitem/cross_project.go#L1023) | `decodeCrossProjectRecordCursor` |
 | [internal/data/query/workitem/query_sql.go:262](../../internal/data/query/workitem/query_sql.go#L262) | `encodeRecordQueryCursor` |

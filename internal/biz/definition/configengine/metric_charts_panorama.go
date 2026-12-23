@@ -535,7 +535,7 @@ func NormalizePanoramaMetricQueryShape(input PanoramaMetricQueryInput) (Panorama
 		default:
 			return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "指标类型无效")
 		}
-		filter, err := NormalizeRecordQueryFilter(measure.Filter)
+		filter, err := NormalizeBasicRecordQueryFilter(measure.Filter)
 		if err != nil {
 			return PanoramaMetricQueryInput{}, err
 		}

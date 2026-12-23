@@ -528,6 +528,14 @@ func ValidateRecordFilterWithAnchorJSON(raw []byte, depth int, nodes *int, allow
 	for key, value := range fields {
 		switch key {
 		case "fieldId", "operator", "value":
+		case "includeCurrentMember":
+			if string(value) != "true" {
+				return errors.New("includeCurrentMember must be true")
+			}
+		case "relativeDate":
+			if err := validateRelativeDateJSON(value); err != nil {
+				return err
+			}
 		case "anchorFieldId":
 			var fieldID, anchorFieldID, operator string
 			if !allowAnchor || len(fields) != 3 || json.Unmarshal(value, &anchorFieldID) != nil ||
@@ -548,6 +556,21 @@ func ValidateRecordFilterWithAnchorJSON(raw []byte, depth int, nodes *int, allow
 		default:
 			return errors.New("unknown record filter property")
 		}
+	}
+	return nil
+}
+
+func validateRelativeDateJSON(raw json.RawMessage) error {
+	if err := validateObjectProperties(raw, "unit", "from", "to"); err != nil {
+		return err
+	}
+	var dates struct {
+		Unit *string `json:"unit"`
+		From *int    `json:"from"`
+		To   *int    `json:"to"`
+	}
+	if json.Unmarshal(raw, &dates) != nil || dates.Unit == nil || dates.From == nil || dates.To == nil {
+		return errors.New("relativeDate requires unit, from and to")
 	}
 	return nil
 }

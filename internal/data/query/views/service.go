@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
@@ -216,6 +217,32 @@ func LoadRecordQueryViewTx(
 		return viewsquery.SavedView{}, "", err
 	}
 	return view, revision, nil
+}
+
+// ResolveRecordFilterTx replaces the current member and relative dates of a
+// filter. Today follows the base time zone of the project's space.
+func ResolveRecordFilterTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	caller viewsquery.Caller,
+	projectID string,
+	filter *viewsquery.RecordQueryFilter,
+	fields map[string]configengine.RecordFilterField,
+) (*viewsquery.RecordQueryFilter, error) {
+	if !configengine.RecordFilterIsDynamic(filter) {
+		return filter, nil
+	}
+	var zone string
+	if err := tx.QueryRowContext(ctx, `SELECT space.base_time_zone FROM projects p
+		JOIN spaces space ON (space.tenant_id, space.id) = (p.tenant_id, p.space_id)
+		WHERE (p.tenant_id, p.id) = ($1, $2)`, caller.Subject.TenantID(), projectID).Scan(&zone); err != nil {
+		return nil, err
+	}
+	location, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, err
+	}
+	return configengine.ResolveRecordFilter(filter, fields, caller.Subject.MemberID(), time.Now().In(location))
 }
 
 func projectAuthContext(tx *sql.Tx, subject authz.Subject, projectID, permissionID string) (authz.Context[sql.Tx], error) {

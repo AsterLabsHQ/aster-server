@@ -137,6 +137,7 @@ type (
 	RecordNodeState                    = workitemmodel.RecordNodeState
 	RecordNumberSeries                 = configmodel.RecordNumberSeries
 	RecordQueryFilter                  = viewsmodel.RecordQueryFilter
+	RelativeDateRange                  = viewsmodel.RelativeDateRange
 	RecordRelatedViewColumn            = workitemmodel.RecordRelatedViewColumn
 	RecordRelatedViewOperations        = viewsmodel.RecordRelatedViewOperations
 	RecordRelatedViewQuery             = workitemmodel.RecordRelatedViewQuery
