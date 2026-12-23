@@ -118,6 +118,17 @@ func (h *Handler) SelectRecordsRoute() Route {
 	}
 }
 
+// ListRecordChangesRoute returns the POST /open/v1/projects/{projectId}/records:changes route.
+func (h *Handler) ListRecordChangesRoute() Route {
+	return Route{
+		Entry: routeauth.HTTPEntry{
+			Binding:     routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListRecordChanges),
+			Credentials: authz.MemberCredentials,
+		},
+		Handler: h.listRecordChanges,
+	}
+}
+
 // QueryRecordsAcrossProjectsRoute returns the POST /open/v1/records:query route.
 func (h *Handler) QueryRecordsAcrossProjectsRoute() Route {
 	return Route{
@@ -256,6 +267,41 @@ func (h *Handler) selectRecords(ctx kratoshttp.Context, caller workitemquery.Cal
 		result.Items = []workitemquery.RecordSelectionItem{}
 	}
 	return ctx.JSON(http.StatusOK, result)
+}
+
+func (h *Handler) listRecordChanges(ctx kratoshttp.Context, caller workitemquery.Caller, requestID string) error {
+	var input workitemquery.RecordChangeInput
+	if !h.readJSON(ctx, validateRecordChangeJSON, &input) {
+		return nil
+	}
+	projectID := ctx.Vars().Get("projectId")
+	if !validIdentifier(projectID) {
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier", nil)
+	}
+	if h.reader == nil {
+		return h.handleError(ctx, requestID, errors.New("workitem query service not configured"))
+	}
+	result, err := h.reader.RecordChanges(ctx, caller, projectID, input)
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+func validateRecordChangeJSON(raw []byte) error {
+	if err := validateObjectProperties(raw, "cursor", "recordIds"); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for name, value := range fields {
+		if string(value) == "null" {
+			return errors.New(name + " cannot be null")
+		}
+	}
+	return nil
 }
 
 func validateRecordSelectionJSON(raw []byte) error {

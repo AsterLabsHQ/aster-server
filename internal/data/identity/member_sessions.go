@@ -21,6 +21,13 @@ func memberIdentityNotBound() error {
 	return errs.Forbidden("member_identity_not_bound", "登录身份未绑定目标组织的启用成员")
 }
 
+// A renewal moves the end of a session eight hours ahead. Seven days after the
+// password was checked, the person has to sign in again.
+const (
+	sessionLifetimeSQL   = `interval '8 hours'`
+	sessionRenewLimitSQL = `interval '7 days'`
+)
+
 type memberSessionOrigin struct {
 	digest          []byte
 	authenticatedAt time.Time
@@ -44,7 +51,7 @@ func issueMemberSession(ctx context.Context, tx *sql.Tx, tenantID, memberID stri
 		INSERT INTO member_sessions
 			(digest, tenant_id, member_id, user_id, method, authenticated_at, created_at, expires_at, account_session_digest)
 		SELECT $1, $2, $3, $4, $5, COALESCE($6,statement_timestamp()), statement_timestamp(),
-			LEAST(statement_timestamp()+interval '8 hours',$7::timestamptz), $8
+			LEAST(statement_timestamp()+`+sessionLifetimeSQL+`,$7::timestamptz), $8
 		WHERE $7::timestamptz IS NULL OR $7::timestamptz>statement_timestamp()
 		RETURNING created_at, authenticated_at, expires_at
 	), account_login AS (
@@ -56,20 +63,21 @@ func issueMemberSession(ctx context.Context, tx *sql.Tx, tenantID, memberID stri
 	)
 	SELECT m.tenant_id,m.id,COALESCE(m.name,u.nickname,u.name),m.user_id,
 		EXISTS (SELECT 1 FROM tenant_admins a WHERE (a.tenant_id,a.member_id) = (m.tenant_id,m.id)),
-		created.authenticated_at,created.expires_at
+		created.authenticated_at,created.expires_at,created.authenticated_at+`+sessionRenewLimitSQL+`
 	FROM tenant_members m JOIN users u ON u.id=m.user_id CROSS JOIN created
 	WHERE (m.tenant_id,m.id,m.user_id)=($2,$3,$4)`,
 		digest[:], tenantID, memberID, userID, method, authenticatedAt, originExpiry, originDigest).
 		Scan(&credential.TenantID, &credential.MemberID, &credential.Name, &credential.UserID,
-			&credential.TenantAdmin, &credential.AuthenticatedAt, &credential.ExpiresAt)
+			&credential.TenantAdmin, &credential.AuthenticatedAt, &credential.ExpiresAt, &credential.RenewableUntil)
 	credential.AuthenticatedAt = credential.AuthenticatedAt.UTC()
 	credential.ExpiresAt = credential.ExpiresAt.UTC()
+	credential.RenewableUntil = credential.RenewableUntil.UTC()
 	return credential, err
 }
 
 const resolvedMemberSessionSQL = `SELECT m.tenant_id,m.id,COALESCE(m.name,u.nickname,u.name),m.user_id,
 	EXISTS (SELECT 1 FROM tenant_admins a WHERE (a.tenant_id,a.member_id) = (m.tenant_id,m.id)),
-	s.authenticated_at,s.expires_at
+	s.authenticated_at,s.expires_at,s.authenticated_at+` + sessionRenewLimitSQL + `
 	FROM member_sessions s
 	JOIN tenant_members m ON (m.tenant_id,m.id,m.user_id)=(s.tenant_id,s.member_id,s.user_id)
 	JOIN users u ON u.id=s.user_id
@@ -79,12 +87,13 @@ const resolvedMemberSessionSQL = `SELECT m.tenant_id,m.id,COALESCE(m.name,u.nick
 func scanMemberSession(row *sql.Row) (identitybiz.MemberSession, error) {
 	var session identitybiz.MemberSession
 	err := row.Scan(&session.TenantID, &session.MemberID, &session.Name, &session.UserID,
-		&session.TenantAdmin, &session.AuthenticatedAt, &session.ExpiresAt)
+		&session.TenantAdmin, &session.AuthenticatedAt, &session.ExpiresAt, &session.RenewableUntil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return identitybiz.MemberSession{}, invalidMemberSession()
 	}
 	session.AuthenticatedAt = session.AuthenticatedAt.UTC()
 	session.ExpiresAt = session.ExpiresAt.UTC()
+	session.RenewableUntil = session.RenewableUntil.UTC()
 	return session, err
 }
 
@@ -94,6 +103,42 @@ func (s *Service) ResolveMemberSession(ctx context.Context, tenantID, raw string
 	}
 	digest := sha256.Sum256([]byte(raw))
 	return scanMemberSession(s.tx.DB().QueryRowContext(ctx, resolvedMemberSessionSQL, digest[:], tenantID))
+}
+
+// RenewMemberSession keeps an active session open. The token stays the same, so
+// that several tabs can renew at once and keep their CSRF proof. The account
+// session that issued the member session is renewed with it.
+func (s *Service) RenewMemberSession(ctx context.Context, tenantID, raw string) (identitybiz.MemberSession, error) {
+	if tenantID == "" || !validOpaqueCredential(raw, identitybiz.MemberSessionTokenPrefix) {
+		return identitybiz.MemberSession{}, invalidMemberSession()
+	}
+	digest := sha256.Sum256([]byte(raw))
+	var session identitybiz.MemberSession
+	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		// The account session comes first, as in a sign-out. Each statement checks
+		// a session again after it waited for a revocation.
+		if _, err := tx.ExecContext(ctx, `UPDATE account_sessions a SET expires_at=GREATEST(a.expires_at,
+				LEAST(statement_timestamp()+`+sessionLifetimeSQL+`,a.authenticated_at+`+sessionRenewLimitSQL+`))
+			FROM member_sessions s WHERE s.digest=$1 AND s.tenant_id=$2 AND s.revoked_at IS NULL AND s.expires_at>statement_timestamp()
+			AND a.digest=s.account_session_digest AND a.revoked_at IS NULL AND a.expires_at>statement_timestamp()`,
+			digest[:], tenantID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE member_sessions s SET expires_at=GREATEST(s.expires_at,
+				LEAST(statement_timestamp()+`+sessionLifetimeSQL+`,s.authenticated_at+`+sessionRenewLimitSQL+`,
+					(SELECT a.expires_at FROM account_sessions a WHERE a.digest=s.account_session_digest)))
+			WHERE s.digest=$1 AND s.tenant_id=$2 AND s.revoked_at IS NULL AND s.expires_at>statement_timestamp()`,
+			digest[:], tenantID); err != nil {
+			return err
+		}
+		var err error
+		session, err = scanMemberSession(tx.QueryRowContext(ctx, resolvedMemberSessionSQL, digest[:], tenantID))
+		return err
+	})
+	if err != nil {
+		return identitybiz.MemberSession{}, err
+	}
+	return session, nil
 }
 
 // RevokeMemberSession does not let another organization logout the session.

@@ -159,6 +159,23 @@ type RecordSelectionItem struct {
 	WorkItemRevision WorkItemRevision `json:"revision"`
 }
 
+// RecordChangeInput continues the change feed of a project. RecordIDs are the
+// items that the caller shows and wants to check.
+type RecordChangeInput struct {
+	Cursor    string   `json:"cursor,omitempty"`
+	RecordIDs []string `json:"recordIds,omitempty"`
+}
+
+// RecordChangePage lists changed items by their last change.
+type RecordChangePage struct {
+	Cursor         string                `json:"cursor"`
+	HasMore        bool                  `json:"hasMore"`
+	ConfigRevision int64                 `json:"configRevision"`
+	Items          []RecordSelectionItem `json:"items"`
+	// UnavailableIDs are the wanted items that the caller cannot read as active items.
+	UnavailableIDs []string `json:"unavailableIds"`
+}
+
 // RecordQueryInput specifies filters, saved view, sorting, field projection, and pagination
 // for single-project work-item list/query operations.
 type RecordQueryInput struct {

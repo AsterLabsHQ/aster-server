@@ -10,6 +10,7 @@ type MemberSession struct {
 	Name            string    `json:"name"`
 	TenantAdmin     bool      `json:"tenantAdmin"`
 	ExpiresAt       time.Time `json:"expiresAt"`
+	RenewableUntil  time.Time `json:"renewableUntil"`
 	UserID          string    `json:"-"`
 	AuthenticatedAt time.Time `json:"-"`
 }

@@ -98,6 +98,23 @@ func (h *Handler) accountSession(ctx kratoshttp.Context) error {
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
+	return writeAccountSession(ctx, session, raw)
+}
+
+func (h *Handler) renewAccountSession(ctx kratoshttp.Context) error {
+	requestID, raw, err := h.accountCredential(ctx, true)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	session, err := h.service.RenewAccountSession(ctx, raw)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	h.setMemberCookie(ctx, AccountSessionCookieName(h.secureCookies), raw, session.ExpiresAt)
+	return writeAccountSession(ctx, session, raw)
+}
+
+func writeAccountSession(ctx kratoshttp.Context, session identitybiz.AccountSession, raw string) error {
 	return ctx.JSON(http.StatusOK, struct {
 		identitybiz.AccountSession
 		CSRFToken string `json:"csrfToken"`

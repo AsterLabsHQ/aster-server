@@ -100,6 +100,36 @@ func TestProjectRichTextAndTagsOnPostgres(t *testing.T) {
 		})
 	}
 
+	// The samples cover the documented syntax, the object links and source that
+	// an editor may not know. All of it comes back as it was sent.
+	for name, sample := range map[string]string{
+		"blocks":       "# 一级\n\n标题\n===\n\n> 引用\n> > 嵌套\n\n***\n\n    缩进代码\n",
+		"lists":        "1. 一\n   - 二\n     * 三\n\n- [ ] 待办\n- [x] 完成\n",
+		"table":        "| 左 | 中 |\n|:--|:-:|\n| a \\| b | `x | y` |\n",
+		"code":         "~~~go title=\"main.go\"\nfmt.Println(\"<b>\")\t// 注释\n~~~\n`` ` ``\n",
+		"inline":       "**粗** _斜_ ~~删~~ 换行  \n\\*转义\\* &amp; &#x4E2D; <https://example.test/?a=1&b=2>\n",
+		"references":   "[文档][1] ![图][图]\n\n[1]: https://example.test \"标题\"\n[图]: aster:file/0190a5b0-7e1c-7c55-8b43-0f6a3c1d2e4f\n",
+		"object links": "[周](aster:member/zhou) [登录失败](aster:work-item/" + project.ID + "/" + boundary.ID + ") ![截图](aster:file/0190a5b0-7e1c-7c55-8b43-0f6a3c1d2e4f)",
+		"html":         "<details open>\n<summary>更多</summary>\n\n<script>alert(1)</script>\n</details>\n<!-- 注释 -->\n",
+		"unknown":      "脚注[^1] ==高亮== $x^2$ :smile: {{宏|参数}} \n\n:::warning\n自定义块\n:::\n\n[^1]: 说明\n",
+		"characters":   "\ufeff👩‍👩‍👧 e\u0301 \u200b\u202e左 \u2028行\r混合\r\n尾部 \t\n\n",
+	} {
+		record, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, makeInput(markdown, nil), "")
+		must(t, err)
+		record, err = repo.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, workitemtx.UpdateRecordTxInput{Revision: record.Revision,
+			Values: map[string]json.RawMessage{"markdown": richFieldTestValue(t, sample)}})
+		must(t, err)
+		record, err = repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID)
+		must(t, err)
+		comment, err := repo.WorkItems.CreateRecordComment(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, workitemmodel.CreateRecordCommentInput{Body: sample}, "")
+		must(t, err)
+		var stored string
+		must(t, json.Unmarshal(record.Values["markdown"], &stored))
+		if stored != sample || comment.Body != strings.TrimSpace(sample) {
+			t.Errorf("%s: the field holds %q and the comment %q, want %q", name, stored, comment.Body, sample)
+		}
+	}
+
 	labels := []string{"镜头 / 场景🎬", "Review", "review", "café"}
 	const key = "rich-fields-original"
 	input := makeInput(markdown, labels)

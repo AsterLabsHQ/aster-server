@@ -25,6 +25,7 @@ type Repo interface {
 	AccountPasswordLogin(context.Context, string, PasswordLoginInput) (AccountSessionCredential, *MemberSessionCredential, error)
 	ResolveAccountSession(context.Context, string) (AccountSession, error)
 	RevokeAccountSession(context.Context, string) error
+	RenewAccountSession(context.Context, string) (AccountSession, error)
 	AccountOrganizations(context.Context, string) ([]AccountOrganization, error)
 	ChangeAccountPassword(context.Context, string, string, string) (AccountSessionCredential, error)
 	AccountPasswordSetup(context.Context, string) (AccountPasswordSetupInvitation, error)
@@ -40,6 +41,7 @@ type Repo interface {
 	CompleteMemberPasswordSetup(context.Context, string, string, string) (MemberSessionCredential, error)
 	ResolveMemberSession(context.Context, string, string) (MemberSession, error)
 	RevokeMemberSession(context.Context, string, string) error
+	RenewMemberSession(context.Context, string, string) (MemberSession, error)
 	SetTenantMemberRole(context.Context, authz.Subject, string, string, string, string) (TenantMember, error)
 	TenantProfile(context.Context, authz.Subject) (TenantProfile, error)
 	TenantMembers(context.Context, authz.Subject) ([]TenantMember, error)

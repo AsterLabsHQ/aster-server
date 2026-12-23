@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
@@ -123,9 +124,67 @@ func TestPersonalAccountSubdomainSignInAndHandoffOnPostgres(t *testing.T) {
 		t.Fatal("handoff returned an unexpected redirect")
 	}
 	assertMember(beta, b.TenantID, b.MemberID)
+
+	// A renewal extends a session under the same token, up to seven days after sign-in.
+	type sessionState struct {
+		CSRFToken                 string
+		ExpiresAt, RenewableUntil time.Time
+	}
+	read := func(method, target, origin, csrf string) sessionState {
+		t.Helper()
+		raw, headers := do(method, target, "", origin, csrf, "", http.StatusOK)
+		var state sessionState
+		must(t, json.Unmarshal(raw, &state))
+		if (method == http.MethodPost) != (headers.Get("Set-Cookie") != "") {
+			t.Errorf("%s %s sets the cookie %q", method, target, headers.Get("Set-Cookie"))
+		}
+		return state
+	}
+	age := func(signedIn, left string) {
+		t.Helper()
+		_, err := db.ExecContext(ctx, `UPDATE account_sessions SET authenticated_at=clock_timestamp()-$1::interval, expires_at=clock_timestamp()+$2::interval`, signedIn, left)
+		must(t, err)
+		_, err = db.ExecContext(ctx, `UPDATE member_sessions SET authenticated_at=clock_timestamp()-$1::interval, created_at=clock_timestamp()-$1::interval,
+			expires_at=clock_timestamp()+$2::interval`, signedIn, left)
+		must(t, err)
+	}
+	lasts := func(state sessionState, left time.Duration) {
+		t.Helper()
+		if difference := time.Until(state.ExpiresAt) - left; difference.Abs() > time.Minute {
+			t.Errorf("the session ends at %v, want %v from now", state.ExpiresAt, left)
+		}
+	}
+	before := read(http.MethodGet, beta+auth, "", "")
+	lasts(before, 8*time.Hour)
+	age("7 hours", "1 hour")
+	do(http.MethodPost, beta+auth+":renew", "", beta, "", "", http.StatusForbidden)
+	do(http.MethodPost, beta+auth+":renew", "", beta, "wrong", "", http.StatusForbidden)
+	do(http.MethodPost, account+accountPath+":renew", "", account, "wrong", "", http.StatusForbidden)
+	lasts(read(http.MethodGet, beta+auth, "", ""), time.Hour)
+	for range 2 {
+		renewed := read(http.MethodPost, beta+auth+":renew", beta, before.CSRFToken)
+		lasts(renewed, 8*time.Hour)
+		if renewed.CSRFToken != before.CSRFToken || !renewed.RenewableUntil.After(renewed.ExpiresAt.AddDate(0, 0, 6)) {
+			t.Errorf("the renewed session is %+v", renewed)
+		}
+	}
+	lasts(read(http.MethodGet, account+accountPath, "", ""), 8*time.Hour)
+	lasts(read(http.MethodGet, alpha+auth, "", ""), time.Hour)
+	age("6 days 22 hours", "1 hour")
+	lasts(read(http.MethodPost, account+accountPath+":renew", account, session.CSRFToken), 2*time.Hour)
+	lasts(read(http.MethodGet, beta+auth, "", ""), time.Hour)
+	limited := read(http.MethodPost, beta+auth+":renew", beta, before.CSRFToken)
+	lasts(limited, 2*time.Hour)
+	if !limited.ExpiresAt.Equal(limited.RenewableUntil) {
+		t.Errorf("the session ends at %v, want its limit %v", limited.ExpiresAt, limited.RenewableUntil)
+	}
+
 	do(http.MethodDelete, account+accountPath, "", account, session.CSRFToken, "", http.StatusNoContent)
 	do(http.MethodGet, beta+auth, "", "", "", "", http.StatusUnauthorized)
+	do(http.MethodPost, beta+auth+":renew", "", beta, before.CSRFToken, "", http.StatusUnauthorized)
 	assertMember(alpha, a.TenantID, a.MemberID)
+	age("9 hours", "-1 hour")
+	do(http.MethodPost, alpha+auth+":renew", "", alpha, before.CSRFToken, "", http.StatusUnauthorized)
 }
 
 func browserFixtureClient(t *testing.T, server *httptest.Server) *http.Client {

@@ -29,37 +29,41 @@ func issueAccountSession(ctx context.Context, tx *sql.Tx, userID uuid.UUID, meth
 	digest := sha256.Sum256([]byte(result.Token))
 	err := tx.QueryRowContext(ctx, `WITH created AS (
 		INSERT INTO account_sessions (digest,user_id,method,authenticated_at,expires_at)
-		SELECT $1,id,$3,statement_timestamp(),statement_timestamp()+interval '8 hours'
+		SELECT $1,id,$3,statement_timestamp(),statement_timestamp()+`+sessionLifetimeSQL+`
 		FROM users WHERE id=$2 AND status='active' AND managed_by_tenant_id IS NULL
 		RETURNING user_id,authenticated_at,expires_at
 	), account_login AS (
 		UPDATE users u SET last_login_at=GREATEST(u.last_login_at,created.authenticated_at)
 		FROM created WHERE u.id=created.user_id
 	)
-	SELECT u.id,COALESCE(u.nickname,u.name),created.authenticated_at,created.expires_at,$3::text
+	SELECT u.id,COALESCE(u.nickname,u.name),created.authenticated_at,created.expires_at,
+		created.authenticated_at+`+sessionRenewLimitSQL+`,$3::text
 	FROM created JOIN users u ON u.id=created.user_id`, digest[:], userID, method).
-		Scan(&result.UserID, &result.Name, &result.AuthenticatedAt, &result.ExpiresAt, &result.Method)
+		Scan(&result.UserID, &result.Name, &result.AuthenticatedAt, &result.ExpiresAt, &result.RenewableUntil, &result.Method)
 	if errors.Is(err, sql.ErrNoRows) {
 		return identitybiz.AccountSessionCredential{}, invalidAccountSession()
 	}
 	result.AuthenticatedAt = result.AuthenticatedAt.UTC()
 	result.ExpiresAt = result.ExpiresAt.UTC()
+	result.RenewableUntil = result.RenewableUntil.UTC()
 	return result, err
 }
 
-const resolvedAccountSessionSQL = `SELECT u.id,COALESCE(u.nickname,u.name),s.authenticated_at,s.expires_at,s.method
+const resolvedAccountSessionSQL = `SELECT u.id,COALESCE(u.nickname,u.name),s.authenticated_at,s.expires_at,
+	s.authenticated_at+` + sessionRenewLimitSQL + `,s.method
 	FROM account_sessions s JOIN users u ON u.id=s.user_id
 	WHERE s.digest=$1 AND s.revoked_at IS NULL AND s.expires_at>statement_timestamp()
 	AND u.status='active' AND u.managed_by_tenant_id IS NULL`
 
 func scanAccountSession(row *sql.Row) (identitybiz.AccountSession, error) {
 	var result identitybiz.AccountSession
-	err := row.Scan(&result.UserID, &result.Name, &result.AuthenticatedAt, &result.ExpiresAt, &result.Method)
+	err := row.Scan(&result.UserID, &result.Name, &result.AuthenticatedAt, &result.ExpiresAt, &result.RenewableUntil, &result.Method)
 	if errors.Is(err, sql.ErrNoRows) {
 		return identitybiz.AccountSession{}, invalidAccountSession()
 	}
 	result.AuthenticatedAt = result.AuthenticatedAt.UTC()
 	result.ExpiresAt = result.ExpiresAt.UTC()
+	result.RenewableUntil = result.RenewableUntil.UTC()
 	return result, err
 }
 
@@ -69,6 +73,29 @@ func (s *Service) ResolveAccountSession(ctx context.Context, raw string) (identi
 	}
 	digest := sha256.Sum256([]byte(raw))
 	return scanAccountSession(s.tx.DB().QueryRowContext(ctx, resolvedAccountSessionSQL, digest[:]))
+}
+
+// RenewAccountSession keeps an active account session open under the same token.
+func (s *Service) RenewAccountSession(ctx context.Context, raw string) (identitybiz.AccountSession, error) {
+	if !validOpaqueCredential(raw, AccountSessionTokenPrefix) {
+		return identitybiz.AccountSession{}, invalidAccountSession()
+	}
+	digest := sha256.Sum256([]byte(raw))
+	var session identitybiz.AccountSession
+	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE account_sessions SET expires_at=GREATEST(expires_at,
+				LEAST(statement_timestamp()+`+sessionLifetimeSQL+`,authenticated_at+`+sessionRenewLimitSQL+`))
+			WHERE digest=$1 AND revoked_at IS NULL AND expires_at>statement_timestamp()`, digest[:]); err != nil {
+			return err
+		}
+		var err error
+		session, err = scanAccountSession(tx.QueryRowContext(ctx, resolvedAccountSessionSQL, digest[:]))
+		return err
+	})
+	if err != nil {
+		return identitybiz.AccountSession{}, err
+	}
+	return session, nil
 }
 
 func (s *Service) RevokeAccountSession(ctx context.Context, raw string) error {
