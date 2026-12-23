@@ -190,7 +190,7 @@ func TestAdoptedRichTextAndTagsOnPostgres(t *testing.T) {
 	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "entry", Title: "显式空标签",
 		Values: map[string]json.RawMessage{"labels": json.RawMessage(`[]`)},
 	}, "")
-	requireDomainError(t, err, http.StatusBadRequest, "required_field")
+	requireFieldError(t, err, "required_field", "labels")
 	_, err = repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, writer), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "entry", Title: "显式空 Markdown",
 		Values: map[string]json.RawMessage{"markdown": json.RawMessage(`""`)},
 	}, "")

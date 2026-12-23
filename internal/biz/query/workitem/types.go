@@ -115,6 +115,10 @@ type RecordGroupBy struct {
 type RecordGroupInput struct {
 	Query   *RecordQueryInput `json:"query,omitempty"`
 	GroupBy RecordGroupBy     `json:"groupBy"`
+	// Search keeps the groups of a tags field whose tag contains this text.
+	Search string `json:"search,omitempty"`
+	// Limit returns the first groups only. Without it, too many groups are an error.
+	Limit int `json:"limit,omitempty"`
 }
 
 // RecordGroup is the size of one group. The key is absent for records without a value.
@@ -130,6 +134,8 @@ type RecordGroupResult struct {
 	Total          int64                   `json:"total"`
 	Unreadable     int64                   `json:"unreadable"`
 	Groups         []RecordGroup           `json:"groups"`
+	// HasMore tells that the limit left out groups.
+	HasMore bool `json:"hasMore,omitempty"`
 }
 
 // RecordSelectionInput selects a range of the records of a query.

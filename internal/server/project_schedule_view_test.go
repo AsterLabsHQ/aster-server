@@ -46,7 +46,7 @@ func TestProjectScheduleViewRoute(t *testing.T) {
 		{"", `{"startDate":"2026-01-01"}`, "invalid_schedule_window"},
 		{"", `{"startDate":"2026-1-01","endDate":"2026-02-01"}`, "invalid_schedule_window"},
 		{"", `{"startDate":"2026-02-01","endDate":"2026-01-01"}`, "invalid_schedule_window"},
-		{"", `{"startDate":"2026-01-01","endDate":"2027-01-02"}`, "invalid_schedule_window"},
+		{"", `{"startDate":"2026-01-01","endDate":"2036-01-09"}`, "invalid_schedule_window"},
 		{"", `{"startDate":null,"endDate":"2026-01-01"}`, "invalid_json"},
 		{"", `{"startDate":123,"endDate":"2026-01-01"}`, "invalid_json"},
 		{"", `{"startDate":"2026-01-01","startDate":"2026-01-02","endDate":"2026-01-12"}`, "invalid_json"},

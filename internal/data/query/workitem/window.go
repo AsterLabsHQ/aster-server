@@ -128,6 +128,14 @@ func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller,
 	if input.Query != nil {
 		query = *input.Query
 	}
+	limit, truncate := maxRecordGroups, input.Limit != 0
+	if truncate {
+		limit = input.Limit
+	}
+	search, valid := normalizeRecordQuerySearch(input.Search)
+	if !valid || limit < 1 || limit > maxRecordGroups {
+		return result, errs.Invalid("invalid_record_group", "搜索词最多 200 字，分组数量须为 1 至 1000")
+	}
 	// A basic order replaces the sorts of the query and of its saved view. A
 	// formula sort would limit the number of items without changing a count.
 	query.Sort, query.FieldSorts, query.FormulaSort = workitemquery.RecordQueryCreatedDesc, nil, nil
@@ -137,7 +145,11 @@ func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller,
 		if err != nil || plan.spec.AlwaysFalse {
 			return err
 		}
-		grouping := recordSortRange{groups: true, limit: maxRecordGroups + 3}
+		if search != "" && key.Kind != "tags" {
+			return errs.Invalid("invalid_record_group", "只有标签字段的分组可以搜索")
+		}
+		// Two rows count the unreadable records, and one row tells about more groups.
+		grouping := recordSortRange{groups: true, limit: limit + 3, search: search}
 		if plan.formulaPlan != nil {
 			grouping.ids, err = plan.formulaRecordIDs(ctx)
 			if err != nil || len(grouping.ids) == 0 {
@@ -145,7 +157,14 @@ func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller,
 			}
 		}
 		plan.sortKeys = []recordSortKey{key}
-		return plan.countGroups(ctx, grouping, &result)
+		if err := plan.countGroups(ctx, grouping, &result); err != nil || len(result.Groups) <= limit {
+			return err
+		}
+		if !truncate {
+			return errs.Invalid("too_many_record_groups", "分组超过 1000 个，请缩小查询范围")
+		}
+		result.Groups, result.HasMore = result.Groups[:limit], true
+		return nil
 	})
 	if err != nil {
 		return workitemquery.RecordGroupResult{}, err
@@ -202,12 +221,12 @@ func (plan projectRecordQuery) groupKey(ctx context.Context, by workitemquery.Re
 		return recordSortKey{}, err
 	}
 	switch field := fields[by.FieldID]; field.Kind {
-	case "select", "multi_select", "member", "multi_member", "boolean":
+	case "select", "multi_select", "member", "multi_member", "boolean", "tags":
 		if !field.Formula {
 			return recordSortKey{Kind: field.Kind, FieldID: by.FieldID, TypeID: plan.typeIDs[0]}, nil
 		}
 	}
-	return recordSortKey{}, errs.Invalid("invalid_record_group", "分组字段须属于当前工作项类型，并且是选项、成员或布尔字段")
+	return recordSortKey{}, errs.Invalid("invalid_record_group", "分组字段须属于当前工作项类型，并且是选项、成员、标签或布尔字段")
 }
 
 func (plan projectRecordQuery) countGroups(ctx context.Context, grouping recordSortRange, result *workitemquery.RecordGroupResult) error {
@@ -228,9 +247,6 @@ func (plan projectRecordQuery) countGroups(ctx context.Context, grouping recordS
 		}
 		return struct{}{}, nil
 	})
-	if err == nil && len(result.Groups) > maxRecordGroups {
-		return errs.Invalid("too_many_record_groups", "分组超过 1000 个，请缩小查询范围")
-	}
 	return err
 }
 

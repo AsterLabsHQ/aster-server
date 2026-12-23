@@ -97,7 +97,7 @@ func TestRecordFlowOnPostgres(t *testing.T) {
 	_, err = updateAPITestRecord(t, world.WorkItems, ctx, editor, project.ID, first.ID, workitemtx.UpdateRecordTxInput{Revision: first.Revision, RoleAssignments: map[string][]string{}})
 	requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
 	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, first.ID, workitemtx.UpdateRecordTxInput{Revision: first.Revision, Status: &approved})
-	requireDomainError(t, err, http.StatusBadRequest, "transition_required_field")
+	requireFieldError(t, err, "transition_required_field", "proof", "handoff")
 	_, err = updateAPITestRecord(t, world.WorkItems, ctx, qa, project.ID, first.ID, workitemtx.UpdateRecordTxInput{Revision: first.Revision, Status: &approved,
 		TransitionValues: map[string]json.RawMessage{"effort": json.RawMessage("31")}})
 	requireDomainError(t, err, http.StatusBadRequest, "unknown_transition_field")

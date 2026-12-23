@@ -17,7 +17,7 @@ import (
 func TestValidateWindow(t *testing.T) {
 	for _, valid := range [][2]string{
 		{"2026-01-01", "2026-01-01"},
-		{"2026-01-01", "2027-01-01"},
+		{"2026-01-01", "2036-01-08"},
 		{"2026-06-08", "2026-07-19"},
 	} {
 		if err := schedulequery.ValidateWindow(valid[0], valid[1]); err != nil {
@@ -29,7 +29,7 @@ func TestValidateWindow(t *testing.T) {
 		{"2026-01-01", ""},
 		{"2026-1-01", "2026-01-10"},
 		{"2026-02-01", "2026-01-01"},
-		{"2026-01-01", "2027-01-02"},
+		{"2026-01-01", "2036-01-09"},
 		{"2026-02-30", "2026-03-01"},
 	} {
 		err := schedulequery.ValidateWindow(bad[0], bad[1])

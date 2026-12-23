@@ -202,9 +202,10 @@ const (
 				OR (sort_key.kind = 'boolean' AND jsonb_typeof(r.attributes->sort_key.field_id) = 'boolean')
 			UNION ALL SELECT DISTINCT item.value, NULL::bigint FROM jsonb_array_elements_text(
 				CASE WHEN jsonb_typeof(r.attributes->sort_key.field_id) = 'array' THEN r.attributes->sort_key.field_id ELSE '[]'::jsonb END) AS item(value)
-				WHERE sort_key.kind IN ('multi_select', 'multi_member')
+				WHERE sort_key.kind IN ('multi_select', 'multi_member', 'tags')
 		) member ON sort_key.known AND (`
 
+	// The groups of tags have no defined order, so the most used tags come first.
 	sqlGroupSelect = `
 		SELECT (SELECT count(DISTINCT id) FROM grouped), counted.readable, counted.key, counted.size
 		FROM counted CROSS JOIN sort_keys sort_key
@@ -213,8 +214,10 @@ const (
 		LEFT JOIN entity_types kind ON sort_key.kind = 'record.type' AND (kind.tenant_id, kind.project_id, kind.id) = ($1, $2, counted.key)
 		LEFT JOIN tenant_members member ON sort_key.kind IN ('record.assignee', 'member', 'multi_member') AND (member.tenant_id, member.id) = ($1, counted.key)
 		LEFT JOIN users account ON account.id = member.user_id
-		ORDER BY counted.key IS NULL, COALESCE(counted.rank, choice.position, kind.position),
-			lower(COALESCE(member.name, account.nickname, account.name)) COLLATE "C", counted.key COLLATE "C"
+		WHERE NOT counted.readable OR $15 = '' OR position(lower($15) IN lower(counted.key)) > 0
+		ORDER BY counted.readable, counted.key IS NULL, COALESCE(counted.rank, choice.position, kind.position),
+			lower(COALESCE(member.name, account.nickname, account.name)) COLLATE "C",
+			CASE WHEN sort_key.kind = 'tags' THEN -counted.size END, counted.key COLLATE "C"
 		LIMIT $14`
 
 	// Text compares by its first 128 lowercase characters, which also bounds the cursor.
@@ -292,6 +295,8 @@ type recordSortRange struct {
 	locate string
 	// groups counts the records of each value of the only sort key instead.
 	groups bool
+	// search keeps the groups whose key contains this text.
+	search string
 }
 
 func (plan projectRecordQuery) encodeSortKeys(after recordQueryPosition) ([]byte, error) {
@@ -382,10 +387,11 @@ func (plan projectRecordQuery) queryMatches(ctx context.Context, sorted *recordS
 			FROM records r CROSS JOIN sort_keys sort_key` + sqlSortStatusJoin + sqlGroupMembers + sortRead + `)` + selected + `
 		), counted AS (
 			SELECT readable, key, count(*) AS size, min(rank) AS rank FROM grouped GROUP BY readable, key
+			UNION ALL SELECT false, NULL, 0, NULL
 		)` + sqlGroupSelect
 		return plan.access.tx.QueryContext(ctx, stmt,
 			tenantID, projectID, memberID, admin, string(specJSON), typeIDs, statusIDs, string(filterJSON), hasFilter, plan.hasFlatAnd,
-			string(keysJSON), sorted.ids != nil, sliceOrEmpty(sorted.ids), sorted.limit)
+			string(keysJSON), sorted.ids != nil, sliceOrEmpty(sorted.ids), sorted.limit, sorted.search)
 	}
 	if sorted.locate != "" {
 		stmt := nodes + `, ` + sqlSortKeysCTE + `

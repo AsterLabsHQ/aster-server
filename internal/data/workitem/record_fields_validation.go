@@ -383,25 +383,30 @@ func recordDefaults(values map[string]json.RawMessage, config configmodel.Projec
 func recordDefaultsWithInputs(values map[string]json.RawMessage, config configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType, runtimeInputs []string) (map[string]json.RawMessage, error) {
 	fields := projectTypeFields(config, kind)
 	result := make(map[string]json.RawMessage, len(values))
-	for id, value := range values {
+	for _, id := range slices.Sorted(maps.Keys(values)) {
+		value := values[id]
 		field, exists := fields[id]
 		if !exists {
 			return nil, unknownRecordField()
 		}
 		if err := validateRecordFieldValue(field, value); err != nil {
-			return nil, err
+			return nil, atFields(err, id)
 		}
 		if !recordValueCleared(value) {
 			result[id] = value
 		}
 	}
+	var missing []string
 	for _, binding := range kind.FieldBindings {
 		if _, provided := values[binding.FieldID]; !provided && binding.DefaultValue != nil {
 			result[binding.FieldID] = binding.DefaultValue
 		}
 		if binding.Required && result[binding.FieldID] == nil && !slices.Contains(runtimeInputs, binding.FieldID) {
-			return nil, invalid("required_field", "请填写所有必填字段")
+			missing = append(missing, binding.FieldID)
 		}
+	}
+	if len(missing) > 0 {
+		return nil, atFields(invalid("required_field", "请填写所有必填字段"), missing...)
 	}
 	return result, nil
 }
@@ -425,11 +430,15 @@ func validateCreateFormFields(config configmodel.ProjectDefinition, kind configm
 		return nil
 	}
 	fields := projectTypeFields(config, kind)
+	var missing []string
 	for _, field := range form.Fields {
 		if (field.Required || projectFormConditionMatches(field.RequiredWhen, values)) &&
 			!recordFormHasRequiredValue(fields[field.FieldID], values[field.FieldID]) {
-			return invalid("create_form_required_field", "请填写创建表单的必填字段")
+			missing = append(missing, field.FieldID)
 		}
+	}
+	if len(missing) > 0 {
+		return atFields(invalid("create_form_required_field", "请填写创建表单的必填字段"), missing...)
 	}
 	return nil
 }
@@ -456,12 +465,16 @@ func validateDetailFormEdit(config configmodel.ProjectDefinition, kind configmod
 		return sent && !jsonValuesEqual(record.Values[id], values[id])
 	}
 	fields := projectTypeFields(config, kind)
+	var missing []string
 	for _, field := range form.Fields {
 		triggerChanged := field.RequiredWhen != nil && changed(field.RequiredWhen.FieldID)
 		if (changed(field.FieldID) || triggerChanged) && (field.Required || projectFormConditionMatches(field.RequiredWhen, values)) &&
 			!recordFormHasRequiredValue(fields[field.FieldID], values[field.FieldID]) {
-			return invalid("detail_form_required_field", "请保留或补齐详情表单的必填字段")
+			missing = append(missing, field.FieldID)
 		}
+	}
+	if len(missing) > 0 {
+		return atFields(invalid("detail_form_required_field", "请保留或补齐详情表单的必填字段"), missing...)
 	}
 	return nil
 }
@@ -600,7 +613,8 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 	if err := checkUnavailableAttachmentSubmission(ctx, tx, tenantID, projectID, before, currentFields, input, form); err != nil {
 		return nil, nil, err
 	}
-	for id, value := range input.Values {
+	for _, id := range slices.Sorted(maps.Keys(input.Values)) {
+		value := input.Values[id]
 		if _, exists := input.TransitionValues[id]; exists {
 			return nil, nil, invalid("duplicate_transition_field", "同一字段请仅在普通编辑或流转表单中提交一次")
 		}
@@ -610,7 +624,7 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 				return nil, nil, unknownRecordField()
 			}
 			if err := validateRecordFieldValue(field, value); err != nil {
-				return nil, nil, err
+				return nil, nil, atFields(err, id)
 			}
 			collectNewFieldMembers(members, field, before.Values[id], value)
 		} else if recordValueCleared(value) {
@@ -639,10 +653,14 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 		}
 	}
 	if input.Values != nil && currentFields != nil {
-		for id, field := range currentFields {
-			if field.Required && (values[id] == nil || validateRecordFieldValue(field, values[id]) != nil) {
-				return nil, nil, invalid("required_field", "请填写所有必填字段")
+		var missing []string
+		for _, id := range slices.Sorted(maps.Keys(currentFields)) {
+			if field := currentFields[id]; field.Required && (values[id] == nil || validateRecordFieldValue(field, values[id]) != nil) {
+				missing = append(missing, id)
 			}
+		}
+		if len(missing) > 0 {
+			return nil, nil, atFields(invalid("required_field", "请填写所有必填字段"), missing...)
 		}
 	}
 	if detailConfig != nil && len(input.Values) > 0 {
@@ -678,6 +696,7 @@ func applyRecordTransitionForm(values map[string]json.RawMessage, currentFields 
 		}
 	}
 	var submissionOnly []RecordHistoryChange
+	var missing []string
 	for _, field := range form.Fields {
 		current, bound := currentFields[field.ID]
 		var previousMemberValue json.RawMessage
@@ -689,14 +708,15 @@ func applyRecordTransitionForm(values map[string]json.RawMessage, currentFields 
 			if field.Required {
 				value := projectPinnedCompoundValue(field, current, values[field.ID])
 				if !recordFormHasRequiredValue(field, value) {
-					return nil, invalid("transition_required_field", "请填写流转表单的必填字段")
+					missing = append(missing, field.ID)
+					continue
 				}
 				collectNewFieldMembers(members, field, previousMemberValue, value)
 			}
 			continue
 		}
 		if err := validateRecordFieldValue(field, value); err != nil {
-			return nil, err
+			return nil, atFields(err, field.ID)
 		}
 		collectNewFieldMembers(members, field, previousMemberValue, value)
 		if bound && (current.Kind != field.Kind || validateRecordFieldValue(current, value) != nil ||
@@ -705,6 +725,9 @@ func applyRecordTransitionForm(values map[string]json.RawMessage, currentFields 
 			continue
 		}
 		applyRecordValue(values, field.ID, value)
+	}
+	if len(missing) > 0 {
+		return nil, atFields(invalid("transition_required_field", "请填写流转表单的必填字段"), missing...)
 	}
 	return submissionOnly, nil
 }

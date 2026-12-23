@@ -85,16 +85,18 @@ type CriticalPath struct {
 	Partial    bool   `json:"partial"`
 }
 
+const maxWindowDays = 3660
+
 // ValidateWindow validates that start and end are canonical YYYY-MM-DD dates
-// forming a window of 1 to 366 inclusive calendar days.
+// forming a window of 1 to 3660 inclusive calendar days.
 func ValidateWindow(start, end string) error {
-	badWindow := errs.Invalid("invalid_schedule_window", "请选择有效的开始与结束日期，窗口须为 1 至 366 个自然日")
+	badWindow := errs.Invalid("invalid_schedule_window", "请选择有效的开始与结束日期，窗口须为 1 至 3660 个自然日")
 	if start == "" || end == "" || !ValidScheduleDate(start) || !ValidScheduleDate(end) || start > end {
 		return badWindow
 	}
 	first, _ := time.Parse(time.DateOnly, start)
 	last, _ := time.Parse(time.DateOnly, end)
-	if last.After(first.AddDate(0, 0, 365)) {
+	if last.After(first.AddDate(0, 0, maxWindowDays-1)) {
 		return badWindow
 	}
 	return nil

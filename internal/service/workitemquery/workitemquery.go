@@ -266,14 +266,23 @@ func validateRecordSelectionJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	for name, bounds := range map[string][2]int{"offset": {0, 1_000_000}, "limit": {1, 5000}} {
-		var number int
-		if value := fields[name]; value != nil &&
-			(json.Unmarshal(value, &number) != nil || string(value) == "null" || number < bounds[0] || number > bounds[1]) {
-			return errors.New(name + " is out of range")
-		}
+	if err := validateRangeJSON(fields, "offset", 0, 1_000_000); err != nil {
+		return err
+	}
+	if err := validateRangeJSON(fields, "limit", 1, 5000); err != nil {
+		return err
 	}
 	return validateRecordSetJSON(fields["query"])
+}
+
+// validateRangeJSON accepts an absent member or a whole number in the range.
+func validateRangeJSON(fields map[string]json.RawMessage, name string, least, most int) error {
+	var number int
+	if value := fields[name]; value != nil &&
+		(json.Unmarshal(value, &number) != nil || string(value) == "null" || number < least || number > most) {
+		return errors.New(name + " is out of range")
+	}
+	return nil
 }
 
 // validateRecordSetJSON accepts an absent query or one without paging members.
@@ -289,7 +298,7 @@ func validateRecordSetJSON(raw json.RawMessage) error {
 }
 
 func validateRecordGroupJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "query", "groupBy"); err != nil {
+	if err := validateObjectProperties(raw, "query", "groupBy", "search", "limit"); err != nil {
 		return err
 	}
 	var fields, groupBy map[string]json.RawMessage
@@ -298,6 +307,14 @@ func validateRecordGroupJSON(raw []byte) error {
 	}
 	if err := validateRecordSetJSON(fields["query"]); err != nil {
 		return err
+	}
+	if err := validateRangeJSON(fields, "limit", 1, 1000); err != nil {
+		return err
+	}
+	var search *string
+	if value := fields["search"]; value != nil &&
+		(json.Unmarshal(value, &search) != nil || search == nil || utf8.RuneCountInString(*search) > 200) {
+		return errors.New("search must be a text of up to 200 characters")
 	}
 	if err := validateObjectProperties(fields["groupBy"], "fieldId", "property"); err != nil {
 		return errors.New("groupBy requires fieldId or property")

@@ -1003,7 +1003,7 @@ func (s *Service) confirmRecordNodeMutation(ctx context.Context, access recordAc
 		values, historical, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
 			actor.MemberID(), mutation.record, recordUpdate{UpdateRecordTxInput: workitemtx.UpdateRecordTxInput{TransitionValues: input.Values}}, form, nil, access.projectDefinitions)
 		if err != nil {
-			return err
+			return access.describeFieldError(ctx, mutation.record, form, err)
 		}
 		if err := s.requireRecordNodeCompletionRequirements(ctx, access, mutation.record, node, attempt.Attempt); err != nil {
 			return err

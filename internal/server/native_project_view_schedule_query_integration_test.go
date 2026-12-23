@@ -186,14 +186,14 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 		t.Fatalf("unscheduled type should have a row without a bar: %#v", plainPage)
 	}
 
-	for _, dates := range [][2]string{{"", first}, {"2026-2-01", first}, {last, first}, {first, "2027-12-08"}} {
+	for _, dates := range [][2]string{{"", first}, {"2026-2-01", first}, {last, first}, {first, "2036-12-14"}} {
 		_, err := viewsReader.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, schedulequery.Query{
 			StartDate: dates[0], EndDate: dates[1],
 		})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_schedule_window")
 	}
 	_, err = viewsReader.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, schedulequery.Query{
-		StartDate: first, EndDate: "2027-12-07",
+		StartDate: first, EndDate: "2036-12-13",
 	})
 	must(t, err)
 	second, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{

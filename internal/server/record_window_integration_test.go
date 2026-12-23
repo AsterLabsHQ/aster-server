@@ -37,6 +37,7 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		{ID: "areas", Key: "areas", Name: "模块", Kind: "multi_select", Options: options},
 		{ID: "ready", Key: "ready", Name: "就绪", Kind: "boolean"},
 		{ID: "score", Key: "score", Name: "估分", Kind: "number"},
+		{ID: "labels", Key: "labels", Name: "标签", Kind: "tags"},
 		{ID: "level", Key: "level", Name: "受限等级", Kind: "select", Options: options},
 		{ID: "doubled", Key: "doubled", Name: "公式估分", Kind: "formula",
 			Formula: &configmodel.FormulaDefinition{ResultKind: "number", Expression: configmodel.FormulaExpression{Op: "field", FieldID: "score"}}},
@@ -67,9 +68,9 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		names[record.ID], ids[name] = name, record.ID
 	}
 	create("bug", "a", map[string]any{"priority": "urgent", "owner": editor.MemberID, "squad": []string{editor.MemberID, admin.MemberID},
-		"areas": []string{"api", "web"}, "ready": true, "score": 1, "level": "web"})
-	create("bug", "b", map[string]any{"priority": "normal", "owner": admin.MemberID, "areas": []string{"api"}, "ready": false, "score": 2})
-	create("bug", "c", map[string]any{"priority": "normal", "score": 3})
+		"areas": []string{"api", "web"}, "ready": true, "score": 1, "level": "web", "labels": []string{"登录", "API"}})
+	create("bug", "b", map[string]any{"priority": "normal", "owner": admin.MemberID, "areas": []string{"api"}, "ready": false, "score": 2, "labels": []string{"API"}})
+	create("bug", "c", map[string]any{"priority": "normal", "score": 3, "labels": []string{"api 网关"}})
 	create("bug", "d", map[string]any{"priority": "normal", "ready": true, "score": 4})
 	create("bug", "e", map[string]any{"priority": "urgent"})
 	create("requirement", "f", nil)
@@ -182,6 +183,9 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 			}
 			summary += fmt.Sprintf(" %s=%d", key, group.Count)
 		}
+		if result.HasMore {
+			summary += " …"
+		}
 		return summary, nil
 	}
 	field := func(id string) workitemquery.RecordGroupInput {
@@ -190,11 +194,23 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 	property := func(name string, query *workitemquery.RecordQueryInput) workitemquery.RecordGroupInput {
 		return workitemquery.RecordGroupInput{Query: query, GroupBy: workitemquery.RecordGroupBy{Property: name}}
 	}
+	tags := func(search string, limit int) workitemquery.RecordGroupInput {
+		input := field("labels")
+		input.Search, input.Limit = search, limit
+		return input
+	}
 	for name, test := range map[string]struct {
 		actor testworld.Actor
 		input workitemquery.RecordGroupInput
 		want  string
 	}{
+		"tags":            {editor, field("labels"), "5/0 API=2 api 网关=1 登录=1 -=2"},
+		"tags with text":  {editor, tags(" Api ", 0), "5/0 API=2 api 网关=1"},
+		"first tags":      {editor, tags("", 2), "5/0 API=2 api 网关=1 …"},
+		"all tags":        {editor, tags("api", 2), "5/0 API=2 api 网关=1"},
+		"unknown tag":     {editor, tags("zzz", 5), "5/0"},
+		"first statuses":  {editor, workitemquery.RecordGroupInput{GroupBy: workitemquery.RecordGroupBy{Property: "status"}, Limit: 1}, "5/0 open=3 …"},
+		"first of hidden": {editor, workitemquery.RecordGroupInput{Query: &workitemquery.RecordQueryInput{TypeIDs: bugs}, GroupBy: workitemquery.RecordGroupBy{FieldID: "level"}, Limit: 1}, "5/5"},
 		"status":          {editor, property("status", nil), "5/0 open=3 closed=2"},
 		"type":            {admin, property("type", nil), "6/0 bug=5 requirement=1"},
 		"visible types":   {editor, property("type", nil), "5/0 bug=5"},
@@ -245,6 +261,8 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		"unknown":    {field("missing"), "invalid_record_group"},
 		"property":   {property("title", nil), "invalid_record_group"},
 		"paged":      {property("status", &workitemquery.RecordQueryInput{PositionOf: ids["a"]}), "invalid_record_query"},
+		"search":     {workitemquery.RecordGroupInput{GroupBy: workitemquery.RecordGroupBy{Property: "status"}, Search: "open"}, "invalid_record_group"},
+		"limit":      {tags("", 1001), "invalid_record_group"},
 		"two groups": {workitemquery.RecordGroupInput{GroupBy: workitemquery.RecordGroupBy{FieldID: "priority", Property: "status"}}, "invalid_record_group"},
 	} {
 		t.Log(name)
@@ -267,10 +285,11 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 
 	handler := memberTestHandler(t, world, editor, api.Config{WorkItemQuery: world.WorkItemQuery})
 	for path, bodies := range map[string][2]string{
-		"group": {`{"query":{"typeIds":["bug"]},"groupBy":{"property":"status"}}`, `"total":5,"unreadable":0,"groups":[{"key":"open","count":3},{"key":"closed","count":2}]`},
-		"query": {`{"offset":4,"positionOf":"` + ids["b"] + `","includeTotal":true}`, `"total":5,"position":3`},
+		"group":  {`{"query":{"typeIds":["bug"]},"groupBy":{"property":"status"}}`, `"total":5,"unreadable":0,"groups":[{"key":"open","count":3},{"key":"closed","count":2}]`},
+		"group ": {`{"query":{"typeIds":["bug"]},"groupBy":{"fieldId":"labels"},"search":"网关","limit":10}`, `"groups":[{"key":"api 网关","count":1}]}`},
+		"query":  {`{"offset":4,"positionOf":"` + ids["b"] + `","includeTotal":true}`, `"total":5,"position":3`},
 	} {
-		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project.ID+"/records:"+path, strings.NewReader(bodies[0]))
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project.ID+"/records:"+strings.TrimSpace(path), strings.NewReader(bodies[0]))
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)

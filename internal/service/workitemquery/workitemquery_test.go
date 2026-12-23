@@ -288,6 +288,9 @@ func TestGroupRecordsRoute(t *testing.T) {
 		strings.TrimSpace(response.Body.String()) != want || last.GroupBy.Property != "status" || last.Query == nil || !last.Query.Unassigned {
 		t.Fatalf("group returned %d %s for %+v", response.Code, response.Body, last)
 	}
+	if response = post("proj-1", `{"groupBy":{"fieldId":"tags"},"search":"api","limit":20}`); response.Code != http.StatusOK || last.Search != "api" || last.Limit != 20 {
+		t.Fatalf("group search returned %d %s for %+v", response.Code, response.Body, last)
+	}
 	if response = post("empty", `{"groupBy":{"fieldId":"priority"}}`); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"groups":[]`) {
 		t.Fatalf("empty groups returned %d %s", response.Code, response.Body)
 	}
@@ -295,6 +298,8 @@ func TestGroupRecordsRoute(t *testing.T) {
 	for _, body := range []string{
 		`{}`, `[]`, `{"groupBy":null}`, `{"groupBy":{}}`, `{"groupBy":{"property":"status","fieldId":"priority"}}`, `{"groupBy":{"name":"status"}}`,
 		`{"groupBy":{"property":"status"},"query":null}`, `{"groupBy":{"property":"status"},"extra":1}`,
+		`{"groupBy":{"property":"status"},"limit":0}`, `{"groupBy":{"property":"status"},"limit":1001}`, `{"groupBy":{"property":"status"},"limit":null}`,
+		`{"groupBy":{"fieldId":"tags"},"search":null}`, `{"groupBy":{"fieldId":"tags"},"search":7}`, `{"groupBy":{"fieldId":"tags"},"search":"` + strings.Repeat("x", 201) + `"}`,
 		`{"groupBy":{"property":"status"},"query":{"cursor":"x"}}`, `{"groupBy":{"property":"status"},"query":{"limit":5}}`,
 		`{"groupBy":{"property":"status"},"query":{"offset":0}}`, `{"groupBy":{"property":"status"},"query":{"positionOf":"item"}}`,
 		`{"groupBy":{"property":"status"},"query":{"includeTotal":true}}`, `{"groupBy":{"property":"status"},"query":{"fieldIds":[]}}`,

@@ -360,7 +360,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 	}
 	result.Values, err = recordDefaults(input.Values, definition, kind)
 	if err != nil {
-		return recordCreation{}, err
+		return recordCreation{}, access.describeFieldError(ctx, result, nil, err)
 	}
 	fields := projectTypeFields(definition, kind)
 	members := make(map[string]struct{})
@@ -371,7 +371,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 		return recordCreation{}, err
 	}
 	if err := validateCreateFormFields(definition, kind, result.Values); err != nil {
-		return recordCreation{}, err
+		return recordCreation{}, access.describeFieldError(ctx, result, nil, err)
 	}
 	selection, err := resolveProjectCreateBusinessLine(ctx, tx, actor.TenantID(), projectID, kind.BusinessLineForm, result.Values, businessLineChoiceFromInput(input), write)
 	if err != nil {
@@ -1048,7 +1048,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	values, historicalSubmission, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
 		access.memberID(), before, input, form, input.removedDeliverableLinks, access.projectDefinitions)
 	if err != nil {
-		return workitembiz.Record{}, err
+		return workitembiz.Record{}, access.describeFieldError(ctx, before, form, err)
 	}
 	result.Values = values
 	assigneesChanged := !slices.Equal(before.AssigneeIDs, result.AssigneeIDs)
