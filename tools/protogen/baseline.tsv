@@ -312,7 +312,7 @@ POST	/open/v1/projects/{projectId}/records:query	queryRecords	workitem	true	true
 POST	/open/v1/projects/{projectId}/records:group	groupRecords	workitem	true	false	6	[]	9618da869dc8ff8d717a0745c8d4ccfaecb271e8611c4d562a0a079e5fec6069
 POST	/open/v1/projects/{projectId}/records:select	selectRecords	workitem	true	false	6	[]	3b83413feb15b050a5615142f0860703cdc54edc98990010af1eda93cebb3c30
 POST	/open/v1/projects/{projectId}/views/{viewId}/records:query-tree	queryProjectViewTree	insights	true	true	14	[["work_items:read"]]	b113140011cbef7c7a3373c061b77794644c673e4bc258f6d398e2e7dd9929db
-POST	/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule	queryProjectViewSchedule	insights	true	true	14	[["work_items:read"]]	019df0d58300a9c2b92bcfc532a9d6b2acdcbbc72e4ee1f14368f84511f4af49
+POST	/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule	queryProjectViewSchedule	insights	true	true	14	[["work_items:read"]]	cd91e86bd8c083b6fc33532309687b7823fc99b0ab80685035b3eb34930a6da8
 POST	/open/v1/records:query	queryRecordsAcrossProjects	workitem	true	true	14	[["work_items:read"]]	c24ea522abc57969a87b693f8b3b64a0f522ab3f073db941990422b63833ee25
 POST	/open/v1/search	globalSearch	insights	true	true	14	[["work_items:read"] ["projects:read"]]	5ec1a775515a06f4a6be8d48f6965692b178442078769157993f871085d752f0
 GET	/open/v1/search:suggest	suggestSearch	insights	true	true	14	[["work_items:read"] ["projects:read"]]	e936df8b3efce5a0fba28d3350efa607ad93153d304b8d3fe8b1512a5cf5a137
@@ -327,7 +327,7 @@ POST	/open/v1/projects/{projectId}/records/batch-node-action:preview	previewReco
 POST	/open/v1/projects/{projectId}/records/batch-node-action:apply	applyRecordBatchNodeAction	workitem	true	false	6	[]	cfc8354b240bf70788a1831c02db284a1990870ffa53a89718aa9c4884c444e0
 POST	/open/v1/projects/{projectId}/records/batch-lifecycle:preview	previewRecordBatchLifecycle	workitem	true	false	6	[]	f100ae396285e52d2d0ded072ab66b0182ae62c3d5bf57d15f8af99383c84cc4
 POST	/open/v1/projects/{projectId}/records/batch-lifecycle:apply	applyRecordBatchLifecycle	workitem	true	false	6	[]	f719a551396aedf244105c6a859dfbd67ab60ffb557c526ca36a9c4e198c323d
-POST	/open/v1/projects/{projectId}/records:export	exportRecords	workitem	true	true	14	[["work_items:read"]]	41d229b12555f6d342df777e17e51dae530cf4f3656b73668df4ded81e3a0151
+POST	/open/v1/projects/{projectId}/records:export	exportRecords	workitem	true	true	14	[["work_items:read"]]	628ff475ef5ae3ad23b7df5c97aa248c7bf7781e5225b7bc5aca3e5383cb5b90
 GET	/open/v1/projects/{projectId}/record-import-template	downloadRecordImportTemplate	workitem	true	true	14	[["work_items:write"]]	89c0357653ad5ae0dbe39add0d6174150e628c14abb043eb1e5e4d7c9c34ea62
 POST	/open/v1/projects/{projectId}/record-imports	createRecordImport	workitem	true	true	14	[["work_items:write"]]	be9454ed711071e98cd2ed8226ebd1d57414b60975422e0c6e31de29d0f90513
 GET	/open/v1/projects/{projectId}/record-imports/{importId}	getRecordImport	workitem	true	true	14	[["work_items:write"]]	908d275581be77f0d42dd66544527abfe198567a7528634b2d19ca0173303f50
