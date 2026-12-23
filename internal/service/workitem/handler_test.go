@@ -295,6 +295,11 @@ func (s *stubService) PreviewRecordBatchTransition(_ context.Context, _ workitem
 	return workitembiz.RecordBatchUpdatePreview{CanApply: true}, s.err
 }
 
+func (s *stubService) RecordTransitionTargets(_ context.Context, _ workitembiz.Actor, projectID string, recordIDs []string) (workitembiz.RecordTransitionTargets, error) {
+	s.lastProjectID = projectID
+	return workitembiz.RecordTransitionTargets{ConfigRevision: 1, Items: make([]workitembiz.RecordTransitionTargetItem, len(recordIDs))}, s.err
+}
+
 func (s *stubService) ApplyRecordBatchTransition(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.RecordBatchTransitionInput) (workitembiz.WorkItemBatchResult, error) {
 	s.lastProjectID, s.lastIdempotency = projectID, input.IdempotencyKey
 	return workitembiz.WorkItemBatchResult{ConfigRevision: input.ExpectedConfigRevision}, s.err
@@ -381,6 +386,7 @@ func testHooks() Hooks {
 		JSONBodyLimit:            1 << 20,
 		ConfigJSONBodyLimit:      1 << 20,
 		RecordValueJSONBodyLimit: 1 << 20,
+		RecordRowsJSONBodyLimit:  1 << 20,
 		ReadJSON: func(ctx kratoshttp.Context, limit int64, validate func([]byte) error, target any) bool {
 			raw, err := io.ReadAll(io.LimitReader(ctx.Request().Body, limit+1))
 			if err != nil {
@@ -779,6 +785,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-update:apply", func(ctx kratoshttp.Context) error { return h.ApplyRecordBatchUpdate(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-transition:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordBatchTransition(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-transition:apply", func(ctx kratoshttp.Context) error { return h.ApplyRecordBatchTransition(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-transition:targets", func(ctx kratoshttp.Context) error { return h.RecordTransitionTargets(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-lifecycle:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordBatchLifecycle(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-lifecycle:apply", func(ctx kratoshttp.Context) error { return h.ApplyRecordBatchLifecycle(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-node-action:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordBatchNodeAction(ctx, actor) })

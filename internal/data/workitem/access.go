@@ -378,6 +378,8 @@ type recordAccess struct {
 	formulaAccess      *recordFormulaAccess
 	roleDefaults       *recordRoleDefaultsSnapshot
 	projectDefinitions recordProjectDefinitions
+	// checking holds the rows of a batch while it is only checked.
+	checking *recordBatchState
 }
 
 func newRecordAccess(tx *sql.Tx, actor workitembiz.Actor, projectID string) recordAccess {
@@ -484,6 +486,12 @@ func (access recordAccess) requireRecordVisibility(ctx context.Context, recordID
 	lifecycle := recordReadLifecycle(activeOnly)
 	if access.writing && !access.admin && !access.actor.IsApplication() {
 		return access.requireWritableRecordVisibility(ctx, recordID, lifecycle)
+	}
+	if access.checking != nil {
+		if _, visible := access.checking.revisions[recordID]; !visible {
+			return invisibleRecord()
+		}
+		return nil
 	}
 	return access.checkRecordVisibility(ctx, recordID, lifecycle)
 }

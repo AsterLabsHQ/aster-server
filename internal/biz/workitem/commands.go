@@ -10,8 +10,13 @@ type (
 	RecordRecycleBinPage           = workitemmodel.RecordRecycleBinPage
 	WorkItemBatchResult            = workitemmodel.WorkItemBatchResult
 	RecordBatchUpdateInput         = workitemmodel.RecordBatchUpdateInput
+	RecordBatchUpdateItem          = workitemmodel.RecordBatchUpdateItem
+	RecordBatchFieldError          = workitemmodel.RecordBatchFieldError
 	RecordBatchUpdatePreview       = workitemmodel.RecordBatchUpdatePreview
 	RecordBatchTransitionInput     = workitemmodel.RecordBatchTransitionInput
+	RecordTransitionTargets        = workitemmodel.RecordTransitionTargets
+	RecordTransitionTargetItem     = workitemmodel.RecordTransitionTargetItem
+	RecordTransitionTarget         = workitemmodel.RecordTransitionTarget
 	RecordBatchLifecycleInput      = workitemmodel.RecordBatchLifecycleInput
 	RecordBatchLifecyclePreview    = workitemmodel.RecordBatchLifecyclePreview
 	RecordBatchLifecycleResult     = workitemmodel.RecordBatchLifecycleResult

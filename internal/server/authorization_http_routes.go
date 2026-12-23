@@ -651,6 +651,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		workItemMemberOrInstallation(routeauth.HTTP(sharedworkitempb.OperationBatchAPIApplyRecordBatchUpdate), workItemHandler.ApplyRecordBatchUpdate, workItemsReadWrite),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIPreviewRecordBatchTransition), workItemHandler.PreviewRecordBatchTransition),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIApplyRecordBatchTransition), workItemHandler.ApplyRecordBatchTransition),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIListRecordTransitionTargets), workItemHandler.RecordTransitionTargets),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIPreviewRecordBatchNodeAction), workItemHandler.PreviewRecordBatchNodeAction),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIApplyRecordBatchNodeAction), workItemHandler.ApplyRecordBatchNodeAction),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIPreviewRecordBatchLifecycle), workItemHandler.PreviewRecordBatchLifecycle),

@@ -842,7 +842,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	if err := access.requireVisible(ctx, recordID); err != nil {
 		return workitembiz.Record{}, err
 	}
-	before, err := findFullRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+	before, err := access.fullRecord(ctx, recordID)
 	if err != nil {
 		return workitembiz.Record{}, err
 	}

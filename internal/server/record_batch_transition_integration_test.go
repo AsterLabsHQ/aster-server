@@ -198,6 +198,54 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		delete(wantReasons, row.ID)
 	}
 
+	targets := func(server http.Handler, status int, ids ...string) map[string]workitembiz.RecordTransitionTargetItem {
+		t.Helper()
+		body, err := json.Marshal(map[string][]string{"recordIds": ids})
+		must(t, err)
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project.ID+"/records/batch-transition:targets", bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		before := counts()
+		server.ServeHTTP(response, request)
+		if response.Code != status || before != counts() {
+			t.Fatalf("transition targets returned %d, want %d without writes: %s", response.Code, status, response.Body)
+		}
+		var result workitembiz.RecordTransitionTargets
+		must(t, json.Unmarshal(response.Body.Bytes(), &result))
+		items := make(map[string]workitembiz.RecordTransitionTargetItem)
+		for i, item := range result.Items {
+			if item.ID != ids[i] || result.ConfigRevision != config.Revision {
+				t.Fatalf("targets changed the request order or configuration: %+v", result)
+			}
+			items[item.ID] = item
+		}
+		return items
+	}
+	const unknown = "019232bc-0080-7000-8003-000000000001"
+	reachable := targets(editorServer, http.StatusOK, missingValue.ID, batchDenied.ID, transitionDenied.ID, roleDenied.ID, node.ID, old.ID, unknown)
+	for id, want := range map[string]workitembiz.RecordTransitionTargetItem{
+		missingValue.ID:     {Status: "open", BatchAllowed: true, Targets: []workitembiz.RecordTransitionTarget{{Status: target, Allowed: true, HasForm: true, RequiresForm: true}}},
+		batchDenied.ID:      {Status: "open", Targets: []workitembiz.RecordTransitionTarget{{Status: target, Allowed: true, HasForm: true, RequiresForm: true}}},
+		transitionDenied.ID: {Status: "open", Code: "record_action_forbidden"},
+		roleDenied.ID:       {Status: "open", BatchAllowed: true, Targets: []workitembiz.RecordTransitionTarget{{Status: target, HasForm: true, Code: "transition_role_required"}}},
+		node.ID:             {Status: "queued", Code: "record_uses_node_flow"},
+		unknown:             {Code: "record_not_found"},
+	} {
+		got := reachable[id]
+		if got.Status != want.Status || got.Code != want.Code || got.BatchAllowed != want.BatchAllowed || len(got.Targets) != len(want.Targets) {
+			t.Fatalf("targets of %s = %+v, want %+v", id, got, want)
+		}
+		for i := range want.Targets {
+			got.Targets[i].Message = ""
+			if got.Targets[i] != want.Targets[i] {
+				t.Fatalf("target %d of %s = %+v, want %+v", i, id, got.Targets[i], want.Targets[i])
+			}
+		}
+	}
+	targets(viewerServer, http.StatusForbidden, old.ID)
+	targets(editorServer, http.StatusBadRequest, old.ID, old.ID)
+	targets(editorServer, http.StatusBadRequest)
+
 	input := workitembiz.RecordBatchTransitionInput{ExpectedConfigRevision: config.Revision,
 		Items: []workitemdata.RecordBatchTransitionItem{item(fresh, target, privateNew), item(old, target, privateOld)}}
 	const key = "finish-verified-batch"

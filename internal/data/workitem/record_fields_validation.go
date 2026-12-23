@@ -250,6 +250,10 @@ func validateSnapshotFieldValue(field configmodel.Field, value json.RawMessage) 
 	return nil
 }
 
+func unknownRecordField() error {
+	return invalid("unknown_field", "字段不属于当前工作项类型")
+}
+
 func validateRecordFieldValue(field configmodel.Field, value json.RawMessage) error {
 	if field.Kind == formulaFieldKind {
 		return readOnlyFormula()
@@ -382,7 +386,7 @@ func recordDefaultsWithInputs(values map[string]json.RawMessage, config configmo
 	for id, value := range values {
 		field, exists := fields[id]
 		if !exists {
-			return nil, invalid("unknown_field", "字段不属于当前工作项类型")
+			return nil, unknownRecordField()
 		}
 		if err := validateRecordFieldValue(field, value); err != nil {
 			return nil, err
@@ -603,7 +607,7 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 		if currentFields != nil {
 			field, exists := currentFields[id]
 			if !exists {
-				return nil, nil, invalid("unknown_field", "字段不属于当前工作项类型")
+				return nil, nil, unknownRecordField()
 			}
 			if err := validateRecordFieldValue(field, value); err != nil {
 				return nil, nil, err
@@ -778,7 +782,7 @@ func recordFieldKind(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeI
 		WHERE tenant_id = $1 AND project_id = $2 AND type_id = $3 AND id = $4`,
 		tenantID, projectID, typeID, fieldID).Scan(&field.Kind, &field.Required, &children, &field.CompoundLayout)
 	if errors.Is(err, sql.ErrNoRows) {
-		return configmodel.Field{}, invalid("unknown_field", "字段不属于当前工作项类型")
+		return configmodel.Field{}, unknownRecordField()
 	}
 	if err == nil && field.Kind == compoundFieldKind {
 		err = json.Unmarshal(children, &field.Children)

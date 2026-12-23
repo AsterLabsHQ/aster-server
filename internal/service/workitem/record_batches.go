@@ -27,7 +27,7 @@ func (h *Handler) recordBatchUpdate(ctx kratoshttp.Context, actor workitembiz.Ac
 	if !h.hooks.ValidIdentifier(projectID) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
 	}
-	input, ok := readJSON[workitembiz.RecordBatchUpdateInput](h, ctx, h.hooks.RecordValueJSONBodyLimit, func(raw []byte) error {
+	input, ok := readJSON[workitembiz.RecordBatchUpdateInput](h, ctx, h.hooks.RecordRowsJSONBodyLimit, func(raw []byte) error {
 		return h.validateRecordBatchUpdateJSON(raw, apply)
 	})
 	if !ok {
@@ -74,13 +74,27 @@ func (h *Handler) validateRecordBatchUpdateJSON(raw []byte, apply bool) error {
 				return err
 			}
 			for _, item := range items {
-				if err := h.hooks.ValidateObjectProperties(item, "id", "revision"); err != nil {
+				if err := h.validateRecordBatchUpdateItemJSON(item); err != nil {
 					return err
 				}
 			}
 			return nil
 		}
 		return errors.New("unknown batch update property")
+	})
+}
+
+func (h *Handler) validateRecordBatchUpdateItemJSON(raw json.RawMessage) error {
+	return h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		switch name {
+		case "id", "revision", "title", "assigneeIds":
+			return nil
+		case "values":
+			return h.hooks.ValidateFieldAssignmentsJSON(value)
+		case "schedule":
+			return h.hooks.ValidateObjectProperties(value, "startDate", "dueDate", "estimateMinutes")
+		}
+		return errors.New("unknown batch update item property")
 	})
 }
 
@@ -177,6 +191,38 @@ func (h *Handler) validateRecordBatchTransitionJSON(raw []byte, apply bool) erro
 		}
 		return errors.New("unknown batch transition property")
 	})
+}
+
+// RecordTransitionTargets handles POST /open/v1/projects/{projectId}/records/batch-transition:targets.
+func (h *Handler) RecordTransitionTargets(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	projectID := ctx.Vars().Get("projectId")
+	if !h.hooks.ValidIdentifier(projectID) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
+	}
+	input, ok := readJSON[struct {
+		RecordIDs []string `json:"recordIds"`
+	}](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error { return h.hooks.ValidateObjectProperties(raw, "recordIds") })
+	if !ok {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(input.RecordIDs))
+	for _, id := range input.RecordIDs {
+		seen[id] = struct{}{}
+		if !h.hooks.ValidIdentifier(id) {
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid work item identifier")
+		}
+	}
+	if len(seen) < 1 || len(seen) > 50 || len(seen) != len(input.RecordIDs) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_record_transition_targets", "supply 1 to 50 distinct work item identifiers")
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	result, err := h.service.RecordTransitionTargets(ctx, actor, projectID, input.RecordIDs)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
 }
 
 // PreviewRecordBatchLifecycle handles POST /open/v1/projects/{projectId}/records/batch-lifecycle:preview.

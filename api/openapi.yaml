@@ -13440,9 +13440,10 @@ paths:
       operationId: previewRecordBatchUpdate
       tags:
       - Records
-      summary: Preflight a shared edit across selected work items
+      summary: Preflight edits to selected work items
       description: A read-only check of revisions, visibility, the ordinary edit and batch edit grants, and the requested
-        data. A blocked item prevents the batch from being confirmed.
+        data. All items take the same changes, or each item brings its own. A blocked item prevents the batch from being
+        confirmed and names the changes that fail on their own.
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -13637,6 +13638,39 @@ paths:
           $ref: '#/components/responses/Error'
         '415':
           $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/batch-transition:targets:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: listRecordTransitionTargets
+      tags:
+      - Records
+      summary: List the statuses that selected work items can move to
+      description: 'Checks every direct transition of each item with the rules of a single status change, without form
+        values. A board can call this when a drag starts, to mark the columns that accept the cards. The answer changes
+        nothing and reserves nothing; the preview and the apply command check again. Items with a node workflow return
+        the code record_uses_node_flow, because node commands move them. Browser session requests require the current
+        CSRF token.
+
+        '
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordTransitionTargetsInput'
+      responses:
+        '200':
+          description: The direct transitions of each requested item.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordTransitionTargets'
         default:
           $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records/batch-node-action:preview:
@@ -42295,10 +42329,10 @@ components:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/WorkItemBatchItem'
+            $ref: '#/components/schemas/RecordBatchUpdateItem'
           description: Each record ID may occur only once.
           minItems: 1
-          maxItems: 50
+          maxItems: 500
         values:
           type: object
           additionalProperties:
@@ -42328,6 +42362,42 @@ components:
         - assigneeIds
       - required:
         - schedule
+      - properties:
+          items:
+            items:
+              minProperties: 3
+    RecordBatchUpdateItem:
+      type: object
+      required:
+      - id
+      - revision
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkItemId'
+        revision:
+          $ref: '#/components/schemas/WorkItemRevision'
+        title:
+          type: string
+          description: 1 to 200 characters after trimming. The preview reports an invalid title on this item.
+        values:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/NullableFieldValue'
+          description: Field assignments of this item. A null field value clears an optional field. Attachment updates
+            can only clear existing attachments.
+          minProperties: 1
+          maxProperties: 80
+          propertyNames:
+            $ref: '#/components/schemas/Id'
+        assigneeIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Replace the assignees. An empty array clears them. Applications may not change assignees.
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+          description: Replace the schedule. An empty object clears it.
+      additionalProperties: false
     WorkItemBatchItem:
       type: object
       required:
@@ -42392,6 +42462,82 @@ components:
           propertyNames:
             $ref: '#/components/schemas/Id'
       additionalProperties: false
+    RecordTransitionTargetsInput:
+      type: object
+      required:
+      - recordIds
+      properties:
+        recordIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemId'
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+      additionalProperties: false
+    RecordTransitionTargets:
+      type: object
+      required:
+      - configRevision
+      - items
+      properties:
+        configRevision:
+          $ref: '#/components/schemas/Revision'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordTransitionTargetItem'
+          description: One entry for each requested ID, in request order.
+    RecordTransitionTargetItem:
+      type: object
+      required:
+      - id
+      - targets
+      - batchAllowed
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkItemId'
+        status:
+          $ref: '#/components/schemas/RecordStatus'
+          description: The current status. Absent when the item is not visible.
+        code:
+          type: string
+        message:
+          type: string
+        batchAllowed:
+          type: boolean
+          description: The caller may include this item in a batch command. Without it, the item can still move on its
+            own.
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordTransitionTarget'
+          description: Statuses that a transition connects to the current one. No other status can be reached directly.
+    RecordTransitionTarget:
+      type: object
+      required:
+      - status
+      - allowed
+      properties:
+        status:
+          $ref: '#/components/schemas/RecordStatus'
+        allowed:
+          type: boolean
+        hasForm:
+          type: boolean
+          description: The transition has a form.
+        requiresForm:
+          type: boolean
+          description: The transition is allowed only with form values that the item does not hold yet. The preview checks
+            them together with the conditions that depend on them.
+        willArchive:
+          type: boolean
+          description: Entering this status archives the item.
+        code:
+          type: string
+          description: Why the item cannot move to this status now.
+        message:
+          type: string
     RecordBatchNodeActionInput:
       type: object
       required:
@@ -42468,6 +42614,30 @@ components:
             - targetNodeId
           - required:
             - reason
+    RecordBatchFieldError:
+      type: object
+      required:
+      - code
+      - message
+      properties:
+        fieldId:
+          $ref: '#/components/schemas/Id'
+        property:
+          type: string
+          enum:
+          - title
+          - assignees
+          - schedule
+        code:
+          type: string
+        message:
+          type: string
+      additionalProperties: false
+      oneOf:
+      - required:
+        - fieldId
+      - required:
+        - property
     RecordBatchUpdatePreview:
       type: object
       required:
@@ -42501,6 +42671,13 @@ components:
                 type: string
               message:
                 type: string
+              fieldErrors:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RecordBatchFieldError'
+                description: The rejected changes of this item that fail on their own. Absent when the item is rejected
+                  as a whole, for example because it changed or is not writable, or when only a combination of changes
+                  fails.
       if:
         properties:
           canApply:

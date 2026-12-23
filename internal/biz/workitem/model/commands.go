@@ -114,11 +114,11 @@ type WorkItemBatchResult struct {
 	Items          []WorkItemBatchItem `json:"items"`
 }
 
-// RecordBatchUpdateInput applies the same field, assignee, and schedule change
-// to up to 50 work items.
+// RecordBatchUpdateInput changes up to 500 work items. Either every item takes
+// the shared values, assignees, and schedule, or each item brings its own changes.
 type RecordBatchUpdateInput struct {
 	ExpectedConfigRevision int64                      `json:"expectedConfigRevision"`
-	Items                  []WorkItemBatchItem        `json:"items"`
+	Items                  []RecordBatchUpdateItem    `json:"items"`
 	Values                 map[string]json.RawMessage `json:"values,omitempty"`
 	AssigneeIDs            []string                   `json:"assigneeIds,omitempty"`
 	Schedule               *Schedule                  `json:"schedule,omitempty"`
@@ -126,13 +126,37 @@ type RecordBatchUpdateInput struct {
 	IdempotencyKey         string                     `json:"-"`
 }
 
+// RecordBatchUpdateItem names one work item and the changes that only it takes.
+type RecordBatchUpdateItem struct {
+	ID          string                     `json:"id"`
+	Revision    WorkItemRevision           `json:"revision"`
+	Title       *string                    `json:"title,omitempty"`
+	Values      map[string]json.RawMessage `json:"values,omitempty"`
+	AssigneeIDs []string                   `json:"assigneeIds,omitempty"`
+	Schedule    *Schedule                  `json:"schedule,omitempty"`
+}
+
+// Changed reports whether the item brings changes of its own.
+func (item RecordBatchUpdateItem) Changed() bool {
+	return item.Title != nil || len(item.Values) != 0 || item.AssigneeIDs != nil || item.Schedule != nil
+}
+
+// RecordBatchFieldError names one rejected change by its field or built-in property.
+type RecordBatchFieldError struct {
+	FieldID  string `json:"fieldId,omitempty"`
+	Property string `json:"property,omitempty"`
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+}
+
 // RecordBatchUpdatePreviewItem reports whether one batch target can change.
 type RecordBatchUpdatePreviewItem struct {
-	ID          string `json:"id"`
-	Allowed     bool   `json:"allowed"`
-	WillArchive bool   `json:"willArchive,omitempty"`
-	Code        string `json:"code,omitempty"`
-	Message     string `json:"message,omitempty"`
+	ID          string                  `json:"id"`
+	Allowed     bool                    `json:"allowed"`
+	WillArchive bool                    `json:"willArchive,omitempty"`
+	Code        string                  `json:"code,omitempty"`
+	Message     string                  `json:"message,omitempty"`
+	FieldErrors []RecordBatchFieldError `json:"fieldErrors,omitempty"`
 }
 
 // RecordBatchUpdatePreview is the dry-run result of a batch command.
@@ -157,6 +181,33 @@ type RecordBatchTransitionInput struct {
 	Items                  []RecordBatchTransitionItem `json:"items"`
 	PreviewHash            string                      `json:"previewHash,omitempty"`
 	IdempotencyKey         string                      `json:"-"`
+}
+
+// RecordTransitionTarget reports whether a work item can move to one status.
+type RecordTransitionTarget struct {
+	Status       string `json:"status"`
+	Allowed      bool   `json:"allowed"`
+	HasForm      bool   `json:"hasForm,omitempty"`
+	RequiresForm bool   `json:"requiresForm,omitempty"`
+	WillArchive  bool   `json:"willArchive,omitempty"`
+	Code         string `json:"code,omitempty"`
+	Message      string `json:"message,omitempty"`
+}
+
+// RecordTransitionTargetItem lists the direct transitions of one work item.
+type RecordTransitionTargetItem struct {
+	ID           string                   `json:"id"`
+	Status       string                   `json:"status,omitempty"`
+	Code         string                   `json:"code,omitempty"`
+	Message      string                   `json:"message,omitempty"`
+	Targets      []RecordTransitionTarget `json:"targets"`
+	BatchAllowed bool                     `json:"batchAllowed"`
+}
+
+// RecordTransitionTargets answers where a set of work items can move.
+type RecordTransitionTargets struct {
+	ConfigRevision int64                        `json:"configRevision"`
+	Items          []RecordTransitionTargetItem `json:"items"`
 }
 
 // RecordBatchLifecycleInput archives, restores, deletes, or recovers up to 50 work items.

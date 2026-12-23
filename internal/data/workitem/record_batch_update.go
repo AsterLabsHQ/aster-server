@@ -7,17 +7,22 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
+	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
 const (
 	maxRecordBatchUpdateItems  = 50
+	maxRecordBatchUpdateRows   = 500
 	recordBatchUpdateOperation = "batch_update_records"
 )
 
@@ -31,6 +36,75 @@ type recordBatchUpdatePlan struct {
 type recordBatchUpdateEntry struct {
 	id     string
 	update recordUpdate
+	// changes holds the submitted input of a field update, to tell which part fails.
+	changes workitembiz.RecordBatchUpdateItem
+	// rejected is the input error of an item that brings its own changes. The
+	// preview reports it on the item, so the other items are still checked.
+	rejected error
+}
+
+// recordBatchRow is hashed without omitempty: clearing a member list or a
+// schedule must not look like leaving it unchanged.
+type recordBatchRow struct {
+	ID          string
+	Revision    workitembiz.WorkItemRevision
+	Title       *string
+	Values      map[string]json.RawMessage
+	AssigneeIDs []string
+	Schedule    *Schedule
+}
+
+// recordBatchState holds what the check of every row reads. Nothing is written
+// between loading it and checking the last row. The writes read each row again.
+type recordBatchState struct {
+	records   map[string]workitembiz.Record
+	actions   map[string]recordActionAccess
+	revisions map[string]workitembiz.WorkItemRevision
+}
+
+func (access recordAccess) forBatchCheck(ctx context.Context, recordIDs []string) (recordAccess, error) {
+	ids := slices.DeleteFunc(slices.Clone(recordIDs), func(id string) bool { return !workitembiz.ValidWorkItemID(id) })
+	revisions, err := access.loadWorkItemRevisions(ctx, ids, authzsql.Active)
+	if err != nil {
+		return recordAccess{}, err
+	}
+	state := &recordBatchState{revisions: revisions, records: make(map[string]workitembiz.Record, len(ids)),
+		actions: make(map[string]recordActionAccess, len(ids))}
+	rows, err := access.tx.QueryContext(ctx, recordQuery+` WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = ANY($3::uuid[]) AND `+
+		authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active), access.actor.TenantID(), access.projectID, ids)
+	records, err := scanRows(rows, err, scanFullRecord)
+	if err != nil {
+		return recordAccess{}, err
+	}
+	for _, record := range records {
+		state.records[record.ID] = record
+	}
+	if !access.admin {
+		if state.actions, err = access.loadRecordActions(ctx, ids); err != nil {
+			return recordAccess{}, err
+		}
+	}
+	access.checking = state
+	return access, nil
+}
+
+func (access recordAccess) fullRecord(ctx context.Context, recordID string) (workitembiz.Record, error) {
+	if access.checking == nil {
+		return findFullRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
+	}
+	record, found := access.checking.records[recordID]
+	if !found {
+		return workitembiz.Record{}, invisibleRecord()
+	}
+	return record, nil
+}
+
+func (plan recordBatchUpdatePlan) recordIDs() []string {
+	ids := make([]string, 0, len(plan.items))
+	for _, item := range plan.items {
+		ids = append(ids, item.id)
+	}
+	return ids
 }
 
 func (plan recordBatchUpdatePlan) newAttachmentClaims() map[string]string {
@@ -41,39 +115,23 @@ func (plan recordBatchUpdatePlan) newAttachmentClaims() map[string]string {
 }
 
 func prepareRecordBatchUpdate(actor workitembiz.Actor, projectID string, input workitembiz.RecordBatchUpdateInput) (recordBatchUpdatePlan, error) {
-	if input.ExpectedConfigRevision < 1 || len(input.Items) == 0 || len(input.Items) > maxRecordBatchUpdateItems {
-		return recordBatchUpdatePlan{}, invalid("invalid_record_batch_update", "须提供有效的配置修订号和 1 至 50 条工作项")
+	if input.ExpectedConfigRevision < 1 || len(input.Items) == 0 || len(input.Items) > maxRecordBatchUpdateRows {
+		return recordBatchUpdatePlan{}, invalid("invalid_record_batch_update", "须提供有效的配置修订号和 1 至 500 条工作项")
 	}
-	if len(input.Values) > 80 || (len(input.Values) == 0 && input.AssigneeIDs == nil && input.Schedule == nil) {
-		return recordBatchUpdatePlan{}, invalid("invalid_record_batch_update", "须提交至少一项变更，自定义字段最多 80 个")
-	}
-	for id := range input.Values {
-		if !workitembiz.ConfigIdentifier.MatchString(id) {
-			return recordBatchUpdatePlan{}, invalid("invalid_fields", "字段标识无效")
-		}
-	}
-	items := slices.Clone(input.Items)
-	slices.SortFunc(items, func(a, b WorkItemBatchItem) int { return strings.Compare(a.ID, b.ID) })
-	for i, item := range items {
-		if !item.Revision.Valid() || !workitembiz.ConfigIdentifier.MatchString(item.ID) || (i != 0 && items[i-1].ID == item.ID) {
+	shared := workitembiz.RecordBatchUpdateItem{Values: input.Values, AssigneeIDs: input.AssigneeIDs, Schedule: input.Schedule}
+	rows := slices.Clone(input.Items)
+	slices.SortFunc(rows, func(a, b workitembiz.RecordBatchUpdateItem) int { return strings.Compare(a.ID, b.ID) })
+	for i, row := range rows {
+		if !row.Revision.Valid() || !workitembiz.ConfigIdentifier.MatchString(row.ID) || (i != 0 && rows[i-1].ID == row.ID) {
 			return recordBatchUpdatePlan{}, invalid("invalid_record_batch_update", "工作项标识须有效且不重复，须提供有效的工作项修订号")
 		}
+		if row.Changed() == shared.Changed() {
+			return recordBatchUpdatePlan{}, invalid("invalid_record_batch_update", "请为全部工作项提交相同的变更，或为每条工作项分别提交至少一项变更")
+		}
 	}
-	if len(input.Values) == 0 {
-		input.Values = nil
-	}
-	update, err := normalizeRecordUpdateInput(actor, workitemtx.UpdateRecordTxInput{
-		ExpectedConfigRevision: &input.ExpectedConfigRevision,
-		Values:                 input.Values,
-		AssigneeIDs:            input.AssigneeIDs,
-		Schedule:               input.Schedule,
-	}, true)
-	if err != nil {
-		return recordBatchUpdatePlan{}, err
-	}
-	update.batch = true
+	entries := make([]recordBatchUpdateEntry, 0, len(rows))
 	// The two explicit presence cases distinguish clearing from omission in the hash.
-	payload, err := json.Marshal(struct {
+	payload := struct {
 		TenantID, ProjectID, MemberID, InstallationID string
 		ConfigRevision                                int64
 		Items                                         []WorkItemBatchItem
@@ -81,18 +139,62 @@ func prepareRecordBatchUpdate(actor workitembiz.Actor, projectID string, input w
 		AssigneeIDs                                   []string
 		Schedule                                      *Schedule
 		ScheduleProvided                              bool
-	}{actor.TenantID(), projectID, actor.MemberID(), actor.InstallationID(), input.ExpectedConfigRevision,
-		items, update.Values, update.AssigneeIDs, update.Schedule, update.scheduleProvided})
+		Rows                                          []recordBatchRow `json:",omitempty"`
+	}{TenantID: actor.TenantID(), ProjectID: projectID, MemberID: actor.MemberID(), InstallationID: actor.InstallationID(),
+		ConfigRevision: input.ExpectedConfigRevision}
+	if shared.Changed() {
+		update, err := normalizeRecordBatchChanges(actor, input.ExpectedConfigRevision, shared)
+		if err != nil {
+			return recordBatchUpdatePlan{}, err
+		}
+		for _, row := range rows {
+			update.workItemRevision = row.Revision
+			entries = append(entries, recordBatchUpdateEntry{id: row.ID, update: update, changes: shared})
+			payload.Items = append(payload.Items, WorkItemBatchItem{ID: row.ID, Revision: row.Revision})
+		}
+		payload.Values, payload.AssigneeIDs, payload.Schedule = update.Values, update.AssigneeIDs, update.Schedule
+		payload.ScheduleProvided = update.scheduleProvided
+	} else {
+		for _, row := range rows {
+			update, err := normalizeRecordBatchChanges(actor, input.ExpectedConfigRevision, row)
+			var domain *errs.Error
+			if err != nil && (!errors.As(err, &domain) || domain.Status != http.StatusBadRequest) {
+				return recordBatchUpdatePlan{}, err
+			}
+			update.workItemRevision = row.Revision
+			entries = append(entries, recordBatchUpdateEntry{id: row.ID, update: update, changes: row, rejected: err})
+			payload.Rows = append(payload.Rows, recordBatchRow(row))
+		}
+	}
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return recordBatchUpdatePlan{}, invalid("invalid_fields", "字段值不是有效的 JSON")
 	}
-	entries := make([]recordBatchUpdateEntry, 0, len(items))
-	for _, item := range items {
-		update.workItemRevision = item.Revision
-		entries = append(entries, recordBatchUpdateEntry{id: item.ID, update: update})
-	}
 	return recordBatchUpdatePlan{items: entries, configRevision: input.ExpectedConfigRevision,
-		operation: recordBatchUpdateOperation, digest: sha256.Sum256(payload)}, nil
+		operation: recordBatchUpdateOperation, digest: sha256.Sum256(raw)}, nil
+}
+
+func normalizeRecordBatchChanges(actor workitembiz.Actor, configRevision int64, changes workitembiz.RecordBatchUpdateItem) (recordUpdate, error) {
+	if len(changes.Values) > 80 {
+		return recordUpdate{}, invalid("invalid_record_batch_update", "每条工作项最多修改 80 个自定义字段")
+	}
+	for id := range changes.Values {
+		if !workitembiz.ConfigIdentifier.MatchString(id) {
+			return recordUpdate{}, invalid("invalid_fields", "字段标识无效")
+		}
+	}
+	if len(changes.Values) == 0 {
+		changes.Values = nil
+	}
+	update, err := normalizeRecordUpdateInput(actor, workitemtx.UpdateRecordTxInput{
+		ExpectedConfigRevision: &configRevision,
+		Title:                  changes.Title,
+		Values:                 changes.Values,
+		AssigneeIDs:            changes.AssigneeIDs,
+		Schedule:               changes.Schedule,
+	}, true)
+	update.batch = true
+	return update, err
 }
 
 // PreviewRecordBatchUpdate dry-runs a batch field, assignee, and schedule update.
@@ -125,12 +227,14 @@ func (s *Service) previewRecordBatchUpdate(ctx context.Context, actor workitembi
 		}
 		access.projectDefinitions = make(recordProjectDefinitions)
 		preview = workitembiz.RecordBatchUpdatePreview{ConfigRevision: revision, CanApply: true, Items: make([]RecordBatchUpdatePreviewItem, 0, len(plan.items))}
+		access, err = access.forBatchCheck(ctx, plan.recordIDs())
+		if err != nil {
+			return err
+		}
 		attachmentClaims := plan.newAttachmentClaims()
 		for _, row := range plan.items {
 			item := RecordBatchUpdatePreviewItem{ID: row.id, Allowed: true}
-			update := row.update
-			update.batchTransitionAttachmentClaims = attachmentClaims
-			record, err := s.updateRecordInTransaction(ctx, access, revision, row.id, update, true)
+			record, err := s.checkRecordBatchRow(ctx, access, revision, row, attachmentClaims)
 			if err != nil {
 				var domain *errs.Error
 				if !errors.As(err, &domain) || domain.Status < 400 || domain.Status >= 500 {
@@ -138,6 +242,14 @@ func (s *Service) previewRecordBatchUpdate(ctx context.Context, actor workitembi
 				}
 				item.Allowed, item.Code, item.Message = false, domain.Code, domain.Message
 				preview.CanApply = false
+				// Other rejections concern the item as a whole, such as its
+				// visibility, its revision, or the permission to change it.
+				if domain.Status == http.StatusBadRequest || domain.Code == "field_write_forbidden" {
+					item.FieldErrors, err = access.recordBatchFieldErrors(ctx, revision, row)
+					if err != nil {
+						return err
+					}
+				}
 			} else {
 				item.WillArchive = record.ArchivedAt != nil
 			}
@@ -152,6 +264,97 @@ func (s *Service) previewRecordBatchUpdate(ctx context.Context, actor workitembi
 		return workitembiz.RecordBatchUpdatePreview{}, err
 	}
 	return preview, nil
+}
+
+// checkRecordBatchRow dry-runs one item against the state before the batch.
+func (s *Service) checkRecordBatchRow(ctx context.Context, access recordAccess, configRevision int64, row recordBatchUpdateEntry, attachmentClaims map[string]string) (workitembiz.Record, error) {
+	if row.rejected != nil {
+		if err := access.requireVisible(ctx, row.id); err != nil {
+			return workitembiz.Record{}, err
+		}
+		return workitembiz.Record{}, row.rejected
+	}
+	update := row.update
+	update.batchTransitionAttachmentClaims = attachmentClaims
+	return s.updateRecordInTransaction(ctx, access, configRevision, row.id, update, true)
+}
+
+// recordBatchFieldErrors names the changes of a rejected item that fail on their
+// own, so that a grid can mark each cell. It returns none when only the
+// combination fails, for example because an unsubmitted required field is empty.
+func (access recordAccess) recordBatchFieldErrors(ctx context.Context, configRevision int64, row recordBatchUpdateEntry) ([]workitembiz.RecordBatchFieldError, error) {
+	var result []workitembiz.RecordBatchFieldError
+	report := func(fieldID, property string, err error) error {
+		code, message, err := rejectionReason(err)
+		if code != "" {
+			result = append(result, workitembiz.RecordBatchFieldError{FieldID: fieldID, Property: property, Code: code, Message: message})
+		}
+		return err
+	}
+	tenantID := access.actor.TenantID()
+	if row.changes.Title != nil {
+		_, err := workitemmodel.NormalizeTitle(*row.changes.Title)
+		if err := report("", "title", err); err != nil {
+			return nil, err
+		}
+	}
+	if row.changes.AssigneeIDs != nil {
+		assignees, err := workitemmodel.NormalizeAssignees(row.changes.AssigneeIDs)
+		if err == nil {
+			err = validateAssignees(ctx, access.tx, tenantID, access.projectID, assignees)
+		}
+		if err := report("", "assignees", err); err != nil {
+			return nil, err
+		}
+	}
+	if row.changes.Schedule != nil {
+		_, err := normalizeSchedule(row.changes.Schedule)
+		if err := report("", "schedule", err); err != nil {
+			return nil, err
+		}
+	}
+	if len(row.changes.Values) == 0 {
+		return result, nil
+	}
+	record, err := access.fullRecord(ctx, row.id)
+	if err != nil {
+		return nil, err
+	}
+	definition, err := access.projectDefinitions.load(ctx, access.tx, tenantID, access.projectID, configRevision)
+	if err != nil {
+		return nil, err
+	}
+	kind, err := configuredProjectType(definition, record.TypeID)
+	if err != nil {
+		return nil, err
+	}
+	fields := projectTypeFields(definition, kind)
+	for _, id := range slices.Sorted(maps.Keys(row.changes.Values)) {
+		if err := report(id, "", access.checkRecordBatchField(ctx, record, fields, id, row.changes.Values[id])); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+func (access recordAccess) checkRecordBatchField(ctx context.Context, record workitembiz.Record, fields map[string]configmodel.Field, id string, value json.RawMessage) error {
+	if err := access.checkFieldWrites(ctx, record, map[string]json.RawMessage{id: value}); err != nil {
+		return err
+	}
+	field, exists := fields[id]
+	if !exists {
+		return unknownRecordField()
+	}
+	if err := validateRecordFieldValue(field, value); err != nil {
+		return err
+	}
+	if field.Kind == attachmentFieldKind && !jsonValuesEqual(record.Values[id], value) {
+		record.Values = map[string]json.RawMessage{id: value}
+		return access.checkBatchAttachmentChanges(ctx, record, []string{id})
+	}
+	members := make(map[string]struct{})
+	collectNewFieldMembers(members, field, record.Values[id], value)
+	return validateNewFieldMembers(ctx, access.tx, access.actor.TenantID(), access.projectID, members)
 }
 
 // ApplyRecordBatchUpdate applies a previewed batch update.
@@ -195,15 +398,16 @@ func (s *Service) applyRecordBatchUpdate(ctx context.Context, actor workitembiz.
 		// An earlier row must not grant access to a later row selected by a stale or
 		// untrusted confirmation. Check all rows on the original project graph first.
 		access.projectDefinitions = make(recordProjectDefinitions)
+		checking, err := access.forBatchCheck(ctx, plan.recordIDs())
+		if err != nil {
+			return err
+		}
 		attachmentClaims := plan.newAttachmentClaims()
 		for _, row := range plan.items {
-			update := row.update
-			update.batchTransitionAttachmentClaims = attachmentClaims
-			if _, err := s.updateRecordInTransaction(ctx, access, revision, row.id, update, true); err != nil {
+			if _, err := s.checkRecordBatchRow(ctx, checking, revision, row, attachmentClaims); err != nil {
 				return err
 			}
 		}
-		ids := make([]string, 0, len(plan.items))
 		var usedArchiveTopology bool
 		for _, row := range plan.items {
 			updated, err := s.updateRecordInTransaction(ctx, access, revision, row.id, row.update, false)
@@ -211,14 +415,13 @@ func (s *Service) applyRecordBatchUpdate(ctx context.Context, actor workitembiz.
 				return err
 			}
 			usedArchiveTopology = usedArchiveTopology || updated.ArchivedAt != nil
-			ids = append(ids, row.id)
 		}
 		// A later row can change the audience or contents of an earlier row.
 		lifecycle := authzsql.Active
 		if plan.operation == recordBatchTransitionOperation {
 			lifecycle = authzsql.NotDeleted
 		}
-		items, err := access.workItemBatchRevisions(ctx, ids, lifecycle)
+		items, err := access.workItemBatchRevisions(ctx, plan.recordIDs(), lifecycle)
 		if err != nil {
 			return err
 		}
@@ -242,6 +445,10 @@ func staleRecordBatchConfig() error {
 // Upload claims belong to a single record and field, so a shared batch patch
 // permits clearing attachments but cannot claim the same upload for several rows.
 func (access recordAccess) checkBatchAttachmentChanges(ctx context.Context, record workitembiz.Record, changedIDs []string) error {
+	// Attachments are lists, so other values need no lookup of the field.
+	changedIDs = slices.DeleteFunc(slices.Clone(changedIDs), func(id string) bool {
+		return !strings.HasPrefix(strings.TrimSpace(string(record.Values[id])), "[")
+	})
 	if len(changedIDs) == 0 {
 		return nil
 	}

@@ -28,6 +28,9 @@ const maxJSONBody = 1 << 16
 
 const maxRecordValueJSONBody = 1 << 18
 
+// maxRecordRowsJSONBody fits 500 work items that each bring their own values.
+const maxRecordRowsJSONBody = 1 << 21
+
 const maxConfigJSONBody = 1 << 20
 
 var identifierPattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)

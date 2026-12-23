@@ -3,10 +3,14 @@ package workitem
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
@@ -85,4 +89,104 @@ func (s *Service) ApplyRecordBatchTransition(ctx context.Context, actor workitem
 		return workitembiz.WorkItemBatchResult{}, err
 	}
 	return s.applyRecordBatchUpdate(ctx, actor, projectID, plan, input.PreviewHash, input.IdempotencyKey)
+}
+
+// RecordTransitionTargets checks every direct transition of the selected work
+// items without changing them, so that a board can mark the columns of a drag.
+func (s *Service) RecordTransitionTargets(ctx context.Context, actor workitembiz.Actor, projectID string, recordIDs []string) (workitembiz.RecordTransitionTargets, error) {
+	if actor.IsApplication() {
+		return workitembiz.RecordTransitionTargets{}, applicationOperationForbidden()
+	}
+	if len(recordIDs) == 0 || len(recordIDs) > maxRecordBatchUpdateItems {
+		return workitembiz.RecordTransitionTargets{}, invalid("invalid_record_transition_targets", "请选择 1 至 50 条工作项")
+	}
+	result := workitembiz.RecordTransitionTargets{Items: make([]workitembiz.RecordTransitionTargetItem, 0, len(recordIDs))}
+	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
+		revision, _, err := authorizeRecordForm(ctx, tx, actor, projectID, true)
+		if err != nil {
+			return err
+		}
+		access, err := loadRecordAccess(ctx, tx, actor, projectID)
+		if err != nil {
+			return err
+		}
+		access.projectDefinitions = make(recordProjectDefinitions)
+		access, err = access.forBatchCheck(ctx, recordIDs)
+		if err != nil {
+			return err
+		}
+		result.ConfigRevision = revision
+		for _, id := range recordIDs {
+			item := workitembiz.RecordTransitionTargetItem{ID: id, Targets: []workitembiz.RecordTransitionTarget{}}
+			item.Code, item.Message, err = rejectionReason(s.checkRecordTransitionTargets(ctx, access, revision, &item))
+			if err != nil {
+				return err
+			}
+			result.Items = append(result.Items, item)
+		}
+		return nil
+	})
+	if err != nil {
+		return workitembiz.RecordTransitionTargets{}, err
+	}
+	return result, nil
+}
+
+func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recordAccess, configRevision int64, item *workitembiz.RecordTransitionTargetItem) error {
+	if err := access.requireVisible(ctx, item.ID); err != nil {
+		return err
+	}
+	record, err := access.fullRecord(ctx, item.ID)
+	if err != nil {
+		return err
+	}
+	item.Status = record.Status
+	if record.HasNodeFlow {
+		return conflict("record_uses_node_flow", "节点流程的状态由节点操作更新")
+	}
+	action, err := access.loadRecordActionAccess(ctx, record.ID)
+	if err != nil {
+		return err
+	}
+	if err := action.require(ctx, access, record, action.policy.Transition, false); err != nil {
+		return err
+	}
+	item.BatchAllowed, err = action.allows(ctx, access, record, action.policy.BatchUpdate, false)
+	if err != nil || record.Workflow == nil {
+		return err
+	}
+	for _, edge := range record.Workflow.Transitions {
+		if edge.From != record.Status || edge.To == record.Status ||
+			slices.ContainsFunc(item.Targets, func(target workitembiz.RecordTransitionTarget) bool { return target.Status == edge.To }) {
+			continue
+		}
+		target := workitembiz.RecordTransitionTarget{Status: edge.To, Allowed: true, WillArchive: statusArchivesOnEnter(record.Workflow, edge.To),
+			HasForm: slices.ContainsFunc(record.FlowTransitions, func(flow configmodel.RecordFlowTransition) bool {
+				return flow.From == edge.From && flow.To == edge.To && flow.Form != nil
+			})}
+		update, err := normalizeRecordUpdateInput(access.actor, workitemtx.UpdateRecordTxInput{
+			ExpectedConfigRevision: &configRevision, Revision: record.Revision, Status: &edge.To}, true)
+		if err == nil {
+			_, err = s.updateRecordInTransaction(ctx, access, configRevision, record.ID, update, true)
+		}
+		target.Code, target.Message, err = rejectionReason(err)
+		if err != nil {
+			return err
+		}
+		if target.Code == "transition_required_field" {
+			target.RequiresForm, target.Code, target.Message = true, "", ""
+		}
+		target.Allowed = target.Code == ""
+		item.Targets = append(item.Targets, target)
+	}
+	return nil
+}
+
+// rejectionReason splits a domain rejection from an error that ends the request.
+func rejectionReason(err error) (string, string, error) {
+	var domain *errs.Error
+	if err == nil || !errors.As(err, &domain) || domain.Status < 400 || domain.Status >= 500 {
+		return "", "", err
+	}
+	return domain.Code, domain.Message, nil
 }

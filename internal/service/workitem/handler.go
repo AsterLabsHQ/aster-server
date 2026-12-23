@@ -28,6 +28,7 @@ type Hooks struct {
 	JSONBodyLimit                       int64
 	ConfigJSONBodyLimit                 int64
 	RecordValueJSONBodyLimit            int64
+	RecordRowsJSONBodyLimit             int64
 	ReadJSON                            func(kratoshttp.Context, int64, func([]byte) error, any) bool
 	ValidateObject                      func([]byte) error
 	ValidateObjectMembers               func([]byte, bool, func(string, json.RawMessage) error, ...string) error

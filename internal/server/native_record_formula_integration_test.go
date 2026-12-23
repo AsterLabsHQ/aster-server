@@ -190,7 +190,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	currentConfig, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
 	batch, err := repo.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, admin), project.ID, workitemfixture.RecordBatchUpdateInput{
-		ExpectedConfigRevision: currentConfig.Revision, Items: []workitemmodel.WorkItemBatchItem{{ID: item.ID, Revision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID)}},
+		ExpectedConfigRevision: currentConfig.Revision, Items: []workitemmodel.RecordBatchUpdateItem{{ID: item.ID, Revision: currentWorkItemRevision(t, repo, admin, project.ID, item.ID)}},
 		Values: map[string]json.RawMessage{"subtotal": json.RawMessage(`"10"`)},
 	})
 	must(t, err)

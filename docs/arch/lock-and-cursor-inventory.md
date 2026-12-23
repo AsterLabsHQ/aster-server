@@ -238,8 +238,8 @@
 | [internal/data/workitem/access.go:224](../../internal/data/workitem/access.go#L224) | `applicationProjectRevisionWithLock` | `FOR SHARE OF p` |
 | [internal/data/workitem/access.go:226](../../internal/data/workitem/access.go#L226) | `applicationProjectRevisionWithLock` | `FOR UPDATE OF p` |
 | [internal/data/workitem/access.go:253](../../internal/data/workitem/access.go#L253) | `applicationProjectRevisionWithLock` | `FOR SHARE OF grant_role` |
-| [internal/data/workitem/access.go:462](../../internal/data/workitem/access.go#L462) | `lockOrdinaryRecordWrite` | `FOR NO KEY UPDATE OF r` |
-| [internal/data/workitem/access.go:543](../../internal/data/workitem/access.go#L543) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
+| [internal/data/workitem/access.go:464](../../internal/data/workitem/access.go#L464) | `lockOrdinaryRecordWrite` | `FOR NO KEY UPDATE OF r` |
+| [internal/data/workitem/access.go:551](../../internal/data/workitem/access.go#L551) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
 | [internal/data/workitem/attachments.go:31](../../internal/data/workitem/attachments.go#L31) | `fileGrantID` | `FOR SHARE` |
 | [internal/data/workitem/automation_worker_access.go:60](../../internal/data/workitem/automation_worker_access.go#L60) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
 | [internal/data/workitem/cross_space_link_write_access.go:98](../../internal/data/workitem/cross_space_link_write_access.go#L98) | `lockCrossSpaceLinkWriteProjects` | `FOR UPDATE OF p` |
@@ -252,10 +252,10 @@
 | [internal/data/workitem/node_intents.go:561](../../internal/data/workitem/node_intents.go#L561) | `lockNodeIntentWorkerScopes` | `FOR SHARE SKIP LOCKED` |
 | [internal/data/workitem/node_intents.go:568](../../internal/data/workitem/node_intents.go#L568) | `lockNodeIntentWorkerScopes` | `FOR SHARE SKIP LOCKED` |
 | [internal/data/workitem/node_intents.go:571](../../internal/data/workitem/node_intents.go#L571) | `lockNodeIntentWorkerScopes` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/workitem/record_access_writes.go:411](../../internal/data/workitem/record_access_writes.go#L411) | `lockTenantAdminSubject` | `FOR SHARE OF account` |
-| [internal/data/workitem/record_access_writes.go:416](../../internal/data/workitem/record_access_writes.go#L416) | `lockTenantAdminSubject` | `FOR SHARE` |
-| [internal/data/workitem/record_access_writes.go:516](../../internal/data/workitem/record_access_writes.go#L516) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
-| [internal/data/workitem/record_access_writes.go:537](../../internal/data/workitem/record_access_writes.go#L537) | `manageProjectConfiguration` | `FOR UPDATE` |
+| [internal/data/workitem/record_access_writes.go:416](../../internal/data/workitem/record_access_writes.go#L416) | `lockTenantAdminSubject` | `FOR SHARE OF account` |
+| [internal/data/workitem/record_access_writes.go:421](../../internal/data/workitem/record_access_writes.go#L421) | `lockTenantAdminSubject` | `FOR SHARE` |
+| [internal/data/workitem/record_access_writes.go:521](../../internal/data/workitem/record_access_writes.go#L521) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
+| [internal/data/workitem/record_access_writes.go:542](../../internal/data/workitem/record_access_writes.go#L542) | `manageProjectConfiguration` | `FOR UPDATE` |
 | [internal/data/workitem/record_batch_node_action.go:662](../../internal/data/workitem/record_batch_node_action.go#L662) | `readNodeIntentMemberFence` | `FOR SHARE OF s` |
 | [internal/data/workitem/record_batch_node_action.go:686](../../internal/data/workitem/record_batch_node_action.go#L686) | `readNodeIntentMemberFence` | `FOR SHARE OF member,account` |
 | [internal/data/workitem/record_business_line.go:171](../../internal/data/workitem/record_business_line.go#L171) | `readCreateBusinessLineDirectoryRevision` | `FOR SHARE` |

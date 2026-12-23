@@ -2,6 +2,7 @@ package workitem
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -245,20 +246,38 @@ func (access recordAccess) loadRecordActionAccess(ctx context.Context, recordID 
 	if access.admin {
 		return recordActionAccess{}, nil
 	}
+	if access.checking != nil {
+		return access.checking.actions[recordID], nil
+	}
 	return access.loadCurrentRecordActionAccess(ctx, recordID)
 }
 
 func (access recordAccess) loadCurrentRecordActionAccess(ctx context.Context, recordID string) (recordActionAccess, error) {
-	var action recordActionAccess
-	var raw []byte
-	err := access.tx.QueryRowContext(ctx, `SELECT kind.action_policy, COALESCE(r.created_by_member_id, '')
-		FROM records r JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
-		WHERE r.tenant_id=$1 AND r.project_id=$2 AND r.id=$3`, access.actor.TenantID(), access.projectID, recordID).
-		Scan(&raw, &action.creatorMemberID)
-	if err == nil && len(raw) != 0 {
-		err = json.Unmarshal(raw, &action.policy)
+	actions, err := access.loadRecordActions(ctx, []string{recordID})
+	action, found := actions[recordID]
+	if err == nil && !found {
+		err = sql.ErrNoRows
 	}
 	return action, err
+}
+
+func (access recordAccess) loadRecordActions(ctx context.Context, recordIDs []string) (map[string]recordActionAccess, error) {
+	rows, err := access.tx.QueryContext(ctx, `SELECT r.id, kind.action_policy, COALESCE(r.created_by_member_id, '')
+		FROM records r JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
+		WHERE r.tenant_id=$1 AND r.project_id=$2 AND r.id=ANY($3::uuid[])`, access.actor.TenantID(), access.projectID, recordIDs)
+	actions := make(map[string]recordActionAccess, len(recordIDs))
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var id string
+		var raw []byte
+		var action recordActionAccess
+		err := row.Scan(&id, &raw, &action.creatorMemberID)
+		if err == nil && len(raw) != 0 {
+			err = json.Unmarshal(raw, &action.policy)
+		}
+		actions[id] = action
+		return struct{}{}, err
+	})
+	return actions, err
 }
 
 func (action recordActionAccess) require(ctx context.Context, access recordAccess, record workitembiz.Record, rule *configmodel.WorkItemActionRule, lockGroups bool) error {

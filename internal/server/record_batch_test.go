@@ -41,10 +41,16 @@ func TestRecordBatchOperationRoutes(t *testing.T) {
 	const apply = recordPath + "/batch-update:apply"
 	const export = recordPath + ":export"
 	const change = `{"expectedConfigRevision":2,"items":[{"id":"issue","revision":"3333333333333333333333333333333333333333333333333333333333333333"}],"schedule":{},"values":{"notes":null},"assigneeIds":[]`
+	row := func(changes string) string {
+		return `{"expectedConfigRevision":2,"items":[{"id":"issue","revision":"` + strings.Repeat("3", 64) + `",` + changes + `}]}`
+	}
 	for _, trial := range []struct {
 		path, body, contains string
 		status               int
 	}{
+		{preview, row(`"title":"新标题","values":{"notes":null},"assigneeIds":[],"schedule":{"dueDate":"2026-12-31"}`), `"canApply":true`, http.StatusOK},
+		{preview, row(`"values":{"notes":null,"notes":"ignored"}`), `invalid_json`, http.StatusBadRequest},
+		{preview, row(`"schedule":{"dueDate":"2026-12-31","unknown":1}`), `invalid_json`, http.StatusBadRequest},
 		{preview, change + `}`, `"canApply":true`, http.StatusOK},
 		{apply, change + `,"previewHash":"` + strings.Repeat("a", 64) + `"}`, `"configRevision":2`, http.StatusOK},
 		{preview, change + `,"previewHash":"unused"}`, `invalid_json`, http.StatusBadRequest},

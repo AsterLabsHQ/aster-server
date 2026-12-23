@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
-	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
 )
 
@@ -30,7 +29,7 @@ func TestWorkItemBatchRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	config := authzWorldResult(world.definitions.Config(world.ctx, world.adminActor, world.project.ID)).require(t)
 	initial := get(world.reader)
 	request := workitembiz.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision,
-		Items:  []workitemdata.WorkItemBatchItem{{ID: workItem.ID, Revision: initial.Revision}},
+		Items:  []workitembiz.RecordBatchUpdateItem{{ID: workItem.ID, Revision: initial.Revision}},
 		Values: map[string]json.RawMessage{"rank-world": json.RawMessage("2")},
 	}
 	preview := world.query(http.MethodPost, world.reader, "", func(string) (string, any) {
@@ -62,7 +61,7 @@ func TestWorkItemBatchRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	}
 
 	request.PreviewHash = ""
-	request.Items = applied.Items
+	request.Items = []workitembiz.RecordBatchUpdateItem{{ID: applied.Items[0].ID, Revision: applied.Items[0].Revision}}
 	body = world.http.request(http.MethodPost, batchPath+"preview", world.reader, request, http.StatusOK)
 	if err := json.Unmarshal(body, &plan); err != nil || !plan.CanApply || plan.PreviewHash == "" {
 		t.Fatalf("expected a no-op preflight: %v %s", err, body)

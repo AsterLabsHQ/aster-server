@@ -17,6 +17,7 @@ import (
 const (
 	batchTransitionPreviewPath = "/open/v1/projects/project/records/batch-transition:preview"
 	batchTransitionApplyPath   = "/open/v1/projects/project/records/batch-transition:apply"
+	batchTransitionTargetsPath = "/open/v1/projects/project/records/batch-transition:targets"
 	batchTransitionHash        = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	batchTransitionBody        = `{"expectedConfigRevision":2,"items":[{"id":"issue","revision":"3333333333333333333333333333333333333333333333333333333333333333","status":"ready","transitionValues":{"amount":9007199254740993,"note":"private answer","optional":null}},{"id":"work","revision":"7777777777777777777777777777777777777777777777777777777777777777","status":"done","transitionValues":{"files":["upload-id"]}}]`
 )
@@ -26,6 +27,7 @@ type batchTransitionHTTPTestStore struct {
 	actor   testworld.Actor
 	project string
 	input   workitembiz.RecordBatchTransitionInput
+	targets []string
 	preview int
 	apply   int
 }
@@ -43,6 +45,43 @@ func (s *batchTransitionHTTPTestStore) ApplyRecordBatchTransition(_ context.Cont
 	s.actor, s.project, s.input = workItemActorPrincipal(actor), projectID, input
 	s.apply++
 	return workitembiz.WorkItemBatchResult{ConfigRevision: 2, Items: []workitemdata.WorkItemBatchItem{{ID: "issue", Revision: "4444444444444444444444444444444444444444444444444444444444444444"}, {ID: "work", Revision: "8888888888888888888888888888888888888888888888888888888888888888"}}}, nil
+}
+
+func (s *batchTransitionHTTPTestStore) RecordTransitionTargets(_ context.Context, actor workitembiz.Actor, projectID string, recordIDs []string) (workitembiz.RecordTransitionTargets, error) {
+	s.actor, s.project, s.targets = workItemActorPrincipal(actor), projectID, recordIDs
+	return workitembiz.RecordTransitionTargets{ConfigRevision: 2, Items: []workitembiz.RecordTransitionTargetItem{
+		{ID: "issue", Status: "open", BatchAllowed: true, Targets: []workitembiz.RecordTransitionTarget{{Status: "done", Allowed: true, HasForm: true, RequiresForm: true}}},
+		{ID: "work", Code: "record_not_found", Message: "工作项不存在", Targets: []workitembiz.RecordTransitionTarget{}}}}, nil
+}
+
+func TestRecordTransitionTargetRoute(t *testing.T) {
+	data := &batchTransitionHTTPTestStore{}
+	server := testServer(t, data)
+	const body = `{"recordIds":["issue","work"]}`
+	for _, trial := range []struct {
+		token, body, contains string
+		status                int
+	}{
+		{"", body, "unauthenticated", http.StatusUnauthorized},
+		{oauthTestAccessToken, body, "application_operation_forbidden", http.StatusForbidden},
+	} {
+		response := serveBatchTransitionRequest(server, batchTransitionTargetsPath, trial.token, trial.body)
+		if response.Code != trial.status || !strings.Contains(response.Body.String(), trial.contains) || data.targets != nil {
+			t.Fatalf("targets for %q: HTTP %d %s", trial.token, response.Code, response.Body)
+		}
+	}
+	member := signedInTestServer(t, data)
+	for _, invalid := range []string{`{}`, `{"recordIds":[]}`, `{"recordIds":["issue","issue"]}`, `{"recordIds":["issue"],"status":"done"}`} {
+		if response := serveBatchTransitionRequest(member, batchTransitionTargetsPath, "", invalid); response.Code != http.StatusBadRequest || data.targets != nil {
+			t.Fatalf("targets accepted %s: HTTP %d %s", invalid, response.Code, response.Body)
+		}
+	}
+	response := serveBatchTransitionRequest(member, batchTransitionTargetsPath, "", body)
+	if response.Code != http.StatusOK || data.project != "project" || strings.Join(data.targets, ",") != "issue,work" ||
+		!strings.Contains(response.Body.String(), `{"status":"done","allowed":true,"hasForm":true,"requiresForm":true}`) ||
+		!strings.Contains(response.Body.String(), `"targets":[],"batchAllowed":false`) {
+		t.Fatalf("targets: HTTP %d %s", response.Code, response.Body)
+	}
 }
 
 func serveBatchTransitionRequest(server http.Handler, path, token, body string, keys ...string) *httptest.ResponseRecorder {

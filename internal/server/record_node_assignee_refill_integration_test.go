@@ -325,7 +325,7 @@ func TestBatchUpdatePrechecksNodeAssigneeRefillLimitOnPostgres(t *testing.T) {
 	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "待补填"}, "")
 	must(t, err)
 	batch := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: saved.ConfigRevision,
-		Items:  []workitemmodel.WorkItemBatchItem{{ID: item.ID, Revision: currentWorkItemRevision(t, world, owner, project.ID, item.ID)}},
+		Items:  []workitemmodel.RecordBatchUpdateItem{{ID: item.ID, Revision: currentWorkItemRevision(t, world, owner, project.ID, item.ID)}},
 		Values: map[string]json.RawMessage{"extended": json.RawMessage(`true`)},
 	}
 	preview, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, owner), project.ID, batch)

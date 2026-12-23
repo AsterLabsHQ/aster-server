@@ -202,7 +202,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	must(t, err)
 	creatorPreview, err := repo.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActor(head), project.ID, workitemfixture.RecordBatchUpdateInput{
 		ExpectedConfigRevision: config.Revision, AssigneeIDs: []string{head.MemberID, lead.MemberID},
-		Items: []workitemmodel.WorkItemBatchItem{{ID: created.ID, Revision: currentWorkItemRevision(t, repo, head, project.ID, created.ID)}},
+		Items: []workitemmodel.RecordBatchUpdateItem{{ID: created.ID, Revision: currentWorkItemRevision(t, repo, head, project.ID, created.ID)}},
 	})
 	must(t, err)
 	if !creatorPreview.CanApply || creatorPreview.PreviewHash == "" {
@@ -210,7 +210,7 @@ func TestOrganizationManagerAudienceOnPostgres(t *testing.T) {
 	}
 	preview, err := repo.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActor(lead), project.ID, workitemfixture.RecordBatchUpdateInput{
 		ExpectedConfigRevision: config.Revision, AssigneeIDs: []string{head.MemberID},
-		Items: []workitemmodel.WorkItemBatchItem{{ID: assigned.ID, Revision: currentWorkItemRevision(t, repo, lead, project.ID, assigned.ID)}},
+		Items: []workitemmodel.RecordBatchUpdateItem{{ID: assigned.ID, Revision: currentWorkItemRevision(t, repo, lead, project.ID, assigned.ID)}},
 	})
 	must(t, err)
 	if preview.CanApply || len(preview.Items) != 1 || preview.Items[0].Code != "record_visibility_rule_forbidden" {

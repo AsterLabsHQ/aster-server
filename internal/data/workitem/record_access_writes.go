@@ -277,9 +277,14 @@ func applyRecordRoleDefaultsFromBindings(kind configmodel.ProjectWorkItemType, e
 }
 
 func (access recordAccess) requireWorkItemRevision(ctx context.Context, recordID string, expected workitembiz.WorkItemRevision) error {
-	current, err := access.workItemRevision(ctx, recordID, authzsql.Active)
-	if err != nil {
-		return err
+	var current workitembiz.WorkItemRevision
+	if access.checking != nil {
+		current = access.checking.revisions[recordID]
+	} else {
+		var err error
+		if current, err = access.workItemRevision(ctx, recordID, authzsql.Active); err != nil {
+			return err
+		}
 	}
 	if current != expected {
 		return conflict("stale_revision", "工作项已更新，请刷新后重试")

@@ -339,6 +339,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/projects/{projectId}/records/batch-node-action:preview` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/batch-transition:apply` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/batch-transition:preview` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/batch-transition:targets` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/batch-update:apply` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/batch-update:preview` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/workflow-migrations:apply` | member-only | member-session, member-token | — |
