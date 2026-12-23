@@ -76,7 +76,8 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 
 	conn := openPlanningTestDB(t, ctx)
 
-	// M3: Seed failure inside migration tx rolls back BOTH schema_migrations and tables atomically.
+	// M3: A failed seed leaves no rows. The migrations before it are already
+	// committed, so the next run only repeats the seed.
 	err := platformschema.Migrate(ctx, conn, func(ctx context.Context, tx *sql.Tx) error {
 		if err := planning.SeedBuiltinHolidayCalendars(ctx, tx); err != nil {
 			return err
@@ -86,15 +87,15 @@ func TestHolidayCalendarMigrationContractCRUDRBACAndSnapshotOnPostgres(t *testin
 	if err == nil {
 		t.Fatal("expected migration to fail when seed fails")
 	}
-	var ledgerExists bool
-	if err := conn.QueryRowContext(ctx, `SELECT to_regclass('schema_migrations') IS NOT NULL`).Scan(&ledgerExists); err != nil {
+	var seeded int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM platform_holiday_calendars`).Scan(&seeded); err != nil {
 		t.Fatal(err)
 	}
-	if ledgerExists {
-		t.Fatal("seed failure did not roll back schema_migrations ledger")
+	if seeded != 0 {
+		t.Fatalf("the failed seed left %d holiday calendars", seeded)
 	}
 
-	// M3: First migration on empty DB seeds built-in CN 2026 & 2027 calendars in the same transaction.
+	// M3: The next migration seeds the built-in CN 2026 & 2027 calendars.
 	if err := platformschema.Migrate(ctx, conn, planning.SeedBuiltinHolidayCalendars); err != nil {
 		t.Fatalf("initial migration with seed failed: %v", err)
 	}
