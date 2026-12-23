@@ -93,6 +93,12 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		}
 		return order.String(), page
 	}
+	// Rows of one import share their creation time, and titles can be equal or
+	// differ only after the characters that a field sort compares.
+	long := strings.Repeat("长", 130)
+	_, err = db.ExecContext(ctx, `UPDATE records SET title=CASE id WHEN $3 THEN '同名' WHEN $4 THEN '同名' WHEN $5 THEN $6::text||'乙' WHEN $7 THEN $6::text||'甲' ELSE title END,
+		created_at='2026-01-01' WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID, ids["a"], ids["b"], ids["c"], long, ids["d"])
+	must(t, err)
 	positive := &viewsmodel.RecordQueryFilter{FieldID: "doubled", Operator: "gte", Value: json.RawMessage("2")}
 	for name, test := range map[string]struct {
 		actor testworld.Actor
@@ -102,7 +108,10 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		"default":        {admin, workitemquery.RecordQueryInput{}, "fedcba"},
 		"hidden items":   {editor, workitemquery.RecordQueryInput{}, "edcba"},
 		"oldest first":   {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryCreatedAsc}, "abcde"},
-		"titles":         {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryTitleDesc}, "edcba"},
+		"titles":         {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryTitleAsc}, "eabcd"},
+		"titles down":    {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryTitleDesc}, "dcbae"},
+		"title field":    {editor, workitemquery.RecordQueryInput{FieldSorts: []workitemquery.RecordFieldSort{{Property: "title", Direction: "asc"}}}, "ebadc"},
+		"few titles":     {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive, Sort: workitemquery.RecordQueryTitleAsc}, "bcd"},
 		"field sort":     {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, FieldSorts: []workitemquery.RecordFieldSort{{FieldID: "score", Direction: "desc"}}}, "dcbae"},
 		"formula filter": {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive}, "dcb"},
 		"formula sort":   {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive, FormulaSort: &workitemquery.RecordFormulaSort{FieldID: "doubled", Direction: "asc"}}, "bcd"},
@@ -196,25 +205,34 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		"readable":        {admin, field("level"), "5/0 web=1 -=4"},
 		"filtered":        {editor, property("status", &workitemquery.RecordQueryInput{StatusIDs: []string{"closed"}}), "2/0 closed=2"},
 		"formula filter":  {editor, property("status", &workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive}), "3/0 open=2 closed=1"},
+		"unusable sort":   {editor, property("status", &workitemquery.RecordQueryInput{FormulaSort: &workitemquery.RecordFormulaSort{FieldID: "doubled", Direction: "asc"}}), "5/0 open=3 closed=2"},
 		"nothing matches": {editor, property("status", &workitemquery.RecordQueryInput{Search: "zzz"}), "0/0"},
 	} {
 		if got, err := group(test.actor, test.input); err != nil || got != test.want {
 			t.Errorf("%s: groups are %q (%v), want %q", name, got, err, test.want)
 		}
 	}
-	// Members are ordered by name, so only the sizes are fixed here.
-	for name, input := range map[string]workitemquery.RecordGroupInput{
-		"5/0 2 1 3": property("assignee", &workitemquery.RecordQueryInput{TypeIDs: bugs}), "5/0 1 1 3": field("owner"), "5/0 1 1 4": field("squad"),
+	// Members are ordered by name, and the group without a member comes last.
+	var adminFirst bool
+	must(t, db.QueryRowContext(ctx, `SELECT lower(COALESCE(a.name,ua.nickname,ua.name)) COLLATE "C" < lower(COALESCE(e.name,ue.nickname,ue.name)) COLLATE "C"
+		FROM tenant_members a LEFT JOIN users ua ON ua.id=a.user_id CROSS JOIN tenant_members e LEFT JOIN users ue ON ue.id=e.user_id
+		WHERE (a.tenant_id,a.id)=($1,$2) AND (e.tenant_id,e.id)=($1,$3)`, admin.TenantID, admin.MemberID, editor.MemberID).Scan(&adminFirst))
+	for name, test := range map[string]struct {
+		input         workitemquery.RecordGroupInput
+		admin, editor int
+		empty         int
+	}{
+		"assignee": {property("assignee", &workitemquery.RecordQueryInput{TypeIDs: bugs}), 2, 1, 3},
+		"owner":    {field("owner"), 1, 1, 3},
+		"squad":    {field("squad"), 1, 1, 4},
 	} {
-		got, err := group(editor, input)
-		must(t, err)
-		parts := strings.Fields(got)
-		sizes := parts[0]
-		for _, part := range parts[1:] {
-			sizes += " " + part[strings.LastIndex(part, "=")+1:]
+		members := []string{fmt.Sprintf("%s=%d", admin.MemberID, test.admin), fmt.Sprintf("%s=%d", editor.MemberID, test.editor)}
+		if !adminFirst {
+			members[0], members[1] = members[1], members[0]
 		}
-		if sizes != name && sizes != "5/0 1 2 3" {
-			t.Errorf("member groups are %q, want sizes %q", got, name)
+		want := fmt.Sprintf("5/0 %s %s -=%d", members[0], members[1], test.empty)
+		if got, err := group(editor, test.input); err != nil || got != want {
+			t.Errorf("%s: member groups are %q (%v), want %q", name, got, err, want)
 		}
 	}
 	for name, test := range map[string]struct {

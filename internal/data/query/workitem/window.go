@@ -106,15 +106,16 @@ func (plan projectRecordQuery) recordPosition(ctx context.Context, recordID stri
 	return &found[0], nil
 }
 
-// sortKeys expresses a basic order as ordering keys.
+// sortKeys expresses a basic order as ordering keys. The pages of the same order
+// compare whole titles and then identifiers, so the positions must do the same.
 func (order recordQueryOrder) sortKeys() []recordSortKey {
 	switch order.sort {
 	case workitemquery.RecordQueryCreatedAsc:
-		return []recordSortKey{{Kind: "record.created_at"}}
+		return []recordSortKey{{Kind: "record.created_at"}, {Kind: "record.id"}}
 	case workitemquery.RecordQueryTitleAsc:
-		return []recordSortKey{{Kind: "record.title"}}
+		return []recordSortKey{{Kind: "record.whole_title"}, {Kind: "record.id"}}
 	case workitemquery.RecordQueryTitleDesc:
-		return []recordSortKey{{Kind: "record.title", Descending: true}}
+		return []recordSortKey{{Kind: "record.whole_title", Descending: true}, {Kind: "record.id", Descending: true}}
 	default:
 		return []recordSortKey{{Kind: "record.created_at", Descending: true}}
 	}
@@ -123,7 +124,14 @@ func (order recordQueryOrder) sortKeys() []recordSortKey {
 // GroupRecords counts the records of each group of a query.
 func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordGroupInput) (workitemquery.RecordGroupResult, error) {
 	var result workitemquery.RecordGroupResult
-	err := s.readRecordSet(ctx, caller, projectID, input.Query, func(plan projectRecordQuery, configRevision int64) error {
+	var query workitemquery.RecordQueryInput
+	if input.Query != nil {
+		query = *input.Query
+	}
+	// A basic order replaces the sorts of the query and of its saved view. A
+	// formula sort would limit the number of items without changing a count.
+	query.Sort, query.FieldSorts, query.FormulaSort = workitemquery.RecordQueryCreatedDesc, nil, nil
+	err := s.readRecordSet(ctx, caller, projectID, &query, func(plan projectRecordQuery, configRevision int64) error {
 		result = workitemquery.RecordGroupResult{ConfigRevision: configRevision, ViewRevision: plan.viewRevision, Groups: []workitemquery.RecordGroup{}}
 		key, err := plan.groupKey(ctx, input.GroupBy)
 		if err != nil || plan.spec.AlwaysFalse {
