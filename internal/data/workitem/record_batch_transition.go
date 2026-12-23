@@ -22,6 +22,15 @@ func prepareRecordBatchTransition(actor workitembiz.Actor, projectID string, inp
 		return recordBatchUpdatePlan{}, invalid("invalid_record_batch_transition", "须提供有效的配置修订号和 1 至 50 条工作项")
 	}
 	items := slices.Clone(input.Items)
+	var placed []string
+	if input.Placement != nil {
+		for _, item := range items {
+			placed = append(placed, item.ID)
+		}
+		if err := validateRecordPlacement(placed, *input.Placement); err != nil {
+			return recordBatchUpdatePlan{}, err
+		}
+	}
 	slices.SortFunc(items, func(a, b RecordBatchTransitionItem) int { return strings.Compare(a.ID, b.ID) })
 	entries := make([]recordBatchUpdateEntry, 0, len(items))
 	for i := range items {
@@ -59,12 +68,14 @@ func prepareRecordBatchTransition(actor workitembiz.Actor, projectID string, inp
 		Operation, TenantID, ProjectID, MemberID string
 		ConfigRevision                           int64
 		Items                                    []RecordBatchTransitionItem
-	}{recordBatchTransitionOperation, actor.TenantID(), projectID, actor.MemberID(), input.ExpectedConfigRevision, items})
+		Placement                                *workitembiz.RecordPlacement `json:",omitempty"`
+		Placed                                   []string                     `json:",omitempty"`
+	}{recordBatchTransitionOperation, actor.TenantID(), projectID, actor.MemberID(), input.ExpectedConfigRevision, items, input.Placement, placed})
 	if err != nil {
 		return recordBatchUpdatePlan{}, invalid("invalid_fields", "字段值不是有效的 JSON")
 	}
 	return recordBatchUpdatePlan{items: entries, configRevision: input.ExpectedConfigRevision,
-		operation: recordBatchTransitionOperation, digest: sha256.Sum256(payload)}, nil
+		operation: recordBatchTransitionOperation, digest: sha256.Sum256(payload), placement: input.Placement, placed: placed}, nil
 }
 
 // PreviewRecordBatchTransition dry-runs a batch status transition.

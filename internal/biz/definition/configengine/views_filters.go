@@ -158,7 +158,7 @@ func NormalizeRecordFieldSorts(sorts []RecordFieldSort) ([]RecordFieldSort, erro
 		valid := configIdentifier.MatchString(sort.FieldID) && sort.Property == ""
 		if sort.FieldID == "" {
 			switch sort.Property {
-			case "title", "number", "status", "created_at", "updated_at", "start_date", "due_date":
+			case "title", "number", "status", "created_at", "updated_at", "start_date", "due_date", "manual":
 				valid = true
 			}
 		}

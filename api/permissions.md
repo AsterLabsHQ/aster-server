@@ -429,6 +429,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:restore` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:export` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | POST | `/open/v1/projects/{projectId}/records:query` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records:rank` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/role-default-bindings` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/projects/{projectId}/role-default-bindings` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/task-templates` | installation | member-session, member-token (human or agent), installation-token | work_items:read |

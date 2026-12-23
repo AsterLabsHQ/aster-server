@@ -61,7 +61,7 @@ func TestProtoRegistry(t *testing.T) {
 		}
 		return true
 	})
-	if len(want) != 0 || count != 1380 {
+	if len(want) != 0 || count != 1383 {
 		t.Fatalf("missing descriptors %v, got %d messages", want, count)
 	}
 	if identity.Identity_Authenticate_FullMethodName != "/aster.identity.v1.Identity/Authenticate" ||

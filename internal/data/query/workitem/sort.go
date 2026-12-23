@@ -205,6 +205,7 @@ const (
 			END AS number,
 			NULLIF(CASE sort_key.kind
 				WHEN 'record.title' THEN left(lower(r.title), 128)
+				WHEN 'record.manual' THEN COALESCE(r.manual_rank, r.id::text)
 				WHEN 'text' THEN left(lower(r.attributes->>sort_key.field_id), 128)
 				WHEN 'url' THEN left(lower(r.attributes->>sort_key.field_id), 128)
 				WHEN 'date' THEN left(r.attributes->>sort_key.field_id, 128)

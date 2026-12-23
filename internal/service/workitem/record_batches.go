@@ -165,6 +165,8 @@ func (h *Handler) validateRecordBatchTransitionJSON(raw []byte, apply bool) erro
 		switch name {
 		case "expectedConfigRevision":
 			return nil
+		case "placement":
+			return h.hooks.ValidateObjectProperties(value, "beforeId", "afterId")
 		case "previewHash":
 			if apply {
 				return nil
@@ -205,14 +207,7 @@ func (h *Handler) RecordTransitionTargets(ctx kratoshttp.Context, actor workitem
 	if !ok {
 		return nil
 	}
-	seen := make(map[string]struct{}, len(input.RecordIDs))
-	for _, id := range input.RecordIDs {
-		seen[id] = struct{}{}
-		if !h.hooks.ValidIdentifier(id) {
-			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid work item identifier")
-		}
-	}
-	if len(seen) < 1 || len(seen) > 50 || len(seen) != len(input.RecordIDs) {
+	if !h.validSelection(input.RecordIDs) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_record_transition_targets", "supply 1 to 50 distinct work item identifiers")
 	}
 	if ok, err := h.requireService(ctx, actor); !ok {
@@ -223,6 +218,50 @@ func (h *Handler) RecordTransitionTargets(ctx kratoshttp.Context, actor workitem
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, result)
+}
+
+func (h *Handler) validSelection(recordIDs []string) bool {
+	seen := make(map[string]struct{}, len(recordIDs))
+	for _, id := range recordIDs {
+		seen[id] = struct{}{}
+		if !h.hooks.ValidIdentifier(id) {
+			return false
+		}
+	}
+	return len(seen) > 0 && len(seen) <= 50 && len(seen) == len(recordIDs)
+}
+
+// RankRecords handles POST /open/v1/projects/{projectId}/records:rank.
+func (h *Handler) RankRecords(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	projectID := ctx.Vars().Get("projectId")
+	if !h.hooks.ValidIdentifier(projectID) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
+	}
+	input, ok := readJSON[workitembiz.RecordRankInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		return h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+			switch name {
+			case "recordIds":
+				return nil
+			case "placement":
+				return h.hooks.ValidateObjectProperties(value, "beforeId", "afterId")
+			}
+			return errors.New("unknown work item rank property")
+		})
+	})
+	if !ok {
+		return nil
+	}
+	if !h.validSelection(input.RecordIDs) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_record_rank", "supply 1 to 50 distinct work item identifiers")
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	if err := h.service.RankRecords(ctx, actor, projectID, input); err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // PreviewRecordBatchLifecycle handles POST /open/v1/projects/{projectId}/records/batch-lifecycle:preview.

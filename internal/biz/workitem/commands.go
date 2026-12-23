@@ -14,6 +14,8 @@ type (
 	RecordBatchFieldError          = workitemmodel.RecordBatchFieldError
 	RecordBatchUpdatePreview       = workitemmodel.RecordBatchUpdatePreview
 	RecordBatchTransitionInput     = workitemmodel.RecordBatchTransitionInput
+	RecordPlacement                = workitemmodel.RecordPlacement
+	RecordRankInput                = workitemmodel.RecordRankInput
 	RecordTransitionTargets        = workitemmodel.RecordTransitionTargets
 	RecordTransitionTargetItem     = workitemmodel.RecordTransitionTargetItem
 	RecordTransitionTarget         = workitemmodel.RecordTransitionTarget

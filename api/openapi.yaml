@@ -13673,6 +13673,35 @@ paths:
                 $ref: '#/components/schemas/RecordTransitionTargets'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records:rank:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: rankRecords
+      tags:
+      - Records
+      summary: Move work items in the project's saved order
+      description: 'Places the items next to an anchor item. The caller needs write access to the project and must see
+        every item and the anchor. The order is shared by everyone in the project and appears in queries that sort by
+        the property manual. It is not part of an item''s revision or history. A missing or hidden anchor returns stale_record_placement
+        and changes nothing. When two people move items at the same time, the last command wins. Browser session requests
+        require the current CSRF token.
+
+        '
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordRankInput'
+      responses:
+        '204':
+          description: The items are at the requested place.
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records/batch-node-action:preview:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -23929,8 +23958,10 @@ components:
           - updated_at
           - start_date
           - due_date
+          - manual
           description: number is the project-local work item number. status follows todo, in_progress and done, then
-            the order in the work item's workflow. start_date and due_date are the planned dates.
+            the order in the work item's workflow. start_date and due_date are the planned dates. manual is the project's
+            saved order, which rankRecords changes; new items come last in it.
         direction:
           type: string
           enum:
@@ -42439,6 +42470,42 @@ components:
         previewHash:
           type: string
           pattern: ^[0-9a-f]{64}$
+        placement:
+          $ref: '#/components/schemas/RecordPlacement'
+          description: Also moves the items, in the order given here, to this place in the project's saved order. The
+            status and the order change together or not at all.
+      additionalProperties: false
+    RecordPlacement:
+      type: object
+      properties:
+        beforeId:
+          $ref: '#/components/schemas/WorkItemId'
+        afterId:
+          $ref: '#/components/schemas/WorkItemId'
+      description: A place next to another work item in the project's saved order. The order covers all items of the
+        project, so the anchor can be in another status or outside the current filter.
+      additionalProperties: false
+      oneOf:
+      - required:
+        - beforeId
+      - required:
+        - afterId
+    RecordRankInput:
+      type: object
+      required:
+      - recordIds
+      - placement
+      properties:
+        recordIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemId'
+          description: The items to move, in the order they take. The anchor cannot be one of them.
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+        placement:
+          $ref: '#/components/schemas/RecordPlacement'
       additionalProperties: false
     RecordBatchTransitionItem:
       type: object

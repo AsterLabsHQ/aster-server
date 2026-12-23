@@ -319,6 +319,7 @@ POST	/open/v1/projects/{projectId}/records/batch-update:apply	applyRecordBatchUp
 POST	/open/v1/projects/{projectId}/records/batch-transition:preview	previewRecordBatchTransition	workitem	true	false	6	[]	c33ce50132ba706c8ff27abe87b303fe58f5e15db59154f6ef43c7a4376c1f26
 POST	/open/v1/projects/{projectId}/records/batch-transition:apply	applyRecordBatchTransition	workitem	true	false	6	[]	9d6db93a4c72ff10e4523bbbe242ee5b98c819f10df994df7fd0f6f80529d2f4
 POST	/open/v1/projects/{projectId}/records/batch-transition:targets	listRecordTransitionTargets	workitem	true	false	6	[]	474581b56d8c103c68dffc1822a0810302564d00425fefda0d1b697776c89609
+POST	/open/v1/projects/{projectId}/records:rank	rankRecords	workitem	true	false	6	[]	97e8ab88b93578cea68af209dca98565ec2f032e00688c94b26d1642f5127b3f
 POST	/open/v1/projects/{projectId}/records/batch-node-action:preview	previewRecordBatchNodeAction	workitem	true	false	6	[]	60e68b594564d013b794781f00fa757f29a82c3138b261d972724c80bc385a85
 POST	/open/v1/projects/{projectId}/records/batch-node-action:apply	applyRecordBatchNodeAction	workitem	true	false	6	[]	cfc8354b240bf70788a1831c02db284a1990870ffa53a89718aa9c4884c444e0
 POST	/open/v1/projects/{projectId}/records/batch-lifecycle:preview	previewRecordBatchLifecycle	workitem	true	false	6	[]	f100ae396285e52d2d0ded072ab66b0182ae62c3d5bf57d15f8af99383c84cc4

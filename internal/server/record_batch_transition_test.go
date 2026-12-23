@@ -28,6 +28,7 @@ type batchTransitionHTTPTestStore struct {
 	project string
 	input   workitembiz.RecordBatchTransitionInput
 	targets []string
+	ranked  workitembiz.RecordRankInput
 	preview int
 	apply   int
 }
@@ -81,6 +82,32 @@ func TestRecordTransitionTargetRoute(t *testing.T) {
 		!strings.Contains(response.Body.String(), `{"status":"done","allowed":true,"hasForm":true,"requiresForm":true}`) ||
 		!strings.Contains(response.Body.String(), `"targets":[],"batchAllowed":false`) {
 		t.Fatalf("targets: HTTP %d %s", response.Code, response.Body)
+	}
+}
+
+func (s *batchTransitionHTTPTestStore) RankRecords(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.RecordRankInput) error {
+	s.project, s.ranked = projectID, input
+	return nil
+}
+
+func TestRankRecordsRoute(t *testing.T) {
+	const path = "/open/v1/projects/project/records:rank"
+	data := &batchTransitionHTTPTestStore{}
+	member := signedInTestServer(t, data)
+	for _, invalid := range []string{`{}`, `{"recordIds":[],"placement":{"beforeId":"work"}}`, `{"recordIds":["issue","issue"],"placement":{"beforeId":"work"}}`,
+		`{"recordIds":["issue"],"placement":{"beforeId":"work","status":"done"}}`, `{"recordIds":["issue"],"placement":{"beforeId":"work"},"revision":1}`} {
+		if response := serveBatchTransitionRequest(member, path, "", invalid); response.Code != http.StatusBadRequest || data.project != "" {
+			t.Fatalf("rank accepted %s: HTTP %d %s", invalid, response.Code, response.Body)
+		}
+	}
+	const body = `{"recordIds":["issue","story"],"placement":{"afterId":"work"}}`
+	if response := serveBatchTransitionRequest(testServer(t, data), path, oauthTestAccessToken, body); response.Code != http.StatusForbidden || data.project != "" {
+		t.Fatalf("an application could rank: HTTP %d %s", response.Code, response.Body)
+	}
+	response := serveBatchTransitionRequest(member, path, "", body)
+	if response.Code != http.StatusNoContent || response.Body.Len() != 0 || data.project != "project" ||
+		strings.Join(data.ranked.RecordIDs, ",") != "issue,story" || data.ranked.Placement != (workitembiz.RecordPlacement{AfterID: "work"}) {
+		t.Fatalf("rank: HTTP %d %s, %+v", response.Code, response.Body, data.ranked)
 	}
 }
 

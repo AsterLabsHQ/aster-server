@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,9 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 		}
 	}
 	check(nil)
-	exec("INSERT INTO schema_migrations(version,name,checksum,state) VALUES(3,'0003_index.sql','future','applying')")
+	var future int
+	must(t, db.QueryRowContext(ctx, "SELECT max(version) + 1 FROM schema_migrations").Scan(&future))
+	exec("INSERT INTO schema_migrations(version,name,checksum,state) VALUES($1,$2,'future','applying')", future, fmt.Sprintf("%04d_index.sql", future))
 	// Allow deliberate corruption to exercise the reader independently of
 	// NOT NULL constraints installed by the real writer.
 	exec("ALTER TABLE runtime_active_grants ALTER grants_version DROP NOT NULL, ALTER role_grants_checksum DROP NOT NULL, ALTER min_compatible_grants_version DROP NOT NULL")
@@ -63,11 +66,11 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 	for _, table := range []string{"schema_migrations", "runtime_active_grants"} {
 		assertRuntimeMutationDenied(t, identity, "SELECT * FROM "+table)
 	}
-	exec("UPDATE schema_migrations SET min_compatible_version = 3 WHERE version = 3")
+	exec("UPDATE schema_migrations SET min_compatible_version = version WHERE version = $1", future)
 	check(schema.RuntimeSchemaUpgradeRequired)
-	exec("UPDATE schema_migrations SET state = 'applied' WHERE version = 3")
+	exec("UPDATE schema_migrations SET state = 'applied' WHERE version = $1", future)
 	check(schema.RuntimeSchemaUpgradeRequired)
-	exec("UPDATE schema_migrations SET min_compatible_version = 1 WHERE version = 3")
+	exec("UPDATE schema_migrations SET min_compatible_version = 1 WHERE version = $1", future)
 	check(nil)
 	exec("UPDATE schema_migrations SET state = 'applying' WHERE version = 1")
 	check(schema.RuntimeSchemaBehind)

@@ -179,6 +179,7 @@ type RecordBatchTransitionItem struct {
 type RecordBatchTransitionInput struct {
 	ExpectedConfigRevision int64                       `json:"expectedConfigRevision"`
 	Items                  []RecordBatchTransitionItem `json:"items"`
+	Placement              *RecordPlacement            `json:"placement,omitempty"`
 	PreviewHash            string                      `json:"previewHash,omitempty"`
 	IdempotencyKey         string                      `json:"-"`
 }

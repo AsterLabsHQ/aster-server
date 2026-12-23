@@ -31,6 +31,9 @@ type recordBatchUpdatePlan struct {
 	configRevision int64
 	operation      string
 	digest         [sha256.Size]byte
+	// placement also moves the placed items in the saved order of the project.
+	placement *workitembiz.RecordPlacement
+	placed    []string
 }
 
 type recordBatchUpdateEntry struct {
@@ -227,6 +230,11 @@ func (s *Service) previewRecordBatchUpdate(ctx context.Context, actor workitembi
 		}
 		access.projectDefinitions = make(recordProjectDefinitions)
 		preview = workitembiz.RecordBatchUpdatePreview{ConfigRevision: revision, CanApply: true, Items: make([]RecordBatchUpdatePreviewItem, 0, len(plan.items))}
+		if plan.placement != nil {
+			if err := access.requirePlacement(ctx, *plan.placement); err != nil {
+				return err
+			}
+		}
 		access, err = access.forBatchCheck(ctx, plan.recordIDs())
 		if err != nil {
 			return err
@@ -415,6 +423,11 @@ func (s *Service) applyRecordBatchUpdate(ctx context.Context, actor workitembiz.
 				return err
 			}
 			usedArchiveTopology = usedArchiveTopology || updated.ArchivedAt != nil
+		}
+		if plan.placement != nil {
+			if err := access.placeRecords(ctx, plan.placed, *plan.placement); err != nil {
+				return err
+			}
 		}
 		// A later row can change the audience or contents of an earlier row.
 		lifecycle := authzsql.Active
