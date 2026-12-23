@@ -58,10 +58,21 @@ func (h *Handler) signInMethods(ctx kratoshttp.Context) error {
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	if _, err = h.organizationSite(ctx); err != nil {
+	site, err := h.organizationSite(ctx)
+	if err == nil && h.service == nil {
+		err = errNotConfigured
+	}
+	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	return ctx.JSON(http.StatusOK, map[string]bool{"password": true})
+	name, err := h.service.TenantName(ctx, site.TenantID)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, struct {
+		Password   bool   `json:"password"`
+		TenantName string `json:"tenantName"`
+	}{true, name})
 }
 
 func (h *Handler) openMemberSession(ctx kratoshttp.Context, credential identitybiz.MemberSessionCredential) error {

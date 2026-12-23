@@ -31,6 +31,7 @@ type Repo interface {
 	CompleteAccountPasswordSetup(context.Context, string, string) (AccountSessionCredential, error)
 	StartSignIn(context.Context, string) (SignInAttempt, error)
 	SignInOrganization(context.Context, string) (AccountOrganization, error)
+	TenantName(context.Context, string) (string, error)
 	IssueSignInTicket(context.Context, string, string) (string, AccountOrganization, error)
 	RedeemSignInTicket(context.Context, string, string, string, string) (MemberSessionCredential, error)
 	SetTenantMemberLogin(context.Context, authz.Subject, string, string) (TenantMember, error)

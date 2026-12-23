@@ -167,3 +167,16 @@ func TestPublicAuthRateLimitingByIPAndLogin(t *testing.T) {
 		t.Fatalf("expected 3 complete calls before IP limit, got %d", svc.completeCalls)
 	}
 }
+
+func (*stubRateLimitIdentityService) TenantName(_ context.Context, tenantID string) (string, error) {
+	return "Organization of " + tenantID, nil
+}
+
+func TestSignInMethodsNameTheOrganization(t *testing.T) {
+	server := newRateLimitTestServer(&stubRateLimitIdentityService{}, RateLimitConfig{})
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/open/v1/auth/methods", nil))
+	if want := `{"password":true,"tenantName":"Organization of tenant"}`; response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != want {
+		t.Fatalf("sign-in methods returned HTTP %d %s, want %s", response.Code, response.Body, want)
+	}
+}
