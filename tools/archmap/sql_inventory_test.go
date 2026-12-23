@@ -170,6 +170,20 @@ $setup$ LANGUAGE plpgsql;`)
 		!slices.Equal(inventory.WritePaths[0].Tables, []string{"schema_migrations"}) {
 		t.Fatalf("unexpected executor inventory: %+v %+v", inventory.Ledger, inventory.WritePaths)
 	}
+	writeMigrationFixture(t, root, path, `CREATE OR REPLACE FUNCTION project_scope_is_active(scope_tenant text, scope_project text) RETURNS boolean AS $check$
+BEGIN
+	RETURN true;
+END
+$check$ LANGUAGE plpgsql;`)
+	replaced, err := InspectServiceSQLInventory(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replaced.Counts.Functions != 62 || !slices.ContainsFunc(replaced.Functions, func(fn SQLFunction) bool {
+		return fn.Name == "project_scope_is_active" && fn.Source == path+":1" && fn.Language == "plpgsql"
+	}) {
+		t.Fatalf("a replaced function must leave its last definition only: %+v", replaced.Counts)
+	}
 	writeMigrationFixture(t, root, path, "-- changed\nCREATE VIEW migration_check AS SELECT id FROM tenants;")
 	changed, err := InspectSQLInventory(root)
 	if err != nil || inventory.SQLSHA256 == changed.SQLSHA256 {

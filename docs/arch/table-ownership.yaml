@@ -2,7 +2,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: 77d8cf96dee4c3e678b1189bdf10fbe2c7f8e310cd79309bf3d8cdcf82806cec
+sql_sha256: 69acc818790ed878dcba8449442def0bf311b1a541065f764e77e764c5bbc562
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
@@ -888,9 +888,9 @@ functions:
   - name: project_configuration_audit_allows
     signature: project_configuration_audit_allows(event_type text , resource_type text)
     owner: definition
-    source: internal/data/schema/migrations/0001_baseline.sql:427
-    language: sql
-    definition_sha256: ae616fa4e5c5c8479013e19baaf69d41eb0bc6ec493fd70dc6f803c502f06188
+    source: internal/data/schema/migrations/0005_cached_event_functions.sql:5
+    language: plpgsql
+    definition_sha256: 4561bf579c741021224fcd4b20dc391b77e7278be91f6a773f21c26c206f51ab
   - name: project_cross_space_customer_event
     signature: project_cross_space_customer_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
     owner: eventkit
@@ -999,9 +999,9 @@ functions:
   - name: project_customer_work_item_event
     signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
     owner: eventkit
-    source: internal/data/schema/migrations/0001_baseline.sql:760
-    language: sql
-    definition_sha256: 300c51c95b838004373f82846d9534dfa5317b1cb4035985b784ce01ddcbbdfc
+    source: internal/data/schema/migrations/0005_cached_event_functions.sql:59
+    language: plpgsql
+    definition_sha256: af082c7e19d4c81105e04536354aee1d376ffcb49afd970d5b4ec0ebccf7e240
     reads:
       - entity_types
       - field_defs
@@ -8603,4 +8603,4 @@ initialization_rebuild_and_dynamic_go_paths:
     operation: delete
     tables:
       - search_documents
-    source: internal/data/search/record_documents.go:72
+    source: internal/data/search/record_documents.go:94

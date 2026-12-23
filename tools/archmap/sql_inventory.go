@@ -170,6 +170,15 @@ func (definition sqlDefinition) location(line int) string {
 	return sqlFileAt(definition.file, line)
 }
 
+// replaces reports whether both functions have the same name and arguments, so
+// that CREATE OR REPLACE leaves only the later definition in the database.
+func (definition sqlDefinition) replaces(earlier sqlDefinition) bool {
+	arguments := func(function sqlDefinition) string {
+		return sqlDisplay(function.tokens[function.start:sqlGroupEnd(function.tokens, function.start)])
+	}
+	return definition.name == earlier.name && arguments(definition) == arguments(earlier)
+}
+
 func InspectSQLInventory(sourceRoot string) (SQLInventory, error) {
 	return inspectSQLInventory(sourceRoot, false, false)
 }
@@ -485,7 +494,11 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 				if name == "" {
 					return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlFileAt(path, statement[0].line))
 				}
-				*destinations = append(*destinations, sqlDefinition{name: SQLReadName(name), file: path, tokens: statement, start: next, service: service})
+				definition := sqlDefinition{name: SQLReadName(name), file: path, tokens: statement, start: next, service: service}
+				if destinations == &functions && sqlIs(statement, 1, "or", "replace") {
+					functions = slices.DeleteFunc(functions, definition.replaces)
+				}
+				*destinations = append(*destinations, definition)
 			}
 		}
 	}
