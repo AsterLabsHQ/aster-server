@@ -55,7 +55,7 @@ func loadCrossSpaceSyncCatalog(ctx context.Context, tx *sql.Tx, tenantID string,
 			if field.Options != nil {
 				options = make([]crossspacemodel.CrossSpaceSyncOption, len(field.Options))
 				for i, option := range field.Options {
-					options[i] = crossspacemodel.CrossSpaceSyncOption(option)
+					options[i] = crossspacemodel.CrossSpaceSyncOption{ID: option.ID, Label: option.Label}
 				}
 			}
 			catalog.Fields = append(catalog.Fields, crossspacemodel.CrossSpaceSyncField{ID: field.ID, Name: field.Name, Kind: field.Kind, Options: options})

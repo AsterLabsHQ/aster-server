@@ -29,7 +29,7 @@ func (s *Service) ProjectMembers(ctx context.Context, actor definitionbiz.Actor,
 		if _, _, err := projectAccess(ctx, tx, actor, projectID, false); err != nil {
 			return nil, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT pm.member_id, COALESCE(m.name, u.nickname, u.name), pm.role
+		rows, err := tx.QueryContext(ctx, `SELECT pm.member_id, COALESCE(m.name, u.nickname, u.name), pm.role, m.kind
 			FROM project_members pm
 			JOIN tenant_members m ON (m.tenant_id, m.id) = (pm.tenant_id, pm.member_id)
 			LEFT JOIN users u ON u.id = m.user_id
@@ -37,7 +37,7 @@ func (s *Service) ProjectMembers(ctx context.Context, actor definitionbiz.Actor,
 			ORDER BY COALESCE(m.name, u.nickname, u.name), pm.member_id`, actor.TenantID(), projectID)
 		return querySpaceRows(rows, err, func(row scanner) (definitionbiz.ProjectMember, error) {
 			var item definitionbiz.ProjectMember
-			err := row.Scan(&item.ID, &item.Name, &item.Role)
+			err := row.Scan(&item.ID, &item.Name, &item.Role, &item.Kind)
 			return item, err
 		})
 	})
@@ -77,12 +77,12 @@ func (s *Service) SetProjectMember(ctx context.Context, actor definitionbiz.Acto
 		}
 		var member definitionbiz.ProjectMember
 		var previousRole sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT m.id, COALESCE(m.name, u.nickname, u.name), pm.role
+		err := tx.QueryRowContext(ctx, `SELECT m.id, COALESCE(m.name, u.nickname, u.name), pm.role, m.kind
 			FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
 			LEFT JOIN project_members pm
 				ON (pm.tenant_id, pm.project_id, pm.member_id) = (m.tenant_id, $2, m.id)
 			WHERE m.tenant_id = $1 AND m.id = $3 AND m.disabled_at IS NULL`, actor.TenantID(), projectID, memberID).
-			Scan(&member.ID, &member.Name, &previousRole)
+			Scan(&member.ID, &member.Name, &previousRole, &member.Kind)
 		if errors.Is(err, sql.ErrNoRows) {
 			return definitionbiz.ProjectMember{}, missing("tenant_member_not_found", "组织成员不存在或无法访问")
 		}

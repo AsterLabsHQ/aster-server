@@ -306,7 +306,7 @@ func projectImportExportType(definition configmodel.ProjectDefinition, kind conf
 	for id, field := range projectTypeFields(definition, kind) {
 		options := make([]importexportmodel.Option, len(field.Options))
 		for i, option := range field.Options {
-			options[i] = importexportmodel.Option(option)
+			options[i] = importexportmodel.Option{ID: option.ID, Label: option.Label}
 		}
 		result.Fields[id] = importexportmodel.Field{
 			ID: field.ID, Name: field.Name, Kind: field.Kind, Required: field.Required, Options: options,

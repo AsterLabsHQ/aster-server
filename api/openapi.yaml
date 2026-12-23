@@ -22372,6 +22372,21 @@ components:
           $ref: '#/components/schemas/Id'
         label:
           type: string
+        color:
+          type: string
+          enum:
+          - gray
+          - red
+          - orange
+          - yellow
+          - green
+          - teal
+          - blue
+          - purple
+          - pink
+          - brown
+          description: A named color, so that every client can pick shades that fit its theme. Absent when no color was
+            chosen.
     FieldHelpLinks:
       type: array
       items:
@@ -39441,6 +39456,7 @@ components:
       - id
       - name
       - role
+      - kind
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -39448,6 +39464,11 @@ components:
           type: string
         role:
           $ref: '#/components/schemas/ProjectRole'
+        kind:
+          type: string
+          enum:
+          - human
+          - agent
     MetricDigestChartRef:
       $ref: '#/components/schemas/MetricChartRef'
       properties:
@@ -44202,7 +44223,9 @@ components:
       type: string
       minLength: 1
       description: Markdown source, 1 to 16000 UTF-8 bytes after trimming outer whitespace. Internal line breaks and
-        tabs are retained. The NUL character is disallowed.
+        tabs are retained. The NUL character is disallowed. Write a mention as the Markdown link [name](aster:member/<member
+        ID>) and list the same member in mentionMemberIds. The server does not read mentions from the text, and it notifies
+        only the listed members.
     RecordCommentMentionMemberIds:
       type: array
       items:

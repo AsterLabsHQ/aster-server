@@ -301,6 +301,8 @@ func NormalizeFieldHelpLinks(links []FieldHelpLink) ([]FieldHelpLink, error) {
 	return links, nil
 }
 
+var optionColors = []string{"gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown"}
+
 func normalizeFieldKindOptions(kind string, options []Option) error {
 	switch kind {
 	case "text", "number", "boolean", "date", "date_range", "percentage", "url", "member", "multi_member", "rich_text", "tags", AttachmentFieldKind, CompoundFieldKind, FormulaFieldKind:
@@ -320,6 +322,9 @@ func normalizeFieldKindOptions(kind string, options []Option) error {
 		option.Label = strings.TrimSpace(option.Label)
 		if !configIdentifier.MatchString(option.ID) || optionIDs[option.ID] || !configText(option.Label, 120) {
 			return invalid("invalid_field_option", "选项的标识和名称无效或重复")
+		}
+		if option.Color != "" && !slices.Contains(optionColors, option.Color) {
+			return invalid("invalid_field_option", "选项颜色不受支持")
 		}
 		optionIDs[option.ID] = true
 	}

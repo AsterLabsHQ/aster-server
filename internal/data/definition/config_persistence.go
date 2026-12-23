@@ -330,11 +330,11 @@ func (scope configScope) saveField(ctx context.Context, typeID string, field Fie
 		return err
 	}
 	for optionPosition, option := range field.Options {
-		if _, err := scope.tx.ExecContext(ctx, `INSERT INTO field_options (tenant_id, project_id, type_id, field_id, id, label, position)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
+		if _, err := scope.tx.ExecContext(ctx, `INSERT INTO field_options (tenant_id, project_id, type_id, field_id, id, label, position, color)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''))
 			ON CONFLICT (tenant_id, project_id, type_id, field_id, id) DO UPDATE
-			SET label = excluded.label, position = excluded.position`,
-			scope.args(typeID, field.ID, option.ID, option.Label, optionPosition)...); err != nil {
+			SET label = excluded.label, position = excluded.position, color = excluded.color`,
+			scope.args(typeID, field.ID, option.ID, option.Label, optionPosition, option.Color)...); err != nil {
 			return err
 		}
 	}
@@ -451,7 +451,7 @@ const projectTypeColumns = `t.id, t.key, t.name, t.is_task, t.disabled, t.work_t
 			'children', f.compound_children, 'compoundLayout', f.compound_layout, 'formula', f.formula,
 			'readRoleIds', NULLIF(f.read_role_ids, '{}'::text[]),
 			'writeRoleIds', NULLIF(f.write_role_ids, '{}'::text[]), 'readGroupIds', NULLIF(f.read_group_ids, '{}'::text[]),
-			'writeGroupIds', NULLIF(f.write_group_ids, '{}'::text[]), 'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label)
+			'writeGroupIds', NULLIF(f.write_group_ids, '{}'::text[]), 'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label, 'color', o.color)
 				ORDER BY o.position, o.id) FROM field_options o WHERE
 				(o.tenant_id, o.project_id, o.type_id, o.field_id) = (f.tenant_id, f.project_id, f.type_id, f.id)
 			), '[]'::jsonb)) ORDER BY f.position, f.id)

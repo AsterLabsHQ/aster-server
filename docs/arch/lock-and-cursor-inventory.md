@@ -297,8 +297,8 @@
 | [internal/data/query/views/tree.go:673](../../internal/data/query/views/tree.go#L673) | `encodeCursor` |
 | [internal/data/query/workitem/cross_project.go:1016](../../internal/data/query/workitem/cross_project.go#L1016) | `encodeCrossProjectRecordCursor` |
 | [internal/data/query/workitem/cross_project.go:1024](../../internal/data/query/workitem/cross_project.go#L1024) | `decodeCrossProjectRecordCursor` |
-| [internal/data/query/workitem/query_sql.go:277](../../internal/data/query/workitem/query_sql.go#L277) | `encodeRecordQueryCursor` |
-| [internal/data/query/workitem/query_sql.go:296](../../internal/data/query/workitem/query_sql.go#L296) | `decodeRecordQueryCursor` |
+| [internal/data/query/workitem/query_sql.go:290](../../internal/data/query/workitem/query_sql.go#L290) | `encodeRecordQueryCursor` |
+| [internal/data/query/workitem/query_sql.go:309](../../internal/data/query/workitem/query_sql.go#L309) | `decodeRecordQueryCursor` |
 | [internal/data/review/issues.go:327](../../internal/data/review/issues.go#L327) | `decodeReviewIssueCursor` |
 | [internal/data/workitem/link_filter.go:142](../../internal/data/workitem/link_filter.go#L142) | `encodeRecordCandidateCursor` |
 | [internal/data/workitem/link_filter.go:151](../../internal/data/workitem/link_filter.go#L151) | `decodeRecordCandidateCursor` |

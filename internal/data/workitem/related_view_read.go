@@ -798,7 +798,7 @@ func projectDetailRelatedCells(ctx context.Context, access recordAccess, columns
 		return readable, nil
 	}
 	const body = ` SELECT wanted.item, wanted.column_id, field.kind, r.attributes->field.id,
-		CASE WHEN field.kind IN ('select','multi_select') THEN COALESCE((SELECT jsonb_agg(jsonb_build_object('id',opt.id,'label',opt.label))
+		CASE WHEN field.kind IN ('select','multi_select') THEN COALESCE((SELECT jsonb_agg(jsonb_build_object('id',opt.id,'label',opt.label,'color',opt.color))
 			FROM field_options opt WHERE (opt.tenant_id,opt.project_id,opt.type_id,opt.field_id) =
 			(field.tenant_id,field.project_id,field.type_id,field.id)), '[]'::jsonb) ELSE '[]'::jsonb END
 		FROM unnest($3::integer[],$4::text[],$5::uuid[],$6::text[],$7::text[],$8::text[]) WITH ORDINALITY AS

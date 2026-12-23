@@ -236,7 +236,7 @@ func loadProjectTypes(ctx context.Context, tx *sql.Tx, tenantID, projectID strin
 			'writeRoleIds', NULLIF(f.write_role_ids, '{}'::text[]),
 			'readGroupIds', NULLIF(f.read_group_ids, '{}'::text[]),
 			'writeGroupIds', NULLIF(f.write_group_ids, '{}'::text[]),
-			'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label)
+			'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label, 'color', o.color)
 				ORDER BY o.position, o.id) FROM field_options o WHERE
 				(o.tenant_id, o.project_id, o.type_id, o.field_id) = (f.tenant_id, f.project_id, f.type_id, f.id)
 			), '[]'::jsonb)) ORDER BY f.position, f.id)

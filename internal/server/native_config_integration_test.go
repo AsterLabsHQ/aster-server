@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
@@ -200,4 +202,68 @@ func TestConfigurationOnPostgres(t *testing.T) {
 			t.Fatalf("template copied unexpected content: %+v", copied)
 		}
 	})
+}
+
+func TestOptionColorsAndMemberKindsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openViewIntegrationDB(t, ctx)
+	world := projectfixture.New(db)
+	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "option-colors"}
+	actor := definitionActorForAPITest(t, owner)
+	project, err := createAPITestProjectInOwnSpace(t, world, owner, configmodel.CreateProjectInput{Name: "选项颜色"})
+	must(t, err)
+	publish := func(colors ...string) (configmodel.ProjectConfig, error) {
+		return editViewFixtureDefinition(t, ctx, world, owner, project.ID, func(definition *configmodel.ProjectDefinition) {
+			sample := projectfixture.SampleDefinition()
+			sample.Revision = definition.Revision
+			for i, color := range colors {
+				sample.Fields[0].Options[i].Color = color
+			}
+			*definition = sample
+		})
+	}
+	stored := func(config configmodel.ProjectConfig) string {
+		t.Helper()
+		catalog, err := world.WorkItems.ProjectRecordSchema(ctx, workItemActorForAPITest(t, owner), project.ID)
+		must(t, err)
+		var colors [2]string
+		for i, fields := range [][]configmodel.Field{config.Types[0].Fields, catalog.Types[0].Fields} {
+			for _, field := range fields {
+				if field.ID == "priority" {
+					colors[i] = field.Options[0].Color + "," + field.Options[1].Color
+				}
+			}
+		}
+		if colors[0] != colors[1] {
+			t.Fatalf("the configuration has %q, the record schema %q", colors[0], colors[1])
+		}
+		return colors[0]
+	}
+	first, err := publish("red")
+	must(t, err)
+	if got := stored(first); got != "red," {
+		t.Fatalf("published colors are %q", got)
+	}
+	second, err := publish("", "teal")
+	must(t, err)
+	if got := stored(second); got != ",teal" || second.Revision == first.Revision {
+		t.Fatalf("changed colors are %q in revision %d", got, second.Revision)
+	}
+	_, err = publish("#ff0000")
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_field_option")
+
+	agent, err := world.Identity.CreateTenantMember(ctx, identityTestSubject(t, owner), "option-colors-agent", identitybiz.CreateTenantMemberInput{
+		Name: "评审智能体", Kind: identitydata.MemberKindAgent})
+	must(t, err)
+	added, err := world.Definition.SetProjectMember(ctx, actor, project.ID, agent.ID, "editor")
+	must(t, err)
+	members, err := world.Definition.ProjectMembers(ctx, actor, project.ID)
+	must(t, err)
+	kinds := make(map[string]string)
+	for _, member := range members {
+		kinds[member.ID] = member.Kind
+	}
+	if added.Kind != "agent" || len(kinds) != 2 || kinds[agent.ID] != "agent" || kinds[owner.MemberID] != "human" {
+		t.Fatalf("member kinds are %+v after adding %+v", kinds, added)
+	}
 }
