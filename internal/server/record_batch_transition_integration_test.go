@@ -249,6 +249,37 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 			}
 		}
 	}
+	capabilities := func(actor testworld.Actor, ids ...string) string {
+		t.Helper()
+		result, err := world.WorkItems.RecordCapabilities(ctx, workItemActorForAPITest(t, actor), project.ID, ids)
+		must(t, err)
+		var lines []string
+		for i, item := range result.Items {
+			if item.ID != ids[i] || result.ConfigRevision != config.Revision {
+				t.Fatalf("capabilities changed the request order or configuration: %+v", result)
+			}
+			private := ""
+			if slices.Contains(item.WritableFieldIDs, privateField) {
+				private = "+private"
+			}
+			lines = append(lines, fmt.Sprintf("%s%s %d%s", item.Code, strings.Join(item.Actions, ","), min(len(item.WritableFieldIDs), 1), private))
+		}
+		return strings.Join(lines, "; ")
+	}
+	for _, trial := range []struct {
+		actor testworld.Actor
+		ids   []string
+		want  string
+	}{
+		{editor, []string{old.ID, batchDenied.ID, transitionDenied.ID, unknown}, "update,batchUpdate,transition,export 1; update,transition,export 1; update,batchUpdate,export 1; record_not_found 0"},
+		{owner, []string{old.ID}, "update,batchUpdate,transition,archive,delete,export 1+private"},
+		{viewer, []string{old.ID}, "export 0"},
+		{editor, []string{node.ID}, "update,batchUpdate,export 0"},
+	} {
+		if got := capabilities(trial.actor, trial.ids...); got != trial.want {
+			t.Errorf("capabilities of %s = %q, want %q", trial.actor.MemberID, got, trial.want)
+		}
+	}
 	targets(viewerServer, http.StatusForbidden, old.ID)
 	targets(editorServer, http.StatusBadRequest, old.ID, old.ID)
 	targets(editorServer, http.StatusBadRequest)

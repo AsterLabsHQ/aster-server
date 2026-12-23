@@ -2726,9 +2726,13 @@ paths:
                 type: object
                 required:
                 - password
+                - tenantName
                 properties:
                   password:
                     type: boolean
+                  tenantName:
+                    type: string
+                    description: The name of the organization at this address, for the sign-in page.
   /open/v1/auth/session:
     get:
       operationId: getMemberSession
@@ -8727,9 +8731,12 @@ paths:
       tags:
       - Records
       summary: Preview dependency-based workday scheduling for a plan
-      description: Requires an active tenant administrator who directly administers this project. Calculates a whole
-        plan, an activity change, or node coverage under current affected record and node permissions. The current calendar,
-        input and authorized graph bind the preview hash.
+      description: Calculates a whole plan, an activity change, or node coverage under current affected record and node
+        permissions. The current calendar, input and authorized graph bind the preview hash. An active tenant administrator
+        who directly administers this project can use every form. Any other project editor can use change only. Their
+        preview covers the activities and links that they can see, as if nothing else existed, and it does not follow
+        links to other projects. It returns 403 record_action_forbidden with the name of the activity if the change would
+        move one that they may not edit.
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -8771,9 +8778,9 @@ paths:
       tags:
       - Records
       summary: Apply a reviewed workday schedule atomically
-      description: Requires an active tenant administrator who directly administers this project. Recomputes the preview
-        under tenant and project locks and rechecks affected record and node permissions. The dates, events and actor-owned
-        undo receipt commit together.
+      description: Recomputes the preview under tenant and project locks and rechecks affected record and node permissions.
+        The caller needs the same authority as for the preview. The dates, events and actor-owned undo receipt commit
+        together.
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -8816,9 +8823,10 @@ paths:
       tags:
       - Records
       summary: Undo one previously applied plan schedule
-      description: The original actor must remain an active tenant administrator and a direct project administrator.
-        Restores the retained changes only while they still match the live schedule constraints. A successful retry returns
-        the stored result after the current authorization checks.
+      description: 'Only the original actor can undo. They need the authority that the same change would need now: tenant
+        and direct project administration, or for a change to one activity also project editing with update access to
+        every restored activity. Restores the retained changes only while they still match the live schedule constraints.
+        A successful retry returns the stored result after the current authorization checks.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -13671,6 +13679,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RecordTransitionTargets'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records:capabilities:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: listRecordCapabilities
+      tags:
+      - Records
+      summary: List what the caller may do with work items
+      description: 'Answers for up to 100 items which actions the caller may use and which custom fields they may change,
+        with the rules of the commands themselves. A table can call this for the rows that it shows, to open only editable
+        cells. The answer changes nothing and reserves nothing. A command checks again, and it can still refuse because
+        of values, workflow conditions or newer changes. Browser session requests require the current CSRF token.
+
+        '
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordCapabilitiesInput'
+      responses:
+        '200':
+          description: The capabilities of the caller for each requested item.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordCapabilities'
         default:
           $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records:rank:
@@ -31448,7 +31488,9 @@ components:
 
         A stale draft returns 409 stale_record_plan_schedule_draft. Reload before previewing again.
 
-        This proof grants no permissions. Both preview and apply require current authority.
+        This proof grants no permissions. Both preview and apply require current authority. For a caller
+
+        without full scheduling authority, it covers only the activities and links that they can see.
 
         '
     ScheduleScopeRevision:
@@ -32604,6 +32646,7 @@ components:
           $ref: '#/components/schemas/WorkCalendarRevision'
         planRevision:
           type: integer
+          description: Always 0 for a caller without full scheduling authority.
           minimum: 0
         items:
           type: array
@@ -32700,6 +32743,7 @@ components:
           $ref: '#/components/schemas/WorkCalendarRevision'
         planRevision:
           type: integer
+          description: Always 0 for a caller without full scheduling authority.
           minimum: 0
         changedCount:
           type: integer
@@ -33520,7 +33564,7 @@ components:
                   rules.
               scheduleRevision:
                 $ref: '#/components/schemas/ScheduleRevision'
-                description: Issued only for tasks and nodes in a complete plan with full scheduling authority.
+                description: Present on tasks and nodes whose dates the caller may change. Absent when the plan is truncated.
               nodeId:
                 $ref: '#/components/schemas/Id'
               milestoneId:
@@ -42609,6 +42653,66 @@ components:
           propertyNames:
             $ref: '#/components/schemas/Id'
       additionalProperties: false
+    RecordCapabilitiesInput:
+      type: object
+      required:
+      - recordIds
+      properties:
+        recordIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemId'
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+      additionalProperties: false
+    RecordCapabilities:
+      type: object
+      required:
+      - configRevision
+      - items
+      properties:
+        configRevision:
+          $ref: '#/components/schemas/Revision'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordCapabilityItem'
+          description: One entry for each requested ID, in request order.
+    RecordCapabilityItem:
+      type: object
+      required:
+      - id
+      - actions
+      - writableFieldIds
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkItemId'
+        code:
+          type: string
+          description: Present as record_not_found when the item does not exist or is not visible.
+        message:
+          type: string
+        actions:
+          type: array
+          items:
+            type: string
+            enum:
+            - update
+            - batchUpdate
+            - transition
+            - archive
+            - delete
+            - export
+          description: What the caller may do with the item. An item with a node workflow never lists transition, because
+            node commands move it.
+          uniqueItems: true
+        writableFieldIds:
+          type: array
+          items:
+            type: string
+          description: Custom fields that the caller may change on this item, in the order of its type. Empty when update
+            is not listed.
     RecordTransitionTargetsInput:
       type: object
       required:

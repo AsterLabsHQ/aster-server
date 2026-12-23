@@ -3,6 +3,7 @@ package workitem
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -197,30 +198,53 @@ func (h *Handler) validateRecordBatchTransitionJSON(raw []byte, apply bool) erro
 
 // RecordTransitionTargets handles POST /open/v1/projects/{projectId}/records/batch-transition:targets.
 func (h *Handler) RecordTransitionTargets(ctx kratoshttp.Context, actor workitembiz.Actor) error {
-	projectID := ctx.Vars().Get("projectId")
-	if !h.hooks.ValidIdentifier(projectID) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
-	}
-	input, ok := readJSON[struct {
-		RecordIDs []string `json:"recordIds"`
-	}](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error { return h.hooks.ValidateObjectProperties(raw, "recordIds") })
-	if !ok {
-		return nil
-	}
-	if !h.validSelection(input.RecordIDs) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_record_transition_targets", "supply 1 to 50 distinct work item identifiers")
-	}
-	if ok, err := h.requireService(ctx, actor); !ok {
+	projectID, recordIDs, err := h.readRecordSelection(ctx, actor, 50, "invalid_record_transition_targets")
+	if err != nil || recordIDs == nil {
 		return err
 	}
-	result, err := h.service.RecordTransitionTargets(ctx, actor, projectID, input.RecordIDs)
+	result, err := h.service.RecordTransitionTargets(ctx, actor, projectID, recordIDs)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) validSelection(recordIDs []string) bool {
+// RecordCapabilities handles POST /open/v1/projects/{projectId}/records:capabilities.
+func (h *Handler) RecordCapabilities(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	projectID, recordIDs, err := h.readRecordSelection(ctx, actor, 100, "invalid_record_capabilities")
+	if err != nil || recordIDs == nil {
+		return err
+	}
+	result, err := h.service.RecordCapabilities(ctx, actor, projectID, recordIDs)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+// readRecordSelection reads a request that only names work items. It returns no
+// IDs after it has written an error response.
+func (h *Handler) readRecordSelection(ctx kratoshttp.Context, actor workitembiz.Actor, limit int, code string) (string, []string, error) {
+	projectID := ctx.Vars().Get("projectId")
+	if !h.hooks.ValidIdentifier(projectID) {
+		return "", nil, h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
+	}
+	input, ok := readJSON[struct {
+		RecordIDs []string `json:"recordIds"`
+	}](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error { return h.hooks.ValidateObjectProperties(raw, "recordIds") })
+	if !ok {
+		return "", nil, nil
+	}
+	if !h.validSelection(input.RecordIDs, limit) {
+		return "", nil, h.hooks.WriteError(ctx, http.StatusBadRequest, code, fmt.Sprintf("supply 1 to %d distinct work item identifiers", limit))
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return "", nil, err
+	}
+	return projectID, input.RecordIDs, nil
+}
+
+func (h *Handler) validSelection(recordIDs []string, limit int) bool {
 	seen := make(map[string]struct{}, len(recordIDs))
 	for _, id := range recordIDs {
 		seen[id] = struct{}{}
@@ -228,7 +252,7 @@ func (h *Handler) validSelection(recordIDs []string) bool {
 			return false
 		}
 	}
-	return len(seen) > 0 && len(seen) <= 50 && len(seen) == len(recordIDs)
+	return len(seen) > 0 && len(seen) <= limit && len(seen) == len(recordIDs)
 }
 
 // RankRecords handles POST /open/v1/projects/{projectId}/records:rank.
@@ -251,7 +275,7 @@ func (h *Handler) RankRecords(ctx kratoshttp.Context, actor workitembiz.Actor) e
 	if !ok {
 		return nil
 	}
-	if !h.validSelection(input.RecordIDs) {
+	if !h.validSelection(input.RecordIDs, 50) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_record_rank", "supply 1 to 50 distinct work item identifiers")
 	}
 	if ok, err := h.requireService(ctx, actor); !ok {

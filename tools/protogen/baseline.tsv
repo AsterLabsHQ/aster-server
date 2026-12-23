@@ -15,7 +15,7 @@ POST	/open/v1/account/password-setup:complete	completeAccountPasswordSetup	ident
 POST	/open/v1/account/enter:issue	issueOrganizationSignInTicket	identity	true	false	64	[]	88ad4a364a1f52c61589715f3981259f6c8ef432a4b15e955dcafe0765adfdf3
 GET	/open/v1/auth/enter	startOrganizationSignIn	identity	true	false	1	[]	0753178a6fc625d13703bce530b0bba54308ae82d7548b39561074a523a8f30b
 POST	/open/v1/auth/enter:complete	completeOrganizationSignIn	identity	true	false	32	[]	055d419bda9a6faae79beffb4ad61bdf0941d9c0a9f5ec1ffa90d5a16c8dffc7
-GET	/open/v1/auth/methods	getSignInMethods	identity	true	false	1	[]	aed4850b7c3b46d8580c99101f463687b154cf1c7a1d9743bcebf068ce5d8aeb
+GET	/open/v1/auth/methods	getSignInMethods	identity	true	false	1	[]	38433fef67fd0f1d0cfaac0974ee5b09be3d59c744f2845e0d44581faf823606
 GET	/open/v1/auth/session	getMemberSession	identity	true	false	2	[]	b89740ca38a37006dc0c578c96fc0fe63356a08ebd2eaf63bfc0ddf46f00eea2
 POST	/open/v1/auth/session	createPasswordSession	identity	true	false	128	[]	e0759f6af43bad00fa9711e28c50d6c825e8cb9421f4135ca9344972acb9d078
 POST	/open/v1/auth/password-setup:inspect	inspectPasswordSetup	identity	true	false	256	[]	73fd4c605873481288da6a8bd891730ac1a22f4a4cb162a8763a79e5093e0e23
@@ -291,9 +291,9 @@ POST	/open/v1/cross-project-plan-schedules:preview	previewCrossProjectPlanSchedu
 POST	/open/v1/cross-project-plan-schedules:apply	applyCrossProjectPlanSchedule	planning	true	false	6	[]	4f34a458ad625d1c21bcfac8aa71b664352a2aff0f8eccea308fc68c21dbe8ac
 POST	/open/v1/cross-project-plan-schedules:undo	undoCrossProjectPlanSchedule	planning	true	false	6	[]	0463fc88d4277f7c28f11b40e1c49996c103d679d369695210ec04837cebaaee
 GET	/open/v1/projects/{projectId}/records/{recordId}/plan/schedule-scope	discoverRecordPlanScheduleScope	planning	true	false	6	[]	b28c7e994640d28df3b9ab52c1811d7013cbff8a43404e2bfc61224bf5325466
-POST	/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:preview	previewRecordPlanSchedule	planning	true	false	6	[]	f247e9a90b14ae5fa166fa01ee7e80c364812567e34424b717d32e5b9e0f25d1
-POST	/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:apply	applyRecordPlanSchedule	planning	true	false	6	[]	f3d415fdc51d62d8f3cea08c73fbaa9dc52bd9c0f1fc62405c34d88352ed1174
-POST	/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:undo	undoRecordPlanSchedule	planning	true	false	6	[]	a1947d260352ccb336c525759aaafc7bcd521e66632317b3a0ac04ac87f56e21
+POST	/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:preview	previewRecordPlanSchedule	planning	true	false	6	[]	2af7738b88d29d6151403c7fb529018b5005dd1eac1286fa6036e251698ef47a
+POST	/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:apply	applyRecordPlanSchedule	planning	true	false	6	[]	d4e1015899ecb5eef4162bff27965872c5cfac5a82abc960a805d8762b6a4957
+POST	/open/v1/projects/{projectId}/records/{recordId}/plan/schedule:undo	undoRecordPlanSchedule	planning	true	false	6	[]	5c38e234d3610005dad664e11a7843a982461bbcb4f5edcf30f075d9f2d07710
 GET	/open/v1/projects/{projectId}/records/{recordId}/plan/draft	getRecordPlanDraft	planning	true	true	14	[["work_items:read"]]	3bf6fc97bf3957716ca3f55db822b20160dc94e6811da30f3663a857a5502a5a
 PATCH	/open/v1/projects/{projectId}/records/{recordId}/plan/draft	saveRecordPlanDraft	planning	true	true	14	[["work_items:read" "work_items:write"]]	025fd670ec13a38ec90dde0339e9727e36de33aeb55fbe0e607ee972f4de2c94
 POST	/open/v1/projects/{projectId}/records/{recordId}/plan/draft:reset	resetRecordPlanDraft	planning	true	true	14	[["work_items:read" "work_items:write"]]	071944d9880d0bd4b59d7696c86fb47d8ae831fd04756f08a0db4d288410ebae
@@ -321,6 +321,7 @@ POST	/open/v1/projects/{projectId}/records/batch-update:apply	applyRecordBatchUp
 POST	/open/v1/projects/{projectId}/records/batch-transition:preview	previewRecordBatchTransition	workitem	true	false	6	[]	c33ce50132ba706c8ff27abe87b303fe58f5e15db59154f6ef43c7a4376c1f26
 POST	/open/v1/projects/{projectId}/records/batch-transition:apply	applyRecordBatchTransition	workitem	true	false	6	[]	9d6db93a4c72ff10e4523bbbe242ee5b98c819f10df994df7fd0f6f80529d2f4
 POST	/open/v1/projects/{projectId}/records/batch-transition:targets	listRecordTransitionTargets	workitem	true	false	6	[]	474581b56d8c103c68dffc1822a0810302564d00425fefda0d1b697776c89609
+POST	/open/v1/projects/{projectId}/records:capabilities	listRecordCapabilities	workitem	true	false	6	[]	fdf15d121dcfc28f7e99e9754277c6d265013daccd6331eb9be3ca2382143109
 POST	/open/v1/projects/{projectId}/records:rank	rankRecords	workitem	true	false	6	[]	97e8ab88b93578cea68af209dca98565ec2f032e00688c94b26d1642f5127b3f
 POST	/open/v1/projects/{projectId}/records/batch-node-action:preview	previewRecordBatchNodeAction	workitem	true	false	6	[]	60e68b594564d013b794781f00fa757f29a82c3138b261d972724c80bc385a85
 POST	/open/v1/projects/{projectId}/records/batch-node-action:apply	applyRecordBatchNodeAction	workitem	true	false	6	[]	cfc8354b240bf70788a1831c02db284a1990870ffa53a89718aa9c4884c444e0

@@ -211,6 +211,31 @@ type RecordTransitionTargets struct {
 	Items          []RecordTransitionTargetItem `json:"items"`
 }
 
+// The actions that RecordCapabilityItem can name.
+const (
+	RecordCapabilityUpdate      = "update"
+	RecordCapabilityBatchUpdate = "batchUpdate"
+	RecordCapabilityTransition  = "transition"
+	RecordCapabilityArchive     = "archive"
+	RecordCapabilityDelete      = "delete"
+	RecordCapabilityExport      = "export"
+)
+
+// RecordCapabilityItem tells what the caller may do with one work item.
+type RecordCapabilityItem struct {
+	ID               string   `json:"id"`
+	Code             string   `json:"code,omitempty"`
+	Message          string   `json:"message,omitempty"`
+	Actions          []string `json:"actions"`
+	WritableFieldIDs []string `json:"writableFieldIds"`
+}
+
+// RecordCapabilities answers what the caller may do with a set of work items.
+type RecordCapabilities struct {
+	ConfigRevision int64                  `json:"configRevision"`
+	Items          []RecordCapabilityItem `json:"items"`
+}
+
 // RecordBatchLifecycleInput archives, restores, deletes, or recovers up to 50 work items.
 type RecordBatchLifecycleInput struct {
 	Action                 string              `json:"action"`

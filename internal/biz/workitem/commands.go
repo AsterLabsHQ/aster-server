@@ -16,6 +16,8 @@ type (
 	RecordBatchTransitionInput     = workitemmodel.RecordBatchTransitionInput
 	RecordPlacement                = workitemmodel.RecordPlacement
 	RecordRankInput                = workitemmodel.RecordRankInput
+	RecordCapabilities             = workitemmodel.RecordCapabilities
+	RecordCapabilityItem           = workitemmodel.RecordCapabilityItem
 	RecordTransitionTargets        = workitemmodel.RecordTransitionTargets
 	RecordTransitionTargetItem     = workitemmodel.RecordTransitionTargetItem
 	RecordTransitionTarget         = workitemmodel.RecordTransitionTarget

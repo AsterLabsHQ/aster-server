@@ -55,6 +55,35 @@ func (s *batchTransitionHTTPTestStore) RecordTransitionTargets(_ context.Context
 		{ID: "work", Code: "record_not_found", Message: "工作项不存在", Targets: []workitembiz.RecordTransitionTarget{}}}}, nil
 }
 
+func (s *batchTransitionHTTPTestStore) RecordCapabilities(_ context.Context, actor workitembiz.Actor, projectID string, recordIDs []string) (workitembiz.RecordCapabilities, error) {
+	s.actor, s.project, s.targets = workItemActorPrincipal(actor), projectID, recordIDs
+	return workitembiz.RecordCapabilities{ConfigRevision: 2, Items: []workitembiz.RecordCapabilityItem{
+		{ID: recordIDs[0], Actions: []string{"update"}, WritableFieldIDs: []string{"amount"}}}}, nil
+}
+
+func TestRecordCapabilityRoute(t *testing.T) {
+	const path = "/open/v1/projects/project/records:capabilities"
+	data := &batchTransitionHTTPTestStore{}
+	if response := serveBatchTransitionRequest(testServer(t, data), path, oauthTestAccessToken, `{"recordIds":["issue"]}`); response.Code != http.StatusForbidden || data.targets != nil {
+		t.Fatalf("an application read capabilities: HTTP %d %s", response.Code, response.Body)
+	}
+	member := signedInTestServer(t, data)
+	ids := make([]string, 101)
+	for i := range ids {
+		ids[i] = fmt.Sprintf(`"item-%d"`, i)
+	}
+	for _, invalid := range []string{`{}`, `{"recordIds":["issue","issue"]}`, `{"recordIds":["issue"],"limit":1}`, `{"recordIds":[` + strings.Join(ids, ",") + `]}`} {
+		if response := serveBatchTransitionRequest(member, path, "", invalid); response.Code != http.StatusBadRequest || data.targets != nil {
+			t.Fatalf("capabilities accepted %.60s: HTTP %d %s", invalid, response.Code, response.Body)
+		}
+	}
+	response := serveBatchTransitionRequest(member, path, "", `{"recordIds":[`+strings.Join(ids[:100], ",")+`]}`)
+	if want := `{"configRevision":2,"items":[{"id":"item-0","actions":["update"],"writableFieldIds":["amount"]}]}`; response.Code != http.StatusOK ||
+		len(data.targets) != 100 || strings.TrimSpace(response.Body.String()) != want {
+		t.Fatalf("capabilities: HTTP %d %s", response.Code, response.Body)
+	}
+}
+
 func TestRecordTransitionTargetRoute(t *testing.T) {
 	data := &batchTransitionHTTPTestStore{}
 	server := testServer(t, data)

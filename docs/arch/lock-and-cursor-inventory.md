@@ -175,18 +175,18 @@
 | [internal/data/planning/cross_project_plan_schedule_undo.go:189](../../internal/data/planning/cross_project_plan_schedule_undo.go#L189) | `loadCrossProjectPlanScheduleUndoResult` | `FOR UPDATE` |
 | [internal/data/planning/holiday_calendar.go:32](../../internal/data/planning/holiday_calendar.go#L32) | `lockScheduleHolidayRegion` | `pg_advisory_xact_lock_shared($2::integer, hashtext(region))` |
 | [internal/data/planning/holiday_calendar.go:40](../../internal/data/planning/holiday_calendar.go#L40) | `lockHolidayRegionForWrite` | `pg_advisory_xact_lock($2::integer, hashtext($1))` |
-| [internal/data/planning/plan_access.go:275](../../internal/data/planning/plan_access.go#L275) | `appInstallationAccess` | `FOR UPDATE` |
-| [internal/data/planning/plan_access.go:346](../../internal/data/planning/plan_access.go#L346) | `applicationProjectRevision` | `FOR UPDATE OF p` |
-| [internal/data/planning/plan_access.go:475](../../internal/data/planning/plan_access.go#L475) | `lockTenantAdminSubject` | `FOR SHARE` |
-| [internal/data/planning/plan_access.go:631](../../internal/data/planning/plan_access.go#L631) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
+| [internal/data/planning/plan_access.go:277](../../internal/data/planning/plan_access.go#L277) | `appInstallationAccess` | `FOR UPDATE` |
+| [internal/data/planning/plan_access.go:348](../../internal/data/planning/plan_access.go#L348) | `applicationProjectRevision` | `FOR UPDATE OF p` |
+| [internal/data/planning/plan_access.go:477](../../internal/data/planning/plan_access.go#L477) | `lockTenantAdminSubject` | `FOR SHARE` |
+| [internal/data/planning/plan_access.go:633](../../internal/data/planning/plan_access.go#L633) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
 | [internal/data/planning/planning_teams.go:192](../../internal/data/planning/planning_teams.go#L192) | `loadPlanningTeamTx` | `FOR UPDATE` |
 | [internal/data/planning/record_plan_activity_dependencies.go:370](../../internal/data/planning/record_plan_activity_dependencies.go#L370) | `planDependencyCycleAcrossProjects` | `pg_advisory_xact_lock(20261126, hashtext($1))` |
 | [internal/data/planning/record_plan_baselines.go:191](../../internal/data/planning/record_plan_baselines.go#L191) | `createRecordPlanBaselineInTx` | `FOR UPDATE` |
 | [internal/data/planning/record_plan_baselines.go:609](../../internal/data/planning/record_plan_baselines.go#L609) | `UpdateRecordPlanBaseline` | `FOR UPDATE` |
 | [internal/data/planning/record_plan_draft_dependencies.go:200](../../internal/data/planning/record_plan_draft_dependencies.go#L200) | `requireAcyclicDraftDependencies` | `pg_advisory_xact_lock(20261126, hashtext($1))` |
-| [internal/data/planning/record_plan_schedule_locks.go:56](../../internal/data/planning/record_plan_schedule_locks.go#L56) | `lockScheduleRecordClosure` | `FOR NO KEY UPDATE OF r` |
-| [internal/data/planning/record_plan_schedule_snapshot.go:162](../../internal/data/planning/record_plan_schedule_snapshot.go#L162) | `lockCrossProjectWriteProjects` | `FOR UPDATE OF p` |
-| [internal/data/planning/record_plan_schedule_undo.go:221](../../internal/data/planning/record_plan_schedule_undo.go#L221) | `loadRecordPlanScheduleApplication` | `FOR UPDATE` |
+| [internal/data/planning/record_plan_schedule_locks.go:83](../../internal/data/planning/record_plan_schedule_locks.go#L83) | `lockScheduleRecordClosure` | `FOR NO KEY UPDATE OF r` |
+| [internal/data/planning/record_plan_schedule_snapshot.go:196](../../internal/data/planning/record_plan_schedule_snapshot.go#L196) | `lockCrossProjectWriteProjects` | `FOR UPDATE OF p` |
+| [internal/data/planning/record_plan_schedule_undo.go:224](../../internal/data/planning/record_plan_schedule_undo.go#L224) | `loadRecordPlanScheduleApplication` | `FOR UPDATE` |
 | [internal/data/planning/service.go:280](../../internal/data/planning/service.go#L280) | `lockTenantDirectoryTx` | `FOR NO KEY UPDATE` |
 | [internal/data/planning/service.go:282](../../internal/data/planning/service.go#L282) | `lockTenantDirectoryTx` | `FOR SHARE` |
 | [internal/data/planning/work_time_entries.go:510](../../internal/data/planning/work_time_entries.go#L510) | `lockWorkTimeDailyLimitTx` | `pg_advisory_xact_lock($1::integer,` |
