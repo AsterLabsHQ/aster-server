@@ -102,7 +102,7 @@ func TestRecordPlanPlannedDurationOnPostgres(t *testing.T) {
 	}
 	set := request(nodeID, &duration)
 	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(editor), project.ID, root.ID, set)
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 	reviewed := preview(set)
 	proposed := make(map[string]planning.RecordPlanScheduleItem, len(reviewed.Items))
 	for _, item := range reviewed.Items {

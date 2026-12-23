@@ -3,6 +3,7 @@ package planning_test
 import (
 	"net/http"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
@@ -276,10 +277,14 @@ func TestRecordPlanScheduleNodeLinkageOnPostgres(t *testing.T) {
 		change := planningbiz.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{
 			RowID: rowID(early), Date: "2026-12-14",
 		}}
-		denied, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(outsideNode), project.ID, root.ID, change)
-		requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
-		if len(denied.Items) != 0 || denied.PreviewHash != "" {
-			t.Fatalf("restricted single change disclosed plan details: %+v", denied)
+		// This member cannot see the dates of the node, so it is not part of their result.
+		partial, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(outsideNode), project.ID, root.ID, change)
+		must(t, err)
+		assertDates(partial, rowID(early), "2026-12-14", "2026-12-15")
+		if slices.ContainsFunc(partial.Items, func(item planning.RecordPlanScheduleItem) bool {
+			return item.RowID == buildID || slices.Contains(item.RelatedRowIDs, buildID)
+		}) {
+			t.Fatalf("a single change disclosed a restricted node: %+v", partial)
 		}
 		proposed := preview(change)
 		earlyDates := assertDates(proposed, rowID(early), "2026-12-14", "2026-12-15")

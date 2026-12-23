@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
@@ -161,7 +162,7 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 		Direction: "forward",
 		Change:    &planning.RecordPlanScheduleChange{RowID: rowID(unrelated), Date: unrelated.Schedule.StartDate},
 	})
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 	proposed, err := preview(forward)
 	must(t, err)
 	if len(proposed.Items) != 3 || proposed.CalendarRevision != calendar.Revision ||
@@ -212,9 +213,40 @@ func TestRecordPlanActivityScheduleChangeOnPostgres(t *testing.T) {
 		Change:    &planning.RecordPlanScheduleChange{RowID: rowID(source), Date: "2026-12-14"},
 	}
 	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(editor), project.ID, root.ID, restricted)
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
+	if !strings.Contains(err.Error(), unrelated.Title) {
+		t.Fatalf("the denial does not name the locked activity: %v", err)
+	}
 	if !reflect.DeepEqual(beforeForbidden, readPlan()) {
 		t.Fatal("rejected preview changed a record or plan revision")
+	}
+
+	// An editor may also move a workflow node that they can see.
+	nodeRow := "node:" + root.ID + ":intake"
+	nodeChange := planningbiz.RecordPlanScheduleInput{Direction: "forward",
+		Change: &planning.RecordPlanScheduleChange{RowID: nodeRow, Date: "2026-12-07", Workdays: &workdays}}
+	nodePreview, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(editor), project.ID, root.ID, nodeChange)
+	must(t, err)
+	nodeResult, err := repo.Planning.ApplyRecordPlanSchedule(ctx, planningActor(editor), project.ID, root.ID, planningbiz.ApplyRecordPlanScheduleInput{
+		RecordPlanScheduleInput: nodeChange, PreviewHash: nodePreview.PreviewHash})
+	must(t, err)
+	nodeDates := func() *planningbiz.Schedule {
+		t.Helper()
+		for _, row := range readPlan().Rows {
+			if row.ID == nodeRow {
+				return row.Schedule
+			}
+		}
+		t.Fatal("the plan omitted the node")
+		return nil
+	}
+	if dates := nodeDates(); dates == nil || dates.StartDate != "2026-12-07" || dates.DueDate != "2026-12-09" {
+		t.Fatalf("node dates after the editor's change: %+v", dates)
+	}
+	_, err = repo.Planning.UndoRecordPlanSchedule(ctx, planningActor(editor), project.ID, root.ID, nodeResult.ApplicationID)
+	must(t, err)
+	if dates := nodeDates(); dates != nil {
+		t.Fatalf("undo left dates on the node: %+v", dates)
 	}
 
 	rows, err := db.QueryContext(ctx, `SELECT a.resource_id, o.event_id IS NOT NULL

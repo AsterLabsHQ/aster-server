@@ -38,6 +38,7 @@ type recordPlanScheduleSnapshot struct {
 	scheduleParticipants      map[string]bool
 	changeContainment         *recordPlanScheduleChangeContainment
 	hash                      string
+	visibleOnly               bool
 }
 
 type recordPlanScheduleAppliedChange struct {
@@ -109,23 +110,56 @@ func authorizeScheduleTopology(ctx context.Context, tx *sql.Tx, actor planningbi
 	return authorizePlanTopologyForCommand(ctx, tx, actor, write, completeScheduleAuthorityRequired())
 }
 
-func (s *Service) writeCompleteRecordPlanSchedule(ctx context.Context, actor planningbiz.Actor, projectID string,
+// scheduleAccess decides how much of a plan a command may use. An administrator
+// of the tenant and the project works on the complete graph. If partial is set,
+// any other project editor works on the rows that they can see. Hidden rows and
+// links are treated as absent, so they never change the answer.
+func (s *Service) scheduleAccess(ctx context.Context, tx *sql.Tx, actor planningbiz.Actor, projectID string, lock scheduleProjectLock, partial bool,
+) (context.Context, planAccess, int64, error) {
+	access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents, s.automationDates)
+	access.writing = lock != scheduleProjectRead
+	var revision int64
+	txCtx, err := authorizeScheduleTopology(ctx, tx, actor, access.writing)
+	if err == nil {
+		revision, err = requireCompleteScheduleProjectAdmin(txCtx, tx, actor, projectID, lock)
+	}
+	if err == nil {
+		access.admin = true
+		return txCtx, access, revision, nil
+	}
+	var problem *errs.Error
+	if !partial || !errors.As(err, &problem) || problem.Code != "record_plan_schedule_authority_required" {
+		return ctx, planAccess{}, 0, err
+	}
+	var role string
+	if access.writing {
+		revision, role, err = authzread.ShareProjectRoleAccess(ctx, tx, actor.Subject, projectID)
+	} else {
+		revision, role, err = projectRoleAccessTx(ctx, tx, actor, projectID, false)
+	}
+	switch {
+	case err != nil:
+		return ctx, planAccess{}, 0, err
+	case role == "viewer":
+		return ctx, planAccess{}, 0, forbidden("project_read_only", "当前成员没有项目写权限")
+	case revision == 0:
+		return ctx, planAccess{}, 0, conflict("project_unpublished", "项目配置尚未发布")
+	}
+	access.admin, access.projectEditor, access.visibleOnly = role == "admin", role == "editor", true
+	return ctx, access, revision, nil
+}
+
+func (s *Service) writeRecordPlanSchedule(ctx context.Context, actor planningbiz.Actor, projectID string, partial bool,
 	command func(context.Context, planAccess, int64) error,
 ) error {
 	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		txCtx, err := authorizeScheduleTopology(ctx, tx, actor, true)
-		if err != nil {
-			return err
-		}
-		revision, err := requireCompleteScheduleProjectAdmin(txCtx, tx, actor, projectID, scheduleProjectShared)
+		txCtx, access, revision, err := s.scheduleAccess(ctx, tx, actor, projectID, scheduleProjectShared, partial)
 		if err != nil {
 			return err
 		}
 		if err := lockScheduleGraphForApply(txCtx, tx, actor.TenantID(), projectID); err != nil {
 			return err
 		}
-		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents, s.automationDates)
-		access.admin, access.writing = true, true
 		return command(txCtx, access, revision)
 	})
 }
@@ -196,8 +230,10 @@ func lockCrossSpaceLinkProjects(ctx context.Context, tx *sql.Tx, actor planningb
 }
 
 func loadRecordPlanScheduleSnapshot(ctx context.Context, access planAccess, configRevision int64, rootID string, input planningbiz.RecordPlanScheduleInput) (recordPlanScheduleSnapshot, error) {
-	if err := requirePlanTopology(ctx, access.tx, access.tenantID()); err != nil {
-		return recordPlanScheduleSnapshot{}, err
+	if !access.visibleOnly {
+		if err := requirePlanTopology(ctx, access.tx, access.tenantID()); err != nil {
+			return recordPlanScheduleSnapshot{}, err
+		}
 	}
 	autoContainment := input.MilestoneNodeID != "" || ((input.Direction == "forward" || input.Direction == "backward") && input.Change == nil && input.ContainNodeID == "")
 	snapshot, err := loadRecordPlanSchedulePartWithContainment(ctx, access, rootID, input.ContainNodeID, autoContainment)
@@ -217,14 +253,16 @@ func loadRecordPlanScheduleSnapshot(ctx context.Context, access planAccess, conf
 			return recordPlanScheduleSnapshot{}, err
 		}
 	}
-	var scope crossProjectScheduleCoordinates
-	scope.addRows(access.projectID, snapshot.rows)
-	linked, err := hasCrossProjectPlanScheduleLinks(ctx, access, scope)
-	if err != nil {
-		return recordPlanScheduleSnapshot{}, err
-	}
-	if linked {
-		return recordPlanScheduleSnapshot{}, incompleteRecordPlanScheduleScope()
+	if !access.visibleOnly {
+		var scope crossProjectScheduleCoordinates
+		scope.addRows(access.projectID, snapshot.rows)
+		linked, err := hasCrossProjectPlanScheduleLinks(ctx, access, scope)
+		if err != nil {
+			return recordPlanScheduleSnapshot{}, err
+		}
+		if linked {
+			return recordPlanScheduleSnapshot{}, incompleteRecordPlanScheduleScope()
+		}
 	}
 	snapshot.calendar, err = loadTenantWorkCalendarTx(ctx, access.tx, access.tenantID())
 	if err != nil {
@@ -391,6 +429,9 @@ func loadRecordPlanSchedulePartWithContainment(ctx context.Context, access planA
 	if err != nil {
 		return recordPlanScheduleSnapshot{}, err
 	}
+	if access.visibleOnly {
+		rules = projectRecordPlanDateRules(snapshot.rows, rules)
+	}
 	snapshot.scheduleFlow = flow
 	snapshot.scheduleParticipants = recordPlanScheduleParticipants(linked, rules)
 	snapshot.edges, err = appendRecordPlanRuleEdges(edges, snapshot.rows, rules)
@@ -428,7 +469,7 @@ func loadRecordPlanSchedulePartRowsWithContainment(ctx context.Context, access p
 	if err != nil {
 		return recordPlanScheduleSnapshot{}, nil, err
 	}
-	snapshot := recordPlanScheduleSnapshot{root: root, settings: settings, rows: rows}
+	snapshot := recordPlanScheduleSnapshot{root: root, settings: settings, rows: rows, visibleOnly: access.visibleOnly}
 	if nodeID != "" {
 		snapshot.containment, err = loadRecordPlanNodeContainment(ctx, access, rootID, nodeID)
 		if err != nil {
@@ -486,7 +527,7 @@ func applyRecordPlanSchedule(ctx context.Context, access planAccess, configRevis
 	result := recordPlanScheduleWriteResult{RecordPlanScheduleApplyResult: planningbiz.RecordPlanScheduleApplyResult{
 		CalendarRevision: snapshot.calendar.Revision,
 		RecordRevision:   snapshot.root.Revision,
-		PlanRevision:     snapshot.settings.Revision,
+		PlanRevision:     snapshot.planRevision(snapshot.settings),
 	}}
 	rows := indexBy(snapshot.rows, func(row planningbiz.RecordPlanRow) string { return row.ID })
 	settings := snapshot.settings
@@ -592,11 +633,24 @@ func applyRecordPlanSchedule(ctx context.Context, access planAccess, configRevis
 		map[string]any{"planRevision": settings.Revision, "recordRevision": result.RecordRevision}); err != nil {
 		return recordPlanScheduleWriteResult{}, err
 	}
-	result.PlanRevision = settings.Revision
+	result.PlanRevision = snapshot.planRevision(settings)
 	return result, nil
 }
 
+// planRevision is zero for a caller who sees a part of the plan, because the
+// number also changes with activities that they cannot see.
+func (snapshot recordPlanScheduleSnapshot) planRevision(settings planningbiz.RecordPlanSettings) int64 {
+	if snapshot.visibleOnly {
+		return 0
+	}
+	return settings.Revision
+}
+
 func (snapshot recordPlanScheduleSnapshot) previewHash(access planAccess, configRevision int64, input planningbiz.RecordPlanScheduleInput) (string, error) {
+	if snapshot.visibleOnly {
+		// This counter also moves when the plan of a hidden node changes.
+		snapshot.settings.Revision = 0
+	}
 	return snapshot.fingerprint(access, configRevision, input, recordPlanScheduleAlgorithmVersion, false)
 }
 
@@ -691,9 +745,10 @@ func (snapshot recordPlanScheduleSnapshot) fingerprint(access planAccess, config
 		AutoContainment           *recordPlanAutoContainment   `json:",omitempty"`
 		Milestone                 *recordPlanNodeContainment   `json:",omitempty"`
 		OtherMilestones           []*recordPlanNodeContainment `json:",omitempty"`
+		VisibleOnly               bool                         `json:",omitempty"`
 	}{
-		AlgorithmVersion: algorithmVersion,
-		Tenant:           access.tenantID(), Project: access.projectID, Root: snapshot.root.ID,
+		AlgorithmVersion: algorithmVersion, VisibleOnly: snapshot.visibleOnly,
+		Tenant: access.tenantID(), Project: access.projectID, Root: snapshot.root.ID,
 		Member: memberID, App: appID, Installation: installationID,
 		ConfigRevision: configRevision, RecordRevision: snapshot.root.Revision, PlanRevision: snapshot.settings.Revision,
 		Calendar: snapshot.calendar, Holidays: scheduleHolidayContent(snapshot.calendar.Holidays),

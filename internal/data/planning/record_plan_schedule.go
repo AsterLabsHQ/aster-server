@@ -23,18 +23,15 @@ func (s *Service) PreviewRecordPlanSchedule(ctx context.Context, actor planningb
 	}
 	var preview planningbiz.RecordPlanSchedulePreview
 	err = s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
-		txCtx, err := authorizeScheduleTopology(ctx, tx, actor, false)
+		txCtx, access, configRevision, err := s.scheduleAccess(ctx, tx, actor, projectID, scheduleProjectRead, input.Change != nil)
 		if err != nil {
 			return err
 		}
-		configRevision, err := requireCompleteScheduleProjectAdmin(txCtx, tx, actor, projectID, scheduleProjectRead)
-		if err != nil {
-			return err
-		}
-		access := newPlanAccess(tx, actor, projectID, s.workItemWriter(), s.projectEvents, s.automationDates)
-		access.admin = true
 		snapshot, err := loadRecordPlanScheduleSnapshot(txCtx, access, configRevision, recordID, input)
 		if err != nil {
+			return err
+		}
+		if err := requireRecordPlanLivePublication(txCtx, access, snapshot.root, snapshot.scheduleFlow); err != nil {
 			return err
 		}
 		if err := snapshot.authorizeRecordPlanSchedule(txCtx, access); err != nil {
@@ -50,11 +47,14 @@ func (s *Service) PreviewRecordPlanSchedule(ctx context.Context, actor planningb
 		if err := validateRecordPlanMilestoneTaskChanges(txCtx, access, snapshot.rows, items); err != nil {
 			return err
 		}
+		if err := snapshot.requireTaskPublication(txCtx, access, items); err != nil {
+			return err
+		}
 		preview = planningbiz.RecordPlanSchedulePreview{
 			PreviewHash:      snapshot.hash,
 			CalendarRevision: snapshot.calendar.Revision,
 			RecordRevision:   snapshot.root.Revision,
-			PlanRevision:     snapshot.settings.Revision,
+			PlanRevision:     snapshot.planRevision(snapshot.settings),
 			Items:            items,
 		}
 		return nil
@@ -74,8 +74,8 @@ func (s *Service) ApplyRecordPlanSchedule(ctx context.Context, actor planningbiz
 		return planningbiz.RecordPlanScheduleApplyResult{}, planningbiz.Invalid("invalid_record_plan_schedule_preview", "须提供有效的排期预览标识")
 	}
 	var result planningbiz.RecordPlanScheduleApplyResult
-	err = s.writeCompleteRecordPlanSchedule(ctx, actor, projectID, func(ctx context.Context, access planAccess, configRevision int64) error {
-		locked, err := lockScheduleRecordClosure(ctx, access.tx, actor, []CrossProjectPlanReference{{ProjectID: projectID, RecordID: recordID}})
+	err = s.writeRecordPlanSchedule(ctx, actor, projectID, request.Change != nil, func(ctx context.Context, access planAccess, configRevision int64) error {
+		locked, err := lockRecordPlanSchedule(ctx, access, recordID)
 		if err != nil {
 			return err
 		}
@@ -124,8 +124,15 @@ func (snapshot recordPlanScheduleSnapshot) plan(ctx context.Context, input plann
 		return planRecordNodeContainment(ctx, snapshot.calendar, rows, snapshot.edges, rowID, snapshot.containment.Tasks)
 	}
 	if change := input.Change; change != nil {
+		if snapshot.visibleOnly && rows[change.RowID].ID == "" {
+			// A hidden row gets the same answer as one that does not exist.
+			return nil, recordActionForbidden()
+		}
 		if err := requireRecordPlanScheduleChangeOrigin(rows[change.RowID], *change); err != nil {
 			return nil, err
+		}
+		if !snapshot.canReschedule(rows[change.RowID]) {
+			return nil, recordActionForbidden()
 		}
 	}
 	var items []RecordPlanScheduleItem
@@ -145,12 +152,44 @@ func (snapshot recordPlanScheduleSnapshot) plan(ctx context.Context, input plann
 		return nil, err
 	}
 	for _, item := range items {
-		row := rows[item.RowID]
-		if item.Changed && row.Kind == "task" && !row.CanEditTaskDependencies {
-			return nil, recordActionForbidden()
+		if row := rows[item.RowID]; item.Changed && !snapshot.canReschedule(row) {
+			return nil, forbidden("record_action_forbidden", "这次调整会改动“"+row.Title+"”的日期，当前身份没有权限")
 		}
 	}
 	return items, nil
+}
+
+// canReschedule reports whether the caller may move the dates of a row. With a
+// complete graph, the administrator check already covers the workflow nodes.
+func (snapshot recordPlanScheduleSnapshot) canReschedule(row planningbiz.RecordPlanRow) bool {
+	switch row.Kind {
+	case "task":
+		return row.CanEditTaskDependencies
+	case "node":
+		return !snapshot.visibleOnly || row.CanEditActivityDependencies
+	}
+	return true
+}
+
+// requireTaskPublication reports in the preview what the apply command would
+// refuse, because the plan of a task publishes its dates through a draft.
+func (snapshot recordPlanScheduleSnapshot) requireTaskPublication(ctx context.Context, access planAccess, items []RecordPlanScheduleItem) error {
+	if access.admin {
+		return nil
+	}
+	rows := indexBy(snapshot.rows, func(row planningbiz.RecordPlanRow) string { return row.ID })
+	for _, item := range items {
+		if row := rows[item.RowID]; item.Changed && row.Kind == "task" {
+			task, err := findRecord(ctx, access.tx, access.tenantID(), access.projectID, row.RecordID)
+			if err != nil {
+				return err
+			}
+			if err := requireRecordSchedulePublication(ctx, access, task); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (snapshot recordPlanScheduleSnapshot) milestoneScheduleRows() (string, []string, []recordPlanAutoContainmentPair, []recordPlanScheduleEdge) {

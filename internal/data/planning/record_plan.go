@@ -186,14 +186,19 @@ func (s *Service) RecordPlanWithOptions(ctx context.Context, actor planningbiz.A
 				}
 			}
 		}
-		// Only complete administrators can schedule. Do not add a topology
-		// signal to any other reader's projection or issue a partial proof.
-		if canEdit && !truncated && fullSettingsRevision != nil {
+		// The proof of another editor covers only the rows that they can see, so
+		// it does not tell them that anything is hidden.
+		if canEdit && !truncated && !actor.IsApplication() {
 			calendar, err := loadTenantWorkCalendarTx(ctx, access.tx, access.tenantID())
 			if err != nil {
 				return err
 			}
-			if err := access.projectScheduleRevisions(ctx, root.ID, rows, *fullSettingsRevision, calendar.Revision); err != nil {
+			if fullSettingsRevision != nil {
+				err = access.projectScheduleRevisions(ctx, root.ID, rows, *fullSettingsRevision, calendar.Revision)
+			} else if canPublishDirect == nil || *canPublishDirect {
+				err = access.projectVisibleScheduleRevisions(ctx, root.ID, rows, calendar.Revision)
+			}
+			if err != nil {
 				return err
 			}
 		}

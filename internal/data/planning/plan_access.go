@@ -123,10 +123,12 @@ type planAccess struct {
 	admin           bool
 	projectEditor   bool
 	writing         bool
-	fieldCache      *authzread.FieldPolicyCache
-	groupAccess     *recordGroupAccess
-	workItem        workitemtx.Writer
-	events          planningtx.ProjectEventWriter
+	// visibleOnly limits scheduling to the rows that the caller can see.
+	visibleOnly bool
+	fieldCache  *authzread.FieldPolicyCache
+	groupAccess *recordGroupAccess
+	workItem    workitemtx.Writer
+	events      planningtx.ProjectEventWriter
 }
 
 func newPlanAccess(tx *sql.Tx, actor planningbiz.Actor, projectID string, workItem workitemtx.Writer, events planningtx.ProjectEventWriter, automationDates automationtx.Writer) planAccess {

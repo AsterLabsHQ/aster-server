@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
@@ -44,7 +45,9 @@ func (access planAccess) projectScheduleRevisions(ctx context.Context, rootID st
 		Calendar   int64
 		Activities []activity
 		Bindings   *recordPlanAutoContainment
-	}{Settings: settings, Calendar: calendarRevision, Bindings: bindings}
+		// A revision of a partial view never matches one of the complete graph.
+		VisibleOnly bool `json:",omitempty"`
+	}{Settings: settings, Calendar: calendarRevision, Bindings: bindings, VisibleOnly: access.visibleOnly}
 	for _, row := range rows {
 		if row.Kind != "task" && row.Kind != "node" {
 			continue
@@ -77,10 +80,39 @@ func (snapshot recordPlanScheduleSnapshot) projectScheduleRevisions(ctx context.
 		return err
 	}
 	settings := pin.revision(access, snapshot.root.ID, snapshot.settings.Revision)
+	if access.visibleOnly {
+		settings = pin.revision(access, snapshot.root.ID, 0)
+	}
 	// Ordinary GET has already loaded the same ordered, visible edges. Use
 	// a single batch for all activities here, including workflow nodes.
 	if err := projectPlanActivityDependencies(ctx, access, snapshot.root.ID, snapshot.rows); err != nil {
 		return err
 	}
 	return access.projectScheduleRevisions(ctx, snapshot.root.ID, snapshot.rows, settings, snapshot.calendar.Revision)
+}
+
+// projectVisibleScheduleRevisions issues proofs to an editor without authority
+// over the complete graph, for the rows whose dates they may change.
+func (access planAccess) projectVisibleScheduleRevisions(ctx context.Context, rootID string, rows []planningbiz.RecordPlanRow, calendarRevision int64) error {
+	access.visibleOnly = true
+	pin, err := access.loadRecordPlanSettingsPin(ctx, rootID)
+	if err != nil {
+		return err
+	}
+	visible := planRowsWithVisibleSchedule(rows)
+	byID := indexBy(visible, func(row planningbiz.RecordPlanRow) string { return row.ID })
+	for i := range visible {
+		visible[i].PredecessorIDs = slices.DeleteFunc(slices.Clone(visible[i].PredecessorIDs), func(id string) bool { return byID[id].ID == "" })
+	}
+	if err := access.projectScheduleRevisions(ctx, rootID, visible, pin.revision(access, rootID, 0), calendarRevision); err != nil {
+		return err
+	}
+	byID = indexBy(visible, func(row planningbiz.RecordPlanRow) string { return row.ID })
+	snapshot := recordPlanScheduleSnapshot{visibleOnly: true}
+	for i, row := range rows {
+		if snapshot.canReschedule(row) {
+			rows[i].ScheduleRevision = byID[row.ID].ScheduleRevision
+		}
+	}
+	return nil
 }

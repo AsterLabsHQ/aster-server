@@ -73,10 +73,10 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	duration := planningbiz.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{RowID: "record:" + child.ID,
 		PlannedDuration: &planningbiz.RecordPlanPlannedDuration{Workdays: &workdays}}}
 	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(editor), project.ID, parent.ID, duration)
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	_, err = repo.Planning.ApplyRecordPlanSchedule(ctx, planningActor(editor), project.ID, parent.ID, planningbiz.ApplyRecordPlanScheduleInput{
 		RecordPlanScheduleInput: duration, PreviewHash: strings.Repeat("0", 64)})
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_preview")
 	title := "普通详情改名"
 	child, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, child.ID, workitemtx.UpdateRecordTxInput{Revision: child.Revision, Title: &title})
 	must(t, err)

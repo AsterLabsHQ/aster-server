@@ -131,11 +131,7 @@ func TestExactScheduleProofHTTPOnPostgres(t *testing.T) {
 					mutate()
 				}
 				if timing == "before" && kind != "hidden" {
-					if kind == "revoked" {
-						h.expectProblem(http.MethodPost, previewPath, w.reader, request, http.StatusForbidden, "record_plan_schedule_authority_required")
-					} else {
-						h.expectProblem(http.MethodPost, previewPath, w.reader, request, http.StatusConflict, "stale_record_plan_schedule_draft")
-					}
+					h.expectProblem(http.MethodPost, previewPath, w.reader, request, http.StatusConflict, "stale_record_plan_schedule_draft")
 				} else {
 					preview := configurationHTTPDecode[planningbiz.RecordPlanSchedulePreview](h, http.MethodPost, previewPath, w.reader, request, http.StatusOK)
 					if len(preview.PreviewHash) != 64 || !before.Schedule.Equal(read().Schedule) {
@@ -146,8 +142,6 @@ func TestExactScheduleProofHTTPOnPostgres(t *testing.T) {
 					}
 					request["previewHash"] = preview.PreviewHash
 					switch kind {
-					case "revoked":
-						h.expectProblem(http.MethodPost, applyPath, w.reader, request, http.StatusForbidden, "record_plan_schedule_authority_required")
 					case "hidden":
 						applied := configurationHTTPDecode[planningbiz.RecordPlanScheduleApplyResult](h, http.MethodPost, applyPath, w.reader, request, http.StatusOK)
 						if applied.ChangedCount != 1 || applied.ApplicationID == "" {
@@ -163,11 +157,9 @@ func TestExactScheduleProofHTTPOnPostgres(t *testing.T) {
 						t.Fatalf("rejected edit overwrote task: %+v", after)
 					}
 					if kind == "revoked" {
-						if after.ScheduleRevision != "" {
-							t.Fatal("revoked actor still received a schedule proof")
-						}
-						return
+						h.expectProblem(http.MethodGet, planPath+"/schedule-scope", w.reader, nil, http.StatusForbidden, "record_plan_schedule_authority_required")
 					}
+					// Without tenant administration, the actor continues as an editor with a new proof.
 					if !after.ScheduleRevision.Valid() || after.ScheduleRevision == before.ScheduleRevision {
 						t.Fatal("changed scheduling inputs did not invalidate the read proof")
 					}

@@ -147,12 +147,20 @@ func loadCompleteRecordPlanScheduleRows(ctx context.Context, access planAccess, 
 	if truncated {
 		return nil, nil, incompleteRecordPlanScheduleScope()
 	}
-	if err := requireCompleteRecordPlanScheduleTree(ctx, access, root.ID, records); err != nil {
-		return nil, nil, err
+	if !access.visibleOnly {
+		if err := requireCompleteRecordPlanScheduleTree(ctx, access, root.ID, records); err != nil {
+			return nil, nil, err
+		}
 	}
 	activities, flow, err := projectRecordPlanActivities(ctx, access, root, settings)
 	if err != nil {
 		return nil, nil, err
+	}
+	if access.visibleOnly && flow != nil && flow.NodeFlow != nil {
+		if err := projectRecordPlanNodeDateAccess(ctx, access, root, *flow, activities); err != nil {
+			return nil, nil, err
+		}
+		activities = planRowsWithVisibleSchedule(activities)
 	}
 	rows := orderRecordPlanRows(root.ID, records, activities)
 	rows = slices.DeleteFunc(rows, func(row planningbiz.RecordPlanRow) bool { return row.Kind != "task" && row.Kind != "node" })
@@ -261,6 +269,12 @@ func loadIncidentRecordPlanScheduleEdges(ctx context.Context, access planAccess,
 	})
 	if err != nil {
 		return nil, nil, err
+	}
+	if access.visibleOnly {
+		byID := indexBy(rows, func(row planningbiz.RecordPlanRow) string { return row.ID })
+		persisted = slices.DeleteFunc(persisted, func(edge recordPlanScheduleEdge) bool {
+			return byID[edge.From].ID == "" || byID[edge.To].ID == ""
+		})
 	}
 	edges = append(edges, persisted...)
 	slices.SortFunc(edges, func(a, b recordPlanScheduleEdge) int {
