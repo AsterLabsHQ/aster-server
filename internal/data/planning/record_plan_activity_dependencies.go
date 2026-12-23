@@ -231,18 +231,12 @@ func applyPlanActivityPatch(ctx context.Context, access planAccess, rootID strin
 		return nil
 	}
 	if len(added) != 0 || enablesScheduling {
-		graph, err := authorizePlanTopology(ctx, tx, actor, true)
+		cycle, err := access.growPlanDependencies(ctx, patch.target, added)
 		if err != nil {
 			return err
 		}
-		if len(added) != 0 {
-			cycle, err := planDependencyCycle(graph, tx, actor.TenantID(), projectID, patch.target, added)
-			if err != nil {
-				return err
-			}
-			if cycle {
-				return conflict("plan_activity_dependency_cycle", "计划表依赖不能形成循环")
-			}
+		if cycle {
+			return conflict("plan_activity_dependency_cycle", "计划表依赖不能形成循环")
 		}
 	}
 	if err := validatePlanActivityBoundaries(ctx, tx, actor.TenantID(), projectID, target.ID, statusCategory(target.Workflow, target.Status), patch.target.NodeID, runtimeSet); err != nil {
@@ -348,6 +342,32 @@ func bumpPlanDependencyRevision(ctx context.Context, access planAccess, target *
 	return err
 }
 
+// growPlanDependencies authorizes new edges, or an edge that starts to move
+// dates, inside one project and reports whether the new edges close a cycle. The
+// caller has already checked that the actor may update the target and can see
+// both ends. The check reads the complete graph, so a cycle can tell a member
+// that a path exists through rows that they cannot see, but not which rows.
+// Applications may only change edges that exist.
+func (access planAccess) growPlanDependencies(ctx context.Context, target planningmodel.PlanActivityEndpoint, added []planningmodel.PlanActivityEndpoint) (bool, error) {
+	if access.actor.IsApplication() {
+		return false, planningmodel.PlanTopologyAuthorityRequired()
+	}
+	if len(added) == 0 {
+		return false, nil
+	}
+	if err := lockPlanDependencyGraph(ctx, access.tx, access.tenantID()); err != nil {
+		return false, err
+	}
+	return planDependencyPathExists(ctx, access.tx, access.tenantID(), access.projectID, target, access.projectID, added, nil)
+}
+
+// lockPlanDependencyGraph serializes new edges of one tenant, so that two of
+// them cannot close a cycle together.
+func lockPlanDependencyGraph(ctx context.Context, tx *sql.Tx, tenantID string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(20261126, hashtext($1))`, tenantID)
+	return err
+}
+
 func planDependencyCycle(ctx context.Context, tx *sql.Tx, tenantID, projectID string, target planningmodel.PlanActivityEndpoint, added []planningmodel.PlanActivityEndpoint) (bool, error) {
 	return planDependencyCycleAcrossProjects(ctx, tx, tenantID, projectID, target, projectID, added)
 }
@@ -367,7 +387,7 @@ func planDependencyCycleAcrossProjects(ctx context.Context, tx *sql.Tx, tenantID
 	if err := requirePlanTopology(ctx, tx, tenantID); err != nil {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(20261126, hashtext($1))`, tenantID); err != nil {
+	if err := lockPlanDependencyGraph(ctx, tx, tenantID); err != nil {
 		return false, err
 	}
 	return planDependencyCycleProjected(ctx, tx, tenantID, targetProjectID, target, predecessorProjectID, added, nil)
@@ -382,6 +402,14 @@ func planDependencyCycleProjected(ctx context.Context, tx *sql.Tx, tenantID, tar
 	if err := requirePlanTopology(ctx, tx, tenantID); err != nil {
 		return false, err
 	}
+	return planDependencyPathExists(ctx, tx, tenantID, targetProjectID, target, predecessorProjectID, added, projected)
+}
+
+// planDependencyPathExists reports whether the target can already be reached
+// from one of the new predecessors in the complete graph of the tenant.
+func planDependencyPathExists(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string, target planningmodel.PlanActivityEndpoint,
+	predecessorProjectID string, added []planningmodel.PlanActivityEndpoint, projected []planningmodel.ProjectedPlanDependency,
+) (bool, error) {
 	if projected == nil {
 		projected = []planningmodel.ProjectedPlanDependency{}
 	}

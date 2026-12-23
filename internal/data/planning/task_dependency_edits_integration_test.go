@@ -90,16 +90,16 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `INSERT INTO task_dependencies(tenant_id,project_id,task_id,predecessor_id)
 		VALUES ($1,$2,$3,$4), ($1,$2,$4,$5)`, admin.TenantID, project.ID, predecessor.ID, hiddenNested.ID, target.ID)
 	must(t, err)
-	_, err = update(target, []planningbiz.TaskDependency{ff}, nil)
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
-	_, err = updateAs(topologyAdmin, target, []planningbiz.TaskDependency{ff}, nil)
-	requireDomainError(t, err, http.StatusConflict, "task_dependency_cycle")
+	for _, actor := range []testworld.Actor{editor, topologyAdmin} {
+		_, err = updateAs(actor, target, []planningbiz.TaskDependency{ff}, nil)
+		requireDomainError(t, err, http.StatusConflict, "task_dependency_cycle")
+	}
 	_, err = db.ExecContext(ctx, `DELETE FROM task_dependencies WHERE (tenant_id,project_id,task_id,predecessor_id)=($1,$2,$3,$4)`,
 		admin.TenantID, project.ID, predecessor.ID, hiddenNested.ID)
 	must(t, err)
 
 	oldEditorRevision := planActivityRevisionFixture(t, repo, editor, project.ID, root.ID, "record:"+target.ID)
-	changed, err := updateAs(topologyAdmin, target, []planningbiz.TaskDependency{ff}, nil)
+	changed, err := update(target, []planningbiz.TaskDependency{ff}, nil)
 	must(t, err)
 	if changed.TaskID != target.ID || changed.Revision != target.Revision+1 {
 		t.Fatalf("changed dependency returned unexpected revision: %+v", changed)
