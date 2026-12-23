@@ -41,8 +41,11 @@ type activeSchemaRegister struct {
 	AddedForeignKeys        []archmap.SQLForeignKey        `yaml:"added_foreign_keys"`
 	RemovedTables           []archmap.SQLTable             `yaml:"removed_tables"`
 	RemovedForeignKeys      []archmap.SQLForeignKey        `yaml:"removed_foreign_keys"`
+	ReplacedFunctions       []functionReplacement          `yaml:"replaced_functions"`
 	Identity                identitySchemaRegister         `yaml:"identity"`
 }
+
+type functionReplacement = sqlSchemaReplacement[archmap.SQLFunction]
 
 // identitySchemaRegister records the approved replacement of the account and
 // sign-in schema against the pre-cutover inventory.
@@ -158,6 +161,9 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 	if err := applyStorageSchemaDelta(expected, schema); err != nil {
 		return fmt.Errorf("active_schema: %w", err)
 	}
+	if err := applyFunctionReplacements(expected, schema.ReplacedFunctions); err != nil {
+		return fmt.Errorf("active_schema: %w", err)
+	}
 	expected.Counts.Tables = len(expected.Tables)
 	expected.Counts.ForeignKeys = len(expected.ForeignKeys)
 	for _, key := range schema.RemovedForeignKeys {
@@ -214,6 +220,21 @@ func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchema
 		applySQLSchemaDelta("foreign key", &expected.ForeignKeys, keys, foreignKeyIdentity,
 			func(k archmap.SQLForeignKey) bool { return allowed(k.Owner, k.Table) }),
 	)
+}
+
+// A migration may write the body of a function anew, also in another language.
+// The owner and everything that the function reads, writes and calls stay.
+func applyFunctionReplacements(expected *archmap.SQLInventory, changes []functionReplacement) error {
+	for _, change := range changes {
+		same := change.Before
+		same.Language, same.DefinitionSHA256 = change.After.Language, change.After.DefinitionSHA256
+		if !reflect.DeepEqual(same, change.After) {
+			return fmt.Errorf("function %q may only change its body", change.Before.Signature)
+		}
+	}
+	return applySQLSchemaDelta("function", &expected.Functions, sqlSchemaDelta[archmap.SQLFunction]{Replaced: changes},
+		func(routine archmap.SQLFunction) string { return routine.Signature },
+		func(archmap.SQLFunction) bool { return true })
 }
 
 // applyIdentitySchemaRegister applies exact before/after object definitions.

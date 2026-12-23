@@ -57,6 +57,53 @@ active_schema:
       referenced_columns: [tenant_id, id]
       on_delete: no action
       on_update: no action
+  # PostgreSQL plans the body of an SQL function again on every call. The PL/pgSQL
+  # bodies of 0005_cached_event_functions.sql return the same results and keep their plans.
+  replaced_functions:
+    - before:
+        name: project_configuration_audit_allows
+        signature: project_configuration_audit_allows(event_type text , resource_type text)
+        owner: definition
+        source: ""
+        language: sql
+        definition_sha256: ae616fa4e5c5c8479013e19baaf69d41eb0bc6ec493fd70dc6f803c502f06188
+      after:
+        name: project_configuration_audit_allows
+        signature: project_configuration_audit_allows(event_type text , resource_type text)
+        owner: definition
+        source: ""
+        language: plpgsql
+        definition_sha256: 4561bf579c741021224fcd4b20dc391b77e7278be91f6a773f21c26c206f51ab
+    - before:
+        name: project_customer_work_item_event
+        signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
+        owner: eventkit
+        source: ""
+        language: sql
+        definition_sha256: 300c51c95b838004373f82846d9534dfa5317b1cb4035985b784ce01ddcbbdfc
+        reads:
+          - entity_types
+          - field_defs
+          - records
+        calls:
+          - parse_work_item_uuid
+          - project_public_field_allows
+          - project_public_record_allows
+      after:
+        name: project_customer_work_item_event
+        signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
+        owner: eventkit
+        source: ""
+        language: plpgsql
+        definition_sha256: af082c7e19d4c81105e04536354aee1d376ffcb49afd970d5b4ec0ebccf7e240
+        reads:
+          - entity_types
+          - field_defs
+          - records
+        calls:
+          - parse_work_item_uuid
+          - project_public_field_allows
+          - project_public_record_allows
   added_tables:
     - name: runtime_active_grants
       owner: platform

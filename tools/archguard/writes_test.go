@@ -762,6 +762,27 @@ func TestAgentSchemaOnlyAllowsRegisteredAdditions(t *testing.T) {
 	}
 }
 
+func TestFunctionReplacementMayOnlyChangeTheBody(t *testing.T) {
+	before := archmap.SQLFunction{Name: "f", Signature: "f()", Owner: "eventkit", Language: "sql", DefinitionSHA256: "old", Reads: []string{"records"}}
+	after := before
+	after.Language, after.DefinitionSHA256 = "plpgsql", "new"
+	inv := archmap.SQLInventory{Functions: []archmap.SQLFunction{before}}
+	if err := applyFunctionReplacements(&inv, []functionReplacement{{Before: before, After: after}}); err != nil || inv.Functions[0].DefinitionSHA256 != "new" {
+		t.Fatalf("a new body was not registered: %+v, %v", inv.Functions, err)
+	}
+	owner, reads, stale := after, after, before
+	owner.Owner, reads.Reads, stale.DefinitionSHA256 = "definition", []string{"projects"}, "other"
+	for name, change := range map[string]functionReplacement{
+		"another owner": {Before: before, After: owner}, "other reads": {Before: before, After: reads},
+		"a stale definition": {Before: stale, After: after}, "no change": {Before: before, After: before},
+	} {
+		inv := archmap.SQLInventory{Functions: []archmap.SQLFunction{before}}
+		if err := applyFunctionReplacements(&inv, []functionReplacement{change}); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
 func TestFileSchemaRetirementRequiresExactOwnerAndConstraint(t *testing.T) {
 	table := archmap.SQLTable{Name: "old_files", Owner: "workitem"}
 	key := archmap.SQLForeignKey{Table: table.Name, Owner: table.Owner, Referenced: "records", OnDelete: "no action"}
