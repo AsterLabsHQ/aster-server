@@ -23878,6 +23878,51 @@ components:
         result kind. Empty and unavailable values follow present values in either direction. Work item ID ascending breaks
         ties in both directions.
       additionalProperties: false
+    RecordQueryFieldSort:
+      type: object
+      required:
+      - direction
+      properties:
+        fieldId:
+          $ref: '#/components/schemas/Id'
+        property:
+          type: string
+          enum:
+          - title
+          - number
+          - status
+          - created_at
+          - updated_at
+          - start_date
+          - due_date
+          description: number is the project-local work item number. status follows todo, in_progress and done, then
+            the order in the work item's workflow. start_date and due_date are the planned dates.
+        direction:
+          type: string
+          enum:
+          - asc
+          - desc
+      description: 'One sort key: a custom field or a built-in property. Custom fields need one
+
+        effective work item type and a text, url, number, percentage, date, date_range,
+
+        boolean, select or member kind. Formula fields use formulaSort. Options follow
+
+        their configured order, members their display name, date ranges their start and
+
+        then their end, and false comes before true. Text is lowercased and compared by
+
+        the byte order of its first 128 characters. A value that is missing, empty or not
+
+        readable by the caller sorts last in both directions.
+
+        '
+      additionalProperties: false
+      oneOf:
+      - required:
+        - fieldId
+      - required:
+        - property
     RecordQueryFilter:
       type: object
       properties:
@@ -27709,6 +27754,14 @@ components:
         groupFieldId:
           $ref: '#/components/schemas/Id'
           description: Optional select field to group the board of a single work item type.
+        fieldSorts:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordQueryFieldSort'
+          description: Saved ordering for list and board views, not combined with formulaSort. An explicit sort, formulaSort
+            or fieldSorts in a query or query export takes precedence. Tree and schedule queries keep their own order.
+          minItems: 1
+          maxItems: 3
       dependentRequired:
         filter:
         - typeId
@@ -27983,6 +28036,10 @@ components:
           type: boolean
           description: Some saved filters, formula ordering, columns, or grouping settings need review after project
             configuration changes.
+        fieldSorts:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordQueryFieldSort'
       dependentRequired:
         filter:
         - typeId
@@ -38351,6 +38408,13 @@ components:
             properties:
               lineIds:
                 minItems: 1
+        fieldSorts:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordQueryFieldSort'
+          description: Shared ordering for list and board views, not combined with formulaSort.
+          minItems: 1
+          maxItems: 3
       description: Portable project-wide shared condition view settings. Template capture excludes restricted views and
         fixed views. The source project's access grants and fixed work item membership are omitted.
       additionalProperties: false
@@ -42595,6 +42659,8 @@ components:
                 - fieldIds
               - required:
                 - displayCode
+              - required:
+                - includeTotal
         recordIds:
           type: array
           items:
@@ -42698,6 +42764,19 @@ components:
             view return stale_query_cursor. A business line directory revision change also expires cursors for routing-key
             or descendant filters. Changes to the ordered formula result set may also make a cursor stale.
           maxLength: 4096
+        fieldSorts:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordQueryFieldSort'
+          description: Sort by up to three keys. The first key decides first. Equal keys use descending creation time
+            and work item ID.
+          minItems: 1
+          maxItems: 3
+        includeTotal:
+          type: boolean
+          description: Also count every work item that matches this query. The count can take longer than the page, so
+            request it separately when the first page must be fast.
+          default: false
       description: 'Formula predicates and formulaSort require a single effective type, which
 
         can come from the query or the selected saved view. When using a formula
@@ -42715,9 +42794,16 @@ components:
         '
       additionalProperties: false
       not:
-        required:
-        - sort
-        - formulaSort
+        anyOf:
+        - required:
+          - sort
+          - formulaSort
+        - required:
+          - sort
+          - fieldSorts
+        - required:
+          - formulaSort
+          - fieldSorts
     CrossProjectRecordQueryInput:
       type: object
       required:
@@ -43060,6 +43146,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkItemQuerySnapshot'
+        total:
+          type: integer
+          description: Present when includeTotal is true. The number of matching work items visible to the caller across
+            all pages, counted in the same snapshot as items.
+          minimum: 0
     WorkItemSnapshot:
       allOf:
       - $ref: '#/components/schemas/RecordFields'
