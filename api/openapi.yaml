@@ -5625,18 +5625,19 @@ paths:
       tags:
       - Views
       summary: Query team workload across eligible projects from a space
-      description: 'Requires current membership in the named space. Supply scope team and at least one teamIds or memberIds
-        selection. When both are supplied, their effective members intersect per project. The query derives eligible
-        project and work item sources from the caller''s current access and selected roster. Eligible projects may belong
-        to other spaces. Selected planning teams resolve per-project rosters through their space links.
+      description: 'Requires current membership in the named space. Supply scope team. Without teamIds and memberIds,
+        the query covers all current members of the space. When both are supplied, their effective members intersect
+        per project. The query derives eligible project and work item sources from the caller''s current access and selected
+        roster. Eligible projects may belong to other spaces. Selected planning teams resolve per-project rosters through
+        their space links.
 
         Send an explicit date window. Search, node filters, member sorting, and timeline display options are available.
         Native ordinary tasks are considered directly. includeDirectSubtasks and useViewDefaults may be omitted or set
         to false.
 
-        Invalid team scope, missing selectors or incompatible options return invalid_panorama_workload_timeline (400).
-        A node filter for an unavailable source returns invalid_panorama_workload_node_filters (400). An unavailable
-        selected team returns planning_team_unavailable (404).
+        An invalid team scope or incompatible options return invalid_panorama_workload_timeline (400). A node filter
+        for an unavailable source returns invalid_panorama_workload_node_filters (400). An unavailable selected team
+        returns planning_team_unavailable (404).
 
         More than 200 eligible sources returns panorama_workload_source_limit (400). Other workload limits still apply.
         The 512 KiB request limit applies to the full payload, including node selectors. An oversized request returns
@@ -29270,11 +29271,6 @@ components:
       - $ref: '#/components/schemas/WorkloadTimelineInput'
       - required:
         - scope
-        anyOf:
-        - required:
-          - teamIds
-        - required:
-          - memberIds
         properties:
           scope:
             const: team
@@ -29372,12 +29368,19 @@ components:
             required:
             - date
             - working
+            - availableMinutes
             properties:
               date:
                 type: string
                 format: date
               working:
                 type: boolean
+              availableMinutes:
+                type: integer
+                description: 'Minutes that one person can work on this date: the standard daily minutes of the tenant
+                  calendar on a workday, otherwise 0. It is the same for everyone, because personal leave is not recorded.'
+                minimum: 0
+                maximum: 1440
             additionalProperties: false
           description: All calendar dates in the requested range in ascending order.
           minItems: 1
@@ -29431,6 +29434,15 @@ components:
           type: string
           description: Decimal total of known planned minutes in the filtered window. Omitted when no item has a known
             allocation.
+        dailyMinutes:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+          description: The same planned minutes for each date of days, in the same order, rounded to whole minutes. Compare
+            them with availableMinutes to find an overload. Omitted when no item has a known allocation.
+          minItems: 1
+          maxItems: 366
       additionalProperties: false
     PanoramaWorkloadTimelineItem:
       type: object
@@ -29447,6 +29459,8 @@ components:
       - status
       - scheduleStatus
       - segments
+      - recordTypeName
+      - statusCategory
       properties:
         memberId:
           $ref: '#/components/schemas/Id'
@@ -29508,6 +29522,20 @@ components:
             Omitted when expansion is disabled or no tasks qualify.
           minItems: 1
           maxItems: 5000
+        recordTypeName:
+          type: string
+        statusName:
+          type: string
+          description: Name of the status in the workflow of the work item. Omitted for a node, whose status is inactive,
+            waiting, active, completed or skipped.
+        statusCategory:
+          type: string
+          enum:
+          - todo
+          - in_progress
+          - done
+          description: Category of the status. For a node, completed and skipped are done, active is in_progress, and
+            the others are todo.
       additionalProperties: false
       if:
         properties:
@@ -31917,6 +31945,8 @@ components:
           $ref: '#/components/schemas/RecordPlanScheduleExactSchedule'
         expectedScheduleRevision:
           $ref: '#/components/schemas/ScheduleRevision'
+      description: Moves or resizes one activity. The estimates of all moved activities stay as they are, except that
+        schedule replaces the estimate of this activity.
       additionalProperties: false
       oneOf:
       - anyOf:
