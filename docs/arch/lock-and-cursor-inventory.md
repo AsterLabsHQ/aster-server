@@ -228,7 +228,7 @@
 | [internal/data/views/panorama_view_access.go:599](../../internal/data/views/panorama_view_access.go#L599) | `PinPanoramaWorkloadView` | `FOR SHARE OF v` |
 | [internal/data/views/project_view_access.go:309](../../internal/data/views/project_view_access.go#L309) | `validateViewAccessGroups` | `FOR SHARE OF permission_group` |
 | [internal/data/views/project_view_commands.go:59](../../internal/data/views/project_view_commands.go#L59) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
-| [internal/data/views/project_view_commands.go:448](../../internal/data/views/project_view_commands.go#L448) | `lockProjectViewReadableGroups` | `FOR SHARE OF g` |
+| [internal/data/views/project_view_commands.go:451](../../internal/data/views/project_view_commands.go#L451) | `lockProjectViewReadableGroups` | `FOR SHARE OF g` |
 | [internal/data/views/service.go:327](../../internal/data/views/service.go#L327) | `lockTenantDirectory` | `FOR SHARE` |
 | [internal/data/views/service.go:360](../../internal/data/views/service.go#L360) | `spaceAccess` | `FOR UPDATE OF s` |
 | [internal/data/workitem/access.go:48](../../internal/data/workitem/access.go#L48) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
