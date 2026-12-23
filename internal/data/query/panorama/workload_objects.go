@@ -2350,6 +2350,15 @@ func loadPanoramaPlanningTeamRoster(ctx context.Context, tx *sql.Tx, subject aut
 	return rows.Err()
 }
 
+func loadSpaceWorkloadMemberIDs(ctx context.Context, tx *sql.Tx, tenantID, spaceID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT member_id FROM space_effective_members
+		WHERE (tenant_id,space_id)=($1,$2) ORDER BY member_id COLLATE "C"`, tenantID, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	return platformdb.ScanRows(rows, scanString)
+}
+
 func loadSpaceWorkloadProjectIDs(ctx context.Context, tx *sql.Tx, subject authz.Subject, memberIDs []string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT project.id
 		FROM active_projects project

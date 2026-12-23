@@ -1,10 +1,13 @@
 package panorama
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
+	"math"
 	"math/big"
 	"slices"
 	"strconv"
@@ -146,6 +149,73 @@ type panoramaMetricScheduleDays struct {
 	minutes    int
 }
 
+// panoramaMemberDailyMinutes spreads the schedules of each member over the days
+// of the window, in the same way as the total of a row.
+func panoramaMemberDailyMinutes(ctx context.Context, calendar tenantWorkCalendar, members map[string][]panoramaMetricScheduleDays,
+	windowStart, windowEnd int64,
+) (map[string][]int, error) {
+	workdays, err := newPanoramaWorkdayCount(ctx, calendar, slices.Concat(slices.Collect(maps.Values(members))...))
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string][]int, len(members))
+	for memberID, schedules := range members {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		totals := make([]float64, windowEnd-windowStart+1)
+		for _, schedule := range schedules {
+			count := workdays.between(schedule.start, schedule.end)
+			share := float64(schedule.minutes) / float64(cmp.Or(count, schedule.end-schedule.start+1))
+			for day := max(schedule.start, windowStart); day <= min(schedule.end, windowEnd); day++ {
+				if count == 0 || workdays.between(day, day) != 0 {
+					totals[day-windowStart] += share
+				}
+			}
+		}
+		minutes := make([]int, len(totals))
+		for i, total := range totals {
+			minutes[i] = int(math.Round(total))
+		}
+		result[memberID] = minutes
+	}
+	return result, nil
+}
+
+// panoramaWorkdayCount answers how many workdays lie between two days that some
+// schedule covers.
+type panoramaWorkdayCount struct {
+	firstDay int64
+	before   []int64
+}
+
+func newPanoramaWorkdayCount(ctx context.Context, calendar tenantWorkCalendar, schedules []panoramaMetricScheduleDays) (panoramaWorkdayCount, error) {
+	if len(schedules) == 0 {
+		return panoramaWorkdayCount{}, nil
+	}
+	firstDay, lastDay := schedules[0].start, schedules[0].end
+	for _, schedule := range schedules[1:] {
+		firstDay, lastDay = min(firstDay, schedule.start), max(lastDay, schedule.end)
+	}
+	before := make([]int64, lastDay-firstDay+2)
+	evaluate := newWorkCalendarEvaluator(calendar)
+	for day := firstDay; day <= lastDay; day++ {
+		if err := ctx.Err(); err != nil {
+			return panoramaWorkdayCount{}, err
+		}
+		offset := day - firstDay
+		before[offset+1] = before[offset]
+		if evaluate.isWorking(time.Unix(day*86400, 0).UTC()) {
+			before[offset+1]++
+		}
+	}
+	return panoramaWorkdayCount{firstDay: firstDay, before: before}, nil
+}
+
+func (count panoramaWorkdayCount) between(start, end int64) int64 {
+	return count.before[end-count.firstDay+1] - count.before[start-count.firstDay]
+}
+
 func allocatePanoramaMetricObjects(ctx context.Context, calendar tenantWorkCalendar, rows []panoramaMetricObjectRow,
 	dateRange *panoramaquery.MetricDateRange,
 ) error {
@@ -248,21 +318,9 @@ func sumPanoramaMetricAllocatedMinutes(ctx context.Context, calendar tenantWorkC
 	if len(schedules) == 0 {
 		return nil
 	}
-	firstDay, lastDay := schedules[0].start, schedules[0].end
-	for _, schedule := range schedules[1:] {
-		firstDay, lastDay = min(firstDay, schedule.start), max(lastDay, schedule.end)
-	}
-	workingDays := make([]int64, lastDay-firstDay+2)
-	evaluate := newWorkCalendarEvaluator(calendar)
-	for day := firstDay; day <= lastDay; day++ {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		offset := day - firstDay
-		workingDays[offset+1] = workingDays[offset]
-		if evaluate.isWorking(time.Unix(day*86400, 0).UTC()) {
-			workingDays[offset+1]++
-		}
+	workdays, err := newPanoramaWorkdayCount(ctx, calendar, schedules)
+	if err != nil {
+		return err
 	}
 	for _, schedule := range schedules {
 		if err := ctx.Err(); err != nil {
@@ -270,8 +328,7 @@ func sumPanoramaMetricAllocatedMinutes(ctx context.Context, calendar tenantWorkC
 		}
 		start, end := schedule.start, schedule.end
 		overlapStart, overlapEnd := max(start, windowStart), min(end, windowEnd)
-		total := workingDays[end-firstDay+1] - workingDays[start-firstDay]
-		overlap := workingDays[overlapEnd-firstDay+1] - workingDays[overlapStart-firstDay]
+		total, overlap := workdays.between(start, end), workdays.between(overlapStart, overlapEnd)
 		if total == 0 {
 			total, overlap = end-start+1, overlapEnd-overlapStart+1
 		}
@@ -283,21 +340,26 @@ func sumPanoramaMetricAllocatedMinutes(ctx context.Context, calendar tenantWorkC
 	return nil
 }
 
+// withinWindow drops the parts of a row that cannot reach into the window.
+func (row panoramaMetricObjectRow) withinWindow(window panoramaquery.MetricDateRange) panoramaMetricObjectRow {
+	outside := func(part itemSchedule) bool { return panoramaWorkloadTimelineComponentOutsideWindow(part, window) }
+	if slices.ContainsFunc(row.personalWorkloadSchedules, outside) {
+		row.personalWorkloadSchedules = slices.DeleteFunc(slices.Clone(row.personalWorkloadSchedules), outside)
+	}
+	return row
+}
+
 func allocatePanoramaWorkloadTimelineRows(ctx context.Context, calendar tenantWorkCalendar, rows []panoramaMetricObjectRow,
 	window panoramaquery.MetricDateRange,
 ) error {
+	// The renderer still needs the original parts and trailing residual
+	// provenance. Exclude proven-disjoint work only during allocation.
 	projected := slices.Clone(rows)
-	outside := func(part itemSchedule) bool { return panoramaWorkloadTimelineComponentOutsideWindow(part, window) }
 	for i := range projected {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		parts := projected[i].personalWorkloadSchedules
-		if slices.ContainsFunc(parts, outside) {
-			// The renderer still needs the original parts and trailing residual
-			// provenance. Exclude proven-disjoint work only during allocation.
-			projected[i].personalWorkloadSchedules = slices.DeleteFunc(slices.Clone(parts), outside)
-		}
+		projected[i] = projected[i].withinWindow(window)
 	}
 	if err := allocatePanoramaMetricObjects(ctx, calendar, projected, &window); err != nil {
 		return err
@@ -308,15 +370,19 @@ func allocatePanoramaWorkloadTimelineRows(ctx context.Context, calendar tenantWo
 	return nil
 }
 
-func panoramaWorkloadTimelineDays(window panoramaquery.MetricDateRange, calendar tenantWorkCalendar) []panoramaquery.WorkCalendarDay {
+func panoramaWorkloadTimelineDays(window panoramaquery.MetricDateRange, calendar tenantWorkCalendar) []panoramaquery.WorkloadTimelineDay {
 	start, end, count, err := workCalendarPreviewRange(window.StartDate, window.EndDate)
 	if err != nil {
-		return []panoramaquery.WorkCalendarDay{}
+		return []panoramaquery.WorkloadTimelineDay{}
 	}
-	days := make([]panoramaquery.WorkCalendarDay, 0, count)
+	days := make([]panoramaquery.WorkloadTimelineDay, 0, count)
 	evaluate := newWorkCalendarEvaluator(calendar)
 	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
-		days = append(days, panoramaquery.WorkCalendarDay{Date: day.Format(time.DateOnly), Working: evaluate.isWorking(day)})
+		entry := panoramaquery.WorkloadTimelineDay{Date: day.Format(time.DateOnly), Working: evaluate.isWorking(day)}
+		if entry.Working {
+			entry.AvailableMinutes = calendar.StandardDailyMinutes
+		}
+		days = append(days, entry)
 	}
 	return days
 }

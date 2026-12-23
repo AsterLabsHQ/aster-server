@@ -100,11 +100,11 @@ func TestPanoramaAdapterAllFiveRoutes(t *testing.T) {
 		timeline: panoramaquery.PanoramaWorkloadTimelinePage{
 			ViewRevision: "rev-2",
 			WorkloadTimelinePage: panoramaquery.WorkloadTimelinePage{
-				Days: []panoramaquery.WorkCalendarDay{}, Members: []panoramaquery.WorkloadTimelineMember{}, Items: []panoramaquery.WorkloadTimelineItem{},
+				Days: []panoramaquery.WorkloadTimelineDay{}, Members: []panoramaquery.WorkloadTimelineMember{}, Items: []panoramaquery.WorkloadTimelineItem{},
 			},
 		},
 		spacePage: panoramaquery.WorkloadTimelinePage{
-			Days: []panoramaquery.WorkCalendarDay{}, Members: []panoramaquery.WorkloadTimelineMember{}, Items: []panoramaquery.WorkloadTimelineItem{},
+			Days: []panoramaquery.WorkloadTimelineDay{}, Members: []panoramaquery.WorkloadTimelineMember{}, Items: []panoramaquery.WorkloadTimelineItem{},
 		},
 		sourceOpts: panoramaquery.WorkloadSourceOptions{
 			ProjectID: "proj-1", ProjectName: "P1", Types: []panoramaquery.WorkloadSourceOption{{TypeID: "t1", Name: "T1"}},

@@ -136,6 +136,27 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("automatic sources lost pinned nodes or bound task details: %+v", all.Items)
 	}
+	if !slices.Equal(all.Days, []panoramafixture.WorkloadTimelineDay{{Date: day, Working: true, AvailableMinutes: 480}}) ||
+		!slices.Equal(all.Members[0].DailyMinutes, []int{190}) {
+		t.Fatalf("the load of the day is wrong: %+v %+v", all.Days, all.Members[0])
+	}
+	for _, item := range all.Items {
+		wantType, wantName, wantCategory := "任务", "待开始", "todo"
+		if item.RecordID == parent.ID {
+			wantType, wantName, wantCategory = "交付事项", "", "in_progress"
+		}
+		if item.RecordTypeName != wantType || item.StatusName != wantName || item.StatusCategory != wantCategory {
+			t.Errorf("%s is a %q with status %q (%q)", item.RecordTitle, item.RecordTypeName, item.StatusName, item.StatusCategory)
+		}
+	}
+	everyone := base
+	everyone.MemberIDs = nil
+	assertRecords(query(everyone))
+	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, admin), home.ID, other, "member")
+	must(t, err)
+	if people := query(everyone); len(people.Items) != 1 || people.Members[0].MemberID != other || !slices.Equal(people.Members[0].DailyMinutes, []int{300}) {
+		t.Fatalf("the query without people does not cover the space members: %+v", people)
+	}
 	byTeam := base
 	byTeam.MemberIDs, byTeam.TeamIDs = nil, []string{team.ID}
 	assertRecords(query(byTeam), parent.ID, localItem.ID, linkedItem.ID)
@@ -147,7 +168,7 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	filtered.NodeFilters = []panoramafixture.WorkloadTimelineNodeFilter{{ProjectID: localProject.ID, TypeID: "delivery", NodeIDs: []string{"build"}}}
 	assertRecords(query(filtered), localItem.ID, linkedItem.ID, unlinkedItem.ID)
 	for _, invalid := range []panoramafixture.WorkloadTimelineInput{
-		{Scope: "team", DateRange: base.DateRange}, {Scope: "personal", MemberIDs: base.MemberIDs, DateRange: base.DateRange},
+		{DateRange: base.DateRange}, {Scope: "personal", MemberIDs: base.MemberIDs, DateRange: base.DateRange},
 		{Scope: "team", MemberIDs: base.MemberIDs, IncludeDirectSubtasks: true, DateRange: base.DateRange},
 	} {
 		_, err = repo.Panorama.QuerySpaceWorkloadTimeline(ctx, viewFixtureSubject(t, viewer), home.ID, invalid)

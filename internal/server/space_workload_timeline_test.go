@@ -43,7 +43,7 @@ func TestSpaceWorkloadTimelineTransport(t *testing.T) {
 	data := &spaceWorkloadTimelineHTTPStore{page: panoramaquery.WorkloadTimelinePage{
 		CalendarRevision: 2,
 		DateRange:        panoramaquery.MetricDateRange{StartDate: "2026-11-30", EndDate: "2026-11-30"},
-		Days:             []panoramaquery.WorkCalendarDay{{Date: "2026-11-30", Working: true}},
+		Days:             []panoramaquery.WorkloadTimelineDay{{Date: "2026-11-30", Working: true, AvailableMinutes: 480}},
 		Members:          []panoramaquery.WorkloadTimelineMember{},
 		Items:            []panoramaquery.WorkloadTimelineItem{},
 		NextCursor:       "next-page",

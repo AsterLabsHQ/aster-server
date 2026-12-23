@@ -2,7 +2,9 @@ package panorama
 
 import (
 	"errors"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -132,4 +134,28 @@ func TestPanoramaMetricPersonalPlanAllocationOfLargeEstimate(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPanoramaAllocation(t, rows[0].allocatedMinutes, strconv.Itoa(estimate))
+}
+
+func TestPanoramaMemberDailyMinutesMatchTheWorkdays(t *testing.T) {
+	// Friday 2026-12-04 to Tuesday 2026-12-08.
+	start, end, _ := panoramaMetricAllocationDates("2026-12-04", "2026-12-08")
+	days := func(first, last string, minutes int) panoramaMetricScheduleDays {
+		from, until, _ := panoramaMetricAllocationDates(first, last)
+		return panoramaMetricScheduleDays{start: from, end: until, minutes: minutes}
+	}
+	daily, err := panoramaMemberDailyMinutes(t.Context(), defaultTenantWorkCalendar(), map[string][]panoramaMetricScheduleDays{
+		"over the weekend": {days("2026-12-04", "2026-12-08", 90)},
+		"only a weekend":   {days("2026-12-05", "2026-12-06", 60)},
+		"beyond the end":   {days("2026-12-07", "2026-12-16", 80), days("2026-12-08", "2026-12-08", 5)},
+		"nothing":          nil,
+	}, start, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]int{
+		"over the weekend": {30, 0, 0, 30, 30}, "only a weekend": {0, 30, 30, 0, 0}, "beyond the end": {0, 0, 0, 10, 15}, "nothing": {0, 0, 0, 0, 0},
+	}
+	if !maps.EqualFunc(daily, want, slices.Equal) {
+		t.Fatalf("daily minutes: %v, want %v", daily, want)
+	}
 }
