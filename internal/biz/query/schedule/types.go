@@ -63,7 +63,8 @@ type Endpoint struct {
 	ActivityID string `json:"activityId"`
 }
 
-// Dependency represents a local or cross-project schedule edge between two bars.
+// Dependency represents a local or cross-project schedule edge. Each end is a bar
+// of the page or one of its peer bars.
 type Dependency struct {
 	Predecessor    Endpoint `json:"predecessor"`
 	Target         Endpoint `json:"target"`
@@ -71,6 +72,10 @@ type Dependency struct {
 	Source         string   `json:"source"`
 	OffsetWorkdays *int     `json:"offsetWorkdays,omitempty"`
 	ScheduleLinked *bool    `json:"scheduleLinked,omitempty"`
+	// Violated tells that the dates of the two bars break the link.
+	Violated bool `json:"violated"`
+	// Critical tells that both bars are critical and the link leaves no slack.
+	Critical bool `json:"critical"`
 }
 
 // CriticalPath reports whether a displayed plan root's critical path is partial.
