@@ -16266,6 +16266,35 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records:group:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: groupRecords
+      tags:
+      - Records
+      summary: Count the work items of each group of a query
+      description: Gives a board its columns and a grouped table its group rows. To read the items of a group, send the
+        same query to queryRecords with the group's status, type, assignee or field value, and with an offset. More than
+        1000 groups return too_many_record_groups. When using a member session cookie, send its CSRF header.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordGroupInput'
+      responses:
+        '200':
+          description: Group sizes in display order, counted in one snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordGroupResult'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -42905,6 +42934,10 @@ components:
                 - displayCode
               - required:
                 - includeTotal
+              - required:
+                - offset
+              - required:
+                - positionOf
         recordIds:
           type: array
           items:
@@ -43021,6 +43054,21 @@ components:
           description: Also count every work item that matches this query. The count can take longer than the page, so
             request it separately when the first page must be fast.
           default: false
+        offset:
+          type: integer
+          description: Start at this position of the result, counted from 0, for a list that scrolls to any row. The
+            page has no nextCursor. Rows can shift between two requests when others change the project; a cursor has
+            no such gaps.
+          minimum: 0
+          maximum: 1000000
+        positionOf:
+          $ref: '#/components/schemas/WorkItemId'
+          description: Also return the position of this work item in the result. The page starts at offset, or at 0 without
+            one, and has no nextCursor.
+        unassigned:
+          type: boolean
+          description: Only work items without assignees.
+          const: true
       description: 'Formula predicates and formulaSort require a single effective type, which
 
         can come from the query or the selected saved view. When using a formula
@@ -43048,6 +43096,99 @@ components:
         - required:
           - formulaSort
           - fieldSorts
+        - required:
+          - cursor
+          - offset
+        - required:
+          - cursor
+          - positionOf
+        - required:
+          - assigneeId
+          - unassigned
+    RecordGroupInput:
+      type: object
+      required:
+      - groupBy
+      properties:
+        query:
+          allOf:
+          - $ref: '#/components/schemas/RecordQueryInput'
+          - not:
+              anyOf:
+              - required:
+                - cursor
+              - required:
+                - limit
+              - required:
+                - fieldIds
+              - required:
+                - includeTotal
+              - required:
+                - offset
+              - required:
+                - positionOf
+          description: The items to group. Omit to group every active item. The sort has no effect.
+        groupBy:
+          $ref: '#/components/schemas/RecordGroupBy'
+      additionalProperties: false
+    RecordGroupBy:
+      type: object
+      properties:
+        fieldId:
+          $ref: '#/components/schemas/Id'
+        property:
+          type: string
+          enum:
+          - status
+          - type
+          - assignee
+      description: A custom field or a built-in property. Custom fields need one effective work item type and a select,
+        multi_select, member, multi_member or boolean kind.
+      additionalProperties: false
+      oneOf:
+      - required:
+        - fieldId
+      - required:
+        - property
+    RecordGroupResult:
+      type: object
+      required:
+      - configRevision
+      - total
+      - unreadable
+      - groups
+      properties:
+        configRevision:
+          $ref: '#/components/schemas/Revision'
+        viewRevision:
+          $ref: '#/components/schemas/ProjectViewReadRevision'
+        total:
+          type: integer
+          description: The number of matching items. An item with several assignees or options counts once here and once
+            in each of its groups.
+          minimum: 0
+        unreadable:
+          type: integer
+          description: Matching items whose value of the field the caller cannot read. They are in no group.
+          minimum: 0
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordGroup'
+          description: Groups that have items, in the order of the statuses, types or options, or by member name. The
+            group without a value comes last.
+          maxItems: 1000
+    RecordGroup:
+      type: object
+      required:
+      - count
+      properties:
+        key:
+          type: string
+          description: The status, type, option or member ID, or true or false. Absent for items without a value.
+        count:
+          type: integer
+          minimum: 1
     CrossProjectRecordQueryInput:
       type: object
       required:
@@ -43394,6 +43535,11 @@ components:
           type: integer
           description: Present when includeTotal is true. The number of matching work items visible to the caller across
             all pages, counted in the same snapshot as items.
+          minimum: 0
+        position:
+          type: integer
+          description: Where the item named by positionOf stands in the whole result, counted from 0 in the same snapshot
+            as items. Absent when the item does not match the query or the caller cannot see it.
           minimum: 0
     WorkItemSnapshot:
       allOf:

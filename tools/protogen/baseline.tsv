@@ -309,6 +309,7 @@ POST	/open/v1/projects/{projectId}/plan-baselines:batch-create	batchCreateRecord
 POST	/open/v1/projects/{projectId}/records	createRecord	workitem	true	true	14	[["work_items:read" "work_items:write"]]	624f6fa57827d6b3cda5b03b3b566a061d9f268d1d4f0e941e9e356d86b144f6
 GET	/open/v1/projects/{projectId}/records	listRecords	workitem	true	true	14	[["work_items:read"]]	fd6a6cca34ab8ee37a32ac295bf44a6443b9c915676b86c25626c6bd55f79924
 POST	/open/v1/projects/{projectId}/records:query	queryRecords	workitem	true	true	14	[["work_items:read"]]	f9ed300cf4b1d7629b23881e38e172f7fd3a069fc2d25597314054a33b4a89ac
+POST	/open/v1/projects/{projectId}/records:group	groupRecords	workitem	true	false	6	[]	9618da869dc8ff8d717a0745c8d4ccfaecb271e8611c4d562a0a079e5fec6069
 POST	/open/v1/projects/{projectId}/views/{viewId}/records:query-tree	queryProjectViewTree	insights	true	true	14	[["work_items:read"]]	b113140011cbef7c7a3373c061b77794644c673e4bc258f6d398e2e7dd9929db
 POST	/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule	queryProjectViewSchedule	insights	true	true	14	[["work_items:read"]]	019df0d58300a9c2b92bcfc532a9d6b2acdcbbc72e4ee1f14368f84511f4af49
 POST	/open/v1/records:query	queryRecordsAcrossProjects	workitem	true	true	14	[["work_items:read"]]	c24ea522abc57969a87b693f8b3b64a0f522ab3f073db941990422b63833ee25

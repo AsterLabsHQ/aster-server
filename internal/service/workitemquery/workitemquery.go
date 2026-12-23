@@ -19,6 +19,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	workitempb "github.com/AsterLabsHQ/aster-proto/business/workitem/v1"
 	sharedworkitempb "github.com/AsterLabsHQ/aster-proto/common/workitem/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
@@ -92,6 +93,17 @@ func (h *Handler) QueryRecordsRoute() Route {
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
 		Handler: h.queryRecords,
+	}
+}
+
+// GroupRecordsRoute returns the POST /open/v1/projects/{projectId}/records:group route.
+func (h *Handler) GroupRecordsRoute() Route {
+	return Route{
+		Entry: routeauth.HTTPEntry{
+			Binding:     routeauth.HTTP(workitempb.OperationBusinessRecordsAPIGroupRecords),
+			Credentials: authz.MemberCredentials,
+		},
+		Handler: h.groupRecords,
 	}
 }
 
@@ -189,6 +201,54 @@ func (h *Handler) respondRecordQuery(ctx kratoshttp.Context, caller workitemquer
 		result.Items = []workitemquery.RecordQueryItem{}
 	}
 	return ctx.JSON(http.StatusOK, result)
+}
+
+func (h *Handler) groupRecords(ctx kratoshttp.Context, caller workitemquery.Caller, requestID string) error {
+	var input workitemquery.RecordGroupInput
+	if !h.readJSON(ctx, validateRecordGroupJSON, &input) {
+		return nil
+	}
+	projectID := ctx.Vars().Get("projectId")
+	if !validIdentifier(projectID) {
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier", nil)
+	}
+	if h.reader == nil {
+		return h.handleError(ctx, requestID, errors.New("workitem query service not configured"))
+	}
+	result, err := h.reader.GroupRecords(ctx, caller, projectID, input)
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	if result.Groups == nil {
+		result.Groups = []workitemquery.RecordGroup{}
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+func validateRecordGroupJSON(raw []byte) error {
+	if err := validateObjectProperties(raw, "query", "groupBy"); err != nil {
+		return err
+	}
+	var fields, groupBy map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	if query := fields["query"]; query != nil {
+		if err := validateObjectProperties(query, "typeIds", "statusIds", "search", "assigneeId", "unassigned", "businessLineId", "businessLineFilter",
+			"hasNewWorkflowVersion", "displayCode", "viewId", "filter", "sort", "formulaSort", "fieldSorts"); err != nil {
+			return err
+		}
+		if err := ValidateRecordQueryJSON(query); err != nil {
+			return err
+		}
+	}
+	if err := validateObjectProperties(fields["groupBy"], "fieldId", "property"); err != nil {
+		return errors.New("groupBy requires fieldId or property")
+	}
+	if err := json.Unmarshal(fields["groupBy"], &groupBy); err != nil || len(groupBy) != 1 {
+		return errors.New("groupBy requires fieldId or property")
+	}
+	return nil
 }
 
 func (h *Handler) queryRecordsAcrossProjects(ctx kratoshttp.Context, caller workitemquery.Caller, requestID string) error {
@@ -429,6 +489,12 @@ func ValidateRecordQueryJSON(raw []byte) error {
 	if orders > 1 {
 		return errors.New("choose one of sort, formulaSort and fieldSorts")
 	}
+	if fields["cursor"] != nil && (fields["offset"] != nil || fields["positionOf"] != nil) {
+		return errors.New("a cursor cannot be combined with offset or positionOf")
+	}
+	if fields["assigneeId"] != nil && fields["unassigned"] != nil {
+		return errors.New("choose one of assigneeId and unassigned")
+	}
 	for key, value := range fields {
 		switch key {
 		case "typeIds", "statusIds", "search", "assigneeId", "viewId", "fieldIds", "sort", "cursor":
@@ -443,6 +509,20 @@ func ValidateRecordQueryJSON(raw []byte) error {
 		case "includeTotal":
 			if string(value) != "true" && string(value) != "false" {
 				return errors.New("includeTotal must be a boolean")
+			}
+		case "offset":
+			var offset int
+			if json.Unmarshal(value, &offset) != nil || string(value) == "null" || offset < 0 || offset > 1_000_000 {
+				return errors.New("offset must be between 0 and 1000000")
+			}
+		case "positionOf":
+			var id string
+			if json.Unmarshal(value, &id) != nil || !validIdentifier(id) {
+				return errors.New("invalid work item identifier")
+			}
+		case "unassigned":
+			if string(value) != "true" {
+				return errors.New("unassigned accepts only true")
 			}
 		case "displayCode":
 			var code string
@@ -1008,7 +1088,7 @@ func validateRecordExportJSON(raw []byte) error {
 			return nil
 		case "query":
 			query = true
-			if err := validateObjectProperties(value, "typeIds", "statusIds", "search", "assigneeId", "businessLineId", "businessLineFilter", "viewId", "filter", "sort", "formulaSort", "fieldSorts"); err != nil {
+			if err := validateObjectProperties(value, "typeIds", "statusIds", "search", "assigneeId", "unassigned", "businessLineId", "businessLineFilter", "viewId", "filter", "sort", "formulaSort", "fieldSorts"); err != nil {
 				return err
 			}
 			return ValidateRecordQueryJSON(value)

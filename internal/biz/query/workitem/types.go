@@ -102,6 +102,36 @@ type (
 	WorkItemRevision        = viewsquery.WorkItemRevision
 )
 
+// Windowed reports whether the query reads rows by their position.
+func (input RecordQueryInput) Windowed() bool { return input.Offset != nil || input.PositionOf != "" }
+
+// RecordGroupBy names the field or the built-in property that forms the groups.
+type RecordGroupBy struct {
+	FieldID  string `json:"fieldId,omitempty"`
+	Property string `json:"property,omitempty"`
+}
+
+// RecordGroupInput groups the records of a query.
+type RecordGroupInput struct {
+	Query   *RecordQueryInput `json:"query,omitempty"`
+	GroupBy RecordGroupBy     `json:"groupBy"`
+}
+
+// RecordGroup is the size of one group. The key is absent for records without a value.
+type RecordGroup struct {
+	Key   *string `json:"key,omitempty"`
+	Count int64   `json:"count"`
+}
+
+// RecordGroupResult lists the groups in display order. Unreadable records are in no group.
+type RecordGroupResult struct {
+	ConfigRevision int64                   `json:"configRevision"`
+	ViewRevision   ProjectViewReadRevision `json:"viewRevision,omitempty"`
+	Total          int64                   `json:"total"`
+	Unreadable     int64                   `json:"unreadable"`
+	Groups         []RecordGroup           `json:"groups"`
+}
+
 // RecordQueryInput specifies filters, saved view, sorting, field projection, and pagination
 // for single-project work-item list/query operations.
 type RecordQueryInput struct {
@@ -120,6 +150,9 @@ type RecordQueryInput struct {
 	FormulaSort           *RecordFormulaSort  `json:"formulaSort,omitempty"`
 	FieldSorts            []RecordFieldSort   `json:"fieldSorts,omitempty"`
 	IncludeTotal          bool                `json:"includeTotal,omitempty"`
+	Offset                *int                `json:"offset,omitempty"`
+	PositionOf            string              `json:"positionOf,omitempty"`
+	Unassigned            bool                `json:"unassigned,omitempty"`
 	Limit                 int                 `json:"limit,omitempty"`
 	Cursor                string              `json:"cursor,omitempty"`
 }
@@ -158,6 +191,7 @@ type RecordQueryPage struct {
 	ConfigRevision int64                   `json:"configRevision"`
 	ViewRevision   ProjectViewReadRevision `json:"viewRevision,omitempty"`
 	Total          *int64                  `json:"total,omitempty"`
+	Position       *int64                  `json:"position,omitempty"`
 }
 
 // PortableFilter represents a cross-project field-key filter tree.

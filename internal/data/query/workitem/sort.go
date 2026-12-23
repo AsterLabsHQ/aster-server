@@ -166,7 +166,7 @@ func scanSortedRecords(rows *sql.Rows, keys int) ([]recordSortRow, error) {
 const (
 	// A field that is missing here can never supply a value.
 	sqlSortKeysCTE = `sort_keys AS MATERIALIZED (
-		SELECT el.position AS idx, el.item->>'kind' AS kind, el.item->>'fieldId' AS field_id,
+		SELECT el.position AS idx, el.item->>'kind' AS kind, el.item->>'fieldId' AS field_id, el.item->>'typeId' AS type_id,
 			COALESCE((el.item->>'descending')::boolean, false) AS descending, (el.item->>'weight')::int AS weight,
 			(el.item->>'afterNumber')::numeric AS after_number, (el.item->>'afterText') COLLATE "C" AS after_text,
 			(el.item->>'fieldId' IS NULL OR sort_field.id IS NOT NULL) AS known,
@@ -186,6 +186,36 @@ const (
 			SELECT used.flow_config_revision, used.type_id, used.flow_key FROM records used WHERE (used.tenant_id, used.project_id) = ($1, $2))
 		GROUP BY flow.config_revision, flow.type_id, flow.flow_key, state.item->>'id'
 	)`
+
+	sqlSortStatusJoin = `
+		LEFT JOIN status_ranks ON (status_ranks.config_revision, status_ranks.type_id, status_ranks.flow_key, status_ranks.status_id)
+			= (r.flow_config_revision, r.type_id, r.flow_key, r.status)`
+
+	// A record is a member of one group for each of its values.
+	sqlGroupMembers = ` LEFT JOIN LATERAL (
+			SELECT r.status AS key, status_ranks.rank WHERE sort_key.kind = 'record.status'
+			UNION ALL SELECT r.type_id, NULL::bigint WHERE sort_key.kind = 'record.type'
+			UNION ALL SELECT assigned.member_id, NULL::bigint FROM record_assignees assigned WHERE sort_key.kind = 'record.assignee'
+				AND (assigned.tenant_id, assigned.project_id, assigned.record_id) = (r.tenant_id, r.project_id, r.id)
+			UNION ALL SELECT NULLIF(r.attributes->>sort_key.field_id, ''), NULL::bigint WHERE
+				(sort_key.kind IN ('select', 'member') AND jsonb_typeof(r.attributes->sort_key.field_id) = 'string')
+				OR (sort_key.kind = 'boolean' AND jsonb_typeof(r.attributes->sort_key.field_id) = 'boolean')
+			UNION ALL SELECT DISTINCT item.value, NULL::bigint FROM jsonb_array_elements_text(
+				CASE WHEN jsonb_typeof(r.attributes->sort_key.field_id) = 'array' THEN r.attributes->sort_key.field_id ELSE '[]'::jsonb END) AS item(value)
+				WHERE sort_key.kind IN ('multi_select', 'multi_member')
+		) member ON sort_key.known AND (`
+
+	sqlGroupSelect = `
+		SELECT (SELECT count(DISTINCT id) FROM grouped), counted.readable, counted.key, counted.size
+		FROM counted CROSS JOIN sort_keys sort_key
+		LEFT JOIN field_options choice ON sort_key.kind IN ('select', 'multi_select')
+			AND (choice.tenant_id, choice.project_id, choice.type_id, choice.field_id, choice.id) = ($1, $2, sort_key.type_id, sort_key.field_id, counted.key)
+		LEFT JOIN entity_types kind ON sort_key.kind = 'record.type' AND (kind.tenant_id, kind.project_id, kind.id) = ($1, $2, counted.key)
+		LEFT JOIN tenant_members member ON sort_key.kind IN ('record.assignee', 'member', 'multi_member') AND (member.tenant_id, member.id) = ($1, counted.key)
+		LEFT JOIN users account ON account.id = member.user_id
+		ORDER BY counted.key IS NULL, COALESCE(counted.rank, choice.position, kind.position),
+			lower(COALESCE(member.name, account.nickname, account.name)) COLLATE "C", counted.key COLLATE "C"
+		LIMIT $14`
 
 	// Text compares by its first 128 lowercase characters, which also bounds the cursor.
 	sqlSortValueJoin = ` LEFT JOIN LATERAL (
@@ -252,9 +282,14 @@ const (
 // recordSortRange selects the ordered identifiers to read. A nil ids means all
 // matching records.
 type recordSortRange struct {
-	ids   []string
-	after recordQueryPosition
-	limit int
+	ids    []string
+	after  recordQueryPosition
+	offset int
+	limit  int
+	// locate asks for the position of one record instead of a page.
+	locate string
+	// groups counts the records of each value of the only sort key instead.
+	groups bool
 }
 
 func (plan projectRecordQuery) encodeSortKeys(after recordQueryPosition) ([]byte, error) {
@@ -282,8 +317,8 @@ func (plan projectRecordQuery) encodeSortKeys(after recordQueryPosition) ([]byte
 	return json.Marshal(items)
 }
 
-// queryMatches counts all matching records, or selects them in the order of
-// the sort keys when a range is given.
+// queryMatches counts all matching records, or answers the given range in the
+// order of the sort keys.
 func (plan projectRecordQuery) queryMatches(ctx context.Context, sorted *recordSortRange) (*sql.Rows, error) {
 	specJSON, err := json.Marshal(plan.spec)
 	if err != nil {
@@ -338,17 +373,36 @@ func (plan projectRecordQuery) queryMatches(ctx context.Context, sorted *recordS
 	if hasCursor {
 		afterID, afterCreatedAt = sorted.after.ID, *sorted.after.At
 	}
+	selected := matched + ` AND (NOT $12::boolean OR r.id = ANY($13::uuid[]))`
+	if sorted.groups {
+		stmt := nodes + `, ` + sqlSortKeysCTE + `, grouped AS MATERIALIZED (
+			SELECT r.id, COALESCE(sort_key.known AND (` + sortRead + `), false) AS readable, member.key, member.rank
+			FROM records r CROSS JOIN sort_keys sort_key` + sqlSortStatusJoin + sqlGroupMembers + sortRead + `)` + selected + `
+		), counted AS (
+			SELECT readable, key, count(*) AS size, min(rank) AS rank FROM grouped GROUP BY readable, key
+		)` + sqlGroupSelect
+		return plan.access.tx.QueryContext(ctx, stmt,
+			tenantID, projectID, memberID, admin, string(specJSON), typeIDs, statusIDs, string(filterJSON), hasFilter, plan.hasFlatAnd,
+			string(keysJSON), sorted.ids != nil, sliceOrEmpty(sorted.ids), sorted.limit)
+	}
+	if sorted.locate != "" {
+		stmt := nodes + `, ` + sqlSortKeysCTE + `
+			SELECT found.position FROM (
+				SELECT r.id, row_number() OVER (` + sqlSortOrder + `) - 1 AS position FROM records r` + sqlSortStatusJoin +
+			sqlSortValuesSelect + sqlSortValueJoin + sortRead + sqlSortValuesClose + selected + `
+			) found WHERE found.id = $14::uuid`
+		return plan.access.tx.QueryContext(ctx, stmt,
+			tenantID, projectID, memberID, admin, string(specJSON), typeIDs, statusIDs, string(filterJSON), hasFilter, plan.hasFlatAnd,
+			string(keysJSON), sorted.ids != nil, sliceOrEmpty(sorted.ids), sorted.locate)
+	}
 	stmt := nodes + `, ` + sqlSortKeysCTE + `
 		SELECT r.id, r.created_at, keys.number1::text, COALESCE(keys.up1, keys.down1),
 			keys.number2::text, COALESCE(keys.up2, keys.down2), keys.number3::text, COALESCE(keys.up3, keys.down3)
-		FROM records r
-		LEFT JOIN status_ranks ON (status_ranks.config_revision, status_ranks.type_id, status_ranks.flow_key, status_ranks.status_id)
-			= (r.flow_config_revision, r.type_id, r.flow_key, r.status)` +
-		sqlSortValuesSelect + sqlSortValueJoin + sortRead + sqlSortValuesClose + matched + `
-		AND (NOT $12::boolean OR r.id = ANY($13::uuid[]))
+		FROM records r` + sqlSortStatusJoin +
+		sqlSortValuesSelect + sqlSortValueJoin + sortRead + sqlSortValuesClose + selected + `
 		AND (NOT $14::boolean OR keys.following > 0 OR (keys.following = 0 AND (r.created_at, r.id) < ($15::timestamptz, $16::uuid)))` +
-		sqlSortOrder + ` LIMIT $17`
+		sqlSortOrder + ` LIMIT $17 OFFSET $18`
 	return plan.access.tx.QueryContext(ctx, stmt,
 		tenantID, projectID, memberID, admin, string(specJSON), typeIDs, statusIDs, string(filterJSON), hasFilter, plan.hasFlatAnd,
-		string(keysJSON), sorted.ids != nil, sliceOrEmpty(sorted.ids), hasCursor, afterCreatedAt, afterID, sorted.limit)
+		string(keysJSON), sorted.ids != nil, sliceOrEmpty(sorted.ids), hasCursor, afterCreatedAt, afterID, sorted.limit, sorted.offset)
 }

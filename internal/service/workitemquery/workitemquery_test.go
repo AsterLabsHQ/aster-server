@@ -18,6 +18,7 @@ import (
 
 type fakeReader struct {
 	queryFn  func(context.Context, workitemquery.Caller, string, workitemquery.RecordQueryInput) (workitemquery.RecordQueryPage, error)
+	groupFn  func(context.Context, workitemquery.Caller, string, workitemquery.RecordGroupInput) (workitemquery.RecordGroupResult, error)
 	crossFn  func(context.Context, workitemquery.Caller, workitemquery.CrossProjectRecordQueryInput) (workitemquery.CrossProjectRecordQueryPage, error)
 	exportFn func(context.Context, workitemquery.Caller, string, workitemquery.RecordExportInput) (workitemquery.RecordExportResult, error)
 }
@@ -27,6 +28,13 @@ func (f fakeReader) QueryRecords(ctx context.Context, caller workitemquery.Calle
 		return workitemquery.RecordQueryPage{}, nil
 	}
 	return f.queryFn(ctx, caller, projectID, input)
+}
+
+func (f fakeReader) GroupRecords(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordGroupInput) (workitemquery.RecordGroupResult, error) {
+	if f.groupFn == nil {
+		return workitemquery.RecordGroupResult{}, nil
+	}
+	return f.groupFn(ctx, caller, projectID, input)
 }
 
 func (f fakeReader) QueryRecordsAcrossProjects(ctx context.Context, caller workitemquery.Caller, input workitemquery.CrossProjectRecordQueryInput) (workitemquery.CrossProjectRecordQueryPage, error) {
@@ -56,6 +64,7 @@ func newTestServer(t *testing.T, reader workitemquery.Reader, opts ...workitemqu
 	for _, route := range []workitemqueryapi.Route{
 		handler.ListRecordsRoute(),
 		handler.QueryRecordsRoute(),
+		handler.GroupRecordsRoute(),
 		handler.QueryRecordsAcrossProjectsRoute(),
 		handler.ExportRecordsRoute(),
 	} {
@@ -229,6 +238,60 @@ func TestValidateRecordQueryJSONFieldSorts(t *testing.T) {
 	} {
 		if err := workitemqueryapi.ValidateRecordQueryJSON([]byte(raw)); (err == nil) != valid {
 			t.Errorf("%s returned %v", raw, err)
+		}
+	}
+}
+
+func TestValidateRecordQueryJSONWindows(t *testing.T) {
+	for raw, valid := range map[string]bool{
+		`{"offset":0}`: true, `{"offset":1000000,"limit":100,"unassigned":true}`: true, `{"positionOf":"item"}`: true, `{"offset":5,"positionOf":"item"}`: true,
+		`{"offset":-1}`: false, `{"offset":1000001}`: false, `{"offset":null}`: false, `{"offset":"1"}`: false, `{"offset":1.5}`: false,
+		`{"positionOf":""}`: false, `{"positionOf":null}`: false, `{"unassigned":false}`: false, `{"unassigned":null}`: false,
+		`{"cursor":"x","offset":0}`: false, `{"cursor":"x","positionOf":"item"}`: false, `{"assigneeId":"chen","unassigned":true}`: false,
+	} {
+		if err := workitemqueryapi.ValidateRecordQueryJSON([]byte(raw)); (err == nil) != valid {
+			t.Errorf("%s returned %v", raw, err)
+		}
+	}
+}
+
+func TestGroupRecordsRoute(t *testing.T) {
+	var last workitemquery.RecordGroupInput
+	calls := 0
+	key := "open"
+	srv := newTestServer(t, fakeReader{groupFn: func(_ context.Context, _ workitemquery.Caller, projectID string, input workitemquery.RecordGroupInput) (workitemquery.RecordGroupResult, error) {
+		calls++
+		last = input
+		if projectID == "empty" {
+			return workitemquery.RecordGroupResult{ConfigRevision: 1}, nil
+		}
+		return workitemquery.RecordGroupResult{ConfigRevision: 2, Total: 3, Groups: []workitemquery.RecordGroup{{Key: &key, Count: 2}, {Count: 1}}}, nil
+	}})
+	post := func(project, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project+"/records:group", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		srv.ServeHTTP(response, request)
+		return response
+	}
+	response := post("proj-1", `{"query":{"typeIds":["bug"],"unassigned":true},"groupBy":{"property":"status"}}`)
+	if want := `{"configRevision":2,"total":3,"unreadable":0,"groups":[{"key":"open","count":2},{"count":1}]}`; response.Code != http.StatusOK ||
+		strings.TrimSpace(response.Body.String()) != want || last.GroupBy.Property != "status" || last.Query == nil || !last.Query.Unassigned {
+		t.Fatalf("group returned %d %s for %+v", response.Code, response.Body, last)
+	}
+	if response = post("empty", `{"groupBy":{"fieldId":"priority"}}`); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"groups":[]`) {
+		t.Fatalf("empty groups returned %d %s", response.Code, response.Body)
+	}
+	calls = 0
+	for _, body := range []string{
+		`{}`, `[]`, `{"groupBy":null}`, `{"groupBy":{}}`, `{"groupBy":{"property":"status","fieldId":"priority"}}`, `{"groupBy":{"name":"status"}}`,
+		`{"groupBy":{"property":"status"},"query":null}`, `{"groupBy":{"property":"status"},"extra":1}`,
+		`{"groupBy":{"property":"status"},"query":{"cursor":"x"}}`, `{"groupBy":{"property":"status"},"query":{"limit":5}}`,
+		`{"groupBy":{"property":"status"},"query":{"offset":0}}`, `{"groupBy":{"property":"status"},"query":{"positionOf":"item"}}`,
+		`{"groupBy":{"property":"status"},"query":{"includeTotal":true}}`, `{"groupBy":{"property":"status"},"query":{"fieldIds":[]}}`,
+	} {
+		if response := post("proj-1", body); response.Code != http.StatusBadRequest || calls != 0 {
+			t.Errorf("%s returned %d after %d calls", body, response.Code, calls)
 		}
 	}
 }

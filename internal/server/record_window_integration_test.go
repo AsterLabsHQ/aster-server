@@ -1,0 +1,235 @@
+package server_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	api "github.com/AsterLabsHQ/aster-server/internal/server"
+	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/projectfixture"
+)
+
+func TestRecordWindowsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "窗口与分组")
+	must(t, err)
+	draft := projectfixture.SampleDefinition()
+	draft.Revision = 1
+	draft.Types[1].Visibility = "participants"
+	options := []configmodel.Option{{ID: "web", Label: "网页"}, {ID: "api", Label: "接口"}}
+	for _, field := range []configmodel.ProjectField{
+		{ID: "owner", Key: "owner", Name: "负责人", Kind: "member"},
+		{ID: "squad", Key: "squad", Name: "小组", Kind: "multi_member"},
+		{ID: "areas", Key: "areas", Name: "模块", Kind: "multi_select", Options: options},
+		{ID: "ready", Key: "ready", Name: "就绪", Kind: "boolean"},
+		{ID: "score", Key: "score", Name: "估分", Kind: "number"},
+		{ID: "level", Key: "level", Name: "受限等级", Kind: "select", Options: options},
+		{ID: "doubled", Key: "doubled", Name: "公式估分", Kind: "formula",
+			Formula: &configmodel.FormulaDefinition{ResultKind: "number", Expression: configmodel.FormulaExpression{Op: "field", FieldID: "score"}}},
+	} {
+		draft.Fields = append(draft.Fields, field)
+		binding := configmodel.ProjectFieldBinding{FieldID: field.ID}
+		if field.ID == "level" {
+			binding.ReadRoleIDs = []string{"qa"}
+		}
+		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, binding)
+	}
+	release := publishViewFixtureTemplate(t, world, admin, space.ID, draft)
+	project, err := createViewFixtureProjectFromTemplate(ctx, world, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "窗口与分组", SpaceID: space.ID}, release)
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
+	must(t, err)
+	names, ids := make(map[string]string), make(map[string]string)
+	create := func(kind, name string, values map[string]any) {
+		t.Helper()
+		input := workitemmodel.CreateWorkItemInput{TypeID: kind, Title: name, Values: make(map[string]json.RawMessage)}
+		for id, value := range values {
+			raw, err := json.Marshal(value)
+			must(t, err)
+			input.Values[id] = raw
+		}
+		record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, input, "")
+		must(t, err)
+		names[record.ID], ids[name] = name, record.ID
+	}
+	create("bug", "a", map[string]any{"priority": "urgent", "owner": editor.MemberID, "squad": []string{editor.MemberID, admin.MemberID},
+		"areas": []string{"api", "web"}, "ready": true, "score": 1, "level": "web"})
+	create("bug", "b", map[string]any{"priority": "normal", "owner": admin.MemberID, "areas": []string{"api"}, "ready": false, "score": 2})
+	create("bug", "c", map[string]any{"priority": "normal", "score": 3})
+	create("bug", "d", map[string]any{"priority": "normal", "ready": true, "score": 4})
+	create("bug", "e", map[string]any{"priority": "urgent"})
+	create("requirement", "f", nil)
+	_, err = db.ExecContext(ctx, `UPDATE records SET status='closed' WHERE (tenant_id,project_id)=($1,$2) AND id = ANY($3::uuid[])`,
+		admin.TenantID, project.ID, []string{ids["a"], ids["b"]})
+	must(t, err)
+	_, err = db.ExecContext(ctx, `DELETE FROM record_assignees WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO record_assignees (tenant_id,project_id,record_id,member_id)
+		VALUES ($1,$2,$3,$5),($1,$2,$3,$6),($1,$2,$4,$5)`, admin.TenantID, project.ID, ids["a"], ids["b"], admin.MemberID, editor.MemberID)
+	must(t, err)
+
+	bugs := []string{"bug"}
+	query := func(actor testworld.Actor, input workitemquery.RecordQueryInput) (string, workitemquery.RecordQueryPage) {
+		t.Helper()
+		page, err := world.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, input)
+		must(t, err)
+		var order strings.Builder
+		for _, item := range page.Items {
+			order.WriteString(names[item.ID])
+		}
+		return order.String(), page
+	}
+	positive := &viewsmodel.RecordQueryFilter{FieldID: "doubled", Operator: "gte", Value: json.RawMessage("2")}
+	for name, test := range map[string]struct {
+		actor testworld.Actor
+		input workitemquery.RecordQueryInput
+		want  string
+	}{
+		"default":        {admin, workitemquery.RecordQueryInput{}, "fedcba"},
+		"hidden items":   {editor, workitemquery.RecordQueryInput{}, "edcba"},
+		"oldest first":   {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryCreatedAsc}, "abcde"},
+		"titles":         {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryTitleDesc}, "edcba"},
+		"field sort":     {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, FieldSorts: []workitemquery.RecordFieldSort{{FieldID: "score", Direction: "desc"}}}, "dcbae"},
+		"formula filter": {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive}, "dcb"},
+		"formula sort":   {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive, FormulaSort: &workitemquery.RecordFormulaSort{FieldID: "doubled", Direction: "asc"}}, "bcd"},
+		"unassigned":     {editor, workitemquery.RecordQueryInput{Unassigned: true}, "edc"},
+		"no match":       {editor, workitemquery.RecordQueryInput{Search: "zzz"}, ""},
+	} {
+		if got, _ := query(test.actor, test.input); got != test.want {
+			t.Errorf("%s: the cursor page is %q, want %q", name, got, test.want)
+		}
+		for offset := 0; offset <= len(test.want)+1; offset++ {
+			input := test.input
+			input.Offset, input.Limit, input.IncludeTotal = &offset, 2, true
+			want := test.want[min(offset, len(test.want)):min(offset+2, len(test.want))]
+			got, page := query(test.actor, input)
+			if got != want || page.NextCursor != "" || page.Total == nil || *page.Total != int64(len(test.want)) || page.Position != nil {
+				t.Errorf("%s: rows from %d are %q of %+v, want %q", name, offset, got, page, want)
+			}
+		}
+		for title, id := range ids {
+			input := test.input
+			input.PositionOf, input.Limit = id, 1
+			_, page := query(test.actor, input)
+			at := strings.Index(test.want, title)
+			if (at < 0) != (page.Position == nil) || (at >= 0 && *page.Position != int64(at)) {
+				t.Errorf("%s: the position of %s is %v, want %d", name, title, page.Position, at)
+			}
+		}
+	}
+
+	group := func(actor testworld.Actor, input workitemquery.RecordGroupInput) (string, error) {
+		result, err := world.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, input)
+		if err != nil {
+			return "", err
+		}
+		summary := fmt.Sprintf("%d/%d", result.Total, result.Unreadable)
+		for _, group := range result.Groups {
+			key := "-"
+			if group.Key != nil {
+				key = *group.Key
+			}
+			summary += fmt.Sprintf(" %s=%d", key, group.Count)
+		}
+		return summary, nil
+	}
+	field := func(id string) workitemquery.RecordGroupInput {
+		return workitemquery.RecordGroupInput{Query: &workitemquery.RecordQueryInput{TypeIDs: bugs}, GroupBy: workitemquery.RecordGroupBy{FieldID: id}}
+	}
+	property := func(name string, query *workitemquery.RecordQueryInput) workitemquery.RecordGroupInput {
+		return workitemquery.RecordGroupInput{Query: query, GroupBy: workitemquery.RecordGroupBy{Property: name}}
+	}
+	for name, test := range map[string]struct {
+		actor testworld.Actor
+		input workitemquery.RecordGroupInput
+		want  string
+	}{
+		"status":          {editor, property("status", nil), "5/0 open=3 closed=2"},
+		"type":            {admin, property("type", nil), "6/0 bug=5 requirement=1"},
+		"visible types":   {editor, property("type", nil), "5/0 bug=5"},
+		"select":          {editor, field("priority"), "5/0 urgent=2 normal=3"},
+		"multi select":    {editor, field("areas"), "5/0 web=1 api=2 -=3"},
+		"boolean":         {editor, field("ready"), "5/0 false=1 true=2 -=2"},
+		"restricted":      {editor, field("level"), "5/5"},
+		"readable":        {admin, field("level"), "5/0 web=1 -=4"},
+		"filtered":        {editor, property("status", &workitemquery.RecordQueryInput{StatusIDs: []string{"closed"}}), "2/0 closed=2"},
+		"formula filter":  {editor, property("status", &workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive}), "3/0 open=2 closed=1"},
+		"nothing matches": {editor, property("status", &workitemquery.RecordQueryInput{Search: "zzz"}), "0/0"},
+	} {
+		if got, err := group(test.actor, test.input); err != nil || got != test.want {
+			t.Errorf("%s: groups are %q (%v), want %q", name, got, err, test.want)
+		}
+	}
+	// Members are ordered by name, so only the sizes are fixed here.
+	for name, input := range map[string]workitemquery.RecordGroupInput{
+		"5/0 2 1 3": property("assignee", &workitemquery.RecordQueryInput{TypeIDs: bugs}), "5/0 1 1 3": field("owner"), "5/0 1 1 4": field("squad"),
+	} {
+		got, err := group(editor, input)
+		must(t, err)
+		parts := strings.Fields(got)
+		sizes := parts[0]
+		for _, part := range parts[1:] {
+			sizes += " " + part[strings.LastIndex(part, "=")+1:]
+		}
+		if sizes != name && sizes != "5/0 1 2 3" {
+			t.Errorf("member groups are %q, want sizes %q", got, name)
+		}
+	}
+	for name, test := range map[string]struct {
+		input workitemquery.RecordGroupInput
+		code  string
+	}{
+		"no type":    {workitemquery.RecordGroupInput{GroupBy: workitemquery.RecordGroupBy{FieldID: "priority"}}, "record_group_requires_type"},
+		"text":       {field("evidence"), "invalid_record_group"},
+		"formula":    {field("doubled"), "invalid_record_group"},
+		"unknown":    {field("missing"), "invalid_record_group"},
+		"property":   {property("title", nil), "invalid_record_group"},
+		"paged":      {property("status", &workitemquery.RecordQueryInput{PositionOf: ids["a"]}), "invalid_record_query"},
+		"two groups": {workitemquery.RecordGroupInput{GroupBy: workitemquery.RecordGroupBy{FieldID: "priority", Property: "status"}}, "invalid_record_group"},
+	} {
+		t.Log(name)
+		_, err := group(editor, test.input)
+		requireDomainError(t, err, http.StatusBadRequest, test.code)
+	}
+	stranger := testworld.Actor{TenantID: admin.TenantID, MemberID: "lin"}
+	_, err = group(stranger, property("status", nil))
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+
+	offset := 0
+	for name, input := range map[string]workitemquery.RecordQueryInput{
+		"cursor and offset": {Cursor: "x", Offset: &offset}, "cursor and position": {Cursor: "x", PositionOf: ids["a"]},
+		"malformed item": {PositionOf: "a"}, "two assignee conditions": {AssigneeID: editor.MemberID, Unassigned: true},
+	} {
+		t.Log(name)
+		_, err := world.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, input)
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_record_query")
+	}
+
+	handler := memberTestHandler(t, world, editor, api.Config{WorkItemQuery: world.WorkItemQuery})
+	for path, bodies := range map[string][2]string{
+		"group": {`{"query":{"typeIds":["bug"]},"groupBy":{"property":"status"}}`, `"total":5,"unreadable":0,"groups":[{"key":"open","count":3},{"key":"closed","count":2}]`},
+		"query": {`{"offset":4,"positionOf":"` + ids["b"] + `","includeTotal":true}`, `"total":5,"position":3`},
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project.ID+"/records:"+path, strings.NewReader(bodies[0]))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), bodies[1]) {
+			t.Errorf("%s returned HTTP %d %s", path, response.Code, response.Body)
+		}
+	}
+}

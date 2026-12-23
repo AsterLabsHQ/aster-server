@@ -46,7 +46,11 @@ func (s *Service) QueryRecords(ctx context.Context, caller workitemquery.Caller,
 		if err != nil {
 			return err
 		}
-		page, err = plan.page(ctx, input, scope, configRevision)
+		if input.Windowed() {
+			page, err = plan.windowPage(ctx, input, configRevision)
+		} else {
+			page, err = plan.page(ctx, input, scope, configRevision)
+		}
 		if err != nil {
 			return err
 		}
@@ -115,6 +119,15 @@ func normalizeRecordQuery(input *workitemquery.RecordQueryInput) error {
 		if _, _, ok := parseRecordDisplayCode(input.DisplayCode); !ok {
 			return errs.Invalid("invalid_record_query", "展示编号须为大写前缀加正整数，例如 REQ-1042")
 		}
+	}
+	if (input.Offset != nil && (*input.Offset < 0 || *input.Offset > maxRecordQueryOffset)) || (input.Windowed() && input.Cursor != "") {
+		return errs.Invalid("invalid_record_query", "起始位置须为 0 至 1000000，并且不能与分页标识同时使用")
+	}
+	if input.Unassigned && input.AssigneeID != "" {
+		return errs.Invalid("invalid_record_query", "请选择一位负责人或“无负责人”")
+	}
+	if input.PositionOf != "" && !ValidWorkItemID(input.PositionOf) {
+		return errs.Invalid("invalid_record_query", "查询标识无效")
 	}
 	for _, id := range []string{input.ViewID, input.AssigneeID, input.BusinessLineID} {
 		if id != "" && !workitemquery.ConfigIdentifier.MatchString(id) {
@@ -347,6 +360,7 @@ type queryCriteriaSpec struct {
 	DisplayPrefix         string             `json:"displayPrefix,omitempty"`
 	DisplayNumber         int64              `json:"displayNumber,omitempty"`
 	AssigneeID            string             `json:"assigneeId,omitempty"`
+	Unassigned            bool               `json:"unassigned,omitempty"`
 	ViewAssigneeID        string             `json:"viewAssigneeId,omitempty"`
 	BusinessLineID        string             `json:"businessLineId,omitempty"`
 	BLFilters             []businessLineSpec `json:"blFilters,omitempty"`
@@ -357,7 +371,7 @@ type queryCriteriaSpec struct {
 func (spec queryCriteriaSpec) isEmpty() bool {
 	return !spec.AlwaysFalse && spec.FixedViewID == "" && spec.ViewStatusID == "" &&
 		spec.HasNewWorkflowVersion == nil && spec.Search == "" && spec.ViewSearch == "" &&
-		spec.DisplayPrefix == "" && spec.AssigneeID == "" && spec.ViewAssigneeID == "" &&
+		spec.DisplayPrefix == "" && spec.AssigneeID == "" && !spec.Unassigned && spec.ViewAssigneeID == "" &&
 		spec.BusinessLineID == "" && len(spec.BLFilters) == 0 &&
 		len(spec.SharedTypeKeys) == 0 && spec.SharedSearch == ""
 }
@@ -365,7 +379,7 @@ func (spec queryCriteriaSpec) isEmpty() bool {
 func (spec queryCriteriaSpec) isLight() bool {
 	return !spec.AlwaysFalse && spec.FixedViewID == "" && spec.ViewStatusID == "" &&
 		spec.HasNewWorkflowVersion == nil && spec.ViewSearch == "" &&
-		spec.DisplayPrefix == "" && spec.AssigneeID == "" && spec.ViewAssigneeID == "" &&
+		spec.DisplayPrefix == "" && spec.AssigneeID == "" && !spec.Unassigned && spec.ViewAssigneeID == "" &&
 		len(spec.BLFilters) == 0
 }
 
@@ -434,7 +448,7 @@ func prepareProjectRecordQuery(ctx context.Context, access readAccess, input wor
 	if view.Search != "" && view.Search != input.Search {
 		plan.spec.ViewSearch = view.Search
 	}
-	plan.spec.AssigneeID = input.AssigneeID
+	plan.spec.AssigneeID, plan.spec.Unassigned = input.AssigneeID, input.Unassigned
 	if view.AssigneeID != "" && view.AssigneeID != input.AssigneeID {
 		plan.spec.ViewAssigneeID = view.AssigneeID
 	}
@@ -891,6 +905,10 @@ const (
 			SELECT 1 FROM record_assignees filter_assignee
 			WHERE (filter_assignee.tenant_id, filter_assignee.project_id, filter_assignee.record_id, filter_assignee.member_id)
 				= (r.tenant_id, r.project_id, r.id, $5::jsonb->>'assigneeId')
+		))
+		AND (NOT COALESCE(($5::jsonb->>'unassigned')::boolean, false) OR NOT EXISTS (
+			SELECT 1 FROM record_assignees filter_assignee
+			WHERE (filter_assignee.tenant_id, filter_assignee.project_id, filter_assignee.record_id) = (r.tenant_id, r.project_id, r.id)
 		))
 		AND (COALESCE($5::jsonb->>'viewAssigneeId', '') = '' OR EXISTS (
 			SELECT 1 FROM record_assignees filter_assignee
