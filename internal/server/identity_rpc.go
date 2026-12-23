@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
@@ -61,13 +63,19 @@ type identityRPC struct {
 	svc service
 }
 
-func newIdentityRPC(cfg conf.Config, deps Config, id *tlsidentity.Loader) (*secureRPCServer, error) {
+func newIdentityRPC(cfg conf.Config, deps Config, id *tlsidentity.Loader, logger *slog.Logger) (*secureRPCServer, error) {
 	if id == nil {
 		return nil, errors.New("missing identity RPC TLS identity")
 	}
-	srv := kratosgrpc.NewServer(kratosgrpc.Address(cfg.Discovery.GRPCAddr), kratosgrpc.Timeout(identityTimeout),
+	options := []kratosgrpc.ServerOption{
+		kratosgrpc.Address(cfg.Discovery.GRPCAddr), kratosgrpc.Timeout(identityTimeout),
 		kratosgrpc.DisableReflection(), kratosgrpc.Options(grpc.MaxRecvMsgSize(8192),
-			grpc.Creds(newRPCCredentials(id)), grpc.KeepaliveParams(identityKeepalive())))
+			grpc.Creds(newRPCCredentials(id)), grpc.KeepaliveParams(identityKeepalive())),
+	}
+	if callers := newCallerPolicy(cfg.Discovery, id, logger); callers != nil {
+		options = append(options, kratosgrpc.UnaryInterceptor(callers.unary), kratosgrpc.StreamInterceptor(callers.stream))
+	}
+	srv := kratosgrpc.NewServer(options...)
 	pb.RegisterIdentityServer(srv, &identityRPC{svc: service{
 		addresses: cfg.HTTP.TenantAddresses, tenantLookup: deps.TenantLookup, identity: deps.Identity, openPlatform: deps.OpenPlatform,
 	}})
@@ -186,8 +194,12 @@ func (c *identityClient) resolveRPC(ctx context.Context, host, session, token st
 	switch st.Code() {
 	case codes.OK:
 		return sub, nil
-	case codes.Unauthenticated, codes.PermissionDenied:
+	case codes.Unauthenticated:
 		return nil, identityapi.ErrUnauthenticated
+	case codes.PermissionDenied:
+		// Only the caller allowlist denies. That is a deployment mistake, so
+		// do not tell the user that their credential is invalid.
+		return nil, fmt.Errorf("%w: this service may not call it", errIdentityUnavailable)
 	case codes.DeadlineExceeded:
 		return nil, context.DeadlineExceeded
 	case codes.Canceled:

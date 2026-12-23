@@ -22,6 +22,7 @@ type snapshot struct {
 	fingerprints []string
 	serverRoot   string
 	clientRoot   string
+	scope        string // trust domain and namespace, set only with Config.Account
 }
 
 func fingerprint(cert *x509.Certificate) string {
@@ -83,7 +84,20 @@ func longestChain(chains [][]*x509.Certificate) ([]*x509.Certificate, time.Time)
 	return best, usable
 }
 
-var workloadURI = regexp.MustCompile(`^spiffe://[a-z0-9._-]+/ns/[a-z0-9-]+/sa/[a-z0-9.-]+$`)
+var workloadURI = regexp.MustCompile(`^(spiffe://[a-z0-9._-]+/ns/[a-z0-9-]+)/sa/([a-z0-9.-]+)$`)
+
+// workload splits the only URI SAN into its scope and service account. Both
+// are empty unless the leaf has exactly one well-formed workload URI.
+func workload(leaf *x509.Certificate) (scope, account string) {
+	if len(leaf.URIs) != 1 {
+		return "", ""
+	}
+	m := workloadURI.FindStringSubmatch(leaf.URIs[0].String())
+	if m == nil {
+		return "", ""
+	}
+	return m[1], m[2]
+}
 
 func parseMaterial(ca, cert, key []byte, cfg Config, now time.Time) (*snapshot, error) {
 	roots, err := certificates(ca)
@@ -121,8 +135,12 @@ func parseMaterial(ca, cert, key []byte, cfg Config, now time.Time) (*snapshot, 
 	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
 		return nil, errExpired
 	}
-	if cfg.RequireSPIFFE && (len(leaf.URIs) != 1 || !workloadURI.MatchString(leaf.URIs[0].String())) {
-		return nil, errors.New("san")
+	if cfg.Account != "" {
+		scope, account := workload(leaf)
+		if account != cfg.Account {
+			return nil, errors.New("san")
+		}
+		s.scope = scope
 	}
 	// A server leaf without the name its callers verify would pass every local
 	// check, yet fail each new client handshake.

@@ -18,8 +18,11 @@ import (
 const pollInterval = 30 * time.Second
 
 type Config struct {
-	CA, Cert, Key                 string
-	Server, Client, RequireSPIFFE bool
+	CA, Cert, Key  string
+	Server, Client bool
+	// Account is the service account that the leaf's only URI SAN must name:
+	// spiffe://<trust domain>/ns/<namespace>/sa/<account>. Empty skips the check.
+	Account string
 	// RequireDNS asks a server leaf for at least one DNS SAN. DNSNames must
 	// each verify against the leaf, such as the fixed identity RPC name.
 	RequireDNS bool
@@ -163,6 +166,24 @@ func (l *Loader) validSnapshot() (*snapshot, error) {
 func (l *Loader) Check() error {
 	_, err := l.validSnapshot()
 	return err
+}
+
+// Caller returns the service account of a verified peer, or "" for a peer
+// outside this workload's own trust domain and namespace. It fails once the
+// local identity has expired, even on a connection that is still open.
+func (l *Loader) Caller(state tls.ConnectionState) (string, error) {
+	s, err := l.validSnapshot()
+	if err != nil {
+		return "", err
+	}
+	if len(state.VerifiedChains) == 0 || s.scope == "" {
+		return "", nil
+	}
+	scope, account := workload(state.VerifiedChains[0][0])
+	if scope != s.scope {
+		return "", nil
+	}
+	return account, nil
 }
 
 // ServerConfig reports the exact local root selected for each handshake.

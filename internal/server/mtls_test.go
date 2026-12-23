@@ -42,49 +42,79 @@ import (
 
 func rpcTestConfig(t *testing.T) conf.DiscoveryConfig {
 	t.Helper()
-	dir := t.TempDir()
-	cfg := conf.DiscoveryConfig{
-		Mode: conf.DiscoveryDynamic, GRPCAddr: "127.0.0.1:0",
-		CA: filepath.Join(dir, "ca"), Cert: filepath.Join(dir, "cert"), Key: filepath.Join(dir, "key"),
-	}
-	issueRPCIdentity(t, cfg, 1)
+	cfg := newTestCA(t, 1).workload(t, "identity")
+	cfg.Mode = conf.DiscoveryDynamic
 	return cfg
 }
 
-func issueRPCIdentity(t *testing.T, cfg conf.DiscoveryConfig, serial int64) {
+// testCA issues workload certificates whose serial names the CA generation.
+type testCA struct {
+	serial int64
+	cert   *x509.Certificate
+	key    *ecdsa.PrivateKey
+	pem    []byte
+}
+
+func newTestCA(t *testing.T, serial int64) testCA {
 	t.Helper()
-	key := func() *ecdsa.PrivateKey {
-		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return k
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
-	write := func(path, kind string, der []byte, err error) {
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: der}), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	caKey, leafKey := key(), key()
 	ca := &x509.Certificate{
 		SerialNumber: big.NewInt(100 + serial), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(2 * time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
 	}
+	der, err := x509.CreateCertificate(rand.Reader, ca, ca, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return testCA{serial, ca, key, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
+}
+
+func (ca testCA) workload(t *testing.T, account string) conf.DiscoveryConfig {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := conf.DiscoveryConfig{
+		Mode: conf.DiscoveryK8s, GRPCAddr: "127.0.0.1:0",
+		CA: filepath.Join(dir, "ca"), Cert: filepath.Join(dir, "cert"), Key: filepath.Join(dir, "key"),
+	}
+	writeTestFile(t, cfg.CA, ca.pem)
+	ca.issue(t, cfg, "/ns/aster/sa/"+account)
+	return cfg
+}
+
+// issue replaces the leaf and key but leaves the trust bundle alone.
+func (ca testCA) issue(t *testing.T, cfg conf.DiscoveryConfig, paths ...string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	leaf := &x509.Certificate{
-		SerialNumber: big.NewInt(serial), NotBefore: ca.NotBefore, NotAfter: time.Now().Add(time.Hour),
+		SerialNumber: big.NewInt(ca.serial), NotBefore: ca.cert.NotBefore, NotAfter: time.Now().Add(time.Hour),
 		DNSNames:    []string{"aster.identity", "identity.test.svc"},
-		URIs:        []*url.URL{{Scheme: "spiffe", Host: "aster.test", Path: "/ns/test/sa/identity"}},
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, ca, ca, &caKey.PublicKey, caKey)
-	write(cfg.CA, "CERTIFICATE", der, err)
-	der, err = x509.CreateCertificate(rand.Reader, leaf, ca, &leafKey.PublicKey, caKey)
-	write(cfg.Cert, "CERTIFICATE", der, err)
-	der, err = x509.MarshalPKCS8PrivateKey(leafKey)
-	write(cfg.Key, "PRIVATE KEY", der, err)
+	for _, path := range paths {
+		leaf.URIs = append(leaf.URIs, &url.URL{Scheme: "spiffe", Host: "aster.test", Path: path})
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, ca.cert, &key.PublicKey, ca.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, cfg.Cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	if der, err = x509.MarshalPKCS8PrivateKey(key); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, cfg.Key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+func writeTestFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func rpcTestClient(t *testing.T, d conf.DiscoveryConfig) *tlsidentity.Loader {
@@ -145,24 +175,23 @@ func startMTLSServer(t *testing.T, srv lifecycle.RegisteredServer, scheme string
 	return ep.Host
 }
 
-func TestBackendMTLSRotationAndExpiry(t *testing.T) {
-	reader := sdkmetric.NewManualReader()
-	provider, err := telemetry.Init(t.Context(), telemetry.Config{Enabled: true}, telemetry.WithMetricReader(reader), telemetry.WithSetGlobal(false))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+// mtlsBackend is an identity process in k8s mode with real listeners.
+type mtlsBackend struct {
+	*BackendHTTPServer
+	files     conf.DiscoveryConfig
+	http, rpc string
+	offset    atomic.Int64 // moves only this process's clock
+}
 
+func startMTLSBackend(t *testing.T, ca testCA, provider *telemetry.Provider, logger *slog.Logger) *mtlsBackend {
+	t.Helper()
 	cfg := httpRoleConfig(t, conf.RoleIdentity)
 	cfg.HTTP.Addr = "127.0.0.1:0"
-	cfg.Discovery = rpcTestConfig(t)
-	cfg.Discovery.Mode = conf.DiscoveryK8s
-	var offset atomic.Int64
-	logger := slog.New(slog.DiscardHandler)
+	cfg.Discovery = ca.workload(t, "identity")
+	b := &mtlsBackend{files: cfg.Discovery}
 	id, stop, err := tlsidentity.New(tlsidentity.Config{
-		CA: cfg.Discovery.CA, Cert: cfg.Discovery.Cert, Key: cfg.Discovery.Key,
-		Server: true, Client: true, RequireSPIFFE: true,
-		Now: func() time.Time { return time.Now().Add(time.Duration(offset.Load())) },
+		CA: b.files.CA, Cert: b.files.Cert, Key: b.files.Key, Server: true, Client: true, Account: "identity",
+		Now: func() time.Time { return time.Now().Add(time.Duration(b.offset.Load())) },
 	}, logger, provider)
 	if err != nil {
 		t.Fatal(err)
@@ -170,134 +199,161 @@ func TestBackendMTLSRotationAndExpiry(t *testing.T) {
 	t.Cleanup(stop)
 	accounts := &rpcAccounts{}
 	deps := Config{Identity: accounts, TenantLookup: accounts, HealthCheck: func(context.Context) error { return nil }}
-	backend, cleanup, err := NewBackendHTTPServer(cfg, deps, logger, discovery.Discovery{}, id)
+	srv, cleanup, err := NewBackendHTTPServer(cfg, deps, logger, discovery.Discovery{}, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(cleanup)
-	rpc, err := newIdentityRPC(cfg, deps, id)
+	rpc, err := newIdentityRPC(cfg, deps, id, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	httpAddr := startMTLSServer(t, backend, "https")
-	rpcAddr := startMTLSServer(t, rpc, "grpcs")
+	b.BackendHTTPServer = srv
+	b.http, b.rpc = startMTLSServer(t, srv, "https"), startMTLSServer(t, rpc, "grpcs")
+	return b
+}
+
+// dialRPC reuses one credentials object, just as a reconnecting channel does.
+func (b *mtlsBackend) dialRPC(t *testing.T, id *tlsidentity.Loader) *grpc.ClientConn {
+	t.Helper()
+	c, err := grpc.NewClient("passthrough:///"+b.rpc, grpc.WithTransportCredentials(newRPCCredentials(id)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+func (b *mtlsBackend) dialHTTPS(t *testing.T, id *tlsidentity.Loader) (*tls.Conn, error) {
+	t.Helper()
+	cfg, _, err := id.ClientConfig("aster.identity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", b.http, cfg)
+	if err == nil {
+		t.Cleanup(func() { _ = conn.Close() })
+	}
+	return conn, err
+}
+
+func authenticateRPC(ctx context.Context, c *grpc.ClientConn, opts ...grpc.CallOption) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err := pb.NewIdentityClient(c).Authenticate(ctx, &pb.AuthenticateRequest{
+		Host: "localhost", Credential: &pb.AuthenticateRequest_Session{Session: "ones_member_fixture"},
+	}, opts...)
+	return err
+}
+
+func getHTTPS(conn *tls.Conn, method, path string) (int, string, error) {
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return 0, "", err
+	}
+	if _, err := io.WriteString(conn, method+" "+path+" HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n"); err != nil {
+		return 0, "", err
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body), err
+}
+
+func TestBackendMTLSRotationAndExpiry(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	provider, err := telemetry.Init(t.Context(), telemetry.Config{Enabled: true}, telemetry.WithMetricReader(reader), telemetry.WithSetGlobal(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	oldCA, newCA := newTestCA(t, 1), newTestCA(t, 2)
+	backend := startMTLSBackend(t, oldCA, provider, slog.New(slog.DiscardHandler))
 	if err := backend.ready(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-
-	// Reuse the credentials object, just as a reconnecting gRPC channel does.
-	creds := newRPCCredentials(id)
-	dialRPC := func() *grpc.ClientConn {
+	// Each caller has its own files and a real clock, so only the backend can
+	// be the side that rejects an expired identity below.
+	api, gateway := oldCA.workload(t, "project"), oldCA.workload(t, "business-gateway")
+	apiID := rpcTestIdentity(t, conf.Config{Role: conf.RoleProject, Discovery: api})
+	gatewayID := rpcTestIdentity(t, conf.Config{Role: conf.RoleBusinessGateway, Discovery: gateway})
+	reload := func() {
 		t.Helper()
-		c, err := grpc.NewClient("passthrough:///"+rpcAddr, grpc.WithTransportCredentials(creds))
-		if err != nil {
-			t.Fatal(err)
+		for _, id := range []*tlsidentity.Loader{backend.identity, apiID, gatewayID} {
+			if err := id.Reload(); err != nil {
+				t.Fatal(err)
+			}
 		}
-		t.Cleanup(func() { _ = c.Close() })
-		return c
 	}
-	dialHTTPS := func(c *tls.Config) *tls.Conn {
+	bundle := func(data []byte) {
 		t.Helper()
-		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", httpAddr, c)
+		for _, cfg := range []conf.DiscoveryConfig{backend.files, api, gateway} {
+			writeTestFile(t, cfg.CA, data)
+		}
+		reload()
+	}
+	dial := func() (*grpc.ClientConn, *tls.Conn) {
+		t.Helper()
+		h, err := backend.dialHTTPS(t, gatewayID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = conn.Close() })
-		return conn
+		return backend.dialRPC(t, apiID), h
 	}
 	check := func(c *grpc.ClientConn, h *tls.Conn, serial int64) {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer cancel()
 		var p peer.Peer
-		_, err := pb.NewIdentityClient(c).Authenticate(ctx, &pb.AuthenticateRequest{
-			Host: "localhost", Credential: &pb.AuthenticateRequest_Session{Session: "ones_member_fixture"},
-		}, grpc.Peer(&p))
-		if err != nil {
+		if err := authenticateRPC(t.Context(), c, grpc.Peer(&p)); err != nil {
 			t.Fatal(err)
 		}
 		if got := p.AuthInfo.(credentials.TLSInfo).State.PeerCertificates[0].SerialNumber.Int64(); got != serial {
 			t.Fatalf("gRPC serial = %d, want %d", got, serial)
 		}
-		if err := h.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := io.WriteString(h, "GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
-			t.Fatal(err)
-		}
-		resp, err := http.ReadResponse(bufio.NewReader(h), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		if _, err := io.Copy(io.Discard, resp.Body); err != nil || resp.StatusCode != http.StatusOK {
-			t.Fatalf("HTTPS health = %d, %v", resp.StatusCode, err)
+		if code, body, err := getHTTPS(h, "GET", "/healthz"); err != nil || code != http.StatusOK {
+			t.Fatalf("HTTPS health = %d %s, %v", code, body, err)
 		}
 		if got := h.ConnectionState().PeerCertificates[0].SerialNumber.Int64(); got != serial {
 			t.Fatalf("HTTPS serial = %d, want %d", got, serial)
 		}
 	}
-	old, oldRoot, err := id.ClientConfig("aster.identity")
+	root := func(ca testCA) string {
+		block, _ := pem.Decode(ca.pem)
+		hash := sha256.Sum256(block.Bytes)
+		return hex.EncodeToString(hash[:])
+	}
+	oldRoot, newRoot := root(oldCA), root(newCA)
+
+	anonymous, _, err := gatewayID.ClientConfig("aster.identity")
 	if err != nil {
 		t.Fatal(err)
 	}
-	anonymous := old.Clone()
 	anonymous.Certificates = nil
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: anonymous}, Timeout: 5 * time.Second}
-	if resp, err := client.Get("https://" + httpAddr + "/healthz"); err == nil {
+	if resp, err := client.Get("https://" + backend.http + "/healthz"); err == nil {
 		resp.Body.Close()
 		t.Fatal("HTTPS accepted a client without a certificate")
 	}
-	c1, h1 := dialRPC(), dialHTTPS(old)
+	c1, h1 := dial()
 	check(c1, h1, 1)
-	read := func(path string) []byte {
-		t.Helper()
-		b, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	write := func(path string, b []byte) {
-		t.Helper()
-		if err := os.WriteFile(path, b, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	reload := func() {
-		t.Helper()
-		if err := id.Reload(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Distribute both anchors before rotating either end of the channel.
-	nextFiles := cfg.Discovery
-	dir := t.TempDir()
-	nextFiles.CA, nextFiles.Cert, nextFiles.Key = filepath.Join(dir, "ca"), filepath.Join(dir, "cert"), filepath.Join(dir, "key")
-	issueRPCIdentity(t, nextFiles, 2)
-	newCA := read(nextFiles.CA)
-	block, _ := pem.Decode(newCA)
-	hash := sha256.Sum256(block.Bytes)
-	newRoot := hex.EncodeToString(hash[:])
 	checkTLSRoots(t, reader, oldRoot)
-	write(cfg.Discovery.CA, slices.Concat(read(cfg.Discovery.CA), newCA))
-	reload()
+
+	// Distribute both anchors before rotating either end of the channel.
+	bundle(slices.Concat(oldCA.pem, newCA.pem))
 	checkTLSRoots(t, reader, oldRoot, newRoot)
-	if _, root, err := id.ClientConfig("aster.identity"); err != nil || root != oldRoot {
-		t.Fatalf("bundle update changed leaf root: %v, %v", root, err)
+	if _, got, err := backend.identity.ClientConfig("aster.identity"); err != nil || got != oldRoot {
+		t.Fatalf("bundle update changed leaf root: %v, %v", got, err)
 	}
-	write(cfg.Discovery.Cert, read(nextFiles.Cert))
-	write(cfg.Discovery.Key, read(nextFiles.Key))
+	newCA.issue(t, backend.files, "/ns/aster/sa/identity")
+	newCA.issue(t, api, "/ns/aster/sa/project")
+	newCA.issue(t, gateway, "/ns/aster/sa/business-gateway")
 	reload()
-	next, nextRoot, err := id.ClientConfig("aster.identity")
-	if err != nil || nextRoot != newRoot {
-		t.Fatalf("root did not change: %v", err)
-	}
-	c2, h2 := dialRPC(), dialHTTPS(next)
+	c2, h2 := dial()
 	check(c2, h2, 2)
 	check(c1, h1, 1)
 	checkMTLSConnections(t, reader, oldRoot, 1)
-	checkMTLSConnections(t, reader, nextRoot, 1)
+	checkMTLSConnections(t, reader, newRoot, 1)
 	if err := c1.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -305,38 +361,93 @@ func TestBackendMTLSRotationAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkMTLSConnections(t, reader, oldRoot, 0)
-	write(cfg.Discovery.CA, newCA)
-	reload()
-	checkTLSRoots(t, reader, nextRoot)
-	check(c2, h2, 2)
-	checkMTLSConnections(t, reader, nextRoot, 1)
 
-	// Keep the probe client's clock real so the server must reject the handshake.
-	probe := next.Clone()
-	probe.Time = nil
-	offset.Store(int64(90 * time.Minute))
-	if backend.ready(t.Context()) == nil || id.Reload() == nil {
+	bundle(newCA.pem)
+	checkTLSRoots(t, reader, newRoot)
+	check(c2, h2, 2)
+	checkMTLSConnections(t, reader, newRoot, 1)
+	// A workload still on the old chain trusts the backend, but not vice versa.
+	stale := oldCA.workload(t, "business-gateway")
+	writeTestFile(t, stale.CA, slices.Concat(oldCA.pem, newCA.pem))
+	staleID := rpcTestIdentity(t, conf.Config{Role: conf.RoleBusinessGateway, Discovery: stale})
+	if conn, err := backend.dialHTTPS(t, staleID); err == nil {
+		// A TLS 1.3 client learns about a rejected certificate on first read.
+		if code, _, err := getHTTPS(conn, "GET", "/healthz"); err == nil {
+			t.Fatalf("a removed root still authenticated: %d", code)
+		}
+	}
+	c3, h3 := dial()
+	check(c3, h3, 2)
+
+	backend.offset.Store(int64(90 * time.Minute))
+	// The request path must not depend on the expiry timer having fired.
+	if code, _, err := getHTTPS(h3, "GET", "/healthz"); err != nil || code != http.StatusServiceUnavailable {
+		t.Fatalf("expired identity still served: %d, %v", code, err)
+	}
+	if backend.ready(t.Context()) == nil || backend.identity.Reload() == nil {
 		t.Fatal("expired identity remained available")
 	}
-	if conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", httpAddr, probe); err == nil {
-		conn.Close()
+	if _, err := backend.dialHTTPS(t, gatewayID); err == nil {
 		t.Fatal("expired identity accepted HTTPS")
+	}
+	if err := authenticateRPC(t.Context(), backend.dialRPC(t, apiID)); err == nil {
+		t.Fatal("expired identity accepted gRPC")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if _, err := pb.NewIdentityClient(dialRPC()).Authenticate(ctx, &pb.AuthenticateRequest{
-		Host: "localhost", Credential: &pb.AuthenticateRequest_Session{Session: "ones_member_fixture"},
-	}); err == nil {
-		t.Fatal("expired identity accepted gRPC")
-	}
 	if !c2.WaitForStateChange(ctx, connectivity.Ready) {
 		t.Fatal("expired gRPC connection remained ready")
 	}
 	if _, err := h2.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
 		t.Fatalf("expired HTTPS connection remained open: %v", err)
 	}
-	checkMTLSConnections(t, reader, oldRoot, 0)
-	checkMTLSConnections(t, reader, nextRoot, 0)
+	checkMTLSConnections(t, reader, newRoot, 0)
+}
+
+func TestBackendHTTP2Connection(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	provider, err := telemetry.Init(t.Context(), telemetry.Config{Enabled: true}, telemetry.WithMetricReader(reader), telemetry.WithSetGlobal(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	ca := newTestCA(t, 1)
+	backend := startMTLSBackend(t, ca, provider, slog.New(slog.DiscardHandler))
+	id := rpcTestIdentity(t, conf.Config{Role: conf.RoleOpenAPIGateway, Discovery: ca.workload(t, "openapi-gateway")})
+	cfg, _, err := id.ClientConfig("aster.identity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &http.Transport{TLSClientConfig: cfg, ForceAttemptHTTP2: true}
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	active := func() (total int64) {
+		for _, point := range tlsMetric(t, reader, "ones.tls.connections.active").(metricdata.Sum[int64]).DataPoints {
+			total += point.Value
+		}
+		return total
+	}
+	for range 3 {
+		resp, err := client.Get("https://" + backend.http + "/healthz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s %d", resp.Proto, resp.StatusCode)
+		}
+		if n := active(); n != 1 {
+			t.Fatalf("%d active connections, want the one shared by every stream", n)
+		}
+	}
+	transport.CloseIdleConnections()
+	for deadline := time.Now().Add(5 * time.Second); active() != 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a closed HTTP/2 connection is still counted")
+		}
+	}
 }
 
 func tlsMetric(t *testing.T, reader *sdkmetric.ManualReader, name string) metricdata.Aggregation {
@@ -376,7 +487,7 @@ func checkMTLSConnections(t *testing.T, reader *sdkmetric.ManualReader, root str
 	// The remote Close and the HTTP StateClosed callback run asynchronously.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		pending := map[string]bool{"server/grpc": true, "client/grpc": true, "server/https": true}
+		pending := map[string]bool{"server/grpc": true, "server/https": true}
 		for _, point := range tlsMetric(t, reader, "ones.tls.connections.active").(metricdata.Sum[int64]).DataPoints {
 			local, _ := point.Attributes.Value("local_root")
 			peerRoot, _ := point.Attributes.Value("peer_root")

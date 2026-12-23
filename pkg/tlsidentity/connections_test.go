@@ -23,7 +23,7 @@ func testConfig(t *testing.T) Config {
 	dir := t.TempDir()
 	return Config{
 		CA: filepath.Join(dir, "ca"), Cert: filepath.Join(dir, "cert"), Key: filepath.Join(dir, "key"),
-		Server: true, Client: true, RequireSPIFFE: true,
+		Server: true, Client: true, Account: "identity",
 	}
 }
 

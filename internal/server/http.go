@@ -17,7 +17,7 @@ import (
 
 // NewHTTPServer configures the listener and registers the HTTP contract.
 func NewHTTPServer(cfg conf.HTTPConfig, deps Config, logger *slog.Logger) (*kratoshttp.Server, error) {
-	return newHTTPServer(cfg, deps, logger, conf.RoleServe, nil, nil)
+	return newHTTPServer(cfg, deps, logger, conf.RoleServe, nil, nil, nil)
 }
 
 // BackendHTTPServer keeps the management readiness check with the same
@@ -72,7 +72,7 @@ func NewBackendHTTPServer(cfg conf.Config, deps Config, logger *slog.Logger, d d
 	if cfg.Discovery.Mode == conf.DiscoveryK8s {
 		https = id
 	}
-	srv, err := newHTTPServer(cfg.HTTP, deps, logger, cfg.Role, remote, https)
+	srv, err := newHTTPServer(cfg.HTTP, deps, logger, cfg.Role, remote, https, newCallerPolicy(cfg.Discovery, id, logger))
 	if err != nil {
 		cleanup()
 		return nil, nil, err
@@ -80,7 +80,7 @@ func NewBackendHTTPServer(cfg conf.Config, deps Config, logger *slog.Logger, d d
 	return &BackendHTTPServer{Server: srv, ready: ready, identity: id}, cleanup, nil
 }
 
-func newHTTPServer(cfg conf.HTTPConfig, deps Config, logger *slog.Logger, role conf.Role, remote *identityClient, https *tlsidentity.Loader) (*kratoshttp.Server, error) {
+func newHTTPServer(cfg conf.HTTPConfig, deps Config, logger *slog.Logger, role conf.Role, remote *identityClient, https *tlsidentity.Loader, callers *callerPolicy) (*kratoshttp.Server, error) {
 	access := AccessLogFilter(logger.With("component", "api"))
 	if role.Backend() {
 		access = httpbase.Filter(logger.With("component", role), cfg.TrustedAuthProxyCIDRs, pglog.Details)
@@ -103,7 +103,7 @@ func newHTTPServer(cfg conf.HTTPConfig, deps Config, logger *slog.Logger, role c
 	deps.PlainHTTP = cfg.PlainHTTP
 	deps.TenantAddresses = cfg.TenantAddresses
 	deps.TrustedAuthProxyCIDRs = cfg.TrustedAuthProxyCIDRs
-	if err := registerHTTP(server, deps, role, remote); err != nil {
+	if err := registerHTTP(server, deps, role, remote, callers); err != nil {
 		return nil, err
 	}
 	return server, nil

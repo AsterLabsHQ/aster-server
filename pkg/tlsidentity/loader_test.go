@@ -15,7 +15,7 @@ func TestPollAndExpiryBetweenTicks(t *testing.T) {
 	dir := t.TempDir()
 	cfg := Config{
 		CA: filepath.Join(dir, "ca"), Cert: filepath.Join(dir, "cert"), Key: filepath.Join(dir, "key"),
-		Server: true, Client: true, RequireSPIFFE: true,
+		Server: true, Client: true, Account: "identity",
 	}
 	synctest.Test(t, func(t *testing.T) {
 		now := time.Now()
@@ -80,4 +80,47 @@ func TestPollAndExpiryBetweenTicks(t *testing.T) {
 			t.Fatal("expired client config")
 		}
 	})
+}
+
+func TestCallerScope(t *testing.T) {
+	cfg := testConfig(t)
+	now := time.Now()
+	cfg.Now = func() time.Time { return now }
+	ca, cert, key := testMaterial(t, now)
+	writeMaterial(t, cfg, ca, cert, key)
+	l, stop, err := New(cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	both := []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
+	peer := func(uris ...string) tls.ConnectionState {
+		t.Helper()
+		_, chain, _ := issueMaterial(t, now, both, uris...)
+		certs, err := certificates(chain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{certs}}
+	}
+	const project = "spiffe://aster.test/ns/aster/sa/project"
+	for _, tc := range []struct {
+		name, want string
+		state      tls.ConnectionState
+	}{
+		{"same scope", "project", peer(project)},
+		{"other namespace", "", peer("spiffe://aster.test/ns/other/sa/project")},
+		{"other trust domain", "", peer("spiffe://other.test/ns/aster/sa/project")},
+		{"no URI", "", peer()},
+		{"two URIs", "", peer(project, project+"-worker")},
+		{"unverified", "", tls.ConnectionState{}},
+	} {
+		if got, err := l.Caller(tc.state); err != nil || got != tc.want {
+			t.Errorf("%s: caller = %q, %v, want %q", tc.name, got, err, tc.want)
+		}
+	}
+	now = now.Add(48 * time.Hour)
+	if _, err := l.Caller(peer(project)); err == nil {
+		t.Error("an expired identity still named its callers")
+	}
 }

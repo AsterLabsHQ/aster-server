@@ -90,7 +90,7 @@ func TestRejectedReloadPreservesSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	cfg := Config{
 		CA: filepath.Join(dir, "ca"), Cert: filepath.Join(dir, "cert"), Key: filepath.Join(dir, "key"),
-		Server: true, Client: true, RequireSPIFFE: true,
+		Server: true, Client: true, Account: "identity",
 	}
 	now := time.Now()
 	ca, cert, key := testMaterial(t, now)
@@ -143,6 +143,7 @@ func TestRejectedReloadPreservesSnapshot(t *testing.T) {
 		{"missing URI", "san", both, nil},
 		{"multiple URIs", "san", both, []string{testSPIFFE, testSPIFFE + "-2"}},
 		{"wrong scheme", "san", both, []string{"https://aster.test/ns/aster/sa/identity"}},
+		{"other account", "san", both, []string{"spiffe://aster.test/ns/aster/sa/project"}},
 	} {
 		roots, chain, private := issueMaterial(t, now, tc.usages, tc.uris...)
 		check(tc.name, tc.reason, roots, chain, private)
@@ -165,7 +166,7 @@ func TestRootFingerprintByUsage(t *testing.T) {
 	now := time.Now()
 	both := []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
 	ca, cert, key := issueWithRoots(t, now, both, []string{testSPIFFE}, both[:1], both[1:])
-	s, err := parseMaterial(ca, cert, key, Config{Server: true, Client: true, RequireSPIFFE: true}, now)
+	s, err := parseMaterial(ca, cert, key, Config{Server: true, Client: true, Account: "identity"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +179,7 @@ func TestServerDNSNames(t *testing.T) {
 	now := time.Now()
 	both := []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
 	ca, cert, key := issueMaterial(t, now, both, testSPIFFE)
-	cfg := Config{Server: true, Client: true, RequireSPIFFE: true, RequireDNS: true, DNSNames: []string{"aster.identity"}}
+	cfg := Config{Server: true, Client: true, Account: "identity", RequireDNS: true, DNSNames: []string{"aster.identity"}}
 	if _, err := parseMaterial(ca, cert, key, cfg, now); err != nil {
 		t.Fatal(err)
 	}

@@ -247,7 +247,7 @@ func TestIdentityRPCDisconnect(t *testing.T) {
 	var endpoints []string
 	for range 2 {
 		a := &rpcAccounts{}
-		srv, err := newIdentityRPC(cfg, Config{Identity: a, TenantLookup: a}, rpcTestIdentity(t, cfg))
+		srv, err := newIdentityRPC(cfg, Config{Identity: a, TenantLookup: a}, rpcTestIdentity(t, cfg), slog.New(slog.DiscardHandler))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -363,7 +363,7 @@ func TestIdentityRPC(t *testing.T) {
 	a := &rpcAccounts{onSlow: cancelCaller}
 	var endpoints []string
 	for range 2 {
-		srv, err := newIdentityRPC(cfg, Config{Identity: a, OpenPlatform: rpcApps{}, TenantLookup: a}, rpcTestIdentity(t, cfg))
+		srv, err := newIdentityRPC(cfg, Config{Identity: a, OpenPlatform: rpcApps{}, TenantLookup: a}, rpcTestIdentity(t, cfg), slog.New(slog.DiscardHandler))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -496,7 +496,7 @@ func TestIdentityRPCSingleReplicaRecovery(t *testing.T) {
 	}
 	defer release(false)
 	a := &rpcAccounts{}
-	srv, err := newIdentityRPC(cfg, Config{Identity: a, TenantLookup: a}, rpcTestIdentity(t, cfg))
+	srv, err := newIdentityRPC(cfg, Config{Identity: a, TenantLookup: a}, rpcTestIdentity(t, cfg), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
