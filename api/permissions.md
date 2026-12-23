@@ -152,6 +152,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/account/session` | account-session | account-session | — |
 | GET | `/open/v1/account/session` | account-session | account-session | — |
 | POST | `/open/v1/account/session` | credential-exchange | password | — |
+| POST | `/open/v1/account/session:renew` | account-session | account-session | — |
 | POST | `/open/v1/agent-runtime/v1/claim` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/heartbeat` | agent-runtime | agent-runtime | — |
 | GET | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}` | agent-runtime | agent-runtime | — |
@@ -180,6 +181,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/auth/session` | session-optional | anonymous, member-session | — |
 | GET | `/open/v1/auth/session` | session-only | member-session | — |
 | POST | `/open/v1/auth/session` | credential-exchange | password | — |
+| POST | `/open/v1/auth/session:renew` | session-only | member-session | — |
 | POST | `/open/v1/cross-project-plan-schedules:apply` | member-only | member-session, member-token | — |
 | POST | `/open/v1/cross-project-plan-schedules:preview` | member-only | member-session, member-token | — |
 | POST | `/open/v1/cross-project-plan-schedules:undo` | member-only | member-session, member-token | — |
@@ -428,6 +430,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:archive` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:restore` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:capabilities` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records:changes` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:export` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | POST | `/open/v1/projects/{projectId}/records:group` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:query` | installation | member-session, member-token (human or agent), installation-token | work_items:read |

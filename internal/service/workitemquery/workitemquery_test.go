@@ -17,11 +17,12 @@ import (
 )
 
 type fakeReader struct {
-	queryFn  func(context.Context, workitemquery.Caller, string, workitemquery.RecordQueryInput) (workitemquery.RecordQueryPage, error)
-	groupFn  func(context.Context, workitemquery.Caller, string, workitemquery.RecordGroupInput) (workitemquery.RecordGroupResult, error)
-	selectFn func(context.Context, workitemquery.Caller, string, workitemquery.RecordSelectionInput) (workitemquery.RecordSelection, error)
-	crossFn  func(context.Context, workitemquery.Caller, workitemquery.CrossProjectRecordQueryInput) (workitemquery.CrossProjectRecordQueryPage, error)
-	exportFn func(context.Context, workitemquery.Caller, string, workitemquery.RecordExportInput) (workitemquery.RecordExportResult, error)
+	queryFn   func(context.Context, workitemquery.Caller, string, workitemquery.RecordQueryInput) (workitemquery.RecordQueryPage, error)
+	groupFn   func(context.Context, workitemquery.Caller, string, workitemquery.RecordGroupInput) (workitemquery.RecordGroupResult, error)
+	selectFn  func(context.Context, workitemquery.Caller, string, workitemquery.RecordSelectionInput) (workitemquery.RecordSelection, error)
+	changesFn func(context.Context, workitemquery.Caller, string, workitemquery.RecordChangeInput) (workitemquery.RecordChangePage, error)
+	crossFn   func(context.Context, workitemquery.Caller, workitemquery.CrossProjectRecordQueryInput) (workitemquery.CrossProjectRecordQueryPage, error)
+	exportFn  func(context.Context, workitemquery.Caller, string, workitemquery.RecordExportInput) (workitemquery.RecordExportResult, error)
 }
 
 func (f fakeReader) QueryRecords(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordQueryInput) (workitemquery.RecordQueryPage, error) {
@@ -43,6 +44,13 @@ func (f fakeReader) SelectRecords(ctx context.Context, caller workitemquery.Call
 		return workitemquery.RecordSelection{}, nil
 	}
 	return f.selectFn(ctx, caller, projectID, input)
+}
+
+func (f fakeReader) RecordChanges(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordChangeInput) (workitemquery.RecordChangePage, error) {
+	if f.changesFn == nil {
+		return workitemquery.RecordChangePage{}, nil
+	}
+	return f.changesFn(ctx, caller, projectID, input)
 }
 
 func (f fakeReader) QueryRecordsAcrossProjects(ctx context.Context, caller workitemquery.Caller, input workitemquery.CrossProjectRecordQueryInput) (workitemquery.CrossProjectRecordQueryPage, error) {
@@ -74,6 +82,7 @@ func newTestServer(t *testing.T, reader workitemquery.Reader, opts ...workitemqu
 		handler.QueryRecordsRoute(),
 		handler.GroupRecordsRoute(),
 		handler.SelectRecordsRoute(),
+		handler.ListRecordChangesRoute(),
 		handler.QueryRecordsAcrossProjectsRoute(),
 		handler.ExportRecordsRoute(),
 	} {
@@ -305,6 +314,34 @@ func TestGroupRecordsRoute(t *testing.T) {
 		`{"groupBy":{"property":"status"},"query":{"includeTotal":true}}`, `{"groupBy":{"property":"status"},"query":{"fieldIds":[]}}`,
 	} {
 		if response := post("proj-1", body); response.Code != http.StatusBadRequest || calls != 0 {
+			t.Errorf("%s returned %d after %d calls", body, response.Code, calls)
+		}
+	}
+}
+
+func TestListRecordChangesRoute(t *testing.T) {
+	var last workitemquery.RecordChangeInput
+	calls := 0
+	srv := newTestServer(t, fakeReader{changesFn: func(_ context.Context, _ workitemquery.Caller, _ string, input workitemquery.RecordChangeInput) (workitemquery.RecordChangePage, error) {
+		calls++
+		last = input
+		return workitemquery.RecordChangePage{Cursor: "next", ConfigRevision: 3, Items: []workitemquery.RecordSelectionItem{}, UnavailableIDs: []string{"gone"}}, nil
+	}})
+	post := func(body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj-1/records:changes", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		srv.ServeHTTP(response, request)
+		return response
+	}
+	response := post(`{"cursor":"now","recordIds":["gone"]}`)
+	if want := `{"cursor":"next","hasMore":false,"configRevision":3,"items":[],"unavailableIds":["gone"]}`; response.Code != http.StatusOK ||
+		strings.TrimSpace(response.Body.String()) != want || last.Cursor != "now" || len(last.RecordIDs) != 1 {
+		t.Fatalf("changes returned %d %s for %+v", response.Code, response.Body, last)
+	}
+	calls = 0
+	for _, body := range []string{`[]`, `{"cursor":null}`, `{"cursor":1}`, `{"recordIds":null}`, `{"recordIds":"one"}`, `{"since":"now"}`} {
+		if response := post(body); response.Code != http.StatusBadRequest || calls != 0 {
 			t.Errorf("%s returned %d after %d calls", body, response.Code, calls)
 		}
 	}

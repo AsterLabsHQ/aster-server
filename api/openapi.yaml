@@ -2488,6 +2488,7 @@ paths:
                 - name
                 - expiresAt
                 - csrfToken
+                - renewableUntil
                 properties:
                   userId:
                     type: string
@@ -2499,6 +2500,10 @@ paths:
                     format: date-time
                   csrfToken:
                     type: string
+                  renewableUntil:
+                    type: string
+                    description: A renewal cannot move expiresAt past this time. The person then has to sign in again.
+                    format: date-time
         default:
           $ref: '#/components/responses/Error'
     delete:
@@ -2511,6 +2516,47 @@ paths:
       responses:
         '204':
           description: Account session revoked
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/account/session:renew:
+    post:
+      operationId: renewAccountSession
+      summary: Extend the current account session
+      description: Moves expiresAt to eight hours from now, but not past renewableUntil, seven days after the password
+        was checked. The cookie value and the CSRF token stay the same, so that several tabs can renew at once. A revoked
+        or expired session returns 401 invalid_account_session.
+      security:
+      - accountSessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/AccountSessionCSRF'
+      responses:
+        '200':
+          description: The extended account session
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - userId
+                - name
+                - expiresAt
+                - csrfToken
+                - renewableUntil
+                properties:
+                  userId:
+                    type: string
+                    format: uuid
+                  name:
+                    type: string
+                  expiresAt:
+                    type: string
+                    format: date-time
+                  csrfToken:
+                    type: string
+                  renewableUntil:
+                    type: string
+                    description: A renewal cannot move expiresAt past this time. The person then has to sign in again.
+                    format: date-time
         default:
           $ref: '#/components/responses/Error'
   /open/v1/account/organizations:
@@ -2843,6 +2889,36 @@ paths:
       responses:
         '204':
           description: Browser session cleared.
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/auth/session:renew:
+    post:
+      operationId: renewMemberSession
+      tags:
+      - Member Identity
+      summary: Extend the current member session
+      description: Moves expiresAt to eight hours from now, but not past renewableUntil, seven days after the password
+        was checked. Call it while the member is active, for example when less than half of the time is left. The cookie
+        value and the CSRF token stay the same, so that several tabs can renew at once and requests in flight stay valid.
+        The account session that issued this session is extended with it. A session that ended through sign-out, a password
+        change, removal of the member or expiry returns 401 unauthenticated and cannot be renewed.
+      security:
+      - memberSessionCookie: []
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        schema:
+          type: string
+          minLength: 1
+        required: true
+        description: The csrfToken of the current session. A renewal keeps it.
+      responses:
+        '200':
+          description: The extended session, with the same CSRF token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberSession'
         default:
           $ref: '#/components/responses/Error'
   /open/v1/auth/password-setup:inspect:
@@ -16403,6 +16479,40 @@ paths:
                 $ref: '#/components/schemas/RecordSelection'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records:changes:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: listRecordChanges
+      tags:
+      - Records
+      summary: List the work items of a project that changed since a cursor
+      description: 'Keeps an open page current without loading it again. First get a cursor by a call without one, then
+        load the page, then call with the last cursor every few seconds while the page is visible. The answer names the
+        changed items in commit order and does not contain their content: read the rows or the detail that the page shows
+        again. Changes cover fields, status, people, links, comments, work time, workflow nodes and the plan. A manual
+        order, a view and a formula value over other items have no change of their own. One answer covers up to 1000
+        events. A cursor that is more than 20000 events old, or that a restored database does not know, returns 410 record_change_cursor_expired:
+        load the page again and start without a cursor. Loss of access to the project or the end of the session shows
+        as the usual 401, 403 or 404. When using a member session cookie, send its CSRF header.'
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordChangeInput'
+      responses:
+        '200':
+          description: The changed items and the next cursor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordChangePage'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -23233,7 +23343,12 @@ components:
       - $ref: '#/components/schemas/ScalarFieldValue'
       - $ref: '#/components/schemas/CompoundFieldValue'
       description: 'Shape follows the bound field kind. A rich_text value is Markdown source, preserved as a string of
-        up to 32768 UTF-8 bytes.
+        up to 32768 UTF-8 bytes. The server keeps every character and does not interpret the text. Clients read CommonMark
+        with tables, task lists, strikethrough and autolinks as in GitHub Flavored Markdown, and show HTML as text. An
+        editor keeps source that it does not support unchanged. Object links are [name](aster:member/<member ID>), [title](aster:work-item/<project
+        ID>/<work item ID>) and ![description](aster:file/<file ID>) for a file in an attachment field of the same work
+        item. A link grants no access: a client reads the object with its own operation and shows only the text when
+        that fails.
 
         A tags value is an ordered array of up to 50 distinct, case-sensitive labels. Each label has 1 to 64 Unicode
         code points, no control characters, and no leading or trailing whitespace.
@@ -26461,6 +26576,7 @@ components:
       - tenantAdmin
       - expiresAt
       - csrfToken
+      - renewableUntil
       properties:
         tenantId:
           $ref: '#/components/schemas/Id'
@@ -26475,6 +26591,10 @@ components:
           format: date-time
         csrfToken:
           type: string
+        renewableUntil:
+          type: string
+          description: A renewal cannot move expiresAt past this time. The member then has to sign in again.
+          format: date-time
     MemberLoginName:
       type: string
       minLength: 3
@@ -43439,6 +43559,54 @@ components:
           $ref: '#/components/schemas/WorkItemId'
         revision:
           $ref: '#/components/schemas/WorkItemRevision'
+    RecordChangeInput:
+      type: object
+      properties:
+        cursor:
+          type: string
+          description: The cursor of the previous answer. Omit it to get a cursor for the current state.
+          minLength: 1
+        recordIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemId'
+          description: The items that the client shows. The answer names those that are no longer available to the caller.
+          maxItems: 500
+          uniqueItems: true
+      additionalProperties: false
+    RecordChangePage:
+      type: object
+      required:
+      - cursor
+      - hasMore
+      - configRevision
+      - items
+      - unavailableIds
+      properties:
+        cursor:
+          type: string
+          description: Where the next call continues.
+        hasMore:
+          type: boolean
+          description: There are more changes already. Call again without waiting.
+        configRevision:
+          $ref: '#/components/schemas/Revision'
+          description: The current definition of the project. Read the definition again when it differs from the one
+            in use.
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordSelectionItem'
+          description: The active items that the caller can read and that changed, each once, in the order of the last
+            change. An unchanged revision means that something other than the fields, status or people changed, such
+            as a comment, a link or the plan.
+        unavailableIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemId'
+          description: Those of the submitted recordIds that are archived, deleted or not readable. The answer does not
+            tell which.
+          maxItems: 500
     RecordGroupInput:
       type: object
       required:
@@ -44534,9 +44702,9 @@ components:
       type: string
       minLength: 1
       description: Markdown source, 1 to 16000 UTF-8 bytes after trimming outer whitespace. Internal line breaks and
-        tabs are retained. The NUL character is disallowed. Write a mention as the Markdown link [name](aster:member/<member
-        ID>) and list the same member in mentionMemberIds. The server does not read mentions from the text, and it notifies
-        only the listed members.
+        tabs are retained. The NUL character is disallowed. The syntax and the object links are those of a rich_text
+        field value. Write a mention as the Markdown link [name](aster:member/<member ID>) and list the same member in
+        mentionMemberIds. The server does not read mentions from the text, and it notifies only the listed members.
     RecordCommentMentionMemberIds:
       type: array
       items:

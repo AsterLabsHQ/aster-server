@@ -142,10 +142,11 @@ func TestPersonalAccountSubdomainSignInAndHandoffOnPostgres(t *testing.T) {
 	}
 	age := func(signedIn, left string) {
 		t.Helper()
-		_, err := db.ExecContext(ctx, `UPDATE account_sessions SET authenticated_at=clock_timestamp()-$1::interval, expires_at=clock_timestamp()+$2::interval`, signedIn, left)
+		now := time.Now()
+		_, err := db.ExecContext(ctx, `UPDATE account_sessions SET authenticated_at=$3::timestamptz-$1::interval, expires_at=$3::timestamptz+$2::interval`, signedIn, left, now)
 		must(t, err)
-		_, err = db.ExecContext(ctx, `UPDATE member_sessions SET authenticated_at=clock_timestamp()-$1::interval, created_at=clock_timestamp()-$1::interval,
-			expires_at=clock_timestamp()+$2::interval`, signedIn, left)
+		_, err = db.ExecContext(ctx, `UPDATE member_sessions SET authenticated_at=$3::timestamptz-$1::interval, created_at=$3::timestamptz-$1::interval,
+			expires_at=$3::timestamptz+$2::interval`, signedIn, left, now)
 		must(t, err)
 	}
 	lasts := func(state sessionState, left time.Duration) {

@@ -1,6 +1,6 @@
 # HTTP 与内部 RPC 契约
 
-本仓直接导入 [aster-proto](https://github.com/AsterLabsHQ/aster-proto/tree/63bb3091d10c3451cd425f64fcfdad27fa52829a) 发布的 Go 包。[go.mod](../../go.mod) 固定公开版本，[go.sum](../../go.sum) 校验内容。服务端不保存协议源文件或生成副本，不调用协议编译器和生成插件。客户端可以通过同一模块的别名使用同一个 Go 类型、字段编号与反射描述符。
+本仓直接导入 [aster-proto](https://github.com/AsterLabsHQ/aster-proto/tree/de55122814218d4135ce0c252824fb511a6dc2dc) 发布的 Go 包。[go.mod](../../go.mod) 固定公开版本，[go.sum](../../go.sum) 校验内容。服务端不保存协议源文件或生成副本，不调用协议编译器和生成插件。客户端可以通过同一模块的别名使用同一个 Go 类型、字段编号与反射描述符。
 
 | Go 包，相对 `github.com/AsterLabsHQ/aster-proto/` | 在服务端的用途 |
 | --- | --- |
@@ -42,7 +42,7 @@ make openapi OPENAPI_OUT="$docenv/rebuilt.yaml"
 cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 ```
 
-[导出器](../../tools/openapi/render.py)校验模块路径、版本、Go 校验和及缓存完整性，拒绝本地替换。[独立命令](../../cmd/openapi/main.go)通过服务使用的原生 Go 包读取描述符，以管道传给导出器。导出器在内存解析扩展，使用同一模块的 [tools/layout.json](https://github.com/AsterLabsHQ/aster-proto/blob/63bb3091d10c3451cd425f64fcfdad27fa52829a/tools/layout.json) 恢复顺序，调用[投影器](https://github.com/AsterLabsHQ/aster-proto/blob/63bb3091d10c3451cd425f64fcfdad27fa52829a/tools/projection.py)读取 28 份[补注](https://github.com/AsterLabsHQ/aster-proto/tree/63bb3091d10c3451cd425f64fcfdad27fa52829a/annotations)。不读取邻接仓、不创建协议代码或中间描述符文件。`make check-openapi` 只比较字节，缺失或不一致即失败。省略 `OPENAPI_OUT` 的 `make openapi` 可从头写出 `api/openapi.yaml`，不会更新任何批准基线。
+[导出器](../../tools/openapi/render.py)校验模块路径、版本、Go 校验和及缓存完整性，拒绝本地替换。[独立命令](../../cmd/openapi/main.go)通过服务使用的原生 Go 包读取描述符，以管道传给导出器。导出器在内存解析扩展，使用同一模块的 [tools/layout.json](https://github.com/AsterLabsHQ/aster-proto/blob/de55122814218d4135ce0c252824fb511a6dc2dc/tools/layout.json) 恢复顺序，调用[投影器](https://github.com/AsterLabsHQ/aster-proto/blob/de55122814218d4135ce0c252824fb511a6dc2dc/tools/projection.py)读取 28 份[补注](https://github.com/AsterLabsHQ/aster-proto/tree/de55122814218d4135ce0c252824fb511a6dc2dc/annotations)。不读取邻接仓、不创建协议代码或中间描述符文件。`make check-openapi` 只比较字节，缺失或不一致即失败。省略 `OPENAPI_OUT` 的 `make openapi` 可从头写出 `api/openapi.yaml`，不会更新任何批准基线。
 
 原 `aster-server/api` 根包只嵌入 YAML。曾使用域子包的 Go 调用方须按上表切换到公开消息包。原业务 gRPC 桩从未在进程中提供业务 RPC，HTTP 调用地址与权限不变。只有内部身份服务注册 gRPC，仍使用 `/aster.identity.v1.Identity/Authenticate`。
 
@@ -60,16 +60,16 @@ cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 
 ## 迁移覆盖与例外
 
-基线含 352 条路径、447 个操作和 878 个 schema。其中 871 个数据模型有具体生成消息，7 个命名的条件约束只参与校验。[结构测试](../../internal/service/protohttp/corpus_test.go)从发布的 schema 构造不同变体的负载，逐个核对消息字段和 JSON 往返结果。这些结构样本不替代需要有效授权与实际数据的业务测试。以下两个网关列可重复计数，包含健康检查。未经过任一网关的 12 个操作是 Agent 运行时、尝试和提问等专用入口，仍由身份域负责。
+基线含 355 条路径、450 个操作和 880 个 schema。其中 873 个数据模型有具体生成消息，7 个命名的条件约束只参与校验。[结构测试](../../internal/service/protohttp/corpus_test.go)从发布的 schema 构造不同变体的负载，逐个核对消息字段和 JSON 往返结果。这些结构样本不替代需要有效授权与实际数据的业务测试。以下两个网关列可重复计数，包含健康检查。未经过任一网关的 12 个操作是 Agent 运行时、尝试和提问等专用入口，仍由身份域负责。
 
 | 领域 | 操作 | 常规 | 特殊 | 业务网关 | 开放网关 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| identity | 90 | 83 | 7 | 77 | 12 |
+| identity | 92 | 85 | 7 | 79 | 12 |
 | project | 110 | 110 | 0 | 110 | 2 |
-| workitem | 104 | 100 | 4 | 104 | 47 |
+| workitem | 105 | 101 | 4 | 105 | 47 |
 | planning | 58 | 58 | 0 | 58 | 24 |
 | insights | 85 | 84 | 1 | 85 | 24 |
-| 总计 | 447 | 435 | 12 | 434 | 109 |
+| 总计 | 450 | 438 | 12 | 437 | 109 |
 
 特殊操作仍有 HTTP 绑定。表单、模板、重定向、文件流和内容协商保留专用处理逻辑。
 

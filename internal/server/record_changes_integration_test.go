@@ -14,6 +14,7 @@ import (
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
@@ -85,8 +86,7 @@ func TestRecordChangesOnPostgres(t *testing.T) {
 		t.Error("a comment changed the revision of the fields")
 	}
 	title := "新标题"
-	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project, bug.ID, workitemmodel.UpdateRecordInput{
-		WorkItemRevision: lifecycleFixtureRevision(t, world, admin, project, bug.ID), Title: &title})
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project, bug.ID, workitemtx.UpdateRecordTxInput{Revision: bug.Revision, Title: &title})
 	must(t, err)
 	updated := want("title", editor, commented.Cursor, "a")
 	if updated.Items[0].WorkItemRevision == commented.Items[0].WorkItemRevision {

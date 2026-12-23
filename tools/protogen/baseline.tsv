@@ -6,7 +6,8 @@ POST	/oauth/token	issueApplicationAccessToken	identity	false	true	16	[]	1612670d
 GET	/open/v1/account	getAccountCenter	identity	true	false	1	[]	e85bea946c6edf9706f925823a061962085dae1220cb1dfaaf17f3462d0926be
 GET	/open/v1/account/enter	getAccountEnter	identity	true	false	1	[]	83352875e3d672f77b1f126a83b946d980b2ea31a66064c33fe6a021fae2f17c
 POST	/open/v1/account/session	createAccountSession	identity	true	false	128	[]	cdca33f38ca5fd49c09c9f92bf9c92fba11f4119dadbf4cfcda70640deb03224
-GET	/open/v1/account/session	getAccountSession	identity	true	false	64	[]	b6ff7e8fc8954d869fdd8cc8fc6a48a95b6cf0fca5368005215aca4893e8b793
+GET	/open/v1/account/session	getAccountSession	identity	true	false	64	[]	103cf0de411ca250ecb303eb554674b6f0736eaaf7d18cb367ae8eadf037e26a
+POST	/open/v1/account/session:renew	renewAccountSession	identity	true	false	64	[]	cad1527bd02b377e83e9bd7e8d24e4242a2e1b816736b72d62f762f898ecc12e
 DELETE	/open/v1/account/session	deleteAccountSession	identity	true	false	64	[]	225f9f7d8880d6beb118624d8ababec89faeee18eabadbdad2286159afe5dee4
 GET	/open/v1/account/organizations	listAccountOrganizations	identity	true	false	64	[]	104b8c1d9fad470e3c30a63b08472e5a3ff0f4c9c51bcaf742727b8bfbcfac61
 PUT	/open/v1/account/password	changeAccountPassword	identity	true	false	64	[]	2c31bd0ca6c23530d30b1032e4f2087acb7c9a138e47867d146fe4adec2022ea
@@ -17,6 +18,7 @@ GET	/open/v1/auth/enter	startOrganizationSignIn	identity	true	false	1	[]	4b05998
 POST	/open/v1/auth/enter:complete	completeOrganizationSignIn	identity	true	false	32	[]	5f82c9fcf8f4e0e136db292875f7fb287b9d19ca8d43071762634c3f9bdd7270
 GET	/open/v1/auth/methods	getSignInMethods	identity	true	false	1	[]	709ef04a88d45d000268301832bc93b29c00221dcb7ce6bce99a3675cf582f0f
 GET	/open/v1/auth/session	getMemberSession	identity	true	false	2	[]	b89740ca38a37006dc0c578c96fc0fe63356a08ebd2eaf63bfc0ddf46f00eea2
+POST	/open/v1/auth/session:renew	renewMemberSession	identity	true	false	2	[]	e92500b1cf9c553523c994b815127103feaad07f3c309b54ca40c649e75c717d
 POST	/open/v1/auth/session	createPasswordSession	identity	true	false	128	[]	1e42cf09f1f7792bd00bc0fc3388318edabeebd302ee102956f8170b05f159c8
 POST	/open/v1/auth/password-setup:inspect	inspectPasswordSetup	identity	true	false	256	[]	11c6447a3bd4a2f15da92a5d6a93280082e678c9c8a73d7abf08dfe7fa94a50f
 POST	/open/v1/auth/password-setup:complete	completePasswordSetup	identity	true	false	256	[]	786131fab592e796e099345a6cb088d3148d674061babac084ef16a9ba9528f7
@@ -311,6 +313,7 @@ GET	/open/v1/projects/{projectId}/records	listRecords	workitem	true	true	14	[["w
 POST	/open/v1/projects/{projectId}/records:query	queryRecords	workitem	true	true	14	[["work_items:read"]]	f9ed300cf4b1d7629b23881e38e172f7fd3a069fc2d25597314054a33b4a89ac
 POST	/open/v1/projects/{projectId}/records:group	groupRecords	workitem	true	false	6	[]	3a8ba92c6b44604e03e0e76fe59b46865984b48119f3d80322c91ea8e8f3e2a3
 POST	/open/v1/projects/{projectId}/records:select	selectRecords	workitem	true	false	6	[]	3b83413feb15b050a5615142f0860703cdc54edc98990010af1eda93cebb3c30
+POST	/open/v1/projects/{projectId}/records:changes	listRecordChanges	workitem	true	false	6	[]	446bddc3af54dcfd4fae3492f0d18272f31a527f4b71a5d54bb99b7dfca51167
 POST	/open/v1/projects/{projectId}/views/{viewId}/records:query-tree	queryProjectViewTree	insights	true	true	14	[["work_items:read"]]	b113140011cbef7c7a3373c061b77794644c673e4bc258f6d398e2e7dd9929db
 POST	/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule	queryProjectViewSchedule	insights	true	true	14	[["work_items:read"]]	8a9edb765232bb10f32bb958eff81325db665b8fc46021a76202669ecbcce7f8
 POST	/open/v1/records:query	queryRecordsAcrossProjects	workitem	true	true	14	[["work_items:read"]]	c24ea522abc57969a87b693f8b3b64a0f522ab3f073db941990422b63833ee25
