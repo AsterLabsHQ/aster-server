@@ -133,8 +133,8 @@ func TestIdentityRPCWithoutRegistrar(t *testing.T) {
 	logtest.PreserveDefault(t)
 	cfg := httpRoleConfig(t, conf.RoleIdentity)
 	cfg.HTTP.Addr = "127.0.0.1:0"
-	cfg.Discovery = rpcTestConfig(t)
-	cfg.Discovery.Mode = conf.DiscoveryK8s
+	ca := newTestCA(t, 1)
+	cfg.Discovery = ca.workload(t, "identity")
 	accounts := &rpcAccounts{}
 	deps := Config{Identity: accounts, TenantLookup: accounts}
 	logger := slog.New(slog.DiscardHandler)
@@ -173,7 +173,7 @@ func TestIdentityRPCWithoutRegistrar(t *testing.T) {
 	if addr == "" || state.DeregisterTimeout() != 0 {
 		t.Fatalf("unexpected endpoints or registrar: %v", app.Endpoint())
 	}
-	conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithTransportCredentials(newRPCCredentials(id)))
+	conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithTransportCredentials(newRPCCredentials(rpcTestClient(t, ca.workload(t, "project")))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestBackendReadyTracksIdentityPool(t *testing.T) {
 
 func checkIdentityPool(t *testing.T, mode conf.DiscoveryMode) {
 	cfg := httpRoleConfig(t, conf.RoleProject)
-	cfg.Discovery = rpcTestConfig(t)
+	cfg.Discovery = newTestCA(t, 1).workload(t, "project")
 	cfg.Discovery.Mode = mode
 	cfg.Upstreams = nil
 	d := &rpcDirectory{}

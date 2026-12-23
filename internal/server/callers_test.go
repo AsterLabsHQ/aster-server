@@ -103,7 +103,7 @@ func TestBackendCallers(t *testing.T) {
 				allowed      bool
 			}{
 				{"GET", "/healthz", tc.want.health},
-				{"POST", "/open/v1/account/sign-out", tc.want.business},
+				{"POST", "/open/v1/account/enter:issue", tc.want.business},
 				{"POST", "/oauth/token", tc.want.open},
 			} {
 				code, body, err := getHTTPS(conn, route.method, route.path)
@@ -111,7 +111,7 @@ func TestBackendCallers(t *testing.T) {
 					t.Fatal(err)
 				}
 				denied := code == http.StatusForbidden && strings.Contains(body, "caller_not_allowed")
-				if denied == route.allowed {
+				if denied == route.allowed || code == http.StatusNotFound {
 					t.Errorf("%s %s = %d %s, want allowed %t", route.method, route.path, code, body, route.allowed)
 				}
 			}
