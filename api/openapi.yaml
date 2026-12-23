@@ -2436,7 +2436,11 @@ paths:
     post:
       operationId: createAccountSession
       summary: Sign in to the account center with a personal account password
-      description: Single-address deployments may also establish a member session.
+      description: 'Single-address deployments may also establish a member session.
+
+        A wrong password, an unknown login and a login that is locked after repeated failures all return 401 invalid_login_credentials.
+        401 unauthenticated means that the address is not the account center. Too many attempts return 429 rate_limit_exceeded
+        or auth_busy.'
       security: []
       requestBody:
         required: true
@@ -2549,6 +2553,8 @@ paths:
       summary: Issue one 60-second ticket for an active organization membership
       security:
       - accountSessionCookie: []
+      description: 401 invalid_sign_in_ticket means that the handoff is expired, used or for an organization without
+        an active membership. Start the sign-in again.
       requestBody:
         required: true
         content:
@@ -2578,6 +2584,9 @@ paths:
       summary: Change a personal account password with recent authentication
       security:
       - accountSessionCookie: []
+      description: 400 invalid_password means that the new password does not have 10 to 256 characters. A wrong current
+        password returns 403 invalid_current_password, and 429 login_temporarily_locked after repeated failures. 403
+        recent_authentication_required means that the last password sign-in is more than 15 minutes ago.
       requestBody:
         required: true
         content:
@@ -2607,6 +2616,8 @@ paths:
       operationId: inspectAccountPasswordSetup
       summary: Inspect the operator-issued personal password setup
       security: []
+      description: 404 invalid_password_setup means that the invitation is unknown, used, replaced or expired. Too many
+        attempts return 429 rate_limit_exceeded.
       requestBody:
         required: true
         content:
@@ -2648,6 +2659,9 @@ paths:
       operationId: completeAccountPasswordSetup
       summary: Consume operator-issued setup and revoke older account and member sessions
       security: []
+      description: 404 invalid_password_setup means that the invitation is unknown, used, replaced or expired. 400 invalid_password
+        means that the password does not have 10 to 256 characters. Too many attempts return 429 rate_limit_exceeded
+        or auth_busy.
       requestBody:
         required: true
         content:
@@ -2676,6 +2690,7 @@ paths:
       operationId: startOrganizationSignIn
       summary: Bind a browser to this organization before account-center handoff
       security: []
+      description: 401 unauthenticated means that the address belongs to no organization.
       responses:
         '303':
           description: Continue on the account center
@@ -2687,6 +2702,8 @@ paths:
       summary: Redeem an organization ticket in the originating browser
       security:
       - signInBrowserCookie: []
+      description: 401 invalid_sign_in_ticket means that the handoff is expired, used or for an organization without
+        an active membership. Start the sign-in again.
       requestBody:
         required: true
         content:
@@ -2717,6 +2734,7 @@ paths:
       - Member Identity
       summary: Discover the browser sign-in methods enabled by this deployment
       security: []
+      description: 401 unauthenticated means that the address belongs to no organization.
       responses:
         '200':
           description: The available sign-in methods.
@@ -2755,7 +2773,11 @@ paths:
       tags:
       - Member Identity
       summary: Sign in with a local account password
-      description: The canonical organization host determines the tenant for both personal and managed accounts.
+      description: 'The canonical organization host determines the tenant for both personal and managed accounts.
+
+        A wrong password, an unknown login, a login without an active membership and a login that is locked after repeated
+        failures all return 401 invalid_login_credentials. 401 unauthenticated means that the address belongs to no organization.
+        Too many attempts return 429 rate_limit_exceeded or auth_busy.'
       security: []
       requestBody:
         required: true
@@ -2830,6 +2852,8 @@ paths:
       - Member Identity
       summary: Read the invitation details before setting a password
       security: []
+      description: 404 invalid_password_setup means that the invitation is unknown, used, replaced or expired. Too many
+        attempts return 429 rate_limit_exceeded.
       requestBody:
         required: true
         content:
@@ -2862,7 +2886,11 @@ paths:
       tags:
       - Member Identity
       summary: Use an invitation to set the password and sign in
-      description: A successful request consumes the invitation and revokes earlier browser sessions for the account.
+      description: 'A successful request consumes the invitation and revokes earlier browser sessions for the account.
+
+        404 invalid_password_setup means that the invitation is unknown, used, replaced or expired. 400 invalid_password
+        means that the password does not have 10 to 256 characters. Too many attempts return 429 rate_limit_exceeded
+        or auth_busy.'
       security: []
       requestBody:
         required: true
@@ -2934,8 +2962,13 @@ paths:
       tags:
       - Member Identity
       summary: Change the signed-in account's local password
-      description: Supply the current password. A successful change revokes the account's other browser sessions and
+      description: 'Supply the current password. A successful change revokes the account''s other browser sessions and
         retains the current session.
+
+        400 invalid_password means that the new password does not have 10 to 256 characters. A wrong current password
+        returns 403 invalid_current_password, and 429 login_temporarily_locked after repeated failures. 403 recent_authentication_required
+        means that the last password sign-in is more than 15 minutes ago. 403 account_password_required means that the
+        person changes this password in the account center.'
       security:
       - memberSessionCookie: []
       requestBody:
@@ -6374,7 +6407,7 @@ paths:
       tags:
       - Records
       summary: Query an authorized saved work item schedule
-      description: 'Read a schedule-enabled saved list or tree view for an inclusive date window of up to 366 calendar
+      description: 'Read a schedule-enabled saved list or tree view for an inclusive date window of up to 3660 calendar
         days.
 
         Tree sibling paging uses the same parent coordinates as query-tree. A list view pages rows without child expansion.
@@ -16317,9 +16350,11 @@ paths:
       tags:
       - Records
       summary: Count the work items of each group of a query
-      description: Gives a board its columns and a grouped table its group rows. To read the items of a group, send the
-        same query to queryRecords with the group's status, type, assignee or field value, and with an offset. More than
-        1000 groups return too_many_record_groups. When using a member session cookie, send its CSRF header.
+      description: 'Gives a board its columns and a grouped table its group rows. To read the items of a group, send
+        the same query to queryRecords with the group''s status, type, assignee or field value, and with an offset. Grouped
+        by a tags field, it also suggests the tags that are in use: send the typed text as search and a small limit.
+        Without a limit, more than 1000 groups return too_many_record_groups. When using a member session cookie, send
+        its CSRF header.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -16537,7 +16572,8 @@ paths:
         scope and capacity. Any failure rolls back creation and link events. A required create field mapped to the same
         relation is fulfilled by the anchor.
 
-        '
+        400 required_field, create_form_required_field and errors about a submitted value list the fields to correct
+        in details.fieldIds. Fields that the caller cannot read are not listed.'
       requestBody:
         required: true
         content:
@@ -16812,7 +16848,8 @@ paths:
         An application with an editor grant can edit the title, permitted fields, schedule and business line of project-visible
         work items.
 
-        '
+        400 required_field, detail_form_required_field, transition_required_field and errors about a submitted value
+        list the fields to correct in details.fieldIds. Fields that the caller cannot read are not listed.'
       requestBody:
         required: true
         content:
@@ -18061,7 +18098,8 @@ paths:
 
         A member can submit a revised opinion with a new key. Read the node flow for committed state.
 
-        '
+        400 transition_required_field and errors about a submitted value list the fields to correct in details.fieldIds.
+        Fields that the caller cannot read are not listed.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -43411,6 +43449,16 @@ components:
           description: The items to group. Omit to group every active item. The sort has no effect.
         groupBy:
           $ref: '#/components/schemas/RecordGroupBy'
+        search:
+          type: string
+          description: Return only the tags that contain this text, ignoring case. Only for a tags field. The total still
+            counts every matching item.
+          maxLength: 200
+        limit:
+          type: integer
+          description: Return only the first groups. hasMore tells whether there are others.
+          minimum: 1
+          maximum: 1000
       additionalProperties: false
     RecordGroupBy:
       type: object
@@ -43424,7 +43472,7 @@ components:
           - type
           - assignee
       description: A custom field or a built-in property. Custom fields need one effective work item type and a select,
-        multi_select, member, multi_member or boolean kind.
+        multi_select, member, multi_member, boolean or tags kind.
       additionalProperties: false
       oneOf:
       - required:
@@ -43456,9 +43504,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RecordGroup'
-          description: Groups that have items, in the order of the statuses, types or options, or by member name. The
-            group without a value comes last.
+          description: Groups that have items, in the order of the statuses, types or options, or by member name. Tags
+            are ordered by their number of items, the most used first. The group without a value comes last.
           maxItems: 1000
+        hasMore:
+          type: boolean
+          description: True when the limit left out groups. Omitted otherwise.
     RecordGroup:
       type: object
       required:
@@ -43466,7 +43517,7 @@ components:
       properties:
         key:
           type: string
-          description: The status, type, option or member ID, or true or false. Absent for items without a value.
+          description: The status, type, option or member ID, the tag, or true or false. Absent for items without a value.
         count:
           type: integer
           minimum: 1
