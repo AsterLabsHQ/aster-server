@@ -6385,8 +6385,10 @@ paths:
         Up to 2000 rows and additional node, task, and peer activities are displayed together. Dependency endpoints always
         refer to returned bars.
 
-        Directly connected readable activities in other projects may appear in peerBars without becoming rows of the
-        selected view.
+        Directly connected readable activities in other projects, outside the window or on other pages may appear in
+        peerBars
+
+        without becoming rows of the selected view.
 
         Member and application visibility applies to each row, field, activity, and dependency endpoint. Member sessions
         must send their CSRF header.
@@ -16588,7 +16590,7 @@ paths:
 
         A missing or unauthorized explicitly selected item aborts the export unless omitUnavailable is true.
 
-        Query exports allow up to 500 matching exportable work items and use the same saved view defaults,
+        Query exports allow up to 5000 matching exportable work items and use the same saved view defaults,
 
         explicit overrides and formula filters as the work item query. Only exportable work items count toward
 
@@ -24141,7 +24143,7 @@ components:
             values do not match eq or ne. any_of and none_of take a list of option IDs, member IDs or tag labels for
             select, member and multi-value fields. all_of takes the same list for multi-value fields. not_contains is
             the opposite of contains. none_of and not_contains also match missing values. within matches a calendar date
-            in a range that includes both ends.
+            in a range that includes both ends, and a date range that shares at least one day with it.
         value:
           $ref: '#/components/schemas/FieldValue'
           description: Omit for is_empty and is_set. Attachments and compound fields support only these two operators.
@@ -24155,8 +24157,8 @@ components:
           const: true
         relativeDate:
           $ref: '#/components/schemas/RelativeDateRange'
-          description: Replaces value for lt, lte, gt, gte and within on a date field. lt and gte compare with the first
-            day of the range, lte and gt with the last day.
+          description: Replaces value for lt, lte, gt, gte and within on a date field, and for within on a date range
+            field. lt and gte compare with the first day of the range, lte and gt with the last day.
       description: 'One leaf or one nonempty logical group. At most four levels and 32 nodes.
 
         Field predicates require exactly one effective type. Record queries and
@@ -24423,8 +24425,35 @@ components:
         showDependencies:
           type: boolean
           default: false
+        layout:
+          type: string
+          enum:
+          - table
+          - gantt
+          - calendar
+          description: Layout that opens first. table shows the list or tree. An update without replaceCriteria keeps
+            the saved layout if this is omitted.
+          default: table
+        calendar:
+          $ref: '#/components/schemas/ProjectViewCalendarSettings'
+          description: Omit to place work items by their schedule dates. An update without replaceCriteria keeps the
+            saved calendar if this is omitted. A response omits it if the caller cannot read one of the fields.
       description: Enables the schedule projection for a saved list or tree view. Omission on a replaceCriteria update
         removes it.
+      additionalProperties: false
+    ProjectViewCalendarSettings:
+      type: object
+      required:
+      - startFieldId
+      properties:
+        startFieldId:
+          $ref: '#/components/schemas/Id'
+        endFieldId:
+          $ref: '#/components/schemas/Id'
+          description: Last day of the item. Omit it for a date range field or a single day.
+      description: 'Date fields of the view''s work item type that place an item on the calendar: one date range field,
+        or one or two date fields. To load a period, filter the start field with within, or combine lte and gte on two
+        date fields.'
       additionalProperties: false
     ProjectViewScheduleLevel:
       type: object
@@ -30975,8 +31004,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RecordScheduleBar'
-          description: Readable in-window bars directly connected to this page. Each peer activity counts toward the
-            overall limit of 2000 displayed rows and activities.
+          description: 'Readable bars at the other end of a dependency of this page: in-window activities of other projects,
+            and activities of the page''s own plans that lie outside the window or belong to a row that is not on this
+            page. Each peer activity counts toward the overall limit of 2000 displayed rows and activities.'
           maxItems: 2000
         dependencies:
           type: array
@@ -31070,6 +31100,8 @@ components:
       - target
       - kind
       - source
+      - violated
+      - critical
       properties:
         predecessor:
           $ref: '#/components/schemas/RecordScheduleEndpoint'
@@ -31081,15 +31113,28 @@ components:
           - finish_to_start
           - finish_to_finish
           - start_to_finish
+          description: A dependency is finish_to_start or finish_to_finish, the two kinds that can be written. start_to_finish
+            occurs only for a date rule.
         source:
           type: string
           enum:
           - dependency
           - date_rule
+          description: dependency is a task or activity dependency. date_rule is a date rule between projects from a
+            start to a finish; other date rules are not returned.
         offsetWorkdays:
           $ref: '#/components/schemas/PlanRuleWorkdayOffset'
+          description: Distance that a date rule requires. A dependency has no offset.
         scheduleLinked:
           type: boolean
+        violated:
+          type: boolean
+          description: The dates of the two bars break the link, counted in workdays of the tenant calendar.
+        critical:
+          type: boolean
+          description: Both bars are on the critical path and the link leaves no slack between them. Always false for
+            a date rule and for a dependency that does not move dates.
+      description: One link between two returned bars. Predecessor, target, kind and source together identify it.
       additionalProperties: false
     RecordScheduleCriticalPath:
       type: object
@@ -43098,7 +43143,7 @@ components:
           items:
             $ref: '#/components/schemas/WorkItemId'
           minItems: 1
-          maxItems: 500
+          maxItems: 5000
           uniqueItems: true
         omitUnavailable:
           type: boolean
