@@ -273,10 +273,10 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		LogFailure: logRequestFailure,
 	})
 	identityHandler := identityapi.NewHandler(svc.identity, svc.secureCookies, identityapi.Hooks{
-		ResolveSite:             svc.requestSite,
-		OrganizationOrigin:      svc.addresses.OrganizationOrigin,
-		AccountOrigin:           svc.addresses.AccountOrigin(),
-		ReadJSON:                readJSONInto,
+		ResolveSite:        svc.requestSite,
+		OrganizationOrigin: svc.addresses.OrganizationOrigin,
+		AccountOrigin:      svc.addresses.AccountOrigin(),
+		ReadJSON:           readJSONInto,
 		ReadPage: func(ctx kratoshttp.Context, values url.Values, cursorLimit int) (int, string, bool) {
 			page, ok := readRecordPageValues(ctx, values, cursorLimit)
 			return page.Limit, page.Cursor, ok
