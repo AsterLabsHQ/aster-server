@@ -46,6 +46,7 @@ type Repo interface {
 	ArchivedRecords(context.Context, Actor, string, RecordPageQuery) (ArchivedRecordPage, error)
 	RecordHistory(context.Context, Actor, string, string, RecordPageQuery) (RecordHistoryPage, error)
 	CreateWorkItem(context.Context, Actor, string, CreateWorkItemInput, string) (Record, error)
+	CopyWorkItem(context.Context, Actor, string, string, CopyWorkItemInput, string) (CopyWorkItemResult, error)
 	UpdateWorkItem(context.Context, Actor, string, string, UpdateWorkItemInput) (Record, error)
 	SetRecordArchived(context.Context, Actor, string, string, WorkItemRevision, bool) (Record, error)
 	DeleteRecord(context.Context, Actor, string, string, WorkItemRevision) error

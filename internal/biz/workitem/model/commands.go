@@ -68,6 +68,23 @@ type CreateWorkItemInput struct {
 	CrossSpaceRelatedView                   *CreateRecordCrossSpaceRelatedView `json:"crossSpaceRelatedView,omitempty"`
 }
 
+// MaxCopySubtasks bounds how many readable subtasks one copy may duplicate.
+const MaxCopySubtasks = 100
+
+// CopyWorkItemInput configures copying one work item inside the same project.
+type CopyWorkItemInput struct {
+	Title           *string `json:"title,omitempty"`
+	IncludeSubtasks bool    `json:"includeSubtasks,omitempty"`
+}
+
+// CopyWorkItemResult returns the created work item, its scoped revision, and
+// any caller-readable field IDs whose source values could not be carried over.
+type CopyWorkItemResult struct {
+	Record
+	Revision        WorkItemRevision `json:"revision"`
+	DroppedFieldIDs []string         `json:"droppedFieldIds,omitempty"`
+}
+
 // UpdateWorkItemInput is the public work-item update command guarded by the
 // scoped work-item revision.
 type UpdateWorkItemInput struct {

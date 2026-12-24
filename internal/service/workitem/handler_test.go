@@ -39,6 +39,7 @@ type stubService struct {
 	myWorkPage    workitembiz.MyWorkPage
 	workspace     workitembiz.Workspace
 	record        workitembiz.Record
+	copyResult    workitembiz.CopyWorkItemResult
 	schema        workitembiz.ProjectRecordSchema
 	form          workitembiz.RecordForm
 	rollups       workitembiz.RecordRollups
@@ -70,6 +71,7 @@ type stubService struct {
 	lastPreviewHash   string
 	lastViewLinkInput workitembiz.CreateRecordLinkFromViewInput
 	lastRelatedQuery  workitembiz.RecordRelatedViewQuery
+	lastCopyInput     workitembiz.CopyWorkItemInput
 }
 
 func (s *stubService) RecordComments(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.RecordPageQuery) (workitembiz.RecordCommentPage, error) {
@@ -253,6 +255,11 @@ func (s *stubService) RecordHistory(_ context.Context, _ workitembiz.Actor, proj
 func (s *stubService) CreateWorkItem(_ context.Context, _ workitembiz.Actor, projectID string, _ workitembiz.CreateWorkItemInput, key string) (workitembiz.Record, error) {
 	s.lastProjectID, s.lastIdempotency = projectID, key
 	return s.record, s.err
+}
+
+func (s *stubService) CopyWorkItem(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.CopyWorkItemInput, key string) (workitembiz.CopyWorkItemResult, error) {
+	s.lastProjectID, s.lastRecordID, s.lastCopyInput, s.lastIdempotency = projectID, recordID, input, key
+	return s.copyResult, s.err
 }
 
 func (s *stubService) UpdateWorkItem(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.UpdateWorkItemInput) (workitembiz.Record, error) {
@@ -780,11 +787,18 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		rev := workitembiz.WorkItemRevision(strings.Repeat("b", 64))
 		nodeRev := workitemdata.RecordNodeRevision(strings.Repeat("c", 64))
 		hash := strings.Repeat("d", 64)
-		wStub := &stubService{record: workitembiz.Record{ID: recID, Title: "Item", WorkItemRevision: rev}}
+		wStub := &stubService{
+			record: workitembiz.Record{ID: recID, Title: "Item", WorkItemRevision: rev},
+			copyResult: workitembiz.CopyWorkItemResult{
+				Record:   workitembiz.Record{ID: recID, Title: "Copied Item", WorkItemRevision: rev},
+				Revision: rev,
+			},
+		}
 		wSrv := kratoshttp.NewServer()
 		h := NewHandler(wStub, testHooks())
 		r := wSrv.Route("/")
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records", func(ctx kratoshttp.Context) error { return h.CreateWorkItem(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:copy", func(ctx kratoshttp.Context) error { return h.CopyWorkItem(ctx, actor) })
 		r.Handle(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}", func(ctx kratoshttp.Context) error { return h.UpdateWorkItem(ctx, actor) })
 		r.Handle(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}", func(ctx kratoshttp.Context) error { return h.DeleteRecord(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:archive", func(ctx kratoshttp.Context) error { return h.ArchiveRecord(ctx, actor) })
@@ -865,6 +879,65 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		wSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/workflow-migrations:apply", strings.NewReader(`{"expectedConfigRevision":1,"records":[{"recordId":"`+recID+`","expectedRevision":"`+string(rev)+`"}],"previewHash":"`+hash+`"}`)))
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) {
 			t.Fatalf("workflow migration apply got %d %s", rec.Code, rec.Body.String())
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":copy", strings.NewReader(`{}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated || wStub.lastProjectID != "p1" || wStub.lastRecordID != recID ||
+			wStub.lastCopyInput.Title != nil || wStub.lastCopyInput.IncludeSubtasks ||
+			!strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) ||
+			strings.Contains(rec.Body.String(), `"droppedFieldIds"`) {
+			t.Fatalf("copy default got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastCopyInput)
+		}
+
+		wStub.copyResult.DroppedFieldIDs = []string{"priority", "files"}
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":copy",
+			strings.NewReader(`{"title":"Custom copy","includeSubtasks":true}`))
+		req.Header.Set("Idempotency-Key", "copy-k1")
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated || wStub.lastIdempotency != "copy-k1" ||
+			wStub.lastCopyInput.Title == nil || *wStub.lastCopyInput.Title != "Custom copy" || !wStub.lastCopyInput.IncludeSubtasks ||
+			!strings.Contains(rec.Body.String(), `"droppedFieldIds":["priority","files"]`) {
+			t.Fatalf("copy with options got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastCopyInput)
+		}
+	})
+
+	t.Run("copy rejects unknown JSON properties via ValidateObjectProperties", func(t *testing.T) {
+		hooks := testHooks()
+		var checkedKeys []string
+		hooks.ValidateObjectProperties = func(raw []byte, allowed ...string) error {
+			checkedKeys = append([]string(nil), allowed...)
+			var obj map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &obj); err != nil {
+				return err
+			}
+			for key := range obj {
+				found := false
+				for _, allow := range allowed {
+					if key == allow {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return errors.New("unknown property: " + key)
+				}
+			}
+			return nil
+		}
+		strictSrv := kratoshttp.NewServer()
+		h := NewHandler(&stubService{}, hooks)
+		strictSrv.Route("/").Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:copy", func(ctx kratoshttp.Context) error {
+			return h.CopyWorkItem(ctx, actor)
+		})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/r1:copy",
+			strings.NewReader(`{"title":"x","targetProjectId":"other"}`))
+		strictSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || len(checkedKeys) != 2 || checkedKeys[0] != "title" || checkedKeys[1] != "includeSubtasks" {
+			t.Fatalf("expected 400 rejecting unknown property, got %d body=%s allowed=%v", rec.Code, rec.Body.String(), checkedKeys)
 		}
 	})
 

@@ -62,6 +62,29 @@ func (h *Handler) CreateWorkItem(ctx kratoshttp.Context, actor workitembiz.Actor
 	return ctx.JSON(http.StatusCreated, workitembiz.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision})
 }
 
+// CopyWorkItem handles POST /open/v1/projects/{projectId}/records/{recordId}:copy.
+func (h *Handler) CopyWorkItem(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	input, ok := readJSON[workitembiz.CopyWorkItemInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		return h.hooks.ValidateObjectProperties(raw, "title", "includeSubtasks")
+	})
+	if !ok {
+		return nil
+	}
+	key, ok := h.hooks.ReadIdempotencyKey(ctx)
+	if !ok {
+		return nil
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	result, err := h.service.CopyWorkItem(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input, key)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusCreated, result)
+}
+
 // UpdateWorkItem handles PATCH /open/v1/projects/{projectId}/records/{recordId}.
 func (h *Handler) UpdateWorkItem(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	input, ok := readJSON[workitembiz.UpdateWorkItemInput](h, ctx, h.hooks.RecordValueJSONBodyLimit, h.hooks.ValidateUpdateRecordJSON)

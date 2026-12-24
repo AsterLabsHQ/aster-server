@@ -5,6 +5,8 @@ import workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/
 // Command types exposed by the workitem write surface.
 type (
 	CreateWorkItemInput            = workitemmodel.CreateWorkItemInput
+	CopyWorkItemInput              = workitemmodel.CopyWorkItemInput
+	CopyWorkItemResult             = workitemmodel.CopyWorkItemResult
 	UpdateWorkItemInput            = workitemmodel.UpdateWorkItemInput
 	RecordRecycleBinEntry          = workitemmodel.RecordRecycleBinEntry
 	RecordRecycleBinPage           = workitemmodel.RecordRecycleBinPage
@@ -44,6 +46,7 @@ type (
 )
 
 const (
+	MaxCopySubtasks       = workitemmodel.MaxCopySubtasks
 	RecordBatchUpdate     = workitemmodel.RecordBatchUpdate
 	RecordBatchTransition = workitemmodel.RecordBatchTransition
 	RecordBatchArchive    = workitemmodel.RecordBatchArchive
