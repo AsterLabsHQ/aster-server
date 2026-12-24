@@ -18,8 +18,11 @@ import (
 	identityapi "github.com/AsterLabsHQ/aster-server/internal/service/identity"
 )
 
-func provisionRunAgent(t *testing.T, world authzWorkItemWorld) (identitybiz.TenantMember, agentbiz.IssuedRuntime) {
+func provisionRunAgent(t *testing.T, world authzWorkItemWorld, tools ...string) (identitybiz.TenantMember, agentbiz.IssuedRuntime) {
 	t.Helper()
+	if len(tools) == 0 {
+		tools = []string{"record_read", "ask_human"}
+	}
 	ctx, projectID := world.ctx, world.project.ID
 	admin := identityTestSubject(t, world.admin)
 	member := authzWorldResult(world.identity.CreateTenantMember(ctx, admin, "assistant", identitybiz.CreateTenantMemberInput{
@@ -33,7 +36,7 @@ func provisionRunAgent(t *testing.T, world authzWorkItemWorld) (identitybiz.Tena
 	cmd.IdempotencyKey = "publish"
 	authzWorldResult(agents.Publish(ctx, cmd, member.ID, agentbiz.ConfigInput{
 		Enabled: true, RuntimeID: runtime.ID, Model: "local", Profile: "storyboard",
-		Instructions: "Private configuration.", MCP: agentbiz.MCPConfig{Tools: []string{"record_read", "ask_human"}},
+		Instructions: "Private configuration.", MCP: agentbiz.MCPConfig{Tools: tools},
 	})).require(t)
 	return member, runtime
 }

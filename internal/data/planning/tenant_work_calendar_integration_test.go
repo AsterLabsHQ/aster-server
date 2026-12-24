@@ -145,3 +145,129 @@ func assertCalendarDays(t *testing.T, preview planningfixture.WorkCalendarPrevie
 		}
 	}
 }
+
+func TestMemberWorkTimeOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	repo := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	ordinary := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	other := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	app := testworld.Actor{TenantID: admin.TenantID, AppID: "app-work-time", InstallationID: "inst-work-time"}
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	foreign := foreignCalendarAdmin(t, repo)
+
+	// Virtual baseline before any row is stored.
+	baseline, err := repo.Planning.MemberWorkTime(ctx, testSubject(ordinary), ordinary.MemberID)
+	must(t, err)
+	if baseline.MemberID != ordinary.MemberID || baseline.DailyMinutes != nil || baseline.Revision != 0 ||
+		baseline.UpdatedAt != nil || baseline.Absences == nil || len(baseline.Absences) != 0 {
+		t.Fatalf("unexpected virtual member work time baseline: %+v", baseline)
+	}
+
+	// Applications are refused on both GET and PUT.
+	_, err = repo.Planning.MemberWorkTime(ctx, testSubject(app), ordinary.MemberID)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	_, err = repo.Planning.ReplaceMemberWorkTime(ctx, testSubject(app), ordinary.MemberID, planningfixture.ReplaceMemberWorkTimeInput{
+		ExpectedRevision: 0,
+		Absences:         []planningfixture.MemberWorkTimeAbsence{},
+	})
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+
+	// Ordinary members cannot read or change another member and receive the same denial as for an unknown member.
+	for _, target := range []string{other.MemberID, "no-such-member"} {
+		_, err = repo.Planning.MemberWorkTime(ctx, testSubject(ordinary), target)
+		requireDomainError(t, err, http.StatusNotFound, "tenant_member_not_found")
+		_, err = repo.Planning.ReplaceMemberWorkTime(ctx, testSubject(ordinary), target, planningfixture.ReplaceMemberWorkTimeInput{
+			ExpectedRevision: 0,
+			Absences:         []planningfixture.MemberWorkTimeAbsence{},
+		})
+		requireDomainError(t, err, http.StatusNotFound, "tenant_member_not_found")
+	}
+
+	// Tenant admin receives unknown-member denial for nonexistent or cross-tenant members.
+	_, err = repo.Planning.MemberWorkTime(ctx, testSubject(admin), "no-such-member")
+	requireDomainError(t, err, http.StatusNotFound, "tenant_member_not_found")
+	_, err = repo.Planning.MemberWorkTime(ctx, testSubject(foreign), ordinary.MemberID)
+	requireDomainError(t, err, http.StatusNotFound, "tenant_member_not_found")
+
+	// Member replaces own document: unsorted absences are stored and returned sorted.
+	daily360 := 360
+	first, err := repo.Planning.ReplaceMemberWorkTime(ctx, testSubject(ordinary), ordinary.MemberID, planningfixture.ReplaceMemberWorkTimeInput{
+		ExpectedRevision: 0,
+		DailyMinutes:     &daily360,
+		Absences: []planningfixture.MemberWorkTimeAbsence{
+			{StartDate: "2026-06-10", EndDate: "2026-06-11", Minutes: 120},
+			{StartDate: "2026-06-02", EndDate: "2026-06-03", Minutes: 0},
+		},
+	})
+	must(t, err)
+	if first.Revision != 1 || first.DailyMinutes == nil || *first.DailyMinutes != 360 || first.UpdatedAt == nil ||
+		len(first.Absences) != 2 || first.Absences[0].StartDate != "2026-06-02" || first.Absences[1].StartDate != "2026-06-10" {
+		t.Fatalf("first replace returned unexpected document: %+v", first)
+	}
+
+	// Identical replace keeps the revision; stale revisions fail with 409.
+	same, err := repo.Planning.ReplaceMemberWorkTime(ctx, testSubject(ordinary), ordinary.MemberID, planningfixture.ReplaceMemberWorkTimeInput{
+		ExpectedRevision: 1,
+		DailyMinutes:     &daily360,
+		Absences: []planningfixture.MemberWorkTimeAbsence{
+			{StartDate: "2026-06-02", EndDate: "2026-06-03", Minutes: 0},
+			{StartDate: "2026-06-10", EndDate: "2026-06-11", Minutes: 120},
+		},
+	})
+	must(t, err)
+	if same.Revision != 1 {
+		t.Fatalf("identical replace bumped revision: %+v", same)
+	}
+	_, err = repo.Planning.ReplaceMemberWorkTime(ctx, testSubject(ordinary), ordinary.MemberID, planningfixture.ReplaceMemberWorkTimeInput{
+		ExpectedRevision: 0,
+		Absences:         []planningfixture.MemberWorkTimeAbsence{},
+	})
+	requireDomainError(t, err, http.StatusConflict, "stale_member_work_time_revision")
+
+	// Tenant admin reads and replaces another member's document, resetting dailyMinutes to NULL.
+	adminRead, err := repo.Planning.MemberWorkTime(ctx, testSubject(admin), ordinary.MemberID)
+	must(t, err)
+	if adminRead.Revision != 1 || adminRead.DailyMinutes == nil || *adminRead.DailyMinutes != 360 {
+		t.Fatalf("admin read diverged from saved document: %+v", adminRead)
+	}
+	replaced, err := repo.Planning.ReplaceMemberWorkTime(ctx, testSubject(admin), ordinary.MemberID, planningfixture.ReplaceMemberWorkTimeInput{
+		ExpectedRevision: 1,
+		DailyMinutes:     nil,
+		Absences:         []planningfixture.MemberWorkTimeAbsence{{StartDate: "2026-07-01", EndDate: "2026-07-01", Minutes: 0}},
+	})
+	must(t, err)
+	if replaced.Revision != 2 || replaced.DailyMinutes != nil || len(replaced.Absences) != 1 || replaced.Absences[0].StartDate != "2026-07-01" {
+		t.Fatalf("admin replace did not update document: %+v", replaced)
+	}
+
+	// Concurrent first-time creation at expectedRevision 0 allows only one winner.
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, minutes := range []int{300, 420} {
+		go func() {
+			<-start
+			m := minutes
+			_, err := repo.Planning.ReplaceMemberWorkTime(ctx, testSubject(other), other.MemberID, planningfixture.ReplaceMemberWorkTimeInput{
+				ExpectedRevision: 0,
+				DailyMinutes:     &m,
+				Absences:         []planningfixture.MemberWorkTimeAbsence{},
+			})
+			results <- err
+		}()
+	}
+	close(start)
+	var passed, stale int
+	for range 2 {
+		if err := <-results; err == nil {
+			passed++
+		} else {
+			requireDomainError(t, err, http.StatusConflict, "stale_member_work_time_revision")
+			stale++
+		}
+	}
+	if passed != 1 || stale != 1 {
+		t.Fatalf("concurrent initial replaces did not serialize cleanly: passed=%d stale=%d", passed, stale)
+	}
+}

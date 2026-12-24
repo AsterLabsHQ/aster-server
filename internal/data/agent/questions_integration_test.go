@@ -17,12 +17,12 @@ import (
 func TestDelegationRecheckedAtWrite(t *testing.T) {
 	db, s, cmd, r, x := runningReportFixture(t)
 	ctx := t.Context()
-	principal, err := s.ResolveRunToken(ctx, "demo", x.Token)
+	run, err := s.ResolveRunToken(ctx, "demo", x.Token)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ask := func(token string) error {
-		_, err := s.Ask(ctx, principal, token, uuid.NewString(), r.ProjectID, r.ID, agentbiz.AskInput{Question: "继续吗？"})
+		_, err := s.Ask(ctx, run.Subject, token, uuid.NewString(), r.ProjectID, r.ID, agentbiz.AskInput{Question: "继续吗？"})
 		return err
 	}
 	// HTTP authenticated the original token. Rotate before the command opens
@@ -48,19 +48,19 @@ func TestDelegationRecheckedAtWrite(t *testing.T) {
 func TestQuestionRollbackResumeAndPrivacy(t *testing.T) {
 	db, s, cmd, r, x := runningReportFixture(t)
 	ctx := t.Context()
-	principal, err := s.ResolveRunToken(ctx, "demo", x.Token)
+	run, err := s.ResolveRunToken(ctx, "demo", x.Token)
 	if err != nil {
 		t.Fatal(err)
 	}
 	notifyErr := errors.New("inbox unavailable")
 	broken := s.WithNotifications(notificationtx.Writer{NotifyAgentRun: func(context.Context, *sql.Tx, string, string, string, int64, string) error { return notifyErr }})
 	in := agentbiz.AskInput{Question: "日景还是夜景？"}
-	if _, err = broken.Ask(ctx, principal, x.Token, "ask", r.ProjectID, r.ID, in); !errors.Is(err, notifyErr) {
+	if _, err = broken.Ask(ctx, run.Subject, x.Token, "ask", r.ProjectID, r.ID, in); !errors.Is(err, notifyErr) {
 		t.Fatalf("notify: %v", err)
 	}
 	requireRunState(t, s, r, "running", "", 1)
 	requireDelegation(t, s, x.Token, r, x.AttemptRef)
-	q, err := s.Ask(ctx, principal, x.Token, "ask", r.ProjectID, r.ID, in)
+	q, err := s.Ask(ctx, run.Subject, x.Token, "ask", r.ProjectID, r.ID, in)
 	if err != nil || q.QuestionSeq != 4 || !q.Stop || q.Status != "waiting_input" {
 		t.Fatalf("question %+v %v", q, err)
 	}
@@ -106,7 +106,7 @@ func TestQuestionRollbackResumeAndPrivacy(t *testing.T) {
 	if err != nil || y.Resume == nil || y.Resume.Answer != answer.Answer || y.Resume.Question != in.Question {
 		t.Fatalf("missing resume: %v", err)
 	}
-	if _, err = s.Ask(ctx, principal, y.Token, "wrong-attempt", r.ProjectID, r.ID, in); err == nil {
+	if _, err = s.Ask(ctx, run.Subject, y.Token, "wrong-attempt", r.ProjectID, r.ID, in); err == nil {
 		t.Fatal("old principal used the next attempt")
 	}
 	requireDelegation(t, s, y.Token, r, c.AttemptRef)
@@ -145,11 +145,11 @@ func TestPendingQuestionSurvivesSuspensionAndExpiresOnce(t *testing.T) {
 		notices = append(notices, status)
 		return nil
 	}})
-	subject, err := s.ResolveRunToken(ctx, "demo", x.Token)
+	run, err := s.ResolveRunToken(ctx, "demo", x.Token)
 	if err != nil {
 		t.Fatal(err)
 	}
-	q, err := s.Ask(ctx, subject, x.Token, "ask", r.ProjectID, r.ID, agentbiz.AskInput{Question: "确认？"})
+	q, err := s.Ask(ctx, run.Subject, x.Token, "ask", r.ProjectID, r.ID, agentbiz.AskInput{Question: "确认？"})
 	if err != nil {
 		t.Fatal(err)
 	}

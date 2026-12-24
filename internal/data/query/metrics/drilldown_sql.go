@@ -129,15 +129,21 @@ func normalizePanoramaMetricBucketKeys(plan metricPlan, keys []*string) ([]*stri
 		}
 		value := *key
 		kind := "text"
-		if dimensions[i].Kind != "project" {
+		if dimensions[i].Kind == "column" {
 			kind = plan.kinds[dimensions[i].ColumnID]
 		}
 		valid := true
 		switch {
 		case dimensions[i].Kind == "project":
 			valid = configIdentifier.MatchString(value)
+		case dimensions[i].Kind == "property":
+			_, _, valid = dateBucketRange(value, dimensions[i].Granularity)
 		case kind == "date":
-			valid = validScheduleDate(value)
+			if dimensions[i].Granularity != "" {
+				_, _, valid = dateBucketRange(value, dimensions[i].Granularity)
+			} else {
+				valid = validScheduleDate(value)
+			}
 		case kind == "boolean":
 			valid = value == "true" || value == "false"
 		case kind == "number" || kind == "percentage":
@@ -272,8 +278,10 @@ func queryMetricDrilldown[V metricsquery.MetricViewRevision](
 type bucketKeyMatchSpec struct {
 	Active bool   `json:"active,omitempty"`
 	IsNull bool   `json:"is_null,omitempty"`
-	Kind   string `json:"kind,omitempty"` // "text", "numeric", "boolean"
+	Kind   string `json:"kind,omitempty"` // "text", "numeric", "boolean", "date_range"
 	Val    string `json:"val,omitempty"`
+	Start  string `json:"start,omitempty"`
+	End    string `json:"end,omitempty"`
 }
 
 type recordDrilldownSpecJSON struct {
@@ -306,19 +314,32 @@ func buildBucketKeySpecs(plan metricPlan, keys []*string) [4]bucketKeyMatchSpec 
 	dims := metricDimensions(plan.input)
 	for i, dim := range dims {
 		sqlKind := "text"
-		if dim.Kind != "project" {
+		switch dim.Kind {
+		case "project":
+		case "property":
+			sqlKind = "date_range"
+		default:
 			switch plan.kinds[dim.ColumnID] {
 			case "number", "percentage":
 				sqlKind = "numeric"
 			case "boolean":
 				sqlKind = "boolean"
+			case "date":
+				if dim.Granularity != "" {
+					sqlKind = "date_range"
+				}
 			}
 		}
 		if keys[i] == nil {
 			specs[i] = bucketKeyMatchSpec{Active: true, IsNull: true, Kind: sqlKind}
-		} else {
-			specs[i] = bucketKeyMatchSpec{Active: true, IsNull: false, Kind: sqlKind, Val: *keys[i]}
+			continue
 		}
+		if sqlKind == "date_range" {
+			start, end, _ := dateBucketRange(*keys[i], dim.Granularity)
+			specs[i] = bucketKeyMatchSpec{Active: true, Kind: sqlKind, Start: start, End: end}
+			continue
+		}
+		specs[i] = bucketKeyMatchSpec{Active: true, IsNull: false, Kind: sqlKind, Val: *keys[i]}
 	}
 	return specs
 }
@@ -409,26 +430,93 @@ const (
 		))::text
 	ELSE bc0 END`
 
+	// Drilldown projects civil dates without truncating so the WHERE clause filters by the bucket's range.
+	sqlRecordDrilldownDimProjection = `
+		CASE WHEN src.d0_mode = 'project' THEN r.project_id
+		     WHEN src.d0_mode = 'select' THEN CASE WHEN jsonb_typeof(r.attributes->src.d0_fid) = 'string' THEN (src.d0_opts->>NULLIF(r.attributes->>src.d0_fid, '')) END
+		     WHEN src.d0_mode = 'text' THEN CASE WHEN jsonb_typeof(r.attributes->src.d0_fid) = 'string' THEN NULLIF(r.attributes->>src.d0_fid, '') END
+		END COLLATE "C" AS d0_text,
+		CASE WHEN src.d0_mode = 'numeric' AND jsonb_typeof(r.attributes->src.d0_fid) = 'number' THEN (r.attributes->>src.d0_fid)::numeric END AS d0_num,
+		CASE WHEN src.d0_mode = 'boolean' AND jsonb_typeof(r.attributes->src.d0_fid) = 'boolean' THEN (r.attributes->>src.d0_fid)::boolean END AS d0_bool,
+		CASE WHEN src.d0_mode = 'date_field' AND jsonb_typeof(r.attributes->src.d0_fid) = 'string'
+		          AND (r.attributes->>src.d0_fid) COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+		          AND pg_catalog.pg_input_is_valid(r.attributes->>src.d0_fid, 'date')
+		     THEN (r.attributes->>src.d0_fid)::date
+		     WHEN src.d0_mode = 'prop_created_at' THEN (r.created_at AT TIME ZONE src.time_zone)::date
+		     WHEN src.d0_mode = 'prop_updated_at' THEN (r.updated_at AT TIME ZONE src.time_zone)::date
+		     WHEN src.d0_mode = 'prop_start_date' THEN r.planned_start_date
+		     WHEN src.d0_mode = 'prop_due_date' THEN r.planned_due_date
+		END AS d0_date,
+		CASE WHEN src.d1_mode = 'project' THEN r.project_id
+		     WHEN src.d1_mode = 'select' THEN CASE WHEN jsonb_typeof(r.attributes->src.d1_fid) = 'string' THEN (src.d1_opts->>NULLIF(r.attributes->>src.d1_fid, '')) END
+		     WHEN src.d1_mode = 'text' THEN CASE WHEN jsonb_typeof(r.attributes->src.d1_fid) = 'string' THEN NULLIF(r.attributes->>src.d1_fid, '') END
+		END COLLATE "C" AS d1_text,
+		CASE WHEN src.d1_mode = 'numeric' AND jsonb_typeof(r.attributes->src.d1_fid) = 'number' THEN (r.attributes->>src.d1_fid)::numeric END AS d1_num,
+		CASE WHEN src.d1_mode = 'boolean' AND jsonb_typeof(r.attributes->src.d1_fid) = 'boolean' THEN (r.attributes->>src.d1_fid)::boolean END AS d1_bool,
+		CASE WHEN src.d1_mode = 'date_field' AND jsonb_typeof(r.attributes->src.d1_fid) = 'string'
+		          AND (r.attributes->>src.d1_fid) COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+		          AND pg_catalog.pg_input_is_valid(r.attributes->>src.d1_fid, 'date')
+		     THEN (r.attributes->>src.d1_fid)::date
+		     WHEN src.d1_mode = 'prop_created_at' THEN (r.created_at AT TIME ZONE src.time_zone)::date
+		     WHEN src.d1_mode = 'prop_updated_at' THEN (r.updated_at AT TIME ZONE src.time_zone)::date
+		     WHEN src.d1_mode = 'prop_start_date' THEN r.planned_start_date
+		     WHEN src.d1_mode = 'prop_due_date' THEN r.planned_due_date
+		END AS d1_date,
+		CASE WHEN src.d2_mode = 'project' THEN r.project_id
+		     WHEN src.d2_mode = 'select' THEN CASE WHEN jsonb_typeof(r.attributes->src.d2_fid) = 'string' THEN (src.d2_opts->>NULLIF(r.attributes->>src.d2_fid, '')) END
+		     WHEN src.d2_mode = 'text' THEN CASE WHEN jsonb_typeof(r.attributes->src.d2_fid) = 'string' THEN NULLIF(r.attributes->>src.d2_fid, '') END
+		END COLLATE "C" AS d2_text,
+		CASE WHEN src.d2_mode = 'numeric' AND jsonb_typeof(r.attributes->src.d2_fid) = 'number' THEN (r.attributes->>src.d2_fid)::numeric END AS d2_num,
+		CASE WHEN src.d2_mode = 'boolean' AND jsonb_typeof(r.attributes->src.d2_fid) = 'boolean' THEN (r.attributes->>src.d2_fid)::boolean END AS d2_bool,
+		CASE WHEN src.d2_mode = 'date_field' AND jsonb_typeof(r.attributes->src.d2_fid) = 'string'
+		          AND (r.attributes->>src.d2_fid) COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+		          AND pg_catalog.pg_input_is_valid(r.attributes->>src.d2_fid, 'date')
+		     THEN (r.attributes->>src.d2_fid)::date
+		     WHEN src.d2_mode = 'prop_created_at' THEN (r.created_at AT TIME ZONE src.time_zone)::date
+		     WHEN src.d2_mode = 'prop_updated_at' THEN (r.updated_at AT TIME ZONE src.time_zone)::date
+		     WHEN src.d2_mode = 'prop_start_date' THEN r.planned_start_date
+		     WHEN src.d2_mode = 'prop_due_date' THEN r.planned_due_date
+		END AS d2_date,
+		CASE WHEN src.d3_mode = 'project' THEN r.project_id
+		     WHEN src.d3_mode = 'select' THEN CASE WHEN jsonb_typeof(r.attributes->src.d3_fid) = 'string' THEN (src.d3_opts->>NULLIF(r.attributes->>src.d3_fid, '')) END
+		     WHEN src.d3_mode = 'text' THEN CASE WHEN jsonb_typeof(r.attributes->src.d3_fid) = 'string' THEN NULLIF(r.attributes->>src.d3_fid, '') END
+		END COLLATE "C" AS d3_text,
+		CASE WHEN src.d3_mode = 'numeric' AND jsonb_typeof(r.attributes->src.d3_fid) = 'number' THEN (r.attributes->>src.d3_fid)::numeric END AS d3_num,
+		CASE WHEN src.d3_mode = 'boolean' AND jsonb_typeof(r.attributes->src.d3_fid) = 'boolean' THEN (r.attributes->>src.d3_fid)::boolean END AS d3_bool,
+		CASE WHEN src.d3_mode = 'date_field' AND jsonb_typeof(r.attributes->src.d3_fid) = 'string'
+		          AND (r.attributes->>src.d3_fid) COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+		          AND pg_catalog.pg_input_is_valid(r.attributes->>src.d3_fid, 'date')
+		     THEN (r.attributes->>src.d3_fid)::date
+		     WHEN src.d3_mode = 'prop_created_at' THEN (r.created_at AT TIME ZONE src.time_zone)::date
+		     WHEN src.d3_mode = 'prop_updated_at' THEN (r.updated_at AT TIME ZONE src.time_zone)::date
+		     WHEN src.d3_mode = 'prop_start_date' THEN r.planned_start_date
+		     WHEN src.d3_mode = 'prop_due_date' THEN r.planned_due_date
+		END AS d3_date`
+
 	sqlBucketKeyMatchWhere = `
 		AND (NOT COALESCE((q.b0->>'active')::boolean, false) OR CASE
-			WHEN COALESCE((q.b0->>'is_null')::boolean, false) THEN (d0_text IS NULL AND d0_num IS NULL AND d0_bool IS NULL)
+			WHEN COALESCE((q.b0->>'is_null')::boolean, false) THEN (d0_text IS NULL AND d0_num IS NULL AND d0_bool IS NULL AND d0_date IS NULL)
 			WHEN q.b0->>'kind' = 'numeric' THEN d0_num = (q.b0->>'val')::numeric
 			WHEN q.b0->>'kind' = 'boolean' THEN d0_bool = (q.b0->>'val')::boolean
+			WHEN q.b0->>'kind' = 'date_range' THEN (d0_date >= (q.b0->>'start')::date AND d0_date <= (q.b0->>'end')::date)
 			ELSE d0_text = ((q.b0->>'val') COLLATE "C") END)
 		AND (NOT COALESCE((q.b1->>'active')::boolean, false) OR CASE
-			WHEN COALESCE((q.b1->>'is_null')::boolean, false) THEN (d1_text IS NULL AND d1_num IS NULL AND d1_bool IS NULL)
+			WHEN COALESCE((q.b1->>'is_null')::boolean, false) THEN (d1_text IS NULL AND d1_num IS NULL AND d1_bool IS NULL AND d1_date IS NULL)
 			WHEN q.b1->>'kind' = 'numeric' THEN d1_num = (q.b1->>'val')::numeric
 			WHEN q.b1->>'kind' = 'boolean' THEN d1_bool = (q.b1->>'val')::boolean
+			WHEN q.b1->>'kind' = 'date_range' THEN (d1_date >= (q.b1->>'start')::date AND d1_date <= (q.b1->>'end')::date)
 			ELSE d1_text = ((q.b1->>'val') COLLATE "C") END)
 		AND (NOT COALESCE((q.b2->>'active')::boolean, false) OR CASE
-			WHEN COALESCE((q.b2->>'is_null')::boolean, false) THEN (d2_text IS NULL AND d2_num IS NULL AND d2_bool IS NULL)
+			WHEN COALESCE((q.b2->>'is_null')::boolean, false) THEN (d2_text IS NULL AND d2_num IS NULL AND d2_bool IS NULL AND d2_date IS NULL)
 			WHEN q.b2->>'kind' = 'numeric' THEN d2_num = (q.b2->>'val')::numeric
 			WHEN q.b2->>'kind' = 'boolean' THEN d2_bool = (q.b2->>'val')::boolean
+			WHEN q.b2->>'kind' = 'date_range' THEN (d2_date >= (q.b2->>'start')::date AND d2_date <= (q.b2->>'end')::date)
 			ELSE d2_text = ((q.b2->>'val') COLLATE "C") END)
 		AND (NOT COALESCE((q.b3->>'active')::boolean, false) OR CASE
-			WHEN COALESCE((q.b3->>'is_null')::boolean, false) THEN (d3_text IS NULL AND d3_num IS NULL AND d3_bool IS NULL)
+			WHEN COALESCE((q.b3->>'is_null')::boolean, false) THEN (d3_text IS NULL AND d3_num IS NULL AND d3_bool IS NULL AND d3_date IS NULL)
 			WHEN q.b3->>'kind' = 'numeric' THEN d3_num = (q.b3->>'val')::numeric
 			WHEN q.b3->>'kind' = 'boolean' THEN d3_bool = (q.b3->>'val')::boolean
+			WHEN q.b3->>'kind' = 'date_range' THEN (d3_date >= (q.b3->>'start')::date AND d3_date <= (q.b3->>'end')::date)
 			ELSE d3_text = ((q.b3->>'val') COLLATE "C") END)`
 )
 
@@ -442,7 +530,7 @@ const (
 				r.tenant_id, r.project_id, r.id, r.type_id, r.title, r.status, r.revision, r.created_at,
 				r.business_line_id, CASE WHEN $6::boolean THEN (lower(r.title) COLLATE "C") ELSE ''::text END AS title_key,
 				src.source_index, q.formula, q.m_ids, q.b0, q.b1, q.b2, q.b3,
-				` + sqlRecordDimProjection + `,
+				` + sqlRecordDrilldownDimProjection + `,
 				CASE WHEN q.m_ops[1] <> '' AND (q.mf0 IS NULL OR ` + sqlRecordOpFilterPrefix + `q.mf0` + sqlRecordOpFilterMid1 + `src.col_opts` + sqlRecordOpFilterMid2 + `src.col_fields` + sqlRecordOpFilterEnd + `) THEN
 					CASE WHEN q.m_ops[1] = 'count' THEN '1' WHEN src.m0_fid <> '' AND jsonb_typeof(r.attributes->src.m0_fid) = 'number' THEN trim_scale((r.attributes->>src.m0_fid)::numeric)::text END END AS raw_c0,
 				CASE WHEN q.m_ops[2] <> '' AND (q.mf1 IS NULL OR ` + sqlRecordOpFilterPrefix + `q.mf1` + sqlRecordOpFilterMid1 + `src.col_opts` + sqlRecordOpFilterMid2 + `src.col_fields` + sqlRecordOpFilterEnd + `) THEN
@@ -476,6 +564,7 @@ const (
 			)
 			CROSS JOIN jsonb_to_recordset($3::jsonb) AS src(
 			source_index integer, project_id text, type_id text, unrestricted boolean, admin boolean,
+			time_zone text,
 			fixed_pano_id text, src_filter jsonb, parent jsonb,
 			col_fields jsonb, col_opts jsonb,
 			d0_mode text, d0_fid text, d0_opts jsonb,

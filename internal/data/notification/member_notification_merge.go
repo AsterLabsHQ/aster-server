@@ -67,14 +67,19 @@ merge_candidates AS MATERIALIZED (
 		LEFT JOIN member_follower_notifications followed
 			ON (followed.tenant_id,followed.notification_id,followed.event_id)=
 				(prior.tenant_id,prior.id,prior.latest_source_id) AND prior.kind='followed_work_item'
+		LEFT JOIN member_personal_notifications personal
+			ON (personal.tenant_id,personal.notification_id,personal.source_id)=
+				(prior.tenant_id,prior.id,prior.latest_source_id)
+				AND prior.kind IN ('work_item_assigned','work_item_node_assigned','work_item_due')
 		WHERE (prior.tenant_id,prior.recipient_member_id,prior.kind)=
 			(candidate.tenant_id,candidate.member_id,candidate.kind)
 			AND prior.read_at IS NULL AND prior.latest_at BETWEEN
 				candidate.source_at - interval '10 minutes' AND candidate.source_at + interval '10 minutes'
-			AND (COALESCE(run.project_id,followed.project_id),COALESCE(run.source_record_id,followed.record_id))=
+			AND (COALESCE(run.project_id,followed.project_id,personal.project_id),
+				COALESCE(run.source_record_id,followed.record_id,personal.record_id))=
 				(candidate.project_id,candidate.record_id)
-			AND (run.rule_id,COALESCE(automatic.source_flow_key,followed.source_flow_key),
-				COALESCE(automatic.source_node_id,followed.source_node_id)) IS NOT DISTINCT FROM
+			AND (run.rule_id,COALESCE(automatic.source_flow_key,followed.source_flow_key,personal.source_flow_key),
+				COALESCE(automatic.source_node_id,followed.source_node_id,personal.source_node_id)) IS NOT DISTINCT FROM
 				(candidate.rule_id,candidate.source_flow_key,candidate.source_node_id)
 		ORDER BY prior.latest_at DESC,prior.id DESC LIMIT 1
 	) previous ON true

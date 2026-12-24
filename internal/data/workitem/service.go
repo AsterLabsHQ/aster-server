@@ -21,6 +21,7 @@ import (
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
+	agenttx "github.com/AsterLabsHQ/aster-server/internal/data/tx/agent"
 	configmodeltx "github.com/AsterLabsHQ/aster-server/internal/data/tx/configmodel"
 	crossspacetx "github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
 	definitiontx "github.com/AsterLabsHQ/aster-server/internal/data/tx/definition"
@@ -140,6 +141,11 @@ func WithFileStore(store filestore.Store) Option {
 	return func(s *Service) { s.files = store }
 }
 
+// WithAgentRuns admits the commands of running agents.
+func WithAgentRuns(gate agenttx.RunGate) Option {
+	return func(s *Service) { s.agentRuns = gate }
+}
+
 // Service owns work-item core writes, lifecycle/recycle bin, batch commands,
 // node flow execution & intents, workflow migration, collaboration (comments,
 // @-mentions, followers), project attachments, project role default bindings,
@@ -159,6 +165,7 @@ type Service struct {
 	notifications      notificationtx.Writer
 	files              filestore.Store
 	fileLimits         filesbiz.Limits
+	agentRuns          agenttx.RunGate
 }
 
 // NewService constructs a workitem Service backed by tx and options.
