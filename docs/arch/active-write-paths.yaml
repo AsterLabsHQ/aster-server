@@ -431,6 +431,9 @@ active_schema:
         - name: tenant_invitations
           owner: identity
           source: ""
+        - name: platform_settings
+          owner: identity
+          source: ""
       removed:
         - name: member_login_attempts
           owner: identity
@@ -997,6 +1000,28 @@ active_schema:
           referenced_owner: identity
           referenced_columns:
             - tenant_id
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: platform_settings
+          owner: identity
+          columns:
+            - updated_by_user_id
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: tenants
+          owner: identity
+          columns:
+            - created_by_user_id
+          references: users
+          referenced_owner: identity
+          referenced_columns:
             - id
           on_delete: no action
           on_update: no action
