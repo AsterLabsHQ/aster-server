@@ -140,6 +140,17 @@ func TestTeamWorkTimeSummaryOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("incorrect date aggregates: %+v", value)
 	}
+	nodeTotals := func(who testworld.Actor, minutes, entries int64) {
+		t.Helper()
+		if value := summary(who, item, window); value.NodeMinutes == nil || *value.NodeMinutes != minutes || *value.NodeEntryCount != entries {
+			t.Fatalf("node totals for %s: %+v, want %d minutes in %d entries", who.MemberID, value, minutes, entries)
+		}
+	}
+	nodeTotals(analyst, 11, 1)
+	nodeTotals(admin, 170, 3)
+	if value := summary(analyst, item, planningfixture.WorkTimeSummaryInput{NodeID: "build"}); value.NodeMinutes != nil {
+		t.Fatalf("a node summary repeated node totals: %+v", value)
+	}
 	if value := summary(analyst, task, planningfixture.WorkTimeSummaryInput{}); value.TotalMinutes != 50 || value.EntryCount != 1 || len(value.Groups) != 0 {
 		t.Fatalf("unexpected direct child total: %+v", value)
 	}

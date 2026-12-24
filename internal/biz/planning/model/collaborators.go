@@ -26,3 +26,14 @@ type PersonalPlanContext struct {
 	LoadNodeBaseline func(ctx context.Context) (*Schedule, error)
 	ProjectDynamic   func(ctx context.Context, baseline *Schedule, owners []string) (summary *Schedule, own *Schedule, dynamic RecordNodeDynamicPlan, err error)
 }
+
+// WorkTimeNode is the time on one node of a work item in one workflow.
+type WorkTimeNode struct {
+	TypeID         string
+	WorkflowID     string
+	ConfigRevision int64
+	Current        bool
+	NodeID         string
+	Minutes        int64
+	EntryCount     int64
+}
