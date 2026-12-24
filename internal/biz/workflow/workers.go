@@ -18,6 +18,7 @@ type CrossSpace interface {
 type Definition interface {
 	RunNextProjectWorkflowUpgrade(context.Context) (bool, error)
 	RunNextWorkItemTypeReuse(context.Context) (bool, error)
+	RunNextInvitationRoles(context.Context) (bool, error)
 }
 
 type ImportExport interface {

@@ -22,7 +22,7 @@ var backlogGroups = []struct {
 	service, legacy conf.Role
 	queues          []string
 }{
-	{conf.RoleProject, conf.RoleWorkflowJobs, []string{"workflow_upgrade", "work_item_type_reuse"}},
+	{conf.RoleProject, conf.RoleWorkflowJobs, []string{"workflow_upgrade", "work_item_type_reuse", "invitation_roles"}},
 	{conf.RoleWorkItem, conf.RoleWorkflowJobs, []string{"record_node_intent", "cross_space_sync", "record_import", "record_export", "record_batch"}},
 	{conf.RolePlanning, conf.RoleWorkflowJobs, []string{"cross_project_node_start"}},
 	{"notification", conf.RoleDeliverEvents, []string{"notification_channel_delivery"}},

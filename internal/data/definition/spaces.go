@@ -253,45 +253,63 @@ func (s *Service) SpaceMemberCandidates(ctx context.Context, actor definitionbiz
 	})
 }
 
+func spaceRoleRank(role string) int {
+	switch role {
+	case "member":
+		return 1
+	case "admin":
+		return 2
+	default:
+		return 0
+	}
+}
+
 func (s *Service) SetSpaceMember(ctx context.Context, actor definitionbiz.Actor, spaceID, memberID, role string) (definitionbiz.SpaceMember, error) {
-	if role != "admin" && role != "member" {
+	if spaceRoleRank(role) == 0 {
 		return definitionbiz.SpaceMember{}, invalid("invalid_project_role_definition", "请选择空间管理员或成员")
 	}
 	return writeSpaceValue(ctx, s, func(tx *sql.Tx) (definitionbiz.SpaceMember, error) {
-		if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
-			return definitionbiz.SpaceMember{}, err
-		}
-		if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, true); err != nil {
-			return definitionbiz.SpaceMember{}, err
-		}
-		var previousRole sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT m.role FROM tenant_members tm
-			LEFT JOIN space_members m ON (m.tenant_id, m.space_id, m.member_id) = (tm.tenant_id, $2, tm.id)
-			WHERE tm.tenant_id = $1 AND tm.id = $3 AND tm.disabled_at IS NULL`, actor.TenantID(), spaceID, memberID).Scan(&previousRole)
-		if errors.Is(err, sql.ErrNoRows) {
-			return definitionbiz.SpaceMember{}, missing("tenant_member_not_found", "组织成员不存在或无法访问")
-		}
-		if err != nil {
-			return definitionbiz.SpaceMember{}, err
-		}
-		if previousRole.String == role {
-			return loadSpaceMember(ctx, tx, actor.TenantID(), spaceID, memberID)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_members (tenant_id, space_id, member_id, role)
-			VALUES ($1, $2, $3, $4) ON CONFLICT (tenant_id, space_id, member_id) DO UPDATE SET role = excluded.role`,
-			actor.TenantID(), spaceID, memberID, role); err != nil {
-			return definitionbiz.SpaceMember{}, err
-		}
-		if previousRole.String == "admin" {
-			if err := requireAnyEffectiveSpaceAdmin(ctx, tx, actor.TenantID(), spaceID); err != nil {
-				return definitionbiz.SpaceMember{}, err
-			}
-		}
-		if err := appendSpaceMembershipChange(ctx, tx, actor, spaceID, memberID, previousRole.String, role); err != nil {
-			return definitionbiz.SpaceMember{}, err
-		}
-		return loadSpaceMember(ctx, tx, actor.TenantID(), spaceID, memberID)
+		return s.setSpaceMemberTx(ctx, tx, actor, spaceID, memberID, role, false)
 	})
+}
+
+func (s *Service) setSpaceMemberTx(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, spaceID, memberID, role string, noDowngrade bool) (definitionbiz.SpaceMember, error) {
+	if spaceRoleRank(role) == 0 {
+		return definitionbiz.SpaceMember{}, invalid("invalid_project_role_definition", "请选择空间管理员或成员")
+	}
+	if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
+		return definitionbiz.SpaceMember{}, err
+	}
+	if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, true); err != nil {
+		return definitionbiz.SpaceMember{}, err
+	}
+	var previousRole sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT m.role FROM tenant_members tm
+		LEFT JOIN space_members m ON (m.tenant_id, m.space_id, m.member_id) = (tm.tenant_id, $2, tm.id)
+		WHERE tm.tenant_id = $1 AND tm.id = $3 AND tm.disabled_at IS NULL`, actor.TenantID(), spaceID, memberID).Scan(&previousRole)
+	if errors.Is(err, sql.ErrNoRows) {
+		return definitionbiz.SpaceMember{}, missing("tenant_member_not_found", "组织成员不存在或无法访问")
+	}
+	if err != nil {
+		return definitionbiz.SpaceMember{}, err
+	}
+	if previousRole.Valid && (previousRole.String == role || (noDowngrade && spaceRoleRank(previousRole.String) >= spaceRoleRank(role))) {
+		return loadSpaceMember(ctx, tx, actor.TenantID(), spaceID, memberID)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO space_members (tenant_id, space_id, member_id, role)
+		VALUES ($1, $2, $3, $4) ON CONFLICT (tenant_id, space_id, member_id) DO UPDATE SET role = excluded.role`,
+		actor.TenantID(), spaceID, memberID, role); err != nil {
+		return definitionbiz.SpaceMember{}, err
+	}
+	if previousRole.String == "admin" {
+		if err := requireAnyEffectiveSpaceAdmin(ctx, tx, actor.TenantID(), spaceID); err != nil {
+			return definitionbiz.SpaceMember{}, err
+		}
+	}
+	if err := appendSpaceMembershipChange(ctx, tx, actor, spaceID, memberID, previousRole.String, role); err != nil {
+		return definitionbiz.SpaceMember{}, err
+	}
+	return loadSpaceMember(ctx, tx, actor.TenantID(), spaceID, memberID)
 }
 
 func (s *Service) RemoveSpaceMember(ctx context.Context, actor definitionbiz.Actor, spaceID, memberID string) error {

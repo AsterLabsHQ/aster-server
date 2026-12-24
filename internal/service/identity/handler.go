@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -25,6 +26,7 @@ type Hooks struct {
 	OrganizationOrigin      func(string) (string, error)
 	AccountOrigin           string
 	ReadJSON                func(kratoshttp.Context, int64, func([]byte) error, any) bool
+	ReadPage                func(kratoshttp.Context, url.Values, int) (limit int, cursor string, ok bool)
 	JSONBodyLimit           int64
 	ValidateObject          func([]byte) error
 	ValidateObjectMembers   func([]byte, bool, func(string, json.RawMessage) error, ...string) error
@@ -135,6 +137,10 @@ func (h *Handler) Routes() []Route {
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIListAccountContacts), authz.CredentialAccountSession, h.accountContacts),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIAddAccountContact), authz.CredentialAccountSession, h.addAccountContact),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIDeleteAccountContact), authz.CredentialAccountSession, h.deleteAccountContact),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIInspectAccountInvitation), authz.CredentialAnonymous, h.inspectAccountInvitation),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIListAccountInvitations), authz.CredentialAccountSession, h.accountInvitations),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIAcceptAccountInvitation), authz.CredentialAccountSession, h.acceptAccountInvitation),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIDeclineAccountInvitation), authz.CredentialAccountSession, h.declineAccountInvitation),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIInspectAccountPasswordSetup), authz.CredentialPasswordSetupToken, h.inspectAccountPasswordSetup),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPICompleteAccountPasswordSetup), authz.CredentialPasswordSetupToken, h.completeAccountPasswordSetup),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIIssueOrganizationSignInTicket), authz.CredentialAccountSession, h.issueSignInTicket),
@@ -174,6 +180,10 @@ func (h *Handler) Routes() []Route {
 		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPISetTenantMemberActive), h.setTenantMemberActive),
 		gated(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPISetTenantMemberRole), authz.CredentialMemberSession, h.setTenantMemberRole),
 		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPISetTenantMemberLogin), h.setTenantMemberLogin),
+		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPIListTenantInvitations), h.tenantInvitations),
+		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPICreateTenantInvitations), h.createTenantInvitations),
+		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPIResendTenantInvitation), h.resendTenantInvitation),
+		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPIRevokeTenantInvitation), h.revokeTenantInvitation),
 		session(routeauth.HTTP(identitypb.OperationSessionsAPIIssuePasswordSetup), h.issuePasswordSetup),
 		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPIListMemberAccessTokens), h.memberAccessTokens),
 		session(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPIIssueMemberAccessToken), h.issueMemberAccessToken),

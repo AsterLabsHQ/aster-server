@@ -24,6 +24,7 @@ func NewWorkflowRunner(cfg conf.WorkerConfig, workers workflow.Workers) Workflow
 			jobrunner.Queue{Name: "cross_space_sync", Run: workers.CrossSpace.RunNextCrossSpaceSync},
 			jobrunner.Queue{Name: "workflow_upgrade", Run: workers.Definition.RunNextProjectWorkflowUpgrade},
 			jobrunner.Queue{Name: "work_item_type_reuse", Run: workers.Definition.RunNextWorkItemTypeReuse},
+			jobrunner.Queue{Name: "invitation_roles", Run: workers.Definition.RunNextInvitationRoles},
 			jobrunner.Queue{Name: "record_import", Run: workers.ImportExport.RunNextRecordImport},
 			jobrunner.Queue{Name: "record_export", AttemptTimeout: importexport.RecordExportTimeout, Run: workers.Exports.RunNextRecordExport},
 			jobrunner.Queue{Name: "record_batch", AttemptTimeout: 2 * time.Minute, Run: workers.Batches.RunNextRecordBatch},

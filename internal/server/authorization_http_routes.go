@@ -277,6 +277,10 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		OrganizationOrigin:      svc.addresses.OrganizationOrigin,
 		AccountOrigin:           svc.addresses.AccountOrigin(),
 		ReadJSON:                readJSONInto,
+		ReadPage: func(ctx kratoshttp.Context, values url.Values, cursorLimit int) (int, string, bool) {
+			page, ok := readRecordPageValues(ctx, values, cursorLimit)
+			return page.Limit, page.Cursor, ok
+		},
 		JSONBodyLimit:           maxJSONBody,
 		ValidateObject:          validateObject,
 		ValidateObjectMembers:   validateObjectMembers,

@@ -625,15 +625,27 @@ func (s *Service) DeliverNextIdentityMail(ctx context.Context, sender MailSender
 	}
 
 	opened, err := s.secrets.open(identityMessageSealScope(msg.id), msg.payloadSealed)
-	var payload sealedVerificationPayload
-	if err == nil {
-		err = json.Unmarshal([]byte(opened), &payload)
-	}
-	if err != nil || payload.Template != msg.template || payload.Target != msg.target || msg.template != verificationCodeTemplate {
+	if err != nil {
 		return true, errors.Join(errIdentityMailSealed, s.settleIdentityMailFailure(ctx, msg.id, leaseToken, msg.attempts))
 	}
-
-	if sendErr := sender.SendVerificationMail(ctx, payload.Target, payload.Purpose, payload.Code); sendErr != nil {
+	var sendErr error
+	switch msg.template {
+	case verificationCodeTemplate:
+		var payload sealedVerificationPayload
+		if err := json.Unmarshal([]byte(opened), &payload); err != nil || payload.Template != msg.template || payload.Target != msg.target {
+			return true, errors.Join(errIdentityMailSealed, s.settleIdentityMailFailure(ctx, msg.id, leaseToken, msg.attempts))
+		}
+		sendErr = sender.SendVerificationMail(ctx, payload.Target, payload.Purpose, payload.Code)
+	case invitationMailTemplate:
+		var payload sealedInvitationPayload
+		if err := json.Unmarshal([]byte(opened), &payload); err != nil || payload.Template != msg.template || payload.Target != msg.target || payload.URL == "" {
+			return true, errors.Join(errIdentityMailSealed, s.settleIdentityMailFailure(ctx, msg.id, leaseToken, msg.attempts))
+		}
+		sendErr = sender.SendInvitationMail(ctx, payload.Target, payload.OrganizationName, payload.InviterName, payload.URL)
+	default:
+		return true, errors.Join(errIdentityMailSealed, s.settleIdentityMailFailure(ctx, msg.id, leaseToken, msg.attempts))
+	}
+	if sendErr != nil {
 		return true, errors.Join(sendErr, s.settleIdentityMailFailure(ctx, msg.id, leaseToken, msg.attempts))
 	}
 	settleCtx, cancelSettle := jobrunner.SettlementContext(ctx)

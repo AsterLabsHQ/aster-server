@@ -38,5 +38,16 @@ func TestCanonicalOrganizationAndSetupLinks(t *testing.T) {
 				t.Fatalf("%s generated incorrect setup link %q", test.mode, raw)
 			}
 		}
+		inviteRaw := InvitationURL(addresses.AccountOrigin(), "ones_invite_fixture+token/secret")
+		inviteLink, err := url.Parse(inviteRaw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inviteParams, err := url.ParseQuery(inviteLink.EscapedFragment())
+		if err != nil || inviteLink.RawQuery != "" || inviteLink.Path != "/invitations" ||
+			inviteLink.Scheme+"://"+inviteLink.Host != addresses.AccountOrigin() ||
+			inviteParams.Get("token") != "ones_invite_fixture+token/secret" {
+			t.Fatalf("%s generated incorrect invitation link %q", test.mode, inviteRaw)
+		}
 	}
 }
