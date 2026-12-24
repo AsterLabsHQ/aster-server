@@ -2,7 +2,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: 480ff0d1e0e2cba77561955ec621d193d94d538666974a0a61d5efdbe24decb3
+sql_sha256: a07cad2f9d55acf2ab38011af42ff42e64c4c1c51216d1a540b8e8b020b28e96
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
@@ -393,7 +393,7 @@ tables:
     source: internal/data/schema/migrations/0001_baseline.sql:2900
   - name: record_exports
     owner: importexport
-    source: internal/data/schema/migrations/0005_record_exports.sql:6
+    source: internal/data/schema/migrations/0005_record_exports.sql:7
   - name: record_field_clocks
     owner: workitem
     source: internal/data/schema/migrations/0001_baseline.sql:3443

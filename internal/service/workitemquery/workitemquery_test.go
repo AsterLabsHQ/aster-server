@@ -347,7 +347,7 @@ func TestListRecordChangesRoute(t *testing.T) {
 		t.Fatalf("changes returned %d %s for %+v", response.Code, response.Body, last)
 	}
 	calls = 0
-	for _, body := range []string{`[]`, `{"cursor":null}`, `{"cursor":1}`, `{"recordIds":null}`, `{"recordIds":"one"}`, `{"since":"now"}`} {
+	for _, body := range []string{`[]`, `{"cursor":null}`, `{"cursor":""}`, `{"cursor":1}`, `{"recordIds":null}`, `{"recordIds":"one"}`, `{"since":"now"}`} {
 		if response := post(body); response.Code != http.StatusBadRequest || calls != 0 {
 			t.Errorf("%s returned %d after %d calls", body, response.Code, calls)
 		}
