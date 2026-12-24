@@ -5,4 +5,6 @@ type ProjectMember struct {
 	Name string `json:"name"`
 	Role string `json:"role"`
 	Kind string `json:"kind"`
+	// Disabled members keep their role, but cannot sign in.
+	Disabled bool `json:"disabled"`
 }

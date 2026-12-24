@@ -39,6 +39,7 @@ type (
 	ProjectConfigurationAuditPage       = definitionbiz.ProjectConfigurationAuditPage
 	ProjectConfigurationAuditDetail     = definitionbiz.ProjectConfigurationAuditDetail
 	SpaceMember                         = definitionbiz.SpaceMember
+	SpaceMemberDepartment               = definitionbiz.SpaceMemberDepartment
 	Member                              = definitionbiz.Member
 	SpaceSettings                       = definitionbiz.SpaceSettings
 	UpdateSpaceSettingsInput            = definitionbiz.UpdateSpaceSettingsInput

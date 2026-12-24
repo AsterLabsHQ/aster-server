@@ -3,6 +3,7 @@ package definition
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -139,25 +140,71 @@ func insertSpace(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, spa
 
 func (s *Service) SpaceMembers(ctx context.Context, actor definitionbiz.Actor, spaceID string) ([]definitionbiz.SpaceMember, error) {
 	return readSpaceValue(ctx, s, func(tx *sql.Tx) ([]definitionbiz.SpaceMember, error) {
-		if _, err := spaceAccess(ctx, tx, actor, spaceID, false); err != nil {
+		space, err := spaceAccess(ctx, tx, actor, spaceID, false)
+		if err != nil {
 			return nil, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT roster.member_id, COALESCE(tm.name, u.nickname, u.name), roster.role FROM (
-			SELECT member_id, role FROM space_effective_members WHERE (tenant_id,space_id)=($1,$2)
+		members, err := loadSpaceMembers(ctx, tx, actor.TenantID(), spaceID, "")
+		if space.Role != "admin" {
+			for i := range members {
+				members[i].DirectRole, members[i].Departments = "", nil
+			}
+		}
+		return members, err
+	})
+}
+
+// loadSpaceMembers reads the members of a space, or one of them. A disabled
+// member is listed only while they have a role of their own.
+func loadSpaceMembers(ctx context.Context, tx *sql.Tx, tenantID, spaceID, memberID string) ([]definitionbiz.SpaceMember, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT roster.member_id, COALESCE(tm.name, u.nickname, u.name), roster.role, tm.kind, roster.disabled,
+			COALESCE(own.role, ''), COALESCE(inherited.departments, '[]'::jsonb) FROM (
+			SELECT member_id, role, false AS disabled FROM space_effective_members WHERE (tenant_id,space_id)=($1,$2)
 			UNION ALL
-			SELECT direct.member_id, direct.role FROM space_members direct
+			SELECT direct.member_id, direct.role, true FROM space_members direct
 			JOIN tenant_members member ON (member.tenant_id,member.id)=(direct.tenant_id,direct.member_id)
 			LEFT JOIN users account ON account.id=member.user_id
 			WHERE (direct.tenant_id,direct.space_id)=($1,$2)
 			AND (member.disabled_at IS NOT NULL OR account.status <> 'active')
 		) roster JOIN tenant_members tm ON (tm.tenant_id,tm.id)=($1,roster.member_id)
-		LEFT JOIN users u ON u.id=tm.user_id ORDER BY COALESCE(tm.name, u.nickname, u.name), roster.member_id`, actor.TenantID(), spaceID)
-		return querySpaceRows(rows, err, func(row scanner) (definitionbiz.SpaceMember, error) {
-			var member definitionbiz.SpaceMember
-			err := row.Scan(&member.ID, &member.Name, &member.Role)
-			return member, err
-		})
+		LEFT JOIN users u ON u.id=tm.user_id
+		LEFT JOIN space_members own ON (own.tenant_id,own.space_id,own.member_id)=($1,$2,roster.member_id)
+		LEFT JOIN (
+			SELECT source.member_id, jsonb_agg(jsonb_build_object('id',source.id,'name',source.name,'role',source.role)
+				ORDER BY source.name, source.id) AS departments
+			FROM (
+				SELECT person.member_id, department.id, department.name,
+					CASE WHEN bool_or(grant_rule.role='admin') THEN 'admin' ELSE 'member' END AS role
+				FROM space_department_grants grant_rule
+				JOIN tenant_departments department ON (department.tenant_id,department.id)=(grant_rule.tenant_id,grant_rule.department_id)
+				JOIN tenant_department_ancestors lineage ON (lineage.tenant_id,lineage.ancestor_id)=(grant_rule.tenant_id,grant_rule.department_id)
+				JOIN tenant_department_members person ON (person.tenant_id,person.department_id)=(lineage.tenant_id,lineage.descendant_id)
+				WHERE (grant_rule.tenant_id,grant_rule.space_id)=($1,$2) AND ($3='' OR person.member_id=$3)
+				GROUP BY person.member_id, department.id, department.name
+			) source GROUP BY source.member_id
+		) inherited ON inherited.member_id=roster.member_id
+		WHERE $3='' OR roster.member_id=$3
+		ORDER BY COALESCE(tm.name, u.nickname, u.name), roster.member_id`, tenantID, spaceID, memberID)
+	return querySpaceRows(rows, err, func(row scanner) (definitionbiz.SpaceMember, error) {
+		var member definitionbiz.SpaceMember
+		var departments []byte
+		err := row.Scan(&member.ID, &member.Name, &member.Role, &member.Kind, &member.Disabled, &member.DirectRole, &departments)
+		if err == nil {
+			err = json.Unmarshal(departments, &member.Departments)
+		}
+		return member, err
 	})
+}
+
+func loadSpaceMember(ctx context.Context, tx *sql.Tx, tenantID, spaceID, memberID string) (definitionbiz.SpaceMember, error) {
+	members, err := loadSpaceMembers(ctx, tx, tenantID, spaceID, memberID)
+	if err != nil {
+		return definitionbiz.SpaceMember{}, err
+	}
+	if len(members) != 1 {
+		return definitionbiz.SpaceMember{}, errors.New("the stored space member cannot be read")
+	}
+	return members[0], nil
 }
 
 func (s *Service) SpaceMemberCandidates(ctx context.Context, actor definitionbiz.Actor, spaceID string) ([]definitionbiz.Member, error) {
@@ -165,14 +212,14 @@ func (s *Service) SpaceMemberCandidates(ctx context.Context, actor definitionbiz
 		if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, false); err != nil {
 			return nil, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT tm.id, COALESCE(tm.name, u.nickname, u.name) FROM tenant_members tm
+		rows, err := tx.QueryContext(ctx, `SELECT tm.id, COALESCE(tm.name, u.nickname, u.name), tm.kind FROM tenant_members tm
 			LEFT JOIN users u ON u.id = tm.user_id
 			WHERE tm.tenant_id = $1 AND tm.disabled_at IS NULL AND NOT EXISTS (
 				SELECT 1 FROM space_members m WHERE (m.tenant_id, m.space_id, m.member_id) = (tm.tenant_id, $2, tm.id)
 			) ORDER BY COALESCE(tm.name, u.nickname, u.name), tm.id`, actor.TenantID(), spaceID)
 		return querySpaceRows(rows, err, func(row scanner) (definitionbiz.Member, error) {
 			var member definitionbiz.Member
-			err := row.Scan(&member.ID, &member.Name)
+			err := row.Scan(&member.ID, &member.Name, &member.Kind)
 			return member, err
 		})
 	})
@@ -189,20 +236,18 @@ func (s *Service) SetSpaceMember(ctx context.Context, actor definitionbiz.Actor,
 		if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, true); err != nil {
 			return definitionbiz.SpaceMember{}, err
 		}
-		var member definitionbiz.SpaceMember
 		var previousRole sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT tm.id, COALESCE(tm.name, u.nickname, u.name), m.role FROM tenant_members tm LEFT JOIN users u ON u.id = tm.user_id
+		err := tx.QueryRowContext(ctx, `SELECT m.role FROM tenant_members tm
 			LEFT JOIN space_members m ON (m.tenant_id, m.space_id, m.member_id) = (tm.tenant_id, $2, tm.id)
-			WHERE tm.tenant_id = $1 AND tm.id = $3 AND tm.disabled_at IS NULL`, actor.TenantID(), spaceID, memberID).Scan(&member.ID, &member.Name, &previousRole)
+			WHERE tm.tenant_id = $1 AND tm.id = $3 AND tm.disabled_at IS NULL`, actor.TenantID(), spaceID, memberID).Scan(&previousRole)
 		if errors.Is(err, sql.ErrNoRows) {
 			return definitionbiz.SpaceMember{}, missing("tenant_member_not_found", "组织成员不存在或无法访问")
 		}
 		if err != nil {
 			return definitionbiz.SpaceMember{}, err
 		}
-		member.Role = role
-		if previousRole.Valid && previousRole.String == role {
-			return member, nil
+		if previousRole.String == role {
+			return loadSpaceMember(ctx, tx, actor.TenantID(), spaceID, memberID)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_members (tenant_id, space_id, member_id, role)
 			VALUES ($1, $2, $3, $4) ON CONFLICT (tenant_id, space_id, member_id) DO UPDATE SET role = excluded.role`,
@@ -217,7 +262,7 @@ func (s *Service) SetSpaceMember(ctx context.Context, actor definitionbiz.Actor,
 		if err := appendSpaceMembershipChange(ctx, tx, actor, spaceID, memberID, previousRole.String, role); err != nil {
 			return definitionbiz.SpaceMember{}, err
 		}
-		return member, nil
+		return loadSpaceMember(ctx, tx, actor.TenantID(), spaceID, memberID)
 	})
 }
 
@@ -247,7 +292,7 @@ func (s *Service) removeSpaceMember(ctx context.Context, actor definitionbiz.Act
 		err := tx.QueryRowContext(ctx, `SELECT role FROM space_members WHERE tenant_id = $1 AND space_id = $2 AND member_id = $3`,
 			actor.TenantID(), spaceID, memberID).Scan(&role)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+			return requireNoInheritedSpaceRole(ctx, tx, actor.TenantID(), spaceID, memberID)
 		}
 		if err != nil {
 			return err
@@ -266,6 +311,18 @@ func (s *Service) removeSpaceMember(ctx context.Context, actor definitionbiz.Act
 		}
 		return appendSpaceMembershipChange(ctx, tx, actor, spaceID, memberID, role, "")
 	})
+}
+
+// requireNoInheritedSpaceRole refuses to report the removal of a member whom
+// only a department grant keeps in the space.
+func requireNoInheritedSpaceRole(ctx context.Context, tx *sql.Tx, tenantID, spaceID, memberID string) error {
+	var inherited bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM space_effective_members
+		WHERE (tenant_id,space_id,member_id)=($1,$2,$3))`, tenantID, spaceID, memberID).Scan(&inherited)
+	if err == nil && inherited {
+		return conflict("space_member_inherited", "该成员通过部门授权加入空间，请调整部门授权或所在部门")
+	}
+	return err
 }
 
 func requireAnyEffectiveSpaceAdmin(ctx context.Context, tx *sql.Tx, tenantID, spaceID string) error {
