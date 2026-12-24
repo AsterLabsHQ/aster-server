@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"time"
 
@@ -167,8 +168,9 @@ func (s *Service) runClaimedInvitationRoles(ctx context.Context, store *jobs.Sto
 				}
 				continue
 			}
+			// Only a decision about this grant is final. The job repeats after a failure.
 			domain, ok := errs.As(applyErr)
-			if !ok {
+			if !ok || domain.Status >= http.StatusInternalServerError {
 				return applyErr
 			}
 			if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT invitation_role_grant`); err != nil {
