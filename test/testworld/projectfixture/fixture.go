@@ -60,7 +60,7 @@ func New(conn *sql.DB, workItemOptions ...workitem.Option) *World {
 	tx := platformdb.NewTxManager(conn)
 	crossSpace := datafixture.NewCrossSpaceService(conn)
 	hooks := crossSpace.Hooks()
-	identities := membership.NewIdentityRepo(tx, membership.NewDeactivationCleanup())
+	identities := membership.NewIdentityRepo(tx, membership.NewDeactivationCleanup(), nil)
 	workItems := datafixture.NewWorkItemService(tx, hooks, workItemOptions...)
 	planningService := datafixture.NewPlanningService(tx, nil)
 	return &World{
