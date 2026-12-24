@@ -742,10 +742,9 @@ func TestAgentSchemaOnlyAllowsRegisteredAdditions(t *testing.T) {
 	table := archmap.SQLTable{Name: "agent_configs", Owner: "agent"}
 	inbox := archmap.SQLTable{Name: "member_agent_notifications", Owner: "notification"}
 	exports := archmap.SQLTable{Name: "record_exports", Owner: "importexport"}
-	batches := archmap.SQLTable{Name: "record_batches", Owner: "workitem"}
 	key := archmap.SQLForeignKey{Table: table.Name, Owner: table.Owner, Referenced: "tenant_members"}
 	var inv archmap.SQLInventory
-	add := activeSchemaRegister{AddedTables: []archmap.SQLTable{table, inbox, exports, batches}, AddedForeignKeys: []archmap.SQLForeignKey{key}}
+	add := activeSchemaRegister{AddedTables: []archmap.SQLTable{table, inbox, exports}, AddedForeignKeys: []archmap.SQLForeignKey{key}}
 	if err := applyStorageSchemaDelta(&inv, add); err != nil {
 		t.Fatal(err)
 	}
@@ -754,7 +753,6 @@ func TestAgentSchemaOnlyAllowsRegisteredAdditions(t *testing.T) {
 		"retire inbox": {RemovedTables: []archmap.SQLTable{inbox}},
 		"other inbox":  {AddedTables: []archmap.SQLTable{{Name: "other", Owner: "notification"}}},
 		"other export": {AddedTables: []archmap.SQLTable{{Name: "other", Owner: "importexport"}}},
-		"other batch":  {AddedTables: []archmap.SQLTable{{Name: "other", Owner: "workitem"}}},
 		"retire key":   {RemovedForeignKeys: inv.ForeignKeys},
 		"wrong table":  {AddedTables: []archmap.SQLTable{{Name: "file_objects", Owner: "agent"}}},
 		"wrong key":    {AddedForeignKeys: []archmap.SQLForeignKey{{Table: "file_objects", Owner: "agent"}}},
