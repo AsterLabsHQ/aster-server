@@ -43246,6 +43246,74 @@ components:
           items:
             $ref: '#/components/schemas/RecordTransitionTarget'
           description: Statuses that a transition connects to the current one. No other status can be reached directly.
+        nodeTargets:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordNodeTarget'
+          description: 'For an item with a node workflow: the confirmation and the possible returns of each active node.'
+    RecordNodeReference:
+      type: object
+      required:
+      - id
+      - name
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+    RecordNodeTarget:
+      type: object
+      required:
+      - node
+      - attempt
+      - action
+      - allowed
+      properties:
+        node:
+          $ref: '#/components/schemas/RecordNodeReference'
+        attempt:
+          type: integer
+          minimum: 1
+        revision:
+          $ref: '#/components/schemas/RecordNodeRevision'
+          description: Send it with the action. Absent when the action is not allowed.
+        action:
+          type: string
+          enum:
+          - confirm
+          - return
+        returnTo:
+          $ref: '#/components/schemas/RecordNodeReference'
+          description: The node that a return opens again.
+        allowed:
+          type: boolean
+        waits:
+          type: boolean
+          description: The service accepts the action, but it takes effect only when the condition in code is met, for
+            example when the other assignees have confirmed.
+        status:
+          $ref: '#/components/schemas/RecordStatus'
+          description: The status of the work item after the action. Absent when the action is not allowed or the result
+            depends on the conclusion.
+        opens:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordNodeReference'
+          description: The nodes that become active. The values of the form can still change the branch.
+        hasForm:
+          type: boolean
+          description: The node has a completion form.
+        requiresForm:
+          type: boolean
+          description: The node completes only with form values that the item does not hold yet.
+        requiresConclusion:
+          type: boolean
+          description: The confirmation needs a conclusion, so it cannot be part of a batch.
+        code:
+          type: string
+          description: Why the action is not allowed, or what it waits for.
+        message:
+          type: string
     RecordTransitionTarget:
       type: object
       required:

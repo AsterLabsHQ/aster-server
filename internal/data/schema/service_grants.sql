@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"316b69fe56a179c05b10c0f4d6386c8cf7d789a9a228e3a3a43b959a214e7a08","aster_insights_runtime":"08a46ad6f19d726b2513bf40d2d285173e38027fec39c7cf4bb7236b95f02ea9","aster_planning_runtime":"c21126a33fe6155dc94e2370ece444b78f93243966c5acf01ecaa63f55100849","aster_project_runtime":"c39934719ab3a8d24b57d4c6d72efac6b9fa47c1d3650368b3f9c75d34a27372","aster_workitem_runtime":"aa08a54ffddedefb01f36d4f5fbf1c1e09fa0c713940a4905945a3d663ef1abf"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"316b69fe56a179c05b10c0f4d6386c8cf7d789a9a228e3a3a43b959a214e7a08","aster_insights_runtime":"08a46ad6f19d726b2513bf40d2d285173e38027fec39c7cf4bb7236b95f02ea9","aster_planning_runtime":"c21126a33fe6155dc94e2370ece444b78f93243966c5acf01ecaa63f55100849","aster_project_runtime":"c39934719ab3a8d24b57d4c6d72efac6b9fa47c1d3650368b3f9c75d34a27372","aster_workitem_runtime":"5b6280e420048f81872e3ee4e4b2a984682c05e8fa7977d96704a69c2001cfb7"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -749,5 +749,6 @@ FROM (VALUES
     ('aster_workitem_runtime', 'tenant_permission_groups', 'identity', 'sl', 'B2-L1', 'runtime_lock'),
     ('aster_workitem_runtime', 'tenant_work_calendar_revisions', 'planning', 's', '', NULL),
     ('aster_workitem_runtime', 'tenants', 'identity', 'sl', 'B2-L1', 'runtime_lock'),
-    ('aster_workitem_runtime', 'users', 'identity', 'sl', 'B2-L1', 'runtime_lock')
+    ('aster_workitem_runtime', 'users', 'identity', 'sl', 'B2-L1', 'runtime_lock'),
+    ('aster_workitem_runtime', 'work_time_entries', 'planning', 's', '', NULL)
 ) AS grants(role_name, object_name, owner_service, permissions, task, lock_column);
