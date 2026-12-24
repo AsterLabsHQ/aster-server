@@ -383,7 +383,9 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		tableOwners["record_file_bindings"] = "workitem"
 		tableOwners["record_exports"] = "importexport"
 		tableOwners["record_batches"] = "workitem"
-		tableOwners["member_agent_notifications"] = "notification"
+		for _, name := range []string{"member_agent_notifications", "member_notification_preferences", "member_personal_notifications"} {
+			tableOwners[name] = "notification"
+		}
 		for _, name := range activePlatformTables {
 			tableOwners[name] = "platform"
 		}

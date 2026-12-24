@@ -57,6 +57,8 @@ type Content struct {
 	WorkItem       *NotificationWorkItem      `json:"workItem,omitempty"`
 	StatusChange   *NotificationStatusChange  `json:"statusChange,omitempty"`
 	ImportResult   *NotificationImportResult  `json:"importResult,omitempty"`
+	Node           *NotificationNode          `json:"node,omitempty"`
+	Due            *NotificationDue           `json:"due,omitempty"`
 }
 
 // NotificationWorkItem names the work item, so that a client can write the
@@ -82,6 +84,24 @@ type NotificationImportResult struct {
 	CreatedRows int    `json:"createdRows"`
 	FailedRows  int    `json:"failedRows"`
 	SkippedRows int    `json:"skippedRows"`
+}
+
+// NotificationNode identifies the workflow node of a node-scoped personal notice.
+type NotificationNode struct {
+	NodeID      string `json:"nodeId"`
+	NodeName    string `json:"nodeName,omitempty"`
+	NodeAttempt int    `json:"nodeAttempt"`
+}
+
+const (
+	DuePhaseSoon    = "due_soon"
+	DuePhaseOverdue = "overdue"
+)
+
+// NotificationDue describes the reminder phase and civil date of a due notice.
+type NotificationDue struct {
+	Phase   string `json:"phase"`
+	DueDate string `json:"dueDate"`
 }
 
 type NotificationContentField struct {

@@ -197,6 +197,7 @@ type WorkloadTimelineMember struct {
 	UnscheduledCount       int     `json:"unscheduledCount"`
 	AllocatedMinutes       *string `json:"allocatedMinutes,omitempty"`
 	DailyMinutes           []int   `json:"dailyMinutes,omitempty"`
+	AvailableMinutes       []int   `json:"availableMinutes,omitempty"`
 }
 
 // WorkloadTimelineItem represents one projected member workload row on the timeline.

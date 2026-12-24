@@ -57,7 +57,7 @@ func TestAgentRuntimeCredentialBoundaries(t *testing.T) {
 		if entry.Credentials.Allows(authz.CredentialAgentRun) {
 			runRoutes++
 			if entry.Credentials != authz.CredentialAgentRun || entry.Method != "POST" ||
-				entry.Path != "/open/v1/projects/{projectId}/agent-runs/{runId}/questions" {
+				entry.Path != "/open/v1/projects/{projectId}/agent-runs/{runId}/questions" && entry.Path != base+"/mcp" {
 				t.Errorf("delegation leaked to %v", entry)
 			}
 			continue
@@ -70,8 +70,8 @@ func TestAgentRuntimeCredentialBoundaries(t *testing.T) {
 		}
 		delete(want, entry.Path)
 	}
-	if runRoutes != 1 {
-		t.Errorf("want one exact run route, got %d", runRoutes)
+	if runRoutes != 2 {
+		t.Errorf("want two exact run routes, got %d", runRoutes)
 	}
 	if len(want) != 0 {
 		t.Errorf("missing runtime-only routes: %v", want)

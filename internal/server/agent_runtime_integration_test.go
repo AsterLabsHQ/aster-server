@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	agentbiz "github.com/AsterLabsHQ/aster-server/internal/biz/agent"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/data/agent"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	api "github.com/AsterLabsHQ/aster-server/internal/server"
@@ -303,7 +304,7 @@ func assertRunBearerIsolation(t *testing.T, tls *httptest.Server, host, token, i
 	t.Helper()
 	parameter := regexp.MustCompile(`\{[^}]+\}`)
 	for _, entry := range api.AuthorizationHTTPEntries() {
-		if entry.Method == http.MethodPost && entry.Path == "/open/v1/projects/{projectId}/agent-runs/{runId}/questions" {
+		if entry.Credentials == authz.CredentialAgentRun {
 			continue
 		}
 		path := parameter.ReplaceAllString(entry.Path, id)

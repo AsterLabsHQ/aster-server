@@ -160,11 +160,11 @@ func TestRunShowsItsPlanAndActions(t *testing.T) {
 		}
 	}
 
-	principal, err := s.ResolveRunToken(ctx, "demo", x.Token)
+	run, err := s.ResolveRunToken(ctx, "demo", x.Token)
 	if err != nil {
 		t.Fatal(err)
 	}
-	q, err := s.Ask(ctx, principal, x.Token, uuid.NewString(), r.ProjectID, r.ID, agentbiz.AskInput{Question: "日景还是夜景？"})
+	q, err := s.Ask(ctx, run.Subject, x.Token, uuid.NewString(), r.ProjectID, r.ID, agentbiz.AskInput{Question: "日景还是夜景？"})
 	if err != nil {
 		t.Fatal(err)
 	}
