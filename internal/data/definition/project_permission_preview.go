@@ -616,15 +616,15 @@ func previewRecordActionPermissions(ctx context.Context, access *previewRecordAc
 		policy = *kind.actionPolicy
 	}
 	for _, check := range []struct {
-		decision  *definitionbiz.ProjectPermissionDecision
-		rule      *previewActionRule
-		restore   bool
-		lifecycle bool
+		decision *definitionbiz.ProjectPermissionDecision
+		rule     *previewActionRule
+		restore  bool
+		removal  bool
 	}{
 		{&result.Update, policy.Update, false, false},
 		{&result.Transition, policy.Transition, false, false},
 		{&result.Archive, policy.Archive, false, true},
-		{&result.Restore, policy.Restore, true, true},
+		{&result.Restore, policy.Restore, true, false},
 	} {
 		var decision definitionbiz.ProjectPermissionDecision
 		var err error
@@ -635,7 +635,7 @@ func previewRecordActionPermissions(ctx context.Context, access *previewRecordAc
 			decision.Reason = "record_archived"
 		case record.archivedAt == nil && check.restore:
 			decision.Reason = "record_not_archived"
-		case check.lifecycle && !access.admin && check.rule == nil:
+		case check.removal && !access.admin && check.rule == nil:
 			decision.Reason = "record_action_forbidden"
 		default:
 			decision, err = permissionPreviewDecision(access.requireAction(ctx, record, check.rule))

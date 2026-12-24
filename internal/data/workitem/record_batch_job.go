@@ -10,7 +10,6 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
-	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
 	"github.com/AsterLabsHQ/aster-server/pkg/jobrunner"
 )
@@ -129,15 +128,11 @@ func (s *Service) CreateRecordBatch(ctx context.Context, actor workitembiz.Actor
 		return batch, err
 	}
 	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		var access recordAccess
 		var revision int64
 		if input.Action == workitembiz.RecordBatchDelete {
-			access, revision, err = loadRecordRecycleAccess(ctx, tx, actor, projectID, false)
+			_, revision, err = loadRecordRecycleAccess(ctx, tx, actor, projectID, false)
 		} else {
 			revision, _, err = authorizeRecordForm(ctx, tx, actor, projectID, true)
-			if err == nil && revision == input.ExpectedConfigRevision {
-				access, err = loadRecordAccess(ctx, tx, actor, projectID)
-			}
 		}
 		if err != nil {
 			return err
@@ -147,7 +142,7 @@ func (s *Service) CreateRecordBatch(ctx context.Context, actor workitembiz.Actor
 		}
 		items := input.Items
 		if input.Action == workitembiz.RecordBatchArchive || input.Action == workitembiz.RecordBatchDelete {
-			if items, err = orderRecordBatchRemoval(ctx, access, items); err != nil {
+			if items, err = orderRecordBatchRemoval(ctx, tx, actor.TenantID(), projectID, items); err != nil {
 				return err
 			}
 		}
@@ -180,24 +175,18 @@ func (s *Service) CreateRecordBatch(ctx context.Context, actor workitembiz.Actor
 	return batch, nil
 }
 
-// orderRecordBatchRemoval puts visible subtasks before their owner and visible
-// successors before their predecessors, because the later one of each pair
-// blocks removal of the earlier one. Unreadable edges are ignored so batch
-// grouping never discloses hidden relationships.
-func orderRecordBatchRemoval(ctx context.Context, access recordAccess, items []WorkItemBatchItem) ([]WorkItemBatchItem, error) {
+// orderRecordBatchRemoval puts subtasks before their owner and successors
+// before their predecessors, because the later one of each pair blocks the
+// removal of the earlier one. Otherwise the submitted order stays.
+func orderRecordBatchRemoval(ctx context.Context, tx *sql.Tx, tenantID, projectID string, items []WorkItemBatchItem) ([]WorkItemBatchItem, error) {
 	ids := make([]string, len(items))
 	for i, item := range items {
 		ids[i] = item.ID
 	}
-	rows, err := access.tx.QueryContext(ctx, `SELECT t.id::text,t.owner_id::text FROM tasks t
-		WHERE (t.tenant_id,t.project_id)=($1,$2) AND t.id=ANY($3::uuid[]) AND t.owner_id=ANY($3::uuid[])
-			AND `+localRecordVisibleSQL("ord_child", "t.tenant_id", "t.project_id", "t.id", 4, 5, authzsql.NotDeleted)+`
-			AND `+localRecordVisibleSQL("ord_owner", "t.tenant_id", "t.project_id", "t.owner_id", 4, 5, authzsql.NotDeleted)+`
-		UNION SELECT d.task_id::text,d.predecessor_id::text FROM task_dependencies d
-		WHERE (d.tenant_id,d.project_id)=($1,$2) AND d.task_id=ANY($3::uuid[]) AND d.predecessor_id=ANY($3::uuid[])
-			AND `+localRecordVisibleSQL("ord_succ", "d.tenant_id", "d.project_id", "d.task_id", 4, 5, authzsql.NotDeleted)+`
-			AND `+localRecordVisibleSQL("ord_pred", "d.tenant_id", "d.project_id", "d.predecessor_id", 4, 5, authzsql.NotDeleted),
-		access.actor.TenantID(), access.projectID, ids, access.memberID(), access.admin)
+	rows, err := tx.QueryContext(ctx, `SELECT id::text,owner_id::text FROM tasks
+		WHERE (tenant_id,project_id)=($1,$2) AND id=ANY($3::uuid[]) AND owner_id=ANY($3::uuid[])
+		UNION SELECT task_id::text,predecessor_id::text FROM task_dependencies
+		WHERE (tenant_id,project_id)=($1,$2) AND task_id=ANY($3::uuid[]) AND predecessor_id=ANY($3::uuid[])`, tenantID, projectID, ids)
 	edges, err := scanRows(rows, err, func(row scanner) (recordLifecycleEdge, error) {
 		var edge recordLifecycleEdge
 		err := row.Scan(&edge.before, &edge.after)

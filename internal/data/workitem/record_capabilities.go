@@ -76,7 +76,7 @@ func (check recordCapabilityCheck) load(ctx context.Context, item *workitembiz.R
 	if err != nil {
 		return err
 	}
-	caps, err := access.lifecycleCapabilities(ctx, record, action)
+	item.Actions, err = action.lifecycleActions(ctx, access, record)
 	if err != nil {
 		return err
 	}
@@ -90,6 +90,7 @@ func (check recordCapabilityCheck) load(ctx context.Context, item *workitembiz.R
 		{workitemmodel.RecordCapabilityUpdate, action.policy.Update, check.canEdit, false},
 		{workitemmodel.RecordCapabilityBatchUpdate, action.policy.BatchUpdate, check.canEdit, false},
 		{workitemmodel.RecordCapabilityTransition, action.policy.Transition, check.canEdit && !record.HasNodeFlow, false},
+		{workitemmodel.RecordCapabilityExport, action.policy.Export, true, true},
 	} {
 		if !candidate.applicable {
 			continue
@@ -103,22 +104,6 @@ func (check recordCapabilityCheck) load(ctx context.Context, item *workitembiz.R
 			allowed[candidate.name] = true
 			item.Actions = append(item.Actions, candidate.name)
 		}
-	}
-	if caps.CanArchive {
-		allowed[workitemmodel.RecordCapabilityArchive] = true
-		item.Actions = append(item.Actions, workitemmodel.RecordCapabilityArchive)
-	}
-	if caps.CanDelete {
-		allowed[workitemmodel.RecordCapabilityDelete] = true
-		item.Actions = append(item.Actions, workitemmodel.RecordCapabilityDelete)
-	}
-	exportAllowed, err := action.allowsAction(ctx, access, record, action.policy.Export, false, true)
-	if err != nil {
-		return err
-	}
-	if exportAllowed {
-		allowed[workitemmodel.RecordCapabilityExport] = true
-		item.Actions = append(item.Actions, workitemmodel.RecordCapabilityExport)
 	}
 	if !allowed[workitemmodel.RecordCapabilityUpdate] {
 		return nil

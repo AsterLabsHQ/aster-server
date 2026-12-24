@@ -247,6 +247,7 @@ const (
 	RecordCapabilityBatchUpdate = "batchUpdate"
 	RecordCapabilityTransition  = "transition"
 	RecordCapabilityArchive     = "archive"
+	RecordCapabilityUnarchive   = "unarchive"
 	RecordCapabilityDelete      = "delete"
 	RecordCapabilityExport      = "export"
 )

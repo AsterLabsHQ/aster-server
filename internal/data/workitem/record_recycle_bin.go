@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
@@ -289,13 +290,32 @@ func (access recordAccess) authorizeRecordRecycleReplay(ctx context.Context, rec
 	return access.requireRecordRecycleAction(ctx, record, action, true)
 }
 
+// The checks use all dependencies, also those that a member who is not an
+// administrator cannot see. Such a member gets the same answer for each of them.
+func (access recordAccess) recycleDependencyError(err error, code, message string) error {
+	var domain *errs.Error
+	if !access.admin && errors.As(err, &domain) && domain.Status == 409 {
+		return conflict(code, message)
+	}
+	return err
+}
+
 func (s *Service) checkRecordRecycleChange(ctx context.Context, access recordAccess, record workitembiz.Record, action string,
 	earlier []string, selected map[string]workitembiz.Record,
 ) error {
+	tx, tenantID, projectID := access.tx, access.actor.TenantID(), access.projectID
 	if action == recordDeleteAction {
-		return checkRecordDeletionReferences(ctx, access, record, earlier)
+		err := checkRecordDeletionReferences(ctx, tx, tenantID, projectID, record, earlier)
+		return access.recycleDependencyError(err, "record_delete_blocked", "此工作项仍有依赖，暂时无法删除")
 	}
-	return s.checkRecordActivationBlockers(ctx, access, record, earlier, selected, true)
+	err := checkRecoveredRecordReferences(ctx, tx, tenantID, projectID, record, earlier)
+	if err == nil && record.ArchivedAt == nil {
+		err = checkRecordRestore(ctx, tx, tenantID, projectID, record, earlier, selected)
+	}
+	if err == nil && record.ArchivedAt == nil {
+		err = s.checkRecordActivationCompatibility(ctx, access, record)
+	}
+	return access.recycleDependencyError(err, "record_restore_blocked", "此工作项的依赖或配置需要处理，暂时无法恢复")
 }
 
 func (s *Service) writeRecordDeleted(ctx context.Context, access recordAccess, record workitembiz.Record) (int64, error) {
@@ -384,149 +404,91 @@ func (s *Service) writeRecordRecycleTransaction(ctx context.Context, actor worki
 	})
 }
 
-func checkRecordDeletionReferences(ctx context.Context, access recordAccess, record workitembiz.Record, earlier []string) error {
-	tx, tenantID, projectID := access.tx, access.actor.TenantID(), access.projectID
-	childComplete := `EXISTS (SELECT 1 FROM tasks child JOIN records r USING (tenant_id,project_id,id)
-		WHERE (child.tenant_id,child.project_id,child.owner_id)=($1,$2,$3) AND r.deleted_at IS NULL
-		AND r.id <> ALL(COALESCE($4::uuid[], ARRAY[]::uuid[])))`
-	childVisible := `EXISTS (SELECT 1 FROM tasks child JOIN records r USING (tenant_id,project_id,id)
-		WHERE (child.tenant_id,child.project_id,child.owner_id)=($1,$2,$3) AND r.deleted_at IS NULL
-		AND r.id <> ALL(COALESCE($4::uuid[], ARRAY[]::uuid[]))
-		AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted) + `)`
-	dependentComplete := `EXISTS (SELECT 1 FROM task_dependencies d JOIN records successor
-		ON (successor.tenant_id,successor.project_id,successor.id)=(d.tenant_id,d.project_id,d.task_id)
-		WHERE (d.tenant_id,d.project_id,d.predecessor_id)=($1,$2,$3) AND successor.deleted_at IS NULL
-		AND successor.id <> ALL(COALESCE($4::uuid[], ARRAY[]::uuid[])))`
-	dependentVisible := `EXISTS (SELECT 1 FROM task_dependencies d JOIN records successor
-		ON (successor.tenant_id,successor.project_id,successor.id)=(d.tenant_id,d.project_id,d.task_id)
-		WHERE (d.tenant_id,d.project_id,d.predecessor_id)=($1,$2,$3) AND successor.deleted_at IS NULL
-		AND successor.id <> ALL(COALESCE($4::uuid[], ARRAY[]::uuid[]))
-		AND ` + authzsql.RowVisible(authzsql.Table("successor"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted) + `)`
-	planDepComplete := `(EXISTS (SELECT 1 FROM record_plan_activity_dependencies d
-		WHERE (d.tenant_id,d.project_id)=($1,$2) AND $3 IN (d.root_record_id,d.target_record_id,d.predecessor_record_id)
-		AND (d.target_record_id<>$3 OR d.predecessor_record_id<>$3))
-		OR EXISTS (SELECT 1 FROM cross_project_plan_dependencies d WHERE d.tenant_id=$1
-		AND ((d.target_project_id=$2 AND $3 IN (d.target_root_record_id,d.target_record_id))
-		OR (d.predecessor_project_id=$2 AND $3 IN (d.predecessor_root_record_id,d.predecessor_record_id)))))`
-	planDepVisible := `(EXISTS (SELECT 1 FROM record_plan_activity_dependencies d
-		WHERE (d.tenant_id,d.project_id)=($1,$2) AND $3 IN (d.root_record_id,d.target_record_id,d.predecessor_record_id)
-		AND (d.target_record_id<>$3 OR d.predecessor_record_id<>$3)
-		AND ` + localRecordVisibleSQL("dl_root", "d.tenant_id", "d.project_id", "d.root_record_id", 5, 6, authzsql.NotDeleted) + `
-		AND ` + localRecordVisibleSQL("dl_tgt", "d.tenant_id", "d.project_id", "d.target_record_id", 5, 6, authzsql.NotDeleted) + `
-		AND ` + localRecordVisibleSQL("dl_pred", "d.tenant_id", "d.project_id", "d.predecessor_record_id", 5, 6, authzsql.NotDeleted) + `
-		AND ` + localPlanNodeVisibleSQL("dl_tn", "d.tenant_id", "d.project_id", "d.target_record_id", "d.target_node_id", 6) + `
-		AND ` + localPlanNodeVisibleSQL("dl_pn", "d.tenant_id", "d.project_id", "d.predecessor_record_id", "d.predecessor_node_id", 6) + `)
-		OR EXISTS (SELECT 1 FROM cross_project_plan_dependencies d WHERE d.tenant_id=$1
-		AND ((d.target_project_id=$2 AND $3 IN (d.target_root_record_id,d.target_record_id))
-		OR (d.predecessor_project_id=$2 AND $3 IN (d.predecessor_root_record_id,d.predecessor_record_id)))
-		AND ` + recordVisibleInAnyProjectSQL("dc_tr", "d.tenant_id", "d.target_project_id", "d.target_root_record_id", "", 5, authzsql.NotDeleted) + `
-		AND ` + recordVisibleInAnyProjectSQL("dc_t", "d.tenant_id", "d.target_project_id", "d.target_record_id", "d.target_node_id", 5, authzsql.NotDeleted) + `
-		AND ` + recordVisibleInAnyProjectSQL("dc_pr", "d.tenant_id", "d.predecessor_project_id", "d.predecessor_root_record_id", "", 5, authzsql.NotDeleted) + `
-		AND ` + recordVisibleInAnyProjectSQL("dc_p", "d.tenant_id", "d.predecessor_project_id", "d.predecessor_record_id", "d.predecessor_node_id", 5, authzsql.NotDeleted) + `))`
-	dateRuleComplete := `EXISTS (SELECT 1 FROM cross_project_plan_date_rules d WHERE d.tenant_id=$1
-		AND ((d.target_project_id=$2 AND $3 IN (d.target_root_record_id,d.target_record_id))
-		OR (d.source_project_id=$2 AND $3 IN (d.source_root_record_id,d.source_record_id))))`
-	dateRuleVisible := `EXISTS (SELECT 1 FROM cross_project_plan_date_rules d WHERE d.tenant_id=$1
-		AND ((d.target_project_id=$2 AND $3 IN (d.target_root_record_id,d.target_record_id))
-		OR (d.source_project_id=$2 AND $3 IN (d.source_root_record_id,d.source_record_id)))
-		AND ` + recordVisibleInAnyProjectSQL("dr_tr", "d.tenant_id", "d.target_project_id", "d.target_root_record_id", "", 5, authzsql.NotDeleted) + `
-		AND ` + recordVisibleInAnyProjectSQL("dr_t", "d.tenant_id", "d.target_project_id", "d.target_record_id", "d.target_node_id", 5, authzsql.NotDeleted) + `
-		AND ` + recordVisibleInAnyProjectSQL("dr_sr", "d.tenant_id", "d.source_project_id", "d.source_root_record_id", "", 5, authzsql.NotDeleted) + `
-		AND ` + recordVisibleInAnyProjectSQL("dr_s", "d.tenant_id", "d.source_project_id", "d.source_record_id", "d.source_node_id", 5, authzsql.NotDeleted) + `)`
-	crossSpaceComplete := `EXISTS (SELECT 1 FROM cross_space_record_links edge WHERE edge.tenant_id=$1
-		AND ((edge.source_project_id,edge.source_record_id)=($2,$3) OR (edge.target_project_id,edge.target_record_id)=($2,$3)))`
-	crossSpaceVisible := `EXISTS (SELECT 1 FROM cross_space_record_links edge
-		JOIN cross_space_relations rel ON (rel.tenant_id,rel.id)=(edge.tenant_id,edge.relation_id) AND rel.state='active'
-		WHERE edge.tenant_id=$1
-		AND ((edge.source_project_id,edge.source_record_id)=($2,$3) OR (edge.target_project_id,edge.target_record_id)=($2,$3))
-		AND ` + recordVisibleInAnyProjectSQL("cs_peer", "edge.tenant_id",
-		"CASE WHEN (edge.source_project_id,edge.source_record_id)=($2,$3) THEN edge.target_project_id ELSE edge.source_project_id END",
-		"CASE WHEN (edge.source_project_id,edge.source_record_id)=($2,$3) THEN edge.target_record_id ELSE edge.source_record_id END",
-		"", 5, authzsql.Active) + `)`
-	deliverableComplete := `EXISTS (SELECT 1 FROM record_plan_generated_deliverables d
-		WHERE (d.tenant_id,d.project_id)=($1,$2) AND d.binding_state='attached' AND $3 IN (d.source_id,d.deliverable_id))`
-	deliverableVisible := `EXISTS (SELECT 1 FROM record_plan_generated_deliverables d
-		WHERE (d.tenant_id,d.project_id)=($1,$2) AND d.binding_state='attached' AND $3 IN (d.source_id,d.deliverable_id)
-		AND ` + localRecordVisibleSQL("dg_src", "d.tenant_id", "d.project_id", "d.source_id", 5, 6, authzsql.NotDeleted) + `
-		AND ` + localRecordVisibleSQL("dg_del", "d.tenant_id", "d.project_id", "d.deliverable_id", 5, 6, authzsql.NotDeleted) + `
-		AND ` + localPlanNodeVisibleSQL("dg_sn", "d.tenant_id", "d.project_id", "d.source_id", "d.source_node_id", 6) + `)`
-	templateRuleComplete := `EXISTS (SELECT 1 FROM record_plan_template_date_rules d
-		WHERE (d.tenant_id,d.project_id)=($1,$2) AND $3 IN (d.parent_id,d.source_id,d.target_id))`
-	templateRuleVisible := `EXISTS (SELECT 1 FROM record_plan_template_date_rules d
-		WHERE (d.tenant_id,d.project_id)=($1,$2) AND $3 IN (d.parent_id,d.source_id,d.target_id)
-		AND ` + localRecordVisibleSQL("tr_par", "d.tenant_id", "d.project_id", "d.parent_id", 5, 6, authzsql.NotDeleted) + `
-		AND ` + localRecordVisibleSQL("tr_src", "d.tenant_id", "d.project_id", "d.source_id", 5, 6, authzsql.NotDeleted) + `
-		AND ` + localRecordVisibleSQL("tr_tgt", "d.tenant_id", "d.project_id", "d.target_id", 5, 6, authzsql.NotDeleted) + `
-		AND ` + localPlanNodeVisibleSQL("tr_sn", "d.tenant_id", "d.project_id", "d.source_id", "d.source_node_id", 6) + `
-		AND ` + localPlanNodeVisibleSQL("tr_tn", "d.tenant_id", "d.project_id", "d.target_id", "d.target_node_id", 6) + `)`
-	var visibleBlocker string
-	var anyBlocked bool
+func checkRecordDeletionReferences(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record, earlier []string) error {
+	var blocker string
 	err := tx.QueryRowContext(ctx, `SELECT CASE
-		WHEN `+childVisible+` THEN '请先删除此工作项下的子任务，包括已归档的子任务'
-		WHEN `+dependentVisible+` THEN '请先解除后续任务对此工作项的依赖'
-		WHEN `+planDepVisible+` THEN '请先解除此工作项的计划活动依赖'
-		WHEN `+dateRuleVisible+` THEN '请先解除涉及此工作项的跨项目日期规则'
-		WHEN `+crossSpaceVisible+` THEN '请先解除此工作项的跨空间关联'
-		WHEN `+deliverableVisible+` THEN '此工作项与生成的计划交付物仍有关联'
-		WHEN `+templateRuleVisible+` THEN '此工作项仍被任务模板生成的日期规则引用'
-		ELSE '' END,
-		(`+childComplete+` OR `+dependentComplete+` OR `+planDepComplete+` OR `+dateRuleComplete+`
-		OR `+crossSpaceComplete+` OR `+deliverableComplete+` OR `+templateRuleComplete+`)`,
-		tenantID, projectID, record.ID, earlier, access.memberID(), access.admin).Scan(&visibleBlocker, &anyBlocked)
+		WHEN EXISTS (SELECT 1 FROM tasks child JOIN records r USING (tenant_id,project_id,id)
+			WHERE (child.tenant_id,child.project_id,child.owner_id)=($1,$2,$3) AND r.deleted_at IS NULL
+			AND r.id <> ALL(COALESCE($4::uuid[], ARRAY[]::uuid[])))
+			THEN '请先删除此工作项下的子任务，包括已归档的子任务'
+		WHEN EXISTS (SELECT 1 FROM task_dependencies d JOIN records successor
+			ON (successor.tenant_id,successor.project_id,successor.id)=(d.tenant_id,d.project_id,d.task_id)
+			WHERE (d.tenant_id,d.project_id,d.predecessor_id)=($1,$2,$3) AND successor.deleted_at IS NULL
+			AND successor.id <> ALL(COALESCE($4::uuid[], ARRAY[]::uuid[])))
+			THEN '请先解除后续任务对此工作项的依赖'
+		WHEN EXISTS (SELECT 1 FROM record_plan_activity_dependencies d
+			WHERE (d.tenant_id,d.project_id)=($1,$2) AND $3 IN (d.root_record_id,d.target_record_id,d.predecessor_record_id)
+			AND (d.target_record_id<>$3 OR d.predecessor_record_id<>$3))
+			OR EXISTS (SELECT 1 FROM cross_project_plan_dependencies d WHERE d.tenant_id=$1
+			AND ((d.target_project_id=$2 AND $3 IN (d.target_root_record_id,d.target_record_id))
+			OR (d.predecessor_project_id=$2 AND $3 IN (d.predecessor_root_record_id,d.predecessor_record_id))))
+			THEN '请先解除此工作项的计划活动依赖'
+		WHEN EXISTS (SELECT 1 FROM cross_project_plan_date_rules d WHERE d.tenant_id=$1
+			AND ((d.target_project_id=$2 AND $3 IN (d.target_root_record_id,d.target_record_id))
+			OR (d.source_project_id=$2 AND $3 IN (d.source_root_record_id,d.source_record_id))))
+			THEN '请先解除涉及此工作项的跨项目日期规则'
+		WHEN EXISTS (SELECT 1 FROM cross_space_record_links edge WHERE edge.tenant_id=$1
+			AND ((edge.source_project_id,edge.source_record_id)=($2,$3) OR (edge.target_project_id,edge.target_record_id)=($2,$3)))
+			THEN '请先解除此工作项的跨空间关联'
+		WHEN EXISTS (SELECT 1 FROM record_plan_generated_deliverables d
+			WHERE (d.tenant_id,d.project_id)=($1,$2) AND d.binding_state='attached' AND $3 IN (d.source_id,d.deliverable_id))
+			THEN '此工作项与生成的计划交付物仍有关联'
+		WHEN EXISTS (SELECT 1 FROM record_plan_template_date_rules d
+			WHERE (d.tenant_id,d.project_id)=($1,$2) AND $3 IN (d.parent_id,d.source_id,d.target_id))
+			THEN '此工作项仍被任务模板生成的日期规则引用'
+		ELSE '' END`, tenantID, projectID, record.ID, earlier).Scan(&blocker)
 	if err != nil {
 		return err
 	}
-	if visibleBlocker != "" {
-		return conflict("record_delete_blocked", visibleBlocker)
+	if blocker != "" {
+		return conflict("record_delete_blocked", blocker)
 	}
-	if record.OwnerID != "" {
-		// Any ancestor's current plan can reference a descendant, including a task
-		// that has since been archived. Only the current flow pin uses the override.
-		var visiblePlanRef, anyPlanRef bool
-		err = tx.QueryRowContext(ctx, `WITH RECURSIVE owners(id) AS (
-			SELECT $3::uuid
-			UNION
-			SELECT task.owner_id FROM owners
-			JOIN tasks task ON (task.tenant_id,task.project_id,task.id)=($1,$2,owners.id)
-			WHERE task.owner_id IS NOT NULL
-		), matched AS (
-			SELECT r.tenant_id, r.project_id, r.id, r.type_id, r.created_by_member_id, r.attributes, r.archived_at, r.deleted_at,
-				plan.date_rules
-			FROM owners
-			JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,owners.id)
-			JOIN LATERAL (
-				SELECT revision,flow_config_revision,flow_key,date_rules FROM record_plan_revisions plan
-				WHERE (plan.tenant_id,plan.project_id,plan.record_id)=(r.tenant_id,r.project_id,r.id)
-				ORDER BY revision DESC LIMIT 1
-			) plan ON (plan.flow_config_revision,plan.flow_key) IS NOT DISTINCT FROM (r.flow_config_revision,r.flow_key)
-			WHERE plan.date_rules @> jsonb_build_array(jsonb_build_object('sourceRowId',$4::text))
-				OR plan.date_rules @> jsonb_build_array(jsonb_build_object('targetRowId',$4::text))
-		) SELECT
-			EXISTS (SELECT 1 FROM matched r
-				WHERE `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
-				AND ($6::boolean OR EXISTS (
-					SELECT 1 FROM jsonb_array_elements(COALESCE(r.date_rules, '[]'::jsonb)) AS rule(item)
-					CROSS JOIN LATERAL (SELECT CASE WHEN rule.item->>'sourceRowId' = $4 THEN rule.item->>'targetRowId' ELSE rule.item->>'sourceRowId' END AS id) other_row
-					WHERE (rule.item->>'sourceRowId' = $4 OR rule.item->>'targetRowId' = $4)
-					AND (
-						(other_row.id LIKE 'record:%' AND `+localRecordVisibleSQL("pr_rec", "$1", "$2", "parse_work_item_uuid(substring(other_row.id from 8))", 5, 6, authzsql.NotDeleted)+`)
-						OR (other_row.id LIKE 'node:%'
-							AND `+localRecordVisibleSQL("pr_nrec", "$1", "$2", "parse_work_item_uuid(split_part(other_row.id, ':', 2))", 5, 6, authzsql.NotDeleted)+`
-							AND `+localPlanNodeVisibleSQL("pr_node", "$1", "$2", "parse_work_item_uuid(split_part(other_row.id, ':', 2))", "split_part(other_row.id, ':', 3)", 6)+`)
-					)
-				))),
-			EXISTS (SELECT 1 FROM matched)`,
-			tenantID, projectID, record.OwnerID, recordPlanRowID(record.ID), access.memberID(), access.admin).Scan(&visiblePlanRef, &anyPlanRef)
-		if err != nil {
-			return err
-		}
-		if visiblePlanRef {
-			return conflict("record_delete_blocked", "请先移除此工作项在所属计划表中的日期规则")
-		}
-		anyBlocked = anyBlocked || anyPlanRef
+	if record.OwnerID == "" {
+		return nil
 	}
-	if anyBlocked {
-		return recordLifecycleBlocked()
+	// Any ancestor's current plan can reference a descendant, including a task
+	// that has since been archived. Only the current flow pin uses the override.
+	var planReferencesRecord bool
+	err = tx.QueryRowContext(ctx, `WITH RECURSIVE owners(id) AS (
+		SELECT $3::uuid
+		UNION
+		SELECT task.owner_id FROM owners
+		JOIN tasks task ON (task.tenant_id,task.project_id,task.id)=($1,$2,owners.id)
+		WHERE task.owner_id IS NOT NULL
+	) SELECT EXISTS (SELECT 1 FROM owners
+		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,owners.id)
+		JOIN LATERAL (
+			SELECT revision,flow_config_revision,flow_key,date_rules FROM record_plan_revisions plan
+			WHERE (plan.tenant_id,plan.project_id,plan.record_id)=(r.tenant_id,r.project_id,r.id)
+			ORDER BY revision DESC LIMIT 1
+		) plan ON (plan.flow_config_revision,plan.flow_key) IS NOT DISTINCT FROM (r.flow_config_revision,r.flow_key)
+		WHERE plan.date_rules @> jsonb_build_array(jsonb_build_object('sourceRowId',$4::text))
+		OR plan.date_rules @> jsonb_build_array(jsonb_build_object('targetRowId',$4::text)))`,
+		tenantID, projectID, record.OwnerID, recordPlanRowID(record.ID)).Scan(&planReferencesRecord)
+	if err != nil {
+		return err
+	}
+	if planReferencesRecord {
+		return conflict("record_delete_blocked", "请先移除此工作项在所属计划表中的日期规则")
+	}
+	return nil
+}
+
+func checkRecoveredRecordReferences(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record, earlier []string) error {
+	if record.OwnerID == "" && len(record.PredecessorIDs) == 0 {
+		return nil
+	}
+	var deletedReference bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r
+		WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.deleted_at IS NOT NULL
+		AND (r.id=$3 OR r.id=ANY($4::uuid[]))
+		AND r.id <> ALL(COALESCE($5::uuid[], ARRAY[]::uuid[])))`, tenantID, projectID,
+		sql.NullString{String: record.OwnerID, Valid: record.OwnerID != ""}, record.PredecessorIDs, earlier).Scan(&deletedReference)
+	if err != nil {
+		return err
+	}
+	if deletedReference {
+		return conflict("record_restore_blocked", "请先恢复此工作项的所属工作项和前置任务")
 	}
 	return nil
 }

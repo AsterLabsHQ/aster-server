@@ -121,7 +121,7 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 	_, err = changeStatus(qa, pinned, closed)
 	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 	_, err = changeStatus(developer, pinned, closed)
-	requireDomainError(t, err, http.StatusConflict, "record_has_active_children")
+	requireDomainError(t, err, http.StatusConflict, "record_archive_blocked")
 	_, err = changeStatus(owner, pinned, closed)
 	requireDomainError(t, err, http.StatusConflict, "record_has_active_children")
 	assertSame(rejectedBefore)

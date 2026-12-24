@@ -481,7 +481,7 @@ func (s *Service) applyRecordBatchUpdate(ctx context.Context, actor workitembiz.
 		result = workitembiz.WorkItemBatchResult{ConfigRevision: revision, Items: items}
 		if idempotencyKey != "" {
 			return saveIdempotencyReceipt(ctx, tx, receiptScope, plan.digest,
-				recordBatchUpdateReceipt{WorkItemBatchResult: result, UsedArchiveTopology: len(archivedIDs) != 0, ArchivedIDs: archivedIDs})
+				recordBatchUpdateReceipt{WorkItemBatchResult: result, ArchivedIDs: archivedIDs})
 		}
 		return nil
 	})
@@ -531,8 +531,7 @@ func (access recordAccess) checkBatchAttachmentChanges(ctx context.Context, reco
 
 type recordBatchUpdateReceipt struct {
 	workitembiz.WorkItemBatchResult
-	UsedArchiveTopology bool     `json:"usedArchiveTopology,omitempty"`
-	ArchivedIDs         []string `json:"archivedIds,omitempty"`
+	ArchivedIDs []string `json:"archivedIds,omitempty"`
 }
 
 func (access recordAccess) replayWorkItemBatch(ctx context.Context, scope idempotencyReceiptScope, digest [sha256.Size]byte,
@@ -571,8 +570,8 @@ func (access recordAccess) replayWorkItemBatch(ctx context.Context, scope idempo
 		if err := action.require(ctx, access, record, rule, access.writing); err != nil {
 			return false, err
 		}
-		if slices.Contains(receipt.ArchivedIDs, item.ID) || (receipt.UsedArchiveTopology && len(receipt.ArchivedIDs) == 0) {
-			if err := action.requireLifecycle(ctx, access, record, action.policy.Archive, access.writing); err != nil {
+		if slices.Contains(receipt.ArchivedIDs, item.ID) {
+			if err := action.requireArchive(ctx, access, record); err != nil {
 				return false, err
 			}
 		}

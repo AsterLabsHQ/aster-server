@@ -54,7 +54,6 @@ type (
 	MyWorkPage                             = workitemmodel.MyWorkPage
 	ProjectRecordSchema                    = workitemmodel.ProjectRecordSchema
 	RecordForm                             = workitemmodel.RecordForm
-	RecordLifecycleCapabilities            = workitemmodel.RecordLifecycleCapabilities
 	RecordRollups                          = workitemmodel.RecordRollups
 	ArchivedRecordPage                     = workitemmodel.ArchivedRecordPage
 	RecordHistoryEntry                     = workitemmodel.RecordHistoryEntry

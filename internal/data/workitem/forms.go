@@ -95,18 +95,17 @@ func (s *Service) RecordDetailForm(ctx context.Context, actor workitembiz.Actor,
 		if err != nil {
 			return err
 		}
-		// Only human members can follow work items or use lifecycle capabilities; omit them for applications.
+		// Only human members can follow work items an item, or archive and delete it here.
 		if actor.Kind() == authz.Member {
 			followed, followerCount, err := loadRecordFollowSummary(ctx, tx, actor.TenantID(), projectID, record.ID, actor.MemberID())
 			if err != nil {
 				return err
 			}
 			form.Followed, form.FollowerCount = &followed, &followerCount
-			caps, err := access.lifecycleCapabilities(ctx, record, action)
+			form.LifecycleActions, err = action.lifecycleActions(ctx, access, record)
 			if err != nil {
 				return err
 			}
-			form.Capabilities = &caps
 		}
 		if canEdit {
 			if !actor.IsApplication() {

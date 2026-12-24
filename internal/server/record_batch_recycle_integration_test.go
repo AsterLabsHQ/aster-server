@@ -300,17 +300,13 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 	hiddenChild := create("hidden", "不可见的子任务", hiddenParent.ID)
 	singleChild := create("single-only", "只能单独处理的子任务", singleParent.ID)
 	for _, child := range []struct {
-		owner     workitemmodel.Record
-		item      workitemmodel.Record
-		code      string
-		ownerCode string
-	}{
-		{hiddenParent, hiddenChild, "record_not_found", "record_lifecycle_blocked"},
-		{singleParent, singleChild, "record_action_forbidden", "record_delete_blocked"},
-	} {
+		owner workitemmodel.Record
+		item  workitemmodel.Record
+		code  string
+	}{{hiddenParent, hiddenChild, "record_not_found"}, {singleParent, singleChild, "record_action_forbidden"}} {
 		input := batchRecycleInput(t, world, editor, project.ID, "delete", config.Revision, child.owner, child.item)
 		previewWithPolicy(input, child.item.ID, child.code)
-		previewWithPolicy(input, child.owner.ID, child.ownerCode)
+		previewWithPolicy(input, child.owner.ID, "record_delete_blocked")
 	}
 	batchOnly := create("batch-only", "只给批量操作的工作项", "")
 	previewWithPolicy(batchRecycleInput(t, world, editor, project.ID, "delete", config.Revision, batchOnly), batchOnly.ID, "record_action_forbidden")

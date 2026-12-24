@@ -289,5 +289,5 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, child.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	err = world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, editor), project.ID, parent.ID, lifecycleFixtureRevision(t, world, editor, project.ID, parent.ID))
-	requireDomainError(t, err, http.StatusConflict, "record_lifecycle_blocked")
+	requireDomainError(t, err, http.StatusConflict, "record_delete_blocked")
 }
