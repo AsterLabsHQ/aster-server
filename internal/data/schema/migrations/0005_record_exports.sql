@@ -1,8 +1,9 @@
 -- aster:phase=expand
 -- Work item exports that run in the background. The file is in the object
--- store. record_ids and hidden_fields keep what its owner could read when it
--- was written, for the check before a download. Projects and members belong to
--- other services, so there are no foreign keys; both only end logically.
+-- store. record_ids, checked_fields and hidden_fields keep what its owner could
+-- read when it was written, for the check before a download. Projects and
+-- members belong to other services, so there are no foreign keys; both only end
+-- logically.
 CREATE TABLE record_exports (
     tenant_id text NOT NULL,
     project_id text NOT NULL,
@@ -21,6 +22,7 @@ CREATE TABLE record_exports (
     size_bytes bigint CHECK (size_bytes > 0),
     sha256 bytea CHECK (octet_length(sha256) = 32),
     record_ids uuid[],
+    checked_fields text[],
     hidden_fields text[],
     created_at timestamptz NOT NULL DEFAULT now(),
     finished_at timestamptz,
@@ -29,9 +31,9 @@ CREATE TABLE record_exports (
     PRIMARY KEY (tenant_id, project_id, id),
     CONSTRAINT record_exports_id_check CHECK (uuid_extract_version(id) IS NOT DISTINCT FROM 7::smallint),
     CONSTRAINT record_exports_result_check CHECK (CASE WHEN status = 'ready'
-        THEN num_nonnulls(object_key, size_bytes, sha256, record_ids, hidden_fields) = 5
+        THEN num_nonnulls(object_key, size_bytes, sha256, record_ids, checked_fields, hidden_fields) = 6
             AND cardinality(record_ids) = cardinality(hidden_fields)
-        ELSE num_nonnulls(object_key, size_bytes, sha256, record_ids, hidden_fields) = 0 END),
+        ELSE num_nonnulls(object_key, size_bytes, sha256, record_ids, checked_fields, hidden_fields) = 0 END),
     CONSTRAINT record_exports_error_check CHECK ((status = 'failed') = (error_code IS NOT NULL)
         AND (error_code IS NULL) = (error_message IS NULL)),
     CONSTRAINT record_exports_finished_check CHECK ((status IN ('queued', 'running')) = (finished_at IS NULL)),

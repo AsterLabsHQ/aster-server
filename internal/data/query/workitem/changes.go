@@ -102,6 +102,9 @@ func (s *Service) RecordChanges(ctx context.Context, caller workitemquery.Caller
 		if err != nil {
 			return err
 		}
+		if configRevision == 0 {
+			return errs.Conflict("project_unpublished", "项目配置尚未发布")
+		}
 		page.ConfigRevision = configRevision
 		cursor, changed, err := access.readRecordChanges(ctx, input.Cursor, &page)
 		if err != nil {
