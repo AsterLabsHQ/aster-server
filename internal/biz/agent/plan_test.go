@@ -19,6 +19,7 @@ func TestValidPlanSteps(t *testing.T) {
 		"no step": nil, "too many steps": many,
 		"repeated ID":    {step("a", "一", "pending"), step("a", "二", "pending")},
 		"no ID":          {step("", "一", "pending")},
+		"credential ID":  {step("ones_pat_0123456789", "一", "pending")},
 		"unknown status": {step("a", "一", "done")},
 		"no title":       {step("a", " ", "pending")},
 		"long title":     {step("a", strings.Repeat("步", maxPlanStepTitle+1), "pending")},
@@ -39,7 +40,8 @@ func TestRunPlanProgress(t *testing.T) {
 }
 
 func TestRunAllowedActions(t *testing.T) {
-	owner, admin := RunControl{Owner: true}, RunControl{Admin: true}
+	owner, admin := RunControl{Owner: true, Editor: true}, RunControl{Admin: true, Editor: true}
+	reader := RunControl{Owner: true}
 	question := &PendingQuestion{Seq: 4}
 	for _, tc := range []struct {
 		status   string
@@ -52,7 +54,10 @@ func TestRunAllowedActions(t *testing.T) {
 		{"waiting_input", question, owner, "answer suspend cancel"},
 		{"waiting_input", question, admin, "suspend cancel"},
 		{"suspended", question, owner, "resume cancel"},
-		{"suspended", nil, RunControl{Owner: true, Unstopped: true}, "cancel"},
+		{"suspended", nil, RunControl{Owner: true, Editor: true, Unstopped: true}, "cancel"},
+		{"waiting_input", question, reader, "suspend cancel"},
+		{"suspended", nil, reader, "cancel"},
+		{"suspended", nil, admin, "resume cancel"},
 		{"completed", nil, owner, ""},
 	} {
 		got := Run{Status: tc.status, PendingQuestion: tc.question}.AllowedActions(tc.control)
