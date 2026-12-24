@@ -35,17 +35,18 @@ func TestRunTokenEncoding(t *testing.T) {
 
 func requireInvalidRunToken(t *testing.T, svc *Service, tenant, token string) {
 	t.Helper()
-	subject, err := svc.ResolveRunToken(t.Context(), tenant, token)
+	scope, err := svc.ResolveRunToken(t.Context(), tenant, token)
 	requireRuntimeError(t, err, 401, errs.CodeUnauthenticated)
-	if subject != (authz.Subject{}) {
+	if scope.Subject != (authz.Subject{}) || scope.RecordID != "" || scope.Tools != nil {
 		t.Fatal("invalid credential returned a subject")
 	}
 }
 
 func requireDelegation(t *testing.T, svc *Service, token string, r agentbiz.Run, ref agentbiz.AttemptRef) {
 	t.Helper()
-	subject, err := svc.ResolveRunToken(t.Context(), "demo", token)
-	if err != nil || !subject.MatchesCredential(authz.CredentialAgentRun) ||
+	scope, err := svc.ResolveRunToken(t.Context(), "demo", token)
+	subject := scope.Subject
+	if err != nil || scope.RecordID != r.RecordID || scope.Mode != r.Mode || !subject.MatchesCredential(authz.CredentialAgentRun) ||
 		subject.TenantID() != "demo" || subject.MemberID() != r.AgentID || subject.RepresentedMemberID() != r.TriggeredBy ||
 		subject.ProjectID() != ref.ProjectID || subject.RunID() != ref.RunID || subject.Attempt() != ref.Attempt {
 		t.Fatalf("wrong delegated subject: %+v, %v", subject, err)
