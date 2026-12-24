@@ -324,5 +324,5 @@ func RequireRecentMemberSession(ctx context.Context, tx *sql.Tx, tenantID, membe
 }
 
 func freshAuthenticationRequired() error {
-	return errs.Forbidden("recent_authentication_required", "需要最近 15 分钟内的密码认证")
+	return errs.Forbidden("recent_authentication_required", "需要在最近 15 分钟内登录过")
 }
