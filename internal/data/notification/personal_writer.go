@@ -200,7 +200,7 @@ func AppendWorkItemNodeAssignedNotificationsTx(ctx context.Context, tx *sql.Tx, 
 func loadActiveNodeHandlers(ctx context.Context, tx *sql.Tx, event notificationmodel.NotificationEvent,
 	recordID string, nodeIDs []string, attempt int,
 ) ([]nodeAssignedCandidate, error) {
-	statement := `SELECT DISTINCT attempt.node_id, attempt.attempt, recipient.member_id
+	statement := `SELECT DISTINCT attempt.node_id COLLATE "C", attempt.attempt, recipient.member_id COLLATE "C"
 	FROM records item
 	JOIN project_record_flows flow
 		ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key) =
@@ -258,7 +258,7 @@ func loadRoleAddedActiveNodeHandlers(ctx context.Context, tx *sql.Tx, event noti
 	if len(beforeInactiveJSON) == 0 {
 		beforeInactiveJSON = []byte("[]")
 	}
-	statement := `SELECT DISTINCT attempt.node_id, attempt.attempt, recipient.member_id
+	statement := `SELECT DISTINCT attempt.node_id COLLATE "C", attempt.attempt, recipient.member_id COLLATE "C"
 	FROM records item
 	JOIN project_record_flows flow
 		ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key) =

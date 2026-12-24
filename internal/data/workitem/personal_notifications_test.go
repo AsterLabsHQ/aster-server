@@ -1,6 +1,7 @@
 package workitem_test
 
 import (
+	"os"
 	"slices"
 	"testing"
 
@@ -17,6 +18,8 @@ import (
 	"github.com/AsterLabsHQ/aster-server/test/testworld/projectfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/workitemfixture"
 )
+
+func TestMain(m *testing.M) { os.Exit(pgfixture.Run(m)) }
 
 func personalSub(t *testing.T, tenantID, memberID string) authz.Subject {
 	t.Helper()
@@ -186,11 +189,14 @@ func TestPersonalNotificationsAssignedNodeMergeDedupAndPreferencesOnPostgres(t *
 	flow, err := world.Nodes.RecordNodeFlow(ctx, wiActor(alice), project.ID, nodeItem.ID)
 	personalMust(t, err)
 	intakeIdx := slices.IndexFunc(flow.Nodes, func(n configmodel.RecordNode) bool { return n.NodeID == "intake" })
-	flow, err = world.Nodes.ActOnRecordNode(ctx, wiActor(alice), project.ID, nodeItem.ID, "intake", workitemmodel.RecordNodeActionInput{
+	_, err = world.Nodes.ActOnRecordNode(ctx, wiActor(alice), project.ID, nodeItem.ID, "intake", workitemmodel.RecordNodeActionInput{
 		Revision: flow.Nodes[intakeIdx].ActionRevision, Attempt: flow.Nodes[intakeIdx].Attempt, Action: "confirm",
 	})
 	personalMust(t, err)
 	personalMust(t, world.WorkItems.SetRecordFollower(ctx, wiActor(bob), project.ID, nodeItem.ID, "", true))
+	// A node revision belongs to the member who read it.
+	flow, err = world.Nodes.RecordNodeFlow(ctx, wiActor(owner), project.ID, nodeItem.ID)
+	personalMust(t, err)
 	reviewIdx := slices.IndexFunc(flow.Nodes, func(n configmodel.RecordNode) bool { return n.NodeID == "review" })
 	_, err = world.WorkItems.SetRecordNodeAssignees(ctx, wiActor(owner), project.ID, nodeItem.ID, "review", workitemmodel.SetRecordNodeAssigneesInput{
 		Revision: flow.Nodes[reviewIdx].AssigneeRevision, MemberIDs: []string{bob.MemberID()},
@@ -222,6 +228,26 @@ func TestPersonalNotificationsAssignedNodeMergeDedupAndPreferencesOnPostgres(t *
 		t.Fatalf("unreadable member received %d personal receipts", secretReceipts)
 	}
 	// (b) At read time: removing bob from project hides earlier notices.
+	// A member can leave only without open work.
+	for _, id := range []string{item.ID, nodeItem.ID} {
+		held, err := world.WorkItems.Record(ctx, wiActor(owner), project.ID, id)
+		personalMust(t, err)
+		input := workitemtx.UpdateRecordTxInput{Revision: held.Revision, AssigneeIDs: []string{alice.MemberID()}}
+		if id == nodeItem.ID {
+			input.AssigneeIDs, input.RoleAssignments = nil, map[string][]string{"lead": {alice.MemberID()}}
+		}
+		_, err = world.WorkItems.UpdateRecord(ctx, wiActor(owner), project.ID, id, input)
+		personalMust(t, err)
+	}
+	flow, err = world.Nodes.RecordNodeFlow(ctx, wiActor(owner), project.ID, nodeItem.ID)
+	personalMust(t, err)
+	_, err = world.WorkItems.SetRecordNodeAssignees(ctx, wiActor(owner), project.ID, nodeItem.ID, "review", workitemmodel.SetRecordNodeAssigneesInput{
+		Revision: flow.Nodes[reviewIdx].AssigneeRevision, MemberIDs: []string{},
+	})
+	personalMust(t, err)
+	if before := inbox(bob, notificationmodel.WorkItemNodeAssignedKind); len(before.Items) != 2 {
+		t.Fatalf("notices before removal: %+v", before)
+	}
 	personalMust(t, world.Definition.RemoveProjectMember(ctx, defActor(owner), project.ID, bob.MemberID()))
 	if bobHidden := inbox(bob, ""); len(bobHidden.Items) != 0 || bobHidden.UnreadCount != 0 {
 		t.Fatalf("removed member still saw personal notifications: %+v", bobHidden)

@@ -102,6 +102,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	service2 := workitem3.NewService(txManager)
 	exports := workitem2.NewExportRepo(txManager, service2, store)
 	nodecompleteService := nodecomplete.New(txManager, workitemService)
+	dueReminders := notification.NewDueReminders(txManager)
 	workers := workflow.Workers{
 		Agent:          service,
 		Planning:       planningService,
@@ -111,6 +112,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 		Exports:        exports,
 		Batches:        workitemService,
 		NodeCompletion: nodecompleteService,
+		Reminders:      dueReminders,
 		Identity:       identityService,
 	}
 	workflowRunner := worker.NewWorkflowRunner(workerConfig, workers)

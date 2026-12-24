@@ -103,17 +103,19 @@ func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 
 	// Mandatory space_access_review still delivers when the result is muted;
 	// space_access_result, metric_digest, and node_consent_revoked are suppressed.
-	execNotification(t, db, `INSERT INTO space_access_requests (tenant_id,space_id,id,applicant_member_id,status,created_at)
-		VALUES ($1,$2,'req-1',$3,'pending',$4)`, tenant, space, applicant.MemberID(), time.Now().UTC())
+	execNotification(t, db, `INSERT INTO space_access_requests (tenant_id,space_id,id,applicant_member_id,reason,idempotency_key,status,created_at)
+		VALUES ($1,$2,'01965555-0000-7000-8000-000000000001',$3,'加入空间','request-1','pending',$4)`, tenant, space, applicant.MemberID(), time.Now().UTC())
+	execNotification(t, db, `INSERT INTO space_access_request_recipients (tenant_id,space_id,request_id,member_id)
+		VALUES ($1,$2,'01965555-0000-7000-8000-000000000001',$3)`, tenant, space, member.MemberID())
 	tx, err := db.BeginTx(ctx, nil)
 	mustNotification(t, err)
 	defer tx.Rollback()
 	mustNotification(t, Writer().AppendSpaceAccess(ctx, tx, notificationmodel.SpaceAccessNotificationWrite{
-		TenantID: tenant, SpaceID: space, RequestID: "req-1",
+		TenantID: tenant, SpaceID: space, RequestID: "01965555-0000-7000-8000-000000000001",
 		Kind: notificationmodel.SpaceAccessReviewNotification, Recipients: []string{member.MemberID()}, OccurredAt: time.Now().UTC(),
 	}))
 	mustNotification(t, Writer().AppendSpaceAccess(ctx, tx, notificationmodel.SpaceAccessNotificationWrite{
-		TenantID: tenant, SpaceID: space, RequestID: "req-1",
+		TenantID: tenant, SpaceID: space, RequestID: "01965555-0000-7000-8000-000000000001",
 		Kind: notificationmodel.SpaceAccessResultNotification, Recipients: []string{member.MemberID()}, OccurredAt: time.Now().UTC(),
 	}))
 	digestCount, err := Writer().EnqueueMetricDigestInbox(ctx, tx, notificationmodel.MetricDigestInboxWrite{

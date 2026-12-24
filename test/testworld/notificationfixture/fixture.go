@@ -17,7 +17,6 @@ type (
 	MemberNotificationPage         = notificationbiz.MemberNotificationPage
 	MemberNotificationReadSnapshot = notificationbiz.MemberNotificationReadSnapshot
 	MemberNotificationPreferences  = notificationbiz.MemberNotificationPreferences
-	NotificationCategories         = notificationbiz.NotificationCategories
 	UpdatePreferencesInput         = notificationbiz.UpdateMemberNotificationPreferencesInput
 	CreateNotificationChannelInput = notificationbiz.CreateNotificationChannelInput
 	UpdateNotificationChannelInput = notificationbiz.UpdateNotificationChannelInput

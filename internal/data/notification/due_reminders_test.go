@@ -1,6 +1,7 @@
 package notification_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/projectfixture"
 )
+
+func TestMain(m *testing.M) { os.Exit(pgfixture.Run(m)) }
 
 func dueTestSubject(t *testing.T, tenantID, memberID string) authz.Subject {
 	t.Helper()
@@ -91,16 +94,19 @@ func TestDueRemindersOnPostgres(t *testing.T) {
 		Schedule:    &workitemmodel.Schedule{DueDate: "2026-06-10"},
 	}, "")
 	dueTestMust(t, err)
-	reviewing := "reviewing"
-	doneItem, err = world.WorkItems.UpdateWorkItem(ctx, wiActor(ownerSub), project.ID, doneItem.ID, workitemmodel.UpdateWorkItemInput{
-		Revision: doneItem.WorkItemRevision, Status: &reviewing,
-	})
-	dueTestMust(t, err)
-	closed := "closed"
-	_, err = world.WorkItems.UpdateWorkItem(ctx, wiActor(ownerSub), project.ID, doneItem.ID, workitemmodel.UpdateWorkItemInput{
-		Revision: doneItem.WorkItemRevision, Status: &closed,
-	})
-	dueTestMust(t, err)
+	// Commands return no composite revision; it comes from a read.
+	revision := func(recordID string) workitemmodel.WorkItemRevision {
+		t.Helper()
+		current, err := world.WorkItems.Record(ctx, wiActor(ownerSub), project.ID, recordID)
+		dueTestMust(t, err)
+		return current.WorkItemRevision
+	}
+	for _, status := range []string{"reviewing", "closed"} {
+		_, err = world.WorkItems.UpdateWorkItem(ctx, wiActor(ownerSub), project.ID, doneItem.ID, workitemmodel.UpdateWorkItemInput{
+			Revision: revision(doneItem.ID), Status: &status,
+		})
+		dueTestMust(t, err)
+	}
 
 	// Active node (intake) handled by nodeHandlerSub with node due date 2026-06-10.
 	nodeItem, err := world.WorkItems.CreateRecord(ctx, wiActor(ownerSub), project.ID, workitemmodel.CreateWorkItemInput{
@@ -112,7 +118,7 @@ func TestDueRemindersOnPostgres(t *testing.T) {
 	plan, err := world.Planning.RecordPlan(ctx, planActor(ownerSub), project.ID, nodeItem.ID)
 	dueTestMust(t, err)
 	_, err = world.Planning.UpdateRecordPlan(ctx, planActor(ownerSub), project.ID, nodeItem.ID, planningmodel.UpdateRecordPlanInput{
-		RecordRevision:   nodeItem.WorkItemRevision,
+		RecordRevision:   planningmodel.WorkItemRevision(revision(nodeItem.ID)),
 		SettingsRevision: *plan.Settings.FullRevision,
 		RecordPlanSettings: planningmodel.RecordPlanSettings{
 			NodeSchedules: []planningmodel.RecordPlanNodeSchedule{
@@ -183,10 +189,8 @@ func TestDueRemindersOnPostgres(t *testing.T) {
 	}
 
 	// Changing due date to 2026-06-15 allows notifying again on 2026-06-14.
-	current, err := world.WorkItems.Record(ctx, wiActor(ownerSub), project.ID, openItem.ID)
-	dueTestMust(t, err)
 	_, err = world.WorkItems.UpdateWorkItem(ctx, wiActor(ownerSub), project.ID, openItem.ID, workitemmodel.UpdateWorkItemInput{
-		Revision: current.WorkItemRevision,
+		Revision: revision(openItem.ID),
 		Schedule: &workitemmodel.Schedule{DueDate: "2026-06-15"},
 	})
 	dueTestMust(t, err)
@@ -198,10 +202,8 @@ func TestDueRemindersOnPostgres(t *testing.T) {
 	}
 
 	// Changing due date back to 2026-06-10 must NOT notify the same date twice.
-	current, err = world.WorkItems.Record(ctx, wiActor(ownerSub), project.ID, openItem.ID)
-	dueTestMust(t, err)
 	_, err = world.WorkItems.UpdateWorkItem(ctx, wiActor(ownerSub), project.ID, openItem.ID, workitemmodel.UpdateWorkItemInput{
-		Revision: current.WorkItemRevision,
+		Revision: revision(openItem.ID),
 		Schedule: &workitemmodel.Schedule{DueDate: "2026-06-10"},
 	})
 	dueTestMust(t, err)
@@ -216,10 +218,8 @@ func TestDueRemindersOnPostgres(t *testing.T) {
 		ExpectedRevision: 0, MutedKinds: []string{notificationmodel.WorkItemDueKind}, MutedProjectIDs: []string{},
 	})
 	dueTestMust(t, err)
-	current, err = world.WorkItems.Record(ctx, wiActor(ownerSub), project.ID, openItem.ID)
-	dueTestMust(t, err)
 	_, err = world.WorkItems.UpdateWorkItem(ctx, wiActor(ownerSub), project.ID, openItem.ID, workitemmodel.UpdateWorkItemInput{
-		Revision: current.WorkItemRevision,
+		Revision: revision(openItem.ID),
 		Schedule: &workitemmodel.Schedule{DueDate: "2026-06-20"},
 	})
 	dueTestMust(t, err)
