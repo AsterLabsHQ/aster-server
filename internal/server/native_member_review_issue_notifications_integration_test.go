@@ -64,6 +64,7 @@ func TestMemberReviewIssueNotificationsOnPostgres(t *testing.T) {
 		item := page.Items[0]
 		if item.EventType != "work_item.review_issue_raised" || item.RecordID != raised.Issue.RecordID ||
 			item.Content == nil || item.Content.Link == nil || item.Content.Link.WorkItemID != raised.Issue.RecordID ||
+			item.Content.WorkItem == nil || item.Content.WorkItem.Title != "Resolve API error codes" ||
 			item.TriggerActor == nil || item.TriggerActor.ID != admin.MemberID || item.Actionable {
 			t.Fatalf("notification must link only to the issue and identify its author: %+v", item)
 		}

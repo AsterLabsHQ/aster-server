@@ -34,7 +34,8 @@ const memberNotificationColumns = `notification.id, notification.kind, COALESCE(
 		WHEN record_import.notification_id IS NOT NULL THEN '` + eventmodel.RecordImportCompletedEvent + `' END,''),
 	COALESCE(notification.kind='space_access_review' AND request.status='pending',false),
 	notification.created_at, notification.latest_at, notification.merge_count, notification.read_at,
-	COALESCE(mentioned_comment.id::text,''), COALESCE(CASE WHEN mention.notification_id IS NOT NULL OR review_issue.notification_id IS NOT NULL THEN r.title END,''), r.archived_at IS NOT NULL,
+	COALESCE(mentioned_comment.id::text,''), COALESCE(CASE WHEN mention.notification_id IS NOT NULL OR review_issue.notification_id IS NOT NULL OR agent.id IS NOT NULL THEN r.title END,''),
+	CASE WHEN mention.notification_id IS NOT NULL OR review_issue.notification_id IS NOT NULL OR agent.id IS NOT NULL THEN ` + recordDisplayCodeSQL + ` ELSE '' END, r.archived_at IS NOT NULL,
 	COALESCE(CASE WHEN digest.notification_id IS NOT NULL THEN rule_revision.name END,''),
 	COALESCE(record_import.import_id::text,''),
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.file_name END,''),
@@ -131,12 +132,13 @@ const memberNotificationVisibilityDeleted = `)
 func scanMemberNotification(row platformdb.RowScanner) (notificationbiz.MemberNotification, error) {
 	var item notificationbiz.MemberNotification
 	var readAt sql.NullTime
-	var commentID, recordTitle, digestTitle, importFileName string
+	var commentID, digestTitle, importFileName string
+	workItem := &notificationbiz.NotificationWorkItem{}
 	var importTotal, importCreated, importFailed, importSkipped int
 	var archived bool
 	err := row.Scan(&item.ID, &item.Kind, &item.SpaceID, &item.RequestID, &item.Status, &item.ProjectID,
 		&item.RecordID, &item.EventType, &item.Actionable, &item.CreatedAt, &item.LatestAt, &item.MergeCount, &readAt,
-		&commentID, &recordTitle, &archived, &digestTitle,
+		&commentID, &workItem.Title, &workItem.DisplayCode, &archived, &digestTitle,
 		&item.ImportID, &importFileName, &importTotal, &importCreated, &importFailed, &importSkipped,
 		&item.RunID, &item.ActivitySeq)
 	if err == nil {
@@ -147,10 +149,10 @@ func scanMemberNotification(row platformdb.RowScanner) (notificationbiz.MemberNo
 			item.ReadAt = &when
 		}
 		if item.Kind == commentMentionNotificationKind {
-			item.Content = commentMentionNotificationContent(item.ProjectID, item.RecordID, commentID, recordTitle, archived)
+			item.Content = commentMentionNotificationContent(item.ProjectID, item.RecordID, commentID, workItem, archived)
 		}
 		if item.Kind == reviewIssueNotificationKind {
-			item.Content = reviewIssueNotificationContent(item.ProjectID, item.RecordID, recordTitle, archived)
+			item.Content = reviewIssueNotificationContent(item.ProjectID, item.RecordID, workItem, archived)
 		}
 		if item.Kind == metricDigestNotificationKind {
 			item.Content = &notificationbiz.NotificationContent{Title: digestTitle, DigestURL: memberMetricDigestURL(item.ID)}
@@ -164,11 +166,11 @@ func scanMemberNotification(row platformdb.RowScanner) (notificationbiz.MemberNo
 		}
 		switch item.Kind {
 		case notificationmodel.AgentQuestionKind:
-			item.Content = &notificationbiz.NotificationContent{Title: "智能体有问题需要你回复"}
+			item.Content = &notificationbiz.NotificationContent{Title: "智能体有问题需要你回复", WorkItem: workItem}
 		case notificationmodel.AgentCompletedKind:
-			item.Content = &notificationbiz.NotificationContent{Title: "智能体执行完成"}
+			item.Content = &notificationbiz.NotificationContent{Title: "智能体执行完成", WorkItem: workItem}
 		case notificationmodel.AgentFailedKind:
-			item.Content = &notificationbiz.NotificationContent{Title: "智能体执行失败"}
+			item.Content = &notificationbiz.NotificationContent{Title: "智能体执行失败", WorkItem: workItem}
 		}
 	}
 	return item, err

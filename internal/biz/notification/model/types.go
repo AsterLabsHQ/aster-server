@@ -54,6 +54,34 @@ type Content struct {
 	MetricDigest   *MetricDigestContent       `json:"metricDigest,omitempty"`
 	DigestURL      string                     `json:"digestUrl,omitempty"`
 	ErrorReportURL string                     `json:"errorReportUrl,omitempty"`
+	WorkItem       *NotificationWorkItem      `json:"workItem,omitempty"`
+	StatusChange   *NotificationStatusChange  `json:"statusChange,omitempty"`
+	ImportResult   *NotificationImportResult  `json:"importResult,omitempty"`
+}
+
+// NotificationWorkItem names the work item, so that a client can write the
+// notice in its own language.
+type NotificationWorkItem struct {
+	Title       string `json:"title"`
+	DisplayCode string `json:"displayCode,omitempty"`
+}
+
+// NotificationStatusChange has a name for each status that the current
+// workflow of the work item still has.
+type NotificationStatusChange struct {
+	PreviousStatus     string `json:"previousStatus"`
+	PreviousStatusName string `json:"previousStatusName,omitempty"`
+	Status             string `json:"status"`
+	StatusName         string `json:"statusName,omitempty"`
+}
+
+// NotificationImportResult counts the rows of a finished import.
+type NotificationImportResult struct {
+	FileName    string `json:"fileName,omitempty"`
+	TotalRows   int    `json:"totalRows"`
+	CreatedRows int    `json:"createdRows"`
+	FailedRows  int    `json:"failedRows"`
+	SkippedRows int    `json:"skippedRows"`
 }
 
 type NotificationContentField struct {
