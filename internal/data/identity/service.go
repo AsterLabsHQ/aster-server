@@ -23,6 +23,7 @@ func WithProjectMemberDeactivation(cleanup ProjectMemberDeactivation) Option {
 type Service struct {
 	tx                      *platformdb.TxManager
 	deactivateProjectMember ProjectMemberDeactivation
+	secrets                 *Secrets
 }
 
 func NewService(tx *platformdb.TxManager, options ...Option) *Service {
