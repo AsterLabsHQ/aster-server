@@ -26159,7 +26159,6 @@ components:
             type: object
             required:
             - kind
-            - summary
             properties:
               kind:
                 type: string
@@ -26170,9 +26169,22 @@ components:
                 - error
               summary:
                 type: string
+                description: Required unless the item has steps.
                 minLength: 1
                 maxLength: 8192
+              steps:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentPlanStep'
+                description: The whole plan, only for the kind plan. It replaces the plan that the run reported before.
+                minItems: 1
+                maxItems: 50
             additionalProperties: false
+            anyOf:
+            - required:
+              - summary
+            - required:
+              - steps
           minItems: 1
           maxItems: 50
       additionalProperties: false
@@ -26525,6 +26537,99 @@ components:
         endedAt:
           type: string
           format: date-time
+        startedAt:
+          type: string
+          description: When a runtime started the run for the first time.
+          format: date-time
+        plan:
+          $ref: '#/components/schemas/AgentRunPlan'
+          description: The last plan that the run reported.
+        pendingQuestion:
+          type: object
+          required:
+          - seq
+          properties:
+            seq:
+              $ref: '#/components/schemas/Revision'
+              description: The questionSeq for the answer.
+            question:
+              type: string
+              description: The text, only for the triggering member.
+          additionalProperties: false
+          description: The question that the run waits for.
+        allowedActions:
+          type: array
+          items:
+            type: string
+            enum:
+            - answer
+            - suspend
+            - resume
+            - cancel
+          description: What the caller may do with the run in its current state. Each action checks again. The answer
+            to the start of a run does not have it.
+          uniqueItems: true
+      additionalProperties: false
+    AgentPlanStep:
+      type: object
+      required:
+      - id
+      - title
+      - status
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+          description: Stays the same in later versions of the plan and is unique in one version.
+        title:
+          type: string
+          description: One line of text.
+          minLength: 1
+          maxLength: 200
+        status:
+          type: string
+          enum:
+          - pending
+          - active
+          - completed
+          - failed
+          - skipped
+      additionalProperties: false
+    AgentRunPlan:
+      type: object
+      required:
+      - attempt
+      - updatedAt
+      - totalSteps
+      - completedSteps
+      properties:
+        attempt:
+          type: integer
+          description: The attempt that reported the plan.
+          minimum: 1
+        updatedAt:
+          type: string
+          format: date-time
+        totalSteps:
+          type: integer
+          minimum: 1
+          maximum: 50
+        completedSteps:
+          type: integer
+          description: Steps that are completed or skipped.
+          minimum: 0
+          maximum: 50
+        currentStep:
+          type: integer
+          description: The position of the first active step, from 1.
+          minimum: 1
+          maximum: 50
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentPlanStep'
+          description: The steps, only for the triggering member.
+          minItems: 1
+          maxItems: 50
       additionalProperties: false
     AgentRunPage:
       type: object
@@ -26602,6 +26707,13 @@ components:
         createdAt:
           type: string
           format: date-time
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentPlanStep'
+          description: The plan that this activity reported, only for the triggering member.
+          minItems: 1
+          maxItems: 50
       additionalProperties: false
     AgentRuntimeRevision:
       type: object

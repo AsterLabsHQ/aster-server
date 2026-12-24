@@ -130,7 +130,7 @@
 {"code":"invalid_account_contact","status":[400],"messages":["请输入有效邮箱或 E.164 手机号"]},
 {"code":"invalid_account_name","status":[400],"messages":["账号姓名不能为空，且不超过 120 个字符"]},
 {"code":"invalid_account_session","status":[401],"messages":["账号会话无效或已过期"]},
-{"code":"invalid_activity","status":[422],"messages":["请提供有效的活动类型和不超过 8 KiB 的摘要"]},
+{"code":"invalid_activity","status":[422],"messages":["请提供有效的活动类型、不超过 8 KiB 的摘要和完整的计划步骤"]},
 {"code":"invalid_agent_config","status":[400],"messages":["不支持此平台工具","平台工具重复或顺序无效","技能和工具必须是数组","技能标识、版本、正文或摘要无效，技能不可重复或超过 64 KiB","智能体版本号或运行限制无效","智能体配置不能超过 256 KiB","运行时、适配器、模型或指令无效"]},
 {"code":"invalid_agent_limits","status":[400],"messages":["请提供有效版本和正整数并发数、执行时限"]},
 {"code":"invalid_agent_runtime_name","status":[400],"messages":["运行时名称须为 1 至 120 字且不得包含凭据"]},
