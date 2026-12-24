@@ -144,7 +144,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	inbox := func(actor testworld.Actor) []notificationfixture.MemberNotification {
 		t.Helper()
-		page, err := notifications.MemberNotifications(ctx, identityTestSubject(t, actor), notificationfixture.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, identityTestSubject(t, actor), notificationfixture.MemberNotificationQuery{Kind: "automation_work_item"})
 		must(t, err)
 		return page.Items
 	}
@@ -174,7 +174,7 @@ func TestNodeAssigneeAutomationNotificationOnPostgres(t *testing.T) {
 	advanced, err := world.Automation.RunNextDeadlineAutomation(ctx, now)
 	must(t, err)
 	var recipientInbox notificationfixture.MemberNotificationPage
-	call(nodeReviewer, http.MethodGet, "/open/v1/me/notifications", nil, &recipientInbox)
+	call(nodeReviewer, http.MethodGet, "/open/v1/me/notifications?kind=automation_work_item", nil, &recipientInbox)
 	if seen := recipientInbox.Items; !advanced || len(seen) != 1 || seen[0].RecordID != record.ID ||
 		seen[0].Content == nil || seen[0].Content.Title != "节点即将到期" || seen[0].Content.Link == nil ||
 		seen[0].Content.Link.NodeID != "review" || seen[0].Content.Link.NodeAttempt != 1 {

@@ -263,9 +263,10 @@ func (s *Service) loadMemberNotificationFields(ctx context.Context, tx *sql.Tx, 
 }
 
 type notificationNode struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	raw  json.RawMessage
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Restricted bool   `json:"restricted"`
+	raw        json.RawMessage
 }
 
 func decodeNotificationNode(raw []byte) (*notificationNode, error) {

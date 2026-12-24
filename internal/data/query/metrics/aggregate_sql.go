@@ -254,24 +254,56 @@ const (
 		CASE WHEN src.d0_mode = 'project' THEN r.project_id
 		     WHEN src.d0_mode = 'select' THEN CASE WHEN jsonb_typeof(r.attributes->src.d0_fid) = 'string' THEN (src.d0_opts->>NULLIF(r.attributes->>src.d0_fid, '')) END
 		     WHEN src.d0_mode = 'text' THEN CASE WHEN jsonb_typeof(r.attributes->src.d0_fid) = 'string' THEN NULLIF(r.attributes->>src.d0_fid, '') END
+		     WHEN src.d0_mode = 'date_field' THEN CASE WHEN jsonb_typeof(r.attributes->src.d0_fid) = 'string'
+		          AND (r.attributes->>src.d0_fid) COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+		          AND pg_catalog.pg_input_is_valid(r.attributes->>src.d0_fid, 'date')
+		          THEN to_char(date_trunc(src.d0_gran, (r.attributes->>src.d0_fid)::date::timestamp)::date, 'YYYY-MM-DD') END
+		     WHEN src.d0_mode = 'prop_created_at' THEN to_char(date_trunc(src.d0_gran, r.created_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD')
+		     WHEN src.d0_mode = 'prop_updated_at' THEN CASE WHEN r.updated_at IS NOT NULL THEN to_char(date_trunc(src.d0_gran, r.updated_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD') END
+		     WHEN src.d0_mode = 'prop_start_date' THEN CASE WHEN r.planned_start_date IS NOT NULL THEN to_char(date_trunc(src.d0_gran, r.planned_start_date::timestamp)::date, 'YYYY-MM-DD') END
+		     WHEN src.d0_mode = 'prop_due_date' THEN CASE WHEN r.planned_due_date IS NOT NULL THEN to_char(date_trunc(src.d0_gran, r.planned_due_date::timestamp)::date, 'YYYY-MM-DD') END
 		END COLLATE "C" AS d0_text,
 		CASE WHEN src.d0_mode = 'numeric' AND jsonb_typeof(r.attributes->src.d0_fid) = 'number' THEN (r.attributes->>src.d0_fid)::numeric END AS d0_num,
 		CASE WHEN src.d0_mode = 'boolean' AND jsonb_typeof(r.attributes->src.d0_fid) = 'boolean' THEN (r.attributes->>src.d0_fid)::boolean END AS d0_bool,
 		CASE WHEN src.d1_mode = 'project' THEN r.project_id
 		     WHEN src.d1_mode = 'select' THEN CASE WHEN jsonb_typeof(r.attributes->src.d1_fid) = 'string' THEN (src.d1_opts->>NULLIF(r.attributes->>src.d1_fid, '')) END
 		     WHEN src.d1_mode = 'text' THEN CASE WHEN jsonb_typeof(r.attributes->src.d1_fid) = 'string' THEN NULLIF(r.attributes->>src.d1_fid, '') END
+		     WHEN src.d1_mode = 'date_field' THEN CASE WHEN jsonb_typeof(r.attributes->src.d1_fid) = 'string'
+		          AND (r.attributes->>src.d1_fid) COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+		          AND pg_catalog.pg_input_is_valid(r.attributes->>src.d1_fid, 'date')
+		          THEN to_char(date_trunc(src.d1_gran, (r.attributes->>src.d1_fid)::date::timestamp)::date, 'YYYY-MM-DD') END
+		     WHEN src.d1_mode = 'prop_created_at' THEN to_char(date_trunc(src.d1_gran, r.created_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD')
+		     WHEN src.d1_mode = 'prop_updated_at' THEN CASE WHEN r.updated_at IS NOT NULL THEN to_char(date_trunc(src.d1_gran, r.updated_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD') END
+		     WHEN src.d1_mode = 'prop_start_date' THEN CASE WHEN r.planned_start_date IS NOT NULL THEN to_char(date_trunc(src.d1_gran, r.planned_start_date::timestamp)::date, 'YYYY-MM-DD') END
+		     WHEN src.d1_mode = 'prop_due_date' THEN CASE WHEN r.planned_due_date IS NOT NULL THEN to_char(date_trunc(src.d1_gran, r.planned_due_date::timestamp)::date, 'YYYY-MM-DD') END
 		END COLLATE "C" AS d1_text,
 		CASE WHEN src.d1_mode = 'numeric' AND jsonb_typeof(r.attributes->src.d1_fid) = 'number' THEN (r.attributes->>src.d1_fid)::numeric END AS d1_num,
 		CASE WHEN src.d1_mode = 'boolean' AND jsonb_typeof(r.attributes->src.d1_fid) = 'boolean' THEN (r.attributes->>src.d1_fid)::boolean END AS d1_bool,
 		CASE WHEN src.d2_mode = 'project' THEN r.project_id
 		     WHEN src.d2_mode = 'select' THEN CASE WHEN jsonb_typeof(r.attributes->src.d2_fid) = 'string' THEN (src.d2_opts->>NULLIF(r.attributes->>src.d2_fid, '')) END
 		     WHEN src.d2_mode = 'text' THEN CASE WHEN jsonb_typeof(r.attributes->src.d2_fid) = 'string' THEN NULLIF(r.attributes->>src.d2_fid, '') END
+		     WHEN src.d2_mode = 'date_field' THEN CASE WHEN jsonb_typeof(r.attributes->src.d2_fid) = 'string'
+		          AND (r.attributes->>src.d2_fid) COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+		          AND pg_catalog.pg_input_is_valid(r.attributes->>src.d2_fid, 'date')
+		          THEN to_char(date_trunc(src.d2_gran, (r.attributes->>src.d2_fid)::date::timestamp)::date, 'YYYY-MM-DD') END
+		     WHEN src.d2_mode = 'prop_created_at' THEN to_char(date_trunc(src.d2_gran, r.created_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD')
+		     WHEN src.d2_mode = 'prop_updated_at' THEN CASE WHEN r.updated_at IS NOT NULL THEN to_char(date_trunc(src.d2_gran, r.updated_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD') END
+		     WHEN src.d2_mode = 'prop_start_date' THEN CASE WHEN r.planned_start_date IS NOT NULL THEN to_char(date_trunc(src.d2_gran, r.planned_start_date::timestamp)::date, 'YYYY-MM-DD') END
+		     WHEN src.d2_mode = 'prop_due_date' THEN CASE WHEN r.planned_due_date IS NOT NULL THEN to_char(date_trunc(src.d2_gran, r.planned_due_date::timestamp)::date, 'YYYY-MM-DD') END
 		END COLLATE "C" AS d2_text,
 		CASE WHEN src.d2_mode = 'numeric' AND jsonb_typeof(r.attributes->src.d2_fid) = 'number' THEN (r.attributes->>src.d2_fid)::numeric END AS d2_num,
 		CASE WHEN src.d2_mode = 'boolean' AND jsonb_typeof(r.attributes->src.d2_fid) = 'boolean' THEN (r.attributes->>src.d2_fid)::boolean END AS d2_bool,
 		CASE WHEN src.d3_mode = 'project' THEN r.project_id
 		     WHEN src.d3_mode = 'select' THEN CASE WHEN jsonb_typeof(r.attributes->src.d3_fid) = 'string' THEN (src.d3_opts->>NULLIF(r.attributes->>src.d3_fid, '')) END
 		     WHEN src.d3_mode = 'text' THEN CASE WHEN jsonb_typeof(r.attributes->src.d3_fid) = 'string' THEN NULLIF(r.attributes->>src.d3_fid, '') END
+		     WHEN src.d3_mode = 'date_field' THEN CASE WHEN jsonb_typeof(r.attributes->src.d3_fid) = 'string'
+		          AND (r.attributes->>src.d3_fid) COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+		          AND pg_catalog.pg_input_is_valid(r.attributes->>src.d3_fid, 'date')
+		          THEN to_char(date_trunc(src.d3_gran, (r.attributes->>src.d3_fid)::date::timestamp)::date, 'YYYY-MM-DD') END
+		     WHEN src.d3_mode = 'prop_created_at' THEN to_char(date_trunc(src.d3_gran, r.created_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD')
+		     WHEN src.d3_mode = 'prop_updated_at' THEN CASE WHEN r.updated_at IS NOT NULL THEN to_char(date_trunc(src.d3_gran, r.updated_at AT TIME ZONE src.time_zone)::date, 'YYYY-MM-DD') END
+		     WHEN src.d3_mode = 'prop_start_date' THEN CASE WHEN r.planned_start_date IS NOT NULL THEN to_char(date_trunc(src.d3_gran, r.planned_start_date::timestamp)::date, 'YYYY-MM-DD') END
+		     WHEN src.d3_mode = 'prop_due_date' THEN CASE WHEN r.planned_due_date IS NOT NULL THEN to_char(date_trunc(src.d3_gran, r.planned_due_date::timestamp)::date, 'YYYY-MM-DD') END
 		END COLLATE "C" AS d3_text,
 		CASE WHEN src.d3_mode = 'numeric' AND jsonb_typeof(r.attributes->src.d3_fid) = 'number' THEN (r.attributes->>src.d3_fid)::numeric END AS d3_num,
 		CASE WHEN src.d3_mode = 'boolean' AND jsonb_typeof(r.attributes->src.d3_fid) = 'boolean' THEN (r.attributes->>src.d3_fid)::boolean END AS d3_bool`
@@ -290,15 +322,19 @@ const (
 		CASE q.d0_mode WHEN 'project' THEN r.project_id WHEN 'name' THEN NULLIF(r.name, '') WHEN 'status' THEN NULLIF(r.status, '') WHEN 'memberId' THEN NULLIF(r.member_id, '') END COLLATE "C" AS d0_text,
 		CASE q.d0_mode WHEN 'estimatedMinutes' THEN r.estimate_minutes::numeric WHEN 'allocatedMinutes' THEN r.allocated_minutes::numeric WHEN 'actualMinutes' THEN r.actual_minutes::numeric WHEN 'entryCount' THEN r.entry_count::numeric END AS d0_num,
 		NULL::boolean AS d0_bool,
+		NULL::date AS d0_date,
 		CASE q.d1_mode WHEN 'project' THEN r.project_id WHEN 'name' THEN NULLIF(r.name, '') WHEN 'status' THEN NULLIF(r.status, '') WHEN 'memberId' THEN NULLIF(r.member_id, '') END COLLATE "C" AS d1_text,
 		CASE q.d1_mode WHEN 'estimatedMinutes' THEN r.estimate_minutes::numeric WHEN 'allocatedMinutes' THEN r.allocated_minutes::numeric WHEN 'actualMinutes' THEN r.actual_minutes::numeric WHEN 'entryCount' THEN r.entry_count::numeric END AS d1_num,
 		NULL::boolean AS d1_bool,
+		NULL::date AS d1_date,
 		CASE q.d2_mode WHEN 'project' THEN r.project_id WHEN 'name' THEN NULLIF(r.name, '') WHEN 'status' THEN NULLIF(r.status, '') WHEN 'memberId' THEN NULLIF(r.member_id, '') END COLLATE "C" AS d2_text,
 		CASE q.d2_mode WHEN 'estimatedMinutes' THEN r.estimate_minutes::numeric WHEN 'allocatedMinutes' THEN r.allocated_minutes::numeric WHEN 'actualMinutes' THEN r.actual_minutes::numeric WHEN 'entryCount' THEN r.entry_count::numeric END AS d2_num,
 		NULL::boolean AS d2_bool,
+		NULL::date AS d2_date,
 		CASE q.d3_mode WHEN 'project' THEN r.project_id WHEN 'name' THEN NULLIF(r.name, '') WHEN 'status' THEN NULLIF(r.status, '') WHEN 'memberId' THEN NULLIF(r.member_id, '') END COLLATE "C" AS d3_text,
 		CASE q.d3_mode WHEN 'estimatedMinutes' THEN r.estimate_minutes::numeric WHEN 'allocatedMinutes' THEN r.allocated_minutes::numeric WHEN 'actualMinutes' THEN r.actual_minutes::numeric WHEN 'entryCount' THEN r.entry_count::numeric END AS d3_num,
-		NULL::boolean AS d3_bool`
+		NULL::boolean AS d3_bool,
+		NULL::date AS d3_date`
 
 	sqlObjectMeasureValues = `
 		CASE q.m0_col WHEN 'estimatedMinutes' THEN r.estimate_minutes::numeric WHEN 'allocatedMinutes' THEN r.allocated_minutes::numeric WHEN 'actualMinutes' THEN r.actual_minutes::numeric WHEN 'entryCount' THEN r.entry_count::numeric END AS mv0,
@@ -318,6 +354,7 @@ type metricRecordSourceJSON struct {
 	PublicOnly  bool                             `json:"public_only"`
 	Unrest      bool                             `json:"unrestricted"`
 	Admin       bool                             `json:"admin"`
+	TimeZone    string                           `json:"time_zone,omitempty"`
 	FixedPanoID string                           `json:"fixed_pano_id,omitempty"`
 	SrcFilter   json.RawMessage                  `json:"src_filter,omitempty"`
 	Parent      querypanorama.MetricParentFilter `json:"parent"`
@@ -326,15 +363,19 @@ type metricRecordSourceJSON struct {
 
 	D0Mode string            `json:"d0_mode,omitempty"`
 	D0FID  string            `json:"d0_fid,omitempty"`
+	D0Gran string            `json:"d0_gran,omitempty"`
 	D0Opts map[string]string `json:"d0_opts,omitempty"`
 	D1Mode string            `json:"d1_mode,omitempty"`
 	D1FID  string            `json:"d1_fid,omitempty"`
+	D1Gran string            `json:"d1_gran,omitempty"`
 	D1Opts map[string]string `json:"d1_opts,omitempty"`
 	D2Mode string            `json:"d2_mode,omitempty"`
 	D2FID  string            `json:"d2_fid,omitempty"`
+	D2Gran string            `json:"d2_gran,omitempty"`
 	D2Opts map[string]string `json:"d2_opts,omitempty"`
 	D3Mode string            `json:"d3_mode,omitempty"`
 	D3FID  string            `json:"d3_fid,omitempty"`
+	D3Gran string            `json:"d3_gran,omitempty"`
 	D3Opts map[string]string `json:"d3_opts,omitempty"`
 
 	M0FID string `json:"m0_fid,omitempty"`
@@ -391,30 +432,42 @@ type metricObjectQuerySpecJSON struct {
 	MF7          json.RawMessage `json:"mf7,omitempty"`
 }
 
-func dimSlotForSource(source querypanorama.MetricSource, dim metricsquery.PanoramaMetricDimension, kinds map[string]string) (mode, fid string, opts map[string]string) {
-	if dim.Kind == "project" {
-		return "project", "", nil
+func dimSlotForSource(source querypanorama.MetricSource, dim metricsquery.PanoramaMetricDimension, kinds map[string]string) (mode, fid, gran string, opts map[string]string) {
+	switch dim.Kind {
+	case "project":
+		return "project", "", "", nil
+	case "property":
+		gran = dim.Granularity
+		if gran == "" {
+			gran = "day"
+		}
+		return "prop_" + dim.Property, "", gran, nil
 	}
 	fieldID, fieldKind, selectOpts := source.ColumnFieldSpec(dim.ColumnID)
 	if fieldID == "" {
-		return "", "", nil
+		return "", "", "", nil
 	}
 	colKind := kinds[dim.ColumnID]
 	switch colKind {
 	case "number", "percentage":
-		return "numeric", fieldID, nil
+		return "numeric", fieldID, "", nil
 	case "boolean":
-		return "boolean", fieldID, nil
+		return "boolean", fieldID, "", nil
+	case "date":
+		if dim.Granularity != "" {
+			return "date_field", fieldID, dim.Granularity, nil
+		}
+		return "text", fieldID, "", nil
 	case "select":
 		if fieldKind == "select" {
 			if len(selectOpts) == 0 {
-				return "", "", nil
+				return "", "", "", nil
 			}
-			return "select", fieldID, selectOpts
+			return "select", fieldID, "", selectOpts
 		}
-		return "text", fieldID, nil
+		return "text", fieldID, "", nil
 	default:
-		return "text", fieldID, nil
+		return "text", fieldID, "", nil
 	}
 }
 
@@ -449,6 +502,7 @@ func buildRecordSourceSpecs(plan metricPlan) ([]metricRecordSourceJSON, bool, er
 			Unrest:      src.Admin() || src.TypeUnrestricted(),
 			PublicOnly:  plan.publicOnly,
 			Admin:       src.Admin(),
+			TimeZone:    plan.timeZone,
 			FixedPanoID: src.FixedViewID(),
 			SrcFilter:   srcFilter,
 			Parent:      pf,
@@ -456,16 +510,16 @@ func buildRecordSourceSpecs(plan metricPlan) ([]metricRecordSourceJSON, bool, er
 			ColOpts:     colOpts,
 		}
 		for dIdx, dim := range dims {
-			m, fid, opts := dimSlotForSource(src, dim, plan.kinds)
+			m, fid, gran, opts := dimSlotForSource(src, dim, plan.kinds)
 			switch dIdx {
 			case 0:
-				item.D0Mode, item.D0FID, item.D0Opts = m, fid, opts
+				item.D0Mode, item.D0FID, item.D0Gran, item.D0Opts = m, fid, gran, opts
 			case 1:
-				item.D1Mode, item.D1FID, item.D1Opts = m, fid, opts
+				item.D1Mode, item.D1FID, item.D1Gran, item.D1Opts = m, fid, gran, opts
 			case 2:
-				item.D2Mode, item.D2FID, item.D2Opts = m, fid, opts
+				item.D2Mode, item.D2FID, item.D2Gran, item.D2Opts = m, fid, gran, opts
 			case 3:
-				item.D3Mode, item.D3FID, item.D3Opts = m, fid, opts
+				item.D3Mode, item.D3FID, item.D3Gran, item.D3Opts = m, fid, gran, opts
 			}
 		}
 		for mIdx, measure := range plan.baseMeasures {
@@ -675,10 +729,11 @@ func querySimpleRecordBucketsRowsTx(
 			true AS mc4, true AS mc5, true AS mc6, true AS mc7
 		FROM jsonb_to_recordset($3::jsonb) AS src(
 			project_id text, type_id text, unrestricted boolean, public_only boolean,
-			d0_mode text, d0_fid text, d0_opts jsonb,
-			d1_mode text, d1_fid text, d1_opts jsonb,
-			d2_mode text, d2_fid text, d2_opts jsonb,
-			d3_mode text, d3_fid text, d3_opts jsonb,
+			time_zone text,
+			d0_mode text, d0_fid text, d0_gran text, d0_opts jsonb,
+			d1_mode text, d1_fid text, d1_gran text, d1_opts jsonb,
+			d2_mode text, d2_fid text, d2_gran text, d2_opts jsonb,
+			d3_mode text, d3_fid text, d3_gran text, d3_opts jsonb,
 			m0_fid text, m1_fid text, m2_fid text, m3_fid text,
 			m4_fid text, m5_fid text, m6_fid text, m7_fid text
 		)
@@ -799,12 +854,13 @@ func queryGeneralRecordBucketsRowsTx(
 		CROSS JOIN jsonb_to_recordset($3::jsonb) AS src(
 			source_index integer,
 			project_id text, type_id text, unrestricted boolean, public_only boolean, admin boolean,
+			time_zone text,
 			fixed_pano_id text, src_filter jsonb, parent jsonb,
 			col_fields jsonb, col_opts jsonb,
-			d0_mode text, d0_fid text, d0_opts jsonb,
-			d1_mode text, d1_fid text, d1_opts jsonb,
-			d2_mode text, d2_fid text, d2_opts jsonb,
-			d3_mode text, d3_fid text, d3_opts jsonb,
+			d0_mode text, d0_fid text, d0_gran text, d0_opts jsonb,
+			d1_mode text, d1_fid text, d1_gran text, d1_opts jsonb,
+			d2_mode text, d2_fid text, d2_gran text, d2_opts jsonb,
+			d3_mode text, d3_fid text, d3_gran text, d3_opts jsonb,
 			m0_fid text, m1_fid text, m2_fid text, m3_fid text,
 			m4_fid text, m5_fid text, m6_fid text, m7_fid text
 		)

@@ -117,7 +117,7 @@ var dataPeers = map[string][]string{
 		"crossspace", "crossspace/snapshot", "db", "definition", "projectevents", "review", "tx/crossspace",
 		"tx/workitem", "workitem",
 	},
-	"assembly/identity": {"agent", "db", "notification", "openplatform", "webhook"},
+	"assembly/identity": {"agent", "db", "notification", "openplatform", "tx/agent", "webhook"},
 	"assembly/identity/membership": {
 		"db", "definition", "identity", "notification", "planning", "projectevents", "tx/notification", "workitem",
 	},
@@ -142,11 +142,11 @@ var dataPeers = map[string][]string{
 	},
 	"assembly/workitem/pipeline": {
 		"assembly/events", "automation", "crossspace", "crossspace/snapshot", "db", "definition", "filestore",
-		"notification", "planning", "projectevents", "query/views", "review", "search", "tx/crossspace",
+		"notification", "planning", "projectevents", "query/views", "review", "search", "tx/agent", "tx/crossspace",
 		"tx/definition", "tx/notification", "tx/planning", "tx/review", "tx/search", "tx/workitem", "workitem",
 	},
 
-	"agent":          {"authzread", "authzsql", "db", "jobs", "tx/notification"},
+	"agent":          {"authzread", "authzsql", "db", "jobs", "tx/agent", "tx/notification"},
 	"authzread":      {"authzsql", "db"},
 	"automation":     {"authzread", "authzsql", "db", "jobs", "outbox", "tx/automation", "tx/notification"},
 	"crossspace":     {"authzsql", "db", "jobs", "tx/automation", "tx/crossspace"},
@@ -171,7 +171,7 @@ var dataPeers = map[string][]string{
 	"tx/automation":  {"outbox", "tx/notification"},
 	"tx/views":       {"tx/definition"},
 	"views":          {"authzread", "authzsql", "db", "tx/views"},
-	"workitem":       {"authzread", "authzsql", "db", "files", "filestore", "filtersql", "jobs", "media", "tx/automation", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification", "tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem"},
+	"workitem":       {"authzread", "authzsql", "db", "files", "filestore", "filtersql", "jobs", "media", "tx/agent", "tx/automation", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification", "tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem"},
 	"query/backlog":  {"automation", "query/backlog/queues"},
 }
 

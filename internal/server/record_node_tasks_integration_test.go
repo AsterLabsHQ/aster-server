@@ -217,7 +217,7 @@ func TestRecordNodeTasksOnPostgres(t *testing.T) {
 		t.Fatalf("authorized application did not attach an ordinary task: %+v", appBound)
 	}
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, owner), project.ID, ordinary.ID, lifecycleFixtureRevision(t, world, owner, project.ID, ordinary.ID), true)
-	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
+	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, ordinary.ID, lifecycleFixtureRevision(t, world, admin, project.ID, ordinary.ID), true)
 	must(t, err)
 	if got := read(application, "intake"); !reflect.DeepEqual(got, appPage) {

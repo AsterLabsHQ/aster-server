@@ -93,6 +93,10 @@ func (jobs observedWorkflowJobs) CleanupExpiredAgentRuns(context.Context) (int64
 	return 0, nil
 }
 
+func (jobs observedWorkflowJobs) NotifyDueWorkItems(context.Context) (int64, error) {
+	return 0, nil
+}
+
 func (jobs observedWorkflowJobs) observe(ctx context.Context, name string) (bool, error) {
 	jobs.started <- name
 	<-ctx.Done()
@@ -104,7 +108,7 @@ func TestWorkflowHandoffDoesNotStartDisabledQueues(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		jobs := observedWorkflowJobs{started: make(chan string, 8), stopped: make(chan string, 8)}
 		start := NewWorkflowRunner(conf.WorkerConfig{DisabledQueues: []string{"workflow_upgrade", "record_import"}}, workflow.Workers{
-			Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, Batches: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs,
+			Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, Batches: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs, Reminders: jobs,
 		})
 		stop := start(t.Context())
 		synctest.Wait()
@@ -168,7 +172,7 @@ func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 	defer cancel()
 	jobs := observedWorkflowJobs{started: make(chan string, 8), stopped: make(chan string, 8)}
 	start := NewWorkflowRunner(conf.WorkerConfig{ShutdownTimeout: time.Second}, workflow.Workers{
-		Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, Batches: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs,
+		Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, Batches: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs, Reminders: jobs,
 	})
 	stop := start(ctx)
 	defer stop()
