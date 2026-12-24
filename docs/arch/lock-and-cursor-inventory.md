@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 259 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 262 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -128,6 +128,9 @@
 | [internal/data/importexport/execution.go:196](../../internal/data/importexport/execution.go#L196) | `lockRecordImportAdmission` | `pg_advisory_xact_lock(hashtext('record_import:' \|\| $1))` |
 | [internal/data/importexport/execution.go:203](../../internal/data/importexport/execution.go#L203) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
 | [internal/data/importexport/execution.go:210](../../internal/data/importexport/execution.go#L210) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
+| [internal/data/importexport/exports.go:210](../../internal/data/importexport/exports.go#L210) | `CancelRecordExport` | `FOR UPDATE` |
+| [internal/data/importexport/exports.go:356](../../internal/data/importexport/exports.go#L356) | `claimRecordExport` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/exports.go:414](../../internal/data/importexport/exports.go#L414) | `runRecordExport` | `FOR UPDATE` |
 | [internal/data/importexport/sessions.go:219](../../internal/data/importexport/sessions.go#L219) | `loadRecordImportSessionRow` | `FOR UPDATE` |
 | [internal/data/importexport/worker.go:91](../../internal/data/importexport/worker.go#L91) | `loadReadyImportRows` | `FOR UPDATE OF r` |
 | [internal/data/importexport/worker.go:213](../../internal/data/importexport/worker.go#L213) | `claimRecordImport` | `FOR UPDATE OF s SKIP LOCKED` |
@@ -256,8 +259,8 @@
 | [internal/data/workitem/record_access_writes.go:421](../../internal/data/workitem/record_access_writes.go#L421) | `lockTenantAdminSubject` | `FOR SHARE` |
 | [internal/data/workitem/record_access_writes.go:521](../../internal/data/workitem/record_access_writes.go#L521) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
 | [internal/data/workitem/record_access_writes.go:542](../../internal/data/workitem/record_access_writes.go#L542) | `manageProjectConfiguration` | `FOR UPDATE` |
-| [internal/data/workitem/record_batch_node_action.go:662](../../internal/data/workitem/record_batch_node_action.go#L662) | `readNodeIntentMemberFence` | `FOR SHARE OF s` |
-| [internal/data/workitem/record_batch_node_action.go:686](../../internal/data/workitem/record_batch_node_action.go#L686) | `readNodeIntentMemberFence` | `FOR SHARE OF member,account` |
+| [internal/data/workitem/record_batch_node_action.go:656](../../internal/data/workitem/record_batch_node_action.go#L656) | `readNodeIntentMemberFence` | `FOR SHARE OF s` |
+| [internal/data/workitem/record_batch_node_action.go:680](../../internal/data/workitem/record_batch_node_action.go#L680) | `readNodeIntentMemberFence` | `FOR SHARE OF member,account` |
 | [internal/data/workitem/record_business_line.go:171](../../internal/data/workitem/record_business_line.go#L171) | `readCreateBusinessLineDirectoryRevision` | `FOR SHARE` |
 | [internal/data/workitem/record_business_line.go:227](../../internal/data/workitem/record_business_line.go#L227) | `resolveRecordBusinessLine` | `FOR SHARE` |
 | [internal/data/workitem/record_cross_space.go:288](../../internal/data/workitem/record_cross_space.go#L288) | `sqlLockCreationProjectShare` | `FOR SHARE OF p` |
