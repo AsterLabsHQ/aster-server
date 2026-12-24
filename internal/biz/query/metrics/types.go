@@ -3,6 +3,7 @@ package metrics
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
@@ -292,4 +293,5 @@ type FlowMetricsResult struct {
 	Buckets        []FlowMetricsBucket `json:"buckets"`
 	Cycle          FlowMetricsCycle    `json:"cycle"`
 	SyntheticItems int64               `json:"syntheticItems"`
+	CurrentThrough *time.Time          `json:"currentThrough"`
 }

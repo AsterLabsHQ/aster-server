@@ -35,7 +35,6 @@ const (
 	maxMetricDimensions    = 4
 	scopeWorkItemsRead     = "work_items:read"
 	csvContentType         = "text/csv; charset=utf-8"
-	flowMetricsQueryPath   = "/open/v1/spaces/{spaceId}/flow-metrics:query"
 )
 
 var (
@@ -244,7 +243,7 @@ func (h *Handler) ExportMetricChartCSVRoute() Route {
 func (h *Handler) QueryFlowMetricsRoute() Route {
 	return Route{
 		Entry: routeauth.HTTPEntry{
-			Binding:     routeauth.Binding{Method: http.MethodPost, Path: flowMetricsQueryPath},
+			Binding:     routeauth.HTTP(insightspb.OperationBusinessChartsAPIQueryFlowMetrics),
 			Credentials: authz.MemberCredentials,
 		},
 		Handler: h.queryFlowMetrics,

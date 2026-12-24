@@ -33,6 +33,18 @@ const (
 		WHERE p.space_id = $3 AND ` + authzsql.TenantMemberActiveSQL + `
 		ORDER BY requested.position`
 
+	// A project that no pass has reached yet has no known time.
+	flowMetricsCurrentThroughSQL = `SELECT CASE WHEN bool_and(progress.backfilled_at IS NOT NULL)
+			THEN min(COALESCE(pending.occurred_at, statement_timestamp())) END
+		FROM unnest($2::text[]) AS p(project_id)
+		LEFT JOIN metric_status_span_progress progress ON (progress.tenant_id, progress.project_id) = ($1, p.project_id)
+		LEFT JOIN LATERAL (SELECT min(next.occurred_at) AS occurred_at
+			FROM unnest(ARRAY['work_item.created', 'work_item.status_changed', 'work_item.workflow_migrated']) AS kind(name)
+			CROSS JOIN LATERAL (SELECT relay.occurred_at FROM event_relay_queue relay
+				WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id, relay.event_type) = ($1, 'project', p.project_id, kind.name)
+					AND relay.stream_sequence > progress.last_sequence
+				ORDER BY relay.stream_sequence LIMIT 1) next) pending ON true`
+
 	flowMetricsQueryPrefix = `WITH authorized_projects AS (
 		SELECT project_id, is_admin
 		FROM unnest($3::text[], $4::boolean[]) AS p(project_id, is_admin)
@@ -217,10 +229,18 @@ func (s *Service) QueryFlowMetrics(ctx context.Context, principal metricsquery.C
 			return errs.Concealed("project_not_found", "项目不存在或无法访问")
 		}
 
+		var currentThrough sql.NullTime
+		if err := tx.QueryRowContext(ctx, flowMetricsCurrentThroughSQL, caller.tenantID(), input.ProjectIDs).Scan(&currentThrough); err != nil {
+			return err
+		}
 		specs := buildFlowMetricBuckets(fromDate, toDate, input.Granularity, loc, now)
 		result = metricsquery.FlowMetricsResult{
 			TimeZone: timeZone,
 			Buckets:  make([]metricsquery.FlowMetricsBucket, len(specs)),
+		}
+		if currentThrough.Valid {
+			at := currentThrough.Time.UTC()
+			result.CurrentThrough = &at
 		}
 		if len(specs) == 0 {
 			return nil

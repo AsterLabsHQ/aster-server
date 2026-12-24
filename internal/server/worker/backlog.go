@@ -25,6 +25,7 @@ var backlogGroups = []struct {
 	{conf.RoleProject, conf.RoleWorkflowJobs, []string{"workflow_upgrade", "work_item_type_reuse", "invitation_roles"}},
 	{conf.RoleWorkItem, conf.RoleWorkflowJobs, []string{"record_node_intent", "cross_space_sync", "record_import", "record_export", "record_batch"}},
 	{conf.RolePlanning, conf.RoleWorkflowJobs, []string{"cross_project_node_start"}},
+	{conf.RoleInsights, conf.RoleWorkflowJobs, []string{"work_item_status_spans"}},
 	{"notification", conf.RoleDeliverEvents, []string{"notification_channel_delivery"}},
 	{"openplatform", conf.RoleDeliverEvents, []string{"webhook_delivery"}},
 	{"asset", conf.RoleFileJobs, []string{"file_open", "file_seal", "file_verify", "file_expire", "file_gc", "file_reconcile"}},

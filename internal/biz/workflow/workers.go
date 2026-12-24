@@ -50,8 +50,9 @@ type Agent interface {
 	CleanupExpiredAgentRuns(context.Context) (int64, error)
 }
 
+// StatusSpans keeps the time that work items spent in each status.
 type StatusSpans interface {
-	RunNextStatusSpanBackfill(context.Context) (bool, error)
+	RunNextStatusSpans(context.Context) (bool, error)
 }
 
 type Workers struct {

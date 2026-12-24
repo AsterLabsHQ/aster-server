@@ -1,9 +1,7 @@
 package outbox_test
 
 import (
-	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -266,65 +264,5 @@ func TestBrokerEventQuarantineOnPostgres(t *testing.T) {
 	wantReasons := outbox.EventProjectionQuarantineCounts{InvalidEnvelope: 1, IdentityConflict: 1, OutsideHistory: 1}
 	if inspection.Projection.QuarantinedEvents != 3 || inspection.Projection.Reasons != wantReasons {
 		t.Fatalf("history quarantine not represented in pipeline diagnostics: %+v", inspection.Projection)
-	}
-}
-
-func TestConsumerProjectorInboxOffsetsAndRetryRollbackOnPostgres(t *testing.T) {
-	ctx := t.Context()
-	db := pgfixture.Open(t, ctx)
-	events := outbox.NewService(platformdb.NewTxManager(db))
-	const consumer = "work-item-status-spans-v1"
-
-	ev := eventbusbiz.Event{
-		EventID: "consumer-ev-1", TenantID: "tenant-c", ScopeKind: eventbusbiz.ProjectScope, ScopeID: "project-c",
-		Type: "work_item.created", SchemaVersion: 1, Sequence: 1,
-		OccurredAt: time.Date(2026, 4, 2, 10, 0, 0, 0, time.UTC),
-	}
-	seedBrokerProjectionHistory(t, db, ev)
-	_, err := db.ExecContext(ctx, `INSERT INTO event_outbox
-		(event_id, tenant_id, project_id, event_type, schema_version, payload, occurred_at, customer_visible)
-		VALUES ($1, $2, $3, $4, 1, '{"resource":{"type":"work_item","id":"01961409-0ed9-720a-902a-100000000001","revision":1},"data":{"status":"todo","statusCategory":"todo"}}'::jsonb, $5, false)`,
-		ev.EventID, ev.TenantID, ev.ScopeID, ev.Type, ev.OccurredAt)
-	must(t, err)
-
-	source := eventbusbiz.BrokerSource{
-		ClusterID: "cluster-1",
-		TopicID:   "01961409-0ed9-720a-902a-100000000099",
-		Topic:     "ones.domain-events.v1",
-		GroupID:   "insights-status-spans",
-	}
-
-	// Handler failure must roll back both inbox and partition offset so retries succeed.
-	calls := 0
-	failOnce := true
-	var gotPayload string
-	projector := events.NewConsumerProjector(consumer, func(_ context.Context, _ *sql.Tx, _ eventbusbiz.Event, payload json.RawMessage) error {
-		calls++
-		gotPayload = string(payload)
-		if failOnce {
-			failOnce = false
-			return errors.New("transient projection failure")
-		}
-		return nil
-	})
-
-	record := eventbusbiz.BrokerRecord{Source: source, Partition: 0, Offset: 10, Event: ev}
-	if _, err := projector.ApplyBrokerRecord(ctx, record); err == nil {
-		t.Fatal("expected first attempt to fail and roll back")
-	}
-	if reason, err := projector.ApplyBrokerRecord(ctx, record); err != nil || reason != "" {
-		t.Fatalf("retry failed: reason=%q err=%v", reason, err)
-	}
-	// Replay at same offset and via ProjectBrokerEvent must be idempotent.
-	if reason, err := projector.ApplyBrokerRecord(ctx, record); err != nil || reason != "" {
-		t.Fatalf("offset replay failed: reason=%q err=%v", reason, err)
-	}
-	must(t, projector.ProjectBrokerEvent(ctx, ev))
-	if calls != 2 || gotPayload == "" {
-		t.Fatalf("calls=%d payload=%q, want 2 calls and non-empty outbox payload", calls, gotPayload)
-	}
-	must(t, projector.CheckBrokerOffsets(ctx, source, map[int32]int64{0: 11}))
-	if err := projector.CheckBrokerOffsets(ctx, source, map[int32]int64{0: 12}); !errors.Is(err, eventbusbiz.ErrBrokerOffsetAhead) {
-		t.Fatalf("expected ErrBrokerOffsetAhead, got %v", err)
 	}
 }

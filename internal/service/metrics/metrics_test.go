@@ -166,7 +166,7 @@ func TestQueryFlowMetricsRouteAndValidation(t *testing.T) {
 	var observedCode string
 	h := NewHandler(reader, WithErrorCodeObserver(func(_ context.Context, code string) { observedCode = code }))
 	route := h.QueryFlowMetricsRoute()
-	if route.Entry.Method != http.MethodPost || route.Entry.Path != flowMetricsQueryPath || route.Entry.Credentials != authz.MemberCredentials {
+	if route.Entry.Method != http.MethodPost || route.Entry.Path != "/open/v1/spaces/{spaceId}/flow-metrics:query" || route.Entry.Credentials != authz.MemberCredentials {
 		t.Fatalf("unexpected flow metrics route: %+v", route.Entry)
 	}
 	subject, err := authz.NewMemberSubject("tenant-a", "member-a")

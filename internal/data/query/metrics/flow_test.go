@@ -262,9 +262,9 @@ func TestFlowMetricsTimeZonesDSTAndBucketsOnPostgres(t *testing.T) {
 	// 2. America/New_York DST spring-forward (2026-03-08: 23h day, UTC-5 -> UTC-4).
 	//    2026-03-09T03:30:00Z = 2026-03-08 23:30 EDT (still Mar 8).
 	//    2026-03-09T04:30:00Z = 2026-03-09 00:30 EDT (already Mar 9).
-	nyCreated := time.Date(2026, 3, 8, 6, 0, 0, 0, time.UTC)    // Mar 8 01:00 EST
-	nyDoneMar8 := time.Date(2026, 3, 9, 3, 30, 0, 0, time.UTC)  // Mar 8 23:30 EDT
-	nyDoneMar9 := time.Date(2026, 3, 9, 4, 30, 0, 0, time.UTC)  // Mar 9 00:30 EDT
+	nyCreated := time.Date(2026, 3, 8, 6, 0, 0, 0, time.UTC)   // Mar 8 01:00 EST
+	nyDoneMar8 := time.Date(2026, 3, 9, 3, 30, 0, 0, time.UTC) // Mar 8 23:30 EDT
+	nyDoneMar9 := time.Date(2026, 3, 9, 4, 30, 0, 0, time.UTC) // Mar 9 00:30 EDT
 	nyNow := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
 
 	w.seedRecordWithSpans(t, w.projectNY, "task", nyCreated, nil, nil, []seedSpan{
@@ -419,6 +419,32 @@ func TestFlowMetricsPercentilesVisibilityLifecycleAndErrorsOnPostgres(t *testing
 	if restrictedRes.Buckets[0].Todo != 2 {
 		t.Fatalf("restricted member todo = %d, want 2", restrictedRes.Buckets[0].Todo)
 	}
+
+	// The answer is current up to the oldest event that the spans of a project miss.
+	currentThrough := func(want *time.Time) {
+		t.Helper()
+		res, err := svc.QueryFlowMetrics(ctx, w.member, w.spaceShanghai, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (res.CurrentThrough == nil) != (want == nil) || (want != nil && !res.CurrentThrough.Equal(*want)) {
+			t.Fatalf("currentThrough = %v, want %v", res.CurrentThrough, want)
+		}
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO metric_status_span_progress (tenant_id, project_id, last_sequence, backfilled_at) VALUES ($1, $2, 4, $3)`, w.tenantID, w.projectA, base)
+	currentThrough(nil)
+	exec(`INSERT INTO metric_status_span_progress (tenant_id, project_id, last_sequence, backfilled_at) VALUES ($1, $2, 0, $3)`, w.tenantID, w.projectB, base)
+	exec(`INSERT INTO event_relay_queue (tenant_id, scope_kind, scope_id, stream_sequence, event_id, event_type, schema_version, occurred_at) VALUES
+		($1, 'project', $2, 4, 'flow-seen', 'work_item.created', 1, $3),
+		($1, 'project', $2, 5, 'flow-other', 'work_item.updated', 1, $3),
+		($1, 'project', $2, 6, 'flow-missed', 'work_item.status_changed', 1, $4)`, w.tenantID, w.projectA, base, base.Add(time.Hour))
+	currentThrough(ptrTime(base.Add(time.Hour)))
 
 	// Type filter works.
 	secretOnly := input

@@ -1,26 +1,26 @@
 package views
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
-	eventbusbiz "github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
-	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
+	"github.com/AsterLabsHQ/aster-server/pkg/jobrunner"
 )
 
 const (
-	// StatusSpanProjectionConsumer identifies this projection in event_projection_inbox
-	// and event_projection_partition_offsets.
-	StatusSpanProjectionConsumer = "work-item-status-spans-v1"
-
-	statusSpanBackfillBatchSize = 100
+	statusSpanQueue       = "work_item_status_spans"
+	statusSpanRecordBatch = 100
+	statusSpanEventBatch  = 200
 )
+
+var statusSpanEventTypes = []string{"work_item.created", "work_item.status_changed", "work_item.workflow_migrated"}
 
 type statusSpanRow struct {
 	Seq             int        `json:"seq"`
@@ -31,15 +31,6 @@ type statusSpanRow struct {
 	ExitedAt        *time.Time `json:"exited_at"`
 	EnteredRevision int64      `json:"entered_revision"`
 	Synthetic       bool       `json:"synthetic"`
-}
-
-type statusSpanEventEnvelope struct {
-	Resource struct {
-		Type     string `json:"type"`
-		ID       string `json:"id"`
-		Revision int64  `json:"revision"`
-	} `json:"resource"`
-	Data statusSpanEventData `json:"data"`
 }
 
 type statusSpanEventData struct {
@@ -84,256 +75,224 @@ func validStatusSpanCategory(category string) bool {
 	return category == "todo" || category == "in_progress" || category == "done"
 }
 
-// ProjectStatusSpanEventTx updates metric_work_item_status_spans for one verified
-// work-item event inside the consumer's inbox transaction.
-func ProjectStatusSpanEventTx(ctx context.Context, tx *sql.Tx, event eventbusbiz.Event, payload json.RawMessage) error {
-	if event.ScopeKind != eventbusbiz.ProjectScope {
-		return nil
+// RunNextStatusSpans brings the status spans of one project up to date. A new
+// project starts with all its work items, later runs follow its events.
+func (s *Service) RunNextStatusSpans(ctx context.Context) (bool, error) {
+	rows, err := s.tx.DB().QueryContext(ctx, `SELECT p.tenant_id, p.id, step.job_key
+		FROM projects p
+		LEFT JOIN metric_status_span_progress progress ON (progress.tenant_id, progress.project_id) = (p.tenant_id, p.id)
+		CROSS JOIN LATERAL (SELECT CASE WHEN progress.backfilled_at IS NULL
+			THEN 'records:' || COALESCE(progress.backfill_after_record_id::text, '')
+			ELSE 'events:' || progress.last_sequence END AS job_key) step
+		WHERE p.deleted_at IS NULL
+			AND (progress.backfilled_at IS NULL OR EXISTS (
+				SELECT 1 FROM unnest($2::text[]) AS kind(name)
+				CROSS JOIN LATERAL (SELECT 1 FROM event_relay_queue relay
+					WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id, relay.event_type) = (p.tenant_id, 'project', p.id, kind.name)
+						AND relay.stream_sequence > progress.last_sequence
+					LIMIT 1) pending
+			))
+			AND NOT EXISTS (
+				SELECT 1 FROM background_job_leases lease
+				WHERE (lease.queue_kind, lease.tenant_id, lease.scope_id, lease.job_key) = ($1, p.tenant_id, p.id, step.job_key)
+					AND (lease.blocked_at IS NOT NULL OR lease.available_at > statement_timestamp() OR lease.leased_until > statement_timestamp())
+			)
+		ORDER BY progress.updated_at NULLS FIRST, p.tenant_id, p.id
+		LIMIT 16`, statusSpanQueue, statusSpanEventTypes)
+	if err != nil {
+		return false, err
 	}
-	switch event.Type {
-	case "work_item.created", "work_item.status_changed", "work_item.workflow_migrated":
-	default:
-		return nil
+	keys, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (jobs.Key, error) {
+		key := jobs.Key{Queue: statusSpanQueue}
+		err := row.Scan(&key.TenantID, &key.ScopeID, &key.ID)
+		return key, err
+	})
+	if err != nil {
+		return false, err
 	}
-	if len(payload) == 0 {
-		return nil
+	store := jobs.NewStore(s.tx.DB(), jobs.Policy{RetryBase: time.Second, RetryLimit: 5 * time.Minute})
+	for _, key := range keys {
+		lease, err := store.Claim(ctx, key)
+		if err != nil {
+			return false, err
+		}
+		if lease != nil {
+			return s.runClaimedStatusSpans(ctx, store, lease, key)
+		}
 	}
-	var env statusSpanEventEnvelope
-	if err := json.Unmarshal(payload, &env); err != nil {
-		return nil
+	return false, nil
+}
+
+func (s *Service) runClaimedStatusSpans(ctx context.Context, store *jobs.Store, lease *jobs.Lease, key jobs.Key) (bool, error) {
+	ctx, stop := store.KeepAlive(ctx, lease)
+	defer func() {
+		stop()
+		settle, cancel := jobrunner.SettlementContext(ctx)
+		defer cancel()
+		_ = store.Release(settle, lease)
+	}()
+	txErr := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		if err := advanceStatusSpansTx(ctx, tx, key.TenantID, key.ScopeID); err != nil {
+			return err
+		}
+		return store.Complete(ctx, tx, lease)
+	})
+	if txErr == nil {
+		return true, nil
 	}
-	if env.Resource.Type != "work_item" || !platformid.IsValidUUIDv7(env.Resource.ID) || env.Resource.Revision < 1 {
-		return nil
+	if errors.Is(txErr, jobs.ErrLeaseLost) {
+		return false, nil
 	}
-	tenantID, projectID, recordID := event.TenantID, event.ScopeID, env.Resource.ID
-	if err := lockStatusSpanRecordTx(ctx, tx, tenantID, projectID, recordID); err != nil {
+	_, failErr := store.Fail(ctx, lease, "status_spans_error")
+	if errors.Is(failErr, jobs.ErrLeaseLost) {
+		return false, nil
+	}
+	return true, fmt.Errorf("status spans of project %s: %w", key.ScopeID, errors.Join(txErr, failErr))
+}
+
+// advanceStatusSpansTx rebuilds one batch of work items. The start position is
+// read before the first work item, so no change can fall between the two.
+func advanceStatusSpansTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO metric_status_span_progress (tenant_id, project_id, last_sequence)
+		SELECT $1, $2, COALESCE((SELECT max(relay.stream_sequence) FROM event_relay_queue relay
+			WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id) = ($1, 'project', $2)), 0)
+		ON CONFLICT (tenant_id, project_id) DO NOTHING`, tenantID, projectID); err != nil {
 		return err
 	}
-	existing, err := loadStatusSpansTx(ctx, tx, tenantID, projectID, recordID)
+	var sequence int64
+	var after sql.NullString
+	var backfilledAt sql.NullTime
+	if err := tx.QueryRowContext(ctx, `SELECT last_sequence, backfill_after_record_id::text, backfilled_at
+		FROM metric_status_span_progress WHERE (tenant_id, project_id) = ($1, $2) FOR UPDATE`,
+		tenantID, projectID).Scan(&sequence, &after, &backfilledAt); err != nil {
+		return err
+	}
+	if !backfilledAt.Valid {
+		recordIDs, err := statusSpanRecordsTx(ctx, tx, tenantID, projectID, after)
+		if err != nil {
+			return err
+		}
+		if err := rebuildStatusSpansTx(ctx, tx, tenantID, projectID, recordIDs); err != nil {
+			return err
+		}
+		if len(recordIDs) > 0 {
+			after = sql.NullString{String: recordIDs[len(recordIDs)-1], Valid: true}
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE metric_status_span_progress SET backfill_after_record_id = $3::uuid,
+			backfilled_at = CASE WHEN $4 THEN statement_timestamp() END, updated_at = statement_timestamp()
+			WHERE (tenant_id, project_id) = ($1, $2)`, tenantID, projectID, after, len(recordIDs) < statusSpanRecordBatch)
+		return err
+	}
+	recordIDs, last, err := statusSpanEventsTx(ctx, tx, tenantID, projectID, sequence)
 	if err != nil {
 		return err
 	}
-	for _, span := range existing {
-		if span.EnteredRevision == env.Resource.Revision && !span.Synthetic {
-			return nil
-		}
+	if err := rebuildStatusSpansTx(ctx, tx, tenantID, projectID, recordIDs); err != nil {
+		return err
 	}
+	_, err = tx.ExecContext(ctx, `UPDATE metric_status_span_progress SET last_sequence = $3, updated_at = statement_timestamp()
+		WHERE (tenant_id, project_id) = ($1, $2)`, tenantID, projectID, last)
+	return err
+}
 
-	typeID := env.Data.TypeID
-	if typeID == "" && len(existing) > 0 {
-		typeID = existing[0].TypeID
+func statusSpanRecordsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, after sql.NullString) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id::text FROM records
+		WHERE (tenant_id, project_id) = ($1, $2) AND ($3::uuid IS NULL OR id > $3::uuid)
+		ORDER BY id LIMIT $4`, tenantID, projectID, after, statusSpanRecordBatch)
+	if err != nil {
+		return nil, err
 	}
-	statusID := env.Data.Status
-	category := env.Data.StatusCategory
-	if typeID == "" || statusID == "" || !validStatusSpanCategory(category) {
+	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
+}
+
+// statusSpanEventsTx returns the work items of the next events and the position of the last one.
+func statusSpanEventsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, after int64) ([]string, int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT relay.stream_sequence, COALESCE(event.resource_id, '')
+		FROM (
+			SELECT next.stream_sequence, next.event_id FROM unnest($3::text[]) AS kind(name)
+			CROSS JOIN LATERAL (SELECT q.stream_sequence, q.event_id FROM event_relay_queue q
+				WHERE (q.tenant_id, q.scope_kind, q.scope_id, q.event_type) = ($1, 'project', $2, kind.name)
+					AND q.stream_sequence > $4
+				ORDER BY q.stream_sequence LIMIT $5) next
+			ORDER BY next.stream_sequence LIMIT $5
+		) relay
+		LEFT JOIN audit_events event ON event.id = relay.event_id AND event.resource_type = 'work_item'
+		ORDER BY relay.stream_sequence`, tenantID, projectID, statusSpanEventTypes, after, statusSpanEventBatch)
+	if err != nil {
+		return nil, 0, err
+	}
+	last := after
+	ids, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
+		var id string
+		err := row.Scan(&last, &id)
+		return id, err
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	slices.Sort(ids)
+	ids = slices.DeleteFunc(slices.Compact(ids), func(id string) bool { return id == "" })
+	return ids, last, nil
+}
+
+// rebuildStatusSpansTx derives the spans of each work item from its audit events.
+func rebuildStatusSpansTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
+	flows := make(map[flowCacheKey]map[string]string)
+	for _, recordID := range recordIDs {
+		var spans []statusSpanRow
 		meta, found, err := loadStatusSpanRecordMetaTx(ctx, tx, tenantID, projectID, recordID)
 		if err != nil {
 			return err
 		}
 		if found {
-			if typeID == "" {
-				typeID = meta.typeID
-			}
-			if statusID == "" && event.Type == "work_item.created" {
-				statusID = meta.status
-			}
-			if !validStatusSpanCategory(category) && statusID != "" {
-				flowRev := meta.flowConfigRevision
-				if env.Data.ProjectRevision > 0 {
-					flowRev = env.Data.ProjectRevision
-				}
-				flowKey := meta.flowKey
-				if env.Data.WorkflowID != "" {
-					flowKey = env.Data.WorkflowID
-				}
-				category, err = resolveStatusSpanCategoryTx(ctx, tx, tenantID, projectID, typeID, flowRev, flowKey, statusID, nil)
-				if err != nil {
-					return err
-				}
-			}
-		} else if !validStatusSpanCategory(category) && statusID != "" && typeID != "" {
-			category, err = resolveStatusSpanCategoryTx(ctx, tx, tenantID, projectID, typeID, env.Data.ProjectRevision, env.Data.WorkflowID, statusID, nil)
-			if err != nil {
+			if spans, err = statusSpansOfRecordTx(ctx, tx, meta, flows); err != nil {
 				return err
 			}
 		}
-	}
-	if !configIdentifier.MatchString(typeID) || !configIdentifier.MatchString(statusID) || !validStatusSpanCategory(category) {
-		return nil
-	}
-
-	enteredAt := event.OccurredAt.UTC()
-	incoming := statusSpanRow{
-		TypeID:          typeID,
-		StatusID:        statusID,
-		StatusCategory:  category,
-		EnteredAt:       enteredAt,
-		EnteredRevision: env.Resource.Revision,
-		Synthetic:       false,
-	}
-
-	// Fast path: first span for this record.
-	if len(existing) == 0 {
-		_, err := tx.ExecContext(ctx, `INSERT INTO metric_work_item_status_spans
-			(tenant_id, project_id, record_id, seq, type_id, status_id, status_category, entered_at, exited_at, entered_revision, synthetic)
-			VALUES ($1, $2, $3, 1, $4, $5, $6, $7, NULL, $8, false)`,
-			tenantID, projectID, recordID, incoming.TypeID, incoming.StatusID, incoming.StatusCategory, incoming.EnteredAt, incoming.EnteredRevision)
-		return err
-	}
-
-	last := existing[len(existing)-1]
-	// Fast path: in-order append after the current open span.
-	if incoming.EnteredRevision > last.EnteredRevision {
-		if event.Type == "work_item.workflow_migrated" && last.StatusID == incoming.StatusID && last.StatusCategory == incoming.StatusCategory {
-			return nil
-		}
-		if incoming.EnteredAt.Before(last.EnteredAt) {
-			incoming.EnteredAt = last.EnteredAt
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE metric_work_item_status_spans SET exited_at = $4
-			WHERE (tenant_id, project_id, record_id, seq) = ($1, $2, $3, $5)`,
-			tenantID, projectID, recordID, incoming.EnteredAt, last.Seq); err != nil {
+		if err := replaceStatusSpansTx(ctx, tx, tenantID, projectID, recordID, closeStatusSpans(spans)); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO metric_work_item_status_spans
-			(tenant_id, project_id, record_id, seq, type_id, status_id, status_category, entered_at, exited_at, entered_revision, synthetic)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, $9, false)`,
-			tenantID, projectID, recordID, last.Seq+1, incoming.TypeID, incoming.StatusID, incoming.StatusCategory, incoming.EnteredAt, incoming.EnteredRevision)
-		return err
 	}
-
-	// Out-of-order delivery or replacement of a synthetic span at the same revision.
-	merged := mergeStatusSpans(existing, []statusSpanRow{incoming}, event.Type == "work_item.workflow_migrated")
-	return replaceStatusSpansTx(ctx, tx, tenantID, projectID, recordID, merged)
+	return nil
 }
 
-// RunNextStatusSpanBackfill backfills one bounded batch of existing work items
-// that lack complete status span history. It returns true when work was done.
-func (s *Service) RunNextStatusSpanBackfill(ctx context.Context) (bool, error) {
-	processed, err := s.RunStatusSpanBackfillBatch(ctx, statusSpanBackfillBatchSize)
-	return processed > 0, err
-}
-
-// RunStatusSpanBackfillBatch backfills up to limit work items from audit_events
-// (falling back to one synthetic span from status_entered_at) and returns the
-// number of items updated.
-func (s *Service) RunStatusSpanBackfillBatch(ctx context.Context, limit int) (int, error) {
-	if s == nil || s.tx == nil || s.tx.DB() == nil {
-		return 0, platformdb.ErrNilDB
-	}
-	if limit <= 0 {
-		limit = statusSpanBackfillBatchSize
-	}
-	var candidates []statusSpanRecordMeta
-	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT r.tenant_id, r.project_id, r.id, r.type_id, r.status, r.created_at,
-				r.status_entered_at, r.status_entered_revision, r.config_revision, r.flow_key, r.flow_config_revision
-			FROM records r
-			WHERE NOT EXISTS (
-				SELECT 1 FROM metric_work_item_status_spans s
-				WHERE (s.tenant_id, s.project_id, s.record_id) = (r.tenant_id, r.project_id, r.id)
-				  AND s.seq = 1
-				  AND (s.entered_revision = 1 OR s.synthetic)
-			)
-			ORDER BY r.tenant_id, r.project_id, r.id
-			LIMIT $1`, limit)
-		if err != nil {
-			return err
-		}
-		candidates, err = platformdb.ScanRows(rows, scanStatusSpanRecordMeta)
-		return err
-	})
+func statusSpansOfRecordTx(ctx context.Context, tx *sql.Tx, meta statusSpanRecordMeta, flows map[flowCacheKey]map[string]string) ([]statusSpanRow, error) {
+	migrations, err := loadStatusSpanMigrationsTx(ctx, tx, meta.tenantID, meta.projectID, meta.id)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	processed := 0
-	for _, candidate := range candidates {
-		if err := ctx.Err(); err != nil {
-			return processed, err
-		}
-		updated, err := s.backfillStatusSpanRecord(ctx, candidate)
-		if err != nil {
-			return processed, err
-		}
-		if updated {
-			processed++
-		}
+	events, err := loadStatusSpanAuditEventsTx(ctx, tx, meta.tenantID, meta.projectID, meta.id)
+	if err != nil {
+		return nil, err
 	}
-	return processed, nil
+	spans, err := buildStatusSpansTx(ctx, tx, meta, migrations, events, flows)
+	if err != nil || len(spans) > 0 {
+		return spans, err
+	}
+	// Without events only the present status is known.
+	category, err := resolveStatusSpanCategoryTx(ctx, tx, meta.tenantID, meta.projectID, meta.typeID,
+		meta.flowConfigRevision, meta.flowKey, meta.status, flows)
+	if err != nil || !validStatusSpanCategory(category) {
+		return nil, err
+	}
+	span := statusSpanRow{
+		TypeID: meta.typeID, StatusID: meta.status, StatusCategory: category,
+		EnteredAt: meta.createdAt.UTC(), EnteredRevision: 1, Synthetic: true,
+	}
+	if meta.statusEnteredAt.Valid {
+		span.EnteredAt = meta.statusEnteredAt.Time.UTC()
+	}
+	if meta.statusEnteredRevision.Valid && meta.statusEnteredRevision.Int64 > 0 {
+		span.EnteredRevision = meta.statusEnteredRevision.Int64
+	}
+	return []statusSpanRow{span}, nil
 }
 
-func (s *Service) backfillStatusSpanRecord(ctx context.Context, meta statusSpanRecordMeta) (bool, error) {
-	var updated bool
-	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		if err := lockStatusSpanRecordTx(ctx, tx, meta.tenantID, meta.projectID, meta.id); err != nil {
-			return err
-		}
-		existing, err := loadStatusSpansTx(ctx, tx, meta.tenantID, meta.projectID, meta.id)
-		if err != nil {
-			return err
-		}
-		// Another worker or live creation event already established the initial span.
-		if len(existing) > 0 && (existing[0].EnteredRevision == 1 || existing[0].Synthetic) {
-			return nil
-		}
-		migrations, err := loadStatusSpanMigrationsTx(ctx, tx, meta.tenantID, meta.projectID, meta.id)
-		if err != nil {
-			return err
-		}
-		events, err := loadStatusSpanAuditEventsTx(ctx, tx, meta.tenantID, meta.projectID, meta.id)
-		if err != nil {
-			return err
-		}
-		flowCache := make(map[flowCacheKey]map[string]string)
-		built, err := buildBackfillSpansTx(ctx, tx, meta, migrations, events, flowCache)
-		if err != nil {
-			return err
-		}
-		if len(built) == 0 {
-			if len(existing) == 0 {
-				cat, err := resolveStatusSpanCategoryTx(ctx, tx, meta.tenantID, meta.projectID, meta.typeID,
-					meta.flowConfigRevision, meta.flowKey, meta.status, flowCache)
-				if err != nil {
-					return err
-				}
-				if !validStatusSpanCategory(cat) {
-					return nil
-				}
-				enteredAt := meta.createdAt.UTC()
-				if meta.statusEnteredAt.Valid {
-					enteredAt = meta.statusEnteredAt.Time.UTC()
-				}
-				enteredRev := int64(1)
-				if meta.statusEnteredRevision.Valid && meta.statusEnteredRevision.Int64 > 0 {
-					enteredRev = meta.statusEnteredRevision.Int64
-				}
-				built = []statusSpanRow{{
-					TypeID:          meta.typeID,
-					StatusID:        meta.status,
-					StatusCategory:  cat,
-					EnteredAt:       enteredAt,
-					EnteredRevision: enteredRev,
-					Synthetic:       true,
-				}}
-			} else {
-				// Live spans exist without earlier audit events; avoid inventing a fake status.
-				return nil
-			}
-		}
-		merged := mergeStatusSpans(existing, built, false)
-		if len(merged) == 0 {
-			return nil
-		}
-		if err := replaceStatusSpansTx(ctx, tx, meta.tenantID, meta.projectID, meta.id, merged); err != nil {
-			return err
-		}
-		updated = true
-		return nil
-	})
-	return updated, err
-}
-
-func buildBackfillSpansTx(ctx context.Context, tx *sql.Tx, meta statusSpanRecordMeta,
+func buildStatusSpansTx(ctx context.Context, tx *sql.Tx, meta statusSpanRecordMeta,
 	migrations []statusSpanMigration, events []statusSpanAuditEvent, cache map[flowCacheKey]map[string]string,
 ) ([]statusSpanRow, error) {
 	if len(events) == 0 {
@@ -466,81 +425,27 @@ func flowAtRevision(meta statusSpanRecordMeta, migrations []statusSpanMigration,
 	return flowRev, flowKey
 }
 
-// mergeStatusSpans combines existing and incoming spans by entered_revision,
-// preferring non-synthetic spans when both exist for the same revision, and
-// recomputes contiguous seq and exited_at bounds.
-func mergeStatusSpans(existing, incoming []statusSpanRow, collapseMatchingMigration bool) []statusSpanRow {
-	byRev := make(map[int64]statusSpanRow, len(existing)+len(incoming))
-	for _, span := range existing {
-		byRev[span.EnteredRevision] = span
-	}
-	for _, span := range incoming {
-		prev, exists := byRev[span.EnteredRevision]
-		if !exists || (prev.Synthetic && !span.Synthetic) {
-			byRev[span.EnteredRevision] = span
-		}
-	}
-	merged := make([]statusSpanRow, 0, len(byRev))
-	for _, span := range byRev {
-		merged = append(merged, span)
-	}
-	slices.SortFunc(merged, func(a, b statusSpanRow) int {
-		return cmp.Compare(a.EnteredRevision, b.EnteredRevision)
-	})
-	if collapseMatchingMigration && len(merged) > 1 {
-		collapsed := merged[:1]
-		for _, span := range merged[1:] {
-			prev := collapsed[len(collapsed)-1]
-			if prev.StatusID == span.StatusID && prev.StatusCategory == span.StatusCategory {
-				continue
+// closeStatusSpans numbers the spans and ends each one where the next starts.
+// Of several changes in one revision only the last counts.
+func closeStatusSpans(spans []statusSpanRow) []statusSpanRow {
+	closed := make([]statusSpanRow, 0, len(spans))
+	for _, span := range spans {
+		if last := len(closed) - 1; last >= 0 {
+			if span.EnteredAt.Before(closed[last].EnteredAt) {
+				span.EnteredAt = closed[last].EnteredAt
 			}
-			collapsed = append(collapsed, span)
+			if closed[last].EnteredRevision == span.EnteredRevision {
+				closed = closed[:last]
+			}
 		}
-		merged = collapsed
-	}
-	for i := range merged {
-		merged[i].Seq = i + 1
-		merged[i].EnteredAt = merged[i].EnteredAt.UTC()
-		if i > 0 && merged[i].EnteredAt.Before(merged[i-1].EnteredAt) {
-			merged[i].EnteredAt = merged[i-1].EnteredAt
+		if last := len(closed) - 1; last >= 0 {
+			enteredAt := span.EnteredAt
+			closed[last].ExitedAt = &enteredAt
 		}
-		merged[i].ExitedAt = nil
+		span.Seq = len(closed) + 1
+		closed = append(closed, span)
 	}
-	for i := 0; i < len(merged)-1; i++ {
-		nextAt := merged[i+1].EnteredAt
-		merged[i].ExitedAt = &nextAt
-	}
-	return merged
-}
-
-func lockStatusSpanRecordTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) error {
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('metric_work_item_status_spans:' || $1 || '/' || $2 || '/' || $3, 0))`,
-		tenantID, projectID, recordID)
-	return err
-}
-
-func loadStatusSpansTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) ([]statusSpanRow, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT seq, type_id, status_id, status_category, entered_at, exited_at, entered_revision, synthetic
-		FROM metric_work_item_status_spans
-		WHERE (tenant_id, project_id, record_id) = ($1, $2, $3)
-		ORDER BY seq ASC`, tenantID, projectID, recordID)
-	if err != nil {
-		return nil, err
-	}
-	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (statusSpanRow, error) {
-		var span statusSpanRow
-		var exited sql.NullTime
-		if err := row.Scan(&span.Seq, &span.TypeID, &span.StatusID, &span.StatusCategory,
-			&span.EnteredAt, &exited, &span.EnteredRevision, &span.Synthetic); err != nil {
-			return statusSpanRow{}, err
-		}
-		if exited.Valid {
-			t := exited.Time.UTC()
-			span.ExitedAt = &t
-		}
-		span.EnteredAt = span.EnteredAt.UTC()
-		return span, nil
-	})
+	return closed
 }
 
 func replaceStatusSpansTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, spans []statusSpanRow) error {

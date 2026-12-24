@@ -67,22 +67,6 @@ func AuthorizationHTTPEntries() []routeauth.HTTPEntry {
 	return entries
 }
 
-func (svc service) flowMetricsBinding() authorizationHTTPBinding {
-	metricsHandler := metricsapi.NewHandler(
-		svc.metrics,
-		metricsapi.WithErrorCodeObserver(captureAccessLogErrorCode),
-		metricsapi.WithFailureLogger(logRequestFailure),
-	)
-	route := metricsHandler.QueryFlowMetricsRoute()
-	return authorizationHTTPBinding{
-		owner: conf.RoleInsights,
-		entry: route.Entry,
-		handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, authenticated authenticatedHTTPRequest, subject authz.Subject) error {
-			return route.Handler(ctx, metricsquery.MemberCaller(subject), authenticated.requestID)
-		}),
-	}
-}
-
 func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	raw := func(binding routeauth.Binding, credentials authz.CredentialSet, handler kratoshttp.HandlerFunc) authorizationHTTPBinding {
 		return authorizationHTTPBinding{
@@ -487,6 +471,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		viewsMember(routeauth.HTTP(insightspb.OperationBusinessChartsAPIRestorePanoramaMetricChartFromRecycleBin), viewsWriteHandler.RestorePanoramaMetricChartFromRecycleBin),
 		mountMetrics(metricsHandler.QueryPanoramaMetricChartRoute()),
 		mountMetrics(metricsHandler.DrilldownPanoramaMetricChartRoute()),
+		mountMetrics(metricsHandler.QueryFlowMetricsRoute()),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIListSpaces), definitionHandler.Spaces),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPICreateSpace), definitionHandler.CreateSpace),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIListSpaceRecycleBin), definitionHandler.SpaceRecycleBin),
