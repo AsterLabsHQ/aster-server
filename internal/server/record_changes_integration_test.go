@@ -69,6 +69,13 @@ func TestRecordChangesOnPostgres(t *testing.T) {
 		return page
 	}
 
+	unpublished, err := world.Definition.CreateProject(ctx, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "未发布", SpaceID: space.ID})
+	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE projects SET current_config_revision=NULL WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, unpublished.ID)
+	must(t, err)
+	_, err = world.WorkItemQuery.RecordChanges(ctx, viewFixtureWorkItemCaller(t, admin), unpublished.ID, workitemquery.RecordChangeInput{})
+	requireDomainError(t, err, http.StatusConflict, "project_unpublished")
+
 	start := want("no cursor", editor, "", "").Cursor
 	bug := create("bug", "a")
 	second := create("bug", "b")

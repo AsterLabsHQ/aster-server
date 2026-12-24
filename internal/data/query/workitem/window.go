@@ -7,6 +7,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
 
@@ -235,7 +236,8 @@ func (plan projectRecordQuery) groupKey(ctx context.Context, by workitemquery.Re
 }
 
 // nameStatusGroups reads the statuses from the latest workflow version that has
-// an item in them, because the published workflow can lack a status.
+// an item in them, because the published workflow can lack a status. Workflows
+// of items that the caller cannot see must not give a name.
 func (plan projectRecordQuery) nameStatusGroups(ctx context.Context, groups []workitemquery.RecordGroup) error {
 	byStatus := make(map[string]*workitemquery.RecordGroup, len(groups))
 	ids := make([]string, 0, len(groups))
@@ -245,14 +247,20 @@ func (plan projectRecordQuery) nameStatusGroups(ctx context.Context, groups []wo
 			ids = append(ids, *group.Key)
 		}
 	}
+	if len(ids) == 0 {
+		return nil
+	}
+	visible := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)
 	rows, err := plan.access.tx.QueryContext(ctx, `SELECT DISTINCT ON (used.status) used.status, definition->>'name', definition->>'category'
 		FROM (SELECT DISTINCT r.status, r.type_id, r.flow_key, r.flow_config_revision FROM records r
-			WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.status = ANY($3::text[])) used
+			WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.status = ANY($3::text[])
+				AND (cardinality($6::text[]) = 0 OR r.type_id = ANY($6::text[])) AND `+visible+`) used
 		JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
 			= ($1, $2, used.flow_config_revision, used.type_id, used.flow_key)
 		CROSS JOIN LATERAL jsonb_array_elements(flow.snapshot->'statuses') AS definition
 		WHERE definition->>'id' = used.status
-		ORDER BY used.status, used.flow_config_revision DESC, used.type_id, used.flow_key`, plan.access.tenantID(), plan.access.projectID, ids)
+		ORDER BY used.status, used.flow_config_revision DESC, used.type_id, used.flow_key`,
+		plan.access.tenantID(), plan.access.projectID, ids, plan.access.memberID(), plan.access.admin, sliceOrEmpty(plan.typeIDs))
 	if err != nil {
 		return err
 	}
