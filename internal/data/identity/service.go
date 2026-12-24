@@ -24,6 +24,7 @@ type Service struct {
 	tx                      *platformdb.TxManager
 	deactivateProjectMember ProjectMemberDeactivation
 	secrets                 *Secrets
+	oidc                    *OIDCClient
 }
 
 func NewService(tx *platformdb.TxManager, options ...Option) *Service {

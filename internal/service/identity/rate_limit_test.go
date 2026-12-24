@@ -203,15 +203,16 @@ func TestPublicAuthRateLimitingByIPAndLogin(t *testing.T) {
 	}
 }
 
-func (*stubRateLimitIdentityService) TenantName(_ context.Context, tenantID string) (string, error) {
-	return "Organization of " + tenantID, nil
+func (*stubRateLimitIdentityService) SignInMethods(_ context.Context, tenantID string) (identitybiz.SignInMethods, error) {
+	return identitybiz.SignInMethods{Password: true, TenantName: "Organization of " + tenantID,
+		Connections: []identitybiz.SignInConnection{{ID: "one", Name: "Company"}}}, nil
 }
 
 func TestSignInMethodsNameTheOrganization(t *testing.T) {
 	server := newRateLimitTestServer(&stubRateLimitIdentityService{}, RateLimitConfig{})
 	response := httptest.NewRecorder()
 	server.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/open/v1/auth/methods", nil))
-	if want := `{"password":true,"tenantName":"Organization of tenant"}`; response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != want {
+	if want := `{"password":true,"tenantName":"Organization of tenant","connections":[{"id":"one","name":"Company"}]}`; response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != want {
 		t.Fatalf("sign-in methods returned HTTP %d %s, want %s", response.Code, response.Body, want)
 	}
 }

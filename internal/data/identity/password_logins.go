@@ -258,7 +258,11 @@ func (s *Service) AccountPasswordLogin(ctx context.Context, memberTenantID strin
 			return err
 		}
 		credential, err := issueMemberSession(ctx, tx, memberTenantID, memberID, proof.id, "password",
-			&memberSessionOrigin{digestAccountSession(account.Token), account.AuthenticatedAt, account.ExpiresAt})
+			&memberSessionOrigin{digest: digestAccountSession(account.Token), authenticatedAt: account.AuthenticatedAt, expiresAt: account.ExpiresAt})
+		if errs.HasCode(err, codePasswordSignInDisabled) {
+			// The account center stays open to a person whose organization uses another service.
+			return nil
+		}
 		if err != nil {
 			return err
 		}
