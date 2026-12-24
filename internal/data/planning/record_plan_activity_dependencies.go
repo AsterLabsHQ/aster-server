@@ -96,7 +96,7 @@ func (s *Service) UpdateRecordPlanActivityDependencies(ctx context.Context, acto
 		if err := requireTaskDependencyUpdate(ctx, access, root); err != nil {
 			return err
 		}
-		if err := requirePinnedRecordPlanLivePublication(ctx, access, root); err != nil {
+		if err := requireRecordSchedulePublication(ctx, access, root); err != nil {
 			return err
 		}
 		if err := access.requirePlanActivityEndpoints(ctx, rootID, patch.validate); err != nil {
@@ -109,6 +109,9 @@ func (s *Service) UpdateRecordPlanActivityDependencies(ctx context.Context, acto
 				return err
 			}
 			if err := requireTaskDependencyUpdate(ctx, access, target); err != nil {
+				return err
+			}
+			if err := requireRecordSchedulePublication(ctx, access, target); err != nil {
 				return err
 			}
 		}
