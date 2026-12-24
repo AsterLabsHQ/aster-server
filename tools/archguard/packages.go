@@ -167,7 +167,7 @@ var dataPeers = map[string][]string{
 	"query/schedule": {"planning", "query/views"},
 	"query/workitem": {"query/views"},
 	"review":         {"authzsql", "db", "tx/review"},
-	"search":         {"authzsql", "db", "tx/search"},
+	"search":         {"authzsql", "db", "searchtext", "tx/search"},
 	"tx/automation":  {"outbox", "tx/notification"},
 	"tx/views":       {"tx/definition"},
 	"views":          {"authzread", "authzsql", "db", "tx/views"},
@@ -373,7 +373,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 			policy.sql = SQLReadOnly
 		case "outbox":
 			policy.sql, policy.owner = SQLOwned, "eventkit"
-		case "assembly", "tx", "authzsql", "eventbus", "filtersql", "kafkaevents", "webhook", "importsession", "nodecomplete", "projectevents":
+		case "assembly", "tx", "authzsql", "eventbus", "filtersql", "searchtext", "kafkaevents", "webhook", "importsession", "nodecomplete", "projectevents":
 			policy.sql = SQLForbidden
 		case "agent", "automation", "crossspace", "definition", "identity", "importexport", "notification", "openplatform", "planning", "review", "search", "views", "workitem":
 			policy.sql, policy.owner = SQLOwned, name
@@ -560,7 +560,7 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 				if slices.Contains(dataPeers[from], to) {
 					return ""
 				}
-				if strings.HasPrefix(from, "query/") && (to == "db" || to == "authzread" || to == "authzsql" || to == "filtersql") {
+				if strings.HasPrefix(from, "query/") && (to == "db" || to == "authzread" || to == "authzsql" || to == "filtersql" || (from == "query/search" && to == "searchtext")) {
 					return ""
 				}
 			}

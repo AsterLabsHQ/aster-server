@@ -45,7 +45,10 @@ const (
 	sqlRecentSelectPrefix = `)
 	SELECT item.object_kind,item.object_id,item.project_id,item.space_id,item.owner_kind,item.owner_id,
 		item.title,item.type_id,item.status,item.status_category,item.archived,item.created_at,
-		GREATEST(item.updated_at, visible_field_time.changed_at),recent.accessed_at
+		GREATEST(item.updated_at, visible_field_time.changed_at),recent.accessed_at,COALESCE((
+			SELECT ` + sqlRecordDisplayCode + ` FROM records r
+			WHERE (r.tenant_id,r.project_id,r.id)=($1,item.project_id,CASE WHEN item.object_kind='work_item' THEN item.object_id::uuid END)
+		),'')
 	FROM recent_search_visible item LEFT JOIN LATERAL (
 		SELECT max(clock.changed_at) AS changed_at
 		FROM (SELECT $1::text AS tenant_id, item.project_id,
@@ -102,7 +105,7 @@ func scanRecentSearchItem(row platformdb.RowScanner) (searchquery.RecentSearchIt
 	item := searchquery.RecentSearchItem{}
 	if err := row.Scan(&item.Kind, &item.ID, &item.ProjectID, &item.SpaceID, &item.OwnerKind, &item.OwnerID,
 		&item.Title, &item.TypeID, &item.Status, &item.StatusCategory, &item.Archived,
-		&item.CreatedAt, &item.UpdatedAt, &item.AccessedAt); err != nil {
+		&item.CreatedAt, &item.UpdatedAt, &item.AccessedAt, &item.DisplayCode); err != nil {
 		return searchquery.RecentSearchItem{}, err
 	}
 	item.CreatedAt, item.UpdatedAt, item.AccessedAt = item.CreatedAt.UTC(), item.UpdatedAt.UTC(), item.AccessedAt.UTC()

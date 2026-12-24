@@ -129,6 +129,10 @@ func TestRenderSearchSnippetDirectAndPinyin(t *testing.T) {
 	if direct.Text != "前言 共用词 结尾" || !slices.Equal(direct.Highlights, []searchquery.SearchHighlight{{Start: 3, End: 6}}) {
 		t.Fatalf("unexpected direct snippet: %+v", direct)
 	}
+	original := renderSearchSnippet("见 ＳＴＯＲＹ-42 Payment API", "story-42 payment", true)
+	if original.Text != "见 ＳＴＯＲＹ-42 Payment API" || !slices.Equal(original.Highlights, []searchquery.SearchHighlight{{Start: 2, End: 18}}) {
+		t.Fatalf("unexpected original snippet: %+v", original)
+	}
 	phonetic := renderSearchSnippet("接口评审", "kou ping", false)
 	if phonetic.Text != "接口评审" || !slices.Equal(phonetic.Highlights, []searchquery.SearchHighlight{{Start: 1, End: 3}}) {
 		t.Fatalf("unexpected phonetic snippet: %+v", phonetic)

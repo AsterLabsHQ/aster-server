@@ -15,6 +15,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	searchquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/search"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
+	"github.com/AsterLabsHQ/aster-server/internal/data/searchtext"
 )
 
 const (
@@ -44,7 +45,7 @@ func normalizeGlobalSearchInput(input *searchquery.GlobalSearchInput, suggest bo
 	if !utf8.ValidString(input.Query) || strings.ContainsRune(input.Query, 0) || utf8.RuneCountInString(input.Query) > searchMaxQueryRunes {
 		return errs.Invalid("invalid_search_query", "搜索词最多 200 个字符")
 	}
-	input.Query = normalizeSearchText(input.Query)
+	input.Query = searchtext.Normalize(input.Query)
 	if utf8.RuneCountInString(input.Query) > searchMaxQueryRunes || (input.Query == "" && !suggest) {
 		return errs.Invalid("invalid_search_query", "请输入 1 至 200 个字符作为搜索词")
 	}
@@ -141,7 +142,7 @@ func decodeSearchPosition(raw, scope string) (searchPosition, error) {
 	}
 	body, err := base64.RawURLEncoding.DecodeString(raw)
 	if err != nil || json.Unmarshal(body, &position) != nil || position.Scope != scope ||
-		position.Score < 1 || position.Score > 5 || position.UpdatedAt.IsZero() ||
+		position.Score < 1 || position.Score > scoreFullRecordCode || position.UpdatedAt.IsZero() ||
 		!configIdentifier.MatchString(position.Kind) || !configIdentifier.MatchString(position.ID) ||
 		(position.ProjectID != "" && !configIdentifier.MatchString(position.ProjectID)) {
 		return searchPosition{}, invalidSearchCursor()

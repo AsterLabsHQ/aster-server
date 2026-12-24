@@ -1,19 +1,12 @@
 package search
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"strings"
-	"unicode"
-	"unicode/utf8"
-
-	"github.com/mozillazg/go-pinyin"
-	"github.com/yuin/goldmark"
-	"golang.org/x/net/html"
-	"golang.org/x/text/unicode/norm"
 
 	searchmodel "github.com/AsterLabsHQ/aster-server/internal/biz/search/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/searchtext"
 	searchtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/search"
 )
 
@@ -119,38 +112,11 @@ func upsertSearchDocuments(ctx context.Context, tx *sql.Tx, documents []searchDo
 }
 
 func searchDocumentContent(raw string, rich bool) (string, error) {
-	if rich {
-		var rendered bytes.Buffer
-		if err := goldmark.Convert([]byte(raw), &rendered); err != nil {
-			return "", err
-		}
-		var plain strings.Builder
-		tokens := html.NewTokenizer(&rendered)
-		for kind := tokens.Next(); kind != html.ErrorToken; kind = tokens.Next() {
-			switch kind {
-			case html.TextToken:
-				plain.Write(tokens.Text())
-			case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
-				tag, _ := tokens.TagName()
-				switch string(tag) {
-				case "hr", "br", "p", "li", "pre", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6":
-					plain.WriteByte(' ')
-				case "img":
-					for name, value, more := tokens.TagAttr(); name != nil; name, value, more = tokens.TagAttr() {
-						if string(name) == "alt" {
-							plain.Write(value)
-							break
-						}
-						if !more {
-							break
-						}
-					}
-				}
-			}
-		}
-		raw = plain.String()
+	readable, err := searchtext.Readable(raw, rich)
+	if err != nil {
+		return "", err
 	}
-	content := normalizeSearchText(raw)
+	content := searchtext.Normalize(readable)
 	count := 0
 	for index := range content {
 		if count == maxSearchDocumentRunes {
@@ -161,62 +127,7 @@ func searchDocumentContent(raw string, rich bool) (string, error) {
 	return content, nil
 }
 
-func normalizeSearchText(value string) string {
-	normalized := strings.ToLower(norm.NFKC.String(value))
-	return strings.Join(strings.FieldsFunc(normalized, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r)
-	}), " ")
-}
-
 func searchTitlePinyin(title string) (string, string) {
-	full, initials := searchTitlePhonetics(title, false)
-	return full.value, initials.value
-}
-
-type searchPhoneticText struct {
-	value     string
-	positions []int
-}
-
-func searchTitlePhonetics(title string, positions bool) (searchPhoneticText, searchPhoneticText) {
-	var full, initials searchPhoneticText
-	if !strings.ContainsFunc(title, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
-		return full, initials
-	}
-	var fullText, initialsText strings.Builder
-	args := pinyin.NewArgs()
-	inWord := false
-	sourceIndex := 0
-	for _, r := range title {
-		if chars := pinyin.SinglePinyin(r, args); len(chars) != 0 && chars[0] != "" {
-			syllable := chars[0]
-			fullText.WriteString(syllable)
-			first, _ := utf8.DecodeRuneInString(syllable)
-			initialsText.WriteRune(first)
-			if positions {
-				for range syllable {
-					full.positions = append(full.positions, sourceIndex)
-				}
-				initials.positions = append(initials.positions, sourceIndex)
-			}
-			inWord = false
-		} else if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			fullText.WriteRune(r)
-			if positions {
-				full.positions = append(full.positions, sourceIndex)
-			}
-			if !inWord {
-				initialsText.WriteRune(r)
-				if positions {
-					initials.positions = append(initials.positions, sourceIndex)
-				}
-			}
-			inWord = true
-		} else {
-			inWord = false
-		}
-		sourceIndex++
-	}
-	full.value, initials.value = fullText.String(), initialsText.String()
-	return full, initials
+	full, initials := searchtext.Phonetics(title)
+	return full.Value, initials.Value
 }

@@ -68,6 +68,7 @@ type SearchItem struct {
 	OwnerID        string        `json:"ownerId,omitempty"`
 	APIPath        string        `json:"apiPath"`
 	Title          string        `json:"title"`
+	DisplayCode    string        `json:"displayCode,omitempty"`
 	TypeID         string        `json:"typeId,omitempty"`
 	Status         string        `json:"status,omitempty"`
 	StatusCategory string        `json:"statusCategory,omitempty"`
