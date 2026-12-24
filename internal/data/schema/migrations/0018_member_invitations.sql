@@ -57,3 +57,8 @@ CREATE TABLE invitation_role_receipts (
 ALTER TABLE identity_messages
     DROP CONSTRAINT identity_messages_template_check,
     ADD CONSTRAINT identity_messages_template_check CHECK (template IN ('verification_code', 'invitation'));
+
+-- The daily limit of invitation mails counts these events.
+CREATE INDEX identity_audit_events_invitation_mails
+    ON identity_audit_events (tenant_id, occurred_at)
+    WHERE action IN ('invitation_created', 'invitation_resent');
