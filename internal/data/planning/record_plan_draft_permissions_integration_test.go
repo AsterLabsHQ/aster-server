@@ -2,6 +2,7 @@ package planning_test
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,7 +26,14 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "草稿权限")
 	must(t, err)
 	config := projectfixture.NodeFlowDefinition()
-	config.Types = append(config.Types, configmodel.ProjectWorkItemType{ID: "task", Key: "task", Name: "任务", IsTask: true})
+	config.Types = append(config.Types, configmodel.ProjectWorkItemType{ID: "task", Key: "task", Name: "任务", IsTask: true},
+		configmodel.ProjectWorkItemType{ID: "staged-task", Key: "staged-task", Name: "分阶段任务", IsTask: true,
+			RoleIDs: []string{"developer"}, WorkflowIDs: []string{"staged-flow"}, DefaultWorkflowID: "staged-flow"})
+	config.Workflows = append(config.Workflows, configmodel.ProjectWorkflow{ID: "staged-flow", Key: "staged-flow", Name: "分阶段流程",
+		InitialStatusID: "draft", Statuses: slices.Clone(config.Workflows[0].Statuses), NodeFlow: &configmodel.ProjectNodeFlow{
+			StartNodeID: "work", InProgressStatusID: "building", CompletedStatusID: "released",
+			Nodes: []configmodel.ProjectWorkflowNode{{ID: "work", Name: "实施", Completion: "any", RoleIDs: []string{"developer"}}},
+		}})
 	flow := config.Workflows[0].NodeFlow
 	flow.PlanDraftPermissions = &configmodel.ProjectPlanDraftPermissions{EditRoleIDs: []string{"developer"}, PublishRoleIDs: []string{"lead"}}
 	release := publishPlanTemplate(t, repo, admin, space.ID, config)
@@ -76,7 +84,27 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	_, err = repo.Planning.ApplyRecordPlanSchedule(ctx, planningActor(editor), project.ID, parent.ID, planningbiz.ApplyRecordPlanScheduleInput{
 		RecordPlanScheduleInput: duration, PreviewHash: strings.Repeat("0", 64)})
-	requireDomainError(t, err, http.StatusConflict, "stale_record_plan_schedule_preview")
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+	// A task with its own workflow nodes still belongs to the plan above it.
+	staged, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "staged-task", OwnerID: root.ID, Title: "分阶段任务",
+		RoleAssignments: map[string][]string{"developer": {editor.MemberID}}}, "")
+	must(t, err)
+	nodeRow := "node:" + staged.ID + ":work"
+	for _, reader := range []testworld.Actor{editor, publisher} {
+		plan, err := repo.Planning.RecordPlan(ctx, planningActor(reader), project.ID, staged.ID)
+		must(t, err)
+		movable := slices.ContainsFunc(plan.Rows, func(row planningbiz.RecordPlanRow) bool { return row.ID == nodeRow && row.ScheduleRevision != "" })
+		if movable != (reader == publisher) {
+			t.Fatalf("%s may move the node of the task: %t", reader.MemberID, movable)
+		}
+	}
+	stagedDuration := planningbiz.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{RowID: nodeRow,
+		PlannedDuration: &planningbiz.RecordPlanPlannedDuration{Workdays: &workdays}}}
+	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(editor), project.ID, staged.ID, stagedDuration)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+	_, err = repo.Planning.ApplyRecordPlanSchedule(ctx, planningActor(editor), project.ID, staged.ID, planningbiz.ApplyRecordPlanScheduleInput{
+		RecordPlanScheduleInput: stagedDuration, PreviewHash: strings.Repeat("0", 64)})
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
 	title := "普通详情改名"
 	child, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, child.ID, workitemtx.UpdateRecordTxInput{Revision: child.Revision, Title: &title})
 	must(t, err)
