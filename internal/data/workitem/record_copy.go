@@ -330,9 +330,8 @@ func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, p
 			}
 		}
 		result = workitembiz.CopyWorkItemResult{
-			Record:          projected,
-			Revision:        projected.WorkItemRevision,
-			DroppedFieldIDs: droppedIDs,
+			WorkItemSnapshot: workitembiz.WorkItemSnapshot{Record: projected, Revision: projected.WorkItemRevision},
+			DroppedFieldIDs:  droppedIDs,
 		}
 		return nil
 	})
@@ -493,15 +492,14 @@ func (s *Service) replayCopyRecord(ctx context.Context, access recordAccess, sco
 		return nil, err
 	}
 	return &workitembiz.CopyWorkItemResult{
-		Record:          record,
-		Revision:        record.WorkItemRevision,
-		DroppedFieldIDs: droppedIDs,
+		WorkItemSnapshot: workitembiz.WorkItemSnapshot{Record: record, Revision: record.WorkItemRevision},
+		DroppedFieldIDs:  droppedIDs,
 	}, nil
 }
 
 func (access recordAccess) projectCopyReplayDroppedFields(ctx context.Context, refs []copyRecordDroppedRef) ([]string, error) {
 	if len(refs) == 0 {
-		return nil, nil
+		return []string{}, nil
 	}
 	if access.admin {
 		return uniqueDroppedFieldIDs(refs), nil
@@ -510,7 +508,7 @@ func (access recordAccess) projectCopyReplayDroppedFields(ctx context.Context, r
 	for _, ref := range refs {
 		byRecord[ref.RecordID] = append(byRecord[ref.RecordID], ref.FieldID)
 	}
-	var visible []string
+	visible := []string{}
 	for _, recID := range slices.Sorted(maps.Keys(byRecord)) {
 		if err := access.checkRecordVisibility(ctx, recID, authzsql.NotDeleted); err != nil {
 			if errs.HasCode(err, "record_not_found") {
@@ -681,9 +679,6 @@ func effectiveCopyBusinessLineRouting(kind configmodel.ProjectWorkItemType, sour
 }
 
 func uniqueDroppedFieldIDs(refs []copyRecordDroppedRef) []string {
-	if len(refs) == 0 {
-		return nil
-	}
 	ids := make([]string, len(refs))
 	for i, ref := range refs {
 		ids[i] = ref.FieldID

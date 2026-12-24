@@ -77,12 +77,11 @@ type CopyWorkItemInput struct {
 	IncludeSubtasks bool    `json:"includeSubtasks,omitempty"`
 }
 
-// CopyWorkItemResult returns the created work item, its scoped revision, and
-// any caller-readable field IDs whose source values could not be carried over.
+// CopyWorkItemResult is the new work item and the fields, readable by the
+// caller, whose values could not be copied completely.
 type CopyWorkItemResult struct {
-	Record
-	Revision        WorkItemRevision `json:"revision"`
-	DroppedFieldIDs []string         `json:"droppedFieldIds,omitempty"`
+	WorkItemSnapshot `json:"item"`
+	DroppedFieldIDs  []string `json:"droppedFieldIds"`
 }
 
 // UpdateWorkItemInput is the public work-item update command guarded by the

@@ -739,6 +739,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	bindings = append(bindings,
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessWorkflowAPISetRecordNodeAssignees), workItemHandler.SetRecordNodeAssignees),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPICopyRecord), workItemHandler.CopyWorkItem),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIArchiveRecord), workItemHandler.ArchiveRecord),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIRestoreRecord), workItemHandler.RestoreArchivedRecord),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListRecordHistory), workItemHandler.RecordHistory),

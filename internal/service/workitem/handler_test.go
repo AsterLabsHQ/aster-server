@@ -789,10 +789,8 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		hash := strings.Repeat("d", 64)
 		wStub := &stubService{
 			record: workitembiz.Record{ID: recID, Title: "Item", WorkItemRevision: rev},
-			copyResult: workitembiz.CopyWorkItemResult{
-				Record:   workitembiz.Record{ID: recID, Title: "Copied Item", WorkItemRevision: rev},
-				Revision: rev,
-			},
+			copyResult: workitembiz.CopyWorkItemResult{DroppedFieldIDs: []string{},
+				WorkItemSnapshot: workitembiz.WorkItemSnapshot{Record: workitembiz.Record{ID: recID, Title: "Copied Item"}, Revision: rev}},
 		}
 		wSrv := kratoshttp.NewServer()
 		h := NewHandler(wStub, testHooks())
@@ -886,8 +884,8 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		wSrv.ServeHTTP(rec, req)
 		if rec.Code != http.StatusCreated || wStub.lastProjectID != "p1" || wStub.lastRecordID != recID ||
 			wStub.lastCopyInput.Title != nil || wStub.lastCopyInput.IncludeSubtasks ||
-			!strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) ||
-			strings.Contains(rec.Body.String(), `"droppedFieldIds"`) {
+			!strings.HasPrefix(rec.Body.String(), `{"item":{"id":"`+recID) || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) ||
+			!strings.Contains(rec.Body.String(), `"droppedFieldIds":[]`) {
 			t.Fatalf("copy default got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastCopyInput)
 		}
 
