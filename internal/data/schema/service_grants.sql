@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"316b69fe56a179c05b10c0f4d6386c8cf7d789a9a228e3a3a43b959a214e7a08","aster_insights_runtime":"08a46ad6f19d726b2513bf40d2d285173e38027fec39c7cf4bb7236b95f02ea9","aster_planning_runtime":"c21126a33fe6155dc94e2370ece444b78f93243966c5acf01ecaa63f55100849","aster_project_runtime":"c39934719ab3a8d24b57d4c6d72efac6b9fa47c1d3650368b3f9c75d34a27372","aster_workitem_runtime":"d96d38db5d63a13f7785bf87eaf32025ef4277f5fe23d078b2703dbe257a7430"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"316b69fe56a179c05b10c0f4d6386c8cf7d789a9a228e3a3a43b959a214e7a08","aster_insights_runtime":"08a46ad6f19d726b2513bf40d2d285173e38027fec39c7cf4bb7236b95f02ea9","aster_planning_runtime":"c21126a33fe6155dc94e2370ece444b78f93243966c5acf01ecaa63f55100849","aster_project_runtime":"c39934719ab3a8d24b57d4c6d72efac6b9fa47c1d3650368b3f9c75d34a27372","aster_workitem_runtime":"2ea205e594d6205ff1ef20a25735d15145f0e32f7ee7913ad1037a5fe2583973"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -589,13 +589,17 @@ FROM (VALUES
     ('aster_project_runtime', 'work_time_entries', 'planning', 's', '', NULL),
     ('aster_workitem_runtime', 'active_projects', '', 's', '', NULL),
     ('aster_workitem_runtime', 'active_spaces', '', 's', '', NULL),
-    ('aster_workitem_runtime', 'agent_attempts', 'agent', 'su', 'C6', NULL),
-    ('aster_workitem_runtime', 'agent_configs', 'agent', 's', '', NULL),
-    ('aster_workitem_runtime', 'agent_limits', 'agent', 'sl', 'B2-L1', 'runtime_lock'),
+    ('aster_workitem_runtime', 'agent_attempts', 'agent', 'siul', 'C6 B2-L1', NULL),
+    ('aster_workitem_runtime', 'agent_audits', 'agent', 'i', 'C6', NULL),
+    ('aster_workitem_runtime', 'agent_configs', 'agent', 'si', 'C6', NULL),
+    ('aster_workitem_runtime', 'agent_limits', 'agent', 'siul', 'C6 B2-L1', NULL),
+    ('aster_workitem_runtime', 'agent_questions', 'agent', 'siu', 'C6', NULL),
+    ('aster_workitem_runtime', 'agent_receipts', 'agent', 'si', 'C6', NULL),
     ('aster_workitem_runtime', 'agent_run_activities', 'agent', 'si', 'C6', NULL),
     ('aster_workitem_runtime', 'agent_runs', 'agent', 'siul', 'C6 B2-L1', NULL),
-    ('aster_workitem_runtime', 'agent_runtimes', 'agent', 'sl', 'B2-L1', 'runtime_lock'),
-    ('aster_workitem_runtime', 'agents', 'agent', 'sl', 'B2-L1', 'runtime_lock'),
+    ('aster_workitem_runtime', 'agent_runtimes', 'agent', 'siul', 'C6 B2-L1', NULL),
+    ('aster_workitem_runtime', 'agent_usage', 'agent', 'si', 'C6', NULL),
+    ('aster_workitem_runtime', 'agents', 'agent', 'siul', 'C6 B2-L1', NULL),
     ('aster_workitem_runtime', 'application_access_tokens', 'openplatform', 's', '', NULL),
     ('aster_workitem_runtime', 'application_installations', 'openplatform', 'sl', 'B2-L1', 'runtime_lock'),
     ('aster_workitem_runtime', 'application_project_grants', 'openplatform', 'sl', 'B2-L1', 'runtime_lock'),
@@ -608,7 +612,7 @@ FROM (VALUES
     ('aster_workitem_runtime', 'automation_record_node_dates', 'automation', 'sid', 'C5', NULL),
     ('aster_workitem_runtime', 'automation_rule_revisions', 'automation', 's', '', NULL),
     ('aster_workitem_runtime', 'automation_runs', 'automation', 's', '', NULL),
-    ('aster_workitem_runtime', 'background_job_leases', 'per_service_infra', 'sd', '', NULL),
+    ('aster_workitem_runtime', 'background_job_leases', 'per_service_infra', 'siudl', '', NULL),
     ('aster_workitem_runtime', 'capture_cross_space_event_authorizations(text, text, text, text)', '', 'x', '', NULL),
     ('aster_workitem_runtime', 'cross_project_node_start_jobs', 'planning', 'sid', 'C3/D5', NULL),
     ('aster_workitem_runtime', 'cross_project_plan_date_rules', 'planning', 'siud', 'C3', NULL),

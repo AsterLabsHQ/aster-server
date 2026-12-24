@@ -72,6 +72,19 @@ func (s *workCalendarHTTPStore) PreviewTenantWorkCalendar(_ context.Context, _ a
 	return planningbiz.WorkCalendarPreview{Days: []planningbiz.WorkCalendarDay{}}, nil
 }
 
+func (s *workCalendarHTTPStore) MemberWorkTime(_ context.Context, _ authz.Subject, memberID string) (planningbiz.MemberWorkTime, error) {
+	return planningbiz.MemberWorkTime{MemberID: memberID, Absences: []planningbiz.MemberWorkTimeAbsence{}}, nil
+}
+
+func (s *workCalendarHTTPStore) ReplaceMemberWorkTime(_ context.Context, _ authz.Subject, memberID string, input planningbiz.ReplaceMemberWorkTimeInput) (planningbiz.MemberWorkTime, error) {
+	return planningbiz.MemberWorkTime{
+		MemberID:     memberID,
+		DailyMinutes: input.DailyMinutes,
+		Absences:     input.Absences,
+		Revision:     input.ExpectedRevision + 1,
+	}, nil
+}
+
 func TestWorkCalendarStandardMinutesTransport(t *testing.T) {
 	repo := &workCalendarHTTPStore{current: planningbiz.TenantWorkCalendar{StandardDailyMinutes: 480, WorkingWeekdays: []int{1}, Rules: []planningbiz.WorkCalendarRule{}}}
 	server := testServer(t, repo)

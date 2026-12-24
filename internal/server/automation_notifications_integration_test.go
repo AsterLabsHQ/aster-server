@@ -62,7 +62,7 @@ func TestAutomationNotificationOnPostgres(t *testing.T) {
 
 	inbox := func(actor testworld.Actor) notificationfixture.MemberNotificationPage {
 		t.Helper()
-		page, err := notifications.MemberNotifications(ctx, identityTestSubject(t, actor), notificationfixture.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, identityTestSubject(t, actor), notificationfixture.MemberNotificationQuery{Kind: "automation_work_item"})
 		must(t, err)
 		return page
 	}
@@ -298,7 +298,7 @@ func TestDeadlineAutomationNotificationOnPostgres(t *testing.T) {
 	}
 	advanced, err = world.Automation.RunNextDeadlineAutomation(ctx, when)
 	must(t, err)
-	page, err := notifications.MemberNotifications(ctx, identityTestSubject(t, recipient), notificationfixture.MemberNotificationQuery{})
+	page, err := notifications.MemberNotifications(ctx, identityTestSubject(t, recipient), notificationfixture.MemberNotificationQuery{Kind: "automation_work_item"})
 	must(t, err)
 	if !advanced || len(page.Items) != 1 || page.Items[0].RecordID != record.ID || page.UnreadCount != 1 {
 		t.Fatalf("scheduled rule did not produce exactly one recipient notification: %+v", page)

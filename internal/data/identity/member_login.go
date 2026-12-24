@@ -183,7 +183,7 @@ func (s *Service) RedeemSignInTicket(ctx context.Context, tenantID, state, ticke
 			return err
 		}
 		result, err = issueMemberSession(ctx, tx, tenantID, memberID, userID, account.Method,
-			&memberSessionOrigin{accountDigest, account.AuthenticatedAt, account.ExpiresAt})
+			&memberSessionOrigin{digest: accountDigest, authenticatedAt: account.AuthenticatedAt, expiresAt: account.ExpiresAt})
 		return err
 	})
 	return result, err
@@ -212,6 +212,13 @@ func (s *Service) CleanupExpiredMemberSessions(ctx context.Context) (int64, erro
 	if err != nil {
 		return 0, err
 	}
+	connections, err := db.ExecContext(ctx, `WITH expired AS (
+		SELECT state_digest FROM connection_sign_ins WHERE expires_at<=statement_timestamp()
+		ORDER BY expires_at,state_digest LIMIT 500 FOR UPDATE SKIP LOCKED
+	) DELETE FROM connection_sign_ins USING expired WHERE connection_sign_ins.state_digest=expired.state_digest`)
+	if err != nil {
+		return 0, err
+	}
 	accounts, err := db.ExecContext(ctx, `WITH expired AS (
 		SELECT a.digest FROM account_sessions a WHERE a.expires_at<=statement_timestamp()
 		AND NOT EXISTS (SELECT 1 FROM member_sessions m WHERE m.account_session_digest=a.digest)
@@ -229,6 +236,10 @@ func (s *Service) CleanupExpiredMemberSessions(ctx context.Context) (int64, erro
 	if err != nil {
 		return 0, err
 	}
+	connectionCount, err := connections.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
 	acctCount, err := accounts.RowsAffected()
-	return n + txCount + acctCount, err
+	return n + txCount + connectionCount + acctCount, err
 }

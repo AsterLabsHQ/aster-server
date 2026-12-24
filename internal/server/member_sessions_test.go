@@ -66,6 +66,27 @@ func (s *memberSessionTestStore) RenewMemberSession(_ context.Context, tenant, t
 	return s.info, nil
 }
 
+func (s *memberSessionTestStore) ActiveMemberSessions(_ context.Context, actor authz.Subject, token string) ([]identitybiz.ActiveMemberSession, error) {
+	if token != testMemberToken || actor.MemberID() != s.info.MemberID {
+		return nil, errors.New("the list needs the token of the current session")
+	}
+	return []identitybiz.ActiveMemberSession{{ID: "here", Current: true}}, nil
+}
+
+func (s *memberSessionTestStore) EndMemberSession(_ context.Context, _ authz.Subject, token, sessionID string) error {
+	if token != testMemberToken || sessionID != "other" {
+		return errors.New("unexpected session to end")
+	}
+	return nil
+}
+
+func (s *memberSessionTestStore) EndOtherMemberSessions(_ context.Context, _ authz.Subject, token string) error {
+	if token != testMemberToken {
+		return errors.New("unexpected current session")
+	}
+	return nil
+}
+
 func (s *memberSessionTestStore) CreateSpace(_ context.Context, actor definitionbiz.Actor, name string, _ ...string) (definitionbiz.Space, error) {
 	s.created = actor
 	return definitionbiz.Space{ID: "result", Name: name}, nil
@@ -113,6 +134,10 @@ func TestMemberLoginBindsBrowserTenantAndMutation(t *testing.T) {
 		{http.MethodPost, "/open/v1/spaces", `{"name":"My space"}`, "", "", 403},
 		{http.MethodPost, "/open/v1/spaces", `{"name":"My space"}`, info.CSRFToken, "Bearer invalid", 401},
 		{http.MethodPost, "/open/v1/spaces", `{"name":"My space"}`, info.CSRFToken, "", 201},
+		{http.MethodGet, "/open/v1/me/sessions", "", "", "", 200},
+		{http.MethodDelete, "/open/v1/me/sessions/other", "", "", "", 403},
+		{http.MethodDelete, "/open/v1/me/sessions/other", "", info.CSRFToken, "", 204},
+		{http.MethodPost, "/open/v1/me/sessions:end-others", "", info.CSRFToken, "", 204},
 		{http.MethodDelete, "/open/v1/auth/session", "", "wrong", "", 403},
 		{http.MethodDelete, "/open/v1/auth/session", "", info.CSRFToken, "", 204},
 		{http.MethodGet, "/open/v1/auth/session", "", "", "", 401},

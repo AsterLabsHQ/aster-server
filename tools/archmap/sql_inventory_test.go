@@ -126,7 +126,7 @@ func TestSharedInventoryIncludesIncrementsButNotServiceTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline)+"\nCREATE TABLE runtime_active_grants(id int);\nCREATE TABLE record_exports(id int);\nCREATE TABLE record_batches(id int);")
+	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline)+"\nCREATE TABLE runtime_active_grants(id int);\nCREATE TABLE record_exports(id int);\nCREATE TABLE record_batches(id int);\nCREATE TABLE member_notification_preferences(id int);\nCREATE TABLE member_personal_notifications(id int);\nCREATE TABLE connection_sign_ins(id int);\nCREATE TABLE external_identities(id int);\nCREATE TABLE identity_audit_events(id int);\nCREATE TABLE identity_connections(id int);\nCREATE TABLE tenant_sign_in_policies(id int);")
 	writeMigrationFixture(t, root, InfraTemplateSQL, infraTemplateFixture(t))
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_unrelated.sql", "CREATE TABLE unrelated(id int);")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0002_domain.sql", "CREATE TABLE unrelated_domain(id int);")

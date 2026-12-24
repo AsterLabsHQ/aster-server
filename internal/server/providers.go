@@ -38,7 +38,7 @@ var ProjectSet = wire.NewSet(backendSet, wire.Struct(new(Config),
 ))
 var WorkItemSet = wire.NewSet(backendSet, wire.Struct(new(Config),
 	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",
-	"WorkItem", "WorkItemQuery", "ImportExport", "Exports", "Review", "CrossSpace",
+	"WorkItem", "WorkItemQuery", "ImportExport", "Exports", "Review", "CrossSpace", "Agents",
 ))
 var PlanningSet = wire.NewSet(backendSet, wire.Struct(new(Config),
 	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",

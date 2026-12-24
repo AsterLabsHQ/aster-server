@@ -11,6 +11,8 @@ func AgentWriter() notificationtx.Writer {
 
 func withEventNotifications(w notificationtx.Writer) notificationtx.Writer {
 	w.AppendFollowerNotifications = AppendFollowerNotificationsTx
+	w.AppendWorkItemAssigned = AppendWorkItemAssignedNotificationsTx
+	w.AppendWorkItemNodeAssigned = AppendWorkItemNodeAssignedNotificationsTx
 	w.AppendCommentMention = AppendCommentMentionNotificationsTx
 	w.AppendReviewIssue = AppendReviewIssueNotificationsTx
 	w.AppendRecordImport = AppendRecordImportNotificationTx

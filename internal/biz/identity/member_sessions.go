@@ -16,6 +16,15 @@ type MemberSession struct {
 	AuthenticatedAt time.Time `json:"-"`
 }
 
+// ActiveMemberSession is one place where a member is signed in to an organization.
+type ActiveMemberSession struct {
+	ID         string    `json:"id"`
+	Method     string    `json:"method"`
+	SignedInAt time.Time `json:"signedInAt"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+	Current    bool      `json:"current"`
+}
+
 type MemberSessionCredential struct {
 	MemberSession
 	Token string `json:"-"`

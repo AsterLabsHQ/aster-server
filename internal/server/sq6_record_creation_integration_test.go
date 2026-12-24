@@ -870,8 +870,13 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 
 		story, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "story", Title: "普通源"}, "")
 		must(t, err)
-		_, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", Title: "正常子任务", OwnerID: story.ID}, "")
+		subtask, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "task", Title: "正常子任务", OwnerID: story.ID}, "")
 		must(t, err)
+		sibling, err := world.WorkItems.CopyWorkItem(ctx, workItemActorForAPITest(t, lin), project.ID, subtask.ID, workitemmodel.CopyWorkItemInput{}, "")
+		must(t, err)
+		if sibling.OwnerID != story.ID {
+			t.Fatalf("the copied subtask lost its parent: %+v", sibling.Record)
+		}
 		_, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "guarded_task", Title: "限权子任务", OwnerID: story.ID}, "")
 		must(t, err)
 		restricted, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "restricted_story", Title: "不可创建类型"}, "")

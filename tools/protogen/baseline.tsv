@@ -58,6 +58,8 @@ GET	/open/v1/me/recent-items	listRecentSearchItems	insights	true	false	6	[]	dea6
 POST	/open/v1/me/recent-items	recordRecentSearchItem	insights	true	false	6	[]	c621569d35ffb9fb5e5c0e4a1b44d96584d421c576ddd816db0ffa242b7b0136
 GET	/open/v1/me/notifications	listMemberNotifications	project	true	false	6	[]	7082a2bf032d659d3ce69b384441e6257f6673f55b392c42328c661541100c7d
 GET	/open/v1/me/notifications/unread-count	countUnreadMemberNotifications	project	true	false	6	[]	3af7d63eb4a5ce32edb9a7e8c13b2b30aa48b64b99e0f9994703de656d86b04a
+GET	/open/v1/me/notification-preferences	getMemberNotificationPreferences	project	true	false	6	[]	cbf80666cd4d8146a44b36987ad528a96589df7f0f4d8a73f29bf5b1b101d1f9
+PUT	/open/v1/me/notification-preferences	updateMemberNotificationPreferences	project	true	false	6	[]	e792aa4755eb84fb559aca173a1d681fc0a87e035df535751a40aa6b108e520c
 GET	/open/v1/me/followed-work-items	listFollowedWorkItems	workitem	true	false	6	[]	5e040776cd4714e456d381befe0980ff2825f736ba6e3f461637024705862a69
 POST	/open/v1/me/notifications/{notificationId}:read	markMemberNotificationRead	project	true	false	6	[]	3f0c13e3303b2f516989bfd43dc97e5be0406cbd6655c9838eaf99b0e2ae6708
 GET	/open/v1/me/notifications/{notificationId}/metric-digest	getMemberMetricDigest	project	true	false	6	[]	71f6f85fa43cd813f232810e33cc327bcd1dc3ca3b0c4b42aeecd9cda89eab8a
@@ -460,3 +462,5 @@ POST	/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attem
 POST	/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/finish	finishAgentAttempt	identity	false	false	512	[]	d10dc5bfbf5d51452c37bd5c391a7e8ba42d696718d00fcf9640b3b7465e813a
 POST	/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/stopped	stopAgentAttempt	identity	false	false	512	[]	0f86cb30dabc5d7ea8b43a28d7efdc01107eff858cb7d40232e5741f90e6d481
 GET	/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}	inspectAgentAttempt	identity	false	false	512	[]	d77403fdd48f9107f57445b38f3dd4f195dec09cca97f3e82cd5947bbcdd923e
+POST	/open/v1/mcp	callMemberTools	workitem	true	false	4	[]	59f6e3c9612baf10cdfcb78cb99e6eaee791935fc5f4f963f0b8ef5a7c2be1e4
+POST	/open/v1/agent-runtime/v1/mcp	callAgentRunTools	workitem	false	false	1024	[]	b57b38b7ac2ea006cf9d47d249cf89c6b21f45b9ead85661ffb71821588d2eef

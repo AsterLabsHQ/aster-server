@@ -12,6 +12,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 	"github.com/AsterLabsHQ/aster-server/internal/data/projectevents"
 	"github.com/AsterLabsHQ/aster-server/internal/data/review"
+	agenttx "github.com/AsterLabsHQ/aster-server/internal/data/tx/agent"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 )
@@ -22,8 +23,10 @@ var CrossSpaceSet = wire.NewSet(
 	wire.Bind(new(workflow.CrossSpace), new(*crossspace.Service)),
 )
 
-// Embedded pipelines do not accept notification action tokens.
-var recordSet = wire.NewSet(wire.Value(workitemtx.NotificationIntentReader{}), NewWorkItemRepo)
+// Embedded pipelines accept neither notification action tokens nor running agents.
+var recordSet = wire.NewSet(wire.Value(workitemtx.NotificationIntentReader{}), NoAgentRuns, NewWorkItemRepo)
+
+func NoAgentRuns() agenttx.RunGate { return nil }
 
 // PlanningSet needs only event production and review gate queries.
 var PlanningSet = wire.NewSet(recordSet, FullPlanningHooks, events.ProducerSet, review.GateReader)

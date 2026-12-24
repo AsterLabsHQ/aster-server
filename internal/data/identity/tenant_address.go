@@ -31,13 +31,6 @@ func (s *Service) TenantSlug(ctx context.Context, tenantID string) (string, erro
 	return readTenantSlug(ctx, s.tx.DB(), tenantID)
 }
 
-// TenantName returns the name that a sign-in page shows for an organization.
-func (s *Service) TenantName(ctx context.Context, tenantID string) (string, error) {
-	var name string
-	err := s.tx.DB().QueryRowContext(ctx, "SELECT name FROM tenants WHERE id=$1", tenantID).Scan(&name)
-	return name, err
-}
-
 func OrganizationOriginTx(ctx context.Context, tx *sql.Tx, addresses conf.TenantAddresses, tenantID string) (string, error) {
 	slug, err := readTenantSlug(ctx, tx, tenantID)
 	if err != nil {
