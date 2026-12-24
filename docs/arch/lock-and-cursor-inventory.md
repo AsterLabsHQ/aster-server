@@ -294,12 +294,12 @@
 | [internal/data/query/search/types.go:152](../../internal/data/query/search/types.go#L152) | `encodeSearchPosition` |
 | [internal/data/query/views/tree.go:122](../../internal/data/query/views/tree.go#L122) | `encodeRecordQueryCursor` |
 | [internal/data/query/views/tree.go:142](../../internal/data/query/views/tree.go#L142) | `decodeRecordQueryCursor` |
-| [internal/data/query/views/tree.go:673](../../internal/data/query/views/tree.go#L673) | `encodeCursor` |
+| [internal/data/query/views/tree.go:679](../../internal/data/query/views/tree.go#L679) | `encodeCursor` |
 | [internal/data/query/workitem/changes.go:39](../../internal/data/query/workitem/changes.go#L39) | `decodeRecordChangeCursor` |
-| [internal/data/query/workitem/cross_project.go:1016](../../internal/data/query/workitem/cross_project.go#L1016) | `encodeCrossProjectRecordCursor` |
-| [internal/data/query/workitem/cross_project.go:1024](../../internal/data/query/workitem/cross_project.go#L1024) | `decodeCrossProjectRecordCursor` |
-| [internal/data/query/workitem/query_sql.go:290](../../internal/data/query/workitem/query_sql.go#L290) | `encodeRecordQueryCursor` |
-| [internal/data/query/workitem/query_sql.go:309](../../internal/data/query/workitem/query_sql.go#L309) | `decodeRecordQueryCursor` |
+| [internal/data/query/workitem/cross_project.go:1017](../../internal/data/query/workitem/cross_project.go#L1017) | `encodeCrossProjectRecordCursor` |
+| [internal/data/query/workitem/cross_project.go:1025](../../internal/data/query/workitem/cross_project.go#L1025) | `decodeCrossProjectRecordCursor` |
+| [internal/data/query/workitem/query_sql.go:291](../../internal/data/query/workitem/query_sql.go#L291) | `encodeRecordQueryCursor` |
+| [internal/data/query/workitem/query_sql.go:310](../../internal/data/query/workitem/query_sql.go#L310) | `decodeRecordQueryCursor` |
 | [internal/data/review/issues.go:327](../../internal/data/review/issues.go#L327) | `decodeReviewIssueCursor` |
 | [internal/data/workitem/link_filter.go:142](../../internal/data/workitem/link_filter.go#L142) | `encodeRecordCandidateCursor` |
 | [internal/data/workitem/link_filter.go:151](../../internal/data/workitem/link_filter.go#L151) | `decodeRecordCandidateCursor` |

@@ -24106,13 +24106,13 @@ components:
           items:
             $ref: '#/components/schemas/PanoramaQueryFilter'
           minItems: 1
-          maxItems: 32
+          maxItems: 64
         any:
           type: array
           items:
             $ref: '#/components/schemas/PanoramaQueryFilter'
           minItems: 1
-          maxItems: 32
+          maxItems: 64
         fieldId:
           $ref: '#/components/schemas/Id'
           description: Panorama column ID with an operationsKind.
@@ -24137,7 +24137,7 @@ components:
           - boolean
           description: Omit for presence predicates. Dates use YYYY-MM-DD. Choice comparisons use the source option's
             displayed label.
-      description: One mapped-column predicate or one nonempty logical group. Maximum four levels and 32 nodes. Mapped
+      description: One mapped-column predicate or one nonempty logical group. Maximum four levels and 64 nodes. Mapped
         column filters combine with each source's saved filter.
       additionalProperties: false
       oneOf:
@@ -24266,13 +24266,13 @@ components:
           items:
             $ref: '#/components/schemas/RecordQueryFilter'
           minItems: 1
-          maxItems: 32
+          maxItems: 64
         any:
           type: array
           items:
             $ref: '#/components/schemas/RecordQueryFilter'
           minItems: 1
-          maxItems: 32
+          maxItems: 64
         fieldId:
           $ref: '#/components/schemas/Id'
         operator:
@@ -24313,7 +24313,30 @@ components:
           $ref: '#/components/schemas/RelativeDateRange'
           description: Replaces value for lt, lte, gt, gte and within on a date field, and for within on a date range
             field. lt and gte compare with the first day of the range, lte and gt with the last day.
-      description: 'One leaf or one nonempty logical group. At most four levels and 32 nodes.
+        property:
+          type: string
+          enum:
+          - title
+          - number
+          - type
+          - status
+          - assignee
+          - created_at
+          - updated_at
+          - start_date
+          - due_date
+          - estimate_minutes
+          description: A built-in property in place of fieldId. title is a text; number and estimate_minutes are numbers;
+            type and status are single choices whose values are IDs; assignee is a list of members and does not accept
+            eq and ne; the others are calendar dates. created_at and updated_at compare the day in the time zone of the
+            space. A status ID that no current workflow has is accepted, because items can keep an earlier version.
+        part:
+          type: string
+          enum:
+          - start
+          - end
+          description: Compares only the start or the end of a date range field, with the operators of a date field.
+      description: 'One leaf or one nonempty logical group. At most four levels and 64 nodes.
 
         Field predicates require exactly one effective type. Record queries and
 
@@ -24327,9 +24350,11 @@ components:
 
         string from a readable text formula.
 
-        Record queries, query exports and saved project views accept includeCurrentMember
+        Record queries, query exports and saved project views accept property, part,
 
-        and relativeDate. Other filters reject them. Detail form, panorama column
+        includeCurrentMember and relativeDate. Other filters reject them. A condition
+
+        on a property needs no work item type. Detail form, panorama column
 
         and metric filters also reject any_of, none_of, all_of, not_contains and within.
 
@@ -24344,6 +24369,10 @@ components:
             - any
           - required:
             - fieldId
+          - required:
+            - property
+          - required:
+            - part
           - required:
             - operator
           - required:
@@ -24361,6 +24390,10 @@ components:
           - required:
             - fieldId
           - required:
+            - property
+          - required:
+            - part
+          - required:
             - operator
           - required:
             - value
@@ -24369,8 +24402,15 @@ components:
           - required:
             - relativeDate
       - required:
-        - fieldId
         - operator
+        oneOf:
+        - required:
+          - fieldId
+        - required:
+          - property
+          not:
+            required:
+            - part
         not:
           anyOf:
           - required:
@@ -24695,6 +24735,18 @@ components:
           $ref: '#/components/schemas/Revision'
         viewRevision:
           $ref: '#/components/schemas/ProjectViewReadRevision'
+        total:
+          type: integer
+          description: Number of displayed rows at the submitted expansion. Present when the query uses offset or positionOf.
+          minimum: 0
+        position:
+          type: integer
+          description: Row number of the positionOf item, counted from 0. Absent when the item is not displayed.
+          minimum: 0
+        layoutRevision:
+          type: string
+          description: Changes when a displayed row is added, removed or moved. Rows of two answers fit together only
+            when it is equal. Present when the query uses offset or positionOf.
     RecordTreeRow:
       type: object
       required:
@@ -24735,6 +24787,14 @@ components:
           description: Continuation when this expansion returned some but fewer than all of this parent’s visible children.
             When none fit, expand the parent without a cursor.
           maxLength: 2048
+        posInSet:
+          type: integer
+          description: Place among the displayed siblings, counted from 1. Present when the query uses offset or positionOf.
+          minimum: 1
+        setSize:
+          type: integer
+          description: Number of displayed siblings, including this row. Present together with posInSet.
+          minimum: 1
       additionalProperties: false
     RecordQueryItem:
       allOf:
@@ -24807,6 +24867,23 @@ components:
             item queries.
           format: int64
           minimum: 0
+          readOnly: true
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+          description: The planned dates and effort of the work item itself, independent of fieldIds. Present in project
+            and cross-project work item queries and in view rows when at least one of them is set.
+        statusName:
+          type: string
+          description: Name of the status in the workflow that the work item uses, which can be an earlier version than
+            the published one. Present in project and cross-project work item queries and in view rows.
+          readOnly: true
+        statusCategory:
+          type: string
+          enum:
+          - todo
+          - in_progress
+          - done
+          description: Category of the status in that workflow. Present together with statusName.
           readOnly: true
     RecordHierarchyParent:
       type: object
@@ -31123,7 +31200,8 @@ components:
       properties:
         limit:
           type: integer
-          description: Sibling count at the requested page level. The expansion has a separate overall row limit.
+          description: Sibling count at the requested page level. The expansion has a separate overall row limit. With
+            offset or positionOf, the number of displayed rows of any level.
           minimum: 1
           maximum: 100
           default: 50
@@ -31150,11 +31228,47 @@ components:
           type: string
           description: Additional search applied to the readable fields of every level.
           maxLength: 200
+        offset:
+          type: integer
+          description: Number of the first row to return, counted from 0 over the displayed rows from top to bottom.
+            The answer has the rows of all levels in display order, without cursors. At most 20000 rows can be displayed
+            at once; collapse branches or narrow the query beyond that.
+          minimum: 0
+          maximum: 1000000
+        positionOf:
+          $ref: '#/components/schemas/WorkItemId'
+          description: Also return the row number of this work item. Without offset, the rows start at the top.
+        toggledIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemId'
+          description: 'Items whose expansion differs from expandDepth: closed ones at the levels that expandDepth opens,
+            open ones below. Only together with offset or positionOf. A list schedule has a single level and ignores
+            them.'
+          maxItems: 1000
+          uniqueItems: true
       dependentRequired:
         parentId:
         - parentLevel
         parentLevel:
         - parentId
+      if:
+        anyOf:
+        - required:
+          - offset
+        - required:
+          - positionOf
+      then:
+        not:
+          anyOf:
+          - required:
+            - cursor
+          - required:
+            - parentId
+      else:
+        not:
+          required:
+          - toggledIds
     RecordScheduleQuery:
       type: object
       allOf:
@@ -31168,7 +31282,7 @@ components:
           format: date
         endDate:
           type: string
-          description: Inclusive end date within 366 calendar days of startDate.
+          description: Inclusive end date. The window can span 3660 calendar days.
           format: date
       unevaluatedProperties: false
     RecordSchedulePage:
@@ -43689,6 +43803,17 @@ components:
         count:
           type: integer
           minimum: 1
+        statusName:
+          type: string
+          description: Name of the status when grouping by status. Different types and workflow versions can give one
+            ID several names; the latest version that has an item with this status decides.
+        statusCategory:
+          type: string
+          enum:
+          - todo
+          - in_progress
+          - done
+          description: Category of the status, from the same workflow as statusName.
     CrossProjectRecordQueryInput:
       type: object
       required:
