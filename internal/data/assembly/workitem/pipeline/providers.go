@@ -24,9 +24,9 @@ var CrossSpaceSet = wire.NewSet(
 )
 
 // Embedded pipelines accept neither notification action tokens nor running agents.
-var recordSet = wire.NewSet(wire.Value(workitemtx.NotificationIntentReader{}), noAgentRuns, NewWorkItemRepo)
+var recordSet = wire.NewSet(wire.Value(workitemtx.NotificationIntentReader{}), NoAgentRuns, NewWorkItemRepo)
 
-func noAgentRuns() agenttx.RunGate { return nil }
+func NoAgentRuns() agenttx.RunGate { return nil }
 
 // PlanningSet needs only event production and review gate queries.
 var PlanningSet = wire.NewSet(recordSet, FullPlanningHooks, events.ProducerSet, review.GateReader)

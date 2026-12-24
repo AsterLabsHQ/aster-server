@@ -314,4 +314,4 @@
 | [internal/data/workitem/link_query.go:239](../../internal/data/workitem/link_query.go#L239) | `decodeRecordLinkCursor` |
 | [internal/data/workitem/related_view_read.go:280](../../internal/data/workitem/related_view_read.go#L280) | `decodeDetailRelatedPosition` |
 | [internal/data/workitem/related_view_read.go:620](../../internal/data/workitem/related_view_read.go#L620) | `decodeRelatedViewOperationCursor` |
-| [internal/data/workitem/service.go:382](../../internal/data/workitem/service.go#L382) | `decodeRecordHistoryPosition` |
+| [internal/data/workitem/service.go:389](../../internal/data/workitem/service.go#L389) | `decodeRecordHistoryPosition` |

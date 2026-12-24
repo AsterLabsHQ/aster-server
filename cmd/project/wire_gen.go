@@ -55,7 +55,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		return nil, nil, err
 	}
 	planningHooksBuilder := pipeline.ProjectPlanningHooks()
-	runGate := pipeline.noAgentRuns()
+	runGate := pipeline.NoAgentRuns()
 	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, reviewWriter, notificationIntentReader, limits, store, planningHooksBuilder, runGate)
 	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
 	projectMemberWorkItemCleanup := project.NewProjectMemberCleanup(hooks, projectMemberDeactivationCleanup)
