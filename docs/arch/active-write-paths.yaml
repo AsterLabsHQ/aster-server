@@ -408,6 +408,12 @@ active_schema:
         - name: tenant_sign_in_policies
           owner: identity
           source: ""
+        - name: identity_messages
+          owner: identity
+          source: ""
+        - name: verification_challenges
+          owner: identity
+          source: ""
       removed:
         - name: member_login_attempts
           owner: identity
@@ -924,6 +930,17 @@ active_schema:
           columns:
             - tenant_id
           references: tenants
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: verification_challenges
+          owner: identity
+          columns:
+            - user_id
+          references: users
           referenced_owner: identity
           referenced_columns:
             - id

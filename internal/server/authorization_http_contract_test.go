@@ -154,6 +154,9 @@ func documentedHTTPAuthorization(t *testing.T, operation openAPIHTTPAuthorizatio
 		case "completePasswordSetup", "completeAccountPasswordSetup":
 			operation.assertBodyFields(t, "application/json", "token", "password")
 			return authz.CredentialPasswordSetupToken, nil
+		case "createAccountSessionByCode", "resetAccountPassword":
+			operation.assertBodyFields(t, "application/json", "challengeId", "code")
+			return authz.CredentialVerificationCode, nil
 		default:
 			return authz.CredentialAnonymous, nil
 		}

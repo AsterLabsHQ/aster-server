@@ -1,6 +1,6 @@
 # 后台任务运行契约
 
-`run-workflow-jobs` 运行节点意图、跨项目节点启动、流程升级、类型复用、跨空间同步、分批导入、后台导出、后台批量修改和定期维护。设为 inline 的 `serve` 和独立进程使用相同的 [工作流构造函数](../../internal/server/worker/workflow.go)。[队列运行器](../../pkg/jobrunner/runner.go) 负责轮询、退避和退出时等待在途任务完成。`run-automation` 为六个调度队列各开一个循环。`deliver-events` 独立运行 Webhook 和通知渠道，各自使用四个并发循环。
+`run-workflow-jobs` 运行节点意图、跨项目节点启动、流程升级、类型复用、跨空间同步、分批导入、后台导出、后台批量修改和定期维护。设为 inline 的 `serve` 和独立进程使用相同的 [工作流构造函数](../../internal/server/worker/workflow.go)。[队列运行器](../../pkg/jobrunner/runner.go) 负责轮询、退避和退出时等待在途任务完成。`run-automation` 为六个调度队列各开一个循环。`deliver-events` 独立运行 Webhook、通知渠道和身份邮件，各自使用四个并发循环。身份邮件（`identity_mail`）用 `ONES_IDENTITY_KEY` 解密内容，经 `ONES_SMTP_ADDR` 发送，发出或过期后即删除。缺少其中一项时该队列保持空闲。
 
 `record_batch` 以创建者当前的权限，对创建时固定的最多 5000 条工作项逐组执行修改、流转、归档或删除。每组最多 50 条，与进度在同一个事务内提交，因此不会重复或遗漏；被拒的工作项单独记下原因，不影响其他工作项。修订号已变化的工作项会被拒绝。一次最多运行约 30 秒，然后让出给下一个任务；取消时，正在修改的一组会回滚。记录在 24 小时后删除。
 
