@@ -9,8 +9,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
 
 func invalidMemberSession() error {
@@ -164,6 +166,100 @@ func (s *Service) RevokeMemberSession(ctx context.Context, tenantID, raw string)
 		return invalidMemberSession()
 	}
 	return err
+}
+
+// ActiveMemberSessions lists where the caller is signed in to this organization.
+func (s *Service) ActiveMemberSessions(ctx context.Context, actor authz.Subject, token string) ([]identitybiz.ActiveMemberSession, error) {
+	if actor.Kind() != authz.Member {
+		return nil, applicationOperationForbidden()
+	}
+	digest := sha256.Sum256([]byte(token))
+	rows, err := s.tx.DB().QueryContext(ctx, `SELECT id::text,method,authenticated_at,expires_at,digest=$3
+		FROM member_sessions WHERE (tenant_id,member_id)=($1,$2) AND revoked_at IS NULL AND expires_at>statement_timestamp()
+		ORDER BY digest=$3 DESC,authenticated_at DESC,id LIMIT 100`, actor.TenantID(), actor.MemberID(), digest[:])
+	if err != nil {
+		return nil, err
+	}
+	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (identitybiz.ActiveMemberSession, error) {
+		var session identitybiz.ActiveMemberSession
+		err := row.Scan(&session.ID, &session.Method, &session.SignedInAt, &session.ExpiresAt, &session.Current)
+		session.SignedInAt, session.ExpiresAt = session.SignedInAt.UTC(), session.ExpiresAt.UTC()
+		return session, err
+	})
+}
+
+// EndMemberSession signs the caller out in one other place.
+func (s *Service) EndMemberSession(ctx context.Context, actor authz.Subject, token, sessionID string) error {
+	id, err := uuid.Parse(sessionID)
+	if err != nil {
+		return memberSessionNotFound()
+	}
+	return s.endOtherSessions(ctx, actor, token, &id)
+}
+
+// EndOtherMemberSessions signs the caller out everywhere except here.
+func (s *Service) EndOtherMemberSessions(ctx context.Context, actor authz.Subject, token string) error {
+	return s.endOtherSessions(ctx, actor, token, nil)
+}
+
+func memberSessionNotFound() error {
+	return errs.Concealed("member_session_not_found", "会话不存在或已失效")
+}
+
+// endOtherSessions also ends the account sessions that opened the ended member
+// sessions. Otherwise the same browser could return without a password.
+func (s *Service) endOtherSessions(ctx context.Context, actor authz.Subject, token string, id *uuid.UUID) error {
+	if actor.Kind() != authz.Member {
+		return applicationOperationForbidden()
+	}
+	session, err := s.ResolveMemberSession(ctx, actor.TenantID(), token)
+	if err != nil {
+		return err
+	}
+	userID, err := uuid.Parse(session.UserID)
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256([]byte(token))
+	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
+			return err
+		}
+		if err := lockPasswordSessionAccount(ctx, tx, actor.TenantID(), actor.MemberID(), userID); err != nil {
+			return err
+		}
+		if err := requireMemberSession(ctx, tx, actor.TenantID(), actor.MemberID(), token, false); err != nil {
+			return err
+		}
+		if id != nil {
+			var current bool
+			err := tx.QueryRowContext(ctx, `SELECT digest=$4 FROM member_sessions
+				WHERE (tenant_id,member_id,id)=($1,$2,$3) AND revoked_at IS NULL AND expires_at>statement_timestamp()`,
+				actor.TenantID(), actor.MemberID(), *id, digest[:]).Scan(&current)
+			if errors.Is(err, sql.ErrNoRows) {
+				return memberSessionNotFound()
+			}
+			if err != nil {
+				return err
+			}
+			if current {
+				return conflict("current_member_session", "当前会话请使用退出登录")
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE account_sessions a SET revoked_at=GREATEST(clock_timestamp(),a.authenticated_at)
+			FROM member_sessions s WHERE (s.tenant_id,s.member_id)=($1,$2) AND ($3::uuid IS NULL OR s.id=$3)
+			AND s.revoked_at IS NULL AND a.digest=s.account_session_digest AND a.revoked_at IS NULL
+			AND a.digest IS DISTINCT FROM (SELECT c.account_session_digest FROM member_sessions c WHERE c.digest=$4)`,
+			actor.TenantID(), actor.MemberID(), id, digest[:]); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE member_sessions s SET revoked_at=GREATEST(clock_timestamp(),s.created_at)
+			WHERE s.user_id=$5 AND s.digest<>$4 AND s.revoked_at IS NULL
+			AND ((s.tenant_id,s.member_id)=($1,$2) AND ($3::uuid IS NULL OR s.id=$3)
+				OR EXISTS (SELECT 1 FROM account_sessions a WHERE a.digest=s.account_session_digest AND a.revoked_at IS NOT NULL))`,
+			actor.TenantID(), actor.MemberID(), id, digest[:], userID)
+		return err
+	})
 }
 
 // requireMemberSession checks the route's authenticated member again under a

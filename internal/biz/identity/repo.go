@@ -42,6 +42,9 @@ type Repo interface {
 	ResolveMemberSession(context.Context, string, string) (MemberSession, error)
 	RevokeMemberSession(context.Context, string, string) error
 	RenewMemberSession(context.Context, string, string) (MemberSession, error)
+	ActiveMemberSessions(context.Context, authz.Subject, string) ([]ActiveMemberSession, error)
+	EndMemberSession(context.Context, authz.Subject, string, string) error
+	EndOtherMemberSessions(context.Context, authz.Subject, string) error
 	SetTenantMemberRole(context.Context, authz.Subject, string, string, string, string) (TenantMember, error)
 	TenantProfile(context.Context, authz.Subject) (TenantProfile, error)
 	TenantMembers(context.Context, authz.Subject) ([]TenantMember, error)

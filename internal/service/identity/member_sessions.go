@@ -12,6 +12,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 )
@@ -130,6 +131,30 @@ func (h *Handler) renewMemberSession(ctx kratoshttp.Context) error {
 	}
 	h.setMemberCookie(ctx, SessionCookieName(h.secureCookies), token, session.ExpiresAt)
 	return writeMemberSession(ctx, session, token)
+}
+
+func (h *Handler) activeMemberSessions(ctx kratoshttp.Context, actor authz.Subject, requestID, token string) error {
+	items, err := h.service.ActiveMemberSessions(ctx, actor, token)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return listItems(ctx, items)
+}
+
+func (h *Handler) endMemberSession(ctx kratoshttp.Context, actor authz.Subject, requestID, token string) error {
+	if err := h.service.EndMemberSession(ctx, actor, token, ctx.Vars().Get("sessionId")); err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *Handler) endOtherMemberSessions(ctx kratoshttp.Context, actor authz.Subject, requestID, token string) error {
+	if err := h.service.EndOtherMemberSessions(ctx, actor, token); err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (h *Handler) logoutMemberSession(ctx kratoshttp.Context) error {
