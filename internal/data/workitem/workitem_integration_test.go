@@ -280,8 +280,19 @@ func TestWorkItemDomainCollabLifecycleOnPostgres(t *testing.T) {
 	if download.Attachment != att || !bytes.Equal(attachmentfixture.Download(t, download.Download), payload) {
 		t.Fatalf("unexpected downloaded attachment: %+v", download.Attachment)
 	}
+	listed, err := svc.RecordAttachments(ctx, viewer, projectID, []string{recordID, att.ID})
+	mustWI(t, err)
+	if len(listed) != 1 || listed[0].RecordID != recordID || len(listed[0].Attachments) != 1 || listed[0].Attachments[0].ID != att.ID ||
+		listed[0].Attachments[0].FieldID != fieldID || listed[0].Attachments[0].FileName != att.FileName || listed[0].Attachments[0].SizeBytes != att.SizeBytes {
+		t.Fatalf("listed attachments: %+v", listed)
+	}
 	// The row alone cannot authorize a download if the value was removed.
 	execWI(t, db, `UPDATE records SET attributes='{}' WHERE id=$1`, recordID)
+	listed, err = svc.RecordAttachments(ctx, viewer, projectID, []string{recordID})
+	mustWI(t, err)
+	if len(listed) != 0 {
+		t.Fatalf("a removed value still lists its file: %+v", listed)
+	}
 	_, err = svc.DownloadWorkItemAttachment(ctx, viewer, projectID, recordID, att.ID)
 	requireWIErr(t, err, http.StatusNotFound, "attachment_not_found")
 	tx, err = db.BeginTx(ctx, nil)

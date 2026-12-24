@@ -658,7 +658,7 @@ func (s *Service) AccountInvitations(ctx context.Context, accountToken string) (
 		}
 		result, err = platformdb.ScanRows(rows, func(row platformdb.RowScanner) (identitybiz.AccountInvitation, error) {
 			var item identitybiz.AccountInvitation
-			err := row.Scan(&item.ID, &item.Organization.ID, &item.Organization.Name, &item.InvitedBy, &item.ExpiresAt)
+			err := row.Scan(&item.ID, &item.Organization.ID, &item.Organization.Name, &item.InviterName, &item.ExpiresAt)
 			item.ExpiresAt = item.ExpiresAt.UTC()
 			return item, err
 		})

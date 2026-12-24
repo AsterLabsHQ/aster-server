@@ -47,7 +47,7 @@ func (s *Service) ImportProjectTemplate(ctx context.Context, actor definitionbiz
 				"sourceTemplateId": preview.SourceTemplateID, "sourceTemplateRevision": preview.SourceTemplateRevision, "added": added,
 			}
 			if err := appendSpaceEvent(ctx, tx, actor, draft.SpaceID, projectTemplateComponentsImported,
-				eventResource{Type: "project_template_draft", ID: draft.ID, Revision: draft.DraftRevision},
+				eventResource{Type: "project_template_draft", ID: draft.ID, Revision: draft.DraftRevision, Name: draft.Name},
 				s.clock.Now().UTC(), data, data); err != nil {
 				return definitionbiz.ProjectTemplateDraft{}, err
 			}

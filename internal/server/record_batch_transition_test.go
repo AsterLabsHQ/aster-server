@@ -61,6 +61,30 @@ func (s *batchTransitionHTTPTestStore) RecordCapabilities(_ context.Context, act
 		{ID: recordIDs[0], Actions: []string{"update"}, WritableFieldIDs: []string{"amount"}}}}, nil
 }
 
+func (s *batchTransitionHTTPTestStore) RecordAttachments(_ context.Context, actor workitembiz.Actor, projectID string, recordIDs []string) ([]workitembiz.RecordAttachments, error) {
+	s.actor, s.project, s.targets = workItemActorPrincipal(actor), projectID, recordIDs
+	return []workitembiz.RecordAttachments{{RecordID: recordIDs[0], Attachments: []workitembiz.RecordAttachment{
+		{ID: "file", FieldID: "files", FileName: "a.png", SizeBytes: 3, ContentType: "image/png"}}}}, nil
+}
+
+func TestRecordAttachmentRoute(t *testing.T) {
+	const path = "/open/v1/projects/project/records:attachments"
+	data := &batchTransitionHTTPTestStore{}
+	if response := serveBatchTransitionRequest(testServer(t, data), path, oauthTestAccessToken, `{"recordIds":["issue"]}`); response.Code != http.StatusForbidden || data.targets != nil {
+		t.Fatalf("an application listed attachments: HTTP %d %s", response.Code, response.Body)
+	}
+	member := signedInTestServer(t, data)
+	for _, invalid := range []string{`{}`, `{"recordIds":["issue","issue"]}`, `{"recordIds":["issue"],"limit":1}`} {
+		if response := serveBatchTransitionRequest(member, path, "", invalid); response.Code != http.StatusBadRequest || data.targets != nil {
+			t.Fatalf("attachments accepted %s: HTTP %d %s", invalid, response.Code, response.Body)
+		}
+	}
+	response := serveBatchTransitionRequest(member, path, "", `{"recordIds":["issue"]}`)
+	if want := `{"items":[{"recordId":"issue","attachments":[{"id":"file","fieldId":"files","fileName":"a.png","sizeBytes":3,"contentType":"image/png","uploadedAt":"0001-01-01T00:00:00Z"}]}]}`; response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != want {
+		t.Fatalf("attachments: HTTP %d %s", response.Code, response.Body)
+	}
+}
+
 func TestRecordCapabilityRoute(t *testing.T) {
 	const path = "/open/v1/projects/project/records:capabilities"
 	data := &batchTransitionHTTPTestStore{}

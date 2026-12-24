@@ -222,6 +222,19 @@ func (h *Handler) RecordCapabilities(ctx kratoshttp.Context, actor workitembiz.A
 	return ctx.JSON(http.StatusOK, result)
 }
 
+// RecordAttachments handles POST /open/v1/projects/{projectId}/records:attachments.
+func (h *Handler) RecordAttachments(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	projectID, recordIDs, err := h.readRecordSelection(ctx, actor, 100, "invalid_record_attachments")
+	if err != nil || recordIDs == nil {
+		return err
+	}
+	items, err := h.service.RecordAttachments(ctx, actor, projectID, recordIDs)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, map[string]any{"items": items})
+}
+
 // readRecordSelection reads a request that only names work items. It returns no
 // IDs after it has written an error response.
 func (h *Handler) readRecordSelection(ctx kratoshttp.Context, actor workitembiz.Actor, limit int, code string) (string, []string, error) {

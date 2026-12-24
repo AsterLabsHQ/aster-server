@@ -204,7 +204,7 @@ func (s *Service) changeSpaceLifecycle(ctx context.Context, actor definitionbiz.
 		if deleting {
 			entry.DeletedAt, eventType = &occurredAt, "space.deleted"
 		}
-		resource := eventResource{Type: "space_lifecycle", ID: spaceID, Revision: entry.Revision}
+		resource := eventResource{Type: "space_lifecycle", ID: spaceID, Revision: entry.Revision, Name: entry.Name}
 		data := map[string]any{"spaceId": spaceID, "lifecycleRevision": entry.Revision}
 		if err := appendSpaceEvent(ctx, tx, actor, spaceID, eventType, resource, occurredAt, data, data); err != nil {
 			return definitionbiz.SpaceRecycleBinEntry{}, err

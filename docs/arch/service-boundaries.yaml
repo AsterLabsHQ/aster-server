@@ -72,6 +72,7 @@ tables:
 # jobs 登记调度方，含直接通过 jobs 认领的租约队列。
 jobs:
   member_session_expiry: identity
+  identity_mail: identity
   workflow_upgrade: project
   work_item_type_reuse: project
   record_node_intent: workitem
@@ -128,7 +129,7 @@ job_kinds:
     - file_gc
     - file_reconcile
   periodic: [member_session_expiry, record_import_expiry, record_export_expiry, record_batch_expiry, agent_run_expiry]
-  execution: [agent_run, media_process, media_cleanup]
+  execution: [agent_run, identity_mail, media_process, media_cleanup]
 
 # 仅在业务写入方与调度方不同时补充说明。
 job_writers:

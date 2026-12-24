@@ -81,7 +81,7 @@ func (s *Service) CreateTemplate(ctx context.Context, actor definitionbiz.Actor,
 			data["sourceTemplateId"], data["sourceTemplateRevision"] = input.SourceTemplateID, input.SourceTemplateRevision
 			data["draftRevision"] = draft.DraftRevision
 			if err := appendSpaceEvent(ctx, tx, actor, input.SpaceID, "space.project_template_draft_derived",
-				eventResource{Type: "project_template", ID: template.ID, Revision: draft.DraftRevision},
+				eventResource{Type: "project_template", ID: template.ID, Revision: draft.DraftRevision, Name: template.Name},
 				s.clock.Now().UTC(), data, data); err != nil {
 				return definitionbiz.Template{}, err
 			}
@@ -351,7 +351,7 @@ func appendSpaceProjectTemplatePublished(ctx context.Context, tx *sql.Tx, actor 
 	data["templateRevision"], data["draftRevision"] = release.Revision, release.DraftRevision
 	data["autoUpgradeUnfinished"] = release.AutoUpgradeUnfinished
 	return appendSpaceEvent(ctx, tx, actor, release.SpaceID, "space.project_template_published",
-		eventResource{Type: "project_template", ID: release.ID, Revision: release.Revision},
+		eventResource{Type: "project_template", ID: release.ID, Revision: release.Revision, Name: release.Name},
 		release.PublishedAt, data, data)
 }
 

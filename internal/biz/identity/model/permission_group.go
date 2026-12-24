@@ -8,12 +8,21 @@ type TenantPermissionGroupSummary struct {
 	Revision int64  `json:"revision"`
 	Active   bool   `json:"active"`
 	SpaceID  string `json:"spaceId,omitempty"`
+	// MemberCount includes the members of bound departments. Only the user group directory of a space sets it.
+	MemberCount *int `json:"memberCount,omitempty"`
+}
+
+type PermissionGroupDepartment struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 type TenantPermissionGroup struct {
 	TenantPermissionGroupSummary
 	MemberIDs     []string `json:"memberIds"`
 	DepartmentIDs []string `json:"departmentIds,omitempty"`
+	// Only answers to space administrators have the names.
+	Departments []PermissionGroupDepartment `json:"departments,omitempty"`
 }
 
 type CreateTenantPermissionGroupInput struct {

@@ -399,7 +399,11 @@ func appendSpaceMembershipChange(ctx context.Context, tx *sql.Tx, actor definiti
 	if role != "" {
 		data["role"] = role
 	}
+	name, err := spaceMemberName(ctx, tx, actor.TenantID(), memberID)
+	if err != nil {
+		return err
+	}
 	return appendSpaceEvent(ctx, tx, actor, spaceID, "space.membership_updated",
-		eventResource{Type: "space_member", ID: memberID}, clock.System().Now(), data,
+		eventResource{Type: "space_member", ID: memberID, Name: name}, clock.System().Now(), data,
 		map[string]any{"memberId": memberID, "action": action, "previousRole": previousRole, "role": role})
 }

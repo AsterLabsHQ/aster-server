@@ -14,9 +14,9 @@ const (
 	CredentialAccountSession
 	CredentialPassword
 	CredentialPasswordSetupToken
-	CredentialVerificationCode
 	CredentialAgentRuntime
 	CredentialAgentRun
+	CredentialVerificationCode
 )
 
 const (

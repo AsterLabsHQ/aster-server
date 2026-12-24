@@ -129,14 +129,16 @@ func TestS3VerifyUsesBytesAndRetainsOnlyValidObject(t *testing.T) {
 	t.Cleanup(server.Close)
 	store := testS3(t, server.URL, "")
 	ctx := t.Context()
-	if err := store.Verify(ctx, "valid", 4, digestHex(body)); err != nil {
-		t.Fatal(err)
+	for _, known := range []string{digestHex(body), ""} {
+		if digest, err := store.Verify(ctx, "valid", 4, known); err != nil || digest != digestHex(body) {
+			t.Fatalf("digest %q: %v", digest, err)
+		}
 	}
 	for _, tc := range []struct {
 		key  string
 		size int64
 	}{{"forged", 4}, {"short", 5}, {"long", 3}} {
-		if err := store.Verify(ctx, tc.key, tc.size, digestHex(body)); !errors.Is(err, filestorebiz.ErrIntegrityMismatch) {
+		if _, err := store.Verify(ctx, tc.key, tc.size, digestHex(body)); !errors.Is(err, filestorebiz.ErrIntegrityMismatch) {
 			t.Fatalf("expected integrity error for %s: %v", tc.key, err)
 		}
 	}

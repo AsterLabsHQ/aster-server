@@ -23,7 +23,7 @@ type task struct {
 }
 
 const candidateSQL = `SELECT u.tenant_id,u.project_id,u.id,u.state,q.queue,u.object_key,COALESCE(u.mpu_id,''),
- u.size_bytes,encode(u.sha256,'hex'),u.revision,u.sealed_parts,u.expires_at,u.charge='used',clock_timestamp()
+ u.size_bytes,COALESCE(encode(u.sha256,'hex'),''),u.revision,u.sealed_parts,u.expires_at,u.charge='used',clock_timestamp()
  FROM file_uploads u
  CROSS JOIN LATERAL (SELECT CASE
    WHEN u.state='discarding' THEN 'file_gc'
@@ -285,9 +285,11 @@ func (t *task) perform(ctx context.Context, store filestore.Store) error {
 		}
 		read, cancel := context.WithDeadline(ctx, t.deadline.Add(-min(4*time.Second, left/2)))
 		defer cancel()
-		if err := store.Verify(read, t.key, t.size, t.digest); err != nil {
+		digest, err := store.Verify(read, t.key, t.size, t.digest)
+		if err != nil {
 			return err
 		}
+		t.digest = digest
 		return read.Err()
 	}
 	limit := 2 * time.Minute
@@ -393,7 +395,8 @@ func (t *task) finish(ctx context.Context, tx *sql.Tx) error {
 	next := map[string]string{"file_open": "uploading", "file_seal": "verifying", "file_verify": "verified"}[t.queue]
 	_, err := tx.ExecContext(ctx, `UPDATE file_uploads SET state=$4,mpu_id=NULLIF($5,''),job_ready_at=clock_timestamp(),delete_after=NULL,
  stage_due_at=CASE WHEN $4='verifying' THEN clock_timestamp() ELSE stage_due_at END,
- verified_at=CASE WHEN $4='verified' THEN clock_timestamp() ELSE verified_at END,revision=revision+1
- WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, t.tenant, t.project, t.id, next, t.mpu)
+ verified_at=CASE WHEN $4='verified' THEN clock_timestamp() ELSE verified_at END,
+ sha256=COALESCE(sha256,decode(NULLIF($6,''),'hex')),revision=revision+1
+ WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, t.tenant, t.project, t.id, next, t.mpu, t.digest)
 	return err
 }

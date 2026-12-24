@@ -77,7 +77,7 @@ func (c Client) validate(input filesbiz.CreateInput, key string) (int64, error) 
 	if input.SizeBytes > 10000*(1<<30) {
 		return 0, errs.PayloadTooLarge("file_too_large", "文件超过存储分片上限")
 	}
-	if !validDigest(input.SHA256) {
+	if input.SHA256 != "" && !validDigest(input.SHA256) {
 		return 0, errs.Invalid("invalid_file_sha256", "需要小写十六进制 SHA-256")
 	}
 	size := int64(16 << 20)
@@ -126,13 +126,13 @@ func (c Client) Create(ctx context.Context, input filesbiz.CreateInput, key stri
 		if err := LockQuotaTx(ctx, tx, c.Tenant, c.Project); err != nil {
 			return err
 		}
-		err := tx.QueryRowContext(ctx, `SELECT id,state,original_name,size_bytes,encode(sha256,'hex'),part_bytes,expires_at,COALESCE(failure_code,'')
+		err := tx.QueryRowContext(ctx, `SELECT id,state,original_name,size_bytes,COALESCE(encode(sha256,'hex'),''),part_bytes,expires_at,COALESCE(failure_code,'')
  FROM file_uploads WHERE tenant_id=$1 AND project_id=$2 AND member_id IS NOT DISTINCT FROM NULLIF($3,'')
  AND installation_id IS NOT DISTINCT FROM NULLIF($4,'') AND authorization_id IS NOT DISTINCT FROM NULLIF($5::bigint,0)
  AND idempotency_key=$6`, c.Tenant, c.Project, c.Member, c.Installation, grant, key).
 			Scan(&u.ID, &u.State, &u.FileName, &u.SizeBytes, &u.SHA256, &u.PartBytes, &u.ExpiresAt, &u.FailureCode)
 		if err == nil {
-			if u.FileName != input.FileName || u.SizeBytes != input.SizeBytes || u.SHA256 != input.SHA256 {
+			if u.FileName != input.FileName || u.SizeBytes != input.SizeBytes || (input.SHA256 != "" && u.SHA256 != input.SHA256) {
 				return errs.Conflict("idempotency_conflict", "幂等键已用于不同的文件")
 			}
 			return nil
@@ -176,7 +176,7 @@ func (c Client) Create(ctx context.Context, input filesbiz.CreateInput, key stri
 		objectKey := "files/" + encode([]byte(c.Tenant)) + "/" + encode([]byte(c.Project)) + "/source/" + u.ID
 		return tx.QueryRowContext(ctx, `INSERT INTO file_uploads
  (tenant_id,project_id,id,member_id,installation_id,authorization_id,idempotency_key,original_name,object_key,size_bytes,sha256,part_bytes,state,expires_at)
- VALUES($1,$2,$3,NULLIF($4,''),NULLIF($5,''),NULLIF($6::bigint,0),$7,$8,$9,$10,decode($11,'hex'),$12,'opening',
+ VALUES($1,$2,$3,NULLIF($4,''),NULLIF($5,''),NULLIF($6::bigint,0),$7,$8,$9,$10,decode(NULLIF($11,''),'hex'),$12,'opening',
  now()+$13::bigint*interval '1 microsecond') RETURNING expires_at`,
 			c.Tenant, c.Project, u.ID, c.Member, c.Installation, grant, key, u.FileName, objectKey, u.SizeBytes, u.SHA256, u.PartBytes,
 			c.Limits.Defaults().UploadTTL.Microseconds()).Scan(&u.ExpiresAt)
@@ -192,7 +192,7 @@ func (c Client) load(ctx context.Context, id string, f func(*sql.Tx, *session) e
 	return c.authorized(ctx, func(tx *sql.Tx, grant int64) error {
 		var s session
 		var hashes, parts []byte
-		err := tx.QueryRowContext(ctx, `SELECT id,state,original_name,size_bytes,encode(sha256,'hex'),part_bytes,expires_at,
+		err := tx.QueryRowContext(ctx, `SELECT id,state,original_name,size_bytes,COALESCE(encode(sha256,'hex'),''),part_bytes,expires_at,
  COALESCE(failure_code,''),object_key,COALESCE(mpu_id,''),part_hashes,COALESCE(sealed_parts,'[]')
  FROM file_uploads WHERE tenant_id=$1 AND project_id=$2 AND id=$3
  AND member_id IS NOT DISTINCT FROM NULLIF($4,'') AND installation_id IS NOT DISTINCT FROM NULLIF($5,'')

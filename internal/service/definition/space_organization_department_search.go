@@ -13,15 +13,19 @@ import (
 
 func (h *Handler) SearchSpacePermissionGroupDepartments(ctx kratoshttp.Context, actor definitionbiz.Actor) error {
 	query, err := routeauth.Query(ctx)
-	names := query["name"]
+	names, partial := query["name"], false
+	if search, ok := query["search"]; ok {
+		names, partial = search, true
+	}
 	if err != nil || len(query) != 1 || len(names) != 1 {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_organization_department_name", "supply exactly one department name")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_organization_department_name", "supply either one department name or one search text")
 	}
 	name := strings.TrimSpace(names[0])
 	if name == "" || strings.ContainsRune(name, 0) || !utf8.ValidString(name) || utf8.RuneCountInString(name) > 120 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_organization_department_name", "department names must contain 1 to 120 characters")
 	}
-	items, err := h.service.SearchSpacePermissionGroupDepartments(ctx, actor, ctx.Vars().Get("spaceId"), name)
+	items, err := h.service.SearchSpacePermissionGroupDepartments(ctx, actor, ctx.Vars().Get("spaceId"),
+		definitionbiz.OrganizationDepartmentQuery{Name: name, Partial: partial})
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}

@@ -362,12 +362,12 @@ func (store *S3) Exists(ctx context.Context, key string) (bool, error) {
 
 // Verify hashes the exact bytes before removing the pending lifecycle tag.
 // Multipart ETags and S3 composite checksums are not full-file SHA-256 digests.
-func (store *S3) Verify(ctx context.Context, key string, size int64, sha256Hex string) error {
+func (store *S3) Verify(ctx context.Context, key string, size int64, sha256Hex string) (string, error) {
 	if err := validateKey(key); err != nil {
-		return err
+		return "", err
 	}
-	if size <= 0 || len(sha256Hex) != sha256.Size*2 {
-		return filestorebiz.ErrIntegrityMismatch
+	if size <= 0 || (sha256Hex != "" && len(sha256Hex) != sha256.Size*2) {
+		return "", filestorebiz.ErrIntegrityMismatch
 	}
 	res, err := store.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(store.bucket), Key: aws.String(key),
@@ -376,24 +376,25 @@ func (store *S3) Verify(ctx context.Context, key string, size int64, sha256Hex s
 		o.ResponseChecksumValidation = aws.ResponseChecksumValidationWhenRequired
 	})
 	if err != nil {
-		return storageError(err)
+		return "", storageError(err)
 	}
 	defer res.Body.Close()
 	if res.ContentLength != nil && *res.ContentLength != size {
-		return filestorebiz.ErrIntegrityMismatch
+		return "", filestorebiz.ErrIntegrityMismatch
 	}
 	sum := sha256.New()
 	n, err := io.Copy(sum, io.LimitReader(res.Body, size+1))
 	if err != nil {
-		return err
+		return "", err
 	}
-	if n != size || hex.EncodeToString(sum.Sum(nil)) != sha256Hex {
-		return filestorebiz.ErrIntegrityMismatch
+	digest := hex.EncodeToString(sum.Sum(nil))
+	if n != size || (sha256Hex != "" && digest != sha256Hex) {
+		return "", filestorebiz.ErrIntegrityMismatch
 	}
 	_, err = store.client.DeleteObjectTagging(ctx, &s3.DeleteObjectTaggingInput{
 		Bucket: aws.String(store.bucket), Key: aws.String(key),
 	})
-	return storageError(err)
+	return digest, storageError(err)
 }
 
 func storageError(err error) error {

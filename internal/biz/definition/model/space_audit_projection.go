@@ -63,6 +63,8 @@ func ProjectSpaceAuditDetails(eventType string, raw []byte) (map[string]any, err
 		AddSpaceAuditValue(details, "revision", recorded["revision"], func(value int64) bool { return value > 0 })
 	case "space.metric_chart_created", "space.metric_chart_updated", "space.metric_chart_deleted", "space.metric_chart_restored":
 		ProjectSpaceAuditFields(details, recorded, "chartId", "ownerKind", "ownerId", "revision")
+	case "space.notification_channel_created", "space.notification_channel_updated", "space.notification_channel_deleted":
+		ProjectSpaceAuditFields(details, recorded, "enabled")
 	}
 	return details, nil
 }
@@ -102,7 +104,7 @@ func ProjectSpaceAuditFields(result map[string]any, input map[string]json.RawMes
 		case "action":
 			AddSpaceAuditEnum(result, key, raw, "added", "removed", "role_changed")
 		case "role", "previousRole":
-			AddSpaceAuditEnum(result, key, raw, "", "admin", "member")
+			AddSpaceAuditEnum(result, key, raw, "admin", "member") // no value: the member had or has no role
 		case "state":
 			AddSpaceAuditEnum(result, key, raw, "pending", "active", "revoked")
 		case "direction":

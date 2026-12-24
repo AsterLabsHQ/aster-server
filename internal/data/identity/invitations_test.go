@@ -332,7 +332,7 @@ func TestMemberInvitationAcceptBoundariesOnPostgres(t *testing.T) {
 	listed, err := svc.AccountInvitations(ctx, aliceSession)
 	mustIdentity(t, err)
 	if len(listed) != 1 || listed[0].ID != invitations[0].ID || listed[0].Organization.ID != org.TenantID ||
-		listed[0].Organization.Name != "接收组织" || listed[0].InvitedBy != "组织主" {
+		listed[0].Organization.Name != "接收组织" || listed[0].InviterName != "组织主" {
 		t.Fatalf("unexpected account invitations: %+v", listed)
 	}
 

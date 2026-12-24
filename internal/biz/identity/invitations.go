@@ -64,7 +64,7 @@ type AccountInvitationOrganization struct {
 type AccountInvitation struct {
 	ID           string                        `json:"id"`
 	Organization AccountInvitationOrganization `json:"organization"`
-	InvitedBy    string                        `json:"invitedBy"`
+	InviterName  string                        `json:"inviterName"`
 	ExpiresAt    time.Time                     `json:"expiresAt"`
 }
 

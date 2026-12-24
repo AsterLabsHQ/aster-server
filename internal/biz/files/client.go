@@ -34,7 +34,9 @@ func (l Limits) Defaults() Limits {
 type CreateInput struct {
 	FileName  string `json:"fileName"`
 	SizeBytes int64  `json:"sizeBytes"`
-	SHA256    string `json:"sha256"`
+	// The digest of the whole file is optional, because a browser has to load the
+	// file for it. The digests of the parts protect the transfer either way.
+	SHA256 string `json:"sha256"`
 }
 
 type Upload struct {
@@ -42,7 +44,7 @@ type Upload struct {
 	State        string           `json:"state"`
 	FileName     string           `json:"fileName"`
 	SizeBytes    int64            `json:"sizeBytes"`
-	SHA256       string           `json:"sha256"`
+	SHA256       string           `json:"sha256,omitempty"`
 	PartBytes    int64            `json:"partBytes"`
 	ExpiresAt    time.Time        `json:"expiresAt"`
 	Parts        []filestore.Part `json:"parts,omitempty"`

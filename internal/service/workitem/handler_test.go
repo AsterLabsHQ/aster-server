@@ -307,6 +307,11 @@ func (s *stubService) RecordCapabilities(_ context.Context, _ workitembiz.Actor,
 	return workitembiz.RecordCapabilities{ConfigRevision: 1, Items: make([]workitembiz.RecordCapabilityItem, len(recordIDs))}, s.err
 }
 
+func (s *stubService) RecordAttachments(_ context.Context, _ workitembiz.Actor, projectID string, _ []string) ([]workitembiz.RecordAttachments, error) {
+	s.lastProjectID = projectID
+	return []workitembiz.RecordAttachments{}, s.err
+}
+
 func (s *stubService) RecordTransitionTargets(_ context.Context, _ workitembiz.Actor, projectID string, recordIDs []string) (workitembiz.RecordTransitionTargets, error) {
 	s.lastProjectID = projectID
 	return workitembiz.RecordTransitionTargets{ConfigRevision: 1, Items: make([]workitembiz.RecordTransitionTargetItem, len(recordIDs))}, s.err
@@ -809,6 +814,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-transition:apply", func(ctx kratoshttp.Context) error { return h.ApplyRecordBatchTransition(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-transition:targets", func(ctx kratoshttp.Context) error { return h.RecordTransitionTargets(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records:capabilities", func(ctx kratoshttp.Context) error { return h.RecordCapabilities(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records:attachments", func(ctx kratoshttp.Context) error { return h.RecordAttachments(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records:rank", func(ctx kratoshttp.Context) error { return h.RankRecords(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-lifecycle:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordBatchLifecycle(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-lifecycle:apply", func(ctx kratoshttp.Context) error { return h.ApplyRecordBatchLifecycle(ctx, actor) })
