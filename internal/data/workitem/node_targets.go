@@ -111,7 +111,8 @@ func (s *Service) checkRecordNodeTarget(ctx context.Context, access recordAccess
 		target.HasForm = flow.Forms[node.FormID] != nil
 		if node.Conclusion != nil {
 			target.RequiresConclusion = true
-			return nil, s.validateRecordNodeCompletionStart(ctx, access, admission.record)
+			target.RequiresForm = target.HasForm && len(missingFormFields(admission.record, flow.Forms[node.FormID])) > 0
+			return nil, s.checkRecordNodeConclusionStart(ctx, access, admission)
 		}
 	}
 	prepared, err := s.prepareAdmittedRecordNodeAction(ctx, access, configRevision, admission)
@@ -122,6 +123,29 @@ func (s *Service) checkRecordNodeTarget(ctx context.Context, access recordAccess
 		return nil, countersignaturesMissing()
 	}
 	return prepared, s.previewPreparedRecordNodeAction(ctx, access, prepared, make(map[string]string))
+}
+
+// checkRecordNodeConclusionStart checks what does not depend on the conclusion.
+// A conclusion that blocks the node needs neither its form nor its other
+// completion requirements, so those are not reasons to refuse or to wait.
+func (s *Service) checkRecordNodeConclusionStart(ctx context.Context, access recordAccess, admission *recordNodeActionAdmission) error {
+	node := admission.node
+	if node.Completion == "all" && !admission.allRolesAssigned {
+		return workitemmodel.RecordNodeOwnerUnassigned(node)
+	}
+	if err := s.validateRecordNodeCompletionStart(ctx, access, admission.record); err != nil {
+		return err
+	}
+	confirmed, complete := workitemmodel.RecordNodeConfirmation(admission.state.Attempts[admission.index],
+		access.actor.MemberID(), node.Completion, admission.eligible)
+	switch {
+	case complete:
+		return nil
+	case confirmed:
+		return conflict("node_already_confirmed", "当前成员已确认本轮节点")
+	default:
+		return countersignaturesMissing()
+	}
 }
 
 type nodeOutcome struct {

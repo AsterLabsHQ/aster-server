@@ -58,6 +58,24 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		return repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, item.ID, "verify", input)
 	}
 
+	// target is what the batch check says about the review for one member.
+	target := func(actor testworld.Actor, allowed, waits bool, code string) {
+		t.Helper()
+		result, err := repo.WorkItems.RecordTransitionTargets(ctx, workItemActor(actor), project.ID, []string{item.ID})
+		must(t, err)
+		for _, target := range result.Items[0].NodeTargets {
+			if target.Node.ID == "verify" {
+				if target.Allowed != allowed || target.Waits != waits || target.Code != code || !target.RequiresConclusion || !target.RequiresForm ||
+					target.Allowed != target.Revision.Valid() {
+					t.Fatalf("review target of %s = %+v", actor.MemberID, target)
+				}
+				return
+			}
+		}
+		t.Fatalf("%s has no review target: %+v", actor.MemberID, result.Items[0])
+	}
+	target(zhou, true, true, "node_intent_waiting_for_countersignatures")
+
 	if _, err := act(zhou, workitemmodel.RecordNodeActionInput{}); err == nil {
 		t.Fatal("a review vote without a conclusion was accepted")
 	} else {
@@ -73,6 +91,8 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	must(t, err)
 	flow, err = act(chen, workitemmodel.RecordNodeActionInput{ConclusionID: "go"})
 	must(t, err)
+	target(zhou, false, false, "node_already_confirmed")
+	target(lin, true, false, "")
 	linFlow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActor(lin), project.ID, item.ID)
 	must(t, err)
 	linNode := requireNodeState(t, linFlow, "verify", "active")
@@ -98,6 +118,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "node_conclusion_unchanged")
 
 	// After the contract review, zhou revises their conclusion and the countersign completes.
+	target(zhou, true, false, "")
 	zhouFlow, err = repo.Nodes.RecordNodeFlow(ctx, workItemActor(zhou), project.ID, item.ID)
 	must(t, err)
 	if node := requireNodeState(t, zhouFlow, "verify", "active"); !node.CanSubmit || !node.ConclusionRequired || !node.SubmissionRevision.Valid() {
