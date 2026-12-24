@@ -360,7 +360,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 			workflowID = before.WorkflowID
 		}
 	}
-	target, err := buildRecordFlow(scope.definition, kind, workflowID, defaultWorkflow())
+	target, err := workitemmodel.BuildRecordFlow(scope.definition, kind, workflowID, defaultWorkflow())
 	if err != nil {
 		err = entry.validationIssue(err)
 		return entry, err
@@ -1066,7 +1066,7 @@ func assessWorkflowUpgradeCandidates(ctx context.Context, scope recordWorkflowMi
 			var cached bool
 			if target, cached = targets[key]; !cached {
 				var err error
-				target, err = buildRecordFlow(scope.definition, kind, key.workflowID, defaultWorkflow())
+				target, err = workitemmodel.BuildRecordFlow(scope.definition, kind, key.workflowID, defaultWorkflow())
 				if err != nil {
 					return nil, nil, err
 				}

@@ -111,7 +111,8 @@ func (s *Service) checkRecordNodeTarget(ctx context.Context, access recordAccess
 		target.HasForm = flow.Forms[node.FormID] != nil
 		if node.Conclusion != nil {
 			target.RequiresConclusion = true
-			return nil, s.validateRecordNodeCompletionStart(ctx, access, admission.record)
+			target.RequiresForm = target.HasForm && len(missingFormFields(admission.record, flow.Forms[node.FormID])) > 0
+			return nil, s.checkRecordNodeConclusionStart(ctx, access, admission)
 		}
 	}
 	prepared, err := s.prepareAdmittedRecordNodeAction(ctx, access, configRevision, admission)
@@ -122,6 +123,49 @@ func (s *Service) checkRecordNodeTarget(ctx context.Context, access recordAccess
 		return nil, countersignaturesMissing()
 	}
 	return prepared, s.previewPreparedRecordNodeAction(ctx, access, prepared, make(map[string]string))
+}
+
+// checkRecordNodeConclusionStart checks what does not depend on the conclusion.
+// A conclusion that blocks the node needs neither its form nor its other
+// completion requirements, so those are not reasons to refuse or to wait. They
+// are when every conclusion completes the node.
+func (s *Service) checkRecordNodeConclusionStart(ctx context.Context, access recordAccess, admission *recordNodeActionAdmission) error {
+	node := admission.node
+	if node.Completion == "all" && !admission.allRolesAssigned {
+		return workitemmodel.RecordNodeOwnerUnassigned(node)
+	}
+	if err := s.validateRecordNodeCompletionStart(ctx, access, admission.record); err != nil {
+		return err
+	}
+	confirmed, complete := workitemmodel.RecordNodeConfirmation(admission.state.Attempts[admission.index],
+		access.actor.MemberID(), node.Completion, admission.eligible)
+	switch {
+	case complete && node.Conclusion.RequirePass:
+		return nil
+	case complete:
+		return s.checkRecordNodeCompletion(ctx, access, admission)
+	case confirmed:
+		return conflict("node_already_confirmed", "当前成员已确认本轮节点")
+	default:
+		return countersignaturesMissing()
+	}
+}
+
+// checkRecordNodeCompletion checks what the last confirmation needs besides
+// its conclusion.
+func (s *Service) checkRecordNodeCompletion(ctx context.Context, access recordAccess, admission *recordNodeActionAdmission) error {
+	record, node := admission.record, admission.node
+	if check := s.planningHooks.PlanDeliverableAndSchedule.CheckPlanActivityPredecessors; check != nil {
+		if _, err := check(ctx, access.tx, access.actor.TenantID(), access.projectID, record.ID, node.ID, false, true, false); err != nil {
+			return err
+		}
+	}
+	if form := admission.flow.Forms[node.FormID]; form != nil {
+		if err := access.checkMissingFormFields(ctx, record, form); err != nil {
+			return err
+		}
+	}
+	return s.requireRecordNodeCompletionRequirements(ctx, access, record, node, admission.state.Attempts[admission.index].Attempt)
 }
 
 type nodeOutcome struct {

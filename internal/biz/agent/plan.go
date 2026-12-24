@@ -41,7 +41,7 @@ type RunPlan struct {
 func ValidPlanSteps(steps []PlanStep) bool {
 	seen := make(map[string]bool, len(steps))
 	for _, step := range steps {
-		if !validate.ConfigIdentifier(step.ID) || seen[step.ID] || !slices.Contains(planStepStatuses, step.Status) ||
+		if !validate.ConfigIdentifier(step.ID) || !SafeConfigText(step.ID) || seen[step.ID] || !slices.Contains(planStepStatuses, step.Status) ||
 			!SafeConfigText(step.Title) || strings.ContainsAny(step.Title, "\r\n\t") || utf8.RuneCountInString(step.Title) > maxPlanStepTitle {
 			return false
 		}
@@ -75,6 +75,9 @@ type PendingQuestion struct {
 // RunControl is what decides which actions a member may take on a run.
 type RunControl struct {
 	Owner, Admin bool
+	// Editor tells that the member may edit the project. The agent needs that
+	// right of the triggering member to go on.
+	Editor bool
 	// Unstopped tells that a released process was not confirmed to have ended.
 	Unstopped bool
 }
@@ -86,12 +89,12 @@ func (r Run) AllowedActions(control RunControl) []string {
 	if !RunActive(r.Status) || !control.Owner && !control.Admin {
 		return actions
 	}
-	if control.Owner && r.Status == "waiting_input" && r.PendingQuestion != nil {
+	if control.Owner && control.Editor && r.Status == "waiting_input" && r.PendingQuestion != nil {
 		actions = append(actions, "answer")
 	}
 	if r.Status != "suspended" {
 		actions = append(actions, "suspend")
-	} else if !control.Unstopped {
+	} else if control.Editor && !control.Unstopped {
 		actions = append(actions, "resume")
 	}
 	return append(actions, "cancel")

@@ -11,9 +11,9 @@ import (
 )
 
 // describeRuns adds the start, the plan, the open question and the actions of
-// the viewer to runs of one work item. changeable tells whether the work item
-// is still open to changes for the viewer.
-func describeRuns(ctx context.Context, tx *sql.Tx, viewer authz.Subject, projectID string, admin, changeable bool, runs []agentbiz.Run) error {
+// the viewer to runs of one work item. role is the viewer's role in the project,
+// and changeable tells whether the work item is still active.
+func describeRuns(ctx context.Context, tx *sql.Tx, viewer authz.Subject, projectID, role string, changeable bool, runs []agentbiz.Run) error {
 	if len(runs) == 0 {
 		return nil
 	}
@@ -70,7 +70,8 @@ func describeRuns(ctx context.Context, tx *sql.Tx, viewer authz.Subject, project
 		}
 		run.Actions = []string{}
 		if changeable {
-			run.Actions = run.AllowedActions(agentbiz.RunControl{Owner: owner, Admin: admin, Unstopped: unstopped})
+			run.Actions = run.AllowedActions(agentbiz.RunControl{
+				Owner: owner, Admin: role == "admin", Editor: role == "admin" || role == "editor", Unstopped: unstopped})
 		}
 		return struct{}{}, nil
 	})

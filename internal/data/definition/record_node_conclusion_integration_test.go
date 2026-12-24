@@ -58,6 +58,24 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		return repo.Nodes.ActOnRecordNode(ctx, workItemActor(actor), project.ID, item.ID, "verify", input)
 	}
 
+	// target is what the batch check says about the review for one member.
+	target := func(actor testworld.Actor, allowed, waits bool, code string) {
+		t.Helper()
+		result, err := repo.WorkItems.RecordTransitionTargets(ctx, workItemActor(actor), project.ID, []string{item.ID})
+		must(t, err)
+		for _, target := range result.Items[0].NodeTargets {
+			if target.Node.ID == "verify" {
+				if target.Allowed != allowed || target.Waits != waits || target.Code != code || !target.RequiresConclusion || !target.RequiresForm ||
+					target.Allowed != target.Revision.Valid() {
+					t.Fatalf("review target of %s = %+v", actor.MemberID, target)
+				}
+				return
+			}
+		}
+		t.Fatalf("%s has no review target: %+v", actor.MemberID, result.Items[0])
+	}
+	target(zhou, true, true, "node_intent_waiting_for_countersignatures")
+
 	if _, err := act(zhou, workitemmodel.RecordNodeActionInput{}); err == nil {
 		t.Fatal("a review vote without a conclusion was accepted")
 	} else {
@@ -73,6 +91,8 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	must(t, err)
 	flow, err = act(chen, workitemmodel.RecordNodeActionInput{ConclusionID: "go"})
 	must(t, err)
+	target(zhou, false, false, "node_already_confirmed")
+	target(lin, true, false, "")
 	linFlow, err := repo.Nodes.RecordNodeFlow(ctx, workItemActor(lin), project.ID, item.ID)
 	must(t, err)
 	linNode := requireNodeState(t, linFlow, "verify", "active")
@@ -98,6 +118,7 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "node_conclusion_unchanged")
 
 	// After the contract review, zhou revises their conclusion and the countersign completes.
+	target(zhou, true, false, "")
 	zhouFlow, err = repo.Nodes.RecordNodeFlow(ctx, workItemActor(zhou), project.ID, item.ID)
 	must(t, err)
 	if node := requireNodeState(t, zhouFlow, "verify", "active"); !node.CanSubmit || !node.ConclusionRequired || !node.SubmissionRevision.Valid() {
@@ -402,5 +423,45 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 	must(t, err)
 	if again := requireNodeState(t, returned, "review", "active"); again.Attempt != 2 || again.Conclusion != nil || len(again.ConfirmedMemberIDs) != 0 {
 		t.Fatalf("second review round = %+v", again)
+	}
+}
+
+func TestRecordNodeConclusionTargetWithoutRequiredPassOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	repo := projectfixture.New(pgfixture.Open(t, ctx))
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	reviewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "仅记录结论")
+	must(t, err)
+	definition := projectfixture.ReviewConclusionDefinition()
+	definition.Types[0].FieldBindings[1].WriteRoleIDs = []string{"lead"}
+	review := &definition.Workflows[0].NodeFlow.Nodes[2]
+	review.Conclusion.RequirePass = false
+	release := publishDefinitionTemplate(t, repo, admin, space.ID, definition)
+	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{Name: "仅记录结论", SpaceID: space.ID, TemplateID: release.ID, TemplateRevision: release.Revision})
+	must(t, err)
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, reviewer.MemberID, "editor")
+	must(t, err)
+	for _, test := range []struct {
+		evidence string
+		code     string
+	}{{"", "field_write_forbidden"}, {`"评审纪要"`, ""}} {
+		values := map[string]json.RawMessage{"extended": json.RawMessage("true")}
+		if test.evidence != "" {
+			values["evidence"] = json.RawMessage(test.evidence)
+		}
+		item, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: "评审", Values: values,
+			RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {admin.MemberID}, "qa": {reviewer.MemberID}}}, "")
+		must(t, err)
+		_, err = repo.Nodes.ActOnRecordNode(ctx, workItemActor(admin), project.ID, item.ID, "intake", workitemmodel.RecordNodeActionInput{
+			Revision: nodeActionFixtureRevision(t, repo.Nodes, admin, project.ID, item.ID, "intake"), Attempt: 1, Action: "confirm"})
+		must(t, err)
+		result, err := repo.WorkItems.RecordTransitionTargets(ctx, workItemActor(reviewer), project.ID, []string{item.ID})
+		must(t, err)
+		targets := result.Items[0].NodeTargets
+		index := slices.IndexFunc(targets, func(target workitemmodel.RecordNodeTarget) bool { return target.Node.ID == "verify" })
+		if index < 0 || targets[index].Code != test.code || targets[index].Allowed != (test.code == "") || !targets[index].RequiresConclusion {
+			t.Errorf("with the evidence %s the review targets are %+v, want the code %q", test.evidence, targets, test.code)
+		}
 	}
 }

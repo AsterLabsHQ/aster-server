@@ -37,7 +37,9 @@ func TestProjectMembershipAndRolesOnPostgres(t *testing.T) {
 
 	candidates, err := repo.Definition.MemberCandidates(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	if !slices.ContainsFunc(candidates, func(member definitionfixture.Member) bool { return member.ID == editor.MemberID && member.Kind == "human" }) ||
+	if !slices.ContainsFunc(candidates, func(member definitionfixture.Member) bool {
+		return member.ID == editor.MemberID && member.Kind == "human"
+	}) ||
 		slices.ContainsFunc(candidates, func(member definitionfixture.Member) bool { return member.ID == admin.MemberID }) {
 		t.Fatalf("incorrect candidate list: %+v", candidates)
 	}

@@ -19,7 +19,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `agent_questions` | agent | SIU | B2-H | `data/agent.Service.Ask`、`data/agent.Service.changeRun` |
 | `agent_receipts` | agent | SI | B2-H | `data/agent.Service.Register`、`data/agent.Service.write`、`data/agent.actionReceipt`、`data/agent.attemptLock.recordIssue` |
 | `agent_run_activities` | agent | SI | B2-H | `data/agent.appendActivityTx`、`data/agent.appendState` |
-| `agent_runs` | agent | SIUL | B2-H B2-L1 | `data/agent.Service.ActOnRun`、`data/agent.Service.admit`、`data/agent.Service.cancelRuntimeRuns`、`data/agent.Service.lockExecution`、`data/agent.Service.loseAttempt`、`data/agent.Service.transitionTx`、`data/agent.appendActivityTx`、`data/agent.runTarget.insertRun`、`data/agent.shortenDeadlines` |
+| `agent_runs` | agent | SIUL | B2-H B2-L1 | `data/agent.Service.ActOnRun`、`data/agent.Service.ReportActivities`、`data/agent.Service.admit`、`data/agent.Service.cancelRuntimeRuns`、`data/agent.Service.lockExecution`、`data/agent.Service.loseAttempt`、`data/agent.Service.transitionTx`、`data/agent.appendActivityTx`、`data/agent.runTarget.insertRun`、`data/agent.shortenDeadlines` |
 | `agent_runtimes` | agent | SIUL | B2-H B2-L1 | `data/agent.Service.IssueRuntime`、`data/agent.Service.Register`、`data/agent.Service.RevokeRuntime`、`data/agent.Service.RotateRuntime`、`data/agent.Service.lockRuntimeBinding`、`data/agent.lockActiveRuntime`、`data/agent.lockRuntime`、`data/agent.recordHeartbeat` |
 | `agent_usage` | agent | SI | B2-H | `data/agent.appendUsage` |
 | `agents` | agent | SIUL | B2-H B2-L1 | `data/agent.Service.LoadPinnedConfigTx`、`data/agent.Service.Publish`、`data/agent.runTarget.pin` |
