@@ -65,14 +65,8 @@ func (h *Handler) signInMethods(ctx kratoshttp.Context) error {
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	name, err := h.service.TenantName(ctx, site.TenantID)
-	if err != nil {
-		return h.hooks.ReportError(ctx, requestID, err)
-	}
-	return ctx.JSON(http.StatusOK, struct {
-		Password   bool   `json:"password"`
-		TenantName string `json:"tenantName"`
-	}{true, name})
+	methods, err := h.service.SignInMethods(ctx, site.TenantID)
+	return h.writeSetting(ctx, requestID, http.StatusOK, methods, err)
 }
 
 func (h *Handler) openMemberSession(ctx kratoshttp.Context, credential identitybiz.MemberSessionCredential) error {

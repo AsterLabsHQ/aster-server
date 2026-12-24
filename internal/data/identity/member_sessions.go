@@ -26,8 +26,11 @@ func memberIdentityNotBound() error {
 // A renewal moves the end of a session eight hours ahead. Seven days after the
 // password was checked, the person has to sign in again.
 const (
-	sessionLifetimeSQL     = `interval '8 hours'`
-	sessionRenewLimitSQL   = `interval '7 days'`
+	sessionLifetimeSQL   = `interval '8 hours'`
+	sessionRenewLimitSQL = `interval '7 days'`
+	// An organization can choose another limit for its member sessions.
+	memberSessionLimitSQL = `COALESCE((SELECT make_interval(hours=>policy.session_hours) FROM tenant_sign_in_policies policy
+		WHERE policy.tenant_id=s.tenant_id),interval '7 days')`
 	accountContactLoginSQL = `(SELECT c.normalized_value FROM account_contacts c WHERE c.user_id=u.id
 		ORDER BY c.kind,c.normalized_value COLLATE "C" LIMIT 1)`
 )
@@ -36,6 +39,21 @@ type memberSessionOrigin struct {
 	digest          []byte
 	authenticatedAt time.Time
 	expiresAt       time.Time
+	connectionID    *uuid.UUID
+}
+
+const codePasswordSignInDisabled = "password_sign_in_disabled"
+
+// requirePasswordSignIn applies the policy of the organization. Owners keep
+// their password as the way in when the sign-in service fails.
+func requirePasswordSignIn(ctx context.Context, tx *sql.Tx, tenantID, memberID string) error {
+	var allowed bool
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT password_enabled FROM tenant_sign_in_policies WHERE tenant_id=$1),true)
+		OR EXISTS (SELECT 1 FROM tenant_admins WHERE (tenant_id,member_id)=($1,$2) AND role='owner')`, tenantID, memberID).Scan(&allowed)
+	if err == nil && !allowed {
+		return errs.Forbidden(codePasswordSignInDisabled, "组织已停用密码登录，请使用组织的登录服务")
+	}
+	return err
 }
 
 // The caller locks the directory, member and account before issuing a session.
@@ -45,19 +63,27 @@ func issueMemberSession(ctx context.Context, tx *sql.Tx, tenantID, memberID stri
 	credential := identitybiz.MemberSessionCredential{Token: newOpaqueCredential(identitybiz.MemberSessionTokenPrefix)}
 	digest := sha256.Sum256([]byte(credential.Token))
 	var originDigest []byte
+	var connectionID *uuid.UUID
 	var authenticatedAt, originExpiry any
-	if originatingSession != nil {
+	if originatingSession != nil && originatingSession.connectionID != nil {
+		connectionID = originatingSession.connectionID
+	} else if err := requirePasswordSignIn(ctx, tx, tenantID, memberID); err != nil {
+		return identitybiz.MemberSessionCredential{}, err
+	} else if originatingSession != nil {
 		originDigest = originatingSession.digest
 		authenticatedAt = originatingSession.authenticatedAt
 		originExpiry = originatingSession.expiresAt
 	}
-	err := tx.QueryRowContext(ctx, `WITH created AS (
+	err := tx.QueryRowContext(ctx, `WITH s AS (
+		SELECT $2::text AS tenant_id, COALESCE($6::timestamptz,statement_timestamp()) AS authenticated_at
+	), created AS (
 		INSERT INTO member_sessions
-			(digest, tenant_id, member_id, user_id, method, authenticated_at, created_at, expires_at, account_session_digest)
-		SELECT $1, $2, $3, $4, $5, COALESCE($6,statement_timestamp()), statement_timestamp(),
-			LEAST(statement_timestamp()+`+sessionLifetimeSQL+`,$7::timestamptz), $8
-		WHERE $7::timestamptz IS NULL OR $7::timestamptz>statement_timestamp()
-		RETURNING created_at, authenticated_at, expires_at
+			(digest, tenant_id, member_id, user_id, method, authenticated_at, created_at, expires_at, account_session_digest, connection_id)
+		SELECT $1, $2, $3, $4, $5, s.authenticated_at, statement_timestamp(),
+			LEAST(statement_timestamp()+`+sessionLifetimeSQL+`,$7::timestamptz,s.authenticated_at+`+memberSessionLimitSQL+`), $8, $9
+		FROM s WHERE ($7::timestamptz IS NULL OR $7::timestamptz>statement_timestamp())
+			AND s.authenticated_at+`+memberSessionLimitSQL+`>statement_timestamp()
+		RETURNING created_at, authenticated_at, expires_at, authenticated_at+(SELECT `+memberSessionLimitSQL+` FROM s) AS renewable_until
 	), account_login AS (
 		UPDATE users u SET last_login_at = GREATEST(u.last_login_at, created.created_at)
 		FROM created WHERE u.id = $4
@@ -68,24 +94,27 @@ func issueMemberSession(ctx context.Context, tx *sql.Tx, tenantID, memberID stri
 	SELECT m.tenant_id,m.id,COALESCE(m.name,u.nickname,u.name),
 		COALESCE(l.login,`+accountContactLoginSQL+`,''),m.user_id,
 		EXISTS (SELECT 1 FROM tenant_admins a WHERE (a.tenant_id,a.member_id) = (m.tenant_id,m.id)),
-		created.authenticated_at,created.expires_at,created.authenticated_at+`+sessionRenewLimitSQL+`
+		created.authenticated_at,created.expires_at,created.renewable_until
 	FROM tenant_members m JOIN users u ON u.id=m.user_id
 	LEFT JOIN managed_logins l ON (l.tenant_id,l.user_id)=(m.tenant_id,m.user_id)
 	CROSS JOIN created
 	WHERE (m.tenant_id,m.id,m.user_id)=($2,$3,$4)`,
-		digest[:], tenantID, memberID, userID, method, authenticatedAt, originExpiry, originDigest).
+		digest[:], tenantID, memberID, userID, method, authenticatedAt, originExpiry, originDigest, connectionID).
 		Scan(&credential.TenantID, &credential.MemberID, &credential.Name, &credential.Login, &credential.UserID,
 			&credential.TenantAdmin, &credential.AuthenticatedAt, &credential.ExpiresAt, &credential.RenewableUntil)
 	credential.AuthenticatedAt = credential.AuthenticatedAt.UTC()
 	credential.ExpiresAt = credential.ExpiresAt.UTC()
 	credential.RenewableUntil = credential.RenewableUntil.UTC()
+	if errors.Is(err, sql.ErrNoRows) {
+		return credential, freshAuthenticationRequired()
+	}
 	return credential, err
 }
 
 const resolvedMemberSessionSQL = `SELECT m.tenant_id,m.id,COALESCE(m.name,u.nickname,u.name),
 	COALESCE(l.login,` + accountContactLoginSQL + `,''),m.user_id,
 	EXISTS (SELECT 1 FROM tenant_admins a WHERE (a.tenant_id,a.member_id) = (m.tenant_id,m.id)),
-	s.authenticated_at,s.expires_at,s.authenticated_at+` + sessionRenewLimitSQL + `
+	s.authenticated_at,s.expires_at,s.authenticated_at+` + memberSessionLimitSQL + `
 	FROM member_sessions s
 	JOIN tenant_members m ON (m.tenant_id,m.id,m.user_id)=(s.tenant_id,s.member_id,s.user_id)
 	JOIN users u ON u.id=s.user_id
@@ -134,7 +163,7 @@ func (s *Service) RenewMemberSession(ctx context.Context, tenantID, raw string) 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE member_sessions s SET expires_at=GREATEST(s.expires_at,
-				LEAST(statement_timestamp()+`+sessionLifetimeSQL+`,s.authenticated_at+`+sessionRenewLimitSQL+`,
+				LEAST(statement_timestamp()+`+sessionLifetimeSQL+`,s.authenticated_at+`+memberSessionLimitSQL+`,
 					(SELECT a.expires_at FROM account_sessions a WHERE a.digest=s.account_session_digest)))
 			WHERE s.digest=$1 AND s.tenant_id=$2 AND s.revoked_at IS NULL AND s.expires_at>statement_timestamp()`,
 			digest[:], tenantID); err != nil {
@@ -295,5 +324,5 @@ func RequireRecentMemberSession(ctx context.Context, tx *sql.Tx, tenantID, membe
 }
 
 func freshAuthenticationRequired() error {
-	return errs.Forbidden("recent_authentication_required", "需要最近 15 分钟内的密码认证")
+	return errs.Forbidden("recent_authentication_required", "需要在最近 15 分钟内登录过")
 }

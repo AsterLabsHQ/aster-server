@@ -52,4 +52,4 @@ ALTER TABLE account_sessions
 
 ALTER TABLE member_sessions
     DROP CONSTRAINT member_sessions_method_check,
-    ADD CONSTRAINT member_sessions_method_check CHECK (method IN ('password', 'password_setup', 'code'));
+    ADD CONSTRAINT member_sessions_method_check CHECK (method IN ('password', 'password_setup', 'oidc', 'code'));

@@ -258,7 +258,9 @@ func formatVerificationMail(from, to, purpose, code string) (string, string, []b
 	msg.WriteString(toAddr.Address)
 	msg.WriteString("\r\nSubject: ")
 	msg.WriteString(encodedSubject)
-	msg.WriteString("\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n")
+	msg.WriteString("\r\nDate: ")
+	msg.WriteString(time.Now().UTC().Format(time.RFC1123Z))
+	msg.WriteString("\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n")
 	msg.WriteString(body)
 	return fromAddr.Address, toAddr.Address, []byte(msg.String()), nil
 }

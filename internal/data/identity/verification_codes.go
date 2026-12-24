@@ -24,7 +24,6 @@ import (
 const (
 	verifyBrowserPrefix        = "ones_verify_"
 	verificationCodeTemplate   = "verification_code"
-	verificationMaxAttempts    = 5
 	verificationDailyLimit     = 10
 	verificationResendInterval = 60 * time.Second
 	identityMailRetryBase      = 5 * time.Second
@@ -281,70 +280,39 @@ func (s *Service) RequestVerificationCode(ctx context.Context, accountToken stri
 	}, nil
 }
 
-// verifyChallenge checks the code and commits failed attempts outside any
-// caller transaction so that a rollback cannot undo attempt counting.
+// verifyChallenge counts the attempt before it looks at the code, in a statement
+// of its own. Parallel guesses cannot pass the limit, and a rollback of the caller
+// cannot undo the count. Requests of another browser do not use up attempts.
 func (s *Service) verifyChallenge(ctx context.Context, rawChallengeID, code, browserToken, purpose string, expectedUserID *uuid.UUID, signedIn bool) (verifiedChallenge, error) {
 	if s.secrets == nil {
 		return verifiedChallenge{}, identityKeyRequired()
 	}
 	challengeID, err := uuid.Parse(rawChallengeID)
-	if err != nil || !validOpaqueCredential(browserToken, verifyBrowserPrefix) {
+	if err != nil || !validOpaqueCredential(browserToken, verifyBrowserPrefix) || len(code) > 64 {
 		return verifiedChallenge{}, invalidVerificationCode(signedIn)
 	}
 	browserDigest := sha256.Sum256([]byte(browserToken))
-
-	var rowPurpose, kind, target string
-	var userID uuid.NullUUID
-	var codeMAC, storedBrowser []byte
-	var attempts int
-	var live bool
-	err = s.tx.DB().QueryRowContext(ctx, `SELECT purpose,kind,target,user_id,code_mac,browser_digest,attempts,
-		consumed_at IS NULL AND expires_at>statement_timestamp()
-		FROM verification_challenges WHERE id=$1`, challengeID).
-		Scan(&rowPurpose, &kind, &target, &userID, &codeMAC, &storedBrowser, &attempts, &live)
+	challenge := verifiedChallenge{id: challengeID, browserDigest: browserDigest[:]}
+	var codeMAC []byte
+	err = s.tx.DB().QueryRowContext(ctx, `UPDATE verification_challenges SET attempts=attempts+1
+		WHERE id=$1 AND purpose=$2 AND browser_digest=$3 AND consumed_at IS NULL AND expires_at>statement_timestamp()
+		AND attempts<5 AND ($4::uuid IS NULL OR user_id=$4) RETURNING kind,target,user_id,code_mac`,
+		challengeID, purpose, browserDigest[:], expectedUserID).
+		Scan(&challenge.kind, &challenge.target, &challenge.userID, &codeMAC)
 	if errors.Is(err, sql.ErrNoRows) {
 		return verifiedChallenge{}, invalidVerificationCode(signedIn)
 	}
 	if err != nil {
 		return verifiedChallenge{}, err
 	}
-	if rowPurpose != purpose || !hmac.Equal(storedBrowser, browserDigest[:]) || !live || attempts >= verificationMaxAttempts {
+	expectedMAC, err := s.secrets.codeMAC(challengeID, purpose, challenge.target, code)
+	if err != nil {
+		return verifiedChallenge{}, err
+	}
+	if !hmac.Equal(expectedMAC, codeMAC) {
 		return verifiedChallenge{}, invalidVerificationCode(signedIn)
 	}
-	var userFilter uuid.NullUUID
-	if expectedUserID != nil {
-		if !userID.Valid || userID.UUID != *expectedUserID {
-			return verifiedChallenge{}, invalidVerificationCode(signedIn)
-		}
-		userFilter = uuid.NullUUID{UUID: *expectedUserID, Valid: true}
-	}
-
-	var matched bool
-	if len(code) <= 64 {
-		expectedMAC, err := s.secrets.codeMAC(challengeID, rowPurpose, target, code)
-		if err != nil {
-			return verifiedChallenge{}, err
-		}
-		matched = hmac.Equal(expectedMAC, codeMAC)
-	}
-	if !matched {
-		if _, err := s.tx.DB().ExecContext(ctx, `UPDATE verification_challenges
-			SET attempts=attempts+1
-			WHERE id=$1 AND purpose=$2 AND browser_digest=$3
-			AND consumed_at IS NULL AND expires_at>statement_timestamp()
-			AND attempts<5 AND ($4::uuid IS NULL OR user_id=$4)`,
-			challengeID, purpose, browserDigest[:], userFilter); err != nil {
-			return verifiedChallenge{}, err
-		}
-		return verifiedChallenge{}, invalidVerificationCode(signedIn)
-	}
-	return verifiedChallenge{
-		id:            challengeID,
-		kind:          kind,
-		target:        target,
-		userID:        userID,
-		browserDigest: browserDigest[:],
-	}, nil
+	return challenge, nil
 }
 
 func consumeChallengeTx(ctx context.Context, tx *sql.Tx, challenge verifiedChallenge, purpose string, userID uuid.UUID, signedIn bool) error {
@@ -352,7 +320,7 @@ func consumeChallengeTx(ctx context.Context, tx *sql.Tx, challenge verifiedChall
 	err := tx.QueryRowContext(ctx, `UPDATE verification_challenges
 		SET consumed_at=statement_timestamp()
 		WHERE id=$1 AND purpose=$2 AND browser_digest=$3 AND user_id=$4
-		AND consumed_at IS NULL AND expires_at>statement_timestamp() AND attempts<5
+		AND consumed_at IS NULL AND expires_at>statement_timestamp()
 		RETURNING id`, challenge.id, purpose, challenge.browserDigest, userID).Scan(&consumed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return invalidVerificationCode(signedIn)
@@ -414,7 +382,10 @@ func (s *Service) AccountCodeLogin(ctx context.Context, memberTenantID, challeng
 			return err
 		}
 		credential, err := issueMemberSession(ctx, tx, memberTenantID, memberID, userID, "code",
-			&memberSessionOrigin{digestAccountSession(account.Token), account.AuthenticatedAt, account.ExpiresAt})
+			&memberSessionOrigin{digest: digestAccountSession(account.Token), authenticatedAt: account.AuthenticatedAt, expiresAt: account.ExpiresAt})
+		if errs.HasCode(err, codePasswordSignInDisabled) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
