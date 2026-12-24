@@ -183,59 +183,71 @@ func (s *Service) CreateRecordComment(ctx context.Context, actor workitembiz.Act
 	receiptScope.recordID = recordID
 	var result workitembiz.RecordComment
 	err = s.writeRecordComment(ctx, actor, projectID, recordID, func(access recordAccess) error {
-		tx := access.tx
-		if idempotencyKey != "" {
-			receipt, err := lookupIdempotencyReceipt(ctx, tx, receiptScope)
-			if err != nil {
-				return err
-			}
-			if receipt != nil {
-				if err := receipt.requireHash(digest, idempotencyConflictMessage); err != nil {
-					return err
-				}
-				var previous recordCommentCreateReceipt
-				if err := json.Unmarshal(receipt.response, &previous); err != nil {
-					return err
-				}
-				result, err = access.findRecordComment(ctx, recordID, previous.CommentID)
-				return err
-			}
-		}
-		unreadable, err := access.checkRecordCommentMentionTargets(ctx, recordID, mentions)
-		if err != nil {
-			return err
-		}
-		result, err = scanRecordComment(tx.QueryRowContext(ctx, `INSERT INTO record_comments
-			(tenant_id,project_id,record_id,author_member_id,body)
-			VALUES ($1,$2,$3::uuid,$4,$5)
-			RETURNING `+recordCommentWriteColumns, actor.TenantID(), projectID, recordID, actor.MemberID(), body))
-		if err != nil {
-			return err
-		}
-		if err := s.syncRecordCommentSearchDocument(ctx, tx, actor.TenantID(), projectID, result); err != nil {
-			return err
-		}
-		result.MentionMemberIDs = sliceOrEmpty(mentions)
-		mentionEvent, err := access.saveRecordCommentMentions(ctx, nil, result)
-		if err != nil {
-			return err
-		}
-		mentionEvent.UnreadableMemberIDs = unreadable
-		if err := s.appendRecordCommentEvent(ctx, access, recordCommentCreatedEvent, result, nil); err != nil {
-			return err
-		}
-		if err := s.appendRecordCommentMentionEvent(ctx, access, recordID, mentionEvent); err != nil {
-			return err
-		}
-		if idempotencyKey != "" {
-			return saveIdempotencyReceipt(ctx, tx, receiptScope, digest, recordCommentCreateReceipt{CommentID: result.ID})
-		}
-		return nil
+		result, _, err = s.insertRecordComment(ctx, access, recordID, body, mentions, receiptScope, digest)
+		return err
 	})
 	if err != nil {
 		return workitembiz.RecordComment{}, err
 	}
 	return result, nil
+}
+
+// insertRecordComment writes the comment once for each idempotency key. The
+// second result is false when an earlier request already wrote it.
+func (s *Service) insertRecordComment(ctx context.Context, access recordAccess, recordID, body string, mentions []string,
+	receiptScope idempotencyReceiptScope, digest [sha256.Size]byte,
+) (workitembiz.RecordComment, bool, error) {
+	none := workitembiz.RecordComment{}
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	if receiptScope.key != "" {
+		receipt, err := lookupIdempotencyReceipt(ctx, tx, receiptScope)
+		if err != nil {
+			return none, false, err
+		}
+		if receipt != nil {
+			if err := receipt.requireHash(digest, idempotencyConflictMessage); err != nil {
+				return none, false, err
+			}
+			var previous recordCommentCreateReceipt
+			if err := json.Unmarshal(receipt.response, &previous); err != nil {
+				return none, false, err
+			}
+			comment, err := access.findRecordComment(ctx, recordID, previous.CommentID)
+			return comment, false, err
+		}
+	}
+	unreadable, err := access.checkRecordCommentMentionTargets(ctx, recordID, mentions)
+	if err != nil {
+		return none, false, err
+	}
+	result, err := scanRecordComment(tx.QueryRowContext(ctx, `INSERT INTO record_comments
+		(tenant_id,project_id,record_id,author_member_id,body)
+		VALUES ($1,$2,$3::uuid,$4,$5)
+		RETURNING `+recordCommentWriteColumns, actor.TenantID(), projectID, recordID, actor.MemberID(), body))
+	if err != nil {
+		return none, false, err
+	}
+	if err := s.syncRecordCommentSearchDocument(ctx, tx, actor.TenantID(), projectID, result); err != nil {
+		return none, false, err
+	}
+	result.MentionMemberIDs = sliceOrEmpty(mentions)
+	mentionEvent, err := access.saveRecordCommentMentions(ctx, nil, result)
+	if err != nil {
+		return none, false, err
+	}
+	mentionEvent.UnreadableMemberIDs = unreadable
+	if err := s.appendRecordCommentEvent(ctx, access, recordCommentCreatedEvent, result, nil); err != nil {
+		return none, false, err
+	}
+	if err := s.appendRecordCommentMentionEvent(ctx, access, recordID, mentionEvent); err != nil {
+		return none, false, err
+	}
+	if receiptScope.key != "" {
+		if err := saveIdempotencyReceipt(ctx, tx, receiptScope, digest, recordCommentCreateReceipt{CommentID: result.ID}); err != nil {
+			return none, false, err
+		}
+	}
+	return result, true, nil
 }
 
 // UpdateRecordComment updates a comment's body and/or @-mentions under optimistic revision concurrency.
@@ -356,30 +368,38 @@ func (s *Service) writeRecordComment(ctx context.Context, actor workitembiz.Acto
 		return invalid("invalid_identifier", "请选择有效的项目与工作项标识")
 	}
 	return s.writeOrdinaryProjectRecord(ctx, actor, projectID, "", true, func(tx *sql.Tx, _ int64) error {
-		scope, err := recordAuthorizationContext(tx, actor, projectID, "comment.write")
+		access, err := loadRecordCommentWriteAccess(ctx, tx, actor, projectID, recordID)
 		if err != nil {
 			return err
-		}
-		access, err := loadRecordWriteAccess(ctx, scope.Transaction(), actor, scope.ProjectID())
-		if err != nil {
-			return err
-		}
-		if err := access.lockOrdinaryRecordWrite(ctx, recordID); err != nil {
-			return err
-		}
-		if err := access.requireVisible(ctx, recordID); err != nil {
-			return err
-		}
-		var archived bool
-		if err := tx.QueryRowContext(ctx, `SELECT archived_at IS NOT NULL FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
-			actor.TenantID(), projectID, recordID).Scan(&archived); err != nil {
-			return err
-		}
-		if archived {
-			return conflict("record_archived", "已归档的工作项仅可查看评论")
 		}
 		return write(access)
 	})
+}
+
+func loadRecordCommentWriteAccess(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, recordID string) (recordAccess, error) {
+	scope, err := recordAuthorizationContext(tx, actor, projectID, "comment.write")
+	if err != nil {
+		return recordAccess{}, err
+	}
+	access, err := loadRecordWriteAccess(ctx, scope.Transaction(), actor, scope.ProjectID())
+	if err != nil {
+		return recordAccess{}, err
+	}
+	if err := access.lockOrdinaryRecordWrite(ctx, recordID); err != nil {
+		return recordAccess{}, err
+	}
+	if err := access.requireVisible(ctx, recordID); err != nil {
+		return recordAccess{}, err
+	}
+	var archived bool
+	if err := tx.QueryRowContext(ctx, `SELECT archived_at IS NOT NULL FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
+		actor.TenantID(), projectID, recordID).Scan(&archived); err != nil {
+		return recordAccess{}, err
+	}
+	if archived {
+		return recordAccess{}, conflict("record_archived", "已归档的工作项仅可查看评论")
+	}
+	return access, nil
 }
 
 func (access recordAccess) checkRecordCommentMentionTargets(ctx context.Context, recordID string, ids []string) ([]string, error) {

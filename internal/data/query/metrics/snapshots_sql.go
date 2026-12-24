@@ -351,7 +351,11 @@ func newMetricSnapshotChart(
 	if err != nil {
 		return metricSnapshotChart{}, err
 	}
-	query, err := json.Marshal([]any{scope.Ref.Kind, sources, criteria, *chart.Query, plan.input.Bindings, *chart.Display})
+	queryParts := []any{scope.Ref.Kind, sources, criteria, *chart.Query, plan.input.Bindings, *chart.Display}
+	if plan.timeZone != "" {
+		queryParts = append(queryParts, plan.timeZone)
+	}
+	query, err := json.Marshal(queryParts)
 	if err != nil {
 		return metricSnapshotChart{}, err
 	}

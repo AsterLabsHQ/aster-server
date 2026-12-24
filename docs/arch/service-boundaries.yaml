@@ -85,6 +85,7 @@ jobs:
   record_batch_expiry: workitem
   cross_project_node_start: planning
   notification_channel_delivery: notification
+  work_item_due_reminder: notification
   automation_event: automation
   automation_deadline: automation
   automation_recurring_deadline: automation
@@ -128,7 +129,7 @@ job_kinds:
     - file_expire
     - file_gc
     - file_reconcile
-  periodic: [member_session_expiry, record_import_expiry, record_export_expiry, record_batch_expiry, agent_run_expiry]
+  periodic: [member_session_expiry, record_import_expiry, record_export_expiry, record_batch_expiry, agent_run_expiry, work_item_due_reminder]
   execution: [agent_run, identity_mail, media_process, media_cleanup]
 
 # 仅在业务写入方与调度方不同时补充说明。

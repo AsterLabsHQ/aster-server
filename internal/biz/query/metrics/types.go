@@ -68,7 +68,7 @@ func ValidProjectViewReadRevision(revision ProjectViewReadRevision) bool {
 // PanoramaMetricQueryInput specifies grouping, measures, filters, and object options for a metric query.
 type PanoramaMetricQueryInput = viewsmodel.PanoramaMetricQueryInput
 
-// PanoramaMetricDimension specifies one grouping dimension ("project" or mapped "column").
+// PanoramaMetricDimension specifies one grouping dimension ("project", mapped "column", or built-in date "property").
 type PanoramaMetricDimension = viewsmodel.PanoramaMetricDimension
 
 // PanoramaMetricBucket holds one grouped aggregate row.

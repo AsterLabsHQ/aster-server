@@ -10577,6 +10577,58 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/me/notification-preferences:
+    get:
+      operationId: getMemberNotificationPreferences
+      tags:
+      - Member Identity
+      summary: Read the current member's notification preferences
+      description: Nothing is muted before the first change.
+      responses:
+        '200':
+          description: The muted kinds and projects.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberNotificationPreferences'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: updateMemberNotificationPreferences
+      tags:
+      - Member Identity
+      summary: Replace the current member's notification preferences
+      description: Mutes later inbox notifications. Earlier ones stay in the inbox. Mentions, space access reviews and
+        questions of agents are always delivered.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMemberNotificationPreferences'
+      responses:
+        '200':
+          description: The saved preferences with their new revision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberNotificationPreferences'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/me/notifications/{notificationId}:read:
     parameters:
     - name: notificationId
@@ -13565,6 +13617,68 @@ paths:
           $ref: '#/components/responses/Error'
         '415':
           $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/mcp:
+    post:
+      operationId: callMemberTools
+      tags:
+      - Records
+      summary: Call work item tools over the Model Context Protocol
+      description: 'A stateless Model Context Protocol endpoint, so that the assistant of a person can work with their
+        items. Every tool has exactly the permissions of the member whose token is sent, and checks them on each call.
+        tools/list returns the tools: read and search work items, list my work, add a comment, and change the title and
+        field values. Send application/json and accept application/json and text/event-stream. A notification is answered
+        with 202 and no body. Browser sessions and tokens of agent members are not accepted.
+
+        '
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentToolRequest'
+      responses:
+        '200':
+          description: The answer to the message.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentToolResponse'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/agent-runtime/v1/mcp:
+    post:
+      operationId: callAgentRunTools
+      tags:
+      - Agent Runs
+      summary: Call work item tools as a running agent
+      description: 'A stateless Model Context Protocol endpoint for the attempt that holds the current run credential.
+        The tools are those that the agent configuration allows; an answer to a mention cannot change the item. The project
+        and the item come from the run. A tool reads only what both the agent and the triggering member can read, and
+        writes only what both may write. The lease and the permissions are checked again in the transaction of each change.
+        ask_human ends the attempt: stop the process and report exit.
+
+        '
+      security:
+      - agentRunAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentToolRequest'
+      responses:
+        '200':
+          description: The answer to the message.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentToolResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         default:
           $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records/batch-update:preview:
@@ -18886,8 +19000,8 @@ components:
     agentRunAuth:
       type: http
       scheme: bearer
-      description: HTTPS only. A short-lived R credential is valid only for POST on its own run's questions path. Do
-        not send cookies or other credentials.
+      description: HTTPS only. A short-lived R credential is valid only for POST on its own run's questions path and
+        on the tool endpoint of runs. Do not send cookies or other credentials.
     agentRuntimeAuth:
       type: http
       scheme: bearer
@@ -19346,6 +19460,9 @@ components:
         - agent_question
         - agent_completed
         - agent_failed
+        - work_item_assigned
+        - work_item_node_assigned
+        - work_item_due
       description: Scope notifications to one kind.
     ProjectTemplateId:
       name: templateId
@@ -35162,6 +35279,9 @@ components:
       - $ref: '#/components/schemas/MemberNodeConsentRevokedNotification'
       - $ref: '#/components/schemas/MemberAgentNotification'
       - $ref: '#/components/schemas/MemberReviewIssueNotification'
+      - $ref: '#/components/schemas/MemberWorkItemAssignedNotification'
+      - $ref: '#/components/schemas/MemberWorkItemNodeAssignedNotification'
+      - $ref: '#/components/schemas/MemberWorkItemDueNotification'
       discriminator:
         propertyName: kind
         mapping:
@@ -35177,6 +35297,9 @@ components:
           agent_question: '#/components/schemas/MemberAgentNotification'
           agent_completed: '#/components/schemas/MemberAgentNotification'
           agent_failed: '#/components/schemas/MemberAgentNotification'
+          work_item_assigned: '#/components/schemas/MemberWorkItemAssignedNotification'
+          work_item_node_assigned: '#/components/schemas/MemberWorkItemNodeAssignedNotification'
+          work_item_due: '#/components/schemas/MemberWorkItemDueNotification'
     MemberSpaceAccessNotification:
       type: object
       required:
@@ -35447,6 +35570,156 @@ components:
       description: A new review issue that the recipient can see. The notice is hidden when the issue is deleted or access
         is lost.
       additionalProperties: false
+    MemberWorkItemAssignedNotification:
+      type: object
+      required:
+      - id
+      - kind
+      - projectId
+      - recordId
+      - eventType
+      - content
+      - actionable
+      - createdAt
+      - latestAt
+      - mergeCount
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+          const: work_item_assigned
+        projectId:
+          $ref: '#/components/schemas/Id'
+        recordId:
+          $ref: '#/components/schemas/WorkItemId'
+        eventType:
+          type: string
+          enum:
+          - work_item.created
+          - work_item.assignees_changed
+        content:
+          $ref: '#/components/schemas/NotificationContent'
+          required:
+          - link
+          not:
+            required:
+            - actions
+        actionable:
+          type: boolean
+          const: false
+        createdAt:
+          type: string
+          format: date-time
+        latestAt:
+          type: string
+          format: date-time
+        mergeCount:
+          type: integer
+          minimum: 1
+        triggerActor:
+          $ref: '#/components/schemas/MemberNotificationActor'
+        readAt:
+          type: string
+          format: date-time
+      description: Someone else made the recipient an assignee.
+      additionalProperties: false
+    MemberWorkItemNodeAssignedNotification:
+      type: object
+      required:
+      - id
+      - kind
+      - projectId
+      - recordId
+      - eventType
+      - content
+      - actionable
+      - createdAt
+      - latestAt
+      - mergeCount
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+          const: work_item_node_assigned
+        projectId:
+          $ref: '#/components/schemas/Id'
+        recordId:
+          $ref: '#/components/schemas/WorkItemId'
+        eventType:
+          type: string
+          enum:
+          - work_item.node_activated
+          - work_item.node_assignees_changed
+          - work_item.roles_changed
+          - work_item.workflow_migrated
+        content:
+          $ref: '#/components/schemas/NotificationContent'
+        actionable:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        latestAt:
+          type: string
+          format: date-time
+        mergeCount:
+          type: integer
+          minimum: 1
+        triggerActor:
+          $ref: '#/components/schemas/MemberNotificationActor'
+        readAt:
+          type: string
+          format: date-time
+      description: An active workflow node waits for the recipient. content.node names it while the recipient can see
+        it.
+      additionalProperties: false
+      allOf:
+      - $ref: '#/components/schemas/MemberWorkItemNotificationActions'
+    MemberWorkItemDueNotification:
+      type: object
+      required:
+      - id
+      - kind
+      - projectId
+      - recordId
+      - content
+      - actionable
+      - createdAt
+      - latestAt
+      - mergeCount
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+          const: work_item_due
+        projectId:
+          $ref: '#/components/schemas/Id'
+        recordId:
+          $ref: '#/components/schemas/WorkItemId'
+        content:
+          $ref: '#/components/schemas/NotificationContent'
+        actionable:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        latestAt:
+          type: string
+          format: date-time
+        mergeCount:
+          type: integer
+          minimum: 1
+        readAt:
+          type: string
+          format: date-time
+      description: Sent once on the day before and once on the day after the due date of a work item or of an active
+        node, by the calendar of the space. content.node is present for a node.
+      additionalProperties: false
+      allOf:
+      - $ref: '#/components/schemas/MemberWorkItemNotificationActions'
     MemberMetricDigestNotification:
       type: object
       required:
@@ -35725,8 +35998,44 @@ components:
         importResult:
           $ref: '#/components/schemas/NotificationImportResult'
           description: Present for record_import_completed.
+        node:
+          $ref: '#/components/schemas/NotificationNode'
+          description: The node of a work_item_node_assigned or work_item_due notification.
+        due:
+          $ref: '#/components/schemas/NotificationDue'
+          description: Present for work_item_due.
       description: Inbox content uses the recipient's current permissions. Channel digests use project-wide readable
         data. Restricted work item field values are masked as "***".
+      additionalProperties: false
+    NotificationNode:
+      type: object
+      required:
+      - nodeId
+      - nodeAttempt
+      properties:
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        nodeName:
+          type: string
+          description: Omitted when the current workflow no longer has the node.
+        nodeAttempt:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+    NotificationDue:
+      type: object
+      required:
+      - phase
+      - dueDate
+      properties:
+        phase:
+          type: string
+          enum:
+          - due_soon
+          - overdue
+        dueDate:
+          type: string
+          format: date
       additionalProperties: false
     NotificationWorkItem:
       type: object
@@ -35949,6 +36258,68 @@ components:
             - nodeId
           - required:
             - commentId
+    MutableNotificationKind:
+      type: string
+      enum:
+      - space_access_result
+      - automation_work_item
+      - followed_work_item
+      - metric_digest
+      - review_issue
+      - record_import_completed
+      - node_consent_revoked
+      - agent_completed
+      - agent_failed
+      - work_item_assigned
+      - work_item_node_assigned
+      - work_item_due
+    MemberNotificationPreferences:
+      type: object
+      required:
+      - revision
+      - mutedKinds
+      - mutedProjectIds
+      properties:
+        revision:
+          type: integer
+          description: 0 before the first change.
+          format: int64
+          minimum: 0
+        mutedKinds:
+          type: array
+          items:
+            $ref: '#/components/schemas/MutableNotificationKind'
+          uniqueItems: true
+        mutedProjectIds:
+          type: array
+          items:
+            type: string
+          maxItems: 200
+          uniqueItems: true
+      additionalProperties: false
+    UpdateMemberNotificationPreferences:
+      type: object
+      required:
+      - expectedRevision
+      - mutedKinds
+      - mutedProjectIds
+      properties:
+        expectedRevision:
+          type: integer
+          format: int64
+          minimum: 0
+        mutedKinds:
+          type: array
+          items:
+            $ref: '#/components/schemas/MutableNotificationKind'
+          uniqueItems: true
+        mutedProjectIds:
+          type: array
+          items:
+            type: string
+          maxItems: 200
+          uniqueItems: true
+      additionalProperties: false
     MemberNotificationPage:
       type: object
       required:
@@ -46761,3 +47132,62 @@ components:
           maxLength: 64
           pattern: ^[0-9a-f]{64}$
       additionalProperties: false
+    AgentToolRequest:
+      type: object
+      required:
+      - jsonrpc
+      - method
+      properties:
+        jsonrpc:
+          type: string
+          const: '2.0'
+        id:
+          $ref: '#/components/schemas/AgentToolCallId'
+          description: Chosen by the client and returned with the result. A notification has none.
+        method:
+          type: string
+          description: Such as tools/list or tools/call.
+          minLength: 1
+          maxLength: 128
+        params:
+          type: object
+          description: The parameters of the method, as the protocol defines them.
+          additionalProperties: true
+      description: One JSON-RPC 2.0 message of the Model Context Protocol. tools/list returns the names and the JSON
+        Schemas of the tools.
+    AgentToolResponse:
+      type: object
+      required:
+      - jsonrpc
+      properties:
+        jsonrpc:
+          type: string
+          const: '2.0'
+        id:
+          $ref: '#/components/schemas/AgentToolCallId'
+        result:
+          type: object
+          description: The result of the method. A refused tool call is a result with isError true and a text that starts
+            with the error code.
+          additionalProperties: true
+        error:
+          $ref: '#/components/schemas/AgentToolProtocolError'
+      description: The JSON-RPC 2.0 answer to one message. It has either a result or an error.
+    AgentToolCallId:
+      type:
+      - string
+      - integer
+    AgentToolProtocolError:
+      type: object
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: integer
+        message:
+          type: string
+        data:
+          type: object
+          additionalProperties: true
+      description: A message that the server could not process.

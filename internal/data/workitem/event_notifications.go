@@ -21,6 +21,11 @@ import (
 func AppendEventNotificationsTx(ctx context.Context, tx *sql.Tx, writer notificationtx.Writer,
 	header notificationmodel.NotificationEvent, event eventmodel.ProjectEvent,
 ) error {
+	// Write personal notifications before follower notifications so followers
+	// who already receive a more specific notice for this event are deduplicated.
+	if err := appendPersonalNotificationsForEvent(ctx, tx, writer, header, event); err != nil {
+		return err
+	}
 	if err := appendFollowerNotificationsForEvent(ctx, tx, writer, header, event); err != nil {
 		return err
 	}

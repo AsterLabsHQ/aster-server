@@ -3,11 +3,13 @@ package panorama
 import (
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
 )
 
@@ -191,17 +193,26 @@ func TestPanoramaWorkloadTimelinePageSummariesAndState(t *testing.T) {
 		item("a", "item-a-first", "2026-12-07", &first),
 	}
 	labels := map[string]string{"a": "A", "b": "B"}
+	workTimes := map[string]planningbiz.MemberWorkTime{
+		"a": {
+			MemberID:     "a",
+			DailyMinutes: intPtr(360),
+			Absences:     []planningbiz.MemberWorkTimeAbsence{{StartDate: "2026-12-09", EndDate: "2026-12-09", Minutes: 0}},
+		},
+	}
 	render := func(query panoramaquery.WorkloadTimelineInput, scope, state string) (panoramaquery.WorkloadTimelinePage, error) {
 		t.Helper()
-		return renderPanoramaWorkloadTimeline(t.Context(), query, panoramaquery.ReadRevision(string(revision)+state), sources, rows, labels, calendar, scope)
+		return renderPanoramaWorkloadTimeline(t.Context(), query, panoramaquery.ReadRevision(string(revision)+state), sources, rows, labels, workTimes, calendar, scope)
 	}
 	page, err := render(input, "scope", "authorization")
 	if err != nil || len(page.Items) != 1 || page.Items[0].RecordID != "item-a-first" || page.NextCursor == "" {
 		t.Fatalf("bad first cursor page: %+v, %v", page, err)
 	}
+	wantAvail := []int{360, 0, 0}
 	if len(page.Days) != 3 || page.Days[1].Working || len(page.Members) != 1 ||
 		page.Members[0].Name != "A" || page.Members[0].ScheduledCount != 2 || page.Members[0].IncompleteCount != 1 ||
-		page.Members[0].UnscheduledCount != 1 || page.Members[0].AllocatedMinutes == nil || *page.Members[0].AllocatedMinutes != "1" {
+		page.Members[0].UnscheduledCount != 1 || page.Members[0].AllocatedMinutes == nil || *page.Members[0].AllocatedMinutes != "1" ||
+		!slices.Equal(page.Members[0].AvailableMinutes, wantAvail) {
 		t.Fatalf("page missed the work calendar or complete summary for its visible member: %+v", page)
 	}
 	input.Cursor = page.NextCursor
@@ -233,6 +244,15 @@ func TestPanoramaWorkloadTimelinePageSummariesAndState(t *testing.T) {
 	assertPanoramaError(t, err, "stale_query_cursor")
 
 	labels["b"] = "Changed B"
+	_, err = render(input, "scope", "authorization")
+	assertPanoramaError(t, err, "stale_query_cursor")
+
+	labels["b"] = "B"
+	workTimes["hidden"] = planningbiz.MemberWorkTime{MemberID: "hidden", DailyMinutes: intPtr(240)}
+	if _, err := render(input, "scope", "authorization"); err != nil {
+		t.Fatalf("invisible member work time invalidated cursor: %v", err)
+	}
+	workTimes["a"] = planningbiz.MemberWorkTime{MemberID: "a", DailyMinutes: intPtr(300)}
 	_, err = render(input, "scope", "authorization")
 	assertPanoramaError(t, err, "stale_query_cursor")
 }

@@ -185,9 +185,6 @@ func (s *Service) DeleteRecord(ctx context.Context, actor workitembiz.Actor, pro
 		if err := access.requireLifecycleRevision(ctx, recordID, recordDeleteAction, revision); err != nil {
 			return err
 		}
-		if err := access.requireCompleteRecordLifecycleTopology(ctx); err != nil {
-			return err
-		}
 		if err := s.checkRecordRecycleChange(ctx, access, record, recordDeleteAction, nil, nil); err != nil {
 			return err
 		}
@@ -210,9 +207,6 @@ func (s *Service) RestoreRecordFromRecycleBin(ctx context.Context, actor workite
 			return err
 		}
 		if err := access.requireLifecycleRevision(ctx, recordID, recordRecoverAction, revision); err != nil {
-			return err
-		}
-		if err := access.requireRecordLifecycleTopology(ctx, record, recordRecoverAction); err != nil {
 			return err
 		}
 		if err := s.checkRecordRecycleChange(ctx, access, record, recordRecoverAction, nil, nil); err != nil {
@@ -293,13 +287,11 @@ func (access recordAccess) authorizeRecordRecycleReplay(ctx context.Context, rec
 	if err != nil {
 		return err
 	}
-	if err := access.requireRecordRecycleAction(ctx, record, action, true); err != nil {
-		return err
-	}
-	return access.requireRecordLifecycleTopology(ctx, record, action)
+	return access.requireRecordRecycleAction(ctx, record, action, true)
 }
 
-// A member delegated the command may have no authority on the other endpoint.
+// The checks use all dependencies, also those that a member who is not an
+// administrator cannot see. Such a member gets the same answer for each of them.
 func (access recordAccess) recycleDependencyError(err error, code, message string) error {
 	var domain *errs.Error
 	if !access.admin && errors.As(err, &domain) && domain.Status == 409 {
@@ -316,14 +308,11 @@ func (s *Service) checkRecordRecycleChange(ctx context.Context, access recordAcc
 		err := checkRecordDeletionReferences(ctx, tx, tenantID, projectID, record, earlier)
 		return access.recycleDependencyError(err, "record_delete_blocked", "此工作项仍有依赖，暂时无法删除")
 	}
-	if err := checkRecoveredRecordReferences(ctx, tx, tenantID, projectID, record, earlier); err != nil {
-		return err
+	err := checkRecoveredRecordReferences(ctx, tx, tenantID, projectID, record, earlier)
+	if err == nil && record.ArchivedAt == nil {
+		err = checkRecordRestore(ctx, tx, tenantID, projectID, record, earlier, selected)
 	}
-	if record.ArchivedAt != nil {
-		return nil
-	}
-	err := checkRecordRestore(ctx, tx, tenantID, projectID, record, earlier, selected)
-	if err == nil {
+	if err == nil && record.ArchivedAt == nil {
 		err = s.checkRecordActivationCompatibility(ctx, access, record)
 	}
 	return access.recycleDependencyError(err, "record_restore_blocked", "此工作项的依赖或配置需要处理，暂时无法恢复")

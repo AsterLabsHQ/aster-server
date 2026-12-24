@@ -492,8 +492,10 @@ type PanoramaMetricFormulaOperand struct {
 }
 
 type PanoramaMetricDimension struct {
-	Kind     string `json:"kind"`
-	ColumnID string `json:"columnId,omitempty"`
+	Kind        string `json:"kind"`
+	ColumnID    string `json:"columnId,omitempty"`
+	Property    string `json:"property,omitempty"`
+	Granularity string `json:"granularity,omitempty"`
 }
 
 type PanoramaMetricMeasure struct {

@@ -291,6 +291,48 @@ func (action recordActionAccess) require(ctx context.Context, access recordAcces
 	return nil
 }
 
+// allowsRemoval is the rule for archiving and deleting. Without a configured
+// rule only administrators of the project may do it.
+func (action recordActionAccess) allowsRemoval(ctx context.Context, access recordAccess, record workitembiz.Record, rule *configmodel.WorkItemActionRule, lockGroups bool) (bool, error) {
+	if rule == nil {
+		return access.admin, nil
+	}
+	return action.allows(ctx, access, record, rule, lockGroups)
+}
+
+func (action recordActionAccess) requireArchive(ctx context.Context, access recordAccess, record workitembiz.Record) error {
+	allowed, err := action.allowsRemoval(ctx, access, record, action.policy.Archive, access.writing)
+	if err == nil && !allowed {
+		return recordActionForbidden()
+	}
+	return err
+}
+
+// lifecycleActions names what the member may do with an item in its current
+// state. The item can still have dependencies that prevent it.
+func (action recordActionAccess) lifecycleActions(ctx context.Context, access recordAccess, record workitembiz.Record) ([]string, error) {
+	actions := []string{}
+	if access.actor.IsApplication() || !access.admin && !access.projectEditor {
+		return actions, nil
+	}
+	name, rule, allows := workitemmodel.RecordCapabilityArchive, action.policy.Archive, action.allowsRemoval
+	if record.ArchivedAt != nil {
+		name, rule, allows = workitemmodel.RecordCapabilityUnarchive, action.policy.Restore, action.allows
+	}
+	allowed, err := allows(ctx, access, record, rule, false)
+	if err != nil {
+		return nil, err
+	}
+	if allowed {
+		actions = append(actions, name)
+	}
+	allowed, err = action.allowsRemoval(ctx, access, record, action.policy.Delete, false)
+	if allowed {
+		actions = append(actions, workitemmodel.RecordCapabilityDelete)
+	}
+	return actions, err
+}
+
 func (action recordActionAccess) allows(ctx context.Context, access recordAccess, record workitembiz.Record, rule *configmodel.WorkItemActionRule, lockGroups bool) (bool, error) {
 	return action.allowsAction(ctx, access, record, rule, lockGroups, false)
 }

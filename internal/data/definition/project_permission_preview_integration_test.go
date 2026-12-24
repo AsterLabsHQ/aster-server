@@ -110,7 +110,7 @@ func TestProjectPermissionPreviewLiveGrantsOnPostgres(t *testing.T) {
 	for _, decision := range []definitionfixture.ProjectPermissionDecision{qa.Create, qa.Record.Read, qa.Record.Update, qa.Record.Transition} {
 		check(decision, "")
 	}
-	check(qa.Record.Archive, "record_lifecycle_topology_authority_required")
+	check(qa.Record.Archive, "")
 	check(qa.Record.Restore, "record_not_archived")
 	for _, field := range qa.Record.Fields {
 		if !field.Readable || !field.Writable || field.ReadReason != "" || field.WriteReason != "" {
@@ -172,9 +172,7 @@ func TestProjectPermissionPreviewLiveGrantsOnPostgres(t *testing.T) {
 	_, err = repo.Definition.PreviewProjectPermissions(ctx, definitionActorForTest(owner), project.ID, definitionfixture.ProjectPermissionPreviewInput{MemberID: "zhou", TypeID: "requirement", RecordID: item.ID})
 	requireDomainError(t, err, http.StatusBadRequest, "permission_preview_type_mismatch")
 
-	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(member("zhou")), project.ID, item.ID, lifecycleFixtureRevision(t, repo, member("zhou"), project.ID, item.ID), true)
-	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
-	item, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(owner), project.ID, item.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, item.ID), true)
+	item, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(member("zhou")), project.ID, item.ID, lifecycleFixtureRevision(t, repo, member("zhou"), project.ID, item.ID), true)
 	must(t, err)
 	archived := preview("zhou")
 	check(archived.Record.Read, "")
