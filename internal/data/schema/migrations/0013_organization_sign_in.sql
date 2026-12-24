@@ -67,6 +67,7 @@ CREATE TABLE identity_audit_events (
     occurred_at timestamptz NOT NULL DEFAULT statement_timestamp()
 );
 CREATE INDEX identity_audit_events_by_tenant ON identity_audit_events (tenant_id, id);
+CREATE INDEX identity_audit_events_by_connection ON identity_audit_events (connection_id, id) WHERE connection_id IS NOT NULL;
 
 ALTER TABLE member_sessions
     ADD COLUMN connection_id uuid,

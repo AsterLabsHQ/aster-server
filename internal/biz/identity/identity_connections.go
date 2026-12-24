@@ -10,16 +10,18 @@ const (
 // IdentityConnection is the sign-in service of an organization. Its secret can
 // be written, but never read.
 type IdentityConnection struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Issuer    string    `json:"issuer"`
-	ClientID  string    `json:"clientId"`
-	HasSecret bool      `json:"hasSecret"`
-	Status    string    `json:"status"`
-	Tested    bool      `json:"tested"`
-	Revision  int64     `json:"revision"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Issuer    string `json:"issuer"`
+	ClientID  string `json:"clientId"`
+	HasSecret bool   `json:"hasSecret"`
+	Status    string `json:"status"`
+	Tested    bool   `json:"tested"`
+	// LastFailure tells owners why the latest sign-in did not work.
+	LastFailure string    `json:"lastFailure,omitempty"`
+	Revision    int64     `json:"revision"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 // IdentityConnectionInput replaces the configuration. A missing secret keeps

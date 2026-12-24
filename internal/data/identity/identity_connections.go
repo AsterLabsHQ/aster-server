@@ -84,12 +84,16 @@ func appendIdentityAudit(ctx context.Context, tx *sql.Tx, tenantID, memberID, re
 }
 
 const identityConnectionSQL = `SELECT id::text,name,issuer,client_id,secret_sealed IS NOT NULL,status,
-	tested_revision IS NOT DISTINCT FROM revision,revision,created_at,updated_at FROM identity_connections WHERE tenant_id=$1`
+	tested_revision IS NOT DISTINCT FROM revision,revision,created_at,updated_at,
+	COALESCE((SELECT CASE WHEN event.action='connection_failed' THEN event.details->>'reason' END FROM identity_audit_events event
+		WHERE event.connection_id=identity_connections.id AND event.action IN ('connection_failed','connection_tested')
+		ORDER BY event.id DESC LIMIT 1),'')
+	FROM identity_connections WHERE tenant_id=$1`
 
 func scanIdentityConnection(row platformdb.RowScanner) (identitybiz.IdentityConnection, error) {
 	var item identitybiz.IdentityConnection
 	err := row.Scan(&item.ID, &item.Name, &item.Issuer, &item.ClientID, &item.HasSecret, &item.Status,
-		&item.Tested, &item.Revision, &item.CreatedAt, &item.UpdatedAt)
+		&item.Tested, &item.Revision, &item.CreatedAt, &item.UpdatedAt, &item.LastFailure)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = identityConnectionNotFound()
 	}
