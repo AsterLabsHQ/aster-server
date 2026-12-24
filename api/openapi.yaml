@@ -28133,7 +28133,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SearchMatchScope'
-          description: An omitted or empty selection uses title, description and comment where applicable.
+          description: 'An omitted or empty selection uses title, description and comment where applicable. The title
+            scope includes work item codes: a keyword such as STORY-42 finds the item with this code first, then items
+            whose codes start with it.'
           maxItems: 3
           uniqueItems: true
         includeCompleted:
@@ -28285,7 +28287,8 @@ components:
           properties:
             text:
               type: string
-              description: A normalized plain-text excerpt of a readable matching fragment.
+              description: A plain-text excerpt of a readable matching fragment, in its original letters and with single
+                spaces. Contains the title when a work item is found by its code.
             highlights:
               type: array
               items:
@@ -28303,6 +28306,10 @@ components:
                 additionalProperties: false
               description: Zero-based Unicode code point ranges in text, with an exclusive end.
           additionalProperties: false
+        displayCode:
+          type: string
+          description: Code of a work item, such as STORY-42. Omitted for a work item without a number and for other
+            kinds.
     RecentSearchItemRef:
       type: object
       required:
