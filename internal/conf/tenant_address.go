@@ -93,7 +93,10 @@ func normalizeAuthority(raw string) (string, bool) {
 
 func ValidTenantSlug(slug string) bool {
 	switch slug {
-	case "account", "api", "www", "admin":
+	case "account", "api", "www", "admin",
+		"static", "assets", "cdn", "mail", "smtp", "app",
+		"login", "sso", "auth", "status", "help", "docs",
+		"support", "platform", "system", "root":
 		return false
 	}
 	return tenantSlug.MatchString(slug)

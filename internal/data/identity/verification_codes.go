@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -78,6 +79,28 @@ func accountContactNotFound() error {
 	return errs.NotFound("account_contact_not_found", "未找到该联系方式")
 }
 
+func registrationClosed() error {
+	return errs.Forbidden("registration_closed", "当前未开放账号注册")
+}
+
+const hasOpenValidInvitationSQL = `SELECT EXISTS (
+	SELECT 1 FROM tenant_invitations i
+	JOIN tenant_admins a ON (a.tenant_id, a.member_id) = (i.tenant_id, i.invited_by_member_id)
+	JOIN tenant_members im ON (im.tenant_id, im.id) = (a.tenant_id, a.member_id)
+	LEFT JOIN users iu ON iu.id = im.user_id
+	WHERE i.target = $1
+		AND i.accepted_at IS NULL AND i.declined_at IS NULL AND i.revoked_at IS NULL
+		AND i.expires_at > statement_timestamp()
+		AND im.disabled_at IS NULL AND im.left_at IS NULL
+		AND (im.user_id IS NULL OR iu.status = 'active')
+)`
+
+func hasOpenValidInvitationTx(ctx context.Context, tx *sql.Tx, target string) (bool, error) {
+	var open bool
+	err := tx.QueryRowContext(ctx, hasOpenValidInvitationSQL, target).Scan(&open)
+	return open, err
+}
+
 func generateVerificationCode() (string, error) {
 	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
 	if err != nil {
@@ -94,7 +117,8 @@ func validVerificationPurpose(purpose string) bool {
 	switch purpose {
 	case identitybiz.VerificationPurposeSignIn,
 		identitybiz.VerificationPurposeResetPassword,
-		identitybiz.VerificationPurposeAddContact:
+		identitybiz.VerificationPurposeAddContact,
+		identitybiz.VerificationPurposeRegister:
 		return true
 	default:
 		return false
@@ -235,10 +259,24 @@ func (s *Service) RequestVerificationCode(ctx context.Context, accountToken stri
 
 		var userID uuid.NullUUID
 		var queueMail bool
-		if input.Purpose == identitybiz.VerificationPurposeAddContact {
+		switch input.Purpose {
+		case identitybiz.VerificationPurposeAddContact:
 			userID = uuid.NullUUID{UUID: callerID, Valid: true}
 			queueMail = true
-		} else {
+		case identitybiz.VerificationPurposeRegister:
+			settings, err := loadPlatformSettingsTx(ctx, tx, input.SingleAddress)
+			if err != nil {
+				return err
+			}
+			if settings.RegistrationOpen {
+				queueMail = true
+			} else {
+				queueMail, err = hasOpenValidInvitationTx(ctx, tx, target)
+				if err != nil {
+					return err
+				}
+			}
+		default:
 			var foundID uuid.UUID
 			err := tx.QueryRowContext(ctx, `SELECT u.id FROM account_contacts c JOIN users u ON u.id=c.user_id
 				WHERE (c.kind,c.normalized_value)=($1,$2) AND c.verified_at IS NOT NULL
@@ -374,6 +412,9 @@ func (s *Service) AccountCodeLogin(ctx context.Context, memberTenantID, challeng
 		if err := requirePersonalVerifiedContactTx(ctx, tx, userID, challenge.kind, challenge.target); err != nil {
 			return err
 		}
+		if err := requirePlatformMethodAllowedTx(ctx, tx, identitybiz.SignInMethodCode); err != nil {
+			return err
+		}
 		if err := consumeChallengeTx(ctx, tx, challenge, identitybiz.VerificationPurposeSignIn, userID, false); err != nil {
 			return err
 		}
@@ -428,6 +469,9 @@ func (s *Service) ResetAccountPassword(ctx context.Context, challengeID, code, b
 		if err := requirePersonalVerifiedContactTx(ctx, tx, userID, challenge.kind, challenge.target); err != nil {
 			return err
 		}
+		if err := requirePlatformMethodAllowedTx(ctx, tx, identitybiz.SignInMethodPassword); err != nil {
+			return err
+		}
 		// Accounts created without a password setup link may not yet have a password row.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO account_passwords (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, userID); err != nil {
 			return err
@@ -448,6 +492,106 @@ func (s *Service) ResetAccountPassword(ctx context.Context, challengeID, code, b
 		return err
 	})
 	return result, err
+}
+
+func consumeRegistrationChallengeTx(ctx context.Context, tx *sql.Tx, challenge verifiedChallenge) error {
+	var consumed uuid.UUID
+	err := tx.QueryRowContext(ctx, `UPDATE verification_challenges
+		SET consumed_at=statement_timestamp()
+		WHERE id=$1 AND purpose=$2 AND browser_digest=$3 AND user_id IS NULL
+		AND consumed_at IS NULL AND expires_at>statement_timestamp()
+		RETURNING id`, challenge.id, identitybiz.VerificationPurposeRegister, challenge.browserDigest).Scan(&consumed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return invalidVerificationCode(false)
+	}
+	return err
+}
+
+// RegisterAccount verifies a registration code, creates a personal account with
+// its verified email and optional password, and issues an account session.
+func (s *Service) RegisterAccount(ctx context.Context, singleAddress bool, input identitybiz.RegisterAccountInput, browserToken string) (identitybiz.AccountSessionCredential, error) {
+	if s.secrets == nil {
+		return identitybiz.AccountSessionCredential{}, identityKeyRequired()
+	}
+	name := strings.TrimSpace(input.Name)
+	if !configText(name, 120) {
+		return identitybiz.AccountSessionCredential{}, invalid("invalid_account_name", "账号姓名不能为空，且不超过 120 个字符")
+	}
+	if input.Password != "" {
+		if err := validatePassword(input.Password); err != nil {
+			return identitybiz.AccountSessionCredential{}, err
+		}
+	}
+	challenge, err := s.verifyChallenge(ctx, input.ChallengeID, input.Code, browserToken, identitybiz.VerificationPurposeRegister, nil, false)
+	if err != nil {
+		return identitybiz.AccountSessionCredential{}, err
+	}
+	var hash string
+	if input.Password != "" {
+		hash, err = hashPassword(ctx, input.Password)
+		if err != nil {
+			return identitybiz.AccountSessionCredential{}, err
+		}
+	}
+	userID, err := platformid.NewUUIDv7()
+	if err != nil {
+		return identitybiz.AccountSessionCredential{}, err
+	}
+	var account identitybiz.AccountSessionCredential
+	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		if err := lockOperatorContact(ctx, tx, challenge.kind, challenge.target); err != nil {
+			return err
+		}
+		if err := consumeRegistrationChallengeTx(ctx, tx, challenge); err != nil {
+			return err
+		}
+		var taken bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM account_contacts WHERE (kind,normalized_value)=($1,$2)
+		)`, challenge.kind, challenge.target).Scan(&taken); err != nil {
+			return err
+		}
+		if taken {
+			return contactTaken()
+		}
+		settings, err := loadPlatformSettingsForShareTx(ctx, tx, singleAddress)
+		if err != nil {
+			return err
+		}
+		if !settings.RegistrationOpen {
+			invited, err := hasOpenValidInvitationTx(ctx, tx, challenge.target)
+			if err != nil {
+				return err
+			}
+			if !invited {
+				return registrationClosed()
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO users (id,name,creation_source) VALUES ($1,$2,'self_registration')`,
+			userID, name); err != nil {
+			return err
+		}
+		var inserted bool
+		err = tx.QueryRowContext(ctx, `INSERT INTO account_contacts (user_id,kind,normalized_value,verified_at)
+			VALUES ($1,$2,$3,statement_timestamp())
+			ON CONFLICT (kind,normalized_value) DO NOTHING
+			RETURNING true`, userID, challenge.kind, challenge.target).Scan(&inserted)
+		if errors.Is(err, sql.ErrNoRows) {
+			return contactTaken()
+		}
+		if err != nil {
+			return err
+		}
+		if hash != "" {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO account_passwords (user_id,password_hash,password_set_at)
+				VALUES ($1,$2,statement_timestamp())`, userID, hash); err != nil {
+				return err
+			}
+		}
+		account, err = issueAccountSession(ctx, tx, userID, "code")
+		return err
+	})
+	return account, err
 }
 
 func (s *Service) AccountContacts(ctx context.Context, raw string) ([]identitybiz.AccountContact, error) {

@@ -216,6 +216,9 @@ func (s *Service) PasswordLogin(ctx context.Context, tenantID string, input iden
 		if !active {
 			return invalidLoginCredentials()
 		}
+		if err := requirePlatformMethodAllowedTx(ctx, tx, identitybiz.SignInMethodPassword); err != nil {
+			return err
+		}
 		if err := finishPasswordVerification(ctx, tx, tenantID, login, proof); err != nil {
 			return err
 		}
@@ -249,6 +252,9 @@ func (s *Service) AccountPasswordLogin(ctx context.Context, memberTenantID strin
 		}
 		if !active {
 			return invalidLoginCredentials()
+		}
+		if err := requirePlatformMethodAllowedTx(ctx, tx, identitybiz.SignInMethodPassword); err != nil {
+			return err
 		}
 		if err := finishPasswordVerification(ctx, tx, "", login, proof); err != nil {
 			return err

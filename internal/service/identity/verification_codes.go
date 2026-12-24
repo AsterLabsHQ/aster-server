@@ -34,13 +34,15 @@ func (h *Handler) requestVerificationCode(ctx kratoshttp.Context) error {
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	if _, err = h.accountSite(ctx); err != nil {
+	site, err := h.accountSite(ctx)
+	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
 	input, ok := readJSON[identitybiz.RequestVerificationCodeInput](h, ctx)
 	if !ok {
 		return nil
 	}
+	input.SingleAddress = site.Single
 	var accountToken string
 	if input.Purpose == identitybiz.VerificationPurposeAddContact {
 		accountToken, err = AccountSessionToken(ctx.Request(), h.secureCookies, true)
@@ -78,6 +80,27 @@ func (h *Handler) accountLoginByCode(ctx kratoshttp.Context) error {
 		h.setMemberCookie(ctx, SessionCookieName(h.secureCookies), member.Token, member.ExpiresAt)
 	}
 	return h.openAccountSession(ctx, account)
+}
+
+func (h *Handler) registerAccount(ctx kratoshttp.Context) error {
+	requestID, err := h.publicAuth(ctx)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	site, err := h.accountSite(ctx)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	input, ok := readJSON[identitybiz.RegisterAccountInput](h, ctx)
+	if !ok {
+		return nil
+	}
+	credential, err := h.service.RegisterAccount(ctx, site.Single, input, h.verifyBrowserToken(ctx.Request()))
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	h.setMemberCookie(ctx, h.verifyCookieName(), "", time.Unix(1, 0))
+	return h.openAccountSession(ctx, credential)
 }
 
 func (h *Handler) resetAccountPassword(ctx kratoshttp.Context) error {

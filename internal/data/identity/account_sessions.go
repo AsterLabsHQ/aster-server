@@ -154,6 +154,10 @@ func (s *Service) AccountOrganizations(ctx context.Context, raw string) ([]ident
 // RequirePlatformAdminSessionTx establishes platform authority from an account
 // credential inside the transaction making the platform mutation.
 func (s *Service) RequirePlatformAdminSessionTx(ctx context.Context, tx *sql.Tx, raw string) (uuid.UUID, error) {
+	return requirePlatformAdminSessionTx(ctx, tx, raw, false)
+}
+
+func requirePlatformAdminSessionTx(ctx context.Context, tx *sql.Tx, raw string, recentOnly bool) (uuid.UUID, error) {
 	if !validOpaqueCredential(raw, AccountSessionTokenPrefix) {
 		return uuid.Nil, invalidAccountSession()
 	}
@@ -170,11 +174,11 @@ func (s *Service) RequirePlatformAdminSessionTx(ctx context.Context, tx *sql.Tx,
 	}
 	// Avoid joining account_contacts here so callers outside identity do not need
 	// read grants on personal contacts to verify platform administrator authority.
-	var active bool
-	if err := tx.QueryRowContext(ctx, `SELECT true
+	var recent bool
+	if err := tx.QueryRowContext(ctx, `SELECT s.authenticated_at > statement_timestamp()-interval '15 minutes'
 		FROM account_sessions s JOIN users u ON u.id=s.user_id
 		WHERE s.digest=$1 AND s.revoked_at IS NULL AND s.expires_at>statement_timestamp()
-		AND u.status='active' AND u.managed_by_tenant_id IS NULL FOR SHARE OF s`, digest[:]).Scan(&active); err != nil {
+		AND u.status='active' AND u.managed_by_tenant_id IS NULL FOR SHARE OF s`, digest[:]).Scan(&recent); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return uuid.Nil, invalidAccountSession()
 		}
@@ -185,5 +189,31 @@ func (s *Service) RequirePlatformAdminSessionTx(ctx context.Context, tx *sql.Tx,
 	if errors.Is(err, sql.ErrNoRows) {
 		return uuid.Nil, errs.Forbidden("platform_admin_required", "需要平台管理员权限")
 	}
+	if err == nil && recentOnly && !recent {
+		return uuid.Nil, freshAuthenticationRequired()
+	}
 	return grantedID, err
+}
+
+func requirePlatformAdminReadOnlyTx(ctx context.Context, tx *sql.Tx, raw string) (uuid.UUID, error) {
+	if !validOpaqueCredential(raw, AccountSessionTokenPrefix) {
+		return uuid.Nil, invalidAccountSession()
+	}
+	digest := sha256.Sum256([]byte(raw))
+	var userID uuid.UUID
+	var isAdmin bool
+	err := tx.QueryRowContext(ctx, `SELECT u.id, EXISTS (SELECT 1 FROM platform_admins a WHERE a.user_id=u.id)
+		FROM account_sessions s JOIN users u ON u.id=s.user_id
+		WHERE s.digest=$1 AND s.revoked_at IS NULL AND s.expires_at>statement_timestamp()
+		AND u.status='active' AND u.managed_by_tenant_id IS NULL`, digest[:]).Scan(&userID, &isAdmin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return uuid.Nil, invalidAccountSession()
+	}
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if !isAdmin {
+		return uuid.Nil, errs.Forbidden("platform_admin_required", "需要平台管理员权限")
+	}
+	return userID, nil
 }

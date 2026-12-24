@@ -43,18 +43,24 @@ func AccountSessionToken(request *http.Request, secure, write bool) (string, err
 }
 
 func (h *Handler) accountCredential(ctx kratoshttp.Context, write bool) (string, string, error) {
+	requestID, raw, _, err := h.accountSiteCredential(ctx, write)
+	return requestID, raw, err
+}
+
+func (h *Handler) accountSiteCredential(ctx kratoshttp.Context, write bool) (string, string, Site, error) {
 	requestID, err := h.authResponseHeaders(ctx)
 	if err != nil {
-		return requestID, "", err
+		return requestID, "", Site{}, err
 	}
-	if _, err = h.accountSite(ctx); err != nil {
-		return requestID, "", err
+	site, err := h.accountSite(ctx)
+	if err != nil {
+		return requestID, "", Site{}, err
 	}
 	if h.service == nil {
-		return requestID, "", errNotConfigured
+		return requestID, "", Site{}, errNotConfigured
 	}
 	raw, err := AccountSessionToken(ctx.Request(), h.secureCookies, write)
-	return requestID, raw, err
+	return requestID, raw, site, err
 }
 
 func (h *Handler) openAccountSession(ctx kratoshttp.Context, credential identitybiz.AccountSessionCredential) error {
@@ -161,6 +167,69 @@ func (h *Handler) accountOrganizations(ctx kratoshttp.Context) error {
 		items = append(items, accountOrganizationView{Slug: org.Slug, Name: org.Name, URL: origin})
 	}
 	return listItems(ctx, items)
+}
+
+func (h *Handler) accountSignInOptions(ctx kratoshttp.Context) error {
+	requestID, err := h.authResponseHeaders(ctx)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	site, err := h.accountSite(ctx)
+	if err == nil && h.service == nil {
+		err = errNotConfigured
+	}
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	options, err := h.service.AccountSignInOptions(ctx, site.Single)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, options)
+}
+
+func (h *Handler) platformSettings(ctx kratoshttp.Context) error {
+	requestID, raw, site, err := h.accountSiteCredential(ctx, false)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	settings, err := h.service.PlatformSettings(ctx, raw, site.Single)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, settings)
+}
+
+func (h *Handler) updatePlatformSettings(ctx kratoshttp.Context) error {
+	requestID, raw, _, err := h.accountSiteCredential(ctx, true)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	input, ok := readJSON[identitybiz.PlatformSettings](h, ctx)
+	if !ok {
+		return nil
+	}
+	settings, err := h.service.UpdatePlatformSettings(ctx, raw, requestID, input)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, settings)
+}
+
+func (h *Handler) createAccountOrganization(ctx kratoshttp.Context) error {
+	requestID, raw, site, err := h.accountSiteCredential(ctx, true)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	input, ok := readJSON[identitybiz.CreateAccountOrganizationInput](h, ctx)
+	if !ok {
+		return nil
+	}
+	created, err := h.service.CreateAccountOrganization(ctx, raw, requestID, site.Single, input)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusCreated, created)
 }
 
 func (h *Handler) changeAccountPassword(ctx kratoshttp.Context) error {

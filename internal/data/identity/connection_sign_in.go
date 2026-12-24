@@ -66,6 +66,11 @@ func (s *Service) startConnection(ctx context.Context, tenantID, rawID, origin, 
 	if s.secrets == nil || s.oidc == nil {
 		return identitybiz.ConnectionStart{}, identityKeyRequired()
 	}
+	if purpose == connectionSignIn {
+		if err := s.requirePlatformMethodAllowed(ctx, identitybiz.SignInMethodSSO); err != nil {
+			return identitybiz.ConnectionStart{}, err
+		}
+	}
 	id, err := uuid.Parse(rawID)
 	if err != nil {
 		return identitybiz.ConnectionStart{}, identityConnectionNotFound()
@@ -295,6 +300,9 @@ func (s *Service) signInWithIdentity(ctx context.Context, pending pendingConnect
 			return memberIdentityNotBound()
 		}
 		if err := requireActiveUserAccount(ctx, tx, userID); err != nil {
+			return err
+		}
+		if err := requirePlatformMethodAllowedTx(ctx, tx, identitybiz.SignInMethodSSO); err != nil {
 			return err
 		}
 		session, err = issueMemberSession(ctx, tx, pending.tenantID, memberID, userID, "oidc", &memberSessionOrigin{connectionID: &pending.id})

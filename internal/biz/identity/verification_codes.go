@@ -6,12 +6,14 @@ const (
 	VerificationPurposeSignIn        = "sign_in"
 	VerificationPurposeResetPassword = "reset_password"
 	VerificationPurposeAddContact    = "add_contact"
+	VerificationPurposeRegister      = "register"
 )
 
 type RequestVerificationCodeInput struct {
-	Purpose string `json:"purpose"`
-	Kind    string `json:"kind"`
-	Target  string `json:"target"`
+	Purpose       string `json:"purpose"`
+	Kind          string `json:"kind"`
+	Target        string `json:"target"`
+	SingleAddress bool   `json:"-"`
 }
 
 type VerificationChallenge struct {
@@ -24,6 +26,13 @@ type VerificationChallenge struct {
 type VerifyCodeInput struct {
 	ChallengeID string `json:"challengeId"`
 	Code        string `json:"code"`
+}
+
+type RegisterAccountInput struct {
+	ChallengeID string `json:"challengeId"`
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	Password    string `json:"password,omitempty"`
 }
 
 type ResetAccountPasswordInput struct {

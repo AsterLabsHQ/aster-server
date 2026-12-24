@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -361,8 +362,12 @@ func (s *Service) SignInMethods(ctx context.Context, tenantID string) (identityb
 		if err != nil {
 			return err
 		}
-		result.Password = policy.PasswordEnabled
-		if s.secrets == nil || s.oidc == nil {
+		platform, err := loadPlatformSettingsTx(ctx, tx, false)
+		if err != nil {
+			return err
+		}
+		result.Password = policy.PasswordEnabled && slices.Contains(platform.AllowedMethods, identitybiz.SignInMethodPassword)
+		if s.secrets == nil || s.oidc == nil || !slices.Contains(platform.AllowedMethods, identitybiz.SignInMethodSSO) {
 			return nil
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT id::text,name FROM identity_connections WHERE tenant_id=$1 AND status='active'

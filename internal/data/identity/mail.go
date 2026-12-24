@@ -235,6 +235,8 @@ func verificationMailContent(purpose, code string) (string, string, error) {
 		subject, action = "重置密码验证码", "重置账号密码"
 	case identitybiz.VerificationPurposeAddContact:
 		subject, action = "邮箱绑定验证码", "绑定新邮箱"
+	case identitybiz.VerificationPurposeRegister:
+		subject, action = "注册验证码", "注册个人账号"
 	default:
 		return "", "", errInvalidMailHeader
 	}

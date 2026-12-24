@@ -28,6 +28,7 @@ func TestVerificationMailFormatAndHeaderSafety(t *testing.T) {
 		{identitybiz.VerificationPurposeSignIn, "登录账号中心"},
 		{identitybiz.VerificationPurposeResetPassword, "重置账号密码"},
 		{identitybiz.VerificationPurposeAddContact, "绑定新邮箱"},
+		{identitybiz.VerificationPurposeRegister, "注册个人账号"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.purpose, func(t *testing.T) {

@@ -51,3 +51,19 @@ func TestCanonicalOrganizationAndSetupLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestReservedTenantSlugs(t *testing.T) {
+	for _, slug := range []string{
+		"account", "api", "www", "admin",
+		"static", "assets", "cdn", "mail", "smtp", "app",
+		"login", "sso", "auth", "status", "help", "docs",
+		"support", "platform", "system", "root",
+	} {
+		if ValidTenantSlug(slug) {
+			t.Fatalf("reserved slug %q was accepted", slug)
+		}
+	}
+	if !ValidTenantSlug("acme-studio") {
+		t.Fatal("valid slug was rejected")
+	}
+}
