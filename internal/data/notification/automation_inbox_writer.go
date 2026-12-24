@@ -28,8 +28,13 @@ func WriteAutomationNotificationsTx(ctx context.Context, tx *sql.Tx, input notif
 		JOIN records record ON (record.tenant_id, record.project_id, record.id) =
 			(run.tenant_id, run.project_id, run.source_record_id)
 		CROSS JOIN unnest($5::text[], $6::text[], $10::bytea[]) AS recipient(member_id, notification_id, action_seed)
+		LEFT JOIN member_notification_preferences pref
+			ON (pref.tenant_id, pref.member_id) = (run.tenant_id, recipient.member_id)
 		WHERE (run.tenant_id, run.project_id, run.id, run.source_record_id) = ($1,$2,$3,$4)
-			AND run.status = 'succeeded' AND NOT EXISTS (
+			AND run.status = 'succeeded'
+			AND COALESCE(pref.automation_enabled, true)
+			AND NOT (run.project_id = ANY(COALESCE(pref.muted_project_ids, '{}'::text[])))
+			AND NOT EXISTS (
 				SELECT 1 FROM member_automation_notifications notification
 				WHERE (notification.tenant_id, notification.project_id, notification.run_id, notification.recipient_member_id) =
 					(run.tenant_id, run.project_id, run.id, recipient.member_id))

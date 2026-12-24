@@ -16,6 +16,9 @@ type (
 	MemberNotificationQuery        = notificationbiz.MemberNotificationQuery
 	MemberNotificationPage         = notificationbiz.MemberNotificationPage
 	MemberNotificationReadSnapshot = notificationbiz.MemberNotificationReadSnapshot
+	MemberNotificationPreferences  = notificationbiz.MemberNotificationPreferences
+	NotificationCategories         = notificationbiz.NotificationCategories
+	UpdatePreferencesInput         = notificationbiz.UpdateMemberNotificationPreferencesInput
 	CreateNotificationChannelInput = notificationbiz.CreateNotificationChannelInput
 	UpdateNotificationChannelInput = notificationbiz.UpdateNotificationChannelInput
 	Service                        = notification.Service
@@ -25,6 +28,8 @@ type (
 	NotificationContent            = notificationbiz.NotificationContent
 	NotificationContentField       = notification.NotificationContentField
 	NotificationLink               = notification.NotificationLink
+	NotificationNode               = notificationbiz.NotificationNode
+	NotificationDue                = notificationbiz.NotificationDue
 )
 
 func NewChannelConfig(signingKey []byte, workItemURL string) (ChannelConfig, error) {
