@@ -34793,6 +34793,7 @@ components:
       - $ref: '#/components/schemas/MemberRecordImportNotification'
       - $ref: '#/components/schemas/MemberNodeConsentRevokedNotification'
       - $ref: '#/components/schemas/MemberAgentNotification'
+      - $ref: '#/components/schemas/MemberReviewIssueNotification'
       discriminator:
         propertyName: kind
         mapping:
@@ -34801,6 +34802,7 @@ components:
           automation_work_item: '#/components/schemas/MemberAutomationWorkItemNotification'
           followed_work_item: '#/components/schemas/MemberFollowedWorkItemNotification'
           comment_mention: '#/components/schemas/MemberCommentMentionNotification'
+          review_issue: '#/components/schemas/MemberReviewIssueNotification'
           metric_digest: '#/components/schemas/MemberMetricDigestNotification'
           record_import_completed: '#/components/schemas/MemberRecordImportNotification'
           node_consent_revoked: '#/components/schemas/MemberNodeConsentRevokedNotification'
@@ -35023,6 +35025,60 @@ components:
       description: A mention on a visible work item. The notice is hidden when the work item or comment is deleted or
         access is lost.
       additionalProperties: false
+    MemberReviewIssueNotification:
+      type: object
+      required:
+      - id
+      - kind
+      - projectId
+      - recordId
+      - eventType
+      - content
+      - actionable
+      - createdAt
+      - latestAt
+      - mergeCount
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+          const: review_issue
+        projectId:
+          $ref: '#/components/schemas/Id'
+        recordId:
+          $ref: '#/components/schemas/WorkItemId'
+          description: The work item of the issue.
+        eventType:
+          type: string
+          const: work_item.review_issue_raised
+        content:
+          $ref: '#/components/schemas/NotificationContent'
+          required:
+          - link
+          not:
+            required:
+            - actions
+        actionable:
+          type: boolean
+          const: false
+        createdAt:
+          type: string
+          format: date-time
+        latestAt:
+          type: string
+          format: date-time
+        mergeCount:
+          type: integer
+          minimum: 1
+        triggerActor:
+          $ref: '#/components/schemas/MemberNotificationActor'
+        readAt:
+          type: string
+          format: date-time
+      description: A new review issue that the recipient can see. The notice is hidden when the issue is deleted or access
+        is lost.
+      additionalProperties: false
     MemberMetricDigestNotification:
       type: object
       required:
@@ -35158,6 +35214,8 @@ components:
           properties:
             title:
               type: string
+            workItem:
+              $ref: '#/components/schemas/NotificationWorkItem'
           additionalProperties: false
         actionable:
           type: boolean
@@ -35288,8 +35346,68 @@ components:
             $ref: '#/components/schemas/NotificationAction'
           description: Available actions for the referenced active node attempt under the recipient's current permissions.
           minItems: 1
+        workItem:
+          $ref: '#/components/schemas/NotificationWorkItem'
+          description: The work item of the notification, only in the inbox. With kind, eventType, statusChange and importResult,
+            a client can write the notice in its own language. Omitted for a deleted work item that the recipient cannot
+            view in the recycle bin, and for automation_work_item, because the rule defines what its notice shows.
+        statusChange:
+          $ref: '#/components/schemas/NotificationStatusChange'
+          description: Present for work_item.status_changed in the inbox.
+        importResult:
+          $ref: '#/components/schemas/NotificationImportResult'
+          description: Present for record_import_completed.
       description: Inbox content uses the recipient's current permissions. Channel digests use project-wide readable
         data. Restricted work item field values are masked as "***".
+      additionalProperties: false
+    NotificationWorkItem:
+      type: object
+      required:
+      - title
+      properties:
+        title:
+          type: string
+        displayCode:
+          type: string
+          description: Omitted for a work item without a number.
+      additionalProperties: false
+    NotificationStatusChange:
+      type: object
+      required:
+      - previousStatus
+      - status
+      properties:
+        previousStatus:
+          $ref: '#/components/schemas/RecordStatus'
+        previousStatusName:
+          type: string
+        status:
+          $ref: '#/components/schemas/RecordStatus'
+        statusName:
+          type: string
+      additionalProperties: false
+    NotificationImportResult:
+      type: object
+      required:
+      - totalRows
+      - createdRows
+      - failedRows
+      - skippedRows
+      properties:
+        fileName:
+          type: string
+        totalRows:
+          type: integer
+          minimum: 0
+        createdRows:
+          type: integer
+          minimum: 0
+        failedRows:
+          type: integer
+          minimum: 0
+        skippedRows:
+          type: integer
+          minimum: 0
       additionalProperties: false
     NotificationMetricDigest:
       type: object
