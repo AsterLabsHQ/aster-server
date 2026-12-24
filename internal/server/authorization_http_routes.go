@@ -487,6 +487,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIReplaceSpaceAccessPolicy), definitionHandler.ReplaceSpaceAccessPolicy),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIListSpaceAccessRequests), definitionHandler.SpaceAccessRequests),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPISubmitSpaceAccessRequest), definitionHandler.SubmitSpaceAccessRequest),
+		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIGetSpaceAccessAvailability), definitionHandler.SpaceAccessAvailability),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIGetSpaceAccessRequestDetail), definitionHandler.SpaceAccessRequestDetail),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIDecideSpaceAccessRequest), definitionHandler.DecideSpaceAccessRequest),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIListSpaceMembers), definitionHandler.SpaceMembers),

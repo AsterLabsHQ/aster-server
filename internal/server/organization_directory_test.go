@@ -29,13 +29,14 @@ type organizationDirectoryHTTPStore struct {
 	applicationHTTPTestStore
 	identitybiz.Repo
 	organizationDefinitionTestService
-	input        identitybiz.OrganizationDirectoryInput
-	reporting    []identitybiz.OrganizationReportingLine
-	searchSpace  string
-	searchName   string
-	readCalls    int
-	replaceCalls int
-	searchCalls  int
+	input         identitybiz.OrganizationDirectoryInput
+	reporting     []identitybiz.OrganizationReportingLine
+	searchSpace   string
+	searchName    string
+	searchPartial bool
+	readCalls     int
+	replaceCalls  int
+	searchCalls   int
 }
 
 func (s *organizationDirectoryHTTPStore) OrganizationDirectory(_ context.Context, actor authz.Subject) (identitybiz.OrganizationDirectory, error) {
@@ -66,11 +67,11 @@ func (s *organizationDirectoryHTTPStore) reportingLines() []identitybiz.Organiza
 	return s.reporting
 }
 
-func (s *organizationDirectoryHTTPStore) SearchSpacePermissionGroupDepartments(_ context.Context, actor definitionbiz.Actor, spaceID, name string) ([]definitionbiz.OrganizationDepartmentOption, error) {
+func (s *organizationDirectoryHTTPStore) SearchSpacePermissionGroupDepartments(_ context.Context, actor definitionbiz.Actor, spaceID string, query definitionbiz.OrganizationDepartmentQuery) ([]definitionbiz.OrganizationDepartmentOption, error) {
 	s.actor = testworld.Actor{TenantID: actor.TenantID(), MemberID: actor.MemberID(), RequestID: actor.RequestID}
-	s.searchSpace, s.searchName = spaceID, name
+	s.searchSpace, s.searchName, s.searchPartial = spaceID, query.Name, query.Partial
 	s.searchCalls++
-	if name == "审核" {
+	if query.Name == "审核" {
 		return []definitionbiz.OrganizationDepartmentOption{{ID: testOrganizationDepartmentID, Key: "review", Name: "审核", ParentKey: "production"}}, nil
 	}
 	return nil, nil
@@ -129,6 +130,10 @@ func TestOrganizationDirectoryTransport(t *testing.T) {
 		!strings.Contains(found.Body.String(), testOrganizationDepartmentID) || strings.Contains(found.Body.String(), `"memberIds"`) ||
 		data.searchSpace != "space-a" || data.searchName != "审核" || data.actor.TenantID != "tenant" || data.actor.MemberID != "member" {
 		t.Fatalf("space department lookup: HTTP %d %s, request %+v", found.Code, found.Body, data)
+	}
+	exact := data.searchPartial
+	if part := doOrganizationDirectoryRequest(server, http.MethodGet, organizationDepartmentSearchPath+"?search="+url.QueryEscape("审核"), testToken, ""); part.Code != http.StatusOK || exact || !data.searchPartial {
+		t.Fatalf("search by a part of the name: HTTP %d %s, %+v", part.Code, part.Body, data)
 	}
 	empty := doOrganizationDirectoryRequest(server, http.MethodGet, organizationDepartmentSearchPath+"?name=Other", testToken, "")
 	if empty.Code != http.StatusOK || !strings.Contains(empty.Body.String(), `"items":[]`) {
@@ -197,7 +202,7 @@ func TestOrganizationDirectoryRejectsInvalidShape(t *testing.T) {
 			t.Fatalf("%s: HTTP %d %s", body, result.Code, result.Body)
 		}
 	}
-	for _, query := range []string{"", "?name=", "?name=%20", "?name=One&name=Two", "?name=One&q=Two", "?name=%00", "?name=%ff", "?name=" + strings.Repeat("a", 121)} {
+	for _, query := range []string{"", "?name=", "?name=%20", "?name=One&name=Two", "?name=One&q=Two", "?search=", "?name=One&search=Two", "?name=%00", "?name=%ff", "?name=" + strings.Repeat("a", 121)} {
 		result := doOrganizationDirectoryRequest(server, http.MethodGet, organizationDepartmentSearchPath+query, testToken, "")
 		if result.Code != http.StatusBadRequest || !strings.Contains(result.Body.String(), `"code":"invalid_organization_department_name"`) {
 			t.Fatalf("%q: HTTP %d %s", query, result.Code, result.Body)

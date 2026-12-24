@@ -21,14 +21,21 @@ const (
 	spaceAccessRequestSuperseded = "superseded"
 )
 
-const spaceAccessRequestColumns = `id, applicant_member_id, reason, status, COALESCE(replaces_request_id,''),
-	COALESCE(decided_by_member_id,''), created_at, decided_at`
+// Applicants are not in the space and reviewers may be unable to read the
+// organization directory, so requests carry the names.
+const spaceAccessRequestColumns = `id, applicant_member_id,
+	(SELECT COALESCE(m.name,u.nickname,u.name) FROM tenant_members m LEFT JOIN users u ON u.id=m.user_id
+		WHERE (m.tenant_id,m.id)=(space_access_requests.tenant_id,space_access_requests.applicant_member_id)),
+	reason, status, COALESCE(replaces_request_id,''), COALESCE(decided_by_member_id,''),
+	COALESCE((SELECT COALESCE(m.name,u.nickname,u.name) FROM tenant_members m LEFT JOIN users u ON u.id=m.user_id
+		WHERE (m.tenant_id,m.id)=(space_access_requests.tenant_id,space_access_requests.decided_by_member_id)),''),
+	created_at, decided_at`
 
 func scanSpaceAccessRequest(row scanner) (definitionbiz.SpaceAccessRequest, error) {
 	var result definitionbiz.SpaceAccessRequest
 	var decidedAt sql.NullTime
-	err := row.Scan(&result.ID, &result.ApplicantMemberID, &result.Reason, &result.Status, &result.ReplacesRequestID,
-		&result.DecidedByMemberID, &result.CreatedAt, &decidedAt)
+	err := row.Scan(&result.ID, &result.ApplicantMemberID, &result.ApplicantName, &result.Reason, &result.Status, &result.ReplacesRequestID,
+		&result.DecidedByMemberID, &result.DecidedByName, &result.CreatedAt, &decidedAt)
 	if err == nil {
 		result.CreatedAt = result.CreatedAt.UTC()
 		if decidedAt.Valid {

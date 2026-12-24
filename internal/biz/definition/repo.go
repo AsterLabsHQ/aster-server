@@ -61,12 +61,13 @@ type Repo interface {
 	RestoreTemplateFromRecycleBin(ctx context.Context, actor Actor, templateID string, revision int64) (TemplateRecycleBinEntry, error)
 	SaveProjectDefinitionDraft(ctx context.Context, actor Actor, projectID string, input SaveProjectDefinitionDraftInput) (ProjectDefinitionDraft, error)
 	SaveTemplateDraft(ctx context.Context, actor Actor, templateID string, input SaveProjectTemplateDraftInput) (ProjectTemplateDraft, error)
-	SearchSpacePermissionGroupDepartments(ctx context.Context, actor Actor, spaceID, name string) ([]OrganizationDepartmentOption, error)
+	SearchSpacePermissionGroupDepartments(ctx context.Context, actor Actor, spaceID string, query OrganizationDepartmentQuery) ([]OrganizationDepartmentOption, error)
 	SetProjectMember(ctx context.Context, actor Actor, projectID, memberID, role string) (ProjectMember, error)
 	SetSpaceMember(ctx context.Context, actor Actor, spaceID, memberID, role string) (SpaceMember, error)
 	SimulateProjectDefinitionDraft(ctx context.Context, actor Actor, projectID string, input ProjectDefinitionSimulationInput) (ProjectDefinitionSimulationResult, error)
 	SimulateTemplateDraft(ctx context.Context, actor Actor, templateID string, input TemplateSimulationInput) (TemplateSimulationResult, error)
 	SpaceAccessPolicy(ctx context.Context, actor Actor, spaceID string) (SpaceAccessPolicy, error)
+	SpaceAccessAvailability(ctx context.Context, actor Actor, spaceID string) (SpaceAccessAvailability, error)
 	SpaceAccessRequestDetail(ctx context.Context, actor Actor, spaceID, requestID string) (SpaceAccessRequest, error)
 	SpaceAccessRequests(ctx context.Context, actor Actor, spaceID string,
 		query SpaceAccessRequestQuery,

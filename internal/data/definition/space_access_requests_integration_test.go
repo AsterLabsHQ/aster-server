@@ -54,6 +54,25 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	})
 	requireStatus(t, err, http.StatusBadRequest)
 
+	for _, item := range []struct {
+		actor           testworld.Actor
+		space           string
+		member, request bool
+	}{{reviewer, space.ID, true, false}, {applicant, space.ID, false, true}, {owner, schema.DemoProjectID, true, false}} {
+		got, err := repo.Definition.SpaceAccessAvailability(ctx, definitionActorForTest(item.actor), item.space)
+		must(t, err)
+		if got.SpaceName == "" || got.Member != item.member || got.CanRequest != item.request || got.PendingRequestID != "" {
+			t.Fatalf("availability of %s for %s: %+v", item.space, item.actor.MemberID, got)
+		}
+	}
+	for _, item := range []struct {
+		actor testworld.Actor
+		space string
+	}{{applicant, schema.DemoProjectID}, {foreign, space.ID}, {applicant, "missing"}} {
+		_, err := repo.Definition.SpaceAccessAvailability(ctx, definitionActorForTest(item.actor), item.space)
+		requireStatus(t, err, http.StatusNotFound)
+	}
+
 	requestInput := definitionfixture.SubmitSpaceAccessRequestInput{Reason: "  reason-private-marker  "}
 	_, err = repo.Definition.SubmitSpaceAccessRequest(ctx, definitionActorForTest(testworld.Actor{TenantID: owner.TenantID, AppID: "app"}), space.ID, "app-key", requestInput)
 	requireStatus(t, err, http.StatusForbidden)
@@ -91,6 +110,11 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	must(t, err)
 	if replacement.ID == first.ID || replacement.ReplacesRequestID != first.ID || replacement.Status != "pending" {
 		t.Fatalf("reattempt did not link a distinct pending request: %+v", replacement)
+	}
+	availability, err := repo.Definition.SpaceAccessAvailability(ctx, definitionActorForTest(applicant), space.ID)
+	must(t, err)
+	if availability.PendingRequestID != replacement.ID || replacement.ApplicantName == "" || replacement.DecidedByName != "" {
+		t.Fatalf("pending request: %+v, %+v", availability, replacement)
 	}
 	replayed, err := repo.Definition.SubmitSpaceAccessRequest(ctx, definitionActorForTest(applicant), space.ID, "first-key", requestInput)
 	must(t, err)
