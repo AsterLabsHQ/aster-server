@@ -200,12 +200,12 @@ func TestMinIOAttachmentContract(t *testing.T) {
 	if code, _, _ := minioRequest(t, http.MethodPut, upload, first); code != http.StatusNotFound {
 		t.Fatalf("completed part signature was reusable: %d", code)
 	}
-	if err := store.Verify(ctx, key, int64(len(payload)), digestHex(last)); !errors.Is(err, filestorebiz.ErrIntegrityMismatch) {
+	if _, err := store.Verify(ctx, key, int64(len(payload)), digestHex(last)); !errors.Is(err, filestorebiz.ErrIntegrityMismatch) {
 		t.Fatalf("wrong full-file SHA-256: %v", err)
 	}
 	assertMinIOTags(t, store, key, pendingUploadTag)
 	for range 2 {
-		if err := store.Verify(ctx, key, int64(len(payload)), digestHex(payload)); err != nil {
+		if _, err := store.Verify(ctx, key, int64(len(payload)), digestHex(payload)); err != nil {
 			t.Fatal(err)
 		}
 	}

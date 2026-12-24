@@ -29,6 +29,7 @@ type bucket struct {
 	failDelete                bool
 	delayAbort                bool
 	verifyErr                 error
+	verified                  string // the digest that the last verification asked for
 	inventory                 []filestore.Source
 }
 
@@ -83,7 +84,10 @@ func (b *bucket) Abort(context.Context, string, string) error {
 
 func (b *bucket) Exists(context.Context, string) (bool, error) { return b.exists, nil }
 
-func (b *bucket) Verify(context.Context, string, int64, string) error { return b.verifyErr }
+func (b *bucket) Verify(_ context.Context, _ string, _ int64, known string) (string, error) {
+	b.verified = known
+	return strings.Repeat("a", 64), b.verifyErr
+}
 
 func (b *bucket) Delete(context.Context, string) error {
 	b.deleted++
@@ -259,7 +263,7 @@ func (f *fixture) seal(t *testing.T) string {
 	ctx := t.Context()
 	id := f.create(t)
 	f.step(t)
-	p := []filesbiz.PartInput{{Number: 1, SHA256: f.input.SHA256}}
+	p := []filesbiz.PartInput{{Number: 1, SHA256: strings.Repeat("a", 64)}}
 	if _, err := f.Sign(ctx, id, p); err != nil {
 		t.Fatal(err)
 	}
@@ -477,6 +481,24 @@ func TestFileConsumeOnceOnPostgres(t *testing.T) {
 	}
 	assertCode(t, f.Cancel(ctx, id), "upload_state_conflict")
 	f.quota(t, 0, 7)
+}
+
+func TestFileDigestComputedByVerificationOnPostgres(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	digest := f.input.SHA256
+	f.input.SHA256 = "not a digest"
+	_, err := f.Create(ctx, f.input, "first")
+	assertCode(t, err, "invalid_file_sha256")
+	f.input.SHA256, f.b.verified = "", "untouched"
+	id := f.seal(t)
+	u, err := f.Create(ctx, f.input, "first")
+	if err != nil || u.ID != id || u.State != "verified" || u.SHA256 != digest || f.b.verified != "" {
+		t.Fatalf("replay after verification: %+v, bucket got %q: %v", u, f.b.verified, err)
+	}
+	f.input.SHA256 = strings.Repeat("b", 64)
+	_, err = f.Create(ctx, f.input, "first")
+	assertCode(t, err, "idempotency_conflict")
 }
 
 // Probe through the job store in a transaction which never publishes a claim.

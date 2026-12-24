@@ -26,6 +26,8 @@ type (
 	RecordRankInput                = workitemmodel.RecordRankInput
 	RecordCapabilities             = workitemmodel.RecordCapabilities
 	RecordCapabilityItem           = workitemmodel.RecordCapabilityItem
+	RecordAttachment               = workitemmodel.RecordAttachment
+	RecordAttachments              = workitemmodel.RecordAttachments
 	RecordTransitionTargets        = workitemmodel.RecordTransitionTargets
 	RecordTransitionTargetItem     = workitemmodel.RecordTransitionTargetItem
 	RecordTransitionTarget         = workitemmodel.RecordTransitionTarget

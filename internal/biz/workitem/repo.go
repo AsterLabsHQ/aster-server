@@ -63,6 +63,7 @@ type Repo interface {
 	CancelRecordBatch(context.Context, Actor, string, string) (RecordBatch, error)
 	RecordTransitionTargets(context.Context, Actor, string, []string) (RecordTransitionTargets, error)
 	RecordCapabilities(context.Context, Actor, string, []string) (RecordCapabilities, error)
+	RecordAttachments(context.Context, Actor, string, []string) ([]RecordAttachments, error)
 	RankRecords(context.Context, Actor, string, RecordRankInput) error
 	PreviewRecordBatchLifecycle(context.Context, Actor, string, RecordBatchLifecycleInput) (RecordBatchLifecyclePreview, error)
 	ApplyRecordBatchLifecycle(context.Context, Actor, string, RecordBatchLifecycleInput) (RecordBatchLifecycleResult, error)

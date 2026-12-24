@@ -77,13 +77,13 @@ type timingBucket struct {
 	stall    bool
 }
 
-func (b *timingBucket) Verify(ctx context.Context, _ string, _ int64, _ string) error {
+func (b *timingBucket) Verify(ctx context.Context, _ string, _ int64, known string) (string, error) {
 	b.deadline, _ = ctx.Deadline()
 	if b.stall {
 		<-ctx.Done()
-		return ctx.Err()
+		return "", ctx.Err()
 	}
-	return nil
+	return known, nil
 }
 
 func (b *timingBucket) ListUploads(ctx context.Context, key string) ([]string, error) {

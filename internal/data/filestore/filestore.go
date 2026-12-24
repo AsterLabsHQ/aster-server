@@ -26,7 +26,9 @@ type Store interface {
 	Complete(ctx context.Context, key, mpu string, parts []filestorebiz.Part) error
 	Abort(ctx context.Context, key, mpu string) error
 	Exists(ctx context.Context, key string) (bool, error)
-	Verify(ctx context.Context, key string, size int64, sha256Hex string) error
+	// Verify reads the whole object and returns its digest. An empty sha256Hex
+	// accepts any content of the right size.
+	Verify(ctx context.Context, key string, size int64, sha256Hex string) (string, error)
 	PresignDownload(ctx context.Context, key string) (filestorebiz.SignedRequest, error)
 	Delete(ctx context.Context, key string) error
 }
