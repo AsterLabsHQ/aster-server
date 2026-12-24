@@ -38,6 +38,7 @@ type WorkflowStatus struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
 	Category       string `json:"category"`
+	Color          string `json:"color,omitempty"`
 	ArchiveOnEnter bool   `json:"archiveOnEnter,omitempty"`
 }
 

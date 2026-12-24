@@ -134,6 +134,7 @@ type RecordGroup struct {
 	// The status of a group by status.
 	StatusName     string `json:"statusName,omitempty"`
 	StatusCategory string `json:"statusCategory,omitempty"`
+	StatusColor    string `json:"statusColor,omitempty"`
 }
 
 // RecordGroupResult lists the groups in display order. Unreadable records are in no group.
@@ -238,6 +239,7 @@ type RecordQueryItem struct {
 	Schedule              *viewsquery.Schedule       `json:"schedule,omitempty"`
 	StatusName            string                     `json:"statusName,omitempty"`
 	StatusCategory        string                     `json:"statusCategory,omitempty"`
+	StatusColor           string                     `json:"statusColor,omitempty"`
 }
 
 // RecordQueryPage is one paginated single-project query response.

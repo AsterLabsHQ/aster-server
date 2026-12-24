@@ -11,8 +11,8 @@ import (
 // RowDetails are the parts of a listed item that do not depend on the selected
 // columns: its own plan, and its status in the workflow version that it uses.
 type RowDetails struct {
-	Schedule                   *viewsquery.Schedule
-	StatusName, StatusCategory string
+	Schedule                                *viewsquery.Schedule
+	StatusName, StatusCategory, StatusColor string
 }
 
 // ReadRowDetailsTx reads the details of items that the caller may read, in the
@@ -20,7 +20,8 @@ type RowDetails struct {
 func ReadRowDetailsTx(ctx context.Context, tx *sql.Tx, tenantID string, projectIDs, ids []string) ([]RowDetails, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(to_char(r.planned_start_date, 'YYYY-MM-DD'), ''),
 			COALESCE(to_char(r.planned_due_date, 'YYYY-MM-DD'), ''), r.estimate_minutes,
-			COALESCE(status.definition->>'name', ''), COALESCE(status.definition->>'category', '')
+			COALESCE(status.definition->>'name', ''), COALESCE(status.definition->>'category', ''),
+			`+platformdb.RecordStatusColorSQL+`
 		FROM unnest($2::text[], $3::uuid[]) WITH ORDINALITY AS listed(project_id, id, place)
 		LEFT JOIN records r ON (r.tenant_id, r.project_id, r.id) = ($1, listed.project_id, listed.id)
 		LEFT JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
@@ -35,7 +36,7 @@ func ReadRowDetailsTx(ctx context.Context, tx *sql.Tx, tenantID string, projectI
 	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (RowDetails, error) {
 		var item RowDetails
 		var schedule viewsquery.Schedule
-		err := row.Scan(&schedule.StartDate, &schedule.DueDate, &schedule.EstimateMinutes, &item.StatusName, &item.StatusCategory)
+		err := row.Scan(&schedule.StartDate, &schedule.DueDate, &schedule.EstimateMinutes, &item.StatusName, &item.StatusCategory, &item.StatusColor)
 		if schedule != (viewsquery.Schedule{}) {
 			item.Schedule = &schedule
 		}
@@ -57,7 +58,7 @@ func (access readAccess) completeRows(ctx context.Context, rows []viewsquery.Tre
 	}
 	for i, found := range details {
 		record := &rows[i].Record
-		record.Schedule, record.StatusName, record.StatusCategory = found.Schedule, found.StatusName, found.StatusCategory
+		record.Schedule, record.StatusName, record.StatusCategory, record.StatusColor = found.Schedule, found.StatusName, found.StatusCategory, found.StatusColor
 	}
 	return nil
 }

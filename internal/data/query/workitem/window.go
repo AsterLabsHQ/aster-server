@@ -245,23 +245,23 @@ func (plan projectRecordQuery) nameStatusGroups(ctx context.Context, groups []wo
 			ids = append(ids, *group.Key)
 		}
 	}
-	rows, err := plan.access.tx.QueryContext(ctx, `SELECT DISTINCT ON (used.status) used.status, definition->>'name', definition->>'category'
-		FROM (SELECT DISTINCT r.status, r.type_id, r.flow_key, r.flow_config_revision FROM records r
-			WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.status = ANY($3::text[])) used
+	rows, err := plan.access.tx.QueryContext(ctx, `SELECT DISTINCT ON (r.status) r.status, definition->>'name', definition->>'category', `+platformdb.RecordStatusColorSQL+`
+		FROM (SELECT DISTINCT r.tenant_id, r.project_id, r.status, r.type_id, r.flow_key, r.flow_config_revision FROM records r
+			WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.status = ANY($3::text[])) r
 		JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
-			= ($1, $2, used.flow_config_revision, used.type_id, used.flow_key)
+			= ($1, $2, r.flow_config_revision, r.type_id, r.flow_key)
 		CROSS JOIN LATERAL jsonb_array_elements(flow.snapshot->'statuses') AS definition
-		WHERE definition->>'id' = used.status
-		ORDER BY used.status, used.flow_config_revision DESC, used.type_id, used.flow_key`, plan.access.tenantID(), plan.access.projectID, ids)
+		WHERE definition->>'id' = r.status
+		ORDER BY r.status, r.flow_config_revision DESC, r.type_id, r.flow_key`, plan.access.tenantID(), plan.access.projectID, ids)
 	if err != nil {
 		return err
 	}
 	_, err = platformdb.ScanRows(rows, func(row platformdb.RowScanner) (struct{}, error) {
-		var id, name, category string
-		if err := row.Scan(&id, &name, &category); err != nil {
+		var id, name, category, color string
+		if err := row.Scan(&id, &name, &category, &color); err != nil {
 			return struct{}{}, err
 		}
-		byStatus[id].StatusName, byStatus[id].StatusCategory = name, category
+		byStatus[id].StatusName, byStatus[id].StatusCategory, byStatus[id].StatusColor = name, category, color
 		return struct{}{}, nil
 	})
 	return err

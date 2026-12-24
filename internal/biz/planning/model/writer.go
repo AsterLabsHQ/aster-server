@@ -29,6 +29,7 @@ type PlanRowCore struct {
 	Status                      string
 	StatusName                  string
 	StatusCategory              string
+	StatusColor                 string
 	Schedule                    *Schedule
 	BaseDurationWorkdays        *int
 	PlannedDurationWorkdays     *int

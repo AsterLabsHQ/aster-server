@@ -44,12 +44,12 @@ func panoramaQueryOrderFor(sort string) panoramaQueryOrder {
 }
 
 type panoramaQueryRow struct {
-	source                     int
-	item                       panoramaquery.RecordQueryItem
-	titleKey                   string
-	displayValues              map[string]string
-	statusName, statusCategory string
-	groupValue, sortValue      *string
+	source                                  int
+	item                                    panoramaquery.RecordQueryItem
+	titleKey                                string
+	displayValues                           map[string]string
+	statusName, statusCategory, statusColor string
+	groupValue, sortValue                   *string
 }
 
 // ReadSourceMapping records a caller-authorized column-to-field mapping for read revisions.
@@ -195,6 +195,7 @@ func (s *Service) QueryPanoramaView(ctx context.Context, subject authz.Subject, 
 				TypeName:       source.typeName,
 				StatusName:     row.statusName,
 				StatusCategory: row.statusCategory,
+				StatusColor:    row.statusColor,
 				GroupValue:     row.groupValue,
 				Record:         items[i],
 				DisplayValues:  row.displayValues,
@@ -969,9 +970,9 @@ func populatePanoramaQueryStatuses(ctx context.Context, tx *sql.Tx, tenantID str
 		ids = append(ids, row.item.ID)
 	}
 	type status struct {
-		projectID, recordID, name, category string
+		projectID, recordID, name, category, color string
 	}
-	dbRows, err := tx.QueryContext(ctx, `SELECT r.project_id, r.id, COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', '')
+	dbRows, err := tx.QueryContext(ctx, `SELECT r.project_id, r.id, COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''), `+platformdb.RecordStatusColorSQL+`
 		FROM unnest($2::text[], $3::uuid[]) requested(project_id, record_id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.id) = ($1, requested.project_id, requested.record_id)
 		JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
@@ -983,7 +984,7 @@ func populatePanoramaQueryStatuses(ctx context.Context, tx *sql.Tx, tenantID str
 	}
 	entries, err := platformdb.ScanRows(dbRows, func(row platformdb.RowScanner) (status, error) {
 		var result status
-		err := row.Scan(&result.projectID, &result.recordID, &result.name, &result.category)
+		err := row.Scan(&result.projectID, &result.recordID, &result.name, &result.category, &result.color)
 		return result, err
 	})
 	if err != nil {
@@ -995,7 +996,7 @@ func populatePanoramaQueryStatuses(ctx context.Context, tx *sql.Tx, tenantID str
 	}
 	for i, row := range rows {
 		entry := byRecord[[2]string{projects[i], row.item.ID}]
-		rows[i].statusName, rows[i].statusCategory = entry.name, entry.category
+		rows[i].statusName, rows[i].statusCategory, rows[i].statusColor = entry.name, entry.category, entry.color
 	}
 	return nil
 }

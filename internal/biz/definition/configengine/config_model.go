@@ -301,7 +301,8 @@ func NormalizeFieldHelpLinks(links []FieldHelpLink) ([]FieldHelpLink, error) {
 	return links, nil
 }
 
-var optionColors = []string{"gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown"}
+// namedColors are the colors of options and statuses.
+var namedColors = []string{"gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown"}
 
 func normalizeFieldKindOptions(kind string, options []Option) error {
 	switch kind {
@@ -323,7 +324,7 @@ func normalizeFieldKindOptions(kind string, options []Option) error {
 		if !configIdentifier.MatchString(option.ID) || optionIDs[option.ID] || !configText(option.Label, 120) {
 			return invalid("invalid_field_option", "选项的标识和名称无效或重复")
 		}
-		if option.Color != "" && !slices.Contains(optionColors, option.Color) {
+		if option.Color != "" && !slices.Contains(namedColors, option.Color) {
 			return invalid("invalid_field_option", "选项颜色不受支持")
 		}
 		optionIDs[option.ID] = true
@@ -361,6 +362,9 @@ func NormalizeWorkflowShape(workflow *Workflow) error {
 		if !configIdentifier.MatchString(status.ID) || statusIDs[status.ID] || !configText(status.Name, 120) ||
 			(status.Category != "todo" && status.Category != "in_progress" && status.Category != "done") {
 			return invalid("invalid_workflow_status", "状态标识、名称或状态分类无效")
+		}
+		if status.Color != "" && !slices.Contains(namedColors, status.Color) {
+			return invalid("invalid_workflow_status", "状态颜色不受支持")
 		}
 		statusIDs[status.ID] = true
 	}

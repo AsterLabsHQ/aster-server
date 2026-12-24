@@ -191,8 +191,8 @@ func describeWorkloadTimelineStatuses(ctx context.Context, tx *sql.Tx, tenantID 
 	if len(recordIDs) == 0 {
 		return nil
 	}
-	type status struct{ projectID, recordID, name, category string }
-	rows, err := tx.QueryContext(ctx, `SELECT r.project_id,r.id::text,status_definition->>'name',status_definition->>'category'
+	type status struct{ projectID, recordID, name, category, color string }
+	rows, err := tx.QueryContext(ctx, `SELECT r.project_id,r.id::text,status_definition->>'name',status_definition->>'category',`+platformdb.RecordStatusColorSQL+`
 		FROM unnest($2::text[],$3::text[]::uuid[]) AS selected(project_id,id)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,selected.project_id,selected.id)
 		JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
@@ -204,7 +204,7 @@ func describeWorkloadTimelineStatuses(ctx context.Context, tx *sql.Tx, tenantID 
 	}
 	statuses, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (status, error) {
 		var item status
-		err := row.Scan(&item.projectID, &item.recordID, &item.name, &item.category)
+		err := row.Scan(&item.projectID, &item.recordID, &item.name, &item.category, &item.color)
 		return item, err
 	})
 	if err != nil {
@@ -220,7 +220,7 @@ func describeWorkloadTimelineStatuses(ctx context.Context, tx *sql.Tx, tenantID 
 			if !ok {
 				return errors.New("workload timeline item has no status in its workflow")
 			}
-			item.StatusName, item.StatusCategory = found.name, found.category
+			item.StatusName, item.StatusCategory, item.StatusColor = found.name, found.category, found.color
 		}
 	}
 	return nil

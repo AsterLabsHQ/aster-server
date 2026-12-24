@@ -313,5 +313,6 @@ type WorkItemQuerySnapshot struct {
 	Schedule              *Schedule                  `json:"schedule,omitempty"`
 	StatusName            string                     `json:"statusName,omitempty"`
 	StatusCategory        string                     `json:"statusCategory,omitempty"`
+	StatusColor           string                     `json:"statusColor,omitempty"`
 	Revision              WorkItemRevision           `json:"revision"`
 }

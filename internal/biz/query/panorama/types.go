@@ -124,6 +124,7 @@ type ViewItem struct {
 	TypeName       string                `json:"typeName"`
 	StatusName     string                `json:"statusName,omitempty"`
 	StatusCategory string                `json:"statusCategory,omitempty"`
+	StatusColor    string                `json:"statusColor,omitempty"`
 	GroupValue     *string               `json:"groupValue,omitempty"`
 	Record         WorkItemQuerySnapshot `json:"record"`
 	DisplayValues  map[string]string     `json:"displayValues,omitempty"`
@@ -214,6 +215,7 @@ type WorkloadTimelineItem struct {
 	Status           string                     `json:"status"`
 	StatusName       string                     `json:"statusName,omitempty"`
 	StatusCategory   string                     `json:"statusCategory"`
+	StatusColor      string                     `json:"statusColor,omitempty"`
 	PlannedStartDate string                     `json:"plannedStartDate,omitempty"`
 	PlannedDueDate   string                     `json:"plannedDueDate,omitempty"`
 	EstimatedMinutes *int                       `json:"estimatedMinutes,omitempty"`

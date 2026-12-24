@@ -81,7 +81,7 @@ func (s *Service) QueryRecords(ctx context.Context, caller workitemquery.Caller,
 		for i, summary := range hierarchy {
 			item := &page.Items[i]
 			item.Parent, item.ChildCount = summary.parent, &summary.childCount
-			item.Schedule, item.StatusName, item.StatusCategory = summary.Schedule, summary.StatusName, summary.StatusCategory
+			item.Schedule, item.StatusName, item.StatusCategory, item.StatusColor = summary.Schedule, summary.StatusName, summary.StatusCategory, summary.StatusColor
 			item.WorkItemRevision = revisions[item.ID]
 			if item.WorkItemRevision == "" {
 				return invisibleRecord()

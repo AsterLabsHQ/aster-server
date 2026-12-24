@@ -1538,6 +1538,7 @@ func HydrateDrilldownRowsTx(
 		viewItem.TypeName = src.typeName
 		viewItem.StatusName = row.statusName
 		viewItem.StatusCategory = row.statusCategory
+		viewItem.StatusColor = row.statusColor
 		viewItem.Record = snapshots[i]
 		viewItem.DisplayValues = row.displayValues
 		items[i] = viewItem

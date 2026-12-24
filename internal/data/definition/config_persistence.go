@@ -244,6 +244,15 @@ func (scope configScope) persistDefinitionRecordFlows(ctx context.Context, revis
 		TypeID   string          `json:"type_id"`
 		FlowKey  string          `json:"flow_key"`
 		Snapshot json.RawMessage `json:"snapshot"`
+		// The snapshot has no colors, so that a new color is not a new version.
+		StatusColors map[string]string `json:"status_colors"`
+	}
+	colors := make(map[string]map[string]string, len(definition.Workflows))
+	for _, workflow := range definition.Workflows {
+		colors[workflow.ID] = make(map[string]string, len(workflow.Statuses))
+		for _, status := range workflow.Statuses {
+			colors[workflow.ID][status.ID] = status.Color
+		}
 	}
 	var flows []definitionFlow
 	for _, kind := range definition.Types {
@@ -256,7 +265,7 @@ func (scope configScope) persistDefinitionRecordFlows(ctx context.Context, revis
 			if err != nil {
 				return err
 			}
-			flows = append(flows, definitionFlow{TypeID: kind.ID, FlowKey: id, Snapshot: flow})
+			flows = append(flows, definitionFlow{TypeID: kind.ID, FlowKey: id, Snapshot: flow, StatusColors: colors[id]})
 		}
 	}
 	if len(flows) == 0 {
@@ -266,9 +275,9 @@ func (scope configScope) persistDefinitionRecordFlows(ctx context.Context, revis
 	if err != nil {
 		return err
 	}
-	_, err = scope.tx.ExecContext(ctx, `INSERT INTO project_record_flows (tenant_id, project_id, config_revision, type_id, flow_key, snapshot)
-		SELECT $1, $2, $3, type_id, flow_key, snapshot
-		FROM jsonb_to_recordset($4::jsonb) AS available(type_id text, flow_key text, snapshot jsonb)`, scope.args(revision, string(encoded))...)
+	_, err = scope.tx.ExecContext(ctx, `INSERT INTO project_record_flows (tenant_id, project_id, config_revision, type_id, flow_key, snapshot, status_colors)
+		SELECT $1, $2, $3, type_id, flow_key, snapshot, NULLIF(status_colors, 'null'::jsonb)
+		FROM jsonb_to_recordset($4::jsonb) AS available(type_id text, flow_key text, snapshot jsonb, status_colors jsonb)`, scope.args(revision, string(encoded))...)
 	return err
 }
 

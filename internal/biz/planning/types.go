@@ -112,6 +112,7 @@ type RecordPlanRow struct {
 	Status                      string                           `json:"status,omitempty"`
 	StatusName                  string                           `json:"statusName,omitempty"`
 	StatusCategory              string                           `json:"statusCategory,omitempty"`
+	StatusColor                 string                           `json:"statusColor,omitempty"`
 	Schedule                    *Schedule                        `json:"schedule,omitempty"`
 	BaseDurationWorkdays        *int                             `json:"baseDurationWorkdays,omitempty"`
 	PlannedDurationWorkdays     *int                             `json:"plannedDurationWorkdays,omitempty"`

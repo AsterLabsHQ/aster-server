@@ -190,11 +190,21 @@ func ExpandRecordWorkflowReviewElements(config configmodel.ProjectDefinition, wo
 	return workflow, nil
 }
 
+// withoutStatusColors keeps a new color from being a new workflow version. The
+// colors are stored next to the snapshot.
+func withoutStatusColors(statuses []configmodel.WorkflowStatus) []configmodel.WorkflowStatus {
+	plain := slices.Clone(statuses)
+	for i := range plain {
+		plain[i].Color = ""
+	}
+	return plain
+}
+
 // BuildRecordFlow compiles the pinned snapshot for kind and workflowID (or fallback).
 func BuildRecordFlow(config configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType, workflowID string, fallback *configmodel.Workflow) (RecordFlowSnapshot, error) {
 	flow := RecordFlowSnapshot{Roles: ProjectWorkflowRoleDefinitions(config, kind)}
 	if workflowID == "" {
-		flow.InitialStatusID, flow.Statuses = fallback.InitialStatusID, fallback.Statuses
+		flow.InitialStatusID, flow.Statuses = fallback.InitialStatusID, withoutStatusColors(fallback.Statuses)
 		for _, edge := range fallback.Transitions {
 			flow.Transitions = append(flow.Transitions, configmodel.ProjectWorkflowTransition{From: edge.From, To: edge.To})
 		}
@@ -208,7 +218,7 @@ func BuildRecordFlow(config configmodel.ProjectDefinition, kind configmodel.Proj
 	if err != nil {
 		return RecordFlowSnapshot{}, err
 	}
-	flow.InitialStatusID, flow.Statuses, flow.Transitions = workflow.InitialStatusID, workflow.Statuses, workflow.Transitions
+	flow.InitialStatusID, flow.Statuses, flow.Transitions = workflow.InitialStatusID, withoutStatusColors(workflow.Statuses), workflow.Transitions
 	flow.NodeFlow = WithoutNodeResourceLinks(workflow.NodeFlow)
 	forms := make(map[string]configmodel.ProjectForm, len(config.Forms))
 	for _, form := range config.Forms {

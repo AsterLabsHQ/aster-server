@@ -16,6 +16,7 @@ import (
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	planningtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/planning"
 )
 
@@ -390,7 +391,7 @@ func selectRecordPlanRows(ctx context.Context, access planAccess, rootID string)
 		SELECT id, parent_id FROM plan_tree LIMIT $6
 	)
 	SELECT r.id, r.revision, picked.parent_id, t.id IS NOT NULL, r.title, r.status,
-		COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''),
+		COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''), `+platformdb.RecordStatusColorSQL+`,
 		COALESCE(to_char(r.planned_start_date, 'YYYY-MM-DD'), ''),
 		COALESCE(to_char(r.planned_due_date, 'YYYY-MM-DD'), ''), r.estimate_minutes, t.base_duration_workdays,
 		COALESCE((SELECT jsonb_agg(a.member_id ORDER BY a.member_id)
@@ -423,7 +424,7 @@ func scanRecordPlanRow(row scanner) (planningbiz.RecordPlanRow, error) {
 	var minutes, baseDuration sql.NullInt32
 	var assignees, predecessors []byte
 	err := row.Scan(&result.RecordID, &result.RecordRevision, &ownerID, &task, &result.Title, &result.Status, &result.StatusName,
-		&result.StatusCategory, &schedule.StartDate, &schedule.DueDate, &minutes, &baseDuration, &assignees, &predecessors)
+		&result.StatusCategory, &result.StatusColor, &schedule.StartDate, &schedule.DueDate, &minutes, &baseDuration, &assignees, &predecessors)
 	if err != nil {
 		return planningbiz.RecordPlanRow{}, err
 	}
