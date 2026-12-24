@@ -195,8 +195,10 @@ func (s *Service) RecordPlanWithOptions(ctx context.Context, actor planningbiz.A
 			}
 			if fullSettingsRevision != nil {
 				err = access.projectScheduleRevisions(ctx, root.ID, rows, *fullSettingsRevision, calendar.Revision)
-			} else if canPublishDirect == nil || *canPublishDirect {
+			} else if err = requireRecordSchedulePublication(ctx, access, root); err == nil {
 				err = access.projectVisibleScheduleRevisions(ctx, root.ID, rows, calendar.Revision)
+			} else if errs.HasCode(err, "record_plan_draft_publish_forbidden") {
+				err = nil // The plan, or one further up, publishes its dates through a draft.
 			}
 			if err != nil {
 				return err
