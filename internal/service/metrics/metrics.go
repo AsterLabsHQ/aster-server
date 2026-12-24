@@ -868,24 +868,59 @@ func validateRecordFilterJSON(raw []byte, depth int, nodes *int) error {
 	return nil
 }
 
+func validMetricDateProperty(property string) bool {
+	switch property {
+	case "created_at", "updated_at", "start_date", "due_date":
+		return true
+	default:
+		return false
+	}
+}
+
+func validMetricDateGranularity(granularity string) bool {
+	switch granularity {
+	case "day", "week", "month", "quarter":
+		return true
+	default:
+		return false
+	}
+}
+
 func parsePanoramaMetricDimensionJSON(raw json.RawMessage) (metricsquery.PanoramaMetricDimension, error) {
-	if err := validateObjectProperties(raw, "kind", "columnId"); err != nil {
+	if err := validateObjectProperties(raw, "kind", "columnId", "property", "granularity"); err != nil {
 		return metricsquery.PanoramaMetricDimension{}, err
 	}
 	var dimension struct {
-		Kind     string  `json:"kind"`
-		ColumnID *string `json:"columnId"`
+		Kind        string  `json:"kind"`
+		ColumnID    *string `json:"columnId"`
+		Property    *string `json:"property"`
+		Granularity *string `json:"granularity"`
 	}
 	if err := json.Unmarshal(raw, &dimension); err != nil {
 		return metricsquery.PanoramaMetricDimension{}, err
 	}
-	if dimension.Kind == "project" && dimension.ColumnID == nil {
-		return metricsquery.PanoramaMetricDimension{Kind: dimension.Kind}, nil
+	granularity := ""
+	if dimension.Granularity != nil {
+		if !validMetricDateGranularity(*dimension.Granularity) {
+			return metricsquery.PanoramaMetricDimension{}, errors.New("metric date granularity must be day, week, month, or quarter")
+		}
+		granularity = *dimension.Granularity
 	}
-	if dimension.Kind == "column" && dimension.ColumnID != nil && validIdentifier(*dimension.ColumnID) {
-		return metricsquery.PanoramaMetricDimension{Kind: dimension.Kind, ColumnID: *dimension.ColumnID}, nil
+	switch dimension.Kind {
+	case "project":
+		if dimension.ColumnID == nil && dimension.Property == nil && dimension.Granularity == nil {
+			return metricsquery.PanoramaMetricDimension{Kind: dimension.Kind}, nil
+		}
+	case "column":
+		if dimension.ColumnID != nil && validIdentifier(*dimension.ColumnID) && dimension.Property == nil {
+			return metricsquery.PanoramaMetricDimension{Kind: dimension.Kind, ColumnID: *dimension.ColumnID, Granularity: granularity}, nil
+		}
+	case "property":
+		if dimension.Property != nil && validMetricDateProperty(*dimension.Property) && dimension.ColumnID == nil {
+			return metricsquery.PanoramaMetricDimension{Kind: dimension.Kind, Property: *dimension.Property, Granularity: granularity}, nil
+		}
 	}
-	return metricsquery.PanoramaMetricDimension{}, errors.New("metric dimensions require project or a readable mapped column identifier")
+	return metricsquery.PanoramaMetricDimension{}, errors.New("metric dimensions require project, a readable mapped column, or a built-in date property")
 }
 
 func validatePanoramaMetricDimensionsJSON(raw json.RawMessage) error {

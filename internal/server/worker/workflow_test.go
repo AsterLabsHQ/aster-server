@@ -58,6 +58,10 @@ func (jobs observedWorkflowJobs) RunNextWorkItemTypeReuse(ctx context.Context) (
 	return jobs.observe(ctx, "type-reuse")
 }
 
+func (jobs observedWorkflowJobs) RunNextInvitationRoles(ctx context.Context) (bool, error) {
+	return jobs.observe(ctx, "invitation-roles")
+}
+
 func (jobs observedWorkflowJobs) RunNextRecordImport(ctx context.Context) (bool, error) {
 	return jobs.observe(ctx, "record-import")
 }
@@ -93,8 +97,8 @@ func (jobs observedWorkflowJobs) CleanupExpiredAgentRuns(context.Context) (int64
 	return 0, nil
 }
 
-func (jobs observedWorkflowJobs) RunNextStatusSpanBackfill(ctx context.Context) (bool, error) {
-	return jobs.observe(ctx, "status-span-backfill")
+func (jobs observedWorkflowJobs) NotifyDueWorkItems(context.Context) (int64, error) {
+	return 0, nil
 }
 
 func (jobs observedWorkflowJobs) observe(ctx context.Context, name string) (bool, error) {
@@ -106,9 +110,9 @@ func (jobs observedWorkflowJobs) observe(ctx context.Context, name string) (bool
 
 func TestWorkflowHandoffDoesNotStartDisabledQueues(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		jobs := observedWorkflowJobs{started: make(chan string, 8), stopped: make(chan string, 8)}
+		jobs := observedWorkflowJobs{started: make(chan string, 9), stopped: make(chan string, 9)}
 		start := NewWorkflowRunner(conf.WorkerConfig{DisabledQueues: []string{"workflow_upgrade", "record_import"}}, workflow.Workers{
-			Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, Batches: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs,
+			Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, Batches: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs, Reminders: jobs,
 		})
 		stop := start(t.Context())
 		synctest.Wait()
@@ -120,7 +124,7 @@ func TestWorkflowHandoffDoesNotStartDisabledQueues(t *testing.T) {
 		for name := range jobs.started {
 			seen[name] = true
 		}
-		if len(seen) != 6 || seen["workflow-upgrade"] || seen["record-import"] {
+		if len(seen) != 7 || seen["workflow-upgrade"] || seen["record-import"] {
 			t.Fatalf("unexpected workflow jobs after handoff: %v", seen)
 		}
 	})
@@ -170,14 +174,14 @@ func TestLegacyFileQueuesRetainRoleShutdownBudget(t *testing.T) {
 func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	jobs := observedWorkflowJobs{started: make(chan string, 8), stopped: make(chan string, 8)}
+	jobs := observedWorkflowJobs{started: make(chan string, 9), stopped: make(chan string, 9)}
 	start := NewWorkflowRunner(conf.WorkerConfig{ShutdownTimeout: time.Second}, workflow.Workers{
-		Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, Batches: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs,
+		Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, Batches: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs, Reminders: jobs,
 	})
 	stop := start(ctx)
 	defer stop()
 	started := map[string]bool{}
-	for range 8 {
+	for range 9 {
 		select {
 		case name := <-jobs.started:
 			started[name] = true
@@ -185,14 +189,14 @@ func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 			t.Fatal("timed out starting workflow workers")
 		}
 	}
-	if !started["cross-project"] || !started["cross-space"] || !started["workflow-upgrade"] || !started["type-reuse"] || !started["record-import"] || !started["node-intent"] {
+	if !started["cross-project"] || !started["cross-space"] || !started["workflow-upgrade"] || !started["type-reuse"] || !started["invitation-roles"] || !started["record-import"] || !started["node-intent"] {
 		t.Fatalf("unexpected workflow workers: %v", started)
 	}
 
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs.stopped) != 8 {
+	if len(jobs.stopped) != 9 {
 		t.Fatal("stop returned before all workflow workers exited")
 	}
 }
@@ -252,34 +256,5 @@ func TestProjectRecordWorkerEmitsTelemetryMetricsAndSpans(t *testing.T) {
 	}
 	if !sawRuns || !sawDuration {
 		t.Fatalf("missing workflow worker telemetry metrics: runs=%t duration=%t", sawRuns, sawDuration)
-	}
-}
-
-func TestWorkflowRunnerStartsStatusSpanBackfillWhenConfigured(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	jobs := observedWorkflowJobs{started: make(chan string, 9), stopped: make(chan string, 9)}
-	start := NewWorkflowRunner(conf.WorkerConfig{ShutdownTimeout: time.Second}, workflow.Workers{
-		Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, Batches: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs, StatusSpans: jobs,
-	})
-	stop := start(ctx)
-	defer stop()
-	started := map[string]bool{}
-	for range 9 {
-		select {
-		case name := <-jobs.started:
-			started[name] = true
-		case <-ctx.Done():
-			t.Fatal("timed out starting workflow workers with status span backfill")
-		}
-	}
-	if !started["status-span-backfill"] {
-		t.Fatalf("status-span-backfill did not start: %v", started)
-	}
-	if err := stop(); err != nil {
-		t.Fatal(err)
-	}
-	if len(jobs.stopped) != 9 {
-		t.Fatalf("stopped %d workers, want 9", len(jobs.stopped))
 	}
 }

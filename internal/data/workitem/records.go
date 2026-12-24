@@ -1010,10 +1010,14 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			return workitembiz.Record{}, err
 		}
 		if archiveOnEnter {
-			if err := action.require(ctx, access, before, action.policy.Archive, lockActionGroups); err != nil {
-				return workitembiz.Record{}, err
+			// Only a member can archive by a transition.
+			if actor.IsApplication() || actor.IsSystem() {
+				if err := action.require(ctx, access, before, action.policy.Archive, lockActionGroups); err != nil {
+					return workitembiz.Record{}, err
+				}
+				return workitembiz.Record{}, recordLifecycleTopologyAuthorityRequired()
 			}
-			if err := access.requireCompleteRecordLifecycleTopology(ctx); err != nil {
+			if err := action.requireArchive(ctx, access, before); err != nil {
 				return workitembiz.Record{}, err
 			}
 		}
@@ -1046,7 +1050,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		eventCause = automationmodel.MergeCause(eventCause, cause)
 	}
 	if archiveOnEnter {
-		if err := checkRecordArchive(ctx, tx, actor.TenantID(), projectID, result); err != nil {
+		if err := access.checkArchive(ctx, result, nil); err != nil {
 			return workitembiz.Record{}, err
 		}
 		archivedAt := recordArchiveTime()

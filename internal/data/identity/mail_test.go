@@ -385,3 +385,78 @@ func TestSMTPMailerInProcessTLS(t *testing.T) {
 		}
 	})
 }
+
+func TestInvitationMailFormatAndHeaderSafety(t *testing.T) {
+	const link = "https://account.example.test/invitations#token=ones_invite_abc123"
+	from, to, raw, err := formatInvitationMail("Aster <no-reply@example.test>", "invitee@example.test", "星尘研发工作室", "张管理员", link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if from != "no-reply@example.test" || to != "invitee@example.test" {
+		t.Fatalf("envelope = (%q, %q)", from, to)
+	}
+	head, body, ok := strings.Cut(string(raw), "\r\n\r\n")
+	if !ok {
+		t.Fatalf("missing header/body separator in %q", string(raw))
+	}
+	if !strings.Contains(head, "To: invitee@example.test") ||
+		!strings.Contains(head, "Content-Type: text/plain; charset=utf-8") ||
+		!strings.Contains(head, "Subject: =?utf-8?") {
+		t.Fatalf("unexpected headers: %q", head)
+	}
+	if !strings.Contains(body, "星尘研发工作室") || !strings.Contains(body, "张管理员") ||
+		!strings.Contains(body, link) || !strings.Contains(body, "7 天") {
+		t.Fatalf("body missing expected invitation content: %q", body)
+	}
+
+	// Names containing CRLF or control characters must never inject headers.
+	_, _, injectedRaw, err := formatInvitationMail(
+		"no-reply@example.test",
+		"invitee@example.test",
+		"Acme\r\nBcc: evil@example.test",
+		"Alice\nX-Injected: yes",
+		link,
+	)
+	if err != nil {
+		t.Fatalf("sanitized names should format safely: %v", err)
+	}
+	injectedHead, _, ok := strings.Cut(string(injectedRaw), "\r\n\r\n")
+	if !ok || strings.Contains(injectedHead, "Bcc:") || strings.Contains(injectedHead, "X-Injected:") {
+		t.Fatalf("header injection occurred: %q", injectedHead)
+	}
+
+	// Long UTF-8 organization names fold cleanly under RFC 2047 without failing header checks.
+	longOrg := strings.Repeat("星尘研发协同平台", 8)
+	if _, _, _, err := formatInvitationMail("no-reply@example.test", "invitee@example.test", longOrg, "管理员", link); err != nil {
+		t.Fatalf("long UTF-8 organization name failed: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name, from, to, org, inviter, link string
+	}{
+		{"bad link crlf", "a@example.test", "u@example.test", "Org", "Admin", link + "\r\nBcc: x@example.test"},
+		{"bad link scheme", "a@example.test", "u@example.test", "Org", "Admin", "javascript:alert(1)"},
+		{"empty org", "a@example.test", "u@example.test", "\r\n\t", "Admin", link},
+		{"empty inviter", "a@example.test", "u@example.test", "Org", "   ", link},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, _, err := formatInvitationMail(tc.from, tc.to, tc.org, tc.inviter, tc.link); !errors.Is(err, errInvalidMailHeader) {
+				t.Fatalf("got %v, want errInvalidMailHeader", err)
+			}
+		})
+	}
+
+	// Delivery sends invitation mail over SMTP cleanly.
+	srv := startTestSMTPServer(t, nil, false, false, "", false)
+	mailer, err := NewSMTPMailer(conf.MailConfig{SMTPAddr: srv.addr, From: "no-reply@example.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mailer.SendInvitationMail(t.Context(), "invitee@example.test", "星尘组织", "管理员", link); err != nil {
+		t.Fatal(err)
+	}
+	srv.close()
+	if !strings.Contains(srv.data, link) || !strings.Contains(srv.data, "星尘组织") || !strings.Contains(srv.data, "7 天") {
+		t.Fatalf("delivered invitation mail missing fields: %q", srv.data)
+	}
+}

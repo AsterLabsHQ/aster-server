@@ -72,6 +72,14 @@ type Repo interface {
 	CreateTenantMember(context.Context, authz.Subject, string, CreateTenantMemberInput) (TenantMember, error)
 	UpdateTenantMemberProfile(context.Context, authz.Subject, string, string, UpdateTenantMemberProfileInput) (TenantMember, error)
 	SetTenantMemberActive(context.Context, authz.Subject, string, string, bool) (TenantMember, error)
+	TenantInvitations(context.Context, authz.Subject, TenantInvitationListQuery) (TenantInvitationPage, error)
+	CreateTenantInvitations(context.Context, authz.Subject, string, string, CreateTenantInvitationsInput) ([]TenantInvitation, error)
+	ResendTenantInvitation(context.Context, authz.Subject, string, string, string) (TenantInvitation, error)
+	RevokeTenantInvitation(context.Context, authz.Subject, string, string) error
+	InspectInvitation(context.Context, string) (InvitationInspection, error)
+	AccountInvitations(context.Context, string) ([]AccountInvitation, error)
+	AcceptAccountInvitation(context.Context, string, string, string) (AcceptedInvitation, error)
+	DeclineAccountInvitation(context.Context, string, string, string) error
 	OrganizationDirectory(context.Context, authz.Subject) (OrganizationDirectory, error)
 	ReplaceOrganizationDirectory(context.Context, authz.Subject, string, OrganizationDirectoryInput) (OrganizationDirectory, error)
 	TenantPermissionGroups(context.Context, authz.Subject) ([]TenantPermissionGroupSummary, error)

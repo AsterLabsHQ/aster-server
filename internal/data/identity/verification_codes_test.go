@@ -21,10 +21,18 @@ type sentVerificationMail struct {
 	code    string
 }
 
+type sentInvitationMail struct {
+	target           string
+	organizationName string
+	inviterName      string
+	link             string
+}
+
 type captureMailSender struct {
-	mu   sync.Mutex
-	sent []sentVerificationMail
-	err  error
+	mu          sync.Mutex
+	sent        []sentVerificationMail
+	invitations []sentInvitationMail
+	err         error
 }
 
 func (c *captureMailSender) SendVerificationMail(_ context.Context, target, purpose, code string) error {
@@ -37,6 +45,21 @@ func (c *captureMailSender) SendVerificationMail(_ context.Context, target, purp
 	return nil
 }
 
+func (c *captureMailSender) SendInvitationMail(_ context.Context, target, organizationName, inviterName, link string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	c.invitations = append(c.invitations, sentInvitationMail{
+		target:           target,
+		organizationName: organizationName,
+		inviterName:      inviterName,
+		link:             link,
+	})
+	return nil
+}
+
 func (c *captureMailSender) pop(t *testing.T) sentVerificationMail {
 	t.Helper()
 	c.mu.Lock()
@@ -46,6 +69,18 @@ func (c *captureMailSender) pop(t *testing.T) sentVerificationMail {
 	}
 	msg := c.sent[0]
 	c.sent = c.sent[1:]
+	return msg
+}
+
+func (c *captureMailSender) popInvitation(t *testing.T) sentInvitationMail {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.invitations) == 0 {
+		t.Fatal("expected a delivered invitation mail")
+	}
+	msg := c.invitations[0]
+	c.invitations = c.invitations[1:]
 	return msg
 }
 

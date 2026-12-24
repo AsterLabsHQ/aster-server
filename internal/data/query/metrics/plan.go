@@ -44,6 +44,7 @@ type metricPlan struct {
 	boardPanoramaSource         bool
 	detailScope                 *recordDetailMetricScope
 	snapshotProjectIDs          []string
+	timeZone                    string
 }
 
 type metricBoardDrilldownScope struct {
@@ -148,6 +149,92 @@ func panoramaMetricIsTeamWorkload(object string) bool {
 	return object == panoramaMetricObjectNodeTeamWorkload || object == panoramaMetricObjectWorkItemTeamWorkload
 }
 
+func validMetricDateProperty(property string) bool {
+	switch property {
+	case "created_at", "updated_at", "start_date", "due_date":
+		return true
+	default:
+		return false
+	}
+}
+
+func validMetricDateGranularity(granularity string) bool {
+	switch granularity {
+	case "day", "week", "month", "quarter":
+		return true
+	default:
+		return false
+	}
+}
+
+func metricNeedsTimeZone(input metricsquery.PanoramaMetricQueryInput) bool {
+	for _, dimension := range metricDimensions(input) {
+		if dimension.Kind == "property" && (dimension.Property == "created_at" || dimension.Property == "updated_at") {
+			return true
+		}
+	}
+	return false
+}
+
+// dateBucketKey returns the YYYY-MM-DD start of the bucket containing day.
+// Weeks start on Monday to match PostgreSQL date_trunc('week', ...).
+func dateBucketKey(day time.Time, granularity string) string {
+	year, month, date := day.Date()
+	base := time.Date(year, month, date, 0, 0, 0, 0, time.UTC)
+	switch granularity {
+	case "week":
+		return base.AddDate(0, 0, -((int(base.Weekday()) + 6) % 7)).Format(time.DateOnly)
+	case "month":
+		return time.Date(year, month, 1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+	case "quarter":
+		qMonth := ((month-1)/3)*3 + 1
+		return time.Date(year, qMonth, 1, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
+	default:
+		return base.Format(time.DateOnly)
+	}
+}
+
+// dateBucketKeyInZone converts instant into location's civil date before bucketing.
+func dateBucketKeyInZone(instant time.Time, location *time.Location, granularity string) string {
+	return dateBucketKey(instant.In(location), granularity)
+}
+
+// dateBucketRange validates that key is the canonical first day of a bucket
+// for granularity and returns its inclusive [start, end] YYYY-MM-DD bounds.
+func dateBucketRange(key, granularity string) (start, end string, ok bool) {
+	parsed, err := time.Parse(time.DateOnly, key)
+	if err != nil || parsed.Year() < 1 || parsed.Format(time.DateOnly) != key {
+		return "", "", false
+	}
+	switch granularity {
+	case "", "day":
+		return key, key, true
+	case "week":
+		if parsed.Weekday() != time.Monday {
+			return "", "", false
+		}
+		last := parsed.AddDate(0, 0, 6)
+		if last.Year() > 9999 {
+			return key, "9999-12-31", true
+		}
+		return key, last.Format(time.DateOnly), true
+	case "month":
+		if parsed.Day() != 1 {
+			return "", "", false
+		}
+		last := time.Date(parsed.Year(), parsed.Month()+1, 0, 0, 0, 0, 0, time.UTC)
+		return key, last.Format(time.DateOnly), true
+	case "quarter":
+		if parsed.Day() != 1 || (parsed.Month()-1)%3 != 0 {
+			return "", "", false
+		}
+		last := time.Date(parsed.Year(), parsed.Month()+3, 0, 0, 0, 0, 0, time.UTC)
+		return key, last.Format(time.DateOnly), true
+	default:
+		return "", "", false
+	}
+}
+
 func metricDimensions(input metricsquery.PanoramaMetricQueryInput) []metricsquery.PanoramaMetricDimension {
 	if input.Dimension != nil {
 		return []metricsquery.PanoramaMetricDimension{*input.Dimension}
@@ -237,10 +324,14 @@ func normalizePanoramaMetricQueryShape(input metricsquery.PanoramaMetricQueryInp
 	dimensions := metricDimensions(input)
 	seenDimensions := make(map[metricsquery.PanoramaMetricDimension]bool, len(dimensions))
 	for _, dimension := range dimensions {
-		isProject := dimension.Kind == "project" && dimension.ColumnID == ""
-		isMappedColumn := dimension.Kind == "column" && configIdentifier.MatchString(dimension.ColumnID)
-		if !isProject && !isMappedColumn {
-			return metricsquery.PanoramaMetricQueryInput{}, errs.Invalid("invalid_panorama_metric_query", "分组维度须选择项目或有效的聚合列")
+		if dimension.Granularity != "" && !validMetricDateGranularity(dimension.Granularity) {
+			return metricsquery.PanoramaMetricQueryInput{}, errs.Invalid("invalid_panorama_metric_query", "日期分组粒度须为天、周、月或季度")
+		}
+		isProject := dimension.Kind == "project" && dimension.ColumnID == "" && dimension.Property == "" && dimension.Granularity == ""
+		isMappedColumn := dimension.Kind == "column" && configIdentifier.MatchString(dimension.ColumnID) && dimension.Property == ""
+		isDateProperty := dimension.Kind == "property" && input.Object == "" && dimension.ColumnID == "" && validMetricDateProperty(dimension.Property)
+		if !isProject && !isMappedColumn && !isDateProperty {
+			return metricsquery.PanoramaMetricQueryInput{}, errs.Invalid("invalid_panorama_metric_query", "分组维度须选择项目、有效的聚合列或内置日期属性")
 		}
 		if seenDimensions[dimension] {
 			return metricsquery.PanoramaMetricQueryInput{}, errs.Invalid("invalid_panorama_metric_query", "分组维度不能重复")
@@ -389,6 +480,12 @@ func resolvePanoramaMetricColumns(input metricsquery.PanoramaMetricQueryInput, k
 			return nil, nil, errs.Invalid("invalid_panorama_view_column", "聚合列不存在或当前不支持筛选、排序和分组")
 		}
 	}
+	// Check date granularity only after confirming column readability so hidden fields never leak their type.
+	for _, dimension := range metricDimensions(input) {
+		if dimension.Kind == "column" && dimension.Granularity != "" && resolved[dimension.ColumnID] != "date" {
+			return nil, nil, errs.Invalid("invalid_panorama_metric_query", "只有日期维度支持按时间粒度分组")
+		}
+	}
 	if input.Filter != nil {
 		if _, err := querypanorama.CompileOperationFilter(*input.Filter, resolved); err != nil {
 			return nil, nil, err
@@ -424,6 +521,14 @@ func (plan *metricPlan) resolveSources(
 		return staleChartBinding()
 	}
 	plan.sources, plan.columnIDs, plan.kinds = sources, ids, resolvedKinds
+	if metricNeedsTimeZone(plan.input) {
+		var zone string
+		if err := tx.QueryRowContext(ctx, `SELECT base_time_zone FROM spaces WHERE (tenant_id, id) = ($1, $2)`,
+			caller.tenantID(), spaceID).Scan(&zone); err != nil {
+			return err
+		}
+		plan.timeZone = zone
+	}
 	if len(plan.input.TeamIDs) != 0 {
 		projectIDs := make([]string, 0, len(sources))
 		for _, source := range sources {
@@ -489,11 +594,15 @@ func panoramaMetricReadRevision(
 			return !slices.Contains(plan.columnIDs, mapping.ColumnID)
 		})
 	}
-	revision, err := hashPanoramaMetricReadRevision(
+	parts := []any{
 		"panorama_metric_live_v1", caller.tenantID(), caller.memberID(), caller.appID(),
 		caller.installationID(), view.ID, chartID, chartRevision, view.Sort, view.Scope,
 		plan.input, sources, fixedMembers, calendar.Revision(),
-	)
+	}
+	if plan.timeZone != "" {
+		parts = append(parts, plan.timeZone)
+	}
+	revision, err := hashPanoramaMetricReadRevision(parts...)
 	return revision, calendar, err
 }
 
@@ -538,6 +647,9 @@ func metricDrilldownSourceState[V metricsquery.MetricViewRevision](
 	}
 	if plan.sourceState != "" {
 		state = recordQueryChecksum([]byte(state + ":source:" + plan.sourceState))
+	}
+	if plan.timeZone != "" {
+		state = recordQueryChecksum([]byte(state + ":tz:" + plan.timeZone))
 	}
 	var calendar querypanorama.WorkCalendar
 	if plan.input.DateRange != nil {

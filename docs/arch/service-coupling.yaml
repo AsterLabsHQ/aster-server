@@ -2517,6 +2517,7 @@ binary_dependencies:
     automation:
       - internal/data/automation
     identity:
+      - internal/data/assembly/identity
       - internal/data/identity
     insights:
       - internal/data/query/views
@@ -2524,6 +2525,7 @@ binary_dependencies:
     notification:
       - internal/data/notification
     openplatform:
+      - internal/data/openplatform
       - internal/data/webhook
     planning:
       - internal/data/planning
@@ -2599,7 +2601,7 @@ transaction_collaborators:
       collaborators: [notification]
     - function: NewWorkItemRepo
       owner: workitem
-      collaborators: [asset, automation, insights, notification, planning, project]
+      collaborators: [agent, asset, automation, insights, notification, planning, project]
     - function: NewWorkItemService
       owner: workitem
       collaborators: [automation, insights, notification, planning, project]

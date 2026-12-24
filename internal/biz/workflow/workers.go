@@ -18,6 +18,7 @@ type CrossSpace interface {
 type Definition interface {
 	RunNextProjectWorkflowUpgrade(context.Context) (bool, error)
 	RunNextWorkItemTypeReuse(context.Context) (bool, error)
+	RunNextInvitationRoles(context.Context) (bool, error)
 }
 
 type ImportExport interface {
@@ -34,6 +35,11 @@ type Exports interface {
 type Batches interface {
 	RunNextRecordBatch(context.Context) (bool, error)
 	CleanupExpiredRecordBatches(context.Context) (int64, error)
+}
+
+// Reminders tells members about work that is due.
+type Reminders interface {
+	NotifyDueWorkItems(context.Context) (int64, error)
 }
 
 type Identity interface {
@@ -57,6 +63,7 @@ type Workers struct {
 	Exports        Exports
 	Batches        Batches
 	NodeCompletion NodeCompletion
+	Reminders      Reminders
 	Identity       Identity
 	StatusSpans    StatusSpans
 }

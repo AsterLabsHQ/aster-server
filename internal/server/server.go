@@ -349,6 +349,8 @@ type authenticatedHTTPRequest struct {
 	credential   authz.CredentialSet
 	sessionToken string
 	runtimeEpoch int64
+	run          agentbiz.RunScope
+	runToken     string
 	requestID    string
 }
 

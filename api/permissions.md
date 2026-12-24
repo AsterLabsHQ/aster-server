@@ -164,6 +164,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/account/session:renew` | account-session | account-session | — |
 | POST | `/open/v1/agent-runtime/v1/claim` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/heartbeat` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/mcp` | agent-run | agent-run | — |
 | GET | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/activities` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/finish` | agent-runtime | agent-runtime | — |
@@ -199,8 +200,11 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/holiday-calendars/{region}/{year}` | account-session | account-session | — |
 | GET | `/open/v1/holiday-calendars/{region}/{year}` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/holiday-calendars/{region}/{year}` | account-session | account-session | — |
+| POST | `/open/v1/mcp` | credential-exchange | member-token | — |
 | GET | `/open/v1/me` | installation | member-session, member-token (human or agent), installation-token | none |
 | GET | `/open/v1/me/followed-work-items` | member-only | member-session, member-token (human or agent) | — |
+| GET | `/open/v1/me/notification-preferences` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/me/notification-preferences` | member-only | member-session, member-token | — |
 | GET | `/open/v1/me/notifications` | member-only | member-session, member-token (human or agent) | — |
 | GET | `/open/v1/me/notifications/unread-count` | member-only | member-session, member-token (human or agent) | — |
 | GET | `/open/v1/me/notifications/{notificationId}/metric-digest` | member-only | member-session, member-token (human or agent) | — |
@@ -649,6 +653,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `CleanupExpiredRecordBatches` | Remove expired batches of work item changes using a bounded maintenance batch |
 | `CleanupExpiredRecordExports` | Remove the files of canceled and expired exports, and expired exports, using a bounded maintenance batch |
 | `CleanupExpiredRecordImports` | Release expired imports and remove expired preview payloads using a bounded maintenance batch |
+| `NotifyDueWorkItems` | Remind current handlers of open work items that they can read, once for each due date |
 | `RunNextCrossProjectNodeStart` | Reconcile plan work against current cross-project scheduling authority |
 | `RunNextCrossSpaceSync` | Run approved cross-space synchronization against current grants and queue proof |
 | `RunNextProjectWorkflowUpgrade` | Apply eligible published workflow upgrades using current project state |

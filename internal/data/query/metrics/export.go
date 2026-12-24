@@ -67,6 +67,11 @@ func metricChartDataHeaders(query metricsquery.PanoramaMetricQueryInput) []strin
 		name := dimension.Kind
 		if dimension.ColumnID != "" {
 			name = dimension.ColumnID
+		} else if dimension.Property != "" {
+			name = dimension.Property
+		}
+		if dimension.Granularity != "" {
+			name += ":" + dimension.Granularity
 		}
 		columns = append(columns, "group:"+name)
 	}

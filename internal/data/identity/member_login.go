@@ -245,6 +245,15 @@ func (s *Service) CleanupExpiredMemberSessions(ctx context.Context) (int64, erro
 	if err != nil {
 		return 0, err
 	}
+	invitations, err := db.ExecContext(ctx, `WITH expired AS (
+		SELECT tenant_id,id FROM tenant_invitations
+		WHERE COALESCE(accepted_at,declined_at,revoked_at,expires_at)<=statement_timestamp()-interval '90 days'
+		ORDER BY expires_at,tenant_id,id LIMIT 500 FOR UPDATE SKIP LOCKED
+	) DELETE FROM tenant_invitations USING expired
+	WHERE (tenant_invitations.tenant_id,tenant_invitations.id)=(expired.tenant_id,expired.id)`)
+	if err != nil {
+		return 0, err
+	}
 	n, err := member.RowsAffected()
 	if err != nil {
 		return 0, err
@@ -266,5 +275,9 @@ func (s *Service) CleanupExpiredMemberSessions(ctx context.Context) (int64, erro
 		return 0, err
 	}
 	msgCount, err := messages.RowsAffected()
-	return n + txCount + connectionCount + acctCount + challengeCount + msgCount, err
+	if err != nil {
+		return 0, err
+	}
+	invCount, err := invitations.RowsAffected()
+	return n + txCount + connectionCount + acctCount + challengeCount + msgCount + invCount, err
 }

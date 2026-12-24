@@ -57,10 +57,18 @@ type World struct {
 func (w *World) DB() *sql.DB { return w.db }
 
 func New(conn *sql.DB, workItemOptions ...workitem.Option) *World {
+	return NewWithIdentityKey(conn, nil, workItemOptions...)
+}
+
+func NewWithIdentityKey(conn *sql.DB, key []byte, workItemOptions ...workitem.Option) *World {
 	tx := platformdb.NewTxManager(conn)
 	crossSpace := datafixture.NewCrossSpaceService(conn)
 	hooks := crossSpace.Hooks()
-	identities := membership.NewIdentityRepo(tx, membership.NewDeactivationCleanup(), nil, nil)
+	secrets, err := identity.NewSecrets(key)
+	if err != nil {
+		panic(err)
+	}
+	identities := membership.NewIdentityRepo(tx, membership.NewDeactivationCleanup(), membership.NewInvitationRoleAuthorizer(), secrets, nil)
 	workItems := datafixture.NewWorkItemService(tx, hooks, workItemOptions...)
 	planningService := datafixture.NewPlanningService(tx, nil)
 	return &World{

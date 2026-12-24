@@ -10,6 +10,7 @@ import (
 	"net/mail"
 	"net/netip"
 	"net/smtp"
+	"net/url"
 	"strings"
 	"time"
 
@@ -25,9 +26,10 @@ var (
 	errSMTPDelivery      = errors.New("smtp delivery failed")
 )
 
-// MailSender delivers account verification messages.
+// MailSender delivers account verification and organization invitation messages.
 type MailSender interface {
 	SendVerificationMail(ctx context.Context, target, purpose, code string) error
+	SendInvitationMail(ctx context.Context, target, organizationName, inviterName, link string) error
 }
 
 // SMTPMailer sends verification messages over SMTP with mandatory TLS outside loopback.
@@ -75,6 +77,20 @@ func (m *SMTPMailer) SendVerificationMail(ctx context.Context, target, purpose, 
 	if err != nil {
 		return err
 	}
+	return m.sendRawMail(ctx, envelopeFrom, envelopeTo, rawMsg)
+}
+
+// SendInvitationMail formats and sends a plain-text Chinese organization invitation mail.
+// Returned errors are sanitized so callers never log tokens, targets or payloads.
+func (m *SMTPMailer) SendInvitationMail(ctx context.Context, target, organizationName, inviterName, link string) error {
+	envelopeFrom, envelopeTo, rawMsg, err := formatInvitationMail(m.from, target, organizationName, inviterName, link)
+	if err != nil {
+		return err
+	}
+	return m.sendRawMail(ctx, envelopeFrom, envelopeTo, rawMsg)
+}
+
+func (m *SMTPMailer) sendRawMail(ctx context.Context, envelopeFrom, envelopeTo string, rawMsg []byte) error {
 	timeout := m.timeout
 	if timeout <= 0 {
 		timeout = defaultSMTPTimeout
@@ -226,8 +242,44 @@ func verificationMailContent(purpose, code string) (string, string, error) {
 	return subject, body, nil
 }
 
-func formatVerificationMail(from, to, purpose, code string) (string, string, []byte, error) {
-	if hasHeaderControl(from) || hasHeaderControl(to) {
+func validEncodedHeader(value string) bool {
+	for i := 0; i < len(value); i++ {
+		b := value[i]
+		if b == '\r' {
+			// RFC 2047 folding emits CRLF followed by one space.
+			if i+2 >= len(value) || value[i+1] != '\n' || value[i+2] != ' ' {
+				return false
+			}
+			i += 2
+			continue
+		}
+		if b < 0x20 || b == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func sanitizeMailName(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	space := false
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f || r == ' ' || r == '\t' {
+			if b.Len() > 0 && !space {
+				b.WriteByte(' ')
+				space = true
+			}
+			continue
+		}
+		b.WriteRune(r)
+		space = false
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func formatPlainTextMail(from, to, subject, body string) (string, string, []byte, error) {
+	if hasHeaderControl(from) || hasHeaderControl(to) || hasHeaderControl(subject) {
 		return "", "", nil, errInvalidMailHeader
 	}
 	fromAddr, err := mail.ParseAddress(from)
@@ -242,13 +294,9 @@ func formatVerificationMail(from, to, purpose, code string) (string, string, []b
 	if err != nil || toAddr.Address != to || hasHeaderControl(toAddr.Address) {
 		return "", "", nil, errInvalidMailHeader
 	}
-	subject, body, err := verificationMailContent(purpose, code)
-	if err != nil {
-		return "", "", nil, err
-	}
 	fromHeader := fromAddr.String()
 	encodedSubject := mime.BEncoding.Encode("utf-8", subject)
-	if hasHeaderControl(fromHeader) || hasHeaderControl(encodedSubject) {
+	if hasHeaderControl(fromHeader) || !validEncodedHeader(encodedSubject) {
 		return "", "", nil, errInvalidMailHeader
 	}
 	var msg strings.Builder
@@ -263,4 +311,27 @@ func formatVerificationMail(from, to, purpose, code string) (string, string, []b
 	msg.WriteString("\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n")
 	msg.WriteString(body)
 	return fromAddr.Address, toAddr.Address, []byte(msg.String()), nil
+}
+
+func formatVerificationMail(from, to, purpose, code string) (string, string, []byte, error) {
+	subject, body, err := verificationMailContent(purpose, code)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return formatPlainTextMail(from, to, subject, body)
+}
+
+func formatInvitationMail(from, to, organizationName, inviterName, link string) (string, string, []byte, error) {
+	orgName := sanitizeMailName(organizationName)
+	inviter := sanitizeMailName(inviterName)
+	if orgName == "" || inviter == "" || link == "" || hasHeaderControl(link) {
+		return "", "", nil, errInvalidMailHeader
+	}
+	parsedLink, err := url.Parse(link)
+	if err != nil || (parsedLink.Scheme != "https" && parsedLink.Scheme != "http") || parsedLink.Host == "" {
+		return "", "", nil, errInvalidMailHeader
+	}
+	subject := fmt.Sprintf("加入 %s 组织邀请", orgName)
+	body := fmt.Sprintf("您好：\r\n\r\n%s 邀请您加入组织「%s」。\r\n\r\n请打开以下链接查看并处理邀请：\r\n%s\r\n\r\n该邀请 7 天内有效。如非本人预期，请忽略此邮件。\r\n", inviter, orgName, link)
+	return formatPlainTextMail(from, to, subject, body)
 }

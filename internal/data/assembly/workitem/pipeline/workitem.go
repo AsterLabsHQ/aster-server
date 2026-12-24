@@ -13,6 +13,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/projectevents"
 	queryviews "github.com/AsterLabsHQ/aster-server/internal/data/query/views"
 	searchdata "github.com/AsterLabsHQ/aster-server/internal/data/search"
+	agenttx "github.com/AsterLabsHQ/aster-server/internal/data/tx/agent"
 	crossspacetx "github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
 	planningtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/planning"
 	reviewtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/review"
@@ -87,12 +88,13 @@ func NewNotificationIntentReader() workitemtx.NotificationIntentReader {
 
 func NewWorkItemRepo(tx *platformdb.TxManager, hooks crossspacetx.Hooks,
 	creation *workitembiz.CreationUsecase, reviews reviewtx.Writer, actions workitemtx.NotificationIntentReader,
-	limits filesbiz.Limits, store filestore.Store, buildHooks PlanningHooksBuilder,
+	limits filesbiz.Limits, store filestore.Store, buildHooks PlanningHooksBuilder, runs agenttx.RunGate,
 ) *workitemdata.Service {
 	return NewWorkItemService(tx, hooks, nil, creation, reviews, buildHooks, []workitemdata.Option{
 		workitemdata.WithNotificationIntentReader(actions),
 		workitemdata.WithFileStore(store),
 		workitemdata.WithFileLimits(limits),
+		workitemdata.WithAgentRuns(runs),
 	})
 }
 
