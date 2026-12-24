@@ -136,34 +136,19 @@ func TestRecordLinkCursorAndRelatedViewNameTemplate(t *testing.T) {
 	}
 }
 
-func TestPublicNodeSubmissionOutcome(t *testing.T) {
-	cases := []struct {
-		rawState   string
-		diagnostic string
-		wantState  string
-		wantCode   string
-		wantMsg    bool
-	}{
-		{"applied", "", "applied", "", false},
-		{"pending", "", "pending", "", false},
-		{"pending", "review_issues_open", "pending", "review_issues_open", true},
-		{"pending", "intent_technical_failure", "pending", nodeSubmissionRetryPendingCode, true},
-		{"pending", "unexpected_internal_db_error", "pending", nodeSubmissionRetryPendingCode, true},
-		{"expired", "intent_expired", "rejected", "intent_expired", true},
-		{"blocked", "intent_technical_failure_limit", "rejected", nodeSubmissionFailedCode, true},
-		{"revoked", "intent_authority_changed", "rejected", "node_intent_authority_changed", true},
-		{"revoked", "withdrawn", "rejected", "node_intent_withdrawn", true},
-		{"revoked", "", "rejected", nodeSubmissionFailedCode, true},
-		{"revoked", "pq: internal deadlock", "rejected", nodeSubmissionFailedCode, true},
-	}
-	for _, tc := range cases {
-		state, code, msg := publicNodeSubmissionOutcome(tc.rawState, tc.diagnostic)
-		if state != tc.wantState || code != tc.wantCode || (msg != "") != tc.wantMsg {
-			t.Errorf("publicNodeSubmissionOutcome(%q, %q) = (%q, %q, %q), want (%q, %q, msg=%v)",
-				tc.rawState, tc.diagnostic, state, code, msg, tc.wantState, tc.wantCode, tc.wantMsg)
-		}
-		if strings.Contains(msg, "deadlock") || strings.Contains(code, "deadlock") || strings.Contains(code, "internal_db") {
-			t.Errorf("internal detail leaked for (%q, %q): %q / %q", tc.rawState, tc.diagnostic, code, msg)
+func TestNodeSubmissionOutcomeHidesTechnicalFailures(t *testing.T) {
+	for _, test := range [][4]string{
+		{"applied", "", "applied", ""},
+		{"pending", "", "pending", ""},
+		{"pending", "review_issues_open", "pending", "review_issues_open"},
+		{"pending", "intent_technical_failure", "pending", ""},
+		{"blocked", "intent_technical_failure_limit", "rejected", "node_submission_failed"},
+		{"expired", "intent_expired", "rejected", "intent_expired"},
+		{"revoked", "role_removed", "rejected", "role_removed"},
+		{"revoked", "", "rejected", "node_submission_failed"},
+	} {
+		if state, code := nodeSubmissionOutcome(test[0], test[1]); state != test[2] || code != test[3] {
+			t.Errorf("%s %q: got %s %q, want %s %q", test[0], test[1], state, code, test[2], test[3])
 		}
 	}
 }

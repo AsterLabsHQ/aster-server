@@ -232,7 +232,6 @@ type RecordNodeSubmission struct {
 	Action      string    `json:"action"`
 	State       string    `json:"state"`
 	Code        string    `json:"code,omitempty"`
-	Message     string    `json:"message,omitempty"`
 	SubmittedAt time.Time `json:"submittedAt"`
 }
 
