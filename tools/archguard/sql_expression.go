@@ -17,7 +17,7 @@ const authzSQLImport = "github.com/AsterLabsHQ/aster-server/internal/data/authzs
 var authzPredicates = map[string]bool{
 	"RowVisible": true, "FieldReadable": true, "RecordLifecycle": true,
 	"TypeVisible": true, "TypeAudience": true, "PublicRowVisible": true, "PublicAudience": true,
-	"ActivePermissionGroup": true, "ActionRoleGrant": true,
+	"ActivePermissionGroup": true, "ActionRoleGrant": true, "ExportAllowed": true,
 }
 
 func constantSQLString(info *types.Info, expression ast.Expr) (string, bool) {

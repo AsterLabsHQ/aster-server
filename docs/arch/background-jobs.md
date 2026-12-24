@@ -1,6 +1,8 @@
 # 后台任务运行契约
 
-`run-workflow-jobs` 运行节点意图、跨项目节点启动、流程升级、类型复用、跨空间同步、分批导入和定期维护。设为 inline 的 `serve` 和独立进程使用相同的 [工作流构造函数](../../internal/server/worker/workflow.go)。[队列运行器](../../pkg/jobrunner/runner.go) 负责轮询、退避和退出时等待在途任务完成。`run-automation` 为六个调度队列各开一个循环。`deliver-events` 独立运行 Webhook 和通知渠道，各自使用四个并发循环。
+`run-workflow-jobs` 运行节点意图、跨项目节点启动、流程升级、类型复用、跨空间同步、分批导入、后台导出和定期维护。设为 inline 的 `serve` 和独立进程使用相同的 [工作流构造函数](../../internal/server/worker/workflow.go)。[队列运行器](../../pkg/jobrunner/runner.go) 负责轮询、退避和退出时等待在途任务完成。`run-automation` 为六个调度队列各开一个循环。`deliver-events` 独立运行 Webhook 和通知渠道，各自使用四个并发循环。
+
+`record_export` 以创建者当前的权限，在同一个只读快照内生成最多 5 万行、50 MiB 的文件，再写入私有对象存储。运行它的进程须有与 `serve` 相同的 [S3 配置](../attachment-storage.md)，未配置时该队列保持空闲，导出一直排队到 24 小时后过期。单次尝试上限 10 分钟，最多三次，每租户同时运行两个。停机时立即放弃当前尝试并归还任务，不计入失败次数。每次尝试使用独立的对象键，迟到的写入不会覆盖后来的文件。`record_export_expiry` 每分钟清理已取消和到期导出的文件，再删除到期记录。
 
 `run-file-jobs` 独立运行 `file_open`、`file_seal`、`file_verify`、`file_expire`、`file_gc` 五个队列。存储操作在数据库事务外执行，结算同时检查会话修订和有效租约。整件校验按字节数除以 `ONES_FILES_VERIFY_MIN_BYTES_PER_SECOND`（默认 10 MiB/s）向上取整到秒，再加 30 秒。认领时确定截止时间，以会话到期为上限。续租始终传入同一截止时间，回读提前结束以保留结算时间。其余队列继续使用进程预算。`file_reconcile` 在启动时及其后每 24 小时核对账目和存储清单。技术失败上限四次，清理死信保留用量。详见[附件部署和对账](../attachment-storage.md)。
 

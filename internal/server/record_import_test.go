@@ -217,6 +217,47 @@ func TestRecordImportTemplateAndAlignedExportRoutes(t *testing.T) {
 	}
 }
 
+// queuedExportStore keeps the last request of a background export.
+type queuedExportStore struct {
+	*testStore
+	importexportbiz.ExportRepo
+	input *workitemquery.RecordExportInput
+}
+
+func (s *queuedExportStore) CreateRecordExport(_ context.Context, _ importexportbiz.Actor, _ string, input workitemquery.RecordExportInput) (importexportbiz.RecordExport, error) {
+	s.input = &input
+	return importexportbiz.RecordExport{ID: httpTestRecordID, Status: importexportbiz.RecordExportQueued}, nil
+}
+
+func TestBackgroundExportUsesTheRequestRulesOfTheDirectExport(t *testing.T) {
+	store := &queuedExportStore{testStore: &testStore{}}
+	server := signedInTestServer(t, store)
+	for _, test := range []struct {
+		contentType, body string
+		status            int
+	}{
+		{"application/json", `{"columns":["__title"],"format":"xlsx","query":{"search":"a"}}`, http.StatusAccepted},
+		{"application/json", `{"format":"xls"}`, http.StatusBadRequest},
+		{"application/json", `{"format":"csv","unknown":true}`, http.StatusBadRequest},
+		{"application/json", `{"recordIds":["` + httpTestRecordID + `"],"query":{}}`, http.StatusBadRequest},
+		{"text/plain", `{}`, http.StatusUnsupportedMediaType},
+	} {
+		store.input = nil
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/record-exports", strings.NewReader(test.body))
+		request.Header.Set("Content-Type", test.contentType)
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, request)
+		if response.Code != test.status || (store.input != nil) != (test.status == http.StatusAccepted) {
+			t.Errorf("%s got %d %s", test.body, response.Code, response.Body)
+		}
+	}
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/open/v1/projects/proj/record-exports/not-a-uuid", nil))
+	if response.Code != http.StatusBadRequest {
+		t.Errorf("an invalid export ID got %d %s", response.Code, response.Body)
+	}
+}
+
 func buildMultipartImportRequest(t *testing.T, fileFirst bool, typeID, fileName string, content []byte, extraFields map[string]string) *http.Request {
 	t.Helper()
 	var buf bytes.Buffer

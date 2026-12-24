@@ -23,7 +23,7 @@ var backlogGroups = []struct {
 	queues          []string
 }{
 	{conf.RoleProject, conf.RoleWorkflowJobs, []string{"workflow_upgrade", "work_item_type_reuse"}},
-	{conf.RoleWorkItem, conf.RoleWorkflowJobs, []string{"record_node_intent", "cross_space_sync", "record_import"}},
+	{conf.RoleWorkItem, conf.RoleWorkflowJobs, []string{"record_node_intent", "cross_space_sync", "record_import", "record_export"}},
 	{conf.RolePlanning, conf.RoleWorkflowJobs, []string{"cross_project_node_start"}},
 	{"notification", conf.RoleDeliverEvents, []string{"notification_channel_delivery"}},
 	{"openplatform", conf.RoleDeliverEvents, []string{"webhook_delivery"}},
@@ -36,6 +36,7 @@ var backlogGroups = []struct {
 // claimed directly and has no legacy worker loop to disable.
 var nonBacklogQueues = map[string]conf.Role{
 	"record_import_expiry":  conf.RoleWorkItem,
+	"record_export_expiry":  conf.RoleWorkItem,
 	"member_session_expiry": conf.RoleIdentity,
 	"agent_run_expiry":      "agent",
 	"agent_run":             "agent",

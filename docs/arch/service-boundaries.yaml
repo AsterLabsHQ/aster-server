@@ -78,6 +78,8 @@ jobs:
   cross_space_sync: workitem
   record_import: workitem
   record_import_expiry: workitem
+  record_export: workitem
+  record_export_expiry: workitem
   cross_project_node_start: planning
   notification_channel_delivery: notification
   automation_event: automation
@@ -106,6 +108,7 @@ job_kinds:
     - record_node_intent
     - cross_space_sync
     - record_import
+    - record_export
     - cross_project_node_start
     - notification_channel_delivery
     - automation_event
@@ -121,7 +124,7 @@ job_kinds:
     - file_expire
     - file_gc
     - file_reconcile
-  periodic: [member_session_expiry, record_import_expiry, agent_run_expiry]
+  periodic: [member_session_expiry, record_import_expiry, record_export_expiry, agent_run_expiry]
   execution: [agent_run, media_process, media_cleanup]
 
 # 仅在业务写入方与调度方不同时补充说明。

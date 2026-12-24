@@ -87,7 +87,7 @@ var bizPeers = map[string][]string{
 	"formula":                 {"definition/configmodel", "errs", "validate", "views/model"},
 	"identity":                {"authz", "identity/model"},
 	"identity/model":          {"errs", "validate"},
-	"importexport":            {"id", "importexport/model"},
+	"importexport":            {"filestore", "id", "importexport/model", "query/workitem"},
 	"importexport/model":      {"authz"},
 	"notification":            {"authz", "id", "notification/model"},
 	"notification/model":      {"errs", "validate"},
@@ -137,8 +137,8 @@ var dataPeers = map[string][]string{
 		"tx/planning", "tx/review", "tx/search", "tx/workitem", "views", "workitem",
 	},
 	"assembly/workitem": {
-		"assembly/events", "db", "importexport", "importsession", "notification", "planning", "projectevents",
-		"query/workitem", "review", "tx/crossspace", "workitem",
+		"assembly/events", "db", "filestore", "importexport", "importsession", "notification", "planning", "projectevents",
+		"query/workitem", "review", "tx/crossspace", "tx/importexport", "workitem",
 	},
 	"assembly/workitem/pipeline": {
 		"assembly/events", "automation", "crossspace", "crossspace/snapshot", "db", "definition", "filestore",
@@ -153,7 +153,7 @@ var dataPeers = map[string][]string{
 	"definition":     {"authzread", "authzsql", "db", "jobs", "outbox", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/notification", "tx/planning", "tx/search", "tx/views"},
 	"files":          {"filestore", "jobs"},
 	"identity":       {"db"},
-	"importexport":   {"db", "jobs", "tx/importexport", "tx/notification"},
+	"importexport":   {"db", "filestore", "jobs", "tx/importexport", "tx/notification"},
 	"importsession":  {"db", "importexport", "planning", "tx/importexport", "tx/notification", "tx/workitem", "workitem"},
 	"media":          {"files", "jobs"},
 	"nodecomplete":   {"db", "jobs", "workitem"},

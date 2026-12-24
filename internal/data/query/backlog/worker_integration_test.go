@@ -80,7 +80,7 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 		"file_open", "file_seal", "file_verify", "file_expire", "file_gc", "file_reconcile",
 		"automation_event", "automation_deadline", "automation_recurring_deadline", "automation_dwell",
 		"automation_collection", "automation_metric_digest", "workflow_upgrade", "record_node_intent", "cross_space_sync",
-		"cross_project_node_start", "work_item_type_reuse", "record_import", "webhook_delivery", "notification_channel_delivery",
+		"cross_project_node_start", "work_item_type_reuse", "record_import", "record_export", "webhook_delivery", "notification_channel_delivery",
 	}
 	var start time.Time
 	if err := db.QueryRowContext(ctx, "SELECT statement_timestamp()").Scan(&start); err != nil {
@@ -214,7 +214,16 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 			('object-8','file_reconcile','',1,-40),
 			('object-8','file_reconcile','.'||repeat('a',64),1,600)
 		) q(object_key,queue,suffix,attempts,delay) USING (object_key)`, start)
+	// Finished and expired exports are not due.
+	exec(`INSERT INTO record_exports(tenant_id,project_id,id,member_id,request,format,status,created_at,finished_at,expires_at,cleanup_at)
+		SELECT 'demo',$1,('019b76da-a800-7afb-8cc7-'||lpad(n::text,12,'0'))::uuid,'producer','{}','csv',status,
+			$2::timestamptz-age*interval '1 second',CASE WHEN status='canceled' THEN $2::timestamptz END,
+			$2::timestamptz+left_*interval '1 second',$2::timestamptz+left_*interval '1 second'
+		FROM (VALUES (1,'queued',30,3600),(2,'running',20,3600),(3,'canceled',900,3600),(4,'queued',900,-60)) f(n,status,age,left_)`,
+		schema.DemoProjectID, start)
 	read("worker-b", "demo")
+	check(2, "record_export", "queued", 2, 30)
+	check(1, "record_export", "queued", 0, 0)
 	check(2, "file_open", "queued", 1, 90)
 	check(2, "file_seal", "queued", 1, 0)
 	check(2, "file_seal", "retry_pending", 1, 0)

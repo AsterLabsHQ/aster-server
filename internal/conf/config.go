@@ -315,6 +315,8 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 		addIssue("ONES_PRIMARY_DOMAIN", addressErr.Error())
 	}
 	switch role {
+	case RoleWorkflowJobs:
+		loadFileStoreConfig(&cfg.FileStore, getenv, addIssue)
 	case RoleServe, RoleWorkItem, RoleProject, RolePlanning, RoleFileJobs, RoleMediaJobs:
 		loadFileStoreConfig(&cfg.FileStore, getenv, addIssue)
 		cfg.FileUploadTTL = 24 * time.Hour

@@ -89,6 +89,33 @@ func normalizeRecordExport(input *workitemquery.RecordExportInput) (workitemquer
 	return query, format, nil
 }
 
+// recordExportLimits bounds one file. A direct export answers a request; a
+// background export may take longer.
+type recordExportLimits struct {
+	rows, bytes, page int
+	background        bool
+	// progress receives the rows written so far and the rows of the file.
+	progress workitemquery.ExportProgress
+}
+
+var directExportLimits = recordExportLimits{
+	rows: workitemquery.MaxRecordExportRows, bytes: workitemquery.MaxRecordExportBytes, page: workitemquery.RecordExportPageSize,
+}
+
+func (limits recordExportLimits) tooManyRows() error {
+	if limits.background {
+		return errs.Invalid("record_export_limit", "查询命中的可导出工作项超过 50000 条，请缩小范围后重试")
+	}
+	return errs.Invalid("record_export_limit", "查询命中的可导出工作项超过 5000 条，请缩小范围后重试")
+}
+
+func (limits recordExportLimits) tooManyBytes() error {
+	if limits.background {
+		return errs.Invalid("record_export_limit", "导出文件超过 50 MiB，请减少工作项或导出列后重试")
+	}
+	return errs.Invalid("record_export_limit", "导出文件超过 10 MiB，请减少工作项或导出列后重试")
+}
+
 // ExportRecords reuses the work-item row and field projection and reads export
 // grants and cell values inside a single REPEATABLE READ snapshot.
 func (s *Service) ExportRecords(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordExportInput) (workitemquery.RecordExportResult, error) {
@@ -105,44 +132,7 @@ func (s *Service) ExportRecords(ctx context.Context, caller workitemquery.Caller
 		if err != nil {
 			return err
 		}
-		plan, err := prepareProjectRecordQuery(ctx, access, query, false, true)
-		if err != nil {
-			return err
-		}
-		export := recordExportWriter{
-			columns:         input.Columns,
-			format:          format,
-			importable:      input.Importable,
-			includeSchedule: slices.Contains(input.Columns, workitemquery.ColSchedule),
-			includeParent:   slices.Contains(input.Columns, workitemquery.ColParent),
-		}
-		needsDefinition := input.Importable || format == workitemquery.FormatXLSX
-		for _, col := range input.Columns {
-			if strings.HasPrefix(col, workitemquery.RelationColPrefix) || strings.HasPrefix(col, workitemquery.RelationReversePrefix) {
-				needsDefinition = true
-				break
-			}
-		}
-		if needsDefinition {
-			definition, err := loadProjectDefinition(ctx, tx, access.tenantID(), projectID, revision)
-			if err != nil {
-				return err
-			}
-			if err := export.loadSchemaMetadata(ctx, access, definition); err != nil {
-				return err
-			}
-		}
-		if err := export.initWriter(); err != nil {
-			return err
-		}
-		defer export.close()
-		if err := export.writeHeaders(); err != nil {
-			return err
-		}
-		if err := export.run(ctx, plan, query, input); err != nil {
-			return err
-		}
-		content, err := export.finish()
+		content, export, err := access.writeRecordExport(ctx, revision, query, input, directExportLimits)
 		if err != nil {
 			return err
 		}
@@ -164,6 +154,51 @@ func (s *Service) ExportRecords(ctx context.Context, caller workitemquery.Caller
 		return workitemquery.RecordExportResult{}, err
 	}
 	return result, nil
+}
+
+// writeRecordExport renders the file of a normalized export in the snapshot of
+// the caller's access.
+func (access readAccess) writeRecordExport(ctx context.Context, revision int64, query workitemquery.RecordQueryInput, input workitemquery.RecordExportInput, limits recordExportLimits) ([]byte, *recordExportWriter, error) {
+	plan, err := prepareProjectRecordQuery(ctx, access, query, false, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	export := &recordExportWriter{
+		columns:         input.Columns,
+		format:          input.Format,
+		importable:      input.Importable,
+		includeSchedule: slices.Contains(input.Columns, workitemquery.ColSchedule),
+		includeParent:   slices.Contains(input.Columns, workitemquery.ColParent),
+		limits:          limits,
+	}
+	needsDefinition := input.Importable || input.Format == workitemquery.FormatXLSX
+	for _, col := range input.Columns {
+		if strings.HasPrefix(col, workitemquery.RelationColPrefix) || strings.HasPrefix(col, workitemquery.RelationReversePrefix) {
+			needsDefinition = true
+			break
+		}
+	}
+	if needsDefinition {
+		definition, err := loadProjectDefinition(ctx, access.tx, access.tenantID(), access.projectID, revision)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := export.loadSchemaMetadata(ctx, access, definition); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := export.initWriter(); err != nil {
+		return nil, nil, err
+	}
+	defer export.close()
+	if err := export.writeHeaders(); err != nil {
+		return nil, nil, err
+	}
+	if err := export.run(ctx, plan, query, input); err != nil {
+		return nil, nil, err
+	}
+	content, err := export.finish()
+	return content, export, err
 }
 
 type exportRelationColumn struct {
@@ -203,6 +238,9 @@ type recordExportWriter struct {
 	xlsxHeaderID    int
 	xlsxHeaderName  int
 	count           int
+	limits          recordExportLimits
+	total           int
+	recordIDs       []string // in the order of the file, for background exports
 }
 
 func projectTypeFieldMap(definition projectDefinition, kind projectWorkItemTypeDef) map[string]fieldDef {
@@ -479,14 +517,10 @@ func (export *recordExportWriter) finish() ([]byte, error) {
 	if err := export.xlsxFile.Write(&out); err != nil {
 		return nil, err
 	}
-	if out.Len() > workitemquery.MaxRecordExportBytes {
-		return nil, errs.Invalid("record_export_limit", "导出文件超过 10 MiB，请减少工作项或导出列后重试")
+	if out.Len() > export.limits.bytes {
+		return nil, export.limits.tooManyBytes()
 	}
 	return out.Bytes(), nil
-}
-
-func recordExportRowLimit() error {
-	return errs.Invalid("record_export_limit", "查询命中的可导出工作项超过 5000 条，请缩小范围后重试")
 }
 
 func recordExportUnavailable() error {
@@ -499,8 +533,10 @@ func (export *recordExportWriter) run(ctx context.Context, plan projectRecordQue
 	if err != nil {
 		return err
 	}
+	input.Limit = export.limits.page
 	if request.RecordIDs != nil {
-		for ids := range slices.Chunk(request.RecordIDs, workitemquery.RecordExportPageSize) {
+		export.total = len(request.RecordIDs)
+		for ids := range slices.Chunk(request.RecordIDs, input.Limit) {
 			rows, err := plan.queryExportPage(ctx, requested, formulaTypeIDs, recordQueryPosition{}, input.Limit+1, ids)
 			if err != nil {
 				return err
@@ -525,10 +561,11 @@ func (export *recordExportWriter) run(ctx context.Context, plan projectRecordQue
 		return nil
 	}
 	if plan.formulaPlan != nil || len(plan.sortKeys) != 0 {
-		ids, err := plan.exportRecordIDs(ctx)
+		ids, err := plan.exportRecordIDs(ctx, export.limits)
 		if err != nil {
 			return err
 		}
+		export.total = len(ids)
 		for batch := range slices.Chunk(ids, input.Limit) {
 			rows, err := readFormulaQueryRows(ctx, plan.access, batch, requested, false)
 			if err != nil {
@@ -540,14 +577,24 @@ func (export *recordExportWriter) run(ctx context.Context, plan projectRecordQue
 		}
 		return nil
 	}
+	if export.limits.background && !plan.spec.AlwaysFalse {
+		ids, err := plan.queryCandidateIDs(ctx, export.limits.rows+1)
+		if err != nil {
+			return err
+		}
+		export.total = len(ids)
+	}
+	if export.total > export.limits.rows {
+		return export.limits.tooManyRows()
+	}
 	var position recordQueryPosition
 	for {
 		rows, err := plan.queryExportPage(ctx, requested, formulaTypeIDs, position, input.Limit+1, nil)
 		if err != nil {
 			return err
 		}
-		if export.count+len(rows) > workitemquery.MaxRecordExportRows {
-			return recordExportRowLimit()
+		if export.count+len(rows) > export.limits.rows {
+			return export.limits.tooManyRows()
 		}
 		page := rows[:min(len(rows), input.Limit)]
 		if err := plan.access.projectQueryFormulas(ctx, page, formulas, requested, true); err != nil {
@@ -566,20 +613,20 @@ func (export *recordExportWriter) run(ctx context.Context, plan projectRecordQue
 
 // exportRecordIDs lists the ordered records of a query that uses formulas or
 // field sorting.
-func (plan projectRecordQuery) exportRecordIDs(ctx context.Context) ([]string, error) {
+func (plan projectRecordQuery) exportRecordIDs(ctx context.Context, limits recordExportLimits) ([]string, error) {
 	var ids []string
 	var err error
 	switch {
 	case plan.formulaPlan != nil:
 		ids, err = plan.formulaRecordIDs(ctx)
 	case !plan.spec.AlwaysFalse:
-		ids, err = plan.queryCandidateIDs(ctx, workitemquery.MaxRecordExportRows+1)
+		ids, err = plan.queryCandidateIDs(ctx, limits.rows+1)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if len(ids) > workitemquery.MaxRecordExportRows {
-		return nil, recordExportRowLimit()
+	if len(ids) > limits.rows {
+		return nil, limits.tooManyRows()
 	}
 	if plan.formulaPlan != nil {
 		return ids, nil
@@ -631,32 +678,7 @@ func (plan projectRecordQuery) queryExportPage(
 	filterRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(3), authzsql.Param(4))
 	fieldRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(3), authzsql.Param(4))
 
-	exportRule := authzsql.ActionPolicy(authzsql.Table("export_type"), authzsql.Export).Parenthesized()
-	exportGroupGrant := authzsql.ActivePermissionGroup(
-		authzsql.Column(authzsql.Table("r"), "tenant_id"),
-		authzsql.Column(authzsql.Table("r"), "project_id"),
-		authzsql.Param(3),
-		authzsql.ActionGroupIDs(exportRule),
-	)
-	exportRoleGrant := authzsql.ActionRoleGrant(authzsql.Table("r"), authzsql.Param(3), exportRule)
-
-	// Export grant predicate:
-	// $4: admin, $15: isApplication, $16: projectEditor
-	exportGrant := `($4::boolean OR EXISTS (
-		SELECT 1 FROM entity_types export_type
-		WHERE (export_type.tenant_id, export_type.project_id, export_type.id) = (r.tenant_id, r.project_id, r.type_id)
-		  AND (NULLIF((export_type.action_policy->'export'), 'null'::jsonb) IS NULL
-		    OR CASE WHEN $15::boolean THEN (export_type.action_policy->'export')->'applications' = 'true'::jsonb
-		    ELSE (NULLIF(($3)::text, '') IS NOT NULL AND COALESCE((
-		      ((export_type.action_policy->'export')->'projectEditors' = 'true'::jsonb AND ($16)::boolean)
-		      OR ((export_type.action_policy->'export')->'creator' = 'true'::jsonb AND r.created_by_member_id = ($3)::text)
-		      OR ((export_type.action_policy->'export')->'assignees' = 'true'::jsonb AND EXISTS (
-		        SELECT 1 FROM record_assignees action_assignee
-		        WHERE (action_assignee.tenant_id, action_assignee.project_id, action_assignee.record_id, action_assignee.member_id)
-		          = (r.tenant_id, r.project_id, r.id, ($3)::text)))
-		      OR (jsonb_typeof((export_type.action_policy->'export')->'roleIds') = 'array' AND ` + exportRoleGrant + `)
-		      OR ` + exportGroupGrant + `
-		    ), false)) END)))`
+	exportGrant := authzsql.ExportAllowed(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Param(15), authzsql.Param(16))
 
 	valuesExpr := `CASE WHEN (NOT $9::boolean AND cardinality($10::text[]) = 0) THEN '{}'::jsonb ELSE COALESCE((
 		SELECT jsonb_object_agg(field.id, r.attributes->field.id)
@@ -767,30 +789,7 @@ func (plan projectRecordQuery) queryExportCandidateIDs(ctx context.Context, limi
 	visible := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)
 	searchRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("search_field"), authzsql.Param(3), authzsql.Param(4))
 	filterRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(3), authzsql.Param(4))
-	exportRule := authzsql.ActionPolicy(authzsql.Table("export_type"), authzsql.Export).Parenthesized()
-	exportGroupGrant := authzsql.ActivePermissionGroup(
-		authzsql.Column(authzsql.Table("r"), "tenant_id"),
-		authzsql.Column(authzsql.Table("r"), "project_id"),
-		authzsql.Param(3),
-		authzsql.ActionGroupIDs(exportRule),
-	)
-	exportRoleGrant := authzsql.ActionRoleGrant(authzsql.Table("r"), authzsql.Param(3), exportRule)
-
-	exportGrant := `($4::boolean OR EXISTS (
-		SELECT 1 FROM entity_types export_type
-		WHERE (export_type.tenant_id, export_type.project_id, export_type.id) = (r.tenant_id, r.project_id, r.type_id)
-		  AND (NULLIF((export_type.action_policy->'export'), 'null'::jsonb) IS NULL
-		    OR CASE WHEN $10::boolean THEN (export_type.action_policy->'export')->'applications' = 'true'::jsonb
-		    ELSE (NULLIF(($3)::text, '') IS NOT NULL AND COALESCE((
-		      ((export_type.action_policy->'export')->'projectEditors' = 'true'::jsonb AND ($11)::boolean)
-		      OR ((export_type.action_policy->'export')->'creator' = 'true'::jsonb AND r.created_by_member_id = ($3)::text)
-		      OR ((export_type.action_policy->'export')->'assignees' = 'true'::jsonb AND EXISTS (
-		        SELECT 1 FROM record_assignees action_assignee
-		        WHERE (action_assignee.tenant_id, action_assignee.project_id, action_assignee.record_id, action_assignee.member_id)
-		          = (r.tenant_id, r.project_id, r.id, ($3)::text)))
-		      OR (jsonb_typeof((export_type.action_policy->'export')->'roleIds') = 'array' AND ` + exportRoleGrant + `)
-		      OR ` + exportGroupGrant + `
-		    ), false)) END)))`
+	exportGrant := authzsql.ExportAllowed(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Param(10), authzsql.Param(11))
 
 	filterPred := ` AND (NOT $12::boolean OR CASE WHEN $13::boolean THEN NOT EXISTS (
 		SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
@@ -961,6 +960,12 @@ func (export *recordExportWriter) writePage(ctx context.Context, access readAcce
 			return err
 		}
 		export.count++
+		if export.limits.background {
+			export.recordIDs = append(export.recordIDs, row.ID)
+		}
+	}
+	if export.limits.progress != nil {
+		return export.limits.progress(ctx, export.count, export.total)
 	}
 	return nil
 }
@@ -975,8 +980,8 @@ func (export *recordExportWriter) write(cells []string) error {
 		return err
 	}
 	export.writer.Flush()
-	if export.buffer.Len() > workitemquery.MaxRecordExportBytes {
-		return errs.Invalid("record_export_limit", "导出文件超过 10 MiB，请减少工作项或导出列后重试")
+	if export.buffer.Len() > export.limits.bytes {
+		return export.limits.tooManyBytes()
 	}
 	return export.writer.Error()
 }

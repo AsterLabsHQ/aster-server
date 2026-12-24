@@ -56,6 +56,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	importexportService := workitem3.NewImportRepo(txManager, workitemService, planningService, hooks)
+	exports := workitem3.NewExportRepo(txManager, service2, store)
 	reviewService := workitem3.NewReviewRepo(txManager, workitemService)
 	usecase := review2.NewUsecase(reviewService)
 	service3 := crossspace.NewService(crossspaceService)
@@ -66,6 +67,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		WorkItem:           workitemService,
 		WorkItemQuery:      service2,
 		ImportExport:       importexportService,
+		Exports:            exports,
 		Review:             usecase,
 		CrossSpace:         service3,
 	}

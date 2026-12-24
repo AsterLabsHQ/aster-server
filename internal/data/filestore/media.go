@@ -3,6 +3,7 @@ package filestore
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -49,6 +50,24 @@ var (
 	derivedPrefix = regexp.MustCompile(derivedRoot + "(" + attemptPath + ")?$")
 	errMediaKey   = errors.New("filestore: invalid media key or prefix")
 )
+
+// Previews open in the page. Export files are downloads.
+var derivedTypes = map[string]struct {
+	mime     string
+	download bool
+}{
+	".png":  {mime: "image/png"},
+	".mp4":  {mime: "video/mp4"},
+	".m4a":  {mime: "audio/mp4"},
+	".csv":  {mime: "text/csv; charset=utf-8", download: true},
+	".xlsx": {mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", download: true},
+}
+
+// DerivedPrefix is the place of every file derived from one source.
+func DerivedPrefix(tenant, project, id string) string {
+	encode := base64.RawURLEncoding.EncodeToString
+	return "files/" + encode([]byte(tenant)) + "/" + encode([]byte(project)) + "/derived/" + id + "/"
+}
 
 func (s *S3) OpenSource(ctx context.Context, key string) (io.ReadCloser, error) {
 	if len(key) > 1024 || !sourceKey.MatchString(key) {
@@ -152,11 +171,15 @@ func (s *S3) SignDerived(ctx context.Context, key, mime string) (filestorebiz.Si
 	if len(key) > 1024 || !derivedKey.MatchString(key) {
 		return filestorebiz.SignedRequest{}, errMediaKey
 	}
-	want := map[string]string{".png": "image/png", ".mp4": "video/mp4", ".m4a": "audio/mp4"}
-	if mime == "" || want[path.Ext(key)] != mime {
+	want := derivedTypes[path.Ext(key)]
+	if mime == "" || want.mime != mime {
 		return filestorebiz.SignedRequest{}, errMediaKey
 	}
-	return s.signGet(ctx, key, mime, "inline")
+	disposition := "inline"
+	if want.download {
+		disposition = `attachment; filename="` + path.Base(key) + `"`
+	}
+	return s.signGet(ctx, key, mime, disposition)
 }
 
 // Always re-list the first page after deletion. A stale page is a failure,

@@ -77,27 +77,28 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	platformCalendarAuthorization := planning.CalendarAuthorization(service)
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
+	service2 := workitem3.NewService(txManager)
+	exports := workitem2.NewExportRepo(txManager, service2, store)
 	reviewService := workitem2.NewReviewRepo(txManager, workitemService)
 	usecase := review2.NewUsecase(reviewService)
 	planningUsecase := planning2.NewUsecase(planningService)
 	openplatformService := openplatform.NewService(txManager)
 	automationMode := _wireAutomationModeValue
 	automationService := project.NewAutomationRepo(db, hooks, workitemService, automationMode)
-	service2 := automation.NewService(automationService)
-	service3 := crossspace.NewService(crossspaceService)
+	service3 := automation.NewService(automationService)
+	service4 := crossspace.NewService(crossspaceService)
 	channelConfig, err := project.NewChannelConfig(cfg, v2)
 	if err != nil {
 		return nil, nil, err
 	}
 	notificationService := project.NewNotificationRepo(txManager, channelConfig, workitemService)
 	viewsService := views.NewService(txManager)
-	service4 := insights.NewViewsRepo(txManager)
+	service5 := insights.NewViewsRepo(txManager)
 	scheduleService := schedule.NewService(txManager)
 	searchService := search.NewService(txManager)
-	service5 := search2.NewService(txManager)
+	service6 := search2.NewService(txManager)
 	panoramaService := panorama.NewService(txManager)
 	metricsService := metrics.NewService(txManager)
-	service6 := workitem3.NewService(txManager)
 	config := server.Config{
 		HealthCheck:        v,
 		WebhookSigningKey:  v2,
@@ -108,21 +109,22 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 		Identity:           service,
 		Definition:         definitionService,
 		ImportExport:       importexportService,
+		Exports:            exports,
 		Review:             usecase,
 		HolidayCalendars:   planningUsecase,
 		Planning:           planningUsecase,
 		OpenPlatform:       openplatformService,
-		Automation:         service2,
-		CrossSpace:         service3,
+		Automation:         service3,
+		CrossSpace:         service4,
 		Notifications:      notificationService,
 		Views:              viewsService,
-		ViewsWrite:         service4,
+		ViewsWrite:         service5,
 		Schedule:           scheduleService,
 		Search:             searchService,
-		SearchWriter:       service5,
+		SearchWriter:       service6,
 		Panorama:           panoramaService,
 		Metrics:            metricsService,
-		WorkItemQuery:      service6,
+		WorkItemQuery:      service2,
 		WorkItem:           workitemService,
 	}
 	httpServer, err := server.NewHTTPServer(httpConfig, config, logger)
@@ -137,6 +139,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 		CrossSpace:     crossspaceService,
 		Definition:     definitionService,
 		ImportExport:   importexportService,
+		Exports:        exports,
 		NodeCompletion: nodecompleteService,
 		Identity:       service,
 	}

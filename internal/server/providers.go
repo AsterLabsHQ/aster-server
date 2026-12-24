@@ -15,7 +15,7 @@ var ProviderSet = wire.NewSet(
 	wire.Struct(new(Config),
 		"HealthCheck", "WebhookSigningKey", "WebhookVerifier",
 		"TenantLookup", "MemberTokenIsHuman", "Agents",
-		"Identity", "Definition", "ImportExport", "Review",
+		"Identity", "Definition", "ImportExport", "Exports", "Review",
 		"HolidayCalendars", "Planning", "OpenPlatform",
 		"Automation", "CrossSpace", "Notifications",
 		"Views", "ViewsWrite", "Schedule", "Search", "SearchWriter",
@@ -38,7 +38,7 @@ var ProjectSet = wire.NewSet(backendSet, wire.Struct(new(Config),
 ))
 var WorkItemSet = wire.NewSet(backendSet, wire.Struct(new(Config),
 	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",
-	"WorkItem", "WorkItemQuery", "ImportExport", "Review", "CrossSpace",
+	"WorkItem", "WorkItemQuery", "ImportExport", "Exports", "Review", "CrossSpace",
 ))
 var PlanningSet = wire.NewSet(backendSet, wire.Struct(new(Config),
 	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",

@@ -55,6 +55,33 @@ func ActivePermissionGroup(tenant, project, member Value, groups GroupIDs) strin
 				%[2]s, NULL, access_group_member.member_id)))`, tenant.sql(), project.sql(), member.sql(), groups.value.sql())
 }
 
+// ExportAllowed applies the export rule of the record's type. The candidate
+// query must already constrain the record to visible rows. editor tells whether
+// the member can edit the project.
+func ExportAllowed(record Alias, member, admin, application, editor Value) string {
+	for _, alias := range [...]Alias{record, member.alias, admin.alias, application.alias, editor.alias} {
+		preventShadow(alias, "export_type", "action_assignee")
+	}
+	rule := ActionPolicy(Table("export_type"), Export).Parenthesized()
+	groupGrant := ActivePermissionGroup(Column(record, "tenant_id"), Column(record, "project_id"), member, ActionGroupIDs(rule))
+	return fmt.Sprintf(`((%[3]s)::boolean OR EXISTS (
+		SELECT 1 FROM entity_types export_type
+		WHERE (export_type.tenant_id, export_type.project_id, export_type.id) = (%[1]s.tenant_id, %[1]s.project_id, %[1]s.type_id)
+		  AND (NULLIF(%[6]s, 'null'::jsonb) IS NULL
+		    OR CASE WHEN (%[4]s)::boolean THEN %[6]s->'applications' = 'true'::jsonb
+		    ELSE (NULLIF((%[2]s)::text, '') IS NOT NULL AND COALESCE((
+		      (%[6]s->'projectEditors' = 'true'::jsonb AND (%[5]s)::boolean)
+		      OR (%[6]s->'creator' = 'true'::jsonb AND %[1]s.created_by_member_id = (%[2]s)::text)
+		      OR (%[6]s->'assignees' = 'true'::jsonb AND EXISTS (
+		        SELECT 1 FROM record_assignees action_assignee
+		        WHERE (action_assignee.tenant_id, action_assignee.project_id, action_assignee.record_id, action_assignee.member_id)
+		          = (%[1]s.tenant_id, %[1]s.project_id, %[1]s.id, (%[2]s)::text)))
+		      OR (jsonb_typeof(%[6]s->'roleIds') = 'array' AND %[7]s)
+		      OR %[8]s
+		    ), false)) END)))`, record.sql(), member.sql(), admin.sql(), application.sql(), editor.sql(), rule.SQL(),
+		ActionRoleGrant(record, member, rule), groupGrant)
+}
+
 // ActionRoleGrant matches an assigned role mentioned in a current action rule.
 // The calling action predicate still checks the rule and its JSON value type.
 func ActionRoleGrant(record Alias, member Value, rule Rule) string {

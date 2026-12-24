@@ -62,6 +62,7 @@ type Config struct {
 	Identity     identitybiz.Repo
 	Definition   definitionbiz.Repo
 	ImportExport importexportbiz.Repo
+	Exports      importexportbiz.ExportRepo
 	Review       reviewbiz.Operations
 	// HolidayCalendars serves the regional holiday calendar routes defined by
 	// the planning bounded context.
@@ -150,6 +151,7 @@ type service struct {
 
 	identity        identitybiz.Repo
 	importExport    importexportbiz.Repo
+	exports         importexportbiz.ExportRepo
 	review          reviewbiz.Operations
 	definition      definitionbiz.Repo
 	webhookKey      []byte
@@ -205,6 +207,7 @@ func registerHTTP(server *kratoshttp.Server, cfg Config, role conf.Role, remote 
 
 		identity:        cfg.Identity,
 		importExport:    cfg.ImportExport,
+		exports:         cfg.Exports,
 		review:          cfg.Review,
 		definition:      cfg.Definition,
 		webhookKey:      slices.Clone(cfg.WebhookSigningKey),

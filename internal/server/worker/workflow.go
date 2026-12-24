@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/wire"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workflow"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/pkg/jobrunner"
@@ -24,8 +25,10 @@ func NewWorkflowRunner(cfg conf.WorkerConfig, workers workflow.Workers) Workflow
 			jobrunner.Queue{Name: "workflow_upgrade", Run: workers.Definition.RunNextProjectWorkflowUpgrade},
 			jobrunner.Queue{Name: "work_item_type_reuse", Run: workers.Definition.RunNextWorkItemTypeReuse},
 			jobrunner.Queue{Name: "record_import", Run: workers.ImportExport.RunNextRecordImport},
+			jobrunner.Queue{Name: "record_export", AttemptTimeout: importexport.RecordExportTimeout, Run: workers.Exports.RunNextRecordExport},
 			jobrunner.Queue{Name: "record_node_intent", Run: workers.NodeCompletion.RunNextRecordNodeIntent},
 			jobrunner.Periodic("record_import_expiry", time.Minute, workers.ImportExport.CleanupExpiredRecordImports),
+			jobrunner.Periodic("record_export_expiry", time.Minute, workers.Exports.CleanupExpiredRecordExports),
 			jobrunner.Periodic("member_session_expiry", time.Minute, workers.Identity.CleanupExpiredMemberSessions),
 			jobrunner.Periodic("agent_run_expiry", 5*time.Second, workers.Agent.CleanupExpiredAgentRuns),
 		)

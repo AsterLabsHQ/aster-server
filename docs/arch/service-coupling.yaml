@@ -1810,6 +1810,7 @@ sql_reads:
         - projects
         - spaces
       workitem:
+        - record_assignees
         - record_role_assignments
   internal/data/automation:
     service: automation
@@ -2076,6 +2077,7 @@ sql_reads:
         - work_item_type_reuses
       workitem:
         - cross_space_sync_jobs
+        - record_exports
         - record_import_sessions
         - record_node_intents
   internal/data/query/metrics:
@@ -2584,6 +2586,9 @@ transaction_collaborators:
     - function: NewCrossSpaceService
       owner: workitem
       collaborators: [project]
+    - function: NewExportRepo
+      owner: workitem
+      collaborators: [asset]
     - function: NewImportRepo
       owner: workitem
       collaborators: [notification, planning]
@@ -2612,6 +2617,10 @@ transaction_collaborators:
     - package: internal/data/projectevents
       services: [agent, automation, notification, planning, project, workitem]
   direct_imports:
+    - from_package: internal/data/importexport
+      from_service: workitem
+      to_package: internal/data/filestore
+      to_service: asset
     - from_package: internal/data/importsession
       from_service: workitem
       to_package: internal/data/planning

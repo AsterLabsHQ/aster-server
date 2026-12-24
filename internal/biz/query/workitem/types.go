@@ -1,6 +1,7 @@
 package workitem
 
 import (
+	"context"
 	"encoding/json"
 	"regexp"
 	"time"
@@ -46,7 +47,12 @@ const (
 	MaxRecordExportRows  = 5000
 	MaxRecordExportBytes = 10 << 20
 	RecordExportPageSize = 50
-	RecordImportSheet    = "工作项导入"
+
+	MaxBackgroundExportRows  = 50000
+	MaxBackgroundExportBytes = 50 << 20
+	BackgroundExportPageSize = 100
+
+	RecordImportSheet = "工作项导入"
 
 	ColID                  = "__id"
 	ColTitle               = "__title"
@@ -362,4 +368,17 @@ type RecordExportResult struct {
 	ContentType string
 	Filename    string
 	Count       int
+}
+
+// ExportProgress receives the rows written so far and the rows of the file.
+type ExportProgress func(ctx context.Context, written, total int) error
+
+// RecordExportFile is the file of a background export with what its owner
+// could read when it was written.
+type RecordExportFile struct {
+	Content   []byte
+	RecordIDs []string
+	// HiddenFields holds for each work item the exported fields that the owner
+	// could not read, separated by commas.
+	HiddenFields []string
 }

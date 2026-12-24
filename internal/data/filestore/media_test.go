@@ -42,7 +42,15 @@ func TestMediaBoundary(t *testing.T) {
 			t.Fatal("invalid frame range accepted")
 		}
 	}
-	for file, mime := range map[string]string{"thumb.png": "image/png", "proxy.mp4": "video/mp4", "audio.m4a": "audio/mp4"} {
+	const xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	for file, mime := range map[string]string{
+		"thumb.png": "image/png", "proxy.mp4": "video/mp4", "audio.m4a": "audio/mp4",
+		"work-items-20261224-0230.csv": "text/csv; charset=utf-8", "work-items-20261224-0230.xlsx": xlsx,
+	} {
+		disposition := "inline"
+		if strings.HasPrefix(file, "work-items-") {
+			disposition = `attachment; filename="` + file + `"`
+		}
 		get, err := store.SignDerived(ctx, mediaTestAttempt+file, mime)
 		if err != nil {
 			t.Fatal(err)
@@ -52,11 +60,11 @@ func TestMediaBoundary(t *testing.T) {
 			t.Fatal(err)
 		}
 		q := u.Query()
-		if u.Host != "public.example.test" || q.Get("response-content-disposition") != "inline" || q.Get("response-content-type") != mime || q.Get("response-cache-control") != "private, no-store" || q.Get("X-Amz-Expires") != "60" {
+		if u.Host != "public.example.test" || q.Get("response-content-disposition") != disposition || q.Get("response-content-type") != mime || q.Get("response-cache-control") != "private, no-store" || q.Get("X-Amz-Expires") != "60" {
 			t.Fatal("unsafe preview signature")
 		}
 	}
-	for _, pair := range [][2]string{{"frames.bin", "video/mp4"}, {"thumb.png", "image/svg+xml"}, {"audio.m4a", "video/mp4"}, {"thumb.png", "text/html"}, {"frames.bin", ""}} {
+	for _, pair := range [][2]string{{"frames.bin", "video/mp4"}, {"thumb.png", "image/svg+xml"}, {"audio.m4a", "video/mp4"}, {"thumb.png", "text/html"}, {"frames.bin", ""}, {"rows.csv", "text/html"}, {"rows.csv", "text/csv"}, {"rows.html", "text/html"}} {
 		if _, err := store.SignDerived(ctx, mediaTestAttempt+pair[0], pair[1]); err == nil {
 			t.Fatalf("unsafe signature: %v", pair)
 		}

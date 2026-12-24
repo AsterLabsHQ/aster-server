@@ -47,6 +47,13 @@ func WorkItem(ctx context.Context, s *Snapshot) error {
 			return err
 		}
 	}
+	if names := s.Take("record_export"); len(names) > 0 {
+		if err := s.Collect(s.Tx.QueryContext(ctx, JobInputsSQL+`
+			SELECT 'record_export',tenant_id,project_id,id::text,created_at
+			FROM record_exports WHERE status IN ('queued','running') AND expires_at>$1::timestamptz`+JobTotalsSQL, s.At, s.Tenants, names)); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

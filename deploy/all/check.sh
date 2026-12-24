@@ -58,7 +58,7 @@ docker compose config --format json --no-path-resolution | jq -e '
   (.services | [.["relay-events"],.["project-events"]] | all(
     .depends_on["kafka-init"].condition=="service_completed_successfully" and
     .environment.ONES_KAFKA_TOPIC=="aster-events" and .environment.ONES_KAFKA_BROKERS=="kafka:19092")) and
-  (.services | [.project,.workitem,.planning,.["file-jobs"]] | all(
+  (.services | [.project,.workitem,.planning,.["workflow-jobs"],.["file-jobs"]] | all(
     .environment.ONES_FILESTORE_S3_ENDPOINT=="http://minio:9000" and
     .environment.ONES_FILESTORE_S3_PUBLIC_ENDPOINT=="http://127.0.0.1:19000"))
 ' >/dev/null

@@ -30,6 +30,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
+	workitem3 "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/review"
 	"github.com/AsterLabsHQ/aster-server/internal/data/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
@@ -98,6 +99,8 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	projectMemberWorkItemCleanup := project.NewProjectMemberCleanup(hooks, projectMemberDeactivationCleanup)
 	definitionService := project.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
 	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
+	service2 := workitem3.NewService(txManager)
+	exports := workitem2.NewExportRepo(txManager, service2, store)
 	nodecompleteService := nodecomplete.New(txManager, workitemService)
 	workers := workflow.Workers{
 		Agent:          service,
@@ -105,6 +108,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 		CrossSpace:     crossspaceService,
 		Definition:     definitionService,
 		ImportExport:   importexportService,
+		Exports:        exports,
 		NodeCompletion: nodecompleteService,
 		Identity:       identityService,
 	}

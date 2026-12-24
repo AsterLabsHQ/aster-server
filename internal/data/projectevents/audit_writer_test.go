@@ -20,7 +20,8 @@ func TestAuditWriterChecksAttributionAndLimitsEventTypes(t *testing.T) {
 		return (AuditWriter{}).AppendProjectEvent(t.Context(), nil, workitemmodel.Actor{Subject: subject},
 			"project", eventType, workitemmodel.ProjectEventResource{}, func() {})
 	}
-	events := []string{"work_item.node_confirmations_revoked", "work_item.related_view_settings_updated", "project.metric_board_access_updated"}
+	events := []string{"work_item.node_confirmations_revoked", "work_item.related_view_settings_updated", "project.metric_board_access_updated",
+		"work_item.export_created", "work_item.export_downloaded"}
 	for _, action := range []string{"created", "updated", "deleted", "restored"} {
 		events = append(events, "project.view_"+action, "project.metric_chart_"+action, "project.metric_board_"+action)
 	}

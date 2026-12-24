@@ -350,6 +350,15 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		WriteError:  writeError,
 		HandleError: svc.storeError,
 	})
+	exportHandler := importexportapi.NewExportHandler(svc.exports, importexportapi.ExportHooks{
+		ReadRequest: func(ctx kratoshttp.Context, input *workitemquery.RecordExportInput) bool {
+			return readJSONInto(ctx, maxRecordValueJSONBody, workitemqueryapi.ValidateRecordExportJSON, input)
+		},
+		ValidIdentifier: validIdentifier,
+		RequestHasBody:  requestHasBody,
+		WriteError:      writeError,
+		HandleError:     svc.storeError,
+	})
 	reviewHandler := reviewapi.NewHandler(svc.review, reviewapi.Hooks{
 		ReadJSON: func(ctx kratoshttp.Context, sizeLimit int64, target any, validate func([]byte) error) bool {
 			return readJSONInto(ctx, sizeLimit, validate, target)
@@ -644,6 +653,21 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		mountWorkItemQuery(workItemQueryHandler.QueryRecordsRoute()),
 		mountWorkItemQuery(workItemQueryHandler.GroupRecordsRoute()),
 		mountWorkItemQuery(workItemQueryHandler.SelectRecordsRoute()),
+	)
+	mountImportExport := func(routes []importexportapi.Route) {
+		for _, route := range routes {
+			bindings = append(bindings, authorizationHTTPBinding{
+				owner: conf.RoleWorkItem,
+				entry: route.Entry,
+				handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
+					actor := importexportbiz.Actor{Subject: subject, RequestID: request.requestID, Bearer: request.bearer}
+					return route.Handler(ctx, actor)
+				}),
+			})
+		}
+	}
+	mountImportExport(exportHandler.Routes())
+	bindings = append(bindings,
 		mountWorkItemQuery(workItemQueryHandler.ListRecordChangesRoute()),
 		mountViews(viewsHandler.QueryProjectViewTreeRoute()),
 		mountSchedule(scheduleHandler.QueryProjectViewScheduleRoute()),
@@ -663,16 +687,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIApplyRecordBatchLifecycle), workItemHandler.ApplyRecordBatchLifecycle),
 		mountWorkItemQuery(workItemQueryHandler.ExportRecordsRoute()),
 	)
-	for _, route := range importHandler.Routes(workItemsWrite) {
-		bindings = append(bindings, authorizationHTTPBinding{
-			owner: conf.RoleWorkItem,
-			entry: route.Entry,
-			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
-				actor := importexportbiz.Actor{Subject: subject, RequestID: request.requestID, Bearer: request.bearer}
-				return route.Handler(ctx, actor)
-			}),
-		})
-	}
+	mountImportExport(importHandler.Routes(workItemsWrite))
 	bindings = append(bindings,
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIPreviewRecordWorkflowMigration), workItemHandler.PreviewRecordWorkflowMigration),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIApplyRecordWorkflowMigration), workItemHandler.ApplyRecordWorkflowMigration),

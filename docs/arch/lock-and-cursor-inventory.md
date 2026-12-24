@@ -85,7 +85,7 @@
 | [internal/data/definition/work_item_type_reuse_hooks.go:46](../../internal/data/definition/work_item_type_reuse_hooks.go#L46) | `wakeWorkItemTypeReusesAfterPublication` | `FOR UPDATE` |
 | [internal/data/files/bindings.go:24](../../internal/data/files/bindings.go#L24) | `LockQuotaTx` | `FOR UPDATE` |
 | [internal/data/files/client.go:199](../../internal/data/files/client.go#L199) | `load` | `FOR UPDATE` |
-| [internal/data/files/media.go:27](../../internal/data/files/media.go#L27) | `SourceTx` | `FOR UPDATE OF o` |
+| [internal/data/files/media.go:26](../../internal/data/files/media.go#L26) | `SourceTx` | `FOR UPDATE OF o` |
 | [internal/data/files/reconcile.go:164](../../internal/data/files/reconcile.go#L164) | `reclaim` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/files/worker.go:37](../../internal/data/files/worker.go#L37) | `candidateSQL` | `FOR UPDATE OF u SKIP LOCKED` |
 | [internal/data/files/worker.go:150](../../internal/data/files/worker.go#L150) | `renew` | `FOR UPDATE` |

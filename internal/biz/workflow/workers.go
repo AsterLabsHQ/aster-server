@@ -25,6 +25,11 @@ type ImportExport interface {
 	CleanupExpiredRecordImports(context.Context) (int64, error)
 }
 
+type Exports interface {
+	RunNextRecordExport(context.Context) (bool, error)
+	CleanupExpiredRecordExports(context.Context) (int64, error)
+}
+
 type Identity interface {
 	CleanupExpiredMemberSessions(context.Context) (int64, error)
 }
@@ -39,6 +44,7 @@ type Workers struct {
 	CrossSpace     CrossSpace
 	Definition     Definition
 	ImportExport   ImportExport
+	Exports        Exports
 	NodeCompletion NodeCompletion
 	Identity       Identity
 }

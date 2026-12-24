@@ -84,6 +84,11 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | project_view | restore | project | member | — | Personal owner or authorized shared view administrator with current type access | soft deleted | concealed | Recheck role, type and tombstone before restoring |
 | recent_item | mark | tenant | member | — | Current member and current target access | active | concealed | Explicit member command records access |
 | recent_item | read | tenant | member | — | Current user's recent items with live target access | retained and visible now | omitted | — |
+| record_export | cancel | project | member | — | Project read access and the member who created the export | not expired | concealed | Lock the export, end its lease and give up its file |
+| record_export | create | project | member | — | Project read access and current readable columns | active project | forbidden | Store the member. The worker checks export grants and visibility again |
+| record_export | download | project | member | — | Project read access and the member who created the export | ready and not expired | concealed | Compare the current row, export and field access with the file before signing a short-lived address |
+| record_export | execute | project | process | — | Process claims a queued export and reauthorizes the member who created it | queued or running | forbidden | Read rows, export grants and fields with the current access of the member in one snapshot |
+| record_export | read | project | member | — | Project read access and the member who created the export | not expired | concealed | — |
 | record_import | apply | project | member, installation | work_items:write | Project write access and the session initiator | pending, or previously queued for exact replay | concealed | Confirm the preview proof and type create permission under lock. Recheck owner on replay and capture application token scopes for execution |
 | record_import | cancel | project | member, installation | work_items:write | Project write access and the session initiator or direct project administrator | retained, while cancelable for mutation | concealed | Lock the session before cancellation |
 | record_import | create | project | member, installation | work_items:write | Project write access, work item type create permission and writable column policy | active project and enabled type | forbidden | Store the originating member or installation |
@@ -317,6 +322,11 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/projects/{projectId}/permission-groups` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/projects/{projectId}/permissions:preview` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/plan-baselines:batch-create` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/record-exports` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/record-exports` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/record-exports/{exportId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/record-exports/{exportId}:cancel` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/record-exports/{exportId}:download` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/record-import-template` | installation | member-session, member-token (human or agent), installation-token | work_items:write |
 | POST | `/open/v1/projects/{projectId}/record-imports` | installation | member-session, member-token, installation-token | work_items:write |
 | GET | `/open/v1/projects/{projectId}/record-imports/{importId}` | installation | member-session, member-token (human or agent), installation-token | work_items:write |
@@ -613,7 +623,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `ones run-automation` | worker | Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority. |
 | `ones run-file-jobs` | worker | Runtime database role and private object storage. Process authorized multipart sessions, verify content hashes and reclaim unbound files under fenced leases. |
 | `ones run-media-jobs` | worker | Runtime database role, private storage and coordinator mTLS certificate. Process approved media recipes under fenced leases without direct runtime access. |
-| `ones run-workflow-jobs` | worker | Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse, record imports and member node submissions from queue coordinates. |
+| `ones run-workflow-jobs` | worker | Runtime database role and private object storage. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse, record imports, background exports and member node submissions from queue coordinates. |
 | `ones search-reindex` | operator | Runtime database role with search-document writes. Rebuild all sources or the named project. |
 | `ones seed-demo` | operator | Development database owner or equivalent write role. |
 | `ones serve` | service | Runtime database role and HTTP credential registry. Inline workflow workers are optional. |
@@ -627,10 +637,12 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | --- | --- |
 | `CleanupExpiredAgentRuns` | Retire expired runtime attempts and time out agent runs in bounded batches |
 | `CleanupExpiredMemberSessions` | Delete only expired member sessions using a bounded maintenance batch |
+| `CleanupExpiredRecordExports` | Remove the files of canceled and expired exports, and expired exports, using a bounded maintenance batch |
 | `CleanupExpiredRecordImports` | Release expired imports and remove expired preview payloads using a bounded maintenance batch |
 | `RunNextCrossProjectNodeStart` | Reconcile plan work against current cross-project scheduling authority |
 | `RunNextCrossSpaceSync` | Run approved cross-space synchronization against current grants and queue proof |
 | `RunNextProjectWorkflowUpgrade` | Apply eligible published workflow upgrades using current project state |
+| `RunNextRecordExport` | Write the file of a queued export with the current access of its owner. Store it privately under a fenced lease |
 | `RunNextRecordImport` | Recheck the originating member or installation, captured application scopes and current project grants for every batch |
 | `RunNextRecordNodeIntent` | Revalidate each originating member and exact node attempt before an atomic submission group. Keep waiting and worker diagnostics private. |
 | `RunNextWorkItemTypeReuse` | Retry pending reuse under current source, target and approval state |

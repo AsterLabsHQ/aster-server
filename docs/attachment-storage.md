@@ -25,7 +25,9 @@
 
 三个上限都使用正整数字节。各 API 实例应使用一致的值。下调只影响新申请，已有预留仍可完成。项目原件配额包含已绑定用量和待完成、待绑定、待清理的预留。创建时按项目串行预留，挂载时转入已用。每项目最多 200 个活跃上传，同一主体最多 20 个，计入已验证未消费的会话后每项目最多 5000 个。
 
-桶权限按进程分配。API 需要列举已上传分片、签发指定分片写入和原件读取请求。文件任务需要按键列举未完成上传、发起、合并与中止分片上传，读取和删除对象，设置及移除对象标签。授予相应范围内的 `ListBucket`、`ListBucketMultipartUploads`、`ListMultipartUploadParts`、`AbortMultipartUpload`、`PutObject`、`GetObject`、`DeleteObject`、`PutObjectTagging` 和 `DeleteObjectTagging`。如启用 KMS，请同步配置相应密钥权限。
+[后台导出](arch/background-jobs.md)的文件也写入派生目录，保留 24 小时，不计入上述用量。每人每项目最多保留 20 个，单个不超过 50 MiB。`ones run-workflow-jobs`（或内联运行流程任务的 `ones serve`）须配置同一存储，否则导出会一直排队。
+
+桶权限按进程分配。流程任务需要列举、写入和删除 `derived/` 下的对象。API 需要列举已上传分片、签发指定分片写入和原件读取请求。文件任务需要按键列举未完成上传、发起、合并与中止分片上传，读取和删除对象，设置及移除对象标签。授予相应范围内的 `ListBucket`、`ListBucketMultipartUploads`、`ListMultipartUploadParts`、`AbortMultipartUpload`、`PutObject`、`GetObject`、`DeleteObject`、`PutObjectTagging` 和 `DeleteObjectTagging`。如启用 KMS，请同步配置相应密钥权限。
 
 浏览器直传只允许受信站点的 PUT 与 GET，允许签发的校验头，暴露 `ETag` 和 `X-Amz-Checksum-Sha256`。反向代理需保留签名路径和 Host，禁止缓存，日志须排除签名、凭据、URL 查询串和正文。
 

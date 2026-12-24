@@ -399,7 +399,7 @@ func (h *Handler) exportRecords(ctx kratoshttp.Context, caller workitemquery.Cal
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier", nil)
 	}
 	var input workitemquery.RecordExportInput
-	if !h.readJSON(ctx, validateRecordExportJSON, &input) {
+	if !h.readJSON(ctx, ValidateRecordExportJSON, &input) {
 		return nil
 	}
 	if h.reader == nil {
@@ -1179,7 +1179,8 @@ func validateCrossProjectRecordOptionMappingsJSON(raw []byte) error {
 	return nil
 }
 
-func validateRecordExportJSON(raw []byte) error {
+// ValidateRecordExportJSON validates the request of a direct or background export.
+func ValidateRecordExportJSON(raw []byte) error {
 	var selection, query, omitUnavailable bool
 	err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
