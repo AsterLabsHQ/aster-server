@@ -23066,6 +23066,22 @@ components:
           description: Archives the work item when it enters this state through an authorized transition. Only available
             on noninitial completed states in a status workflow.
           default: false
+        color:
+          type: string
+          enum:
+          - gray
+          - red
+          - orange
+          - yellow
+          - green
+          - teal
+          - blue
+          - purple
+          - pink
+          - brown
+          description: 'A named color, so that every client can pick shades that fit its theme. Absent when no color
+            was chosen. A new color is not a new workflow version: the workflow that a work item uses omits it, and rows
+            return the current color as statusColor.'
       additionalProperties: false
       if:
         required:
@@ -25149,6 +25165,23 @@ components:
           - in_progress
           - done
           description: Category of the status in that workflow. Present together with statusName.
+          readOnly: true
+        statusColor:
+          type: string
+          enum:
+          - gray
+          - red
+          - orange
+          - yellow
+          - green
+          - teal
+          - blue
+          - purple
+          - pink
+          - brown
+          description: Named color of the status in the published workflow, so that a new color appears on all work items
+            at once. The version that the work item uses decides for a status that is no longer published. Absent when
+            no color was chosen.
           readOnly: true
     RecordHierarchyParent:
       type: object
@@ -29406,6 +29439,22 @@ components:
           - todo
           - in_progress
           - done
+        statusColor:
+          type: string
+          enum:
+          - gray
+          - red
+          - orange
+          - yellow
+          - green
+          - teal
+          - blue
+          - purple
+          - pink
+          - brown
+          description: Named color of the status in the published workflow, so that a new color appears on all work items
+            at once. The version that the work item uses decides for a status that is no longer published. Absent when
+            no color was chosen.
         displayValues:
           type: object
           additionalProperties:
@@ -30036,6 +30085,22 @@ components:
           - done
           description: Category of the status. For a node, completed and skipped are done, active is in_progress, and
             the others are todo.
+        statusColor:
+          type: string
+          enum:
+          - gray
+          - red
+          - orange
+          - yellow
+          - green
+          - teal
+          - blue
+          - purple
+          - pink
+          - brown
+          description: Named color of the status in the published workflow, so that a new color appears on all work items
+            at once. The version that the work item uses decides for a status that is no longer published. Absent when
+            no color was chosen. Omitted for a node.
       additionalProperties: false
       if:
         properties:
@@ -34204,6 +34269,22 @@ components:
                 - todo
                 - in_progress
                 - done
+              statusColor:
+                type: string
+                enum:
+                - gray
+                - red
+                - orange
+                - yellow
+                - green
+                - teal
+                - blue
+                - purple
+                - pink
+                - brown
+                description: Named color of the status in the published workflow, so that a new color appears on all
+                  work items at once. The version that the work item uses decides for a status that is no longer published.
+                  Absent when no color was chosen. Omitted for a node.
               schedule:
                 $ref: '#/components/schemas/Schedule'
               baseDurationWorkdays:
@@ -44505,6 +44586,21 @@ components:
           - in_progress
           - done
           description: Category of the status, from the same workflow as statusName.
+        statusColor:
+          type: string
+          enum:
+          - gray
+          - red
+          - orange
+          - yellow
+          - green
+          - teal
+          - blue
+          - purple
+          - pink
+          - brown
+          description: Named color of the status in the published version of that workflow. Absent when no color was
+            chosen.
     CrossProjectRecordQueryInput:
       type: object
       required:
