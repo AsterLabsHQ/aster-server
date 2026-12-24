@@ -99,11 +99,16 @@ type function struct {
 	values locals
 	// closures holds the functions that are assigned to variables.
 	closures map[*ast.FuncLit]*function
-	// The analysis finds which parameters become the code, the status and the
-	// message of an error, or -1, and the fixed values used instead.
-	code, status, text int
-	statuses           map[int]bool
-	texts              map[string]bool
+	// builds describes the errors whose code is a parameter, by its position.
+	builds map[int]*built
+}
+
+// built holds the parameters that become the status and the message of an
+// error, or -1, and the fixed values used instead.
+type built struct {
+	status, text int
+	statuses     map[int]bool
+	texts        map[string]bool
 }
 
 type program struct {
@@ -233,7 +238,7 @@ func (file *sourceFile) declare(decl *ast.GenDecl) {
 
 func newFunction(file *sourceFile, decl *ast.FuncDecl) *function {
 	fn := &function{file: file, name: decl.Name.Name, params: parameters(decl.Type), body: decl.Body, closures: map[*ast.FuncLit]*function{},
-		code: -1, status: -1, text: -1, statuses: map[int]bool{}, texts: map[string]bool{}}
+		builds: map[int]*built{}}
 	if decl.Recv != nil && len(decl.Recv.List) == 1 {
 		receiver := decl.Recv.List[0].Type
 		if star, ok := receiver.(*ast.StarExpr); ok {
@@ -248,7 +253,7 @@ func newFunction(file *sourceFile, decl *ast.FuncDecl) *function {
 		for _, from := range values {
 			if literal, ok := from.value.(*ast.FuncLit); ok {
 				fn.closures[literal] = &function{file: file, params: parameters(literal.Type), body: literal.Body, values: fn.values, closures: fn.closures,
-					code: -1, status: -1, text: -1, statuses: map[int]bool{}, texts: map[string]bool{}}
+					builds: map[int]*built{}}
 			}
 		}
 	}
@@ -336,13 +341,18 @@ func (p *program) inspect(fn *function) bool {
 			return
 		}
 		// Every value only grows, so the repetition ends.
-		before := [...]int{fn.code, fn.status, fn.text, len(fn.statuses), len(fn.texts)}
-		fn.code, fn.status, fn.text = max(fn.code, codeParam), max(fn.status, statusParam), max(fn.text, textParam)
-		maps.Copy(fn.statuses, numbers)
-		for _, message := range messages {
-			fn.texts[message] = true
+		to := fn.builds[codeParam]
+		if to == nil {
+			to = &built{status: -1, text: -1, statuses: map[int]bool{}, texts: map[string]bool{}}
+			fn.builds[codeParam], changed = to, true
 		}
-		changed = changed || before != [...]int{fn.code, fn.status, fn.text, len(fn.statuses), len(fn.texts)}
+		before := [...]int{to.status, to.text, len(to.statuses), len(to.texts)}
+		to.status, to.text = max(to.status, statusParam), max(to.text, textParam)
+		maps.Copy(to.statuses, numbers)
+		for _, message := range messages {
+			to.texts[message] = true
+		}
+		changed = changed || before != [...]int{to.status, to.text, len(to.statuses), len(to.texts)}
 	}
 	ast.Inspect(fn.body, func(node ast.Node) bool {
 		switch node := node.(type) {
@@ -374,8 +384,10 @@ func (p *program) inspect(fn *function) bool {
 					}
 					return node.Args[index]
 				}
-				if code := argument(target.code); code != nil {
-					record(node, code, argument(target.status), argument(target.text), target.statuses, target.texts)
+				for position, from := range target.builds {
+					if code := argument(position); code != nil {
+						record(node, code, argument(from.status), argument(from.text), from.statuses, from.texts)
+					}
 				}
 			}
 		}
@@ -438,7 +450,7 @@ func (p *program) typeName(file *sourceFile, expr ast.Expr, depth int) string {
 // errorHook stands for the WriteError functions that the HTTP handlers receive as
 // a field or a parameter. They take the context, the status, the code and the
 // message.
-var errorHook = &function{code: 2, status: 1, text: 3}
+var errorHook = &function{builds: map[int]*built{2: {status: 1, text: 3}}}
 
 // callees finds the functions that build errors behind a call. Methods are
 // matched by name, because the types of variables are not known.
@@ -447,7 +459,7 @@ func (p *program) callees(fn *function, expr ast.Expr, depth int) []*function {
 		if pkg == nil {
 			return nil
 		}
-		if target := pkg.functions[name]; target != nil && target.code >= 0 {
+		if target := pkg.functions[name]; target != nil && len(target.builds) > 0 {
 			return []*function{target}
 		}
 		if alias, ok := pkg.aliases[name]; ok && depth < 4 {
@@ -459,7 +471,7 @@ func (p *program) callees(fn *function, expr ast.Expr, depth int) []*function {
 	case *ast.Ident:
 		if local := fn.values[expr.Name]; len(local) == 1 && depth < 4 {
 			if literal, ok := local[0].value.(*ast.FuncLit); ok {
-				if closure := fn.closures[literal]; closure.code >= 0 {
+				if closure := fn.closures[literal]; len(closure.builds) > 0 {
 					return []*function{closure}
 				}
 				return nil
@@ -485,7 +497,7 @@ func (p *program) callees(fn *function, expr ast.Expr, depth int) []*function {
 		}
 		var methods []*function
 		for name, target := range fn.file.pkg.functions {
-			if target.code >= 0 && strings.HasSuffix(name, "."+expr.Sel.Name) {
+			if len(target.builds) > 0 && strings.HasSuffix(name, "."+expr.Sel.Name) {
 				methods = append(methods, target)
 			}
 		}

@@ -49,6 +49,17 @@ func describe() string { return "x" }`,
 func reason() string { return "item_locked" }`,
 			want: `{"code":"item_closed","status":[409],"messages":["冲突"]},{"code":"item_locked","status":[409],"messages":["冲突"]},{"code":"item_open","status":[409],"messages":["冲突"]}`,
 		},
+		"two codes": {
+			body: imports + `func check(kind, missing, closed string) error {
+	if kind == "" {
+		return errs.New(404, missing, "不存在")
+	}
+	return errs.New(409, closed, "已关闭")
+}
+func item() error { return check("", "item_missing", "item_closed") }
+func plan() error { return check("", "plan_missing", "plan_closed") }`,
+			want: `{"code":"item_closed","status":[409],"messages":["已关闭"]},{"code":"item_missing","status":[404],"messages":["不存在"]},{"code":"plan_closed","status":[409],"messages":["已关闭"]},{"code":"plan_missing","status":[404],"messages":["不存在"]}`,
+		},
 		"issue and hook": {
 			body: `type issue struct{ Code, Message string }
 type handler struct{ hooks struct{ WriteError func(any, int, string, string) error } }
