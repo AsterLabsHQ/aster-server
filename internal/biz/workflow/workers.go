@@ -37,12 +37,22 @@ type Batches interface {
 	CleanupExpiredRecordBatches(context.Context) (int64, error)
 }
 
+// Reminders tells members about work that is due.
+type Reminders interface {
+	NotifyDueWorkItems(context.Context) (int64, error)
+}
+
 type Identity interface {
 	CleanupExpiredMemberSessions(context.Context) (int64, error)
 }
 
 type Agent interface {
 	CleanupExpiredAgentRuns(context.Context) (int64, error)
+}
+
+// StatusSpans keeps the time that work items spent in each status.
+type StatusSpans interface {
+	RunNextStatusSpans(context.Context) (bool, error)
 }
 
 type Workers struct {
@@ -54,5 +64,7 @@ type Workers struct {
 	Exports        Exports
 	Batches        Batches
 	NodeCompletion NodeCompletion
+	Reminders      Reminders
 	Identity       Identity
+	StatusSpans    StatusSpans
 }

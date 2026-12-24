@@ -17,7 +17,7 @@ import (
 // Observe combines all readers for the legacy ones process only. Independent
 // services pass only their own reader to queues.Observe.
 func Observe(ctx context.Context, db *sql.DB, names, tenants []string) ([]telemetry.WorkerBacklogSample, error) {
-	return queues.Observe(ctx, db, names, tenants, queues.Project, queues.WorkItem, queues.Planning,
+	return queues.Observe(ctx, db, names, tenants, queues.Project, queues.WorkItem, queues.Planning, queues.Insights,
 		queues.Asset, queues.Notification, queues.OpenPlatform, Automation)
 }
 

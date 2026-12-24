@@ -67,7 +67,8 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	t.Cleanup(cancel)
 	db := workItemConfigurationHTTPDB(t, ctx)
 	identity := newIdentityTestService(db)
-	workItems := newWorkItemTestService(db)
+	workItems := datafixture.NewWorkItemService(platformdb.NewTxManager(db), datafixture.NewCrossSpaceService(db).Hooks(),
+		workitemdata.WithAgentRuns(identityproviders.NewAgentService(platformdb.NewTxManager(db))))
 	importer := datafixture.NewImportExportService(platformdb.NewTxManager(db), workItems, datafixture.NewCrossSpaceService(db).Hooks())
 	platform := newOpenPlatformTestService(db)
 	tenant := authzWorldResult(identity.CreateTenant(ctx, identitydata.CreateTenantInput{

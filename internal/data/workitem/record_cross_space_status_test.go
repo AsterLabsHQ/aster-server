@@ -79,11 +79,11 @@ func TestCrossSpaceStatusWriteMatchesOnlyCheckedEdge(t *testing.T) {
 		}
 	}
 	archivedAt := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-	audit := crossSpaceStatusAuditFor(write, &archivedAt, true, cause)
-	if audit.RecordRevision != 7 || !audit.ArchivedAt.Equal(archivedAt) || audit.FromStatus != fromStatus || audit.ToStatus != toStatus {
+	audit := crossSpaceStatusAuditFor(write, "done", &archivedAt, true, cause)
+	if audit.RecordRevision != 7 || !audit.ArchivedAt.Equal(archivedAt) || audit.FromStatus != fromStatus || audit.ToStatus != toStatus || audit.ToStatusCategory != "done" {
 		t.Fatalf("unexpected audit: %+v", audit)
 	}
-	noArchive := crossSpaceStatusAuditFor(write, &archivedAt, false, cause)
+	noArchive := crossSpaceStatusAuditFor(write, "done", &archivedAt, false, cause)
 	if !noArchive.ArchivedAt.IsZero() {
 		t.Fatal("non-archiving transition populated ArchivedAt")
 	}

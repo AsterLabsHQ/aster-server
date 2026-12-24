@@ -236,6 +236,7 @@ func (command deliverableNodeCompletion) completionAudit(before workitembiz.Reco
 	audit.Resource.Revision++
 	audit.Completed = command.attempt
 	audit.StatusFrom, audit.StatusTo = before.Status, mutation.record.Status
+	audit.StatusToCategory = statusCategory(mutation.record.Workflow, mutation.record.Status)
 	return audit
 }
 

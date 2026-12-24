@@ -28,7 +28,7 @@ const maxNotificationReadSnapshots = 100
 
 const memberNotificationColumns = `notification.id, notification.kind, COALESCE(access.space_id,''),
 	COALESCE(access.request_id,''), COALESCE(request.status, CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.status END, ''), COALESCE(notification_project.id,''),
-	COALESCE(r.id::text,''), COALESCE(followed.event_type,CASE
+	COALESCE(r.id::text,''), COALESCE(followed.event_type,personal.event_type,CASE
 		WHEN mention.notification_id IS NOT NULL THEN '` + eventmodel.RecordCommentMentionedEvent + `'
 		WHEN review_issue.notification_id IS NOT NULL THEN '` + eventmodel.RecordReviewIssueRaisedEvent + `'
 		WHEN record_import.notification_id IS NOT NULL THEN '` + eventmodel.RecordImportCompletedEvent + `' END,''),
@@ -89,9 +89,14 @@ const memberNotificationFrom = ` FROM member_notifications notification
 	LEFT JOIN agent_runs agent
 		ON (agent.tenant_id,agent.project_id,agent.id,agent.triggered_by)=
 			(agent_notice.tenant_id,agent_notice.project_id,agent_notice.run_id,agent_notice.recipient_member_id)
+	LEFT JOIN member_personal_notifications personal
+		ON (personal.tenant_id,personal.notification_id,personal.recipient_member_id,personal.kind)=
+			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
+		AND personal.source_id=notification.latest_source_id
 	LEFT JOIN records r
-		ON (r.tenant_id,r.project_id,r.id)=(notification.tenant_id,COALESCE(run.project_id,followed.project_id,mention.project_id,review_issue.project_id,agent.project_id),
-			COALESCE(run.source_record_id,followed.record_id,mention.record_id,review_issue.issue_record_id,agent.record_id))
+		ON (r.tenant_id,r.project_id,r.id)=(notification.tenant_id,
+			COALESCE(run.project_id,followed.project_id,mention.project_id,review_issue.project_id,agent.project_id,personal.project_id),
+			COALESCE(run.source_record_id,followed.record_id,mention.record_id,review_issue.issue_record_id,agent.record_id,personal.record_id))
 	LEFT JOIN active_projects notification_project
 		ON (notification_project.tenant_id,notification_project.id)=(notification.tenant_id,COALESCE(r.project_id,digest.project_id,record_import.project_id))
 	LEFT JOIN project_members recipient
@@ -117,6 +122,7 @@ const memberNotificationVisibilityStart = `(notification.tenant_id,notification.
 			OR (notification.kind='record_import_completed' AND record_import.notification_id IS NOT NULL AND import_session.id IS NOT NULL)
 			OR (((notification.kind='automation_work_item' AND run.status='succeeded' AND r.archived_at IS NULL)
 				OR notification.kind='followed_work_item'
+				OR (personal.notification_id IS NOT NULL AND notification.kind IN ('work_item_assigned','work_item_node_assigned','work_item_due'))
 				OR (agent.id IS NOT NULL AND EXISTS (
 					SELECT FROM tenant_members m JOIN users u ON u.id=m.user_id
 					WHERE (m.tenant_id,m.id)=(agent.tenant_id,agent.triggered_by)
@@ -400,7 +406,7 @@ func lockMemberNotificationWrite(ctx context.Context, authorization authz.Contex
 			JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 			JOIN projects project ON (project.tenant_id,project.id)=(r.tenant_id,r.project_id)
 			WHERE (notification.tenant_id,notification.recipient_member_id)=($1,$2)
-				AND (agent.id IS NOT NULL OR notification.kind IN ('automation_work_item','followed_work_item','comment_mention','review_issue')) AND `+memberNotificationWriteSelection+`
+				AND (agent.id IS NOT NULL OR notification.kind IN ('automation_work_item','followed_work_item','comment_mention','review_issue','work_item_assigned','work_item_node_assigned','work_item_due')) AND `+memberNotificationWriteSelection+`
 				AND r.project_id=ANY($4::text[]) AND recipient.role<>'admin'
 				AND (g.space_id IS NULL OR g.space_id=project.space_id)
 				AND g.id=ANY(kind.read_group_ids || `+authzsql.RecordAudienceGroupIDsSQL+`))

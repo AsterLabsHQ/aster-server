@@ -194,7 +194,7 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 }
 
 // Only platform and work-item tables may be retired. Agent tables, the
-// associated inbox projection and background exports are additions to the
+// inbox projections, their preferences and background exports are additions to the
 // frozen schema.
 func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchemaRegister) error {
 	retained := func(owner string) bool { return owner != "platform" && owner != "workitem" }
@@ -204,7 +204,8 @@ func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchema
 	}
 	allowed := func(owner, table string) bool {
 		return owner == "platform" || owner == "workitem" || owner == "agent" && archmap.IsActiveAgentTable(table) ||
-			owner == "notification" && table == "member_agent_notifications" ||
+			owner == "definition" && table == "invitation_role_receipts" ||
+			owner == "notification" && slices.Contains([]string{"member_agent_notifications", "member_notification_preferences", "member_personal_notifications"}, table) ||
 			owner == "importexport" && table == "record_exports"
 	}
 	tables := sqlSchemaDelta[archmap.SQLTable]{Added: schema.AddedTables, Removed: schema.RemovedTables}

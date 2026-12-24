@@ -471,6 +471,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		viewsMember(routeauth.HTTP(insightspb.OperationBusinessChartsAPIRestorePanoramaMetricChartFromRecycleBin), viewsWriteHandler.RestorePanoramaMetricChartFromRecycleBin),
 		mountMetrics(metricsHandler.QueryPanoramaMetricChartRoute()),
 		mountMetrics(metricsHandler.DrilldownPanoramaMetricChartRoute()),
+		mountMetrics(metricsHandler.QueryFlowMetricsRoute()),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIListSpaces), definitionHandler.Spaces),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPICreateSpace), definitionHandler.CreateSpace),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIListSpaceRecycleBin), definitionHandler.SpaceRecycleBin),
@@ -791,5 +792,5 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	mountNotification(notificationHandler.ProjectChannelRoute())
 	mountAutomation(automationHandler.RuleRoutes()...)
 	bindings = append(bindings, svc.agentRoutes()...)
-	return bindings
+	return append(bindings, svc.agentToolRoutes()...)
 }

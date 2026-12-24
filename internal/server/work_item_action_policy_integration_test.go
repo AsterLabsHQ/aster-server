@@ -287,11 +287,11 @@ func TestWorkItemActionPolicyOnPostgres(t *testing.T) {
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, creator), project.ID, issue.ID, lifecycleFixtureRevision(t, world, creator, project.ID, issue.ID), true)
 	assertForbidden(err)
 	assertUnchanged(before)
-	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, assignee), project.ID, issue.ID, lifecycleFixtureRevision(t, world, assignee, project.ID, issue.ID), true)
-	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
-	assertUnchanged(before)
-	issue, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project.ID, issue.ID, lifecycleFixtureRevision(t, world, admin, project.ID, issue.ID), true)
+	issue, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, assignee), project.ID, issue.ID, lifecycleFixtureRevision(t, world, assignee, project.ID, issue.ID), true)
 	must(t, err)
+	if issue.ArchivedAt == nil {
+		t.Fatal("configured archive assignee did not archive the record")
+	}
 	before = actionPolicyCounts(t, db, admin.TenantID, project.ID)
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, creator), project.ID, issue.ID, lifecycleFixtureRevision(t, world, creator, project.ID, issue.ID), true)
 	assertForbidden(err)

@@ -18,4 +18,5 @@ type Reader interface {
 	MetricChartSnapshotHistory(ctx context.Context, caller Caller, ref MetricChartRef) ([]MetricChartSnapshot, error)
 	MetricChartSnapshot(ctx context.Context, caller Caller, snapshotID string) (MetricChartSnapshot, error)
 	ExportMetricChartCSV(ctx context.Context, caller Caller, ref MetricChartRef) (ExportResult, error)
+	QueryFlowMetrics(ctx context.Context, caller Caller, spaceID string, input FlowMetricsQueryInput) (FlowMetricsResult, error)
 }
