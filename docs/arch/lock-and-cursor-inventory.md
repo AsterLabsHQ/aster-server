@@ -292,9 +292,9 @@
 | [internal/data/query/metrics/drilldown_sql.go:43](../../internal/data/query/metrics/drilldown_sql.go#L43) | `decodeMetricOperationCursor` |
 | [internal/data/query/panorama/view_operations.go:826](../../internal/data/query/panorama/view_operations.go#L826) | `encodePanoramaOperationCursor` |
 | [internal/data/query/panorama/view_operations.go:833](../../internal/data/query/panorama/view_operations.go#L833) | `decodePanoramaOperationCursor` |
-| [internal/data/query/panorama/view_query.go:1166](../../internal/data/query/panorama/view_query.go#L1166) | `encodePanoramaViewCursor` |
-| [internal/data/query/panorama/view_query.go:1176](../../internal/data/query/panorama/view_query.go#L1176) | `encodePanoramaCursor` |
-| [internal/data/query/panorama/view_query.go:1181](../../internal/data/query/panorama/view_query.go#L1181) | `decodePanoramaViewCursor` |
+| [internal/data/query/panorama/view_query.go:1167](../../internal/data/query/panorama/view_query.go#L1167) | `encodePanoramaViewCursor` |
+| [internal/data/query/panorama/view_query.go:1177](../../internal/data/query/panorama/view_query.go#L1177) | `encodePanoramaCursor` |
+| [internal/data/query/panorama/view_query.go:1182](../../internal/data/query/panorama/view_query.go#L1182) | `decodePanoramaViewCursor` |
 | [internal/data/query/panorama/workload_timeline.go:1046](../../internal/data/query/panorama/workload_timeline.go#L1046) | `encodePanoramaWorkloadTimelineCursor` |
 | [internal/data/query/panorama/workload_timeline.go:1054](../../internal/data/query/panorama/workload_timeline.go#L1054) | `decodePanoramaWorkloadTimelineCursor` |
 | [internal/data/query/search/types.go:137](../../internal/data/query/search/types.go#L137) | `decodeSearchPosition` |
