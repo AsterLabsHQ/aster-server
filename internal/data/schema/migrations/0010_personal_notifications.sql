@@ -63,21 +63,11 @@ CREATE INDEX member_personal_notifications_event_recipient_idx
 CREATE TABLE member_notification_preferences (
     tenant_id text NOT NULL,
     member_id text NOT NULL,
-    assigned_enabled boolean NOT NULL DEFAULT true,
-    node_enabled boolean NOT NULL DEFAULT true,
-    due_enabled boolean NOT NULL DEFAULT true,
-    mention_enabled boolean NOT NULL DEFAULT true,
-    followed_enabled boolean NOT NULL DEFAULT true,
-    automation_enabled boolean NOT NULL DEFAULT true,
-    review_issue_enabled boolean NOT NULL DEFAULT true,
-    metric_digest_enabled boolean NOT NULL DEFAULT true,
-    record_import_enabled boolean NOT NULL DEFAULT true,
-    space_access_enabled boolean NOT NULL DEFAULT true,
-    agent_enabled boolean NOT NULL DEFAULT true,
+    muted_kinds text[] NOT NULL DEFAULT '{}'::text[],
     muted_project_ids text[] NOT NULL DEFAULT '{}'::text[],
     revision bigint NOT NULL DEFAULT 1,
     updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, member_id),
-    CONSTRAINT member_notification_preferences_muted_projects_check CHECK (cardinality(muted_project_ids) <= 200),
+    CONSTRAINT member_notification_preferences_muted_check CHECK (cardinality(muted_kinds) <= 50 AND cardinality(muted_project_ids) <= 200),
     CONSTRAINT member_notification_preferences_revision_check CHECK (revision > 0)
 );

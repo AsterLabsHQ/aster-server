@@ -15,27 +15,30 @@ import (
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
 
-func TestNormalizeMutedNotificationProjects(t *testing.T) {
-	got, err := normalizeMutedNotificationProjects([]string{"proj-b", "proj-a"})
-	if err != nil || !slices.Equal(got, []string{"proj-a", "proj-b"}) {
-		t.Fatalf("unexpected sorted result: %v, %v", got, err)
+func TestMutedNotificationsAcceptOnlyKindsThatMayWait(t *testing.T) {
+	update := func(kinds, projects []string) error {
+		_, err := mutedNotifications(notificationbiz.UpdateMemberNotificationPreferencesInput{MutedKinds: kinds, MutedProjectIDs: projects})
+		return err
 	}
-	if _, err := normalizeMutedNotificationProjects([]string{"proj-a", "proj-a"}); !errs.HasCode(err, "invalid_notification_preferences") {
-		t.Fatalf("duplicate muted project accepted: %v", err)
+	got, err := mutedNotifications(notificationbiz.UpdateMemberNotificationPreferencesInput{
+		MutedKinds: []string{"work_item_due", "agent_failed", "work_item_due"}, MutedProjectIDs: []string{"b", "a", "b"},
+	})
+	if err != nil || !slices.Equal(got.MutedKinds, []string{"agent_failed", "work_item_due"}) || !slices.Equal(got.MutedProjectIDs, []string{"a", "b"}) {
+		t.Fatalf("muted lists %+v, %v", got, err)
 	}
-	if _, err := normalizeMutedNotificationProjects([]string{"bad id"}); !errs.HasCode(err, "invalid_notification_preferences") {
-		t.Fatalf("invalid project id accepted: %v", err)
+	for _, kind := range []string{"comment_mention", "space_access_review", "agent_question", "unknown"} {
+		if err := update([]string{kind}, []string{}); !errs.HasCode(err, "invalid_notification_preferences") {
+			t.Errorf("muted %s: %v", kind, err)
+		}
 	}
-	atLimit := make([]string, notificationbiz.MaxMutedNotificationProjects)
-	for i := range atLimit {
-		atLimit[i] = fmt.Sprintf("proj-%03d", i)
+	many := make([]string, notificationmodel.MaxMutedNotificationProjects+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("project-%d", i)
 	}
-	if _, err := normalizeMutedNotificationProjects(atLimit); err != nil {
-		t.Fatalf("200 muted projects rejected: %v", err)
-	}
-	overLimit := append(slices.Clone(atLimit), "proj-200")
-	if _, err := normalizeMutedNotificationProjects(overLimit); !errs.HasCode(err, "invalid_notification_preferences") {
-		t.Fatalf("201 muted projects accepted: %v", err)
+	for _, projects := range [][]string{nil, {"bad id"}, many} {
+		if err := update([]string{}, projects); !errs.HasCode(err, "invalid_notification_preferences") {
+			t.Errorf("muted %d projects: %v", len(projects), err)
+		}
 	}
 }
 
@@ -62,7 +65,7 @@ func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 	// Default read must not create a row.
 	got, err := service.MemberNotificationPreferences(ctx, member)
 	mustNotification(t, err)
-	if got.Revision != 0 || got.Categories != notificationbiz.DefaultNotificationCategories() || len(got.MutedProjectIDs) != 0 {
+	if got.Revision != 0 || len(got.MutedKinds) != 0 || len(got.MutedProjectIDs) != 0 {
 		t.Fatalf("unexpected default preferences: %+v", got)
 	}
 	var rowCount int
@@ -73,35 +76,32 @@ func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 	}
 
 	// Updating with non-zero revision before first save conflicts.
-	cats := notificationbiz.DefaultNotificationCategories()
+	muted := []string{"space_access_result", "node_consent_revoked", "metric_digest"}
 	_, err = service.UpdateMemberNotificationPreferences(ctx, member, notificationbiz.UpdateMemberNotificationPreferencesInput{
-		ExpectedRevision: 1, Categories: cats, MutedProjectIDs: []string{},
+		ExpectedRevision: 1, MutedKinds: muted, MutedProjectIDs: []string{},
 	})
-	if !errs.HasCode(err, "stale_notification_preferences_revision") {
+	if !errs.HasCode(err, "stale_notification_preferences") {
 		t.Fatalf("expected revision conflict for non-existent row, got: %v", err)
 	}
 
 	// First save succeeds at revision 1.
-	cats.SpaceAccess = false
-	cats.Node = false
-	cats.MetricDigest = false
 	saved, err := service.UpdateMemberNotificationPreferences(ctx, member, notificationbiz.UpdateMemberNotificationPreferencesInput{
-		ExpectedRevision: 0, Categories: cats, MutedProjectIDs: []string{project},
+		ExpectedRevision: 0, MutedKinds: muted, MutedProjectIDs: []string{project},
 	})
 	mustNotification(t, err)
-	if saved.Revision != 1 || saved.Categories.SpaceAccess || saved.Categories.Node || !slices.Equal(saved.MutedProjectIDs, []string{project}) {
+	if saved.Revision != 1 || len(saved.MutedKinds) != 3 || !slices.Equal(saved.MutedProjectIDs, []string{project}) {
 		t.Fatalf("unexpected saved preferences: %+v", saved)
 	}
 
 	// Stale revision 0 now conflicts.
 	_, err = service.UpdateMemberNotificationPreferences(ctx, member, notificationbiz.UpdateMemberNotificationPreferencesInput{
-		ExpectedRevision: 0, Categories: cats, MutedProjectIDs: []string{},
+		ExpectedRevision: 0, MutedKinds: muted, MutedProjectIDs: []string{},
 	})
-	if !errs.HasCode(err, "stale_notification_preferences_revision") {
+	if !errs.HasCode(err, "stale_notification_preferences") {
 		t.Fatalf("expected stale revision conflict, got: %v", err)
 	}
 
-	// Mandatory space_access_review still delivers when spaceAccess is false;
+	// Mandatory space_access_review still delivers when the result is muted;
 	// space_access_result, metric_digest, and node_consent_revoked are suppressed.
 	execNotification(t, db, `INSERT INTO space_access_requests (tenant_id,space_id,id,applicant_member_id,status,created_at)
 		VALUES ($1,$2,'req-1',$3,'pending',$4)`, tenant, space, applicant.MemberID(), time.Now().UTC())
@@ -138,17 +138,16 @@ func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 	}
 
 	// Second save replaces the whole object and advances revision to 2.
-	cats = notificationbiz.DefaultNotificationCategories()
 	replaced, err := service.UpdateMemberNotificationPreferences(ctx, member, notificationbiz.UpdateMemberNotificationPreferencesInput{
-		ExpectedRevision: 1, Categories: cats, MutedProjectIDs: []string{},
+		ExpectedRevision: 1, MutedKinds: []string{}, MutedProjectIDs: []string{},
 	})
 	mustNotification(t, err)
-	if replaced.Revision != 2 || !replaced.Categories.SpaceAccess || len(replaced.MutedProjectIDs) != 0 {
+	if replaced.Revision != 2 || len(replaced.MutedKinds) != 0 || len(replaced.MutedProjectIDs) != 0 {
 		t.Fatalf("unexpected replaced preferences: %+v", replaced)
 	}
 	readBack, err := service.MemberNotificationPreferences(ctx, member)
 	mustNotification(t, err)
-	if readBack.Revision != 2 || readBack.Categories != cats || len(readBack.MutedProjectIDs) != 0 {
+	if readBack.Revision != 2 || len(readBack.MutedKinds) != 0 || len(readBack.MutedProjectIDs) != 0 {
 		t.Fatalf("read back mismatch: %+v", readBack)
 	}
 }

@@ -46,8 +46,8 @@ func notifyAgentRunTx(ctx context.Context, tx *sql.Tx, tenant, project, runID st
 				OR (activity.kind='state' AND activity.payload->>'status'=a.status AND activity.seq=a.last_seq))
 			AND m.kind='human' AND m.status='active' AND u.status='active'
 			AND project_scope_is_active(a.tenant_id,a.project_id)
-			AND COALESCE(pref.agent_enabled,true)
-			AND NOT (a.project_id=ANY(COALESCE(pref.muted_project_ids,'{}'::text[])))
+			AND NOT ($6=ANY(COALESCE(pref.muted_kinds,'{}'::text[])))
+			AND ($6='` + notificationmodel.AgentQuestionKind + `' OR NOT (a.project_id=ANY(COALESCE(pref.muted_project_ids,'{}'::text[]))))
 			AND ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `
 			AND NOT EXISTS (SELECT FROM member_agent_notifications prior
 				WHERE (prior.tenant_id,prior.project_id,prior.run_id,prior.activity_seq)=($1,$2,$3,$4))

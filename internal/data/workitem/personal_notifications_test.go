@@ -227,11 +227,9 @@ func TestPersonalNotificationsAssignedNodeMergeDedupAndPreferencesOnPostgres(t *
 		t.Fatalf("removed member still saw personal notifications: %+v", bobHidden)
 	}
 
-	// 6. Preferences: muted project suppresses assigned/followed, but comment_mention STILL delivers even with mention=false!
-	cats := notificationmodel.DefaultNotificationCategories()
-	cats.Mention = false
+	// 6. Preferences: muted project suppresses assigned/followed, but a mention is still delivered.
 	_, err = world.Notifications.UpdateMemberNotificationPreferences(ctx, alice, notificationfixture.UpdatePreferencesInput{
-		ExpectedRevision: 0, Categories: cats, MutedProjectIDs: []string{project.ID},
+		ExpectedRevision: 0, MutedKinds: []string{}, MutedProjectIDs: []string{project.ID},
 	})
 	personalMust(t, err)
 
@@ -255,20 +253,18 @@ func TestPersonalNotificationsAssignedNodeMergeDedupAndPreferencesOnPostgres(t *
 		t.Fatalf("comment_mention was suppressed in a muted project: %+v", mentions)
 	}
 
-	// 7. Category off: unmute project but turn off `assigned`; new assignment is suppressed.
-	cats = notificationmodel.DefaultNotificationCategories()
-	cats.Assigned = false
+	// 7. A muted kind in a project that is not muted.
 	_, err = world.Notifications.UpdateMemberNotificationPreferences(ctx, alice, notificationfixture.UpdatePreferencesInput{
-		ExpectedRevision: 1, Categories: cats, MutedProjectIDs: []string{},
+		ExpectedRevision: 1, MutedKinds: []string{notificationmodel.WorkItemAssignedKind}, MutedProjectIDs: []string{},
 	})
 	personalMust(t, err)
 	_, err = world.WorkItems.CreateRecord(ctx, wiActor(owner), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:      "issue",
-		Title:       "关闭指派类别工作项",
+		Title:       "静音指派通知的工作项",
 		AssigneeIDs: []string{alice.MemberID()},
 	}, "")
 	personalMust(t, err)
 	if afterCatOff := inbox(alice, notificationmodel.WorkItemAssignedKind); len(afterCatOff.Items) != 1 {
-		t.Fatalf("assigned category off still delivered work_item_assigned: %+v", afterCatOff)
+		t.Fatalf("the muted kind was delivered: %+v", afterCatOff)
 	}
 }

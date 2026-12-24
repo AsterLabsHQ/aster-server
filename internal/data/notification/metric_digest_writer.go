@@ -23,7 +23,7 @@ func EnqueueMemberMetricDigestTx(ctx context.Context, tx *sql.Tx, input notifica
 			ON (pref.tenant_id,pref.member_id)=(pm.tenant_id,pm.member_id)
 		WHERE m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status='active')
 			AND project_scope_is_active(pm.tenant_id,pm.project_id)
-			AND COALESCE(pref.metric_digest_enabled,true)
+			AND NOT ('metric_digest'=ANY(COALESCE(pref.muted_kinds,'{}'::text[])))
 			AND NOT ($2=ANY(COALESCE(pref.muted_project_ids,'{}'::text[])))
 			AND NOT EXISTS (SELECT 1 FROM member_metric_digest_notifications existing
 				WHERE (existing.tenant_id,existing.project_id,existing.run_id,existing.recipient_member_id)=

@@ -10,143 +10,90 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
+	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
 )
 
-func invalidNotificationPreferences(message string) error {
-	return errs.Invalid("invalid_notification_preferences", message)
-}
-
-func staleNotificationPreferencesRevision() error {
-	return errs.Conflict("stale_notification_preferences_revision", "通知偏好已更新，请刷新后重试")
-}
-
-// MemberNotificationPreferences returns the member's in-app notification
-// settings without creating a row on first read.
+// MemberNotificationPreferences returns revision 0 until the member saves a choice.
 func (s *Service) MemberNotificationPreferences(ctx context.Context, actor authz.Subject) (notificationbiz.MemberNotificationPreferences, error) {
-	if actor.Kind() != authz.Member {
-		return notificationbiz.MemberNotificationPreferences{}, errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
-	}
-	result := notificationbiz.MemberNotificationPreferences{
-		Categories:      notificationbiz.DefaultNotificationCategories(),
-		MutedProjectIDs: []string{},
-	}
+	result := notificationbiz.MemberNotificationPreferences{MutedKinds: []string{}, MutedProjectIDs: []string{}}
 	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
 		authorization, err := s.collaborators.Inbox.Authorize(ctx, tx, actor, memberNotificationReadPermission)
 		if err != nil {
 			return err
 		}
-		var rawMuted []byte
-		err = authorization.Transaction().QueryRowContext(ctx, `SELECT revision,
-			assigned_enabled, node_enabled, due_enabled, mention_enabled, followed_enabled,
-			automation_enabled, review_issue_enabled, metric_digest_enabled,
-			record_import_enabled, space_access_enabled, agent_enabled,
-			to_jsonb(muted_project_ids)
-			FROM member_notification_preferences
-			WHERE (tenant_id, member_id) = ($1, $2)`,
-			authorization.TenantID(), authorization.Subject().MemberID()).Scan(
-			&result.Revision,
-			&result.Categories.Assigned, &result.Categories.Node, &result.Categories.Due,
-			&result.Categories.Mention, &result.Categories.Followed,
-			&result.Categories.Automation, &result.Categories.ReviewIssue, &result.Categories.MetricDigest,
-			&result.Categories.RecordImport, &result.Categories.SpaceAccess, &result.Categories.Agent,
-			&rawMuted,
-		)
+		var kinds, projects []byte
+		err = authorization.Transaction().QueryRowContext(ctx, `SELECT revision, to_jsonb(muted_kinds), to_jsonb(muted_project_ids)
+			FROM member_notification_preferences WHERE (tenant_id, member_id) = ($1, $2)`,
+			authorization.TenantID(), authorization.Subject().MemberID()).Scan(&result.Revision, &kinds, &projects)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if err := json.Unmarshal(rawMuted, &result.MutedProjectIDs); err != nil {
-			return err
-		}
-		if result.MutedProjectIDs == nil {
-			result.MutedProjectIDs = []string{}
-		}
-		return nil
+		return errors.Join(json.Unmarshal(kinds, &result.MutedKinds), json.Unmarshal(projects, &result.MutedProjectIDs))
 	})
 	return result, err
 }
 
-// UpdateMemberNotificationPreferences replaces the member's in-app preferences
-// using optimistic concurrency on revision.
+// UpdateMemberNotificationPreferences replaces both lists. It affects later notifications only.
 func (s *Service) UpdateMemberNotificationPreferences(ctx context.Context, actor authz.Subject,
 	input notificationbiz.UpdateMemberNotificationPreferencesInput,
 ) (notificationbiz.MemberNotificationPreferences, error) {
-	if actor.Kind() != authz.Member {
-		return notificationbiz.MemberNotificationPreferences{}, errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
-	}
-	if input.ExpectedRevision < 0 {
-		return notificationbiz.MemberNotificationPreferences{}, errs.Invalid("invalid_revision", "须提供有效的通知偏好修订号")
-	}
-	muted, err := normalizeMutedNotificationProjects(input.MutedProjectIDs)
+	result, err := mutedNotifications(input)
 	if err != nil {
-		return notificationbiz.MemberNotificationPreferences{}, err
-	}
-	result := notificationbiz.MemberNotificationPreferences{
-		Categories:      input.Categories,
-		MutedProjectIDs: muted,
+		return result, err
 	}
 	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 		authorization, err := s.collaborators.Inbox.Authorize(ctx, tx, actor, memberNotificationAckPermission)
 		if err != nil {
 			return err
 		}
-		tenantID, memberID := authorization.TenantID(), authorization.Subject().MemberID()
-		c := input.Categories
 		var row *sql.Row
 		if input.ExpectedRevision == 0 {
-			row = authorization.Transaction().QueryRowContext(ctx, `INSERT INTO member_notification_preferences (
-				tenant_id, member_id,
-				assigned_enabled, node_enabled, due_enabled, mention_enabled, followed_enabled,
-				automation_enabled, review_issue_enabled, metric_digest_enabled,
-				record_import_enabled, space_access_enabled, agent_enabled,
-				muted_project_ids, revision, updated_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::text[],1,clock_timestamp())
-			ON CONFLICT (tenant_id, member_id) DO NOTHING
-			RETURNING revision`,
-				tenantID, memberID,
-				c.Assigned, c.Node, c.Due, c.Mention, c.Followed,
-				c.Automation, c.ReviewIssue, c.MetricDigest,
-				c.RecordImport, c.SpaceAccess, c.Agent,
-				muted)
+			row = authorization.Transaction().QueryRowContext(ctx, `INSERT INTO member_notification_preferences
+				(tenant_id, member_id, muted_kinds, muted_project_ids) VALUES ($1, $2, $3::text[], $4::text[])
+				ON CONFLICT (tenant_id, member_id) DO NOTHING RETURNING revision`,
+				authorization.TenantID(), authorization.Subject().MemberID(), result.MutedKinds, result.MutedProjectIDs)
 		} else {
 			row = authorization.Transaction().QueryRowContext(ctx, `UPDATE member_notification_preferences
-			SET assigned_enabled=$3, node_enabled=$4, due_enabled=$5, mention_enabled=$6, followed_enabled=$7,
-				automation_enabled=$8, review_issue_enabled=$9, metric_digest_enabled=$10,
-				record_import_enabled=$11, space_access_enabled=$12, agent_enabled=$13,
-				muted_project_ids=$14::text[], revision=revision+1, updated_at=clock_timestamp()
-			WHERE (tenant_id, member_id)=($1,$2) AND revision=$15
-			RETURNING revision`,
-				tenantID, memberID,
-				c.Assigned, c.Node, c.Due, c.Mention, c.Followed,
-				c.Automation, c.ReviewIssue, c.MetricDigest,
-				c.RecordImport, c.SpaceAccess, c.Agent,
-				muted, input.ExpectedRevision)
+				SET muted_kinds=$3::text[], muted_project_ids=$4::text[], revision=revision+1, updated_at=clock_timestamp()
+				WHERE (tenant_id, member_id, revision) = ($1, $2, $5) RETURNING revision`,
+				authorization.TenantID(), authorization.Subject().MemberID(), result.MutedKinds, result.MutedProjectIDs, input.ExpectedRevision)
 		}
-		if err := row.Scan(&result.Revision); errors.Is(err, sql.ErrNoRows) {
-			return staleNotificationPreferencesRevision()
-		} else if err != nil {
-			return err
+		err = row.Scan(&result.Revision)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errs.Conflict("stale_notification_preferences", "通知偏好已更新，请刷新后重试")
 		}
-		return nil
+		return err
 	})
 	return result, err
 }
 
-func normalizeMutedNotificationProjects(ids []string) ([]string, error) {
-	if len(ids) > notificationbiz.MaxMutedNotificationProjects {
-		return nil, invalidNotificationPreferences("静音项目最多支持 200 个")
+func mutedNotifications(input notificationbiz.UpdateMemberNotificationPreferencesInput) (notificationbiz.MemberNotificationPreferences, error) {
+	invalid := func(message string) (notificationbiz.MemberNotificationPreferences, error) {
+		return notificationbiz.MemberNotificationPreferences{}, errs.Invalid("invalid_notification_preferences", message)
 	}
-	normalized := make([]string, 0, len(ids))
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !validInboxIdentifier.MatchString(id) || seen[id] {
-			return nil, invalidNotificationPreferences("静音项目须为不重复的有效项目标识")
+	if input.ExpectedRevision < 0 || input.MutedKinds == nil || input.MutedProjectIDs == nil {
+		return invalid("须提供当前修订号和两份完整的静音清单")
+	}
+	// Two sorted sets, so that equal choices are stored in the same way.
+	kinds, projects := slices.Clone(input.MutedKinds), slices.Clone(input.MutedProjectIDs)
+	slices.Sort(kinds)
+	slices.Sort(projects)
+	kinds, projects = slices.Compact(kinds), slices.Compact(projects)
+	for _, kind := range kinds {
+		if !notificationmodel.MutableNotificationKind(kind) {
+			return invalid("只能静音可关闭的通知类型")
 		}
-		seen[id] = true
-		normalized = append(normalized, id)
 	}
-	slices.Sort(normalized)
-	return normalized, nil
+	if len(projects) > notificationmodel.MaxMutedNotificationProjects {
+		return invalid("静音项目最多支持 200 个")
+	}
+	for _, id := range projects {
+		if !validInboxIdentifier.MatchString(id) {
+			return invalid("静音项目须为有效的项目标识")
+		}
+	}
+	return notificationbiz.MemberNotificationPreferences{MutedKinds: kinds, MutedProjectIDs: projects}, nil
 }

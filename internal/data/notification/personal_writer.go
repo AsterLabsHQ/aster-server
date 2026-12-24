@@ -47,7 +47,7 @@ func AppendWorkItemAssignedNotificationsTx(ctx context.Context, tx *sql.Tx, inpu
 			AND selected.member_id <> $9
 			AND member.kind = 'human' AND member.disabled_at IS NULL AND account.status = 'active'
 			AND project_scope_is_active(item.tenant_id, item.project_id)
-			AND COALESCE(pref.assigned_enabled, true)
+			AND NOT ('` + notificationmodel.WorkItemAssignedKind + `' = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))
 			AND NOT (item.project_id = ANY(COALESCE(pref.muted_project_ids, '{}'::text[])))
 			AND ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `
 			AND NOT EXISTS (
@@ -160,7 +160,7 @@ func AppendWorkItemNodeAssignedNotificationsTx(ctx context.Context, tx *sql.Tx, 
 			AND req.member_id <> $12
 			AND member.kind = 'human' AND member.disabled_at IS NULL AND account.status = 'active'
 			AND project_scope_is_active(item.tenant_id, item.project_id)
-			AND COALESCE(pref.node_enabled, true)
+			AND NOT ('` + notificationmodel.WorkItemNodeAssignedKind + `' = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))
 			AND NOT (item.project_id = ANY(COALESCE(pref.muted_project_ids, '{}'::text[])))
 			AND (COALESCE(node.def->>'assigneeMode', '') IN ('', 'role_linked') OR EXISTS (
 				SELECT 1 FROM record_node_assignees assigned
@@ -227,7 +227,7 @@ func loadActiveNodeHandlers(ctx context.Context, tx *sql.Tx, event notificationm
 		AND recipient.member_id <> $6
 		AND member.kind = 'human' AND member.disabled_at IS NULL AND account.status = 'active'
 		AND project_scope_is_active(item.tenant_id, item.project_id)
-		AND COALESCE(pref.node_enabled, true)
+		AND NOT ('` + notificationmodel.WorkItemNodeAssignedKind + `' = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))
 		AND NOT (item.project_id = ANY(COALESCE(pref.muted_project_ids, '{}'::text[])))
 		AND (COALESCE(node.def->>'assigneeMode', '') IN ('', 'role_linked') OR EXISTS (
 			SELECT 1 FROM record_node_assignees assigned
@@ -285,7 +285,7 @@ func loadRoleAddedActiveNodeHandlers(ctx context.Context, tx *sql.Tx, event noti
 		AND recipient.member_id <> $7
 		AND member.kind = 'human' AND member.disabled_at IS NULL AND account.status = 'active'
 		AND project_scope_is_active(item.tenant_id, item.project_id)
-		AND COALESCE(pref.node_enabled, true)
+		AND NOT ('` + notificationmodel.WorkItemNodeAssignedKind + `' = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))
 		AND NOT (item.project_id = ANY(COALESCE(pref.muted_project_ids, '{}'::text[])))
 		AND (COALESCE(node.def->>'assigneeMode', '') IN ('', 'role_linked') OR EXISTS (
 			SELECT 1 FROM record_node_assignees assigned

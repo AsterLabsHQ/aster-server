@@ -91,7 +91,7 @@ const insertReviewIssueNotificationsSQL = `WITH headers AS (
 	FROM unnest($6::text[],$7::text[]) selected(member_id,notification_id)
 	LEFT JOIN member_notification_preferences pref
 		ON (pref.tenant_id,pref.member_id)=($1,selected.member_id)
-	WHERE COALESCE(pref.review_issue_enabled,true)
+	WHERE NOT ('review_issue'=ANY(COALESCE(pref.muted_kinds,'{}'::text[])))
 		AND NOT ($2=ANY(COALESCE(pref.muted_project_ids,'{}'::text[])))
 		AND NOT EXISTS (SELECT 1 FROM member_review_issue_notifications prior
 		WHERE (prior.tenant_id,prior.project_id,prior.event_id,prior.recipient_member_id)=($1,$2,$4,selected.member_id))

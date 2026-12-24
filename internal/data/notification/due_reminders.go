@@ -31,22 +31,31 @@ type dueNotificationCandidate struct {
 	sourceID      string
 }
 
-// RunWorkItemDueNotifications runs the daily due-date notification scan using
-// the system clock, matching the signature of periodic background jobs.
-func (s *Service) RunWorkItemDueNotifications(ctx context.Context) (int64, error) {
-	return s.ScanWorkItemDueNotifications(ctx, clock.System().Now())
+// DueReminders tells members about their work that is due tomorrow or was due
+// yesterday.
+type DueReminders struct {
+	tx *platformdb.TxManager
 }
 
-// ScanWorkItemDueNotifications scans open work items and active workflow nodes
+func NewDueReminders(tx *platformdb.TxManager) *DueReminders {
+	return &DueReminders{tx: tx}
+}
+
+// NotifyDueWorkItems is the periodic job. Repeating it sends nothing twice.
+func (r *DueReminders) NotifyDueWorkItems(ctx context.Context) (int64, error) {
+	return r.NotifyDueWorkItemsAt(ctx, clock.System().Now())
+}
+
+// NotifyDueWorkItemsAt scans open work items and active workflow nodes
 // in each space's base_time_zone, delivering one due_soon notice on the day
 // before the due date and one overdue notice on the day after it.
-func (s *Service) ScanWorkItemDueNotifications(ctx context.Context, now time.Time) (int64, error) {
+func (r *DueReminders) NotifyDueWorkItemsAt(ctx context.Context, now time.Time) (int64, error) {
 	now = now.UTC()
 	var total int64
 	for range dueNotificationMaxBatches {
 		var found int
 		var written int64
-		err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		err := r.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 			candidates, err := loadDueNotificationCandidates(ctx, tx, now, dueNotificationBatchSize)
 			if err != nil {
 				return err
@@ -108,7 +117,7 @@ func loadDueNotificationCandidates(ctx context.Context, tx *sql.Tx, now time.Tim
 			)
 			AND COALESCE(st.category, '') <> 'done'
 			AND member.kind = 'human' AND member.disabled_at IS NULL AND account.status = 'active'
-			AND COALESCE(pref.due_enabled, true)
+			AND NOT ('` + notificationmodel.WorkItemDueKind + `' = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))
 			AND NOT (r.project_id = ANY(COALESCE(pref.muted_project_ids, '{}'::text[])))
 			AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `
 	), node_due AS (
@@ -161,7 +170,7 @@ func loadDueNotificationCandidates(ctx context.Context, tx *sql.Tx, now time.Tim
 			)
 			AND COALESCE(st.category, '') <> 'done'
 			AND member.kind = 'human' AND member.disabled_at IS NULL AND account.status = 'active'
-			AND COALESCE(pref.due_enabled, true)
+			AND NOT ('` + notificationmodel.WorkItemDueKind + `' = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))
 			AND NOT (r.project_id = ANY(COALESCE(pref.muted_project_ids, '{}'::text[])))
 			AND (COALESCE(node.def->>'assigneeMode', '') IN ('', 'role_linked') OR EXISTS (
 				SELECT 1 FROM record_node_assignees assigned
@@ -289,7 +298,7 @@ func writeTenantDueNotifications(ctx context.Context, tx *sql.Tx, tenantID strin
 		WHERE r.archived_at IS NULL AND r.deleted_at IS NULL
 			AND project_scope_is_active(r.tenant_id, r.project_id)
 			AND member.kind = 'human' AND member.disabled_at IS NULL AND account.status = 'active'
-			AND COALESCE(pref.due_enabled, true)
+			AND NOT ('` + notificationmodel.WorkItemDueKind + `' = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))
 			AND NOT (req.project_id = ANY(COALESCE(pref.muted_project_ids, '{}'::text[])))
 			AND ` + authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `
 			AND NOT EXISTS (

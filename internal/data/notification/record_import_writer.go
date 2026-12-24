@@ -42,8 +42,8 @@ func AppendRecordImportNotificationTx(ctx context.Context, tx *sql.Tx, input not
 	_, err = tx.ExecContext(ctx, `WITH header AS (
 		INSERT INTO member_notifications (tenant_id, id, recipient_member_id, kind, created_at, latest_at)
 		SELECT $1, $2, $3, $4, $5, $5
-		WHERE COALESCE((SELECT pref.record_import_enabled AND NOT ($6 = ANY(COALESCE(pref.muted_project_ids, '{}'::text[])))
-			FROM member_notification_preferences pref WHERE (pref.tenant_id, pref.member_id) = ($1, $3)), true)
+		WHERE NOT EXISTS (SELECT 1 FROM member_notification_preferences pref WHERE (pref.tenant_id, pref.member_id) = ($1, $3)
+			AND ($4 = ANY(pref.muted_kinds) OR $6 = ANY(pref.muted_project_ids)))
 			AND NOT EXISTS (
 			SELECT 1 FROM member_record_import_notifications prior
 			WHERE (prior.tenant_id, prior.project_id, prior.import_id, prior.recipient_member_id) = ($1, $6, $7::uuid, $3)

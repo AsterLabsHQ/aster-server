@@ -34,7 +34,7 @@ func NotifyNodeConsentRevokedTx(ctx context.Context, tx *sql.Tx, tenantID string
 		JOIN tenant_members member ON (member.tenant_id, member.id) = ($1, delivery.member_id)
 		LEFT JOIN member_notification_preferences pref
 			ON (pref.tenant_id, pref.member_id) = (member.tenant_id, member.id)
-		WHERE COALESCE(pref.node_enabled, true)`,
+		WHERE NOT ($2 = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))`,
 		tenantID, notificationmodel.NodeConsentRevokedKind, recipients, ids)
 	return err
 }

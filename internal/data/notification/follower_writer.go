@@ -52,7 +52,7 @@ func loadFollowerNotificationRecipients(ctx context.Context, tx *sql.Tx, input n
 		AND followed.member_id<>$4 AND member.disabled_at IS NULL
 		AND (member.user_id IS NULL OR account.status='active')
 		AND project_scope_is_active(followed.tenant_id,followed.project_id)
-		AND COALESCE(pref.followed_enabled,true)
+		AND NOT ('followed_work_item'=ANY(COALESCE(pref.muted_kinds,'{}'::text[])))
 		AND NOT (followed.project_id=ANY(COALESCE(pref.muted_project_ids,'{}'::text[])))
 		AND NOT EXISTS (
 			SELECT 1 FROM record_comment_mentions mention
@@ -115,7 +115,7 @@ const insertFollowerNotificationsQuery = `WITH source AS (
 	FROM source CROSS JOIN unnest($7::text[],$8::text[],$12::bytea[]) selected(member_id,notification_id,action_seed)
 	LEFT JOIN member_notification_preferences pref
 		ON (pref.tenant_id,pref.member_id)=(source.tenant_id,selected.member_id)
-	WHERE COALESCE(pref.followed_enabled,true)
+	WHERE NOT ('followed_work_item'=ANY(COALESCE(pref.muted_kinds,'{}'::text[])))
 		AND NOT (source.project_id=ANY(COALESCE(pref.muted_project_ids,'{}'::text[])))
 		AND NOT EXISTS (SELECT 1 FROM member_follower_notifications prior
 		WHERE (prior.tenant_id,prior.project_id,prior.event_id,prior.recipient_member_id)=($1,$2,$4,selected.member_id))
