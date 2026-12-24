@@ -789,7 +789,7 @@ func TestPanoramaWorkloadTimelineSpaceNavigationSourceOptionsAndTwoWorldNonInter
 		VALUES ($1, $2, 360, '[{"startDate":"2026-06-02","endDate":"2026-06-03","minutes":0}]'::jsonb, 1)`,
 		tenantID, workerID)
 
-	wantWorkerAvail := map[string]int{"2026-06-02": 0, "2026-06-04": 360}
+	wantWorkerAvail := []int{0, 0, 360}
 	checkPersonalMembers := func(label string, days []panoramaquery.WorkloadTimelineDay, members []panoramaquery.WorkloadTimelineMember) {
 		t.Helper()
 		if len(days) != 3 || days[0].AvailableMinutes != 480 || days[1].AvailableMinutes != 0 || days[2].AvailableMinutes != 480 {

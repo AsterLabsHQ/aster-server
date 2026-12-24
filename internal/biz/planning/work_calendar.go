@@ -96,7 +96,7 @@ func NormalizeTenantWorkCalendar(input TenantWorkCalendar) (TenantWorkCalendar, 
 // MemberWorkTime holds one member's personal daily working minutes and absences.
 type MemberWorkTime struct {
 	MemberID     string                  `json:"memberId"`
-	DailyMinutes *int                    `json:"dailyMinutes"`
+	DailyMinutes *int                    `json:"dailyMinutes,omitempty"`
 	Absences     []MemberWorkTimeAbsence `json:"absences"`
 	Revision     int64                   `json:"revision"`
 	UpdatedAt    *time.Time              `json:"updatedAt,omitempty"`

@@ -614,15 +614,15 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input panoramaquery.Wor
 	for _, item := range items {
 		visibleLabels[item.MemberID] = memberLabels[item.MemberID]
 	}
-	availableOverrides := panoramaMemberAvailableMinutes(days, memberWorkTimes, slices.Collect(maps.Keys(visibleLabels)))
+	memberAvailable := panoramaMemberAvailableMinutes(days, memberWorkTimes, slices.Collect(maps.Keys(visibleLabels)))
 
 	stateJSON, err := json.Marshal(struct {
 		ViewRevision     panoramaquery.ReadRevision
 		CalendarRevision int64
 		Items            []panoramaWorkloadTimelineItem
 		MemberLabels     map[string]string
-		MemberAvailable  map[string]map[string]int
-	}{revision, calendar.Revision, items, visibleLabels, availableOverrides})
+		MemberAvailable  map[string][]int
+	}{revision, calendar.Revision, items, visibleLabels, memberAvailable})
 	if err != nil {
 		return panoramaquery.WorkloadTimelinePage{}, err
 	}
@@ -667,7 +667,7 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input panoramaquery.Wor
 		if member.AllocatedMinutes != nil {
 			member.DailyMinutes = daily[member.MemberID]
 		}
-		member.AvailableMinutes = availableOverrides[member.MemberID]
+		member.AvailableMinutes = memberAvailable[member.MemberID]
 	}
 	if end < len(items) {
 		page.NextCursor, err = encodePanoramaWorkloadTimelineCursor(scope, fingerprint, end)

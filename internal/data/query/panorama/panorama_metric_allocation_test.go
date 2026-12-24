@@ -199,16 +199,8 @@ func TestPanoramaMemberAvailableMinutes(t *testing.T) {
 		},
 	}
 	got := panoramaMemberAvailableMinutes(days, workTimes, []string{"part-time", "same-as-org", "default"})
-	wantPartTime := map[string]int{
-		"2026-10-02": 120,
-		"2026-10-05": 120,
-		"2026-10-06": 360,
-		"2026-10-07": 360,
-		"2026-10-08": 360,
-		"2026-10-09": 360,
-		"2026-10-10": 0,
-	}
-	if !maps.Equal(got["part-time"], wantPartTime) {
+	wantPartTime := []int{0, 120, 0, 0, 120, 360, 360, 360, 360, 0} // 2026-10-01 to 2026-10-10
+	if !slices.Equal(got["part-time"], wantPartTime) {
 		t.Fatalf("part-time overrides = %v, want %v", got["part-time"], wantPartTime)
 	}
 	if got["same-as-org"] != nil || got["default"] != nil {

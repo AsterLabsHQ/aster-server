@@ -213,20 +213,20 @@ func TestPlanningGovernanceAndWorkTimeAdapterRoutes(t *testing.T) {
 		t.Fatalf("valid work time POST failed: %d %s", res.Code, res.Body)
 	}
 
-	// Member work time GET & PUT handler validation (routes are registered with the contract).
-	root.Handle(http.MethodGet, "/open/v1/members/{memberId}/work-time", func(ctx kratoshttp.Context) error {
+	// Member work time GET and PUT handler validation.
+	root.Handle(http.MethodGet, "/open/v1/tenant/members/{memberId}/work-time", func(ctx kratoshttp.Context) error {
 		ctx.Response().Header().Set("X-Request-ID", "0123456789abcdef0123456789abcdef")
-		return h.MemberWorkTime(ctx, member, "0123456789abcdef0123456789abcdef")
+		return h.memberWorkTime(ctx, member, "0123456789abcdef0123456789abcdef")
 	})
-	root.Handle(http.MethodPut, "/open/v1/members/{memberId}/work-time", func(ctx kratoshttp.Context) error {
+	root.Handle(http.MethodPut, "/open/v1/tenant/members/{memberId}/work-time", func(ctx kratoshttp.Context) error {
 		ctx.Response().Header().Set("X-Request-ID", "0123456789abcdef0123456789abcdef")
-		return h.ReplaceMemberWorkTime(ctx, member, "0123456789abcdef0123456789abcdef")
+		return h.replaceMemberWorkTime(ctx, member, "0123456789abcdef0123456789abcdef")
 	})
 
-	const memberWorkTimePath = "/open/v1/members/member-a/work-time"
+	const memberWorkTimePath = "/open/v1/tenant/members/member-a/work-time"
 	res = httptest.NewRecorder()
 	srv.ServeHTTP(res, httptest.NewRequest(http.MethodGet, memberWorkTimePath, nil))
-	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"dailyMinutes":null`) || !strings.Contains(res.Body.String(), `"absences":[]`) {
+	if res.Code != http.StatusOK || strings.Contains(res.Body.String(), `"dailyMinutes"`) || !strings.Contains(res.Body.String(), `"absences":[]`) {
 		t.Fatalf("member work time GET failed: %d %s", res.Code, res.Body)
 	}
 	for _, invalid := range []string{
@@ -264,7 +264,7 @@ func TestPlanningGovernanceAndWorkTimeAdapterRoutes(t *testing.T) {
 	resetWT.Header.Set("Content-Type", "application/json")
 	res = httptest.NewRecorder()
 	srv.ServeHTTP(res, resetWT)
-	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"dailyMinutes":null`) || !strings.Contains(res.Body.String(), `"revision":2`) {
+	if res.Code != http.StatusOK || strings.Contains(res.Body.String(), `"dailyMinutes"`) || !strings.Contains(res.Body.String(), `"revision":2`) {
 		t.Fatalf("member work time reset to null dailyMinutes failed: %d %s", res.Code, res.Body)
 	}
 }

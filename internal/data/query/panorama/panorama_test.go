@@ -3,7 +3,7 @@ package panorama
 import (
 	"encoding/base64"
 	"encoding/json"
-	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -208,11 +208,11 @@ func TestPanoramaWorkloadTimelinePageSummariesAndState(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].RecordID != "item-a-first" || page.NextCursor == "" {
 		t.Fatalf("bad first cursor page: %+v, %v", page, err)
 	}
-	wantAvail := map[string]int{"2026-12-07": 360, "2026-12-09": 0}
+	wantAvail := []int{360, 0, 0}
 	if len(page.Days) != 3 || page.Days[1].Working || len(page.Members) != 1 ||
 		page.Members[0].Name != "A" || page.Members[0].ScheduledCount != 2 || page.Members[0].IncompleteCount != 1 ||
 		page.Members[0].UnscheduledCount != 1 || page.Members[0].AllocatedMinutes == nil || *page.Members[0].AllocatedMinutes != "1" ||
-		!maps.Equal(page.Members[0].AvailableMinutes, wantAvail) {
+		!slices.Equal(page.Members[0].AvailableMinutes, wantAvail) {
 		t.Fatalf("page missed the work calendar or complete summary for its visible member: %+v", page)
 	}
 	input.Cursor = page.NextCursor

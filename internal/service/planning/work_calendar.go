@@ -30,6 +30,14 @@ func (h *Handler) WorkCalendarRoutes() []Route {
 			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPIPreviewTenantWorkCalendar), Credentials: authz.MemberCredentials},
 			Handler: h.previewTenantWorkCalendar,
 		},
+		{
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPIGetMemberWorkTime), Credentials: authz.MemberCredentials},
+			Handler: h.memberWorkTime,
+		},
+		{
+			Entry:   routeauth.HTTPEntry{Binding: routeauth.HTTP(planningpb.OperationCalendarsAPIReplaceMemberWorkTime), Credentials: authz.MemberCredentials},
+			Handler: h.replaceMemberWorkTime,
+		},
 	}
 }
 
@@ -172,8 +180,7 @@ func nonnegativeJSONRevision(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &revision) == nil && revision != nil && *revision >= 0
 }
 
-// MemberWorkTime serves GET /open/v1/members/{memberId}/work-time.
-func (h *Handler) MemberWorkTime(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+func (h *Handler) memberWorkTime(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
 	if h.workCalendars == nil {
 		return h.handleError(ctx, requestID, errors.New("work calendar service not configured"))
 	}
@@ -187,8 +194,7 @@ func (h *Handler) MemberWorkTime(ctx kratoshttp.Context, subject authz.Subject, 
 	return ctx.JSON(http.StatusOK, workTime)
 }
 
-// ReplaceMemberWorkTime serves PUT /open/v1/members/{memberId}/work-time.
-func (h *Handler) ReplaceMemberWorkTime(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+func (h *Handler) replaceMemberWorkTime(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
 	var input planningbiz.ReplaceMemberWorkTimeInput
 	if !h.readJSONWithValidator(ctx, maxPlanningJSONBody, validateMemberWorkTimeJSON, &input) {
 		return nil
