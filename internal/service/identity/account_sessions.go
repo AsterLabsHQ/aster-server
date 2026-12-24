@@ -168,9 +168,19 @@ func (h *Handler) changeAccountPassword(ctx kratoshttp.Context) error {
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
+	if !h.rateLimiter.allowIP(ctx.Request(), h.trustedAuthProxyCIDRs) {
+		return h.hooks.ReportError(ctx, requestID, authRateExceeded())
+	}
 	input, ok := readJSON[changePasswordRequest](h, ctx)
 	if !ok {
 		return nil
+	}
+	session, err := h.service.ResolveAccountSession(ctx, raw)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	if !h.rateLimiter.allowLogin(passwordChangeRateLimitKey("", session.Login, "account:"+session.UserID)) {
+		return h.hooks.ReportError(ctx, requestID, authRateExceeded())
 	}
 	credential, err := h.service.ChangeAccountPassword(ctx, raw, input.CurrentPassword, input.NewPassword)
 	if err != nil {

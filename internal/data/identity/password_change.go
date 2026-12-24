@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -107,9 +106,6 @@ func (s *Service) ChangePassword(ctx context.Context, actor authz.Subject, token
 	if session.MemberID != actor.MemberID() {
 		return identitybiz.MemberSessionCredential{}, invalidMemberSession()
 	}
-	if time.Since(session.AuthenticatedAt) >= 15*time.Minute {
-		return identitybiz.MemberSessionCredential{}, freshAuthenticationRequired()
-	}
 	userID, err := uuid.Parse(session.UserID)
 	if err != nil {
 		return identitybiz.MemberSessionCredential{}, err
@@ -138,7 +134,7 @@ func (s *Service) ChangePassword(ctx context.Context, actor authz.Subject, token
 		if err := lockCurrentPassword(ctx, tx, userID, previous); err != nil {
 			return err
 		}
-		if err := RequireRecentMemberSession(ctx, tx, actor.TenantID(), actor.MemberID(), token); err != nil {
+		if err := requireMemberSession(ctx, tx, actor.TenantID(), actor.MemberID(), token, false); err != nil {
 			return err
 		}
 		if err := replaceAccountPassword(ctx, tx, userID, hash); err != nil {
@@ -154,9 +150,6 @@ func (s *Service) ChangeAccountPassword(ctx context.Context, token, current, rep
 	session, err := s.ResolveAccountSession(ctx, token)
 	if err != nil {
 		return identitybiz.AccountSessionCredential{}, err
-	}
-	if time.Since(session.AuthenticatedAt) >= 15*time.Minute {
-		return identitybiz.AccountSessionCredential{}, freshAuthenticationRequired()
 	}
 	userID, err := uuid.Parse(session.UserID)
 	if err != nil {
@@ -175,19 +168,16 @@ func (s *Service) ChangeAccountPassword(ctx context.Context, token, current, rep
 		if err := lockCurrentPassword(ctx, tx, userID, previous); err != nil {
 			return err
 		}
-		var recent bool
-		err := tx.QueryRowContext(ctx, `SELECT s.authenticated_at>statement_timestamp()-interval '15 minutes'
+		var active bool
+		err := tx.QueryRowContext(ctx, `SELECT true
 			FROM account_sessions s JOIN users u ON u.id=s.user_id
 			WHERE s.digest=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>statement_timestamp()
-			AND u.status='active' AND u.managed_by_tenant_id IS NULL FOR SHARE OF s`, digest[:], userID).Scan(&recent)
+			AND u.status='active' AND u.managed_by_tenant_id IS NULL FOR SHARE OF s`, digest[:], userID).Scan(&active)
 		if errors.Is(err, sql.ErrNoRows) {
 			return invalidAccountSession()
 		}
 		if err != nil {
 			return err
-		}
-		if !recent {
-			return freshAuthenticationRequired()
 		}
 		if err := replaceAccountPassword(ctx, tx, userID, hash); err != nil {
 			return err

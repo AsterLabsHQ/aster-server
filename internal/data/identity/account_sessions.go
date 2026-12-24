@@ -36,10 +36,11 @@ func issueAccountSession(ctx context.Context, tx *sql.Tx, userID uuid.UUID, meth
 		UPDATE users u SET last_login_at=GREATEST(u.last_login_at,created.authenticated_at)
 		FROM created WHERE u.id=created.user_id
 	)
-	SELECT u.id,COALESCE(u.nickname,u.name),created.authenticated_at,created.expires_at,
+	SELECT u.id,COALESCE(u.nickname,u.name),COALESCE(`+accountContactLoginSQL+`,''),
+		created.authenticated_at,created.expires_at,
 		created.authenticated_at+`+sessionRenewLimitSQL+`,$3::text
 	FROM created JOIN users u ON u.id=created.user_id`, digest[:], userID, method).
-		Scan(&result.UserID, &result.Name, &result.AuthenticatedAt, &result.ExpiresAt, &result.RenewableUntil, &result.Method)
+		Scan(&result.UserID, &result.Name, &result.Login, &result.AuthenticatedAt, &result.ExpiresAt, &result.RenewableUntil, &result.Method)
 	if errors.Is(err, sql.ErrNoRows) {
 		return identitybiz.AccountSessionCredential{}, invalidAccountSession()
 	}
@@ -49,7 +50,8 @@ func issueAccountSession(ctx context.Context, tx *sql.Tx, userID uuid.UUID, meth
 	return result, err
 }
 
-const resolvedAccountSessionSQL = `SELECT u.id,COALESCE(u.nickname,u.name),s.authenticated_at,s.expires_at,
+const resolvedAccountSessionSQL = `SELECT u.id,COALESCE(u.nickname,u.name),
+	COALESCE(` + accountContactLoginSQL + `,''),s.authenticated_at,s.expires_at,
 	s.authenticated_at+` + sessionRenewLimitSQL + `,s.method
 	FROM account_sessions s JOIN users u ON u.id=s.user_id
 	WHERE s.digest=$1 AND s.revoked_at IS NULL AND s.expires_at>statement_timestamp()
@@ -57,7 +59,7 @@ const resolvedAccountSessionSQL = `SELECT u.id,COALESCE(u.nickname,u.name),s.aut
 
 func scanAccountSession(row *sql.Row) (identitybiz.AccountSession, error) {
 	var result identitybiz.AccountSession
-	err := row.Scan(&result.UserID, &result.Name, &result.AuthenticatedAt, &result.ExpiresAt, &result.RenewableUntil, &result.Method)
+	err := row.Scan(&result.UserID, &result.Name, &result.Login, &result.AuthenticatedAt, &result.ExpiresAt, &result.RenewableUntil, &result.Method)
 	if errors.Is(err, sql.ErrNoRows) {
 		return identitybiz.AccountSession{}, invalidAccountSession()
 	}
@@ -166,7 +168,16 @@ func (s *Service) RequirePlatformAdminSessionTx(ctx context.Context, tx *sql.Tx,
 	if err := requireActiveUserAccount(ctx, tx, userID); err != nil {
 		return uuid.Nil, invalidAccountSession()
 	}
-	if _, err := scanAccountSession(tx.QueryRowContext(ctx, resolvedAccountSessionSQL+` FOR SHARE OF s`, digest[:])); err != nil {
+	// Avoid joining account_contacts here so callers outside identity do not need
+	// read grants on personal contacts to verify platform administrator authority.
+	var active bool
+	if err := tx.QueryRowContext(ctx, `SELECT true
+		FROM account_sessions s JOIN users u ON u.id=s.user_id
+		WHERE s.digest=$1 AND s.revoked_at IS NULL AND s.expires_at>statement_timestamp()
+		AND u.status='active' AND u.managed_by_tenant_id IS NULL FOR SHARE OF s`, digest[:]).Scan(&active); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return uuid.Nil, invalidAccountSession()
+		}
 		return uuid.Nil, err
 	}
 	var grantedID uuid.UUID

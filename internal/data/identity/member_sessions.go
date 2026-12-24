@@ -24,8 +24,10 @@ func memberIdentityNotBound() error {
 // A renewal moves the end of a session eight hours ahead. Seven days after the
 // password was checked, the person has to sign in again.
 const (
-	sessionLifetimeSQL   = `interval '8 hours'`
-	sessionRenewLimitSQL = `interval '7 days'`
+	sessionLifetimeSQL     = `interval '8 hours'`
+	sessionRenewLimitSQL   = `interval '7 days'`
+	accountContactLoginSQL = `(SELECT c.normalized_value FROM account_contacts c WHERE c.user_id=u.id
+		ORDER BY c.kind,c.normalized_value COLLATE "C" LIMIT 1)`
 )
 
 type memberSessionOrigin struct {
@@ -61,13 +63,16 @@ func issueMemberSession(ctx context.Context, tx *sql.Tx, tenantID, memberID stri
 		UPDATE tenant_members m SET last_login_at = GREATEST(m.last_login_at, created.created_at)
 		FROM created WHERE (m.tenant_id,m.id) = ($2,$3)
 	)
-	SELECT m.tenant_id,m.id,COALESCE(m.name,u.nickname,u.name),m.user_id,
+	SELECT m.tenant_id,m.id,COALESCE(m.name,u.nickname,u.name),
+		COALESCE(l.login,`+accountContactLoginSQL+`,''),m.user_id,
 		EXISTS (SELECT 1 FROM tenant_admins a WHERE (a.tenant_id,a.member_id) = (m.tenant_id,m.id)),
 		created.authenticated_at,created.expires_at,created.authenticated_at+`+sessionRenewLimitSQL+`
-	FROM tenant_members m JOIN users u ON u.id=m.user_id CROSS JOIN created
+	FROM tenant_members m JOIN users u ON u.id=m.user_id
+	LEFT JOIN managed_logins l ON (l.tenant_id,l.user_id)=(m.tenant_id,m.user_id)
+	CROSS JOIN created
 	WHERE (m.tenant_id,m.id,m.user_id)=($2,$3,$4)`,
 		digest[:], tenantID, memberID, userID, method, authenticatedAt, originExpiry, originDigest).
-		Scan(&credential.TenantID, &credential.MemberID, &credential.Name, &credential.UserID,
+		Scan(&credential.TenantID, &credential.MemberID, &credential.Name, &credential.Login, &credential.UserID,
 			&credential.TenantAdmin, &credential.AuthenticatedAt, &credential.ExpiresAt, &credential.RenewableUntil)
 	credential.AuthenticatedAt = credential.AuthenticatedAt.UTC()
 	credential.ExpiresAt = credential.ExpiresAt.UTC()
@@ -75,18 +80,20 @@ func issueMemberSession(ctx context.Context, tx *sql.Tx, tenantID, memberID stri
 	return credential, err
 }
 
-const resolvedMemberSessionSQL = `SELECT m.tenant_id,m.id,COALESCE(m.name,u.nickname,u.name),m.user_id,
+const resolvedMemberSessionSQL = `SELECT m.tenant_id,m.id,COALESCE(m.name,u.nickname,u.name),
+	COALESCE(l.login,` + accountContactLoginSQL + `,''),m.user_id,
 	EXISTS (SELECT 1 FROM tenant_admins a WHERE (a.tenant_id,a.member_id) = (m.tenant_id,m.id)),
 	s.authenticated_at,s.expires_at,s.authenticated_at+` + sessionRenewLimitSQL + `
 	FROM member_sessions s
 	JOIN tenant_members m ON (m.tenant_id,m.id,m.user_id)=(s.tenant_id,s.member_id,s.user_id)
 	JOIN users u ON u.id=s.user_id
+	LEFT JOIN managed_logins l ON (l.tenant_id,l.user_id)=(m.tenant_id,m.user_id)
 	WHERE s.digest=$1 AND s.tenant_id=$2 AND s.revoked_at IS NULL AND s.expires_at>statement_timestamp()
 	AND m.disabled_at IS NULL AND m.left_at IS NULL AND u.status='active'`
 
 func scanMemberSession(row *sql.Row) (identitybiz.MemberSession, error) {
 	var session identitybiz.MemberSession
-	err := row.Scan(&session.TenantID, &session.MemberID, &session.Name, &session.UserID,
+	err := row.Scan(&session.TenantID, &session.MemberID, &session.Name, &session.Login, &session.UserID,
 		&session.TenantAdmin, &session.AuthenticatedAt, &session.ExpiresAt, &session.RenewableUntil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return identitybiz.MemberSession{}, invalidMemberSession()
@@ -159,9 +166,9 @@ func (s *Service) RevokeMemberSession(ctx context.Context, tenantID, raw string)
 	return err
 }
 
-// RequireRecentMemberSession checks the route's authenticated member again after
-// the caller takes its directory/account locks.
-func RequireRecentMemberSession(ctx context.Context, tx *sql.Tx, tenantID, memberID, raw string) error {
+// requireMemberSession checks the route's authenticated member again under a
+// share lock on the session row, optionally enforcing the recent sign-in window.
+func requireMemberSession(ctx context.Context, tx *sql.Tx, tenantID, memberID, raw string, recentOnly bool) error {
 	if !validOpaqueCredential(raw, identitybiz.MemberSessionTokenPrefix) {
 		return invalidMemberSession()
 	}
@@ -179,10 +186,16 @@ func RequireRecentMemberSession(ctx context.Context, tx *sql.Tx, tenantID, membe
 	if errors.Is(err, sql.ErrNoRows) {
 		return invalidMemberSession()
 	}
-	if err == nil && !recent {
+	if err == nil && recentOnly && !recent {
 		return freshAuthenticationRequired()
 	}
 	return err
+}
+
+// RequireRecentMemberSession checks the route's authenticated member again after
+// the caller takes its directory/account locks.
+func RequireRecentMemberSession(ctx context.Context, tx *sql.Tx, tenantID, memberID, raw string) error {
+	return requireMemberSession(ctx, tx, tenantID, memberID, raw, true)
 }
 
 func freshAuthenticationRequired() error {

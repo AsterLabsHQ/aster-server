@@ -13,11 +13,12 @@ import (
 
 type spaceTestStore struct {
 	definitionTestService
-	actor  definitionbiz.Actor
-	space  string
-	member string
-	role   string
-	name   string
+	actor          definitionbiz.Actor
+	space          string
+	member         string
+	role           string
+	name           string
+	idempotencyKey string
 }
 
 func (s *spaceTestStore) Spaces(_ context.Context, actor definitionbiz.Actor) ([]definitionbiz.Space, error) {
@@ -25,8 +26,11 @@ func (s *spaceTestStore) Spaces(_ context.Context, actor definitionbiz.Actor) ([
 	return nil, nil
 }
 
-func (s *spaceTestStore) CreateSpace(_ context.Context, actor definitionbiz.Actor, name string) (definitionbiz.Space, error) {
-	s.actor, s.name = actor, name
+func (s *spaceTestStore) CreateSpace(_ context.Context, actor definitionbiz.Actor, name string, idempotencyKey ...string) (definitionbiz.Space, error) {
+	s.actor, s.name, s.idempotencyKey = actor, name, ""
+	if len(idempotencyKey) > 0 {
+		s.idempotencyKey = idempotencyKey[0]
+	}
 	return definitionbiz.Space{ID: "new-space", Name: name, Role: "admin"}, nil
 }
 
@@ -114,8 +118,30 @@ func TestSpaceRoutesUseCredentialAndScope(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	res = httptest.NewRecorder()
 	server.ServeHTTP(res, req)
-	if res.Code != http.StatusCreated || data.name != "业务配置" || !strings.Contains(res.Body.String(), `"role":"admin"`) {
+	if res.Code != http.StatusCreated || data.name != "业务配置" || data.idempotencyKey != "" || !strings.Contains(res.Body.String(), `"role":"admin"`) {
 		t.Fatalf("create space got %d: %s", res.Code, res.Body)
+	}
+	req = httptest.NewRequest(http.MethodPost, route, strings.NewReader(`{"name":"幂等空间"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Idempotency-Key", "space-create.1")
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, req)
+	if res.Code != http.StatusCreated || data.name != "幂等空间" || data.idempotencyKey != "space-create.1" {
+		t.Fatalf("create space with idempotency key got %d: %s (key=%q)", res.Code, res.Body, data.idempotencyKey)
+	}
+	for _, keys := range [][]string{{"not a token"}, {"k1", "k2"}} {
+		req = httptest.NewRequest(http.MethodPost, route, strings.NewReader(`{"name":"非法幂等键"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		for _, key := range keys {
+			req.Header.Add("Idempotency-Key", key)
+		}
+		res = httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"invalid_idempotency_key"`) {
+			t.Fatalf("create space with invalid key %v got %d: %s", keys, res.Code, res.Body)
+		}
 	}
 }
 

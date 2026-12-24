@@ -200,6 +200,82 @@ func TestSpacesOnPostgres(t *testing.T) {
 		must(t, secondErr)
 		requireDomainError(t, firstErr, http.StatusConflict, "last_space_admin")
 	}
+	t.Run("space creation idempotency", func(t *testing.T) {
+		count := func(query string, args ...any) int {
+			t.Helper()
+			var result int
+			must(t, db.QueryRowContext(ctx, query, args...).Scan(&result))
+			return result
+		}
+		const key = "space-create.1"
+		start := make(chan struct{})
+		type creation struct {
+			space definitionmodel.Space
+			err   error
+		}
+		results := make(chan creation, 6)
+		for _, name := range []string{"  并发幂等空间  ", "并发幂等空间", "  并发幂等空间  ", "并发幂等空间", "  并发幂等空间  ", "并发幂等空间"} {
+			go func() {
+				<-start
+				created, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), name, key)
+				results <- creation{created, err}
+			}()
+		}
+		close(start)
+		first := <-results
+		must(t, first.err)
+		for range 5 {
+			result := <-results
+			must(t, result.err)
+			if result.space != first.space {
+				t.Fatalf("concurrent requests produced different spaces: %+v and %+v", first.space, result.space)
+			}
+		}
+		if first.space.ID == "" || first.space.Name != "并发幂等空间" || first.space.Role != "admin" ||
+			count(`SELECT count(*) FROM spaces WHERE tenant_id = $1 AND name = $2`, owner.TenantID, first.space.Name) != 1 {
+			t.Fatalf("expected one space for concurrent idempotent create: %+v", first.space)
+		}
+		replay, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), "并发幂等空间", key)
+		must(t, err)
+		if replay != first.space {
+			t.Fatalf("space creation replay returned %+v, want %+v", replay, first.space)
+		}
+		_, err = repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), "另一个幂等空间", key)
+		requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
+
+		for _, actor := range []testworld.Actor{editor, other} {
+			own, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(actor), "并发幂等空间", key)
+			must(t, err)
+			ownReplay, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(actor), "  并发幂等空间  ", key)
+			must(t, err)
+			if own.ID == first.space.ID || ownReplay != own {
+				t.Fatalf("space creation key was not tenant/member scoped for %+v: %+v", actor, own)
+			}
+		}
+		_, err = repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), "非法幂等键", "not a token")
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_idempotency_key")
+
+		// A member who lost access must not replay or probe the original request name.
+		_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForTest(owner), first.space.ID, editor.MemberID, "admin")
+		must(t, err)
+		must(t, repo.Definition.RemoveSpaceMember(ctx, definitionActorForTest(editor), first.space.ID, owner.MemberID))
+		_, err = repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), "并发幂等空间", key)
+		requireDomainError(t, err, http.StatusNotFound, "space_not_found")
+		_, err = repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), "幂等键不能探测原空间", key)
+		requireDomainError(t, err, http.StatusNotFound, "space_not_found")
+
+		// A deleted space cannot be replayed or probed either.
+		const deletedKey = "space-create.deleted"
+		deletedSpace, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), "待删除幂等空间", deletedKey)
+		must(t, err)
+		_, err = repo.Definition.DeleteSpace(ctx, definitionActorForTest(owner), deletedSpace.ID,
+			definitionfixture.DeleteSpaceInput{Revision: 1, ConfirmName: deletedSpace.Name})
+		must(t, err)
+		_, err = repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), deletedSpace.Name, deletedKey)
+		requireDomainError(t, err, http.StatusNotFound, "space_not_found")
+		_, err = repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), "其他名称", deletedKey)
+		requireDomainError(t, err, http.StatusNotFound, "space_not_found")
+	})
 	t.Run("project creation idempotency", func(t *testing.T) {
 		exerciseProjectCreationIdempotency(t, db, repo, owner, editor, other)
 	})

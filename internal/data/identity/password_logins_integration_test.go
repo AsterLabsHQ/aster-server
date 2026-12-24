@@ -67,8 +67,8 @@ func TestPasswordLifecycleOnPostgres(t *testing.T) {
 	requireIdentityError(t, err, http.StatusBadRequest, "invalid_password")
 	first, err := svc.CompleteMemberPasswordSetup(ctx, tenantID, setup.Token, password)
 	mustIdentity(t, err)
-	if first.MemberID != memberID || first.TenantID != tenantID {
-		t.Fatal("setup did not issue target member session")
+	if first.MemberID != memberID || first.TenantID != tenantID || first.Login != login {
+		t.Fatalf("setup did not issue target member session with login: %+v", first)
 	}
 	_, err = svc.CompleteMemberPasswordSetup(ctx, tenantID, setup.Token, replacement)
 	requireIdentityError(t, err, http.StatusNotFound, "invalid_password_setup")
@@ -85,6 +85,9 @@ func TestPasswordLifecycleOnPostgres(t *testing.T) {
 	expirePasswordLock(t, ctx, db, tenantID, login)
 	second, err := signIn(password)
 	mustIdentity(t, err)
+	if second.Login != login {
+		t.Fatalf("login session returned login %q, want %q", second.Login, login)
+	}
 	requireNoPasswordFailures(t, ctx, db, tenantID, login)
 
 	unused, err := svc.IssuePasswordSetup(ctx, admin, memberID)
@@ -97,8 +100,16 @@ func TestPasswordLifecycleOnPostgres(t *testing.T) {
 		_, err = svc.ResolveMemberSession(ctx, tenantID, token)
 		requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
 	}
-	_, err = svc.ResolveMemberSession(ctx, tenantID, rotated.Token)
+	resolved, err := svc.ResolveMemberSession(ctx, tenantID, rotated.Token)
 	mustIdentity(t, err)
+	if resolved.Login != login {
+		t.Fatalf("resolved member session returned login %q, want %q", resolved.Login, login)
+	}
+	renewed, err := svc.RenewMemberSession(ctx, tenantID, rotated.Token)
+	mustIdentity(t, err)
+	if renewed.Login != login {
+		t.Fatalf("renewed member session returned login %q, want %q", renewed.Login, login)
+	}
 	_, err = signIn(password)
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_login_credentials")
 	_, err = signIn(replacement)
@@ -183,13 +194,102 @@ func TestAnonymousPasswordRejectionAndAuthenticatedLockoutOnPostgres(t *testing.
 	expirePasswordLock(t, ctx, db, tenantID, login)
 	execIdentity(t, ctx, db, `UPDATE member_sessions SET authenticated_at=statement_timestamp()-interval '16 minutes'
 		WHERE tenant_id=$1 AND member_id=$2`, tenantID, memberID)
-	_, err = svc.ChangePassword(ctx, member, session.Token, password, replacement)
-	requireIdentityError(t, err, http.StatusForbidden, "recent_authentication_required")
-	fresh, err := restarted.PasswordLogin(ctx, tenantID, identitybiz.PasswordLoginInput{Login: login, Password: password})
-	mustIdentity(t, err)
-	_, err = svc.ChangePassword(ctx, member, fresh.Token, password, replacement)
+	rotated, err := svc.ChangePassword(ctx, member, session.Token, password, replacement)
 	mustIdentity(t, err)
 	requireNoPasswordFailures(t, ctx, db, tenantID, login)
+	// A session revoked by rotation or sign-out cannot change the password.
+	_, err = svc.ChangePassword(ctx, member, session.Token, replacement, "third staple password")
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	mustIdentity(t, svc.RevokeMemberSession(ctx, tenantID, rotated.Token))
+	_, err = svc.ChangePassword(ctx, member, rotated.Token, replacement, "third staple password")
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
+}
+
+func TestAccountPasswordChangeAndSessionLoginOnPostgres(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	db := openIdentityTestDB(t, ctx)
+	svc := identity.NewService(platformdb.NewTxManager(db))
+	const email, password, replacement = "personal.change@example.test", "correct horse battery", "another staple entirely"
+	created, err := svc.CreateTenant(ctx, identity.CreateTenantInput{
+		Slug: "personal-change", Name: "Personal change", OwnerEmail: email, OwnerName: "Personal owner",
+	})
+	mustIdentity(t, err)
+	account, err := svc.CompleteAccountPasswordSetup(ctx, created.Setup.Token, password)
+	mustIdentity(t, err)
+	if account.Login != email {
+		t.Fatalf("account setup session login = %q, want %q", account.Login, email)
+	}
+	resolvedAccount, err := svc.ResolveAccountSession(ctx, account.Token)
+	mustIdentity(t, err)
+	if resolvedAccount.Login != email {
+		t.Fatalf("resolved account session login = %q, want %q", resolvedAccount.Login, email)
+	}
+	renewedAccount, err := svc.RenewAccountSession(ctx, account.Token)
+	mustIdentity(t, err)
+	if renewedAccount.Login != email {
+		t.Fatalf("renewed account session login = %q, want %q", renewedAccount.Login, email)
+	}
+	signedAccount, signedMember, err := svc.AccountPasswordLogin(ctx, created.TenantID, identitybiz.PasswordLoginInput{
+		Login: email, Password: password,
+	})
+	mustIdentity(t, err)
+	if signedAccount.Login != email || signedMember == nil || signedMember.Login != email {
+		t.Fatalf("account password login missing login field: account=%+v member=%+v", signedAccount, signedMember)
+	}
+
+	// Wrong current passwords trigger the shared account lockout.
+	for range 5 {
+		_, err := svc.ChangeAccountPassword(ctx, signedAccount.Token, "wrong-current-pass", replacement)
+		requireIdentityError(t, err, http.StatusForbidden, "invalid_current_password")
+	}
+	_, err = svc.ChangeAccountPassword(ctx, signedAccount.Token, password, replacement)
+	requireIdentityError(t, err, http.StatusTooManyRequests, "login_temporarily_locked")
+
+	// An older but still valid account session can change the password once unlocked.
+	execIdentity(t, ctx, db, `UPDATE account_passwords SET locked_until=statement_timestamp()-interval '1 second' WHERE user_id=$1`, signedAccount.UserID)
+	execIdentity(t, ctx, db, `UPDATE account_sessions SET authenticated_at=statement_timestamp()-interval '16 minutes' WHERE user_id=$1`, signedAccount.UserID)
+	rotated, err := svc.ChangeAccountPassword(ctx, signedAccount.Token, password, replacement)
+	mustIdentity(t, err)
+	if rotated.Login != email {
+		t.Fatalf("rotated account session login = %q, want %q", rotated.Login, email)
+	}
+
+	// A revoked account session is refused.
+	_, err = svc.ChangeAccountPassword(ctx, signedAccount.Token, replacement, "third staple password")
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_account_session")
+	mustIdentity(t, svc.RevokeAccountSession(ctx, rotated.Token))
+	_, err = svc.ChangeAccountPassword(ctx, rotated.Token, replacement, "third staple password")
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_account_session")
+
+	// When an account has no local login (such as external identity only), login is empty.
+	freshAccount, freshMember, err := svc.AccountPasswordLogin(ctx, created.TenantID, identitybiz.PasswordLoginInput{
+		Login: email, Password: replacement,
+	})
+	mustIdentity(t, err)
+	execIdentity(t, ctx, db, `DELETE FROM account_contacts WHERE user_id=$1`, freshAccount.UserID)
+	noContactAccount, err := svc.ResolveAccountSession(ctx, freshAccount.Token)
+	mustIdentity(t, err)
+	if noContactAccount.Login != "" {
+		t.Fatalf("account session without local contact returned login %q", noContactAccount.Login)
+	}
+	noContactMember, err := svc.ResolveMemberSession(ctx, created.TenantID, freshMember.Token)
+	mustIdentity(t, err)
+	if noContactMember.Login != "" {
+		t.Fatalf("personal member session without local contact returned login %q", noContactMember.Login)
+	}
+
+	_, admin, managed := managedPasswordFixture(t, ctx, db)
+	setup, err := svc.IssuePasswordSetup(ctx, admin, managed.MemberID())
+	mustIdentity(t, err)
+	managedSession, err := svc.CompleteMemberPasswordSetup(ctx, managed.TenantID(), setup.Token, password)
+	mustIdentity(t, err)
+	execIdentity(t, ctx, db, `DELETE FROM managed_logins WHERE user_id=$1`, managedSession.UserID)
+	noManagedLogin, err := svc.ResolveMemberSession(ctx, managed.TenantID(), managedSession.Token)
+	mustIdentity(t, err)
+	if noManagedLogin.Login != "" {
+		t.Fatalf("managed member session without local login returned login %q", noManagedLogin.Login)
+	}
 }
 
 func expirePasswordLock(t *testing.T, ctx context.Context, db *sql.DB, tenantID, login string) {

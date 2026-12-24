@@ -44,6 +44,39 @@ func projectCreationReplay(ctx context.Context, tx *sql.Tx, actor definitionbiz.
 	return project, requestHash, nil
 }
 
+func spaceCreationReplay(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, name, idempotencyKey string) (definitionbiz.Space, [32]byte, error) {
+	payload, err := json.Marshal(struct {
+		Name string `json:"name"`
+	}{Name: name})
+	if err != nil {
+		return definitionbiz.Space{}, [32]byte{}, err
+	}
+	requestHash := sha256.Sum256(payload)
+	if err := lockCreationKey(ctx, tx, "create_space", actor, idempotencyKey); err != nil {
+		return definitionbiz.Space{}, requestHash, err
+	}
+	var spaceID string
+	var priorHash []byte
+	err = tx.QueryRowContext(ctx, `SELECT id, creation_request_hash FROM spaces
+		WHERE tenant_id = $1 AND creation_idempotency_member_id = $2 AND creation_idempotency_key = $3`,
+		actor.TenantID(), actor.MemberID(), idempotencyKey).Scan(&spaceID, &priorHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return definitionbiz.Space{}, requestHash, nil
+	}
+	if err != nil {
+		return definitionbiz.Space{}, requestHash, err
+	}
+	// Serialize with space member changes and check access before comparing parameters.
+	space, err := spaceAccess(ctx, tx, actor, spaceID, true)
+	if err != nil {
+		return definitionbiz.Space{}, requestHash, err
+	}
+	if !bytes.Equal(priorHash, requestHash[:]) {
+		return definitionbiz.Space{}, requestHash, conflict("idempotency_conflict", "该幂等键已用于不同的请求")
+	}
+	return space, requestHash, nil
+}
+
 func lockCreationKey(ctx context.Context, tx *sql.Tx, operation string, actor definitionbiz.Actor, key string) error {
 	lock := sha256.Sum256([]byte(operation + "\x00" + actor.TenantID() + "\x00" + actor.MemberID() + "\x00" + key))
 	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(binary.BigEndian.Uint64(lock[:8])))

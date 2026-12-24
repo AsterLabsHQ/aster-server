@@ -6,6 +6,7 @@ type AccountSession struct {
 	Method          string    `json:"-"`
 	UserID          string    `json:"userId"`
 	Name            string    `json:"name"`
+	Login           string    `json:"login,omitempty"`
 	ExpiresAt       time.Time `json:"expiresAt"`
 	RenewableUntil  time.Time `json:"renewableUntil"`
 	AuthenticatedAt time.Time `json:"-"`
