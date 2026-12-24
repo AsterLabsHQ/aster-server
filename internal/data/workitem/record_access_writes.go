@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
@@ -15,6 +16,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
+	planningtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/planning"
 )
 
 func (access recordAccess) allowsRecordFieldWrite(ctx context.Context, record workitembiz.Record, field recordFieldAccess, lock bool) (bool, error) {
@@ -377,6 +379,10 @@ func recordLifecycleTopologyAuthorityRequired() error {
 	return forbidden("record_lifecycle_topology_authority_required", "此操作需要租户管理员和当前项目管理员权限")
 }
 
+func recordLifecycleBlocked() error {
+	return conflict("record_lifecycle_blocked", "该事项仍被其他内容引用，请联系管理员处理")
+}
+
 func requireTenantAdmin(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor) error {
 	if actor.MemberID() == "" || actor.IsApplication() {
 		return tenantAdminRequired()
@@ -445,24 +451,116 @@ func requireCompleteProjectTenantAdmin(ctx context.Context, tx *sql.Tx, actor wo
 	return err
 }
 
-func (access recordAccess) requireCompleteRecordLifecycleTopology(ctx context.Context) error {
-	denied := recordLifecycleTopologyAuthorityRequired()
-	if !access.admin || access.actor.IsApplication() {
-		return denied
-	}
-	return requireCompleteProjectTenantAdmin(ctx, access.tx, access.actor, access.writing, denied)
+func localRecordVisibleSQL(alias, tenantExpr, projectExpr, recordExpr string, memberParam, adminParam int, lifecycle authzsql.Lifecycle) string {
+	return `EXISTS (
+		SELECT 1 FROM records ` + alias + `
+		WHERE (` + alias + `.tenant_id, ` + alias + `.project_id, ` + alias + `.id) = (` + tenantExpr + `, ` + projectExpr + `, ` + recordExpr + `)
+		AND ` + authzsql.RowVisible(authzsql.Table(alias), authzsql.Param(memberParam), authzsql.Param(adminParam), lifecycle) + `
+	)`
 }
 
-func (access recordAccess) requireRecordLifecycleTopology(ctx context.Context, record workitembiz.Record, action string) error {
-	if action == "restore" || action == recordRecoverAction {
-		var task bool
-		err := access.tx.QueryRowContext(ctx, `SELECT is_task FROM entity_types
-			WHERE (tenant_id,project_id,id)=($1,$2,$3)`, access.actor.TenantID(), access.projectID, record.TypeID).Scan(&task)
-		if err != nil || !task {
-			return err
-		}
+func localPlanNodeVisibleSQL(alias, tenantExpr, projectExpr, recordExpr, nodeExpr string, adminParam int) string {
+	return `(` + nodeExpr + ` = '' OR $` + strconv.Itoa(adminParam) + `::boolean OR NOT EXISTS (
+		SELECT 1 FROM records ` + alias + `_r
+		JOIN project_record_flows ` + alias + `_f ON (` + alias + `_f.tenant_id, ` + alias + `_f.project_id, ` + alias + `_f.config_revision, ` + alias + `_f.type_id, ` + alias + `_f.flow_key)
+			= (` + alias + `_r.tenant_id, ` + alias + `_r.project_id, ` + alias + `_r.flow_config_revision, ` + alias + `_r.type_id, ` + alias + `_r.flow_key)
+		WHERE (` + alias + `_r.tenant_id, ` + alias + `_r.project_id, ` + alias + `_r.id) = (` + tenantExpr + `, ` + projectExpr + `, ` + recordExpr + `)
+		AND (` + alias + `_f.snapshot #> '{nodeFlow,nodes}') @> jsonb_build_array(jsonb_build_object('id', ` + nodeExpr + `, 'restricted', true))
+	))`
+}
+
+// recordVisibleInAnyProjectSQL tests whether the member can read the record at
+// (tenantExpr, projectExpr, recordExpr), including across projects, and that any
+// referenced workflow node is not hidden from a non-administrator.
+func recordVisibleInAnyProjectSQL(alias, tenantExpr, projectExpr, recordExpr, nodeExpr string, memberParam int, lifecycle authzsql.Lifecycle) string {
+	p := strconv.Itoa(memberParam)
+	nodeCheck := ""
+	if nodeExpr != "" {
+		nodeCheck = ` AND (` + nodeExpr + ` = '' OR ` + alias + `_m.role = 'admin' OR NOT EXISTS (
+			SELECT 1 FROM project_record_flows ` + alias + `_f
+			WHERE (` + alias + `_f.tenant_id, ` + alias + `_f.project_id, ` + alias + `_f.config_revision, ` + alias + `_f.type_id, ` + alias + `_f.flow_key)
+				= (` + alias + `.tenant_id, ` + alias + `.project_id, ` + alias + `.flow_config_revision, ` + alias + `.type_id, ` + alias + `.flow_key)
+			AND (` + alias + `_f.snapshot #> '{nodeFlow,nodes}') @> jsonb_build_array(jsonb_build_object('id', ` + nodeExpr + `, 'restricted', true))
+		))`
 	}
-	return access.requireCompleteRecordLifecycleTopology(ctx)
+	return `EXISTS (
+		SELECT 1 FROM records ` + alias + `
+		JOIN active_projects ` + alias + `_p ON (` + alias + `_p.tenant_id, ` + alias + `_p.id) = (` + alias + `.tenant_id, ` + alias + `.project_id)
+		JOIN project_members ` + alias + `_m ON (` + alias + `_m.tenant_id, ` + alias + `_m.project_id) = (` + alias + `_p.tenant_id, ` + alias + `_p.id)
+		WHERE (` + alias + `.tenant_id, ` + alias + `.project_id, ` + alias + `.id) = (` + tenantExpr + `, ` + projectExpr + `, ` + recordExpr + `)
+		AND ` + alias + `_m.member_id = $` + p + `
+		AND ` + alias + `_p.current_config_revision IS NOT NULL
+		AND ` + authzsql.RowVisible(authzsql.Table(alias), authzsql.Param(memberParam), authzsql.Ref(alias+"_m.role = 'admin'"), lifecycle) + nodeCheck + `
+	)`
+}
+
+// localDeletedRecordVisibleSQL tests whether a soft-deleted record in the
+// current project is visible to the caller in the recycle bin.
+func localDeletedRecordVisibleSQL(alias, tenantExpr, projectExpr, recordExpr string, memberParam, adminParam int) string {
+	pMember := strconv.Itoa(memberParam)
+	pAdmin := strconv.Itoa(adminParam)
+	rule := authzsql.RuleColumn(authzsql.Table(alias+"_pol"), "rule")
+	groupGrant := authzsql.ActivePermissionGroup(
+		authzsql.Column(authzsql.Table(alias), "tenant_id"),
+		authzsql.Column(authzsql.Table(alias), "project_id"),
+		authzsql.Param(memberParam),
+		authzsql.ActionGroupIDs(rule),
+	)
+	return `EXISTS (
+		SELECT 1 FROM records ` + alias + `
+		WHERE (` + alias + `.tenant_id, ` + alias + `.project_id, ` + alias + `.id) = (` + tenantExpr + `, ` + projectExpr + `, ` + recordExpr + `)
+		AND ` + authzsql.RecordLifecycle(authzsql.Table(alias), authzsql.Deleted) + `
+		AND ($` + pAdmin + `::boolean OR (
+			` + authzsql.RowVisible(authzsql.Table(alias), authzsql.Param(memberParam), authzsql.Ref("false"), authzsql.Deleted) + `
+			AND EXISTS (
+				SELECT 1 FROM entity_types ` + alias + `_kind
+				CROSS JOIN LATERAL (SELECT ` + alias + `_kind.action_policy->'recover' AS rule) ` + alias + `_pol
+				WHERE (` + alias + `_kind.tenant_id, ` + alias + `_kind.project_id, ` + alias + `_kind.id) = (` + alias + `.tenant_id, ` + alias + `.project_id, ` + alias + `.type_id)
+				AND jsonb_typeof(` + alias + `_pol.rule) = 'object'
+				AND NULLIF(($` + pMember + `)::text, '') IS NOT NULL
+				AND COALESCE((
+					(` + alias + `_pol.rule->'projectEditors' = 'true'::jsonb)
+					OR (` + alias + `_pol.rule->'creator' = 'true'::jsonb AND ` + alias + `.created_by_member_id = ($` + pMember + `)::text)
+					OR (` + alias + `_pol.rule->'assignees' = 'true'::jsonb AND EXISTS (
+						SELECT 1 FROM record_assignees ` + alias + `_asg
+						WHERE (` + alias + `_asg.tenant_id, ` + alias + `_asg.project_id, ` + alias + `_asg.record_id, ` + alias + `_asg.member_id)
+							= (` + alias + `.tenant_id, ` + alias + `.project_id, ` + alias + `.id, ($` + pMember + `)::text)))
+					OR (jsonb_typeof(` + alias + `_pol.rule->'roleIds') = 'array' AND ` + authzsql.ActionRoleGrant(authzsql.Table(alias), authzsql.Param(memberParam), rule) + `)
+					OR ` + groupGrant + `
+				), false)
+			)
+		))
+	)`
+}
+
+func (access recordAccess) hasVisibleMilestoneTaskConflict(ctx context.Context, taskID, dueDate string) (bool, error) {
+	if access.admin {
+		return true, nil
+	}
+	if dueDate == "" {
+		return false, nil
+	}
+	var visible bool
+	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM record_node_task_bindings binding
+		JOIN records r ON `+planningtx.CurrentRecordTaskNodeScopeSQL+`
+		JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+			= (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
+		JOIN LATERAL (
+			SELECT p.flow_config_revision, p.flow_key, p.node_schedules
+			FROM record_plan_revisions p
+			WHERE (p.tenant_id, p.project_id, p.record_id) = (r.tenant_id, r.project_id, r.id)
+			ORDER BY p.revision DESC LIMIT 1
+		) plan ON (plan.flow_config_revision, plan.flow_key) = (r.flow_config_revision, r.flow_key)
+		CROSS JOIN LATERAL jsonb_array_elements(plan.node_schedules) AS item(schedule)
+		WHERE (binding.tenant_id, binding.project_id, binding.task_id) = ($1, $2, $3)
+			AND item.schedule->>'nodeId' = binding.owner_node_id
+			AND (flow.snapshot #> '{nodeFlow,nodes}') @> jsonb_build_array(jsonb_build_object('id', binding.owner_node_id, 'milestone', true))
+			AND NULLIF(item.schedule #>> '{schedule,dueDate}', '')::date < $4::date
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Ref("false"), authzsql.NotDeleted)+`
+			AND NOT ((flow.snapshot #> '{nodeFlow,nodes}') @> jsonb_build_array(jsonb_build_object('id', binding.owner_node_id, 'restricted', true)))
+	)`, access.actor.TenantID(), access.projectID, taskID, dueDate, access.memberID()).Scan(&visible)
+	return visible, err
 }
 
 func (access recordAccess) canReadTaskTemplateSelector(ctx context.Context, parent workitembiz.Record, fieldID string, lock bool) (bool, error) {

@@ -74,11 +74,14 @@ func (s *Service) RecordDetailForm(ctx context.Context, actor workitembiz.Actor,
 			return err
 		}
 		canEdit = canEdit && record.ArchivedAt == nil
-		if canEdit {
-			action, err := access.loadRecordActionAccess(ctx, record.ID)
+		var action recordActionAccess
+		if canEdit || actor.Kind() == authz.Member {
+			action, err = access.loadRecordActionAccess(ctx, record.ID)
 			if err != nil {
 				return err
 			}
+		}
+		if canEdit {
 			canEdit, err = action.allows(ctx, access, record, action.policy.Update, false)
 			if err != nil {
 				return err
@@ -92,13 +95,18 @@ func (s *Service) RecordDetailForm(ctx context.Context, actor workitembiz.Actor,
 		if err != nil {
 			return err
 		}
-		// Only human members can follow work items; omit both fields for applications.
+		// Only human members can follow work items or use lifecycle capabilities; omit them for applications.
 		if actor.Kind() == authz.Member {
 			followed, followerCount, err := loadRecordFollowSummary(ctx, tx, actor.TenantID(), projectID, record.ID, actor.MemberID())
 			if err != nil {
 				return err
 			}
 			form.Followed, form.FollowerCount = &followed, &followerCount
+			caps, err := access.lifecycleCapabilities(ctx, record, action)
+			if err != nil {
+				return err
+			}
+			form.Capabilities = &caps
 		}
 		if canEdit {
 			if !actor.IsApplication() {

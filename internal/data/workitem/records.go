@@ -983,6 +983,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	statusChanged := result.Status != before.Status
 	archiveOnEnter := statusChanged && statusArchivesOnEnter(before.Workflow, result.Status)
 	var form *configmodel.RecordTransitionForm
+	var hiddenArchiveBlocker bool
 	if statusChanged {
 		if before.HasNodeFlow {
 			return workitembiz.Record{}, conflict("record_uses_node_flow", "节点流程的状态由节点操作更新")
@@ -1003,19 +1004,34 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			return workitembiz.Record{}, err
 		}
 		if archiveOnEnter {
-			if err := action.require(ctx, access, before, action.policy.Archive, lockActionGroups); err != nil {
-				return workitembiz.Record{}, err
+			// Applications, automation, and cross-space workers remain blocked from automatic archiving.
+			if actor.IsApplication() || actor.IsSystem() {
+				if err := action.require(ctx, access, before, action.policy.Archive, lockActionGroups); err != nil {
+					return workitembiz.Record{}, err
+				}
+				return workitembiz.Record{}, recordLifecycleTopologyAuthorityRequired()
 			}
-			if err := access.requireCompleteRecordLifecycleTopology(ctx); err != nil {
+			if err := action.requireLifecycle(ctx, access, before, action.policy.Archive, lockActionGroups); err != nil {
 				return workitembiz.Record{}, err
 			}
 		}
 		if s.planningHooks.PlanDeliverableAndSchedule.CheckRecordTransitionPredecessors != nil {
 			cause, err := s.planningHooks.PlanDeliverableAndSchedule.CheckRecordTransitionPredecessors(ctx, tx, actor.TenantID(), projectID, before, result.Status, crossSpaceStatus != nil)
 			if err != nil {
-				return workitembiz.Record{}, err
+				if !archiveOnEnter {
+					return workitembiz.Record{}, err
+				}
+				hidden, checkErr := isHiddenArchiveTransitionPredecessorBlocker(ctx, access, before, err)
+				if checkErr != nil {
+					return workitembiz.Record{}, checkErr
+				}
+				if !hidden {
+					return workitembiz.Record{}, err
+				}
+				hiddenArchiveBlocker = true
+			} else {
+				eventCause = automationmodel.MergeCause(eventCause, automationmodel.Cause{ProjectID: cause.ProjectID, RunID: cause.RunID})
 			}
-			eventCause = automationmodel.MergeCause(eventCause, automationmodel.Cause{ProjectID: cause.ProjectID, RunID: cause.RunID})
 		}
 	} else if input.TransitionValues != nil {
 		return workitembiz.Record{}, invalid("unexpected_transition_values", "提交流转表单时须变更工作项状态")
@@ -1027,19 +1043,41 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		if enteredRecordDone(before, result) && s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPlanDeliverablesCompleted != nil {
 			cause, err := s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPlanDeliverablesCompleted(ctx, tx, actor.TenantID(), projectID, before, collectCause)
 			if err != nil {
-				return workitembiz.Record{}, err
+				if !archiveOnEnter {
+					return workitembiz.Record{}, err
+				}
+				hidden, checkErr := isHiddenArchiveDeliverableBlocker(ctx, access, before, err)
+				if checkErr != nil {
+					return workitembiz.Record{}, checkErr
+				}
+				if !hidden {
+					return workitembiz.Record{}, err
+				}
+				hiddenArchiveBlocker = true
+			} else {
+				eventCause = automationmodel.MergeCause(eventCause, automationmodel.Cause{ProjectID: cause.ProjectID, RunID: cause.RunID})
 			}
-			eventCause = automationmodel.MergeCause(eventCause, automationmodel.Cause{ProjectID: cause.ProjectID, RunID: cause.RunID})
 		}
 		cause, err := checkCrossSpaceFlowPrerequisites(ctx, access, before.ID,
 			crossspacemodel.CrossSpaceFlowTarget{FromStatusID: before.Status, ToStatusID: result.Status}, collectCause)
 		if err != nil {
-			return workitembiz.Record{}, err
+			if !archiveOnEnter {
+				return workitembiz.Record{}, err
+			}
+			hidden, checkErr := isHiddenArchiveCrossSpaceBlocker(ctx, access, before, err)
+			if checkErr != nil {
+				return workitembiz.Record{}, checkErr
+			}
+			if !hidden {
+				return workitembiz.Record{}, err
+			}
+			hiddenArchiveBlocker = true
+		} else {
+			eventCause = automationmodel.MergeCause(eventCause, cause)
 		}
-		eventCause = automationmodel.MergeCause(eventCause, cause)
 	}
 	if archiveOnEnter {
-		if err := checkRecordArchive(ctx, tx, actor.TenantID(), projectID, result); err != nil {
+		if err := checkRecordArchiveWithHidden(ctx, access, result, nil, hiddenArchiveBlocker); err != nil {
 			return workitembiz.Record{}, err
 		}
 		archivedAt := recordArchiveTime()

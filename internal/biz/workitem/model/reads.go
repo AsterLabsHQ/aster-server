@@ -170,6 +170,15 @@ type RecordSchemaWorkflow struct {
 	Statuses        []configmodel.WorkflowStatus `json:"statuses"`
 }
 
+// RecordLifecycleCapabilities tells which lifecycle actions the caller may take
+// on a work item under their project role and the type's action policy.
+type RecordLifecycleCapabilities struct {
+	CanArchive   bool `json:"canArchive"`
+	CanUnarchive bool `json:"canUnarchive"`
+	CanDelete    bool `json:"canDelete"`
+	CanRestore   bool `json:"canRestore"`
+}
+
 // RecordForm represents a projected create or detail form for a work item.
 type RecordForm struct {
 	ID                              string                                      `json:"id,omitempty"`
@@ -177,6 +186,7 @@ type RecordForm struct {
 	Context                         string                                      `json:"context"`
 	ConfigRevision                  int64                                       `json:"configRevision"`
 	RecordRevision                  WorkItemRevision                            `json:"recordRevision,omitempty"`
+	Capabilities                    *RecordLifecycleCapabilities                `json:"capabilities,omitempty"`
 	Followed                        *bool                                       `json:"followed,omitempty"`
 	FollowerCount                   *int64                                      `json:"followerCount,omitempty"`
 	SchedulePlanRootID              string                                      `json:"schedulePlanRootId,omitempty"`

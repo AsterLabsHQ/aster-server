@@ -297,8 +297,67 @@ func (action recordActionAccess) allows(ctx context.Context, access recordAccess
 
 func (action recordActionAccess) allowsAction(ctx context.Context, access recordAccess, record workitembiz.Record, rule *configmodel.WorkItemActionRule, lockGroups, viewerGroups bool) (bool, error) {
 	return action.allowsActionWithGroups(access, record, rule, viewerGroups, func(groups []string) (bool, error) {
-		return matchesPermissionGroup(ctx, access.tx, access.actor, access.projectID, "", groups, lockGroups)
+		return access.matchesGroups(ctx, groups, lockGroups)
 	})
+}
+
+// allowsLifecycle checks project write access and the type's lifecycle policy.
+// Without a configured rule, only a direct project administrator may act.
+func (action recordActionAccess) allowsLifecycle(ctx context.Context, access recordAccess, record workitembiz.Record, rule *configmodel.WorkItemActionRule, lockGroups bool) (bool, error) {
+	if access.actor.IsApplication() || (!access.admin && !access.projectEditor) {
+		return false, nil
+	}
+	if access.admin {
+		return true, nil
+	}
+	if rule == nil {
+		return false, nil
+	}
+	return action.allows(ctx, access, record, rule, lockGroups)
+}
+
+func (action recordActionAccess) requireLifecycle(ctx context.Context, access recordAccess, record workitembiz.Record, rule *configmodel.WorkItemActionRule, lockGroups bool) error {
+	allowed, err := action.allowsLifecycle(ctx, access, record, rule, lockGroups)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return recordActionForbidden()
+	}
+	return nil
+}
+
+// lifecycleCapabilities answers which lifecycle actions the caller's role and
+// the type's action policy permit on record, independent of live blockers.
+func (access recordAccess) lifecycleCapabilities(ctx context.Context, record workitembiz.Record, action recordActionAccess) (workitembiz.RecordLifecycleCapabilities, error) {
+	if access.actor.IsApplication() || (!access.admin && !access.projectEditor) {
+		return workitembiz.RecordLifecycleCapabilities{}, nil
+	}
+	if access.admin {
+		return workitembiz.RecordLifecycleCapabilities{
+			CanArchive:   true,
+			CanUnarchive: true,
+			CanDelete:    true,
+			CanRestore:   true,
+		}, nil
+	}
+	var caps workitembiz.RecordLifecycleCapabilities
+	for _, entry := range []struct {
+		rule *configmodel.WorkItemActionRule
+		flag *bool
+	}{
+		{action.policy.Archive, &caps.CanArchive},
+		{action.policy.Restore, &caps.CanUnarchive},
+		{action.policy.Delete, &caps.CanDelete},
+		{action.policy.Recover, &caps.CanRestore},
+	} {
+		allowed, err := action.allowsLifecycle(ctx, access, record, entry.rule, false)
+		if err != nil {
+			return workitembiz.RecordLifecycleCapabilities{}, err
+		}
+		*entry.flag = allowed
+	}
+	return caps, nil
 }
 
 func (action recordActionAccess) allowsActionWithGroups(access recordAccess, record workitembiz.Record, rule *configmodel.WorkItemActionRule, viewerGroups bool, matchGroups func([]string) (bool, error)) (bool, error) {

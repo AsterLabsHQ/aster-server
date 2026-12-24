@@ -763,11 +763,7 @@ func (access recordAccess) requireRecordRecycleAction(ctx context.Context, recor
 		err = action.require(ctx, access, record, action.policy.BatchUpdate, access.writing)
 	}
 	if err == nil {
-		if rule == nil {
-			err = recordActionForbidden()
-		} else {
-			err = action.require(ctx, access, record, rule, access.writing)
-		}
+		err = action.requireLifecycle(ctx, access, record, rule, access.writing)
 	}
 	var denied *errs.Error
 	if operation == recordRecoverAction && errors.As(err, &denied) && denied.Code == "record_action_forbidden" {

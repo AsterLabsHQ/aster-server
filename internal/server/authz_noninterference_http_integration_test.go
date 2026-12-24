@@ -87,7 +87,9 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	space := authzWorldResult(definitions.CreateSpace(ctx, adminActor, "授权观察空间")).require(t)
 	projectDef := workItemDeliveryDefinition("world", "交付条目", "公开填写说明")
 	projectDef.Types[0].ActionPolicy = &configmodel.WorkItemActionPolicy{
-		Export: &configmodel.WorkItemActionRule{ProjectEditors: true}, Recover: &configmodel.WorkItemActionRule{ProjectEditors: true},
+		Export:  &configmodel.WorkItemActionRule{ProjectEditors: true},
+		Restore: &configmodel.WorkItemActionRule{ProjectEditors: true},
+		Recover: &configmodel.WorkItemActionRule{ProjectEditors: true},
 	}
 	projectDef.Types = append(projectDef.Types,
 		configmodel.ProjectWorkItemType{ID: "public-plan-task", Key: "public-plan-task", Name: "公开工序", IsTask: true},

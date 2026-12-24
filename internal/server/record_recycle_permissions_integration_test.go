@@ -183,7 +183,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 		actor   testworld.Actor
 		allowed bool
 		reason  string
-	}{{editor, false, "record_lifecycle_topology_authority_required"}, {otherEditor, false, "record_action_forbidden"}} {
+	}{{editor, true, ""}, {otherEditor, false, "record_action_forbidden"}} {
 		preview, err := world.Definition.PreviewProjectPermissions(ctx, definitionActorForAPITest(t, admin), project.ID, definitionfixture.ProjectPermissionPreviewInput{
 			MemberID: expected.actor.MemberID, TypeID: groupType, RecordID: groupItem.ID,
 		})
@@ -196,18 +196,14 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, editor), project.ID, private.ID, lifecycleFixtureRevision(t, world, editor, project.ID, private.ID)), http.StatusNotFound, "record_not_found")
 	requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, viewer), project.ID, groupItem.ID, lifecycleFixtureRevision(t, world, viewer, project.ID, groupItem.ID)), http.StatusForbidden, "project_admin_required")
 	requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, app), project.ID, groupItem.ID, lifecycleFixtureRevision(t, world, app, project.ID, groupItem.ID)), http.StatusForbidden, "application_operation_forbidden")
-	requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, editor), project.ID, mine.ID,
-		lifecycleFixtureRevision(t, world, editor, project.ID, mine.ID)), http.StatusForbidden, "record_lifecycle_topology_authority_required")
-	requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, editor), project.ID, groupItem.ID,
-		lifecycleFixtureRevision(t, world, editor, project.ID, groupItem.ID)), http.StatusForbidden, "record_lifecycle_topology_authority_required")
-	remove(admin, mine)
+	remove(editor, mine)
 	remove(admin, other)
-	remove(admin, groupItem)
+	remove(editor, groupItem)
 	remove(admin, private)
 
 	first := list(editor, workitemmodel.RecordPageQuery{Limit: 1})
 	assertItems(first, groupItem)
-	if first.NextCursor == "" || first.Items[0].DeletedByMemberID != admin.MemberID {
+	if first.NextCursor == "" || first.Items[0].DeletedByMemberID != editor.MemberID {
 		t.Fatalf("first authorized row lost cursor or its deletion author: %+v", first)
 	}
 	last := list(editor, workitemmodel.RecordPageQuery{Limit: 1, Cursor: first.NextCursor})
@@ -293,5 +289,5 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, child.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	err = world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, editor), project.ID, parent.ID, lifecycleFixtureRevision(t, world, editor, project.ID, parent.ID))
-	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
+	requireDomainError(t, err, http.StatusConflict, "record_lifecycle_blocked")
 }

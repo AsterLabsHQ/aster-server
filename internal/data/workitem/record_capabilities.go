@@ -39,12 +39,7 @@ func (s *Service) RecordCapabilities(ctx context.Context, actor workitembiz.Acto
 		if err != nil {
 			return err
 		}
-		// Archiving and deleting can affect items that the caller cannot see.
-		code, _, err := rejectionReason(access.requireCompleteRecordLifecycleTopology(ctx))
-		if err != nil {
-			return err
-		}
-		check := recordCapabilityCheck{access: access, configRevision: revision, canEdit: canEdit, lifecycle: code == ""}
+		check := recordCapabilityCheck{access: access, configRevision: revision, canEdit: canEdit}
 		result.ConfigRevision = revision
 		for _, id := range recordIDs {
 			item := workitembiz.RecordCapabilityItem{ID: id, Actions: []string{}, WritableFieldIDs: []string{}}
@@ -66,7 +61,6 @@ type recordCapabilityCheck struct {
 	access         recordAccess
 	configRevision int64
 	canEdit        bool
-	lifecycle      bool
 }
 
 func (check recordCapabilityCheck) load(ctx context.Context, item *workitembiz.RecordCapabilityItem) error {
@@ -82,6 +76,10 @@ func (check recordCapabilityCheck) load(ctx context.Context, item *workitembiz.R
 	if err != nil {
 		return err
 	}
+	caps, err := access.lifecycleCapabilities(ctx, record, action)
+	if err != nil {
+		return err
+	}
 	allowed := make(map[string]bool)
 	for _, candidate := range []struct {
 		name       string
@@ -92,10 +90,6 @@ func (check recordCapabilityCheck) load(ctx context.Context, item *workitembiz.R
 		{workitemmodel.RecordCapabilityUpdate, action.policy.Update, check.canEdit, false},
 		{workitemmodel.RecordCapabilityBatchUpdate, action.policy.BatchUpdate, check.canEdit, false},
 		{workitemmodel.RecordCapabilityTransition, action.policy.Transition, check.canEdit && !record.HasNodeFlow, false},
-		{workitemmodel.RecordCapabilityArchive, action.policy.Archive, check.canEdit && check.lifecycle, false},
-		// Without a rule only administrators may delete.
-		{workitemmodel.RecordCapabilityDelete, action.policy.Delete, check.canEdit && check.lifecycle && (access.admin || action.policy.Delete != nil), false},
-		{workitemmodel.RecordCapabilityExport, action.policy.Export, true, true},
 	} {
 		if !candidate.applicable {
 			continue
@@ -109,6 +103,22 @@ func (check recordCapabilityCheck) load(ctx context.Context, item *workitembiz.R
 			allowed[candidate.name] = true
 			item.Actions = append(item.Actions, candidate.name)
 		}
+	}
+	if caps.CanArchive {
+		allowed[workitemmodel.RecordCapabilityArchive] = true
+		item.Actions = append(item.Actions, workitemmodel.RecordCapabilityArchive)
+	}
+	if caps.CanDelete {
+		allowed[workitemmodel.RecordCapabilityDelete] = true
+		item.Actions = append(item.Actions, workitemmodel.RecordCapabilityDelete)
+	}
+	exportAllowed, err := action.allowsAction(ctx, access, record, action.policy.Export, false, true)
+	if err != nil {
+		return err
+	}
+	if exportAllowed {
+		allowed[workitemmodel.RecordCapabilityExport] = true
+		item.Actions = append(item.Actions, workitemmodel.RecordCapabilityExport)
 	}
 	if !allowed[workitemmodel.RecordCapabilityUpdate] {
 		return nil
