@@ -16051,7 +16051,22 @@ paths:
         schema:
           type: string
           maxLength: 512
-        description: Opaque continuation value from the previous page.
+        description: Opaque continuation value from the previous page, for the same sort and includeCompleted.
+      - name: sort
+        in: query
+        schema:
+          type: string
+          enum:
+          - project
+          - dueDate
+          default: project
+        description: Orders the work items by project, or by due date with items without a date last.
+      - name: includeCompleted
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: Include work items whose status has the category done.
       responses:
         '200':
           description: A page of assigned work items
@@ -42260,6 +42275,7 @@ components:
             - project
             - record
             - typeName
+            - reasons
             properties:
               project:
                 $ref: '#/components/schemas/Project'
@@ -42267,8 +42283,81 @@ components:
                 $ref: '#/components/schemas/WorkItemSnapshot'
               typeName:
                 type: string
+              statusName:
+                type: string
+                description: Name of the status in the workflow that the work item uses.
+              statusCategory:
+                type: string
+                enum:
+                - todo
+                - in_progress
+                - done
+                description: Category of the status in that workflow.
+              statusColor:
+                type: string
+                enum:
+                - gray
+                - red
+                - orange
+                - yellow
+                - green
+                - teal
+                - blue
+                - purple
+                - pink
+                - brown
+                description: Named color of the status in the published workflow. Absent when no color was chosen.
+              dueDate:
+                type: string
+                description: The earliest due date of the reasons. Absent when none has one.
+                format: date
+              reasons:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - kind
+                  properties:
+                    kind:
+                      type: string
+                      enum:
+                      - assignee
+                      - node
+                      description: assignee when the caller is assigned to the work item, node when the caller handles
+                        one of its active workflow nodes.
+                    nodeId:
+                      $ref: '#/components/schemas/Id'
+                      description: Present for a node.
+                    nodeName:
+                      type: string
+                      description: Present for a node.
+                    dueDate:
+                      type: string
+                      description: Planned due date of the node or of the work item. A node without its own date has
+                        the date of the work item. Absent when neither has one.
+                      format: date
+                  additionalProperties: false
+                description: Why the work item waits for the caller.
+                minItems: 1
         nextCursor:
           type: string
+        dueDates:
+          type: array
+          items:
+            type: object
+            required:
+            - count
+            properties:
+              dueDate:
+                type: string
+                description: Absent for the work items without a due date.
+                format: date
+              count:
+                type: integer
+                minimum: 1
+            additionalProperties: false
+          description: Number of work items for each due date on all pages, the earliest date first and items without
+            a date last. Present on the first page when sort is dueDate, unless there are no items.
     ProjectRecordSchema:
       type: object
       required:
@@ -45699,6 +45788,7 @@ components:
       - typeName
       - status
       - followedAt
+      - spaceId
       properties:
         projectId:
           $ref: '#/components/schemas/Id'
@@ -45722,6 +45812,32 @@ components:
         archivedAt:
           type: string
           format: date-time
+        spaceId:
+          $ref: '#/components/schemas/Id'
+        statusName:
+          type: string
+          description: Name of the status in the workflow that the work item uses.
+        statusCategory:
+          type: string
+          enum:
+          - todo
+          - in_progress
+          - done
+          description: Category of the status in that workflow.
+        statusColor:
+          type: string
+          enum:
+          - gray
+          - red
+          - orange
+          - yellow
+          - green
+          - teal
+          - blue
+          - purple
+          - pink
+          - brown
+          description: Named color of the status in the published workflow. Absent when no color was chosen.
       additionalProperties: false
     FollowedRecordPage:
       type: object
