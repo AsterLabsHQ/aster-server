@@ -91,7 +91,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
 	planningHooksBuilder := pipeline.FullPlanningHooks()
-	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder)
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, service)
 	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
@@ -102,6 +102,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	service2 := workitem3.NewService(txManager)
 	exports := workitem2.NewExportRepo(txManager, service2, store)
 	nodecompleteService := nodecomplete.New(txManager, workitemService)
+	dueReminders := notification.NewDueReminders(txManager)
 	workers := workflow.Workers{
 		Agent:          service,
 		Planning:       planningService,
@@ -111,6 +112,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 		Exports:        exports,
 		Batches:        workitemService,
 		NodeCompletion: nodecompleteService,
+		Reminders:      dueReminders,
 		Identity:       identityService,
 	}
 	workflowRunner := worker.NewWorkflowRunner(workerConfig, workers)
@@ -127,7 +129,8 @@ func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.
 	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
 	planningHooksBuilder := pipeline.FullPlanningHooks()
-	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder)
+	agentService := identity.NewAgentService(txManager)
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, agentService)
 	automationMode := _wireAutomationModeValue
 	automationService := project.NewAutomationRepo(db, hooks, workitemService, automationMode)
 	return automationService

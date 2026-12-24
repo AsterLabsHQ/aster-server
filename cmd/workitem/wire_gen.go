@@ -11,6 +11,7 @@ import (
 	review2 "github.com/AsterLabsHQ/aster-server/internal/biz/review"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
 	workitem3 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
@@ -51,7 +52,8 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		return nil, nil, err
 	}
 	planningHooksBuilder := pipeline.FullPlanningHooks()
-	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder)
+	agentService := identity.NewAgentService(txManager)
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, agentService)
 	service2 := workitem2.NewService(txManager)
 	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
@@ -70,6 +72,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		Exports:            exports,
 		Review:             usecase,
 		CrossSpace:         service3,
+		Agents:             agentService,
 	}
 	logger := runtime.Logger
 	discoveryDiscovery, cleanup2, err := discovery.New(config)

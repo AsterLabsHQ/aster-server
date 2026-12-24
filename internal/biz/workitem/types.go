@@ -13,6 +13,8 @@ const (
 
 type (
 	Actor                                  = workitemmodel.Actor
+	AgentRun                               = workitemmodel.AgentRun
+	AgentUpdateInput                       = workitemmodel.AgentUpdateInput
 	RecordPageQuery                        = workitemmodel.RecordPageQuery
 	RecordComment                          = workitemmodel.RecordComment
 	RecordCommentPage                      = workitemmodel.RecordCommentPage

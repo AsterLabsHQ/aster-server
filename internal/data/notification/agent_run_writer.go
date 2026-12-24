@@ -39,11 +39,15 @@ func notifyAgentRunTx(ctx context.Context, tx *sql.Tx, tenant, project, runID st
 			=(a.tenant_id,a.project_id,a.triggered_by)
 		JOIN tenant_members m ON (m.tenant_id,m.id)=(a.tenant_id,a.triggered_by)
 		JOIN users u ON u.id=m.user_id
+		LEFT JOIN member_notification_preferences pref
+			ON (pref.tenant_id,pref.member_id)=(a.tenant_id,a.triggered_by)
 		WHERE (a.tenant_id,a.project_id,a.id)=($1,$2,$3) AND a.status=$7
 			AND ((a.status='waiting_input' AND activity.kind='question' AND activity.seq=a.last_seq-1)
 				OR (activity.kind='state' AND activity.payload->>'status'=a.status AND activity.seq=a.last_seq))
 			AND m.kind='human' AND m.status='active' AND u.status='active'
 			AND project_scope_is_active(a.tenant_id,a.project_id)
+			AND NOT ($6=ANY(COALESCE(pref.muted_kinds,'{}'::text[])))
+			AND ($6='` + notificationmodel.AgentQuestionKind + `' OR NOT (a.project_id=ANY(COALESCE(pref.muted_project_ids,'{}'::text[]))))
 			AND ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `
 			AND NOT EXISTS (SELECT FROM member_agent_notifications prior
 				WHERE (prior.tenant_id,prior.project_id,prior.run_id,prior.activity_seq)=($1,$2,$3,$4))

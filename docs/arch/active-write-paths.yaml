@@ -100,6 +100,10 @@ active_schema:
       owner: agent
     - name: member_agent_notifications
       owner: notification
+    - name: member_notification_preferences
+      owner: notification
+    - name: member_personal_notifications
+      owner: notification
     - name: background_job_leases
       owner: platform
     - name: job_delivery_scopes
@@ -344,6 +348,14 @@ active_schema:
       referenced_owner: agent
       referenced_columns: [tenant_id, project_id, run_id, seq]
       on_delete: no action
+      on_update: no action
+    - table: member_personal_notifications
+      owner: notification
+      columns: [tenant_id, notification_id, recipient_member_id, kind]
+      references: member_notifications
+      referenced_owner: notification
+      referenced_columns: [tenant_id, id, recipient_member_id, kind]
+      on_delete: cascade
       on_update: no action
     - table: background_job_leases
       owner: platform
