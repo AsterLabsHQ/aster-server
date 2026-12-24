@@ -247,6 +247,20 @@ func TestRecordFilterListAndRangeOperators(t *testing.T) {
 	}
 }
 
+func TestRecordFilterNodeLimit(t *testing.T) {
+	filter := RecordQueryFilter{All: make([]RecordQueryFilter, maxRecordFilterNodes-1)}
+	for i := range filter.All {
+		filter.All[i] = RecordQueryFilter{Property: "title", Operator: "is_set"}
+	}
+	if _, err := NormalizeRecordQueryFilter(&filter); err != nil {
+		t.Fatalf("a filter with %d nodes returned %v", maxRecordFilterNodes, err)
+	}
+	filter.All[0] = RecordQueryFilter{Any: []RecordQueryFilter{filter.All[1]}}
+	if _, err := NormalizeRecordQueryFilter(&filter); !errs.HasCode(err, "invalid_record_filter") {
+		t.Fatalf("a larger filter returned %v", err)
+	}
+}
+
 func TestCompileRecordFilterProperties(t *testing.T) {
 	fields := map[string]RecordFilterField{"span": {Kind: "date_range"}, "sum": {Kind: "date", Formula: true}}
 	filter, err := NormalizeRecordQueryFilter(&RecordQueryFilter{All: []RecordQueryFilter{
