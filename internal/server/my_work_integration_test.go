@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"encoding/base64"
 	"net/http"
 	"reflect"
 	"testing"
@@ -137,5 +138,8 @@ func TestMyWorkByDueDateOnPostgres(t *testing.T) {
 	first, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{Limit: 1})
 	must(t, err)
 	_, err = world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{ByDueDate: true, Cursor: first.NextCursor})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+	yearZero := base64.RawURLEncoding.EncodeToString([]byte(`["0000-01-01","` + first.Items[0].Project.ID + `","` + first.Items[0].Record.ID + `"]`))
+	_, err = world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{ByDueDate: true, Cursor: yearZero})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 }
