@@ -223,27 +223,19 @@ func (s *Service) UpdateProjectSettings(ctx context.Context, actor definitionbiz
 		if err != nil {
 			return definitionbiz.ProjectSettings{}, err
 		}
-		// Projects have no dedicated settings revision column; guard against concurrent renames by CAS on name.
+		// Projects have no settings revision. The expected name detects a concurrent change under the project lock.
 		if before.Name != input.ExpectedName {
 			return definitionbiz.ProjectSettings{}, conflict("stale_project_settings", "项目信息已更新，请刷新后重试")
 		}
 		if before.Name == input.Name {
 			return before, nil
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE projects
+		if _, err := tx.ExecContext(ctx, `UPDATE projects
 			SET name = $3,
 				search_metadata_changed_at = GREATEST(statement_timestamp(), search_metadata_changed_at, created_at)
-			WHERE (tenant_id, id, name) = ($1, $2, $4)`,
-			actor.TenantID(), projectID, input.Name, before.Name)
-		if err != nil {
+			WHERE (tenant_id, id) = ($1, $2)`,
+			actor.TenantID(), projectID, input.Name); err != nil {
 			return definitionbiz.ProjectSettings{}, err
-		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return definitionbiz.ProjectSettings{}, err
-		}
-		if affected != 1 {
-			return definitionbiz.ProjectSettings{}, conflict("stale_project_settings", "项目信息已更新，请刷新后重试")
 		}
 		searchWriter, err := s.requireSearchWriter()
 		if err != nil {
