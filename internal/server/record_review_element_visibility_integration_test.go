@@ -36,7 +36,10 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 	must(t, err)
 	subscriber := issueReviewSubscriber(t, repo.OpenPlatform, credential, nil)
 	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	assignee := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
+	must(t, err)
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, assignee.MemberID, "editor")
 	must(t, err)
 	config := projectfixture.ReviewElementDefinition()
 	config.ReviewElements = []configmodel.ProjectReviewElementDefinition{
@@ -122,13 +125,23 @@ func TestReviewElementEventsAndHistoryVisibilityOnPostgres(t *testing.T) {
 		t.Fatalf("viewer learned the private live child: %s", entry)
 	}
 	stageVisibility("project", true)
-	restricted := create("Restricted node review")
+	restricted, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "requirement", Title: "Restricted node review", RoleAssignments: map[string][]string{"pm": {assignee.MemberID}},
+	}, "")
+	must(t, err)
 	add(restricted)
 	if entry := projection(viewer, restricted.ID, added); string(entry) != "{}" {
 		t.Fatalf("viewer learned IDs from a restricted node: %s", entry)
 	}
+	if entry := projection(assignee, restricted.ID, added); !bytes.Contains(entry, []byte(`"deliverableId"`)) {
+		t.Fatalf("restricted node assignee could not read the restricted node history: %s", entry)
+	}
 	if entry := projection(admin, restricted.ID, added); !bytes.Contains(entry, []byte(`"deliverableId"`)) {
 		t.Fatalf("administrator could not read the restricted node history: %s", entry)
+	}
+	// Node lifecycle events stay visible because GET /node-flow exposes them to work item readers.
+	if entry := projection(viewer, restricted.ID, "work_item.node_activated"); string(entry) != `{"attempt":1,"nodeId":"review","workflowId":"requirement-review"}` {
+		t.Fatalf("viewer lost node_activated data visible in node-flow: %s", entry)
 	}
 	stageVisibility("project", false)
 	if results := feed(); len(results) != 2 || results[0].Resource.ID != source.ID || results[1].Resource.ID != source.ID {

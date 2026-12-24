@@ -3,6 +3,7 @@ package planning_test
 import (
 	"net/http"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
@@ -117,6 +118,16 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 		admin.TenantID, project.ID, second.ID, taskEdit.Revision).Scan(&auditCount, &outboxCount))
 	if auditCount != 1 || outboxCount != 2 {
 		t.Fatalf("expected one metadata-only audit and two private outbox events, found %d and %d", auditCount, outboxCount)
+	}
+	for _, reader := range []testworld.Actor{editor, admin} {
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader), project.ID, second.ID, workitemmodel.RecordPageQuery{})
+		must(t, err)
+		index := slices.IndexFunc(history.Items, func(entry workitemmodel.RecordHistoryEntry) bool {
+			return entry.Type == "work_item.plan_activity_dependencies_updated"
+		})
+		if index < 0 || string(history.Items[index].Data) != `{"removeCount":0,"setCount":1}` {
+			t.Fatalf("plan activity dependency history mismatch for %s: %+v", reader.MemberID, history.Items)
+		}
 	}
 	started := "in_progress"
 	progress, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, second.ID, workitemtx.UpdateRecordTxInput{Revision: taskEdit.Revision, Status: &started})

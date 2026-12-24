@@ -362,6 +362,16 @@ func exerciseNodeVoteRevocation(t *testing.T, db *sql.DB, world *projectfixture.
 	if revocationEvents != 1 {
 		t.Fatalf("expected one precise revocation event, got %d", revocationEvents)
 	}
+	for _, reader := range []testworld.Actor{owner, second, first} {
+		history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, reader), projectID, recordID, workitemmodel.RecordPageQuery{})
+		must(t, err)
+		index := slices.IndexFunc(history.Items, func(entry workitemmodel.RecordHistoryEntry) bool {
+			return entry.Type == "work_item.node_confirmations_revoked"
+		})
+		if index < 0 || string(history.Items[index].Data) != `{"attempts":[{"attempt":1,"nodeId":"verify"}]}` {
+			t.Fatalf("revocation history mismatch for %s: %+v", reader.MemberID, history.Items)
+		}
+	}
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), projectID, first.MemberID, "editor")
 	must(t, err)
 	vote.Revision = batchNodeActionFixtureRevision(t, world, first, projectID, recordID, "verify")

@@ -198,22 +198,32 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 		t.Fatalf("completion duplicated the private confirmation: %+v", finished.changes)
 	}
 	for _, reader := range []struct {
-		actor testworld.Actor
-		want  int
-	}{{admin, 4}, {zhou, 2}, {chen, 1}} {
+		actor       testworld.Actor
+		want        int
+		wantBlocked int
+	}{{admin, 4, 1}, {zhou, 2, 0}, {chen, 1, 0}, {lin, 1, 1}} {
 		history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader.actor), project.ID, item.ID, workitemmodel.RecordPageQuery{Limit: 100})
 		must(t, err)
 		visible := 0
+		blockedVisible := 0
 		var formPreserved bool
 		for _, entry := range history.Items {
-			if entry.Type == "work_item.node_confirmed" && reader.actor.MemberID != admin.MemberID && entry.Actor.ID != reader.actor.MemberID {
+			if entry.Type == "work_item.node_confirmed" {
 				var data map[string]any
 				must(t, json.Unmarshal(entry.Data, &data))
-				if _, leaked := data["conclusionId"]; leaked {
-					t.Fatalf("member %s received %s's conclusionId in node_confirmed history: %s", reader.actor.MemberID, entry.Actor.ID, entry.Data)
+				if data["conclusionBlocked"] == true {
+					blockedVisible++
 				}
-				if _, leaked := data["conclusionRevised"]; leaked {
-					t.Fatalf("member %s received %s's conclusionRevised in node_confirmed history: %s", reader.actor.MemberID, entry.Actor.ID, entry.Data)
+				if reader.actor.MemberID != admin.MemberID && entry.Actor.ID != reader.actor.MemberID {
+					if _, leaked := data["conclusionId"]; leaked {
+						t.Fatalf("member %s received %s's conclusionId in node_confirmed history: %s", reader.actor.MemberID, entry.Actor.ID, entry.Data)
+					}
+					if _, leaked := data["conclusionRevised"]; leaked {
+						t.Fatalf("member %s received %s's conclusionRevised in node_confirmed history: %s", reader.actor.MemberID, entry.Actor.ID, entry.Data)
+					}
+					if _, leaked := data["conclusionBlocked"]; leaked {
+						t.Fatalf("member %s received %s's conclusionBlocked in node_confirmed history: %s", reader.actor.MemberID, entry.Actor.ID, entry.Data)
+					}
 				}
 			}
 			for _, change := range entry.Changes {
@@ -228,8 +238,8 @@ func TestRecordNodeConclusionsOnPostgres(t *testing.T) {
 				}
 			}
 		}
-		if visible != reader.want || !formPreserved {
-			t.Fatalf("unexpected history for %s: review opinions=%d, form change=%t", reader.actor.MemberID, visible, formPreserved)
+		if visible != reader.want || blockedVisible != reader.wantBlocked || !formPreserved {
+			t.Fatalf("unexpected history for %s: review opinions=%d, blocked=%d, form change=%t", reader.actor.MemberID, visible, blockedVisible, formPreserved)
 		}
 	}
 	must(t, repo.Definition.RemoveProjectMember(ctx, definitionActorForTest(admin), project.ID, zhou.MemberID))
@@ -354,6 +364,9 @@ func TestRecordNodeConclusionResourceOverrideAndBatchOnPostgres(t *testing.T) {
 		})
 		if index < 0 || len(page.Items[index].Changes) != reader.changes {
 			t.Fatalf("unexpected override history for %s: %+v", reader.actor.MemberID, page.Items)
+		}
+		if wantData := `{"attempt":1,"nodeId":"review","workflowId":"review-flow"}`; string(page.Items[index].Data) != wantData {
+			t.Fatalf("override history data for %s = %s, want %s", reader.actor.MemberID, page.Items[index].Data, wantData)
 		}
 		if reader.changes == 1 {
 			change := page.Items[index].Changes[0]

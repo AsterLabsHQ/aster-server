@@ -125,8 +125,12 @@ func (s *Service) RecordHistory(ctx context.Context, actor workitembiz.Actor, pr
 				return err
 			}
 		}
+		readableComments, err := recordHistoryReadableComments(ctx, access, record.ID, page.Items)
+		if err != nil {
+			return err
+		}
 		for i := range page.Items {
-			if err := projectRecordHistoryEntry(ctx, access, record, readable, pinnedHiddenFields[page.Items[i].Revision()], &page.Items[i]); err != nil {
+			if err := projectRecordHistoryEntry(ctx, access, record, readable, pinnedHiddenFields[page.Items[i].Revision()], readableComments, &page.Items[i]); err != nil {
 				return err
 			}
 		}
@@ -309,17 +313,55 @@ func recordHistoryFlowHiddenFields(ctx context.Context, access recordAccess, rec
 	return hidden, nil
 }
 
-func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record workitembiz.Record, readable map[string]bool, pinnedHiddenFields map[string]bool, entry *workitembiz.RecordHistoryEntry) error {
+// Batch-check which mentioned comments remain readable so deleted comments do
+// not disclose mention recipients through history.
+func recordHistoryReadableComments(ctx context.Context, access recordAccess, recordID string, items []workitembiz.RecordHistoryEntry) (map[string]bool, error) {
+	if access.actor.IsApplication() {
+		return nil, nil
+	}
+	var commentIDs []string
+	seen := map[string]bool{}
+	for _, entry := range items {
+		if entry.Type != eventmodel.RecordCommentMentionedEvent || len(entry.Data) == 0 {
+			continue
+		}
+		var details struct {
+			CommentID string `json:"commentId"`
+		}
+		if json.Unmarshal(entry.Data, &details) != nil || !workitembiz.ValidRecordCommentID(details.CommentID) || seen[details.CommentID] {
+			continue
+		}
+		seen[details.CommentID] = true
+		commentIDs = append(commentIDs, details.CommentID)
+	}
+	if len(commentIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := access.tx.QueryContext(ctx, `SELECT id::text FROM record_comments
+		WHERE (tenant_id,project_id,record_id)=($1,$2,$3) AND id=ANY($4::uuid[]) AND deleted_at IS NULL`,
+		access.actor.TenantID(), access.projectID, recordID, commentIDs)
+	ids, err := scanRows(rows, err, func(row scanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	readable := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		readable[id] = true
+	}
+	return readable, nil
+}
+
+func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record workitembiz.Record, readable map[string]bool, pinnedHiddenFields map[string]bool, readableComments map[string]bool, entry *workitembiz.RecordHistoryEntry) error {
 	memberID := access.memberID()
 	redactPersonalOpinion := !access.admin && (memberID == "" || entry.Actor.ID != memberID)
 	if redactPersonalOpinion {
 		entry.Changes = slices.DeleteFunc(entry.Changes, func(change RecordHistoryChange) bool {
 			return change.Field == nodeReviewOpinionHistoryField || change.Field == nodeConfirmationOverrideReasonField
 		})
-	}
-	if entry.Type == eventmodel.RecordCommentMentionedEvent {
-		entry.Data = json.RawMessage("{}")
-		return nil
 	}
 	if eventmodel.IsRecordReviewElementEvent(entry.Type) {
 		return projectRecordReviewElementHistory(ctx, access, record, entry)
@@ -343,41 +385,47 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record 
 			}
 		})
 	}
-	return projectRecordHistoryData(ctx, access, readable, redactPersonalOpinion, entry)
+	return projectRecordHistoryData(ctx, access, readable, readableComments, redactPersonalOpinion, entry)
 }
 
 // History is a display projection. Audit details may acquire additional fields
 // independently of the history API, so only display fields can cross this boundary.
 var recordHistoryFields = map[string][]string{
-	"work_item.created":                         {"typeId", "ownerId", "workflowId", "businessLineId", "displayCode", "origin", "importId"},
-	"work_item.updated":                         {"titleChanged", "fieldIds"},
-	"work_item.status_changed":                  {"previousStatus", "status"},
-	"work_item.workflow_migrated":               {"previousWorkflowId", "workflowId", "previousStatus", "status", "previousProjectRevision", "projectRevision", "previousSpaceReleaseRevision", "spaceReleaseRevision", "previousDefinitionSource", "definitionTemplateRevision"},
-	"work_item.schedule_changed":                {"previousSchedule", "schedule"},
-	"work_item.assignees_changed":               {"previousAssigneeIds", "assigneeIds"},
-	"task.assignees_changed":                    {"previousAssigneeIds", "assigneeIds"},
-	eventmodel.RecordBusinessLineChangedEvent:   {"previousBusinessLineId", "businessLineId"},
-	eventmodel.RecordRolesChangedEvent:          {"roleIds"},
-	eventmodel.RecordRoleAppearanceChangedEvent: {"activatedRoleIds", "deactivatedRoleIds"},
-	"work_item.archived":                        {"archivedAt"},
-	"work_item.restored":                        {"previousArchivedAt"},
-	eventmodel.RecordDeletedEvent:               {"deletedAt"},
-	eventmodel.RecordRecoveredEvent:             {"previousDeletedAt"},
-	eventmodel.RecordPlanBaselineCreatedEvent:   {"baselineId"},
-	eventmodel.RecordPlanBaselineDeletedEvent:   {"baselineId"},
-	"work_item.linked":                          {"relationId", "sourceId", "targetId"},
-	"work_item.unlinked":                        {"relationId", "sourceId", "targetId"},
-	"work_item.comment_created":                 {"recordId", "commentId", "commentRevision"},
-	"work_item.comment_updated":                 {"recordId", "commentId", "commentRevision"},
-	"work_item.comment_deleted":                 {"recordId", "commentId", "commentRevision"},
-	"work_item.node_activated":                  {"nodeId", "attempt", "workflowId"},
-	"work_item.node_confirmed":                  {"nodeId", "attempt", "workflowId", "completed", "conclusionId", "conclusionRevised", "conclusionBlocked"},
-	"work_item.node_completed":                  {"nodeId", "attempt", "workflowId", "selectedSuccessorIds", "confirmationOverridden", "completionTrigger", "conclusionId", "conclusionOutcome", "conclusionSource"},
-	"work_item.node_returned":                   {"nodeId", "attempt", "workflowId", "targetNodeId", "targetAttempt", "delegated"},
-	eventmodel.RecordNodeAssigneesChangedEvent:  {"nodeId", "workflowId"},
+	"work_item.created":                               {"typeId", "ownerId", "workflowId", "businessLineId", "displayCode", "origin", "importId"},
+	"work_item.updated":                               {"titleChanged", "fieldIds"},
+	"work_item.status_changed":                        {"previousStatus", "status"},
+	"work_item.workflow_migrated":                     {"previousWorkflowId", "workflowId", "previousStatus", "status", "previousProjectRevision", "projectRevision", "previousSpaceReleaseRevision", "spaceReleaseRevision", "previousDefinitionSource", "definitionTemplateRevision"},
+	"work_item.schedule_changed":                      {"previousSchedule", "schedule"},
+	"work_item.assignees_changed":                     {"previousAssigneeIds", "assigneeIds"},
+	"task.assignees_changed":                          {"previousAssigneeIds", "assigneeIds"},
+	eventmodel.RecordBusinessLineChangedEvent:         {"previousBusinessLineId", "businessLineId"},
+	eventmodel.RecordRolesChangedEvent:                {"roleIds"},
+	eventmodel.RecordRoleAppearanceChangedEvent:       {"activatedRoleIds", "deactivatedRoleIds"},
+	"work_item.archived":                              {"archivedAt"},
+	"work_item.restored":                              {"previousArchivedAt"},
+	eventmodel.RecordDeletedEvent:                     {"deletedAt"},
+	eventmodel.RecordRecoveredEvent:                   {"previousDeletedAt"},
+	eventmodel.RecordPlanBaselineCreatedEvent:         {"baselineId"},
+	eventmodel.RecordPlanBaselineDeletedEvent:         {"baselineId"},
+	"work_item.linked":                                {"relationId", "sourceId", "targetId"},
+	"work_item.unlinked":                              {"relationId", "sourceId", "targetId"},
+	"work_item.comment_created":                       {"recordId", "commentId", "commentRevision"},
+	"work_item.comment_updated":                       {"recordId", "commentId", "commentRevision"},
+	"work_item.comment_deleted":                       {"recordId", "commentId", "commentRevision"},
+	eventmodel.RecordCommentMentionedEvent:            {"commentId", "commentRevision", "mentionMemberIds"},
+	"work_item.node_activated":                        {"nodeId", "attempt", "workflowId"},
+	"work_item.node_confirmed":                        {"nodeId", "attempt", "workflowId", "completed", "conclusionId", "conclusionRevised", "conclusionBlocked"},
+	"work_item.node_completed":                        {"nodeId", "attempt", "workflowId", "selectedSuccessorIds", "confirmationOverridden", "completionTrigger", "conclusionId", "conclusionOutcome", "conclusionSource"},
+	"work_item.node_returned":                         {"nodeId", "attempt", "workflowId", "targetNodeId", "targetAttempt", "delegated"},
+	eventmodel.RecordNodeAssigneesChangedEvent:        {"nodeId", "workflowId"},
+	workitemmodel.RecordNodeConfirmationOverrideEvent: {"nodeId", "attempt", "workflowId"},
+	"work_item.node_confirmations_revoked":            {"attempts"},
+	"work_item.plan_activity_dependencies_updated":    {"setCount", "removeCount"},
+	"work_item.task_dependencies_updated":             {"setCount", "removeCount"},
+	"work_item.cross_project_plan_dependency_updated": {"operation", "kind"},
 }
 
-func projectRecordHistoryData(ctx context.Context, access recordAccess, readable map[string]bool, redactPersonalOpinion bool, entry *workitembiz.RecordHistoryEntry) error {
+func projectRecordHistoryData(ctx context.Context, access recordAccess, readable map[string]bool, readableComments map[string]bool, redactPersonalOpinion bool, entry *workitembiz.RecordHistoryEntry) error {
 	fields := recordHistoryFields[entry.Type]
 	if len(fields) == 0 || len(entry.Data) == 0 {
 		entry.Data = json.RawMessage("{}")
@@ -402,6 +450,21 @@ func projectRecordHistoryData(ctx context.Context, access recordAccess, readable
 		if redactPersonalOpinion {
 			delete(data, "conclusionId")
 			delete(data, "conclusionRevised")
+			delete(data, "conclusionBlocked")
+		}
+	case "work_item.node_confirmations_revoked":
+		if err := projectRecordHistoryObjectSlice(data, "attempts", "nodeId", "attempt"); err != nil {
+			return err
+		}
+	case eventmodel.RecordCommentMentionedEvent:
+		var commentID string
+		if rawID := data["commentId"]; len(rawID) > 0 {
+			if err := json.Unmarshal(rawID, &commentID); err != nil {
+				return err
+			}
+		}
+		if commentID == "" || !readableComments[commentID] {
+			delete(data, "mentionMemberIds")
 		}
 	case "work_item.created", "work_item.updated":
 		if readable != nil {
@@ -458,6 +521,28 @@ func projectRecordHistoryObject(data map[string]json.RawMessage, field string, a
 		return err
 	}
 	data[field], err = json.Marshal(item)
+	return err
+}
+
+func projectRecordHistoryObjectSlice(data map[string]json.RawMessage, field string, allowed ...string) error {
+	raw, ok := data[field]
+	if !ok || string(raw) == "null" {
+		return nil
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return err
+	}
+	projected := make([]map[string]json.RawMessage, 0, len(items))
+	for _, item := range items {
+		fields, err := selectRecordHistoryFields(item, allowed)
+		if err != nil {
+			return err
+		}
+		projected = append(projected, fields)
+	}
+	var err error
+	data[field], err = json.Marshal(projected)
 	return err
 }
 

@@ -163,6 +163,16 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	if edges != 2 || audited != 3 || emitted != 3 || safeAudit != 1 {
 		t.Fatalf("edge preservation or internal audit mismatch: %d, %d, %d, %d", edges, audited, emitted, safeAudit)
 	}
+	for _, reader := range []testworld.Actor{editor, admin} {
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader), project.ID, target.ID, workitemmodel.RecordPageQuery{})
+		must(t, err)
+		index := slices.IndexFunc(history.Items, func(entry workitemmodel.RecordHistoryEntry) bool {
+			return entry.Type == "work_item.task_dependencies_updated"
+		})
+		if index < 0 || string(history.Items[index].Data) != `{"removeCount":1,"setCount":0}` {
+			t.Fatalf("task dependency history mismatch for %s: %+v", reader.MemberID, history.Items)
+		}
+	}
 
 	left := create("public-task", root.ID, "并发任务甲")
 	right := create("public-task", root.ID, "并发任务乙")
