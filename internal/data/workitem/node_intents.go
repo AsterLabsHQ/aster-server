@@ -32,6 +32,8 @@ const (
 	notificationNodeIntent         = "notification_node_action"
 	nodeIntentWorkerCandidateLimit = 16
 	maxNodeIntentFailures          = 10
+	nodeSubmissionFailedCode       = "node_submission_failed"
+	nodeSubmissionRetryPendingCode = "node_submission_retry_pending"
 )
 
 var errMissingNotificationIntentReader = errors.New("notification intent reader is required")
@@ -598,7 +600,11 @@ func (s *Service) applyClaimedNodeIntent(ctx context.Context, access recordAcces
 	var problem *errs.Error
 	if errors.As(runErr, &peerErr) && errors.As(peerErr.cause, &problem) && nodeIntentDomainError(problem) && !pendingNodeIntentCodes[problem.Code] {
 		// The offending peer finalizer failed validation; revoke that peer and keep the current valid intent pending.
-		if err := persistNodeIntentOutcome(ctx, tx, peerErr.peer, "revoked", problem.Code, false); err != nil {
+		reason := problem.Code
+		if reason == "" {
+			reason = nodeSubmissionFailedCode
+		}
+		if err := persistNodeIntentOutcome(ctx, tx, peerErr.peer, "revoked", reason, false); err != nil {
 			return "", "", err
 		}
 		if peerErr.peer.durableConsent {
@@ -611,6 +617,9 @@ func (s *Service) applyClaimedNodeIntent(ctx context.Context, access recordAcces
 	if errors.As(runErr, &problem) && nodeIntentDomainError(problem) {
 		if pendingNodeIntentCodes[problem.Code] {
 			return "pending", problem.Code, nil
+		}
+		if problem.Code == "" {
+			return "revoked", nodeSubmissionFailedCode, nil
 		}
 		return "revoked", problem.Code, nil
 	}
@@ -922,4 +931,157 @@ func persistNodeIntentOutcome(ctx context.Context, tx *sql.Tx, job nodeIntentJob
 
 func clearNodeIntentPayload(ctx context.Context, tx *sql.Tx, claim nodeIntentClaim) error {
 	return recordNodeIntentWriter{}.ClearNodeIntentPayloadTx(ctx, tx, claim.tenantID, claim.projectID, claim.id)
+}
+
+type nodeSubmissionDiagnostic struct {
+	code    string
+	message string
+}
+
+// Explicit allowlist of public submission codes so internal errors never cross the API boundary.
+var nodeSubmissionDiagnostics = map[string]nodeSubmissionDiagnostic{
+	"intent_expired":                                   {code: "intent_expired", message: "节点提交已过期，请刷新后重新提交"},
+	"intent_authority_changed":                         {code: "node_intent_authority_changed", message: "节点提交授权已变化，请刷新后重新提交"},
+	"node_intent_authority_changed":                    {code: "node_intent_authority_changed", message: "节点提交授权已变化，请刷新后重新提交"},
+	"intent_technical_failure_limit":                   {code: nodeSubmissionFailedCode, message: "节点操作未能完成，请刷新后重试"},
+	"withdrawn":                                        {code: "node_intent_withdrawn", message: "节点提交已撤回"},
+	"superseded":                                       {code: "node_intent_superseded", message: "节点提交已被新的提交覆盖"},
+	"role_removed":                                     {code: "node_role_required", message: "当前节点角色权限已变更，请刷新后重新提交"},
+	"node_assignee_removed":                            {code: "node_assignee_required", message: "当前节点负责人已变更，请刷新后重新提交"},
+	"node_returned":                                    {code: "node_returned", message: "节点已被退回，原提交已失效"},
+	"workflow_migrated":                                {code: "workflow_migrated", message: "工作项流程已升级，原提交已失效"},
+	"task_predecessors_incomplete":                     {code: "task_predecessors_incomplete", message: "前置任务完成后才能开始此任务"},
+	"task_predecessors_incomplete_for_finish":          {code: "task_predecessors_incomplete_for_finish", message: "前置任务完成后才能完成此任务"},
+	"plan_activity_predecessors_incomplete_for_start":  {code: "plan_activity_predecessors_incomplete_for_start", message: "前置活动完成后才能开始此任务"},
+	"plan_activity_predecessors_incomplete_for_finish": {code: "plan_activity_predecessors_incomplete_for_finish", message: "前置活动完成后才能结束此活动"},
+	"cross_space_flow_prerequisite_unmet":              {code: "cross_space_flow_prerequisite_unmet", message: "跨空间流程前置条件尚未满足"},
+	"plan_deliverable_incomplete":                      {code: "plan_deliverable_incomplete", message: "请先完成要求的交付物"},
+	"plan_deliverable_conclusion_unmet":                {code: "plan_deliverable_conclusion_unmet", message: "要求的交付物尚未给出符合要求的结论"},
+	"review_issues_open":                               {code: "review_issues_open", message: "请先关闭节点中尚未处理完的评审问题"},
+	"node_work_time_required":                          {code: "node_work_time_required", message: "完成此节点前须先登记本轮实际工时"},
+	"transition_required_field":                        {code: "transition_required_field", message: "请填写流转表单的必填字段"},
+	"node_intent_waiting_for_conclusion":               {code: "node_intent_waiting_for_conclusion", message: "节点结论尚未满足"},
+	"node_intent_waiting_for_countersignatures":        {code: "node_intent_waiting_for_countersignatures", message: "节点会签尚未满足"},
+	"node_values_requires_completion":                  {code: "node_values_requires_completion", message: "只可在完成节点的最后一次确认中提交表单"},
+	"node_role_unassigned":                             {code: "node_role_unassigned", message: "会签节点的每个负责人角色须至少分配一名具有项目写权限的成员"},
+	"node_assignee_unassigned":                         {code: "node_assignee_unassigned", message: "请先为会签节点分配至少一名有效负责人"},
+	"node_intent_competing_finalizers":                 {code: "node_intent_competing_finalizers", message: "节点有多个完成表单提交"},
+	"node_overall_conclusion_required":                 {code: "node_overall_conclusion_required", message: "请选择本节点的整体结论"},
+	"record_not_found":                                 {code: "record_not_found", message: "工作项不存在或无法访问"},
+	"project_not_found":                                {code: "project_not_found", message: "项目不存在或无法访问"},
+	"project_read_only":                                {code: "project_read_only", message: "当前成员没有项目写权限"},
+	"project_admin_required":                           {code: "project_admin_required", message: "需要项目管理员权限"},
+	"node_not_found":                                   {code: "node_not_found", message: "节点不存在"},
+	"node_not_active":                                  {code: "node_not_active", message: "只有进行中的节点可执行此操作"},
+	"node_attempt_conflict":                            {code: "node_attempt_conflict", message: "节点已进入别的处理轮次，请刷新后重试"},
+	"stale_revision":                                   {code: "stale_revision", message: "流程节点已更新，请刷新后重试"},
+	"node_intent_profile_requires_project_admin":       {code: "node_intent_profile_requires_project_admin", message: "此工作项类型需要项目直属管理员提交节点操作"},
+	"node_role_required":                               {code: "node_role_required", message: "当前成员没有此节点的操作权限"},
+	"node_action_forbidden":                            {code: "node_action_forbidden", message: "当前成员无权执行此节点操作"},
+	"transition_forbidden":                             {code: "transition_forbidden", message: "当前成员无权执行此节点操作"},
+	"business_line_node_return_forbidden":              {code: "business_line_node_return_forbidden", message: "此退回影响限制节点，须具有业务线超级管理员权限"},
+	"field_write_forbidden":                            {code: "field_write_forbidden", message: "没有修改部分字段的权限"},
+	"invalid_member_reference":                         {code: "invalid_member_reference", message: "人员字段新引用的人员必须是当前项目的有效成员"},
+	"invalid_attachment":                               {code: "invalid_attachment", message: "附件无效或已过期，请重新上传"},
+	"invalid_fields":                                   {code: "invalid_fields", message: "提交的字段值无效"},
+	"unknown_transition_field":                         {code: "unknown_transition_field", message: "请选择该流转表单中的字段"},
+	"unexpected_transition_values":                     {code: "unexpected_transition_values", message: "当前流转未配置表单"},
+	"invalid_node_conclusion":                          {code: "invalid_node_conclusion", message: "节点完成结论无效"},
+	"node_conclusion_required":                         {code: "node_conclusion_required", message: "请选择本节点的个人完成结论"},
+	"invalid_node_conclusion_comment":                  {code: "invalid_node_conclusion_comment", message: "完成意见无效"},
+	"node_conclusion_comment_required":                 {code: "node_conclusion_comment_required", message: "请填写完成意见"},
+	"invalid_node_overall_conclusion":                  {code: "invalid_node_overall_conclusion", message: "节点整体结论无效"},
+	"invalid_node_return":                              {code: "invalid_node_return", message: "退回目标或原因无效"},
+	"invalid_node_confirmation_override":               {code: "invalid_node_confirmation_override", message: "代为完成节点的原因无效"},
+	"node_automatic_completion_required":               {code: "node_automatic_completion_required", message: "自动完成节点由系统处理，不可手动操作"},
+	"record_archived":                                  {code: "record_archived", message: "工作项已归档，无法执行此操作"},
+	"work_item_type_disabled":                          {code: "work_item_type_disabled", message: "工作项类型已停用，无法执行此操作"},
+}
+
+func publicNodeSubmissionOutcome(rawState, diagnosticCode string) (state, code, message string) {
+	switch rawState {
+	case "applied":
+		return "applied", "", ""
+	case "pending":
+		if diagnosticCode == "" {
+			return "pending", "", ""
+		}
+		if entry, ok := nodeSubmissionDiagnostics[diagnosticCode]; ok {
+			return "pending", entry.code, entry.message
+		}
+		return "pending", nodeSubmissionRetryPendingCode, "节点操作暂时未能执行，系统将自动重试"
+	default:
+		if entry, ok := nodeSubmissionDiagnostics[diagnosticCode]; ok {
+			return "rejected", entry.code, entry.message
+		}
+		return "rejected", nodeSubmissionFailedCode, "节点操作未能完成，请刷新后重试"
+	}
+}
+
+type nodeSubmissionRow struct {
+	nodeID      string
+	receiptID   string
+	action      string
+	rawState    string
+	diagnostic  string
+	submittedAt time.Time
+}
+
+// projectRecordNodeLatestSubmissions attaches only the caller's latest submission
+// for each node's current attempt, without leaking peer submissions or internal errors.
+func projectRecordNodeLatestSubmissions(ctx context.Context, access recordAccess, recordID string, result *workitembiz.RecordNodeFlow) error {
+	if access.actor.IsApplication() || access.actor.MemberID() == "" || len(result.Nodes) == 0 {
+		return nil
+	}
+	nodeIDs := make([]string, 0, len(result.Nodes))
+	attempts := make([]int, 0, len(result.Nodes))
+	positions := make(map[string]int, len(result.Nodes))
+	for i := range result.Nodes {
+		node := &result.Nodes[i]
+		if node.Attempt < 1 {
+			continue
+		}
+		nodeIDs = append(nodeIDs, node.NodeID)
+		attempts = append(attempts, node.Attempt)
+		positions[node.NodeID] = i
+	}
+	if len(nodeIDs) == 0 {
+		return nil
+	}
+	rows, err := access.tx.QueryContext(ctx, `SELECT DISTINCT ON (item.node_id)
+			item.node_id, intent.id::text, item.input->>'action', intent.state,
+			COALESCE(intent.diagnostic_code, ''), intent.accepted_at
+		FROM record_node_intent_items item
+		JOIN record_node_intents intent
+			ON (intent.tenant_id, intent.project_id, intent.id) = (item.tenant_id, item.project_id, item.intent_id)
+		JOIN unnest($4::text[], $5::integer[]) AS current_node(node_id, attempt)
+			ON (item.node_id, item.attempt) = (current_node.node_id, current_node.attempt)
+		WHERE (item.tenant_id, item.project_id, item.record_id) = ($1, $2, $3)
+			AND intent.actor_member_id = $6
+		ORDER BY item.node_id, intent.accepted_at DESC, intent.id DESC`,
+		access.actor.TenantID(), access.projectID, recordID, nodeIDs, attempts, access.actor.MemberID())
+	items, err := scanRows(rows, err, func(row scanner) (nodeSubmissionRow, error) {
+		var entry nodeSubmissionRow
+		err := row.Scan(&entry.nodeID, &entry.receiptID, &entry.action, &entry.rawState, &entry.diagnostic, &entry.submittedAt)
+		return entry, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		index, ok := positions[item.nodeID]
+		if !ok {
+			continue
+		}
+		state, code, message := publicNodeSubmissionOutcome(item.rawState, item.diagnostic)
+		result.Nodes[index].Submission = &configmodel.RecordNodeSubmission{
+			ReceiptID:   item.receiptID,
+			Action:      item.action,
+			State:       state,
+			Code:        code,
+			Message:     message,
+			SubmittedAt: item.submittedAt.UTC(),
+		}
+	}
+	return nil
 }

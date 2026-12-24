@@ -14,6 +14,9 @@ type RecordNodeRevision = configmodel.RecordNodeRevision
 // RecordNodeFlow is the node-flow projection returned by node runtime commands.
 type RecordNodeFlow = configmodel.RecordNodeFlow
 
+// RecordNodeSubmission summarizes the caller's latest submitted action for one node attempt.
+type RecordNodeSubmission = configmodel.RecordNodeSubmission
+
 // RecordWorkflowMigrationOutcome reports how one record was migrated.
 type RecordWorkflowMigrationOutcome = configmodel.RecordWorkflowMigrationOutcome
 

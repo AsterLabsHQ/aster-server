@@ -187,6 +187,25 @@ func scanRecordFollower(row scanner) (workitembiz.RecordFollower, error) {
 	return follower, err
 }
 
+// loadRecordFollowSummary computes the caller's follow state and visible follower
+// count using the exact same active-member and row-visibility rules as RecordFollowers.
+func loadRecordFollowSummary(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, memberID string) (bool, int64, error) {
+	var followed bool
+	var count int64
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(bool_or(follower.member_id = $4), false), count(*)
+		FROM record_followers follower
+		JOIN records r ON (r.tenant_id,r.project_id,r.id)=(follower.tenant_id,follower.project_id,follower.record_id)
+		JOIN project_members membership ON (membership.tenant_id,membership.project_id,membership.member_id)=
+			(follower.tenant_id,follower.project_id,follower.member_id)
+		JOIN tenant_members m ON (m.tenant_id,m.id)=(follower.tenant_id,follower.member_id)
+		LEFT JOIN users u ON u.id=m.user_id
+		WHERE (follower.tenant_id,follower.project_id,follower.record_id)=($1,$2,$3)
+			AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status='active')
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("follower.member_id"), authzsql.Ref("membership.role='admin'"), authzsql.NotDeleted),
+		tenantID, projectID, recordID, memberID).Scan(&followed, &count)
+	return followed, count, err
+}
+
 func recordFollowerPosition(cursor string) (string, error) {
 	if cursor == "" {
 		return "", nil

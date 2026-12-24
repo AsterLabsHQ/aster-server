@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
@@ -90,6 +91,14 @@ func (s *Service) RecordDetailForm(ctx context.Context, actor workitembiz.Actor,
 		form.RecordRevision, err = access.workItemRevision(ctx, record.ID, recordReadLifecycle(actor.IsApplication()))
 		if err != nil {
 			return err
+		}
+		// Only human members can follow work items; omit both fields for applications.
+		if actor.Kind() == authz.Member {
+			followed, followerCount, err := loadRecordFollowSummary(ctx, tx, actor.TenantID(), projectID, record.ID, actor.MemberID())
+			if err != nil {
+				return err
+			}
+			form.Followed, form.FollowerCount = &followed, &followerCount
 		}
 		if canEdit {
 			if !actor.IsApplication() {

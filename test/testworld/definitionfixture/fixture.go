@@ -22,6 +22,8 @@ type (
 	Option                              = definition.Option
 	Service                             = definition.Service
 	Project                             = definitionbiz.Project
+	ProjectSettings                     = definitionbiz.ProjectSettings
+	UpdateProjectSettingsInput          = definitionbiz.UpdateProjectSettingsInput
 	ProjectBusinessLineAccess           = definition.ProjectBusinessLineAccess
 	ProjectEventAppender                = definition.ProjectEventAppender
 	ProjectMemberWorkItemCleanup        = definition.ProjectMemberWorkItemCleanup

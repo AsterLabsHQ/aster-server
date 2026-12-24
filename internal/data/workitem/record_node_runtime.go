@@ -78,7 +78,10 @@ func (s *Service) RecordNodeSubmissionFlow(ctx context.Context, actor workitembi
 			return err
 		}
 		result, err = s.projectNodeFlowForAccess(ctx, access, record, flow, state)
-		return err
+		if err != nil {
+			return err
+		}
+		return projectRecordNodeLatestSubmissions(ctx, access, record.ID, &result)
 	})
 	if err != nil {
 		return workitembiz.RecordNodeFlow{}, err
@@ -535,7 +538,10 @@ func (s *Service) SetRecordNodeAssignees(ctx context.Context, actor workitembiz.
 				}
 			}
 			result, err = s.projectNodeFlowForAccess(ctx, access, record, flow, state)
-			return err
+			if err != nil {
+				return err
+			}
+			return projectRecordNodeLatestSubmissions(ctx, access, record.ID, &result)
 		}
 		if !editableRecordNodeAssignees(node, record, flow, phase, managesRestricted) {
 			return forbidden("node_assignees_edit_forbidden", "当前节点不可单独设置负责人")
@@ -568,7 +574,10 @@ func (s *Service) SetRecordNodeAssignees(ctx context.Context, actor workitembiz.
 			}
 		}
 		result, err = s.projectNodeFlowForAccess(ctx, access, record, flow, state)
-		return err
+		if err != nil {
+			return err
+		}
+		return projectRecordNodeLatestSubmissions(ctx, access, record.ID, &result)
 	})
 	return result, err
 }

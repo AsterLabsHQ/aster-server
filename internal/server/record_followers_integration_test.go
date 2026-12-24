@@ -1,7 +1,9 @@
 package server_test
 
 import (
+	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
@@ -118,6 +120,36 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 	if len(list.Items) != 1 || list.Items[0].MemberID != viewer.MemberID || list.NextCursor != "" {
 		t.Fatalf("incorrect next follower page: %+v", list)
 	}
+	assertDetailFollow := func(label string, actor testworld.Actor, projectID, recordID string, wantFollowed bool, wantCount int64) {
+		t.Helper()
+		form, err := workitems.RecordDetailForm(ctx, workItemActorForAPITest(t, actor), projectID, recordID)
+		must(t, err)
+		if form.Followed == nil || form.FollowerCount == nil || *form.Followed != wantFollowed || *form.FollowerCount != wantCount {
+			t.Fatalf("%s detail form follow state = (%v, %v), want (%v, %d)", label, form.Followed, form.FollowerCount, wantFollowed, wantCount)
+		}
+	}
+	assertDetailFollow("follower", viewer, project.ID, item.ID, true, 2)
+	assertDetailFollow("non-follower", admin, project.ID, item.ID, false, 2)
+	assertDetailFollow("archived follower", viewer, otherProject.ID, archived.ID, true, 1)
+
+	createForm, err := workitems.CreateRecordForm(ctx, workItemActorForAPITest(t, admin), project.ID, "delivery")
+	must(t, err)
+	if createForm.Followed != nil || createForm.FollowerCount != nil {
+		t.Fatalf("create form unexpectedly exposed follow summary: %v %v", createForm.Followed, createForm.FollowerCount)
+	}
+
+	appCred := installViewFixtureApp(t, world, admin, project, "关注详情读取应用", "viewer", []string{"work_items:read"})
+	appActor := issueViewFixtureApp(t, world, appCred, []string{"work_items:read"})
+	appForm, err := workitems.RecordDetailForm(ctx, workItemActorForAPITest(t, appActor), project.ID, item.ID)
+	must(t, err)
+	if appForm.Followed != nil || appForm.FollowerCount != nil {
+		t.Fatalf("application detail form exposed follow summary: %v %v", appForm.Followed, appForm.FollowerCount)
+	}
+	appRaw, err := json.Marshal(appForm)
+	must(t, err)
+	if strings.Contains(string(appRaw), `"followed"`) || strings.Contains(string(appRaw), `"followerCount"`) {
+		t.Fatalf("application detail form JSON did not omit follow fields: %s", appRaw)
+	}
 	_, err = workitems.RecordFollowers(ctx, workItemActorForAPITest(t, viewer), project.ID, item.ID, workitemfixture.RecordPageQuery{Cursor: "**bad**"})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 
@@ -176,6 +208,8 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 	if len(list.Items) != 1 || list.Items[0].MemberID != editor.MemberID {
 		t.Fatalf("dormant follower appeared in the live roster: %+v", list)
 	}
+	assertDetailFollow("non-follower after visibility shrink", admin, project.ID, item.ID, false, 1)
+	assertDetailFollow("follower after visibility shrink", editor, project.ID, item.ID, true, 1)
 	hidden, err := workitems.FollowedRecords(ctx, workItemActorForAPITest(t, viewer), workitemfixture.FollowedRecordQuery{ProjectID: project.ID})
 	must(t, err)
 	if len(hidden.Items) != 0 {

@@ -1,9 +1,11 @@
 package definition_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,6 +142,135 @@ func TestSpaceSettingsOnPostgres(t *testing.T) {
 		admin.TenantID, space.ID).Scan(&audits, &outbox))
 	if audits != 1 || outbox != 1 {
 		t.Fatalf("space settings emitted events for failed or unchanged writes: audit=%d outbox=%d", audits, outbox)
+	}
+}
+
+func TestProjectSettingsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	repo := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "project-settings-update"}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "lin"}
+	spaceAdmin := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "space-admin-rename"}
+	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "项目设置空间")
+	must(t, err)
+	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForTest(admin), space.ID, spaceAdmin.MemberID, "admin")
+	must(t, err)
+	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
+		Name: "初始项目", SpaceID: space.ID,
+	})
+	must(t, err)
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
+	must(t, err)
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
+	must(t, err)
+
+	start := definitionfixture.ProjectSettings{ProjectID: project.ID, Name: "初始项目"}
+	for _, reader := range []testworld.Actor{admin, editor, viewer, spaceAdmin} {
+		got, err := repo.Definition.ProjectSettings(ctx, definitionActorForTest(reader), project.ID)
+		must(t, err)
+		if got != start {
+			t.Fatalf("member %s read unexpected project settings: %+v", reader.MemberID, got)
+		}
+	}
+	foreign := testworld.Actor{TenantID: "another-tenant", MemberID: admin.MemberID}
+	_, err = repo.Definition.ProjectSettings(ctx, definitionActorForTest(foreign), project.ID)
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	app := installConfigurationTestApp(t, repo, admin, "项目设置权限应用")
+	_, err = repo.Definition.ProjectSettings(ctx, definitionActorForTest(app), project.ID)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	delegated, err := authz.NewDelegatedSubject(testSubject(app), testSubject(admin))
+	must(t, err)
+	_, err = repo.Definition.ProjectSettings(ctx, configmodel.Actor{Subject: delegated}, project.ID)
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
+
+	for _, bad := range []definitionfixture.UpdateProjectSettingsInput{
+		{Name: "", ExpectedName: "初始项目"},
+		{Name: "   ", ExpectedName: "初始项目"},
+		{Name: "bad\x00name", ExpectedName: "初始项目"},
+		{Name: strings.Repeat("项", 121), ExpectedName: "初始项目"},
+		{Name: "新项目名", ExpectedName: ""},
+		{Name: "新项目名", ExpectedName: "   "},
+	} {
+		_, err = repo.Definition.UpdateProjectSettings(ctx, definitionActorForTest(admin), project.ID, bad)
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_project")
+	}
+
+	change := definitionfixture.UpdateProjectSettingsInput{Name: "  研发交付项目  ", ExpectedName: "初始项目"}
+	for _, denied := range []testworld.Actor{editor, viewer} {
+		_, err = repo.Definition.UpdateProjectSettings(ctx, definitionActorForTest(denied), project.ID, change)
+		requireDomainError(t, err, http.StatusForbidden, "project_admin_required")
+	}
+	_, err = repo.Definition.UpdateProjectSettings(ctx, definitionActorForTest(app), project.ID, change)
+	requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+	_, err = repo.Definition.UpdateProjectSettings(ctx, configmodel.Actor{Subject: delegated}, project.ID, change)
+	requireDomainError(t, err, http.StatusUnauthorized, "invalid_token")
+
+	saved, err := repo.Definition.UpdateProjectSettings(ctx, definitionActorForTest(admin), project.ID, change)
+	must(t, err)
+	if saved != (definitionfixture.ProjectSettings{ProjectID: project.ID, Name: "研发交付项目"}) {
+		t.Fatalf("unexpected updated project settings: %+v", saved)
+	}
+	_, err = repo.Definition.UpdateProjectSettings(ctx, definitionActorForTest(admin), project.ID, change)
+	requireDomainError(t, err, http.StatusConflict, "stale_project_settings")
+	noop, err := repo.Definition.UpdateProjectSettings(ctx, definitionActorForTest(admin), project.ID, definitionfixture.UpdateProjectSettingsInput{
+		Name: "  研发交付项目  ", ExpectedName: "研发交付项目",
+	})
+	must(t, err)
+	if noop != saved {
+		t.Fatalf("unchanged rename returned unexpected settings: %+v", noop)
+	}
+	bySpaceAdmin, err := repo.Definition.UpdateProjectSettings(ctx, definitionActorForTest(spaceAdmin), project.ID, definitionfixture.UpdateProjectSettingsInput{
+		Name: "空间改名项目", ExpectedName: saved.Name,
+	})
+	must(t, err)
+	if bySpaceAdmin != (definitionfixture.ProjectSettings{ProjectID: project.ID, Name: "空间改名项目"}) {
+		t.Fatalf("space admin rename returned unexpected settings: %+v", bySpaceAdmin)
+	}
+
+	listed, err := repo.Definition.Projects(ctx, definitionActorForTest(viewer))
+	must(t, err)
+	if !slices.ContainsFunc(listed, func(item definitionmodel.Project) bool {
+		return item.ID == project.ID && item.Name == bySpaceAdmin.Name
+	}) {
+		t.Fatalf("project list did not reflect renamed project: %+v", listed)
+	}
+	var indexedTitle string
+	must(t, db.QueryRowContext(ctx, `SELECT content FROM search_documents
+		WHERE (tenant_id, project_id, object_kind, object_id, fragment_kind) = ($1, $2, 'project', $2, 'title')`,
+		admin.TenantID, project.ID).Scan(&indexedTitle))
+	if indexedTitle != "空间改名项目" {
+		t.Fatalf("search catalog document kept stale project name: %q", indexedTitle)
+	}
+	var searchChangedAt sql.NullTime
+	must(t, db.QueryRowContext(ctx, `SELECT search_metadata_changed_at FROM projects WHERE (tenant_id, id) = ($1, $2)`,
+		admin.TenantID, project.ID).Scan(&searchChangedAt))
+	if !searchChangedAt.Valid {
+		t.Fatal("rename did not stamp projects.search_metadata_changed_at")
+	}
+
+	var audits, outbox int
+	must(t, db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM audit_events WHERE (tenant_id, project_id, event_type, resource_type, resource_id) = ($1, $2, 'project.settings_updated', 'project_settings', $2)),
+		(SELECT count(*) FROM event_outbox WHERE (tenant_id, project_id, event_type) = ($1, $2, 'project.settings_updated'))`,
+		admin.TenantID, project.ID).Scan(&audits, &outbox))
+	if audits != 2 || outbox != 2 {
+		t.Fatalf("project settings emitted unexpected event counts: audit=%d outbox=%d", audits, outbox)
+	}
+	var actorID, requestID string
+	var detailsJSON []byte
+	must(t, db.QueryRowContext(ctx, `SELECT actor_member_id, request_id, details FROM audit_events
+		WHERE (tenant_id, project_id, event_type) = ($1, $2, 'project.settings_updated')
+		ORDER BY occurred_at ASC, id ASC LIMIT 1`, admin.TenantID, project.ID).Scan(&actorID, &requestID, &detailsJSON))
+	var details struct {
+		Before, After definitionfixture.ProjectSettings
+		ChangedFields []string
+	}
+	must(t, json.Unmarshal(detailsJSON, &details))
+	if actorID != admin.MemberID || requestID != admin.RequestID || details.Before != start || details.After != saved ||
+		!slices.Equal(details.ChangedFields, []string{"name"}) {
+		t.Fatalf("unexpected project settings audit payload: actor=%s req=%s details=%s", actorID, requestID, detailsJSON)
 	}
 }
 

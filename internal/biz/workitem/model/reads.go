@@ -177,6 +177,8 @@ type RecordForm struct {
 	Context                         string                                      `json:"context"`
 	ConfigRevision                  int64                                       `json:"configRevision"`
 	RecordRevision                  WorkItemRevision                            `json:"recordRevision,omitempty"`
+	Followed                        *bool                                       `json:"followed,omitempty"`
+	FollowerCount                   *int64                                      `json:"followerCount,omitempty"`
 	SchedulePlanRootID              string                                      `json:"schedulePlanRootId,omitempty"`
 	Fields                          []RecordFormField                           `json:"fields"`
 	DetailLayout                    *RecordDetailLayout                         `json:"detailLayout,omitempty"`

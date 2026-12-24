@@ -147,7 +147,8 @@ func revokeMemberPendingCosignIntentsTx(ctx context.Context, tx *sql.Tx, tenantI
 			))
 		RETURNING intent.id, intent.actor_member_id
 	), cleared AS (
-		DELETE FROM record_node_intent_items
+		UPDATE record_node_intent_items
+		SET input = jsonb_build_object('action', input->>'action', 'attempt', attempt)
 		WHERE (tenant_id, project_id) = ($1, $2) AND intent_id IN (SELECT id FROM revoked)
 	)
 	SELECT DISTINCT actor_member_id FROM revoked ORDER BY actor_member_id`,
@@ -181,7 +182,8 @@ func (recordNodeIntentWriter) SupersedeSingleNodeConsentTx(ctx context.Context, 
             AND intent.state='pending' AND prior.input->>'action'='confirm'
         RETURNING intent.id
     )
-    DELETE FROM record_node_intent_items
+    UPDATE record_node_intent_items
+    SET input = jsonb_build_object('action', input->>'action', 'attempt', attempt)
     WHERE (tenant_id,project_id)=($1,$2) AND intent_id IN (SELECT id FROM superseded)`,
 		input.TenantID, input.ProjectID, input.RecordID, input.NodeID, input.Attempt, input.ActorMemberID, input.IntentID)
 	return err
@@ -197,8 +199,11 @@ func (recordNodeIntentWriter) WithdrawNodeIntentTx(ctx context.Context, tx *sql.
 	return result.RowsAffected()
 }
 
+// ClearNodeIntentPayloadTx strips form values, comments, and reasons after an intent
+// leaves pending while retaining the (record, node, attempt, action) link for outcome reads.
 func (recordNodeIntentWriter) ClearNodeIntentPayloadTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, intentID string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM record_node_intent_items
+	_, err := tx.ExecContext(ctx, `UPDATE record_node_intent_items
+        SET input = jsonb_build_object('action', input->>'action', 'attempt', attempt)
         WHERE (tenant_id,project_id,intent_id)=($1,$2,$3)`, tenantID, projectID, intentID)
 	return err
 }

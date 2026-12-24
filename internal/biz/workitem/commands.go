@@ -36,6 +36,7 @@ type (
 	RecordBatchNodeActionInput     = workitemmodel.RecordBatchNodeActionInput
 	RecordNodeIntentReceipt        = workitemmodel.RecordNodeIntentReceipt
 	RecordNodeFlow                 = workitemmodel.RecordNodeFlow
+	RecordNodeSubmission           = workitemmodel.RecordNodeSubmission
 	SetRecordNodeAssigneesInput    = workitemmodel.SetRecordNodeAssigneesInput
 	RecordWorkflowMigrationInput   = workitemmodel.RecordWorkflowMigrationInput
 	RecordWorkflowMigrationPreview = workitemmodel.RecordWorkflowMigrationPreview

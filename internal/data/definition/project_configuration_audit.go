@@ -126,7 +126,7 @@ const projectConfigurationAuditAllowlist = `project_configuration_audit_allows(e
 // resource without exposing the template ID to other project members.
 const projectConfigurationAuditTemplateCapture = `event.event_type = 'project.template_created'`
 
-const projectConfigurationAuditProjectResource = `event.resource_type IN ('project','project_lifecycle','project_config','project_definition_draft',
+const projectConfigurationAuditProjectResource = `event.resource_type IN ('project','project_settings','project_lifecycle','project_config','project_definition_draft',
 	'project_role_default_bindings','project_cross_space_field_bindings')`
 
 const projectConfigurationAuditColumns = `event.id,event.event_type,event.occurred_at,
