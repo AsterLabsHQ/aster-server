@@ -16513,6 +16513,141 @@ paths:
                 $ref: '#/components/schemas/RecordChangePage'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/record-exports:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: createRecordExport
+      tags:
+      - Records
+      summary: Export work items to a file in the background
+      description: 'Takes the same body as the direct export and answers at once with a queued export. The file is written
+        later from one read snapshot of the project, with the member''s permissions at that moment: work item visibility,
+        export grants and field read permissions apply. Up to 50000 work items and 50 MiB; a larger result ends the export
+        as failed with record_export_limit. The number of work items that a formula filter can read stays the same as
+        in a query. A member can have up to 3 exports of a project that are queued or running; one more returns 409 record_export_busy.
+        An export and its file are deleted after 24 hours. The service must have file storage, else 503 file_storage_unavailable.
+        Members only: applications use the direct export. When using a member session cookie, send its CSRF header.'
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordExportInput'
+      responses:
+        '202':
+          description: The queued export.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordExport'
+        default:
+          $ref: '#/components/responses/Error'
+    get:
+      operationId: listRecordExports
+      tags:
+      - Records
+      summary: List the current member's exports of a project
+      description: The latest 20 exports that have not expired, newest first. Exports of other members are never listed.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The member's exports.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordExportList'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/record-exports/{exportId}:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - name: exportId
+      in: path
+      schema:
+        $ref: '#/components/schemas/WorkItemId'
+      required: true
+    get:
+      operationId: getRecordExport
+      tags:
+      - Records
+      summary: Read one export
+      description: Ask every few seconds while the status is queued or running. An export of another member, or an expired
+        one, returns 404.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The current state of the export.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordExport'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/record-exports/{exportId}:cancel:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - name: exportId
+      in: path
+      schema:
+        $ref: '#/components/schemas/WorkItemId'
+      required: true
+    post:
+      operationId: cancelRecordExport
+      tags:
+      - Records
+      summary: Cancel an export
+      description: Stops a queued or running export. A finished export becomes canceled as well and its file is deleted.
+        A repeated call returns the same result. When using a member session cookie, send its CSRF header.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The canceled export.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordExport'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/record-exports/{exportId}:download:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - name: exportId
+      in: path
+      schema:
+        $ref: '#/components/schemas/WorkItemId'
+      required: true
+    post:
+      operationId: downloadRecordExport
+      tags:
+      - Records
+      summary: Get a download address for a finished export
+      description: 'Returns a short-lived signed address of the file. The permissions are checked again before: if the
+        member lost access to one of the exported work items or fields after the file was written, the call returns 409
+        record_export_outdated and a new export is needed. Without access to the project it returns 404. An archived
+        or deleted work item does not make the file outdated. An export that is not ready returns 409 record_export_not_ready.
+        Each call is written to the audit log. When using a member session cookie, send its CSRF header.'
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The signed address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordExportDownload'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -16771,7 +16906,7 @@ paths:
               schema:
                 type: integer
                 minimum: 0
-                maximum: 500
+                maximum: 5000
           content:
             text/csv:
               schema:
@@ -43721,6 +43856,93 @@ components:
           description: Those of the submitted recordIds that are archived, deleted or not readable. The answer does not
             tell which.
           maxItems: 500
+    RecordExport:
+      type: object
+      required:
+      - id
+      - status
+      - format
+      - exportedRows
+      - createdAt
+      - expiresAt
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkItemId'
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - ready
+          - failed
+          - canceled
+        format:
+          type: string
+          enum:
+          - csv
+          - xlsx
+        exportedRows:
+          type: integer
+          description: Rows written so far. It is updated every few seconds and can start again when an attempt is repeated.
+          minimum: 0
+        totalRows:
+          type: integer
+          description: Rows of the file. Absent until the export has counted them.
+          minimum: 0
+        sizeBytes:
+          type: integer
+          description: Size of the file. Present when the export is ready.
+          format: int64
+          minimum: 1
+        errorCode:
+          type: string
+          description: Reason of a failure, with the codes of the direct export. record_export_failed stands for an unexpected
+            failure.
+        errorMessage:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          description: The export and its file are deleted after this time, 24 hours after it was created.
+          format: date-time
+      description: A work item export that runs in the background. It belongs to the member who created it; nobody else
+        can see it.
+      additionalProperties: false
+    RecordExportList:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordExport'
+          maxItems: 20
+      additionalProperties: false
+    RecordExportDownload:
+      type: object
+      required:
+      - fileName
+      - sizeBytes
+      - sha256
+      - download
+      properties:
+        fileName:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+          minimum: 1
+        sha256:
+          $ref: '#/components/schemas/FileSHA256'
+        download:
+          $ref: '#/components/schemas/FileSignedRequest'
+      additionalProperties: false
     RecordGroupInput:
       type: object
       required:
