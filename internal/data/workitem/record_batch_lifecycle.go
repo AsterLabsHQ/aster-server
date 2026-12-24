@@ -244,9 +244,6 @@ func (s *Service) planRecordBatchLifecycle(ctx context.Context, access recordAcc
 			err = access.requireLifecycleRevision(ctx, record.ID, input.Action, item.Revision)
 		}
 		changes := recycle || (record.ArchivedAt != nil) != archived
-		if err == nil && changes {
-			err = access.requireRecordLifecycleTopology(ctx, record, input.Action)
-		}
 		if err != nil {
 			if err := plan.blockItem(index, err); err != nil {
 				return recordBatchLifecyclePlan{}, err
@@ -306,11 +303,6 @@ func (access recordAccess) replayRecordBatchLifecycle(ctx context.Context, scope
 		}
 		if err := access.requireLifecycleAction(ctx, record, result.Action == "archive", true); err != nil {
 			return false, err
-		}
-		if slices.Contains(receipt.ChangedIDs, row.ID) {
-			if err := access.requireRecordLifecycleTopology(ctx, record, result.Action); err != nil {
-				return false, err
-			}
 		}
 	}
 	if err := accepted.requireHash(digest, idempotencyConflictMessage); err != nil {

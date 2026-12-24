@@ -53,7 +53,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 }
 
 func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.Store) *automation.Service {
-	panic(wire.Build(biz.ProviderSet, data.ProviderSet, pipeline.ProviderSet, projectproviders.ProviderSet))
+	panic(wire.Build(biz.ProviderSet, data.ProviderSet, identityproviders.AgentSet, pipeline.ProviderSet, projectproviders.ProviderSet))
 }
 
 func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue, error) {

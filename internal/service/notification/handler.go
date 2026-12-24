@@ -55,6 +55,8 @@ func (h *Handler) InboxOverviewRoutes() []Route {
 	return []Route{
 		h.memberRoute(routeauth.HTTP(projectpb.OperationNotificationsAPIListMemberNotifications), h.memberNotifications),
 		h.memberRoute(routeauth.HTTP(projectpb.OperationNotificationsAPICountUnreadMemberNotifications), h.countUnreadMemberNotifications),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationNotificationsAPIGetMemberNotificationPreferences), h.memberNotificationPreferences),
+		h.memberRoute(routeauth.HTTP(projectpb.OperationNotificationsAPIUpdateMemberNotificationPreferences), h.updateMemberNotificationPreferences),
 	}
 }
 

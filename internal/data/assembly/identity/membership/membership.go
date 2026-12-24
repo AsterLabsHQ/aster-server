@@ -12,6 +12,7 @@ import (
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workflow"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
@@ -31,7 +32,7 @@ var LookupSet = wire.NewSet(
 )
 
 var ProviderSet = wire.NewSet(
-	NewDeactivationCleanup, NewIdentityRepo,
+	NewDeactivationCleanup, NewSecrets, NewOIDCClient, NewIdentityRepo,
 	wire.Bind(new(identitybiz.Repo), new(*identity.Service)),
 	wire.Bind(new(definition.SpacePermissionGroupMutations), new(*identity.Service)),
 	wire.Bind(new(identitybiz.TenantLookup), new(*identity.Service)),
@@ -46,11 +47,21 @@ func NewDeactivationCleanup() definition.ProjectMemberDeactivationCleanup {
 	return definitionProjectMemberCleanup{}
 }
 
-func NewIdentityRepo(tx *platformdb.TxManager, cleanup definition.ProjectMemberDeactivationCleanup) *identity.Service {
+// NewSecrets reads the key that protects sign-in credentials.
+func NewSecrets(cfg conf.Config) (*identity.Secrets, error) {
+	return identity.NewSecrets(cfg.SingleSignOn.Key.Bytes())
+}
+
+// NewOIDCClient reaches the sign-in services of organizations.
+func NewOIDCClient(cfg conf.Config) *identity.OIDCClient {
+	return identity.NewOIDCClient(cfg.SingleSignOn.PrivateCIDRs)
+}
+
+func NewIdentityRepo(tx *platformdb.TxManager, cleanup definition.ProjectMemberDeactivationCleanup, secrets *identity.Secrets, client *identity.OIDCClient) *identity.Service {
 	deactivate := func(ctx context.Context, tx *sql.Tx, subject authz.Subject, requestID, projectID, memberID string) error {
 		return definition.ApplyProjectMemberDeactivation(ctx, tx, cleanup, subject, requestID, projectID, memberID)
 	}
-	return identity.NewService(tx, identity.WithProjectMemberDeactivation(deactivate))
+	return identity.NewService(tx, identity.WithProjectMemberDeactivation(deactivate), identity.WithSecrets(secrets), identity.WithOIDCClient(client))
 }
 
 func memberCleanupActor(actor definitionbiz.Actor) workitemmodel.Actor {

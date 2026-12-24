@@ -120,6 +120,13 @@ type ServeConfig struct {
 	InlineWorkflowJobs bool
 }
 
+// SingleSignOnConfig protects the credentials of sign-in services and lists the
+// private networks where these services may run.
+type SingleSignOnConfig struct {
+	Key          SecretBytes
+	PrivateCIDRs []netip.Prefix
+}
+
 // WebhookConfig holds webhook signing and notification channel link configuration.
 type WebhookConfig struct {
 	SigningKey                      SecretBytes
@@ -212,6 +219,7 @@ type Config struct {
 	HTTP                                             HTTPConfig
 	Serve                                            ServeConfig
 	Webhook                                          WebhookConfig
+	SingleSignOn                                     SingleSignOnConfig
 	Worker                                           WorkerConfig
 	Migrate                                          MigrateConfig
 	FileStore                                        FileStoreConfig
@@ -511,16 +519,9 @@ func loadHTTPConfig(cfg *Config, getenv func(string) string, addIssue func(strin
 		}
 	}
 
-	trustedProxyEnv := "ONES_AUTH_TRUSTED_PROXY_CIDRS"
-	if value := strings.TrimSpace(getenv(trustedProxyEnv)); value != "" {
-		for rawPrefix := range strings.SplitSeq(value, ",") {
-			prefix, err := netip.ParsePrefix(strings.TrimSpace(rawPrefix))
-			if err != nil || prefix.Addr().Is4In6() {
-				addIssue(trustedProxyEnv, "expected comma-separated IPv4 or IPv6 CIDRs (use IPv4 CIDRs for mapped addresses)")
-				break
-			}
-			cfg.HTTP.TrustedAuthProxyCIDRs = append(cfg.HTTP.TrustedAuthProxyCIDRs, prefix.Masked())
-		}
+	cfg.HTTP.TrustedAuthProxyCIDRs = loadCIDRs("ONES_AUTH_TRUSTED_PROXY_CIDRS", getenv, addIssue)
+	if cfg.Role == RoleServe || cfg.Role == RoleIdentity {
+		loadSingleSignOnConfig(cfg, getenv, addIssue)
 	}
 
 	cfg.HTTP.Timeout = 10 * time.Second
@@ -543,6 +544,32 @@ func loadHTTPConfig(cfg *Config, getenv func(string) string, addIssue func(strin
 	}
 	cfg.Webhook.NotificationWorkItemURLTemplate = getenv("ONES_NOTIFICATION_WORK_ITEM_URL_TEMPLATE")
 
+}
+
+func loadSingleSignOnConfig(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
+	key, err := base64.StdEncoding.Strict().DecodeString(getenv("ONES_IDENTITY_KEY"))
+	if err != nil || len(key) != 0 && len(key) != 32 {
+		addIssue("ONES_IDENTITY_KEY", "ONES_IDENTITY_KEY must be a base64 encoded 32-byte key")
+	}
+	cfg.SingleSignOn.Key = NewSecretBytes(key)
+	cfg.SingleSignOn.PrivateCIDRs = loadCIDRs("ONES_SSO_PRIVATE_CIDRS", getenv, addIssue)
+}
+
+func loadCIDRs(name string, getenv func(string) string, addIssue func(string, string)) []netip.Prefix {
+	value := strings.TrimSpace(getenv(name))
+	if value == "" {
+		return nil
+	}
+	var prefixes []netip.Prefix
+	for raw := range strings.SplitSeq(value, ",") {
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(raw))
+		if err != nil || prefix.Addr().Is4In6() {
+			addIssue(name, "expected comma-separated IPv4 or IPv6 CIDRs (use IPv4 CIDRs for mapped addresses)")
+			return nil
+		}
+		prefixes = append(prefixes, prefix.Masked())
+	}
+	return prefixes
 }
 
 func loadMigrateConfig(cfg *Config, getenv func(string) string, addIssue func(string, string)) {

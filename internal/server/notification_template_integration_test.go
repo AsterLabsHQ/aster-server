@@ -87,7 +87,7 @@ func TestNotificationTemplateUsesLiveFieldAndRecordPermissions(t *testing.T) {
 	}
 	inbox := func() map[string]notificationfixture.MemberNotification {
 		t.Helper()
-		page, err := notifications.MemberNotifications(ctx, identityTestSubject(t, recipient), notificationfixture.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, identityTestSubject(t, recipient), notificationfixture.MemberNotificationQuery{Kind: "automation_work_item"})
 		must(t, err)
 		result := make(map[string]notificationfixture.MemberNotification)
 		for _, item := range page.Items {

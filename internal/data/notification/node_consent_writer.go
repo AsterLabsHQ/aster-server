@@ -31,7 +31,10 @@ func NotifyNodeConsentRevokedTx(ctx context.Context, tx *sql.Tx, tenantID string
 	_, err := tx.ExecContext(ctx, `INSERT INTO member_notifications (tenant_id, id, recipient_member_id, kind, created_at, latest_at)
 		SELECT member.tenant_id, delivery.id, member.id, $2, statement_timestamp(), statement_timestamp()
 		FROM unnest($3::text[], $4::text[]) delivery(member_id, id)
-		JOIN tenant_members member ON (member.tenant_id, member.id) = ($1, delivery.member_id)`,
+		JOIN tenant_members member ON (member.tenant_id, member.id) = ($1, delivery.member_id)
+		LEFT JOIN member_notification_preferences pref
+			ON (pref.tenant_id, pref.member_id) = (member.tenant_id, member.id)
+		WHERE NOT ($2 = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))`,
 		tenantID, notificationmodel.NodeConsentRevokedKind, recipients, ids)
 	return err
 }
