@@ -205,6 +205,7 @@ func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchema
 	allowed := func(owner, table string) bool {
 		return owner == "platform" || owner == "workitem" || owner == "agent" && archmap.IsActiveAgentTable(table) ||
 			owner == "definition" && table == "invitation_role_receipts" ||
+			owner == "views" && slices.Contains([]string{"metric_work_item_status_spans", "metric_status_span_progress"}, table) ||
 			owner == "notification" && slices.Contains([]string{"member_agent_notifications", "member_notification_preferences", "member_personal_notifications"}, table) ||
 			owner == "importexport" && table == "record_exports"
 	}
