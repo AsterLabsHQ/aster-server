@@ -35,14 +35,15 @@ var backlogGroups = []struct {
 // Periodic and execution-only jobs still have a scheduler. agent_run is
 // claimed directly and has no legacy worker loop to disable.
 var nonBacklogQueues = map[string]conf.Role{
-	"record_import_expiry":  conf.RoleWorkItem,
-	"record_export_expiry":  conf.RoleWorkItem,
-	"record_batch_expiry":   conf.RoleWorkItem,
-	"member_session_expiry": conf.RoleIdentity,
-	"agent_run_expiry":      "agent",
-	"agent_run":             "agent",
-	"media_process":         "asset",
-	"media_cleanup":         "asset",
+	"record_import_expiry":   conf.RoleWorkItem,
+	"record_export_expiry":   conf.RoleWorkItem,
+	"record_batch_expiry":    conf.RoleWorkItem,
+	"member_session_expiry":  conf.RoleIdentity,
+	"agent_run_expiry":       "agent",
+	"agent_run":              "agent",
+	"media_process":          "asset",
+	"media_cleanup":          "asset",
+	"work_item_due_reminder": "notification",
 }
 
 func LegacyQueue(name string) bool {
