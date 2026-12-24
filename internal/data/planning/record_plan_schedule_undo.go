@@ -127,7 +127,7 @@ func (s *Service) UndoRecordPlanSchedule(ctx context.Context, actor planningbiz.
 		if !locked.covers(projectID, snapshot) {
 			return staleRecordPlanScheduleApplication()
 		}
-		if err := requireRecordPlanLivePublication(ctx, access, snapshot.root, snapshot.scheduleFlow); err != nil {
+		if err := requireRecordSchedulePublication(ctx, access, snapshot.root); err != nil {
 			return err
 		}
 		changed := indexBy(receipt.Changes, func(change recordPlanScheduleAppliedChange) string { return change.RowID })
