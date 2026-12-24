@@ -6,10 +6,14 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	toolspb "github.com/AsterLabsHQ/aster-proto/business/support/agent/workitem/v1"
+	workitempb "github.com/AsterLabsHQ/aster-proto/business/workitem/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/server/httpbase"
 	agentapi "github.com/AsterLabsHQ/aster-server/internal/service/agent"
+	"github.com/AsterLabsHQ/aster-server/internal/service/agenttools"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 func (s service) agentRoutes() []authorizationHTTPBinding {
@@ -36,6 +40,22 @@ func (s service) agentRoutes() []authorizationHTTPBinding {
 		bindings = append(bindings, authorizationHTTPBinding{owner: conf.RoleIdentity, entry: route.Entry, handler: handle})
 	}
 	return bindings
+}
+
+// One endpoint serves the assistants of people through the business gateway, the
+// other one serves running agents. No gateway forwards a run credential.
+func (s service) agentToolRoutes() []authorizationHTTPBinding {
+	h := agenttools.NewHandler(s.workItem, s.workItemQuery, s.agents, logRequestFailure)
+	run := routeauth.HTTPEntry{Binding: routeauth.HTTP(toolspb.OperationControlAgentToolsAPICallAgentRunTools), Credentials: authz.CredentialAgentRun}
+	return []authorizationHTTPBinding{
+		s.bindWorkItem(routeauth.HTTP(workitempb.OperationAgentToolsAPICallMemberTools), authz.CredentialMemberToken, h.Member),
+		{owner: conf.RoleWorkItem, entry: run, handler: s.authorizeAuthenticated(run, func(ctx kratoshttp.Context, req authenticatedHTTPRequest, _ authz.Subject) error {
+			if err := h.Run(ctx, req.run, req.runToken, req.requestID); err != nil {
+				return s.storeError(ctx, req.requestID, err)
+			}
+			return nil
+		})},
+	}
 }
 
 // Accept a TLS terminator only at the configured auth proxy boundary. Never

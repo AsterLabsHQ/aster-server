@@ -8,7 +8,7 @@
 | `openapi-gateway` | 127.0.0.1:8081 | 应用凭据交换和已授权的安装调用 |
 | [identity](../cmd/identity) | 127.0.0.1:8101 | 租户、账号、会话、Agent、应用、订阅、OAuth、身份查询和接口文档 |
 | [project](../cmd/project) | 127.0.0.1:8102 | 空间、项目、定义、模板、自动化规则和通知 |
-| [workitem](../cmd/workitem) | 127.0.0.1:8103 | 工作项与查询、附件、评审、跨空间同步规则、导入导出 |
+| [workitem](../cmd/workitem) | 127.0.0.1:8103 | 工作项与查询、智能体工具、附件、评审、跨空间同步规则、导入导出 |
 | [planning](../cmd/planning) | 127.0.0.1:8104 | 计划与排期、工时、节点任务、节假日和工作日历 |
 | [insights](../cmd/insights) | 127.0.0.1:8105 | 搜索、视图、全景、甘特图查询和度量 |
 
@@ -106,7 +106,8 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 - 两个网关按[路由声明](../internal/server/authorization_http_routes.go)中的方法、路径模板、凭据和服务归属匹配。缺少声明的路径、越界操作和受限路径与动态参数冲突时返回 404。跨网关使用凭据访问共享操作返回 401。各服务保留原有资源授权、应用 scope、项目授权、会话 CSRF、Agent 令牌只读限制和幂等性检查。
 - 业务网关保留账号、登录、应用与安装管理等成员操作。匿名 `GET /open/v1/openapi.yaml` 下载的是完整接口说明。开放网关仅转发 `POST /oauth/token` 和[权限目录](../api/permissions.md)中声明安装令牌及应用 scope 选项的操作，包括允许空 scope 的 `GET /open/v1/me` 和 `GET /open/v1/event-types`。交换使用 HTTP Basic 和表单，后续调用使用 `Bearer ones_app_…`。开放网关剥离 Cookie。相同路径可因方法或凭据而分流，例如应用可读 `GET /open/v1/projects`，创建项目仍由成员执行。
-- Agent Runtime 和 Agent Run 专用凭据操作仅在身份服务的独立受控入口或原 `ones serve` 可用。按原约定提供组织 Host、HTTPS、专用令牌和可信 TLS 终止。两侧网关均不转发这些控制操作。不要把后端监听端口直接发布到公网。
+- Agent Runtime 和 Agent Run 专用凭据操作仅在身份服务的独立受控入口或原 `ones serve` 可用。运行中的智能体改工作项用的 `POST /open/v1/agent-runtime/v1/mcp` 属于工作项服务，受控入口须把这个路径转到工作项服务。按原约定提供组织 Host、HTTPS、专用令牌和可信 TLS 终止。两侧网关均不转发这些控制操作。不要把后端监听端口直接发布到公网。
+- 成员的 AI 助手通过业务网关的 `POST /open/v1/mcp` 使用[工作项工具](../internal/service/agenttools/tools.go)，凭据是成员令牌，权限与本人相同。两个工具入口都用 Model Context Protocol，每个请求独立，不建会话。
 - 每个后端的 `GET /healthz` 检查自身数据库连接。两个网关的同名探针检查到身份服务的链路，其他后端需各自探测。上游连接失败返回 502，超时返回 504。已发送响应头的流中断时关闭连接。业务接口自行返回的状态、错误体、响应头和流式内容直接转发。
 
 ## 服务调用与配置
@@ -123,7 +124,7 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 `ONES_DISCOVERY_MODE` 默认是 `static`。上面的本机脚本使用各服务的静态 HTTP 源站，身份校验仍走 `GET /open/v1/me`。此模式不开 gRPC 端口。旧版 `ones serve`、迁移和 worker 忽略拆分服务的发现配置。
 
-设为 `dynamic` 或 `k8s` 时，后端忽略 `ONES_<角色>_URL`。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/41b1b4557a04a8fd617a188864fa5c3d034aace2/business/support/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。
+设为 `dynamic` 或 `k8s` 时，后端忽略 `ONES_<角色>_URL`。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/676c1d5c01ae1a898d609fa44b0724f586a27c4c/business/support/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。
 
 两种模式沿用内部 RPC 双向 TLS。每个后端设置 `ONES_RPC_CA`、`ONES_RPC_CERT` 和 `ONES_RPC_KEY`。身份服务的证书须包含 DNS 名 `aster.identity` 和 serverAuth 用途。专用 CA 只为内部资源服务签发 clientAuth 证书。生产环境按工作负载分别提供私钥。身份 RPC 默认监听 `127.0.0.1:9101`，通过 `ONES_IDENTITY_GRPC_ADDR` 调整。
 

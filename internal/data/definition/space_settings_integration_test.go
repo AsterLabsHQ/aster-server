@@ -272,6 +272,11 @@ func TestProjectSettingsOnPostgres(t *testing.T) {
 		!slices.Equal(details.ChangedFields, []string{"name"}) {
 		t.Fatalf("unexpected project settings audit payload: actor=%s req=%s details=%s", actorID, requestID, detailsJSON)
 	}
+	history, err := repo.Definition.ProjectConfigurationAudit(ctx, definitionActorForTest(admin), project.ID, definitionfixture.ProjectConfigurationAuditQuery{EventType: "project.settings_updated", Limit: 10})
+	must(t, err)
+	if len(history.Items) != 2 || history.Items[0].Resource.ID != project.ID {
+		t.Fatalf("configuration audit of the project: %+v", history)
+	}
 }
 
 func TestProjectNodeLateMarkersOnPostgres(t *testing.T) {

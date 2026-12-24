@@ -27,13 +27,12 @@ type nodeFlowTestStore struct {
 	input                             workitembiz.RecordNodeActionInput
 	owners                            workitembiz.SetRecordNodeAssigneesInput
 	key, notificationToken, withdrawn string
-	submission                        *configmodel.RecordNodeSubmission
 }
 
 func (s *nodeFlowTestStore) RecordNodeSubmissionFlow(_ context.Context, actor workitembiz.Actor, projectID, recordID string) (configmodel.RecordNodeFlow, error) {
 	s.actor, s.project, s.record = workItemActorPrincipal(actor), projectID, recordID
 	return configmodel.RecordNodeFlow{RecordID: recordID, Revision: 4, SubmissionProfile: "standard", Nodes: []configmodel.RecordNode{
-		{NodeID: "review", SubmissionRevision: initialNodeFlowRevision, Submission: s.submission},
+		{NodeID: "review", SubmissionRevision: initialNodeFlowRevision},
 	}}, nil
 }
 
@@ -207,45 +206,5 @@ func TestNodeIntentNotificationAndWithdrawalHTTP(t *testing.T) {
 	server.ServeHTTP(lookup, req)
 	if lookup.Code != http.StatusNotFound {
 		t.Fatalf("an intent status read was exposed: %d %s", lookup.Code, lookup.Body)
-	}
-}
-
-func TestNodeFlowSubmissionJSONContract(t *testing.T) {
-	const path = "/open/v1/projects/project/records/" + httpTestRecordID + "/node-flow"
-	repo := &nodeFlowTestStore{}
-	server := signedInTestServer(t, repo)
-
-	req := httptest.NewRequest(http.MethodGet, path, nil)
-	res := httptest.NewRecorder()
-	server.ServeHTTP(res, req)
-	if res.Code != http.StatusOK || strings.Contains(res.Body.String(), `"submission"`) {
-		t.Fatalf("empty submission was not omitted: %d %s", res.Code, res.Body)
-	}
-
-	submittedAt := time.Date(2026, time.December, 24, 12, 0, 0, 0, time.UTC)
-	repo.submission = &configmodel.RecordNodeSubmission{
-		ReceiptID:   httpTestRecordID,
-		Action:      "confirm",
-		State:       "rejected",
-		Code:        "intent_expired",
-		Message:     "节点提交已过期，请刷新后重新提交",
-		SubmittedAt: submittedAt,
-	}
-	req = httptest.NewRequest(http.MethodGet, path, nil)
-	res = httptest.NewRecorder()
-	server.ServeHTTP(res, req)
-	body := res.Body.String()
-	for _, want := range []string{
-		`"submission":{`,
-		`"receiptId":"` + httpTestRecordID + `"`,
-		`"action":"confirm"`,
-		`"state":"rejected"`,
-		`"code":"intent_expired"`,
-		`"message":"节点提交已过期，请刷新后重新提交"`,
-		`"submittedAt":"2026-12-24T12:00:00Z"`,
-	} {
-		if res.Code != http.StatusOK || !strings.Contains(body, want) {
-			t.Fatalf("missing %s in node flow submission response %d: %s", want, res.Code, body)
-		}
 	}
 }

@@ -150,7 +150,7 @@ func TestAutomationCollectionNotificationsOnPostgres(t *testing.T) {
 	}
 	inbox := func(actor testworld.Actor) notificationfixture.MemberNotificationPage {
 		t.Helper()
-		page, err := notifications.MemberNotifications(ctx, identityTestSubject(t, actor), notificationfixture.MemberNotificationQuery{})
+		page, err := notifications.MemberNotifications(ctx, identityTestSubject(t, actor), notificationfixture.MemberNotificationQuery{Kind: "automation_work_item"})
 		must(t, err)
 		return page
 	}

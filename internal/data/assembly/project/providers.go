@@ -18,10 +18,12 @@ var DeliverySet = wire.NewSet(NewChannelConfig, NewDeliveryChannels, notificatio
 
 var repositories = wire.NewSet(
 	NewDefinitionRepo, NewProjectMemberCleanup, NewAutomationRepo, NewChannelConfig, NewNotificationRepo,
+	notification.NewDueReminders,
 	wire.Bind(new(definitionbiz.Repo), new(*definition.Service)),
 	wire.Bind(new(workflow.Definition), new(*definition.Service)),
 	wire.Bind(new(automationbiz.Repo), new(*automation.Service)),
 	wire.Bind(new(notificationbiz.Repo), new(*notification.Service)),
+	wire.Bind(new(workflow.Reminders), new(*notification.DueReminders)),
 )
 
 var HTTPSet = wire.NewSet(repositories, wire.Value(AutomationHTTP))

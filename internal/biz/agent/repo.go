@@ -30,7 +30,7 @@ type Repo interface {
 // RuntimeRepo handles runtime registration, claims, execution and reports.
 type RuntimeRepo interface {
 	ResolveRuntimeToken(ctx context.Context, tenantID, token string) (authz.Subject, int64, error)
-	ResolveRunToken(ctx context.Context, tenantID, token string) (authz.Subject, error)
+	ResolveRunToken(ctx context.Context, tenantID, token string) (RunScope, error)
 	Register(ctx context.Context, cmd RuntimeCommand, in RegisterInput) (Registration, error)
 	Heartbeat(ctx context.Context, cmd RuntimeCommand, in HeartbeatInput) (HeartbeatResult, error)
 	Claim(ctx context.Context, cmd RuntimeCommand, in ClaimInput) (*ClaimResult, error)

@@ -516,6 +516,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPICreateProject), definitionHandler.CreateProject),
 		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIListProjectRecycleBin), definitionHandler.ProjectRecycleBin),
 		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIGetProjectLifecycle), definitionHandler.ProjectLifecycle),
+		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIGetProjectSettings), definitionHandler.ProjectSettings),
+		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIUpdateProjectSettings), definitionHandler.UpdateProjectSettings),
 		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIDeleteProject), definitionHandler.DeleteProject),
 		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIRestoreProjectFromRecycleBin), definitionHandler.RestoreProjectFromRecycleBin),
 		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIPreviewProjectCreation), definitionHandler.PreviewProjectCreation),
@@ -782,5 +784,5 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	mountNotification(notificationHandler.ProjectChannelRoute())
 	mountAutomation(automationHandler.RuleRoutes()...)
 	bindings = append(bindings, svc.agentRoutes()...)
-	return bindings
+	return append(bindings, svc.agentToolRoutes()...)
 }

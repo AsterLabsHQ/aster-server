@@ -1,16 +1,13 @@
 package definition
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,7 +16,6 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	identitymodel "github.com/AsterLabsHQ/aster-server/internal/biz/identity/model"
 	"github.com/AsterLabsHQ/aster-server/internal/service/httperr"
 )
@@ -37,34 +33,22 @@ type stubService struct {
 	auditQuery   definitionbiz.ProjectConfigurationAuditQuery
 	previewInput definitionbiz.ProjectPermissionPreviewInput
 
-	projects             []definitionbiz.Project
-	projectSettings      definitionbiz.ProjectSettings
-	projectSettingsInput definitionbiz.UpdateProjectSettingsInput
-	lifecycle            definitionbiz.ProjectRecycleBinEntry
-	binPage              definitionbiz.ProjectRecycleBinPage
-	members              []definitionbiz.ProjectMember
-	candidates           []definitionbiz.Member
-	groups               []identitymodel.TenantPermissionGroupSummary
-	preview              definitionbiz.ProjectPermissionPreview
-	auditPage            definitionbiz.ProjectConfigurationAuditPage
-	auditEvt             definitionbiz.ProjectConfigurationAuditDetail
-	spacePage            definitionbiz.SpaceAuditPage
-	err                  error
+	projects   []definitionbiz.Project
+	lifecycle  definitionbiz.ProjectRecycleBinEntry
+	binPage    definitionbiz.ProjectRecycleBinPage
+	members    []definitionbiz.ProjectMember
+	candidates []definitionbiz.Member
+	groups     []identitymodel.TenantPermissionGroupSummary
+	preview    definitionbiz.ProjectPermissionPreview
+	auditPage  definitionbiz.ProjectConfigurationAuditPage
+	auditEvt   definitionbiz.ProjectConfigurationAuditDetail
+	spacePage  definitionbiz.SpaceAuditPage
+	err        error
 }
 
 func (s *stubService) Projects(_ context.Context, actor definitionbiz.Actor) ([]definitionbiz.Project, error) {
 	s.actor = actor
 	return s.projects, s.err
-}
-
-func (s *stubService) ProjectSettings(_ context.Context, actor definitionbiz.Actor, projectID string) (definitionbiz.ProjectSettings, error) {
-	s.actor, s.projectID = actor, projectID
-	return s.projectSettings, s.err
-}
-
-func (s *stubService) UpdateProjectSettings(_ context.Context, actor definitionbiz.Actor, projectID string, input definitionbiz.UpdateProjectSettingsInput) (definitionbiz.ProjectSettings, error) {
-	s.actor, s.projectID, s.projectSettingsInput = actor, projectID, input
-	return s.projectSettings, s.err
 }
 
 func (s *stubService) ProjectLifecycle(_ context.Context, actor definitionbiz.Actor, projectID string) (definitionbiz.ProjectRecycleBinEntry, error) {
@@ -168,49 +152,6 @@ func newTestHandler(svc definitionbiz.Repo) *Handler {
 			return true
 		},
 		ValidateObject: func([]byte) error { return nil },
-		ValidateObjectMembers: func(raw []byte, foldNames bool, visit func(string, json.RawMessage) error, nullableFields ...string) error {
-			decoder := json.NewDecoder(bytes.NewReader(raw))
-			start, err := decoder.Token()
-			if err != nil || start != json.Delim('{') {
-				return errors.New("expected an object")
-			}
-			names := make(map[string]struct{})
-			for decoder.More() {
-				token, err := decoder.Token()
-				if err != nil {
-					return err
-				}
-				field, ok := token.(string)
-				if !ok {
-					return errors.New("expected an object field")
-				}
-				name := field
-				if foldNames {
-					name = strings.ToLower(field)
-				}
-				if _, seen := names[name]; seen {
-					return errors.New("duplicate object field")
-				}
-				names[name] = struct{}{}
-				var value json.RawMessage
-				if err := decoder.Decode(&value); err != nil {
-					return err
-				}
-				if bytes.Equal(value, []byte("null")) && !slices.Contains(nullableFields, name) {
-					return errors.New("explicit null field")
-				}
-				if visit != nil {
-					if err := visit(name, value); err != nil {
-						return err
-					}
-				}
-			}
-			end, err := decoder.Token()
-			if err != nil || end != json.Delim('}') {
-				return errors.New("expected end of object")
-			}
-			return nil
-		},
 		ValidateObjectProperties: func([]byte, ...string) error {
 			return nil
 		},
@@ -348,64 +289,5 @@ func TestDefinitionProjectGovernanceHandlers(t *testing.T) {
 	}
 	if res := do(http.MethodGet, "/open/v1/projects/proj-1/configuration-audit/evt-1", ""); res.Code != http.StatusOK || svc.eventID != "evt-1" {
 		t.Fatalf("ProjectConfigurationAuditEvent mismatch: %d %s", res.Code, res.Body)
-	}
-}
-
-func TestDefinitionProjectSettingsHandlers(t *testing.T) {
-	actor := testActor(t)
-	svc := &stubService{
-		projectSettings: definitionbiz.ProjectSettings{ProjectID: "proj-1", Name: "Alpha"},
-	}
-	handler := newTestHandler(svc)
-	server := kratoshttp.NewServer()
-	root := server.Route("/")
-	bind := func(method, path string, fn func(kratoshttp.Context, definitionbiz.Actor) error) {
-		root.Handle(method, path, func(ctx kratoshttp.Context) error { return fn(ctx, actor) })
-	}
-	bind(http.MethodGet, "/open/v1/projects/{projectId}/settings", handler.ProjectSettings)
-	bind(http.MethodPut, "/open/v1/projects/{projectId}/settings", handler.UpdateProjectSettings)
-
-	do := func(method, target, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, target, strings.NewReader(body))
-		if body != "" {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		res := httptest.NewRecorder()
-		server.ServeHTTP(res, req)
-		return res
-	}
-
-	if res := do(http.MethodGet, "/open/v1/projects/proj-1/settings", ""); res.Code != http.StatusOK ||
-		svc.projectID != "proj-1" || !strings.Contains(res.Body.String(), `"projectId":"proj-1"`) ||
-		!strings.Contains(res.Body.String(), `"name":"Alpha"`) {
-		t.Fatalf("ProjectSettings mismatch: %d %s", res.Code, res.Body)
-	}
-
-	svc.projectID = ""
-	for _, body := range []string{
-		`{"name":"Beta"}`,
-		`{"expectedName":"Alpha"}`,
-		`{"name":"Beta","expectedName":null}`,
-		`{"name":"Beta","expectedName":"Alpha","extra":1}`,
-		`{"name":"Beta","name":"Gamma","expectedName":"Alpha"}`,
-	} {
-		res := do(http.MethodPut, "/open/v1/projects/proj-1/settings", body)
-		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"invalid_json"`) || svc.projectID != "" {
-			t.Fatalf("invalid project settings body %s reached service or returned wrong error: %d %s", body, res.Code, res.Body)
-		}
-	}
-
-	svc.projectSettings = definitionbiz.ProjectSettings{ProjectID: "proj-1", Name: "Beta"}
-	res := do(http.MethodPut, "/open/v1/projects/proj-1/settings", `{"name":"Beta","expectedName":"Alpha"}`)
-	if res.Code != http.StatusOK || svc.projectID != "proj-1" ||
-		svc.projectSettingsInput != (definitionbiz.UpdateProjectSettingsInput{Name: "Beta", ExpectedName: "Alpha"}) ||
-		!strings.Contains(res.Body.String(), `"name":"Beta"`) {
-		t.Fatalf("UpdateProjectSettings mismatch: %d %s %+v", res.Code, res.Body, svc.projectSettingsInput)
-	}
-
-	svc.err = errs.Conflict("stale_project_settings", "项目信息已更新，请刷新后重试")
-	res = do(http.MethodPut, "/open/v1/projects/proj-1/settings", `{"name":"Gamma","expectedName":"Alpha"}`)
-	if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), `"stale_project_settings"`) {
-		t.Fatalf("stale UpdateProjectSettings mismatch: %d %s", res.Code, res.Body)
 	}
 }
