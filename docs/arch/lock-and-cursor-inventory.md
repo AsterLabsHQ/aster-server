@@ -246,7 +246,7 @@
 | [internal/data/workitem/attachments.go:31](../../internal/data/workitem/attachments.go#L31) | `fileGrantID` | `FOR SHARE` |
 | [internal/data/workitem/automation_worker_access.go:60](../../internal/data/workitem/automation_worker_access.go#L60) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
 | [internal/data/workitem/cross_space_link_write_access.go:98](../../internal/data/workitem/cross_space_link_write_access.go#L98) | `lockCrossSpaceLinkWriteProjects` | `FOR UPDATE OF p` |
-| [internal/data/workitem/history.go:740](../../internal/data/workitem/history.go#L740) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
+| [internal/data/workitem/history.go:825](../../internal/data/workitem/history.go#L825) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
 | [internal/data/workitem/idempotency.go:42](../../internal/data/workitem/idempotency.go#L42) | `lockIdempotencyReceiptScope` | `pg_advisory_xact_lock(hashtextextended(` |
 | [internal/data/workitem/node_intent_locks.go:48](../../internal/data/workitem/node_intent_locks.go#L48) | `lockNodeIntentRoots` | `FOR NO KEY UPDATE OF r NOWAIT` |
 | [internal/data/workitem/node_intents.go:410](../../internal/data/workitem/node_intents.go#L410) | `WithdrawRecordNodeIntent` | `FOR UPDATE` |
@@ -314,4 +314,4 @@
 | [internal/data/workitem/link_query.go:239](../../internal/data/workitem/link_query.go#L239) | `decodeRecordLinkCursor` |
 | [internal/data/workitem/related_view_read.go:280](../../internal/data/workitem/related_view_read.go#L280) | `decodeDetailRelatedPosition` |
 | [internal/data/workitem/related_view_read.go:620](../../internal/data/workitem/related_view_read.go#L620) | `decodeRelatedViewOperationCursor` |
-| [internal/data/workitem/service.go:382](../../internal/data/workitem/service.go#L382) | `decodeRecordHistoryPosition` |
+| [internal/data/workitem/service.go:389](../../internal/data/workitem/service.go#L389) | `decodeRecordHistoryPosition` |

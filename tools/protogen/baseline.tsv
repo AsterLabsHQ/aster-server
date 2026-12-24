@@ -460,3 +460,5 @@ POST	/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attem
 POST	/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/finish	finishAgentAttempt	identity	false	false	512	[]	d10dc5bfbf5d51452c37bd5c391a7e8ba42d696718d00fcf9640b3b7465e813a
 POST	/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/stopped	stopAgentAttempt	identity	false	false	512	[]	0f86cb30dabc5d7ea8b43a28d7efdc01107eff858cb7d40232e5741f90e6d481
 GET	/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}	inspectAgentAttempt	identity	false	false	512	[]	d77403fdd48f9107f57445b38f3dd4f195dec09cca97f3e82cd5947bbcdd923e
+POST	/open/v1/mcp	callMemberTools	workitem	true	false	4	[]	59f6e3c9612baf10cdfcb78cb99e6eaee791935fc5f4f963f0b8ef5a7c2be1e4
+POST	/open/v1/agent-runtime/v1/mcp	callAgentRunTools	workitem	false	false	1024	[]	b57b38b7ac2ea006cf9d47d249cf89c6b21f45b9ead85661ffb71821588d2eef

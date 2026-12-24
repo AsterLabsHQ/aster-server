@@ -1,6 +1,8 @@
 package notification
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -19,6 +21,12 @@ func (h *Handler) memberNotificationPreferences(ctx kratoshttp.Context, subject 
 
 func (h *Handler) updateMemberNotificationPreferences(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
 	input, ok := readJSON[notificationbiz.UpdateMemberNotificationPreferencesInput](h, ctx, func(raw []byte) error {
+		var required struct {
+			ExpectedRevision *int64 `json:"expectedRevision"`
+		}
+		if json.Unmarshal(raw, &required) != nil || required.ExpectedRevision == nil {
+			return errors.New("missing expected revision")
+		}
 		return h.hooks.ValidateObjectProperties(raw, "expectedRevision", "mutedKinds", "mutedProjectIds")
 	})
 	if !ok {
