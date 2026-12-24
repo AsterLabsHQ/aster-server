@@ -57,7 +57,7 @@ func GatewayCatalog() ([]byte, error) {
 // belong to both surfaces, with disjoint credentials. No domain handler runs here.
 func gatewayAllows(role conf.Role, entry routeauth.HTTPEntry) bool {
 	if entry.Path == "/healthz" && entry.Method == http.MethodGet {
-		return true
+		return role == conf.RoleBusinessGateway || role == conf.RoleOpenAPIGateway
 	}
 	switch role {
 	case conf.RoleOpenAPIGateway:

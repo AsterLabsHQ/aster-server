@@ -26,7 +26,7 @@ var ProviderSet = wire.NewSet(
 
 // Keep command-side collaborators in the same transaction, but only provide
 // the HTTP ports for each service. The worker graph belongs to ones alone.
-var backendSet = wire.NewSet(discovery.New, NewBackendHTTPServer, NewBackendApp)
+var backendSet = wire.NewSet(discovery.New, NewBackendIdentity, NewBackendHTTPServer, NewBackendApp)
 
 var IdentitySet = wire.NewSet(backendSet, wire.Struct(new(Config),
 	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",

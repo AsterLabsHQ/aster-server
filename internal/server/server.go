@@ -118,6 +118,7 @@ type Config struct {
 
 type service struct {
 	remoteIdentity     *identityClient
+	callers            *callerPolicy
 	healthCheck        func(context.Context) error
 	holidayCalendars   planningbiz.HolidayCalendarRepo
 	workCalendars      planningbiz.WorkCalendarRepo
@@ -164,15 +165,16 @@ type service struct {
 
 // Register attaches the HTTP contract to a Kratos server.
 func Register(server *kratoshttp.Server, cfg Config) error {
-	return registerHTTP(server, cfg, conf.RoleServe, nil)
+	return registerHTTP(server, cfg, conf.RoleServe, nil, nil)
 }
 
-func registerHTTP(server *kratoshttp.Server, cfg Config, role conf.Role, remote *identityClient) error {
+func registerHTTP(server *kratoshttp.Server, cfg Config, role conf.Role, remote *identityClient, callers *callerPolicy) error {
 	if len(cfg.WebhookSigningKey) != 0 && len(cfg.WebhookSigningKey) != 32 {
 		return errors.New("api webhook signing key must contain 32 bytes")
 	}
 	svc := service{
 		remoteIdentity:     remote,
+		callers:            callers,
 		healthCheck:        cfg.HealthCheck,
 		holidayCalendars:   cfg.HolidayCalendars,
 		workCalendars:      cfg.WorkCalendars,
@@ -238,9 +240,13 @@ func httpEndpoints(svc service) ([]protohttp.Endpoint, error) {
 		if !binding.owner.Backend() {
 			return nil, errors.New("missing HTTP route owner")
 		}
+		action := restrictRunBearer(binding)
+		if svc.callers != nil {
+			action = svc.callers.route(binding.entry, action)
+		}
 		policies = append(policies, protohttp.Policy{
 			Method: binding.entry.Method, Path: binding.entry.Path, Owner: string(binding.owner),
-			Action: restrictRunBearer(binding),
+			Action: action,
 		})
 	}
 	return protohttp.Bind(policies)

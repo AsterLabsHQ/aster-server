@@ -65,7 +65,7 @@ set +a
 
 例如 `ONES_ADMIN_ADDR=127.0.0.1:18081 bin/project probe ready`。三个探针对应管理端的 `GET /healthz/live`、`/healthz/startup`、`/healthz/ready`，返回 200 时退出 0，其他情况退出非零。业务端口保留 `/healthz`。
 
-启动检查共用 `ONES_DB_CONNECT_TIMEOUT`（默认 30 秒），包括连库、Schema、文件存储和单租户查询。构建期间收到终止信号立即取消检查并停领，跳过摘流等待。API 就绪要求业务监听正常、数据库可用，`dynamic` 和 `k8s` 下依赖远端身份服务的 API 还要求身份连接池非空。身份实例全部下线时 ready 返回 503，恢复后返回 200。任一业务监听异常退出或开始停止时，ready 立即返回 503。证书有效性检查留到 B3-3b。
+启动检查共用 `ONES_DB_CONNECT_TIMEOUT`（默认 30 秒），包括连库、Schema、文件存储和单租户查询。构建期间收到终止信号立即取消检查并停领，跳过摘流等待。API 就绪要求业务监听正常、数据库可用。`dynamic` 和 `k8s` 下，五个后端的 ready 都检查本进程的证书有效性，依赖远端身份服务的四个后端还要求身份连接池非空。任一条件不满足或开始排空时，ready 返回 503。live 不检查证书。
 
 `drain` 不终止主进程。preStop 与 SIGTERM、SIGINT、SIGQUIT 共用一次摘流窗口，终止宽限从 preStop 开始计算。摘流后只注销一次，再停止业务服务。终止信号中断注册时，只有注册器直接返回本次中断引起的 `context.Canceled` 才按正常取消处理。注册失败也要等待已启动的 HTTP 和 gRPC 服务退出。管理端在等待结束后才关闭，仍在等待摘流的 `POST /drain` 会收到 503。随后依次执行 Wire 清理和遥测刷新。超时仍有在途工作时跳过 Wire 清理并非零退出，未结算的任务按各自租约恢复。
 
@@ -125,23 +125,60 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 设为 `dynamic` 或 `k8s` 时，后端忽略 `ONES_<角色>_URL`。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/786ddb0102ff4e5691079e4a6227975e8e3b6e6e/business/support/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。
 
-两种模式沿用内部 RPC 双向 TLS。每个后端设置 `ONES_RPC_CA`、`ONES_RPC_CERT` 和 `ONES_RPC_KEY`。身份服务的证书须包含 DNS 名 `aster.identity` 和 serverAuth 用途。专用 CA 只为内部资源服务签发 clientAuth 证书。生产环境按工作负载分别提供私钥。身份 RPC 默认监听 `127.0.0.1:9101`，通过 `ONES_IDENTITY_GRPC_ADDR` 调整。
+两种模式的身份 RPC 都强制双向 TLS，客户端校验服务名 `aster.identity`。身份 RPC 默认监听 `127.0.0.1:9101`，通过 `ONES_IDENTITY_GRPC_ADDR` 调整。五个后端的业务端口在 `k8s` 下使用双向 TLS 的 HTTPS，在 `static` 和 `dynamic` 下仍使用明文 HTTP。
 
 滚动升级时，先升级全部 `identity` 副本，再升级四个调用方。回退时先回退调用方，再回退 `identity`。旧版身份服务返回的业务错误 `Unavailable` 不带 `identity.aster` 域的 `ErrorInfo`，新客户端会将其误判为传输失败。
 
-调用方在后台维护连接池，每次 RPC 轮询一次，不在另一副本重放失败请求。摘除地址后立即停止新调用，等在途请求结束再关闭连接。
+调用方在后台维护连接池，每次 RPC 轮询一次，跳过处于 `TransientFailure` 的连接（全部如此时仍按顺序选取），不在另一副本重放失败请求。摘除地址后立即停止新调用，等在途请求结束再关闭连接。
 
 - 首次同步前或快照确认没有可用地址时，立即停发，依赖身份 RPC 的请求返回 502。
 - 仅当本次 3 秒调用和原请求都未取消、未到截止时间，RPC 返回的 `Unavailable` 又不带 `identity.aster` 域的 `ErrorInfo` 时，才判为传输失败。`DeadlineExceeded` 一律不触发隔离。
 - 发现服务断连时保留上次快照。传输失败的地址隔离 30 秒。若只剩一个可用目标，保留该目标，本次请求仍返回错误。增量更新摘除最后一个健康副本时，快照内被隔离的地址立即恢复，不会因隔离而停发。隔离到期后仅在快照仍有效且地址仍在时恢复。完整同步会清除全部隔离标记。地址从所有切片消失后再就绪，也可立即恢复。
 - 距最近一次成功完整同步满 10 分钟后停发，并记录 `discovery snapshot expired` 告警。增量更新不能续期，须重新完整同步到可用地址后才恢复。运行中不切换发现模式。
 
+### 后端证书热加载与换根
+
+`static` 不加载证书。`dynamic` 和 `k8s` 的每个后端 API 进程通过 `ONES_RPC_CA`、`ONES_RPC_CERT`、`ONES_RPC_KEY` 分别指定 CA 包、叶证及中间证书链、私钥的 PEM 文件。生产环境按工作负载分别提供私钥，并确保挂载路径可见文件更新。
+
+- `dynamic` 下，identity 的证书需要 `serverAuth` 和 DNS SAN `aster.identity`，其余四个后端需要 `clientAuth`。不要求 URI SAN。
+- `k8s` 下，五个后端的证书都须同时具备 `serverAuth` 和 `clientAuth`，且恰好有一个 SPIFFE URI SAN，格式为 `spiffe://<信任域>/ns/<命名空间>/sa/<服务账号>`，服务账号须与本进程的角色同名。identity 须同时包含 `aster.identity` 和实际 Service DNS 两个 DNS SAN，其余后端各自包含实际 Service DNS。
+
+每个进程共用一个[身份加载器](../pkg/tlsidentity)，每 30 秒按文件内容哈希检测变化。加载器检查证钥匹配、叶证有效期、证书链、所需用途、URI SAN 和 DNS SAN。identity 的证书缺少 `aster.identity` 时不予加载，否则调用方重连时会验名失败。`k8s` 下所有后端的证书至少要有一个 DNS SAN。CA 包至少含一张证书，每张都须可解析且为 CA。全部通过后才原子替换快照。首次加载失败会阻止启动。运行中加载失败只记录原因类别，继续使用仍有效的快照。有效期取叶证与中间证书、根证书中最早的到期时间（存在多条可用链时取最晚的一条）。到期且没有有效替代时，进程撤销就绪、拒绝新握手并主动关闭已跟踪的 mTLS 连接，禁止回退到明文。系统时钟回拨时，到期定时器按当前时钟重新安排。
+
+gRPC 和 HTTPS 均要求 TLS 1.3 或更高版本，服务端关闭会话票据。正常换证和更新根包只影响新握手。identity 的 gRPC 服务端将 `MaxConnectionAge` 设为 20 分钟（约 ±10% 抖动），发送 GOAWAY 后给在途调用留出 30 秒宽限（`MaxConnectionAgeGrace`）。HTTPS 连接寿命由调用方控制。
+
+| 指标 | 观察内容 |
+| --- | --- |
+| `ones.tls.connections.active` | 按 `direction`（server/client）、`transport`（grpc/https）、`local_root`（本端链根指纹；有多条可用链时取到期最晚的一条）和 `peer_root`（对端链根指纹）统计活跃连接数 |
+| `ones.tls.handshakes` | 按与活跃连接相同的四个属性累计成功握手次数，用于发现两次采集之间开关的短连接 |
+| `ones.tls.certificate.expires_in` | 当前身份剩余有效秒数，取证书链中最早的到期时间 |
+| `ones.tls.roots.loaded` | 每个已加载的 `root_fingerprint` 对应一个值为 1 的序列 |
+| `ones.tls.reloads` | 按 `outcome`（ok/failed）统计加载次数，失败时用 `reason` 区分 read、parse、mismatch、expired、usage、chain、san |
+
+根指纹为证书 DER 的 SHA-256 全长小写十六进制值。先下发新旧双根，核对所有实例的已加载指纹和叶证余期，再切换签发方并重签叶证。至少观察一个最大连接寿命（含抖动）及排空宽限。**以所有后端中 `local_root` 或 `peer_root` 为旧根的序列同时满足两点为准：`ones.tls.connections.active` 归零，且 `ones.tls.handshakes` 不再增长**，确认回滚也不再依赖旧根后再撤旧根。
+
+### 调用方白名单
+
+`k8s` 模式下，[callers.go](../internal/server/callers.go) 按对端证书的 SPIFFE URI SAN 识别调用方，默认拒绝。信任域和命名空间取自本进程自己的证书，无需另外配置，因此五个后端和两个网关须部署在同一命名空间。`static` 和 `dynamic` 的证书不含服务账号，不做这项检查。
+
+| 入口 | 允许的服务账号 |
+| --- | --- |
+| `Identity.Authenticate` | `project`、`workitem`、`planning`、`insights` |
+| 各后端 HTTPS 路由 | `business-gateway` 或 `openapi-gateway`，范围与[生成的网关路由](../internal/server/gateway_catalog.go)相同 |
+| `GET /healthz` | 两个网关 |
+
+- Worker 使用单独的服务账号（如 `project-worker`），不继承同名 API 的权限。
+- 新增 RPC 时在 `rpcCallers` 登记调用方，漏登记或多登记时测试失败。HTTP 路由不另设清单。
+- 智能体运行时和 Run 凭据的路由尚未经网关转发，`k8s` 模式下均被拒绝。
+- 被拒的 RPC 返回 `PermissionDenied`。调用方按部署错误处理，对用户返回 502，不返回 401，也不隔离副本。被拒的 HTTPS 请求返回 403 `caller_not_allowed`。本端身份过期时，RPC 返回 `Unavailable`，HTTPS 返回 503。
+- 排查时在被调方日志中搜索 `backend caller denied`，`caller` 为对端 URI SAN，`target` 为 RPC 全名或路由。
+
 ### Kubernetes 发现
 
-`ONES_DISCOVERY_MODE=k8s` 仅供本阶段发现验证。生产切流须等后端与网关完成 mTLS 联验。五个后端都不连接 Nacos，身份服务直接启动 gRPC 监听。
+`ONES_DISCOVERY_MODE=k8s` 用于验证发现和后端 mTLS。生产切流须等后端与网关完成 mTLS 联验。五个后端都不连接 Nacos，身份服务在独立于 HTTPS 的端口启动 gRPC 监听。
 
 1. 在目标命名空间（示例为 `aster`）创建名为 `identity` 的 Service，选择身份服务 Pod，TCP 端口命名为 `grpcs`。将 `targetPort` 指向 Pod 可达的 RPC 监听端口，例如 `ONES_IDENTITY_GRPC_ADDR=0.0.0.0:9101` 对应 `targetPort: 9101`。保留默认的 `publishNotReadyAddresses: false`。
-2. 按 [RBAC 示例](../deploy/k8s/discovery-rbac.yaml)为各 API Pod 设置同名的 `spec.serviceAccountName`。仅 project、workitem、planning、insights 需要目标命名空间内 EndpointSlice 的 `list` 和 `watch` 权限。identity、Worker 和网关无需此权限。跨命名空间时将 Role 和 RoleBinding 放在目标命名空间，绑定主体的命名空间填写调用方所在位置。
+2. 按 [RBAC 示例](../deploy/k8s/discovery-rbac.yaml)为各 API Pod 设置同名的 `spec.serviceAccountName`。仅 project、workitem、planning、insights 需要目标命名空间内 EndpointSlice 的 `list` 和 `watch` 权限。identity、Worker 和网关无需此权限。各进程须与 `identity` 同处一个命名空间，否则会被[调用方白名单](#调用方白名单)拒绝。
 3. 四个调用方设置 `ONES_DISCOVERY_NAMESPACE=aster`，使用集群内 ServiceAccount 凭据按 `kubernetes.io/service-name=identity` 过滤 [EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)。标签仅筛选结果，[RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) 允许读取该命名空间内的所有切片。
 4. 在身份服务容器的 `readinessProbe.exec` 中调用 `identity probe ready`，使 EndpointSlice 的 `ready` 条件反映业务监听和排空状态。使用[本仓镜像](../deploy/docker/backend.Dockerfile)并指定 `ASTER_COMMAND=identity` 时，二进制安装为 `ones`，对应的 `command` 为 `["/usr/local/bin/ones", "probe", "ready"]`。
 
