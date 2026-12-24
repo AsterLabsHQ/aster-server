@@ -217,6 +217,16 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	counts := map[string]int{}
 	for _, entry := range log.Items {
 		counts[entry.Type]++
+		if entry.Type != "space.access_policy_updated" && (entry.Resource == nil || entry.Resource.Name == "") {
+			t.Fatalf("the event does not name its resource: %+v", entry)
+		}
+		if entry.Type == "space.membership_updated" {
+			detail, err := repo.Definition.SpaceAuditEvent(ctx, definitionActorForTest(owner), space.ID, entry.ID)
+			must(t, err)
+			if _, previous := detail.Details["previousRole"]; previous || detail.Details["role"] != "member" {
+				t.Fatalf("a new member has a previous role: %+v", detail.Details)
+			}
+		}
 		if !strings.HasPrefix(entry.Type, "space.access_") {
 			continue
 		}
@@ -236,7 +246,8 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	var leaked int
 	err = db.QueryRowContext(ctx, `SELECT count(*) FROM space_event_outbox
 		WHERE (tenant_id,space_id)=($1,$2) AND (payload::text LIKE '%reason-private-marker%'
-			OR payload::text LIKE '%different reason%' OR payload::text LIKE '%first-key%')`,
+			OR payload::text LIKE '%different reason%' OR payload::text LIKE '%first-key%'
+			OR payload->'resource' ? 'name')`,
 		owner.TenantID, space.ID).Scan(&leaked)
 	must(t, err)
 	if leaked != 0 {

@@ -101,7 +101,7 @@ func TestProjectRecycleBinOnPostgres(t *testing.T) {
 	spaceAudit, err := world.Definition.SpaceAudit(ctx, definitionActorForAPITest(t, spaceAdmin), project.SpaceID, definitionbiz.SpaceAuditQuery{EventType: "space.project_deleted"})
 	must(t, err)
 	if len(spaceAudit.Items) != 1 || spaceAudit.Items[0].Actor.MemberID != projectAdmin.MemberID || spaceAudit.Items[0].Resource == nil ||
-		spaceAudit.Items[0].Resource.ID != project.ID || spaceAudit.Items[0].Resource.Revision != deleted.Revision {
+		spaceAudit.Items[0].Resource.ID != project.ID || spaceAudit.Items[0].Resource.Name != project.Name || spaceAudit.Items[0].Resource.Revision != deleted.Revision {
 		t.Fatalf("space admin could not verify project deletion while project is hidden: %+v", spaceAudit.Items)
 	}
 	_, err = world.Definition.DeleteProject(ctx, definitionActorForAPITest(t, owner), other.ID, 1)

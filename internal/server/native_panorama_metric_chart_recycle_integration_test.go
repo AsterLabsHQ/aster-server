@@ -272,7 +272,7 @@ func TestPanoramaMetricChartRecycleBinOnPostgres(t *testing.T) {
 	}
 	audit, err := repo.Definition.SpaceAudit(ctx, definitionActorForAPITest(t, owner), space.ID, definitionmodel.SpaceAuditQuery{EventType: "space.metric_chart_restored"})
 	must(t, err)
-	if len(audit.Items) != 2 || audit.Items[1].Resource == nil || audit.Items[1].Resource.ID != first.ID {
+	if len(audit.Items) != 2 || audit.Items[1].Resource == nil || audit.Items[1].Resource.ID != first.ID || audit.Items[1].Resource.Name != first.Name {
 		t.Fatalf("shared restore was omitted from space audit: %+v", audit)
 	}
 	detail, err := repo.Definition.SpaceAuditEvent(ctx, definitionActorForAPITest(t, owner), space.ID, audit.Items[1].ID)

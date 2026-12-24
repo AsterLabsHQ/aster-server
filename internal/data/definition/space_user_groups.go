@@ -228,7 +228,7 @@ func (s *Service) appendSpacePermissionGroupChange(ctx context.Context, tx *sql.
 		eventType = "space.user_group_created"
 	}
 	return appendSpaceEvent(ctx, tx, actor, group.SpaceID, eventType,
-		eventResource{Type: "space_user_group", ID: group.ID, Revision: group.Revision}, s.clock.Now().UTC(),
+		eventResource{Type: "space_user_group", ID: group.ID, Revision: group.Revision, Name: group.Name}, s.clock.Now().UTC(),
 		map[string]any{"groupId": group.ID, "revision": group.Revision},
 		map[string]any{"before": before, "after": group})
 }

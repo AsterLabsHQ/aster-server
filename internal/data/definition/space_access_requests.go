@@ -122,7 +122,12 @@ func supersedeSpaceAccessRequest(ctx context.Context, tx *sql.Tx, actor definiti
 	if err != nil {
 		return err
 	}
-	return appendSpaceAccessRequestEvent(ctx, tx, actor, spaceID, replacesID, "space.access_request_superseded",
+	// Only the applicant replaces a request.
+	name, err := spaceMemberName(ctx, tx, actor.TenantID(), actor.MemberID())
+	if err != nil {
+		return err
+	}
+	return appendSpaceAccessRequestEvent(ctx, tx, actor, spaceID, replacesID, name, "space.access_request_superseded",
 		spaceAccessRequestSuperseded, supersededAt)
 }
 
@@ -149,7 +154,7 @@ func (s *Service) insertSpaceAccessRequest(ctx context.Context, tx *sql.Tx, acto
 		notificationmodel.SpaceAccessReviewNotification, result.CreatedAt, recipients); err != nil {
 		return definitionbiz.SpaceAccessRequest{}, err
 	}
-	if err := appendSpaceAccessRequestEvent(ctx, tx, actor, spaceID, id, "space.access_request_submitted",
+	if err := appendSpaceAccessRequestEvent(ctx, tx, actor, spaceID, id, result.ApplicantName, "space.access_request_submitted",
 		result.Status, result.CreatedAt); err != nil {
 		return definitionbiz.SpaceAccessRequest{}, err
 	}
@@ -217,7 +222,7 @@ func (s *Service) DecideSpaceAccessRequest(ctx context.Context, actor definition
 			notificationmodel.SpaceAccessResultNotification, *request.DecidedAt, []string{request.ApplicantMemberID}); err != nil {
 			return definitionbiz.SpaceAccessRequest{}, err
 		}
-		if err := appendSpaceAccessRequestEvent(ctx, tx, actor, spaceID, requestID, "space.access_request_decided",
+		if err := appendSpaceAccessRequestEvent(ctx, tx, actor, spaceID, requestID, request.ApplicantName, "space.access_request_decided",
 			request.Status, *request.DecidedAt); err != nil {
 			return definitionbiz.SpaceAccessRequest{}, err
 		}
@@ -308,10 +313,10 @@ func staleSpaceAccessRequest() error {
 	return conflict("stale_space_access_request", "待审批的访问申请已变更")
 }
 
-func appendSpaceAccessRequestEvent(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, spaceID, requestID, eventType, status string,
+func appendSpaceAccessRequestEvent(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, spaceID, requestID, applicantName, eventType, status string,
 	occurredAt time.Time,
 ) error {
 	data := map[string]any{"status": status}
-	return appendSpaceEvent(ctx, tx, actor, spaceID, eventType, eventResource{Type: "space_access_request", ID: requestID},
+	return appendSpaceEvent(ctx, tx, actor, spaceID, eventType, eventResource{Type: "space_access_request", ID: requestID, Name: applicantName},
 		occurredAt.UTC(), data, data)
 }

@@ -123,7 +123,7 @@ func (s *Service) changeTemplateLifecycle(ctx context.Context, actor definitionb
 			return definitionbiz.TemplateRecycleBinEntry{}, err
 		}
 		if entry.SpaceID != "" {
-			resource := eventResource{Type: "project_template_lifecycle", ID: entry.ID, Revision: entry.Revision}
+			resource := eventResource{Type: "project_template_lifecycle", ID: entry.ID, Revision: entry.Revision, Name: entry.Name}
 			data := map[string]any{"templateId": entry.ID, "lifecycleRevision": entry.Revision}
 			if err := appendSpaceEvent(ctx, tx, actor, entry.SpaceID, "space.project_template_"+action, resource, occurredAt, data, data); err != nil {
 				return definitionbiz.TemplateRecycleBinEntry{}, err

@@ -328,7 +328,7 @@ func (s *Service) appendMetricBoardEvent(ctx context.Context, tx *sql.Tx, actor 
 	if board.ProjectID != "" {
 		return s.appendProjectEvent(ctx, tx, actor, board.ProjectID, "project.metric_board_"+action, "metric_board", board.ID, board.Revision, data)
 	}
-	return s.appendSpaceEvent(ctx, tx, actor, board.SpaceID, "space.metric_board_"+action, "metric_board", board.ID, board.Revision, data, data)
+	return s.appendSpaceEvent(ctx, tx, actor, board.SpaceID, "space.metric_board_"+action, "metric_board", board.ID, board.Name, board.Revision, data, data)
 }
 
 func (s *Service) MetricBoards(ctx context.Context, actor Actor, scope MetricBoardScope) ([]MetricBoard, error) {

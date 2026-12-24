@@ -14,6 +14,8 @@ type SpaceEventResource struct {
 	Type     string `json:"type"`
 	ID       string `json:"id"`
 	Revision int64  `json:"revision,omitempty"`
+	// Name is only for the operation log of the space. Receivers of the event get the ID.
+	Name string `json:"-"`
 }
 
 // SpaceEvent carries the previously authorized event and its audit projection.

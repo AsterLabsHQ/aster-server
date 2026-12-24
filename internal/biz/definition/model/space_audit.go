@@ -25,7 +25,13 @@ type SpaceAuditActor struct {
 	Name     string `json:"name,omitempty"`
 }
 
-type SpaceAuditResource = SpaceEventResource
+// SpaceAuditResource has the name that the resource had when the event happened.
+type SpaceAuditResource struct {
+	Type     string `json:"type"`
+	ID       string `json:"id"`
+	Name     string `json:"name,omitempty"`
+	Revision int64  `json:"revision,omitempty"`
+}
 
 type SpaceAuditEntry struct {
 	ID         string              `json:"id"`

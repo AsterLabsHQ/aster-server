@@ -227,7 +227,7 @@ func (s *Service) RestorePanoramaMetricChartFromRecycleBin(ctx context.Context, 
 		if err != nil {
 			return MetricChartRecycleBinEntry{}, err
 		}
-		chart := MetricChart{ID: entry.ID, Owner: entry.Owner, Revision: entry.Revision}
+		chart := MetricChart{ID: entry.ID, Name: entry.Name, Owner: entry.Owner, Revision: entry.Revision}
 		if err := s.appendPanoramaMetricChartEvent(ctx, tx, actor, view, chart, "restored"); err != nil {
 			return MetricChartRecycleBinEntry{}, err
 		}
@@ -305,7 +305,7 @@ func (s *Service) appendPanoramaMetricChartEvent(ctx context.Context, tx *sql.Tx
 		return nil
 	}
 	data := metricChartEventDetails(chart)
-	return s.appendSpaceEvent(ctx, tx, actor, view.SpaceID, "space.metric_chart_"+action, "metric_chart", chart.ID, chart.Revision, data, data)
+	return s.appendSpaceEvent(ctx, tx, actor, view.SpaceID, "space.metric_chart_"+action, "metric_chart", chart.ID, chart.Name, chart.Revision, data, data)
 }
 
 func (s *Service) ProjectViewMetricCharts(ctx context.Context, actor Actor, projectID, viewID string) ([]MetricChart, error) {
@@ -439,7 +439,7 @@ func (s *Service) RestoreProjectViewMetricChartFromRecycleBin(ctx context.Contex
 		if err != nil {
 			return MetricChartRecycleBinEntry{}, err
 		}
-		chart := MetricChart{ID: entry.ID, Owner: entry.Owner, Revision: entry.Revision}
+		chart := MetricChart{ID: entry.ID, Name: entry.Name, Owner: entry.Owner, Revision: entry.Revision}
 		if err := s.appendProjectViewMetricChartEvent(ctx, tx, actor, view, chart, "restored"); err != nil {
 			return MetricChartRecycleBinEntry{}, err
 		}
@@ -655,7 +655,7 @@ func (s *Service) RestoreMetricBoardChartFromRecycleBin(ctx context.Context, act
 		if err != nil {
 			return MetricChartRecycleBinEntry{}, err
 		}
-		chart := MetricChart{ID: entry.ID, Owner: entry.Owner, Revision: entry.Revision}
+		chart := MetricChart{ID: entry.ID, Name: entry.Name, Owner: entry.Owner, Revision: entry.Revision}
 		if err := s.appendMetricBoardChartEvent(ctx, tx, actor, board, chart, "restored"); err != nil {
 			return MetricChartRecycleBinEntry{}, err
 		}
@@ -670,7 +670,7 @@ func (s *Service) appendMetricBoardChartEvent(ctx context.Context, tx *sql.Tx, a
 			"metric_chart", chart.ID, chart.Revision, details)
 	}
 	return s.appendSpaceEvent(ctx, tx, actor, board.SpaceID, "space.metric_chart_"+action,
-		"metric_chart", chart.ID, chart.Revision, details, details)
+		"metric_chart", chart.ID, chart.Name, chart.Revision, details, details)
 }
 
 func listMetricCharts(ctx context.Context, tx *sql.Tx, tenantID string, owner MetricChartOwner) ([]MetricChart, error) {

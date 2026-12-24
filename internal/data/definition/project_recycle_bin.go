@@ -160,7 +160,7 @@ func (s *Service) changeProjectLifecycle(ctx context.Context, actor definitionbi
 		if err := s.searchWriter.WriteCatalogTitle(ctx, tx, actor.TenantID(), projectID, "project", projectID, title); err != nil {
 			return definitionbiz.ProjectRecycleBinEntry{}, err
 		}
-		resource := eventResource{Type: "project_lifecycle", ID: projectID, Revision: entry.Revision}
+		resource := eventResource{Type: "project_lifecycle", ID: projectID, Revision: entry.Revision, Name: entry.Name}
 		data := map[string]any{"projectId": projectID, "lifecycleRevision": entry.Revision}
 		if err := s.appendProjectEvent(ctx, tx, actor, projectID, "project."+action, resource, data); err != nil {
 			return definitionbiz.ProjectRecycleBinEntry{}, err
