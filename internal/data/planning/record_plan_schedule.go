@@ -31,7 +31,7 @@ func (s *Service) PreviewRecordPlanSchedule(ctx context.Context, actor planningb
 		if err != nil {
 			return err
 		}
-		if err := requireRecordPlanLivePublication(txCtx, access, snapshot.root, snapshot.scheduleFlow); err != nil {
+		if err := requireRecordSchedulePublication(txCtx, access, snapshot.root); err != nil {
 			return err
 		}
 		if err := snapshot.authorizeRecordPlanSchedule(txCtx, access); err != nil {
@@ -83,7 +83,7 @@ func (s *Service) ApplyRecordPlanSchedule(ctx context.Context, actor planningbiz
 		if err != nil {
 			return err
 		}
-		if err := requireRecordPlanLivePublication(ctx, access, snapshot.root, snapshot.scheduleFlow); err != nil {
+		if err := requireRecordSchedulePublication(ctx, access, snapshot.root); err != nil {
 			return err
 		}
 		if !locked.covers(projectID, snapshot) || snapshot.hash != input.PreviewHash {
