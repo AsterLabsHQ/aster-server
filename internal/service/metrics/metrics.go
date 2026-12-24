@@ -35,6 +35,7 @@ const (
 	maxMetricDimensions    = 4
 	scopeWorkItemsRead     = "work_items:read"
 	csvContentType         = "text/csv; charset=utf-8"
+	flowMetricsQueryPath   = "/open/v1/spaces/{spaceId}/flow-metrics:query"
 )
 
 var (
@@ -237,6 +238,16 @@ func (h *Handler) ExportMetricChartCSVRoute() Route {
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
 		Handler: h.exportMetricChartCSV,
+	}
+}
+
+func (h *Handler) QueryFlowMetricsRoute() Route {
+	return Route{
+		Entry: routeauth.HTTPEntry{
+			Binding:     routeauth.Binding{Method: http.MethodPost, Path: flowMetricsQueryPath},
+			Credentials: authz.MemberCredentials,
+		},
+		Handler: h.queryFlowMetrics,
 	}
 }
 
@@ -471,6 +482,66 @@ func (h *Handler) exportMetricChartCSV(ctx kratoshttp.Context, caller metricsque
 	headers.Set("X-Content-Type-Options", "nosniff")
 	headers.Set("X-Exported-Rows", strconv.Itoa(result.Count))
 	return ctx.Blob(http.StatusOK, csvContentType, result.CSV)
+}
+
+func (h *Handler) queryFlowMetrics(ctx kratoshttp.Context, caller metricsquery.Caller, requestID string) error {
+	if ctx.Request().URL.RawQuery != "" {
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_query", "send flow metric parameters in the JSON body", nil)
+	}
+	var input metricsquery.FlowMetricsQueryInput
+	if !h.readJSON(ctx, maxJSONBody, validateFlowMetricsQueryJSON, &input) {
+		return nil
+	}
+	if h.reader == nil {
+		return h.handleError(ctx, requestID, errors.New("metrics query service not configured"))
+	}
+	result, err := h.reader.QueryFlowMetrics(ctx, caller, ctx.Vars().Get("spaceId"), input)
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+func validateFlowMetricsQueryJSON(raw []byte) error {
+	if err := validateObjectProperties(raw, "projectIds", "typeIds", "from", "to", "granularity"); err != nil {
+		return err
+	}
+	var hasProjects, hasFrom, hasTo, hasGranularity bool
+	err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		switch name {
+		case "projectIds":
+			hasProjects = true
+			var ids []string
+			if json.Unmarshal(value, &ids) != nil || ids == nil {
+				return errors.New("projectIds must be an array of strings")
+			}
+		case "typeIds":
+			var ids []string
+			if json.Unmarshal(value, &ids) != nil || ids == nil {
+				return errors.New("typeIds must be an array of strings")
+			}
+		case "from":
+			hasFrom = true
+			var v string
+			return json.Unmarshal(value, &v)
+		case "to":
+			hasTo = true
+			var v string
+			return json.Unmarshal(value, &v)
+		case "granularity":
+			hasGranularity = true
+			var v string
+			return json.Unmarshal(value, &v)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !hasProjects || !hasFrom || !hasTo || !hasGranularity {
+		return errors.New("projectIds, from, to and granularity are required")
+	}
+	return nil
 }
 
 func (h *Handler) readPanoramaMetricDrilldown(ctx kratoshttp.Context, saved bool, target *metricsquery.PanoramaMetricDrilldownInput) bool {

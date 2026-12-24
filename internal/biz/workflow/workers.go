@@ -44,6 +44,10 @@ type Agent interface {
 	CleanupExpiredAgentRuns(context.Context) (int64, error)
 }
 
+type StatusSpans interface {
+	RunNextStatusSpanBackfill(context.Context) (bool, error)
+}
+
 type Workers struct {
 	Agent          Agent
 	Planning       Planning
@@ -54,4 +58,5 @@ type Workers struct {
 	Batches        Batches
 	NodeCompletion NodeCompletion
 	Identity       Identity
+	StatusSpans    StatusSpans
 }

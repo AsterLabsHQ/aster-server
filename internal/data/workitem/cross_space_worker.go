@@ -748,6 +748,7 @@ type crossSpaceNodeCompletionAudit struct {
 	successors []string
 	activated  map[recordNodeAttemptRef]automationmodel.Cause
 	from, to   string
+	toCategory string
 	cause      automationmodel.Cause
 }
 
@@ -768,7 +769,8 @@ func (command crossSpaceNodeCompletion) completionAudit(before, after workitembi
 	}
 	audit := crossSpaceNodeCompletionAudit{
 		command: command, record: recordResource(after), successors: slices.Clone(state.Attempts[completed].SelectedSuccessorIDs),
-		activated: make(map[recordNodeAttemptRef]automationmodel.Cause), from: before.Status, to: after.Status, cause: mutation.automationCause,
+		activated: make(map[recordNodeAttemptRef]automationmodel.Cause), from: before.Status, to: after.Status,
+		toCategory: statusCategory(after.Workflow, after.Status), cause: mutation.automationCause,
 	}
 	for _, attempt := range state.Attempts[mutation.openedFrom:] {
 		if attempt.State == nodeActive {
@@ -803,8 +805,13 @@ func (audit crossSpaceNodeCompletionAudit) Matches(tx *sql.Tx, actor workitembiz
 		expectedCause, known := audit.activated[recordNodeAttemptRef{NodeID: nodeID, Attempt: attempt}]
 		return known && len(fields) == 3 && fields["workflowId"] == audit.command.workflowID && gotCause == expectedCause
 	case "work_item.status_changed":
-		return len(fields) == 2 && audit.from != audit.to && fields["previousStatus"] == audit.from && fields["status"] == audit.to &&
-			gotCause == audit.cause
+		if audit.from == audit.to || fields["previousStatus"] != audit.from || fields["status"] != audit.to || gotCause != audit.cause {
+			return false
+		}
+		if audit.toCategory == "" {
+			return len(fields) == 2
+		}
+		return len(fields) == 3 && fields["statusCategory"] == audit.toCategory
 	default:
 		return false
 	}
@@ -833,7 +840,11 @@ func (s *Service) appendCrossSpaceNodeCompletionEvents(ctx context.Context, acto
 		}
 	}
 	if audit.from != audit.to {
-		return appendEvent(ctx, "work_item.status_changed", map[string]any{"previousStatus": audit.from, "status": audit.to})
+		data := map[string]any{"previousStatus": audit.from, "status": audit.to}
+		if audit.toCategory != "" {
+			data["statusCategory"] = audit.toCategory
+		}
+		return appendEvent(ctx, "work_item.status_changed", data)
 	}
 	return nil
 }

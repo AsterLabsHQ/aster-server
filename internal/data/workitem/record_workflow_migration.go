@@ -656,6 +656,11 @@ func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entr
 		"previousProjectRevision": entry.sourceRevision, "projectRevision": scope.config,
 		"nodeChanges": entry.item.NodeChanges, "roleChanges": entry.item.RoleChanges,
 	}
+	if category := statusCategory(entry.after.Workflow, entry.after.Status); category != "" {
+		data["statusCategory"] = category
+	} else if category := workitemmodel.WorkflowStatusCategory(entry.flow.Statuses, entry.after.Status); category != "" {
+		data["statusCategory"] = category
+	}
 	details, err := json.Marshal(data)
 	if err != nil {
 		return err

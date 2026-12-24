@@ -188,6 +188,10 @@ func (metricsReaderStub) ExportMetricChartCSV(context.Context, metricsquery.Call
 	return metricsquery.ExportResult{}, nil
 }
 
+func (metricsReaderStub) QueryFlowMetrics(context.Context, metricsquery.Caller, string, metricsquery.FlowMetricsQueryInput) (metricsquery.FlowMetricsResult, error) {
+	return metricsquery.FlowMetricsResult{}, nil
+}
+
 func (s *metricDigestHTTPStore) MemberMetricDigest(_ context.Context, actor authz.Subject, notificationID string) (notificationbiz.NotificationContent, error) {
 	s.actor, s.detailID = actor, notificationID
 	return s.content, s.detailErr

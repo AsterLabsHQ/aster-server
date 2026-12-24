@@ -93,6 +93,10 @@ func (jobs observedWorkflowJobs) CleanupExpiredAgentRuns(context.Context) (int64
 	return 0, nil
 }
 
+func (jobs observedWorkflowJobs) RunNextStatusSpanBackfill(ctx context.Context) (bool, error) {
+	return jobs.observe(ctx, "status-span-backfill")
+}
+
 func (jobs observedWorkflowJobs) observe(ctx context.Context, name string) (bool, error) {
 	jobs.started <- name
 	<-ctx.Done()
@@ -248,5 +252,34 @@ func TestProjectRecordWorkerEmitsTelemetryMetricsAndSpans(t *testing.T) {
 	}
 	if !sawRuns || !sawDuration {
 		t.Fatalf("missing workflow worker telemetry metrics: runs=%t duration=%t", sawRuns, sawDuration)
+	}
+}
+
+func TestWorkflowRunnerStartsStatusSpanBackfillWhenConfigured(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	jobs := observedWorkflowJobs{started: make(chan string, 9), stopped: make(chan string, 9)}
+	start := NewWorkflowRunner(conf.WorkerConfig{ShutdownTimeout: time.Second}, workflow.Workers{
+		Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, Batches: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs, StatusSpans: jobs,
+	})
+	stop := start(ctx)
+	defer stop()
+	started := map[string]bool{}
+	for range 9 {
+		select {
+		case name := <-jobs.started:
+			started[name] = true
+		case <-ctx.Done():
+			t.Fatal("timed out starting workflow workers with status span backfill")
+		}
+	}
+	if !started["status-span-backfill"] {
+		t.Fatalf("status-span-backfill did not start: %v", started)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs.stopped) != 9 {
+		t.Fatalf("stopped %d workers, want 9", len(jobs.stopped))
 	}
 }

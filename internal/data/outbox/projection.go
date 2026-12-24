@@ -3,6 +3,7 @@ package outbox
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"regexp"
 
@@ -14,6 +15,42 @@ import (
 const brokerEventProjection = "scope-activity-v1"
 
 var brokerStreamName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,249}$`)
+
+// BrokerProjectionHandler applies one verified, deduplicated broker event inside
+// the inbox and partition-offset transaction. payload is the committed project
+// outbox envelope when available.
+type BrokerProjectionHandler func(ctx context.Context, tx *sql.Tx, event eventbusbiz.Event, payload json.RawMessage) error
+
+// ConsumerProjector runs a named projection consumer against the shared
+// event_projection_inbox, event_projection_partition_offsets, and
+// event_projection_quarantine tables.
+type ConsumerProjector struct {
+	service  *Service
+	consumer string
+	apply    BrokerProjectionHandler
+}
+
+// NewConsumerProjector returns a projector bound to consumer.
+func (s *Service) NewConsumerProjector(consumer string, apply BrokerProjectionHandler) *ConsumerProjector {
+	return &ConsumerProjector{service: s, consumer: consumer, apply: apply}
+}
+
+// ProjectBrokerEvent accepts committed facts from this database and applies the
+// consumer handler atomically with the deduplication inbox.
+func (p *ConsumerProjector) ProjectBrokerEvent(ctx context.Context, event eventbusbiz.Event) error {
+	if err := event.Validate(); err != nil {
+		return err
+	}
+	if p == nil || p.service == nil || p.service.tx == nil {
+		return platformdb.ErrNilDB
+	}
+	if p.consumer == "" {
+		return errors.New("broker projection consumer name is required")
+	}
+	return p.service.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		return projectConsumerEvent(ctx, tx, p.consumer, event, p.apply)
+	})
+}
 
 // ProjectBrokerEvent accepts committed facts from this database and updates the
 // internal activity counts and deduplication inbox atomically. The largest
@@ -31,15 +68,32 @@ func (s *Service) ProjectBrokerEvent(ctx context.Context, event eventbusbiz.Even
 }
 
 func projectBrokerEvent(ctx context.Context, tx *sql.Tx, event eventbusbiz.Event) error {
-	metadata := []any{brokerEventProjection, event.TenantID, event.EventID, event.ScopeKind, event.ScopeID, event.Sequence,
+	return projectConsumerEvent(ctx, tx, brokerEventProjection, event, func(ctx context.Context, tx *sql.Tx, event eventbusbiz.Event, _ json.RawMessage) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO event_projection_counts
+			(consumer, tenant_id, scope_kind, scope_id, event_type, event_count, latest_sequence)
+			VALUES ($1,$2,$3,$4,$5,1,$6)
+			ON CONFLICT (consumer,tenant_id,scope_kind,scope_id,event_type) DO UPDATE
+			SET event_count = event_projection_counts.event_count + 1,
+				latest_sequence = GREATEST(event_projection_counts.latest_sequence, EXCLUDED.latest_sequence)`,
+			brokerEventProjection, event.TenantID, event.ScopeKind, event.ScopeID, event.Type, event.Sequence)
+		return err
+	})
+}
+
+func projectConsumerEvent(ctx context.Context, tx *sql.Tx, consumer string, event eventbusbiz.Event, apply BrokerProjectionHandler) error {
+	metadata := []any{consumer, event.TenantID, event.EventID, event.ScopeKind, event.ScopeID, event.Sequence,
 		event.Type, event.SchemaVersion, event.OccurredAt}
 	// The relay row is committed alongside the domain event. A broker delivery
 	// can arrive before its publish acknowledgement is recorded locally.
 	var inHistory, inserted bool
+	var payload []byte
 	err := tx.QueryRowContext(ctx, `WITH canonical AS (
-		SELECT tenant_id, event_id, scope_kind, scope_id, stream_sequence, event_type, schema_version, occurred_at
-		FROM event_relay_queue
-		WHERE (tenant_id,event_id,scope_kind,scope_id,stream_sequence,event_type,schema_version,occurred_at) =
+		SELECT q.tenant_id, q.event_id, q.scope_kind, q.scope_id, q.stream_sequence, q.event_type, q.schema_version, q.occurred_at,
+			o.payload
+		FROM event_relay_queue q
+		LEFT JOIN event_outbox o
+		  ON q.scope_kind = 'project' AND o.tenant_id = q.tenant_id AND o.project_id = q.scope_id AND o.event_id = q.event_id
+		WHERE (q.tenant_id,q.event_id,q.scope_kind,q.scope_id,q.stream_sequence,q.event_type,q.schema_version,q.occurred_at) =
 			($2,$3,$4,$5,$6,$7,$8,$9)
 	), written AS (
 		INSERT INTO event_projection_inbox
@@ -47,7 +101,8 @@ func projectBrokerEvent(ctx context.Context, tx *sql.Tx, event eventbusbiz.Event
 		SELECT $1, tenant_id, event_id, scope_kind, scope_id, stream_sequence, event_type, schema_version, occurred_at
 		FROM canonical ON CONFLICT DO NOTHING RETURNING 1
 	)
-	SELECT EXISTS (SELECT 1 FROM canonical), EXISTS (SELECT 1 FROM written)`, metadata...).Scan(&inHistory, &inserted)
+	SELECT EXISTS (SELECT 1 FROM canonical), EXISTS (SELECT 1 FROM written),
+		(SELECT payload FROM canonical LIMIT 1)`, metadata...).Scan(&inHistory, &inserted, &payload)
 	if err != nil {
 		return err
 	}
@@ -69,14 +124,10 @@ func projectBrokerEvent(ctx context.Context, tx *sql.Tx, event eventbusbiz.Event
 		}
 		return nil
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO event_projection_counts
-		(consumer, tenant_id, scope_kind, scope_id, event_type, event_count, latest_sequence)
-		VALUES ($1,$2,$3,$4,$5,1,$6)
-		ON CONFLICT (consumer,tenant_id,scope_kind,scope_id,event_type) DO UPDATE
-		SET event_count = event_projection_counts.event_count + 1,
-			latest_sequence = GREATEST(event_projection_counts.latest_sequence, EXCLUDED.latest_sequence)`,
-		brokerEventProjection, event.TenantID, event.ScopeKind, event.ScopeID, event.Type, event.Sequence)
-	return err
+	if apply == nil {
+		return nil
+	}
+	return apply(ctx, tx, event, json.RawMessage(payload))
 }
 
 // QuarantineBrokerEvent retains the coordinates and a machine reason for a
@@ -112,9 +163,15 @@ func validBrokerQuarantineReason(reason string) bool {
 func quarantineBrokerRecord(ctx context.Context, writer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, source eventbusbiz.BrokerSource, partition int32, offset int64, reason string) error {
+	return quarantineConsumerRecord(ctx, writer, brokerEventProjection, source, partition, offset, reason)
+}
+
+func quarantineConsumerRecord(ctx context.Context, writer interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, consumer string, source eventbusbiz.BrokerSource, partition int32, offset int64, reason string) error {
 	_, err := writer.ExecContext(ctx, `INSERT INTO event_projection_quarantine
 		(consumer, stream, cluster_id, topic_id, partition, offset_id, reason) VALUES ($1,$2,$3,$4,$5,$6,$7)
 		ON CONFLICT (consumer,stream,cluster_id,topic_id,partition,offset_id) DO NOTHING`,
-		brokerEventProjection, source.Topic, source.ClusterID, source.TopicID, partition, offset, reason)
+		consumer, source.Topic, source.ClusterID, source.TopicID, partition, offset, reason)
 	return err
 }

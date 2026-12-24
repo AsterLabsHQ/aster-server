@@ -231,6 +231,12 @@ func registerHTTP(server *kratoshttp.Server, cfg Config, role conf.Role, remote 
 		}
 		root.Handle(endpoint.Method, endpoint.Path, endpoint.Handle)
 	}
+	// Mount flow metrics directly until aster-proto defines the RPC and
+	// protohttp binds it alongside the other insights routes.
+	if role == conf.RoleServe || role == conf.RoleInsights {
+		binding := svc.flowMetricsBinding()
+		root.Handle(binding.entry.Method, binding.entry.Path, restrictRunBearer(binding))
+	}
 	return nil
 }
 

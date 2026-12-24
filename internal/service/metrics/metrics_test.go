@@ -77,6 +77,10 @@ func (s *stubReader) ExportMetricChartCSV(context.Context, metricsquery.Caller, 
 	return metricsquery.ExportResult{CSV: []byte("row_count\n1\n"), Count: 1}, nil
 }
 
+func (s *stubReader) QueryFlowMetrics(context.Context, metricsquery.Caller, string, metricsquery.FlowMetricsQueryInput) (metricsquery.FlowMetricsResult, error) {
+	return metricsquery.FlowMetricsResult{TimeZone: "UTC", Buckets: []metricsquery.FlowMetricsBucket{}}, nil
+}
+
 func TestHandlerRoutesContract(t *testing.T) {
 	h := NewHandler(&stubReader{})
 	routes := []Route{
@@ -154,5 +158,56 @@ func TestExportMetricChartCSVHeadersAndErrors(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusConflict || observedCode != "metric_chart_snapshot_unavailable" {
 		t.Fatalf("unexpected error response: %d code=%q body=%s", rec.Code, observedCode, rec.Body.String())
+	}
+}
+
+func TestQueryFlowMetricsRouteAndValidation(t *testing.T) {
+	reader := &stubReader{}
+	var observedCode string
+	h := NewHandler(reader, WithErrorCodeObserver(func(_ context.Context, code string) { observedCode = code }))
+	route := h.QueryFlowMetricsRoute()
+	if route.Entry.Method != http.MethodPost || route.Entry.Path != flowMetricsQueryPath || route.Entry.Credentials != authz.MemberCredentials {
+		t.Fatalf("unexpected flow metrics route: %+v", route.Entry)
+	}
+	subject, err := authz.NewMemberSubject("tenant-a", "member-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := metricsquery.MemberCaller(subject)
+	srv := kratoshttp.NewServer()
+	srv.Route("/").Handle(route.Entry.Method, route.Entry.Path, func(ctx kratoshttp.Context) error {
+		return route.Handler(ctx, caller, "req-flow")
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/open/v1/spaces/space-1/flow-metrics:query",
+		strings.NewReader(`{"projectIds":["p1"],"from":"2026-05-01","to":"2026-05-07","granularity":"day"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"timeZone":"UTC"`) {
+		t.Fatalf("unexpected flow metrics OK response: %d %s", rec.Code, rec.Body.String())
+	}
+
+	for _, bad := range []struct {
+		name string
+		url  string
+		body string
+		code string
+	}{
+		{"query params rejected", "/open/v1/spaces/space-1/flow-metrics:query?foo=1", `{"projectIds":["p1"],"from":"2026-05-01","to":"2026-05-07","granularity":"day"}`, "invalid_query"},
+		{"unknown property", "/open/v1/spaces/space-1/flow-metrics:query", `{"projectIds":["p1"],"from":"2026-05-01","to":"2026-05-07","granularity":"day","extra":true}`, errs.CodeInvalidJSON},
+		{"missing granularity", "/open/v1/spaces/space-1/flow-metrics:query", `{"projectIds":["p1"],"from":"2026-05-01","to":"2026-05-07"}`, errs.CodeInvalidJSON},
+		{"null typeIds", "/open/v1/spaces/space-1/flow-metrics:query", `{"projectIds":["p1"],"typeIds":null,"from":"2026-05-01","to":"2026-05-07","granularity":"day"}`, errs.CodeInvalidJSON},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			observedCode = ""
+			r := httptest.NewRequest(http.MethodPost, bad.url, strings.NewReader(bad.body))
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, r)
+			if w.Code != http.StatusBadRequest || observedCode != bad.code {
+				t.Fatalf("got status=%d code=%q body=%s, want 400 %q", w.Code, observedCode, w.Body.String(), bad.code)
+			}
+		})
 	}
 }

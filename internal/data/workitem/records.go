@@ -597,6 +597,12 @@ func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess,
 	if result.WorkflowID != "" {
 		data["workflowId"] = result.WorkflowID
 	}
+	if result.Status != "" {
+		data["status"] = result.Status
+	}
+	if category := statusCategory(result.Workflow, result.Status); category != "" {
+		data["statusCategory"] = category
+	}
 	if creation.importID != "" {
 		data["origin"] = "import"
 		data["importId"] = creation.importID
@@ -812,18 +818,19 @@ func crossSpaceStatusWriteMatches(write *workitemtx.CrossSpaceStatusWriteInput, 
 		input.roleAssignmentPatchID == "" && len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
 }
 
-func crossSpaceStatusAuditFor(write *workitemtx.CrossSpaceStatusWriteInput, archivedAt *time.Time, archiveOnEnter bool, cause automationmodel.Cause) *workitemtx.CrossSpaceStatusAudit {
+func crossSpaceStatusAuditFor(write *workitemtx.CrossSpaceStatusWriteInput, toStatusCategory string, archivedAt *time.Time, archiveOnEnter bool, cause automationmodel.Cause) *workitemtx.CrossSpaceStatusAudit {
 	audit := &workitemtx.CrossSpaceStatusAudit{
-		Tx:             write.Tx,
-		TenantID:       write.TenantID,
-		ProjectID:      write.ProjectID,
-		JobID:          write.JobID,
-		RecordID:       write.RecordID,
-		RecordRevision: write.Revision + 1,
-		FromStatus:     write.FromStatus,
-		ToStatus:       write.ToStatus,
-		CauseProjectID: cause.ProjectID,
-		CauseRunID:     cause.RunID,
+		Tx:               write.Tx,
+		TenantID:         write.TenantID,
+		ProjectID:        write.ProjectID,
+		JobID:            write.JobID,
+		RecordID:         write.RecordID,
+		RecordRevision:   write.Revision + 1,
+		FromStatus:       write.FromStatus,
+		ToStatus:         write.ToStatus,
+		ToStatusCategory: toStatusCategory,
+		CauseProjectID:   cause.ProjectID,
+		CauseRunID:       cause.RunID,
 	}
 	if archiveOnEnter && archivedAt != nil {
 		audit.ArchivedAt = *archivedAt
@@ -1235,12 +1242,17 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 	}
 	if statusChanged {
+		toCategory := statusCategory(result.Workflow, result.Status)
 		var audit workitemtx.CrossSpaceEventAudit
 		if crossSpaceStatus != nil {
-			audit = crossSpaceStatusAuditFor(crossSpaceStatus, result.ArchivedAt, archiveOnEnter, eventCause)
+			audit = crossSpaceStatusAuditFor(crossSpaceStatus, toCategory, result.ArchivedAt, archiveOnEnter, eventCause)
+		}
+		statusData := map[string]any{"previousStatus": before.Status, "status": result.Status}
+		if toCategory != "" {
+			statusData["statusCategory"] = toCategory
 		}
 		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.status_changed", recordResource(result),
-			map[string]any{"previousStatus": before.Status, "status": result.Status}, historicalSubmission, audit); err != nil {
+			statusData, historicalSubmission, audit); err != nil {
 			return workitembiz.Record{}, err
 		}
 		if archiveOnEnter {

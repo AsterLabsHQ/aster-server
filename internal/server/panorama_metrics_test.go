@@ -125,6 +125,10 @@ func (s *panoramaMetricsHTTPStore) ExportMetricChartCSV(context.Context, metrics
 	return metricsquery.ExportResult{}, nil
 }
 
+func (s *panoramaMetricsHTTPStore) QueryFlowMetrics(context.Context, metricsquery.Caller, string, metricsquery.FlowMetricsQueryInput) (metricsquery.FlowMetricsResult, error) {
+	return metricsquery.FlowMetricsResult{TimeZone: "UTC", Buckets: []metricsquery.FlowMetricsBucket{}}, nil
+}
+
 func (s *panoramaMetricsHTTPStore) PanoramaMetricCharts(_ context.Context, actor viewsmodel.Actor, viewID string) ([]viewsmodel.MetricChart, error) {
 	s.actor, s.viewID = viewsActorPrincipal(actor), viewID
 	if s.chart.ID == "" {
