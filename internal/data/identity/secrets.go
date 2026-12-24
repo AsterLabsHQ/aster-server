@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"errors"
 
+	"github.com/google/uuid"
+
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 )
 
@@ -66,4 +68,21 @@ func (s *Secrets) open(scope string, sealed []byte) (string, error) {
 		return "", errors.New("a sealed identity value does not match the identity key")
 	}
 	return string(value), nil
+}
+
+// codeMAC binds a verification code to its challenge, purpose and target.
+func (s *Secrets) codeMAC(challengeID uuid.UUID, purpose, target, code string) ([]byte, error) {
+	if s == nil {
+		return nil, identityKeyRequired()
+	}
+	mac := hmac.New(sha256.New, s.macKey)
+	mac.Write([]byte("ones-verification-code-v1\x00"))
+	mac.Write([]byte(challengeID.String()))
+	mac.Write([]byte{0})
+	mac.Write([]byte(purpose))
+	mac.Write([]byte{0})
+	mac.Write([]byte(target))
+	mac.Write([]byte{0})
+	mac.Write([]byte(code))
+	return mac.Sum(nil), nil
 }

@@ -39,6 +39,7 @@ var nonBacklogQueues = map[string]conf.Role{
 	"record_export_expiry":  conf.RoleWorkItem,
 	"record_batch_expiry":   conf.RoleWorkItem,
 	"member_session_expiry": conf.RoleIdentity,
+	"identity_mail":         conf.RoleIdentity,
 	"agent_run_expiry":      "agent",
 	"agent_run":             "agent",
 	"media_process":         "asset",

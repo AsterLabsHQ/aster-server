@@ -54,7 +54,7 @@ func TestWireCommandGraphs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(delivery) != 2 || delivery[0].Run == nil || delivery[1].Run == nil {
+	if len(delivery) != 3 || delivery[0].Run == nil || delivery[1].Run == nil || delivery[2].Run == nil {
 		t.Fatal("incomplete event delivery graph")
 	}
 	if wireWorkflowJobs(cfg, resources, client.Store) == nil {

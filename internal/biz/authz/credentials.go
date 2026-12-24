@@ -14,6 +14,7 @@ const (
 	CredentialAccountSession
 	CredentialPassword
 	CredentialPasswordSetupToken
+	CredentialVerificationCode
 	CredentialAgentRuntime
 	CredentialAgentRun
 )
@@ -65,6 +66,7 @@ func (set CredentialSet) Names() []string {
 		{CredentialAccountSession, "account-session"},
 		{CredentialPassword, "password"},
 		{CredentialPasswordSetupToken, "password-setup-token"},
+		{CredentialVerificationCode, "verification-code"},
 		{CredentialAgentRuntime, "agent-runtime"},
 		{CredentialAgentRun, "agent-run"},
 	} {

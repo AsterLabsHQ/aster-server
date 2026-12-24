@@ -30,6 +30,12 @@ type Repo interface {
 	ChangeAccountPassword(context.Context, string, string, string) (AccountSessionCredential, error)
 	AccountPasswordSetup(context.Context, string) (AccountPasswordSetupInvitation, error)
 	CompleteAccountPasswordSetup(context.Context, string, string) (AccountSessionCredential, error)
+	RequestVerificationCode(context.Context, string, RequestVerificationCodeInput) (VerificationChallenge, error)
+	AccountCodeLogin(context.Context, string, string, string, string) (AccountSessionCredential, *MemberSessionCredential, error)
+	ResetAccountPassword(context.Context, string, string, string, string) (AccountSessionCredential, error)
+	AccountContacts(context.Context, string) ([]AccountContact, error)
+	AddAccountContact(context.Context, string, string, string, string) (AccountContact, error)
+	DeleteAccountContact(context.Context, string, string, string) error
 	StartSignIn(context.Context, string) (SignInAttempt, error)
 	SignInOrganization(context.Context, string) (AccountOrganization, error)
 	TenantName(context.Context, string) (string, error)

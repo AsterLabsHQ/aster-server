@@ -221,6 +221,23 @@ func (s *Service) CleanupExpiredMemberSessions(ctx context.Context) (int64, erro
 	if err != nil {
 		return 0, err
 	}
+	// Retain challenges for 24 hours past expiry so the daily target cap stays intact.
+	challenges, err := db.ExecContext(ctx, `WITH expired AS (
+		SELECT id FROM verification_challenges WHERE expires_at<=statement_timestamp()-interval '24 hours'
+		ORDER BY expires_at,id LIMIT 500 FOR UPDATE SKIP LOCKED
+	) DELETE FROM verification_challenges USING expired WHERE verification_challenges.id=expired.id`)
+	if err != nil {
+		return 0, err
+	}
+	messages, err := db.ExecContext(ctx, `WITH expired AS (
+		SELECT id FROM identity_messages
+		WHERE expires_at<=statement_timestamp()
+		AND (leased_until IS NULL OR leased_until<=statement_timestamp())
+		ORDER BY expires_at,id LIMIT 500 FOR UPDATE SKIP LOCKED
+	) DELETE FROM identity_messages USING expired WHERE identity_messages.id=expired.id`)
+	if err != nil {
+		return 0, err
+	}
 	n, err := member.RowsAffected()
 	if err != nil {
 		return 0, err
@@ -230,5 +247,13 @@ func (s *Service) CleanupExpiredMemberSessions(ctx context.Context) (int64, erro
 		return 0, err
 	}
 	acctCount, err := accounts.RowsAffected()
-	return n + txCount + acctCount, err
+	if err != nil {
+		return 0, err
+	}
+	challengeCount, err := challenges.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	msgCount, err := messages.RowsAffected()
+	return n + txCount + acctCount + challengeCount + msgCount, err
 }

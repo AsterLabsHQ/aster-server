@@ -427,3 +427,143 @@ func TestTelemetryConfigDefaultsOverridesAndRedaction(t *testing.T) {
 		}
 	}
 }
+
+func TestMailAndIdentityKeyDeliverEventsConfig(t *testing.T) {
+	dsn := "postgres://ones:unit-fixture-pass@127.0.0.1:5432/ones_test?sslmode=disable"
+	webhookKey := validTestWebhookKey()
+	identityKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x5b}, 32))
+	smtpPass := "smtp-secret-fixture-value"
+
+	// Without SMTP settings, deliver-events loads cleanly with mail disabled.
+	idleCfg, err := Load(RoleDeliverEvents, envFromMap(map[string]string{
+		"ONES_DATABASE_URL":        dsn,
+		"ONES_WEBHOOK_SIGNING_KEY": webhookKey,
+	}))
+	if err != nil {
+		t.Fatalf("Load(deliver-events idle) failed: %v", err)
+	}
+	if idleCfg.Mail.Configured() || !idleCfg.SingleSignOn.Key.IsEmpty() {
+		t.Fatalf("expected idle mail config, got mail=%+v keyEmpty=%t", idleCfg.Mail, idleCfg.SingleSignOn.Key.IsEmpty())
+	}
+
+	// With SMTP and identity key configured, secrets stay redacted everywhere.
+	cfg, err := Load(RoleDeliverEvents, envFromMap(map[string]string{
+		"ONES_DATABASE_URL":        dsn,
+		"ONES_WEBHOOK_SIGNING_KEY": webhookKey,
+		"ONES_IDENTITY_KEY":        identityKey,
+		"ONES_SMTP_ADDR":           "mail.example.test:587",
+		"ONES_SMTP_USER":           "mailer",
+		"ONES_SMTP_PASSWORD":       smtpPass,
+		"ONES_MAIL_FROM":           "Aster <no-reply@example.test>",
+	}))
+	if err != nil {
+		t.Fatalf("Load(deliver-events smtp) failed: %v", err)
+	}
+	if !cfg.Mail.Configured() || cfg.Mail.SMTPAddr != "mail.example.test:587" ||
+		cfg.Mail.SMTPUser != "mailer" || cfg.Mail.SMTPPassword.Value() != smtpPass ||
+		cfg.Mail.From != "Aster <no-reply@example.test>" || cfg.SingleSignOn.Key.Len() != 32 {
+		t.Fatalf("unexpected mail config: %+v", cfg.Mail)
+	}
+
+	formatted := fmt.Sprintf("%v %+v %#v", cfg, cfg, cfg)
+	jsonBytes, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	var logBuf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logBuf, nil)).LogAttrs(t.Context(), slog.LevelInfo, "startup", cfg.LogAttrs()...)
+	for _, out := range []string{formatted, string(jsonBytes), logBuf.String()} {
+		for _, secret := range []string{smtpPass, identityKey} {
+			if strings.Contains(out, secret) {
+				t.Fatalf("output leaked secret %q: %s", secret, out)
+			}
+		}
+	}
+
+	cases := []struct {
+		name    string
+		env     map[string]string
+		wantVar string
+	}{
+		{
+			name: "smtp without identity key",
+			env: map[string]string{
+				"ONES_SMTP_ADDR": "127.0.0.1:1025",
+				"ONES_MAIL_FROM": "no-reply@example.test",
+			},
+			wantVar: "ONES_IDENTITY_KEY",
+		},
+		{
+			name: "smtp without mail from",
+			env: map[string]string{
+				"ONES_IDENTITY_KEY": identityKey,
+				"ONES_SMTP_ADDR":    "127.0.0.1:1025",
+			},
+			wantVar: "ONES_MAIL_FROM",
+		},
+		{
+			name: "mail from with line break",
+			env: map[string]string{
+				"ONES_IDENTITY_KEY": identityKey,
+				"ONES_SMTP_ADDR":    "127.0.0.1:1025",
+				"ONES_MAIL_FROM":    "no-reply@example.test\r\nBcc: x@example.test",
+			},
+			wantVar: "ONES_MAIL_FROM",
+		},
+		{
+			name: "invalid smtp addr",
+			env: map[string]string{
+				"ONES_IDENTITY_KEY": identityKey,
+				"ONES_SMTP_ADDR":    "mail.example.test",
+				"ONES_MAIL_FROM":    "no-reply@example.test",
+			},
+			wantVar: "ONES_SMTP_ADDR",
+		},
+		{
+			name: "password without user",
+			env: map[string]string{
+				"ONES_IDENTITY_KEY":  identityKey,
+				"ONES_SMTP_ADDR":     "127.0.0.1:1025",
+				"ONES_MAIL_FROM":     "no-reply@example.test",
+				"ONES_SMTP_PASSWORD": smtpPass,
+			},
+			wantVar: "ONES_SMTP_USER",
+		},
+		{
+			name: "user without password",
+			env: map[string]string{
+				"ONES_IDENTITY_KEY": identityKey,
+				"ONES_SMTP_ADDR":    "127.0.0.1:1025",
+				"ONES_MAIL_FROM":    "no-reply@example.test",
+				"ONES_SMTP_USER":    "mailer",
+			},
+			wantVar: "ONES_SMTP_PASSWORD",
+		},
+		{
+			name: "from without smtp addr",
+			env: map[string]string{
+				"ONES_MAIL_FROM": "no-reply@example.test",
+			},
+			wantVar: "ONES_SMTP_ADDR",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{
+				"ONES_DATABASE_URL":        dsn,
+				"ONES_WEBHOOK_SIGNING_KEY": webhookKey,
+			}
+			for k, v := range tc.env {
+				env[k] = v
+			}
+			_, err := Load(RoleDeliverEvents, envFromMap(env))
+			var valErr *ValidationError
+			if !errors.As(err, &valErr) || !strings.Contains(err.Error(), tc.wantVar) {
+				t.Fatalf("got %v, want ValidationError mentioning %s", err, tc.wantVar)
+			}
+			if strings.Contains(err.Error(), smtpPass) {
+				t.Fatalf("validation error leaked SMTP password: %v", err)
+			}
+		})
+	}
+}

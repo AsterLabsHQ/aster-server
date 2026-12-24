@@ -57,7 +57,10 @@ func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.
 }
 
 func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue, error) {
-	panic(wire.Build(data.ProviderSet, identityproviders.DeliverySet, projectproviders.DeliverySet, NewDeliveryQueues))
+	panic(wire.Build(
+		data.ProviderSet, identityproviders.DeliverySet, projectproviders.DeliverySet,
+		NewIdentityMailService, NewIdentityMailSender, NewDeliveryQueues,
+	))
 }
 
 func wireEventPublisher(ctx context.Context, cfg kafkaevents.Config) (eventbusbiz.Publisher, func(), error) {

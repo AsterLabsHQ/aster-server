@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"os"
@@ -127,6 +128,19 @@ type SingleSignOnConfig struct {
 	PrivateCIDRs []netip.Prefix
 }
 
+// MailConfig holds SMTP delivery settings for account verification messages.
+type MailConfig struct {
+	SMTPAddr     string
+	SMTPUser     string
+	SMTPPassword SecretString
+	From         string
+}
+
+// Configured reports whether outbound SMTP delivery is enabled.
+func (m MailConfig) Configured() bool {
+	return m.SMTPAddr != ""
+}
+
 // WebhookConfig holds webhook signing and notification channel link configuration.
 type WebhookConfig struct {
 	SigningKey                      SecretBytes
@@ -220,6 +234,7 @@ type Config struct {
 	Serve                                            ServeConfig
 	Webhook                                          WebhookConfig
 	SingleSignOn                                     SingleSignOnConfig
+	Mail                                             MailConfig
 	Worker                                           WorkerConfig
 	Migrate                                          MigrateConfig
 	FileStore                                        FileStoreConfig
@@ -408,9 +423,14 @@ func (c Config) LogAttrs() []slog.Attr {
 			slog.Bool("inline_workflow_jobs", c.Serve.InlineWorkflowJobs),
 			slog.Bool("webhook_signing_key_configured", !c.Webhook.SigningKey.IsEmpty()),
 		)
+		if c.Role == RoleServe || c.Role == RoleIdentity {
+			attrs = append(attrs, slog.Bool("identity_key_configured", !c.SingleSignOn.Key.IsEmpty()))
+		}
 	case RoleDeliverEvents:
 		attrs = append(attrs,
 			slog.Bool("webhook_signing_key_configured", !c.Webhook.SigningKey.IsEmpty()),
+			slog.Bool("identity_key_configured", !c.SingleSignOn.Key.IsEmpty()),
+			slog.Bool("smtp_configured", c.Mail.Configured()),
 			slog.Duration("worker_attempt_timeout", c.Worker.AttemptTimeout),
 			slog.Duration("worker_poll_interval", c.Worker.PollInterval),
 		)
@@ -547,12 +567,56 @@ func loadHTTPConfig(cfg *Config, getenv func(string) string, addIssue func(strin
 }
 
 func loadSingleSignOnConfig(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
+	loadIdentityKey(cfg, getenv, addIssue)
+	cfg.SingleSignOn.PrivateCIDRs = loadCIDRs("ONES_SSO_PRIVATE_CIDRS", getenv, addIssue)
+}
+
+func loadIdentityKey(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
 	key, err := base64.StdEncoding.Strict().DecodeString(getenv("ONES_IDENTITY_KEY"))
 	if err != nil || len(key) != 0 && len(key) != 32 {
 		addIssue("ONES_IDENTITY_KEY", "ONES_IDENTITY_KEY must be a base64 encoded 32-byte key")
 	}
 	cfg.SingleSignOn.Key = NewSecretBytes(key)
-	cfg.SingleSignOn.PrivateCIDRs = loadCIDRs("ONES_SSO_PRIVATE_CIDRS", getenv, addIssue)
+}
+
+func loadMailConfig(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
+	addr := strings.TrimSpace(getenv("ONES_SMTP_ADDR"))
+	user := strings.TrimSpace(getenv("ONES_SMTP_USER"))
+	password := getenv("ONES_SMTP_PASSWORD")
+	from := strings.TrimSpace(getenv("ONES_MAIL_FROM"))
+	if addr == "" {
+		if user != "" || password != "" || from != "" {
+			addIssue("ONES_SMTP_ADDR", "ONES_SMTP_ADDR is required when mail settings are configured")
+		}
+		return
+	}
+	host, portText, err := net.SplitHostPort(addr)
+	port, portErr := strconv.Atoi(portText)
+	if hasControlRune(addr) || err != nil || host == "" || strings.ContainsAny(host, " \t") || portErr != nil || port < 1 || port > 65535 {
+		addIssue("ONES_SMTP_ADDR", "ONES_SMTP_ADDR must be a valid host:port")
+	}
+	if hasControlRune(from) {
+		addIssue("ONES_MAIL_FROM", "ONES_MAIL_FROM must be a valid sender email address")
+	} else if parsed, err := mail.ParseAddress(from); err != nil || parsed.Address == "" || !strings.Contains(parsed.Address, "@") || hasControlRune(parsed.Address) {
+		addIssue("ONES_MAIL_FROM", "ONES_MAIL_FROM must be a valid sender email address")
+	}
+	if hasControlRune(user) {
+		addIssue("ONES_SMTP_USER", "ONES_SMTP_USER must not contain control characters")
+	}
+	if hasControlRune(password) {
+		addIssue("ONES_SMTP_PASSWORD", "ONES_SMTP_PASSWORD must not contain control characters")
+	}
+	if user == "" && password != "" {
+		addIssue("ONES_SMTP_USER", "ONES_SMTP_USER is required when ONES_SMTP_PASSWORD is set")
+	} else if user != "" && password == "" {
+		addIssue("ONES_SMTP_PASSWORD", "ONES_SMTP_PASSWORD is required when ONES_SMTP_USER is set")
+	}
+	cfg.Mail = MailConfig{
+		SMTPAddr:     addr,
+		SMTPUser:     user,
+		SMTPPassword: NewSecretString(password),
+		From:         from,
+	}
 }
 
 func loadCIDRs(name string, getenv func(string) string, addIssue func(string, string)) []netip.Prefix {
@@ -591,6 +655,11 @@ func loadDeliverEventsConfig(cfg *Config, getenv func(string) string, addIssue f
 		cfg.Webhook.SigningKey = NewSecretBytes(key)
 	}
 	cfg.Webhook.NotificationWorkItemURLTemplate = getenv("ONES_NOTIFICATION_WORK_ITEM_URL_TEMPLATE")
+	loadIdentityKey(cfg, getenv, addIssue)
+	loadMailConfig(cfg, getenv, addIssue)
+	if cfg.Mail.Configured() && cfg.SingleSignOn.Key.IsEmpty() {
+		addIssue("ONES_IDENTITY_KEY", "ONES_IDENTITY_KEY is required when ONES_SMTP_ADDR is configured")
+	}
 	loadWorkerConfig(&cfg.Worker, 20*time.Second, time.Second, getenv, addIssue)
 }
 

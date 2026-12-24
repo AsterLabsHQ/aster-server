@@ -1,0 +1,264 @@
+package identity
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"mime"
+	"net"
+	"net/mail"
+	"net/netip"
+	"net/smtp"
+	"strings"
+	"time"
+
+	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/conf"
+)
+
+const defaultSMTPTimeout = 15 * time.Second
+
+var (
+	errInvalidMailHeader = errors.New("invalid mail header value")
+	errSMTPTLSRequired   = errors.New("smtp server requires TLS")
+	errSMTPDelivery      = errors.New("smtp delivery failed")
+)
+
+// MailSender delivers account verification messages.
+type MailSender interface {
+	SendVerificationMail(ctx context.Context, target, purpose, code string) error
+}
+
+// SMTPMailer sends verification messages over SMTP with mandatory TLS outside loopback.
+type SMTPMailer struct {
+	addr           string
+	user           string
+	password       string
+	from           string
+	implicitTLS    bool
+	timeout        time.Duration
+	tlsConfig      *tls.Config
+	allowPlaintext func(net.Conn) bool
+}
+
+// NewSMTPMailer constructs an SMTP sender from validated process mail settings.
+func NewSMTPMailer(cfg conf.MailConfig) (*SMTPMailer, error) {
+	host, port, err := net.SplitHostPort(cfg.SMTPAddr)
+	if err != nil || host == "" || port == "" || hasHeaderControl(cfg.SMTPAddr) {
+		return nil, errors.New("invalid SMTP address")
+	}
+	if hasHeaderControl(cfg.From) {
+		return nil, errInvalidMailHeader
+	}
+	parsed, err := mail.ParseAddress(cfg.From)
+	if err != nil || parsed.Address == "" || hasHeaderControl(parsed.Address) || hasHeaderControl(parsed.Name) {
+		return nil, errInvalidMailHeader
+	}
+	if hasHeaderControl(cfg.SMTPUser) || hasHeaderControl(cfg.SMTPPassword.Value()) {
+		return nil, errInvalidMailHeader
+	}
+	return &SMTPMailer{
+		addr:        cfg.SMTPAddr,
+		user:        cfg.SMTPUser,
+		password:    cfg.SMTPPassword.Value(),
+		from:        cfg.From,
+		implicitTLS: port == "465",
+		timeout:     defaultSMTPTimeout,
+	}, nil
+}
+
+// SendVerificationMail formats and sends a plain-text Chinese verification mail.
+// Returned errors are sanitized so callers never log codes, targets or payloads.
+func (m *SMTPMailer) SendVerificationMail(ctx context.Context, target, purpose, code string) error {
+	envelopeFrom, envelopeTo, rawMsg, err := formatVerificationMail(m.from, target, purpose, code)
+	if err != nil {
+		return err
+	}
+	timeout := m.timeout
+	if timeout <= 0 {
+		timeout = defaultSMTPTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+
+	host, _, err := net.SplitHostPort(m.addr)
+	if err != nil {
+		return errSMTPDelivery
+	}
+	tlsCfg := m.clientTLSConfig(host)
+	dialer := &net.Dialer{Timeout: timeout}
+	var conn net.Conn
+	if m.implicitTLS {
+		conn, err = (&tls.Dialer{NetDialer: dialer, Config: tlsCfg}).DialContext(ctx, "tcp", m.addr)
+	} else {
+		conn, err = dialer.DialContext(ctx, "tcp", m.addr)
+	}
+	if err != nil {
+		return sanitizeSMTPError(ctx, err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+
+	client, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return sanitizeSMTPError(ctx, err)
+	}
+	defer client.Close()
+
+	if !m.implicitTLS {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(tlsCfg); err != nil {
+				return sanitizeSMTPError(ctx, err)
+			}
+		} else if !m.plaintextAllowed(conn) {
+			return errSMTPTLSRequired
+		}
+	}
+	if m.user != "" {
+		if err := client.Auth(smtp.PlainAuth("", m.user, m.password, host)); err != nil {
+			return sanitizeSMTPError(ctx, err)
+		}
+	}
+	if err := client.Mail(envelopeFrom); err != nil {
+		return sanitizeSMTPError(ctx, err)
+	}
+	if err := client.Rcpt(envelopeTo); err != nil {
+		return sanitizeSMTPError(ctx, err)
+	}
+	writer, err := client.Data()
+	if err != nil {
+		return sanitizeSMTPError(ctx, err)
+	}
+	if _, err := writer.Write(rawMsg); err != nil {
+		_ = writer.Close()
+		return sanitizeSMTPError(ctx, err)
+	}
+	if err := writer.Close(); err != nil {
+		return sanitizeSMTPError(ctx, err)
+	}
+	_ = client.Quit()
+	return nil
+}
+
+func (m *SMTPMailer) clientTLSConfig(host string) *tls.Config {
+	if m.tlsConfig == nil {
+		return &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
+	}
+	cfg := m.tlsConfig.Clone()
+	if cfg.ServerName == "" {
+		cfg.ServerName = host
+	}
+	if cfg.MinVersion == 0 {
+		cfg.MinVersion = tls.VersionTLS12
+	}
+	return cfg
+}
+
+func (m *SMTPMailer) plaintextAllowed(conn net.Conn) bool {
+	if m.allowPlaintext != nil {
+		return m.allowPlaintext(conn)
+	}
+	return isLoopbackConn(conn)
+}
+
+func isLoopbackConn(conn net.Conn) bool {
+	tcp, ok := conn.RemoteAddr().(*net.TCPAddr)
+	if !ok {
+		return false
+	}
+	addr, ok := netip.AddrFromSlice(tcp.IP)
+	return ok && addr.Unmap().IsLoopback()
+}
+
+func sanitizeSMTPError(ctx context.Context, err error) error {
+	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	var netErr net.Error
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) ||
+		(errors.As(err, &netErr) && netErr.Timeout()) {
+		return context.DeadlineExceeded
+	}
+	return errSMTPDelivery
+}
+
+func hasHeaderControl(value string) bool {
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func validVerificationCodeFormat(code string) bool {
+	if len(code) != 6 {
+		return false
+	}
+	for i := range len(code) {
+		if code[i] < '0' || code[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func verificationMailContent(purpose, code string) (string, string, error) {
+	if !validVerificationCodeFormat(code) {
+		return "", "", errInvalidMailHeader
+	}
+	var subject, action string
+	switch purpose {
+	case identitybiz.VerificationPurposeSignIn:
+		subject, action = "登录验证码", "登录账号中心"
+	case identitybiz.VerificationPurposeResetPassword:
+		subject, action = "重置密码验证码", "重置账号密码"
+	case identitybiz.VerificationPurposeAddContact:
+		subject, action = "邮箱绑定验证码", "绑定新邮箱"
+	default:
+		return "", "", errInvalidMailHeader
+	}
+	body := fmt.Sprintf("您好：\r\n\r\n您正在进行%s，本次验证码为：%s。\r\n\r\n该验证码 10 分钟内有效，请勿向他人泄露。如非本人操作，请忽略此邮件。\r\n", action, code)
+	return subject, body, nil
+}
+
+func formatVerificationMail(from, to, purpose, code string) (string, string, []byte, error) {
+	if hasHeaderControl(from) || hasHeaderControl(to) {
+		return "", "", nil, errInvalidMailHeader
+	}
+	fromAddr, err := mail.ParseAddress(from)
+	if err != nil || fromAddr.Address == "" || hasHeaderControl(fromAddr.Address) || hasHeaderControl(fromAddr.Name) {
+		return "", "", nil, errInvalidMailHeader
+	}
+	normalizedTo, ok := identitybiz.NormalizeContact("email", to)
+	if !ok || normalizedTo != to {
+		return "", "", nil, errInvalidMailHeader
+	}
+	toAddr, err := mail.ParseAddress(to)
+	if err != nil || toAddr.Address != to || hasHeaderControl(toAddr.Address) {
+		return "", "", nil, errInvalidMailHeader
+	}
+	subject, body, err := verificationMailContent(purpose, code)
+	if err != nil {
+		return "", "", nil, err
+	}
+	fromHeader := fromAddr.String()
+	encodedSubject := mime.BEncoding.Encode("utf-8", subject)
+	if hasHeaderControl(fromHeader) || hasHeaderControl(encodedSubject) {
+		return "", "", nil, errInvalidMailHeader
+	}
+	var msg strings.Builder
+	msg.WriteString("From: ")
+	msg.WriteString(fromHeader)
+	msg.WriteString("\r\nTo: ")
+	msg.WriteString(toAddr.Address)
+	msg.WriteString("\r\nSubject: ")
+	msg.WriteString(encodedSubject)
+	msg.WriteString("\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n")
+	msg.WriteString(body)
+	return fromAddr.Address, toAddr.Address, []byte(msg.String()), nil
+}

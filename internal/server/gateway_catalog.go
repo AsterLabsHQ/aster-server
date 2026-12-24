@@ -67,7 +67,8 @@ func gatewayAllows(role conf.Role, entry routeauth.HTTPEntry) bool {
 		return entry.Credentials.Allows(authz.CredentialInstallationToken) && len(entry.ApplicationScopes) > 0
 	case conf.RoleBusinessGateway:
 		const business = authz.MemberCredentials | authz.CredentialAnonymous | authz.CredentialPassword |
-			authz.CredentialAccountSession | authz.CredentialPasswordSetupToken | authz.CredentialSignInTicket
+			authz.CredentialAccountSession | authz.CredentialPasswordSetupToken | authz.CredentialSignInTicket |
+			authz.CredentialVerificationCode
 		return entry.Credentials&business != 0
 	}
 	return false
