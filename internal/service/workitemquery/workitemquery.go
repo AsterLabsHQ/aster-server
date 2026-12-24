@@ -297,8 +297,8 @@ func validateRecordChangeJSON(raw []byte) error {
 		return err
 	}
 	for name, value := range fields {
-		if string(value) == "null" {
-			return errors.New(name + " cannot be null")
+		if string(value) == "null" || name == "cursor" && string(value) == `""` {
+			return errors.New(name + " cannot be null or empty")
 		}
 	}
 	return nil
