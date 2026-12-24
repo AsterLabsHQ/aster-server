@@ -3,6 +3,8 @@ package workitem
 import (
 	"context"
 	"database/sql"
+	"maps"
+	"slices"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
@@ -58,7 +60,11 @@ func (s *Service) RenderRecordExport(ctx context.Context, subject authz.Subject,
 		if err != nil {
 			return err
 		}
-		hidden, err := access.hiddenExportFields(ctx, export.recordIDs, input.Columns)
+		fields, err := access.exportedFields(ctx, input.Columns)
+		if err != nil {
+			return err
+		}
+		hidden, err := access.hiddenExportFields(ctx, export.recordIDs, fields)
 		if err != nil {
 			return err
 		}
@@ -71,9 +77,39 @@ func (s *Service) RenderRecordExport(ctx context.Context, subject authz.Subject,
 	return file, nil
 }
 
-// hiddenExportFields lists for each record the columns that stayed empty
-// because the member may not read the field.
-func (access readAccess) hiddenExportFields(ctx context.Context, recordIDs, columns []string) ([]string, error) {
+// exportedFields adds the fields that the formulas among the columns read,
+// because a computed value tells about them.
+func (access readAccess) exportedFields(ctx context.Context, columns []string) ([]string, error) {
+	kinds, _, err := access.prepareFormulaProjection(ctx, &columns)
+	if err != nil {
+		return nil, err
+	}
+	fields := slices.Clone(columns)
+	for _, kind := range kinds {
+		byID := indexBy(kind, func(field fieldDef) string { return field.ID })
+		visited := make(map[string]bool)
+		var visit func(string) bool
+		visit = func(id string) bool {
+			if !visited[id] {
+				visited[id] = true
+				if formula := byID[id].Formula; formula != nil {
+					walkFormulaFields(formula.Expression, visit)
+				}
+			}
+			return true
+		}
+		for _, column := range columns {
+			visit(column)
+		}
+		fields = slices.AppendSeq(fields, maps.Keys(visited))
+	}
+	slices.Sort(fields)
+	return slices.Compact(fields), nil
+}
+
+// hiddenExportFields lists for each record the fields that the member may not
+// read, whose columns therefore stayed empty.
+func (access readAccess) hiddenExportFields(ctx context.Context, recordIDs, fields []string) ([]string, error) {
 	if access.admin || len(recordIDs) == 0 {
 		return make([]string, len(recordIDs)), nil
 	}
@@ -85,7 +121,7 @@ func (access readAccess) hiddenExportFields(ctx context.Context, recordIDs, colu
 		FROM unnest($5::uuid[]) WITH ORDINALITY AS item(id, position)
 		JOIN records r ON (r.tenant_id, r.project_id, r.id) = ($1, $2, item.id)
 		ORDER BY item.position`,
-		access.tenantID(), access.projectID, access.memberID(), access.admin, recordIDs, columns)
+		access.tenantID(), access.projectID, access.memberID(), access.admin, recordIDs, fields)
 	if err != nil {
 		return nil, err
 	}
@@ -93,8 +129,10 @@ func (access readAccess) hiddenExportFields(ctx context.Context, recordIDs, colu
 }
 
 // RecordExportReadableTx reports whether the member can still read the work
-// items and fields of a file. Work items that were archived, deleted or moved
-// to another project since then do not count.
+// items and fields of a file, including the fields behind its formulas. Work
+// items that were archived, deleted or moved to another project since then do
+// not count. The IDs of linked items and totals over other items are not
+// checked again; they stay as the member saw them when the file was written.
 func RecordExportReadableTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, columns []string, file workitemquery.RecordExportFile) (bool, error) {
 	access, _, err := authorizeProjectRead(ctx, tx, workitemquery.Caller{Subject: subject}, projectID)
 	if err != nil {
@@ -102,6 +140,10 @@ func RecordExportReadableTx(ctx context.Context, tx *sql.Tx, subject authz.Subje
 	}
 	if access.admin || len(file.RecordIDs) == 0 {
 		return true, nil
+	}
+	fields, err := access.exportedFields(ctx, columns)
+	if err != nil {
+		return false, err
 	}
 	visible := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)
 	exportGrant := authzsql.ExportAllowed(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Param(8), authzsql.Param(9))
@@ -115,7 +157,7 @@ func RecordExportReadableTx(ctx context.Context, tx *sql.Tx, subject authz.Subje
 			WHERE (field.tenant_id, field.project_id, field.type_id) = (r.tenant_id, r.project_id, r.type_id)
 				AND field.id = ANY($7::text[]) AND NOT `+fieldRead+`
 				AND field.id <> ALL (string_to_array(item.hidden, ',')))))`,
-		access.tenantID(), access.projectID, access.memberID(), access.admin, file.RecordIDs, file.HiddenFields, columns,
+		access.tenantID(), access.projectID, access.memberID(), access.admin, file.RecordIDs, file.HiddenFields, fields,
 		access.isApplication(), access.projectEditor).Scan(&lost)
 	return !lost, err
 }
