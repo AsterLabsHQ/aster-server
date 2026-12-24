@@ -27,6 +27,9 @@ func (s *Service) RecordCapabilities(ctx context.Context, actor workitembiz.Acto
 		if err != nil {
 			return err
 		}
+		if revision == 0 {
+			return conflict("project_unpublished", "项目配置尚未发布")
+		}
 		access, err := loadRecordAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
