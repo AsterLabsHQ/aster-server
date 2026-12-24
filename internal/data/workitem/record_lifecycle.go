@@ -42,13 +42,6 @@ func (s *Service) SetRecordArchived(ctx context.Context, actor workitembiz.Actor
 			result, err = access.projectLifecycleResult(ctx, result)
 			return err
 		}
-		action := "restore"
-		if archived {
-			action = "archive"
-		}
-		if err := access.requireRecordLifecycleTopology(ctx, record, action); err != nil {
-			return err
-		}
 		if err := s.checkLifecycleChange(ctx, access, record, archived, nil); err != nil {
 			return err
 		}
@@ -98,23 +91,28 @@ func (access recordAccess) requireLifecycleAction(ctx context.Context, record wo
 			return err
 		}
 	}
-	rule := action.policy.Restore
 	if archived {
-		rule = action.policy.Archive
+		return action.requireArchive(ctx, access, record)
 	}
-	return action.require(ctx, access, record, rule, access.writing)
+	return action.require(ctx, access, record, action.policy.Restore, access.writing)
 }
 
 // earlier contains only rows whose selected change passed every guard in the plan.
 func (s *Service) checkLifecycleChange(ctx context.Context, access recordAccess, record workitembiz.Record, archived bool, earlier []string) error {
 	tx, tenantID, projectID := access.tx, access.actor.TenantID(), access.projectID
 	if archived {
-		return checkRecordArchiveWithEarlier(ctx, tx, tenantID, projectID, record, earlier)
+		return access.checkArchive(ctx, record, earlier)
 	}
-	if err := checkRecordRestore(ctx, tx, tenantID, projectID, record, earlier, nil); err != nil {
-		return err
+	err := checkRecordRestore(ctx, tx, tenantID, projectID, record, earlier, nil)
+	if err == nil {
+		err = s.checkRecordActivationCompatibility(ctx, access, record)
 	}
-	return s.checkRecordActivationCompatibility(ctx, access, record)
+	return access.recycleDependencyError(err, "record_unarchive_blocked", "此工作项的依赖或配置需要处理，暂时无法恢复")
+}
+
+func (access recordAccess) checkArchive(ctx context.Context, record workitembiz.Record, earlier []string) error {
+	err := checkRecordArchiveReferences(ctx, access.tx, access.actor.TenantID(), access.projectID, record, earlier)
+	return access.recycleDependencyError(err, "record_archive_blocked", "此工作项仍有依赖，暂时无法归档")
 }
 
 func (s *Service) checkRecordActivationCompatibility(ctx context.Context, access recordAccess, record workitembiz.Record) error {
@@ -160,11 +158,7 @@ func recordArchiveTime() time.Time {
 	return time.Now().UTC().Truncate(time.Microsecond)
 }
 
-func checkRecordArchive(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record) error {
-	return checkRecordArchiveWithEarlier(ctx, tx, tenantID, projectID, record, nil)
-}
-
-func checkRecordArchiveWithEarlier(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record, earlier []string) error {
+func checkRecordArchiveReferences(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record, earlier []string) error {
 	var activeChildren bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM tasks t JOIN records child USING (tenant_id, project_id, id)

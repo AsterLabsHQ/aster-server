@@ -306,7 +306,7 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 	}{{hiddenParent, hiddenChild, "record_not_found"}, {singleParent, singleChild, "record_action_forbidden"}} {
 		input := batchRecycleInput(t, world, editor, project.ID, "delete", config.Revision, child.owner, child.item)
 		previewWithPolicy(input, child.item.ID, child.code)
-		previewWithPolicy(input, child.owner.ID, "record_lifecycle_topology_authority_required")
+		previewWithPolicy(input, child.owner.ID, "record_delete_blocked")
 	}
 	batchOnly := create("batch-only", "只给批量操作的工作项", "")
 	previewWithPolicy(batchRecycleInput(t, world, editor, project.ID, "delete", config.Revision, batchOnly), batchOnly.ID, "record_action_forbidden")
@@ -342,8 +342,7 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 		input.PreviewHash, input.IdempotencyKey = preview.PreviewHash, "grouped-batch-"+op
 		return input
 	}
-	deletion := batchRecycleInput(t, world, editor, project.ID, "delete", config.Revision, grouped)
-	previewWithPolicy(deletion, grouped.ID, "record_lifecycle_topology_authority_required")
+	deletion := prepare("delete", grouped)
 	setGroup(&recycleGroup, false)
 	previewWithPolicy(deletion, grouped.ID, "record_action_forbidden")
 	setGroup(&recycleGroup, true)
@@ -353,8 +352,9 @@ func TestRecordBatchRecyclePermissionsOnPostgres(t *testing.T) {
 	setGroup(&readGroup, false)
 	previewWithPolicy(deletion, grouped.ID, "record_not_found")
 	setGroup(&readGroup, true)
-	must(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, grouped.ID,
-		lifecycleFixtureRevision(t, world, admin, project.ID, grouped.ID)))
+	deleted, err := world.WorkItems.ApplyRecordBatchLifecycle(ctx, workItemActorForAPITest(t, editor), project.ID, deletion)
+	must(t, err)
+	assertBatchLifecycleRevisions(t, deleted.Items, grouped)
 	recovery := prepare("recover", grouped)
 	setGroup(&readGroup, false)
 	_, err = world.WorkItems.ApplyRecordBatchLifecycle(ctx, workItemActorForAPITest(t, editor), project.ID, recovery)

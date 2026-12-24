@@ -94,16 +94,20 @@ type NodeActionCandidate struct {
 }
 
 const (
-	NodeConsentRevokedKind = "node_consent_revoked"
-	AgentQuestionKind      = "agent_question"
-	AgentCompletedKind     = "agent_completed"
-	AgentFailedKind        = "agent_failed"
+	NodeConsentRevokedKind   = "node_consent_revoked"
+	AgentQuestionKind        = "agent_question"
+	AgentCompletedKind       = "agent_completed"
+	AgentFailedKind          = "agent_failed"
+	WorkItemAssignedKind     = "work_item_assigned"
+	WorkItemNodeAssignedKind = "work_item_node_assigned"
+	WorkItemDueKind          = "work_item_due"
 )
 
 // MemberNotificationKinds lists every kind that the inbox can return.
 func MemberNotificationKinds() []string {
 	return []string{"space_access_review", "space_access_result", "automation_work_item", "followed_work_item", "comment_mention",
-		"metric_digest", "review_issue", "record_import_completed", NodeConsentRevokedKind, AgentQuestionKind, AgentCompletedKind, AgentFailedKind}
+		"metric_digest", "review_issue", "record_import_completed", NodeConsentRevokedKind, AgentQuestionKind, AgentCompletedKind, AgentFailedKind,
+		WorkItemAssignedKind, WorkItemNodeAssignedKind, WorkItemDueKind}
 }
 
 func ValidMemberNotificationKind(kind string) bool {

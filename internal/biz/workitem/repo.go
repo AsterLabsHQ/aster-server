@@ -13,6 +13,8 @@ type Repo interface {
 	CreateRecordComment(context.Context, Actor, string, string, CreateRecordCommentInput, string) (RecordComment, error)
 	UpdateRecordComment(context.Context, Actor, string, string, string, UpdateRecordCommentInput) (RecordComment, error)
 	DeleteRecordComment(context.Context, Actor, string, string, string, int64) error
+	CommentAsAgent(ctx context.Context, run AgentRun, body, idempotencyKey string) (RecordComment, error)
+	UpdateAsAgent(ctx context.Context, run AgentRun, input AgentUpdateInput) (WorkItemRevision, error)
 	RecordFollowers(context.Context, Actor, string, string, RecordPageQuery) (RecordFollowerPage, error)
 	SetRecordFollower(context.Context, Actor, string, string, string, bool) error
 	FollowedRecords(context.Context, Actor, FollowedRecordQuery) (FollowedRecordPage, error)
