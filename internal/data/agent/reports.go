@@ -91,7 +91,7 @@ func (s *Service) ReportActivities(ctx context.Context, cmd agentbiz.RuntimeComm
 	if len(in.Items) > 50 {
 		return agentbiz.ActionResult{}, errs.PayloadTooLarge("batch_too_large", "每次最多上报 50 条活动")
 	}
-	invalid := errs.Unprocessable("invalid_activity", "请提供有效的活动类型和不超过 8 KiB 的摘要")
+	invalid := errs.Unprocessable("invalid_activity", "请提供有效的活动类型、不超过 8 KiB 的摘要和完整的计划步骤")
 	if len(in.Items) == 0 {
 		return agentbiz.ActionResult{}, invalid
 	}
@@ -101,14 +101,33 @@ func (s *Service) ReportActivities(ctx context.Context, cmd agentbiz.RuntimeComm
 		default:
 			return agentbiz.ActionResult{}, invalid
 		}
-		if len(item.Summary) > 8192 || !agentbiz.SafeConfigText(item.Summary) {
+		if item.Steps != nil && (item.Kind != "plan" || !agentbiz.ValidPlanSteps(item.Steps)) {
+			return agentbiz.ActionResult{}, invalid
+		}
+		if (item.Steps == nil || item.Summary != "") && (len(item.Summary) > 8192 || !agentbiz.SafeConfigText(item.Summary)) {
 			return agentbiz.ActionResult{}, invalid
 		}
 	}
 	return s.report(ctx, cmd, ref, "agent_attempt.activities", in, func(tx *sql.Tx, a *attemptLock) (agentbiz.ActionResult, error) {
-		r := a.Run
+		r, planSeq := a.Run, int64(0)
 		for _, item := range in.Items {
-			if err := appendActivityTx(ctx, tx, cmd.Subject.TenantID(), &r, item.Kind, "daemon", map[string]string{"summary": item.Summary}); err != nil {
+			payload := make(map[string]any, 2)
+			if item.Summary != "" {
+				payload["summary"] = item.Summary
+			}
+			if item.Steps != nil {
+				payload["steps"] = item.Steps
+			}
+			if err := appendActivityTx(ctx, tx, cmd.Subject.TenantID(), &r, item.Kind, "daemon", payload); err != nil {
+				return agentbiz.ActionResult{}, err
+			}
+			if item.Steps != nil {
+				planSeq = r.LastSeq
+			}
+		}
+		if planSeq != 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE agent_runs SET plan_seq=$4 WHERE tenant_id=$1 AND project_id=$2 AND id=$3`,
+				cmd.Subject.TenantID(), r.ProjectID, r.ID, planSeq); err != nil {
 				return agentbiz.ActionResult{}, err
 			}
 		}

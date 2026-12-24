@@ -13,8 +13,9 @@ type ActionInput struct {
 }
 
 type ActivityInput struct {
-	Kind    string `json:"kind"`
-	Summary string `json:"summary"`
+	Kind    string     `json:"kind"`
+	Summary string     `json:"summary,omitempty"`
+	Steps   []PlanStep `json:"steps,omitempty"`
 }
 
 type ActivitiesInput struct {

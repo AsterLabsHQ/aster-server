@@ -30,20 +30,27 @@ type Run struct {
 	Attempt         int        `json:"attempt"`
 	CreatedAt       time.Time  `json:"createdAt"`
 	EndedAt         *time.Time `json:"endedAt,omitempty"`
+
+	StartedAt       *time.Time       `json:"startedAt,omitempty"`
+	Plan            *RunPlan         `json:"plan,omitempty"`
+	PendingQuestion *PendingQuestion `json:"pendingQuestion,omitempty"`
+	// Actions is nil where a run is not described for one viewer.
+	Actions []string `json:"allowedActions,omitzero"`
 }
 
 type Activity struct {
-	Summary     string    `json:"summary,omitempty"`
-	Question    string    `json:"question,omitempty"`
-	Answer      string    `json:"answer,omitempty"`
-	QuestionSeq int64     `json:"questionSeq,omitempty"`
-	Seq         int64     `json:"seq"`
-	Attempt     int       `json:"attempt"`
-	Kind        string    `json:"kind"`
-	Origin      string    `json:"origin"`
-	Status      string    `json:"status,omitempty"`
-	Reason      string    `json:"reason,omitempty"`
-	CreatedAt   time.Time `json:"createdAt"`
+	Steps       []PlanStep `json:"steps,omitempty"`
+	Summary     string     `json:"summary,omitempty"`
+	Question    string     `json:"question,omitempty"`
+	Answer      string     `json:"answer,omitempty"`
+	QuestionSeq int64      `json:"questionSeq,omitempty"`
+	Seq         int64      `json:"seq"`
+	Attempt     int        `json:"attempt"`
+	Kind        string     `json:"kind"`
+	Origin      string     `json:"origin"`
+	Status      string     `json:"status,omitempty"`
+	Reason      string     `json:"reason,omitempty"`
+	CreatedAt   time.Time  `json:"createdAt"`
 }
 
 type RunFilter struct {

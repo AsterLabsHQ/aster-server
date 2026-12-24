@@ -94,10 +94,20 @@ func (h *Handler) validateActivities(raw []byte) error {
 	if h.agentFields("items")(raw) != nil || json.Unmarshal(raw, &report) != nil {
 		return errInvalidAgentBody
 	}
-	check := h.agentFields("kind", "summary")
+	activity, plan, summarized := h.agentFields("kind", "summary"), h.agentFields("kind", "steps"), h.agentFields("kind", "steps", "summary")
+	step := h.agentFields("id", "title", "status")
 	for _, item := range report.Items {
-		if err := check(item); err != nil {
-			return err
+		if activity(item) == nil {
+			continue
+		}
+		var planned struct{ Steps []json.RawMessage }
+		if plan(item) != nil && summarized(item) != nil || json.Unmarshal(item, &planned) != nil || len(planned.Steps) == 0 {
+			return errInvalidAgentBody
+		}
+		for _, raw := range planned.Steps {
+			if err := step(raw); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

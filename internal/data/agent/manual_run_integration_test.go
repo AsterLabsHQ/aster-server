@@ -2,6 +2,7 @@ package agent
 
 import (
 	"database/sql"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -270,7 +271,7 @@ func TestManualRunReauthorizesReplayAndReadOnPostgres(t *testing.T) {
 		t.Helper()
 		got, err := s.StartRun(ctx, cmd, runProjectID, runRecordID, input)
 		requireRuntimeError(t, err, code, reason)
-		if got != (agentbiz.Run{}) {
+		if !reflect.DeepEqual(got, agentbiz.Run{}) {
 			t.Fatalf("replay disclosed run after revocation: %+v", got)
 		}
 	}
