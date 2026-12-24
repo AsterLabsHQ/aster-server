@@ -207,13 +207,17 @@ func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recor
 // checkMissingFormFields tells whether the caller may fill in the required
 // fields that the work item does not hold yet.
 func (access recordAccess) checkMissingFormFields(ctx context.Context, record workitembiz.Record, form *configmodel.RecordTransitionForm) error {
+	return access.checkPinnedFieldWrites(ctx, record, form, missingFormFields(record, form))
+}
+
+func missingFormFields(record workitembiz.Record, form *configmodel.RecordTransitionForm) map[string]json.RawMessage {
 	missing := make(map[string]json.RawMessage)
 	for _, field := range form.Fields {
 		if field.Required && !recordFormHasRequiredValue(field, record.Values[field.ID]) {
 			missing[field.ID] = nil
 		}
 	}
-	return access.checkPinnedFieldWrites(ctx, record, form, missing)
+	return missing
 }
 
 // rejectionReason splits a domain rejection from an error that ends the request.

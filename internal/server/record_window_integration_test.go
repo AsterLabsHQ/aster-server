@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,6 +50,12 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		}
 		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, binding)
 	}
+	audit := draft.Workflows[0]
+	audit.ID, audit.Key, audit.Statuses = "audit-flow", "audit-flow", slices.Clone(audit.Statuses)
+	audit.Statuses[0].Name = "内部核查"
+	draft.Workflows = append(draft.Workflows, audit)
+	draft.Types = append(draft.Types, configmodel.ProjectWorkItemType{ID: "audit", Key: "audit", Name: "核查", Visibility: "participants",
+		WorkflowIDs: []string{audit.ID}, DefaultWorkflowID: audit.ID})
 	release := publishViewFixtureTemplate(t, world, admin, space.ID, draft)
 	project, err := createViewFixtureProjectFromTemplate(ctx, world, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "窗口与分组", SpaceID: space.ID}, release)
 	must(t, err)
@@ -281,6 +288,23 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 	stranger := testworld.Actor{TenantID: admin.TenantID, MemberID: "lin"}
 	_, err = group(stranger, property("status", nil))
 	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+
+	// A status of a hidden type has the same identifier. Its name stays hidden,
+	// and a query of other types does not use it.
+	create("audit", "z", nil)
+	for name, test := range map[string]struct {
+		actor testworld.Actor
+		query *workitemquery.RecordQueryInput
+		want  string
+	}{
+		"hidden type": {editor, nil, "待处理"}, "all types": {admin, nil, "内部核查"}, "other type": {admin, &workitemquery.RecordQueryInput{TypeIDs: bugs}, "待处理"},
+	} {
+		result, err := world.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, test.actor), project.ID, property("status", test.query))
+		must(t, err)
+		if len(result.Groups) == 0 || result.Groups[0].StatusName != test.want {
+			t.Errorf("%s: the status groups are %+v, want the name %q", name, result.Groups, test.want)
+		}
+	}
 
 	offset := 0
 	for name, input := range map[string]workitemquery.RecordQueryInput{

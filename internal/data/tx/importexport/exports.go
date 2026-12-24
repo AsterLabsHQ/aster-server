@@ -17,6 +17,6 @@ type ExportCollaborators struct {
 	Check  func(context.Context, *sql.Tx, authz.Subject, string, *workitemquery.RecordExportInput) error
 	Render func(context.Context, authz.Subject, string, workitemquery.RecordExportInput, workitemquery.ExportProgress) (workitemquery.RecordExportFile, error)
 	// Readable reports whether the owner can still read what a file contains.
-	Readable    func(context.Context, *sql.Tx, authz.Subject, string, []string, workitemquery.RecordExportFile) (bool, error)
+	Readable    func(context.Context, *sql.Tx, authz.Subject, string, workitemquery.RecordExportFile) (bool, error)
 	AppendEvent func(context.Context, *sql.Tx, importexportmodel.Actor, string, string, string, any) error
 }

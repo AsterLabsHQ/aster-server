@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"maps"
 	"net/http"
@@ -74,8 +75,9 @@ type source struct {
 	constants map[string]declared
 	aliases   map[string]declared
 	functions map[string]*function
-	// problems names the structs that have a code and a message.
-	problems map[string]bool
+	// problems names the structs that have a code and a message, with the
+	// prefixes of these fields, such as Error for ErrorCode and ErrorMessage.
+	problems map[string][]string
 }
 
 type sourceFile struct {
@@ -170,7 +172,7 @@ func (p *program) parse(root string) error {
 		}
 		pkg := p.packages[modulePath+filepath.ToSlash(relative)]
 		if pkg == nil {
-			pkg = &source{path: modulePath + filepath.ToSlash(relative), constants: map[string]declared{}, aliases: map[string]declared{}, functions: map[string]*function{}, problems: map[string]bool{}}
+			pkg = &source{path: modulePath + filepath.ToSlash(relative), constants: map[string]declared{}, aliases: map[string]declared{}, functions: map[string]*function{}, problems: map[string][]string{}}
 			p.packages[pkg.path] = pkg
 		}
 		file := &sourceFile{pkg: pkg, name: filepath.ToSlash(filepath.Join(relative, filepath.Base(name))), imports: map[string]string{}, syntax: syntax}
@@ -201,6 +203,10 @@ func (p *program) parse(root string) error {
 	})
 }
 
+// problemPrefixes are the prefixes of the code and message fields. A result
+// that can also warn names them ErrorCode and WarningCode.
+var problemPrefixes = []string{"", "Error", "Warning"}
+
 // declare records the package constants and the variables and types that only
 // rename something.
 func (file *sourceFile) declare(decl *ast.GenDecl) {
@@ -219,7 +225,11 @@ func (file *sourceFile) declare(decl *ast.GenDecl) {
 						}
 					}
 				}
-				file.pkg.problems[spec.Name.Name] = texts["Code"] && texts["Message"]
+				for _, prefix := range problemPrefixes {
+					if texts[prefix+"Code"] && texts[prefix+"Message"] {
+						file.pkg.problems[spec.Name.Name] = append(file.pkg.problems[spec.Name.Name], prefix)
+					}
+				}
 			}
 		case *ast.ValueSpec:
 			for i, name := range spec.Names {
@@ -359,21 +369,31 @@ func (p *program) inspect(fn *function) bool {
 		case *ast.FuncLit:
 			return fn.closures[node] == nil
 		case *ast.CompositeLit:
-			if kind := p.problem(fn.file, node); kind != "" && kind != bodyType {
+			if kind, prefixes := p.problem(fn.file, node); kind != "" && kind != bodyType {
 				fields := keyed(node)
 				status := fields["Status"]
 				if kind != errorType && kind != responseType {
 					status = nil
 				}
-				if fields["Code"] != nil {
-					record(node, fields["Code"], status, fields["Message"], nil, nil)
+				for _, prefix := range prefixes {
+					if code := fields[prefix+"Code"]; code != nil {
+						record(node, code, status, fields[prefix+"Message"], nil, nil)
+					}
+				}
+			}
+		case *ast.AssignStmt:
+			if code, messages := assignedProblem(fn, node); code != nil {
+				for _, message := range messages {
+					record(node, code, nil, message, nil, nil)
 				}
 			}
 		case *ast.CallExpr:
 			if selector, ok := node.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "JSON" && len(node.Args) == 2 {
-				if body, ok := node.Args[1].(*ast.CompositeLit); ok && p.problem(fn.file, body) == bodyType {
-					fields := keyed(body)
-					record(node, fields["Code"], node.Args[0], fields["Message"], nil, nil)
+				if body, ok := node.Args[1].(*ast.CompositeLit); ok {
+					if kind, _ := p.problem(fn.file, body); kind == bodyType {
+						fields := keyed(body)
+						record(node, fields["Code"], node.Args[0], fields["Message"], nil, nil)
+					}
 				}
 				return true
 			}
@@ -396,17 +416,49 @@ func (p *program) inspect(fn *function) bool {
 	return changed
 }
 
-// problem returns the type of a literal that has a code and a message.
-func (p *program) problem(file *sourceFile, literal *ast.CompositeLit) string {
+// problem returns the type of a literal that has a code and a message, and the
+// prefixes of these fields.
+func (p *program) problem(file *sourceFile, literal *ast.CompositeLit) (string, []string) {
 	if literal.Type == nil {
-		return ""
+		return "", nil
 	}
 	kind := p.typeName(file, literal.Type, 0)
 	at := strings.LastIndexByte(kind, '.')
-	if at < 0 || p.packages[kind[:at]] == nil || !p.packages[kind[:at]].problems[kind[at+1:]] {
-		return ""
+	if at < 0 || p.packages[kind[:at]] == nil || len(p.packages[kind[:at]].problems[kind[at+1:]]) == 0 {
+		return "", nil
 	}
-	return kind
+	return kind, p.packages[kind[:at]].problems[kind[at+1:]]
+}
+
+// assignedProblem returns the code that a statement assigns to a result, and
+// the messages that the function assigns to the same result before its next
+// code. Without a message the field belongs to something else, such as a log.
+func assignedProblem(fn *function, node *ast.AssignStmt) (code ast.Expr, messages []ast.Expr) {
+	field := func(node *ast.AssignStmt) (owner, name string) {
+		if len(node.Lhs) == 1 && len(node.Rhs) == 1 && node.Tok == token.ASSIGN {
+			if target, ok := node.Lhs[0].(*ast.SelectorExpr); ok {
+				return types.ExprString(target.X), target.Sel.Name
+			}
+		}
+		return "", ""
+	}
+	owner, name := field(node)
+	prefix, ok := strings.CutSuffix(name, "Code")
+	if !ok || prefix == "" || !slices.Contains(problemPrefixes, prefix) {
+		return nil, nil
+	}
+	next := fn.body.End()
+	ast.Inspect(fn.body, func(other ast.Node) bool {
+		if other, ok := other.(*ast.AssignStmt); ok && other.Pos() > node.Pos() && other.Pos() < next {
+			if target, field := field(other); target == owner && field == name {
+				next = other.Pos()
+			} else if target == owner && field == prefix+"Message" {
+				messages = append(messages, other.Rhs[0])
+			}
+		}
+		return true
+	})
+	return node.Rhs[0], messages
 }
 
 func keyed(literal *ast.CompositeLit) map[string]ast.Expr {
