@@ -129,8 +129,8 @@
 | [internal/data/importexport/execution.go:203](../../internal/data/importexport/execution.go#L203) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
 | [internal/data/importexport/execution.go:210](../../internal/data/importexport/execution.go#L210) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
 | [internal/data/importexport/exports.go:210](../../internal/data/importexport/exports.go#L210) | `CancelRecordExport` | `FOR UPDATE` |
-| [internal/data/importexport/exports.go:356](../../internal/data/importexport/exports.go#L356) | `claimRecordExport` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/importexport/exports.go:414](../../internal/data/importexport/exports.go#L414) | `runRecordExport` | `FOR UPDATE` |
+| [internal/data/importexport/exports.go:355](../../internal/data/importexport/exports.go#L355) | `claimRecordExport` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/exports.go:413](../../internal/data/importexport/exports.go#L413) | `runRecordExport` | `FOR UPDATE` |
 | [internal/data/importexport/sessions.go:219](../../internal/data/importexport/sessions.go#L219) | `loadRecordImportSessionRow` | `FOR UPDATE` |
 | [internal/data/importexport/worker.go:91](../../internal/data/importexport/worker.go#L91) | `loadReadyImportRows` | `FOR UPDATE OF r` |
 | [internal/data/importexport/worker.go:213](../../internal/data/importexport/worker.go#L213) | `claimRecordImport` | `FOR UPDATE OF s SKIP LOCKED` |

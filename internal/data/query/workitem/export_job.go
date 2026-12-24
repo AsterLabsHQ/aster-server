@@ -68,7 +68,7 @@ func (s *Service) RenderRecordExport(ctx context.Context, subject authz.Subject,
 		if err != nil {
 			return err
 		}
-		file = workitemquery.RecordExportFile{Content: content, RecordIDs: export.recordIDs, HiddenFields: hidden}
+		file = workitemquery.RecordExportFile{Content: content, RecordIDs: export.recordIDs, Fields: fields, HiddenFields: hidden}
 		return nil
 	})
 	if err != nil {
@@ -133,17 +133,13 @@ func (access readAccess) hiddenExportFields(ctx context.Context, recordIDs, fiel
 // items that were archived, deleted or moved to another project since then do
 // not count. The IDs of linked items and totals over other items are not
 // checked again; they stay as the member saw them when the file was written.
-func RecordExportReadableTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, columns []string, file workitemquery.RecordExportFile) (bool, error) {
+func RecordExportReadableTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, file workitemquery.RecordExportFile) (bool, error) {
 	access, _, err := authorizeProjectRead(ctx, tx, workitemquery.Caller{Subject: subject}, projectID)
 	if err != nil {
 		return false, err
 	}
 	if access.admin || len(file.RecordIDs) == 0 {
 		return true, nil
-	}
-	fields, err := access.exportedFields(ctx, columns)
-	if err != nil {
-		return false, err
 	}
 	visible := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)
 	exportGrant := authzsql.ExportAllowed(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Param(8), authzsql.Param(9))
@@ -157,7 +153,7 @@ func RecordExportReadableTx(ctx context.Context, tx *sql.Tx, subject authz.Subje
 			WHERE (field.tenant_id, field.project_id, field.type_id) = (r.tenant_id, r.project_id, r.type_id)
 				AND field.id = ANY($7::text[]) AND NOT `+fieldRead+`
 				AND field.id <> ALL (string_to_array(item.hidden, ',')))))`,
-		access.tenantID(), access.projectID, access.memberID(), access.admin, file.RecordIDs, file.HiddenFields, fields,
+		access.tenantID(), access.projectID, access.memberID(), access.admin, file.RecordIDs, file.HiddenFields, file.Fields,
 		access.isApplication(), access.projectEditor).Scan(&lost)
 	return !lost, err
 }

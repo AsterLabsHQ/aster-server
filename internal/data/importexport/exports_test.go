@@ -260,6 +260,16 @@ func TestRecordExportFileAndAccessOnPostgres(t *testing.T) {
 	wantExportError(t, err, http.StatusConflict, "record_export_outdated")
 	_, err = w.exports.DownloadRecordExport(ctx, editor, w.project, computed.ID)
 	wantExportError(t, err, http.StatusConflict, "record_export_outdated")
+	// Another formula in the current configuration does not change the file.
+	setFormula := func(formula string) {
+		t.Helper()
+		_, err := w.db.ExecContext(ctx, `UPDATE field_defs SET formula=$3::jsonb WHERE (tenant_id,project_id)=($1,$2) AND id='doubled'`, w.admin.TenantID, w.project, formula)
+		must(t, err)
+	}
+	setFormula(`{"resultKind":"number","expression":{"op":"literal","kind":"number","value":1}}`)
+	_, err = w.exports.DownloadRecordExport(ctx, editor, w.project, computed.ID)
+	wantExportError(t, err, http.StatusConflict, "record_export_outdated")
+	setFormula(`{"resultKind":"number","expression":{"op":"add","args":[{"op":"field","fieldId":"salary"},{"op":"field","fieldId":"salary"}]}}`)
 	computed = w.start(t, formula)
 	w.runNext(t)
 	_, err = w.exports.DownloadRecordExport(ctx, editor, w.project, computed.ID)
