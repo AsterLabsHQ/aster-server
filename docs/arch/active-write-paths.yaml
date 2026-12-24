@@ -102,6 +102,10 @@ active_schema:
       owner: notification
     - name: invitation_role_receipts
       owner: definition
+    - name: metric_work_item_status_spans
+      owner: views
+    - name: metric_status_span_progress
+      owner: views
     - name: member_notification_preferences
       owner: notification
     - name: member_personal_notifications

@@ -85,6 +85,7 @@ jobs:
   record_export_expiry: workitem
   record_batch_expiry: workitem
   cross_project_node_start: planning
+  work_item_status_spans: insights
   notification_channel_delivery: notification
   work_item_due_reminder: notification
   automation_event: automation
@@ -117,6 +118,7 @@ job_kinds:
     - record_export
     - record_batch
     - cross_project_node_start
+    - work_item_status_spans
     - notification_channel_delivery
     - automation_event
     - automation_deadline
