@@ -2504,6 +2504,9 @@ paths:
                     type: string
                     description: A renewal cannot move expiresAt past this time. The person then has to sign in again.
                     format: date-time
+                  login:
+                    type: string
+                    description: The name that the account signs in with. It is absent when the account has none.
         default:
           $ref: '#/components/responses/Error'
     delete:
@@ -2557,6 +2560,9 @@ paths:
                     type: string
                     description: A renewal cannot move expiresAt past this time. The person then has to sign in again.
                     format: date-time
+                  login:
+                    type: string
+                    description: The name that the account signs in with. It is absent when the account has none.
         default:
           $ref: '#/components/responses/Error'
   /open/v1/account/organizations:
@@ -3059,7 +3065,8 @@ paths:
               properties:
                 currentPassword:
                   type: string
-                  description: The account's current password, at most 256 bytes in UTF-8.
+                  description: The account's current password, at most 256 bytes in UTF-8. It is the proof for the change,
+                    so the session may be old.
                   format: password
                   writeOnly: true
                   minLength: 1
@@ -11528,6 +11535,13 @@ paths:
                   minLength: 1
                   maxLength: 120
               additionalProperties: false
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        schema:
+          $ref: '#/components/schemas/Id'
+        description: Reuse the same request and key after a timeout. Scoped to the tenant and member. Different request
+          parameters for the same successful key return idempotency_conflict.
       responses:
         '201':
           description: The new space.
@@ -22857,6 +22871,12 @@ components:
           $ref: '#/components/schemas/Id'
         name:
           type: string
+        kind:
+          type: string
+          enum:
+          - human
+          - agent
+          description: Present in the candidate lists of a space and of a project.
     ProjectRole:
       type: string
       enum:
@@ -27097,6 +27117,9 @@ components:
           type: string
           description: A renewal cannot move expiresAt past this time. The member then has to sign in again.
           format: date-time
+        login:
+          type: string
+          description: The name that the account signs in with. It is absent when the account has none.
     MemberLoginName:
       type: string
       minLength: 3
@@ -36516,7 +36539,7 @@ components:
         additionalProperties: false
       maxItems: 200
       description: Direct grants. Each member ID can appear once.
-    SpaceMember:
+    SpaceMemberDepartment:
       type: object
       required:
       - id
@@ -36529,6 +36552,40 @@ components:
           type: string
         role:
           $ref: '#/components/schemas/SpaceRole'
+      description: A department grant of the space that covers a member, also through a department below it.
+    SpaceMember:
+      type: object
+      required:
+      - id
+      - name
+      - role
+      - kind
+      - disabled
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/SpaceRole'
+          description: 'The effective role: the higher one of the member''s own role and the roles of their departments.'
+        kind:
+          type: string
+          enum:
+          - human
+          - agent
+        disabled:
+          type: boolean
+          description: The member keeps this role, but cannot use the space.
+        directRole:
+          $ref: '#/components/schemas/SpaceRole'
+          description: The member's own role. It is absent for a member who is in the space only through departments,
+            and for readers who do not manage the space.
+        departments:
+          type: array
+          items:
+            $ref: '#/components/schemas/SpaceMemberDepartment'
+          description: The departments that give the member a role. Only for readers who manage the space.
     SpaceAuditTimestamp:
       type: string
       format: date-time
@@ -40476,6 +40533,7 @@ components:
       - name
       - role
       - kind
+      - disabled
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -40488,6 +40546,9 @@ components:
           enum:
           - human
           - agent
+        disabled:
+          type: boolean
+          description: The member keeps this role, but cannot use the project.
     MetricDigestChartRef:
       $ref: '#/components/schemas/MetricChartRef'
       properties:

@@ -944,6 +944,7 @@
 {"code":"space_has_cross_project_date_rules","status":[409],"messages":["请先解除跨越此空间的项目日期规则"]},
 {"code":"space_has_cross_project_plan_dependencies","status":[409],"messages":["请先解除跨越此空间的项目计划依赖"]},
 {"code":"space_has_cross_space_relations","status":[409],"messages":["请先撤销涉及此空间的跨空间关系"]},
+{"code":"space_member_inherited","status":[409],"messages":["该成员通过部门授权加入空间，请调整部门授权或所在部门"]},
 {"code":"space_not_found","status":[404],"messages":["空间不存在或无法访问"]},
 {"code":"space_template_scope_mismatch","status":[400],"messages":["空间项目模板只能在其所属空间内使用"]},
 {"code":"stale_business_line_directory_revision","status":[409],"messages":["业务线目录已更新，请刷新后重试","业务线目录已更新，请刷新表单后重试"]},

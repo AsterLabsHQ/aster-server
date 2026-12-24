@@ -60,7 +60,7 @@
 | [internal/data/definition/configuration.go:62](../../internal/data/definition/configuration.go#L62) | `manageProjectConfiguration` | `FOR UPDATE` |
 | [internal/data/definition/cross_space_access.go:85](../../internal/data/definition/cross_space_access.go#L85) | `lockCrossSpaceSpacePair` | `FOR UPDATE` |
 | [internal/data/definition/cross_space_access.go:91](../../internal/data/definition/cross_space_access.go#L91) | `shareActiveCrossSpaceSpacePair` | `FOR SHARE NOWAIT` |
-| [internal/data/definition/project_creation_idempotency.go:49](../../internal/data/definition/project_creation_idempotency.go#L49) | `lockCreationKey` | `pg_advisory_xact_lock($1)` |
+| [internal/data/definition/project_creation_idempotency.go:82](../../internal/data/definition/project_creation_idempotency.go#L82) | `lockCreationKey` | `pg_advisory_xact_lock($1)` |
 | [internal/data/definition/project_creation_preview.go:143](../../internal/data/definition/project_creation_preview.go#L143) | `authorizeProjectTemplateUse` | `FOR SHARE` |
 | [internal/data/definition/project_creation_preview.go:436](../../internal/data/definition/project_creation_preview.go#L436) | `previewGroups` | `FOR SHARE` |
 | [internal/data/definition/project_recycle_bin.go:24](../../internal/data/definition/project_recycle_bin.go#L24) | `projectLifecycleChangeLockQuery` | `FOR UPDATE OF p` |
@@ -77,7 +77,7 @@
 | [internal/data/definition/space_recycle_bin.go:163](../../internal/data/definition/space_recycle_bin.go#L163) | `changeSpaceLifecycle` | `FOR UPDATE OF s` |
 | [internal/data/definition/space_user_groups.go:204](../../internal/data/definition/space_user_groups.go#L204) | `lockSpaceUserGroups` | `FOR UPDATE OF g NOWAIT` |
 | [internal/data/definition/space_user_groups.go:239](../../internal/data/definition/space_user_groups.go#L239) | `loadSpacePermissionGroup` | `FOR UPDATE` |
-| [internal/data/definition/spaces.go:30](../../internal/data/definition/spaces.go#L30) | `spaceAccess` | `FOR UPDATE OF s` |
+| [internal/data/definition/spaces.go:31](../../internal/data/definition/spaces.go#L31) | `spaceAccess` | `FOR UPDATE OF s` |
 | [internal/data/definition/work_item_type_reuse.go:32](../../internal/data/definition/work_item_type_reuse.go#L32) | `selectWorkItemTypeReuseLockSQL` | `FOR UPDATE` |
 | [internal/data/definition/work_item_type_reuse.go:306](../../internal/data/definition/work_item_type_reuse.go#L306) | `lockWorkItemTypeReuseEndpoints` | `FOR SHARE` |
 | [internal/data/definition/work_item_type_reuse.go:311](../../internal/data/definition/work_item_type_reuse.go#L311) | `lockWorkItemTypeReuseEndpoints` | `FOR UPDATE` |
@@ -93,8 +93,8 @@
 | [internal/data/identity/account_operator.go:54](../../internal/data/identity/account_operator.go#L54) | `SetAccountContact` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/account_operator.go:66](../../internal/data/identity/account_operator.go#L66) | `lockOperatorContact` | `pg_advisory_xact_lock(20261213,hashtext($1))` |
 | [internal/data/identity/account_operator.go:76](../../internal/data/identity/account_operator.go#L76) | `lockPersonalAccountByContact` | `FOR NO KEY UPDATE OF u` |
-| [internal/data/identity/account_sessions.go:169](../../internal/data/identity/account_sessions.go#L169) | `RequirePlatformAdminSessionTx` | `FOR SHARE OF s` |
-| [internal/data/identity/account_sessions.go:173](../../internal/data/identity/account_sessions.go#L173) | `RequirePlatformAdminSessionTx` | `FOR SHARE` |
+| [internal/data/identity/account_sessions.go:177](../../internal/data/identity/account_sessions.go#L177) | `RequirePlatformAdminSessionTx` | `FOR SHARE OF s` |
+| [internal/data/identity/account_sessions.go:184](../../internal/data/identity/account_sessions.go#L184) | `RequirePlatformAdminSessionTx` | `FOR SHARE` |
 | [internal/data/identity/authorization.go:72](../../internal/data/identity/authorization.go#L72) | `RequireTenantAdminTx` | `FOR SHARE OF account` |
 | [internal/data/identity/authorization.go:77](../../internal/data/identity/authorization.go#L77) | `RequireTenantAdminTx` | `FOR SHARE` |
 | [internal/data/identity/authorization.go:111](../../internal/data/identity/authorization.go#L111) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
@@ -106,12 +106,12 @@
 | [internal/data/identity/member_login.go:201](../../internal/data/identity/member_login.go#L201) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/identity/member_login.go:210](../../internal/data/identity/member_login.go#L210) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF sign SKIP LOCKED` |
 | [internal/data/identity/member_login.go:219](../../internal/data/identity/member_login.go#L219) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF a SKIP LOCKED` |
-| [internal/data/identity/member_sessions.go:178](../../internal/data/identity/member_sessions.go#L178) | `RequireRecentMemberSession` | `FOR SHARE OF session` |
+| [internal/data/identity/member_sessions.go:185](../../internal/data/identity/member_sessions.go#L185) | `requireMemberSession` | `FOR SHARE OF session` |
 | [internal/data/identity/organization_directory.go:328](../../internal/data/identity/organization_directory.go#L328) | `lockOrganizationDirectorySpaces` | `FOR UPDATE OF space NOWAIT` |
 | [internal/data/identity/organization_directory.go:344](../../internal/data/identity/organization_directory.go#L344) | `lockOrganizationDepartmentGroups` | `FOR UPDATE OF permission_group NOWAIT` |
 | [internal/data/identity/organization_reporting_lines.go:108](../../internal/data/identity/organization_reporting_lines.go#L108) | `lockOrganizationReportingProjects` | `FOR UPDATE OF project NOWAIT` |
-| [internal/data/identity/password_change.go:65](../../internal/data/identity/password_change.go#L65) | `lockCurrentPassword` | `FOR UPDATE` |
-| [internal/data/identity/password_change.go:182](../../internal/data/identity/password_change.go#L182) | `ChangeAccountPassword` | `FOR SHARE OF s` |
+| [internal/data/identity/password_change.go:64](../../internal/data/identity/password_change.go#L64) | `lockCurrentPassword` | `FOR UPDATE` |
+| [internal/data/identity/password_change.go:175](../../internal/data/identity/password_change.go#L175) | `ChangeAccountPassword` | `FOR SHARE OF s` |
 | [internal/data/identity/password_logins.go:153](../../internal/data/identity/password_logins.go#L153) | `lockMemberForAccount` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/password_logins.go:164](../../internal/data/identity/password_logins.go#L164) | `lockPasswordSessionAccount` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/password_logins.go:185](../../internal/data/identity/password_logins.go#L185) | `lockUserAccount` | `FOR NO KEY UPDATE` |
