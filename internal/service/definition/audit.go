@@ -43,7 +43,7 @@ func (h *Handler) SpaceAuditEvent(ctx kratoshttp.Context, actor definitionbiz.Ac
 }
 
 func (h *Handler) ProjectConfigurationAudit(ctx kratoshttp.Context, actor definitionbiz.Actor) error {
-	input, ok := h.readConfigurationAuditQuery(ctx, "project_configuration_audit")
+	input, ok := h.readConfigurationAuditQuery(ctx)
 	if !ok {
 		return nil
 	}
@@ -69,7 +69,7 @@ func (h *Handler) ProjectConfigurationAuditEvent(ctx kratoshttp.Context, actor d
 	return ctx.JSON(http.StatusOK, event)
 }
 
-func (h *Handler) readConfigurationAuditQuery(ctx kratoshttp.Context, codeScope string) (definitionbiz.SpaceAuditQuery, bool) {
+func (h *Handler) readConfigurationAuditQuery(ctx kratoshttp.Context) (definitionbiz.SpaceAuditQuery, bool) {
 	var input definitionbiz.SpaceAuditQuery
 	values, err := routeauth.Query(ctx)
 	if err != nil {
@@ -97,14 +97,14 @@ func (h *Handler) readConfigurationAuditQuery(ctx kratoshttp.Context, codeScope 
 	input = definitionbiz.SpaceAuditQuery{Limit: paging.Limit, Cursor: paging.Cursor,
 		EventType: values.Get("eventType"), ActorMemberID: values.Get("actorMemberId")}
 	if (values.Has("eventType") && !h.hooks.ValidIdentifier(input.EventType)) || (values.Has("actorMemberId") && !h.hooks.ValidIdentifier(input.ActorMemberID)) {
-		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_"+codeScope+"_filter", "supply valid eventType and actorMemberId filters")
+		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_project_configuration_audit_filter", "supply valid eventType and actorMemberId filters")
 		return input, false
 	}
 	var fromErr, toErr error
 	input.From, fromErr = configurationAuditTime(values, "from")
 	input.To, toErr = configurationAuditTime(values, "to")
 	if fromErr != nil || toErr != nil || (input.From != nil && input.To != nil && !input.From.Before(*input.To)) {
-		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_"+codeScope+"_time_range", "supply RFC 3339 times with from earlier than to")
+		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_project_configuration_audit_time_range", "supply RFC 3339 times with from earlier than to")
 		return input, false
 	}
 	return input, true

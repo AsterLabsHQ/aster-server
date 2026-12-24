@@ -71,7 +71,7 @@ Wire 使用 [Go 模块](../../go.mod)锁定的工具版本。[分层说明](#分
 
 [五域 HTTP 契约](proto-contracts.md)生成的消息在传输适配层与业务对象之间转换，[包门禁](../../tools/archguard/packages.go)将 aster-proto 生产依赖限制在 service 与 server 层，并排除客户端聚合包。[导入检查](../../tools/archguard/proto_test.go)拒绝重复协议代码和生成工具。同步认证的 [Protobuf](https://github.com/AsterLabsHQ/aster-proto/blob/de55122814218d4135ce0c252824fb511a6dc2dc/business/support/identity/v1/identity.proto) 属于内部传输契约，禁止业务包引入 gRPC。内部契约变更运行 `make check-proto` 和 `make check-arch`。
 
-[api](../../api) 保留 [OpenAPI](../../api/openapi.yaml)、[事件](../../api/events.md)和[权限](../../api/permissions.md)契约。[文档命令](../../cmd/openapi)仅从 `internal/service/protohttp` 引入注册依赖，避免依赖已有的嵌入文档。按[导出流程](proto-contracts.md#仅导出-openapi-文档)用 `make check-openapi` 复验投影，只有批准后的文档更新才能运行 `make openapi`。
+[api](../../api) 保留 [OpenAPI](../../api/openapi.yaml)、[事件](../../api/events.md)和[权限](../../api/permissions.md)契约。[错误码](../../api/errors.json)从源码生成，列出每个 `code` 的 HTTP 状态和固定文案；状态为空的只出现在预览等回答内部。新增或修改错误后运行 `go run -mod=readonly ./cmd/archmap -errors`。错误码须为常量，否则守卫失败。[文档命令](../../cmd/openapi)仅从 `internal/service/protohttp` 引入注册依赖，避免依赖已有的嵌入文档。按[导出流程](proto-contracts.md#仅导出-openapi-文档)用 `make check-openapi` 复验投影，只有批准后的文档更新才能运行 `make openapi`。
 
 ### 应用基建与部署
 

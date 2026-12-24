@@ -26,10 +26,22 @@ func main() {
 	repo := flag.String("repo", ".", "Git checkout containing the frozen baseline")
 	output := flag.String("out", "docs/arch", "directory for the generated inventories")
 	check := flag.Bool("check", false, "verify existing inventories without writing")
+	errorsOnly := flag.Bool("errors", false, "write only "+archguard.ErrorCatalogFile+", which needs no analysis of types or history")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)
+	}
+	if *errorsOnly {
+		content, err := archguard.ErrorCatalog(*repo)
+		if err == nil {
+			err = deliverReport(filepath.Join(*repo, filepath.FromSlash(archguard.ErrorCatalogFile)), content, *check)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "archmap:", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if err := run(context.Background(), *repo, *output, *check); err != nil {
 		fmt.Fprintln(os.Stderr, "archmap:", err)
