@@ -102,11 +102,22 @@ func (s *Service) Spaces(ctx context.Context, actor definitionbiz.Actor) ([]defi
 	return querySpaceRows(rows, err, scanSpace)
 }
 
-func (s *Service) CreateSpace(ctx context.Context, actor definitionbiz.Actor, name string) (definitionbiz.Space, error) {
+func (s *Service) CreateSpace(ctx context.Context, actor definitionbiz.Actor, name string, idempotencyKey ...string) (definitionbiz.Space, error) {
 	name = strings.TrimSpace(name)
 	if !configText(name, 120) {
 		return definitionbiz.Space{}, invalid("invalid_space_name", "空间名称须为 1 至 120 字")
 	}
+	var key string
+	if len(idempotencyKey) > 1 {
+		return definitionbiz.Space{}, invalid("invalid_idempotency_key", "幂等键须为 1 至 128 个字母、数字、点、下划线或连字符")
+	}
+	if len(idempotencyKey) == 1 {
+		key = idempotencyKey[0]
+		if key != "" && !configIdentifier.MatchString(key) {
+			return definitionbiz.Space{}, invalid("invalid_idempotency_key", "幂等键须为 1 至 128 个字母、数字、点、下划线或连字符")
+		}
+	}
+	// Replays must see a successful prior creation after waiting for its key lock.
 	return writeSpaceValue(ctx, s, func(tx *sql.Tx) (definitionbiz.Space, error) {
 		if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
 			return definitionbiz.Space{}, err
@@ -114,21 +125,38 @@ func (s *Service) CreateSpace(ctx context.Context, actor definitionbiz.Actor, na
 		if err := requireTenantMember(ctx, tx, actor); err != nil {
 			return definitionbiz.Space{}, err
 		}
+		var requestHash [32]byte
+		if key != "" {
+			replay, hash, err := spaceCreationReplay(ctx, tx, actor, name, key)
+			if err != nil {
+				return definitionbiz.Space{}, err
+			}
+			requestHash = hash
+			if replay.ID != "" {
+				return replay, nil
+			}
+		}
 		spaceID, err := platformid.NewString()
 		if err != nil {
 			return definitionbiz.Space{}, err
 		}
 		space := definitionbiz.Space{ID: spaceID, Name: name, Role: "admin", LifecycleRevision: 1}
-		if err := insertSpace(ctx, tx, actor, space.ID, space.Name); err != nil {
+		if err := insertSpace(ctx, tx, actor, space.ID, space.Name, key, requestHash); err != nil {
 			return definitionbiz.Space{}, err
 		}
 		return space, nil
 	})
 }
 
-func insertSpace(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, spaceID, name string) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO spaces (tenant_id, id, name) VALUES ($1, $2, $3)`,
-		actor.TenantID(), spaceID, name); err != nil {
+func insertSpace(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, spaceID, name, idempotencyKey string, requestHash [32]byte) error {
+	var idempotencyMember, key, hash any
+	if idempotencyKey != "" {
+		idempotencyMember, key, hash = actor.MemberID(), idempotencyKey, requestHash[:]
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO spaces
+		(tenant_id, id, name, creation_idempotency_member_id, creation_idempotency_key, creation_request_hash)
+		VALUES ($1, $2, $3, $4, $5, $6)`,
+		actor.TenantID(), spaceID, name, idempotencyMember, key, hash); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO space_members (tenant_id, space_id, member_id, role)

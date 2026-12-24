@@ -79,8 +79,8 @@ func TestPersonalAccountSubdomainSignInAndHandoffOnPostgres(t *testing.T) {
 		raw, _ := do(http.MethodGet, origin+auth, "", "", "", "", http.StatusOK)
 		var member identitybiz.MemberSession
 		must(t, json.Unmarshal(raw, &member))
-		if member.TenantID != wantTenant || member.MemberID != wantMember {
-			t.Fatalf("session bound to %q/%q, want %q/%q", member.TenantID, member.MemberID, wantTenant, wantMember)
+		if member.TenantID != wantTenant || member.MemberID != wantMember || member.Login != email {
+			t.Fatalf("session bound to %q/%q login=%q, want %q/%q login=%q", member.TenantID, member.MemberID, member.Login, wantTenant, wantMember, email)
 		}
 	}
 
@@ -93,10 +93,11 @@ func TestPersonalAccountSubdomainSignInAndHandoffOnPostgres(t *testing.T) {
 	raw, _ := do(http.MethodGet, account+accountPath, "", "", "", "", http.StatusOK)
 	var session struct {
 		CSRFToken string
+		Login     string
 	}
 	must(t, json.Unmarshal(raw, &session))
-	if session.CSRFToken == "" {
-		t.Fatal("no CSRF proof for account session")
+	if session.CSRFToken == "" || session.Login != email {
+		t.Fatalf("account session missing CSRF proof or login: %+v", session)
 	}
 
 	_, headers := do(http.MethodGet, beta+"/open/v1/auth/enter", "", "", "", "", http.StatusSeeOther)
@@ -128,6 +129,7 @@ func TestPersonalAccountSubdomainSignInAndHandoffOnPostgres(t *testing.T) {
 	// A renewal extends a session under the same token, up to seven days after sign-in.
 	type sessionState struct {
 		CSRFToken                 string
+		Login                     string
 		ExpiresAt, RenewableUntil time.Time
 	}
 	read := func(method, target, origin, csrf string) sessionState {
@@ -135,6 +137,9 @@ func TestPersonalAccountSubdomainSignInAndHandoffOnPostgres(t *testing.T) {
 		raw, headers := do(method, target, "", origin, csrf, "", http.StatusOK)
 		var state sessionState
 		must(t, json.Unmarshal(raw, &state))
+		if state.Login != email {
+			t.Errorf("%s %s returned login %q, want %q", method, target, state.Login, email)
+		}
 		if (method == http.MethodPost) != (headers.Get("Set-Cookie") != "") {
 			t.Errorf("%s %s sets the cookie %q", method, target, headers.Get("Set-Cookie"))
 		}

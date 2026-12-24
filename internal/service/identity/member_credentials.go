@@ -171,10 +171,27 @@ func (h *Handler) admittedPasswordSetup(ctx kratoshttp.Context, tenantID, token 
 	return invitation, nil
 }
 
+func passwordChangeRateLimitKey(tenantID, login, fallback string) string {
+	if login != "" {
+		return identitybiz.PasswordRateLimitKey(tenantID, login)
+	}
+	return fallback
+}
+
 func (h *Handler) changePassword(ctx kratoshttp.Context, actor authz.Subject, requestID, sessionToken string) error {
+	if !h.rateLimiter.allowIP(ctx.Request(), h.trustedAuthProxyCIDRs) {
+		return h.hooks.ReportError(ctx, requestID, authRateExceeded())
+	}
 	input, ok := readJSON[changePasswordRequest](h, ctx)
 	if !ok {
 		return nil
+	}
+	session, err := h.service.ResolveMemberSession(ctx, actor.TenantID(), sessionToken)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	if !h.rateLimiter.allowLogin(passwordChangeRateLimitKey(actor.TenantID(), session.Login, "member:"+actor.TenantID()+":"+actor.MemberID())) {
+		return h.hooks.ReportError(ctx, requestID, authRateExceeded())
 	}
 	credential, err := h.service.ChangePassword(ctx, actor, sessionToken, input.CurrentPassword, input.NewPassword)
 	if err != nil {

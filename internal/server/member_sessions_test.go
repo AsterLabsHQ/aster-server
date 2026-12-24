@@ -59,7 +59,14 @@ func (s *memberSessionTestStore) RevokeMemberSession(_ context.Context, tenant, 
 	return nil
 }
 
-func (s *memberSessionTestStore) CreateSpace(_ context.Context, actor definitionbiz.Actor, name string) (definitionbiz.Space, error) {
+func (s *memberSessionTestStore) RenewMemberSession(_ context.Context, tenant, token string) (identitybiz.MemberSession, error) {
+	if token != testMemberToken || tenant != s.info.TenantID || s.revoked {
+		return identitybiz.MemberSession{}, errs.Unauthorized("invalid_member_session", "invalid session")
+	}
+	return s.info, nil
+}
+
+func (s *memberSessionTestStore) CreateSpace(_ context.Context, actor definitionbiz.Actor, name string, _ ...string) (definitionbiz.Space, error) {
 	s.created = actor
 	return definitionbiz.Space{ID: "result", Name: name}, nil
 }
@@ -153,5 +160,62 @@ func TestWritesRequireMemberCredentials(t *testing.T) {
 	}
 	if data.created.MemberID() != "" {
 		t.Fatal("unauthenticated request reached the space command")
+	}
+}
+
+func TestMemberSessionLoginField(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		login     string
+		wantField bool
+	}{
+		{"local login present", "alice.chen", true},
+		{"no local login omitted", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := &memberSessionTestStore{info: identitybiz.MemberSession{
+				TenantID:  "real-tenant",
+				MemberID:  "real-member",
+				Name:      "Alice",
+				Login:     tc.login,
+				ExpiresAt: time.Now().Add(time.Hour),
+			}}
+			server := kratoshttp.NewServer()
+			if err := registerFixture(server, Config{Identity: data, TenantLookup: fixtureTenants{single: data.info.TenantID}, Definition: data}); err != nil {
+				t.Fatal(err)
+			}
+			cookie := &http.Cookie{Name: "__Host-ones_session", Value: testMemberToken}
+			getReq := httptest.NewRequest(http.MethodGet, "/open/v1/auth/session", nil)
+			getReq.AddCookie(cookie)
+			getRes := httptest.NewRecorder()
+			server.ServeHTTP(getRes, getReq)
+			if getRes.Code != http.StatusOK {
+				t.Fatalf("GET session returned %d: %s", getRes.Code, getRes.Body)
+			}
+			var csrf struct {
+				CSRFToken string `json:"csrfToken"`
+			}
+			if err := json.Unmarshal(getRes.Body.Bytes(), &csrf); err != nil || csrf.CSRFToken == "" {
+				t.Fatalf("failed to read CSRF token: %v %s", err, getRes.Body)
+			}
+			renewReq := httptest.NewRequest(http.MethodPost, "/open/v1/auth/session:renew", nil)
+			renewReq.AddCookie(cookie)
+			renewReq.Header.Set("X-CSRF-Token", csrf.CSRFToken)
+			renewRes := httptest.NewRecorder()
+			server.ServeHTTP(renewRes, renewReq)
+			if renewRes.Code != http.StatusOK {
+				t.Fatalf("POST session:renew returned %d: %s", renewRes.Code, renewRes.Body)
+			}
+			for _, body := range [][]byte{getRes.Body.Bytes(), renewRes.Body.Bytes()} {
+				var raw map[string]any
+				if err := json.Unmarshal(body, &raw); err != nil {
+					t.Fatalf("unmarshal session JSON: %v", err)
+				}
+				got, present := raw["login"]
+				if present != tc.wantField || (tc.wantField && got != tc.login) {
+					t.Fatalf("session login field present=%t value=%v, want present=%t value=%q (%s)", present, got, tc.wantField, tc.login, body)
+				}
+			}
+		})
 	}
 }

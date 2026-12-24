@@ -13,7 +13,7 @@ type Repo interface {
 	CompareProjectDefinitionReleases(ctx context.Context, actor Actor, projectID string, fromRevision, toRevision int64) (ProjectDefinitionReleaseComparison, error)
 	Config(ctx context.Context, actor Actor, projectID string) (ProjectConfig, error)
 	CreateProject(ctx context.Context, actor Actor, input CreateProjectInput) (Project, error)
-	CreateSpace(ctx context.Context, actor Actor, name string) (Space, error)
+	CreateSpace(ctx context.Context, actor Actor, name string, idempotencyKey ...string) (Space, error)
 	CreateSpaceUserGroup(ctx context.Context, actor Actor, spaceID string, input identitymodel.CreateTenantPermissionGroupInput) (identitymodel.TenantPermissionGroup, error)
 	CreateTemplate(ctx context.Context, actor Actor, input CreateTemplateInput) (Template, error)
 	CreateWorkItemTypeReuse(ctx context.Context, actor Actor, projectID string, input CreateWorkItemTypeReuseInput) (WorkItemTypeReuse, error)

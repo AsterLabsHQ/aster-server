@@ -10,21 +10,32 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 )
 
 type stubRateLimitIdentityService struct {
 	identitybiz.Repo
-	loginCalls      int
-	inspectCalls    int
-	completeCalls   int
-	invitationLogin string
+	loginCalls        int
+	accountLoginCalls int
+	inspectCalls      int
+	completeCalls     int
+	changePassCalls   int
+	changeAcctCalls   int
+	invitationLogin   string
+	memberSession     identitybiz.MemberSession
+	accountSession    identitybiz.AccountSession
 }
 
 func (s *stubRateLimitIdentityService) PasswordLogin(context.Context, string, identitybiz.PasswordLoginInput) (identitybiz.MemberSessionCredential, error) {
 	s.loginCalls++
 	return identitybiz.MemberSessionCredential{}, nil
+}
+
+func (s *stubRateLimitIdentityService) AccountPasswordLogin(context.Context, string, identitybiz.PasswordLoginInput) (identitybiz.AccountSessionCredential, *identitybiz.MemberSessionCredential, error) {
+	s.accountLoginCalls++
+	return identitybiz.AccountSessionCredential{}, nil, nil
 }
 
 func (s *stubRateLimitIdentityService) MemberPasswordSetup(context.Context, string, string) (identitybiz.PasswordSetupInvitation, error) {
@@ -35,6 +46,24 @@ func (s *stubRateLimitIdentityService) MemberPasswordSetup(context.Context, stri
 func (s *stubRateLimitIdentityService) CompleteMemberPasswordSetup(context.Context, string, string, string) (identitybiz.MemberSessionCredential, error) {
 	s.completeCalls++
 	return identitybiz.MemberSessionCredential{}, nil
+}
+
+func (s *stubRateLimitIdentityService) ResolveMemberSession(context.Context, string, string) (identitybiz.MemberSession, error) {
+	return s.memberSession, nil
+}
+
+func (s *stubRateLimitIdentityService) ChangePassword(context.Context, authz.Subject, string, string, string) (identitybiz.MemberSessionCredential, error) {
+	s.changePassCalls++
+	return identitybiz.MemberSessionCredential{MemberSession: s.memberSession}, nil
+}
+
+func (s *stubRateLimitIdentityService) ResolveAccountSession(context.Context, string) (identitybiz.AccountSession, error) {
+	return s.accountSession, nil
+}
+
+func (s *stubRateLimitIdentityService) ChangeAccountPassword(context.Context, string, string, string) (identitybiz.AccountSessionCredential, error) {
+	s.changeAcctCalls++
+	return identitybiz.AccountSessionCredential{AccountSession: s.accountSession}, nil
 }
 
 func newRateLimitTestServer(svc identitybiz.Repo, cfg RateLimitConfig, opts ...HandlerOption) *kratoshttp.Server {
@@ -63,9 +92,15 @@ func newRateLimitTestServer(svc identitybiz.Repo, cfg RateLimitConfig, opts ...H
 
 	srv := kratoshttp.NewServer()
 	root := srv.Route("/")
+	subject, _ := authz.NewMemberSubject("tenant", "member")
 	for _, route := range h.Routes() {
 		if route.Raw != nil {
 			root.Handle(route.Entry.Method, route.Entry.Path, route.Raw)
+		} else if route.Authorized != nil {
+			authorized := route.Authorized
+			root.Handle(route.Entry.Method, route.Entry.Path, func(ctx kratoshttp.Context) error {
+				return authorized(ctx, subject, "req-1", "ones_member_fixture")
+			})
 		}
 	}
 	return srv
@@ -179,4 +214,108 @@ func TestSignInMethodsNameTheOrganization(t *testing.T) {
 	if want := `{"password":true,"tenantName":"Organization of tenant"}`; response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != want {
 		t.Fatalf("sign-in methods returned HTTP %d %s, want %s", response.Code, response.Body, want)
 	}
+}
+
+func TestPasswordChangeRateLimiting(t *testing.T) {
+	t.Run("member password change shares login budget with sign-in", func(t *testing.T) {
+		svc := &stubRateLimitIdentityService{
+			memberSession: identitybiz.MemberSession{TenantID: "tenant", MemberID: "member", Login: "alice"},
+		}
+		srv := newRateLimitTestServer(svc, RateLimitConfig{
+			IPPerMinute: 60, IPBurst: 10,
+			LoginPerMinute: 60, LoginBurst: 2,
+		})
+		send := func(method, path, remoteAddr, body string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(method, path, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.RemoteAddr = remoteAddr
+			res := httptest.NewRecorder()
+			srv.ServeHTTP(res, req)
+			return res
+		}
+		const payload = `{"currentPassword":"wrong-password","newPassword":"replacement-password"}`
+		for i, ip := range []string{"192.0.2.1:1001", "192.0.2.2:1002"} {
+			if res := send(http.MethodPut, "/open/v1/me/password", ip, payload); res.Code != http.StatusNoContent {
+				t.Fatalf("member password change %d returned %d: %s", i+1, res.Code, res.Body)
+			}
+		}
+		res := send(http.MethodPut, "/open/v1/me/password", "192.0.2.3:1003", payload)
+		if res.Code != http.StatusTooManyRequests || !strings.Contains(res.Body.String(), `"rate_limit_exceeded"`) || svc.changePassCalls != 2 {
+			t.Fatalf("expected 429 rate_limit_exceeded on member password change, got %d %s (calls=%d)", res.Code, res.Body, svc.changePassCalls)
+		}
+		res = send(http.MethodPost, "/open/v1/auth/session", "192.0.2.4:1004", `{"login":"alice","password":"secret-password"}`)
+		if res.Code != http.StatusTooManyRequests || svc.loginCalls != 0 {
+			t.Fatalf("member sign-in did not share login bucket with password change: %d (calls=%d)", res.Code, svc.loginCalls)
+		}
+	})
+
+	t.Run("account password change enforces login and IP limits", func(t *testing.T) {
+		const acctToken = "ones_account_fixture"
+		svc := &stubRateLimitIdentityService{
+			accountSession: identitybiz.AccountSession{UserID: "user-1", Login: "owner@example.test"},
+		}
+		srv := newRateLimitTestServer(svc, RateLimitConfig{
+			IPPerMinute: 60, IPBurst: 10,
+			LoginPerMinute: 60, LoginBurst: 2,
+		})
+		sendAccountChange := func(remoteAddr string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPut, "/open/v1/account/password",
+				strings.NewReader(`{"currentPassword":"wrong-password","newPassword":"replacement-password"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-CSRF-Token", AccountSessionCSRF(acctToken))
+			req.AddCookie(&http.Cookie{Name: AccountSessionCookieName(false), Value: acctToken})
+			req.RemoteAddr = remoteAddr
+			res := httptest.NewRecorder()
+			srv.ServeHTTP(res, req)
+			return res
+		}
+		for i, ip := range []string{"198.51.100.1:2001", "198.51.100.2:2002"} {
+			if res := sendAccountChange(ip); res.Code != http.StatusNoContent {
+				t.Fatalf("account password change %d returned %d: %s", i+1, res.Code, res.Body)
+			}
+		}
+		res := sendAccountChange("198.51.100.3:2003")
+		if res.Code != http.StatusTooManyRequests || !strings.Contains(res.Body.String(), `"rate_limit_exceeded"`) || svc.changeAcctCalls != 2 {
+			t.Fatalf("expected 429 rate_limit_exceeded on account password change, got %d %s (calls=%d)", res.Code, res.Body, svc.changeAcctCalls)
+		}
+		loginReq := httptest.NewRequest(http.MethodPost, "/open/v1/account/session",
+			strings.NewReader(`{"login":"owner@example.test","password":"secret-password"}`))
+		loginReq.Header.Set("Content-Type", "application/json")
+		loginReq.RemoteAddr = "198.51.100.4:2004"
+		loginRes := httptest.NewRecorder()
+		srv.ServeHTTP(loginRes, loginReq)
+		if loginRes.Code != http.StatusTooManyRequests || svc.accountLoginCalls != 0 {
+			t.Fatalf("account sign-in did not share login bucket with password change: %d (calls=%d)", loginRes.Code, svc.accountLoginCalls)
+		}
+
+		// Isolate IP budget for both password-change endpoints.
+		ipSvc := &stubRateLimitIdentityService{
+			memberSession:  identitybiz.MemberSession{TenantID: "tenant", MemberID: "member", Login: "bob"},
+			accountSession: identitybiz.AccountSession{UserID: "user-2", Login: "bob@example.test"},
+		}
+		ipSrv := newRateLimitTestServer(ipSvc, RateLimitConfig{
+			IPPerMinute: 60, IPBurst: 1,
+			LoginPerMinute: 60, LoginBurst: 5,
+		})
+		req := httptest.NewRequest(http.MethodPut, "/open/v1/me/password",
+			strings.NewReader(`{"currentPassword":"wrong-password","newPassword":"replacement-password"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "203.0.113.9:3001"
+		first := httptest.NewRecorder()
+		ipSrv.ServeHTTP(first, req)
+		if first.Code != http.StatusNoContent {
+			t.Fatalf("first member password change returned %d: %s", first.Code, first.Body)
+		}
+		req2 := httptest.NewRequest(http.MethodPut, "/open/v1/account/password",
+			strings.NewReader(`{"currentPassword":"wrong-password","newPassword":"replacement-password"}`))
+		req2.Header.Set("Content-Type", "application/json")
+		req2.Header.Set("X-CSRF-Token", AccountSessionCSRF(acctToken))
+		req2.AddCookie(&http.Cookie{Name: AccountSessionCookieName(false), Value: acctToken})
+		req2.RemoteAddr = "203.0.113.9:3002"
+		second := httptest.NewRecorder()
+		ipSrv.ServeHTTP(second, req2)
+		if second.Code != http.StatusTooManyRequests || !strings.Contains(second.Body.String(), `"rate_limit_exceeded"`) || ipSvc.changeAcctCalls != 0 {
+			t.Fatalf("IP bucket did not throttle second password change: %d %s (calls=%d)", second.Code, second.Body, ipSvc.changeAcctCalls)
+		}
+	})
 }
