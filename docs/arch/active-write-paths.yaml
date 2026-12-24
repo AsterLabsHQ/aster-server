@@ -102,6 +102,8 @@ active_schema:
       owner: notification
     - name: invitation_role_receipts
       owner: definition
+    - name: member_work_times
+      owner: planning
     - name: member_notification_preferences
       owner: notification
     - name: member_personal_notifications
