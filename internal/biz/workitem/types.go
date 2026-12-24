@@ -49,6 +49,8 @@ type (
 	Workspace                              = workitemmodel.Workspace
 	MyWorkQuery                            = workitemmodel.MyWorkQuery
 	MyWorkItem                             = workitemmodel.MyWorkItem
+	MyWorkReason                           = workitemmodel.MyWorkReason
+	MyWorkDueDate                          = workitemmodel.MyWorkDueDate
 	MyWorkPage                             = workitemmodel.MyWorkPage
 	ProjectRecordSchema                    = workitemmodel.ProjectRecordSchema
 	RecordForm                             = workitemmodel.RecordForm

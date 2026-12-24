@@ -88,23 +88,54 @@ type Workspace struct {
 	Definition *configmodel.ProjectDefinition `json:"definition,omitempty"`
 }
 
-// MyWorkQuery holds cursor pagination parameters for the caller's assigned work items.
+// MyWorkQuery holds the parameters for the caller's assigned work items.
 type MyWorkQuery struct {
 	Limit  int
 	Cursor string
+	// ByDueDate orders by the due date instead of the project.
+	ByDueDate        bool
+	IncludeCompleted bool
 }
 
 // MyWorkItem represents one assigned work item in the caller's MyWork feed.
 type MyWorkItem struct {
-	Project  definitionmodel.Project `json:"project"`
-	Record   Record                  `json:"record"`
-	TypeName string                  `json:"typeName"`
+	Project        definitionmodel.Project `json:"project"`
+	Record         Record                  `json:"record"`
+	TypeName       string                  `json:"typeName"`
+	StatusName     string                  `json:"statusName,omitempty"`
+	StatusCategory string                  `json:"statusCategory,omitempty"`
+	StatusColor    string                  `json:"statusColor,omitempty"`
+	// DueDate is the earliest due date of the reasons.
+	DueDate string         `json:"dueDate,omitempty"`
+	Reasons []MyWorkReason `json:"reasons"`
+}
+
+const (
+	MyWorkReasonAssignee = "assignee"
+	MyWorkReasonNode     = "node"
+)
+
+// MyWorkReason tells why an item waits for the caller. A node without its own
+// due date has the due date of the item.
+type MyWorkReason struct {
+	Kind     string `json:"kind"`
+	NodeID   string `json:"nodeId,omitempty"`
+	NodeName string `json:"nodeName,omitempty"`
+	DueDate  string `json:"dueDate,omitempty"`
+}
+
+// MyWorkDueDate counts the items of one due date, or those without one.
+type MyWorkDueDate struct {
+	DueDate string `json:"dueDate,omitempty"`
+	Count   int    `json:"count"`
 }
 
 // MyWorkPage is one cursor-paginated page of assigned work items.
 type MyWorkPage struct {
-	Items      []MyWorkItem `json:"items"`
-	NextCursor string       `json:"nextCursor,omitempty"`
+	Items []MyWorkItem `json:"items"`
+	// DueDates covers all pages. Only the first page in the order of due dates has it.
+	DueDates   []MyWorkDueDate `json:"dueDates,omitempty"`
+	NextCursor string          `json:"nextCursor,omitempty"`
 }
 
 // ProjectRecordSchema represents the caller-visible work-item schema for a project.

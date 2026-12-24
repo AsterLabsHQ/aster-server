@@ -97,16 +97,20 @@ type FollowedRecordQuery struct {
 
 // FollowedRecord summarizes one work item followed by the caller.
 type FollowedRecord struct {
-	ProjectID   string     `json:"projectId"`
-	ProjectName string     `json:"projectName"`
-	RecordID    string     `json:"recordId"`
-	Title       string     `json:"title"`
-	TypeID      string     `json:"typeId"`
-	TypeName    string     `json:"typeName"`
-	Status      string     `json:"status"`
-	DisplayCode string     `json:"displayCode,omitempty"`
-	FollowedAt  time.Time  `json:"followedAt"`
-	ArchivedAt  *time.Time `json:"archivedAt,omitempty"`
+	ProjectID      string     `json:"projectId"`
+	ProjectName    string     `json:"projectName"`
+	SpaceID        string     `json:"spaceId"`
+	RecordID       string     `json:"recordId"`
+	Title          string     `json:"title"`
+	TypeID         string     `json:"typeId"`
+	TypeName       string     `json:"typeName"`
+	Status         string     `json:"status"`
+	StatusName     string     `json:"statusName,omitempty"`
+	StatusCategory string     `json:"statusCategory,omitempty"`
+	StatusColor    string     `json:"statusColor,omitempty"`
+	DisplayCode    string     `json:"displayCode,omitempty"`
+	FollowedAt     time.Time  `json:"followedAt"`
+	ArchivedAt     *time.Time `json:"archivedAt,omitempty"`
 }
 
 // FollowedRecordPage is one cursor-paginated page of followed work items.

@@ -13,8 +13,31 @@ import (
 func (h *Handler) MyWork(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	values := ctx.Query()
 	input := workitembiz.MyWorkQuery{Limit: 50, Cursor: values.Get("cursor")}
-	if len(values["limit"]) > 1 || len(values["cursor"]) > 1 || len(input.Cursor) > 512 {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply a single limit and cursor")
+	for _, name := range []string{"limit", "cursor", "sort", "includeCompleted"} {
+		if len(values[name]) > 1 {
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply each parameter once")
+		}
+	}
+	if len(input.Cursor) > 512 {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply a valid cursor")
+	}
+	switch values.Get("sort") {
+	case "project":
+	case "dueDate":
+		input.ByDueDate = true
+	default:
+		if values.Has("sort") {
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "sort must be project or dueDate")
+		}
+	}
+	switch values.Get("includeCompleted") {
+	case "true":
+		input.IncludeCompleted = true
+	case "false":
+	default:
+		if values.Has("includeCompleted") {
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "includeCompleted must be true or false")
+		}
 	}
 	if values.Has("limit") {
 		limit, err := strconv.Atoi(values.Get("limit"))
@@ -35,8 +58,9 @@ func (h *Handler) MyWork(ctx kratoshttp.Context, actor workitembiz.Actor) error 
 		Record workitembiz.WorkItemSnapshot `json:"record"`
 	}
 	type myWorkPageSnapshot struct {
-		Items      []myWorkItemSnapshot `json:"items"`
-		NextCursor string               `json:"nextCursor,omitempty"`
+		Items      []myWorkItemSnapshot        `json:"items"`
+		DueDates   []workitembiz.MyWorkDueDate `json:"dueDates,omitempty"`
+		NextCursor string                      `json:"nextCursor,omitempty"`
 	}
 	items := make([]myWorkItemSnapshot, len(page.Items))
 	for i, item := range page.Items {
@@ -45,7 +69,7 @@ func (h *Handler) MyWork(ctx kratoshttp.Context, actor workitembiz.Actor) error 
 			Record:     workitembiz.WorkItemSnapshot{Record: item.Record, Revision: item.Record.WorkItemRevision},
 		}
 	}
-	return ctx.JSON(http.StatusOK, myWorkPageSnapshot{Items: items, NextCursor: page.NextCursor})
+	return ctx.JSON(http.StatusOK, myWorkPageSnapshot{Items: items, DueDates: page.DueDates, NextCursor: page.NextCursor})
 }
 
 // Workspace handles GET /open/v1/projects/{projectId}/workspace.

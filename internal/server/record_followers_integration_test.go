@@ -137,6 +137,7 @@ func TestRecordFollowersApplyCurrentReadAccessAndPaginateOnPostgres(t *testing.T
 	must(t, err)
 	if len(archivedPage.Items) != 1 || archivedPage.Items[0].RecordID != archived.ID ||
 		archivedPage.Items[0].ArchivedAt == nil || archivedPage.Items[0].ProjectName != otherProject.Name ||
+		archivedPage.Items[0].SpaceID != otherProject.SpaceID || archivedPage.Items[0].StatusName == "" || archivedPage.Items[0].StatusCategory == "" ||
 		archivedPage.Items[0].TypeName != "交付" || archivedPage.Items[0].FollowedAt.IsZero() {
 		t.Fatalf("archived readable work item was excluded or lost metadata: %+v", archivedPage)
 	}

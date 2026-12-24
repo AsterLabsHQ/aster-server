@@ -13,6 +13,7 @@ import (
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
 
 // SetRecordFollower adds or removes a follower on recordID.
@@ -225,7 +226,8 @@ func (s *Service) FollowedRecords(ctx context.Context, actor workitembiz.Actor, 
 		if err != nil {
 			return err
 		}
-		rows, err := scope.Transaction().QueryContext(ctx, `SELECT p.id,p.name,r.id,r.title,kind.id,kind.name,r.status,
+		rows, err := scope.Transaction().QueryContext(ctx, `SELECT p.id,p.name,p.space_id,r.id,r.title,kind.id,kind.name,r.status,
+			COALESCE(status.definition->>'name',''),COALESCE(status.definition->>'category',''),`+platformdb.RecordStatusColorSQL+`,
 			`+recordDisplayCodeSQL+`,follower.created_at,r.archived_at
 			FROM record_followers follower
 			JOIN records r ON (r.tenant_id,r.project_id,r.id)=(follower.tenant_id,follower.project_id,follower.record_id)
@@ -233,6 +235,11 @@ func (s *Service) FollowedRecords(ctx context.Context, actor workitembiz.Actor, 
 			JOIN project_members membership ON (membership.tenant_id,membership.project_id,membership.member_id)=
 				(follower.tenant_id,follower.project_id,follower.member_id)
 			JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
+			LEFT JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
+				=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
+			LEFT JOIN LATERAL (
+				SELECT definition FROM jsonb_array_elements(flow.snapshot->'statuses') AS definition WHERE definition->>'id'=r.status LIMIT 1
+			) status ON true
 			WHERE (follower.tenant_id,follower.member_id)=($1,$2)
 				AND ($3='' OR follower.project_id=$3)
 				AND ($5::uuid IS NULL OR (follower.project_id,follower.record_id)>($4,$5::uuid))
@@ -263,8 +270,8 @@ func (s *Service) FollowedRecords(ctx context.Context, actor workitembiz.Actor, 
 
 func scanFollowedRecord(row scanner) (workitembiz.FollowedRecord, error) {
 	var item workitembiz.FollowedRecord
-	err := row.Scan(&item.ProjectID, &item.ProjectName, &item.RecordID, &item.Title, &item.TypeID, &item.TypeName,
-		&item.Status, &item.DisplayCode, &item.FollowedAt, &item.ArchivedAt)
+	err := row.Scan(&item.ProjectID, &item.ProjectName, &item.SpaceID, &item.RecordID, &item.Title, &item.TypeID, &item.TypeName,
+		&item.Status, &item.StatusName, &item.StatusCategory, &item.StatusColor, &item.DisplayCode, &item.FollowedAt, &item.ArchivedAt)
 	item.FollowedAt = item.FollowedAt.UTC()
 	if item.ArchivedAt != nil {
 		archived := item.ArchivedAt.UTC()

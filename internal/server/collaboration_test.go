@@ -40,7 +40,7 @@ func (s *collaborationTestStore) RemoveProjectMember(_ context.Context, actor de
 func TestMyWorkQueryAndPrincipal(t *testing.T) {
 	data := &collaborationTestStore{}
 	server := signedInTestServer(t, data)
-	for _, query := range []string{"limit=0", "limit=101", "limit=30&limit=50", "cursor=a&cursor=b"} {
+	for _, query := range []string{"limit=0", "limit=101", "limit=30&limit=50", "cursor=a&cursor=b", "sort=priority", "sort=", "sort=project&sort=dueDate", "includeCompleted=1"} {
 		res := httptest.NewRecorder()
 		server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/open/v1/my-work?"+query, nil))
 		if res.Code != http.StatusBadRequest || data.actor.MemberID() != "" {
@@ -49,10 +49,10 @@ func TestMyWorkQueryAndPrincipal(t *testing.T) {
 	}
 
 	res := httptest.NewRecorder()
-	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/open/v1/my-work?limit=15&cursor=abc&memberId=somebody-else", nil))
+	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/open/v1/my-work?limit=15&cursor=abc&sort=dueDate&includeCompleted=true&memberId=somebody-else", nil))
 	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[]}` ||
 		data.actor.MemberID() != "member" || data.actor.TenantID() != "tenant" ||
-		data.workQuery.Limit != 15 || data.workQuery.Cursor != "abc" {
+		data.workQuery != (workitembiz.MyWorkQuery{Limit: 15, Cursor: "abc", ByDueDate: true, IncludeCompleted: true}) {
 		t.Fatalf("unexpected my work response or store call: %d %s, %+v", res.Code, res.Body, data)
 	}
 }
