@@ -46116,15 +46116,19 @@ components:
             have relationId, sourceId and targetId. work_item.comment_created, comment_updated and comment_deleted have
             recordId, commentId and commentRevision. work_item.plan_baseline_created and plan_baseline_deleted have baselineId.
             The node events node_activated, node_confirmed, node_completed and node_returned have nodeId, attempt and
-            workflowId. node_confirmed adds completed and may add conclusionId and conclusionRevised, both only for the
-            voter and administrators, and conclusionBlocked. node_completed adds selectedSuccessorIds and may add confirmationOverridden,
+            workflowId. node_confirmed adds completed and may add conclusionId, conclusionRevised and conclusionBlocked,
+            all three only for the voter and administrators. node_completed adds selectedSuccessorIds and may add confirmationOverridden,
             completionTrigger (deliverables), conclusionId, conclusionOutcome (passed, failed or neutral) and conclusionSource
             (single, rule, independent or override). node_returned adds targetNodeId and targetAttempt and may add delegated.
-            node_assignees_changed has nodeId and workflowId. review_element_added and review_element_trimmed have workflowId,
-            nodeId and deliverableId, and review_issue_raised has workflowId, nodeId and issueRecordId. Other event types,
-            such as work_item.comment_mentioned, may have no details. Link history includes events for a visible peer
-            only when the caller can read the current relation selector. Review history hides inaccessible deliverable
-            and issue IDs. It omits all identifiers for a restricted node the caller cannot access.
+            node_assignees_changed has nodeId and workflowId. node_confirmation_overridden has nodeId, attempt and workflowId,
+            and node_confirmations_revoked has attempts, a list of nodeId and attempt. work_item.comment_mentioned has
+            commentId, commentRevision and, until the comment is deleted, mentionMemberIds. work_item.plan_activity_dependencies_updated
+            and task_dependencies_updated have the numbers setCount and removeCount, and work_item.cross_project_plan_dependency_updated
+            has operation (set or remove) and kind (finish_to_start or finish_to_finish). review_element_added and review_element_trimmed
+            have workflowId, nodeId and deliverableId, and review_issue_raised has workflowId, nodeId and issueRecordId.
+            Other event types may have no details. Link history includes events for a visible peer only when the caller
+            can read the current relation selector. Review history hides inaccessible deliverable and issue IDs. It omits
+            all identifiers for a restricted node the caller cannot access.
           additionalProperties: true
         changes:
           type: array
