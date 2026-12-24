@@ -2,13 +2,13 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: 3b1fb3f06bd70750450b29820133389d2cf618a4154f94318e640c55e472d263
+sql_sha256: 480ff0d1e0e2cba77561955ec621d193d94d538666974a0a61d5efdbe24decb3
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
-  application_tables: 201
+  application_tables: 202
   functions: 62
   triggers: 44
   trigger_tiers:
@@ -382,6 +382,9 @@ tables:
   - name: record_assignment_clocks
     owner: workitem
     source: internal/data/schema/migrations/0001_baseline.sql:3434
+  - name: record_batches
+    owner: workitem
+    source: internal/data/schema/migrations/0006_record_batches.sql:6
   - name: record_comment_mentions
     owner: workitem
     source: internal/data/schema/migrations/0001_baseline.sql:3019

@@ -55,6 +55,11 @@ type Repo interface {
 	ApplyRecordBatchUpdate(context.Context, Actor, string, RecordBatchUpdateInput) (WorkItemBatchResult, error)
 	PreviewRecordBatchTransition(context.Context, Actor, string, RecordBatchTransitionInput) (RecordBatchUpdatePreview, error)
 	ApplyRecordBatchTransition(context.Context, Actor, string, RecordBatchTransitionInput) (WorkItemBatchResult, error)
+	CreateRecordBatch(context.Context, Actor, string, RecordBatchInput) (RecordBatch, error)
+	RecordBatches(context.Context, Actor, string) (RecordBatchList, error)
+	RecordBatch(context.Context, Actor, string, string) (RecordBatch, error)
+	RecordBatchRejections(context.Context, Actor, string, string) (RecordBatchRejectionList, error)
+	CancelRecordBatch(context.Context, Actor, string, string) (RecordBatch, error)
 	RecordTransitionTargets(context.Context, Actor, string, []string) (RecordTransitionTargets, error)
 	RecordCapabilities(context.Context, Actor, string, []string) (RecordCapabilities, error)
 	RankRecords(context.Context, Actor, string, RecordRankInput) error

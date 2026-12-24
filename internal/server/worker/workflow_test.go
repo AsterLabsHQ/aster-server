@@ -70,6 +70,14 @@ func (jobs observedWorkflowJobs) RunNextRecordExport(ctx context.Context) (bool,
 	return jobs.observe(ctx, "record-export")
 }
 
+func (jobs observedWorkflowJobs) RunNextRecordBatch(ctx context.Context) (bool, error) {
+	return jobs.observe(ctx, "record-batch")
+}
+
+func (jobs observedWorkflowJobs) CleanupExpiredRecordBatches(context.Context) (int64, error) {
+	return 0, nil
+}
+
 func (jobs observedWorkflowJobs) CleanupExpiredRecordExports(context.Context) (int64, error) {
 	return 0, nil
 }
@@ -94,9 +102,9 @@ func (jobs observedWorkflowJobs) observe(ctx context.Context, name string) (bool
 
 func TestWorkflowHandoffDoesNotStartDisabledQueues(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		jobs := observedWorkflowJobs{started: make(chan string, 7), stopped: make(chan string, 7)}
+		jobs := observedWorkflowJobs{started: make(chan string, 8), stopped: make(chan string, 8)}
 		start := NewWorkflowRunner(conf.WorkerConfig{DisabledQueues: []string{"workflow_upgrade", "record_import"}}, workflow.Workers{
-			Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs,
+			Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, Batches: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs,
 		})
 		stop := start(t.Context())
 		synctest.Wait()
@@ -108,7 +116,7 @@ func TestWorkflowHandoffDoesNotStartDisabledQueues(t *testing.T) {
 		for name := range jobs.started {
 			seen[name] = true
 		}
-		if len(seen) != 5 || seen["workflow-upgrade"] || seen["record-import"] {
+		if len(seen) != 6 || seen["workflow-upgrade"] || seen["record-import"] {
 			t.Fatalf("unexpected workflow jobs after handoff: %v", seen)
 		}
 	})
@@ -158,14 +166,14 @@ func TestLegacyFileQueuesRetainRoleShutdownBudget(t *testing.T) {
 func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	jobs := observedWorkflowJobs{started: make(chan string, 7), stopped: make(chan string, 7)}
+	jobs := observedWorkflowJobs{started: make(chan string, 8), stopped: make(chan string, 8)}
 	start := NewWorkflowRunner(conf.WorkerConfig{ShutdownTimeout: time.Second}, workflow.Workers{
-		Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs,
+		Planning: jobs, CrossSpace: jobs, Definition: jobs, ImportExport: jobs, Exports: jobs, Batches: jobs, NodeCompletion: jobs, Identity: jobs, Agent: jobs,
 	})
 	stop := start(ctx)
 	defer stop()
 	started := map[string]bool{}
-	for range 7 {
+	for range 8 {
 		select {
 		case name := <-jobs.started:
 			started[name] = true
@@ -180,7 +188,7 @@ func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs.stopped) != 7 {
+	if len(jobs.stopped) != 8 {
 		t.Fatal("stop returned before all workflow workers exited")
 	}
 }

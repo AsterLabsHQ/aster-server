@@ -2077,6 +2077,7 @@ sql_reads:
         - work_item_type_reuses
       workitem:
         - cross_space_sync_jobs
+        - record_batches
         - record_exports
         - record_import_sessions
         - record_node_intents

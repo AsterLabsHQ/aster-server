@@ -15,6 +15,12 @@ type (
 	RecordBatchUpdatePreview       = workitemmodel.RecordBatchUpdatePreview
 	RecordBatchTransitionInput     = workitemmodel.RecordBatchTransitionInput
 	RecordPlacement                = workitemmodel.RecordPlacement
+	RecordBatchInput               = workitemmodel.RecordBatchInput
+	RecordBatchChanges             = workitemmodel.RecordBatchChanges
+	RecordBatch                    = workitemmodel.RecordBatch
+	RecordBatchList                = workitemmodel.RecordBatchList
+	RecordBatchRejection           = workitemmodel.RecordBatchRejection
+	RecordBatchRejectionList       = workitemmodel.RecordBatchRejectionList
 	RecordRankInput                = workitemmodel.RecordRankInput
 	RecordCapabilities             = workitemmodel.RecordCapabilities
 	RecordCapabilityItem           = workitemmodel.RecordCapabilityItem
@@ -35,4 +41,11 @@ type (
 	RecordWorkflowMigrationPreview = workitemmodel.RecordWorkflowMigrationPreview
 	RecordWorkflowMigrationResult  = workitemmodel.RecordWorkflowMigrationResult
 	RecordWorkflowMigrationOutcome = workitemmodel.RecordWorkflowMigrationOutcome
+)
+
+const (
+	RecordBatchUpdate     = workitemmodel.RecordBatchUpdate
+	RecordBatchTransition = workitemmodel.RecordBatchTransition
+	RecordBatchArchive    = workitemmodel.RecordBatchArchive
+	RecordBatchDelete     = workitemmodel.RecordBatchDelete
 )

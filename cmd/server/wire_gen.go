@@ -140,6 +140,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 		Definition:     definitionService,
 		ImportExport:   importexportService,
 		Exports:        exports,
+		Batches:        workitemService,
 		NodeCompletion: nodecompleteService,
 		Identity:       service,
 	}

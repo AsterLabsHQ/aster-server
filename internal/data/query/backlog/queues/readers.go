@@ -54,6 +54,13 @@ func WorkItem(ctx context.Context, s *Snapshot) error {
 			return err
 		}
 	}
+	if names := s.Take("record_batch"); len(names) > 0 {
+		if err := s.Collect(s.Tx.QueryContext(ctx, JobInputsSQL+`
+			SELECT 'record_batch',tenant_id,project_id,id::text,queued_at
+			FROM record_batches WHERE status IN ('queued','running') AND expires_at>$1::timestamptz`+JobTotalsSQL, s.At, s.Tenants, names)); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

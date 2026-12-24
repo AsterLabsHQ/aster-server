@@ -16648,6 +16648,136 @@ paths:
                 $ref: '#/components/schemas/RecordExportDownload'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/record-batches:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: createRecordBatch
+      tags:
+      - Records
+      summary: Change many work items in the background
+      description: Answers at once with a queued batch. Up to 5000 items are then changed with the member's permissions
+        at that moment, in groups of 50. Each item is accepted or rejected by itself with the rules of the direct batch
+        operations; a rejected item does not stop the others. An item whose revision changed since it was read is rejected
+        with a conflict, so a repeated request changes nothing twice. A member can have 3 unfinished batches in a project.
+        When using a member session cookie, send its CSRF header.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordBatchInput'
+      responses:
+        '202':
+          description: The queued batch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordBatch'
+        default:
+          $ref: '#/components/responses/Error'
+    get:
+      operationId: listRecordBatches
+      tags:
+      - Records
+      summary: List the current member's batches of a project
+      description: The latest 20 batches that have not expired, newest first. Batches of other members are never listed.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The member's batches.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordBatchList'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/record-batches/{batchId}:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - name: batchId
+      in: path
+      schema:
+        $ref: '#/components/schemas/WorkItemId'
+      required: true
+    get:
+      operationId: getRecordBatch
+      tags:
+      - Records
+      summary: Read one batch
+      description: Ask every few seconds while the status is queued or running. A batch of another member, or an expired
+        one, returns 404.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The current state of the batch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordBatch'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/record-batches/{batchId}/rejections:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - name: batchId
+      in: path
+      schema:
+        $ref: '#/components/schemas/WorkItemId'
+      required: true
+    get:
+      operationId: listRecordBatchRejections
+      tags:
+      - Records
+      summary: List the rejected items of a batch
+      description: The items that the batch could not change so far, with the reason for each.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The rejected items.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordBatchRejectionList'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/record-batches/{batchId}:cancel:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - name: batchId
+      in: path
+      schema:
+        $ref: '#/components/schemas/WorkItemId'
+      required: true
+    post:
+      operationId: cancelRecordBatch
+      tags:
+      - Records
+      summary: Cancel a batch
+      description: Stops a queued or running batch. A group of items that is being changed at that moment is rolled back;
+        the changes made before stay. A finished batch is returned as it is. When using a member session cookie, send
+        its CSRF header.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The batch after the call.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordBatch'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -44042,6 +44172,159 @@ components:
           description: Those of the submitted recordIds that are archived, deleted or not readable. The answer does not
             tell which.
           maxItems: 500
+    RecordBatchInput:
+      type: object
+      required:
+      - action
+      - expectedConfigRevision
+      - items
+      properties:
+        action:
+          type: string
+          enum:
+          - update
+          - transition
+          - archive
+          - delete
+          description: update needs values, assigneeIds or schedule. transition needs status and accepts transitionValues.
+            archive and delete accept no other member.
+        expectedConfigRevision:
+          $ref: '#/components/schemas/Revision'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemBatchItem'
+          description: The work items with the revisions that the member saw, for example from the selection of a query.
+            Each ID may occur once.
+          minItems: 1
+          maxItems: 5000
+        values:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/NullableFieldValue'
+          description: Field values for every item. A null value clears an optional field. Attachments can only be cleared.
+          maxProperties: 80
+          propertyNames:
+            $ref: '#/components/schemas/Id'
+        assigneeIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Replace the assignees of every item. An empty array clears them.
+        schedule:
+          $ref: '#/components/schemas/Schedule'
+          description: Replace the schedule of every item. An empty object clears it.
+        status:
+          $ref: '#/components/schemas/RecordStatus'
+          description: The status to move every item to.
+        transitionValues:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/NullableFieldValue'
+          description: Field values for the transition form of every item.
+          maxProperties: 80
+          propertyNames:
+            $ref: '#/components/schemas/Id'
+      additionalProperties: false
+    RecordBatch:
+      type: object
+      required:
+      - id
+      - action
+      - status
+      - totalItems
+      - changedItems
+      - rejectedItems
+      - createdAt
+      - expiresAt
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkItemId'
+        action:
+          type: string
+          enum:
+          - update
+          - transition
+          - archive
+          - delete
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - completed
+          - failed
+          - canceled
+          description: completed means that every item was tried; some can be rejected. After failed or canceled, the
+            items that were changed before stay changed.
+        totalItems:
+          type: integer
+          minimum: 1
+        changedItems:
+          type: integer
+          minimum: 0
+        rejectedItems:
+          type: integer
+          minimum: 0
+        errorCode:
+          type: string
+          description: Why the batch failed as a whole, for example because the member lost access to the project. record_batch_failed
+            stands for an unexpected failure.
+        errorMessage:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          description: The batch and its rejections are forgotten after this time, 24 hours after it was created. The
+            changes stay.
+          format: date-time
+      description: A change of many work items that runs in the background. It belongs to the member who created it;
+        nobody else can see it.
+      additionalProperties: false
+    RecordBatchList:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordBatch'
+          maxItems: 20
+      additionalProperties: false
+    RecordBatchRejection:
+      type: object
+      required:
+      - id
+      - code
+      - message
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkItemId'
+        code:
+          type: string
+          description: The code that the direct batch operation gives for this item. record_not_found also stands for
+            an item that the member cannot see.
+        message:
+          type: string
+      additionalProperties: false
+    RecordBatchRejectionList:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordBatchRejection'
+          description: In the order in which the groups of items were tried.
+          maxItems: 5000
+      additionalProperties: false
     RecordExport:
       type: object
       required:

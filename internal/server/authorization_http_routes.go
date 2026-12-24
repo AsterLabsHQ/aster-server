@@ -668,6 +668,11 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	mountImportExport(exportHandler.Routes())
 	bindings = append(bindings,
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPICreateRecordBatch), workItemHandler.CreateRecordBatch),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListRecordBatches), workItemHandler.RecordBatches),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIGetRecordBatch), workItemHandler.RecordBatch),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListRecordBatchRejections), workItemHandler.RecordBatchRejections),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPICancelRecordBatch), workItemHandler.CancelRecordBatch),
 		mountWorkItemQuery(workItemQueryHandler.ListRecordChangesRoute()),
 		mountViews(viewsHandler.QueryProjectViewTreeRoute()),
 		mountSchedule(scheduleHandler.QueryProjectViewScheduleRoute()),

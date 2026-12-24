@@ -30,6 +30,12 @@ type Exports interface {
 	CleanupExpiredRecordExports(context.Context) (int64, error)
 }
 
+// Batches changes many work items for the members who asked for it.
+type Batches interface {
+	RunNextRecordBatch(context.Context) (bool, error)
+	CleanupExpiredRecordBatches(context.Context) (int64, error)
+}
+
 type Identity interface {
 	CleanupExpiredMemberSessions(context.Context) (int64, error)
 }
@@ -45,6 +51,7 @@ type Workers struct {
 	Definition     Definition
 	ImportExport   ImportExport
 	Exports        Exports
+	Batches        Batches
 	NodeCompletion NodeCompletion
 	Identity       Identity
 }

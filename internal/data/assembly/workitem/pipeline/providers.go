@@ -38,4 +38,5 @@ var ProjectSet = wire.NewSet(
 var ProviderSet = wire.NewSet(
 	CrossSpaceSet, NewNotificationIntentReader, NewWorkItemRepo, FullPlanningHooks, review.Writer,
 	wire.Bind(new(workitembiz.Repo), new(*workitem.Service)),
+	wire.Bind(new(workflow.Batches), new(*workitem.Service)),
 )

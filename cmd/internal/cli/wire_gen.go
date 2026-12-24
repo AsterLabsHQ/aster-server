@@ -109,6 +109,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 		Definition:     definitionService,
 		ImportExport:   importexportService,
 		Exports:        exports,
+		Batches:        workitemService,
 		NodeCompletion: nodecompleteService,
 		Identity:       identityService,
 	}

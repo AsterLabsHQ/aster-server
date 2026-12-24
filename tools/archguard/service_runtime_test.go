@@ -59,7 +59,7 @@ func TestBacklogServiceSQLReachability(t *testing.T) {
 	positions := slices.Sorted(maps.Keys(sites))
 	for reader, want := range map[string][]string{
 		"Project":      {"background_job_leases", "project_workflow_upgrade_jobs", "work_item_type_reuses"},
-		"WorkItem":     {"background_job_leases", "cross_space_sync_jobs", "record_exports", "record_import_sessions", "record_node_intents"},
+		"WorkItem":     {"background_job_leases", "cross_space_sync_jobs", "record_batches", "record_exports", "record_import_sessions", "record_node_intents"},
 		"Planning":     {"background_job_leases", "cross_project_node_start_jobs"},
 		"Asset":        {"background_job_leases", "file_uploads"},
 		"Notification": {"job_delivery_scopes", "notification_channel_deliveries"},
