@@ -119,6 +119,19 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 - 外层入口须保留浏览器或应用原始 Host。单租户模式对两侧使用相同的 `ONES_PRIMARY_DOMAIN`，包含已配置的端口。子域模式使用同一组织或账号域名。生产环境按调用方入口区分网关并保留该 Host。只在网关上用 `ONES_GATEWAY_TRUSTED_PROXY_CIDRS` 信任实际 TLS 终止节点，要求它覆盖转发头。在后端用 `ONES_AUTH_TRUSTED_PROXY_CIDRS` 指定网关及可信代理链的来源，确保限流使用正确客户端 IP。可信服务间调用可沿用网关生成的请求 ID。两处默认均不信任任何来源。
 - 所有拆分入口都不启动内嵌作业。部署一份独立的 `ones run-workflow-jobs`，按需保留 `run-automation`、`deliver-events`、文件、媒体、Kafka 等[现有工作进程](arch/background-jobs.md)。如迁移期间仍运行旧 HTTP 入口，将旧入口设为 `ONES_WORKFLOW_JOBS=external`。
 
+### 组织单点登录
+
+组织所有者可接入自己的 OpenID Connect 登录服务。身份服务（或 `ones serve`）读取以下配置，其他进程忽略。
+
+| 环境变量 | 说明 |
+|---|---|
+| `ONES_IDENTITY_KEY` | Base64 编码的 32 字节密钥，用于加密客户端密钥。所有身份副本使用同一个值。未配置时，相关写接口返回 409 `identity_key_not_configured`，其他登录方式不受影响 |
+| `ONES_SSO_PRIVATE_CIDRS` | 允许登录服务所在的私有网段，逗号分隔。默认只能访问公网地址 |
+
+- 请将密钥与数据库备份分开保管。更换或丢失后，已保存的客户端密钥无法解密，须由各组织重新填写。
+- 在登录服务中登记的回调地址为 `<组织源站>/open/v1/auth/connections/<连接 ID>/callback`。
+- 身份服务须能通过 HTTPS 访问登录服务，并信任其证书。请求不跟随重定向，10 秒超时。
+
 ### 后端发现模式
 
 `ONES_DISCOVERY_MODE` 默认是 `static`。上面的本机脚本使用各服务的静态 HTTP 源站，身份校验仍走 `GET /open/v1/me`。此模式不开 gRPC 端口。旧版 `ones serve`、迁移和 worker 忽略拆分服务的发现配置。
