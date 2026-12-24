@@ -463,7 +463,8 @@ func (s *Service) runRecordBatch(ctx context.Context, store *jobs.Store, key job
 				if outcome.Blocked {
 					return finishRecordBatchTx(settlement, tx, key, unexpectedRecordBatchFailure())
 				}
-				_, err = tx.ExecContext(settlement, `UPDATE record_batches SET attempts=$4
+				// A batch that waits must not hold one of the tenant's places.
+				_, err = tx.ExecContext(settlement, `UPDATE record_batches SET status='queued',attempts=$4
 					WHERE (tenant_id,project_id,id)=($1,$2,$3::uuid)`, key.TenantID, key.ScopeID, key.ID, attempts)
 				return err
 			}
@@ -475,7 +476,7 @@ func (s *Service) runRecordBatch(ctx context.Context, store *jobs.Store, key job
 		if failure != nil || job.tried == len(job.items) {
 			return finishRecordBatchTx(settlement, tx, key, failure)
 		}
-		_, err = tx.ExecContext(settlement, `UPDATE record_batches SET queued_at=clock_timestamp(),attempts=0
+		_, err = tx.ExecContext(settlement, `UPDATE record_batches SET status='queued',queued_at=clock_timestamp(),attempts=0
 			WHERE (tenant_id,project_id,id)=($1,$2,$3::uuid)`, key.TenantID, key.ScopeID, key.ID)
 		return err
 	})

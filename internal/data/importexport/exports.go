@@ -216,7 +216,7 @@ func (s *Exports) CancelRecordExport(ctx context.Context, actor importexportbiz.
 		}
 		return scanRecordExport(tx.QueryRowContext(ctx, `UPDATE record_exports e SET status='canceled',
 				finished_at=COALESCE(finished_at,now()),error_code=NULL,error_message=NULL,
-				object_key=NULL,size_bytes=NULL,sha256=NULL,record_ids=NULL,hidden_fields=NULL,
+				object_key=NULL,size_bytes=NULL,sha256=NULL,record_ids=NULL,checked_fields=NULL,hidden_fields=NULL,
 				cleanup_at=LEAST(expires_at,now()+$5::bigint*interval '1 microsecond')
 			WHERE (e.tenant_id,e.project_id,e.member_id,e.id)=($1,$2,$3,$4::uuid)
 			RETURNING `+recordExportColumns, append(scope, recordExportCancelDelay.Microseconds())...))
@@ -240,14 +240,14 @@ func (s *Exports) DownloadRecordExport(ctx context.Context, actor importexportbi
 		var (
 			status, format, key, digest string
 			size                        int64
-			request, records, hidden    []byte
+			records, fields, hidden     []byte
 			file                        workitemquery.RecordExportFile
 		)
 		err := tx.QueryRowContext(ctx, `SELECT status,format,COALESCE(object_key,''),COALESCE(encode(sha256,'hex'),''),
-				COALESCE(size_bytes,0),request,COALESCE(to_jsonb(record_ids),'[]'),COALESCE(to_jsonb(hidden_fields),'[]')
+				COALESCE(size_bytes,0),COALESCE(to_jsonb(record_ids),'[]'),COALESCE(to_jsonb(checked_fields),'[]'),COALESCE(to_jsonb(hidden_fields),'[]')
 			FROM record_exports WHERE (tenant_id,project_id,member_id,id)=($1,$2,$3,$4::uuid) AND expires_at>now()`,
 			actor.TenantID(), projectID, actor.MemberID(), exportID).
-			Scan(&status, &format, &key, &digest, &size, &request, &records, &hidden)
+			Scan(&status, &format, &key, &digest, &size, &records, &fields, &hidden)
 		if errors.Is(err, sql.ErrNoRows) {
 			return none, recordExportNotFound()
 		}
@@ -257,11 +257,10 @@ func (s *Exports) DownloadRecordExport(ctx context.Context, actor importexportbi
 		if status != importexportbiz.RecordExportReady {
 			return none, conflict("record_export_not_ready", "导出尚未完成或已经结束，没有可下载的文件")
 		}
-		var input workitemquery.RecordExportInput
-		if err := errors.Join(json.Unmarshal(request, &input), json.Unmarshal(records, &file.RecordIDs), json.Unmarshal(hidden, &file.HiddenFields)); err != nil {
+		if err := errors.Join(json.Unmarshal(records, &file.RecordIDs), json.Unmarshal(fields, &file.Fields), json.Unmarshal(hidden, &file.HiddenFields)); err != nil {
 			return none, err
 		}
-		readable, err := s.collaborators.Readable(ctx, tx, actor.Subject, projectID, input.Columns, file)
+		readable, err := s.collaborators.Readable(ctx, tx, actor.Subject, projectID, file)
 		if err != nil {
 			return none, err
 		}
@@ -424,9 +423,9 @@ func (s *Exports) runRecordExport(ctx context.Context, store *jobs.Store, lease 
 			}
 			_, err := tx.ExecContext(settlement, `UPDATE record_exports SET status='ready',finished_at=now(),
 					exported_rows=$4,total_rows=$4,object_key=$5,size_bytes=$6,sha256=decode($7,'hex'),
-					record_ids=COALESCE($8::uuid[],'{}'),hidden_fields=COALESCE($9::text[],'{}')
+					record_ids=COALESCE($8::uuid[],'{}'),checked_fields=COALESCE($9::text[],'{}'),hidden_fields=COALESCE($10::text[],'{}')
 				WHERE (tenant_id,project_id,id)=($1,$2,$3::uuid)`, key.TenantID, key.ScopeID, key.ID,
-				len(object.file.RecordIDs), object.key, object.size, object.digest, object.file.RecordIDs, object.file.HiddenFields)
+				len(object.file.RecordIDs), object.key, object.size, object.digest, object.file.RecordIDs, object.file.Fields, object.file.HiddenFields)
 			return err
 		}
 		if failure, ok := errs.As(runErr); ok && failure.Status < http.StatusInternalServerError {

@@ -291,7 +291,10 @@ func TestStatusColorsOnPostgres(t *testing.T) {
 			*definition = sample
 		})
 	}
-	_, err = publish("blue", "green")
+	first, err := publish("blue", "green")
+	must(t, err)
+	// The items start with a configuration that did not change the definition.
+	_, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, owner), project.ID, projectContent(first))
 	must(t, err)
 	actor, caller := workItemActorForAPITest(t, owner), viewFixtureWorkItemCaller(t, owner)
 	ids := make([]string, 2)

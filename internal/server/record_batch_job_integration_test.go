@@ -302,6 +302,9 @@ func TestRecordBatchKeepsItsProgressAfterFailuresOnPostgres(t *testing.T) {
 		if due := w.due(t); due != 50 {
 			t.Fatalf("attempt %d left %d changed items", attempts, due)
 		}
+		if running := w.count(t, `SELECT count(*) FROM record_batches WHERE status='running'`); running != 0 {
+			t.Fatalf("attempt %d holds a place while the batch waits", attempts)
+		}
 	}
 	failed, codes := w.get(t, w.editor, batch.ID)
 	if failed.Status != workitemmodel.RecordBatchFailed || failed.ErrorCode != "record_batch_failed" || failed.ChangedItems != 50 || len(codes) != 0 || attempts > 4 {

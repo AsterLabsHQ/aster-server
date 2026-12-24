@@ -217,7 +217,8 @@ func readMyWorkPosition(cursor string, byDueDate bool) (myWorkPlace, error) {
 		!workitembiz.ConfigIdentifier.MatchString(parts[1]) || !workitembiz.ValidWorkItemID(parts[2]) {
 		return place, invalid("invalid_cursor", "待办分页标识无效")
 	}
-	if _, err := time.Parse(time.DateOnly, parts[0]); err != nil && parts[0] != noMyWorkDueDate {
+	// PostgreSQL has no year zero, which time.Parse accepts.
+	if due, err := time.Parse(time.DateOnly, parts[0]); (err != nil || due.Year() < 1) && parts[0] != noMyWorkDueDate {
 		return place, invalid("invalid_cursor", "待办分页标识无效")
 	}
 	return myWorkPlace{dueDate: parts[0], projectID: parts[1], recordID: parts[2]}, nil

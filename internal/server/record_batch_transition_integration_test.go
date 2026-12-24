@@ -283,6 +283,12 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 			t.Errorf("capabilities of %s = %q, want %q", trial.actor.MemberID, got, trial.want)
 		}
 	}
+	unpublished, err := world.Definition.CreateProject(ctx, definitionActorForAPITest(t, owner), configmodel.CreateProjectInput{Name: "未发布", SpaceID: project.SpaceID})
+	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE projects SET current_config_revision=NULL WHERE (tenant_id,id)=($1,$2)`, owner.TenantID, unpublished.ID)
+	must(t, err)
+	_, err = world.WorkItems.RecordCapabilities(ctx, workItemActorForAPITest(t, owner), unpublished.ID, []string{old.ID})
+	requireDomainError(t, err, http.StatusConflict, "project_unpublished")
 	targets(viewerServer, http.StatusForbidden, old.ID)
 	targets(editorServer, http.StatusBadRequest, old.ID, old.ID)
 	targets(editorServer, http.StatusBadRequest)

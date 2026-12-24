@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -108,8 +109,14 @@ func newExportWorld(t *testing.T) exportWorld {
 	must(t, err)
 	draft := projectfixture.SampleDefinition()
 	draft.Fields = append(draft.Fields, configmodel.ProjectField{ID: "secret", Key: "secret", Name: "机密列", Kind: "text"})
+	draft.Fields = append(draft.Fields, configmodel.ProjectField{ID: "salary", Key: "salary", Name: "机密数字", Kind: "number"},
+		configmodel.ProjectField{ID: "doubled", Key: "doubled", Name: "由机密数字计算", Kind: "formula", Formula: &configmodel.FormulaDefinition{
+			ResultKind: "number", Expression: configmodel.FormulaExpression{Op: "add", Args: []configmodel.FormulaExpression{
+				{Op: "field", FieldID: "salary"}, {Op: "field", FieldID: "salary"}}}}})
 	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings,
-		configmodel.ProjectFieldBinding{FieldID: "secret", ReadGroupIDs: []string{group.ID}, WriteGroupIDs: []string{group.ID}})
+		configmodel.ProjectFieldBinding{FieldID: "secret", ReadGroupIDs: []string{group.ID}, WriteGroupIDs: []string{group.ID}},
+		configmodel.ProjectFieldBinding{FieldID: "salary", ReadGroupIDs: []string{group.ID}, WriteGroupIDs: []string{group.ID}},
+		configmodel.ProjectFieldBinding{FieldID: "doubled"})
 	draft.Types[1].Visibility = "participants"
 	release, err := projectfixture.PublishTemplate(ctx, w.Definition, owner, space.ID, draft)
 	must(t, err)
@@ -125,7 +132,8 @@ func newExportWorld(t *testing.T) exportWorld {
 		must(t, err)
 		return record.ID
 	}
-	w.bug = create(workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "缺陷", Values: map[string]json.RawMessage{"secret": json.RawMessage(`"绝密"`)}})
+	w.bug = create(workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "缺陷", Values: map[string]json.RawMessage{
+		"secret": json.RawMessage(`"绝密"`), "salary": json.RawMessage(`4321`)}})
 	w.own = create(workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "自己的需求", AssigneeIDs: []string{w.editor.MemberID}})
 	w.hidden = create(workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "看不到的需求"})
 	return w
@@ -233,13 +241,39 @@ func TestRecordExportFileAndAccessOnPostgres(t *testing.T) {
 		t.Fatalf("recorded %d creations and %d downloads", created, downloaded)
 	}
 
+	formula := workitemquery.RecordExportInput{Columns: []string{"__title", "doubled"}, Format: "csv"}
+	computed := w.start(t, formula)
+	w.runNext(t)
+	if !slices.ContainsFunc(slices.Collect(maps.Values(w.files.objects)), func(content []byte) bool { return bytes.Contains(content, []byte("8642")) }) {
+		t.Fatal("no file holds the computed value")
+	}
+	_, err = w.exports.DownloadRecordExport(ctx, editor, w.project, computed.ID)
+	must(t, err)
+
 	// The file holds the secret column. It must not outlive the access to it.
+	// The same holds for a value that was computed from a secret field.
 	group, err := w.Identity.UpdateTenantPermissionGroup(ctx, testSubject(w.admin), "", w.secretGroup.ID, identityfixture.UpdateTenantPermissionGroupInput{
 		Name: w.secretGroup.Name, MemberIDs: []string{w.admin.MemberID}, Active: true, Revision: w.secretGroup.Revision,
 	})
 	must(t, err)
 	_, err = w.exports.DownloadRecordExport(ctx, editor, w.project, export.ID)
 	wantExportError(t, err, http.StatusConflict, "record_export_outdated")
+	_, err = w.exports.DownloadRecordExport(ctx, editor, w.project, computed.ID)
+	wantExportError(t, err, http.StatusConflict, "record_export_outdated")
+	// Another formula in the current configuration does not change the file.
+	setFormula := func(formula string) {
+		t.Helper()
+		_, err := w.db.ExecContext(ctx, `UPDATE field_defs SET formula=$3::jsonb WHERE (tenant_id,project_id)=($1,$2) AND id='doubled'`, w.admin.TenantID, w.project, formula)
+		must(t, err)
+	}
+	setFormula(`{"resultKind":"number","expression":{"op":"literal","kind":"number","value":1}}`)
+	_, err = w.exports.DownloadRecordExport(ctx, editor, w.project, computed.ID)
+	wantExportError(t, err, http.StatusConflict, "record_export_outdated")
+	setFormula(`{"resultKind":"number","expression":{"op":"add","args":[{"op":"field","fieldId":"salary"},{"op":"field","fieldId":"salary"}]}}`)
+	computed = w.start(t, formula)
+	w.runNext(t)
+	_, err = w.exports.DownloadRecordExport(ctx, editor, w.project, computed.ID)
+	must(t, err)
 
 	// A file without the column stays available, also when the member may read
 	// the column later.
