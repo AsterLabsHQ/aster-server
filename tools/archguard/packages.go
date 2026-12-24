@@ -171,7 +171,7 @@ var dataPeers = map[string][]string{
 	"tx/automation":  {"outbox", "tx/notification"},
 	"tx/views":       {"tx/definition"},
 	"views":          {"authzread", "authzsql", "db", "tx/views"},
-	"workitem":       {"authzread", "authzsql", "db", "files", "filestore", "jobs", "media", "tx/automation", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification", "tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem"},
+	"workitem":       {"authzread", "authzsql", "db", "files", "filestore", "filtersql", "jobs", "media", "tx/automation", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification", "tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem"},
 	"query/backlog":  {"automation", "query/backlog/queues"},
 }
 
@@ -373,7 +373,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 			policy.sql = SQLReadOnly
 		case "outbox":
 			policy.sql, policy.owner = SQLOwned, "eventkit"
-		case "assembly", "tx", "authzsql", "eventbus", "kafkaevents", "webhook", "importsession", "nodecomplete", "projectevents":
+		case "assembly", "tx", "authzsql", "eventbus", "filtersql", "kafkaevents", "webhook", "importsession", "nodecomplete", "projectevents":
 			policy.sql = SQLForbidden
 		case "agent", "automation", "crossspace", "definition", "identity", "importexport", "notification", "openplatform", "planning", "review", "search", "views", "workitem":
 			policy.sql, policy.owner = SQLOwned, name
@@ -560,7 +560,7 @@ func dependencyViolation(source, target, kind string, origin, destination packag
 				if slices.Contains(dataPeers[from], to) {
 					return ""
 				}
-				if strings.HasPrefix(from, "query/") && (to == "db" || to == "authzread" || to == "authzsql") {
+				if strings.HasPrefix(from, "query/") && (to == "db" || to == "authzread" || to == "authzsql" || to == "filtersql") {
 					return ""
 				}
 			}

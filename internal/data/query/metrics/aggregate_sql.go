@@ -10,6 +10,7 @@ import (
 	metricsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/metrics"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/filtersql"
 	querypanorama "github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
 )
 
@@ -45,46 +46,7 @@ const (
 					  AND (`
 
 	sqlNativeFilterLeafEnd = `)
-				) AND CASE n.operator
-				WHEN 'is_empty' THEN
-					(r.attributes->n.field_id) IS NULL
-					OR (r.attributes->n.field_id) = 'null'::jsonb
-					OR (n.field_kind IN ('text','rich_text') AND (r.attributes->n.field_id) = '""'::jsonb)
-					OR (n.json_kind = 'array' AND (r.attributes->n.field_id) = '[]'::jsonb)
-				WHEN 'is_set' THEN
-					jsonb_typeof(r.attributes->n.field_id) = n.json_kind
-					AND (n.field_kind NOT IN ('text','rich_text') OR (r.attributes->n.field_id) <> '""'::jsonb)
-					AND (n.json_kind <> 'array' OR (r.attributes->n.field_id) <> '[]'::jsonb)
-				WHEN 'eq' THEN
-					jsonb_typeof(r.attributes->n.field_id) = n.json_kind AND (r.attributes->n.field_id) = n.val
-				WHEN 'ne' THEN
-					jsonb_typeof(r.attributes->n.field_id) = n.json_kind
-					AND (n.field_kind NOT IN ('text','rich_text') OR (r.attributes->n.field_id) <> '""'::jsonb)
-					AND (n.json_kind <> 'array' OR (r.attributes->n.field_id) <> '[]'::jsonb)
-					AND (r.attributes->n.field_id) <> n.val
-				WHEN 'contains' THEN
-					CASE WHEN n.json_kind = 'array' THEN
-						jsonb_typeof(r.attributes->n.field_id) = n.json_kind AND ((r.attributes->n.field_id) ? n.val_text)
-					ELSE
-						jsonb_typeof(r.attributes->n.field_id) = n.json_kind AND strpos(lower(r.attributes->>n.field_id), lower(n.val_text)) > 0
-					END
-				WHEN 'lt' THEN
-					jsonb_typeof(r.attributes->n.field_id) = n.json_kind AND CASE WHEN n.field_kind = 'date'
-						THEN (r.attributes->>n.field_id) COLLATE "C" < (n.val_text COLLATE "C")
-						ELSE (r.attributes->n.field_id) < n.val END
-				WHEN 'lte' THEN
-					jsonb_typeof(r.attributes->n.field_id) = n.json_kind AND CASE WHEN n.field_kind = 'date'
-						THEN (r.attributes->>n.field_id) COLLATE "C" <= (n.val_text COLLATE "C")
-						ELSE (r.attributes->n.field_id) <= n.val END
-				WHEN 'gt' THEN
-					jsonb_typeof(r.attributes->n.field_id) = n.json_kind AND CASE WHEN n.field_kind = 'date'
-						THEN (r.attributes->>n.field_id) COLLATE "C" > (n.val_text COLLATE "C")
-						ELSE (r.attributes->n.field_id) > n.val END
-				WHEN 'gte' THEN
-					jsonb_typeof(r.attributes->n.field_id) = n.json_kind AND CASE WHEN n.field_kind = 'date'
-						THEN (r.attributes->>n.field_id) COLLATE "C" >= (n.val_text COLLATE "C")
-						ELSE (r.attributes->n.field_id) >= n.val END
-				ELSE false END
+				) AND ` + filtersql.MatchR + `
 			), false)
 			ELSE NULL::boolean END AS ok
 		FROM nodes n
