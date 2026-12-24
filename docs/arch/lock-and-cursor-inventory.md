@@ -297,8 +297,8 @@
 | [internal/data/query/panorama/view_query.go:1182](../../internal/data/query/panorama/view_query.go#L1182) | `decodePanoramaViewCursor` |
 | [internal/data/query/panorama/workload_timeline.go:1046](../../internal/data/query/panorama/workload_timeline.go#L1046) | `encodePanoramaWorkloadTimelineCursor` |
 | [internal/data/query/panorama/workload_timeline.go:1054](../../internal/data/query/panorama/workload_timeline.go#L1054) | `decodePanoramaWorkloadTimelineCursor` |
-| [internal/data/query/search/types.go:137](../../internal/data/query/search/types.go#L137) | `decodeSearchPosition` |
-| [internal/data/query/search/types.go:152](../../internal/data/query/search/types.go#L152) | `encodeSearchPosition` |
+| [internal/data/query/search/types.go:138](../../internal/data/query/search/types.go#L138) | `decodeSearchPosition` |
+| [internal/data/query/search/types.go:153](../../internal/data/query/search/types.go#L153) | `encodeSearchPosition` |
 | [internal/data/query/views/tree.go:122](../../internal/data/query/views/tree.go#L122) | `encodeRecordQueryCursor` |
 | [internal/data/query/views/tree.go:142](../../internal/data/query/views/tree.go#L142) | `decodeRecordQueryCursor` |
 | [internal/data/query/views/tree.go:679](../../internal/data/query/views/tree.go#L679) | `encodeCursor` |

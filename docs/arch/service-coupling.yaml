@@ -2219,6 +2219,7 @@ sql_reads:
         - space_members
         - spaces
       workitem:
+        - project_record_number_series
         - record_comments
         - record_field_clocks
         - records
