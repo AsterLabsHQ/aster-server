@@ -46,6 +46,7 @@ func NewPlanningService(tx *platformdb.TxManager, authorize planning.PlatformCal
 	svc = planning.NewService(tx, planning.WorkTimeCollaborators{
 		AuthorizeRecordRead:  workitem.AuthorizeWorkTimeRecordReadTx,
 		AuthorizeSummaryRead: workitem.AuthorizeWorkTimeSummaryReadTx,
+		ReadableSummaryNodes: workitem.ReadableWorkTimeNodesTx,
 		AuthorizeWrite:       workitem.AuthorizeWorkTimeWriteTx,
 		LookupIdempotency:    workitem.LookupWorkTimeIdempotencyTx,
 		SaveIdempotency:      workitem.SaveWorkTimeIdempotencyTx,

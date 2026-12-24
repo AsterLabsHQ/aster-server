@@ -94,6 +94,7 @@ type WorkTimeSummaryInput struct {
 }
 
 // WorkTimeSummary holds aggregated team work-time totals and breakdown groups.
+// The node totals belong to a summary without a node and leave out nodes that the caller cannot read.
 type WorkTimeSummary struct {
 	ProjectID              string                 `json:"projectId"`
 	RecordID               string                 `json:"recordId"`
@@ -103,6 +104,8 @@ type WorkTimeSummary struct {
 	WorkflowEpoch          int64                  `json:"workflowEpoch,omitempty"`
 	TotalMinutes           int64                  `json:"totalMinutes"`
 	EntryCount             int64                  `json:"entryCount"`
+	NodeMinutes            *int64                 `json:"nodeMinutes,omitempty"`
+	NodeEntryCount         *int64                 `json:"nodeEntryCount,omitempty"`
 	Groups                 []WorkTimeSummaryGroup `json:"groups"`
 }
 

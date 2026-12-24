@@ -75,6 +75,7 @@ jobs:
   identity_mail: identity
   workflow_upgrade: project
   work_item_type_reuse: project
+  invitation_roles: project
   record_node_intent: workitem
   cross_space_sync: workitem
   record_import: workitem
@@ -109,6 +110,7 @@ job_kinds:
   backlog:
     - workflow_upgrade
     - work_item_type_reuse
+    - invitation_roles
     - record_node_intent
     - cross_space_sync
     - record_import
