@@ -640,7 +640,7 @@
 {"code":"invalid_workflow_migration_role_mapping","status":[400],"messages":["角色映射须连接现有指派与不同来源的有效目标角色"]},
 {"code":"invalid_workflow_selection_condition","status":[400],"messages":["流程选择规则须使用有效的单选选项标识","流程选择规则须使用此工作项类型公开可读的布尔或单选字段及有效选项"]},
 {"code":"invalid_workflow_selection_rule","status":[400],"messages":["每种工作项类型最多配置 40 条流程选择规则","流程选择规则须具有唯一标识和有效流程标识，并配置业务线匹配键或 1 到 8 个字段条件","流程选择规则须指向此工作项类型已绑定的流程"]},
-{"code":"invalid_workflow_status","status":[400],"messages":["状态标识、名称或状态分类无效"]},
+{"code":"invalid_workflow_status","status":[400],"messages":["状态标识、名称或状态分类无效","状态颜色不受支持"]},
 {"code":"invalid_workflow_status_archive","status":[400],"messages":["仅状态流程中非初始的已完成状态可设置进入时归档"]},
 {"code":"invalid_workflow_transition","status":[400],"messages":["流转须连接不同的有效状态，同一方向不可重复","状态、角色或流转表单标识无效"]},
 {"code":"invalid_workflow_upgrade_query","status":[400],"messages":["请提供有效的发布版本和分页大小","请提供有效的工作项分页位置"]},
