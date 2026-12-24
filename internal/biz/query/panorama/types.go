@@ -189,14 +189,15 @@ type WorkloadTimelinePage struct {
 
 // WorkloadTimelineMember summarizes one member's workload timeline items.
 type WorkloadTimelineMember struct {
-	MemberID               string  `json:"memberId"`
-	Name                   string  `json:"name"`
-	ScheduledCount         int     `json:"scheduledCount"`
-	ScheduledWorkItemCount int     `json:"scheduledWorkItemCount"`
-	IncompleteCount        int     `json:"incompleteCount"`
-	UnscheduledCount       int     `json:"unscheduledCount"`
-	AllocatedMinutes       *string `json:"allocatedMinutes,omitempty"`
-	DailyMinutes           []int   `json:"dailyMinutes,omitempty"`
+	MemberID               string         `json:"memberId"`
+	Name                   string         `json:"name"`
+	ScheduledCount         int            `json:"scheduledCount"`
+	ScheduledWorkItemCount int            `json:"scheduledWorkItemCount"`
+	IncompleteCount        int            `json:"incompleteCount"`
+	UnscheduledCount       int            `json:"unscheduledCount"`
+	AllocatedMinutes       *string        `json:"allocatedMinutes,omitempty"`
+	DailyMinutes           []int          `json:"dailyMinutes,omitempty"`
+	AvailableMinutes       map[string]int `json:"availableMinutes,omitempty"`
 }
 
 // WorkloadTimelineItem represents one projected member workload row on the timeline.

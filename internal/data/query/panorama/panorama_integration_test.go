@@ -750,6 +750,9 @@ func TestPanoramaWorkloadTimelineSpaceNavigationSourceOptionsAndTwoWorldNonInter
 	}
 
 	// 4. QuerySpaceWorkloadTimeline
+	if timelineWorldA[0].Members[0].AvailableMinutes != nil {
+		t.Fatalf("member without personal work time unexpectedly reported availableMinutes: %+v", timelineWorldA[0].Members[0])
+	}
 	spacePage, err := svc.QuerySpaceWorkloadTimeline(ctx, viewer, spaceID, panoramaquery.WorkloadTimelineInput{
 		Scope:            "team",
 		TeamIDs:          []string{teamID},
@@ -759,8 +762,8 @@ func TestPanoramaWorkloadTimelineSpaceNavigationSourceOptionsAndTwoWorldNonInter
 	if err != nil {
 		t.Fatalf("QuerySpaceWorkloadTimeline: %v", err)
 	}
-	if len(spacePage.Members) != 1 || spacePage.Members[0].MemberID != workerID || len(spacePage.Items) != 2 {
-		t.Fatalf("expected delivery node + direct unbound task in space timeline, got %+v", spacePage)
+	if len(spacePage.Members) != 1 || spacePage.Members[0].MemberID != workerID || len(spacePage.Items) != 2 || spacePage.Members[0].AvailableMinutes != nil {
+		t.Fatalf("expected delivery node + direct unbound task without personal overrides in space timeline, got %+v", spacePage)
 	}
 	_, err = svc.QuerySpaceWorkloadTimeline(ctx, app, spaceID, panoramaquery.WorkloadTimelineInput{
 		Scope: "team", TeamIDs: []string{teamID}, DateRange: panoramaquery.MetricDateRange{StartDate: "2026-06-02", EndDate: "2026-06-04"},
@@ -770,4 +773,91 @@ func TestPanoramaWorkloadTimelineSpaceNavigationSourceOptionsAndTwoWorldNonInter
 		Scope: "personal", TeamIDs: []string{teamID}, DateRange: panoramaquery.MetricDateRange{StartDate: "2026-06-02", EndDate: "2026-06-04"},
 	})
 	requireErrStatusCode(t, err, http.StatusBadRequest, "invalid_panorama_workload_timeline")
+
+	// 5. Personal work time and absences in panorama and space workload timelines.
+	viewerTask := mustUUIDv7(t, 0x14)
+	execSQL(t, ctx, db, `INSERT INTO tenant_planning_team_members (tenant_id, team_id, member_id) VALUES ($1, $2::uuid, $3)`,
+		tenantID, teamID, viewerID)
+	execSQL(t, ctx, db, `INSERT INTO records (tenant_id, project_id, id, type_id, title, status, attributes, revision, config_revision, flow_key, planned_start_date, planned_due_date, estimate_minutes)
+		VALUES ($1, $2, $3::uuid, 'task', 'Viewer Direct Task', 'open', '{}'::jsonb, 1, 1, 'wf-task', '2026-06-02'::date, '2026-06-02'::date, 40)`,
+		tenantID, projVis, viewerTask)
+	execSQL(t, ctx, db, `INSERT INTO tasks (tenant_id, project_id, id, owner_id) VALUES ($1, $2, $3::uuid, $4::uuid)`,
+		tenantID, projVis, viewerTask, parentVis)
+	execSQL(t, ctx, db, `INSERT INTO record_assignees (tenant_id, project_id, record_id, member_id) VALUES ($1, $2, $3::uuid, $4)`,
+		tenantID, projVis, viewerTask, viewerID)
+	execSQL(t, ctx, db, `INSERT INTO member_work_times (tenant_id, member_id, daily_minutes, absences, revision)
+		VALUES ($1, $2, 360, '[{"startDate":"2026-06-02","endDate":"2026-06-03","minutes":0}]'::jsonb, 1)`,
+		tenantID, workerID)
+
+	wantWorkerAvail := map[string]int{"2026-06-02": 0, "2026-06-04": 360}
+	checkPersonalMembers := func(label string, days []panoramaquery.WorkloadTimelineDay, members []panoramaquery.WorkloadTimelineMember) {
+		t.Helper()
+		if len(days) != 3 || days[0].AvailableMinutes != 480 || days[1].AvailableMinutes != 0 || days[2].AvailableMinutes != 480 {
+			t.Fatalf("%s: org calendar days changed unexpectedly: %+v", label, days)
+		}
+		var sawWorker, sawViewer bool
+		for _, m := range members {
+			switch m.MemberID {
+			case workerID:
+				sawWorker = true
+				if !reflect.DeepEqual(m.AvailableMinutes, wantWorkerAvail) {
+					t.Fatalf("%s: worker availableMinutes = %v, want %v", label, m.AvailableMinutes, wantWorkerAvail)
+				}
+			case viewerID:
+				sawViewer = true
+				if m.AvailableMinutes != nil {
+					t.Fatalf("%s: viewer without personal row should omit availableMinutes: %+v", label, m)
+				}
+			}
+		}
+		if !sawWorker || !sawViewer {
+			t.Fatalf("%s: missing expected members (worker=%t viewer=%t): %+v", label, sawWorker, sawViewer, members)
+		}
+	}
+
+	personalPanorama, err := svc.QueryPanoramaWorkloadTimeline(ctx, viewer, viewPubID, panoramaquery.WorkloadTimelineInput{
+		Scope:                 "team",
+		TeamIDs:               []string{teamID},
+		DateRange:             panoramaquery.MetricDateRange{StartDate: "2026-06-02", EndDate: "2026-06-04"},
+		IncludeDirectSubtasks: true,
+		Limit:                 10,
+	})
+	if err != nil {
+		t.Fatalf("QueryPanoramaWorkloadTimeline(personal work time): %v", err)
+	}
+	checkPersonalMembers("panorama", personalPanorama.Days, personalPanorama.Members)
+
+	personalSpace, err := svc.QuerySpaceWorkloadTimeline(ctx, viewer, spaceID, panoramaquery.WorkloadTimelineInput{
+		Scope:     "team",
+		TeamIDs:   []string{teamID},
+		DateRange: panoramaquery.MetricDateRange{StartDate: "2026-06-02", EndDate: "2026-06-04"},
+		Limit:     10,
+	})
+	if err != nil {
+		t.Fatalf("QuerySpaceWorkloadTimeline(personal work time): %v", err)
+	}
+	checkPersonalMembers("space", personalSpace.Days, personalSpace.Members)
+
+	// Cursor remains valid when an invisible member's work time changes, and stales when a visible member's changes.
+	pagedInput := panoramaquery.WorkloadTimelineInput{
+		Scope:                 "team",
+		TeamIDs:               []string{teamID},
+		DateRange:             panoramaquery.MetricDateRange{StartDate: "2026-06-02", EndDate: "2026-06-04"},
+		IncludeDirectSubtasks: true,
+		Limit:                 1,
+	}
+	firstPersonalPage, err := svc.QueryPanoramaWorkloadTimeline(ctx, viewer, viewPubID, pagedInput)
+	if err != nil || firstPersonalPage.NextCursor == "" {
+		t.Fatalf("expected paginated timeline cursor: %+v, err=%v", firstPersonalPage, err)
+	}
+	execSQL(t, ctx, db, `INSERT INTO member_work_times (tenant_id, member_id, daily_minutes, absences, revision)
+		VALUES ($1, $2, 240, '[]'::jsonb, 1)`, tenantID, outsiderID)
+	pagedInput.Cursor = firstPersonalPage.NextCursor
+	if _, err := svc.QueryPanoramaWorkloadTimeline(ctx, viewer, viewPubID, pagedInput); err != nil {
+		t.Fatalf("outsider member_work_times change invalidated viewer cursor: %v", err)
+	}
+	execSQL(t, ctx, db, `UPDATE member_work_times SET daily_minutes = 300, revision = 2 WHERE tenant_id = $1 AND member_id = $2`,
+		tenantID, workerID)
+	_, err = svc.QueryPanoramaWorkloadTimeline(ctx, viewer, viewPubID, pagedInput)
+	requireErrStatusCode(t, err, http.StatusConflict, "stale_query_cursor")
 }

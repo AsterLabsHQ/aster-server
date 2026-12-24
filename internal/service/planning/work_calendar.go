@@ -1,6 +1,7 @@
 package planning
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -169,4 +170,97 @@ func validateWorkCalendarRuleJSON(raw []byte) error {
 func nonnegativeJSONRevision(raw json.RawMessage) bool {
 	var revision *int64
 	return json.Unmarshal(raw, &revision) == nil && revision != nil && *revision >= 0
+}
+
+// MemberWorkTime serves GET /open/v1/members/{memberId}/work-time.
+func (h *Handler) MemberWorkTime(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+	if h.workCalendars == nil {
+		return h.handleError(ctx, requestID, errors.New("work calendar service not configured"))
+	}
+	workTime, err := h.workCalendars.MemberWorkTime(ctx, subject, ctx.Vars().Get("memberId"))
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	if workTime.Absences == nil {
+		workTime.Absences = []planningbiz.MemberWorkTimeAbsence{}
+	}
+	return ctx.JSON(http.StatusOK, workTime)
+}
+
+// ReplaceMemberWorkTime serves PUT /open/v1/members/{memberId}/work-time.
+func (h *Handler) ReplaceMemberWorkTime(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
+	var input planningbiz.ReplaceMemberWorkTimeInput
+	if !h.readJSONWithValidator(ctx, maxPlanningJSONBody, validateMemberWorkTimeJSON, &input) {
+		return nil
+	}
+	if h.workCalendars == nil {
+		return h.handleError(ctx, requestID, errors.New("work calendar service not configured"))
+	}
+	workTime, err := h.workCalendars.ReplaceMemberWorkTime(ctx, subject, ctx.Vars().Get("memberId"), input)
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	if workTime.Absences == nil {
+		workTime.Absences = []planningbiz.MemberWorkTimeAbsence{}
+	}
+	return ctx.JSON(http.StatusOK, workTime)
+}
+
+func validateMemberWorkTimeJSON(raw []byte) error {
+	// Folded check uses lowercase name so dailyMinutes may be explicitly null to reset to org standard.
+	if err := validateObjectMembers(raw, true, nil, "dailyminutes"); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for key := range fields {
+		switch key {
+		case "expectedRevision", "dailyMinutes", "absences":
+		default:
+			return errors.New("unknown member work time property")
+		}
+	}
+	if !nonnegativeJSONRevision(fields["expectedRevision"]) {
+		return errors.New("member work time requires a nonnegative expectedRevision")
+	}
+	if value, ok := fields["dailyMinutes"]; ok && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+		var minutes int
+		if json.Unmarshal(value, &minutes) != nil || minutes < 1 || minutes > 1440 {
+			return errors.New("dailyMinutes must be null or an integer between 1 and 1440")
+		}
+	}
+	rawAbsences, ok := fields["absences"]
+	if !ok {
+		return errors.New("member work time requires an absences array")
+	}
+	var entries []json.RawMessage
+	if json.Unmarshal(rawAbsences, &entries) != nil || entries == nil || len(entries) > planningbiz.MaxMemberWorkTimeAbsences {
+		return errors.New("absences must be an array of at most 200 entries")
+	}
+	for _, entry := range entries {
+		if err := validateMemberWorkTimeAbsenceJSON(entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateMemberWorkTimeAbsenceJSON(raw []byte) error {
+	if err := validateObjectProperties(raw, "startDate", "endDate", "minutes"); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	var startDate, endDate *string
+	var minutes *int
+	if json.Unmarshal(fields["startDate"], &startDate) != nil || startDate == nil || *startDate == "" ||
+		json.Unmarshal(fields["endDate"], &endDate) != nil || endDate == nil || *endDate == "" ||
+		json.Unmarshal(fields["minutes"], &minutes) != nil || minutes == nil || *minutes < 0 || *minutes > 1440 {
+		return errors.New("absence requires startDate, endDate, and minutes between 0 and 1440")
+	}
+	return nil
 }

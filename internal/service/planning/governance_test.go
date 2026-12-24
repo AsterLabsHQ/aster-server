@@ -25,6 +25,7 @@ type stubPlanningService struct {
 	planningbiz.CrossProjectPlanRepo
 	planningbiz.RecordPlanScheduleOperations
 	calendar         planningbiz.TenantWorkCalendar
+	memberWorkTime   planningbiz.MemberWorkTime
 	team             planningbiz.PlanningTeam
 	entry            planningbiz.WorkTimeEntry
 	dateRuleBindings planningmodel.ProjectCrossProjectDateRuleBindings
@@ -41,6 +42,25 @@ func (s *stubPlanningService) UpdateTenantWorkCalendar(_ context.Context, _ auth
 
 func (s *stubPlanningService) PreviewTenantWorkCalendar(context.Context, authz.Subject, planningbiz.WorkCalendarPreviewInput) (planningbiz.WorkCalendarPreview, error) {
 	return planningbiz.WorkCalendarPreview{Days: []planningbiz.WorkCalendarDay{}}, s.err
+}
+
+func (s *stubPlanningService) MemberWorkTime(_ context.Context, _ authz.Subject, memberID string) (planningbiz.MemberWorkTime, error) {
+	result := s.memberWorkTime
+	if result.MemberID == "" {
+		result.MemberID = memberID
+	}
+	return result, s.err
+}
+
+func (s *stubPlanningService) ReplaceMemberWorkTime(_ context.Context, _ authz.Subject, memberID string, input planningbiz.ReplaceMemberWorkTimeInput) (planningbiz.MemberWorkTime, error) {
+	result := planningbiz.MemberWorkTime{
+		MemberID:     memberID,
+		DailyMinutes: input.DailyMinutes,
+		Absences:     input.Absences,
+		Revision:     input.ExpectedRevision + 1,
+	}
+	s.memberWorkTime = result
+	return result, s.err
 }
 
 func (s *stubPlanningService) PlanningTeams(context.Context, authz.Subject, string) ([]planningbiz.PlanningTeamSummary, error) {
@@ -191,5 +211,60 @@ func TestPlanningGovernanceAndWorkTimeAdapterRoutes(t *testing.T) {
 	srv.ServeHTTP(res, postEntry)
 	if res.Code != http.StatusCreated || !strings.Contains(res.Body.String(), entryID) {
 		t.Fatalf("valid work time POST failed: %d %s", res.Code, res.Body)
+	}
+
+	// Member work time GET & PUT handler validation (routes are registered with the contract).
+	root.Handle(http.MethodGet, "/open/v1/members/{memberId}/work-time", func(ctx kratoshttp.Context) error {
+		ctx.Response().Header().Set("X-Request-ID", "0123456789abcdef0123456789abcdef")
+		return h.MemberWorkTime(ctx, member, "0123456789abcdef0123456789abcdef")
+	})
+	root.Handle(http.MethodPut, "/open/v1/members/{memberId}/work-time", func(ctx kratoshttp.Context) error {
+		ctx.Response().Header().Set("X-Request-ID", "0123456789abcdef0123456789abcdef")
+		return h.ReplaceMemberWorkTime(ctx, member, "0123456789abcdef0123456789abcdef")
+	})
+
+	const memberWorkTimePath = "/open/v1/members/member-a/work-time"
+	res = httptest.NewRecorder()
+	srv.ServeHTTP(res, httptest.NewRequest(http.MethodGet, memberWorkTimePath, nil))
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"dailyMinutes":null`) || !strings.Contains(res.Body.String(), `"absences":[]`) {
+		t.Fatalf("member work time GET failed: %d %s", res.Code, res.Body)
+	}
+	for _, invalid := range []string{
+		`{"absences":[]}`,
+		`{"expectedRevision":-1,"absences":[]}`,
+		`{"expectedRevision":0}`,
+		`{"expectedRevision":0,"absences":null}`,
+		`{"expectedRevision":0,"dailyMinutes":0,"absences":[]}`,
+		`{"expectedRevision":0,"dailyMinutes":1441,"absences":[]}`,
+		`{"expectedRevision":0,"dailyMinutes":420.5,"absences":[]}`,
+		`{"expectedRevision":0,"DailyMinutes":360,"absences":[]}`,
+		`{"expectedRevision":0,"dailyMinutes":360,"reason":"vacation","absences":[]}`,
+		`{"expectedRevision":0,"absences":[{"startDate":"2026-06-02","endDate":"2026-06-02"}]}`,
+		`{"expectedRevision":0,"absences":[{"startDate":"2026-06-02","endDate":"2026-06-02","minutes":0,"reason":"sick"}]}`,
+		`{"expectedRevision":0,"absences":[{"startDate":"2026-06-02","endDate":"2026-06-02","minutes":-1}]}`,
+	} {
+		req := httptest.NewRequest(http.MethodPut, memberWorkTimePath, strings.NewReader(invalid))
+		req.Header.Set("Content-Type", "application/json")
+		res = httptest.NewRecorder()
+		srv.ServeHTTP(res, req)
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"invalid_json"`) {
+			t.Fatalf("malformed member work time %s returned %d: %s", invalid, res.Code, res.Body)
+		}
+	}
+	putWT := httptest.NewRequest(http.MethodPut, memberWorkTimePath,
+		strings.NewReader(`{"expectedRevision":0,"dailyMinutes":360,"absences":[{"startDate":"2026-06-02","endDate":"2026-06-03","minutes":0}]}`))
+	putWT.Header.Set("Content-Type", "application/json")
+	res = httptest.NewRecorder()
+	srv.ServeHTTP(res, putWT)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"dailyMinutes":360`) || !strings.Contains(res.Body.String(), `"revision":1`) {
+		t.Fatalf("valid member work time PUT failed: %d %s", res.Code, res.Body)
+	}
+	resetWT := httptest.NewRequest(http.MethodPut, memberWorkTimePath,
+		strings.NewReader(`{"expectedRevision":1,"dailyMinutes":null,"absences":[]}`))
+	resetWT.Header.Set("Content-Type", "application/json")
+	res = httptest.NewRecorder()
+	srv.ServeHTTP(res, resetWT)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"dailyMinutes":null`) || !strings.Contains(res.Body.String(), `"revision":2`) {
+		t.Fatalf("member work time reset to null dailyMinutes failed: %d %s", res.Code, res.Body)
 	}
 }

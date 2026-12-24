@@ -386,3 +386,34 @@ func panoramaWorkloadTimelineDays(window panoramaquery.MetricDateRange, calendar
 	}
 	return days
 }
+
+// panoramaMemberAvailableMinutes returns per-date available minutes for each
+// member on days whose personal availability differs from the tenant calendar.
+func panoramaMemberAvailableMinutes(days []panoramaquery.WorkloadTimelineDay,
+	workTimes map[string]planningbiz.MemberWorkTime, memberIDs []string,
+) map[string]map[string]int {
+	if len(days) == 0 || len(workTimes) == 0 {
+		return nil
+	}
+	result := make(map[string]map[string]int)
+	for _, memberID := range memberIDs {
+		personal, ok := workTimes[memberID]
+		if !ok {
+			continue
+		}
+		var overrides map[string]int
+		for _, day := range days {
+			available := planningbiz.MemberAvailableMinutes(day.Date, day.Working, day.AvailableMinutes, &personal)
+			if available != day.AvailableMinutes {
+				if overrides == nil {
+					overrides = make(map[string]int)
+				}
+				overrides[day.Date] = available
+			}
+		}
+		if len(overrides) != 0 {
+			result[memberID] = overrides
+		}
+	}
+	return result
+}

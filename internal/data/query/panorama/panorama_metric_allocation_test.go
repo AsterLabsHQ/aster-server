@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 )
 
@@ -157,5 +158,60 @@ func TestPanoramaMemberDailyMinutesMatchTheWorkdays(t *testing.T) {
 	}
 	if !maps.EqualFunc(daily, want, slices.Equal) {
 		t.Fatalf("daily minutes: %v, want %v", daily, want)
+	}
+}
+
+func TestPanoramaMemberAvailableMinutes(t *testing.T) {
+	parse := func(s string) time.Time {
+		d, err := time.Parse(time.DateOnly, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	calendar := defaultTenantWorkCalendar()
+	calendar.HolidayRegion = "CN"
+	calendar.holidays = &planningbiz.RegionalHolidayLookup{
+		Years: map[int]bool{2026: true},
+		Days: map[int64]planningbiz.RegionalHolidayEntry{
+			planningbiz.WorkCalendarDayNumber(parse("2026-10-01")): {Working: false, Name: "国庆节"},
+			planningbiz.WorkCalendarDayNumber(parse("2026-10-10")): {Working: true, Name: "国庆节调休"},
+		},
+	}
+	days := panoramaWorkloadTimelineDays(viewsmodel.PanoramaMetricDateRange{StartDate: "2026-10-01", EndDate: "2026-10-10"}, calendar)
+	workTimes := map[string]planningbiz.MemberWorkTime{
+		"part-time": {
+			MemberID:     "part-time",
+			DailyMinutes: intPtr(360),
+			Absences: []planningbiz.MemberWorkTimeAbsence{
+				{StartDate: "2026-10-01", EndDate: "2026-10-05", Minutes: 120}, // spans holiday + Fri + weekend + Mon
+				{StartDate: "2026-10-06", EndDate: "2026-10-06", Minutes: 420}, // above dailyMinutes -> 360
+				{StartDate: "2026-10-10", EndDate: "2026-10-10", Minutes: 0},   // Saturday comp workday off
+			},
+		},
+		"same-as-org": {
+			MemberID:     "same-as-org",
+			DailyMinutes: intPtr(480),
+			Absences: []planningbiz.MemberWorkTimeAbsence{
+				{StartDate: "2026-10-03", EndDate: "2026-10-04", Minutes: 0},   // weekend only
+				{StartDate: "2026-10-06", EndDate: "2026-10-06", Minutes: 600}, // capped to 480
+			},
+		},
+	}
+	got := panoramaMemberAvailableMinutes(days, workTimes, []string{"part-time", "same-as-org", "default"})
+	wantPartTime := map[string]int{
+		"2026-10-02": 120,
+		"2026-10-05": 120,
+		"2026-10-06": 360,
+		"2026-10-07": 360,
+		"2026-10-08": 360,
+		"2026-10-09": 360,
+		"2026-10-10": 0,
+	}
+	if !maps.Equal(got["part-time"], wantPartTime) {
+		t.Fatalf("part-time overrides = %v, want %v", got["part-time"], wantPartTime)
+	}
+	if got["same-as-org"] != nil || got["default"] != nil {
+		t.Fatalf("members matching org calendar must omit overrides: %+v", got)
 	}
 }

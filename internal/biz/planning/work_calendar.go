@@ -1,10 +1,20 @@
 package planning
 
 import (
+	"cmp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
+)
+
+const (
+	MaxMemberWorkTimeAbsences       = 200
+	MaxMemberWorkTimeAbsenceDays    = 366
+	CodeInvalidMemberWorkTime       = "invalid_member_work_time"
+	CodeStaleMemberWorkTimeRevision = "stale_member_work_time_revision"
 )
 
 // TenantWorkCalendar holds the effective work calendar configuration for a tenant.
@@ -81,4 +91,89 @@ func NormalizeTenantWorkCalendar(input TenantWorkCalendar) (TenantWorkCalendar, 
 		}
 	}
 	return input, nil
+}
+
+// MemberWorkTime holds one member's personal daily working minutes and absences.
+type MemberWorkTime struct {
+	MemberID     string                  `json:"memberId"`
+	DailyMinutes *int                    `json:"dailyMinutes"`
+	Absences     []MemberWorkTimeAbsence `json:"absences"`
+	Revision     int64                   `json:"revision"`
+	UpdatedAt    *time.Time              `json:"updatedAt,omitempty"`
+}
+
+// MemberWorkTimeAbsence holds the working minutes available on each day of an inclusive date span.
+type MemberWorkTimeAbsence struct {
+	StartDate string `json:"startDate"`
+	EndDate   string `json:"endDate"`
+	Minutes   int    `json:"minutes"`
+}
+
+// ReplaceMemberWorkTimeInput replaces one member's working time document at expectedRevision.
+type ReplaceMemberWorkTimeInput struct {
+	ExpectedRevision int64                   `json:"expectedRevision"`
+	DailyMinutes     *int                    `json:"dailyMinutes"`
+	Absences         []MemberWorkTimeAbsence `json:"absences"`
+}
+
+// NormalizeMemberWorkTimeInput validates and sorts a member work time replacement input.
+func NormalizeMemberWorkTimeInput(input ReplaceMemberWorkTimeInput) (ReplaceMemberWorkTimeInput, error) {
+	if input.ExpectedRevision < 0 {
+		return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "成员工作时间修订号须为非负整数")
+	}
+	if input.DailyMinutes != nil {
+		if *input.DailyMinutes < 1 || *input.DailyMinutes > 1440 {
+			return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "个人标准日工时须为 1 至 1440 分钟")
+		}
+		daily := *input.DailyMinutes
+		input.DailyMinutes = &daily
+	}
+	if len(input.Absences) > MaxMemberWorkTimeAbsences {
+		return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "请假或调整时段最多 200 条")
+	}
+	absences := make([]MemberWorkTimeAbsence, 0, len(input.Absences))
+	for _, absence := range input.Absences {
+		if !validate.ValidRequiredDate(absence.StartDate) || !validate.ValidRequiredDate(absence.EndDate) || absence.EndDate < absence.StartDate {
+			return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "请假或调整时段须填写有效日期，且结束日期不得早于开始日期")
+		}
+		start, _ := time.Parse(time.DateOnly, absence.StartDate)
+		end, _ := time.Parse(time.DateOnly, absence.EndDate)
+		if WorkCalendarDayNumber(end)-WorkCalendarDayNumber(start)+1 > MaxMemberWorkTimeAbsenceDays {
+			return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "单条请假或调整时段最多包含 366 天")
+		}
+		if absence.Minutes < 0 || absence.Minutes > 1440 {
+			return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "请假或调整时段的可用工时须为 0 至 1440 分钟")
+		}
+		absences = append(absences, absence)
+	}
+	slices.SortFunc(absences, func(a, b MemberWorkTimeAbsence) int {
+		return cmp.Or(strings.Compare(a.StartDate, b.StartDate), strings.Compare(a.EndDate, b.EndDate))
+	})
+	for i := 1; i < len(absences); i++ {
+		if absences[i].StartDate <= absences[i-1].EndDate {
+			return ReplaceMemberWorkTimeInput{}, errs.Invalid(CodeInvalidMemberWorkTime, "请假或调整时段不能重叠")
+		}
+	}
+	input.Absences = absences
+	return input, nil
+}
+
+// MemberAvailableMinutes returns a member's available minutes on one date.
+// Non-working days of the organization calendar always yield 0.
+func MemberAvailableMinutes(date string, orgWorking bool, orgStandardDailyMinutes int, personal *MemberWorkTime) int {
+	if !orgWorking {
+		return 0
+	}
+	daily := orgStandardDailyMinutes
+	if personal != nil && personal.DailyMinutes != nil {
+		daily = *personal.DailyMinutes
+	}
+	if personal != nil {
+		for _, absence := range personal.Absences {
+			if absence.StartDate <= date && date <= absence.EndDate {
+				return min(absence.Minutes, daily)
+			}
+		}
+	}
+	return daily
 }
