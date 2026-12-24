@@ -13,6 +13,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemqueryapi "github.com/AsterLabsHQ/aster-server/internal/service/workitemquery"
 )
 
@@ -220,7 +221,13 @@ func TestWorkItemQueryRoutesAndValidation(t *testing.T) {
 }
 
 func TestValidateRecordFilterJSONDynamicOperands(t *testing.T) {
+	full := `{"all":[` + strings.Repeat(`{"property":"title","operator":"is_set"},`, viewsmodel.MaxRecordFilterNodes-2)
 	for raw, valid := range map[string]bool{
+		full + `{"property":"status","operator":"is_set"}]}`:                                                       true,
+		full + `{"any":[{"property":"status","operator":"is_set"}]}]}`:                                             false,
+		`{"property":"status","operator":"none_of","value":["closed"]}`:                                            true,
+		`{"fieldId":"span","part":"end","operator":"lt","value":"2026-02-01"}`:                                     true,
+		`{"property":null,"operator":"is_set"}`:                                                                    false,
 		`{"fieldId":"owner","operator":"any_of","includeCurrentMember":true}`:                                      true,
 		`{"fieldId":"owner","operator":"any_of","value":["zhou"],"includeCurrentMember":true}`:                     true,
 		`{"all":[{"fieldId":"due","operator":"within","relativeDate":{"unit":"week","from":0,"to":0}}]}`:           true,
@@ -233,7 +240,7 @@ func TestValidateRecordFilterJSONDynamicOperands(t *testing.T) {
 		`{"any":[{"fieldId":"due","operator":"is_set"}],"relativeDate":{"unit":"day","from":0,"to":1}}`:            false,
 		`{"fieldId":"due","operator":"within","relativeDate":{"unit":"day","from":0,"to":1},"currentMember":true}`: false,
 	} {
-		nodes := 32
+		nodes := viewsmodel.MaxRecordFilterNodes
 		if err := workitemqueryapi.ValidateRecordFilterJSON([]byte(raw), 1, &nodes); (err == nil) != valid {
 			t.Errorf("%s: valid = %v, want %v (%v)", raw, err == nil, valid, err)
 		}

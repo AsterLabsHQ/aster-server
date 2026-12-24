@@ -24,6 +24,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	metricsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/metrics"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/internal/service/httperr"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
@@ -758,7 +759,7 @@ func validateFieldDateRangeJSON(raw json.RawMessage) error {
 }
 
 func validatePanoramaMetricFilterJSON(raw json.RawMessage) error {
-	nodes := 32
+	nodes := viewsmodel.MaxRecordFilterNodes
 	return validateRecordFilterJSON(raw, 1, &nodes)
 }
 

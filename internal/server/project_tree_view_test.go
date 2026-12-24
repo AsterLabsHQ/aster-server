@@ -64,6 +64,9 @@ func TestProjectTreeViewRoute(t *testing.T) {
 		{"", `{"search":"a","Search":"b"}`, http.StatusBadRequest},
 		{"", `{"expandDepth":11}`, http.StatusBadRequest},
 		{"", `{"filter":{}}`, http.StatusBadRequest},
+		{"", `{"offset":null}`, http.StatusBadRequest},
+		{"", `{"offset":"4"}`, http.StatusBadRequest},
+		{"", `{"offset":0,"toggledIds":"` + httpTestRecordID + `"}`, http.StatusBadRequest},
 		{"", `{"parentId":"` + httpTestRecordID + `","parentLevel":1,"cursor":"opaque","limit":2,"expandDepth":3,"search":"需求"}`, http.StatusOK},
 	} {
 		request := httptest.NewRequest(http.MethodPost, path+test.query, strings.NewReader(test.body))
@@ -88,6 +91,15 @@ func TestProjectTreeViewRoute(t *testing.T) {
 		data.project != "project" || data.view != "portfolio" ||
 		!reflect.DeepEqual(data.query, viewsquery.TreeQuery{ParentID: httpTestRecordID, ParentLevel: 1, Cursor: "opaque", Limit: 2, ExpandDepth: 3, Search: "需求"}) {
 		t.Fatalf("tree request lost authority or paging coordinates: %+v", data)
+	}
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"offset":40,"positionOf":"`+httpTestRecordID+`","toggledIds":["`+httpTestPeerRecordID+`"],"expandDepth":2}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
+	response := httptest.NewRecorder()
+	server.ServeHTTP(response, request)
+	offset := 40
+	if response.Code != http.StatusOK || !reflect.DeepEqual(data.query, viewsquery.TreeQuery{Offset: &offset, PositionOf: httpTestRecordID, ToggledIDs: []string{httpTestPeerRecordID}, ExpandDepth: 2}) {
+		t.Fatalf("a window request got %d and reached storage as %+v", response.Code, data.query)
 	}
 }
 

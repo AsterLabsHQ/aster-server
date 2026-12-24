@@ -19,6 +19,10 @@ type RecordPageQuery struct {
 	Cursor string `json:"cursor,omitempty"`
 }
 
+// MaxRecordFilterNodes counts the groups and conditions of a filter. Together with
+// four levels it bounds the SQL that evaluates the filter for each row.
+const MaxRecordFilterNodes = 64
+
 type RecordQueryFilter struct {
 	All      []RecordQueryFilter `json:"all,omitempty"`
 	Any      []RecordQueryFilter `json:"any,omitempty"`

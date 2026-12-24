@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"unicode/utf8"
+
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 )
 
 func validateDefinitionRelatedViewsJSON(raw []byte) error {
@@ -50,7 +52,7 @@ func validateDefinitionRelatedViewJSON(raw json.RawMessage) error {
 				return err
 			}
 			if operations.Filter != nil {
-				nodes := 32
+				nodes := viewsmodel.MaxRecordFilterNodes
 				return validateRecordFilterJSON(operations.Filter, 1, &nodes)
 			}
 		case strings.EqualFold(name, "sources"):
@@ -89,7 +91,7 @@ func validateDefinitionRelatedViewSourcesJSON(raw json.RawMessage) error {
 	}
 	for _, source := range sources {
 		if source.Filter != nil {
-			nodes := 32
+			nodes := viewsmodel.MaxRecordFilterNodes
 			if err := validateRecordFilterWithAnchorJSON(source.Filter, 1, &nodes, true); err != nil {
 				return err
 			}

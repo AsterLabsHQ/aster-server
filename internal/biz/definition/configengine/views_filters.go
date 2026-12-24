@@ -15,6 +15,7 @@ import (
 
 	formulaexpr "github.com/AsterLabsHQ/aster-server/internal/biz/formula"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
@@ -322,13 +323,9 @@ func normalizeRecordQueryFilter(input *RecordQueryFilter, allowAnchor bool, anch
 	return &result, nil
 }
 
-// maxRecordFilterNodes counts groups and conditions. Together with four levels it
-// bounds the SQL that evaluates a filter for each row.
-const maxRecordFilterNodes = 64
-
 func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, allowAnchor bool, anchorError func() error) (RecordQueryFilter, error) {
 	(*nodes)++
-	if depth > 4 || *nodes > maxRecordFilterNodes {
+	if depth > 4 || *nodes > viewsmodel.MaxRecordFilterNodes {
 		return RecordQueryFilter{}, invalidRecordFilter("筛选条件最多 4 层、64 个节点")
 	}
 	if input.All != nil || input.Any != nil {
@@ -340,7 +337,7 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, a
 		if input.Any != nil {
 			children, target = input.Any, &input.Any
 		}
-		if len(children) == 0 || len(children) > maxRecordFilterNodes-*nodes {
+		if len(children) == 0 || len(children) > viewsmodel.MaxRecordFilterNodes-*nodes {
 			return RecordQueryFilter{}, invalidRecordFilter("筛选条件组不能为空或超出节点数量上限")
 		}
 		group := make([]RecordQueryFilter, len(children))

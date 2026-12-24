@@ -24,6 +24,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/internal/service/httperr"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
@@ -668,7 +669,7 @@ func ValidateRecordQueryJSON(raw []byte) error {
 				return errors.New("invalid record query page size")
 			}
 		case "filter":
-			nodes := 32
+			nodes := viewsmodel.MaxRecordFilterNodes
 			if err := ValidateRecordFilterJSON(value, 1, &nodes); err != nil {
 				return err
 			}

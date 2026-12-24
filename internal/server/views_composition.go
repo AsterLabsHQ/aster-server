@@ -29,7 +29,7 @@ func viewsValidationOnlyHooks() viewsapi.Hooks {
 		ValidIdentifiers:          validIdentifiers,
 		RequestHasBody:            requestHasBody,
 		ValidateRecordFilter: func(raw json.RawMessage) error {
-			nodes := 32
+			nodes := viewsmodel.MaxRecordFilterNodes
 			return validateRecordFilterJSON(raw, 1, &nodes)
 		},
 		ValidateFormulaSort:      validateRecordFormulaSortJSON,

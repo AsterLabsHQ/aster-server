@@ -398,7 +398,7 @@ func TestPanoramaMetricMeasureFilterTransport(t *testing.T) {
 		`{"fieldId":false,"operator":"is_set"}`,
 		`{"fieldId":"budget","operator":"is_set","unexpected":0}`,
 		strings.Repeat(`{"all":[`, 4) + cutoff + strings.Repeat(`]}`, 4),
-		`{"any":[` + strings.Repeat(cutoff+`,`, 31) + cutoff + `]}`,
+		`{"any":[` + strings.Repeat(cutoff+`,`, viewsmodel.MaxRecordFilterNodes-1) + cutoff + `]}`,
 	} {
 		query := withFilter(invalid)
 		sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, query, testToken, http.StatusBadRequest)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 )
 
 func TestCompileRecordFilterASTAndModes(t *testing.T) {
@@ -248,12 +249,12 @@ func TestRecordFilterListAndRangeOperators(t *testing.T) {
 }
 
 func TestRecordFilterNodeLimit(t *testing.T) {
-	filter := RecordQueryFilter{All: make([]RecordQueryFilter, maxRecordFilterNodes-1)}
+	filter := RecordQueryFilter{All: make([]RecordQueryFilter, viewsmodel.MaxRecordFilterNodes-1)}
 	for i := range filter.All {
 		filter.All[i] = RecordQueryFilter{Property: "title", Operator: "is_set"}
 	}
 	if _, err := NormalizeRecordQueryFilter(&filter); err != nil {
-		t.Fatalf("a filter with %d nodes returned %v", maxRecordFilterNodes, err)
+		t.Fatalf("a filter with %d nodes returned %v", viewsmodel.MaxRecordFilterNodes, err)
 	}
 	filter.All[0] = RecordQueryFilter{Any: []RecordQueryFilter{filter.All[1]}}
 	if _, err := NormalizeRecordQueryFilter(&filter); !errs.HasCode(err, "invalid_record_filter") {

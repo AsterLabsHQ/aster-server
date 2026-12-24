@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
@@ -98,7 +99,7 @@ func validateTreeLevelJSON(raw json.RawMessage) error {
 				return errors.New("a tree level override must be between 2 and 10")
 			}
 		case "filter":
-			nodes := 32
+			nodes := viewsmodel.MaxRecordFilterNodes
 			return validateRecordFilterJSON(value, 1, &nodes)
 		case "sort":
 			sort = true
