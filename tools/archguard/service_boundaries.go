@@ -480,7 +480,7 @@ func (b serviceBoundaries) dataService(path string) (string, error) {
 	case "tx/configmodel", "importsession", "nodecomplete":
 		// configmodel's four contracts write work items for definition.
 		domain = "workitem"
-	case "tx/automation", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification",
+	case "tx/agent", "tx/automation", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification",
 		"tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem":
 		domain = strings.TrimPrefix(sub, "tx/")
 	case "files", "filestore", "media":

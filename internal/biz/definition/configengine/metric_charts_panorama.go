@@ -487,10 +487,14 @@ func NormalizePanoramaMetricQueryShape(input PanoramaMetricQueryInput) (Panorama
 	dimensions := MetricDimensions(input)
 	seenDimensions := make(map[PanoramaMetricDimension]bool, len(dimensions))
 	for _, dimension := range dimensions {
-		isProject := dimension.Kind == "project" && dimension.ColumnID == ""
-		isMappedColumn := dimension.Kind == "column" && configIdentifier.MatchString(dimension.ColumnID)
-		if !isProject && !isMappedColumn {
-			return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "分组维度须选择项目或有效的聚合列")
+		if dimension.Granularity != "" && !validMetricDateGranularity(dimension.Granularity) {
+			return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "日期分组粒度须为天、周、月或季度")
+		}
+		isProject := dimension.Kind == "project" && dimension.ColumnID == "" && dimension.Property == "" && dimension.Granularity == ""
+		isMappedColumn := dimension.Kind == "column" && configIdentifier.MatchString(dimension.ColumnID) && dimension.Property == ""
+		isDateProperty := dimension.Kind == "property" && input.Object == "" && dimension.ColumnID == "" && validMetricDateProperty(dimension.Property)
+		if !isProject && !isMappedColumn && !isDateProperty {
+			return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "分组维度须选择项目、有效的聚合列或内置日期属性")
 		}
 		if seenDimensions[dimension] {
 			return PanoramaMetricQueryInput{}, invalid("invalid_panorama_metric_query", "分组维度不能重复")
@@ -626,6 +630,24 @@ func PanoramaMetricColumnIDs(input PanoramaMetricQueryInput) []string {
 	return ids
 }
 
+func validMetricDateProperty(property string) bool {
+	switch property {
+	case "created_at", "updated_at", "start_date", "due_date":
+		return true
+	default:
+		return false
+	}
+}
+
+func validMetricDateGranularity(granularity string) bool {
+	switch granularity {
+	case "day", "week", "month", "quarter":
+		return true
+	default:
+		return false
+	}
+}
+
 func validatePanoramaMetricColumns(input PanoramaMetricQueryInput, kinds map[string]string) error {
 	for _, measure := range input.Measures {
 		if measure.ColumnID == "" {
@@ -638,6 +660,11 @@ func validatePanoramaMetricColumns(input PanoramaMetricQueryInput, kinds map[str
 	for _, id := range PanoramaMetricColumnIDs(input) {
 		if kinds[id] == "" {
 			return InvalidPanoramaOperationColumn()
+		}
+	}
+	for _, dimension := range MetricDimensions(input) {
+		if dimension.Kind == "column" && dimension.Granularity != "" && kinds[dimension.ColumnID] != "date" {
+			return invalid("invalid_panorama_metric_query", "只有日期维度支持按时间粒度分组")
 		}
 	}
 	validate := func(leaf RecordQueryFilter) error { return validatePanoramaOperand(leaf, kinds[leaf.FieldID]) }

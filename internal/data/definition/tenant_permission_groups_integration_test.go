@@ -276,10 +276,11 @@ func exerciseTenantPermissionGroupActions(t *testing.T, db *sql.DB, repo *projec
 	if flow.Status != "building" || flow.Revision != node.Revision+1 {
 		t.Fatalf("restored group membership did not restore the original node action: %+v", flow)
 	}
-	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(editor), project.ID, item.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), true)
-	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
-	item, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(admin), project.ID, item.ID, lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID), true)
+	item, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(editor), project.ID, item.ID, lifecycleFixtureRevision(t, repo, editor, project.ID, item.ID), true)
 	must(t, err)
+	if item.ArchivedAt == nil {
+		t.Fatal("restored group membership did not permit archiving the work item")
+	}
 	updateGroup(false, editor.MemberID, observer.MemberID)
 	before = countPermissionGroupWriteEffects(t, db, admin.TenantID, project.ID)
 	_, err = repo.WorkItems.CreateRecord(ctx, workItemActor(editor), project.ID, create, "inactive-group-does-not-grant")

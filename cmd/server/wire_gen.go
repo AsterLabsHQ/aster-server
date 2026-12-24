@@ -24,6 +24,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/nodecomplete"
+	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/metrics"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
@@ -71,7 +72,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
 	planningHooksBuilder := pipeline.FullPlanningHooks()
-	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder)
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, agentService)
 	projectMemberWorkItemCleanup := project.NewProjectMemberCleanup(hooks, projectMemberDeactivationCleanup)
 	definitionService := project.NewDefinitionRepo(txManager, service, hooks, workitemService, projectMemberWorkItemCleanup)
 	platformCalendarAuthorization := planning.CalendarAuthorization(service)
@@ -133,6 +134,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	}
 	workerConfig := cfg.Worker
 	nodecompleteService := nodecomplete.New(txManager, workitemService)
+	dueReminders := notification.NewDueReminders(txManager)
 	workers := workflow.Workers{
 		Agent:          agentService,
 		Planning:       planningService,
@@ -142,6 +144,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 		Exports:        exports,
 		Batches:        workitemService,
 		NodeCompletion: nodecompleteService,
+		Reminders:      dueReminders,
 		Identity:       service,
 	}
 	workflowRunner := worker.NewWorkflowRunner(workerConfig, workers)

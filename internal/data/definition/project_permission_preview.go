@@ -387,24 +387,6 @@ func (access *previewRecordAccess) describeRecordAudienceDenial(ctx context.Cont
 	return "record_not_found", nil
 }
 
-func (access *previewRecordAccess) requireCompleteRecordLifecycleTopology(ctx context.Context) error {
-	denied := forbidden("record_lifecycle_topology_authority_required", "此操作需要租户管理员和当前项目管理员权限")
-	if !access.admin || access.memberID == "" {
-		return denied
-	}
-	var allowed bool
-	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_admins a
-		JOIN tenant_members m ON (m.tenant_id, m.id) = (a.tenant_id, a.member_id)
-		LEFT JOIN users u ON u.id = m.user_id
-		WHERE a.tenant_id = $1 AND a.member_id = $2 AND m.disabled_at IS NULL
-		AND (m.user_id IS NULL OR u.status = 'active'))`,
-		access.tenantID, access.memberID).Scan(&allowed)
-	if err == nil && !allowed {
-		return denied
-	}
-	return err
-}
-
 func (access *previewRecordAccess) allowsField(ctx context.Context, record previewRecord, grant previewFieldGrant) (bool, error) {
 	if access.admin || (len(grant.roles) == 0 && len(grant.groups) == 0) {
 		return true, nil
@@ -637,11 +619,12 @@ func previewRecordActionPermissions(ctx context.Context, access *previewRecordAc
 		decision *definitionbiz.ProjectPermissionDecision
 		rule     *previewActionRule
 		restore  bool
+		removal  bool
 	}{
-		{&result.Update, policy.Update, false},
-		{&result.Transition, policy.Transition, false},
-		{&result.Archive, policy.Archive, false},
-		{&result.Restore, policy.Restore, true},
+		{&result.Update, policy.Update, false, false},
+		{&result.Transition, policy.Transition, false, false},
+		{&result.Archive, policy.Archive, false, true},
+		{&result.Restore, policy.Restore, true, false},
 	} {
 		var decision definitionbiz.ProjectPermissionDecision
 		var err error
@@ -652,14 +635,10 @@ func previewRecordActionPermissions(ctx context.Context, access *previewRecordAc
 			decision.Reason = "record_archived"
 		case record.archivedAt == nil && check.restore:
 			decision.Reason = "record_not_archived"
+		case check.removal && !access.admin && check.rule == nil:
+			decision.Reason = "record_action_forbidden"
 		default:
 			decision, err = permissionPreviewDecision(access.requireAction(ctx, record, check.rule))
-			if err != nil {
-				return err
-			}
-		}
-		if decision.Allowed && (check.decision == &result.Archive || (check.decision == &result.Restore && kind.isTask)) {
-			decision, err = permissionPreviewDecision(access.requireCompleteRecordLifecycleTopology(ctx))
 			if err != nil {
 				return err
 			}
@@ -683,13 +662,6 @@ func previewRecordActionPermissions(ctx context.Context, access *previewRecordAc
 	} else {
 		var err error
 		result.Delete, err = permissionPreviewDecision(access.requireAction(ctx, record, policy.Delete))
-		if err != nil {
-			return err
-		}
-	}
-	if result.Delete.Allowed {
-		var err error
-		result.Delete, err = permissionPreviewDecision(access.requireCompleteRecordLifecycleTopology(ctx))
 		if err != nil {
 			return err
 		}

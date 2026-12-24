@@ -338,3 +338,251 @@ func TestPanoramaMetricsOnPostgres(t *testing.T) {
 	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, owner), capacity.ID, capacityInput)
 	requireDomainError(t, err, http.StatusBadRequest, "panorama_metric_value_limit")
 }
+
+func TestPanoramaMetricDateBucketsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openViewIntegrationDB(t, ctx)
+	repo := projectfixture.New(db)
+	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	reader := testworld.Actor{TenantID: owner.TenantID, MemberID: "lin"}
+
+	home, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), "日期分桶评审空间")
+	must(t, err)
+	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, owner), home.ID, reader.MemberID, "member")
+	must(t, err)
+	// Home space runs in Asia/Shanghai (+08:00); source project space stays in America/Los_Angeles
+	// to verify cross-space queries follow the host panorama space's base_time_zone.
+	_, err = db.ExecContext(ctx, `UPDATE spaces SET base_time_zone = 'Asia/Shanghai' WHERE (tenant_id, id) = ($1, $2)`, owner.TenantID, home.ID)
+	must(t, err)
+
+	sourceSpace, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), "跨时区来源空间")
+	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE spaces SET base_time_zone = 'America/Los_Angeles' WHERE (tenant_id, id) = ($1, $2)`, owner.TenantID, sourceSpace.ID)
+	must(t, err)
+
+	release := publishViewFixtureTemplate(t, repo, owner, sourceSpace.ID, configmodel.ProjectDefinition{
+		Revision: 1,
+		Types: []configmodel.ProjectWorkItemType{
+			{ID: "work", Key: "work", Name: "交付项", RoleIDs: []string{"review"}, FieldBindings: []configmodel.ProjectFieldBinding{
+				{FieldID: "phase"},
+				{FieldID: "release_date"},
+				{FieldID: "secret_date", ReadRoleIDs: []string{"review"}},
+			}},
+		},
+		Fields: []configmodel.ProjectField{
+			{ID: "phase", Key: "phase", Name: "阶段", Kind: "select", Options: []configmodel.Option{
+				{ID: "todo", Label: "待处理"}, {ID: "done", Label: "已完成"},
+			}},
+			{ID: "release_date", Key: "release_date", Name: "发布日期", Kind: "date"},
+			{ID: "secret_date", Key: "secret_date", Name: "保密日期", Kind: "date"},
+		},
+		Roles: []configmodel.ProjectRoleDefinition{{ID: "review", Key: "review", Name: "评审"}},
+	})
+	project, err := createViewFixtureProjectFromTemplate(ctx, repo, definitionActorForAPITest(t, owner), configmodel.CreateProjectInput{
+		Name: "date-buckets", SpaceID: sourceSpace.ID,
+	}, release)
+	must(t, err)
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, reader.MemberID, "viewer")
+	must(t, err)
+
+	makeItem := func(title, phase, releaseDate, createdAtUTC, dueDate string) string {
+		t.Helper()
+		values := map[string]json.RawMessage{
+			"phase":       json.RawMessage(`"` + phase + `"`),
+			"secret_date": json.RawMessage(`"2026-01-15"`),
+		}
+		if releaseDate != "" {
+			values["release_date"] = json.RawMessage(`"` + releaseDate + `"`)
+		}
+		item, err := createAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{
+			TypeID: "work", Title: title, Values: values,
+		}, "")
+		must(t, err)
+		_, err = db.ExecContext(ctx, `UPDATE records
+			SET created_at = $4::timestamptz, updated_at = $4::timestamptz, planned_due_date = NULLIF($5, '')::date
+			WHERE (tenant_id, project_id, id) = ($1, $2, $3)`,
+			owner.TenantID, project.ID, item.ID, createdAtUTC, dueDate)
+		must(t, err)
+		return item.ID
+	}
+
+	// Asia/Shanghai (+08:00) local dates for created_at:
+	//   r1: 2025-12-31 15:30Z -> 2025-12-31 (Wed, week 2025-12-29, month 2025-12-01, quarter 2025-10-01)
+	//   r2: 2025-12-31 16:30Z -> 2026-01-01 (Thu, week 2025-12-29, month 2026-01-01, quarter 2026-01-01)
+	//   r3: 2026-01-04 16:30Z -> 2026-01-05 (Mon, week 2026-01-05, month 2026-01-01, quarter 2026-01-01)
+	//   r4: 2026-04-02 02:00Z -> 2026-04-02 (Thu, week 2026-03-30, month 2026-04-01, quarter 2026-04-01)
+	r1 := makeItem("A Dec 31 local", "todo", "2025-12-31", "2025-12-31T15:30:00Z", "2026-01-10")
+	r2 := makeItem("B Jan 01 local", "done", "2026-01-02", "2025-12-31T16:30:00Z", "2026-01-20")
+	r3 := makeItem("C Jan 05 local", "todo", "2026-01-18", "2026-01-04T16:30:00Z", "2026-02-05")
+	r4 := makeItem("D Apr 02 local", "done", "", "2026-04-02T02:00:00Z", "")
+
+	view, err := repo.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewsmodel.PanoramaViewInput{
+		Name: "日期分桶全景", SpaceID: home.ID, Visibility: "shared", Sort: "title_asc",
+		Sources: []viewsmodel.PanoramaViewSource{{ProjectID: project.ID, TypeID: "work"}},
+		Columns: []viewsmodel.PanoramaViewColumn{
+			{ID: "phase", Name: "阶段", Mappings: []viewsmodel.PanoramaViewColumnMapping{{ProjectID: project.ID, TypeID: "work", FieldID: "phase"}}},
+			{ID: "release_date", Name: "发布日期", Mappings: []viewsmodel.PanoramaViewColumnMapping{{ProjectID: project.ID, TypeID: "work", FieldID: "release_date"}}},
+			{ID: "secret_date", Name: "保密日期", Mappings: []viewsmodel.PanoramaViewColumnMapping{{ProjectID: project.ID, TypeID: "work", FieldID: "secret_date"}}},
+		},
+	})
+	must(t, err)
+
+	countMeasure := []viewsmodel.PanoramaMetricMeasure{{ID: "count", Operation: "count"}}
+	bucketCounts := func(result metricsfixture.PanoramaMetricResult) map[string]int64 {
+		got := make(map[string]int64, len(result.Buckets))
+		for _, bucket := range result.Buckets {
+			label := "<nil>"
+			if bucket.Key != nil {
+				label = *bucket.Key
+			}
+			got[label] = bucket.RowCount
+		}
+		return got
+	}
+	assertCounts := func(name string, got, want map[string]int64) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("%s buckets = %v, want %v", name, got, want)
+		}
+		for k, v := range want {
+			if got[k] != v {
+				t.Fatalf("%s bucket %q = %d, want %d (all: %v)", name, k, got[k], v, got)
+			}
+		}
+	}
+
+	// 1. All four granularities on built-in created_at (shifted to Asia/Shanghai).
+	for _, tc := range []struct {
+		granularity string
+		want        map[string]int64
+	}{
+		{"day", map[string]int64{"2025-12-31": 1, "2026-01-01": 1, "2026-01-05": 1, "2026-04-02": 1}},
+		{"week", map[string]int64{"2025-12-29": 2, "2026-01-05": 1, "2026-03-30": 1}},
+		{"month", map[string]int64{"2025-12-01": 1, "2026-01-01": 2, "2026-04-01": 1}},
+		{"quarter", map[string]int64{"2025-10-01": 1, "2026-01-01": 2, "2026-04-01": 1}},
+	} {
+		input := viewsmodel.PanoramaMetricQueryInput{
+			Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "property", Property: "created_at", Granularity: tc.granularity},
+			Measures:  countMeasure,
+		}
+		res, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, input)
+		must(t, err)
+		assertCounts("created_at/"+tc.granularity, bucketCounts(res), tc.want)
+	}
+
+	// Plain built-in date property (due_date) and custom date field (release_date) are never timezone-shifted,
+	// and unset values land in the nil bucket.
+	dueMonth, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, viewsmodel.PanoramaMetricQueryInput{
+		Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "property", Property: "due_date", Granularity: "month"},
+		Measures:  countMeasure,
+	})
+	must(t, err)
+	assertCounts("due_date/month", bucketCounts(dueMonth), map[string]int64{"2026-01-01": 2, "2026-02-01": 1, "<nil>": 1})
+
+	releaseWeekInput := viewsmodel.PanoramaMetricQueryInput{
+		Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "column", ColumnID: "release_date", Granularity: "week"},
+		Measures:  countMeasure,
+	}
+	releaseWeek, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, releaseWeekInput)
+	must(t, err)
+	assertCounts("release_date/week", bucketCounts(releaseWeek), map[string]int64{"2025-12-29": 2, "2026-01-12": 1, "<nil>": 1})
+
+	// 2. Drill-down of a date bucket uses the bucket's full date range and rejects non-bucket-start keys.
+	strPtr := func(value string) *string { return &value }
+	createdWeekInput := viewsmodel.PanoramaMetricQueryInput{
+		Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "property", Property: "created_at", Granularity: "week"},
+		Measures:  countMeasure,
+	}
+	createdWeek, err := repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, createdWeekInput)
+	must(t, err)
+	page, err := repo.Metrics.DrilldownPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, metricsfixture.PanoramaMetricDrilldownInput{
+		Query:        metricsQueryInput(createdWeekInput),
+		Keys:         []*string{strPtr("2025-12-29")},
+		MeasureID:    "count",
+		ViewRevision: createdWeek.ViewRevision,
+	})
+	must(t, err)
+	gotIDs := make([]string, 0, len(page.Items))
+	for _, item := range page.Items {
+		gotIDs = append(gotIDs, item.Record.ID)
+	}
+	if len(gotIDs) != 2 || !slices.Contains(gotIDs, r1) || !slices.Contains(gotIDs, r2) {
+		t.Fatalf("created_at week drilldown returned %v, want [%s %s]", gotIDs, r1, r2)
+	}
+	// Non-Monday key for week granularity is rejected with 400 invalid_panorama_metric_drilldown.
+	_, err = repo.Metrics.DrilldownPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, metricsfixture.PanoramaMetricDrilldownInput{
+		Query:        metricsQueryInput(createdWeekInput),
+		Keys:         []*string{strPtr("2025-12-31")},
+		MeasureID:    "count",
+		ViewRevision: createdWeek.ViewRevision,
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_metric_drilldown")
+
+	// Drill-down of nil bucket on custom date field returns only r4.
+	nilPage, err := repo.Metrics.DrilldownPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, metricsfixture.PanoramaMetricDrilldownInput{
+		Query:        metricsQueryInput(releaseWeekInput),
+		Keys:         []*string{nil},
+		MeasureID:    "count",
+		ViewRevision: releaseWeek.ViewRevision,
+	})
+	must(t, err)
+	if len(nilPage.Items) != 1 || nilPage.Items[0].Record.ID != r4 {
+		t.Fatalf("release_date nil bucket drilldown returned %+v, want [%s]", nilPage.Items, r4)
+	}
+
+	// 3. Hidden date field is rejected like today; granularity on a non-date select column returns invalid_panorama_metric_query.
+	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, viewsmodel.PanoramaMetricQueryInput{
+		Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "column", ColumnID: "secret_date", Granularity: "month"},
+		Measures:  countMeasure,
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_view_column")
+
+	_, err = repo.Metrics.QueryPanoramaMetrics(ctx, viewFixtureMetricCaller(t, reader), view.ID, viewsmodel.PanoramaMetricQueryInput{
+		Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "column", ColumnID: "phase", Granularity: "week"},
+		Measures:  countMeasure,
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_panorama_metric_query")
+
+	// 4. Saved pivot chart with a date bucket dimension and a select column.
+	pivotQuery := viewsmodel.PanoramaMetricQueryInput{
+		Dimensions: []viewsmodel.PanoramaMetricDimension{
+			{Kind: "column", ColumnID: "release_date", Granularity: "month"},
+			{Kind: "column", ColumnID: "phase"},
+		},
+		Measures: countMeasure,
+	}
+	pivotDisplay := viewsmodel.MetricChartDisplay{
+		Type:  "pivot",
+		Pivot: &viewsmodel.MetricChartPivot{RowDimensions: []int{0}, ColumnDimensions: []int{1}},
+	}
+	chart, err := repo.Views.CreatePanoramaMetricChart(ctx, viewFixtureActor(t, owner), view.ID, viewsmodel.MetricChartInput{
+		Name: "月度发布透视", Query: pivotQuery, Display: pivotDisplay,
+	})
+	must(t, err)
+	if !chart.Available || chart.Query == nil || len(chart.Query.Dimensions) != 2 ||
+		chart.Query.Dimensions[0].Granularity != "month" || chart.Query.Dimensions[0].ColumnID != "release_date" {
+		t.Fatalf("saved date bucket chart lost dimension settings: %+v", chart)
+	}
+	pivotResult, err := repo.Metrics.QueryPanoramaMetricChart(ctx, viewFixtureMetricCaller(t, reader), view.ID, chart.ID)
+	must(t, err)
+	if pivotResult.Pivot == nil || len(pivotResult.Pivot.Rows) != 3 || len(pivotResult.Pivot.Columns) != 2 || len(pivotResult.Pivot.Cells) != 4 {
+		t.Fatalf("unexpected pivot projection for date bucket x select: %+v", pivotResult.Pivot)
+	}
+	// Rows are ordered chronologically with nil last: ["2025-12-01"], ["2026-01-01"], [nil].
+	if pivotResult.Pivot.Rows[0][0] == nil || *pivotResult.Pivot.Rows[0][0] != "2025-12-01" ||
+		pivotResult.Pivot.Rows[1][0] == nil || *pivotResult.Pivot.Rows[1][0] != "2026-01-01" ||
+		pivotResult.Pivot.Rows[2][0] != nil {
+		t.Fatalf("pivot rows out of chronological order: %+v", pivotResult.Pivot.Rows)
+	}
+	// Drill-down on saved pivot chart cell ("2026-01-01", "待处理") returns only r3.
+	savedDrill, err := repo.Metrics.DrilldownPanoramaMetricChart(ctx, viewFixtureMetricCaller(t, reader), view.ID, chart.ID, metricsfixture.PanoramaMetricDrilldownInput{
+		Keys:          []*string{strPtr("2026-01-01"), strPtr("待处理")},
+		MeasureID:     "count",
+		ViewRevision:  pivotResult.ViewRevision,
+		ChartRevision: pivotResult.ChartRevision,
+	})
+	must(t, err)
+	if len(savedDrill.Items) != 1 || savedDrill.Items[0].Record.ID != r3 {
+		t.Fatalf("saved pivot drilldown returned %+v, want [%s]", savedDrill.Items, r3)
+	}
+}

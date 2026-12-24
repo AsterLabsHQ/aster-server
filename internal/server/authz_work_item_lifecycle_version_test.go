@@ -45,7 +45,7 @@ func TestWorkItemLifecycleRevisionHTTPNoninterferenceOnPostgres(t *testing.T) {
 	noOpRestore := observe("restore")
 	before := captureAuthzWorld(t, "archive denied before hidden edit", restricted, http.StatusForbidden, 1)
 	beforeRestore := captureAuthzWorld(t, "active item restore before hidden edit", noOpRestore, http.StatusOK, 1)
-	if !strings.Contains(string(before[0].Body), `"code":"record_lifecycle_topology_authority_required"`) {
+	if !strings.Contains(string(before[0].Body), `"code":"record_action_forbidden"`) {
 		t.Fatalf("restricted archive returned %s", before[0].Body)
 	}
 	owner := get(world.owner)

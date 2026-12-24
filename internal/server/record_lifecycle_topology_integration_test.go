@@ -3,7 +3,7 @@ package server_test
 import (
 	"net/http"
 	"reflect"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
@@ -16,135 +16,147 @@ import (
 	"github.com/AsterLabsHQ/aster-server/test/testworld/projectfixture"
 )
 
-func TestWorkItemLifecycleTopologyNoninterferenceOnPostgres(t *testing.T) {
+func TestWorkItemLifecycleAuthorityOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := pgfixture.Open(t, ctx)
 	world := projectfixture.New(db)
 	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
 	editor := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
 	projectAdmin := testworld.Actor{TenantID: owner.TenantID, MemberID: "chen"}
-	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), "生命周期拓扑访问")
+	viewer := testworld.Actor{TenantID: owner.TenantID, MemberID: "lin"}
+	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), "归档和删除的权限")
 	must(t, err)
 	definition := projectfixture.SampleDefinition()
 	definition.Revision = 1
 	definition.Workflows[0].Statuses[1].ArchiveOnEnter = true
-	definition.Types[0].ActionPolicy = &configmodel.WorkItemActionPolicy{
-		Delete:  &configmodel.WorkItemActionRule{ProjectEditors: true},
-		Recover: &configmodel.WorkItemActionRule{ProjectEditors: true},
-	}
-	definition.Types = append(definition.Types, configmodel.ProjectWorkItemType{
-		ID: "private-step", Key: "private-step", Name: "私密工序", IsTask: true, Visibility: "participants",
-	})
+	definition.Types[0].ActionPolicy = nil
+	editors := &configmodel.WorkItemActionRule{ProjectEditors: true}
+	policy := &configmodel.WorkItemActionPolicy{Archive: editors, Delete: editors, Recover: editors}
+	definition.Types = append(definition.Types,
+		configmodel.ProjectWorkItemType{ID: "delegated", Key: "delegated", Name: "授权给成员", ActionPolicy: policy,
+			WorkflowIDs: definition.Types[0].WorkflowIDs, DefaultWorkflowID: definition.Types[0].DefaultWorkflowID},
+		configmodel.ProjectWorkItemType{ID: "open-step", Key: "open-step", Name: "公开工序", IsTask: true},
+		configmodel.ProjectWorkItemType{ID: "private-step", Key: "private-step", Name: "私密工序", IsTask: true, Visibility: "participants"},
+	)
 	release := publishAPITestTemplate(t, world, owner, space.ID, definition)
-	project, err := createAPITestProjectFromTemplate(t, ctx, world, owner, configmodel.CreateProjectInput{Name: "同一工作项拓扑变化", SpaceID: space.ID}, release)
+	project, err := createAPITestProjectFromTemplate(t, ctx, world, owner, configmodel.CreateProjectInput{Name: "归档和删除", SpaceID: space.ID}, release)
 	must(t, err)
-	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, editor.MemberID, "editor")
-	must(t, err)
-	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, projectAdmin.MemberID, "admin")
-	must(t, err)
+	for _, member := range []struct {
+		actor testworld.Actor
+		role  string
+	}{{projectAdmin, "admin"}, {editor, "editor"}, {viewer, "viewer"}} {
+		_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, member.actor.MemberID, member.role)
+		must(t, err)
+	}
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
 	must(t, err)
-	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "公开项"}, "")
-	must(t, err)
-
-	const authorityRequired = "record_lifecycle_topology_authority_required"
-	preview := func(actor testworld.Actor, action string, revision workitemmodel.WorkItemRevision) workitembiz.RecordBatchLifecyclePreview {
+	create := func(typeID, title, ownerID string) string {
 		t.Helper()
-		plan, err := world.WorkItems.PreviewRecordBatchLifecycle(ctx, workItemActorForAPITest(t, actor), project.ID, workitembiz.RecordBatchLifecycleInput{
-			Action: action, ExpectedConfigRevision: config.Revision, Items: []workitemdata.WorkItemBatchItem{{ID: item.ID, Revision: revision}},
-		})
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: title, OwnerID: ownerID}, "")
 		must(t, err)
-		return plan
+		return item.ID
 	}
-	statusInput := func(revision workitemmodel.WorkItemRevision) workitembiz.RecordBatchTransitionInput {
-		return workitembiz.RecordBatchTransitionInput{ExpectedConfigRevision: config.Revision,
-			Items: []workitemdata.RecordBatchTransitionItem{{ID: item.ID, Revision: revision, Status: "closed"}}}
-	}
-	checkEditor := func(revision workitemmodel.WorkItemRevision) []workitembiz.RecordBatchLifecyclePreview {
+	revision := func(actor testworld.Actor, id string) workitemmodel.WorkItemRevision {
 		t.Helper()
-		_, err := world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, revision, true)
-		requireDomainError(t, err, http.StatusForbidden, authorityRequired)
-		requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, revision), http.StatusForbidden, authorityRequired)
-		closed := "closed"
-		_, err = world.WorkItems.UpdateWorkItem(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitembiz.UpdateWorkItemInput{
-			Revision: revision, Status: &closed,
-		})
-		requireDomainError(t, err, http.StatusForbidden, authorityRequired)
-
-		results := make([]workitembiz.RecordBatchLifecyclePreview, 0, 2)
-		for _, action := range []string{"archive", "delete"} {
-			plan := preview(editor, action, revision)
-			if plan.CanApply || plan.PreviewHash != "" || len(plan.ExecutionOrder) != 0 ||
-				len(plan.Items) != 1 || plan.Items[0].Code != authorityRequired || plan.Items[0].Allowed || plan.Items[0].WillChange {
-				t.Fatalf("%s preview exposes a changing operation without authority: %+v", action, plan)
-			}
-			_, err = world.WorkItems.ApplyRecordBatchLifecycle(ctx, workItemActorForAPITest(t, editor), project.ID, workitembiz.RecordBatchLifecycleInput{
-				Action: action, ExpectedConfigRevision: config.Revision, PreviewHash: strings.Repeat("0", 64),
-				Items: []workitemdata.WorkItemBatchItem{{ID: item.ID, Revision: revision}},
-			})
-			requireDomainError(t, err, http.StatusForbidden, authorityRequired)
-			results = append(results, plan)
-		}
-		transition, err := world.WorkItems.PreviewRecordBatchTransition(ctx, workItemActorForAPITest(t, editor), project.ID, statusInput(revision))
+		return lifecycleFixtureRevision(t, world, actor, project.ID, id)
+	}
+	archive := func(actor testworld.Actor, id string, archived bool) error {
+		t.Helper()
+		_, err := world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, actor), project.ID, id, revision(actor, id), archived)
+		return err
+	}
+	remove := func(actor testworld.Actor, id string) error {
+		t.Helper()
+		return world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, actor), project.ID, id, revision(actor, id))
+	}
+	closeItem := func(actor testworld.Actor, id string) error {
+		t.Helper()
+		status := "closed"
+		_, err := world.WorkItems.UpdateWorkItem(ctx, workItemActorForAPITest(t, actor), project.ID, id, workitembiz.UpdateWorkItemInput{Revision: revision(actor, id), Status: &status})
+		return err
+	}
+	assertActions := func(actor testworld.Actor, id string, want ...string) {
+		t.Helper()
+		form, err := world.WorkItems.RecordDetailForm(ctx, workItemActorForAPITest(t, actor), project.ID, id)
 		must(t, err)
-		if transition.CanApply || transition.PreviewHash != "" || len(transition.Items) != 1 ||
-			transition.Items[0].Allowed || transition.Items[0].WillArchive || transition.Items[0].Code != authorityRequired {
-			t.Fatalf("batch status preview did not apply the same topology authority: %+v", transition)
+		if form.LifecycleActions == nil || !slices.Equal(form.LifecycleActions, want) {
+			t.Fatalf("lifecycle actions of %s = %#v, want %v", actor.MemberID, form.LifecycleActions, want)
 		}
-		return results
 	}
 
-	editorRevision := lifecycleFixtureRevision(t, world, editor, project.ID, item.ID)
-	before := checkEditor(editorRevision)
-	if plan := preview(owner, "archive", lifecycleFixtureRevision(t, world, owner, project.ID, item.ID)); !plan.CanApply {
-		t.Fatalf("the initial graph should permit the authorized owner to archive: %+v", plan)
+	// Without a rule an administrator of the project needs no further role.
+	plain := create("bug", "没有配置规则", "")
+	assertActions(projectAdmin, plain, "archive", "delete")
+	assertActions(editor, plain)
+	assertActions(viewer, plain)
+	for _, change := range []func() error{
+		func() error { return archive(editor, plain, true) },
+		func() error { return remove(editor, plain) },
+		func() error { return closeItem(editor, plain) },
+	} {
+		requireDomainError(t, change(), http.StatusForbidden, "record_action_forbidden")
 	}
-	child, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "private-step", OwnerID: item.ID, Title: "只有管理员可见的子项"}, "")
+	must(t, archive(projectAdmin, plain, true))
+	assertActions(projectAdmin, plain, "unarchive", "delete")
+	assertActions(editor, plain, "unarchive")
+	must(t, archive(editor, plain, false))
+	must(t, remove(projectAdmin, plain))
+	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, projectAdmin), project.ID, plain, recycleFixtureRevision(t, world, projectAdmin, project.ID, plain))
 	must(t, err)
-	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, child.ID)
+	must(t, closeItem(projectAdmin, plain))
+	assertActions(projectAdmin, plain, "unarchive", "delete")
+
+	// A member with the rule gets the same answer for each kind of dependency.
+	parents := []string{create("delegated", "有可见子项", ""), create("delegated", "有隐藏子项", "")}
+	children := []string{create("open-step", "可见子项", parents[0]), create("private-step", "隐藏子项", parents[1])}
+	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, children[1])
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	if revision := lifecycleFixtureRevision(t, world, editor, project.ID, item.ID); revision != editorRevision {
-		t.Fatal("creating an unreadable child changed the editor's visible work item revision")
+	answers := make([][]string, len(parents))
+	for i, id := range parents {
+		assertActions(editor, id, "archive", "delete")
+		for _, attempt := range []struct {
+			err  error
+			code string
+		}{{archive(editor, id, true), "record_archive_blocked"}, {closeItem(editor, id), "record_archive_blocked"}, {remove(editor, id), "record_delete_blocked"}} {
+			requireDomainError(t, attempt.err, http.StatusConflict, attempt.code)
+			answers[i] = append(answers[i], attempt.err.Error())
+		}
+		for _, action := range []string{"archive", "delete"} {
+			plan, err := world.WorkItems.PreviewRecordBatchLifecycle(ctx, workItemActorForAPITest(t, editor), project.ID, workitembiz.RecordBatchLifecycleInput{
+				Action: action, ExpectedConfigRevision: config.Revision, Items: []workitemdata.WorkItemBatchItem{{ID: id, Revision: revision(editor, id)}},
+			})
+			must(t, err)
+			if plan.CanApply || len(plan.Items) != 1 || plan.Items[0].Code != "record_"+action+"_blocked" {
+				t.Fatalf("%s preview = %+v", action, plan)
+			}
+			answers[i] = append(answers[i], plan.Items[0].Message)
+		}
+		requireDomainError(t, archive(projectAdmin, id, true), http.StatusConflict, "record_has_active_children")
+		requireDomainError(t, remove(projectAdmin, id), http.StatusConflict, "record_delete_blocked")
 	}
-	if after := checkEditor(editorRevision); !reflect.DeepEqual(before, after) {
-		t.Fatalf("unreadable child changed lifecycle previews: before %#v, after %#v", before, after)
+	if !reflect.DeepEqual(answers[0], answers[1]) {
+		t.Fatalf("a hidden child is distinguishable from a visible one: %v", answers)
 	}
-	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, projectAdmin), project.ID, item.ID,
-		lifecycleFixtureRevision(t, world, projectAdmin, project.ID, item.ID), true)
-	requireDomainError(t, err, http.StatusForbidden, authorityRequired)
-	ownerRevision := lifecycleFixtureRevision(t, world, owner, project.ID, item.ID)
-	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, ownerRevision, true)
-	requireDomainError(t, err, http.StatusConflict, "record_has_active_children")
-	requireDomainError(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, ownerRevision), http.StatusConflict, "record_delete_blocked")
 
-	must(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, owner), project.ID, child.ID, lifecycleFixtureRevision(t, world, owner, project.ID, child.ID)))
-	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, ownerRevision, true)
-	must(t, err)
-	restored, err := world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID,
-		lifecycleFixtureRevision(t, world, editor, project.ID, item.ID), false)
-	must(t, err)
-	if restored.ArchivedAt != nil {
-		t.Fatalf("permitted non-task restore did not reactivate the item: %+v", restored)
-	}
-	must(t, world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID, lifecycleFixtureRevision(t, world, owner, project.ID, item.ID)))
-	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID,
-		recycleFixtureRevision(t, world, editor, project.ID, item.ID))
-	must(t, err)
-
-	transition := statusInput(lifecycleFixtureRevision(t, world, owner, project.ID, item.ID))
-	prepared, err := world.WorkItems.PreviewRecordBatchTransition(ctx, workItemActorForAPITest(t, owner), project.ID, transition)
+	must(t, remove(projectAdmin, children[1]))
+	transition := workitembiz.RecordBatchTransitionInput{ExpectedConfigRevision: config.Revision,
+		Items: []workitemdata.RecordBatchTransitionItem{{ID: parents[1], Revision: revision(editor, parents[1]), Status: "closed"}}}
+	prepared, err := world.WorkItems.PreviewRecordBatchTransition(ctx, workItemActorForAPITest(t, editor), project.ID, transition)
 	must(t, err)
 	if !prepared.CanApply || len(prepared.Items) != 1 || !prepared.Items[0].WillArchive {
-		t.Fatalf("complete owner authority did not preview the automatic archive: %+v", prepared)
+		t.Fatalf("preview of the automatic archive = %+v", prepared)
 	}
-	transition.PreviewHash = prepared.PreviewHash
-	transition.IdempotencyKey = "topology-status-archive"
-	outcome, err := world.WorkItems.ApplyRecordBatchTransition(ctx, workItemActorForAPITest(t, owner), project.ID, transition)
+	transition.PreviewHash, transition.IdempotencyKey = prepared.PreviewHash, "status-archive"
+	outcome, err := world.WorkItems.ApplyRecordBatchTransition(ctx, workItemActorForAPITest(t, editor), project.ID, transition)
 	must(t, err)
-	archive, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, owner), project.ID, workitemmodel.RecordPageQuery{})
+	replayed, err := world.WorkItems.ApplyRecordBatchTransition(ctx, workItemActorForAPITest(t, editor), project.ID, transition)
 	must(t, err)
-	if len(archive.Items) != 1 || archive.Items[0].ID != item.ID || archive.Items[0].Status != "closed" ||
-		len(outcome.Items) != 1 || outcome.Items[0].Revision != archive.Items[0].WorkItemRevision {
-		t.Fatalf("authorized batch did not archive against the selected pinned status: outcome=%+v archived=%+v", outcome, archive)
+	if !reflect.DeepEqual(outcome, replayed) {
+		t.Fatalf("replay = %+v, want %+v", replayed, outcome)
 	}
+	assertActions(editor, parents[1], "unarchive", "delete")
+	must(t, archive(editor, parents[1], false))
+	must(t, remove(editor, parents[1]))
+	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, editor), project.ID, parents[1], recycleFixtureRevision(t, world, editor, project.ID, parents[1]))
+	must(t, err)
 }

@@ -45,20 +45,28 @@ func loadFollowerNotificationRecipients(ctx context.Context, tx *sql.Tx, input n
 		(followed.tenant_id,followed.project_id,followed.member_id)
 	JOIN tenant_members member ON (member.tenant_id,member.id)=(followed.tenant_id,followed.member_id)
 	LEFT JOIN users account ON account.id=member.user_id
+	LEFT JOIN member_notification_preferences pref
+		ON (pref.tenant_id,pref.member_id)=(followed.tenant_id,followed.member_id)
 	WHERE (followed.tenant_id,followed.project_id,followed.record_id)=($1,$2,$3)
 		AND ($7::text[] IS NULL OR followed.member_id=ANY($7))
 		AND followed.member_id<>$4 AND member.disabled_at IS NULL
 		AND (member.user_id IS NULL OR account.status='active')
 		AND project_scope_is_active(followed.tenant_id,followed.project_id)
+		AND NOT ('followed_work_item'=ANY(COALESCE(pref.muted_kinds,'{}'::text[])))
+		AND NOT (followed.project_id=ANY(COALESCE(pref.muted_project_ids,'{}'::text[])))
 		AND NOT EXISTS (
 			SELECT 1 FROM record_comment_mentions mention
 			WHERE (mention.tenant_id,mention.project_id,mention.record_id,mention.comment_id,mention.member_id)=
 				(followed.tenant_id,followed.project_id,followed.record_id,NULLIF($6::text,'')::uuid,followed.member_id)
 				AND mention.removed_at IS NULL)
+		AND NOT EXISTS (
+			SELECT 1 FROM member_personal_notifications personal
+			WHERE (personal.tenant_id,personal.project_id,personal.event_id,personal.recipient_member_id)=
+				(followed.tenant_id,followed.project_id,$8,followed.member_id))
 		AND CASE WHEN $5::boolean THEN (TRUE AND ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) +
 		`) ELSE (TRUE AND ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `) END
 	ORDER BY followed.member_id COLLATE "C"`
-	rows, err := tx.QueryContext(ctx, statement, event.TenantID, event.ProjectID, input.RecordID, event.ActorMemberID, event.Type == eventmodel.RecordDeletedEvent, input.CommentID, candidates)
+	rows, err := tx.QueryContext(ctx, statement, event.TenantID, event.ProjectID, input.RecordID, event.ActorMemberID, event.Type == eventmodel.RecordDeletedEvent, input.CommentID, candidates, event.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +113,11 @@ const insertFollowerNotificationsQuery = `WITH source AS (
 	SELECT source.*,selected.member_id,selected.notification_id,'followed_work_item' AS kind,NULL::text AS rule_id,
 		$4::text AS source_id,$6::timestamptz AS source_at,CASE WHEN source.source_node_id IS NOT NULL THEN selected.action_seed END AS action_seed
 	FROM source CROSS JOIN unnest($7::text[],$8::text[],$12::bytea[]) selected(member_id,notification_id,action_seed)
-	WHERE NOT EXISTS (SELECT 1 FROM member_follower_notifications prior
+	LEFT JOIN member_notification_preferences pref
+		ON (pref.tenant_id,pref.member_id)=(source.tenant_id,selected.member_id)
+	WHERE NOT ('followed_work_item'=ANY(COALESCE(pref.muted_kinds,'{}'::text[])))
+		AND NOT (source.project_id=ANY(COALESCE(pref.muted_project_ids,'{}'::text[])))
+		AND NOT EXISTS (SELECT 1 FROM member_follower_notifications prior
 		WHERE (prior.tenant_id,prior.project_id,prior.event_id,prior.recipient_member_id)=($1,$2,$4,selected.member_id))
 ), ` + memberNotificationMergeCTEs + `
 INSERT INTO member_follower_notifications (tenant_id,notification_id,recipient_member_id,kind,project_id,record_id,event_id,event_type,

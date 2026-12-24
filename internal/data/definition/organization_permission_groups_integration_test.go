@@ -206,12 +206,10 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	values := map[string]json.RawMessage{"private": json.RawMessage(`"继承授权可以写"`)}
 	fieldRow, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(inherited), project.ID, fieldRow.ID, workitemtx.UpdateRecordTxInput{Revision: fieldRow.Revision, Values: values})
 	must(t, err)
-	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(inherited), project.ID, archiveRow.ID, lifecycleFixtureRevision(t, repo, inherited, project.ID, archiveRow.ID), true)
-	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
-	archived, err := repo.WorkItems.SetRecordArchived(ctx, workItemActor(owner), project.ID, archiveRow.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archiveRow.ID), true)
+	archived, err := repo.WorkItems.SetRecordArchived(ctx, workItemActor(inherited), project.ID, archiveRow.ID, lifecycleFixtureRevision(t, repo, inherited, project.ID, archiveRow.ID), true)
 	must(t, err)
 	if archived.ArchivedAt == nil {
-		t.Fatal("administrator failed to archive the authorized work item")
+		t.Fatal("inherited archive permission failed to archive the authorized work item")
 	}
 	archiveReplay, err := repo.WorkItems.SetRecordArchived(ctx, workItemActor(inherited), project.ID, archiveRow.ID, lifecycleFixtureRevision(t, repo, inherited, project.ID, archiveRow.ID), true)
 	must(t, err)
