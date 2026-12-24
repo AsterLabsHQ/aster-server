@@ -129,8 +129,8 @@
 | [internal/data/importexport/execution.go:203](../../internal/data/importexport/execution.go#L203) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
 | [internal/data/importexport/execution.go:210](../../internal/data/importexport/execution.go#L210) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
 | [internal/data/importexport/exports.go:210](../../internal/data/importexport/exports.go#L210) | `CancelRecordExport` | `FOR UPDATE` |
-| [internal/data/importexport/exports.go:356](../../internal/data/importexport/exports.go#L356) | `claimRecordExport` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/importexport/exports.go:414](../../internal/data/importexport/exports.go#L414) | `runRecordExport` | `FOR UPDATE` |
+| [internal/data/importexport/exports.go:355](../../internal/data/importexport/exports.go#L355) | `claimRecordExport` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/exports.go:413](../../internal/data/importexport/exports.go#L413) | `runRecordExport` | `FOR UPDATE` |
 | [internal/data/importexport/sessions.go:219](../../internal/data/importexport/sessions.go#L219) | `loadRecordImportSessionRow` | `FOR UPDATE` |
 | [internal/data/importexport/worker.go:91](../../internal/data/importexport/worker.go#L91) | `loadReadyImportRows` | `FOR UPDATE OF r` |
 | [internal/data/importexport/worker.go:213](../../internal/data/importexport/worker.go#L213) | `claimRecordImport` | `FOR UPDATE OF s SKIP LOCKED` |
@@ -262,7 +262,7 @@
 | [internal/data/workitem/record_batch_job.go:297](../../internal/data/workitem/record_batch_job.go#L297) | `CancelRecordBatch` | `FOR UPDATE` |
 | [internal/data/workitem/record_batch_job.go:374](../../internal/data/workitem/record_batch_job.go#L374) | `claimRecordBatch` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/workitem/record_batch_job.go:445](../../internal/data/workitem/record_batch_job.go#L445) | `runRecordBatch` | `FOR UPDATE` |
-| [internal/data/workitem/record_batch_job.go:651](../../internal/data/workitem/record_batch_job.go#L651) | `CleanupExpiredRecordBatches` | `FOR UPDATE SKIP LOCKED) due` |
+| [internal/data/workitem/record_batch_job.go:652](../../internal/data/workitem/record_batch_job.go#L652) | `CleanupExpiredRecordBatches` | `FOR UPDATE SKIP LOCKED) due` |
 | [internal/data/workitem/record_batch_node_action.go:656](../../internal/data/workitem/record_batch_node_action.go#L656) | `readNodeIntentMemberFence` | `FOR SHARE OF s` |
 | [internal/data/workitem/record_batch_node_action.go:680](../../internal/data/workitem/record_batch_node_action.go#L680) | `readNodeIntentMemberFence` | `FOR SHARE OF member,account` |
 | [internal/data/workitem/record_business_line.go:171](../../internal/data/workitem/record_business_line.go#L171) | `readCreateBusinessLineDirectoryRevision` | `FOR SHARE` |
@@ -297,8 +297,8 @@
 | [internal/data/query/panorama/view_query.go:1182](../../internal/data/query/panorama/view_query.go#L1182) | `decodePanoramaViewCursor` |
 | [internal/data/query/panorama/workload_timeline.go:1046](../../internal/data/query/panorama/workload_timeline.go#L1046) | `encodePanoramaWorkloadTimelineCursor` |
 | [internal/data/query/panorama/workload_timeline.go:1054](../../internal/data/query/panorama/workload_timeline.go#L1054) | `decodePanoramaWorkloadTimelineCursor` |
-| [internal/data/query/search/types.go:137](../../internal/data/query/search/types.go#L137) | `decodeSearchPosition` |
-| [internal/data/query/search/types.go:152](../../internal/data/query/search/types.go#L152) | `encodeSearchPosition` |
+| [internal/data/query/search/types.go:138](../../internal/data/query/search/types.go#L138) | `decodeSearchPosition` |
+| [internal/data/query/search/types.go:153](../../internal/data/query/search/types.go#L153) | `encodeSearchPosition` |
 | [internal/data/query/views/tree.go:122](../../internal/data/query/views/tree.go#L122) | `encodeRecordQueryCursor` |
 | [internal/data/query/views/tree.go:142](../../internal/data/query/views/tree.go#L142) | `decodeRecordQueryCursor` |
 | [internal/data/query/views/tree.go:679](../../internal/data/query/views/tree.go#L679) | `encodeCursor` |

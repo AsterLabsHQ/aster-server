@@ -380,7 +380,9 @@ type ExportProgress func(ctx context.Context, written, total int) error
 type RecordExportFile struct {
 	Content   []byte
 	RecordIDs []string
-	// HiddenFields holds for each work item the exported fields that the owner
+	// Fields holds the exported fields and the fields that their formulas read.
+	Fields []string
+	// HiddenFields holds for each work item the fields among them that the owner
 	// could not read, separated by commas.
 	HiddenFields []string
 }

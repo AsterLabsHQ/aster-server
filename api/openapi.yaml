@@ -16051,7 +16051,22 @@ paths:
         schema:
           type: string
           maxLength: 512
-        description: Opaque continuation value from the previous page.
+        description: Opaque continuation value from the previous page, for the same sort and includeCompleted.
+      - name: sort
+        in: query
+        schema:
+          type: string
+          enum:
+          - project
+          - dueDate
+          default: project
+        description: Orders the work items by project, or by due date with items without a date last.
+      - name: includeCompleted
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: Include work items whose status has the category done.
       responses:
         '200':
           description: A page of assigned work items
@@ -26144,7 +26159,6 @@ components:
             type: object
             required:
             - kind
-            - summary
             properties:
               kind:
                 type: string
@@ -26155,9 +26169,22 @@ components:
                 - error
               summary:
                 type: string
+                description: Required unless the item has steps.
                 minLength: 1
                 maxLength: 8192
+              steps:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgentPlanStep'
+                description: The whole plan, only for the kind plan. It replaces the plan that the run reported before.
+                minItems: 1
+                maxItems: 50
             additionalProperties: false
+            anyOf:
+            - required:
+              - summary
+            - required:
+              - steps
           minItems: 1
           maxItems: 50
       additionalProperties: false
@@ -26510,6 +26537,99 @@ components:
         endedAt:
           type: string
           format: date-time
+        startedAt:
+          type: string
+          description: When a runtime started the run for the first time.
+          format: date-time
+        plan:
+          $ref: '#/components/schemas/AgentRunPlan'
+          description: The last plan that the run reported.
+        pendingQuestion:
+          type: object
+          required:
+          - seq
+          properties:
+            seq:
+              $ref: '#/components/schemas/Revision'
+              description: The questionSeq for the answer.
+            question:
+              type: string
+              description: The text, only for the triggering member.
+          additionalProperties: false
+          description: The question that the run waits for.
+        allowedActions:
+          type: array
+          items:
+            type: string
+            enum:
+            - answer
+            - suspend
+            - resume
+            - cancel
+          description: What the caller may do with the run in its current state. Each action checks again. The answer
+            to the start of a run does not have it.
+          uniqueItems: true
+      additionalProperties: false
+    AgentPlanStep:
+      type: object
+      required:
+      - id
+      - title
+      - status
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+          description: Stays the same in later versions of the plan and is unique in one version.
+        title:
+          type: string
+          description: One line of text.
+          minLength: 1
+          maxLength: 200
+        status:
+          type: string
+          enum:
+          - pending
+          - active
+          - completed
+          - failed
+          - skipped
+      additionalProperties: false
+    AgentRunPlan:
+      type: object
+      required:
+      - attempt
+      - updatedAt
+      - totalSteps
+      - completedSteps
+      properties:
+        attempt:
+          type: integer
+          description: The attempt that reported the plan.
+          minimum: 1
+        updatedAt:
+          type: string
+          format: date-time
+        totalSteps:
+          type: integer
+          minimum: 1
+          maximum: 50
+        completedSteps:
+          type: integer
+          description: Steps that are completed or skipped.
+          minimum: 0
+          maximum: 50
+        currentStep:
+          type: integer
+          description: The position of the first active step, from 1.
+          minimum: 1
+          maximum: 50
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentPlanStep'
+          description: The steps, only for the triggering member.
+          minItems: 1
+          maxItems: 50
       additionalProperties: false
     AgentRunPage:
       type: object
@@ -26587,6 +26707,13 @@ components:
         createdAt:
           type: string
           format: date-time
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentPlanStep'
+          description: The plan that this activity reported, only for the triggering member.
+          minItems: 1
+          maxItems: 50
       additionalProperties: false
     AgentRuntimeRevision:
       type: object
@@ -28133,7 +28260,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SearchMatchScope'
-          description: An omitted or empty selection uses title, description and comment where applicable.
+          description: 'An omitted or empty selection uses title, description and comment where applicable. The title
+            scope includes work item codes: a keyword such as STORY-42 finds the item with this code first, then items
+            whose codes start with it.'
           maxItems: 3
           uniqueItems: true
         includeCompleted:
@@ -28285,7 +28414,8 @@ components:
           properties:
             text:
               type: string
-              description: A normalized plain-text excerpt of a readable matching fragment.
+              description: A plain-text excerpt of a readable matching fragment, in its original letters and with single
+                spaces. Contains the title when a work item is found by its code.
             highlights:
               type: array
               items:
@@ -28303,6 +28433,10 @@ components:
                 additionalProperties: false
               description: Zero-based Unicode code point ranges in text, with an exclusive end.
           additionalProperties: false
+        displayCode:
+          type: string
+          description: Code of a work item, such as STORY-42. Omitted for a work item without a number and for other
+            kinds.
     RecentSearchItemRef:
       type: object
       required:
@@ -42253,6 +42387,7 @@ components:
             - project
             - record
             - typeName
+            - reasons
             properties:
               project:
                 $ref: '#/components/schemas/Project'
@@ -42260,8 +42395,81 @@ components:
                 $ref: '#/components/schemas/WorkItemSnapshot'
               typeName:
                 type: string
+              statusName:
+                type: string
+                description: Name of the status in the workflow that the work item uses.
+              statusCategory:
+                type: string
+                enum:
+                - todo
+                - in_progress
+                - done
+                description: Category of the status in that workflow.
+              statusColor:
+                type: string
+                enum:
+                - gray
+                - red
+                - orange
+                - yellow
+                - green
+                - teal
+                - blue
+                - purple
+                - pink
+                - brown
+                description: Named color of the status in the published workflow. Absent when no color was chosen.
+              dueDate:
+                type: string
+                description: The earliest due date of the reasons. Absent when none has one.
+                format: date
+              reasons:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - kind
+                  properties:
+                    kind:
+                      type: string
+                      enum:
+                      - assignee
+                      - node
+                      description: assignee when the caller is assigned to the work item, node when the caller handles
+                        one of its active workflow nodes.
+                    nodeId:
+                      $ref: '#/components/schemas/Id'
+                      description: Present for a node.
+                    nodeName:
+                      type: string
+                      description: Present for a node.
+                    dueDate:
+                      type: string
+                      description: Planned due date of the node or of the work item. A node without its own date has
+                        the date of the work item. Absent when neither has one.
+                      format: date
+                  additionalProperties: false
+                description: Why the work item waits for the caller.
+                minItems: 1
         nextCursor:
           type: string
+        dueDates:
+          type: array
+          items:
+            type: object
+            required:
+            - count
+            properties:
+              dueDate:
+                type: string
+                description: Absent for the work items without a due date.
+                format: date
+              count:
+                type: integer
+                minimum: 1
+            additionalProperties: false
+          description: Number of work items for each due date on all pages, the earliest date first and items without
+            a date last. Present on the first page when sort is dueDate, unless there are no items.
     ProjectRecordSchema:
       type: object
       required:
@@ -45692,6 +45900,7 @@ components:
       - typeName
       - status
       - followedAt
+      - spaceId
       properties:
         projectId:
           $ref: '#/components/schemas/Id'
@@ -45715,6 +45924,32 @@ components:
         archivedAt:
           type: string
           format: date-time
+        spaceId:
+          $ref: '#/components/schemas/Id'
+        statusName:
+          type: string
+          description: Name of the status in the workflow that the work item uses.
+        statusCategory:
+          type: string
+          enum:
+          - todo
+          - in_progress
+          - done
+          description: Category of the status in that workflow.
+        statusColor:
+          type: string
+          enum:
+          - gray
+          - red
+          - orange
+          - yellow
+          - green
+          - teal
+          - blue
+          - purple
+          - pink
+          - brown
+          description: Named color of the status in the published workflow. Absent when no color was chosen.
       additionalProperties: false
     FollowedRecordPage:
       type: object

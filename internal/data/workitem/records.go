@@ -390,7 +390,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 	if err := validateInactiveRoleAssignments(result.RoleAssignments, inactiveRoles); err != nil {
 		return recordCreation{}, err
 	}
-	flow, err := buildRecordFlow(definition, kind, workflowID, workflow)
+	flow, err := workitemmodel.BuildRecordFlow(definition, kind, workflowID, workflow)
 	if err != nil {
 		return recordCreation{}, err
 	}

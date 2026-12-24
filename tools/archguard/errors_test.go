@@ -68,6 +68,39 @@ func relay(from issue) issue { return issue{Code: from.Code, Message: from.Messa
 func (h handler) serve() error { return h.hooks.WriteError(nil, 400, "invalid_item", "bad item") }`,
 			want: `{"code":"invalid_item","status":[400],"messages":["bad item"]},{"code":"item_skipped","status":[],"messages":["已跳过"]}`,
 		},
+		"result fields": {
+			body: `type row struct{ ErrorCode, ErrorMessage, WarningCode, WarningMessage string }
+type state struct{ ErrorCode string }
+func skip() row { return row{ErrorCode: "parent_failed", ErrorMessage: "父项失败"} }
+func check(rows []row, log *state, known, renamed bool) {
+	log.ErrorCode = "request_aborted"
+	rows[0].ErrorCode = ""
+	rows[0].ErrorMessage = ""
+	if !known {
+		rows[0].ErrorCode = "unknown_column"
+		if renamed {
+			rows[0].ErrorMessage = "找不到名称"
+		} else {
+			rows[0].ErrorMessage = "找不到标识"
+		}
+		return
+	}
+	if renamed {
+		rows[0].WarningCode = "label_mismatch"
+		rows[0].WarningMessage = "名称不一致"
+	}
+	rows[1].ErrorCode = "read_only"
+	rows[1].ErrorMessage = "只读"
+}`,
+			want: `{"code":"label_mismatch","status":[],"messages":["名称不一致"]},{"code":"parent_failed","status":[],"messages":["父项失败"]},{"code":"read_only","status":[],"messages":["只读"]},{"code":"unknown_column","status":[],"messages":["找不到名称","找不到标识"]}`,
+		},
+		"dynamic result": {
+			body: `type row struct{ ErrorCode, ErrorMessage string }
+func set(rows []row, kind string) {
+	rows[0].ErrorCode = "bad_" + kind
+	rows[0].ErrorMessage = "无效"
+}`,
+		},
 		"dynamic": {
 			body: imports + `func fail(scope string) error { return errs.New(400, "invalid_"+scope, "无效") }`,
 		},

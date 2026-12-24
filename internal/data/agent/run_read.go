@@ -102,7 +102,7 @@ func (s *Service) readRuns(ctx context.Context, viewer authz.Subject, projectID,
 			if err != nil {
 				return err
 			}
-			return describeRuns(ctx, tx, viewer, projectID, role == "admin", changeable, runs)
+			return describeRuns(ctx, tx, viewer, projectID, role, changeable, runs)
 		})
 	})
 }
