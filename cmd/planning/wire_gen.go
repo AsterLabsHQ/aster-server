@@ -53,7 +53,8 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		return nil, nil, err
 	}
 	planningHooksBuilder := pipeline.FullPlanningHooks()
-	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder)
+	runGate := pipeline.noAgentRuns()
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, runGate)
 	platformCalendarAuthorization := planning.CalendarAuthorization(service)
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	usecase := planning2.NewUsecase(planningService)

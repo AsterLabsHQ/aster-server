@@ -164,6 +164,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/account/session:renew` | account-session | account-session | — |
 | POST | `/open/v1/agent-runtime/v1/claim` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/heartbeat` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/mcp` | agent-run | agent-run | — |
 | GET | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/activities` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/finish` | agent-runtime | agent-runtime | — |
@@ -199,6 +200,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/holiday-calendars/{region}/{year}` | account-session | account-session | — |
 | GET | `/open/v1/holiday-calendars/{region}/{year}` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/holiday-calendars/{region}/{year}` | account-session | account-session | — |
+| POST | `/open/v1/mcp` | credential-exchange | member-token | — |
 | GET | `/open/v1/me` | installation | member-session, member-token (human or agent), installation-token | none |
 | GET | `/open/v1/me/followed-work-items` | member-only | member-session, member-token (human or agent) | — |
 | GET | `/open/v1/me/notifications` | member-only | member-session, member-token (human or agent) | — |

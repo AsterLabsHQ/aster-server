@@ -15,6 +15,7 @@ import (
 	planning "github.com/AsterLabsHQ/aster-proto/business/planning/v1"
 	project "github.com/AsterLabsHQ/aster-proto/business/project/v1"
 	agent "github.com/AsterLabsHQ/aster-proto/business/support/agent/identity/v1"
+	agenttools "github.com/AsterLabsHQ/aster-proto/business/support/agent/workitem/v1"
 	workitem "github.com/AsterLabsHQ/aster-proto/business/workitem/v1"
 	sharedidentity "github.com/AsterLabsHQ/aster-proto/common/identity/v1"
 	sharedinsights "github.com/AsterLabsHQ/aster-proto/common/insights/v1"
@@ -36,6 +37,7 @@ func register(s *kratos.Server) {
 	identity.RegisterBusinessDirectoryAPIHTTPServer(s, nil)
 	identity.RegisterSessionsAPIHTTPServer(s, nil)
 	agent.RegisterControlAgentsAPIHTTPServer(s, nil)
+	agenttools.RegisterControlAgentToolsAPIHTTPServer(s, nil)
 	oauth.RegisterOAuthApplicationsAPIHTTPServer(s, nil)
 
 	sharedproject.RegisterProjectsAPIHTTPServer(s, nil)
@@ -52,6 +54,7 @@ func register(s *kratos.Server) {
 	sharedworkitem.RegisterRecordsAPIHTTPServer(s, nil)
 	sharedworkitem.RegisterRelationsAPIHTTPServer(s, nil)
 	sharedworkitem.RegisterWorkflowAPIHTTPServer(s, nil)
+	workitem.RegisterAgentToolsAPIHTTPServer(s, nil)
 	workitem.RegisterBusinessBatchAPIHTTPServer(s, nil)
 	workitem.RegisterCollaborationAPIHTTPServer(s, nil)
 	workitem.RegisterBusinessCrossSpaceAPIHTTPServer(s, nil)
