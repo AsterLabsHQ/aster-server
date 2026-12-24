@@ -89,7 +89,11 @@ const insertReviewIssueNotificationsSQL = `WITH headers AS (
 	INSERT INTO member_notifications (tenant_id,id,recipient_member_id,kind,created_at,latest_at)
 	SELECT $1,selected.notification_id,selected.member_id,'review_issue',$5,$5
 	FROM unnest($6::text[],$7::text[]) selected(member_id,notification_id)
-	WHERE NOT EXISTS (SELECT 1 FROM member_review_issue_notifications prior
+	LEFT JOIN member_notification_preferences pref
+		ON (pref.tenant_id,pref.member_id)=($1,selected.member_id)
+	WHERE NOT ('review_issue'=ANY(COALESCE(pref.muted_kinds,'{}'::text[])))
+		AND NOT ($2=ANY(COALESCE(pref.muted_project_ids,'{}'::text[])))
+		AND NOT EXISTS (SELECT 1 FROM member_review_issue_notifications prior
 		WHERE (prior.tenant_id,prior.project_id,prior.event_id,prior.recipient_member_id)=($1,$2,$4,selected.member_id))
 	RETURNING tenant_id,id,recipient_member_id,kind
 )

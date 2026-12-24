@@ -31,7 +31,8 @@ func (s service) authenticateAgent(ctx context.Context, r *http.Request, tenantI
 	auth.credential = credential
 	var err error
 	if credential == authz.CredentialAgentRun {
-		auth.subject, err = s.agents.ResolveRunToken(ctx, tenantID, token)
+		auth.run, err = s.agents.ResolveRunToken(ctx, tenantID, token)
+		auth.subject, auth.runToken = auth.run.Subject, token
 	} else {
 		auth.subject, auth.runtimeEpoch, err = s.agents.ResolveRuntimeToken(ctx, tenantID, token)
 	}

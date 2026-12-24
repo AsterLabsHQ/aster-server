@@ -445,26 +445,6 @@ func requireCompleteProjectTenantAdmin(ctx context.Context, tx *sql.Tx, actor wo
 	return err
 }
 
-func (access recordAccess) requireCompleteRecordLifecycleTopology(ctx context.Context) error {
-	denied := recordLifecycleTopologyAuthorityRequired()
-	if !access.admin || access.actor.IsApplication() {
-		return denied
-	}
-	return requireCompleteProjectTenantAdmin(ctx, access.tx, access.actor, access.writing, denied)
-}
-
-func (access recordAccess) requireRecordLifecycleTopology(ctx context.Context, record workitembiz.Record, action string) error {
-	if action == "restore" || action == recordRecoverAction {
-		var task bool
-		err := access.tx.QueryRowContext(ctx, `SELECT is_task FROM entity_types
-			WHERE (tenant_id,project_id,id)=($1,$2,$3)`, access.actor.TenantID(), access.projectID, record.TypeID).Scan(&task)
-		if err != nil || !task {
-			return err
-		}
-	}
-	return access.requireCompleteRecordLifecycleTopology(ctx)
-}
-
 func (access recordAccess) canReadTaskTemplateSelector(ctx context.Context, parent workitembiz.Record, fieldID string, lock bool) (bool, error) {
 	if access.admin {
 		return true, nil

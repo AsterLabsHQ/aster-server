@@ -45,3 +45,25 @@ type MetricDigestInboxWrite struct {
 	TenantID, ProjectID, RunID string
 	Recipients                 []string
 }
+
+type WorkItemAssignedWrite struct {
+	Event     NotificationEvent
+	RecordID  string
+	MemberIDs []string
+}
+
+// WorkItemNodeAssignedWrite notifies newly effective handlers of active nodes.
+// Exactly one source mode is populated: an activated node (NodeID + Attempt),
+// newly activated nodes from migration (NodeIDs), explicit member additions
+// (NodeID + MemberIDs), or role additions (ChangedRoleIDs + prior role maps).
+type WorkItemNodeAssignedWrite struct {
+	Event                   NotificationEvent
+	RecordID                string
+	NodeID                  string
+	Attempt                 int
+	NodeIDs                 []string
+	MemberIDs               []string
+	ChangedRoleIDs          []string
+	BeforeRolesJSON         []byte
+	BeforeInactiveRolesJSON []byte
+}

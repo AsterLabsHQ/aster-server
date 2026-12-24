@@ -26,6 +26,8 @@ type Writer struct {
 	CancelRuleChannelDeliveries func(context.Context, *sql.Tx, string, string, string) error
 	AppendFollowerNotifications func(context.Context, *sql.Tx, FollowerWrite) error
 	WriteFollowerNotifications  func(context.Context, *sql.Tx, FollowerWrite, []string) error
+	AppendWorkItemAssigned      func(context.Context, *sql.Tx, notificationmodel.WorkItemAssignedWrite) error
+	AppendWorkItemNodeAssigned  func(context.Context, *sql.Tx, notificationmodel.WorkItemNodeAssignedWrite) error
 	NotifyNodeConsentRevoked    func(context.Context, *sql.Tx, string, []string) error
 	NotifyAgentRun              func(context.Context, *sql.Tx, string, string, string, int64, string) error
 	AppendCommentMention        func(context.Context, *sql.Tx, notificationmodel.CommentMentionWrite) error

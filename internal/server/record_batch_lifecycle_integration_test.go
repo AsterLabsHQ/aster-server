@@ -180,7 +180,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	_, err = world.WorkItems.ApplyRecordBatchLifecycle(ctx, workItemActorForAPITest(t, editor), project.ID, archive)
-	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
+	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, editor.MemberID, "viewer")
 	must(t, err)
 	_, err = world.WorkItems.ApplyRecordBatchLifecycle(ctx, workItemActorForAPITest(t, editor), project.ID, archive)
@@ -302,16 +302,16 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 		}
 	}
 	parent := create("parent", "有不可见子任务的父项", "")
-	const topologyRequired = "record_lifecycle_topology_authority_required"
-	assertBlocked(input("archive", parent), map[string]string{parent.ID: topologyRequired})
+	const actionDenied = "record_action_forbidden"
+	assertBlocked(input("archive", parent), map[string]string{parent.ID: actionDenied})
 	hidden := create("hidden", "隐藏的活动子任务", parent.ID)
-	assertBlocked(input("archive", parent, hidden), map[string]string{parent.ID: topologyRequired, hidden.ID: "record_not_found"})
+	assertBlocked(input("archive", parent, hidden), map[string]string{parent.ID: actionDenied, hidden.ID: "record_not_found"})
 	visibleParent := create("parent", "可见但受权限限制的子任务父项", "")
 	restrictedChild := create("restricted-child", "编辑员可查看但不可归档", visibleParent.ID)
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, restrictedChild.ID)
 	must(t, err)
 	assertBlocked(input("archive", visibleParent, restrictedChild), map[string]string{
-		visibleParent.ID: topologyRequired, restrictedChild.ID: "record_action_forbidden",
+		visibleParent.ID: actionDenied, restrictedChild.ID: "record_action_forbidden",
 	})
 	var archiveWrites int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id,event_type)=($1,$2,'work_item.archived')`,
@@ -321,7 +321,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	}
 
 	row := create("restricted-restore", "可归档但不可恢复", "")
-	assertBlocked(input("archive", row), map[string]string{row.ID: topologyRequired})
+	assertBlocked(input("archive", row), map[string]string{row.ID: actionDenied})
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, owner), project.ID, row.ID, lifecycleFixtureRevision(t, world, owner, project.ID, row.ID), true)
 	must(t, err)
 	assertBlocked(input("restore", row), map[string]string{row.ID: "record_action_forbidden"})
@@ -329,7 +329,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	single := create("single-only", "批量规则独立于单条归档", "")
 	assertBlocked(input("archive", single), map[string]string{single.ID: "record_action_forbidden"})
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, editor), project.ID, single.ID, lifecycleFixtureRevision(t, world, editor, project.ID, single.ID), true)
-	requireDomainError(t, err, http.StatusForbidden, topologyRequired)
+	requireDomainError(t, err, http.StatusForbidden, actionDenied)
 
 	groupRow := create("group-restore", "使用当前权限组恢复", "")
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, owner), project.ID, groupRow.ID, lifecycleFixtureRevision(t, world, owner, project.ID, groupRow.ID), true)
@@ -362,7 +362,7 @@ func TestRecordBatchLifecyclePoliciesOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, related.ID)
 	must(t, err)
-	assertBlocked(input("archive", anchor, related), map[string]string{anchor.ID: topologyRequired, related.ID: topologyRequired})
+	assertBlocked(input("archive", anchor, related), map[string]string{anchor.ID: actionDenied, related.ID: actionDenied})
 	audienceBatch := workitembiz.RecordBatchLifecycleInput{Action: "archive", ExpectedConfigRevision: config.Revision}
 	for _, row := range []workitemmodel.Record{anchor, related} {
 		audienceBatch.Items = append(audienceBatch.Items, workitemdata.WorkItemBatchItem{
