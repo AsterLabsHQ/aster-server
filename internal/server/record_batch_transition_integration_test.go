@@ -235,7 +235,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		batchDenied.ID:      {Status: "open", Targets: []workitembiz.RecordTransitionTarget{{Status: target, Allowed: true, HasForm: true, RequiresForm: true}, sealed}},
 		transitionDenied.ID: {Status: "open", Code: "record_action_forbidden"},
 		roleDenied.ID:       {Status: "open", BatchAllowed: true, Targets: []workitembiz.RecordTransitionTarget{{Status: target, HasForm: true, Code: "transition_role_required"}, sealed}},
-		node.ID:             {Status: "queued", Code: "record_uses_node_flow"},
+		node.ID:             {Status: "queued", BatchAllowed: true},
 		unknown:             {Code: "record_not_found"},
 	} {
 		got := reachable[id]
@@ -248,6 +248,9 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 				t.Fatalf("target %d of %s = %+v, want %+v", i, id, got.Targets[i], want.Targets[i])
 			}
 		}
+	}
+	if check := reachable[node.ID].NodeTargets; len(check) != 1 || !check[0].Allowed || check[0].Node.ID != "check" || check[0].Status != "done" {
+		t.Fatalf("node targets = %+v", check)
 	}
 	capabilities := func(actor testworld.Actor, ids ...string) string {
 		t.Helper()

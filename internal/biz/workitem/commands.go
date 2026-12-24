@@ -21,6 +21,8 @@ type (
 	RecordTransitionTargets        = workitemmodel.RecordTransitionTargets
 	RecordTransitionTargetItem     = workitemmodel.RecordTransitionTargetItem
 	RecordTransitionTarget         = workitemmodel.RecordTransitionTarget
+	RecordNodeTarget               = workitemmodel.RecordNodeTarget
+	RecordNodeReference            = workitemmodel.RecordNodeReference
 	RecordBatchLifecycleInput      = workitemmodel.RecordBatchLifecycleInput
 	RecordBatchLifecyclePreview    = workitemmodel.RecordBatchLifecyclePreview
 	RecordBatchLifecycleResult     = workitemmodel.RecordBatchLifecycleResult

@@ -152,9 +152,6 @@ func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recor
 		return err
 	}
 	item.Status = record.Status
-	if record.HasNodeFlow {
-		return conflict("record_uses_node_flow", "节点流程的状态由节点操作更新")
-	}
 	action, err := access.loadRecordActionAccess(ctx, record.ID)
 	if err != nil {
 		return err
@@ -163,8 +160,15 @@ func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recor
 		return err
 	}
 	item.BatchAllowed, err = action.allows(ctx, access, record, action.policy.BatchUpdate, false)
-	if err != nil || record.Workflow == nil {
+	if err != nil {
 		return err
+	}
+	if record.HasNodeFlow {
+		item.NodeTargets, err = s.recordNodeTargets(ctx, access, configRevision, record)
+		return err
+	}
+	if record.Workflow == nil {
+		return nil
 	}
 	for _, edge := range record.Workflow.Transitions {
 		if edge.From != record.Status || edge.To == record.Status ||
@@ -188,15 +192,8 @@ func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recor
 			return err
 		}
 		if target.Code == "transition_required_field" {
-			// The caller can go on only if they may fill in what is missing.
 			target.RequiresForm = true
-			missing := make(map[string]json.RawMessage)
-			for _, field := range form.Fields {
-				if field.Required && !recordFormHasRequiredValue(field, record.Values[field.ID]) {
-					missing[field.ID] = nil
-				}
-			}
-			target.Code, target.Message, err = rejectionReason(access.checkPinnedFieldWrites(ctx, record, form, missing))
+			target.Code, target.Message, err = rejectionReason(access.checkMissingFormFields(ctx, record, form))
 			if err != nil {
 				return err
 			}
@@ -205,6 +202,18 @@ func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recor
 		item.Targets = append(item.Targets, target)
 	}
 	return nil
+}
+
+// checkMissingFormFields tells whether the caller may fill in the required
+// fields that the work item does not hold yet.
+func (access recordAccess) checkMissingFormFields(ctx context.Context, record workitembiz.Record, form *configmodel.RecordTransitionForm) error {
+	missing := make(map[string]json.RawMessage)
+	for _, field := range form.Fields {
+		if field.Required && !recordFormHasRequiredValue(field, record.Values[field.ID]) {
+			missing[field.ID] = nil
+		}
+	}
+	return access.checkPinnedFieldWrites(ctx, record, form, missing)
 }
 
 // rejectionReason splits a domain rejection from an error that ends the request.

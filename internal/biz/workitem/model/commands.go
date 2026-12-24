@@ -202,7 +202,34 @@ type RecordTransitionTargetItem struct {
 	Code         string                   `json:"code,omitempty"`
 	Message      string                   `json:"message,omitempty"`
 	Targets      []RecordTransitionTarget `json:"targets"`
+	NodeTargets  []RecordNodeTarget       `json:"nodeTargets,omitempty"`
 	BatchAllowed bool                     `json:"batchAllowed"`
+}
+
+// RecordNodeReference names a node of the workflow version that a work item uses.
+type RecordNodeReference struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// RecordNodeTarget reports what one action on an active node would do. Waits
+// means that a submission is accepted but takes effect only later; the code
+// then tells what it waits for.
+type RecordNodeTarget struct {
+	Node               RecordNodeReference   `json:"node"`
+	Attempt            int                   `json:"attempt"`
+	Revision           RecordNodeRevision    `json:"revision,omitempty"`
+	Action             string                `json:"action"`
+	ReturnTo           *RecordNodeReference  `json:"returnTo,omitempty"`
+	Allowed            bool                  `json:"allowed"`
+	Waits              bool                  `json:"waits,omitempty"`
+	Status             string                `json:"status,omitempty"`
+	Opens              []RecordNodeReference `json:"opens,omitempty"`
+	HasForm            bool                  `json:"hasForm,omitempty"`
+	RequiresForm       bool                  `json:"requiresForm,omitempty"`
+	RequiresConclusion bool                  `json:"requiresConclusion,omitempty"`
+	Code               string                `json:"code,omitempty"`
+	Message            string                `json:"message,omitempty"`
 }
 
 // RecordTransitionTargets answers where a set of work items can move.

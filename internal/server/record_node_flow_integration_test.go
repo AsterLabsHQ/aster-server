@@ -103,6 +103,42 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 		t.Fatalf("viewer was offered a node action: %+v", viewerIntake)
 	}
 	requireNodeState(t, flow, "ship", "inactive")
+	// nodeTargets describes what the caller can do with the item now.
+	nodeTargets := func(caller testworld.Actor, want ...string) {
+		t.Helper()
+		result, err := world.WorkItems.RecordTransitionTargets(ctx, workItemActorForAPITest(t, caller), project.ID, []string{item.ID})
+		must(t, err)
+		flow, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, caller), project.ID, item.ID)
+		must(t, err)
+		var got []string
+		for _, target := range result.Items[0].NodeTargets {
+			line := target.Action + " " + target.Node.ID
+			if target.ReturnTo != nil {
+				line += " to " + target.ReturnTo.ID
+			}
+			for _, flag := range []struct {
+				name string
+				set  bool
+			}{{"allowed", target.Allowed}, {"waits", target.Waits}, {"requiresForm", target.RequiresForm}, {target.Code, target.Code != ""}, {"-> " + target.Status, target.Status != ""}} {
+				if flag.set {
+					line += " " + flag.name
+				}
+			}
+			for _, node := range target.Opens {
+				line += " " + node.ID
+			}
+			got = append(got, line)
+			node := requireNodeState(t, flow, target.Node.ID, "active")
+			if target.Attempt != node.Attempt || target.Node.Name == "" || target.Revision != "" && target.Revision != node.SubmissionRevision || target.Allowed != target.Revision.Valid() {
+				t.Fatalf("target does not name the current round: %+v, node %+v", target, node)
+			}
+		}
+		if result.Items[0].Code != "" || len(result.Items[0].Targets) != 0 || !slices.Equal(got, want) {
+			t.Fatalf("node targets of %s = %q, want %q (%+v)", caller.MemberID, got, want, result.Items[0])
+		}
+	}
+	nodeTargets(actor, "confirm intake allowed requiresForm -> building build quick")
+	nodeTargets(developer, "confirm intake node_role_required")
 	manualStatus := "released"
 	_, err = updateAPITestRecord(t, world.WorkItems, ctx, actor, project.ID, item.ID, workitemtx.UpdateRecordTxInput{Revision: item.Revision, Status: &manualStatus})
 	requireDomainError(t, err, http.StatusConflict, "record_uses_node_flow")
@@ -146,6 +182,8 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 	}
 	requireNodeState(t, flow, "quick", "skipped")
 	requireNodeState(t, flow, "ship", "inactive")
+	nodeTargets(developer, "confirm build allowed -> building", "confirm verify node_role_required")
+	nodeTargets(qaOne, "confirm build node_role_required", "confirm verify allowed waits node_intent_waiting_for_countersignatures -> building")
 	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "intake", first)
 	requireDomainError(t, err, http.StatusConflict, "node_not_active")
 	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "verify", workitemmodel.RecordNodeActionInput{Revision: mismatchedApplicationNodeRevision, Attempt: verify.Attempt, Action: "confirm"})
@@ -223,6 +261,8 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 	}
 	confirm(developer, "build", nil)
 	requireNodeState(t, flow, "ship", "inactive")
+	nodeTargets(qaOne, "confirm verify node_already_confirmed")
+	nodeTargets(qaTwo, "confirm verify allowed requiresForm -> building ship")
 	_, err = world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, qaTwo), project.ID, item.ID, "verify", workitemmodel.RecordNodeActionInput{Revision: batchNodeActionFixtureRevision(t, world, qaTwo, project.ID, item.ID, "verify"), Attempt: verify.Attempt, Action: "confirm"})
 	requireStatus(t, err, http.StatusBadRequest)
 	confirm(qaTwo, "verify", map[string]json.RawMessage{"evidence": json.RawMessage(`"第二位验证人"`)})
@@ -233,6 +273,7 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 	if !slices.Equal(ownerShip.ReturnTargetNodeIDs, []string{"intake"}) {
 		t.Fatalf("only completed upstream targets should be offered: %+v", ownerShip)
 	}
+	nodeTargets(actor, "confirm ship allowed -> released", "return ship to intake allowed -> draft intake")
 	if flow.NodeFlow.CompletedStatusID != "released" {
 		t.Fatalf("in-flight record adopted a newer node definition: %+v", flow)
 	}
@@ -272,6 +313,7 @@ func TestRecordNodeFlowOnPostgres(t *testing.T) {
 	if flow.State != "completed" || flow.Status != "released" {
 		t.Fatalf("completed node flow did not project its pinned status: %+v", flow)
 	}
+	nodeTargets(actor)
 	stored, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID)
 	must(t, err)
 	if stored.Status != flow.Status || stored.Revision != flow.Revision || string(stored.Values["extended"]) != "false" {

@@ -474,14 +474,8 @@ func (access recordAccess) admitRecordNodeAction(ctx context.Context, recordID, 
 	if err != nil {
 		return nil, err
 	}
-	if !access.admin {
-		profile, err := access.nodeSubmissionProfile(ctx, admitted.record.TypeID)
-		if err != nil {
-			return nil, err
-		}
-		if profile == nodeSubmissionDirectAdministrator {
-			return nil, forbidden("node_intent_profile_requires_project_admin", "此工作项类型需要项目直属管理员提交节点操作")
-		}
+	if err := access.requireNodeSubmissionProfile(ctx, admitted.record.TypeID); err != nil {
+		return nil, err
 	}
 	if input.Action == "return" {
 		if err := admitted.validateReturn(input.TargetNodeID); err != nil {
@@ -755,6 +749,17 @@ func (access recordAccess) nodeIntentItemFence(ctx context.Context, admitted *re
 		return [sha256.Size]byte{}, conflict("node_not_active", "只有进行中的节点可执行此操作")
 	}
 	return sha256.Sum256(facts), err
+}
+
+func (access recordAccess) requireNodeSubmissionProfile(ctx context.Context, typeID string) error {
+	if access.admin {
+		return nil
+	}
+	profile, err := access.nodeSubmissionProfile(ctx, typeID)
+	if err == nil && profile == nodeSubmissionDirectAdministrator {
+		err = forbidden("node_intent_profile_requires_project_admin", "此工作项类型需要项目直属管理员提交节点操作")
+	}
+	return err
 }
 
 func (access recordAccess) nodeSubmissionProfile(ctx context.Context, typeID string) (string, error) {
