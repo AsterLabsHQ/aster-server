@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
@@ -263,6 +264,11 @@ func (hooks Hooks) validateSavedViewJSON(raw []byte, operation savedViewJSONOper
 			}
 			requiresType = true
 			return hooks.ValidateRecordFilter(value)
+		case strings.EqualFold(name, "quickFilters"):
+			if name != "quickFilters" {
+				return errors.New("invalid saved view quickFilters property")
+			}
+			return hooks.validateSavedViewQuickFiltersJSON(value)
 		case strings.EqualFold(name, "formulaSort"):
 			if name != "formulaSort" {
 				return errors.New("invalid saved view formulaSort property")
@@ -293,6 +299,62 @@ func (hooks Hooks) validateSavedViewJSON(raw []byte, operation savedViewJSONOper
 		var selectedType string
 		if json.Unmarshal(typeID, &selectedType) != nil || !hooks.ValidIdentifier(selectedType) {
 			return errors.New("a saved filter, formulaSort, or fixed scope requires a valid typeId")
+		}
+	}
+	return nil
+}
+
+func (hooks Hooks) validateSavedViewQuickFiltersJSON(raw json.RawMessage) error {
+	var items []json.RawMessage
+	if json.Unmarshal(raw, &items) != nil || items == nil || len(items) > viewsmodel.MaxViewQuickFilters {
+		return errors.New("quickFilters must be an array of up to 10 quick filters")
+	}
+	seenIDs := make(map[string]struct{}, len(items))
+	seenNames := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		var hasID, hasName, hasFilter bool
+		err := hooks.ValidateObjectMembers(item, false, func(name string, value json.RawMessage) error {
+			switch name {
+			case "id":
+				var id string
+				if json.Unmarshal(value, &id) != nil || !hooks.ValidIdentifier(id) {
+					return errors.New("quickFilter id must be a valid identifier")
+				}
+				if _, dup := seenIDs[id]; dup {
+					return errors.New("duplicate quickFilter id")
+				}
+				seenIDs[id] = struct{}{}
+				hasID = true
+			case "name":
+				var label string
+				if !utf8.Valid(value) || json.Unmarshal(value, &label) != nil {
+					return errors.New("quickFilter name must be a string")
+				}
+				label = strings.TrimSpace(label)
+				runes := utf8.RuneCountInString(label)
+				if runes < 1 || runes > viewsmodel.MaxViewQuickFilterNameRunes || strings.ContainsRune(label, 0) {
+					return errors.New("quickFilter name must be 1 to 60 characters")
+				}
+				if _, dup := seenNames[label]; dup {
+					return errors.New("duplicate quickFilter name")
+				}
+				seenNames[label] = struct{}{}
+				hasName = true
+			case "filter":
+				if err := hooks.ValidateRecordFilter(value); err != nil {
+					return err
+				}
+				hasFilter = true
+			default:
+				return errors.New("unknown quickFilter property")
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if !hasID || !hasName || !hasFilter {
+			return errors.New("quickFilter requires id, name, and filter")
 		}
 	}
 	return nil

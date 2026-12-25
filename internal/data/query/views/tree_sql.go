@@ -171,11 +171,18 @@ const (
 		FROM nodes n
 	)`
 
-	sqlFilterNodesRollupSuffix = `, d3 AS (
+	sqlFilterNodesRollupSuffix = `, d4 AS (
 		SELECT l.idx, l.parent, l.depth, l.op,
 			CASE l.op
 			WHEN 'all' THEN COALESCE((SELECT bool_and(c.ok) FROM leaf c WHERE c.parent = l.idx), true)
 			WHEN 'any' THEN COALESCE((SELECT bool_or(c.ok) FROM leaf c WHERE c.parent = l.idx), false)
+			ELSE l.ok END AS ok
+		FROM leaf l WHERE l.depth = 4
+	), d3 AS (
+		SELECT l.idx, l.parent, l.depth, l.op,
+			CASE l.op
+			WHEN 'all' THEN COALESCE((SELECT bool_and(c.ok) FROM d4 c WHERE c.parent = l.idx), true)
+			WHEN 'any' THEN COALESCE((SELECT bool_or(c.ok) FROM d4 c WHERE c.parent = l.idx), false)
 			ELSE l.ok END AS ok
 		FROM leaf l WHERE l.depth = 3
 	), d2 AS (

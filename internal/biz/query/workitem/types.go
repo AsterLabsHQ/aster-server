@@ -198,6 +198,7 @@ type RecordQueryInput struct {
 	BusinessLineFilter    *BusinessLineFilter `json:"businessLineFilter,omitempty"`
 	HasNewWorkflowVersion *bool               `json:"hasNewWorkflowVersion,omitempty"`
 	ViewID                string              `json:"viewId,omitempty"`
+	QuickFilterIDs        []string            `json:"quickFilterIds,omitempty"`
 	Filter                *RecordQueryFilter  `json:"filter,omitempty"`
 	FieldIDs              *[]string           `json:"fieldIds,omitempty"`
 	Sort                  string              `json:"sort,omitempty"`

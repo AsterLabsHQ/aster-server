@@ -8,6 +8,7 @@ type (
 	CopyWorkItemInput                   = workitemmodel.CopyWorkItemInput
 	CopyWorkItemResult                  = workitemmodel.CopyWorkItemResult
 	UpdateWorkItemInput                 = workitemmodel.UpdateWorkItemInput
+	UpdateRecordFieldGroupInput         = workitemmodel.UpdateRecordFieldGroupInput
 	RecordRecycleBinEntry               = workitemmodel.RecordRecycleBinEntry
 	RecordRecycleBinPage                = workitemmodel.RecordRecycleBinPage
 	WorkItemBatchResult                 = workitemmodel.WorkItemBatchResult
@@ -70,4 +71,7 @@ const (
 	RecordCapabilityResume     = workitemmodel.RecordCapabilityResume
 	RecordCapabilityFreeze     = workitemmodel.RecordCapabilityFreeze
 	RecordCapabilityUnfreeze   = workitemmodel.RecordCapabilityUnfreeze
+	RecordFieldGroupAppend     = workitemmodel.RecordFieldGroupAppend
+	RecordFieldGroupReplace    = workitemmodel.RecordFieldGroupReplace
+	RecordFieldGroupRemove     = workitemmodel.RecordFieldGroupRemove
 )

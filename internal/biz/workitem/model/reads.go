@@ -360,6 +360,36 @@ type RecordHistoryPage struct {
 	NextCursor string               `json:"nextCursor,omitempty"`
 }
 
+const (
+	MaxRecordHistoryQueryRecords    = 50
+	MaxRecordHistoryQueryMembers    = 20
+	MaxRecordHistoryQueryEventTypes = 50
+	MaxRecordHistoryQueryDays       = 366
+)
+
+// RecordHistoryQueryInput filters and paginates multi-item work-item history in one project.
+type RecordHistoryQueryInput struct {
+	RecordIDs  []string   `json:"recordIds,omitempty"`
+	MemberIDs  []string   `json:"memberIds,omitempty"`
+	EventTypes []string   `json:"eventTypes,omitempty"`
+	From       *time.Time `json:"from,omitempty"`
+	To         *time.Time `json:"to,omitempty"`
+	Limit      int        `json:"limit,omitempty"`
+	Cursor     string     `json:"cursor,omitempty"`
+}
+
+// RecordHistoryQueryEntry is one single-item history entry tagged with its work item ID.
+type RecordHistoryQueryEntry struct {
+	RecordHistoryEntry
+	RecordID string `json:"recordId"`
+}
+
+// RecordHistoryQueryPage is one cursor-paginated page of multi-item history entries.
+type RecordHistoryQueryPage struct {
+	Items      []RecordHistoryQueryEntry `json:"items"`
+	NextCursor string                    `json:"nextCursor,omitempty"`
+}
+
 // ProjectSprintQuery filters and paginates sprint work items within a project.
 type ProjectSprintQuery struct {
 	TypeID string

@@ -23,6 +23,19 @@ type RecordPageQuery struct {
 // four levels it bounds the SQL that evaluates the filter for each row.
 const MaxRecordFilterNodes = 64
 
+// MaxViewQuickFilters and MaxViewQuickFilterNameRunes bound saved view quick filters.
+const (
+	MaxViewQuickFilters         = 10
+	MaxViewQuickFilterNameRunes = 60
+)
+
+// ViewQuickFilter is one named saved filter toggle belonging to a project work-item view.
+type ViewQuickFilter struct {
+	ID     string             `json:"id"`
+	Name   string             `json:"name"`
+	Filter *RecordQueryFilter `json:"filter"`
+}
+
 type RecordQueryFilter struct {
 	All      []RecordQueryFilter `json:"all,omitempty"`
 	Any      []RecordQueryFilter `json:"any,omitempty"`
@@ -216,6 +229,7 @@ type ViewInput struct {
 	AssigneeID         string                       `json:"assigneeId,omitempty"`
 	BusinessLineFilter *BusinessLineFilter          `json:"businessLineFilter,omitempty"`
 	Filter             *RecordQueryFilter           `json:"filter,omitempty"`
+	QuickFilters       []ViewQuickFilter            `json:"quickFilters,omitempty"`
 	FormulaSort        *RecordFormulaSort           `json:"formulaSort,omitempty"`
 	FieldSorts         []RecordFieldSort            `json:"fieldSorts,omitempty"`
 	GroupFieldID       string                       `json:"groupFieldId,omitempty"`

@@ -121,6 +121,15 @@ func rewriteImportedTemplateView(view ProjectTemplateSharedView, id, name string
 	view.Columns = RewriteProjectViewColumns(view.Columns, rewrite)
 	view.Filter = CloneRecordFilter(view.Filter, func(id string) string { return rewrite(projectDefinitionField, id) })
 	rewriteRecordFilterTypes(view.Filter, func(id string) string { return rewrite(projectDefinitionType, id) })
+	if len(view.QuickFilters) != 0 {
+		quickFilters := make([]ViewQuickFilter, len(view.QuickFilters))
+		for i, quickFilter := range view.QuickFilters {
+			quickFilter.Filter = CloneRecordFilter(quickFilter.Filter, func(id string) string { return rewrite(projectDefinitionField, id) })
+			rewriteRecordFilterTypes(quickFilter.Filter, func(id string) string { return rewrite(projectDefinitionType, id) })
+			quickFilters[i] = quickFilter
+		}
+		view.QuickFilters = quickFilters
+	}
 	if view.FormulaSort != nil {
 		sort := *view.FormulaSort
 		sort.FieldID = rewrite(projectDefinitionField, sort.FieldID)

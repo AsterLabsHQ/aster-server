@@ -758,6 +758,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIUnfreezeRecord), workItemHandler.UnfreezeRecord),
 		workItemMemberOrInstallation(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIGetSprintReport), workItemHandler.GetSprintReport, workItemsRead),
 		workItemMemberOrInstallation(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIMoveSprintItems), workItemHandler.MoveSprintItems, workItemsReadWrite),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIUpdateRecordFieldGroup), workItemHandler.UpdateRecordFieldGroup),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIQueryRecordHistory), workItemHandler.QueryRecordHistory),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListRecordHistory), workItemHandler.RecordHistory),
 		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIListRecordComments), workItemHandler.RecordComments),
 		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIListRecordFollowers), workItemHandler.RecordFollowers),

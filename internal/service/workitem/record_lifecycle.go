@@ -1,7 +1,10 @@
 package workitem
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -221,6 +224,119 @@ func (h *Handler) UpdateWorkItem(ctx kratoshttp.Context, actor workitembiz.Actor
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	return ctx.JSON(http.StatusOK, workitembiz.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision})
+}
+
+// UpdateRecordFieldGroup handles POST /open/v1/projects/{projectId}/records/{recordId}:update-field-group.
+func (h *Handler) UpdateRecordFieldGroup(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	input, ok := readJSON[workitembiz.UpdateRecordFieldGroupInput](h, ctx, h.hooks.RecordValueJSONBodyLimit, func(raw []byte) error {
+		return h.validateUpdateRecordFieldGroupJSON(raw)
+	})
+	if !ok {
+		return nil
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	result, err := h.service.UpdateRecordFieldGroup(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, workitembiz.WorkItemSnapshot{Record: result, Revision: result.WorkItemRevision})
+}
+
+func (h *Handler) validateUpdateRecordFieldGroupJSON(raw []byte) error {
+	var fieldID, action string
+	var hasIndex, hasExpected, hasGroup bool
+	err := h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		switch name {
+		case "fieldId":
+			if json.Unmarshal(value, &fieldID) != nil || !h.hooks.ValidIdentifier(fieldID) {
+				return errors.New("fieldId must be a valid identifier")
+			}
+		case "action":
+			if json.Unmarshal(value, &action) != nil {
+				return errors.New("action must be a string")
+			}
+			switch action {
+			case workitembiz.RecordFieldGroupAppend, workitembiz.RecordFieldGroupReplace, workitembiz.RecordFieldGroupRemove:
+			default:
+				return errors.New("action must be append, replace, or remove")
+			}
+		case "index":
+			var idx int
+			if json.Unmarshal(value, &idx) != nil || idx < 0 {
+				return errors.New("index must be a non-negative integer")
+			}
+			hasIndex = true
+		case "expected":
+			if err := validateCompoundGroupObjectJSON(value); err != nil {
+				return err
+			}
+			hasExpected = true
+		case "group":
+			if err := validateCompoundGroupObjectJSON(value); err != nil {
+				return err
+			}
+			hasGroup = true
+		default:
+			return errors.New("unknown update field group property")
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if fieldID == "" || action == "" {
+		return errors.New("fieldId and action are required")
+	}
+	switch action {
+	case workitembiz.RecordFieldGroupAppend:
+		if hasIndex || hasExpected || !hasGroup {
+			return errors.New("append requires group and forbids index and expected")
+		}
+	case workitembiz.RecordFieldGroupReplace:
+		if !hasIndex || !hasExpected || !hasGroup {
+			return errors.New("replace requires index, expected, and group")
+		}
+	case workitembiz.RecordFieldGroupRemove:
+		if !hasIndex || !hasExpected || hasGroup {
+			return errors.New("remove requires index and expected and forbids group")
+		}
+	}
+	return nil
+}
+
+func validateCompoundGroupObjectJSON(raw json.RawMessage) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return errors.New("expected a JSON object")
+	}
+	seen := make(map[string]struct{})
+	for decoder.More() {
+		key, err := decoder.Token()
+		name, ok := key.(string)
+		if err != nil || !ok {
+			return errors.New("expected an object field")
+		}
+		if _, dup := seen[name]; dup {
+			return errors.New("duplicate object field")
+		}
+		seen[name] = struct{}{}
+		var cell json.RawMessage
+		if err := decoder.Decode(&cell); err != nil {
+			return err
+		}
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return errors.New("expected a JSON object")
+	}
+	var extra any
+	if !errors.Is(decoder.Decode(&extra), io.EOF) {
+		return errors.New("unexpected trailing JSON")
+	}
+	return nil
 }
 
 // ArchiveRecord handles POST /open/v1/projects/{projectId}/records/{recordId}:archive.

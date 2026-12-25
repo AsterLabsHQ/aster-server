@@ -103,3 +103,139 @@ func TestSavedViewFieldSorts(t *testing.T) {
 		t.Errorf("template import rewrote %+v to %+v", source.FieldSorts, imported.FieldSorts)
 	}
 }
+
+func TestSavedViewQuickFilters(t *testing.T) {
+	fields := []Field{
+		{ID: "priority", Kind: "select", Options: []Option{{ID: "high"}, {ID: "low"}}},
+		{ID: "score", Kind: "number"},
+		{ID: "secret", Kind: "text", ReadGroupIDs: []string{"g-secret"}},
+		{ID: "owner", Kind: "member"},
+	}
+	catalog := ViewCatalog{Types: map[string]Type{"issue": {ID: "issue", Fields: fields}}}
+	validQF := ViewQuickFilter{
+		ID: "high", Name: " 高优 ", Filter: &RecordQueryFilter{All: []RecordQueryFilter{
+			{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"high"`)},
+			{FieldID: "score", Operator: "gte", Value: json.RawMessage(`1000.0`)},
+		}},
+	}
+	propQF := ViewQuickFilter{
+		ID: "mine", Name: "我负责的", Filter: &RecordQueryFilter{Property: "assignee", Operator: "eq", IncludeCurrentMember: true},
+	}
+
+	// View without quick filters keeps exact JSON (no quickFilters key).
+	plain := ViewInput{Name: "Plain", Visibility: "shared", Mode: "list", TypeID: "issue", QuickFilters: []ViewQuickFilter{}}
+	if err := NormalizeView(&plain); err != nil {
+		t.Fatalf("normalize plain view: %v", err)
+	}
+	if plain.QuickFilters != nil {
+		t.Fatalf("empty quickFilters should normalize to nil, got %+v", plain.QuickFilters)
+	}
+	plainJSON, err := json.Marshal(plain)
+	if err != nil || string(plainJSON) == "" {
+		t.Fatalf("marshal plain view: %v", err)
+	}
+	if json.Valid(plainJSON) {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(plainJSON, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, present := raw["quickFilters"]; present {
+			t.Fatalf("view without quick filters emitted quickFilters key: %s", plainJSON)
+		}
+	}
+
+	// Valid typed and untyped property quick filters.
+	view := ViewInput{Name: "Quick", Visibility: "shared", Mode: "list", TypeID: "issue",
+		QuickFilters: []ViewQuickFilter{validQF, propQF}, CriteriaAudience: ProjectViewCriteriaReaders}
+	if err := NormalizeView(&view); err != nil {
+		t.Fatalf("normalize quick filter view: %v", err)
+	}
+	if view.QuickFilters[0].Name != "高优" || string(view.QuickFilters[0].Filter.All[1].Value) != `1e3` {
+		t.Fatalf("quick filter was not canonicalized: %+v", view.QuickFilters[0])
+	}
+	if err := catalog.Validate(view); err != nil {
+		t.Fatalf("valid quick filters rejected: %v", err)
+	}
+	if err := catalog.Validate(ViewInput{Name: "All", Visibility: "shared", Mode: "list",
+		QuickFilters: []ViewQuickFilter{propQF}, CriteriaAudience: ProjectViewCriteriaReaders}); err != nil {
+		t.Fatalf("untyped property quick filter rejected: %v", err)
+	}
+
+	// Rejection cases.
+	tooMany := make([]ViewQuickFilter, 11)
+	for i := range tooMany {
+		id := string(rune('a' + i))
+		tooMany[i] = ViewQuickFilter{ID: "qf-" + id, Name: "Filter " + id, Filter: propQF.Filter}
+	}
+	longName := make([]rune, 61)
+	for i := range longName {
+		longName[i] = '字'
+	}
+	for name, tc := range map[string]struct {
+		typeID   string
+		audience string
+		qfs      []ViewQuickFilter
+		want     string
+	}{
+		"too many":             {"issue", ProjectViewCriteriaReaders, tooMany, "invalid_view_quick_filters"},
+		"duplicate id":         {"issue", ProjectViewCriteriaReaders, []ViewQuickFilter{propQF, {ID: propQF.ID, Name: "Other", Filter: propQF.Filter}}, "invalid_view_quick_filters"},
+		"duplicate name":       {"issue", ProjectViewCriteriaReaders, []ViewQuickFilter{propQF, {ID: "other", Name: " " + propQF.Name + " ", Filter: propQF.Filter}}, "invalid_view_quick_filters"},
+		"name too long":        {"issue", ProjectViewCriteriaReaders, []ViewQuickFilter{{ID: "long", Name: string(longName), Filter: propQF.Filter}}, "invalid_view_quick_filters"},
+		"nil filter":           {"issue", ProjectViewCriteriaReaders, []ViewQuickFilter{{ID: "empty", Name: "Empty"}}, "invalid_view_quick_filters"},
+		"untyped custom field": {"", ProjectViewCriteriaReaders, []ViewQuickFilter{validQF}, "record_filter_requires_type"},
+		"unknown field":        {"issue", ProjectViewCriteriaReaders, []ViewQuickFilter{{ID: "bad", Name: "Bad", Filter: &RecordQueryFilter{FieldID: "missing", Operator: "is_set"}}}, "invalid_record_filter"},
+		"restricted reader":    {"issue", ProjectViewCriteriaReaders, []ViewQuickFilter{{ID: "sec", Name: "Sec", Filter: &RecordQueryFilter{FieldID: "secret", Operator: "is_set"}}}, "project_view_criteria_audience_conflict"},
+		"restricted admin":     {"issue", ProjectViewCriteriaAdmins, []ViewQuickFilter{{ID: "sec", Name: "Sec", Filter: &RecordQueryFilter{FieldID: "secret", Operator: "is_set"}}}, ""},
+	} {
+		candidate := ViewInput{Name: "Check", Visibility: "shared", Mode: "list", TypeID: tc.typeID,
+			QuickFilters: tc.qfs, CriteriaAudience: tc.audience}
+		if err := catalog.Validate(candidate); (err != nil && tc.want == "") || formulaTestErrCode(err) != tc.want {
+			t.Errorf("%s: got %v, want %q", name, err, tc.want)
+		}
+	}
+
+	// Resolve and combine.
+	if _, err := ResolveViewQuickFilters(view.QuickFilters, []string{"unknown"}); formulaTestErrCode(err) != "view_quick_filter_not_found" {
+		t.Fatalf("unknown quick filter id returned %v", err)
+	}
+	resolved, err := ResolveViewQuickFilters(view.QuickFilters, []string{"high", "mine"})
+	if err != nil || len(resolved) != 2 {
+		t.Fatalf("resolve quick filters: %v, %+v", err, resolved)
+	}
+	combined := CombineRecordQueryFilters(append([]*RecordQueryFilter{{FieldID: "priority", Operator: "is_set"}}, resolved...)...)
+	if combined == nil || len(combined.All) != 4 {
+		t.Fatalf("combined filter did not flatten All: %+v", combined)
+	}
+
+	// Template portability rejects concrete member values in quick filters.
+	memberQF := ViewQuickFilter{ID: "m", Name: "Member", Filter: &RecordQueryFilter{FieldID: "owner", Operator: "eq", Value: json.RawMessage(`"zhou"`)}}
+	if err := validateTemplateViewPortability(ViewInput{TypeID: "issue", QuickFilters: []ViewQuickFilter{memberQF}}, catalog); formulaTestErrCode(err) != "invalid_template_shared_view" {
+		t.Fatalf("template portability accepted member value in quick filter: %v", err)
+	}
+	if err := validateTemplateViewPortability(ViewInput{TypeID: "issue", QuickFilters: []ViewQuickFilter{propQF}}, catalog); err != nil {
+		t.Fatalf("template portability rejected current member quick filter: %v", err)
+	}
+
+	// Template import rewrites field and type IDs in quick filters without mutating source.
+	src := ProjectTemplateSharedView{ViewInput: ViewInput{
+		TypeID: "issue",
+		QuickFilters: []ViewQuickFilter{
+			{ID: "qf1", Name: "Filter 1", Filter: &RecordQueryFilter{All: []RecordQueryFilter{
+				{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"high"`)},
+				{Property: "type", Operator: "eq", Value: json.RawMessage(`"issue"`)},
+			}}},
+		},
+	}}
+	rewritten := rewriteImportedTemplateView(src, "copy", "Copy", func(kind, id string) string {
+		if id == "" {
+			return ""
+		}
+		return "new-" + kind + "-" + id
+	})
+	if len(rewritten.QuickFilters) != 1 ||
+		rewritten.QuickFilters[0].Filter.All[0].FieldID != "new-field-priority" ||
+		string(rewritten.QuickFilters[0].Filter.All[1].Value) != `"new-type-issue"` ||
+		src.QuickFilters[0].Filter.All[0].FieldID != "priority" {
+		t.Fatalf("template import quick filter rewrite failed: src=%+v rewritten=%+v", src.QuickFilters, rewritten.QuickFilters)
+	}
+}

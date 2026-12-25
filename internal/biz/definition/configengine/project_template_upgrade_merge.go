@@ -449,7 +449,7 @@ func templateUpgradeListIdentity(key string) []string {
 	switch key {
 	case "nodes", "options", "statuses", "children", "tabs", "groups", "relatedViews", "sources", "columns",
 		"workflowSelectionRules", "roleDefaultRules", "crossSpaceFields", "crossProjectDateRulePresets", "generate", "items",
-		"terminationReasons":
+		"terminationReasons", "quickFilters":
 		return []string{"id"}
 	case "fields", "fieldBindings":
 		return []string{"fieldId"}

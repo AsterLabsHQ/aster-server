@@ -100,6 +100,22 @@ type UpdateWorkItemInput struct {
 	Revision                WorkItemRevision           `json:"revision"`
 }
 
+const (
+	RecordFieldGroupAppend  = "append"
+	RecordFieldGroupReplace = "replace"
+	RecordFieldGroupRemove  = "remove"
+)
+
+// UpdateRecordFieldGroupInput modifies a single group of a compound field
+// using optimistic comparison against the expected group rather than an item revision.
+type UpdateRecordFieldGroupInput struct {
+	FieldID  string          `json:"fieldId"`
+	Action   string          `json:"action"`
+	Index    *int            `json:"index,omitempty"`
+	Expected json.RawMessage `json:"expected,omitempty"`
+	Group    json.RawMessage `json:"group,omitempty"`
+}
+
 // RecordRecycleBinEntry is one soft-deleted work item visible to the caller.
 type RecordRecycleBinEntry struct {
 	ID                string           `json:"id"`

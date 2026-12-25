@@ -1,12 +1,16 @@
 package workitem
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
 // MyWork handles GET /open/v1/my-work.
@@ -198,4 +202,114 @@ func (h *Handler) RecordHistory(ctx kratoshttp.Context, actor workitembiz.Actor)
 		page.Items = []workitembiz.RecordHistoryEntry{}
 	}
 	return ctx.JSON(http.StatusOK, page)
+}
+
+// QueryRecordHistory handles POST /open/v1/projects/{projectId}/records:query-history.
+func (h *Handler) QueryRecordHistory(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	input, ok := readJSON[workitembiz.RecordHistoryQueryInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		return h.validateQueryRecordHistoryJSON(raw)
+	})
+	if !ok {
+		return nil
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	page, err := h.service.QueryRecordHistory(ctx, actor, ctx.Vars().Get("projectId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	if page.Items == nil {
+		page.Items = []workitembiz.RecordHistoryQueryEntry{}
+	}
+	return ctx.JSON(http.StatusOK, page)
+}
+
+func (h *Handler) validateQueryRecordHistoryJSON(raw []byte) error {
+	var fromTime, toTime *time.Time
+	err := h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		switch name {
+		case "recordIds":
+			var ids []string
+			if json.Unmarshal(value, &ids) != nil || len(ids) < 1 || len(ids) > workitemmodel.MaxRecordHistoryQueryRecords {
+				return errors.New("recordIds must contain 1 to 50 valid work item IDs")
+			}
+			seen := make(map[string]struct{}, len(ids))
+			for _, id := range ids {
+				if !workitembiz.ValidWorkItemID(id) {
+					return errors.New("invalid work item ID in recordIds")
+				}
+				if _, dup := seen[id]; dup {
+					return errors.New("duplicate work item ID in recordIds")
+				}
+				seen[id] = struct{}{}
+			}
+		case "memberIds":
+			var ids []string
+			if json.Unmarshal(value, &ids) != nil || len(ids) < 1 || len(ids) > workitemmodel.MaxRecordHistoryQueryMembers {
+				return errors.New("memberIds must contain 1 to 20 valid member IDs")
+			}
+			seen := make(map[string]struct{}, len(ids))
+			for _, id := range ids {
+				if !h.hooks.ValidIdentifier(id) {
+					return errors.New("invalid member ID in memberIds")
+				}
+				if _, dup := seen[id]; dup {
+					return errors.New("duplicate member ID in memberIds")
+				}
+				seen[id] = struct{}{}
+			}
+		case "eventTypes":
+			var types []string
+			if json.Unmarshal(value, &types) != nil || len(types) < 1 || len(types) > workitemmodel.MaxRecordHistoryQueryEventTypes {
+				return errors.New("eventTypes must contain 1 to 50 event types")
+			}
+			seen := make(map[string]struct{}, len(types))
+			for _, eventType := range types {
+				if eventType == "" {
+					return errors.New("invalid eventType")
+				}
+				if _, dup := seen[eventType]; dup {
+					return errors.New("duplicate eventType")
+				}
+				seen[eventType] = struct{}{}
+			}
+		case "from", "to":
+			var text string
+			if json.Unmarshal(value, &text) != nil {
+				return errors.New(name + " must be an RFC 3339 timestamp string")
+			}
+			parsed, parseErr := time.Parse(time.RFC3339Nano, text)
+			if parseErr != nil {
+				return errors.New(name + " must be an RFC 3339 timestamp string")
+			}
+			if name == "from" {
+				fromTime = &parsed
+			} else {
+				toTime = &parsed
+			}
+		case "limit":
+			var limit int
+			if json.Unmarshal(value, &limit) != nil || limit < 1 || limit > 100 {
+				return errors.New("limit must be between 1 and 100")
+			}
+		case "cursor":
+			var cursor string
+			if json.Unmarshal(value, &cursor) != nil || len(cursor) > 512 {
+				return errors.New("invalid cursor")
+			}
+		default:
+			return errors.New("unknown record history query property")
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if fromTime != nil && toTime != nil {
+		if toTime.Before(*fromTime) || toTime.Sub(*fromTime) > workitemmodel.MaxRecordHistoryQueryDays*24*time.Hour {
+			return errors.New("from and to must be ordered and at most 366 days apart")
+		}
+	}
+	return nil
 }

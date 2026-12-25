@@ -74,6 +74,12 @@ type BusinessLineFilter struct {
 // RecordQueryFilter represents a boolean tree of field filter predicates.
 type RecordQueryFilter = viewsmodel.RecordQueryFilter
 
+// ViewQuickFilter is one named saved filter toggle belonging to a project work-item view.
+type ViewQuickFilter = viewsmodel.ViewQuickFilter
+
+// MaxViewQuickFilters bounds saved view quick filters and quickFilterIds selections.
+const MaxViewQuickFilters = viewsmodel.MaxViewQuickFilters
+
 // RecordFormulaSort specifies sorting by a formula field.
 type RecordFormulaSort = viewsmodel.RecordFormulaSort
 
@@ -192,6 +198,7 @@ type ViewInput struct {
 	AssigneeID         string                       `json:"assigneeId,omitempty"`
 	BusinessLineFilter *BusinessLineFilter          `json:"businessLineFilter,omitempty"`
 	Filter             *RecordQueryFilter           `json:"filter,omitempty"`
+	QuickFilters       []ViewQuickFilter            `json:"quickFilters,omitempty"`
 	FormulaSort        *RecordFormulaSort           `json:"formulaSort,omitempty"`
 	FieldSorts         []RecordFieldSort            `json:"fieldSorts,omitempty"`
 	GroupFieldID       string                       `json:"groupFieldId,omitempty"`
@@ -256,7 +263,8 @@ type TreeQuery struct {
 	Offset     *int   `json:"offset,omitempty"`
 	PositionOf string `json:"positionOf,omitempty"`
 	// ToggledIDs are the items whose expansion differs from ExpandDepth.
-	ToggledIDs []string `json:"toggledIds,omitempty"`
+	ToggledIDs     []string `json:"toggledIds,omitempty"`
+	QuickFilterIDs []string `json:"quickFilterIds,omitempty"`
 }
 
 // Windowed reports whether the query addresses rows by their position.

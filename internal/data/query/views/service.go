@@ -878,6 +878,17 @@ func scanAccessibleView(row platformdb.RowScanner) (viewsquery.SavedView, error)
 	if filter, err := configengine.NormalizeRecordQueryFilterForRead(item.Filter); err == nil {
 		item.Filter = filter
 	}
+	if len(item.QuickFilters) == 0 {
+		item.QuickFilters = nil
+	} else {
+		quickFilters := slices.Clone(item.QuickFilters)
+		for i := range quickFilters {
+			if filter, err := configengine.NormalizeRecordQueryFilterForRead(quickFilters[i].Filter); err == nil {
+				quickFilters[i].Filter = filter
+			}
+		}
+		item.QuickFilters = quickFilters
+	}
 	if tree, err := normalizeProjectTreeViewSettings(item.Tree, item.FormulaSort); err == nil {
 		item.Tree = tree
 	}

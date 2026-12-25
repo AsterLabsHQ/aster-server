@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
@@ -288,4 +289,186 @@ func TestCompoundFieldCompatibilityOnPostgres(t *testing.T) {
 	rebound := publish(incompatibleChildren)
 	_, err = adoptFieldTemplate(t, ctx, repo, admin, project.ID, unboundConfig.Revision, rebound)
 	requireDomainError(t, err, http.StatusConflict, "historical_field_incompatible")
+}
+
+func TestUpdateRecordFieldGroupOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	repo := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	outsider := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	space, err := repo.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "复合字段单组更新")
+	must(t, err)
+	draft := configmodel.ProjectDefinition{
+		Fields: []configmodel.ProjectField{
+			{ID: "bids", Key: "bids", Name: "报价明细", Kind: "compound", Children: []configmodel.CompoundFieldChild{
+				{ID: "vendor", Name: "供应方", Kind: "text", Required: true},
+				{ID: "quote", Name: "报价", Kind: "number"},
+			}},
+			{ID: "req_bids", Key: "req_bids", Name: "必填明细", Kind: "compound", Required: true, Children: []configmodel.CompoundFieldChild{
+				{ID: "item", Name: "项目", Kind: "text", Required: true},
+			}},
+			{ID: "summary", Key: "summary", Name: "摘要", Kind: "text"},
+		},
+		Roles: []configmodel.ProjectRoleDefinition{{ID: "lead", Key: "lead", Name: "审核人"}},
+		Types: []configmodel.ProjectWorkItemType{{
+			ID: "purchase", Key: "purchase", Name: "采购", RoleIDs: []string{"lead"},
+			WorkflowIDs: []string{"buy"}, DefaultWorkflowID: "buy",
+			FieldBindings: []configmodel.ProjectFieldBinding{
+				{FieldID: "bids", ReadRoleIDs: []string{"lead"}, WriteRoleIDs: []string{"lead"}},
+				{FieldID: "req_bids"},
+				{FieldID: "summary"},
+			},
+		}},
+		Workflows: []configmodel.ProjectWorkflow{{
+			ID: "buy", Key: "buy", Name: "采购流程", InitialStatusID: "todo",
+			Statuses: []configmodel.WorkflowStatus{{ID: "todo", Name: "待处理", Category: "todo"}},
+		}},
+	}
+	tpl := publishAPITestTemplate(t, repo, admin, space.ID, draft)
+	project, err := createAPITestProjectFromTemplate(t, ctx, repo, admin, configmodel.CreateProjectInput{Name: "单组并发项目", SpaceID: space.ID}, tpl)
+	must(t, err)
+	for _, m := range []testworld.Actor{editor, outsider} {
+		_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, m.MemberID, "editor")
+		must(t, err)
+	}
+
+	item, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "purchase", Title: "采购单",
+		RoleAssignments: map[string][]string{"lead": {admin.MemberID, editor.MemberID}},
+		Values: map[string]json.RawMessage{
+			"bids":     json.RawMessage(`[{"vendor":"A","quote":10},{"vendor":"B","quote":20}]`),
+			"req_bids": json.RawMessage(`[{"item":"R1"}]`),
+		},
+	}, "")
+	must(t, err)
+
+	// Non-compound field -> 400 field_is_not_compound.
+	_, err = repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemmodel.UpdateRecordFieldGroupInput{
+		FieldID: "summary", Action: workitemmodel.RecordFieldGroupAppend, Group: json.RawMessage(`{"vendor":"X"}`),
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "field_is_not_compound")
+
+	// Read-only / unauthorized field -> 403 field_write_forbidden.
+	_, err = repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, outsider), project.ID, item.ID, workitemmodel.UpdateRecordFieldGroupInput{
+		FieldID: "bids", Action: workitemmodel.RecordFieldGroupAppend, Group: json.RawMessage(`{"vendor":"X"}`),
+	})
+	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
+
+	// Two members simultaneously update DIFFERENT groups (0 vs 1): both succeed and preserve each other's change.
+	idx0, idx1 := 0, 1
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errsBoth := make([]error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		_, errsBoth[0] = repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemmodel.UpdateRecordFieldGroupInput{
+			FieldID: "bids", Action: workitemmodel.RecordFieldGroupReplace, Index: &idx0,
+			Expected: json.RawMessage(`{"quote":10.0,"vendor":"A"}`),
+			Group:    json.RawMessage(`{"vendor":"A1","quote":15}`),
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		_, errsBoth[1] = repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemmodel.UpdateRecordFieldGroupInput{
+			FieldID: "bids", Action: workitemmodel.RecordFieldGroupReplace, Index: &idx1,
+			Expected: json.RawMessage(`{"vendor":"B","quote":20}`),
+			Group:    json.RawMessage(`{"vendor":"B1"}`),
+		})
+	}()
+	close(start)
+	wg.Wait()
+	if errsBoth[0] != nil || errsBoth[1] != nil {
+		t.Fatalf("concurrent updates to different groups failed: err0=%v err1=%v", errsBoth[0], errsBoth[1])
+	}
+	afterDiff, err := repo.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID)
+	must(t, err)
+	var rows []map[string]any
+	must(t, json.Unmarshal(afterDiff.Values["bids"], &rows))
+	if len(rows) != 2 || rows[0]["vendor"] != "A1" || rows[1]["vendor"] != "B1" {
+		t.Fatalf("different-group concurrent edits lost a change: %s", afterDiff.Values["bids"])
+	}
+
+	// Two members simultaneously update the SAME group (index 1, with null matching omitted quote): one succeeds, one gets 409 field_group_changed.
+	startSame := make(chan struct{})
+	errsSame := make([]error, 2)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-startSame
+		_, errsSame[0] = repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemmodel.UpdateRecordFieldGroupInput{
+			FieldID: "bids", Action: workitemmodel.RecordFieldGroupReplace, Index: &idx1,
+			Expected: json.RawMessage(`{"vendor":"B1","quote":null}`),
+			Group:    json.RawMessage(`{"vendor":"B-admin"}`),
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		<-startSame
+		_, errsSame[1] = repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemmodel.UpdateRecordFieldGroupInput{
+			FieldID: "bids", Action: workitemmodel.RecordFieldGroupReplace, Index: &idx1,
+			Expected: json.RawMessage(`{"vendor":"B1"}`),
+			Group:    json.RawMessage(`{"vendor":"B-editor"}`),
+		})
+	}()
+	close(startSame)
+	wg.Wait()
+	var succeeded, conflicted int
+	for _, e := range errsSame {
+		if e == nil {
+			succeeded++
+		} else {
+			requireDomainError(t, e, http.StatusConflict, "field_group_changed")
+			conflicted++
+		}
+	}
+	if succeeded != 1 || conflicted != 1 {
+		t.Fatalf("same-group concurrent edits expected 1 success + 1 conflict, got err0=%v err1=%v", errsSame[0], errsSame[1])
+	}
+
+	// Append a third group, then remove groups down to clearing the optional field.
+	appended, err := repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemmodel.UpdateRecordFieldGroupInput{
+		FieldID: "bids", Action: workitemmodel.RecordFieldGroupAppend, Group: json.RawMessage(`{"vendor":"C","quote":30}`),
+	})
+	must(t, err)
+	var appendedRows []json.RawMessage
+	must(t, json.Unmarshal(appended.Values["bids"], &appendedRows))
+	if len(appendedRows) != 3 {
+		t.Fatalf("append expected 3 rows, got %s", appended.Values["bids"])
+	}
+	for len(appendedRows) > 0 {
+		lastIdx := len(appendedRows) - 1
+		updated, err := repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemmodel.UpdateRecordFieldGroupInput{
+			FieldID: "bids", Action: workitemmodel.RecordFieldGroupRemove, Index: &lastIdx, Expected: appendedRows[lastIdx],
+		})
+		must(t, err)
+		if lastIdx == 0 {
+			if updated.Values["bids"] != nil {
+				t.Fatalf("removing last group of optional compound field did not clear field: %s", updated.Values["bids"])
+			}
+			appendedRows = nil
+		} else {
+			must(t, json.Unmarshal(updated.Values["bids"], &appendedRows))
+		}
+	}
+
+	// Removing the last group of a required compound field fails with required_field.
+	_, err = repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemmodel.UpdateRecordFieldGroupInput{
+		FieldID: "req_bids", Action: workitemmodel.RecordFieldGroupRemove, Index: &idx0, Expected: json.RawMessage(`{"item":"R1"}`),
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "required_field")
+
+	// Frozen item refuses update-field-group identically to ordinary update.
+	_, err = repo.WorkItems.FreezeRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemmodel.FreezeRecordInput{
+		Revision: lifecycleFixtureRevision(t, repo, admin, project.ID, item.ID),
+	})
+	must(t, err)
+	_, err = repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemmodel.UpdateRecordFieldGroupInput{
+		FieldID: "bids", Action: workitemmodel.RecordFieldGroupAppend, Group: json.RawMessage(`{"vendor":"Frozen"}`),
+	})
+	requireDomainError(t, err, http.StatusConflict, "record_frozen")
 }

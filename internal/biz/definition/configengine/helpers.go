@@ -170,6 +170,7 @@ type (
 	TerminationReason                  = configmodel.TerminationReason
 	Type                               = configmodel.Type
 	ViewInput                          = viewsmodel.ViewInput
+	ViewQuickFilter                    = viewsmodel.ViewQuickFilter
 	WorkItemActionPolicy               = configmodel.WorkItemActionPolicy
 	WorkItemActionRule                 = configmodel.WorkItemActionRule
 	WorkItemManagerAudience            = configmodel.WorkItemManagerAudience

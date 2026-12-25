@@ -47,6 +47,7 @@ type stubService struct {
 	rollups           workitembiz.RecordRollups
 	archivedPage      workitembiz.ArchivedRecordPage
 	historyPage       workitembiz.RecordHistoryPage
+	historyQueryPage  workitembiz.RecordHistoryQueryPage
 	sprintPage        workitembiz.ProjectSprintPage
 	sprintReport      workitembiz.SprintReport
 	moveSprintResult  workitembiz.MoveSprintItemsResult
@@ -82,8 +83,10 @@ type stubService struct {
 	lastPreviewHash     string
 	lastViewLinkInput   workitembiz.CreateRecordLinkFromViewInput
 	lastRelatedQuery    workitembiz.RecordRelatedViewQuery
-	lastCopyInput       workitembiz.CopyWorkItemInput
-	lastTypeChangeInput workitembiz.RecordTypeChangeInput
+	lastCopyInput         workitembiz.CopyWorkItemInput
+	lastTypeChangeInput   workitembiz.RecordTypeChangeInput
+	lastFieldGroupInput   workitembiz.UpdateRecordFieldGroupInput
+	lastHistoryQueryInput workitembiz.RecordHistoryQueryInput
 }
 
 func (s *stubService) RecordComments(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.RecordPageQuery) (workitembiz.RecordCommentPage, error) {
@@ -264,6 +267,11 @@ func (s *stubService) RecordHistory(_ context.Context, _ workitembiz.Actor, proj
 	return s.historyPage, s.err
 }
 
+func (s *stubService) QueryRecordHistory(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.RecordHistoryQueryInput) (workitembiz.RecordHistoryQueryPage, error) {
+	s.lastProjectID, s.lastHistoryQueryInput = projectID, input
+	return s.historyQueryPage, s.err
+}
+
 func (s *stubService) CreateWorkItem(_ context.Context, _ workitembiz.Actor, projectID string, _ workitembiz.CreateWorkItemInput, key string) (workitembiz.Record, error) {
 	s.lastProjectID, s.lastIdempotency = projectID, key
 	return s.record, s.err
@@ -276,6 +284,11 @@ func (s *stubService) CopyWorkItem(_ context.Context, _ workitembiz.Actor, proje
 
 func (s *stubService) UpdateWorkItem(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.UpdateWorkItemInput) (workitembiz.Record, error) {
 	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return s.record, s.err
+}
+
+func (s *stubService) UpdateRecordFieldGroup(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.UpdateRecordFieldGroupInput) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastFieldGroupInput = projectID, recordID, input
 	return s.record, s.err
 }
 
@@ -1134,4 +1147,108 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 	})
 
 	_ = workitemmodel.MaxRecordCommentBodyBytes
+}
+
+func TestUpdateRecordFieldGroupAndQueryRecordHistoryHandlers(t *testing.T) {
+	subject, err := authz.NewMemberSubject("demo", "zhou")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := workitembiz.Actor{Subject: subject, RequestID: "req-fg-hist"}
+	const recID = "01961409-0ed9-720a-902a-100000000001"
+	rev := workitembiz.WorkItemRevision(strings.Repeat("c", 64))
+
+	stub := &stubService{
+		record: workitembiz.Record{ID: recID, WorkItemRevision: rev},
+		historyQueryPage: workitembiz.RecordHistoryQueryPage{
+			Items: []workitembiz.RecordHistoryQueryEntry{{
+				RecordHistoryEntry: workitembiz.RecordHistoryEntry{ID: "ev-1", Type: "work_item.created", Data: json.RawMessage(`{}`)},
+				RecordID:           recID,
+			}},
+		},
+	}
+	hooks := testHooks()
+	hooks.ValidateObjectMembers = func(raw []byte, _ bool, visit func(string, json.RawMessage) error, _ ...string) error {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return err
+		}
+		for k, v := range obj {
+			if string(v) == "null" {
+				return errors.New("null field: " + k)
+			}
+			if visit != nil {
+				if err := visit(k, v); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	h := NewHandler(stub, hooks)
+	srv := kratoshttp.NewServer()
+	r := srv.Route("/")
+	r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:update-field-group", func(ctx kratoshttp.Context) error {
+		return h.UpdateRecordFieldGroup(ctx, actor)
+	})
+	r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records:query-history", func(ctx kratoshttp.Context) error {
+		return h.QueryRecordHistory(ctx, actor)
+	})
+
+	// Valid append, replace (with null in expected), remove.
+	for _, body := range []string{
+		`{"fieldId":"bids","action":"append","group":{"vendor":"A"}}`,
+		`{"fieldId":"bids","action":"replace","index":0,"expected":{"vendor":"A","note":null},"group":{"vendor":"B"}}`,
+		`{"fieldId":"bids","action":"remove","index":0,"expected":{"vendor":"B"}}`,
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":update-field-group", strings.NewReader(body)))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) {
+			t.Fatalf("valid update-field-group %s got %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+	// Invalid update-field-group payloads.
+	for _, body := range []string{
+		`{"fieldId":"bids","action":"append","index":0,"group":{"vendor":"A"}}`,
+		`{"fieldId":"bids","action":"append","expected":{"vendor":"A"},"group":{"vendor":"A"}}`,
+		`{"fieldId":"bids","action":"replace","expected":{"vendor":"A"},"group":{"vendor":"B"}}`,
+		`{"fieldId":"bids","action":"replace","index":-1,"expected":{"vendor":"A"},"group":{"vendor":"B"}}`,
+		`{"fieldId":"bids","action":"remove","index":0,"expected":{"vendor":"A"},"group":{"vendor":"B"}}`,
+		`{"fieldId":"bids","action":"other","group":{"vendor":"A"}}`,
+		`{"fieldId":"bids","action":"append","group":{"vendor":"A"},"extra":1}`,
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":update-field-group", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid update-field-group %s got %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Valid query-history.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records:query-history",
+		strings.NewReader(`{"recordIds":["`+recID+`"],"memberIds":["zhou"],"eventTypes":["work_item.created"],"from":"2026-01-01T00:00:00Z","to":"2026-06-01T00:00:00Z","limit":20}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"recordId":"`+recID+`"`) || stub.lastHistoryQueryInput.Limit != 20 {
+		t.Fatalf("valid query-history got %d %s input=%+v", rec.Code, rec.Body.String(), stub.lastHistoryQueryInput)
+	}
+	// Invalid query-history payloads.
+	for _, body := range []string{
+		`{"recordIds":[]}`,
+		`{"recordIds":["not-a-uuid"]}`,
+		`{"recordIds":["` + recID + `","` + recID + `"]}`,
+		`{"memberIds":[]}`,
+		`{"eventTypes":[]}`,
+		`{"from":"2026-01-01"}`,
+		`{"from":"2026-06-01T00:00:00Z","to":"2026-01-01T00:00:00Z"}`,
+		`{"from":"2025-01-01T00:00:00Z","to":"2026-06-01T00:00:00Z"}`,
+		`{"limit":0}`,
+		`{"limit":101}`,
+		`{"unknown":1}`,
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records:query-history", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid query-history %s got %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
 }

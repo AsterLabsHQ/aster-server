@@ -3,13 +3,16 @@ package server_test
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
@@ -270,4 +273,218 @@ func assertHistoryChange(t *testing.T, got workitemmodel.RecordHistoryChange, fi
 	if got.Field != field || got.FieldID != fieldID || string(got.Before) != before || string(got.After) != after {
 		t.Fatalf("wrong history change for %s/%s: before %s, after %s", field, fieldID, got.Before, got.After)
 	}
+}
+
+func TestQueryRecordHistoryOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "mh-admin"}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen", RequestID: "mh-editor"}
+	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "mh-viewer"}
+	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "多工作项历史验证")
+	must(t, err)
+	for _, member := range []testworld.Actor{editor, viewer} {
+		_, err = world.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, admin), space.ID, member.MemberID, "member")
+		must(t, err)
+	}
+	secretGroup, err := world.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, admin), admin.RequestID, identitybiz.CreateTenantPermissionGroupInput{
+		Name: "机密读取组", MemberIDs: []string{admin.MemberID},
+	})
+	must(t, err)
+	def := configmodel.ProjectDefinition{
+		Fields: []configmodel.ProjectField{
+			{ID: "public_note", Key: "public_note", Name: "公开备注", Kind: "text"},
+			{ID: "secret_note", Key: "secret_note", Name: "机密备注", Kind: "text"},
+		},
+		Workflows: []configmodel.ProjectWorkflow{{
+			ID: "flow", Key: "flow", Name: "默认流程", InitialStatusID: "open",
+			Statuses: []configmodel.WorkflowStatus{{ID: "open", Name: "待处理", Category: "todo"}},
+		}},
+		Types: []configmodel.ProjectWorkItemType{
+			{
+				ID: "req", Key: "req", Name: "需求", WorkflowIDs: []string{"flow"}, DefaultWorkflowID: "flow",
+				FieldBindings: []configmodel.ProjectFieldBinding{
+					{FieldID: "public_note"},
+					{FieldID: "secret_note", ReadGroupIDs: []string{secretGroup.ID}},
+				},
+			},
+			{ID: "bug", Key: "bug", Name: "缺陷", WorkflowIDs: []string{"flow"}, DefaultWorkflowID: "flow"},
+			{ID: "secret_item", Key: "secret_item", Name: "机密事项", WorkflowIDs: []string{"flow"}, DefaultWorkflowID: "flow", ReadGroupIDs: []string{secretGroup.ID}},
+		},
+		Relations: []configmodel.Relation{
+			{ID: "req_bug", Name: "关联缺陷", ReverseName: "所属需求", SourceTypeID: "req", TargetTypeID: "bug"},
+			{ID: "req_secret", Name: "关联机密", ReverseName: "来源需求", SourceTypeID: "req", TargetTypeID: "secret_item"},
+		},
+	}
+	tpl := publishAPITestTemplate(t, world, admin, space.ID, def)
+	project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{Name: "多工作项动态项目", SpaceID: space.ID}, tpl)
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, viewer.MemberID, "viewer")
+	must(t, err)
+
+	reqA, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "req", Title: "需求 A",
+		Values: map[string]json.RawMessage{"public_note": json.RawMessage(`"pub-1"`), "secret_note": json.RawMessage(`"sec-1"`)},
+	}, "")
+	must(t, err)
+	bugB, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "bug", Title: "缺陷 B",
+	}, "")
+	must(t, err)
+	hiddenC, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "secret_item", Title: "机密 C",
+	}, "")
+	must(t, err)
+
+	// Secret-only update on reqA (hidden from viewer), plus public update by editor, comment, and links.
+	reqA, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, reqA.ID, workitemtx.UpdateRecordTxInput{
+		Revision: reqA.Revision, Values: map[string]json.RawMessage{"secret_note": json.RawMessage(`"sec-2"`)},
+	})
+	must(t, err)
+	reqA, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, editor), project.ID, reqA.ID, workitemtx.UpdateRecordTxInput{
+		Revision: reqA.Revision, Values: map[string]json.RawMessage{"public_note": json.RawMessage(`"pub-2"`)},
+	})
+	must(t, err)
+	_, err = world.WorkItems.CreateRecordComment(ctx, workItemActorForAPITest(t, editor), project.ID, bugB.ID, workitemmodel.CreateRecordCommentInput{Body: "评论 B"}, "")
+	must(t, err)
+	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.Link{SourceID: reqA.ID, TargetID: bugB.ID, RelationID: "req_bug"})
+	must(t, err)
+	_, err = world.WorkItems.CreateLink(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.Link{SourceID: reqA.ID, TargetID: hiddenC.ID, RelationID: "req_secret"})
+	must(t, err)
+
+	collectMergedSingle := func(actor testworld.Actor, recordIDs []string) []workitemmodel.RecordHistoryQueryEntry {
+		t.Helper()
+		var merged []workitemmodel.RecordHistoryQueryEntry
+		for _, id := range recordIDs {
+			var cursor string
+			for {
+				page, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, actor), project.ID, id, workitemmodel.RecordPageQuery{Limit: 100, Cursor: cursor})
+				if err != nil {
+					break
+				}
+				for _, item := range page.Items {
+					merged = append(merged, workitemmodel.RecordHistoryQueryEntry{RecordHistoryEntry: item, RecordID: id})
+				}
+				if page.NextCursor == "" {
+					break
+				}
+				cursor = page.NextCursor
+			}
+		}
+		slices.SortFunc(merged, func(a, b workitemmodel.RecordHistoryQueryEntry) int {
+			if !a.OccurredAt.Equal(b.OccurredAt) {
+				if a.OccurredAt.After(b.OccurredAt) {
+					return -1
+				}
+				return 1
+			}
+			if a.ID != b.ID {
+				return strings.Compare(b.ID, a.ID)
+			}
+			return strings.Compare(b.RecordID, a.RecordID)
+		})
+		return merged
+	}
+	collectMulti := func(actor testworld.Actor, input workitemmodel.RecordHistoryQueryInput) []workitemmodel.RecordHistoryQueryEntry {
+		t.Helper()
+		var all []workitemmodel.RecordHistoryQueryEntry
+		seen := make(map[string]bool)
+		cursor := ""
+		for {
+			q := input
+			q.Cursor = cursor
+			page, err := world.WorkItems.QueryRecordHistory(ctx, workItemActorForAPITest(t, actor), project.ID, q)
+			must(t, err)
+			for _, item := range page.Items {
+				key := item.ID + ":" + item.RecordID
+				if seen[key] {
+					t.Fatalf("duplicate entry across pages: %s", key)
+				}
+				seen[key] = true
+				all = append(all, item)
+			}
+			if page.NextCursor == "" {
+				break
+			}
+			cursor = page.NextCursor
+		}
+		return all
+	}
+	marshalEntries := func(entries []workitemmodel.RecordHistoryQueryEntry) []string {
+		out := make([]string, len(entries))
+		for i, entry := range entries {
+			raw, err := json.Marshal(entry)
+			must(t, err)
+			out[i] = string(raw)
+		}
+		return out
+	}
+
+	unknownID, err := uuid.NewV7()
+	must(t, err)
+	allIDs := []string{reqA.ID, bugB.ID, hiddenC.ID, unknownID.String()}
+
+	// Exact equality with merged single-item histories for both admin and restricted viewer,
+	// including pagination with limit=1 (splits the reqA<->bugB link event across pages!).
+	for _, actor := range []testworld.Actor{admin, viewer} {
+		want := marshalEntries(collectMergedSingle(actor, []string{reqA.ID, bugB.ID, hiddenC.ID}))
+		gotScoped := marshalEntries(collectMulti(actor, workitemmodel.RecordHistoryQueryInput{RecordIDs: allIDs, Limit: 1}))
+		if !reflect.DeepEqual(gotScoped, want) {
+			t.Fatalf("%s scoped multi-history mismatch:\ngot:  %v\nwant: %v", actor.MemberID, gotScoped, want)
+		}
+		gotProject := marshalEntries(collectMulti(actor, workitemmodel.RecordHistoryQueryInput{Limit: 2}))
+		if !reflect.DeepEqual(gotProject, want) {
+			t.Fatalf("%s project-wide multi-history mismatch:\ngot:  %v\nwant: %v", actor.MemberID, gotProject, want)
+		}
+	}
+
+	// Hidden/unknown recordIds only -> empty result, no error hint.
+	onlyHidden, err := world.WorkItems.QueryRecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemmodel.RecordHistoryQueryInput{
+		RecordIDs: []string{hiddenC.ID, unknownID.String()},
+	})
+	must(t, err)
+	if len(onlyHidden.Items) != 0 || onlyHidden.NextCursor != "" {
+		t.Fatalf("hidden-only recordIds returned unexpected entries: %+v", onlyHidden)
+	}
+
+	// Filter by memberIds and eventTypes.
+	byMember := collectMulti(viewer, workitemmodel.RecordHistoryQueryInput{
+		MemberIDs:  []string{editor.MemberID},
+		EventTypes: []string{"work_item.updated", "work_item.comment_created"},
+		Limit:      10,
+	})
+	if len(byMember) != 2 {
+		t.Fatalf("member+eventType filter expected 2 entries, got %+v", byMember)
+	}
+	for _, item := range byMember {
+		if item.Actor.ID != editor.MemberID || (item.Type != "work_item.updated" && item.Type != "work_item.comment_created") {
+			t.Fatalf("entry escaped member/eventType filter: %+v", item)
+		}
+	}
+
+	// Filter by from / to time window.
+	futureFrom := time.Now().UTC().Add(time.Hour)
+	futureTo := futureFrom.Add(time.Hour)
+	emptyWindow, err := world.WorkItems.QueryRecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemmodel.RecordHistoryQueryInput{
+		From: &futureFrom, To: &futureTo,
+	})
+	must(t, err)
+	if len(emptyWindow.Items) != 0 {
+		t.Fatalf("future time window returned %+v", emptyWindow.Items)
+	}
+
+	// Invalid eventTypes and >366 day window rejected.
+	_, err = world.WorkItems.QueryRecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemmodel.RecordHistoryQueryInput{
+		EventTypes: []string{"work_item.followed"},
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_history_query")
+	tooWideFrom := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	tooWideTo := tooWideFrom.Add(367 * 24 * time.Hour)
+	_, err = world.WorkItems.QueryRecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemmodel.RecordHistoryQueryInput{
+		From: &tooWideFrom, To: &tooWideTo,
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_history_query")
 }

@@ -300,3 +300,34 @@ func TestWriteHandlerRoutesValidationAndEnsureService(t *testing.T) {
 		t.Fatalf("ValidateTemplateSavedViewJSON rejected valid template view: %v", err)
 	}
 }
+
+func TestValidateSavedViewQuickFiltersJSON(t *testing.T) {
+	hooks := testWriteHooks()
+	valid := `{"name":"List","mode":"list","visibility":"shared","typeId":"bug","quickFilters":[{"id":"qf1","name":"High","filter":{"fieldId":"priority","operator":"eq","value":"high"}}]}`
+	if err := hooks.validateSavedViewJSON([]byte(valid), savedViewCreate); err != nil {
+		t.Fatalf("valid quickFilters rejected: %v", err)
+	}
+	empty := `{"name":"List","mode":"list","visibility":"shared","quickFilters":[]}`
+	if err := hooks.validateSavedViewJSON([]byte(empty), savedViewCreate); err != nil {
+		t.Fatalf("empty quickFilters rejected: %v", err)
+	}
+	var eleven []string
+	for i := 0; i < 11; i++ {
+		id := string(rune('a' + i))
+		eleven = append(eleven, `{"id":"qf-`+id+`","name":"Name `+id+`","filter":{"property":"status","operator":"is_set"}}`)
+	}
+	for _, raw := range []string{
+		`{"name":"List","mode":"list","visibility":"shared","quickFilters":null}`,
+		`{"name":"List","mode":"list","visibility":"shared","QuickFilters":[]}`,
+		`{"name":"List","mode":"list","visibility":"shared","quickFilters":[` + strings.Join(eleven, ",") + `]}`,
+		`{"name":"List","mode":"list","visibility":"shared","quickFilters":[{"id":"dup","name":"A","filter":{"property":"status","operator":"is_set"}},{"id":"dup","name":"B","filter":{"property":"status","operator":"is_set"}}]}`,
+		`{"name":"List","mode":"list","visibility":"shared","quickFilters":[{"id":"a","name":"Same","filter":{"property":"status","operator":"is_set"}},{"id":"b","name":" Same ","filter":{"property":"status","operator":"is_set"}}]}`,
+		`{"name":"List","mode":"list","visibility":"shared","quickFilters":[{"id":"a","name":"` + strings.Repeat("a", 61) + `","filter":{"property":"status","operator":"is_set"}}]}`,
+		`{"name":"List","mode":"list","visibility":"shared","quickFilters":[{"id":"a","name":"NoFilter"}]}`,
+		`{"name":"List","mode":"list","visibility":"shared","quickFilters":[{"id":"a","name":"Extra","filter":{"property":"status","operator":"is_set"},"extra":1}]}`,
+	} {
+		if err := hooks.validateSavedViewJSON([]byte(raw), savedViewCreate); err == nil {
+			t.Errorf("invalid quickFilters payload accepted: %s", raw)
+		}
+	}
+}

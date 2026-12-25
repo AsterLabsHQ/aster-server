@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
@@ -185,7 +186,11 @@ const (
 ), page AS (
 	SELECT id, occurred_at FROM candidates ORDER BY occurred_at DESC, id DESC LIMIT $6
 )
-SELECT event.id, event.event_type, event.occurred_at, COALESCE(event.actor_member_id, event.actor_installation_id,
+SELECT ` + recordHistorySelectColumnsSQL + `
+FROM page JOIN audit_events event ON event.id = page.id` + recordHistoryActorJoinsSQL + `
+ORDER BY page.occurred_at DESC, page.id DESC`
+
+	recordHistorySelectColumnsSQL = `event.id, event.event_type, event.occurred_at, COALESCE(event.actor_member_id, event.actor_installation_id,
 	CASE WHEN event.actor_cross_space_sync_job_id IS NOT NULL THEN 'cross-space-sync'
 		WHEN event.request_id = '` + deliverableAutomaticNodeActorID + `' THEN '` + deliverableAutomaticNodeActorID + `' ELSE '' END),
 	COALESCE(member.name, actor.nickname, actor.name, app.name, ''), CASE
@@ -201,12 +206,108 @@ SELECT event.id, event.event_type, event.occurred_at, COALESCE(event.actor_membe
 	CASE WHEN event.resource_type = 'record_comment' THEN jsonb_build_object(
 		'recordId', event.details->'recordId', 'commentId', event.resource_id, 'commentRevision', event.resource_revision)
 		WHEN jsonb_typeof(event.details) = 'object' THEN event.details ELSE '{}'::jsonb END,
-	event.private_changes
-FROM page JOIN audit_events event ON event.id = page.id
+	event.private_changes`
+
+	recordHistoryActorJoinsSQL = `
 LEFT JOIN tenant_members member ON (member.tenant_id, member.id) = (event.tenant_id, event.actor_member_id)
 LEFT JOIN users actor ON actor.id = member.user_id
-LEFT JOIN applications app ON app.id = event.actor_application_id
+LEFT JOIN applications app ON app.id = event.actor_application_id`
+
+	maxRecordHistoryScanRows = 500
+
+	recordHistoryMultiCursorAndFilterSQL = `
+	   AND (occurred_at, id) <= (COALESCE($4::timestamptz, 'infinity'::timestamptz), $5::text)
+	   AND ($6::boolean OR (occurred_at, id) < (COALESCE($4::timestamptz, 'infinity'::timestamptz), $5::text))
+	   AND ($7::timestamptz IS NULL OR occurred_at >= $7::timestamptz)
+	   AND ($8::timestamptz IS NULL OR occurred_at <= $8::timestamptz)
+	   AND (COALESCE(cardinality($9::text[]), 0) = 0 OR actor_member_id = ANY($9::text[]))
+	   AND (COALESCE(cardinality($10::text[]), 0) = 0 OR event_type = ANY($10::text[]))`
+
+	recordHistoryMultiByRecordsSQL = `WITH candidates AS (
+	(SELECT id, occurred_at FROM audit_events
+	 WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'work_item' AND resource_id = ANY($3::text[])
+	   AND event_type NOT IN ('` + eventmodel.RecordFollowedEvent + `', '` + eventmodel.RecordUnfollowedEvent + `', '` + crossProjectPlanDateRuleUpdatedEvent + `')` +
+		recordHistoryMultiCursorAndFilterSQL + `
+	 ORDER BY occurred_at DESC, id DESC LIMIT $11)
+	UNION ALL
+	(SELECT id, occurred_at FROM audit_events
+	 WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'record_comment' AND details->>'recordId' = ANY($3::text[])
+	   AND event_type IN ('work_item.comment_created', 'work_item.comment_updated', 'work_item.comment_deleted')` +
+		recordHistoryMultiCursorAndFilterSQL + `
+	 ORDER BY occurred_at DESC, id DESC LIMIT $11)
+	UNION ALL
+	(SELECT id, occurred_at FROM audit_events
+	 WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'record_link'
+	   AND event_type IN ('work_item.linked', 'work_item.unlinked') AND details->>'sourceId' = ANY($3::text[])` +
+		recordHistoryMultiCursorAndFilterSQL + `
+	 ORDER BY occurred_at DESC, id DESC LIMIT $11)
+	UNION ALL
+	(SELECT id, occurred_at FROM audit_events
+	 WHERE tenant_id = $1 AND project_id = $2 AND resource_type = 'record_link'
+	   AND event_type IN ('work_item.linked', 'work_item.unlinked') AND details->>'targetId' = ANY($3::text[])
+	   AND NOT (COALESCE(details->>'sourceId', '') = ANY($3::text[]))` +
+		recordHistoryMultiCursorAndFilterSQL + `
+	 ORDER BY occurred_at DESC, id DESC LIMIT $11)
+), page AS (
+	SELECT id, occurred_at FROM candidates ORDER BY occurred_at DESC, id DESC LIMIT $11
+)
+SELECT ` + recordHistorySelectColumnsSQL + `,
+	event.resource_type, event.resource_id,
+	COALESCE(event.details->>'recordId', ''),
+	COALESCE(event.details->>'sourceId', ''),
+	COALESCE(event.details->>'targetId', '')
+FROM page JOIN audit_events event ON event.id = page.id` + recordHistoryActorJoinsSQL + `
 ORDER BY page.occurred_at DESC, page.id DESC`
+
+	recordHistoryMultiByProjectSQL = `WITH page AS (
+	SELECT id, occurred_at FROM audit_events
+	WHERE tenant_id = $1 AND project_id = $2
+	  AND resource_type IN ('work_item', 'record_comment', 'record_link')
+	  AND (
+		(resource_type = 'work_item' AND event_type NOT IN ('` + eventmodel.RecordFollowedEvent + `', '` + eventmodel.RecordUnfollowedEvent + `', '` + crossProjectPlanDateRuleUpdatedEvent + `'))
+		OR (resource_type = 'record_comment' AND event_type IN ('work_item.comment_created', 'work_item.comment_updated', 'work_item.comment_deleted'))
+		OR (resource_type = 'record_link' AND event_type IN ('work_item.linked', 'work_item.unlinked'))
+	  )
+	  AND (occurred_at, id) <= (COALESCE($3::timestamptz, 'infinity'::timestamptz), $4::text)
+	  AND ($5::boolean OR (occurred_at, id) < (COALESCE($3::timestamptz, 'infinity'::timestamptz), $4::text))
+	  AND ($6::timestamptz IS NULL OR occurred_at >= $6::timestamptz)
+	  AND ($7::timestamptz IS NULL OR occurred_at <= $7::timestamptz)
+	  AND (COALESCE(cardinality($8::text[]), 0) = 0 OR actor_member_id = ANY($8::text[]))
+	  AND (COALESCE(cardinality($9::text[]), 0) = 0 OR event_type = ANY($9::text[]))
+	ORDER BY occurred_at DESC, id DESC LIMIT $10
+)
+SELECT ` + recordHistorySelectColumnsSQL + `,
+	event.resource_type, event.resource_id,
+	COALESCE(event.details->>'recordId', ''),
+	COALESCE(event.details->>'sourceId', ''),
+	COALESCE(event.details->>'targetId', '')
+FROM page JOIN audit_events event ON event.id = page.id` + recordHistoryActorJoinsSQL + `
+ORDER BY page.occurred_at DESC, page.id DESC`
+
+	recordHistoryLinkCheckHead = `SELECT audit_events.id FROM audit_events
+	WHERE audit_events.tenant_id = $1 AND audit_events.project_id = $2 AND audit_events.id = ANY($5::text[])
+	  AND EXISTS (
+		SELECT 1 FROM records source
+		JOIN records target ON (target.tenant_id, target.project_id) = (source.tenant_id, source.project_id)
+		WHERE (source.tenant_id, source.project_id) = (audit_events.tenant_id, audit_events.project_id)
+		  AND source.id = ` + recordHistorySourceIDSQL + `
+		  AND target.id = ` + recordHistoryTargetIDSQL + `
+		  AND `
+
+	recordHistoryLinkCheckMid = `
+		  AND ($4::boolean OR EXISTS (
+			SELECT 1 FROM relation_defs definition
+			WHERE (definition.tenant_id, definition.project_id, definition.id) =
+				(source.tenant_id, source.project_id, audit_events.details->>'relationId')
+			  AND definition.source_type_id = source.type_id AND definition.target_type_id = target.type_id
+			  AND (definition.target_field_id IS NULL OR false::boolean OR EXISTS (
+				SELECT 1 FROM field_defs selector WHERE (selector.tenant_id, selector.project_id, selector.type_id, selector.id) =
+					(target.tenant_id, target.project_id, target.type_id, definition.target_field_id)
+				  AND `
+
+	recordHistoryLinkCheckTail = `))
+		  ))
+	  )`
 )
 
 func recordWorkflowMigrationOrigin(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (int64, *recordFlowSnapshot, error) {
@@ -793,6 +894,10 @@ func scanRecordHistoryEntry(row scanner) (workitembiz.RecordHistoryEntry, error)
 		&revision, &entry.Data, &changes); err != nil {
 		return workitembiz.RecordHistoryEntry{}, err
 	}
+	return finishRecordHistoryEntry(entry, revision, changes)
+}
+
+func finishRecordHistoryEntry(entry workitembiz.RecordHistoryEntry, revision int64, changes []byte) (workitembiz.RecordHistoryEntry, error) {
 	entry.SetRevision(revision)
 	entry.OccurredAt = entry.OccurredAt.UTC()
 	if entry.Actor.Kind == "system" {
@@ -815,6 +920,455 @@ func scanRecordHistoryEntry(row scanner) (workitembiz.RecordHistoryEntry, error)
 		}
 	}
 	return entry, nil
+}
+
+type scannedMultiHistoryRow struct {
+	entry           workitembiz.RecordHistoryEntry
+	resourceType    string
+	resourceID      string
+	commentRecordID string
+	linkSourceID    string
+	linkTargetID    string
+}
+
+func scanMultiHistoryRow(row scanner) (scannedMultiHistoryRow, error) {
+	var item scannedMultiHistoryRow
+	var revision int64
+	var changes []byte
+	if err := row.Scan(&item.entry.ID, &item.entry.Type, &item.entry.OccurredAt, &item.entry.Actor.ID, &item.entry.Actor.Name,
+		&item.entry.Actor.Kind, &item.entry.Actor.ApplicationID, &item.entry.Actor.InstallationID, &item.entry.Actor.AutomationRunID,
+		&revision, &item.entry.Data, &changes,
+		&item.resourceType, &item.resourceID, &item.commentRecordID, &item.linkSourceID, &item.linkTargetID); err != nil {
+		return scannedMultiHistoryRow{}, err
+	}
+	var err error
+	item.entry, err = finishRecordHistoryEntry(item.entry, revision, changes)
+	return item, err
+}
+
+func isAllowedRecordHistoryEventType(eventType string) bool {
+	if _, ok := recordHistoryFields[eventType]; ok {
+		return true
+	}
+	return eventmodel.IsRecordReviewElementEvent(eventType) || eventType == eventmodel.RecordReviewIssueRaisedEvent
+}
+
+type recordHistoryQueryPosition struct {
+	Scope    string     `json:"scope"`
+	At       *time.Time `json:"at,omitempty"`
+	ID       string     `json:"id,omitempty"`
+	RecordID string     `json:"recordId,omitempty"`
+}
+
+func normalizeRecordHistoryQuery(input *workitembiz.RecordHistoryQueryInput) (int, error) {
+	limit, err := recordPageLimit(input.Limit)
+	if err != nil {
+		return 0, err
+	}
+	if input.RecordIDs != nil {
+		if len(input.RecordIDs) == 0 || len(input.RecordIDs) > workitemmodel.MaxRecordHistoryQueryRecords {
+			return 0, invalid("invalid_record_history_query", "工作项标识列表须包含 1 至 50 个不重复的有效标识")
+		}
+		seen := make(map[string]bool, len(input.RecordIDs))
+		for _, id := range input.RecordIDs {
+			if !workitembiz.ValidWorkItemID(id) || seen[id] {
+				return 0, invalid("invalid_record_history_query", "工作项标识列表须包含 1 至 50 个不重复的有效标识")
+			}
+			seen[id] = true
+		}
+		input.RecordIDs = slices.Sorted(slices.Values(input.RecordIDs))
+	}
+	if input.MemberIDs != nil {
+		if len(input.MemberIDs) == 0 || len(input.MemberIDs) > workitemmodel.MaxRecordHistoryQueryMembers {
+			return 0, invalid("invalid_record_history_query", "成员标识列表须包含 1 至 20 个不重复的有效标识")
+		}
+		seen := make(map[string]bool, len(input.MemberIDs))
+		for _, id := range input.MemberIDs {
+			if !workitembiz.ConfigIdentifier.MatchString(id) || seen[id] {
+				return 0, invalid("invalid_record_history_query", "成员标识列表须包含 1 至 20 个不重复的有效标识")
+			}
+			seen[id] = true
+		}
+		input.MemberIDs = slices.Sorted(slices.Values(input.MemberIDs))
+	}
+	if input.EventTypes != nil {
+		if len(input.EventTypes) == 0 || len(input.EventTypes) > workitemmodel.MaxRecordHistoryQueryEventTypes {
+			return 0, invalid("invalid_record_history_query", "事件类型列表须包含 1 至 50 个不重复的有效类型")
+		}
+		seen := make(map[string]bool, len(input.EventTypes))
+		for _, eventType := range input.EventTypes {
+			if !isAllowedRecordHistoryEventType(eventType) || seen[eventType] {
+				return 0, invalid("invalid_record_history_query", "包含不支持或重复的工作项历史事件类型")
+			}
+			seen[eventType] = true
+		}
+		input.EventTypes = slices.Sorted(slices.Values(input.EventTypes))
+	}
+	if input.From != nil {
+		from := input.From.UTC()
+		input.From = &from
+	}
+	if input.To != nil {
+		to := input.To.UTC()
+		input.To = &to
+	}
+	if input.From != nil && input.To != nil {
+		if input.To.Before(*input.From) || input.To.Sub(*input.From) > workitemmodel.MaxRecordHistoryQueryDays*24*time.Hour {
+			return 0, invalid("invalid_record_history_query", "时间范围无效，起止间隔不能超过 366 天")
+		}
+	}
+	return limit, nil
+}
+
+func recordHistoryQueryScope(actor workitembiz.Actor, projectID string, input workitembiz.RecordHistoryQueryInput) (string, error) {
+	input.Limit, input.Cursor = 0, ""
+	raw, err := json.Marshal(struct {
+		TenantID, ProjectID, MemberID string
+		Query                         workitembiz.RecordHistoryQueryInput
+	}{actor.TenantID(), projectID, actor.MemberID(), input})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(append([]byte("record-history-query:v1\x00"), raw...))
+	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
+}
+
+func decodeRecordHistoryQueryPosition(cursor, scope string) (recordHistoryQueryPosition, error) {
+	if cursor == "" {
+		return recordHistoryQueryPosition{}, nil
+	}
+	invalidCursor := invalid("invalid_cursor", "工作项动态分页标识无效")
+	if len(cursor) > 512 {
+		return recordHistoryQueryPosition{}, invalidCursor
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return recordHistoryQueryPosition{}, invalidCursor
+	}
+	var position recordHistoryQueryPosition
+	if err := json.Unmarshal(raw, &position); err != nil || position.Scope != scope || position.At == nil || position.At.IsZero() ||
+		!workitembiz.ConfigIdentifier.MatchString(position.ID) ||
+		(position.RecordID != "" && !workitembiz.ValidWorkItemID(position.RecordID)) {
+		return recordHistoryQueryPosition{}, invalidCursor
+	}
+	return position, nil
+}
+
+func recordHistoryUpdatedEntryVisible(raw json.RawMessage, readable map[string]bool) bool {
+	if readable == nil {
+		return true
+	}
+	var details map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &details) != nil {
+		return true
+	}
+	if titleChanged, ok := details["titleChanged"]; !ok || string(titleChanged) != "false" {
+		return true
+	}
+	var fieldIDs []string
+	if rawFields, ok := details["fieldIds"]; ok && json.Unmarshal(rawFields, &fieldIDs) == nil {
+		for _, id := range fieldIDs {
+			if readable[id] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// QueryRecordHistory returns one cursor-paginated page of audit history entries
+// across multiple or all readable work items in a project, applying the exact
+// same visibility and redaction rules as RecordHistory with bounded audit work.
+func (s *Service) QueryRecordHistory(
+	ctx context.Context,
+	actor workitembiz.Actor,
+	projectID string,
+	input workitembiz.RecordHistoryQueryInput,
+) (workitembiz.RecordHistoryQueryPage, error) {
+	if actor.IsApplication() {
+		return workitembiz.RecordHistoryQueryPage{}, applicationOperationForbidden()
+	}
+	limit, err := normalizeRecordHistoryQuery(&input)
+	if err != nil {
+		return workitembiz.RecordHistoryQueryPage{}, err
+	}
+	scope, err := recordHistoryQueryScope(actor, projectID, input)
+	if err != nil {
+		return workitembiz.RecordHistoryQueryPage{}, err
+	}
+	position, err := decodeRecordHistoryQueryPosition(input.Cursor, scope)
+	if err != nil {
+		return workitembiz.RecordHistoryQueryPage{}, err
+	}
+	page := workitembiz.RecordHistoryQueryPage{Items: []workitembiz.RecordHistoryQueryEntry{}}
+	err = s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
+		access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item_history.read")
+		if err != nil {
+			return err
+		}
+		visibleRecordsQuery := `SELECT r.id::text FROM records r
+			WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.id = ANY($3::uuid[]) AND ` +
+			authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted)
+		loadVisibleRecords := func(ids []string) (map[string]bool, []string, error) {
+			if len(ids) == 0 {
+				return map[string]bool{}, nil, nil
+			}
+			rows, err := tx.QueryContext(ctx, visibleRecordsQuery, actor.TenantID(), projectID, ids, actor.MemberID(), access.admin)
+			list, err := scanRows(rows, err, func(row scanner) (string, error) {
+				var id string
+				err := row.Scan(&id)
+				return id, err
+			})
+			if err != nil {
+				return nil, nil, err
+			}
+			set := make(map[string]bool, len(list))
+			for _, id := range list {
+				set[id] = true
+			}
+			return set, list, nil
+		}
+
+		var requestedVisible map[string]bool
+		var scanned []scannedMultiHistoryRow
+		inclusive := position.RecordID != ""
+		if input.RecordIDs != nil {
+			var visibleList []string
+			requestedVisible, visibleList, err = loadVisibleRecords(input.RecordIDs)
+			if err != nil || len(visibleList) == 0 {
+				return err
+			}
+			rows, err := tx.QueryContext(ctx, recordHistoryMultiByRecordsSQL,
+				actor.TenantID(), projectID, visibleList, position.At, position.ID, inclusive,
+				input.From, input.To, input.MemberIDs, input.EventTypes, maxRecordHistoryScanRows+1)
+			scanned, err = scanRows(rows, err, scanMultiHistoryRow)
+			if err != nil {
+				return err
+			}
+		} else {
+			rows, err := tx.QueryContext(ctx, recordHistoryMultiByProjectSQL,
+				actor.TenantID(), projectID, position.At, position.ID, inclusive,
+				input.From, input.To, input.MemberIDs, input.EventTypes, maxRecordHistoryScanRows+1)
+			scanned, err = scanRows(rows, err, scanMultiHistoryRow)
+			if err != nil {
+				return err
+			}
+		}
+		hasMoreAuditRows := len(scanned) > maxRecordHistoryScanRows
+		if hasMoreAuditRows {
+			scanned = scanned[:maxRecordHistoryScanRows]
+		}
+		if len(scanned) == 0 {
+			return nil
+		}
+
+		// Batch-verify record visibility for project-wide scans and link endpoint visibility for link rows.
+		visibleRecords := requestedVisible
+		var linkEventIDs []string
+		if visibleRecords == nil {
+			candidateSet := make(map[string]bool)
+			var candidateIDs []string
+			for _, row := range scanned {
+				switch row.resourceType {
+				case "work_item":
+					if workitembiz.ValidWorkItemID(row.resourceID) && !candidateSet[row.resourceID] {
+						candidateSet[row.resourceID] = true
+						candidateIDs = append(candidateIDs, row.resourceID)
+					}
+				case "record_comment":
+					if workitembiz.ValidWorkItemID(row.commentRecordID) && !candidateSet[row.commentRecordID] {
+						candidateSet[row.commentRecordID] = true
+						candidateIDs = append(candidateIDs, row.commentRecordID)
+					}
+				case "record_link":
+					linkEventIDs = append(linkEventIDs, row.entry.ID)
+				}
+			}
+			visibleRecords, _, err = loadVisibleRecords(candidateIDs)
+			if err != nil {
+				return err
+			}
+		} else {
+			for _, row := range scanned {
+				if row.resourceType == "record_link" {
+					linkEventIDs = append(linkEventIDs, row.entry.ID)
+				}
+			}
+		}
+
+		visibleLinks := make(map[string]bool, len(linkEventIDs))
+		if len(linkEventIDs) != 0 {
+			linkQuery := recordHistoryLinkCheckHead +
+				authzsql.RowVisible(authzsql.Table("source"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted) +
+				` AND ` + authzsql.RowVisible(authzsql.Table("target"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted) +
+				recordHistoryLinkCheckMid +
+				authzsql.FieldReadable(authzsql.Table("target"), authzsql.Table("selector"), authzsql.Param(3), authzsql.Ref("false")) +
+				recordHistoryLinkCheckTail
+			rows, err := tx.QueryContext(ctx, linkQuery, actor.TenantID(), projectID, actor.MemberID(), access.admin, linkEventIDs)
+			ids, err := scanRows(rows, err, func(row scanner) (string, error) {
+				var id string
+				err := row.Scan(&id)
+				return id, err
+			})
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				visibleLinks[id] = true
+			}
+		}
+
+		type loadedRecord struct {
+			record   workitembiz.Record
+			readable map[string]bool
+		}
+		records := make(map[string]*loadedRecord)
+		loadRecord := func(recordID string) (*loadedRecord, error) {
+			if cached, ok := records[recordID]; ok {
+				return cached, nil
+			}
+			rec, err := findFullRecordIncludingArchived(ctx, tx, actor.TenantID(), projectID, recordID)
+			if err != nil {
+				return nil, err
+			}
+			readable, err := access.readableAllRecordFieldIDs(ctx, rec)
+			if err != nil {
+				return nil, err
+			}
+			cached := &loadedRecord{record: rec, readable: readable}
+			records[recordID] = cached
+			return cached, nil
+		}
+
+		collected := make([]workitembiz.RecordHistoryQueryEntry, 0, limit+1)
+		hitLimit := false
+		var nextPosition *recordHistoryQueryPosition
+		for _, row := range scanned {
+			var targetRecordIDs []string
+			switch row.resourceType {
+			case "work_item":
+				if visibleRecords[row.resourceID] {
+					targetRecordIDs = []string{row.resourceID}
+				}
+			case "record_comment":
+				if visibleRecords[row.commentRecordID] {
+					targetRecordIDs = []string{row.commentRecordID}
+				}
+			case "record_link":
+				if !visibleLinks[row.entry.ID] {
+					continue
+				}
+				if row.linkSourceID != "" && (requestedVisible == nil || requestedVisible[row.linkSourceID]) {
+					targetRecordIDs = append(targetRecordIDs, row.linkSourceID)
+				}
+				if row.linkTargetID != "" && row.linkTargetID != row.linkSourceID && (requestedVisible == nil || requestedVisible[row.linkTargetID]) {
+					targetRecordIDs = append(targetRecordIDs, row.linkTargetID)
+				}
+				if len(targetRecordIDs) == 2 && targetRecordIDs[0] < targetRecordIDs[1] {
+					targetRecordIDs[0], targetRecordIDs[1] = targetRecordIDs[1], targetRecordIDs[0]
+				}
+			}
+			for _, recID := range targetRecordIDs {
+				if inclusive && row.entry.ID == position.ID && recID >= position.RecordID {
+					continue
+				}
+				if row.resourceType == "work_item" && row.entry.Type == "work_item.updated" && !access.admin {
+					state, err := loadRecord(recID)
+					if err != nil {
+						return err
+					}
+					if !recordHistoryUpdatedEntryVisible(row.entry.Data, state.readable) {
+						continue
+					}
+				}
+				// Clone Changes slice when a link row emits for both endpoints so projections stay independent.
+				entry := row.entry
+				if len(targetRecordIDs) > 1 && len(entry.Changes) != 0 {
+					entry.Changes = slices.Clone(entry.Changes)
+				}
+				collected = append(collected, workitembiz.RecordHistoryQueryEntry{
+					RecordHistoryEntry: entry,
+					RecordID:           recID,
+				})
+				if len(collected) > limit {
+					last := collected[limit-1]
+					next := collected[limit]
+					collected = collected[:limit]
+					at := last.OccurredAt
+					pos := recordHistoryQueryPosition{Scope: scope, At: &at, ID: last.ID}
+					if next.ID == last.ID {
+						pos.RecordID = last.RecordID
+					}
+					nextPosition = &pos
+					hitLimit = true
+					break
+				}
+			}
+			if hitLimit {
+				break
+			}
+		}
+		if !hitLimit && hasMoreAuditRows {
+			lastScanned := scanned[len(scanned)-1]
+			at := lastScanned.entry.OccurredAt
+			nextPosition = &recordHistoryQueryPosition{Scope: scope, At: &at, ID: lastScanned.entry.ID}
+		}
+
+		// Project collected entries per record using the exact same helpers as RecordHistory.
+		indicesByRecord := make(map[string][]int)
+		var recordOrder []string
+		for i, item := range collected {
+			if _, seen := indicesByRecord[item.RecordID]; !seen {
+				recordOrder = append(recordOrder, item.RecordID)
+			}
+			indicesByRecord[item.RecordID] = append(indicesByRecord[item.RecordID], i)
+		}
+		for _, recID := range recordOrder {
+			state, err := loadRecord(recID)
+			if err != nil {
+				return err
+			}
+			indices := indicesByRecord[recID]
+			entries := make([]workitembiz.RecordHistoryEntry, len(indices))
+			for j, idx := range indices {
+				entries[j] = collected[idx].RecordHistoryEntry
+			}
+			var pinnedHiddenFields map[int64]map[string]bool
+			var historyTypes *recordHistoryTypeScope
+			if state.readable != nil {
+				pinnedHiddenFields, err = recordHistoryPinnedHiddenFields(ctx, access, state.record, entries)
+				if err != nil {
+					return err
+				}
+				historyTypes, err = loadRecordHistoryTypeScope(ctx, access, state.record, state.readable)
+				if err != nil {
+					return err
+				}
+			}
+			readableComments, err := recordHistoryReadableComments(ctx, access, state.record.ID, entries)
+			if err != nil {
+				return err
+			}
+			for j, idx := range indices {
+				if err := projectRecordHistoryEntry(ctx, access, state.record, state.readable, historyTypes,
+					pinnedHiddenFields[entries[j].Revision()], readableComments, &entries[j]); err != nil {
+					return err
+				}
+				collected[idx].RecordHistoryEntry = entries[j]
+			}
+		}
+
+		page.Items = collected
+		if nextPosition != nil {
+			encoded, err := json.Marshal(*nextPosition)
+			if err != nil {
+				return err
+			}
+			page.NextCursor = base64.RawURLEncoding.EncodeToString(encoded)
+		}
+		return nil
+	})
+	return page, err
 }
 
 func projectRecordReviewElementHistory(ctx context.Context, access recordAccess, source workitembiz.Record, entry *workitembiz.RecordHistoryEntry) error {

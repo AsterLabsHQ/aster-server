@@ -21,16 +21,6 @@ func invalidRecordFilter(message string) error {
 	return errs.Invalid("invalid_record_filter", message)
 }
 
-func combinedRecordQueryFilter(saved, requested *workitemquery.RecordQueryFilter) *workitemquery.RecordQueryFilter {
-	if saved == nil {
-		return requested
-	}
-	if requested == nil {
-		return saved
-	}
-	return &workitemquery.RecordQueryFilter{All: []workitemquery.RecordQueryFilter{*saved, *requested}}
-}
-
 func loadRecordFilterFields(ctx context.Context, access readAccess, typeIDs []string, fieldIDs []string) (map[string]configengine.RecordFilterField, error) {
 	fields := make(map[string]configengine.RecordFilterField, len(fieldIDs))
 	configengine.AllowRecordFilterProperties(fields, "")

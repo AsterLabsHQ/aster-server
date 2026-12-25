@@ -389,3 +389,22 @@ func TestSelectRecordsRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateQuickFilterIDsJSON(t *testing.T) {
+	for raw, valid := range map[string]bool{
+		`{"viewId":"v1","quickFilterIds":["qf1","qf2"]}`:                                                         true,
+		`{"viewId":"v1","quickFilterIds":[]}`:                                                                    true,
+		`{"viewId":"v1","quickFilterIds":null}`:                                                                  false,
+		`{"viewId":"v1","quickFilterIds":["qf1","qf1"]}`:                                                         false,
+		`{"viewId":"v1","quickFilterIds":["bad id"]}`:                                                            false,
+		`{"viewId":"v1","quickFilterIds":["a","b","c","d","e","f","g","h","i","j","k"]}`:                         false,
+	} {
+		if err := workitemqueryapi.ValidateRecordQueryJSON([]byte(raw)); (err == nil) != valid {
+			t.Errorf("ValidateRecordQueryJSON(%s) = %v, want valid=%v", raw, err, valid)
+		}
+		exportRaw := `{"format":"csv","columns":["__title"],"query":` + raw + `}`
+		if err := workitemqueryapi.ValidateRecordExportJSON([]byte(exportRaw)); (err == nil) != valid {
+			t.Errorf("ValidateRecordExportJSON(%s) = %v, want valid=%v", exportRaw, err, valid)
+		}
+	}
+}

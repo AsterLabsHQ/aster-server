@@ -189,6 +189,21 @@ func validateScheduleQueryJSON(raw []byte) error {
 				strings.ContainsRune(search, 0) || utf8.RuneCountInString(strings.TrimSpace(search)) > 200 {
 				return errors.New("invalid tree search")
 			}
+		case "quickFilterIds":
+			var ids []string
+			if json.Unmarshal(value, &ids) != nil || ids == nil || len(ids) > viewsquery.MaxViewQuickFilters {
+				return errors.New("quickFilterIds must be an array of up to 10 unique identifiers")
+			}
+			seen := make(map[string]struct{}, len(ids))
+			for _, id := range ids {
+				if !identifierPattern.MatchString(id) {
+					return errors.New("invalid quickFilterId")
+				}
+				if _, dup := seen[id]; dup {
+					return errors.New("duplicate quickFilterId")
+				}
+				seen[id] = struct{}{}
+			}
 		default:
 			return errors.New("unknown tree query property")
 		}

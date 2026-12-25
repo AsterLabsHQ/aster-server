@@ -200,6 +200,7 @@ type treePlan struct {
 	access            readAccess
 	viewID, anchorID  string
 	search            string
+	quickFilterIDs    []string
 	hideEmpty         bool
 	repeatedRoot      bool
 	layers            []treeLayer
@@ -251,7 +252,8 @@ func normalizeTreeQuery(input *viewsquery.TreeQuery, depth int) error {
 		(!platformid.IsValidUUIDv7(input.ParentID) || input.ParentLevel < 1 || input.ParentLevel >= depth) {
 		return errs.Invalid("invalid_tree_parent", "请选择当前树中可展开的父项及其层级")
 	}
-	return nil
+	input.QuickFilterIDs, err = configengine.NormalizeQuickFilterIDs(input.QuickFilterIDs)
+	return err
 }
 
 func queryRecordTree(ctx context.Context, access readAccess, tree hierarchyTree, view viewsquery.SavedView,
@@ -266,9 +268,25 @@ func queryRecordTreeWithScope(ctx context.Context, access readAccess, tree hiera
 	if view.Tree == nil {
 		return viewsquery.TreePage{}, errs.Invalid("invalid_tree_view", "请选择树形视图")
 	}
+	var err error
+	input.QuickFilterIDs, err = configengine.NormalizeQuickFilterIDs(input.QuickFilterIDs)
+	if err != nil {
+		return viewsquery.TreePage{}, err
+	}
+	quickFilters, err := configengine.ResolveViewQuickFilters(view.QuickFilters, input.QuickFilterIDs)
+	if err != nil {
+		return viewsquery.TreePage{}, err
+	}
+	if len(quickFilters) != 0 {
+		filters := make([]*viewsquery.RecordQueryFilter, 0, len(quickFilters)+1)
+		filters = append(filters, view.Filter)
+		filters = append(filters, quickFilters...)
+		view.Filter = configengine.CombineRecordQueryFilters(filters...)
+	}
 	plan := newTreePlan(access, tree, view, configRevision, viewRevision)
 	plan.viewID = cursorViewID
 	plan.anchorID = anchorID
+	plan.quickFilterIDs = input.QuickFilterIDs
 	if anchorID != "" {
 		plan.repeatedRoot = false
 		plan.rootRules = nil
@@ -656,15 +674,16 @@ func (plan *treePlan) cursorScope(parentID string, level int) (string, error) {
 		installationID = subject.InstallationID()
 	}
 	raw, err := json.Marshal(struct {
-		Identity [5]string
-		View     string
-		Anchor   string
-		Parent   string
-		Level    int
-		Search   string
+		Identity     [5]string
+		View         string
+		Anchor       string
+		Parent       string
+		Level        int
+		Search       string
+		QuickFilters []string `json:",omitempty"`
 	}{
 		[5]string{subject.TenantID(), plan.access.projectID, memberID, appID, installationID},
-		plan.viewID, plan.anchorID, parentID, level, plan.search,
+		plan.viewID, plan.anchorID, parentID, level, plan.search, plan.quickFilterIDs,
 	})
 	return recordQueryChecksum(append([]byte("record-tree:v1\x00"), raw...)), err
 }

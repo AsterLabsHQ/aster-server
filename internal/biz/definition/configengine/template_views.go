@@ -62,6 +62,11 @@ func validateTemplateViewPortability(input ViewInput, catalog viewCatalog) error
 	if input.Filter != nil && templateViewFilterUsesMember(*input.Filter, catalog.Types[input.TypeID].Fields) {
 		return invalid("invalid_template_shared_view", "可复用模板视图不能以具体成员标识作为字段筛选值")
 	}
+	for _, quickFilter := range input.QuickFilters {
+		if quickFilter.Filter != nil && templateViewFilterUsesMember(*quickFilter.Filter, catalog.Types[input.TypeID].Fields) {
+			return invalid("invalid_template_shared_view", "可复用模板视图不能以具体成员标识作为字段筛选值")
+		}
+	}
 	if input.Mode == projectViewModeTree {
 		tree, _, err := ProjectTreeViewDefinition(catalog.Definition, input)
 		if err != nil {
@@ -124,13 +129,23 @@ func normalizeTemplateViewSnapshots(views []templateViewSnapshot) error {
 		if schedule, err := NormalizeProjectViewScheduleSettings(views[i].Schedule, views[i].Mode); err == nil {
 			views[i].Schedule = schedule
 		}
-		if views[i].Filter == nil {
-			continue
-		}
 		// PostgreSQL JSONB expands numeric notation. Normalize valid filters
 		// on read so live views compare consistently during an upgrade.
-		if filter, err := NormalizeRecordQueryFilter(views[i].Filter); err == nil {
-			views[i].Filter = filter
+		if views[i].Filter != nil {
+			if filter, err := NormalizeRecordQueryFilter(views[i].Filter); err == nil {
+				views[i].Filter = filter
+			}
+		}
+		if len(views[i].QuickFilters) == 0 {
+			views[i].QuickFilters = nil
+		} else {
+			quickFilters := slices.Clone(views[i].QuickFilters)
+			for j := range quickFilters {
+				if filter, err := NormalizeRecordQueryFilter(quickFilters[j].Filter); err == nil {
+					quickFilters[j].Filter = filter
+				}
+			}
+			views[i].QuickFilters = quickFilters
 		}
 	}
 	return nil
@@ -141,7 +156,8 @@ func normalizeTemplateViewSnapshots(views []templateViewSnapshot) error {
 // its preview cannot be mistaken for a wider, unfiltered view.
 func redactRestrictedTemplateViews(views []templateViewSnapshot, config *ProjectConfig, definition *ProjectDefinition) []templateViewSnapshot {
 	if !slices.ContainsFunc(views, func(view templateViewSnapshot) bool {
-		return view.CriteriaAudience == projectViewCriteriaAdmins || view.Filter != nil || view.FormulaSort != nil || len(view.FieldSorts) != 0 || view.Mode == projectViewModeTree || view.Schedule != nil
+		return view.CriteriaAudience == projectViewCriteriaAdmins || view.Filter != nil || len(view.QuickFilters) != 0 ||
+			view.FormulaSort != nil || len(view.FieldSorts) != 0 || view.Mode == projectViewModeTree || view.Schedule != nil
 	}) {
 		return views
 	}
@@ -187,7 +203,7 @@ func templateViewFieldsReadable(input ViewInput, definition *ProjectDefinition, 
 		}
 	}
 	if input.Mode != projectViewModeTree {
-		return visible(input.TypeID, ViewInput{Filter: input.Filter, FormulaSort: input.FormulaSort, FieldSorts: input.FieldSorts}, nil)
+		return visible(input.TypeID, ViewInput{Filter: input.Filter, QuickFilters: input.QuickFilters, FormulaSort: input.FormulaSort, FieldSorts: input.FieldSorts}, nil)
 	}
 	tree, _, err := ProjectTreeViewDefinition(definition, input)
 	if err != nil || !visible(input.TypeID, input, input.Columns) {

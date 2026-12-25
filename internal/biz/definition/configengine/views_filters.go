@@ -893,6 +893,11 @@ func ProjectViewExplicitCriteria(input ViewInput) []string {
 	if input.Filter != nil {
 		ids = CollectRecordFilterFields(*input.Filter, ids)
 	}
+	for _, quickFilter := range input.QuickFilters {
+		if quickFilter.Filter != nil {
+			ids = CollectRecordFilterFields(*quickFilter.Filter, ids)
+		}
+	}
 	if input.FormulaSort != nil {
 		ids = append(ids, input.FormulaSort.FieldID)
 	}
@@ -1051,6 +1056,17 @@ func NormalizeStoredProjectView(item *SavedView) {
 	if filter, err := NormalizeRecordQueryFilter(item.Filter); err == nil {
 		item.Filter = filter
 	}
+	if len(item.QuickFilters) == 0 {
+		item.QuickFilters = nil
+	} else {
+		quickFilters := slices.Clone(item.QuickFilters)
+		for i := range quickFilters {
+			if filter, err := NormalizeRecordQueryFilter(quickFilters[i].Filter); err == nil {
+				quickFilters[i].Filter = filter
+			}
+		}
+		item.QuickFilters = quickFilters
+	}
 	if tree, err := NormalizeProjectTreeViewSettings(item.Tree, item.FormulaSort); err == nil {
 		item.Tree = tree
 	}
@@ -1121,10 +1137,112 @@ func NormalizeProjectViewColumns(input *[]string) (*[]string, error) {
 	return &columns, nil
 }
 
+// NormalizeViewQuickFilters validates and normalizes quick filters on a saved project view.
+func NormalizeViewQuickFilters(input []ViewQuickFilter) ([]ViewQuickFilter, error) {
+	if len(input) == 0 {
+		return nil, nil
+	}
+	if len(input) > viewsmodel.MaxViewQuickFilters {
+		return nil, invalid("invalid_view_quick_filters", "快捷筛选最多设置 10 项")
+	}
+	seenIDs := make(map[string]bool, len(input))
+	seenNames := make(map[string]bool, len(input))
+	result := make([]ViewQuickFilter, len(input))
+	for i, item := range input {
+		if !configIdentifier.MatchString(item.ID) || seenIDs[item.ID] {
+			return nil, invalid("invalid_view_quick_filters", "快捷筛选须使用有效且不重复的标识")
+		}
+		seenIDs[item.ID] = true
+		name := strings.TrimSpace(item.Name)
+		if !configText(name, viewsmodel.MaxViewQuickFilterNameRunes) || seenNames[name] {
+			return nil, invalid("invalid_view_quick_filters", "快捷筛选名称须为 1 至 60 字且不重复")
+		}
+		seenNames[name] = true
+		if item.Filter == nil {
+			return nil, invalid("invalid_view_quick_filters", "每项快捷筛选至少须包含一个筛选条件")
+		}
+		filter, err := NormalizeRecordQueryFilter(item.Filter)
+		if err != nil {
+			return nil, err
+		}
+		result[i] = ViewQuickFilter{ID: item.ID, Name: name, Filter: filter}
+	}
+	return result, nil
+}
+
+// NormalizeQuickFilterIDs validates quick filter selections passed on a view query.
+func NormalizeQuickFilterIDs(ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if len(ids) > viewsmodel.MaxViewQuickFilters {
+		return nil, invalid("invalid_record_query", "最多同时选择 10 个快捷筛选")
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !configIdentifier.MatchString(id) || seen[id] {
+			return nil, invalid("invalid_record_query", "快捷筛选标识无效或重复")
+		}
+		seen[id] = true
+	}
+	return slices.Clone(ids), nil
+}
+
+// ResolveViewQuickFilters looks up each requested quick filter ID on a saved view.
+func ResolveViewQuickFilters(quickFilters []ViewQuickFilter, ids []string) ([]*RecordQueryFilter, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	byID := make(map[string]*RecordQueryFilter, len(quickFilters))
+	for _, item := range quickFilters {
+		if item.Filter != nil {
+			byID[item.ID] = item.Filter
+		}
+	}
+	resolved := make([]*RecordQueryFilter, 0, len(ids))
+	for _, id := range ids {
+		filter, ok := byID[id]
+		if !ok {
+			return nil, invalid("view_quick_filter_not_found", "所选快捷筛选不存在")
+		}
+		resolved = append(resolved, filter)
+	}
+	return resolved, nil
+}
+
+// CombineRecordQueryFilters joins non-nil filters with logical AND, flattening
+// top-level All groups so query execution avoids unnecessary nesting depth.
+func CombineRecordQueryFilters(filters ...*RecordQueryFilter) *RecordQueryFilter {
+	var parts []RecordQueryFilter
+	for _, filter := range filters {
+		if filter == nil {
+			continue
+		}
+		if len(filter.All) != 0 {
+			parts = append(parts, filter.All...)
+		} else {
+			parts = append(parts, *filter)
+		}
+	}
+	switch len(parts) {
+	case 0:
+		return nil
+	case 1:
+		return &parts[0]
+	default:
+		return &RecordQueryFilter{All: parts}
+	}
+}
+
 func NormalizeViewFieldCriteria(input *ViewInput) error {
 	if input.TypeID == "" {
 		if input.Filter != nil && len(CollectRecordFilterFields(*input.Filter, nil)) != 0 {
 			return invalid("record_filter_requires_type", "按字段筛选时请为视图选择一个工作项类型")
+		}
+		for _, quickFilter := range input.QuickFilters {
+			if quickFilter.Filter != nil && len(CollectRecordFilterFields(*quickFilter.Filter, nil)) != 0 {
+				return invalid("record_filter_requires_type", "按字段筛选时请为视图选择一个工作项类型")
+			}
 		}
 		if input.FormulaSort != nil {
 			return invalid("record_formula_sort_requires_type", "按公式排序时请为视图选择一个工作项类型")
@@ -1135,6 +1253,10 @@ func NormalizeViewFieldCriteria(input *ViewInput) error {
 		return err
 	}
 	input.Filter = filter
+	input.QuickFilters, err = NormalizeViewQuickFilters(input.QuickFilters)
+	if err != nil {
+		return err
+	}
 	input.FieldSorts, err = NormalizeViewFieldSorts(*input)
 	if err != nil {
 		return err
@@ -1407,7 +1529,12 @@ func validateViewFieldCriteria(input ViewInput, fields map[string]Field) error {
 	if input.Filter != nil {
 		ids = CollectRecordFilterFields(*input.Filter, ids)
 	}
-	if len(ids) == 0 && input.Filter == nil {
+	for _, quickFilter := range input.QuickFilters {
+		if quickFilter.Filter != nil {
+			ids = CollectRecordFilterFields(*quickFilter.Filter, ids)
+		}
+	}
+	if len(ids) == 0 && input.Filter == nil && len(input.QuickFilters) == 0 {
 		return nil
 	}
 	filterFields := make(map[string]RecordFilterField, len(ids))
@@ -1427,8 +1554,18 @@ func validateViewFieldCriteria(input ViewInput, fields map[string]Field) error {
 		definition.OptionParents = configmodel.OptionParentMap(field.Options)
 		filterFields[id] = definition
 	}
-	if err := ValidateRecordFieldSorts(input.FieldSorts, filterFields); err != nil || input.Filter == nil {
+	if err := ValidateRecordFieldSorts(input.FieldSorts, filterFields); err != nil {
 		return err
 	}
-	return ValidateRecordFilter(*input.Filter, filterFields)
+	if input.Filter != nil {
+		if err := ValidateRecordFilter(*input.Filter, filterFields); err != nil {
+			return err
+		}
+	}
+	for _, quickFilter := range input.QuickFilters {
+		if err := ValidateRecordFilter(*quickFilter.Filter, filterFields); err != nil {
+			return err
+		}
+	}
+	return nil
 }

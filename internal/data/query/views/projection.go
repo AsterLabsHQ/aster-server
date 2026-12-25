@@ -625,6 +625,7 @@ func (projection viewSettingsProjection) readableFields(ctx context.Context, typ
 
 func projectSavedViewFieldSettings(input viewsquery.ViewInput, fields map[string]bool) viewsquery.ViewInput {
 	input.Filter = projectSavedViewFilter(input.Filter, fields)
+	input.QuickFilters = projectSavedViewQuickFilters(input.QuickFilters, fields)
 	if input.FormulaSort != nil && !fields[input.FormulaSort.FieldID] {
 		input.FormulaSort = nil
 	}
@@ -639,6 +640,25 @@ func projectSavedViewFieldSettings(input viewsquery.ViewInput, fields map[string
 		input.Columns = &columns
 	}
 	return input
+}
+
+func projectSavedViewQuickFilters(quickFilters []viewsquery.ViewQuickFilter, fields map[string]bool) []viewsquery.ViewQuickFilter {
+	if len(quickFilters) == 0 {
+		return nil
+	}
+	visible := make([]viewsquery.ViewQuickFilter, 0, len(quickFilters))
+	for _, item := range quickFilters {
+		filter := projectSavedViewFilter(item.Filter, fields)
+		if filter == nil {
+			continue
+		}
+		item.Filter = filter
+		visible = append(visible, item)
+	}
+	if len(visible) == 0 {
+		return nil
+	}
+	return visible
 }
 
 func readableFieldSorts(sorts []viewsquery.RecordFieldSort, fields map[string]bool) []viewsquery.RecordFieldSort {
@@ -664,6 +684,9 @@ func projectSavedViewFilter(filter *viewsquery.RecordQueryFilter, fields map[str
 		if !fields[filter.FieldID] {
 			return nil
 		}
+		return filter
+	}
+	if filter.Property != "" {
 		return filter
 	}
 	children := filter.All
@@ -1160,6 +1183,11 @@ func validateViewFieldCriteria(input viewsquery.ViewInput, fields map[string]fie
 		if input.Filter != nil && len(configengine.CollectRecordFilterFields(*input.Filter, nil)) != 0 {
 			return errs.Invalid("record_filter_requires_type", "按字段筛选时请为视图选择一个工作项类型")
 		}
+		for _, quickFilter := range input.QuickFilters {
+			if quickFilter.Filter != nil && len(configengine.CollectRecordFilterFields(*quickFilter.Filter, nil)) != 0 {
+				return errs.Invalid("record_filter_requires_type", "按字段筛选时请为视图选择一个工作项类型")
+			}
+		}
 		if input.FormulaSort != nil {
 			return errs.Invalid("record_formula_sort_requires_type", "按公式排序时请为视图选择一个工作项类型")
 		}
@@ -1169,6 +1197,10 @@ func validateViewFieldCriteria(input viewsquery.ViewInput, fields map[string]fie
 		return err
 	}
 	input.Filter = filter
+	input.QuickFilters, err = configengine.NormalizeViewQuickFilters(input.QuickFilters)
+	if err != nil {
+		return err
+	}
 	if err := configengine.NormalizeRecordFormulaSort(input.FormulaSort); err != nil {
 		return err
 	}
@@ -1186,7 +1218,12 @@ func validateViewFieldCriteria(input viewsquery.ViewInput, fields map[string]fie
 	if input.Filter != nil {
 		ids = configengine.CollectRecordFilterFields(*input.Filter, ids)
 	}
-	if len(ids) == 0 && input.Filter == nil {
+	for _, quickFilter := range input.QuickFilters {
+		if quickFilter.Filter != nil {
+			ids = configengine.CollectRecordFilterFields(*quickFilter.Filter, ids)
+		}
+	}
+	if len(ids) == 0 && input.Filter == nil && len(input.QuickFilters) == 0 {
 		return nil
 	}
 	filterFields := make(map[string]configengine.RecordFilterField, len(ids))
@@ -1211,10 +1248,20 @@ func validateViewFieldCriteria(input viewsquery.ViewInput, fields map[string]fie
 		}
 		filterFields[id] = definition
 	}
-	if err := configengine.ValidateRecordFieldSorts(input.FieldSorts, filterFields); err != nil || input.Filter == nil {
+	if err := configengine.ValidateRecordFieldSorts(input.FieldSorts, filterFields); err != nil {
 		return err
 	}
-	return configengine.ValidateRecordFilter(*input.Filter, filterFields)
+	if input.Filter != nil {
+		if err := configengine.ValidateRecordFilter(*input.Filter, filterFields); err != nil {
+			return err
+		}
+	}
+	for _, quickFilter := range input.QuickFilters {
+		if err := configengine.ValidateRecordFilter(*quickFilter.Filter, filterFields); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validProjectViewCriteriaAudience(input viewsquery.ViewInput) bool {
@@ -1232,6 +1279,11 @@ func projectViewExplicitCriteria(input viewsquery.ViewInput) []string {
 	var ids []string
 	if input.Filter != nil {
 		ids = configengine.CollectRecordFilterFields(*input.Filter, ids)
+	}
+	for _, quickFilter := range input.QuickFilters {
+		if quickFilter.Filter != nil {
+			ids = configengine.CollectRecordFilterFields(*quickFilter.Filter, ids)
+		}
 	}
 	if input.FormulaSort != nil {
 		ids = append(ids, input.FormulaSort.FieldID)

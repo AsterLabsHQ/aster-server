@@ -338,7 +338,7 @@ func validateRecordSetJSON(raw json.RawMessage) error {
 		return nil
 	}
 	if err := validateObjectProperties(raw, "typeIds", "statusIds", "search", "assigneeId", "unassigned", "businessLineId", "businessLineFilter",
-		"hasNewWorkflowVersion", "displayCode", "viewId", "filter", "sort", "formulaSort", "fieldSorts"); err != nil {
+		"hasNewWorkflowVersion", "displayCode", "viewId", "quickFilterIds", "filter", "sort", "formulaSort", "fieldSorts"); err != nil {
 		return err
 	}
 	return ValidateRecordQueryJSON(raw)
@@ -619,6 +619,10 @@ func ValidateRecordQueryJSON(raw []byte) error {
 	for key, value := range fields {
 		switch key {
 		case "typeIds", "statusIds", "search", "assigneeId", "viewId", "fieldIds", "sort", "cursor":
+		case "quickFilterIds":
+			if err := validateQuickFilterIDsJSON(value); err != nil {
+				return err
+			}
 		case "formulaSort":
 			if err := ValidateRecordFormulaSortJSON(value); err != nil {
 				return err
@@ -676,6 +680,24 @@ func ValidateRecordQueryJSON(raw []byte) error {
 		default:
 			return errors.New("unknown record query property")
 		}
+	}
+	return nil
+}
+
+func validateQuickFilterIDsJSON(raw json.RawMessage) error {
+	var ids []string
+	if json.Unmarshal(raw, &ids) != nil || ids == nil || len(ids) > viewsmodel.MaxViewQuickFilters {
+		return errors.New("quickFilterIds must be an array of up to 10 unique identifiers")
+	}
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if !validIdentifier(id) {
+			return errors.New("invalid quickFilterId")
+		}
+		if _, dup := seen[id]; dup {
+			return errors.New("duplicate quickFilterId")
+		}
+		seen[id] = struct{}{}
 	}
 	return nil
 }
@@ -1210,7 +1232,7 @@ func ValidateRecordExportJSON(raw []byte) error {
 			return nil
 		case "query":
 			query = true
-			if err := validateObjectProperties(value, "typeIds", "statusIds", "search", "assigneeId", "unassigned", "businessLineId", "businessLineFilter", "viewId", "filter", "sort", "formulaSort", "fieldSorts"); err != nil {
+			if err := validateObjectProperties(value, "typeIds", "statusIds", "search", "assigneeId", "unassigned", "businessLineId", "businessLineFilter", "viewId", "quickFilterIds", "filter", "sort", "formulaSort", "fieldSorts"); err != nil {
 				return err
 			}
 			return ValidateRecordQueryJSON(value)

@@ -141,6 +141,13 @@ func normalizeRecordQuery(input *workitemquery.RecordQueryInput) error {
 		}
 	}
 	var err error
+	input.QuickFilterIDs, err = configengine.NormalizeQuickFilterIDs(input.QuickFilterIDs)
+	if err != nil {
+		return err
+	}
+	if len(input.QuickFilterIDs) != 0 && input.ViewID == "" {
+		return errs.Invalid("invalid_record_query", "使用快捷筛选时须指定视图")
+	}
 	input.TypeIDs, err = configengine.NormalizeRecordQueryIDs(input.TypeIDs, 80)
 	if err != nil {
 		return err
@@ -462,7 +469,15 @@ func prepareProjectRecordQuery(ctx context.Context, access readAccess, input wor
 	if err := plan.addBusinessLineCriteria(ctx, input.BusinessLineFilter, view.BusinessLineFilter); err != nil {
 		return projectRecordQuery{}, err
 	}
-	filter := combinedRecordQueryFilter(view.Filter, input.Filter)
+	quickFilters, err := configengine.ResolveViewQuickFilters(view.QuickFilters, input.QuickFilterIDs)
+	if err != nil {
+		return projectRecordQuery{}, err
+	}
+	filters := make([]*workitemquery.RecordQueryFilter, 0, len(quickFilters)+2)
+	filters = append(filters, view.Filter)
+	filters = append(filters, quickFilters...)
+	filters = append(filters, input.Filter)
+	filter := configengine.CombineRecordQueryFilters(filters...)
 	formulaSort, fieldSorts := effectiveRecordSorts(input, view)
 	if filter != nil || formulaSort != nil || len(fieldSorts) != 0 {
 		if err := plan.compileFieldCriteria(ctx, filter, formulaSort, fieldSorts); err != nil {
@@ -843,11 +858,18 @@ const (
 		FROM filter_nodes n
 	)`
 
-	sqlFilterNodesRollupSuffix = `, d3 AS (
+	sqlFilterNodesRollupSuffix = `, d4 AS (
 		SELECT l.idx, l.parent, l.depth, l.op,
 			CASE l.op
 			WHEN 'all' THEN COALESCE((SELECT bool_and(c.ok) FROM leaf c WHERE c.parent = l.idx), true)
 			WHEN 'any' THEN COALESCE((SELECT bool_or(c.ok) FROM leaf c WHERE c.parent = l.idx), false)
+			ELSE l.ok END AS ok
+		FROM leaf l WHERE l.depth = 4
+	), d3 AS (
+		SELECT l.idx, l.parent, l.depth, l.op,
+			CASE l.op
+			WHEN 'all' THEN COALESCE((SELECT bool_and(c.ok) FROM d4 c WHERE c.parent = l.idx), true)
+			WHEN 'any' THEN COALESCE((SELECT bool_or(c.ok) FROM d4 c WHERE c.parent = l.idx), false)
 			ELSE l.ok END AS ok
 		FROM leaf l WHERE l.depth = 3
 	), d2 AS (

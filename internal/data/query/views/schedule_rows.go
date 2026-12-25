@@ -189,7 +189,21 @@ func readScheduleListRows(
 	if limit < 1 || limit > 100 {
 		return viewsquery.TreePage{}, errs.Invalid("invalid_record_query", "每页须查询 1 至 100 条工作项")
 	}
-	fingerprint, err := scheduleListQueryFingerprint(access.caller.Subject, access.projectID, view.ID, search)
+	quickFilterIDs, err := configengine.NormalizeQuickFilterIDs(input.QuickFilterIDs)
+	if err != nil {
+		return viewsquery.TreePage{}, err
+	}
+	quickFilters, err := configengine.ResolveViewQuickFilters(view.QuickFilters, quickFilterIDs)
+	if err != nil {
+		return viewsquery.TreePage{}, err
+	}
+	if len(quickFilters) != 0 {
+		filters := make([]*viewsquery.RecordQueryFilter, 0, len(quickFilters)+1)
+		filters = append(filters, view.Filter)
+		filters = append(filters, quickFilters...)
+		view.Filter = configengine.CombineRecordQueryFilters(filters...)
+	}
+	fingerprint, err := scheduleListQueryFingerprint(access.caller.Subject, access.projectID, view.ID, search, quickFilterIDs)
 	if err != nil {
 		return viewsquery.TreePage{}, err
 	}
@@ -430,7 +444,7 @@ func readScheduleListRows(
 	return result, access.completeRows(ctx, result.Rows)
 }
 
-func scheduleListQueryFingerprint(subject authz.Subject, projectID, viewID, search string) (string, error) {
+func scheduleListQueryFingerprint(subject authz.Subject, projectID, viewID, search string, quickFilterIDs []string) (string, error) {
 	memberID, appID, installationID := "", "", ""
 	switch subject.Kind() {
 	case authz.Member:
@@ -440,15 +454,16 @@ func scheduleListQueryFingerprint(subject authz.Subject, projectID, viewID, sear
 		installationID = subject.InstallationID()
 	}
 	type queryDigest struct {
-		Search string `json:"search,omitempty"`
-		ViewID string `json:"viewId,omitempty"`
+		Search         string   `json:"search,omitempty"`
+		ViewID         string   `json:"viewId,omitempty"`
+		QuickFilterIDs []string `json:"quickFilterIds,omitempty"`
 	}
 	payload := struct {
 		Identity [5]string
 		Query    queryDigest
 	}{
 		Identity: [5]string{subject.TenantID(), projectID, memberID, appID, installationID},
-		Query:    queryDigest{Search: search, ViewID: viewID},
+		Query:    queryDigest{Search: search, ViewID: viewID, QuickFilterIDs: quickFilterIDs},
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
