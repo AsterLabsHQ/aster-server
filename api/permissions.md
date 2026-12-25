@@ -42,6 +42,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | member_access_token | manage | tenant | member | — | Active members manage their own tokens. Active tenant administrators can inspect or revoke other tokens and issue read-only agent tokens | active issuance or retained metadata | forbidden | Only the person can issue their own human token. Issuance and revocation recheck the caller under the directory and linked-account locks. Agent tokens are restricted to explicitly approved reads within existing permissions |
 | member_notification | acknowledge | tenant | member | — | Current recipient and current source visibility | retained | concealed | Recheck recipient and source access under the write locks |
 | member_notification | read | tenant | member | — | Current recipient and retained content subject to current visibility | retained | omitted | — |
+| member_work_time | read | tenant | member | — | Active members read their own working time and absences. Active tenant administrators read any active tenant member's working time | active | concealed | — |
+| member_work_time | write | tenant | member | — | Active members replace their own working time and absences. Active tenant administrators replace any active tenant member's working time | active | concealed | Lock the tenant directory and member identities in canonical order, recheck caller and target authority, and compare expectedRevision under the row lock |
 | metric_board | edit | project | member | — | Current project administrator or eligible board collaborator; access and lifecycle operations may require administration | active or eligible soft deleted | forbidden | Recheck the parent and board under existing write locks |
 | metric_board | edit_space | space | member | — | Current space administrator or eligible board collaborator; access and lifecycle operations may require administration | active or eligible soft deleted | forbidden | Recheck the parent and board under existing write locks |
 | metric_board | lookup | tenant | member, installation | work_items:read | Admit the subject before resolving the board home; live container and board access are checked separately | active | concealed | — |
@@ -184,6 +186,8 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/application-installations/{installationId}:rotate-secret` | member-only | member-session, member-token | — |
 | GET | `/open/v1/applications` | member-only | member-session, member-token | — |
 | POST | `/open/v1/applications` | member-only | member-session, member-token | — |
+| GET | `/open/v1/auth/connections/{connectionId}/callback` | public | anonymous | — |
+| GET | `/open/v1/auth/connections/{connectionId}:start` | public | anonymous | — |
 | GET | `/open/v1/auth/enter` | public | anonymous | — |
 | POST | `/open/v1/auth/enter:complete` | credential-exchange | sign-in-ticket | — |
 | GET | `/open/v1/auth/methods` | public | anonymous | — |
@@ -204,6 +208,9 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/mcp` | credential-exchange | member-token | — |
 | GET | `/open/v1/me` | installation | member-session, member-token (human or agent), installation-token | none |
 | GET | `/open/v1/me/followed-work-items` | member-only | member-session, member-token (human or agent) | — |
+| GET | `/open/v1/me/identity-links` | session-only | member-session | — |
+| POST | `/open/v1/me/identity-links` | session-only | member-session | — |
+| DELETE | `/open/v1/me/identity-links/{connectionId}` | session-only | member-session | — |
 | GET | `/open/v1/me/notification-preferences` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/me/notification-preferences` | member-only | member-session, member-token | — |
 | GET | `/open/v1/me/notifications` | member-only | member-session, member-token (human or agent) | — |
@@ -214,6 +221,9 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | PUT | `/open/v1/me/password` | session-only | member-session | — |
 | GET | `/open/v1/me/recent-items` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/me/recent-items` | member-only | member-session, member-token | — |
+| GET | `/open/v1/me/sessions` | session-only | member-session | — |
+| DELETE | `/open/v1/me/sessions/{sessionId}` | session-only | member-session | — |
+| POST | `/open/v1/me/sessions:end-others` | session-only | member-session | — |
 | DELETE | `/open/v1/metric-boards/{boardId}` | member-only | member-session, member-token | — |
 | GET | `/open/v1/metric-boards/{boardId}` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | PUT | `/open/v1/metric-boards/{boardId}` | member-only | member-session, member-token | — |
@@ -597,6 +607,14 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/tenant/agents` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/agents/{agentId}` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/tenant/agents/{agentId}` | session-only | member-session | — |
+| GET | `/open/v1/tenant/identity-connections` | session-only | member-session | — |
+| POST | `/open/v1/tenant/identity-connections` | session-only | member-session | — |
+| DELETE | `/open/v1/tenant/identity-connections/{connectionId}` | session-only | member-session | — |
+| GET | `/open/v1/tenant/identity-connections/{connectionId}` | session-only | member-session | — |
+| PUT | `/open/v1/tenant/identity-connections/{connectionId}` | session-only | member-session | — |
+| POST | `/open/v1/tenant/identity-connections/{connectionId}:activate` | session-only | member-session | — |
+| POST | `/open/v1/tenant/identity-connections/{connectionId}:disable` | session-only | member-session | — |
+| POST | `/open/v1/tenant/identity-connections/{connectionId}:test` | session-only | member-session | — |
 | GET | `/open/v1/tenant/members` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/tenant/members` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/members/{memberId}` | member-only | member-session, member-token (human or agent) | — |
@@ -608,12 +626,16 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/tenant/members/{memberId}/password-setup` | session-only | member-session | — |
 | PUT | `/open/v1/tenant/members/{memberId}/profile` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/tenant/members/{memberId}/role` | session-only | member-session | — |
+| GET | `/open/v1/tenant/members/{memberId}/work-time` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/tenant/members/{memberId}/work-time` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/organization-directory` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/tenant/organization-directory` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/permission-groups` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/tenant/permission-groups` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/permission-groups/{groupId}` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/tenant/permission-groups/{groupId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/tenant/sign-in-policy` | session-only | member-session | — |
+| PUT | `/open/v1/tenant/sign-in-policy` | session-only | member-session | — |
 | GET | `/open/v1/tenant/work-calendar` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/tenant/work-calendar` | member-only | member-session, member-token | — |
 | POST | `/open/v1/tenant/work-calendar:preview` | member-only | member-session, member-token | — |

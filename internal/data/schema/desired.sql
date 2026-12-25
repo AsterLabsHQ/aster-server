@@ -157,7 +157,13 @@ WITH shared_v1(object_name, permissions) AS (
         ('member_notification_preferences', 'siud', 2),
         ('member_personal_notifications', 'siud', 2),
         ('record_batches', 'siud', 2),
-        ('record_exports', 'siud', 2)
+        ('record_exports', 'siud', 2),
+        ('connection_sign_ins', 'siud', 3),
+        ('external_identities', 'siud', 3),
+        ('identity_audit_events', 'siud', 3),
+        ('identity_connections', 'siud', 3),
+        ('tenant_sign_in_policies', 'siud', 3),
+        ('member_work_times', 'siud', 4)
 ), shared_roles(role_name) AS (
     SELECT 'aster_runtime'::text
     UNION ALL
