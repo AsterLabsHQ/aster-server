@@ -16,7 +16,7 @@ baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
   desired_sha256: 783bb9c1e9d462e3851c979286a9d682833c0daf7d5bb248e88d51e394d666e5
-  sql_sha256: 6797d6d3383af3401f5ddd8cfa96e18214c01b5894a1903e50c7e5c3bc5ce797
+  sql_sha256: 594380c1034822103fc18f9ebbfd62f51588244d013c76cf4d628e189c2b8219
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -352,6 +352,7 @@ active_schema:
     - table: member_personal_notifications
       owner: notification
       columns: [tenant_id, notification_id, recipient_member_id, kind]
+      constraint: member_personal_notifications_header_fkey
       references: member_notifications
       referenced_owner: notification
       referenced_columns: [tenant_id, id, recipient_member_id, kind]
