@@ -1243,8 +1243,12 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 		}
 	}
 	if before.Status != record.Status {
+		statusData := map[string]any{"previousStatus": before.Status, "status": record.Status}
+		if category := statusCategory(record.Workflow, record.Status); category != "" {
+			statusData["statusCategory"] = category
+		}
 		if err := s.appendProjectEvent(ctx, tx, actor, projectID, "work_item.status_changed", resource,
-			map[string]any{"previousStatus": before.Status, "status": record.Status}); err != nil {
+			statusData); err != nil {
 			return err
 		}
 	}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -158,11 +159,11 @@ func queryPanoramaWorkloadTimeline(ctx context.Context, tx *sql.Tx, subject auth
 	if err != nil {
 		return panoramaquery.WorkloadTimelinePage{}, "", err
 	}
-	labels, err := loadPanoramaWorkloadTimelineMemberLabels(ctx, tx, subject.TenantID(), rows)
+	labels, workTimes, err := loadPanoramaWorkloadTimelineMembers(ctx, tx, subject.TenantID(), rows)
 	if err != nil {
 		return panoramaquery.WorkloadTimelinePage{}, "", err
 	}
-	page, err := renderPanoramaWorkloadTimeline(ctx, input, revision, sources, rows, labels, calendar, scope)
+	page, err := renderPanoramaWorkloadTimeline(ctx, input, revision, sources, rows, labels, workTimes, calendar, scope)
 	if err != nil {
 		return panoramaquery.WorkloadTimelinePage{}, "", err
 	}
@@ -520,7 +521,7 @@ func loadPanoramaWorkloadTimelineRows(ctx context.Context, tx *sql.Tx, subject a
 
 func renderPanoramaWorkloadTimeline(ctx context.Context, input panoramaquery.WorkloadTimelineInput, revision panoramaquery.ReadRevision,
 	sources []panoramaQuerySource, rows []panoramaWorkloadTimelineRow, memberLabels map[string]string,
-	calendar tenantWorkCalendar, scope string,
+	memberWorkTimes map[string]planningbiz.MemberWorkTime, calendar tenantWorkCalendar, scope string,
 ) (panoramaquery.WorkloadTimelinePage, error) {
 	position, err := decodePanoramaWorkloadTimelineCursor(input.Cursor, scope)
 	if err != nil {
@@ -608,17 +609,20 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input panoramaquery.Wor
 			return panoramaquery.WorkloadTimelinePage{}, err
 		}
 	}
+	days := panoramaWorkloadTimelineDays(input.DateRange, calendar)
 	visibleLabels := make(map[string]string)
 	for _, item := range items {
 		visibleLabels[item.MemberID] = memberLabels[item.MemberID]
 	}
+	memberAvailable := panoramaMemberAvailableMinutes(days, memberWorkTimes, slices.Collect(maps.Keys(visibleLabels)))
 
 	stateJSON, err := json.Marshal(struct {
 		ViewRevision     panoramaquery.ReadRevision
 		CalendarRevision int64
 		Items            []panoramaWorkloadTimelineItem
 		MemberLabels     map[string]string
-	}{revision, calendar.Revision, items, visibleLabels})
+		MemberAvailable  map[string][]int
+	}{revision, calendar.Revision, items, visibleLabels, memberAvailable})
 	if err != nil {
 		return panoramaquery.WorkloadTimelinePage{}, err
 	}
@@ -635,7 +639,7 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input panoramaquery.Wor
 	page := panoramaquery.WorkloadTimelinePage{
 		CalendarRevision: calendar.Revision,
 		DateRange:        input.DateRange,
-		Days:             panoramaWorkloadTimelineDays(input.DateRange, calendar),
+		Days:             days,
 		Items:            make([]panoramaquery.WorkloadTimelineItem, 0, end-position.Offset),
 		Members:          []panoramaquery.WorkloadTimelineMember{},
 	}
@@ -659,9 +663,11 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input panoramaquery.Wor
 		return panoramaquery.WorkloadTimelinePage{}, err
 	}
 	for i := range page.Members {
-		if member := &page.Members[i]; member.AllocatedMinutes != nil {
+		member := &page.Members[i]
+		if member.AllocatedMinutes != nil {
 			member.DailyMinutes = daily[member.MemberID]
 		}
+		member.AvailableMinutes = memberAvailable[member.MemberID]
 	}
 	if end < len(items) {
 		page.NextCursor, err = encodePanoramaWorkloadTimelineCursor(scope, fingerprint, end)

@@ -15,6 +15,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
+	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
 	platformschema "github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -127,6 +128,9 @@ func TestPlanningGovernanceAndWorkTimeOnPostgres(t *testing.T) {
 				return "", errs.NotFound("record_not_found", "not found")
 			}
 			return "task", nil
+		},
+		ReadableSummaryNodes: func(_ context.Context, _ *sql.Tx, _ authz.Subject, _, _ string, nodes []planningmodel.WorkTimeNode) ([]bool, error) {
+			return make([]bool, len(nodes)), nil
 		},
 		AuthorizeWrite: func(ctx context.Context, tx *sql.Tx, subject authz.Subject, pID, rID string) (func(context.Context, string) error, error) {
 			if pID != projectID || rID != recordID || subject.MemberID() == "outsider-member" {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -2229,9 +2230,9 @@ func filterPanoramaWorkloadTimelineNestedTasks(ctx context.Context, tx *sql.Tx, 
 	return nodes, items, nil
 }
 
-func loadPanoramaWorkloadTimelineMemberLabels(ctx context.Context, tx *sql.Tx, tenantID string,
+func loadPanoramaWorkloadTimelineMembers(ctx context.Context, tx *sql.Tx, tenantID string,
 	rows []panoramaWorkloadTimelineRow,
-) (map[string]string, error) {
+) (map[string]string, map[string]planningbiz.MemberWorkTime, error) {
 	ids := make(map[string]bool)
 	for _, row := range rows {
 		if row.memberID != "" {
@@ -2239,27 +2240,51 @@ func loadPanoramaWorkloadTimelineMemberLabels(ctx context.Context, tx *sql.Tx, t
 		}
 	}
 	labels := make(map[string]string, len(ids))
+	workTimes := make(map[string]planningbiz.MemberWorkTime)
 	if len(ids) == 0 {
-		return labels, nil
+		return labels, workTimes, nil
 	}
-	type memberLabel struct{ id, name string }
-	dbRows, err := tx.QueryContext(ctx, `SELECT m.id,COALESCE(m.name, u.nickname, u.name) FROM tenant_members m LEFT JOIN users u ON u.id=m.user_id
+	type memberRecord struct {
+		id           string
+		name         string
+		dailyMinutes sql.NullInt64
+		absences     []byte
+	}
+	// Load display names and personal work time in one statement for the whole page.
+	dbRows, err := tx.QueryContext(ctx, `SELECT m.id,COALESCE(m.name, u.nickname, u.name),wt.daily_minutes,wt.absences
+		FROM tenant_members m
+		LEFT JOIN users u ON u.id=m.user_id
+		LEFT JOIN member_work_times wt ON (wt.tenant_id,wt.member_id)=(m.tenant_id,m.id)
 		WHERE m.tenant_id=$1 AND m.id=ANY($2::text[]) AND m.disabled_at IS NULL`, tenantID, slices.Sorted(maps.Keys(ids)))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	members, err := platformdb.ScanRows(dbRows, func(row platformdb.RowScanner) (memberLabel, error) {
-		var item memberLabel
-		err := row.Scan(&item.id, &item.name)
+	members, err := platformdb.ScanRows(dbRows, func(row platformdb.RowScanner) (memberRecord, error) {
+		var item memberRecord
+		err := row.Scan(&item.id, &item.name, &item.dailyMinutes, &item.absences)
 		return item, err
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, member := range members {
 		labels[member.id] = member.name
+		if !member.dailyMinutes.Valid && len(member.absences) == 0 {
+			continue
+		}
+		wt := planningbiz.MemberWorkTime{MemberID: member.id}
+		if member.dailyMinutes.Valid {
+			value := int(member.dailyMinutes.Int64)
+			wt.DailyMinutes = &value
+		}
+		if len(member.absences) != 0 {
+			if err := json.Unmarshal(member.absences, &wt.Absences); err != nil {
+				return nil, nil, err
+			}
+		}
+		workTimes[member.id] = wt
 	}
-	return labels, nil
+	return labels, workTimes, nil
 }
 
 // Planning teams, space sources, and workload defaults availability.

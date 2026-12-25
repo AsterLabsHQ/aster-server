@@ -24,14 +24,15 @@ func (s *Service) Ask(ctx context.Context, subject authz.Subject, token, key, pr
 	}
 	tenant := subject.TenantID()
 	var out agentbiz.ActionResult
-	_, err := s.withRunToken(ctx, tenant, token, func(tx *sql.Tx, current authz.Subject, a *attemptLock) error {
+	_, err := s.withRunToken(ctx, tenant, token, nil, func(tx *sql.Tx, run agentbiz.RunScope, a *attemptLock) error {
+		current := run.Subject
 		if subject != current {
 			return runNotFound()
 		}
 		if _, err := authz.NewProjectContext(tx, current, tenant, projectID, "agent_run.ask"); err != nil {
 			return err
 		}
-		if !slices.Contains(a.Config.MCP.Tools, "ask_human") {
+		if !slices.Contains(a.Config.MCP.Tools, agentbiz.ToolAskHuman) {
 			return errs.Forbidden("access_revoked", "智能体没有提问权限")
 		}
 		scope := sourceKey(projectID, runID, strconv.Itoa(current.Attempt()))
@@ -65,13 +66,7 @@ func (s *Service) Ask(ctx context.Context, subject authz.Subject, token, key, pr
 			return err
 		}
 		// A slow inbox write or receipt must not outlive the original authority.
-		if err = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&a.now); err != nil {
-			return err
-		}
-		if !a.now.Before(*a.tokenExpires) || a.lossReason(false) != "" {
-			return errs.Conflict("lease_lost", "提问期间执行凭据已失效")
-		}
-		return nil
+		return a.stillHeld(ctx, tx, "提问期间执行凭据已失效")
 	})
 	if err != nil {
 		return agentbiz.ActionResult{}, err

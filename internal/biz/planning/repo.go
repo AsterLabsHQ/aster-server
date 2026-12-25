@@ -27,11 +27,13 @@ type HolidayCalendarRepo interface {
 	DeleteHolidayCalendar(ctx context.Context, session CalendarSession, region string, year int) error
 }
 
-// WorkCalendarRepo defines operations for tenant work calendar routes.
+// WorkCalendarRepo defines operations for tenant work calendar and member work time routes.
 type WorkCalendarRepo interface {
 	TenantWorkCalendar(ctx context.Context, subject authz.Subject) (TenantWorkCalendar, error)
 	UpdateTenantWorkCalendar(ctx context.Context, subject authz.Subject, requestID string, input TenantWorkCalendar) (TenantWorkCalendar, error)
 	PreviewTenantWorkCalendar(ctx context.Context, subject authz.Subject, input WorkCalendarPreviewInput) (WorkCalendarPreview, error)
+	MemberWorkTime(ctx context.Context, subject authz.Subject, memberID string) (MemberWorkTime, error)
+	ReplaceMemberWorkTime(ctx context.Context, subject authz.Subject, memberID string, input ReplaceMemberWorkTimeInput) (MemberWorkTime, error)
 }
 
 // PlanningTeamRepo defines operations for tenant planning team routes.

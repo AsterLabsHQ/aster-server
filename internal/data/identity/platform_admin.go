@@ -207,6 +207,10 @@ func (s *Service) UpdatePlatformSettings(ctx context.Context, accountToken, requ
 	if err != nil {
 		return identitybiz.PlatformSettings{}, err
 	}
+	// Without the key no code can be sent, so nobody could sign in at the account center.
+	if s.secrets == nil && !slices.Contains(normalized.AllowedMethods, identitybiz.SignInMethodPassword) {
+		return identitybiz.PlatformSettings{}, identityKeyRequired()
+	}
 	var result identitybiz.PlatformSettings
 	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 		userID, err := requirePlatformAdminSessionTx(ctx, tx, accountToken, true)

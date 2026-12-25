@@ -26,17 +26,18 @@ type CrossSpaceEventAudit interface {
 // CrossSpaceStatusAudit carries the verified cross-space status sync job proof
 // for system-attributed work_item.status_changed / work_item.archived events.
 type CrossSpaceStatusAudit struct {
-	Tx             *sql.Tx
-	TenantID       string
-	ProjectID      string
-	JobID          string
-	RecordID       string
-	RecordRevision int64
-	FromStatus     string
-	ToStatus       string
-	ArchivedAt     time.Time
-	CauseProjectID string
-	CauseRunID     string
+	Tx               *sql.Tx
+	TenantID         string
+	ProjectID        string
+	JobID            string
+	RecordID         string
+	RecordRevision   int64
+	FromStatus       string
+	ToStatus         string
+	ToStatusCategory string
+	ArchivedAt       time.Time
+	CauseProjectID   string
+	CauseRunID       string
 }
 
 // SyncJobID returns the verified cross-space sync job identifier.
@@ -55,7 +56,13 @@ func (a *CrossSpaceStatusAudit) Matches(tx *sql.Tx, actor workitemmodel.Actor, p
 	switch eventType {
 	case "work_item.status_changed":
 		edge, ok := data.(map[string]any)
-		return ok && len(edge) == 2 && edge["previousStatus"] == a.FromStatus && edge["status"] == a.ToStatus
+		if !ok || edge["previousStatus"] != a.FromStatus || edge["status"] != a.ToStatus {
+			return false
+		}
+		if a.ToStatusCategory == "" {
+			return len(edge) == 2
+		}
+		return len(edge) == 3 && edge["statusCategory"] == a.ToStatusCategory
 	case "work_item.archived":
 		archive, ok := data.(map[string]time.Time)
 		return ok && len(archive) == 1 && !a.ArchivedAt.IsZero() && archive["archivedAt"].Equal(a.ArchivedAt)

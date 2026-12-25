@@ -100,6 +100,18 @@ active_schema:
       owner: agent
     - name: member_agent_notifications
       owner: notification
+    - name: invitation_role_receipts
+      owner: definition
+    - name: metric_work_item_status_spans
+      owner: views
+    - name: metric_status_span_progress
+      owner: views
+    - name: member_work_times
+      owner: planning
+    - name: member_notification_preferences
+      owner: notification
+    - name: member_personal_notifications
+      owner: notification
     - name: background_job_leases
       owner: platform
     - name: job_delivery_scopes
@@ -345,6 +357,14 @@ active_schema:
       referenced_columns: [tenant_id, project_id, run_id, seq]
       on_delete: no action
       on_update: no action
+    - table: member_personal_notifications
+      owner: notification
+      columns: [tenant_id, notification_id, recipient_member_id, kind]
+      references: member_notifications
+      referenced_owner: notification
+      referenced_columns: [tenant_id, id, recipient_member_id, kind]
+      on_delete: cascade
+      on_update: no action
     - table: background_job_leases
       owner: platform
       columns: [tenant_id]
@@ -412,6 +432,12 @@ active_schema:
           owner: identity
           source: ""
         - name: verification_challenges
+          owner: identity
+          source: ""
+        - name: tenant_invitations
+          owner: identity
+          source: ""
+        - name: platform_settings
           owner: identity
           source: ""
       removed:
@@ -940,6 +966,65 @@ active_schema:
           owner: identity
           columns:
             - user_id
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: tenant_invitations
+          owner: identity
+          columns:
+            - tenant_id
+          references: tenants
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: tenant_invitations
+          owner: identity
+          columns:
+            - tenant_id
+            - invited_by_member_id
+          references: tenant_members
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: tenant_invitations
+          owner: identity
+          columns:
+            - tenant_id
+            - accepted_member_id
+          references: tenant_members
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: platform_settings
+          owner: identity
+          columns:
+            - updated_by_user_id
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: tenants
+          owner: identity
+          columns:
+            - created_by_user_id
           references: users
           referenced_owner: identity
           referenced_columns:

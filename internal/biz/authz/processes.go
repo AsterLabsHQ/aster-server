@@ -60,6 +60,7 @@ func WorkflowWorkerEntries() []WorkflowWorkerEntry {
 		{"CleanupExpiredRecordBatches", "Remove expired batches of work item changes using a bounded maintenance batch"},
 		{"CleanupExpiredRecordExports", "Remove the files of canceled and expired exports, and expired exports, using a bounded maintenance batch"},
 		{"CleanupExpiredRecordImports", "Release expired imports and remove expired preview payloads using a bounded maintenance batch"},
+		{"NotifyDueWorkItems", "Remind current handlers of open work items that they can read, once for each due date"},
 		{"RunNextCrossProjectNodeStart", "Reconcile plan work against current cross-project scheduling authority"},
 		{"RunNextCrossSpaceSync", "Run approved cross-space synchronization against current grants and queue proof"},
 		{"RunNextInvitationRoles", "Apply accepted organization invitation space and project role grants using the inviter's current rights"},

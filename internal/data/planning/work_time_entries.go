@@ -18,6 +18,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
+	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
@@ -296,12 +297,53 @@ func (s *Service) WorkTimeSummary(ctx context.Context, subject authz.Subject, pr
 				return err
 			}
 		}
-		return summarizeWorkTimeEntriesTx(ctx, tx, subject.TenantID(), projectID, recordID, recordTypeID, input, &result)
+		if err := summarizeWorkTimeEntriesTx(ctx, tx, subject.TenantID(), projectID, recordID, recordTypeID, input, &result); err != nil || input.NodeID != "" {
+			return err
+		}
+		return s.addNodeWorkTimeTx(ctx, tx, subject, projectID, recordID, input, &result)
 	})
 	if err != nil {
 		return planningbiz.WorkTimeSummary{}, err
 	}
 	return result, nil
+}
+
+// addNodeWorkTimeTx adds the time on every node that the caller can read, also on nodes of earlier workflows.
+func (s *Service) addNodeWorkTimeTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, recordID string, input planningbiz.WorkTimeSummaryInput, result *planningbiz.WorkTimeSummary) error {
+	if s.workTime.ReadableSummaryNodes == nil {
+		return errors.New("planning: ReadableSummaryNodes collaborator is not configured")
+	}
+	rawRows, err := tx.QueryContext(ctx, `SELECT e.workflow_type_id,e.workflow_id,e.workflow_config_revision,
+			e.workflow_epoch=`+recordWorkflowEpochForRecordSQL+`,e.node_id,sum(e.minutes),count(*)
+		FROM records r JOIN work_time_entries e ON `+workTimeEntryRecordMatch+`
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND e.node_id<>'' AND e.voided_at IS NULL
+		AND e.work_date >= COALESCE(NULLIF($4,'')::date,'-infinity'::date)
+		AND e.work_date <= COALESCE(NULLIF($5,'')::date,'infinity'::date)
+		GROUP BY 1,2,3,4,5`, subject.TenantID(), projectID, recordID, input.StartDate, input.EndDate)
+	if err != nil {
+		return err
+	}
+	nodes, err := platformdb.ScanRows(rawRows, func(row platformdb.RowScanner) (planningmodel.WorkTimeNode, error) {
+		var node planningmodel.WorkTimeNode
+		err := row.Scan(&node.TypeID, &node.WorkflowID, &node.ConfigRevision, &node.Current, &node.NodeID, &node.Minutes, &node.EntryCount)
+		return node, err
+	})
+	if err != nil {
+		return err
+	}
+	readable, err := s.workTime.ReadableSummaryNodes(ctx, tx, subject, projectID, recordID, nodes)
+	if err != nil {
+		return err
+	}
+	var minutes, entries int64
+	for i, node := range nodes {
+		if readable[i] {
+			minutes += node.Minutes
+			entries += node.EntryCount
+		}
+	}
+	result.NodeMinutes, result.NodeEntryCount = &minutes, &entries
+	return nil
 }
 
 type workTimeSummaryRow struct {

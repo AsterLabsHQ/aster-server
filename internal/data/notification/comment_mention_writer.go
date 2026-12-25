@@ -13,6 +13,7 @@ import (
 const commentMentionNotificationKind = "comment_mention"
 
 // AppendCommentMentionNotificationsTx appends the event for all eligible mention targets or rejects it.
+// Mentions are mandatory and bypass member notification preferences and muted projects.
 func AppendCommentMentionNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationmodel.CommentMentionWrite) error {
 	event := input.Event
 	ids := make([]string, len(input.MemberIDs))

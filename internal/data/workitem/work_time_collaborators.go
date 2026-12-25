@@ -9,6 +9,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 )
 
@@ -66,6 +67,52 @@ func AuthorizeWorkTimeSummaryReadTx(ctx context.Context, tx *sql.Tx, subject aut
 		}
 	}
 	return record.TypeID, nil
+}
+
+// ReadableWorkTimeNodesTx reports for each node whether the caller may see the
+// time on it. An unknown or restricted node of an earlier workflow has no
+// roster any more, so only node administrators see it.
+func ReadableWorkTimeNodesTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, recordID string, nodes []planningmodel.WorkTimeNode) ([]bool, error) {
+	readable := make([]bool, len(nodes))
+	if len(nodes) == 0 {
+		return readable, nil
+	}
+	access, err := loadRecordAccess(ctx, tx, workitembiz.Actor{Subject: subject}, projectID)
+	if err != nil {
+		return nil, err
+	}
+	revisions := make([]int64, len(nodes))
+	types, flows, ids := make([]string, len(nodes)), make([]string, len(nodes)), make([]string, len(nodes))
+	for i, node := range nodes {
+		revisions[i], types[i], flows[i], ids[i] = node.ConfigRevision, node.TypeID, node.WorkflowID, node.NodeID
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT COALESCE((SELECT NOT COALESCE((node.def->>'restricted')::boolean,false)
+			FROM project_record_flows f CROSS JOIN LATERAL jsonb_array_elements(f.snapshot #> '{nodeFlow,nodes}') node(def)
+			WHERE (f.tenant_id,f.project_id,f.config_revision,f.type_id,f.flow_key)=($1,$2,wanted.revision,wanted.type_id,wanted.flow_key)
+			AND node.def->>'id'=wanted.node_id LIMIT 1),false)
+		FROM unnest($3::bigint[],$4::text[],$5::text[],$6::text[]) WITH ORDINALITY wanted(revision,type_id,flow_key,node_id,position)
+		ORDER BY wanted.position`, subject.TenantID(), projectID, revisions, types, flows, ids)
+	open, err := scanRows(rows, err, func(row scanner) (bool, error) {
+		var value bool
+		err := row.Scan(&value)
+		return value, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i, node := range nodes {
+		switch {
+		case open[i] || access.admin:
+			readable[i] = true
+		case node.Current:
+			_, err := loadRecordManualNodeAccess(ctx, access, recordID, node.NodeID, true)
+			if err != nil && !errs.HasCode(err, "node_personal_plan_not_found") {
+				return nil, err
+			}
+			readable[i] = err == nil
+		}
+	}
+	return readable, nil
 }
 
 // AuthorizeWorkTimeWriteTx locks the tenant directory and project before

@@ -92,6 +92,11 @@ func TestPlatformSettingsAndSignInOptionsOnPostgres(t *testing.T) {
 		requireIdentityError(t, err, http.StatusBadRequest, "invalid_platform_settings")
 	}
 
+	_, err = withoutKey.UpdatePlatformSettings(ctx, adminSession.Token, "req-no-key", identitybiz.PlatformSettings{
+		OrganizationCreation: identitybiz.OrganizationCreationPlatformAdmin, AllowedMethods: []string{"code"},
+	})
+	requireIdentityError(t, err, http.StatusConflict, "identity_key_not_configured")
+
 	// Updating requires a sign-in within the last 15 minutes.
 	execIdentity(t, ctx, db, `UPDATE account_sessions SET authenticated_at=statement_timestamp()-interval '16 minutes' WHERE user_id=$1`, adminSession.UserID)
 	_, err = svc.UpdatePlatformSettings(ctx, adminSession.Token, "req-stale-auth", identitybiz.PlatformSettings{

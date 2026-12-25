@@ -29,11 +29,13 @@ func NewWorkflowRunner(cfg conf.WorkerConfig, workers workflow.Workers) Workflow
 			jobrunner.Queue{Name: "record_export", AttemptTimeout: importexport.RecordExportTimeout, Run: workers.Exports.RunNextRecordExport},
 			jobrunner.Queue{Name: "record_batch", AttemptTimeout: 2 * time.Minute, Run: workers.Batches.RunNextRecordBatch},
 			jobrunner.Queue{Name: "record_node_intent", Run: workers.NodeCompletion.RunNextRecordNodeIntent},
+			jobrunner.Queue{Name: "work_item_status_spans", Run: workers.StatusSpans.RunNextStatusSpans},
 			jobrunner.Periodic("record_import_expiry", time.Minute, workers.ImportExport.CleanupExpiredRecordImports),
 			jobrunner.Periodic("record_export_expiry", time.Minute, workers.Exports.CleanupExpiredRecordExports),
 			jobrunner.Periodic("record_batch_expiry", time.Minute, workers.Batches.CleanupExpiredRecordBatches),
 			jobrunner.Periodic("member_session_expiry", time.Minute, workers.Identity.CleanupExpiredMemberSessions),
 			jobrunner.Periodic("agent_run_expiry", 5*time.Second, workers.Agent.CleanupExpiredAgentRuns),
+			jobrunner.Periodic("work_item_due_reminder", 15*time.Minute, workers.Reminders.NotifyDueWorkItems),
 		)
 	}
 }

@@ -61,7 +61,7 @@ func TestRecordArchiveOnPostgres(t *testing.T) {
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, viewer), project.ID, asset.ID, lifecycleFixtureRevision(t, world, viewer, project.ID, asset.ID), true)
 	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, editor), project.ID, asset.ID, lifecycleFixtureRevision(t, world, editor, project.ID, asset.ID), true)
-	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
+	requireDomainError(t, err, http.StatusForbidden, "record_action_forbidden")
 	activeRevision := lifecycleFixtureRevision(t, world, actor, project.ID, asset.ID)
 	archivedAsset, err := world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, actor), project.ID, asset.ID, activeRevision, true)
 	must(t, err)

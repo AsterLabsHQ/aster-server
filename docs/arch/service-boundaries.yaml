@@ -75,6 +75,7 @@ jobs:
   identity_mail: identity
   workflow_upgrade: project
   work_item_type_reuse: project
+  invitation_roles: project
   record_node_intent: workitem
   cross_space_sync: workitem
   record_import: workitem
@@ -84,7 +85,9 @@ jobs:
   record_export_expiry: workitem
   record_batch_expiry: workitem
   cross_project_node_start: planning
+  work_item_status_spans: insights
   notification_channel_delivery: notification
+  work_item_due_reminder: notification
   automation_event: automation
   automation_deadline: automation
   automation_recurring_deadline: automation
@@ -108,12 +111,14 @@ job_kinds:
   backlog:
     - workflow_upgrade
     - work_item_type_reuse
+    - invitation_roles
     - record_node_intent
     - cross_space_sync
     - record_import
     - record_export
     - record_batch
     - cross_project_node_start
+    - work_item_status_spans
     - notification_channel_delivery
     - automation_event
     - automation_deadline
@@ -128,7 +133,7 @@ job_kinds:
     - file_expire
     - file_gc
     - file_reconcile
-  periodic: [member_session_expiry, record_import_expiry, record_export_expiry, record_batch_expiry, agent_run_expiry]
+  periodic: [member_session_expiry, record_import_expiry, record_export_expiry, record_batch_expiry, agent_run_expiry, work_item_due_reminder]
   execution: [agent_run, identity_mail, media_process, media_cleanup]
 
 # 仅在业务写入方与调度方不同时补充说明。
