@@ -26,7 +26,8 @@ func appendPersonalNotificationsForEvent(ctx context.Context, tx *sql.Tx, writer
 		}
 		details, _ := event.Data.(map[string]any)
 		assignees, _ := details["assigneeIds"].([]string)
-		if len(assignees) == 0 {
+		// An import can assign thousands of items at once; its initiator gets one summary.
+		if len(assignees) == 0 || details["origin"] == "import" {
 			return nil
 		}
 		return writer.AppendWorkItemAssigned(ctx, tx, notificationmodel.WorkItemAssignedWrite{
@@ -50,7 +51,7 @@ func appendPersonalNotificationsForEvent(ctx context.Context, tx *sql.Tx, writer
 		details, _ := event.Data.(map[string]any)
 		nodeID, _ := details["nodeId"].(string)
 		attempt, _ := details["attempt"].(int)
-		if !workitembiz.ConfigIdentifier.MatchString(nodeID) || attempt < 1 {
+		if !workitembiz.ConfigIdentifier.MatchString(nodeID) || attempt < 1 || details["origin"] == "import" {
 			return nil
 		}
 		return writer.AppendWorkItemNodeAssigned(ctx, tx, notificationmodel.WorkItemNodeAssignedWrite{

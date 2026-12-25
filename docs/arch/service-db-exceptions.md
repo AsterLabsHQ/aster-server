@@ -8,7 +8,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## identity
 
-本服务 27 张，跨服务只读 21 张，例外 31 张（写入 28 张，锁定读取 11 张）。
+本服务 27 张，跨服务只读 22 张，例外 31 张（写入 28 张，锁定读取 11 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -39,7 +39,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `projects` | project | SL | B2-L3 | `data/authzread.projectRoleAccess`、`data/identity.Service.deactivateTenantMember`、`data/identity.lockOrganizationReportingProjects`、`data/openplatform.lockEventProject` |
 | `record_field_clocks` | workitem | SIU | C1 | `SQL sync_record_field_clocks` |
 | `record_node_attempts` | workitem | SIU | C1 | `data/workitem.recordNodeWriter.SaveRecordNodeAttemptsTx` |
-| `record_node_intent_items` | workitem | SD | C1 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
+| `record_node_intent_items` | workitem | SU | C1 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `record_node_intents` | workitem | SU | C1 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `records` | workitem | SUL | C1 B2-L3 | `data/agent.runTarget.lockRecord`、`data/workitem.recordCommandWriter.IncrementRecordRevisionTx` |
 | `spaces` | project | SL | B2-L3 | `data/identity.Service.deactivateTenantMember`、`data/identity.lockOrganizationDirectorySpaces` |
@@ -67,7 +67,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## planning
 
-本服务 29 张，跨服务只读 38 张，例外 48 张（写入 32 张，锁定读取 20 张）。
+本服务 29 张，跨服务只读 39 张，例外 49 张（写入 33 张，锁定读取 20 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -92,7 +92,8 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `member_agent_notifications` | notification | SI | C6 | `data/notification.notifyAgentRunTx` |
 | `member_comment_mention_notifications` | notification | SI | C6 | `data/notification.AppendCommentMentionNotificationsTx` |
 | `member_follower_notifications` | notification | SI | C6 | `data/notification.writeFollowerNotifications` |
-| `member_notifications` | notification | SIU | C6 | `data/notification.AppendCommentMentionNotificationsTx`、`data/notification.AppendRecordImportNotificationTx`、`data/notification.AppendReviewIssueNotificationsTx`、`data/notification.NotifyNodeConsentRevokedTx`、`data/notification.notifyAgentRunTx`、`data/notification.writeFollowerNotifications` |
+| `member_notifications` | notification | SIU | C6 | `data/notification.AppendCommentMentionNotificationsTx`、`data/notification.AppendRecordImportNotificationTx`、`data/notification.AppendReviewIssueNotificationsTx`、`data/notification.AppendWorkItemAssignedNotificationsTx`、`data/notification.AppendWorkItemNodeAssignedNotificationsTx`、`data/notification.NotifyNodeConsentRevokedTx`、`data/notification.notifyAgentRunTx`、`data/notification.writeFollowerNotifications` |
+| `member_personal_notifications` | notification | SI | C6 | `data/notification.AppendWorkItemAssignedNotificationsTx`、`data/notification.AppendWorkItemNodeAssignedNotificationsTx` |
 | `member_record_import_notifications` | notification | SI | C6 | `data/notification.AppendRecordImportNotificationTx` |
 | `member_review_issue_notifications` | notification | SI | C6 | `data/notification.AppendReviewIssueNotificationsTx` |
 | `platform_admins` | identity | SL | B2-L1 | `data/identity.Service.RequirePlatformAdminSessionTx` |
@@ -107,22 +108,22 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `record_links` | workitem | SID | C3 | `data/workitem.Service.deleteAuthorizedLinkInTransaction`、`data/workitem.insertRecordLink` |
 | `record_node_assignees` | workitem | SID | C3 | `data/workitem.recordNodeWriter.DeleteRecordNodeAssigneesTx`、`data/workitem.recordNodeWriter.InsertRecordNodeAssigneeSetsTx` |
 | `record_node_attempts` | workitem | SIU | C3 | `data/workitem.recordNodeWriter.SaveRecordNodeAttemptsTx` |
-| `record_node_intent_items` | workitem | SD | C3 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
+| `record_node_intent_items` | workitem | SU | C3 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `record_node_intents` | workitem | SU | C3 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `record_node_roster_stamps` | workitem | SIU | C3 | `SQL advance_record_node_roster_stamp` |
 | `record_role_assignments` | workitem | SID | C3 | `data/workitem.recordAssignmentWriter.ReplaceRecordRoleAssignmentsTx` |
 | `records` | workitem | SIUL | C3 B2-L3 | `data/agent.runTarget.lockRecord`、`data/automation.dateProjectionWriter.RefreshPlanNodeDatesTx`、`data/planning.createRecordPlanBaselineInTx`、`data/planning.lockScheduleRecords`、`data/workitem.recordCommandWriter.BumpRecordRevisionTx`、`data/workitem.recordCommandWriter.CreateRecordTx`、`data/workitem.recordCommandWriter.TouchRecordRevisionTx`、`data/workitem.recordCommandWriter.UpdateDeliverableNodeStatusTx`、`data/workitem.recordCommandWriter.UpdateRecordTx` |
 | `search_documents` | insights | SIUD | C5 | `data/search.upsertSearchDocuments` |
 | `space_business_line_directories` | project | SL | B2-L3 | `data/workitem.readCreateBusinessLineDirectoryRevision`、`data/workitem.resolveBusinessLineNodeGrant`、`data/workitem.resolveRecordBusinessLine` |
-| `tenant_admins` | identity | SL | B2-L1 | `data/planning.lockTenantAdminSubject`、`data/workitem.lockTenantAdminSubject` |
+| `tenant_admins` | identity | SL | B2-L1 | `data/planning.lockTenantAdminSubject` |
 | `tenant_members` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities` |
 | `tenant_permission_groups` | identity | SL | B2-L1 | `data/agent.runTarget.lockRecord`、`data/authzread.MatchesPermissionGroup`、`data/planning.planAccess.lockRecordVisibilityGroups`、`data/workitem.recordAccess.lockRecordVisibilityGroups` |
 | `tenants` | identity | SL | B2-L1 | `data/agent.runTarget.lockMembers`、`data/planning.lockTenantDirectoryTx`、`data/workitem.lockTenantDirectory` |
-| `users` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities`、`data/identity.lockUserAccount`、`data/workitem.lockTenantAdminSubject` |
+| `users` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities`、`data/identity.lockUserAccount` |
 
 ## project
 
-本服务 35 张，跨服务只读 46 张，例外 69 张（写入 59 张，锁定读取 17 张）。
+本服务 35 张，跨服务只读 46 张，例外 71 张（写入 61 张，锁定读取 17 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -154,7 +155,9 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `member_comment_mention_notifications` | notification | SI | B2-H | `data/notification.AppendCommentMentionNotificationsTx` |
 | `member_follower_notifications` | notification | SI | B2-H | `data/notification.writeFollowerNotifications` |
 | `member_metric_digest_notifications` | notification | SI | B2-H | `data/notification.EnqueueMemberMetricDigestTx` |
-| `member_notifications` | notification | SIUL | B2-H B2-L1 | `data/notification.AppendCommentMentionNotificationsTx`、`data/notification.AppendRecordImportNotificationTx`、`data/notification.AppendReviewIssueNotificationsTx`、`data/notification.EnqueueMemberMetricDigestTx`、`data/notification.NotifyNodeConsentRevokedTx`、`data/notification.WriteAutomationNotificationsTx`、`data/notification.appendSpaceAccessNotificationsTx`、`data/notification.markVisibleMemberNotificationsRead`、`data/notification.notifyAgentRunTx`、`data/notification.writeFollowerNotifications` |
+| `member_notification_preferences` | notification | SIU | B2-H | `data/notification.Service.UpdateMemberNotificationPreferences` |
+| `member_notifications` | notification | SIUL | B2-H B2-L1 | `data/notification.AppendCommentMentionNotificationsTx`、`data/notification.AppendRecordImportNotificationTx`、`data/notification.AppendReviewIssueNotificationsTx`、`data/notification.AppendWorkItemAssignedNotificationsTx`、`data/notification.AppendWorkItemNodeAssignedNotificationsTx`、`data/notification.EnqueueMemberMetricDigestTx`、`data/notification.NotifyNodeConsentRevokedTx`、`data/notification.WriteAutomationNotificationsTx`、`data/notification.appendSpaceAccessNotificationsTx`、`data/notification.markVisibleMemberNotificationsRead`、`data/notification.notifyAgentRunTx`、`data/notification.writeFollowerNotifications` |
+| `member_personal_notifications` | notification | SI | B2-H | `data/notification.AppendWorkItemAssignedNotificationsTx`、`data/notification.AppendWorkItemNodeAssignedNotificationsTx` |
 | `member_record_import_notifications` | notification | SI | B2-H | `data/notification.AppendRecordImportNotificationTx` |
 | `member_review_issue_notifications` | notification | SI | B2-H | `data/notification.AppendReviewIssueNotificationsTx` |
 | `member_space_access_notifications` | notification | SI | B2-H | `data/notification.appendSpaceAccessNotificationsTx` |
@@ -175,7 +178,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `record_links` | workitem | SI | C2 | `data/workitem.insertRecordLink` |
 | `record_node_assignees` | workitem | SID | C1/C2 | `data/workitem.ClearMemberNodeAssigneesTx`、`data/workitem.recordNodeWriter.InsertRecordNodeAssigneeSetsTx` |
 | `record_node_attempts` | workitem | SIU | C2 | `data/workitem.recordNodeWriter.SaveRecordNodeAttemptsTx` |
-| `record_node_intent_items` | workitem | SD | C1/C2 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
+| `record_node_intent_items` | workitem | SU | C1/C2 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `record_node_intents` | workitem | SU | C1/C2 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `record_node_roster_stamps` | workitem | SIU | C2 | `SQL advance_record_node_roster_stamp` |
 | `record_node_task_bindings` | planning | SIUD | C3 | `data/planning.saveRecordTaskNodeBinding` |
@@ -198,7 +201,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## workitem
 
-本服务 34 张，跨服务只读 37 张，例外 53 张（写入 42 张，锁定读取 20 张）。
+本服务 34 张，跨服务只读 38 张，例外 54 张（写入 43 张，锁定读取 20 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -228,7 +231,8 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `member_comment_mention_notifications` | notification | SI | C6 | `data/notification.AppendCommentMentionNotificationsTx` |
 | `member_follower_notifications` | notification | SI | C6 | `data/notification.writeFollowerNotifications` |
 | `member_metric_digest_notifications` | notification | SI | C6 | `data/notification.EnqueueMemberMetricDigestTx` |
-| `member_notifications` | notification | SIUL | C6 B2-L1 | `data/notification.AppendCommentMentionNotificationsTx`、`data/notification.AppendRecordImportNotificationTx`、`data/notification.AppendReviewIssueNotificationsTx`、`data/notification.EnqueueMemberMetricDigestTx`、`data/notification.NotificationActionSeedTx`、`data/notification.NotifyNodeConsentRevokedTx`、`data/notification.WriteAutomationNotificationsTx`、`data/notification.appendSpaceAccessNotificationsTx`、`data/notification.notifyAgentRunTx`、`data/notification.writeFollowerNotifications` |
+| `member_notifications` | notification | SIUL | C6 B2-L1 | `data/notification.AppendCommentMentionNotificationsTx`、`data/notification.AppendRecordImportNotificationTx`、`data/notification.AppendReviewIssueNotificationsTx`、`data/notification.AppendWorkItemAssignedNotificationsTx`、`data/notification.AppendWorkItemNodeAssignedNotificationsTx`、`data/notification.EnqueueMemberMetricDigestTx`、`data/notification.NotificationActionSeedTx`、`data/notification.NotifyNodeConsentRevokedTx`、`data/notification.WriteAutomationNotificationsTx`、`data/notification.appendSpaceAccessNotificationsTx`、`data/notification.notifyAgentRunTx`、`data/notification.writeFollowerNotifications` |
+| `member_personal_notifications` | notification | SI | C6 | `data/notification.AppendWorkItemAssignedNotificationsTx`、`data/notification.AppendWorkItemNodeAssignedNotificationsTx` |
 | `member_record_import_notifications` | notification | SI | C6 | `data/notification.AppendRecordImportNotificationTx` |
 | `member_review_issue_notifications` | notification | SI | C6 | `data/notification.AppendReviewIssueNotificationsTx` |
 | `member_space_access_notifications` | notification | SI | C6 | `data/notification.appendSpaceAccessNotificationsTx` |
