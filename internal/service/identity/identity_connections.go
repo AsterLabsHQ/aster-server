@@ -1,6 +1,8 @@
 package identity
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"time"
@@ -188,7 +190,19 @@ func (h *Handler) signInPolicy(ctx kratoshttp.Context, actor authz.Subject, requ
 
 func (h *Handler) updateSignInPolicy(ctx kratoshttp.Context, actor authz.Subject, requestID, token string) error {
 	input, ok := readJSONWithValidator[identitybiz.SignInPolicyInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
-		return h.hooks.ValidateObjectMembers(raw, true, nil, "tokenmaxdays")
+		// A policy is replaced as a whole. A client that does not know these
+		// fields must not switch enforced SSO off by leaving them out.
+		missing := map[string]bool{"ssorequired": true, "emergencymemberids": true, "tokenmaxdays": true}
+		if err := h.hooks.ValidateObjectMembers(raw, true, func(name string, _ json.RawMessage) error {
+			delete(missing, name)
+			return nil
+		}, "tokenmaxdays"); err != nil {
+			return err
+		}
+		if len(missing) != 0 {
+			return errors.New("the policy must be complete")
+		}
+		return nil
 	})
 	if !ok {
 		return nil
