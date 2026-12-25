@@ -305,6 +305,7 @@ func TestRecordTerminationAndFreezeLifecycleOnPostgres(t *testing.T) {
 		_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.id, member.role)
 		must(t, err)
 	}
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
 	agentMember, err := world.Identity.CreateTenantMember(ctx, identityTestSubject(t, admin), "term-agent", identitybiz.CreateTenantMemberInput{
 		Name: "终止智能体", Kind: "agent",
 	})
@@ -515,7 +516,9 @@ func TestRecordTerminationAndFreezeLifecycleOnPostgres(t *testing.T) {
 	}
 	projected, err := eventmodel.ProjectSubscriptionEvent(outboxPayload)
 	must(t, err)
-	if !strings.Contains(string(projected.Data), `"reasonId":"dup"`) || strings.Contains(string(projected.Data), "内部敏感终止备注") || strings.Contains(string(projected.Data), `"note"`) {
+	var projectedData map[string]any
+	must(t, json.Unmarshal(projected.Data, &projectedData))
+	if projectedData["reasonId"] != "dup" || projectedData["note"] != nil {
 		t.Fatalf("customer event projection leaked note or dropped reasonId: %s", projected.Data)
 	}
 	history, err := world.WorkItems.RecordHistory(ctx, viewerAct, project.ID, bug.ID, workitemmodel.RecordPageQuery{Limit: 20})
@@ -524,7 +527,9 @@ func TestRecordTerminationAndFreezeLifecycleOnPostgres(t *testing.T) {
 	for _, entry := range history.Items {
 		if entry.Type == eventmodel.RecordTerminatedEvent {
 			foundTermHistory = true
-			if !strings.Contains(string(entry.Data), `"reasonId":"dup"`) || !strings.Contains(string(entry.Data), "内部敏感终止备注") {
+			var entryData map[string]any
+			must(t, json.Unmarshal(entry.Data, &entryData))
+			if entryData["reasonId"] != "dup" || entryData["note"] != "内部敏感终止备注" {
 				t.Fatalf("history entry missing reasonId or note: %s", entry.Data)
 			}
 		}
@@ -618,6 +623,15 @@ func TestRecordTerminationAndFreezeBlockedWritersOnPostgres(t *testing.T) {
 	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "term-writers"}
 	project, err := createAPITestProjectInOwnSpace(t, world, admin, configmodel.CreateProjectInput{Name: "写拦截验证", TemplateID: "content"})
 	must(t, err)
+	// Enable plan baselines on asset so baseline writes reach the mutability guard instead of plan_baseline_disabled.
+	cfg, err := editAPITestProjectDefinition(t, world, admin, project.ID, func(definition *configmodel.ProjectDefinition) {
+		for i := range definition.Types {
+			if definition.Types[i].ID == "asset" {
+				definition.Types[i].Baseline = &configmodel.ProjectWorkItemBaselinePolicy{Enabled: true}
+			}
+		}
+	})
+	must(t, err)
 	adminAct := workItemActorForAPITest(t, admin)
 	planAct := planningActorForAPITest(t, admin)
 
@@ -631,9 +645,6 @@ func TestRecordTerminationAndFreezeBlockedWritersOnPostgres(t *testing.T) {
 	must(t, err)
 	existingLink := workitemmodel.Link{RelationID: "cast", SourceID: shot.ID, TargetID: target.ID}
 	_, err = world.WorkItems.CreateLink(ctx, adminAct, project.ID, existingLink)
-	must(t, err)
-
-	cfg, err := world.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
 	must(t, err)
 
 	assertBlocked := func(wantCode string) {

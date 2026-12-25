@@ -10,29 +10,39 @@ ALTER TABLE records
     ADD COLUMN termination_note text,
     ADD COLUMN frozen_at timestamp with time zone,
     ADD COLUMN frozen_by_member_id text,
-    ADD COLUMN freeze_note text,
+    ADD COLUMN freeze_note text;
+
+ALTER TABLE records
     ADD CONSTRAINT records_termination_requires_time CHECK (
         terminated_at IS NOT NULL OR (terminated_by_member_id IS NULL AND termination_reason_id IS NULL AND termination_note IS NULL)
-    ),
+    ) NOT VALID,
     ADD CONSTRAINT records_termination_reason_id_check CHECK (
-        termination_reason_id IS NULL OR termination_reason_id ~ '^[A-Za-z0-9_.-]{1,128}$'
-    ),
+        termination_reason_id IS NULL OR (termination_reason_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'
+    ) NOT VALID,
     ADD CONSTRAINT records_termination_note_length CHECK (
         termination_note IS NULL OR length(termination_note) <= 1000
-    ),
+    ) NOT VALID,
     ADD CONSTRAINT records_freeze_requires_time CHECK (
         frozen_at IS NOT NULL OR (frozen_by_member_id IS NULL AND freeze_note IS NULL)
-    ),
+    ) NOT VALID,
     ADD CONSTRAINT records_freeze_note_length CHECK (
         freeze_note IS NULL OR length(freeze_note) <= 1000
-    ),
+    ) NOT VALID,
     ADD CONSTRAINT records_terminated_by_member_fk FOREIGN KEY (tenant_id, terminated_by_member_id)
-        REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (terminated_by_member_id),
+        REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (terminated_by_member_id) NOT VALID,
     ADD CONSTRAINT records_frozen_by_member_fk FOREIGN KEY (tenant_id, frozen_by_member_id)
-        REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (frozen_by_member_id);
+        REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (frozen_by_member_id) NOT VALID;
 
-DROP TRIGGER IF EXISTS records_advance_node_lifecycle_stamp ON records;
-CREATE TRIGGER records_advance_node_lifecycle_stamp
+ALTER TABLE records
+    VALIDATE CONSTRAINT records_termination_requires_time,
+    VALIDATE CONSTRAINT records_termination_reason_id_check,
+    VALIDATE CONSTRAINT records_termination_note_length,
+    VALIDATE CONSTRAINT records_freeze_requires_time,
+    VALIDATE CONSTRAINT records_freeze_note_length,
+    VALIDATE CONSTRAINT records_terminated_by_member_fk,
+    VALIDATE CONSTRAINT records_frozen_by_member_fk;
+
+CREATE OR REPLACE TRIGGER records_advance_node_lifecycle_stamp
     BEFORE UPDATE OF archived_at, deleted_at, terminated_at, frozen_at ON records
     FOR EACH ROW WHEN (
         OLD.archived_at IS DISTINCT FROM NEW.archived_at
@@ -41,8 +51,7 @@ CREATE TRIGGER records_advance_node_lifecycle_stamp
         OR OLD.frozen_at IS DISTINCT FROM NEW.frozen_at
     ) EXECUTE FUNCTION advance_record_node_lifecycle_stamp();
 
-DROP TRIGGER IF EXISTS records_touch_header_clock ON records;
-CREATE TRIGGER records_touch_header_clock
+CREATE OR REPLACE TRIGGER records_touch_header_clock
     BEFORE UPDATE OF title, type_id, status, flow_key, archived_at, deleted_at,
         terminated_at, terminated_by_member_id, termination_reason_id, termination_note,
         frozen_at, frozen_by_member_id, freeze_note,
@@ -97,4 +106,7 @@ ALTER TABLE member_follower_notifications
         'work_item.assignees_changed', 'work_item.node_assignees_changed', 'work_item.roles_changed',
         'work_item.comment_created', 'work_item.archived', 'work_item.restored',
         'work_item.terminated', 'work_item.resumed', 'work_item.frozen', 'work_item.unfrozen',
-        'work_item.deleted', 'work_item.recovered'));
+        'work_item.deleted', 'work_item.recovered')) NOT VALID;
+
+ALTER TABLE member_follower_notifications
+    VALIDATE CONSTRAINT member_follower_notifications_event_type_check;

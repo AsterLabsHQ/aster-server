@@ -546,13 +546,18 @@ func applyRecordPlanSchedule(ctx context.Context, access planAccess, configRevis
 				return recordPlanScheduleWriteResult{}, err
 			}
 			scheduleUnchanged := row.Schedule.Equal(nextSchedule)
-			if scheduleUnchanged && row.Kind == "task" && !access.admin {
+			if scheduleUnchanged && row.Kind == "task" {
 				task, err := findRecord(ctx, access.tx, access.tenantID(), access.projectID, row.RecordID)
 				if err != nil {
 					return recordPlanScheduleWriteResult{}, err
 				}
-				if err := requireRecordSchedulePublication(ctx, access, task); err != nil {
+				if err := requireRecordMutable(task); err != nil {
 					return recordPlanScheduleWriteResult{}, err
+				}
+				if !access.admin {
+					if err := requireRecordSchedulePublication(ctx, access, task); err != nil {
+						return recordPlanScheduleWriteResult{}, err
+					}
 				}
 			}
 			if err := saveRecordPlanPlannedDuration(ctx, access.tx, access.tenantID(), access.projectID, row.RecordID, row.NodeID, item.PlannedDurationWorkdays); err != nil {

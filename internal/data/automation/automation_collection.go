@@ -222,14 +222,14 @@ func automationCollectionRecords(ctx context.Context, tx *sql.Tx, rule automatio
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `WITH page AS MATERIALIZED (
-		SELECT tenant_id,project_id,id,type_id,attributes,created_by_member_id,collection_position,archived_at,deleted_at,
+		SELECT tenant_id,project_id,id,type_id,attributes,created_by_member_id,collection_position,archived_at,deleted_at,terminated_at,
 			status,config_revision,flow_key,flow_config_revision,planned_start_date,planned_due_date FROM records
 		WHERE (tenant_id,project_id,type_id) = ($1,$2,$3)
 		AND collection_position > $4 AND collection_position <= $5 ORDER BY collection_position LIMIT $6
 	) SELECT item.collection_position, CASE WHEN matched.visible THEN item.id::text ELSE '' END FROM page item
 	CROSS JOIN (SELECT $7::jsonb AS predicates, $11::text AS match_mode) automation_condition
 	CROSS JOIN (SELECT $8::jsonb AS filters, $9::date AS anchor_date, $10::text AS time_zone) collection_input
-	CROSS JOIN LATERAL (SELECT true AND `+authzsql.PublicRowVisible(authzsql.Table("item"), authzsql.Active)+`
+	CROSS JOIN LATERAL (SELECT item.terminated_at IS NULL AND `+authzsql.PublicRowVisible(authzsql.Table("item"), authzsql.Active)+`
 		AND `+automationConditionsPredicateSQL+`
 		AND `+automationCollectionFilterPredicateSQL+` AS visible) matched
 	ORDER BY item.collection_position`, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID, after, cutoff, limit,
@@ -260,7 +260,7 @@ func (s *Service) processAutomationCollectionPage(ctx context.Context, tx *sql.T
 		if err != nil {
 			return false, err
 		}
-		if source.ArchivedAt != nil || source.TypeID != rule.Trigger.TypeID {
+		if source.ArchivedAt != nil || source.TerminatedAt != nil || source.TypeID != rule.Trigger.TypeID {
 			continue
 		}
 		status, err := s.processAutomationRunWithStatus(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{

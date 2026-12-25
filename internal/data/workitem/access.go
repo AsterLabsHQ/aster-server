@@ -840,16 +840,6 @@ type linkRecord struct {
 	FrozenAt        *time.Time
 }
 
-func requireLinkRecordMutable(record linkRecord) error {
-	if record.TerminatedAt != nil {
-		return conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
-	}
-	if record.FrozenAt != nil {
-		return conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
-	}
-	return nil
-}
-
 func findRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (linkRecord, error) {
 	return lookupLinkRecordWithLifecycle(ctx, tx, tenantID, projectID, recordID, authzsql.Active)
 }

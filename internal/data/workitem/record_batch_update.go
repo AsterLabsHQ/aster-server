@@ -318,6 +318,9 @@ func (access recordAccess) requireBatchUpdate(ctx context.Context, row recordBat
 			return err
 		}
 	}
+	if err := requireRecordMutable(record); err != nil {
+		return err
+	}
 	return access.requireWorkItemRevision(ctx, row.id, row.update.workItemRevision)
 }
 

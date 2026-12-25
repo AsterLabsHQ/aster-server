@@ -122,6 +122,7 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 		CROSS JOIN (SELECT $4::jsonb AS predicates, $11::text AS match_mode) automation_condition
 		CROSS JOIN (SELECT $7::jsonb AS filters, $8::date AS anchor_date, $9::text AS time_zone) collection_input
 		WHERE (item.tenant_id,item.project_id,item.type_id) = ($1,$2,$3)
+		AND item.terminated_at IS NULL
 		AND `+authzsql.PublicRowVisible(authzsql.Table("item"), authzsql.Active)+`
 		AND `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
 		AND `+automationConditionsPredicateSQL+`

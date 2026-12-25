@@ -347,11 +347,14 @@ func validateLinkDefinition(ctx context.Context, access recordAccess, link worki
 	if err != nil {
 		return configmodel.Relation{}, err
 	}
-	if err := requireLinkRecordMutable(source); err != nil {
-		return configmodel.Relation{}, err
-	}
-	if err := requireLinkRecordMutable(target); err != nil {
-		return configmodel.Relation{}, err
+	if creating {
+		// Check termination on both endpoints first so terminated wins over frozen across endpoints.
+		if source.TerminatedAt != nil || target.TerminatedAt != nil {
+			return configmodel.Relation{}, conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
+		}
+		if source.FrozenAt != nil || target.FrozenAt != nil {
+			return configmodel.Relation{}, conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
+		}
 	}
 	if source.TypeID != definition.SourceTypeID || target.TypeID != definition.TargetTypeID {
 		return configmodel.Relation{}, invalid("invalid_link_type", "工作项类型与关系定义不匹配")

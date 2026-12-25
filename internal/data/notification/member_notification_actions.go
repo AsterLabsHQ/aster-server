@@ -24,6 +24,7 @@ const memberNotificationActionCandidatesQuery = `SELECT notification.id,r.projec
 			COALESCE(automation.source_node_attempt,followed.source_node_attempt,personal.source_node_attempt))
 	WHERE notification.id=ANY($3::text[]) AND notification.action_seed IS NOT NULL
 		AND recipient.role IN ('admin','editor') AND r.archived_at IS NULL AND r.deleted_at IS NULL
+		AND r.terminated_at IS NULL AND r.frozen_at IS NULL
 		AND attempt.snapshot->>'state'='active'
 		AND (r.flow_key,r.flow_config_revision)=(COALESCE(automation.source_flow_key,followed.source_flow_key,personal.source_flow_key),
 			COALESCE(automation.source_flow_config_revision,followed.source_flow_config_revision,personal.source_flow_config_revision))

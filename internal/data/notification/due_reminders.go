@@ -295,7 +295,7 @@ func writeTenantDueNotifications(ctx context.Context, tx *sql.Tx, tenantID strin
 		JOIN users account ON account.id = member.user_id
 		LEFT JOIN member_notification_preferences pref
 			ON (pref.tenant_id, pref.member_id) = ($1, req.member_id)
-		WHERE r.archived_at IS NULL AND r.deleted_at IS NULL
+		WHERE r.archived_at IS NULL AND r.deleted_at IS NULL AND r.terminated_at IS NULL AND r.frozen_at IS NULL
 			AND project_scope_is_active(r.tenant_id, r.project_id)
 			AND member.kind = 'human' AND member.disabled_at IS NULL AND account.status = 'active'
 			AND NOT ('` + notificationmodel.WorkItemDueKind + `' = ANY(COALESCE(pref.muted_kinds, '{}'::text[])))
