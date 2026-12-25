@@ -68,7 +68,7 @@ func NewWithIdentityKey(conn *sql.DB, key []byte, workItemOptions ...workitem.Op
 	if err != nil {
 		panic(err)
 	}
-	identities := membership.NewIdentityRepo(tx, membership.NewDeactivationCleanup(), membership.NewInvitationRoleAuthorizer(), secrets, nil)
+	identities := membership.NewIdentityRepo(tx, membership.NewDeactivationCleanup(), membership.NewInvitationRoles(), secrets, nil)
 	workItems := datafixture.NewWorkItemService(tx, hooks, workItemOptions...)
 	planningService := datafixture.NewPlanningService(tx, nil)
 	return &World{

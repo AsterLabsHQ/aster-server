@@ -2076,6 +2076,7 @@ sql_reads:
       planning:
         - cross_project_node_start_jobs
       project:
+        - invitation_role_jobs
         - project_workflow_upgrade_jobs
         - work_item_type_reuses
       workitem:
@@ -2134,6 +2135,7 @@ sql_reads:
         - application_project_grants
         - applications
       planning:
+        - member_work_times
         - record_node_personal_plan_revisions
         - record_node_task_bindings
         - record_plan_revisions

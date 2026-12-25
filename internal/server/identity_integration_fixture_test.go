@@ -40,7 +40,7 @@ func otherTenantAdmin(t *testing.T, db *sql.DB) testworld.Actor {
 
 func newIdentityTestService(db *sql.DB) *identitydata.Service {
 	tx := platformdb.NewTxManager(db)
-	return membership.NewIdentityRepo(tx, membership.NewDeactivationCleanup(), membership.NewInvitationRoleAuthorizer(), nil, nil)
+	return membership.NewIdentityRepo(tx, membership.NewDeactivationCleanup(), membership.NewInvitationRoles(), nil, nil)
 }
 
 func identityTestSubject(t *testing.T, actor testworld.Actor) authz.Subject {

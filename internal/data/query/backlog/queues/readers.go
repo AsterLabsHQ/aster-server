@@ -23,11 +23,8 @@ func Project(ctx context.Context, s *Snapshot) error {
 	}
 	if names := s.Take("invitation_roles"); len(names) > 0 {
 		if err := s.Collect(s.Tx.QueryContext(ctx, JobInputsSQL+`
-			SELECT 'invitation_roles',i.tenant_id,'',i.id::text,i.accepted_at
-			FROM tenant_invitations i
-			WHERE i.accepted_at IS NOT NULL AND i.role_grants<>'[]'::jsonb
-			AND NOT EXISTS (SELECT 1 FROM invitation_role_receipts r
-				WHERE (r.tenant_id,r.invitation_id)=(i.tenant_id,i.id))`+JobTotalsSQL, s.At, s.Tenants, names)); err != nil {
+			SELECT 'invitation_roles',tenant_id,'',invitation_id::text,created_at
+			FROM invitation_role_jobs WHERE applied_at IS NULL`+JobTotalsSQL, s.At, s.Tenants, names)); err != nil {
 			return err
 		}
 	}
