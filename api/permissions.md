@@ -184,6 +184,8 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/application-installations/{installationId}:rotate-secret` | member-only | member-session, member-token | — |
 | GET | `/open/v1/applications` | member-only | member-session, member-token | — |
 | POST | `/open/v1/applications` | member-only | member-session, member-token | — |
+| GET | `/open/v1/auth/connections/{connectionId}/callback` | public | anonymous | — |
+| GET | `/open/v1/auth/connections/{connectionId}:start` | public | anonymous | — |
 | GET | `/open/v1/auth/enter` | public | anonymous | — |
 | POST | `/open/v1/auth/enter:complete` | credential-exchange | sign-in-ticket | — |
 | GET | `/open/v1/auth/methods` | public | anonymous | — |
@@ -204,6 +206,9 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/mcp` | credential-exchange | member-token | — |
 | GET | `/open/v1/me` | installation | member-session, member-token (human or agent), installation-token | none |
 | GET | `/open/v1/me/followed-work-items` | member-only | member-session, member-token (human or agent) | — |
+| GET | `/open/v1/me/identity-links` | session-only | member-session | — |
+| POST | `/open/v1/me/identity-links` | session-only | member-session | — |
+| DELETE | `/open/v1/me/identity-links/{connectionId}` | session-only | member-session | — |
 | GET | `/open/v1/me/notification-preferences` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/me/notification-preferences` | member-only | member-session, member-token | — |
 | GET | `/open/v1/me/notifications` | member-only | member-session, member-token (human or agent) | — |
@@ -600,6 +605,14 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/tenant/agents` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/agents/{agentId}` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/tenant/agents/{agentId}` | session-only | member-session | — |
+| GET | `/open/v1/tenant/identity-connections` | session-only | member-session | — |
+| POST | `/open/v1/tenant/identity-connections` | session-only | member-session | — |
+| DELETE | `/open/v1/tenant/identity-connections/{connectionId}` | session-only | member-session | — |
+| GET | `/open/v1/tenant/identity-connections/{connectionId}` | session-only | member-session | — |
+| PUT | `/open/v1/tenant/identity-connections/{connectionId}` | session-only | member-session | — |
+| POST | `/open/v1/tenant/identity-connections/{connectionId}:activate` | session-only | member-session | — |
+| POST | `/open/v1/tenant/identity-connections/{connectionId}:disable` | session-only | member-session | — |
+| POST | `/open/v1/tenant/identity-connections/{connectionId}:test` | session-only | member-session | — |
 | GET | `/open/v1/tenant/members` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/tenant/members` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/members/{memberId}` | member-only | member-session, member-token (human or agent) | — |
@@ -617,6 +630,8 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/tenant/permission-groups` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/permission-groups/{groupId}` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/tenant/permission-groups/{groupId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/tenant/sign-in-policy` | session-only | member-session | — |
+| PUT | `/open/v1/tenant/sign-in-policy` | session-only | member-session | — |
 | GET | `/open/v1/tenant/work-calendar` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/tenant/work-calendar` | member-only | member-session, member-token | — |
 | POST | `/open/v1/tenant/work-calendar:preview` | member-only | member-session, member-token | — |

@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 269 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 271 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -100,14 +100,16 @@
 | [internal/data/identity/authorization.go:77](../../internal/data/identity/authorization.go#L77) | `RequireTenantAdminTx` | `FOR SHARE` |
 | [internal/data/identity/authorization.go:111](../../internal/data/identity/authorization.go#L111) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/authorization.go:113](../../internal/data/identity/authorization.go#L113) | `lockTenantDirectory` | `FOR SHARE` |
+| [internal/data/identity/connection_sign_in.go:215](../../internal/data/identity/connection_sign_in.go#L215) | `requireActiveConnection` | `FOR SHARE` |
 | [internal/data/identity/member_access_tokens.go:107](../../internal/data/identity/member_access_tokens.go#L107) | `lockMemberAccessTokenActorAccount` | `FOR NO KEY UPDATE OF account` |
 | [internal/data/identity/member_login.go:96](../../internal/data/identity/member_login.go#L96) | `IssueSignInTicket` | `FOR SHARE OF s` |
 | [internal/data/identity/member_login.go:102](../../internal/data/identity/member_login.go#L102) | `IssueSignInTicket` | `FOR UPDATE` |
 | [internal/data/identity/member_login.go:165](../../internal/data/identity/member_login.go#L165) | `RedeemSignInTicket` | `FOR SHARE OF s` |
 | [internal/data/identity/member_login.go:201](../../internal/data/identity/member_login.go#L201) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/identity/member_login.go:210](../../internal/data/identity/member_login.go#L210) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF sign SKIP LOCKED` |
-| [internal/data/identity/member_login.go:219](../../internal/data/identity/member_login.go#L219) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF a SKIP LOCKED` |
-| [internal/data/identity/member_sessions.go:281](../../internal/data/identity/member_sessions.go#L281) | `requireMemberSession` | `FOR SHARE OF session` |
+| [internal/data/identity/member_login.go:217](../../internal/data/identity/member_login.go#L217) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/identity/member_login.go:226](../../internal/data/identity/member_login.go#L226) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF a SKIP LOCKED` |
+| [internal/data/identity/member_sessions.go:319](../../internal/data/identity/member_sessions.go#L319) | `requireMemberSession` | `FOR SHARE OF session` |
 | [internal/data/identity/organization_directory.go:328](../../internal/data/identity/organization_directory.go#L328) | `lockOrganizationDirectorySpaces` | `FOR UPDATE OF space NOWAIT` |
 | [internal/data/identity/organization_directory.go:344](../../internal/data/identity/organization_directory.go#L344) | `lockOrganizationDepartmentGroups` | `FOR UPDATE OF permission_group NOWAIT` |
 | [internal/data/identity/organization_reporting_lines.go:108](../../internal/data/identity/organization_reporting_lines.go#L108) | `lockOrganizationReportingProjects` | `FOR UPDATE OF project NOWAIT` |
