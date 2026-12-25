@@ -16,7 +16,8 @@ CREATE TABLE platform_settings (
 );
 
 ALTER TABLE tenants
-    ADD COLUMN created_by_user_id uuid REFERENCES users(id),
+    ADD COLUMN created_by_user_id uuid,
+    ADD CONSTRAINT tenants_created_by_user_id_fkey FOREIGN KEY (created_by_user_id) REFERENCES users(id),
     DROP CONSTRAINT tenants_slug_check,
     ADD CONSTRAINT tenants_slug_check CHECK (
         (slug COLLATE "C") ~ '^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$'
