@@ -15,8 +15,8 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
-  desired_sha256: 783bb9c1e9d462e3851c979286a9d682833c0daf7d5bb248e88d51e394d666e5
-  sql_sha256: 6797d6d3383af3401f5ddd8cfa96e18214c01b5894a1903e50c7e5c3bc5ce797
+  desired_sha256: b059ac98bfb690f715aad26f2e3d56f895682ecc7466f6fee0ac07624461a8ba
+  sql_sha256: 8a9a190709506bcbb9e7bd070f75c4831161e7de457ee898479b711c07b28a0c
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -57,6 +57,52 @@ active_schema:
       referenced_columns: [tenant_id, id]
       on_delete: no action
       on_update: no action
+  replaced_functions:
+    - before:
+          name: project_customer_work_item_event
+          signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: 300c51c95b838004373f82846d9534dfa5317b1cb4035985b784ce01ddcbbdfc
+          reads:
+            - entity_types
+            - field_defs
+            - records
+          calls:
+            - parse_work_item_uuid
+            - project_public_field_allows
+            - project_public_record_allows
+      after:
+          name: project_customer_work_item_event
+          signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: 38b4a5e61b4e496a361e99854029b99a9ee141f86736e6d6f88444372db946e0
+          reads:
+            - entity_types
+            - field_defs
+            - records
+          calls:
+            - parse_work_item_uuid
+            - project_public_field_allows
+            - project_public_record_allows
+            - project_public_record_type_allows
+    - before:
+          name: project_configuration_audit_allows
+          signature: project_configuration_audit_allows(event_type text , resource_type text)
+          owner: definition
+          source: ""
+          language: sql
+          definition_sha256: ae616fa4e5c5c8479013e19baaf69d41eb0bc6ec493fd70dc6f803c502f06188
+      after:
+          name: project_configuration_audit_allows
+          signature: project_configuration_audit_allows(event_type text , resource_type text)
+          owner: definition
+          source: ""
+          language: sql
+          definition_sha256: c2e3ec8802bd64f16721002eb6960e2d3414348413f4db91f357c1c7a19b306f
   added_tables:
     - name: runtime_active_grants
       owner: platform
@@ -100,7 +146,7 @@ active_schema:
       owner: agent
     - name: member_agent_notifications
       owner: notification
-    - name: invitation_role_receipts
+    - name: invitation_role_jobs
       owner: definition
     - name: metric_work_item_status_spans
       owner: views
@@ -108,6 +154,8 @@ active_schema:
       owner: views
     - name: member_work_times
       owner: planning
+    - name: member_notification_mail_deliveries
+      owner: notification
     - name: member_notification_preferences
       owner: notification
     - name: member_personal_notifications
@@ -357,9 +405,18 @@ active_schema:
       referenced_columns: [tenant_id, project_id, run_id, seq]
       on_delete: no action
       on_update: no action
+    - table: member_notification_mail_deliveries
+      owner: notification
+      columns: [tenant_id, notification_id]
+      references: member_notifications
+      referenced_owner: notification
+      referenced_columns: [tenant_id, id]
+      on_delete: cascade
+      on_update: no action
     - table: member_personal_notifications
       owner: notification
       columns: [tenant_id, notification_id, recipient_member_id, kind]
+      constraint: member_personal_notifications_header_fkey
       references: member_notifications
       referenced_owner: notification
       referenced_columns: [tenant_id, id, recipient_member_id, kind]
@@ -1031,6 +1088,7 @@ active_schema:
           owner: identity
           columns:
             - created_by_user_id
+          constraint: tenants_created_by_user_id_fkey
           references: users
           referenced_owner: identity
           referenced_columns:
@@ -1274,10 +1332,24 @@ active_schema:
           source: internal/data/identity/password_setups.go
         - kind: maintenance
           entry: create-tenant
-          function: insertOwnedTenant
+          function: insertTenantTx
           operation: insert
           tables:
             - tenants
+          source: internal/data/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: attachTenantOwnerTx
+          operation: insert
+          tables:
+            - tenant_members
+          source: internal/data/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: attachTenantOwnerTx
+          operation: insert
+          tables:
+            - tenant_admins
           source: internal/data/identity/tenant_provisioning.go
         - kind: maintenance
           entry: create-tenant
@@ -1370,6 +1442,20 @@ active_schema:
           operation: insert
           tables:
             - users
+          source: internal/data/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: CreateTenant
+          operation: insert
+          tables:
+            - tenant_members
+          source: internal/data/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: CreateTenant
+          operation: insert
+          tables:
+            - tenant_admins
           source: internal/data/identity/tenant_provisioning.go
         - kind: maintenance
           entry: issue-password-setup

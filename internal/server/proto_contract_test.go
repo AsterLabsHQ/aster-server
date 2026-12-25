@@ -40,6 +40,7 @@ func TestProtoHTTPInventory(t *testing.T) {
 		"startOrganizationSignIn": "REDIRECT", "completeOrganizationSignIn": "FORM", "issueApplicationAccessToken": "FORM",
 		"exportMetricChartCSV": "ATTACHMENT", "exportRecords": "ATTACHMENT", "downloadRecordImportTemplate": "ATTACHMENT",
 		"createRecordImport": "MULTIPART", "downloadRecordImportErrors": "ATTACHMENT",
+		"startConnectionSignIn": "REDIRECT", "completeConnectionSignIn": "REDIRECT",
 	}
 	var actual string
 	seen := map[string]bool{}

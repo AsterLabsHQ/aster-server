@@ -15,6 +15,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	planning2 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
@@ -80,7 +81,7 @@ func wireMediaQueues(cfg conf.Config, resources *data.Resources, client files.Cl
 	return v, nil
 }
 
-func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) worker.WorkflowRunner {
+func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) (worker.WorkflowRunner, error) {
 	workerConfig := cfg.Worker
 	txManager := resources.Tx
 	service := identity.NewAgentService(txManager)
@@ -95,7 +96,13 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
-	identityService := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup)
+	invitationRoles := membership.NewInvitationRoles()
+	secrets, err := membership.NewSecrets(cfg)
+	if err != nil {
+		return nil, err
+	}
+	oidcClient := membership.NewOIDCClient(cfg)
+	identityService := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup, invitationRoles, secrets, oidcClient)
 	projectMemberWorkItemCleanup := project.NewProjectMemberCleanup(hooks, projectMemberDeactivationCleanup)
 	definitionService := project.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
 	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
@@ -103,6 +110,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	exports := workitem2.NewExportRepo(txManager, service2, store)
 	nodecompleteService := nodecomplete.New(txManager, workitemService)
 	dueReminders := notification.NewDueReminders(txManager)
+	viewsService := insights.NewViewsRepo(txManager)
 	workers := workflow.Workers{
 		Agent:          service,
 		Planning:       planningService,
@@ -114,9 +122,10 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 		NodeCompletion: nodecompleteService,
 		Reminders:      dueReminders,
 		Identity:       identityService,
+		StatusSpans:    viewsService,
 	}
 	workflowRunner := worker.NewWorkflowRunner(workerConfig, workers)
-	return workflowRunner
+	return workflowRunner, nil
 }
 
 func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.Store) *automation.Service {
@@ -151,7 +160,19 @@ func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue
 	}
 	notificationService := project.NewDeliveryChannels(txManager, channelConfig)
 	notificationChannelSender := notification.NewNotificationChannelSender()
-	v2, err := NewDeliveryQueues(service, client, v, notificationService, notificationChannelSender)
+	identityService, err := NewIdentityMailService(cfg, txManager)
+	if err != nil {
+		return nil, err
+	}
+	mailSender, err := NewIdentityMailSender(cfg)
+	if err != nil {
+		return nil, err
+	}
+	notificationMailSender, err := NewNotificationMailSender(cfg)
+	if err != nil {
+		return nil, err
+	}
+	v2, err := NewDeliveryQueues(service, client, v, notificationService, notificationChannelSender, identityService, mailSender, notificationMailSender)
 	if err != nil {
 		return nil, err
 	}

@@ -150,6 +150,29 @@ WITH shared_v1(object_name, permissions) AS (
         'sync_record_field_clocks()',
         'touch_record_header_clock()'
     ]), 'x'
+), shared_added(object_name, permissions, release) AS (
+    -- Tables of later migrations with the release of aster_runtime in
+    -- grants.go that grants them first.
+    VALUES
+        ('member_notification_preferences', 'siud', 2),
+        ('member_personal_notifications', 'siud', 2),
+        ('record_batches', 'siud', 2),
+        ('record_exports', 'siud', 2),
+        ('connection_sign_ins', 'siud', 3),
+        ('external_identities', 'siud', 3),
+        ('identity_audit_events', 'siud', 3),
+        ('identity_connections', 'siud', 3),
+        ('tenant_sign_in_policies', 'siud', 3),
+        ('member_work_times', 'siud', 4),
+        ('identity_messages', 'siud', 5),
+        ('verification_challenges', 'siud', 5),
+        ('invitation_role_jobs', 'siud', 6),
+        ('tenant_invitations', 'siud', 6),
+        ('metric_status_span_progress', 'siud', 7),
+        ('metric_work_item_status_spans', 'siud', 7),
+        ('platform_settings', 'siud', 8),
+        ('tenant_domains', 'siud', 9),
+        ('tenant_emergency_accounts', 'siud', 9)
 ), shared_roles(role_name) AS (
     SELECT 'aster_runtime'::text
     UNION ALL
@@ -157,11 +180,11 @@ WITH shared_v1(object_name, permissions) AS (
     SELECT rolname::text COLLATE "default" FROM pg_roles WHERE starts_with(rolname, 'ones_rt_')
 ), manifests AS (
     SELECT role_name, object_name, owner_service, permissions, task, grants_checksum, lock_column,
-           role_name AS version_key
+           role_name AS version_key, 1 AS release
     FROM runtime_service_grants
     UNION ALL
-    SELECT r.role_name, s.object_name, '', s.permissions, '', NULL, NULL, 'aster_runtime'
-    FROM shared_roles r CROSS JOIN shared_v1 s
+    SELECT r.role_name, s.object_name, '', s.permissions, '', NULL, NULL, 'aster_runtime', s.release
+    FROM shared_roles r CROSS JOIN (SELECT *, 1 AS release FROM shared_v1 UNION ALL TABLE shared_added) s
 ), versions AS (
     SELECT key, value FROM jsonb_each($versions${}$versions$::jsonb)
 )
@@ -169,4 +192,5 @@ SELECT m.role_name, m.object_name, m.owner_service, m.permissions, m.task,
        coalesce(m.grants_checksum, v.value->>'checksum') AS role_grants_checksum, m.lock_column,
        (v.value->>'version')::bigint AS grants_version,
        (v.value->>'minimum')::bigint AS min_compatible_grants_version
-FROM manifests m LEFT JOIN versions v ON v.key = m.version_key;
+FROM manifests m LEFT JOIN versions v ON v.key = m.version_key
+WHERE m.release <= coalesce((v.value->>'version')::bigint, 1);

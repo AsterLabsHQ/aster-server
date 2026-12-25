@@ -131,9 +131,9 @@ func TestInvitationRoleGrantsAndWorkerOnPostgres(t *testing.T) {
 			space1Role, space2Role, projActiveRole, projHigherRole)
 	}
 
-	// Verify refused grants were recorded in invitation_role_receipts without stopping the others.
+	// Verify refused grants were recorded in invitation_role_jobs without stopping the others.
 	var refusedRaw []byte
-	must(t, db.QueryRowContext(ctx, `SELECT refused FROM invitation_role_receipts WHERE (tenant_id,invitation_id)=($1,$2)`,
+	must(t, db.QueryRowContext(ctx, `SELECT refused FROM invitation_role_jobs WHERE (tenant_id,invitation_id)=($1,$2)`,
 		owner.TenantID, invited[0].ID).Scan(&refusedRaw))
 	var refused []struct {
 		SpaceID   string `json:"spaceId"`
