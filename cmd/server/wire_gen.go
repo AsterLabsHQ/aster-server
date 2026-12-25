@@ -61,13 +61,13 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	v2 := data.NewWebhookKey(cfg)
 	client := webhook.NewClient()
 	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
-	invitationRoleAuthorizer := membership.NewInvitationRoleAuthorizer()
+	invitationRoles := membership.NewInvitationRoles()
 	secrets, err := membership.NewSecrets(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
 	oidcClient := membership.NewOIDCClient(cfg)
-	service := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup, invitationRoleAuthorizer, secrets, oidcClient)
+	service := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup, invitationRoles, secrets, oidcClient)
 	db := resources.DB
 	v3 := data.NewMemberTokenHumanCheck(db)
 	agentService := identity.NewAgentService(txManager)

@@ -8,7 +8,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## identity
 
-本服务 35 张，跨服务只读 22 张，例外 31 张（写入 28 张，锁定读取 11 张）。
+本服务 35 张，跨服务只读 22 张，例外 32 张（写入 29 张，锁定读取 11 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -31,6 +31,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `cross_project_node_start_jobs` | planning | I | C1/C3/D5 | `SQL enqueue_cross_project_node_start_jobs` |
 | `event_subscriptions` | openplatform | SIUL | B2-H B2-L1 | `data/openplatform.Service.ActivateVerifiedWebhook`、`data/openplatform.Service.CreateEventSubscription`、`data/openplatform.Service.DeleteEventSubscription`、`data/openplatform.loadEventSubscription`、`data/openplatform.revokeEventSubscriptionsForGrant` |
 | `event_webhook_deliveries` | openplatform | SU | B2-H | `data/openplatform.Service.ReplayWebhookDelivery` |
+| `invitation_role_jobs` | project | I | C1 | `data/definition.QueueInvitationRolesTx` |
 | `member_agent_notifications` | notification | SI | C6 | `data/notification.notifyAgentRunTx` |
 | `member_notifications` | notification | SI | C6 | `data/notification.NotifyNodeConsentRevokedTx`、`data/notification.notifyAgentRunTx` |
 | `project_members` | project | SL | B2-L3 | `data/authzread.projectRoleAccess` |

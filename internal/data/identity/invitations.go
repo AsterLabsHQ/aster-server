@@ -331,8 +331,8 @@ func (s *Service) CreateTenantInvitations(ctx context.Context, actor authz.Subje
 	if !validAccountOrigin(accountOrigin) {
 		return nil, errors.New("identity: invalid account origin")
 	}
-	if len(grants) != 0 && s.roleAuthorizer == nil {
-		return nil, errors.New("identity: invitation role authorizer is not configured")
+	if len(grants) != 0 && s.invitationRoles == nil {
+		return nil, errors.New("identity: invitation roles are not configured")
 	}
 	grantsJSON, err := json.Marshal(grants)
 	if err != nil {
@@ -348,7 +348,7 @@ func (s *Service) CreateTenantInvitations(ctx context.Context, actor authz.Subje
 			return err
 		}
 		for _, grant := range grants {
-			if err := s.roleAuthorizer.AuthorizeInvitationRoleGrantTx(ctx, tx, actor, grant); err != nil {
+			if err := s.invitationRoles.AuthorizeInvitationRoleGrantTx(ctx, tx, actor, grant); err != nil {
 				return err
 			}
 		}
@@ -717,11 +717,12 @@ func (s *Service) AcceptAccountInvitation(ctx context.Context, accountToken, req
 			return err
 		}
 		var target, inviterID string
+		var rawGrants []byte
 		var open bool
-		err = tx.QueryRowContext(ctx, `SELECT target, invited_by_member_id,
+		err = tx.QueryRowContext(ctx, `SELECT target, invited_by_member_id, role_grants,
 			accepted_at IS NULL AND declined_at IS NULL AND revoked_at IS NULL AND expires_at > statement_timestamp()
 			FROM tenant_invitations WHERE (tenant_id, id)=($1, $2) FOR UPDATE`,
-			tenantID, invitationID).Scan(&target, &inviterID, &open)
+			tenantID, invitationID).Scan(&target, &inviterID, &rawGrants, &open)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && !open) {
 			return invalidInvitation()
 		}
@@ -771,6 +772,18 @@ func (s *Service) AcceptAccountInvitation(ctx context.Context, accountToken, req
 			SET accepted_at=statement_timestamp(), accepted_member_id=$3
 			WHERE (tenant_id, id)=($1, $2)`, tenantID, invitationID, memberID); err != nil {
 			return err
+		}
+		roles := identitybiz.AcceptedInvitationRoles{TenantID: tenantID, InvitationID: invitationID, InviterMemberID: inviterID, MemberID: memberID}
+		if err := json.Unmarshal(rawGrants, &roles.Grants); err != nil {
+			return err
+		}
+		if len(roles.Grants) != 0 {
+			if s.invitationRoles == nil {
+				return errors.New("identity: invitation roles are not configured")
+			}
+			if err := s.invitationRoles.QueueInvitationRolesTx(ctx, tx, roles); err != nil {
+				return err
+			}
 		}
 		member, err := loadTenantDirectoryMember(ctx, tx, tenantID, memberID)
 		if err != nil {

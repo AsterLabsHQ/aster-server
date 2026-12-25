@@ -1,6 +1,10 @@
 package identity
 
-import "time"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 const (
 	InvitationStatusPending  = "pending"
@@ -14,6 +18,15 @@ type InvitationRoleGrant struct {
 	SpaceID   string `json:"spaceId,omitempty"`
 	ProjectID string `json:"projectId,omitempty"`
 	Role      string `json:"role"`
+}
+
+// AcceptedInvitationRoles names the roles that the inviter gives a new member.
+type AcceptedInvitationRoles struct {
+	TenantID        string
+	InvitationID    uuid.UUID
+	InviterMemberID string
+	MemberID        string
+	Grants          []InvitationRoleGrant
 }
 
 type TenantInvitationActor struct {

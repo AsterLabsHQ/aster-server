@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 287 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 288 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -61,6 +61,7 @@
 | [internal/data/definition/configuration.go:62](../../internal/data/definition/configuration.go#L62) | `manageProjectConfiguration` | `FOR UPDATE` |
 | [internal/data/definition/cross_space_access.go:85](../../internal/data/definition/cross_space_access.go#L85) | `lockCrossSpaceSpacePair` | `FOR UPDATE` |
 | [internal/data/definition/cross_space_access.go:91](../../internal/data/definition/cross_space_access.go#L91) | `shareActiveCrossSpaceSpacePair` | `FOR SHARE NOWAIT` |
+| [internal/data/definition/invitation_roles.go:130](../../internal/data/definition/invitation_roles.go#L130) | `runClaimedInvitationRoles` | `FOR UPDATE` |
 | [internal/data/definition/project_creation_idempotency.go:82](../../internal/data/definition/project_creation_idempotency.go#L82) | `lockCreationKey` | `pg_advisory_xact_lock($1)` |
 | [internal/data/definition/project_creation_preview.go:143](../../internal/data/definition/project_creation_preview.go#L143) | `authorizeProjectTemplateUse` | `FOR SHARE` |
 | [internal/data/definition/project_creation_preview.go:436](../../internal/data/definition/project_creation_preview.go#L436) | `previewGroups` | `FOR SHARE` |
@@ -105,9 +106,9 @@
 | [internal/data/identity/invitations.go:562](../../internal/data/identity/invitations.go#L562) | `RevokeTenantInvitation` | `FOR UPDATE` |
 | [internal/data/identity/invitations.go:702](../../internal/data/identity/invitations.go#L702) | `AcceptAccountInvitation` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/invitations.go:709](../../internal/data/identity/invitations.go#L709) | `AcceptAccountInvitation` | `FOR NO KEY UPDATE` |
-| [internal/data/identity/invitations.go:723](../../internal/data/identity/invitations.go#L723) | `AcceptAccountInvitation` | `FOR UPDATE` |
-| [internal/data/identity/invitations.go:829](../../internal/data/identity/invitations.go#L829) | `DeclineAccountInvitation` | `FOR NO KEY UPDATE` |
-| [internal/data/identity/invitations.go:843](../../internal/data/identity/invitations.go#L843) | `DeclineAccountInvitation` | `FOR UPDATE` |
+| [internal/data/identity/invitations.go:724](../../internal/data/identity/invitations.go#L724) | `AcceptAccountInvitation` | `FOR UPDATE` |
+| [internal/data/identity/invitations.go:842](../../internal/data/identity/invitations.go#L842) | `DeclineAccountInvitation` | `FOR NO KEY UPDATE` |
+| [internal/data/identity/invitations.go:856](../../internal/data/identity/invitations.go#L856) | `DeclineAccountInvitation` | `FOR UPDATE` |
 | [internal/data/identity/member_access_tokens.go:107](../../internal/data/identity/member_access_tokens.go#L107) | `lockMemberAccessTokenActorAccount` | `FOR NO KEY UPDATE OF account` |
 | [internal/data/identity/member_login.go:96](../../internal/data/identity/member_login.go#L96) | `IssueSignInTicket` | `FOR SHARE OF s` |
 | [internal/data/identity/member_login.go:102](../../internal/data/identity/member_login.go#L102) | `IssueSignInTicket` | `FOR UPDATE` |

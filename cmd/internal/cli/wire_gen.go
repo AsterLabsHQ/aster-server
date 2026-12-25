@@ -95,13 +95,13 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
-	invitationRoleAuthorizer := membership.NewInvitationRoleAuthorizer()
+	invitationRoles := membership.NewInvitationRoles()
 	secrets, err := membership.NewSecrets(cfg)
 	if err != nil {
 		return nil, err
 	}
 	oidcClient := membership.NewOIDCClient(cfg)
-	identityService := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup, invitationRoleAuthorizer, secrets, oidcClient)
+	identityService := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup, invitationRoles, secrets, oidcClient)
 	projectMemberWorkItemCleanup := project.NewProjectMemberCleanup(hooks, projectMemberDeactivationCleanup)
 	definitionService := project.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
 	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)

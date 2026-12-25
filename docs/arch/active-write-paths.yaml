@@ -15,8 +15,8 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
-  desired_sha256: 6052377e52a624b479b39583ffe446b059d8b049a5b0e941fc167c00668a2b66
-  sql_sha256: 31a1c8a2b92d426b33e2460b9948db7774619749b374021457d40f23f8884670
+  desired_sha256: 1d3fde30c9e98b578cb1b17694bc1b4dcf7a40f9ce0688547535ccd6bfcc2d15
+  sql_sha256: 2390672f5cd57452763f769fe57aabd2ef5b65f3278b29b798ea42a7cf2c3531
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -115,7 +115,7 @@ active_schema:
       owner: agent
     - name: member_agent_notifications
       owner: notification
-    - name: invitation_role_receipts
+    - name: invitation_role_jobs
       owner: definition
     - name: member_work_times
       owner: planning

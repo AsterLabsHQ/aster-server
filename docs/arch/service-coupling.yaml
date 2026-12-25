@@ -1865,7 +1865,6 @@ sql_reads:
         - tenant_department_ancestors
         - tenant_department_members
         - tenant_departments
-        - tenant_invitations
         - tenant_members
         - tenant_permission_group_departments
         - tenant_permission_group_members
@@ -2067,8 +2066,6 @@ sql_reads:
     tables_by_service:
       asset:
         - file_uploads
-      identity:
-        - tenant_invitations
       notification:
         - notification_channel_deliveries
       openplatform:
@@ -2079,7 +2076,7 @@ sql_reads:
       planning:
         - cross_project_node_start_jobs
       project:
-        - invitation_role_receipts
+        - invitation_role_jobs
         - project_workflow_upgrade_jobs
         - work_item_type_reuses
       workitem:
