@@ -15,8 +15,8 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
-  desired_sha256: 9925448cca0df72978ec5fd1bdc85c3d40a06f01c0865be6935544029dfa76c7
-  sql_sha256: bd193db7b5fdf6e9d7feb79067a2b6ebd48dc3b32eaa2447218ee942a5259db5
+  desired_sha256: b059ac98bfb690f715aad26f2e3d56f895682ecc7466f6fee0ac07624461a8ba
+  sql_sha256: 956ea112b9ccb0a45019fa6b1e04cc5583247256440ceac9037a00e3ab326257
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -58,6 +58,37 @@ active_schema:
       on_delete: no action
       on_update: no action
   replaced_functions:
+    - before:
+          name: project_customer_work_item_event
+          signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: 300c51c95b838004373f82846d9534dfa5317b1cb4035985b784ce01ddcbbdfc
+          reads:
+            - entity_types
+            - field_defs
+            - records
+          calls:
+            - parse_work_item_uuid
+            - project_public_field_allows
+            - project_public_record_allows
+      after:
+          name: project_customer_work_item_event
+          signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: 38b4a5e61b4e496a361e99854029b99a9ee141f86736e6d6f88444372db946e0
+          reads:
+            - entity_types
+            - field_defs
+            - records
+          calls:
+            - parse_work_item_uuid
+            - project_public_field_allows
+            - project_public_record_allows
+            - project_public_record_type_allows
     - before:
           name: project_configuration_audit_allows
           signature: project_configuration_audit_allows(event_type text , resource_type text)
@@ -115,7 +146,7 @@ active_schema:
       owner: agent
     - name: member_agent_notifications
       owner: notification
-    - name: invitation_role_receipts
+    - name: invitation_role_jobs
       owner: definition
     - name: metric_work_item_status_spans
       owner: views
@@ -1057,6 +1088,7 @@ active_schema:
           owner: identity
           columns:
             - created_by_user_id
+          constraint: tenants_created_by_user_id_fkey
           references: users
           referenced_owner: identity
           referenced_columns:
@@ -1300,10 +1332,24 @@ active_schema:
           source: internal/data/identity/password_setups.go
         - kind: maintenance
           entry: create-tenant
-          function: insertOwnedTenant
+          function: insertTenantTx
           operation: insert
           tables:
             - tenants
+          source: internal/data/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: attachTenantOwnerTx
+          operation: insert
+          tables:
+            - tenant_members
+          source: internal/data/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: attachTenantOwnerTx
+          operation: insert
+          tables:
+            - tenant_admins
           source: internal/data/identity/tenant_provisioning.go
         - kind: maintenance
           entry: create-tenant
@@ -1396,6 +1442,20 @@ active_schema:
           operation: insert
           tables:
             - users
+          source: internal/data/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: CreateTenant
+          operation: insert
+          tables:
+            - tenant_members
+          source: internal/data/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: CreateTenant
+          operation: insert
+          tables:
+            - tenant_admins
           source: internal/data/identity/tenant_provisioning.go
         - kind: maintenance
           entry: issue-password-setup

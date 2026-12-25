@@ -373,6 +373,9 @@ func TestSignInPolicyOnPostgres(t *testing.T) {
 	if _, err = w.svc.RenewMemberSession(w.ctx, tenant, before.Token); err == nil {
 		t.Fatal("a session outlived the limit of the organization")
 	}
+	if _, err = w.svc.ResolveMemberSession(w.ctx, tenant, before.Token); err == nil {
+		t.Fatal("the renewal did not end the session")
+	}
 
 	links, err := w.svc.IdentityLinks(w.ctx, subject)
 	mustIdentity(t, err)
@@ -704,6 +707,12 @@ func TestEnforcedSignInPolicyAndAutoLinkOnPostgres(t *testing.T) {
 		PasswordEnabled: true, JoinMode: identitybiz.JoinInviteOnly, SessionHours: 168, SSORequired: true,
 	})
 	requireIdentityError(t, err, http.StatusConflict, "emergency_owner_required")
+
+	// Disabling the connection ended the session of the linked member.
+	_, err = w.svc.ResolveMemberSession(w.ctx, tenant, autoLinked.Token)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	autoLinked, err = w.signIn(tenant, conn.ID, "sub-managed", nil)
+	mustIdentity(t, err)
 
 	// Switching ssoRequired on succeeds and revokes non-OIDC sessions while keeping OIDC sessions.
 	policy, err := w.svc.UpdateSignInPolicy(w.ctx, w.owner, "p-on", ownerOIDCSession.Token, identitybiz.SignInPolicyInput{

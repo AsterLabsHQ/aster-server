@@ -52,23 +52,30 @@ func AuthorizeInvitationRoleGrantTx(ctx context.Context, tx *sql.Tx, subject aut
 	return err
 }
 
-// RunNextInvitationRoles applies the role grants of one accepted invitation
-// that has no receipt yet, using the inviter's live space/project rights.
+// QueueInvitationRolesTx keeps the roles of an accepted invitation. It runs in
+// the transaction that accepts it, so the job needs no identity table.
+func QueueInvitationRolesTx(ctx context.Context, tx *sql.Tx, roles identitybiz.AcceptedInvitationRoles) error {
+	grants, err := json.Marshal(roles.Grants)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO invitation_role_jobs (tenant_id, invitation_id, inviter_member_id, member_id, role_grants)
+		VALUES ($1, $2, $3, $4, $5)`, roles.TenantID, roles.InvitationID, roles.InviterMemberID, roles.MemberID, string(grants))
+	return err
+}
+
+// RunNextInvitationRoles applies the role grants of one accepted invitation,
+// using the inviter's live space/project rights.
 func (s *Service) RunNextInvitationRoles(ctx context.Context) (bool, error) {
-	rows, err := s.tx.DB().QueryContext(ctx, `SELECT i.tenant_id, i.id
-		FROM tenant_invitations i
-		WHERE i.accepted_at IS NOT NULL
-			AND i.role_grants <> '[]'::jsonb
-			AND NOT EXISTS (
-				SELECT 1 FROM invitation_role_receipts r
-				WHERE (r.tenant_id, r.invitation_id) = (i.tenant_id, i.id)
-			)
+	rows, err := s.tx.DB().QueryContext(ctx, `SELECT job.tenant_id, job.invitation_id
+		FROM invitation_role_jobs job
+		WHERE job.applied_at IS NULL
 			AND NOT EXISTS (
 				SELECT 1 FROM background_job_leases lease
-				WHERE (lease.queue_kind, lease.tenant_id, lease.scope_id, lease.job_key) = ($1, i.tenant_id, '', i.id::text)
+				WHERE (lease.queue_kind, lease.tenant_id, lease.scope_id, lease.job_key) = ($1, job.tenant_id, '', job.invitation_id::text)
 					AND (lease.blocked_at IS NOT NULL OR lease.available_at > statement_timestamp() OR lease.leased_until > statement_timestamp())
 			)
-		ORDER BY i.accepted_at, i.id
+		ORDER BY job.created_at, job.tenant_id, job.invitation_id
 		LIMIT 16`, invitationRolesQueue)
 	if err != nil {
 		return false, err
@@ -116,20 +123,11 @@ func (s *Service) runClaimedInvitationRoles(ctx context.Context, store *jobs.Sto
 		if err := lockTenantDirectory(ctx, tx, tenantID, false); err != nil {
 			return err
 		}
-		var receiptExists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM invitation_role_receipts WHERE (tenant_id, invitation_id) = ($1, $2)
-		)`, tenantID, invitationID).Scan(&receiptExists); err != nil {
-			return err
-		}
-		if receiptExists {
-			return store.Complete(ctx, tx, lease)
-		}
 		var inviterID, acceptedMemberID string
 		var rawGrants []byte
-		err := tx.QueryRowContext(ctx, `SELECT invited_by_member_id, accepted_member_id, role_grants
-			FROM tenant_invitations
-			WHERE (tenant_id, id) = ($1, $2) AND accepted_at IS NOT NULL AND accepted_member_id IS NOT NULL`,
+		err := tx.QueryRowContext(ctx, `SELECT inviter_member_id, member_id, role_grants
+			FROM invitation_role_jobs
+			WHERE (tenant_id, invitation_id) = ($1, $2) AND applied_at IS NULL FOR UPDATE`,
 			tenantID, invitationID).Scan(&inviterID, &acceptedMemberID, &rawGrants)
 		if errors.Is(err, sql.ErrNoRows) {
 			return store.Complete(ctx, tx, lease)
@@ -190,9 +188,8 @@ func (s *Service) runClaimedInvitationRoles(ctx context.Context, store *jobs.Sto
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO invitation_role_receipts (tenant_id, invitation_id, applied_at, refused)
-			VALUES ($1, $2, statement_timestamp(), $3)
-			ON CONFLICT (tenant_id, invitation_id) DO NOTHING`,
+		if _, err := tx.ExecContext(ctx, `UPDATE invitation_role_jobs SET applied_at=statement_timestamp(), refused=$3
+			WHERE (tenant_id, invitation_id) = ($1, $2)`,
 			tenantID, invitationID, string(refusedJSON)); err != nil {
 			return err
 		}

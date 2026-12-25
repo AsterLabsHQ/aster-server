@@ -1,5 +1,5 @@
 -- aster:phase=expand
--- Organization invitations for personal accounts and asynchronous role grant receipts.
+-- Organization invitations for personal accounts and the jobs that grant their roles.
 CREATE TABLE tenant_invitations (
     tenant_id text NOT NULL REFERENCES tenants(id),
     id uuid NOT NULL,
@@ -39,20 +39,25 @@ CREATE INDEX tenant_invitations_open_by_target
     ON tenant_invitations (target, expires_at)
     WHERE accepted_at IS NULL AND declined_at IS NULL AND revoked_at IS NULL;
 
-CREATE INDEX tenant_invitations_accepted_grants
-    ON tenant_invitations (accepted_at, tenant_id, id)
-    WHERE accepted_at IS NOT NULL AND role_grants <> '[]'::jsonb;
-
 CREATE INDEX tenant_invitations_expiry_idx
     ON tenant_invitations (expires_at);
 
-CREATE TABLE invitation_role_receipts (
+CREATE TABLE invitation_role_jobs (
     tenant_id text NOT NULL,
     invitation_id uuid NOT NULL,
-    applied_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-    refused jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(refused) = 'array'),
-    PRIMARY KEY (tenant_id, invitation_id)
+    inviter_member_id text NOT NULL,
+    member_id text NOT NULL,
+    role_grants jsonb NOT NULL CHECK (jsonb_typeof(role_grants) = 'array'),
+    created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    applied_at timestamptz,
+    refused jsonb CHECK (jsonb_typeof(refused) = 'array'),
+    PRIMARY KEY (tenant_id, invitation_id),
+    CHECK ((applied_at IS NULL) = (refused IS NULL))
 );
+
+CREATE INDEX invitation_role_jobs_pending
+    ON invitation_role_jobs (created_at, tenant_id, invitation_id)
+    WHERE applied_at IS NULL;
 
 ALTER TABLE identity_messages
     DROP CONSTRAINT identity_messages_template_check,

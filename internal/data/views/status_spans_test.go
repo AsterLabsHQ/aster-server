@@ -39,6 +39,8 @@ func (w *spanWorld) change(t *testing.T, recordID, kind string, revision int64, 
 		return
 	}
 	w.sequence++
+	execViews(t, w.db, `INSERT INTO event_relay_streams (tenant_id, scope_kind, scope_id, last_sequence) VALUES ($1, 'project', $2, $3)
+		ON CONFLICT (tenant_id, scope_kind, scope_id) DO UPDATE SET last_sequence = EXCLUDED.last_sequence`, w.tenantID, w.projectID, w.sequence)
 	execViews(t, w.db, `INSERT INTO event_relay_queue (tenant_id, scope_kind, scope_id, stream_sequence, event_id, event_type, schema_version, occurred_at)
 		VALUES ($1, 'project', $2, $3, $4, $5, 1, $6)`, w.tenantID, w.projectID, w.sequence, id, kind, at)
 }
