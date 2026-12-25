@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"4bd23e4bcd831efa5386f16e00368894a705a4eb367e1a852a22620c1cb9e7a8","aster_insights_runtime":"60e18ad6ad7de52cbe3c7556d12e6aad1e87b90d6b4331c643e9b87a186c9c6d","aster_planning_runtime":"a93561c1c79171c2a5c991e37a57a5ac3c00391fb65d1e0d02fd012b64a709c4","aster_project_runtime":"bb4e0b9103af412f2536dcb177e19bbf47dccf9479c48f118fe3576d490f6709","aster_workitem_runtime":"c9cf0d38d80d84e7a04d6e4317cdb4f5fd8db4c79615ca2562e3714887bb0560"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"4bd23e4bcd831efa5386f16e00368894a705a4eb367e1a852a22620c1cb9e7a8","aster_insights_runtime":"26e02a6084a1c8a3e7641f6b81270b4158e893970d7581364f268dd03f80d2e4","aster_planning_runtime":"a93561c1c79171c2a5c991e37a57a5ac3c00391fb65d1e0d02fd012b64a709c4","aster_project_runtime":"bb4e0b9103af412f2536dcb177e19bbf47dccf9479c48f118fe3576d490f6709","aster_workitem_runtime":"c9cf0d38d80d84e7a04d6e4317cdb4f5fd8db4c79615ca2562e3714887bb0560"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -144,7 +144,7 @@ FROM (VALUES
     ('aster_insights_runtime', 'cross_space_relations', 'workitem', 's', '', NULL),
     ('aster_insights_runtime', 'entity_types', 'project', 's', '', NULL),
     ('aster_insights_runtime', 'event_outbox', 'per_service_infra', 'si', '', NULL),
-    ('aster_insights_runtime', 'event_relay_queue', 'per_service_infra', 'i', '', NULL),
+    ('aster_insights_runtime', 'event_relay_queue', 'per_service_infra', 'si', '', NULL),
     ('aster_insights_runtime', 'event_relay_streams', 'per_service_infra', 'siu', '', NULL),
     ('aster_insights_runtime', 'field_defs', 'project', 's', '', NULL),
     ('aster_insights_runtime', 'field_options', 'project', 's', '', NULL),
@@ -155,6 +155,8 @@ FROM (VALUES
     ('aster_insights_runtime', 'metric_chart_snapshot_streams', 'insights', 'siud', '', NULL),
     ('aster_insights_runtime', 'metric_chart_snapshots', 'insights', 'siud', '', NULL),
     ('aster_insights_runtime', 'metric_charts', 'insights', 'siud', '', NULL),
+    ('aster_insights_runtime', 'metric_status_span_progress', 'insights', 'siud', '', NULL),
+    ('aster_insights_runtime', 'metric_work_item_status_spans', 'insights', 'siud', '', NULL),
     ('aster_insights_runtime', 'module_defs', 'project', 's', '', NULL),
     ('aster_insights_runtime', 'panorama_view_group_grants', 'insights', 'siud', '', NULL),
     ('aster_insights_runtime', 'panorama_view_member_grants', 'insights', 'siud', '', NULL),

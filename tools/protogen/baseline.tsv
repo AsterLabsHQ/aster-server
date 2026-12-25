@@ -142,6 +142,7 @@ DELETE	/open/v1/panorama-views/{viewId}/charts/{chartId}	deletePanoramaMetricCha
 POST	/open/v1/panorama-views/{viewId}/charts/{chartId}:restore	restorePanoramaMetricChartFromRecycleBin	insights	true	false	6	[]	e0f6ae489ca7ba33f18ec4ff41c50c40fef5626f4a6fedf582711b7dc8986dcd
 POST	/open/v1/panorama-views/{viewId}/charts/{chartId}:query	queryPanoramaMetricChart	insights	true	true	14	[["work_items:read"]]	4ec1ab9bb42f486d38731e5fbd9ad52fbc345bdaa696c781e6baba87e641f427
 POST	/open/v1/panorama-views/{viewId}/charts/{chartId}:drilldown	drilldownPanoramaMetricChart	insights	true	true	14	[["work_items:read"]]	617050dabb791f93805ad6be266dfb42b85f6c026d11a44f7e65930c74cc0fa9
+POST	/open/v1/spaces/{spaceId}/flow-metrics:query	queryFlowMetrics	insights	true	false	6	[]	b692452b882a8052a2b452215b3cdf4d9dab37e7e06adeabd664ad2a7de56b3a
 GET	/open/v1/spaces	listSpaces	project	true	false	6	[]	bc9ac2d998a87ac5c51d8d68da1be397628caaeedf68f4d1a1d156d27f98a9c1
 POST	/open/v1/spaces	createSpace	project	true	false	6	[]	ceacad4abfa0639d6e210797a897fcbb7914be4f1fa52246b1197ec7dbba0905
 GET	/open/v1/spaces/recycle-bin	listSpaceRecycleBin	project	true	false	6	[]	6c52f7f53e6ac4f851c57dcdb5db15e2db80624db8fd71cd71d04ae1a2b4908c

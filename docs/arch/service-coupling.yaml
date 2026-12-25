@@ -2066,18 +2066,22 @@ sql_reads:
     tables_by_service:
       asset:
         - file_uploads
+      insights:
+        - metric_status_span_progress
       notification:
         - notification_channel_deliveries
       openplatform:
         - event_webhook_deliveries
       per_service_infra:
         - background_job_leases
+        - event_relay_queue
         - job_delivery_scopes
       planning:
         - cross_project_node_start_jobs
       project:
         - invitation_role_jobs
         - project_workflow_upgrade_jobs
+        - projects
         - work_item_type_reuses
       workitem:
         - cross_space_sync_jobs
@@ -2098,6 +2102,8 @@ sql_reads:
         - users
       openplatform:
         - application_project_grants
+      per_service_infra:
+        - event_relay_queue
       planning:
         - record_node_task_bindings
       project:
@@ -2345,15 +2351,21 @@ sql_reads:
         - tenant_permission_groups
         - tenants
         - users
+      per_service_infra:
+        - audit_events
+        - background_job_leases
+        - event_relay_queue
       project:
         - entity_types
         - module_defs
         - project_members
+        - project_record_flows
         - projects
         - space_department_grants
         - space_members
         - spaces
       workitem:
+        - record_workflow_migrations
         - records
   internal/data/workitem:
     service: workitem

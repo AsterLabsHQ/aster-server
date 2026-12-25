@@ -48,7 +48,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	panic(wire.Build(
 		worker.ProviderSet, biz.ProviderSet, data.ProviderSet, scheduling.NoCalendarAuthorization,
 		membership.ProviderSet, pipeline.ProviderSet, scheduling.ProviderSet,
-		identityproviders.ProviderSet, projectproviders.ProviderSet, workitemproviders.ProviderSet, nodecomplete.ProviderSet,
+		identityproviders.ProviderSet, projectproviders.ProviderSet, workitemproviders.ProviderSet, insightsproviders.ProviderSet, nodecomplete.ProviderSet,
 	))
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	planning2 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/project"
@@ -109,6 +110,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	exports := workitem2.NewExportRepo(txManager, service2, store)
 	nodecompleteService := nodecomplete.New(txManager, workitemService)
 	dueReminders := notification.NewDueReminders(txManager)
+	viewsService := insights.NewViewsRepo(txManager)
 	workers := workflow.Workers{
 		Agent:          service,
 		Planning:       planningService,
@@ -120,6 +122,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 		NodeCompletion: nodecompleteService,
 		Reminders:      dueReminders,
 		Identity:       identityService,
+		StatusSpans:    viewsService,
 	}
 	workflowRunner := worker.NewWorkflowRunner(workerConfig, workers)
 	return workflowRunner, nil

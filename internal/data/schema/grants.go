@@ -27,10 +27,10 @@ func grantKey(role string) string {
 // must match the binary of the same version, so each change needs a new one.
 var grantReleases = map[string]int64{
 	"aster_identity_runtime": 6,
-	"aster_insights_runtime": 2,
+	"aster_insights_runtime": 3,
 	"aster_planning_runtime": 4,
 	"aster_project_runtime":  4,
-	"aster_runtime":          6,
+	"aster_runtime":          7,
 	"aster_workitem_runtime": 2,
 }
 

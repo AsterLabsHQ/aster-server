@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 288 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 289 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -254,6 +254,7 @@
 | [internal/data/views/project_view_commands.go:451](../../internal/data/views/project_view_commands.go#L451) | `lockProjectViewReadableGroups` | `FOR SHARE OF g` |
 | [internal/data/views/service.go:327](../../internal/data/views/service.go#L327) | `lockTenantDirectory` | `FOR SHARE` |
 | [internal/data/views/service.go:360](../../internal/data/views/service.go#L360) | `spaceAccess` | `FOR UPDATE OF s` |
+| [internal/data/views/status_spans.go:166](../../internal/data/views/status_spans.go#L166) | `advanceStatusSpansTx` | `FOR UPDATE` |
 | [internal/data/workitem/access.go:48](../../internal/data/workitem/access.go#L48) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
 | [internal/data/workitem/access.go:50](../../internal/data/workitem/access.go#L50) | `lockTenantDirectory` | `FOR SHARE` |
 | [internal/data/workitem/access.go:171](../../internal/data/workitem/access.go#L171) | `appInstallationAccessWithLock` | `FOR SHARE` |

@@ -550,6 +550,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/runs` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:accept` | member-only | member-session, member-token | — |
 | POST | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:revoke` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/{spaceId}/flow-metrics:query` | member-only | member-session, member-token | — |
 | GET | `/open/v1/spaces/{spaceId}/incoming-work-item-type-reuses` | member-only | member-session, member-token (human or agent) | — |
 | GET | `/open/v1/spaces/{spaceId}/lifecycle` | member-only | member-session, member-token (human or agent) | — |
 | GET | `/open/v1/spaces/{spaceId}/member-candidates` | member-only | member-session, member-token (human or agent) | — |
@@ -704,4 +705,5 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `RunNextRecordExport` | Write the file of a queued export with the current access of its owner. Store it privately under a fenced lease |
 | `RunNextRecordImport` | Recheck the originating member or installation, captured application scopes and current project grants for every batch |
 | `RunNextRecordNodeIntent` | Revalidate each originating member and exact node attempt before an atomic submission group. Keep waiting and worker diagnostics private. |
+| `RunNextStatusSpans` | Derive the time that work items spent in each status from the events of one project. Readers check visibility |
 | `RunNextWorkItemTypeReuse` | Retry pending reuse under current source, target and approval state |

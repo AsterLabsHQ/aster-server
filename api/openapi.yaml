@@ -5656,6 +5656,40 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/spaces/{spaceId}/flow-metrics:query:
+    parameters:
+    - $ref: '#/components/parameters/SpaceId'
+    post:
+      operationId: queryFlowMetrics
+      tags:
+      - Views
+      summary: Read the cumulative flow, throughput, lead and cycle time
+      description: For members of the space who can read every requested project. Counts work items that the caller can
+        read and that are neither archived nor deleted. Days follow the time zone of the space. A status change appears
+        within seconds. currentThrough tells how far the numbers go.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FlowMetricsQueryInput'
+      responses:
+        '200':
+          description: Counts per period and durations of completed work items.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlowMetrics'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/views/{viewId}/charts:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -33908,6 +33942,154 @@ components:
         partial:
           type: boolean
           description: The caller has limited access to the visible plan graph or its calculation was truncated.
+      additionalProperties: false
+    FlowMetricsQueryInput:
+      type: object
+      required:
+      - projectIds
+      - from
+      - to
+      - granularity
+      properties:
+        projectIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Projects of the space that the caller can read.
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+        typeIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Only work items of these types. Omit it for all types.
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+        from:
+          type: string
+          description: First day in the time zone of the space.
+          format: date
+        to:
+          type: string
+          description: Last day, at most 366 days in total.
+          format: date
+        granularity:
+          type: string
+          enum:
+          - day
+          - week
+          - month
+      additionalProperties: false
+    FlowMetrics:
+      type: object
+      required:
+      - timeZone
+      - buckets
+      - cycle
+      - syntheticItems
+      - currentThrough
+      properties:
+        timeZone:
+          type: string
+          description: Time zone of the space, which the days follow.
+        buckets:
+          type: array
+          items:
+            $ref: '#/components/schemas/FlowMetricsBucket'
+          description: Without gaps. Periods in the future are left out.
+          maxItems: 366
+        cycle:
+          $ref: '#/components/schemas/FlowMetricsCycle'
+        syntheticItems:
+          type: integer
+          description: Work items whose start in a status is only assumed, because their history is incomplete.
+          format: int64
+          minimum: 0
+        currentThrough:
+          type:
+          - string
+          - 'null'
+          description: Status changes up to this time are included. Null while a project is evaluated for the first time.
+          format: date-time
+      additionalProperties: false
+    FlowMetricsBucket:
+      type: object
+      required:
+      - start
+      - end
+      - todo
+      - inProgress
+      - done
+      - completed
+      properties:
+        start:
+          type: string
+          format: date
+        end:
+          type: string
+          description: Last day of the period.
+          format: date
+        todo:
+          type: integer
+          description: Work items in this status category at the end of the period, or now in the present one.
+          format: int64
+          minimum: 0
+        inProgress:
+          type: integer
+          format: int64
+          minimum: 0
+        done:
+          type: integer
+          format: int64
+          minimum: 0
+        completed:
+          type: integer
+          description: Work items that are done now and were completed in the period.
+          format: int64
+          minimum: 0
+      additionalProperties: false
+    FlowMetricsCycle:
+      type: object
+      required:
+      - count
+      - leadHours
+      - cycleHours
+      properties:
+        count:
+          type: integer
+          description: Work items completed between from and to.
+          format: int64
+          minimum: 0
+        leadHours:
+          $ref: '#/components/schemas/FlowMetricsDuration'
+          description: From the creation to the completion.
+        cycleHours:
+          $ref: '#/components/schemas/FlowMetricsDuration'
+          description: From the first work in progress to the completion. Work items that were never in progress are
+            left out.
+      additionalProperties: false
+    FlowMetricsDuration:
+      type: object
+      required:
+      - average
+      - p50
+      - p85
+      properties:
+        average:
+          type:
+          - number
+          - 'null'
+          description: Null without work items.
+        p50:
+          type:
+          - number
+          - 'null'
+        p85:
+          type:
+          - number
+          - 'null'
       additionalProperties: false
     WorkCalendarRule:
       type: object
