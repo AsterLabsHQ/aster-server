@@ -105,7 +105,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `record_assignees` | workitem | SID | C3 | `data/workitem.recordAssignmentWriter.ReplaceRecordAssigneesTx` |
 | `record_assignment_clocks` | workitem | SIU | C3 | `SQL sync_record_assignment_clock` |
 | `record_field_clocks` | workitem | SIU | C3 | `SQL sync_record_field_clocks` |
-| `record_file_bindings` | workitem | SID | C3 | `data/workitem.replaceRecordAttachments` |
+| `record_file_bindings` | workitem | SID | C3 | `data/workitem.claimRecordAttachmentBinding`、`data/workitem.retireRecordAttachmentBinding` |
 | `record_links` | workitem | SID | C3 | `data/workitem.Service.deleteAuthorizedLinkInTransaction`、`data/workitem.insertRecordLink` |
 | `record_node_assignees` | workitem | SID | C3 | `data/workitem.recordNodeWriter.DeleteRecordNodeAssigneesTx`、`data/workitem.recordNodeWriter.InsertRecordNodeAssigneeSetsTx` |
 | `record_node_attempts` | workitem | SIU | C3 | `data/workitem.recordNodeWriter.SaveRecordNodeAttemptsTx` |
@@ -175,7 +175,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `record_assignees` | workitem | SID | C1/C2 | `data/workitem.ClearInactiveMemberAssignmentsTx`、`data/workitem.recordAssignmentWriter.ReplaceRecordAssigneesTx` |
 | `record_assignment_clocks` | workitem | SIU | C2 | `SQL sync_record_assignment_clock` |
 | `record_field_clocks` | workitem | SIU | C2 | `SQL sync_record_field_clocks` |
-| `record_file_bindings` | workitem | SID | C2 | `data/workitem.replaceRecordAttachments` |
+| `record_file_bindings` | workitem | SID | C2 | `data/workitem.claimRecordAttachmentBinding`、`data/workitem.retireRecordAttachmentBinding` |
 | `record_links` | workitem | SI | C2 | `data/workitem.insertRecordLink` |
 | `record_node_assignees` | workitem | SID | C1/C2 | `data/workitem.ClearMemberNodeAssigneesTx`、`data/workitem.recordNodeWriter.InsertRecordNodeAssigneeSetsTx` |
 | `record_node_attempts` | workitem | SIU | C2 | `data/workitem.recordNodeWriter.SaveRecordNodeAttemptsTx` |
@@ -202,7 +202,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## workitem
 
-本服务 34 张，跨服务只读 38 张，例外 54 张（写入 43 张，锁定读取 20 张）。
+本服务 34 张，跨服务只读 41 张，例外 54 张（写入 43 张，锁定读取 20 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |

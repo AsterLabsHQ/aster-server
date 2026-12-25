@@ -2371,6 +2371,7 @@ sql_reads:
     service: workitem
     tables_by_service:
       agent:
+        - agent_runs
         - agents
       asset:
         - file_uploads
@@ -2387,6 +2388,7 @@ sql_reads:
         - tenants
         - users
       insights:
+        - metric_chart_snapshot_streams
         - project_view_group_grants
         - project_view_member_grants
         - project_views
@@ -2403,8 +2405,12 @@ sql_reads:
       planning:
         - cross_project_plan_date_rules
         - cross_project_plan_dependencies
+        - record_node_personal_plan_revisions
+        - record_node_task_bindings
         - record_plan_activity_dependencies
+        - record_plan_drafts
         - record_plan_generated_deliverables
+        - record_plan_pending_date_rules
         - record_plan_revisions
         - record_plan_template_date_rules
         - task_dependencies

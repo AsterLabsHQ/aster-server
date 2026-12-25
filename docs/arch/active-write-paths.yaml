@@ -59,6 +59,37 @@ active_schema:
       on_update: no action
   replaced_functions:
     - before:
+          name: project_customer_work_item_event
+          signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: 300c51c95b838004373f82846d9534dfa5317b1cb4035985b784ce01ddcbbdfc
+          reads:
+            - entity_types
+            - field_defs
+            - records
+          calls:
+            - parse_work_item_uuid
+            - project_public_field_allows
+            - project_public_record_allows
+      after:
+          name: project_customer_work_item_event
+          signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: 38b4a5e61b4e496a361e99854029b99a9ee141f86736e6d6f88444372db946e0
+          reads:
+            - entity_types
+            - field_defs
+            - records
+          calls:
+            - parse_work_item_uuid
+            - project_public_field_allows
+            - project_public_record_allows
+            - project_public_record_type_allows
+    - before:
           name: project_configuration_audit_allows
           signature: project_configuration_audit_allows(event_type text , resource_type text)
           owner: definition

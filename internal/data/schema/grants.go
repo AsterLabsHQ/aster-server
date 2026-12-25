@@ -31,7 +31,7 @@ var grantReleases = map[string]int64{
 	"aster_planning_runtime": 4,
 	"aster_project_runtime":  4,
 	"aster_runtime":          9,
-	"aster_workitem_runtime": 2,
+	"aster_workitem_runtime": 3,
 }
 
 // The first release that took a right away. Binaries below it refuse to start.
