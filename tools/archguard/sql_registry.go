@@ -41,7 +41,9 @@ type activeSchemaRegister struct {
 	AddedForeignKeys        []archmap.SQLForeignKey        `yaml:"added_foreign_keys"`
 	RemovedTables           []archmap.SQLTable             `yaml:"removed_tables"`
 	RemovedForeignKeys      []archmap.SQLForeignKey        `yaml:"removed_foreign_keys"`
-	Identity                identitySchemaRegister         `yaml:"identity"`
+	// Functions that a later migration defines again with the same signature.
+	ReplacedFunctions []sqlSchemaReplacement[archmap.SQLFunction] `yaml:"replaced_functions"`
+	Identity          identitySchemaRegister                      `yaml:"identity"`
 }
 
 // identitySchemaRegister records the approved replacement of the account and
@@ -131,6 +133,11 @@ func checkSQLRegistry(root string) (writeRegistry, error) {
 	}
 	if err := applyIdentitySchemaRegister(&expected, activeRegister.Schema.Identity); err != nil {
 		return writeRegistry{}, err
+	}
+	if err := applySQLSchemaDelta("function", &expected.Functions, sqlSchemaDelta[archmap.SQLFunction]{Replaced: activeRegister.Schema.ReplacedFunctions},
+		func(routine archmap.SQLFunction) string { return routine.Signature },
+		func(archmap.SQLFunction) bool { return true }); err != nil {
+		return writeRegistry{}, fmt.Errorf("active_schema: %w", err)
 	}
 	active, err := archmap.InspectSQLInventory(root)
 	if err != nil {
