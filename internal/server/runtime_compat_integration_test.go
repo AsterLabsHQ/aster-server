@@ -188,10 +188,14 @@ func checkIncompleteGrants(t *testing.T, db, identity *sql.DB, release, floor in
 		FROM runtime_service_grants g WHERE a.role_name = 'aster_identity_runtime'
 		AND g.role_name = a.role_name AND g.object_name = a.object_name`, release, floor)
 	next := fmt.Sprintf("grants_version = %d", release+1)
+	otherFloor := int64(0) // a valid floor that differs from the others
+	if floor == 0 {
+		otherFloor = 1
+	}
 	for _, field := range []string{
 		next, "grants_version = NULL",
 		"role_grants_checksum = 'other'", "role_grants_checksum = NULL",
-		fmt.Sprintf("min_compatible_grants_version = %d", floor+1), "min_compatible_grants_version = NULL",
+		fmt.Sprintf("min_compatible_grants_version = %d", otherFloor), "min_compatible_grants_version = NULL",
 	} {
 		exec("UPDATE runtime_active_grants SET " + field + oneObject)
 		reject(field, schema.RuntimeSchemaBehind)
