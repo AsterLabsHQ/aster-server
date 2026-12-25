@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 269 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 279 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -72,12 +72,12 @@
 | [internal/data/definition/project_workflow_upgrade_jobs.go:118](../../internal/data/definition/project_workflow_upgrade_jobs.go#L118) | `runClaimedWorkflowUpgrade` | `FOR UPDATE` |
 | [internal/data/definition/service.go:149](../../internal/data/definition/service.go#L149) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
 | [internal/data/definition/service.go:151](../../internal/data/definition/service.go#L151) | `lockTenantDirectory` | `FOR SHARE` |
-| [internal/data/definition/space_access_requests.go:265](../../internal/data/definition/space_access_requests.go#L265) | `lockSpaceAccessRequestScope` | `FOR UPDATE` |
+| [internal/data/definition/space_access_requests.go:277](../../internal/data/definition/space_access_requests.go#L277) | `lockSpaceAccessRequestScope` | `FOR UPDATE` |
 | [internal/data/definition/space_business_lines.go:115](../../internal/data/definition/space_business_lines.go#L115) | `lockBusinessLineDirectoryRevisionSQL` | `FOR UPDATE` |
 | [internal/data/definition/space_recycle_bin.go:159](../../internal/data/definition/space_recycle_bin.go#L159) | `changeSpaceLifecycle` | `FOR UPDATE` |
 | [internal/data/definition/space_recycle_bin.go:163](../../internal/data/definition/space_recycle_bin.go#L163) | `changeSpaceLifecycle` | `FOR UPDATE OF s` |
-| [internal/data/definition/space_user_groups.go:204](../../internal/data/definition/space_user_groups.go#L204) | `lockSpaceUserGroups` | `FOR UPDATE OF g NOWAIT` |
-| [internal/data/definition/space_user_groups.go:239](../../internal/data/definition/space_user_groups.go#L239) | `loadSpacePermissionGroup` | `FOR UPDATE` |
+| [internal/data/definition/space_user_groups.go:267](../../internal/data/definition/space_user_groups.go#L267) | `lockSpaceUserGroups` | `FOR UPDATE OF g NOWAIT` |
+| [internal/data/definition/space_user_groups.go:302](../../internal/data/definition/space_user_groups.go#L302) | `loadSpacePermissionGroup` | `FOR UPDATE` |
 | [internal/data/definition/spaces.go:31](../../internal/data/definition/spaces.go#L31) | `spaceAccess` | `FOR UPDATE OF s` |
 | [internal/data/definition/work_item_type_reuse.go:32](../../internal/data/definition/work_item_type_reuse.go#L32) | `selectWorkItemTypeReuseLockSQL` | `FOR UPDATE` |
 | [internal/data/definition/work_item_type_reuse.go:306](../../internal/data/definition/work_item_type_reuse.go#L306) | `lockWorkItemTypeReuseEndpoints` | `FOR SHARE` |
@@ -100,14 +100,18 @@
 | [internal/data/identity/authorization.go:77](../../internal/data/identity/authorization.go#L77) | `RequireTenantAdminTx` | `FOR SHARE` |
 | [internal/data/identity/authorization.go:111](../../internal/data/identity/authorization.go#L111) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/authorization.go:113](../../internal/data/identity/authorization.go#L113) | `lockTenantDirectory` | `FOR SHARE` |
+| [internal/data/identity/connection_sign_in.go:215](../../internal/data/identity/connection_sign_in.go#L215) | `requireActiveConnection` | `FOR SHARE` |
 | [internal/data/identity/member_access_tokens.go:107](../../internal/data/identity/member_access_tokens.go#L107) | `lockMemberAccessTokenActorAccount` | `FOR NO KEY UPDATE OF account` |
 | [internal/data/identity/member_login.go:96](../../internal/data/identity/member_login.go#L96) | `IssueSignInTicket` | `FOR SHARE OF s` |
 | [internal/data/identity/member_login.go:102](../../internal/data/identity/member_login.go#L102) | `IssueSignInTicket` | `FOR UPDATE` |
 | [internal/data/identity/member_login.go:165](../../internal/data/identity/member_login.go#L165) | `RedeemSignInTicket` | `FOR SHARE OF s` |
 | [internal/data/identity/member_login.go:201](../../internal/data/identity/member_login.go#L201) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/identity/member_login.go:210](../../internal/data/identity/member_login.go#L210) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF sign SKIP LOCKED` |
-| [internal/data/identity/member_login.go:219](../../internal/data/identity/member_login.go#L219) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF a SKIP LOCKED` |
-| [internal/data/identity/member_sessions.go:185](../../internal/data/identity/member_sessions.go#L185) | `requireMemberSession` | `FOR SHARE OF session` |
+| [internal/data/identity/member_login.go:217](../../internal/data/identity/member_login.go#L217) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/identity/member_login.go:226](../../internal/data/identity/member_login.go#L226) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF a SKIP LOCKED` |
+| [internal/data/identity/member_login.go:234](../../internal/data/identity/member_login.go#L234) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/identity/member_login.go:243](../../internal/data/identity/member_login.go#L243) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/identity/member_sessions.go:319](../../internal/data/identity/member_sessions.go#L319) | `requireMemberSession` | `FOR SHARE OF session` |
 | [internal/data/identity/organization_directory.go:328](../../internal/data/identity/organization_directory.go#L328) | `lockOrganizationDirectorySpaces` | `FOR UPDATE OF space NOWAIT` |
 | [internal/data/identity/organization_directory.go:344](../../internal/data/identity/organization_directory.go#L344) | `lockOrganizationDepartmentGroups` | `FOR UPDATE OF permission_group NOWAIT` |
 | [internal/data/identity/organization_reporting_lines.go:108](../../internal/data/identity/organization_reporting_lines.go#L108) | `lockOrganizationReportingProjects` | `FOR UPDATE OF project NOWAIT` |
@@ -124,6 +128,10 @@
 | [internal/data/identity/tenant_provisioning.go:124](../../internal/data/identity/tenant_provisioning.go#L124) | `requireUninitializedSingleTenant` | `pg_advisory_xact_lock(20261212,1)` |
 | [internal/data/identity/tenant_roles.go:59](../../internal/data/identity/tenant_roles.go#L59) | `lockTenantRoleAccounts` | `FOR NO KEY UPDATE OF m` |
 | [internal/data/identity/tenant_roles.go:65](../../internal/data/identity/tenant_roles.go#L65) | `lockTenantRoleAccounts` | `FOR NO KEY UPDATE OF u` |
+| [internal/data/identity/verification_codes.go:113](../../internal/data/identity/verification_codes.go#L113) | `requireAccountSession` | `FOR SHARE OF s` |
+| [internal/data/identity/verification_codes.go:208](../../internal/data/identity/verification_codes.go#L208) | `RequestVerificationCode` | `pg_advisory_xact_lock(20261225,hashtext($1))` |
+| [internal/data/identity/verification_codes.go:588](../../internal/data/identity/verification_codes.go#L588) | `DeliverNextIdentityMail` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/identity/verification_codes.go:605](../../internal/data/identity/verification_codes.go#L605) | `DeliverNextIdentityMail` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/importexport/application_execution.go:52](../../internal/data/importexport/application_execution.go#L52) | `loadImportInstallationProof` | `FOR UPDATE` |
 | [internal/data/importexport/application_execution.go:169](../../internal/data/importexport/application_execution.go#L169) | `LockBatchErrorProjectScopeTx` | `FOR UPDATE` |
 | [internal/data/importexport/execution.go:196](../../internal/data/importexport/execution.go#L196) | `lockRecordImportAdmission` | `pg_advisory_xact_lock(hashtext('record_import:' \|\| $1))` |
@@ -193,6 +201,8 @@
 | [internal/data/planning/record_plan_schedule_undo.go:224](../../internal/data/planning/record_plan_schedule_undo.go#L224) | `loadRecordPlanScheduleApplication` | `FOR UPDATE` |
 | [internal/data/planning/service.go:280](../../internal/data/planning/service.go#L280) | `lockTenantDirectoryTx` | `FOR NO KEY UPDATE` |
 | [internal/data/planning/service.go:282](../../internal/data/planning/service.go#L282) | `lockTenantDirectoryTx` | `FOR SHARE` |
+| [internal/data/planning/work_calendar.go:334](../../internal/data/planning/work_calendar.go#L334) | `authorizeMemberWorkTimeTx` | `FOR SHARE` |
+| [internal/data/planning/work_calendar.go:372](../../internal/data/planning/work_calendar.go#L372) | `loadMemberWorkTimeTx` | `FOR UPDATE` |
 | [internal/data/planning/work_time_entries.go:510](../../internal/data/planning/work_time_entries.go#L510) | `lockWorkTimeDailyLimitTx` | `pg_advisory_xact_lock($1::integer,` |
 | [internal/data/query/metrics/notification_digest.go:270](../../internal/data/query/metrics/notification_digest.go#L270) | `lockDigestInstallationProjects` | `FOR SHARE OF g` |
 | [internal/data/query/metrics/notification_digest.go:289](../../internal/data/query/metrics/notification_digest.go#L289) | `lockDigestPublisherProjects` | `FOR SHARE OF m` |
@@ -298,8 +308,8 @@
 | [internal/data/query/panorama/view_query.go:1167](../../internal/data/query/panorama/view_query.go#L1167) | `encodePanoramaViewCursor` |
 | [internal/data/query/panorama/view_query.go:1177](../../internal/data/query/panorama/view_query.go#L1177) | `encodePanoramaCursor` |
 | [internal/data/query/panorama/view_query.go:1182](../../internal/data/query/panorama/view_query.go#L1182) | `decodePanoramaViewCursor` |
-| [internal/data/query/panorama/workload_timeline.go:1046](../../internal/data/query/panorama/workload_timeline.go#L1046) | `encodePanoramaWorkloadTimelineCursor` |
-| [internal/data/query/panorama/workload_timeline.go:1054](../../internal/data/query/panorama/workload_timeline.go#L1054) | `decodePanoramaWorkloadTimelineCursor` |
+| [internal/data/query/panorama/workload_timeline.go:1052](../../internal/data/query/panorama/workload_timeline.go#L1052) | `encodePanoramaWorkloadTimelineCursor` |
+| [internal/data/query/panorama/workload_timeline.go:1060](../../internal/data/query/panorama/workload_timeline.go#L1060) | `decodePanoramaWorkloadTimelineCursor` |
 | [internal/data/query/search/types.go:138](../../internal/data/query/search/types.go#L138) | `decodeSearchPosition` |
 | [internal/data/query/search/types.go:153](../../internal/data/query/search/types.go#L153) | `encodeSearchPosition` |
 | [internal/data/query/views/tree.go:122](../../internal/data/query/views/tree.go#L122) | `encodeRecordQueryCursor` |
