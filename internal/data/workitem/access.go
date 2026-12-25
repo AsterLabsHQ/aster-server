@@ -394,11 +394,6 @@ func newRecordAccess(tx *sql.Tx, actor workitembiz.Actor, projectID string) reco
 	}
 }
 
-func authorizeRecordRead(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string) (recordAccess, error) {
-	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item.read")
-	return access, err
-}
-
 func authorizeRecordResourceRead(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, permissionID string) (recordAccess, int64, error) {
 	scope, err := recordAuthorizationContext(tx, actor, projectID, permissionID)
 	if err != nil {
