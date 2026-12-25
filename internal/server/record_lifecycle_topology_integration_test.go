@@ -69,6 +69,11 @@ func TestWorkItemLifecycleAuthorityOnPostgres(t *testing.T) {
 		t.Helper()
 		return world.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, actor), project.ID, id, revision(actor, id))
 	}
+	terminate := func(actor testworld.Actor, id string) error {
+		t.Helper()
+		_, err := world.WorkItems.TerminateRecord(ctx, workItemActorForAPITest(t, actor), project.ID, id, workitembiz.TerminateRecordInput{Revision: revision(actor, id)})
+		return err
+	}
 	closeItem := func(actor testworld.Actor, id string) error {
 		t.Helper()
 		status := "closed"
@@ -86,8 +91,8 @@ func TestWorkItemLifecycleAuthorityOnPostgres(t *testing.T) {
 
 	// Without a rule an administrator of the project needs no further role.
 	plain := create("bug", "没有配置规则", "")
-	assertActions(projectAdmin, plain, "archive", "delete", "changeType")
-	assertActions(editor, plain, "changeType")
+	assertActions(projectAdmin, plain, "archive", "terminate", "freeze", "delete", "changeType")
+	assertActions(editor, plain, "freeze", "changeType")
 	assertActions(viewer, plain)
 	for _, change := range []func() error{
 		func() error { return archive(editor, plain, true) },
@@ -113,11 +118,11 @@ func TestWorkItemLifecycleAuthorityOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	answers := make([][]string, len(parents))
 	for i, id := range parents {
-		assertActions(editor, id, "archive", "delete", "changeType")
+		assertActions(editor, id, "archive", "terminate", "freeze", "delete", "changeType")
 		for _, attempt := range []struct {
 			err  error
 			code string
-		}{{archive(editor, id, true), "record_archive_blocked"}, {closeItem(editor, id), "record_archive_blocked"}, {remove(editor, id), "record_delete_blocked"}} {
+		}{{archive(editor, id, true), "record_archive_blocked"}, {closeItem(editor, id), "record_archive_blocked"}, {remove(editor, id), "record_delete_blocked"}, {terminate(editor, id), "record_termination_blocked"}} {
 			requireDomainError(t, attempt.err, http.StatusConflict, attempt.code)
 			answers[i] = append(answers[i], attempt.err.Error())
 		}
@@ -132,6 +137,7 @@ func TestWorkItemLifecycleAuthorityOnPostgres(t *testing.T) {
 			answers[i] = append(answers[i], plan.Items[0].Message)
 		}
 		requireDomainError(t, archive(projectAdmin, id, true), http.StatusConflict, "record_has_active_children")
+		requireDomainError(t, terminate(projectAdmin, id), http.StatusConflict, "record_has_active_children")
 		requireDomainError(t, remove(projectAdmin, id), http.StatusConflict, "record_delete_blocked")
 	}
 	if !reflect.DeepEqual(answers[0], answers[1]) {

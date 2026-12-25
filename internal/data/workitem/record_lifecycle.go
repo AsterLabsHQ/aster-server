@@ -321,7 +321,7 @@ func (s *Service) TerminateRecord(ctx context.Context, actor workitembiz.Actor, 
 			return err
 		}
 		if err := checkRecordTerminationChildren(ctx, tx, actor.TenantID(), projectID, record.ID); err != nil {
-			return err
+			return access.recycleDependencyError(err, "record_termination_blocked", "此工作项仍有依赖，暂时无法终止")
 		}
 		at := recordArchiveTime()
 		result.Termination = &workitembiz.RecordTermination{
