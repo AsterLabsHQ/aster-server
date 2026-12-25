@@ -19658,9 +19658,10 @@ paths:
       description: Ends an item that will not be completed. It keeps its status and place in the workflow, leaves the
         open work and the timers of automation rules, and does not count as completed. The confirmations of its active
         nodes are withdrawn. It needs the rights to archive the item. 409 record_already_completed means that the status
-        is a done status, and 409 record_has_active_children that a child is still open. Until the item is resumed, changes
-        return 409 record_terminated; comments, followers, archiving and deleting stay possible. With the current revision,
-        an item that is already in the wanted state is returned unchanged.
+        is a done status, and 409 record_has_active_children that a child is still open; callers who are not administrators
+        get record_termination_blocked instead, because the child can be hidden from them. Until the item is resumed,
+        changes return 409 record_terminated; comments, followers, archiving and deleting stay possible. With the current
+        revision, an item that is already in the wanted state is returned unchanged.
       success:
         description: The terminated item.
         headers:
@@ -46021,6 +46022,10 @@ components:
             - unarchive
             - delete
             - changeType
+            - terminate
+            - resume
+            - freeze
+            - unfreeze
           description: What the requesting member may do with the item in its current state. A dependency can still prevent
             it. Present for members in detail forms.
           uniqueItems: true

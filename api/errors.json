@@ -950,6 +950,7 @@
 {"code":"record_restore_blocked","status":[409],"messages":["此工作项的依赖或配置需要处理，暂时无法恢复","请先恢复此工作项的所属工作项和前置任务"]},
 {"code":"record_task_not_found","status":[404],"messages":["此任务不属于当前工作项或无法访问"]},
 {"code":"record_terminated","status":[409],"messages":["该工作项已终止，请先恢复后再操作"]},
+{"code":"record_termination_blocked","status":[409],"messages":["此工作项仍有依赖，暂时无法终止"]},
 {"code":"record_type_access_forbidden","status":[403],"messages":["应用不能创建仅对参与人员可见的工作项","当前身份无法访问此工作项类型"]},
 {"code":"record_type_change_active_agent_run","status":[409],"messages":["此工作项有正在执行的智能体任务，请待完成后再变更类型"]},
 {"code":"record_type_change_anchors_metric_snapshots","status":[409],"messages":["此工作项已作为指标快照锚点，无法变更类型"]},
