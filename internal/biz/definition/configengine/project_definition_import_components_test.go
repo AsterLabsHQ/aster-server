@@ -294,14 +294,10 @@ func TestTerminationReasonsValidationAndCopy(t *testing.T) {
 			Statuses: []WorkflowStatus{{ID: "open", Name: "待处理", Category: "todo"}, {ID: "done", Name: "已完成", Category: "done"}},
 		}},
 	}
-	normalized, err := NormalizeProjectDefinition(def)
-	if err != nil {
+	if err := NormalizeProjectDefinition(&def); err != nil {
 		t.Fatalf("normalize definition: %v", err)
 	}
-	materialized, err := MaterializeProjectDefinition(normalized)
-	if err != nil {
-		t.Fatalf("materialize definition: %v", err)
-	}
+	materialized := MaterializeProjectDefinition(def)
 	if !slices.Equal(materialized.Types[0].TerminationReasons, reasons) {
 		t.Fatalf("materialized termination reasons = %+v, want %+v", materialized.Types[0].TerminationReasons, reasons)
 	}

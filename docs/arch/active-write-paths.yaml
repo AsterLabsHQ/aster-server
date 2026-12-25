@@ -16,7 +16,7 @@ baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
   desired_sha256: b059ac98bfb690f715aad26f2e3d56f895682ecc7466f6fee0ac07624461a8ba
-  sql_sha256: d4fa6946169ac26a0b1e8e1bf787dd9d1f2bf30b829f5ce952c8ae603674fcba
+  sql_sha256: 6893022caa5eb885d93d2ebace3288cd63e6f1afc90c59d49618b85d3f128548
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -58,6 +58,40 @@ active_schema:
       on_delete: no action
       on_update: no action
   replaced_functions:
+    - before:
+          name: enqueue_cross_project_node_start_jobs
+          signature: enqueue_cross_project_node_start_jobs(source_tenant text , source_project text , source_record uuid , source_node text)
+          owner: planning
+          source: ""
+          language: sql
+          definition_sha256: dbceaba2cba73735ed38aa2f8e64d0a0da36e3e0591bd5c95135a2d2255ae956
+          reads:
+            - cross_project_plan_dependencies
+            - project_record_flows
+            - records
+          writes:
+            - operation: insert
+              table: cross_project_node_start_jobs
+              line: 0
+          transitive_write_tables:
+            - cross_project_node_start_jobs
+      after:
+          name: enqueue_cross_project_node_start_jobs
+          signature: enqueue_cross_project_node_start_jobs(source_tenant text , source_project text , source_record uuid , source_node text)
+          owner: planning
+          source: ""
+          language: sql
+          definition_sha256: 8c492a94502c119e0950f984e233c8cb9224b625335ebf0103cea6776c5d48d4
+          reads:
+            - cross_project_plan_dependencies
+            - project_record_flows
+            - records
+          writes:
+            - operation: insert
+              table: cross_project_node_start_jobs
+              line: 0
+          transitive_write_tables:
+            - cross_project_node_start_jobs
     - before:
           name: project_customer_work_item_event
           signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)

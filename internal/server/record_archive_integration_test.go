@@ -516,9 +516,7 @@ func TestRecordTerminationAndFreezeLifecycleOnPostgres(t *testing.T) {
 	}
 	projected, err := eventmodel.ProjectSubscriptionEvent(outboxPayload)
 	must(t, err)
-	var projectedData map[string]any
-	must(t, json.Unmarshal(projected.Data, &projectedData))
-	if projectedData["reasonId"] != "dup" || projectedData["note"] != nil {
+	if string(projected.Data["reasonId"]) != `"dup"` || projected.Data["note"] != nil {
 		t.Fatalf("customer event projection leaked note or dropped reasonId: %s", projected.Data)
 	}
 	history, err := world.WorkItems.RecordHistory(ctx, viewerAct, project.ID, bug.ID, workitemmodel.RecordPageQuery{Limit: 20})
