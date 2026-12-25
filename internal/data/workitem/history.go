@@ -119,8 +119,13 @@ func (s *Service) RecordHistory(ctx context.Context, actor workitembiz.Actor, pr
 			page.NextCursor = base64.RawURLEncoding.EncodeToString(cursor)
 		}
 		var pinnedHiddenFields map[int64]map[string]bool
+		var historyTypes *recordHistoryTypeScope
 		if readable != nil {
 			pinnedHiddenFields, err = recordHistoryPinnedHiddenFields(ctx, access, record, page.Items)
+			if err != nil {
+				return err
+			}
+			historyTypes, err = loadRecordHistoryTypeScope(ctx, access, record, readable)
 			if err != nil {
 				return err
 			}
@@ -130,7 +135,7 @@ func (s *Service) RecordHistory(ctx context.Context, actor workitembiz.Actor, pr
 			return err
 		}
 		for i := range page.Items {
-			if err := projectRecordHistoryEntry(ctx, access, record, readable, pinnedHiddenFields[page.Items[i].Revision()], readableComments, &page.Items[i]); err != nil {
+			if err := projectRecordHistoryEntry(ctx, access, record, readable, historyTypes, pinnedHiddenFields[page.Items[i].Revision()], readableComments, &page.Items[i]); err != nil {
 				return err
 			}
 		}
@@ -355,7 +360,127 @@ func recordHistoryReadableComments(ctx context.Context, access recordAccess, rec
 	return readable, nil
 }
 
-func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record workitembiz.Record, readable map[string]bool, pinnedHiddenFields map[string]bool, readableComments map[string]bool, entry *workitembiz.RecordHistoryEntry) error {
+type recordHistoryTypeTransition struct {
+	revision       int64
+	previousTypeID string
+	typeID         string
+}
+
+type recordHistoryTypeReadability struct {
+	readable bool
+	fields   map[string]bool
+}
+
+// Tracks past types of one work item so history entries are redacted using the
+// type in effect at that revision rather than the current type.
+type recordHistoryTypeScope struct {
+	currentTypeID string
+	transitions   []recordHistoryTypeTransition
+	cache         map[string]recordHistoryTypeReadability
+}
+
+func loadRecordHistoryTypeScope(ctx context.Context, access recordAccess, record workitembiz.Record, currentReadable map[string]bool) (*recordHistoryTypeScope, error) {
+	rows, err := access.tx.QueryContext(ctx, `SELECT COALESCE(resource_revision, 0), COALESCE(details->>'previousTypeId', ''), COALESCE(details->>'typeId', '')
+		FROM audit_events
+		WHERE (tenant_id, project_id, resource_type, resource_id) = ($1, $2, 'work_item', $3)
+		  AND event_type = $4
+		ORDER BY COALESCE(resource_revision, 0) ASC, occurred_at ASC, id ASC`,
+		access.actor.TenantID(), access.projectID, record.ID, eventmodel.RecordTypeChangedEvent)
+	transitions, err := scanRows(rows, err, func(row scanner) (recordHistoryTypeTransition, error) {
+		var item recordHistoryTypeTransition
+		err := row.Scan(&item.revision, &item.previousTypeID, &item.typeID)
+		return item, err
+	})
+	if err != nil || len(transitions) == 0 {
+		return nil, err
+	}
+	return &recordHistoryTypeScope{
+		currentTypeID: record.TypeID,
+		transitions:   transitions,
+		cache: map[string]recordHistoryTypeReadability{
+			record.TypeID: {readable: true, fields: currentReadable},
+		},
+	}, nil
+}
+
+func (scope *recordHistoryTypeScope) typeAt(revision int64) string {
+	current := scope.currentTypeID
+	for _, tr := range scope.transitions {
+		if tr.previousTypeID != "" {
+			current = tr.previousTypeID
+			break
+		}
+	}
+	for _, tr := range scope.transitions {
+		if tr.revision < 1 || tr.typeID == "" {
+			continue
+		}
+		if revision < tr.revision {
+			break
+		}
+		current = tr.typeID
+	}
+	return current
+}
+
+func (scope *recordHistoryTypeScope) readability(ctx context.Context, access recordAccess, record workitembiz.Record, typeID string) (recordHistoryTypeReadability, error) {
+	if typeID == "" {
+		return recordHistoryTypeReadability{}, nil
+	}
+	if cached, ok := scope.cache[typeID]; ok {
+		return cached, nil
+	}
+	var visibility string
+	var rawGroups, rawRules []byte
+	err := access.tx.QueryRowContext(ctx, `SELECT visibility, to_jsonb(read_group_ids), visibility_rules FROM entity_types
+		WHERE (tenant_id, project_id, id) = ($1, $2, $3)`,
+		access.actor.TenantID(), access.projectID, typeID).Scan(&visibility, &rawGroups, &rawRules)
+	if errors.Is(err, sql.ErrNoRows) {
+		result := recordHistoryTypeReadability{}
+		scope.cache[typeID] = result
+		return result, nil
+	}
+	if err != nil {
+		return recordHistoryTypeReadability{}, err
+	}
+	var rules []json.RawMessage
+	if err := json.Unmarshal(rawRules, &rules); err != nil {
+		return recordHistoryTypeReadability{}, err
+	}
+	// Historical participant or rule-scoped audiences cannot be reconstructed
+	// after field and link changes, so non-admins only see project-wide past types.
+	if visibility != "project" || len(rules) > 0 {
+		result := recordHistoryTypeReadability{readable: false, fields: map[string]bool{}}
+		scope.cache[typeID] = result
+		return result, nil
+	}
+	var groups []string
+	if err := json.Unmarshal(rawGroups, &groups); err != nil {
+		return recordHistoryTypeReadability{}, err
+	}
+	canReadType, err := access.canReadTypeGroups(ctx, groups, false)
+	if err != nil {
+		return recordHistoryTypeReadability{}, err
+	}
+	if !canReadType {
+		result := recordHistoryTypeReadability{readable: false, fields: map[string]bool{}}
+		scope.cache[typeID] = result
+		return result, nil
+	}
+	probe := record
+	probe.TypeID = typeID
+	fields, err := access.readableAllRecordFieldIDs(ctx, probe)
+	if err != nil {
+		return recordHistoryTypeReadability{}, err
+	}
+	result := recordHistoryTypeReadability{readable: true, fields: fields}
+	scope.cache[typeID] = result
+	return result, nil
+}
+
+func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record workitembiz.Record, readable map[string]bool,
+	historyTypes *recordHistoryTypeScope, pinnedHiddenFields map[string]bool, readableComments map[string]bool, entry *workitembiz.RecordHistoryEntry,
+) error {
 	memberID := access.memberID()
 	redactPersonalOpinion := !access.admin && (memberID == "" || entry.Actor.ID != memberID)
 	if redactPersonalOpinion {
@@ -369,12 +494,24 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record 
 	if entry.Type == eventmodel.RecordReviewIssueRaisedEvent {
 		return projectRecordReviewIssueHistory(ctx, access, record, entry)
 	}
-	if readable != nil {
+	entryReadable := readable
+	eventTypeReadable := true
+	if readable != nil && historyTypes != nil && entry.Type != eventmodel.RecordTypeChangedEvent {
+		eventTypeID := historyTypes.typeAt(entry.Revision())
+		if eventTypeID != record.TypeID {
+			state, err := historyTypes.readability(ctx, access, record, eventTypeID)
+			if err != nil {
+				return err
+			}
+			eventTypeReadable, entryReadable = state.readable, state.fields
+		}
+	}
+	if readable != nil && entry.Type != eventmodel.RecordTypeChangedEvent {
 		entry.Changes = slices.DeleteFunc(entry.Changes, func(change RecordHistoryChange) bool {
 			if change.FieldID == "" {
 				return false
 			}
-			if !readable[change.FieldID] {
+			if !eventTypeReadable || !entryReadable[change.FieldID] {
 				return true
 			}
 			switch entry.Type {
@@ -385,7 +522,7 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record 
 			}
 		})
 	}
-	return projectRecordHistoryData(ctx, access, record, readable, readableComments, redactPersonalOpinion, entry)
+	return projectRecordHistoryData(ctx, access, record, entryReadable, eventTypeReadable, historyTypes, readableComments, redactPersonalOpinion, entry)
 }
 
 // History is a display projection. Audit details may acquire additional fields
@@ -426,7 +563,9 @@ var recordHistoryFields = map[string][]string{
 	"work_item.cross_project_plan_dependency_updated": {"operation", "kind"},
 }
 
-func projectRecordHistoryData(ctx context.Context, access recordAccess, record workitembiz.Record, readable map[string]bool, readableComments map[string]bool, redactPersonalOpinion bool, entry *workitembiz.RecordHistoryEntry) error {
+func projectRecordHistoryData(ctx context.Context, access recordAccess, record workitembiz.Record, readable map[string]bool,
+	eventTypeReadable bool, historyTypes *recordHistoryTypeScope, readableComments map[string]bool, redactPersonalOpinion bool, entry *workitembiz.RecordHistoryEntry,
+) error {
 	fields := recordHistoryFields[entry.Type]
 	if len(fields) == 0 || len(entry.Data) == 0 {
 		entry.Data = json.RawMessage("{}")
@@ -469,22 +608,27 @@ func projectRecordHistoryData(ctx context.Context, access recordAccess, record w
 		}
 	case eventmodel.RecordTypeChangedEvent:
 		if readable != nil {
-			if err := filterHistoryFieldIDs(ctx, access, record, data, "typeId", "fieldIds", readable); err != nil {
-				return err
-			}
-			if err := filterHistoryFieldIDs(ctx, access, record, data, "previousTypeId", "droppedFieldIds", nil); err != nil {
+			if err := projectTypeChangedHistoryEntry(ctx, access, record, historyTypes, readable, data, entry); err != nil {
 				return err
 			}
 		}
 	case "work_item.created", "work_item.updated":
 		if readable != nil {
+			if entry.Type == "work_item.created" && !eventTypeReadable {
+				delete(data, "typeId")
+				delete(data, "workflowId")
+			}
 			if fieldIDs := data["fieldIds"]; len(fieldIDs) > 0 {
 				var ids []string
 				if err := json.Unmarshal(fieldIDs, &ids); err != nil {
 					return err
 				}
-				ids = slices.DeleteFunc(ids, func(id string) bool { return !readable[id] })
-				data["fieldIds"], _ = json.Marshal(ids)
+				if !eventTypeReadable {
+					ids = []string{}
+				} else {
+					ids = slices.DeleteFunc(ids, func(id string) bool { return !readable[id] })
+				}
+				data["fieldIds"], _ = json.Marshal(sliceOrEmpty(ids))
 			}
 			if rawID := data["ownerId"]; len(rawID) > 0 {
 				var ownerID string
@@ -507,9 +651,69 @@ func projectRecordHistoryData(ctx context.Context, access recordAccess, record w
 	return err
 }
 
-func filterHistoryFieldIDs(ctx context.Context, access recordAccess, record workitembiz.Record,
-	data map[string]json.RawMessage, typeKey, fieldKey string, currentReadable map[string]bool,
+func projectTypeChangedHistoryEntry(ctx context.Context, access recordAccess, record workitembiz.Record,
+	historyTypes *recordHistoryTypeScope, currentReadable map[string]bool, data map[string]json.RawMessage,
+	entry *workitembiz.RecordHistoryEntry,
 ) error {
+	lookup := func(typeKey string) (recordHistoryTypeReadability, error) {
+		var typeID string
+		if raw := data[typeKey]; len(raw) > 0 {
+			_ = json.Unmarshal(raw, &typeID)
+		}
+		if historyTypes != nil {
+			return historyTypes.readability(ctx, access, record, typeID)
+		}
+		if typeID == record.TypeID {
+			return recordHistoryTypeReadability{readable: true, fields: currentReadable}, nil
+		}
+		probe := &recordHistoryTypeScope{
+			currentTypeID: record.TypeID,
+			cache:         map[string]recordHistoryTypeReadability{record.TypeID: {readable: true, fields: currentReadable}},
+		}
+		return probe.readability(ctx, access, record, typeID)
+	}
+	targetState, err := lookup("typeId")
+	if err != nil {
+		return err
+	}
+	prevState, err := lookup("previousTypeId")
+	if err != nil {
+		return err
+	}
+	if err := filterHistoryFieldIDsMap(data, "fieldIds", targetState); err != nil {
+		return err
+	}
+	if err := filterHistoryFieldIDsMap(data, "droppedFieldIds", prevState); err != nil {
+		return err
+	}
+	if !prevState.readable {
+		delete(data, "previousTypeId")
+		delete(data, "previousWorkflowId")
+		delete(data, "previousStatus")
+	}
+	if !targetState.readable {
+		delete(data, "typeId")
+		delete(data, "workflowId")
+		delete(data, "status")
+		delete(data, "statusCategory")
+	}
+	filtered := entry.Changes[:0]
+	for _, change := range entry.Changes {
+		if change.FieldID != "" {
+			if !targetState.readable || !targetState.fields[change.FieldID] {
+				continue
+			}
+			if !prevState.readable || !prevState.fields[change.FieldID] {
+				change.Before = nil
+			}
+		}
+		filtered = append(filtered, change)
+	}
+	entry.Changes = filtered
+	return nil
+}
+
+func filterHistoryFieldIDsMap(data map[string]json.RawMessage, fieldKey string, state recordHistoryTypeReadability) error {
 	rawIDs := data[fieldKey]
 	if len(rawIDs) == 0 {
 		return nil
@@ -518,24 +722,10 @@ func filterHistoryFieldIDs(ctx context.Context, access recordAccess, record work
 	if err := json.Unmarshal(rawIDs, &ids); err != nil {
 		return err
 	}
-	allowed := currentReadable
-	var eventTypeID string
-	if rawType := data[typeKey]; len(rawType) > 0 {
-		_ = json.Unmarshal(rawType, &eventTypeID)
-	}
-	if allowed == nil || (eventTypeID != "" && eventTypeID != record.TypeID) {
-		probe := record
-		if eventTypeID != "" {
-			probe.TypeID = eventTypeID
-		}
-		var err error
-		allowed, err = access.readableAllRecordFieldIDs(ctx, probe)
-		if err != nil {
-			return err
-		}
-	}
-	if allowed != nil {
-		ids = slices.DeleteFunc(ids, func(id string) bool { return !allowed[id] })
+	if !state.readable {
+		ids = []string{}
+	} else if state.fields != nil {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return !state.fields[id] })
 	}
 	data[fieldKey], _ = json.Marshal(sliceOrEmpty(ids))
 	return nil

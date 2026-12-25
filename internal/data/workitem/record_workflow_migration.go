@@ -697,10 +697,14 @@ func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entr
 	return nil
 }
 
-func (scope recordWorkflowMigrationScope) migrationDeliverableSource(entry recordWorkflowMigrationEntry) (workitemmodel.DeliverableSource, bool) {
-	if entry.flow.NodeFlow == nil || !slices.ContainsFunc(entry.flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
+func flowHasMigrationDeliverables(flow *configmodel.ProjectNodeFlow) bool {
+	return flow != nil && slices.ContainsFunc(flow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
 		return hasRequiredMigrationNodeDeliverables(node) || node.Conclusion.HasElementRules()
-	}) {
+	})
+}
+
+func (scope recordWorkflowMigrationScope) migrationDeliverableSource(entry recordWorkflowMigrationEntry) (workitemmodel.DeliverableSource, bool) {
+	if !flowHasMigrationDeliverables(entry.flow.NodeFlow) {
 		return workitemmodel.DeliverableSource{}, false
 	}
 	return workitemmodel.DeliverableSource{Record: entry.after, ConfigRevision: scope.config, NodeFlow: entry.flow.NodeFlow}, true
@@ -792,6 +796,17 @@ func workflowMigrationInactiveRoles(ctx context.Context, access recordAccess, be
 			return nil, err
 		}
 	}
+	return inactiveRolesForTargetType(target, source, before, key, before.Values), nil
+}
+
+func inactiveRolesForTargetType(target configmodel.ProjectWorkItemType, source *recordFlowSnapshot, before workitembiz.Record,
+	routingKey string, values map[string]json.RawMessage,
+) []string {
+	var sourceRoles []configmodel.ProjectRoleDefinition
+	if source != nil {
+		sourceRoles = source.Roles
+	}
+	previousRoles := indexBy(sourceRoles, func(role configmodel.ProjectRoleDefinition) string { return role.ID })
 	beforeInactive := before.InactiveRoleIDs()
 	var inactive []string
 	for _, id := range target.RoleIDs {
@@ -799,11 +814,11 @@ func workflowMigrationInactiveRoles(ctx context.Context, access recordAccess, be
 			if slices.Contains(beforeInactive, id) {
 				inactive = append(inactive, id)
 			}
-		} else if !workitemmodel.RoleAppearsByDefault(target.RoleAppearancePolicies[id], key, before.Values) {
+		} else if !workitemmodel.RoleAppearsByDefault(target.RoleAppearancePolicies[id], routingKey, values) {
 			inactive = append(inactive, id)
 		}
 	}
-	return inactive, nil
+	return inactive
 }
 
 // --- Review issue gate moves ---

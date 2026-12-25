@@ -156,10 +156,10 @@ func (access recordAccess) checkProspectiveRecordAudience(ctx context.Context, r
 		(kind.visibility = 'project' OR candidate.participant)
 		AND project_record_audience_path_allows_with_candidate(r.tenant_id, r.project_id, r.id,
 			r.created_by_member_id, $6::jsonb, kind.visibility_rules, $4, ARRAY[r.id], candidate.participant, $7::text[], $8::jsonb)
-		FROM records r JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
+		FROM records r JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, $9)
 		CROSS JOIN LATERAL (SELECT NULLIF($4, '') IS NOT NULL AND (COALESCE(r.created_by_member_id = $4, false) OR $5) AS participant) candidate
 		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)`,
-		access.actor.TenantID(), access.projectID, record.ID, memberID, assigned, string(value), sliceOrEmpty(record.AssigneeIDs), string(roles)).Scan(&allowed)
+		access.actor.TenantID(), access.projectID, record.ID, memberID, assigned, string(value), sliceOrEmpty(record.AssigneeIDs), string(roles), record.TypeID).Scan(&allowed)
 	if err == nil && !allowed {
 		return recordAudienceForbidden()
 	}

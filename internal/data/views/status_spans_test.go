@@ -184,6 +184,9 @@ func TestStatusSpansAcrossTypeChangeOnPostgres(t *testing.T) {
 	start := time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC)
 	at := func(hours int) time.Time { return start.Add(time.Duration(hours) * time.Hour) }
 
+	execViews(t, w.db, `INSERT INTO entity_types (tenant_id, project_id, id, key, name)
+		VALUES ($1, $2, 'bug', 'bug', 'Bug'),
+		       ($1, $2, 'story', 'story', 'Story')`, w.tenantID, w.projectID)
 	execViews(t, w.db, `INSERT INTO project_record_flows (tenant_id, project_id, config_revision, type_id, flow_key, snapshot)
 		VALUES ($1, $2, 1, 'bug', 'bug-flow', '{"statuses":[{"id":"triage","category":"in_progress"},{"id":"fixed","category":"done"}]}'),
 		       ($1, $2, 1, 'story', 'story-flow', '{"statuses":[{"id":"fixed","category":"done"}]}')`,

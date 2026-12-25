@@ -6,12 +6,14 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
+	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	identitymodel "github.com/AsterLabsHQ/aster-server/internal/biz/identity/model"
 	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
@@ -988,10 +990,15 @@ func TestRecordTypeChangePermissionsAndConcurrencyOnPostgres(t *testing.T) {
 	noCreateActor := workItemActorForAPITest(t, restrictedEditor)
 	viewerActor := workItemActorForAPITest(t, viewer)
 
-	// Record with hidden field populated.
+	// Record with hidden field populated, and one with it empty, must answer the
+	// same to an editor so empty vs populated hidden values cannot be probed.
 	secretBug, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "含隐藏字段的缺陷",
 		Values: map[string]json.RawMessage{"secret_note": json.RawMessage(`"仅管理员可见"`)},
+	}, "")
+	must(t, err)
+	emptySecretBug, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "bug", Title: "未填写隐藏字段的缺陷",
 	}, "")
 	must(t, err)
 	editorInput := workitembiz.RecordTypeChangeInput{
@@ -1003,6 +1010,29 @@ func TestRecordTypeChangePermissionsAndConcurrencyOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "type_change_requires_administrator")
 	_, err = world.WorkItems.ChangeRecordType(ctx, editorActor, project.ID, secretBug.ID, editorInput, strings.Repeat("b", 64))
 	requireDomainError(t, err, http.StatusConflict, "type_change_requires_administrator")
+
+	emptyEditorInput := workitembiz.RecordTypeChangeInput{
+		TargetTypeID:     "requirement",
+		ExpectedRevision: currentWorkItemRevision(t, world, editor, project.ID, emptySecretBug.ID),
+		Values:           map[string]json.RawMessage{"req_required": json.RawMessage(`"ok"`)},
+	}
+	_, err = world.WorkItems.PreviewRecordTypeChange(ctx, editorActor, project.ID, emptySecretBug.ID, emptyEditorInput)
+	requireDomainError(t, err, http.StatusConflict, "type_change_requires_administrator")
+	_, err = world.WorkItems.ChangeRecordType(ctx, editorActor, project.ID, emptySecretBug.ID, emptyEditorInput, strings.Repeat("b", 64))
+	requireDomainError(t, err, http.StatusConflict, "type_change_requires_administrator")
+
+	// Agent member token -> 403 agent_token_read_only on both preview and apply.
+	agentMember, err := world.Identity.CreateTenantMember(ctx, identityTestSubject(t, owner), "type-change-agent", identitybiz.CreateTenantMemberInput{
+		Name: "类型变更智能体", Kind: "agent",
+	})
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, agentMember.ID, "editor")
+	must(t, err)
+	agentActor := workItemActorForAPITest(t, testworld.Actor{TenantID: owner.TenantID, MemberID: agentMember.ID})
+	_, err = world.WorkItems.PreviewRecordTypeChange(ctx, agentActor, project.ID, secretBug.ID, editorInput)
+	requireDomainError(t, err, http.StatusForbidden, "agent_token_read_only")
+	_, err = world.WorkItems.ChangeRecordType(ctx, agentActor, project.ID, secretBug.ID, editorInput, strings.Repeat("d", 64))
+	requireDomainError(t, err, http.StatusForbidden, "agent_token_read_only")
 
 	// Viewer -> 403 project_read_only.
 	viewerInput := workitembiz.RecordTypeChangeInput{
@@ -1054,4 +1084,53 @@ func TestRecordTypeChangePermissionsAndConcurrencyOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.WorkItems.ChangeRecordType(ctx, ownerActor, project.ID, secretBug.ID, adminInput, preview.PreviewHash)
 	requireDomainError(t, err, http.StatusConflict, "stale_revision")
+
+	// Two parallel type changes on the same work item: exactly one succeeds and
+	// the other fails with stale_revision, and history never leaks secret_note.
+	freshAdminInput := workitembiz.RecordTypeChangeInput{
+		TargetTypeID:     "requirement",
+		ExpectedRevision: currentWorkItemRevision(t, world, owner, project.ID, secretBug.ID),
+		Values:           map[string]json.RawMessage{"req_required": json.RawMessage(`"并发完成"`)},
+	}
+	freshPreview, err := world.WorkItems.PreviewRecordTypeChange(ctx, ownerActor, project.ID, secretBug.ID, freshAdminInput)
+	must(t, err)
+	if freshPreview.Action != "change" || freshPreview.PreviewHash == "" {
+		t.Fatalf("fresh admin preview failed: %+v", freshPreview)
+	}
+	errsCh := make(chan error, 2)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			_, callErr := world.WorkItems.ChangeRecordType(ctx, ownerActor, project.ID, secretBug.ID, freshAdminInput, freshPreview.PreviewHash)
+			errsCh <- callErr
+		})
+	}
+	wg.Wait()
+	close(errsCh)
+	var succeeded int
+	var conflicts []error
+	for callErr := range errsCh {
+		if callErr == nil {
+			succeeded++
+		} else {
+			conflicts = append(conflicts, callErr)
+		}
+	}
+	if succeeded != 1 || len(conflicts) != 1 {
+		t.Fatalf("parallel type changes: succeeded=%d conflicts=%v", succeeded, conflicts)
+	}
+	requireDomainError(t, conflicts[0], http.StatusConflict, "stale_revision")
+
+	editorHistory, err := world.WorkItems.RecordHistory(ctx, editorActor, project.ID, secretBug.ID, workitembiz.RecordPageQuery{Limit: 20})
+	must(t, err)
+	for _, entry := range editorHistory.Items {
+		if strings.Contains(string(entry.Data), "secret_note") {
+			t.Fatalf("editor history leaked secret_note in data: %s", entry.Data)
+		}
+		for _, ch := range entry.Changes {
+			if ch.FieldID == "secret_note" {
+				t.Fatalf("editor history leaked secret_note in changes: %+v", ch)
+			}
+		}
+	}
 }

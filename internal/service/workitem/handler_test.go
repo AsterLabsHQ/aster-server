@@ -25,53 +25,53 @@ import (
 
 type stubService struct {
 	workitembiz.Repo
-	commentsPage  workitembiz.RecordCommentPage
-	comment       workitembiz.RecordComment
-	followers     workitembiz.RecordFollowerPage
-	followed      workitembiz.FollowedRecordPage
-	attachment    workitembiz.WorkItemAttachment
-	bindings      workitembiz.ProjectRoleDefaultBindings
-	linkPage      workitembiz.RecordLinkPage
-	link          workitembiz.Link
-	candidatePage workitembiz.RecordLinkCandidatePage
-	createOptions workitembiz.RecordLinkViewCreateOptions
-	attachPreview workitembiz.RelatedViewAttachPreview
-	relatedPage   workitembiz.RecordRelatedViewPage
-	myWorkPage    workitembiz.MyWorkPage
-	workspace     workitembiz.Workspace
+	commentsPage      workitembiz.RecordCommentPage
+	comment           workitembiz.RecordComment
+	followers         workitembiz.RecordFollowerPage
+	followed          workitembiz.FollowedRecordPage
+	attachment        workitembiz.WorkItemAttachment
+	bindings          workitembiz.ProjectRoleDefaultBindings
+	linkPage          workitembiz.RecordLinkPage
+	link              workitembiz.Link
+	candidatePage     workitembiz.RecordLinkCandidatePage
+	createOptions     workitembiz.RecordLinkViewCreateOptions
+	attachPreview     workitembiz.RelatedViewAttachPreview
+	relatedPage       workitembiz.RecordRelatedViewPage
+	myWorkPage        workitembiz.MyWorkPage
+	workspace         workitembiz.Workspace
 	record            workitembiz.Record
 	copyResult        workitembiz.CopyWorkItemResult
 	typeChangePreview workitembiz.RecordTypeChangePreview
 	schema            workitembiz.ProjectRecordSchema
-	form          workitembiz.RecordForm
-	rollups       workitembiz.RecordRollups
-	archivedPage  workitembiz.ArchivedRecordPage
-	historyPage   workitembiz.RecordHistoryPage
-	err           error
+	form              workitembiz.RecordForm
+	rollups           workitembiz.RecordRollups
+	archivedPage      workitembiz.ArchivedRecordPage
+	historyPage       workitembiz.RecordHistoryPage
+	err               error
 
-	lastProjectID     string
-	lastRecordID      string
-	lastTypeID        string
-	lastMyWorkQuery   workitembiz.MyWorkQuery
-	lastPageQuery     workitembiz.RecordPageQuery
-	lastCommentID     string
-	lastMemberID      string
-	lastFollowing     bool
-	lastIdempotency   string
-	lastDeleteRev     int64
-	lastDownloadID    string
-	lastReplaceInput  workitembiz.ReplaceProjectRoleDefaultBindingsInput
-	lastLinkQuery     workitembiz.RecordLinkQueryInput
-	lastLink          workitembiz.Link
-	lastReplaceRel    string
-	lastReplaceLink   workitembiz.ReplaceLinkInput
-	lastCandQuery     workitembiz.RecordLinkCandidateQuery
-	lastViewID        string
-	lastSourceID      string
-	lastAttachGuard   workitembiz.RecordLinkViewAttachGuard
-	lastAttachIDs     []string
-	lastPreviewHash   string
-	lastViewLinkInput workitembiz.CreateRecordLinkFromViewInput
+	lastProjectID       string
+	lastRecordID        string
+	lastTypeID          string
+	lastMyWorkQuery     workitembiz.MyWorkQuery
+	lastPageQuery       workitembiz.RecordPageQuery
+	lastCommentID       string
+	lastMemberID        string
+	lastFollowing       bool
+	lastIdempotency     string
+	lastDeleteRev       int64
+	lastDownloadID      string
+	lastReplaceInput    workitembiz.ReplaceProjectRoleDefaultBindingsInput
+	lastLinkQuery       workitembiz.RecordLinkQueryInput
+	lastLink            workitembiz.Link
+	lastReplaceRel      string
+	lastReplaceLink     workitembiz.ReplaceLinkInput
+	lastCandQuery       workitembiz.RecordLinkCandidateQuery
+	lastViewID          string
+	lastSourceID        string
+	lastAttachGuard     workitembiz.RecordLinkViewAttachGuard
+	lastAttachIDs       []string
+	lastPreviewHash     string
+	lastViewLinkInput   workitembiz.CreateRecordLinkFromViewInput
 	lastRelatedQuery    workitembiz.RecordRelatedViewQuery
 	lastCopyInput       workitembiz.CopyWorkItemInput
 	lastTypeChangeInput workitembiz.RecordTypeChangeInput

@@ -2,14 +2,12 @@ package workitem
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
-	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
@@ -28,6 +26,7 @@ const (
 	maxRecordTypeChangeFieldMappings = 200
 
 	typeChangeRequiresAdminCode         = "type_change_requires_administrator"
+	typeChangeBlockedCode               = "record_type_change_blocked"
 	typeChangeStalePreviewCode          = "stale_workflow_migration_preview"
 	typeChangeInvalidPreviewCode        = "invalid_workflow_migration_preview"
 	typeChangeInvalidFieldMappingCode   = "invalid_type_change_field_mapping"
@@ -75,6 +74,7 @@ type recordTypeChangeLinkMove struct {
 type recordTypeChangePlan struct {
 	preview             workitembiz.RecordTypeChangePreview
 	blockedErr          error
+	collapsedStateBlock bool
 	configRevision      int64
 	before              workitembiz.Record
 	after               workitembiz.Record
@@ -113,6 +113,19 @@ func (p *recordTypeChangePlan) block(code, message string) {
 	}
 }
 
+// Non-administrators receive one uniform dependency blocker so hidden tasks,
+// links, deliverables, or review issues cannot be distinguished by error code.
+func (p *recordTypeChangePlan) blockState(admin bool, code, message string) {
+	if admin {
+		p.block(code, message)
+		return
+	}
+	if !p.collapsedStateBlock {
+		p.collapsedStateBlock = true
+		p.block(typeChangeBlockedCode, "此工作项当前存在依赖或状态限制，暂时无法变更类型")
+	}
+}
+
 // PreviewRecordTypeChange dry-runs changing one work item to another type in the same project.
 func (s *Service) PreviewRecordTypeChange(ctx context.Context, actor workitembiz.Actor, projectID, recordID string,
 	input workitembiz.RecordTypeChangeInput,
@@ -125,6 +138,13 @@ func (s *Service) PreviewRecordTypeChange(ctx context.Context, actor workitembiz
 		revision, role, err := projectAccessWithRole(ctx, tx, actor, projectID, false)
 		if err != nil {
 			return err
+		}
+		human, err := authzread.IsHumanMemberTx(ctx, tx, actor.Subject)
+		if err != nil {
+			return err
+		}
+		if !human {
+			return forbidden("agent_token_read_only", "智能体成员令牌仅可用于获准的读取操作")
 		}
 		if role == "viewer" {
 			return forbidden("project_read_only", "当前成员没有项目写权限")
@@ -156,6 +176,7 @@ func (s *Service) ChangeRecordType(ctx context.Context, actor workitembiz.Actor,
 	}
 	var result workitembiz.Record
 	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		// Follow the package lock order: tenant directory, member identities, then project.
 		if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
 			return err
 		}
@@ -260,6 +281,15 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 	if err != nil {
 		return plan, err
 	}
+	if isDeleted && !access.admin {
+		canSeeDeleted, err := action.allowsRemoval(ctx, access, before, action.policy.Delete, access.writing)
+		if err != nil {
+			return plan, err
+		}
+		if !canSeeDeleted {
+			return plan, invisibleRecord()
+		}
+	}
 	if err := action.require(ctx, access, before, action.policy.Update, access.writing); err != nil {
 		return plan, err
 	}
@@ -314,7 +344,6 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 	if targetExists && sourceExists && sourceKind.IsTask != targetKind.IsTask {
 		plan.block(typeChangeTaskKindMismatchCode, "普通工作项与任务类型之间无法直接变更")
 	}
-
 	if isDeleted || before.ArchivedAt != nil || !targetExists || targetKind.Disabled ||
 		input.TargetTypeID == before.TypeID || (sourceExists && sourceKind.IsTask != targetKind.IsTask) {
 		return plan, nil
@@ -323,7 +352,6 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 	plan.targetKind = targetKind
 	plan.after.TypeID = targetKind.ID
 
-	// Resolve workflow and status before checking roles and node flow constraints.
 	workflowID := input.TargetWorkflowID
 	if workflowID == "" {
 		workflowID = targetKind.DefaultWorkflowID
@@ -360,22 +388,9 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 		plan.after.Status = targetStatusID
 	}
 
-	// Load existing links and source/target field policies for non-admin guard
-	// before exposing any field or link disposition details.
-	existingLinks, err := loadRecordLinksForTypeChange(ctx, access.tx, access.actor.TenantID(), access.projectID, before.ID)
-	if err != nil {
-		return plan, err
-	}
 	sourceFields := projectTypeFields(definition, sourceKind)
 	targetFields := projectTypeFields(definition, targetKind)
 
-	explicitMap, err := validateTypeChangeFieldMappings(sourceFields, targetFields, input.FieldMappings)
-	if err != nil {
-		return plan, err
-	}
-	fieldTargets := resolveTypeChangeFieldTargets(sourceKind, sourceFields, targetKind, targetFields, before.Values, explicitMap)
-
-	// Compute target roles first so field write checks on targetProbe use the kept roles.
 	_, sourceFlow, err := recordWorkflowMigrationOrigin(ctx, access.tx, access.actor.TenantID(), access.projectID, before.ID)
 	if err != nil {
 		return plan, err
@@ -385,7 +400,26 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 		return plan, err
 	}
 
-	// Convert source field values, apply defaults and caller overrides.
+	// For non-administrators, check schema-level source field/relation policies
+	// and caller-referenced target fields before running kind or value validation
+	// so unreadable fields or links are never disclosed via existence or type oracles.
+	var targetPolicies map[string]recordFieldAccess
+	if !access.admin {
+		targetPolicies, err = requireNonAdminTypeChangeSchemaAccess(
+			ctx, access, before, targetKind, targetFlow, kinds, definition.Relations,
+			sourceFields, targetFields, input.FieldMappings, input.Values, activeMembers,
+		)
+		if err != nil {
+			return plan, err
+		}
+	}
+
+	explicitMap, err := validateTypeChangeFieldMappings(sourceFields, targetFields, input.FieldMappings)
+	if err != nil {
+		return plan, err
+	}
+	fieldTargets := resolveTypeChangeFieldTargets(sourceKind, sourceFields, targetKind, targetFields, before.Values, explicitMap)
+
 	finalValues, fieldPreviews, droppedFieldIDs, attachmentSources, err := planTypeChangeFieldValues(
 		sourceKind, sourceFields, targetKind, targetFields,
 		before, fieldTargets, input.Values, activeMembers,
@@ -397,48 +431,25 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 	plan.preview.Fields = fieldPreviews
 	plan.droppedFieldIDs = droppedFieldIDs
 
-	// Resolve business line for target type.
-	blID, blSpaceID, blRoutingKey, blChanged, blMissing, err := resolveTypeChangeBusinessLine(ctx, access, before, targetKind, finalValues)
+	blID, blSpaceID, blRoutingKey, blChanged, blErr, err := resolveTypeChangeBusinessLine(ctx, access, before, targetKind, finalValues)
 	if err != nil {
 		return plan, err
 	}
-	if blMissing {
-		plan.block(typeChangeBusinessLineRequiredCode, "目标类型要求设置业务线")
+	if blErr != nil {
+		plan.block(blErr.Code, blErr.Message)
 	}
 	plan.after.BusinessLineID = blID
 	plan.businessLineSpaceID = blSpaceID
 	plan.businessLineChanged = blChanged
 
-	// Keep assignments of roles whose ID exists and is active in the target type.
-	inactiveRoles, err := typeChangeInactiveRoles(targetKind, sourceFlow, before, blRoutingKey, finalValues)
+	inactiveRoles := inactiveRolesForTargetType(targetKind, sourceFlow, before, blRoutingKey, finalValues)
+	plan.after.SetInactiveRoleIDs(inactiveRoles)
+	plan.after.RoleAssignments = keptTypeChangeRoles(before, workitemmodel.ActiveRecordRoles(targetFlow.Roles, inactiveRoles), activeMembers)
+
+	existingLinks, err := loadRecordLinksForTypeChange(ctx, access.tx, access.actor.TenantID(), access.projectID, before.ID)
 	if err != nil {
 		return plan, err
 	}
-	plan.after.SetInactiveRoleIDs(inactiveRoles)
-	activeTargetRoles := workitemmodel.ActiveRecordRoles(targetFlow.Roles, inactiveRoles)
-	keptRoles := make(map[string][]string)
-	for _, role := range activeTargetRoles {
-		srcMembers := before.RoleAssignments[role.ID]
-		if len(srcMembers) == 0 {
-			continue
-		}
-		kept := make([]string, 0, len(srcMembers))
-		for _, memberID := range srcMembers {
-			if activeMembers[memberID] {
-				kept = append(kept, memberID)
-			}
-		}
-		if len(kept) == 0 {
-			continue
-		}
-		if !role.Multiple && len(kept) > 1 {
-			kept = kept[:1]
-		}
-		keptRoles[role.ID] = kept
-	}
-	plan.after.RoleAssignments = keptRoles
-
-	// Plan link moves and drops against target relations.
 	movedLinks, droppedLinks, hasArchivedLink, err := planTypeChangeLinks(
 		ctx, access.tx, access.actor.TenantID(), access.projectID, before.ID,
 		targetKind.ID, finalValues, definition.Relations, existingLinks,
@@ -453,43 +464,54 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 	plan.movedLinks = movedLinks
 	plan.preview.DroppedLinks = droppedLinks
 
-	// Non-admin check: any field value or link dropped or moved that is not readable
-	// or writable for the caller fails with 409 type_change_requires_administrator
-	// without revealing which field or link triggered it.
 	if !access.admin {
-		targetProbe := plan.after
-		if err := requireNonAdminTypeChangeFieldAndLinkAccess(
-			ctx, access, before, targetProbe, sourceFields, targetFields,
-			fieldTargets, input.Values, existingLinks, movedLinks,
+		if err := s.checkNonAdminTypeChangeTargetAccess(
+			ctx, access, configRevision, plan.after, targetPolicies,
+			fieldTargets, input.Values, existingLinks, movedLinks, &plan,
 		); err != nil {
 			return plan, err
 		}
 	}
 
-	// Validate caller-supplied field values (attachments and new member references).
 	if err := validateTypeChangeCallerValues(ctx, access, targetFields, input.Values, attachmentSources, finalValues, &plan); err != nil {
 		return plan, err
 	}
 
-	// Collect missing required fields of target type (field bindings + create form).
 	missingFieldIDs := collectTypeChangeMissingRequiredFields(definition, targetKind, targetFields, finalValues)
+	if !access.admin {
+		for _, id := range missingFieldIDs {
+			policy, ok := targetPolicies[id]
+			if !ok {
+				return plan, typeChangeRequiresAdmin()
+			}
+			allowed, err := access.allowsRecordFieldWrite(ctx, plan.after, policy, access.writing)
+			if err != nil {
+				return plan, err
+			}
+			if !allowed {
+				return plan, typeChangeRequiresAdmin()
+			}
+		}
+	}
 	plan.preview.MissingFieldIDs = missingFieldIDs
 	if len(missingFieldIDs) > 0 {
 		plan.block(typeChangeMissingRequiredFieldsCode, "目标类型还有必填字段未填写")
 	}
 
 	if hasArchivedLink {
-		plan.block(typeChangeArchivedLinkCode, "关联包含已归档工作项，请先恢复或解除关联后再变更类型")
+		plan.blockState(access.admin, typeChangeArchivedLinkCode, "关联包含已归档工作项，请先恢复或解除关联后再变更类型")
 	}
 
-	// Check all record state blockers (bindings, plans, deliverables, review gates,
-	// cross-space links, metric snapshots, plan dependencies, date rules, active agent runs).
 	if err := checkRecordTypeChangeStateBlockers(ctx, access, before.ID, &plan); err != nil {
 		return plan, err
 	}
 
-	// Plan node state: archive active attempts of the old workflow, and open the
-	// initial node attempt if the target workflow is a node flow.
+	if statusOK {
+		if err := s.checkTypeChangeStatusPrerequisites(ctx, access, before, targetFlow, targetStatusID, &plan); err != nil {
+			return plan, err
+		}
+	}
+
 	nodeState, err := planTypeChangeNodeState(ctx, access.tx, access.actor.TenantID(), access.projectID, before.ID, sourceFlow, targetFlow)
 	if err != nil {
 		return plan, err
@@ -503,14 +525,12 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 		}
 	}
 
-	// Check prospective visibility audience for non-admin callers.
 	if !access.admin {
 		if err := access.checkProspectiveRecordAudience(ctx, plan.after); err != nil {
 			return plan, err
 		}
 	}
 
-	// Compute changed target field IDs for the work_item.type_changed event.
 	changedIDs := make([]string, 0)
 	for _, fieldID := range slices.Sorted(maps.Keys(targetFields)) {
 		if targetFields[fieldID].Kind == formulaFieldKind {
@@ -525,14 +545,13 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 	targetFlow.Apply(&plan.after, workflowID)
 	plan.after.Revision = before.Revision + 1
 
-	// Validate deliverable generation if the target workflow or type generates deliverables.
 	if src, needed := typeChangeDeliverableSource(plan); needed && len(plan.preview.Issues) == 0 {
 		if validate := s.planningHooks.PlanDeliverableAndSchedule.ValidatePlanDeliverableGeneration; validate != nil {
 			remaining := maxGeneratedPlanDeliverables
 			if err := validate(ctx, access.tx, access.actor, access.projectID, access.admin, access.writing, src, &remaining, false); err != nil {
 				var domain *errs.Error
 				if errors.As(err, &domain) {
-					plan.block(typeChangeDeliverablesBlockedCode, domain.Message)
+					plan.blockState(access.admin, typeChangeDeliverablesBlockedCode, domain.Message)
 				} else {
 					return plan, err
 				}
@@ -552,41 +571,18 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 }
 
 func loadRecordForTypeChange(ctx context.Context, access recordAccess, recordID string) (workitembiz.Record, bool, error) {
-	tx, tenantID, projectID := access.tx, access.actor.TenantID(), access.projectID
 	var deleted bool
-	err := tx.QueryRowContext(ctx, `SELECT deleted_at IS NOT NULL FROM records
-		WHERE (tenant_id, project_id, id) = ($1, $2, $3)`, tenantID, projectID, recordID).Scan(&deleted)
+	err := access.tx.QueryRowContext(ctx, `SELECT deleted_at IS NOT NULL FROM records
+		WHERE (tenant_id, project_id, id) = ($1, $2, $3)`,
+		access.actor.TenantID(), access.projectID, recordID).Scan(&deleted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return workitembiz.Record{}, false, invisibleRecord()
 	}
 	if err != nil {
 		return workitembiz.Record{}, false, err
 	}
-	lifecycle := authzsql.NotDeleted
-	if deleted {
-		lifecycle = authzsql.Deleted
-	}
-	if !access.admin {
-		if access.writing {
-			err = access.requireWritableRecordVisibility(ctx, recordID, lifecycle)
-		} else {
-			err = access.checkRecordVisibility(ctx, recordID, lifecycle)
-		}
-		if err != nil {
-			return workitembiz.Record{}, false, err
-		}
-	}
-	if !deleted {
-		rec, err := findFullRecordIncludingArchived(ctx, tx, tenantID, projectID, recordID)
-		return rec, false, err
-	}
-	rec, err := scanFullRecord(tx.QueryRowContext(ctx, recordQuery+`
-		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND `+authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Deleted),
-		tenantID, projectID, recordID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return workitembiz.Record{}, false, invisibleRecord()
-	}
-	return rec, true, err
+	rec, err := access.loadRecordRecycleTarget(ctx, recordID, deleted)
+	return rec, deleted, err
 }
 
 func requireTargetTypeCreateAccess(ctx context.Context, access recordAccess, target configmodel.ProjectWorkItemType) error {
@@ -631,6 +627,30 @@ func resolveTypeChangeStatus(before workitembiz.Record, targetFlow recordFlowSna
 		return before.Status, true
 	}
 	return targetFlow.InitialStatusID, true
+}
+
+func keptTypeChangeRoles(before workitembiz.Record, activeTargetRoles []configmodel.ProjectRoleDefinition, activeMembers map[string]bool) map[string][]string {
+	keptRoles := make(map[string][]string)
+	for _, role := range activeTargetRoles {
+		srcMembers := before.RoleAssignments[role.ID]
+		if len(srcMembers) == 0 {
+			continue
+		}
+		kept := make([]string, 0, len(srcMembers))
+		for _, memberID := range srcMembers {
+			if activeMembers[memberID] {
+				kept = append(kept, memberID)
+			}
+		}
+		if len(kept) == 0 {
+			continue
+		}
+		if !role.Multiple && len(kept) > 1 {
+			kept = kept[:1]
+		}
+		keptRoles[role.ID] = kept
+	}
+	return keptRoles
 }
 
 func validateTypeChangeFieldMappings(sourceFields, targetFields map[string]configmodel.Field,
@@ -694,7 +714,6 @@ func resolveTypeChangeFieldTargets(
 			claimedTargets[dstID] = true
 		}
 	}
-	// Extra stored attributes not bound to sourceKind have no target field.
 	for id := range sourceValues {
 		if _, exists := targets[id]; !exists {
 			if _, bound := sourceFields[id]; !bound {
@@ -724,7 +743,6 @@ func planTypeChangeFieldValues(
 	finalValues = make(map[string]json.RawMessage)
 	attachmentRetained = make(map[string]map[string]bool)
 
-	// Preserve deterministic order: source field bindings first, then any extra stored keys.
 	orderedSources := make([]string, 0, len(sourceKind.FieldBindings)+len(before.Values))
 	seenSource := make(map[string]bool)
 	for _, binding := range sourceKind.FieldBindings {
@@ -762,8 +780,7 @@ func planTypeChangeFieldValues(
 			continue
 		}
 
-		srcField := sourceFields[srcID]
-		converted, keep, wasDropped := convertFieldValueForTypeChange(srcField, dstField, raw, activeMembers)
+		converted, keep, wasDropped := convertFieldValueForTypeChange(sourceFields[srcID], dstField, raw, activeMembers)
 		if keep {
 			finalValues[dstID] = converted
 			if dstField.Kind == attachmentFieldKind {
@@ -786,7 +803,6 @@ func planTypeChangeFieldValues(
 		}
 	}
 
-	// Apply target field defaults only where no mapped value was carried over.
 	for _, binding := range targetKind.FieldBindings {
 		if _, set := finalValues[binding.FieldID]; !set && len(binding.DefaultValue) > 0 && !recordValueCleared(binding.DefaultValue) {
 			if _, overridden := callerValues[binding.FieldID]; !overridden {
@@ -795,7 +811,6 @@ func planTypeChangeFieldValues(
 		}
 	}
 
-	// Caller-supplied values win over mapped values and defaults.
 	for _, fieldID := range slices.Sorted(maps.Keys(callerValues)) {
 		raw := callerValues[fieldID]
 		field, exists := targetFields[fieldID]
@@ -934,6 +949,10 @@ func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw js
 					dropped = true
 					continue
 				}
+				if _, taken := nextRow[dstChild.ID]; taken {
+					dropped = true
+					continue
+				}
 				cell, keepCell, cellDropped := convertFieldValueForTypeChange(srcChild.AsField(), dstChild.AsField(), row[childID], activeMembers)
 				if cellDropped {
 					dropped = true
@@ -975,7 +994,6 @@ func validateTypeChangeCallerValues(
 	finalValues map[string]json.RawMessage,
 	plan *recordTypeChangePlan,
 ) error {
-	// Validate new member references introduced by caller values.
 	members := make(map[string]struct{})
 	for _, fieldID := range slices.Sorted(maps.Keys(callerValues)) {
 		raw := callerValues[fieldID]
@@ -988,7 +1006,6 @@ func validateTypeChangeCallerValues(
 		return err
 	}
 
-	// Build final attachment claims and validate any new verified uploads.
 	claims := make(map[string][]string)
 	seenFile := make(map[string]bool)
 	for _, fieldID := range slices.Sorted(maps.Keys(targetFields)) {
@@ -1062,7 +1079,7 @@ func resolveTypeChangeBusinessLine(
 	before workitembiz.Record,
 	targetKind configmodel.ProjectWorkItemType,
 	values map[string]json.RawMessage,
-) (lineID, spaceID, routingKey string, changed, missingRequired bool, err error) {
+) (lineID, spaceID, routingKey string, changed bool, blocked *errs.Error, err error) {
 	tx, tenantID, projectID := access.tx, access.actor.TenantID(), access.projectID
 	policy := targetKind.BusinessLineForm
 	hiddenDefault := policy != nil && policy.CreateMode == projectBusinessLineCreateHidden
@@ -1073,67 +1090,44 @@ func resolveTypeChangeBusinessLine(
 			FROM records r WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)`,
 			tenantID, projectID, before.ID).Scan(&spaceID)
 		if err != nil {
-			return "", "", "", false, false, err
+			return "", "", "", false, nil, err
 		}
 		if spaceID != "" {
+			if access.writing {
+				if _, lockErr := readCreateBusinessLineDirectoryRevision(ctx, tx, tenantID, spaceID, true); lockErr != nil {
+					return "", "", "", false, nil, lockErr
+				}
+			}
 			routing, _, rErr := readActiveBusinessLineRouting(ctx, tx, tenantID, spaceID, before.BusinessLineID)
 			if rErr == nil {
-				return before.BusinessLineID, spaceID, routing.key, false, false, nil
+				return before.BusinessLineID, spaceID, routing.key, false, nil, nil
 			}
 			if !errs.HasCode(rErr, "invalid_business_line") {
-				return "", "", "", false, false, rErr
+				return "", "", "", false, nil, rErr
 			}
 		}
 	}
 
 	if policy == nil {
-		if before.BusinessLineID != "" {
-			return "", "", "", true, false, nil
-		}
-		return "", "", "", false, false, nil
+		return "", "", "", before.BusinessLineID != "", nil, nil
 	}
 
 	if policy.DefaultRoutingKey != "" {
 		selection, selErr := resolveProjectCreateBusinessLine(ctx, tx, tenantID, projectID, policy, values, createBusinessLineChoice{}, access.writing)
 		if selErr == nil {
-			return selection.id, selection.spaceID, selection.routingKey, selection.id != before.BusinessLineID, false, nil
+			return selection.id, selection.spaceID, selection.routingKey, selection.id != before.BusinessLineID, nil, nil
 		}
 		var domain *errs.Error
-		if !errors.As(selErr, &domain) {
-			return "", "", "", false, false, selErr
+		if errors.As(selErr, &domain) {
+			return "", "", "", before.BusinessLineID != "", domain, nil
 		}
+		return "", "", "", false, nil, selErr
 	}
 
 	if projectBusinessLineFormRequired(policy, values) {
-		return "", "", "", before.BusinessLineID != "", true, nil
+		return "", "", "", before.BusinessLineID != "", &errs.Error{Code: typeChangeBusinessLineRequiredCode, Message: "目标类型要求设置业务线"}, nil
 	}
-	return "", "", "", before.BusinessLineID != "", false, nil
-}
-
-func typeChangeInactiveRoles(
-	targetKind configmodel.ProjectWorkItemType,
-	sourceFlow *recordFlowSnapshot,
-	before workitembiz.Record,
-	routingKey string,
-	afterValues map[string]json.RawMessage,
-) ([]string, error) {
-	var sourceRoles []configmodel.ProjectRoleDefinition
-	if sourceFlow != nil {
-		sourceRoles = sourceFlow.Roles
-	}
-	previousRoles := indexBy(sourceRoles, func(role configmodel.ProjectRoleDefinition) string { return role.ID })
-	beforeInactive := before.InactiveRoleIDs()
-	var inactive []string
-	for _, id := range targetKind.RoleIDs {
-		if previousRoles[id].ID != "" {
-			if slices.Contains(beforeInactive, id) {
-				inactive = append(inactive, id)
-			}
-		} else if !workitemmodel.RoleAppearsByDefault(targetKind.RoleAppearancePolicies[id], routingKey, afterValues) {
-			inactive = append(inactive, id)
-		}
-	}
-	return inactive, nil
+	return "", "", "", before.BusinessLineID != "", nil, nil
 }
 
 func loadRecordLinksForTypeChange(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) ([]recordTypeChangeExistingLink, error) {
@@ -1254,14 +1248,9 @@ func planTypeChangeLinks(
 			if candidate.Name != item.oldRel.Name || candidate.Hierarchy != item.oldRel.Hierarchy {
 				continue
 			}
-			if item.outgoing {
-				if candidate.SourceTypeID == targetTypeID && candidate.TargetTypeID == item.peerTypeID {
-					matches = append(matches, candidate)
-				}
-			} else {
-				if candidate.SourceTypeID == item.peerTypeID && candidate.TargetTypeID == targetTypeID {
-					matches = append(matches, candidate)
-				}
+			if item.outgoing && candidate.SourceTypeID == targetTypeID && candidate.TargetTypeID == item.peerTypeID ||
+				!item.outgoing && candidate.SourceTypeID == item.peerTypeID && candidate.TargetTypeID == targetTypeID {
+				matches = append(matches, candidate)
 			}
 		}
 		if len(matches) != 1 {
@@ -1271,7 +1260,6 @@ func planTypeChangeLinks(
 		targetRel := matches[0]
 		newLink := workitembiz.Link{RelationID: targetRel.ID, SourceID: item.link.SourceID, TargetID: item.link.TargetID}
 
-		// Target field selector must match the prospective target record's value.
 		if targetRel.TargetFieldID != "" {
 			targetVals := item.peerValues
 			if !item.outgoing {
@@ -1338,54 +1326,122 @@ func typeChangeRequiresAdmin() error {
 	return conflict(typeChangeRequiresAdminCode, "变更此工作项的类型涉及受限字段或关联，需要项目管理员操作")
 }
 
-func requireNonAdminTypeChangeFieldAndLinkAccess(
+// Checking source field and relation policies at the schema level prevents a
+// non-administrator from probing whether a restricted field is populated or
+// whether a link to a restricted peer exists.
+func requireNonAdminTypeChangeSchemaAccess(
 	ctx context.Context,
 	access recordAccess,
-	before, targetProbe workitembiz.Record,
+	before workitembiz.Record,
+	targetKind configmodel.ProjectWorkItemType,
+	targetFlow recordFlowSnapshot,
+	kinds map[string]configmodel.ProjectWorkItemType,
+	relations []configmodel.Relation,
 	sourceFields, targetFields map[string]configmodel.Field,
-	fieldTargets map[string]string,
+	mappings []workitemmodel.RecordTypeChangeFieldMapping,
 	callerValues map[string]json.RawMessage,
-	existingLinks []recordTypeChangeExistingLink,
-	movedLinks []recordTypeChangeLinkMove,
-) error {
-	sourcePolicies, err := access.fieldPoliciesFor(ctx, before.TypeID, mapKeys(before.Values))
+	activeMembers map[string]bool,
+) (map[string]recordFieldAccess, error) {
+	sourcePolicies, err := access.allFieldPolicies(ctx, before.TypeID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	targetPolicies, err := access.allFieldPolicies(ctx, targetProbe.TypeID)
-	if err != nil {
-		return err
-	}
-	for srcID, raw := range before.Values {
-		if len(raw) == 0 || recordValueCleared(raw) || sourceFields[srcID].Kind == formulaFieldKind {
+	for _, id := range slices.Sorted(maps.Keys(sourcePolicies)) {
+		if sourceFields[id].Kind == formulaFieldKind {
 			continue
 		}
-		srcPolicy, exists := sourcePolicies[srcID]
-		if !exists {
-			return typeChangeRequiresAdmin()
-		}
-		allowed, err := access.allowsRecordFieldWrite(ctx, before, srcPolicy, access.writing)
+		allowed, err := access.allowsRecordFieldWrite(ctx, before, sourcePolicies[id], access.writing)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !allowed {
-			return typeChangeRequiresAdmin()
+			return nil, typeChangeRequiresAdmin()
 		}
-		if dstID := fieldTargets[srcID]; dstID != "" {
-			dstPolicy, ok := targetPolicies[dstID]
-			if !ok {
-				return typeChangeRequiresAdmin()
-			}
-			allowed, err := access.allowsRecordFieldWrite(ctx, targetProbe, dstPolicy, access.writing)
+	}
+	for id, raw := range before.Values {
+		if len(raw) == 0 || recordValueCleared(raw) || sourceFields[id].Kind == formulaFieldKind {
+			continue
+		}
+		if _, exists := sourcePolicies[id]; !exists {
+			return nil, typeChangeRequiresAdmin()
+		}
+	}
+
+	for _, rel := range relations {
+		if rel.SourceTypeID != before.TypeID && rel.TargetTypeID != before.TypeID {
+			continue
+		}
+		peerTypeID := rel.TargetTypeID
+		if rel.TargetTypeID == before.TypeID {
+			peerTypeID = rel.SourceTypeID
+		}
+		peerKind, ok := kinds[peerTypeID]
+		if !ok || (peerKind.Visibility != "" && peerKind.Visibility != "project") || len(peerKind.VisibilityRules) > 0 {
+			return nil, typeChangeRequiresAdmin()
+		}
+		canReadPeer, err := access.canReadTypeGroups(ctx, peerKind.ReadGroupIDs, access.writing)
+		if err != nil {
+			return nil, err
+		}
+		if !canReadPeer {
+			return nil, typeChangeRequiresAdmin()
+		}
+		if rel.TargetFieldID != "" {
+			policies, err := access.fieldPoliciesFor(ctx, rel.TargetTypeID, []string{rel.TargetFieldID})
 			if err != nil {
-				return err
+				return nil, err
 			}
-			if !allowed {
-				return typeChangeRequiresAdmin()
+			policy, exists := policies[rel.TargetFieldID]
+			if !exists {
+				return nil, typeChangeRequiresAdmin()
+			}
+			if rel.TargetTypeID == before.TypeID {
+				allowed, err := access.allowsRecordField(ctx, before, policy.read, access.writing)
+				if err != nil {
+					return nil, err
+				}
+				if !allowed {
+					return nil, typeChangeRequiresAdmin()
+				}
+			} else if len(policy.read.roles) > 0 {
+				return nil, typeChangeRequiresAdmin()
+			} else if len(policy.read.groups) > 0 {
+				matched, err := access.matchesGroups(ctx, policy.read.groups, access.writing)
+				if err != nil {
+					return nil, err
+				}
+				if !matched {
+					return nil, typeChangeRequiresAdmin()
+				}
 			}
 		}
 	}
-	for fieldID := range callerValues {
+
+	targetPolicies, err := access.allFieldPolicies(ctx, targetKind.ID)
+	if err != nil {
+		return nil, err
+	}
+	provisional := workitembiz.Record{
+		TypeID:          targetKind.ID,
+		RoleAssignments: keptTypeChangeRoles(before, targetFlow.Roles, activeMembers),
+	}
+	for _, mapping := range mappings {
+		if _, ok := sourceFields[mapping.SourceFieldID]; !ok {
+			continue
+		}
+		dstPolicy, ok := targetPolicies[mapping.TargetFieldID]
+		if !ok {
+			return nil, invalid(typeChangeInvalidFieldMappingCode, "映射的来源字段和目标字段必须存在且可写")
+		}
+		allowed, err := access.allowsRecordFieldWrite(ctx, provisional, dstPolicy, access.writing)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, invalid(typeChangeInvalidFieldMappingCode, "映射的来源字段和目标字段必须存在且可写")
+		}
+	}
+	for _, fieldID := range slices.Sorted(maps.Keys(callerValues)) {
 		if _, exists := targetFields[fieldID]; !exists {
 			continue
 		}
@@ -1393,55 +1449,93 @@ func requireNonAdminTypeChangeFieldAndLinkAccess(
 		if !ok {
 			continue
 		}
+		readable, err := access.allowsRecordField(ctx, provisional, dstPolicy.read, access.writing)
+		if err != nil {
+			return nil, err
+		}
+		if !readable {
+			return nil, unknownRecordField()
+		}
+		writable, err := access.allowsRecordField(ctx, provisional, dstPolicy.write, access.writing)
+		if err != nil {
+			return nil, err
+		}
+		if !writable {
+			return nil, fieldWriteForbidden()
+		}
+	}
+	return targetPolicies, nil
+}
+
+func (s *Service) checkNonAdminTypeChangeTargetAccess(
+	ctx context.Context,
+	access recordAccess,
+	configRevision int64,
+	targetProbe workitembiz.Record,
+	targetPolicies map[string]recordFieldAccess,
+	fieldTargets map[string]string,
+	callerValues map[string]json.RawMessage,
+	existingLinks []recordTypeChangeExistingLink,
+	movedLinks []recordTypeChangeLinkMove,
+	plan *recordTypeChangePlan,
+) error {
+	for _, srcID := range slices.Sorted(maps.Keys(fieldTargets)) {
+		dstID := fieldTargets[srcID]
+		if dstID == "" {
+			continue
+		}
+		dstPolicy, ok := targetPolicies[dstID]
+		if !ok {
+			return typeChangeRequiresAdmin()
+		}
 		allowed, err := access.allowsRecordFieldWrite(ctx, targetProbe, dstPolicy, access.writing)
 		if err != nil {
 			return err
 		}
 		if !allowed {
+			return typeChangeRequiresAdmin()
+		}
+	}
+	for _, fieldID := range slices.Sorted(maps.Keys(callerValues)) {
+		dstPolicy, ok := targetPolicies[fieldID]
+		if !ok {
+			continue
+		}
+		readable, err := access.allowsRecordField(ctx, targetProbe, dstPolicy.read, access.writing)
+		if err != nil {
+			return err
+		}
+		if !readable {
+			return unknownRecordField()
+		}
+		writable, err := access.allowsRecordField(ctx, targetProbe, dstPolicy.write, access.writing)
+		if err != nil {
+			return err
+		}
+		if !writable {
 			return fieldWriteForbidden()
 		}
 	}
 
-	// Every existing link is either dropped or moved; both endpoints and selector
-	// fields must be accessible to a non-admin caller, and bounded/hierarchy moves
-	// require an administrator to verify global cardinality.
 	for _, item := range existingLinks {
 		if item.peerDeleted {
-			return typeChangeRequiresAdmin()
+			plan.blockState(false, typeChangeRequiresAdminCode, "")
+			continue
 		}
 		if err := access.checkRecordVisibility(ctx, item.peerID, authzsql.NotDeleted); err != nil {
 			if errs.HasCode(err, "record_not_found") {
-				return typeChangeRequiresAdmin()
+				plan.blockState(false, typeChangeRequiresAdminCode, "")
+				continue
 			}
 			return err
 		}
-		if item.oldRel.TargetFieldID != "" {
-			targetRecord := before
-			if item.outgoing {
-				peerFull, err := findFullRecordIncludingArchived(ctx, access.tx, access.actor.TenantID(), access.projectID, item.peerID)
-				if err != nil {
-					if errs.HasCode(err, "record_not_found") {
-						return typeChangeRequiresAdmin()
-					}
-					return err
-				}
-				targetRecord = peerFull
+		if err := s.requireDeliverableLinkPublication(ctx, access, configRevision, item.link); err != nil {
+			var domain *errs.Error
+			if errors.As(err, &domain) {
+				plan.blockState(false, domain.Code, domain.Message)
+				continue
 			}
-			policies, err := access.fieldPoliciesFor(ctx, targetRecord.TypeID, []string{item.oldRel.TargetFieldID})
-			if err != nil {
-				return err
-			}
-			policy, ok := policies[item.oldRel.TargetFieldID]
-			if !ok {
-				return typeChangeRequiresAdmin()
-			}
-			allowed, err := access.allowsRecordField(ctx, targetRecord, policy.read, access.writing)
-			if err != nil {
-				return err
-			}
-			if !allowed {
-				return typeChangeRequiresAdmin()
-			}
+			return err
 		}
 	}
 	for _, move := range movedLinks {
@@ -1465,7 +1559,8 @@ func requireNonAdminTypeChangeFieldAndLinkAccess(
 				peerFull, err := findFullRecordIncludingArchived(ctx, access.tx, access.actor.TenantID(), access.projectID, move.link.TargetID)
 				if err != nil {
 					if errs.HasCode(err, "record_not_found") {
-						return typeChangeRequiresAdmin()
+						plan.blockState(false, typeChangeRequiresAdminCode, "")
+						continue
 					}
 					return err
 				}
@@ -1485,6 +1580,14 @@ func requireNonAdminTypeChangeFieldAndLinkAccess(
 					return typeChangeRequiresAdmin()
 				}
 			}
+		}
+		if err := s.requireDeliverableLinkPublication(ctx, access, configRevision, move.link); err != nil {
+			var domain *errs.Error
+			if errors.As(err, &domain) {
+				plan.blockState(false, domain.Code, domain.Message)
+				continue
+			}
+			return err
 		}
 	}
 	return nil
@@ -1559,7 +1662,7 @@ func checkRecordTypeChangeStateBlockers(ctx context.Context, access recordAccess
 			    OR (d.source_project_id = $2 AND (d.source_record_id = $3 OR d.source_root_record_id = $3)))),
 		EXISTS (SELECT 1 FROM agent_runs run
 			WHERE (run.tenant_id, run.project_id, run.record_id) = ($1, $2, $3)
-			  AND run.status IN ('queued', 'claimed', 'running', 'waiting_input'))`,
+			  AND run.ended_at IS NULL)`,
 		tenantID, projectID, recordID).Scan(
 		&boundTask, &hasPlan, &reviewDeliverable, &openReviewIssues,
 		&crossSpaceLinks, &metricSnapshots, &planDependencies, &planDateRules, &activeAgentRun,
@@ -1567,32 +1670,76 @@ func checkRecordTypeChangeStateBlockers(ctx context.Context, access recordAccess
 	if err != nil {
 		return err
 	}
-	if boundTask {
-		plan.block(typeChangeBoundTaskCode, "此工作项已作为节点任务绑定或包含节点绑定任务，无法变更类型")
+	blockers := []struct {
+		hit     bool
+		code    string
+		message string
+	}{
+		{boundTask, typeChangeBoundTaskCode, "此工作项已作为节点任务绑定或包含节点绑定任务，无法变更类型"},
+		{hasPlan, typeChangeHasPlanCode, "此工作项已有当前流程的计划表或草稿，无法变更类型"},
+		{reviewDeliverable, typeChangeReviewDeliverableCode, "此工作项是或包含已生成的评审或计划交付物，无法变更类型"},
+		{openReviewIssues, typeChangeOpenReviewIssuesCode, "此工作项存在未关闭的评审问题门禁，无法变更类型"},
+		{crossSpaceLinks, typeChangeCrossSpaceLinksCode, "此工作项存在跨空间关联，请先解除关联后再变更类型"},
+		{metricSnapshots, typeChangeMetricSnapshotsCode, "此工作项已作为指标快照锚点，无法变更类型"},
+		{planDependencies, typeChangePlanDependenciesCode, "存在依赖此工作项节点的计划活动依赖，请先解除后再变更类型"},
+		{planDateRules, typeChangePlanDateRulesCode, "此工作项仍被计划日期规则引用，请先解除后再变更类型"},
+		{activeAgentRun, typeChangeActiveAgentRunCode, "此工作项有正在执行的智能体任务，请待完成后再变更类型"},
 	}
-	if hasPlan {
-		plan.block(typeChangeHasPlanCode, "此工作项已有当前流程的计划表或草稿，无法变更类型")
+	for _, b := range blockers {
+		if b.hit {
+			plan.blockState(access.admin, b.code, b.message)
+		}
 	}
-	if reviewDeliverable {
-		plan.block(typeChangeReviewDeliverableCode, "此工作项是或包含已生成的评审或计划交付物，无法变更类型")
+	return nil
+}
+
+func (s *Service) checkTypeChangeStatusPrerequisites(
+	ctx context.Context,
+	access recordAccess,
+	before workitembiz.Record,
+	targetFlow recordFlowSnapshot,
+	targetStatusID string,
+	plan *recordTypeChangePlan,
+) error {
+	prior := statusCategory(before.Workflow, before.Status)
+	next := workitemmodel.WorkflowStatusCategory(targetFlow.Statuses, targetStatusID)
+	hooks := s.planningHooks.PlanDeliverableAndSchedule
+	checkStart := prior == "todo" && next != "todo"
+	checkFinish := prior != "done" && next == "done"
+	if (checkStart || checkFinish) && len(before.PredecessorIDs) > 0 && hooks.LoadTaskDependencies != nil {
+		dependencies, err := hooks.LoadTaskDependencies(ctx, access.tx, access.actor.TenantID(), access.projectID, before.ID)
+		if err != nil {
+			return err
+		}
+		for _, dep := range dependencies {
+			if !checkTaskDependencyKind(dep.Kind, checkStart, checkFinish) {
+				continue
+			}
+			pred, err := findFullRecordIncludingArchived(ctx, access.tx, access.actor.TenantID(), access.projectID, dep.PredecessorID)
+			if err != nil {
+				var domain *errs.Error
+				if errors.As(err, &domain) {
+					plan.blockState(access.admin, domain.Code, domain.Message)
+					break
+				}
+				return err
+			}
+			if statusCategory(pred.Workflow, pred.Status) != "done" {
+				issue := incompleteTaskDependency(dep.Kind)
+				plan.blockState(access.admin, issue.Code, issue.Message)
+				break
+			}
+		}
 	}
-	if openReviewIssues {
-		plan.block(typeChangeOpenReviewIssuesCode, "此工作项存在未关闭的评审问题门禁，无法变更类型")
-	}
-	if crossSpaceLinks {
-		plan.block(typeChangeCrossSpaceLinksCode, "此工作项存在跨空间关联，请先解除关联后再变更类型")
-	}
-	if metricSnapshots {
-		plan.block(typeChangeMetricSnapshotsCode, "此工作项已作为指标快照锚点，无法变更类型")
-	}
-	if planDependencies {
-		plan.block(typeChangePlanDependenciesCode, "存在依赖此工作项节点的计划活动依赖，请先解除后再变更类型")
-	}
-	if planDateRules {
-		plan.block(typeChangePlanDateRulesCode, "此工作项仍被计划日期规则引用，请先解除后再变更类型")
-	}
-	if activeAgentRun {
-		plan.block(typeChangeActiveAgentRunCode, "此工作项有正在执行的智能体任务，请待完成后再变更类型")
+	if checkFinish && hooks.CheckTaskPlanDeliverablesCompleted != nil {
+		if _, err := hooks.CheckTaskPlanDeliverablesCompleted(ctx, access.tx, access.actor.TenantID(), access.projectID, before, false); err != nil {
+			var domain *errs.Error
+			if errors.As(err, &domain) {
+				plan.blockState(access.admin, domain.Code, domain.Message)
+				return nil
+			}
+			return err
+		}
 	}
 	return nil
 }
@@ -1614,7 +1761,7 @@ func planTypeChangeNodeState(ctx context.Context, tx *sql.Tx, tenantID, projectI
 	if err != nil {
 		return recordNodeState{}, err
 	}
-	now := time.Now().UTC().Truncate(time.Microsecond)
+	now := nodeActionTime()
 	next := recordNodeState{Attempts: slices.Clone(existing.Attempts)}
 	for i := range next.Attempts {
 		if next.Attempts[i].InvalidatedAt == nil {
@@ -1629,10 +1776,8 @@ func planTypeChangeNodeState(ctx context.Context, tx *sql.Tx, tenantID, projectI
 }
 
 func typeChangeDeliverableSource(plan recordTypeChangePlan) (workitemmodel.DeliverableSource, bool) {
-	hasNodeDeliverables := plan.targetFlow.NodeFlow != nil && slices.ContainsFunc(plan.targetFlow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
-		return hasRequiredMigrationNodeDeliverables(node) || node.Conclusion.HasElementRules()
-	})
-	if !hasNodeDeliverables && (plan.targetKind.PlanDeliverables == nil || len(plan.targetKind.PlanDeliverables.Generate) == 0) {
+	if !flowHasMigrationDeliverables(plan.targetFlow.NodeFlow) &&
+		(plan.targetKind.PlanDeliverables == nil || len(plan.targetKind.PlanDeliverables.Generate) == 0) {
 		return workitemmodel.DeliverableSource{}, false
 	}
 	return workitemmodel.DeliverableSource{
@@ -1649,7 +1794,7 @@ func computeRecordTypeChangePreviewHash(access recordAccess, configRevision int6
 	for _, move := range plan.movedLinks {
 		moved = append(moved, move.link)
 	}
-	payload := struct {
+	return workflowMigrationHash(struct {
 		Tenant           string
 		Member           string
 		Project          string
@@ -1667,6 +1812,8 @@ func computeRecordTypeChangePreviewHash(access recordAccess, configRevision int6
 		OldLinks         []workitembiz.Link
 		FinalValues      map[string]json.RawMessage
 		Roles            map[string][]string
+		InactiveRoleIDs  []string
+		NodeAssignees    map[string][]string
 		BusinessLineID   string
 	}{
 		Tenant:           access.actor.TenantID(),
@@ -1686,14 +1833,10 @@ func computeRecordTypeChangePreviewHash(access recordAccess, configRevision int6
 		OldLinks:         plan.oldLinks,
 		FinalValues:      plan.after.Values,
 		Roles:            plan.after.RoleAssignments,
+		InactiveRoleIDs:  plan.after.InactiveRoleIDs(),
+		NodeAssignees:    plan.nodeAssignees,
 		BusinessLineID:   plan.after.BusinessLineID,
-	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return "", err
-	}
-	digest := sha256.Sum256(encoded)
-	return hex.EncodeToString(digest[:]), nil
+	})
 }
 
 func (s *Service) applyRecordTypeChange(ctx context.Context, access recordAccess, plan recordTypeChangePlan) (workitembiz.Record, error) {
@@ -1742,7 +1885,6 @@ func (s *Service) applyRecordTypeChange(ctx context.Context, access recordAccess
 		return workitembiz.Record{}, err
 	}
 
-	// Rebind kept/mapped attachments, claim new verified uploads, and retire dropped ones.
 	if err := rebindRecordAttachmentsOnTypeChange(ctx, tx, actor.TenantID(), projectID, before.ID,
 		actor.MemberID(), actor.InstallationID(), plan.attachmentClaims); err != nil {
 		return workitembiz.Record{}, err
@@ -1754,7 +1896,6 @@ func (s *Service) applyRecordTypeChange(ctx context.Context, access recordAccess
 		}
 	}
 
-	// Clear old independent node assignees, save archived/new node attempts, and preset dependencies.
 	if err := (recordNodeWriter{}).ClearRecordNodeAssigneesTx(ctx, tx, actor.TenantID(), projectID, before.ID); err != nil {
 		return workitembiz.Record{}, err
 	}
@@ -1774,20 +1915,18 @@ func (s *Service) applyRecordTypeChange(ctx context.Context, access recordAccess
 		}
 	}
 
-	// Insert moved links after records.type_id has been updated.
 	for _, move := range plan.movedLinks {
 		if err := s.insertRecordLinkWithEvent(ctx, access, move.link, move.definition); err != nil {
 			return workitembiz.Record{}, err
 		}
 	}
 
-	// Rebuild search documents so dropped or remapped text fields are replaced cleanly.
 	if err := s.syncRecordSearchDocumentsBatch(ctx, tx, actor.TenantID(), projectID, []string{after.ID}); err != nil {
 		return workitembiz.Record{}, err
 	}
 
-	// Note: record_workflow_migrations is intentionally not written because its
-	// foreign keys bind both source and target flows to a single type_id column.
+	// record_workflow_migrations is skipped because its foreign keys bind both
+	// source and target flows to a single type_id column.
 	category := statusCategory(after.Workflow, after.Status)
 	if category == "" {
 		category = workitemmodel.WorkflowStatusCategory(plan.targetFlow.Statuses, after.Status)
@@ -1854,6 +1993,16 @@ func (s *Service) applyRecordTypeChange(ctx context.Context, access recordAccess
 	if err := access.requireRecordAudienceAfterWrite(ctx, after.ID); err != nil {
 		return workitembiz.Record{}, err
 	}
+	if !access.admin {
+		// Recheck full row visibility post-write so participant-only target types
+		// without visibility_rules cannot leave the caller unable to read the result.
+		if err := access.requireWritableRecordVisibility(ctx, after.ID, authzsql.Active); err != nil {
+			if errs.HasCode(err, "record_not_found") {
+				return workitembiz.Record{}, recordAudienceForbidden()
+			}
+			return workitembiz.Record{}, err
+		}
+	}
 
 	fresh, err := findFullRecord(ctx, tx, actor.TenantID(), projectID, after.ID)
 	if err != nil {
@@ -1875,6 +2024,13 @@ func (s *Service) applyRecordTypeChange(ctx context.Context, access recordAccess
 func (access recordAccess) canChangeRecordType(ctx context.Context, configRevision int64, record workitembiz.Record, canUpdate bool) (bool, error) {
 	if !canUpdate || access.actor.Kind() != authz.Member || access.actor.IsApplication() ||
 		record.ArchivedAt != nil || (!access.admin && !access.projectEditor) {
+		return false, nil
+	}
+	human, err := authzread.IsHumanMemberTx(ctx, access.tx, access.actor.Subject)
+	if err != nil {
+		return false, err
+	}
+	if !human {
 		return false, nil
 	}
 	definition, err := access.projectDefinitions.load(ctx, access.tx, access.actor.TenantID(), access.projectID, configRevision)

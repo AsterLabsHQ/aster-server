@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
+	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
@@ -102,7 +103,7 @@ func TestRecordHistoryProjectsOnlyDisplayDetails(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			entry := workitembiz.RecordHistoryEntry{Type: tt.event, Data: json.RawMessage(tt.details)}
-			if err := projectRecordHistoryData(t.Context(), recordAccess{}, tt.readable, tt.readableComments, tt.redactOpinion, &entry); err != nil {
+			if err := projectRecordHistoryData(t.Context(), recordAccess{}, workitembiz.Record{}, tt.readable, true, nil, tt.readableComments, tt.redactOpinion, &entry); err != nil {
 				t.Fatal(err)
 			}
 			if string(entry.Data) != tt.want {
@@ -158,7 +159,7 @@ func TestRecordHistoryProjectsEntryAudiences(t *testing.T) {
 					Data:    json.RawMessage(raw),
 					Changes: []RecordHistoryChange{opinion},
 				}
-				if err := projectRecordHistoryEntry(t.Context(), tc.access, workitembiz.Record{}, nil, nil, nil, &entry); err != nil {
+				if err := projectRecordHistoryEntry(t.Context(), tc.access, workitembiz.Record{}, nil, nil, nil, nil, &entry); err != nil {
 					t.Fatal(err)
 				}
 				if string(entry.Data) != tc.wantData || len(entry.Changes) != tc.wantChanges {
@@ -188,7 +189,7 @@ func TestRecordHistoryProjectsEntryAudiences(t *testing.T) {
 					Data:    json.RawMessage(raw),
 					Changes: []RecordHistoryChange{reason},
 				}
-				if err := projectRecordHistoryEntry(t.Context(), tc.access, workitembiz.Record{}, nil, nil, nil, &entry); err != nil {
+				if err := projectRecordHistoryEntry(t.Context(), tc.access, workitembiz.Record{}, nil, nil, nil, nil, &entry); err != nil {
 					t.Fatal(err)
 				}
 				if string(entry.Data) != wantData || len(entry.Changes) != tc.wantChanges {
@@ -219,13 +220,45 @@ func TestRecordHistoryProjectsEntryAudiences(t *testing.T) {
 					Actor: workitemmodel.RecordHistoryActor{ID: "admin"},
 					Data:  json.RawMessage(raw),
 				}
-				if err := projectRecordHistoryEntry(t.Context(), tc.access, workitembiz.Record{}, nil, nil, tc.readableComments, &entry); err != nil {
+				if err := projectRecordHistoryEntry(t.Context(), tc.access, workitembiz.Record{}, nil, nil, nil, tc.readableComments, &entry); err != nil {
 					t.Fatal(err)
 				}
 				if string(entry.Data) != tc.want {
 					t.Fatalf("got %s, want %s", entry.Data, tc.want)
 				}
 			})
+		}
+	})
+
+	t.Run("type changed redacts unreadable previous type and fields", func(t *testing.T) {
+		raw := `{"previousTypeId":"secret_bug","typeId":"story","previousStatus":"open","status":"todo","statusCategory":"todo","previousWorkflowId":"bug-flow","workflowId":"story-flow","fieldIds":["summary","hidden_target"],"droppedFieldIds":["secret_note"]}`
+		entry := workitembiz.RecordHistoryEntry{
+			Type:  eventmodel.RecordTypeChangedEvent,
+			Actor: workitemmodel.RecordHistoryActor{ID: "admin"},
+			Data:  json.RawMessage(raw),
+			Changes: []RecordHistoryChange{
+				{FieldID: "summary", Field: "summary", Before: json.RawMessage(`"old"`), After: json.RawMessage(`"new"`)},
+				{FieldID: "hidden_target", Field: "hidden_target", After: json.RawMessage(`"secret"`)},
+			},
+		}
+		scope := &recordHistoryTypeScope{
+			currentTypeID: "story",
+			cache: map[string]recordHistoryTypeReadability{
+				"story":      {readable: true, fields: map[string]bool{"summary": true}},
+				"secret_bug": {readable: false, fields: map[string]bool{}},
+			},
+		}
+		err := projectRecordHistoryEntry(t.Context(), memberAccess("chen", false), workitembiz.Record{TypeID: "story"},
+			map[string]bool{"summary": true}, scope, nil, nil, &entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantData := `{"droppedFieldIds":[],"fieldIds":["summary"],"status":"todo","statusCategory":"todo","typeId":"story","workflowId":"story-flow"}`
+		if string(entry.Data) != wantData {
+			t.Fatalf("got data=%s, want %s", entry.Data, wantData)
+		}
+		if len(entry.Changes) != 1 || entry.Changes[0].FieldID != "summary" || len(entry.Changes[0].Before) != 0 {
+			t.Fatalf("unexpected changes after redaction: %+v", entry.Changes)
 		}
 	})
 }

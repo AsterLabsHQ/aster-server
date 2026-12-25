@@ -332,7 +332,10 @@ func buildStatusSpansTx(ctx context.Context, tx *sql.Tx, meta statusSpanRecordMe
 				continue
 			}
 			evRev := ev.resourceRevision.Int64
-			if evRev < 1 || rev < evRev {
+			if evRev < 1 {
+				continue
+			}
+			if rev < evRev {
 				break
 			}
 			current = parsed[i].TypeID
@@ -464,7 +467,7 @@ func flowAtRevision(meta statusSpanRecordMeta, migrations []statusSpanMigration,
 			continue
 		}
 		if rev < evRev {
-			if latestChangeRev == 0 && parsed[i].PreviousWorkflowID != "" {
+			if latestChangeRev == 0 && (len(migrations) == 0 || evRev < migrations[0].recordRevision) && parsed[i].PreviousWorkflowID != "" {
 				flowKey = parsed[i].PreviousWorkflowID
 			}
 			break
