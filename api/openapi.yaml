@@ -11129,6 +11129,9 @@ paths:
 
         A deleted rule ID cannot be reused.
 
+        A rule with several steps can be replaced only with actions. A request with action gets automation_multi_step_requires_actions,
+        so that an older client does not remove steps it cannot show.
+
         '
       requestBody:
         required: true
@@ -21557,6 +21560,12 @@ components:
             properties:
               kind:
                 const: send_metric_digest
+          actions:
+            maxItems: 1
+            items:
+              properties:
+                kind:
+                  const: send_metric_digest
       else:
         properties:
           action:
@@ -21564,6 +21573,12 @@ components:
               kind:
                 not:
                   const: send_metric_digest
+          actions:
+            items:
+              properties:
+                kind:
+                  not:
+                    const: send_metric_digest
     AutomationNodeNotificationTrigger:
       type: object
       required:
@@ -21625,20 +21640,36 @@ components:
     AutomationNotificationTriggerAllowed:
       allOf:
       - if:
-          required:
-          - action
-          properties:
-            action:
-              required:
-              - recipients
-              properties:
-                recipients:
-                  contains:
-                    required:
-                    - addedOnly
-                    properties:
-                      addedOnly:
-                        const: true
+          anyOf:
+          - required:
+            - action
+            properties:
+              action:
+                required:
+                - recipients
+                properties:
+                  recipients:
+                    contains:
+                      required:
+                      - addedOnly
+                      properties:
+                        addedOnly:
+                          const: true
+          - required:
+            - actions
+            properties:
+              actions:
+                contains:
+                  required:
+                  - recipients
+                  properties:
+                    recipients:
+                      contains:
+                        required:
+                        - addedOnly
+                        properties:
+                          addedOnly:
+                            const: true
         then:
           properties:
             trigger:
@@ -21646,39 +21677,71 @@ components:
                 eventType:
                   const: work_item.assignees_changed
       - if:
-          required:
-          - action
-          properties:
-            action:
-              required:
-              - recipients
-              properties:
-                recipients:
-                  contains:
-                    required:
-                    - kind
-                    properties:
-                      kind:
-                        const: trigger_node_assignees
+          anyOf:
+          - required:
+            - action
+            properties:
+              action:
+                required:
+                - recipients
+                properties:
+                  recipients:
+                    contains:
+                      required:
+                      - kind
+                      properties:
+                        kind:
+                          const: trigger_node_assignees
+          - required:
+            - actions
+            properties:
+              actions:
+                contains:
+                  required:
+                  - recipients
+                  properties:
+                    recipients:
+                      contains:
+                        required:
+                        - kind
+                        properties:
+                          kind:
+                            const: trigger_node_assignees
         then:
           properties:
             trigger:
               $ref: '#/components/schemas/AutomationNodeNotificationTrigger'
       - if:
-          required:
-          - action
-          properties:
-            action:
-              required:
-              - recipients
-              properties:
-                recipients:
-                  contains:
-                    required:
-                    - kind
-                    properties:
-                      kind:
-                        const: trigger_actor
+          anyOf:
+          - required:
+            - action
+            properties:
+              action:
+                required:
+                - recipients
+                properties:
+                  recipients:
+                    contains:
+                      required:
+                      - kind
+                      properties:
+                        kind:
+                          const: trigger_actor
+          - required:
+            - actions
+            properties:
+              actions:
+                contains:
+                  required:
+                  - recipients
+                  properties:
+                    recipients:
+                      contains:
+                        required:
+                        - kind
+                        properties:
+                          kind:
+                            const: trigger_actor
         then:
           properties:
             trigger:
@@ -21702,7 +21765,8 @@ components:
               eventType:
                 const: automation.collection_scheduled
       then:
-        description: Match all equality conditions and structured filters. The combined count must be 1 to 20.
+        description: Structured filters must all match. conditionMatch applies to the conditions. The combined count
+          must be 1 to 20.
         anyOf:
         - required:
           - conditions
@@ -40315,8 +40379,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AutomationCollectionFilter'
-          description: Match all structured filters alongside the rule's equality conditions. The combined count must
-            be 1 to 20.
+          description: Match all structured filters alongside the rule's conditions. The combined count must be 1 to
+            20.
           maxItems: 20
       additionalProperties: false
       allOf:
@@ -40529,8 +40593,8 @@ components:
           maximum: 365
         stopWhen:
           $ref: '#/components/schemas/AutomationConditions'
-          description: Stop the recurrence when all supplied equality conditions match. Only public scalar work item
-            fields are eligible.
+          description: Stop the recurrence when all supplied conditions match. Only public scalar work item fields are
+            eligible.
           minItems: 1
       additionalProperties: false
     AutomationDwell:
@@ -40551,24 +40615,96 @@ components:
           minimum: 1
           maximum: 525600
       additionalProperties: false
+    AutomationConditionMatch:
+      type: string
+      enum:
+      - all
+      - any
+    AutomationCondition:
+      type: object
+      properties:
+        fieldId:
+          $ref: '#/components/schemas/Id'
+        property:
+          type: string
+          enum:
+          - status
+          - assignee
+          - type
+          - due_date
+          description: A built-in property in place of fieldId. Values are status IDs, member IDs, type IDs and a calendar
+            date. assignee supports any_of, none_of, is_empty and is_set.
+        operator:
+          type: string
+          enum:
+          - eq
+          - ne
+          - gt
+          - lt
+          - contains
+          - any_of
+          - none_of
+          - is_empty
+          - is_set
+          description: Named as in RecordQueryFilter. gt and lt compare numbers, percentages and calendar dates. contains
+            searches a text without regard to case. any_of and none_of take a list of IDs. Missing values match neither
+            eq nor ne, and they match none_of.
+          default: eq
+        equals:
+          type:
+          - boolean
+          - number
+          - string
+          description: The value for eq. Responses always use it for eq.
+        value:
+          oneOf:
+          - type: string
+            maxLength: 1000
+          - type: boolean
+          - type: number
+          - type: array
+            items:
+              type: string
+              minLength: 1
+              maxLength: 128
+            minItems: 1
+            maxItems: 50
+          description: The value for the other operators. Accepted for eq as well.
+      additionalProperties: false
+      oneOf:
+      - required:
+        - fieldId
+      - required:
+        - property
+      not:
+        required:
+        - equals
+        - value
+      if:
+        required:
+        - operator
+        properties:
+          operator:
+            enum:
+            - is_empty
+            - is_set
+      then:
+        properties:
+          equals: false
+          value: false
+      else:
+        anyOf:
+        - required:
+          - equals
+        - required:
+          - value
     AutomationConditions:
       type: array
       items:
-        type: object
-        required:
-        - fieldId
-        - equals
-        properties:
-          fieldId:
-            $ref: '#/components/schemas/Id'
-          equals:
-            type:
-            - boolean
-            - number
-            - string
-        additionalProperties: false
+        $ref: '#/components/schemas/AutomationCondition'
       maxItems: 20
-      description: All conditions must match the work item values at execution time.
+      description: Compared with the work item values at execution time. All conditions must match unless conditionMatch
+        is any.
     AutomationAction:
       type: object
       required:
@@ -40582,6 +40718,7 @@ components:
           - send_notification
           - send_channel_message
           - send_metric_digest
+          - set_dates
         typeId:
           $ref: '#/components/schemas/Id'
           description: Work item type for create_record.
@@ -40643,6 +40780,16 @@ components:
           minItems: 1
           maxItems: 50
           uniqueItems: true
+        startDate:
+          type: string
+          description: Planned start date for set_dates. An ISO date, or today with up to 999 days added or subtracted,
+            such as today+3. today is the day of the run in the time zone of the space. An empty string clears the date,
+            and an absent one stays unchanged.
+        dueDate:
+          type: string
+          description: Planned due date for set_dates. An ISO date, or today with up to 999 days added or subtracted,
+            such as today+3. today is the day of the run in the time zone of the space. An empty string clears the date,
+            and an absent one stays unchanged.
       additionalProperties: false
       allOf:
       - if:
@@ -40768,6 +40915,24 @@ components:
           properties:
             charts: false
             memberIds: false
+      - if:
+          properties:
+            kind:
+              const: set_dates
+        then:
+          anyOf:
+          - required:
+            - startDate
+          - required:
+            - dueDate
+          properties:
+            typeId: false
+            title: false
+            values: false
+        else:
+          properties:
+            startDate: false
+            dueDate: false
     NotificationTemplate:
       type: object
       required:
@@ -40884,7 +41049,6 @@ components:
       - id
       - name
       - trigger
-      - action
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -40902,15 +41066,39 @@ components:
           $ref: '#/components/schemas/AutomationConditions'
         action:
           $ref: '#/components/schemas/AutomationAction'
+          description: The only step of a rule with one step. New clients use actions.
           properties:
             kind:
               not:
                 enum:
                 - send_channel_message
                 - send_metric_digest
+        conditionMatch:
+          $ref: '#/components/schemas/AutomationConditionMatch'
+          description: all when omitted. Does not apply to collection filters or stopWhen.
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/AutomationAction'
+            properties:
+              kind:
+                not:
+                  enum:
+                  - send_channel_message
+                  - send_metric_digest
+          description: 'Run in this order. The steps of a run are saved together: when one fails, none has an effect.
+            A step without work to do, such as a notification without recipients, is skipped alone. At most one send_notification
+            and one send_channel_message.'
+          minItems: 1
+          maxItems: 10
       allOf:
       - $ref: '#/components/schemas/AutomationCollectionConditionsRequired'
       - $ref: '#/components/schemas/AutomationNotificationTriggerAllowed'
+      oneOf:
+      - required:
+        - action
+      - required:
+        - actions
     AutomationTemplate:
       allOf:
       - $ref: '#/components/schemas/AutomationTemplateFields'
@@ -40925,7 +41113,6 @@ components:
       - installationId
       - enabled
       - trigger
-      - action
       properties:
         expectedRevision:
           type: integer
@@ -40948,11 +41135,29 @@ components:
           $ref: '#/components/schemas/AutomationConditions'
         action:
           $ref: '#/components/schemas/AutomationAction'
+          description: The only step of a rule with one step. New clients use actions.
+        conditionMatch:
+          $ref: '#/components/schemas/AutomationConditionMatch'
+          description: all when omitted. Does not apply to collection filters or stopWhen.
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/AutomationAction'
+          description: 'Run in this order. The steps of a run are saved together: when one fails, none has an effect.
+            A step without work to do, such as a notification without recipients, is skipped alone. At most one send_notification
+            and one send_channel_message.'
+          minItems: 1
+          maxItems: 10
       additionalProperties: false
       allOf:
       - $ref: '#/components/schemas/AutomationCollectionConditionsRequired'
       - $ref: '#/components/schemas/AutomationNotificationTriggerAllowed'
       - $ref: '#/components/schemas/AutomationMetricDigestRuleShape'
+      oneOf:
+      - required:
+        - action
+      - required:
+        - actions
     AutomationRule:
       type: object
       required:
@@ -40964,7 +41169,8 @@ components:
       - enabled
       - trigger
       - conditions
-      - action
+      - conditionMatch
+      - actions
       - updatedAt
       properties:
         id:
@@ -40985,9 +41191,21 @@ components:
           $ref: '#/components/schemas/AutomationConditions'
         action:
           $ref: '#/components/schemas/AutomationAction'
+          description: Present when the rule has one step.
         updatedAt:
           type: string
           format: date-time
+        conditionMatch:
+          $ref: '#/components/schemas/AutomationConditionMatch'
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/AutomationAction'
+          description: 'Run in this order. The steps of a run are saved together: when one fails, none has an effect.
+            A step without work to do, such as a notification without recipients, is skipped alone. At most one send_notification
+            and one send_channel_message.'
+          minItems: 1
+          maxItems: 10
       allOf:
       - $ref: '#/components/schemas/AutomationCollectionConditionsRequired'
       - $ref: '#/components/schemas/AutomationNotificationTriggerAllowed'
@@ -41020,6 +41238,32 @@ components:
       dependentRequired:
         nodeId:
         - recordId
+    AutomationPreviewStep:
+      type: object
+      required:
+      - kind
+      - status
+      properties:
+        kind:
+          enum:
+          - set_fields
+          - create_record
+          - transition_status
+          - send_notification
+          - send_channel_message
+          - send_metric_digest
+          - set_dates
+        status:
+          enum:
+          - would_apply
+          - skipped
+          - failed
+        reasonCode:
+          type: string
+        recipientResolution:
+          type: array
+          items:
+            $ref: '#/components/schemas/AutomationNotificationRecipientResolution'
     AutomationPreview:
       type: object
       required:
@@ -41075,6 +41319,7 @@ components:
           - send_notification
           - send_channel_message
           - send_metric_digest
+          - set_dates
         status:
           enum:
           - would_apply
@@ -41089,6 +41334,11 @@ components:
           description: Includes recurrence_stopped for a stopped recurrence, automation_notification_no_recipients for
             an empty recipient set, automation_notification_source_node_mismatch for an unavailable node attempt, and
             automation_notification_channel_unavailable for an unavailable channel.
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/AutomationPreviewStep'
+          description: One entry for each step of the rule, in order. The steps after a failing one are skipped.
       not:
         required:
         - eventId
@@ -41180,6 +41430,32 @@ components:
                 - not_project_member
                 - work_item_not_readable
                 - node_editor_required
+    AutomationRunStep:
+      type: object
+      required:
+      - kind
+      - status
+      properties:
+        kind:
+          enum:
+          - set_fields
+          - create_record
+          - transition_status
+          - send_notification
+          - send_channel_message
+          - send_metric_digest
+          - set_dates
+        status:
+          enum:
+          - succeeded
+          - skipped
+          - failed
+        reasonCode:
+          type: string
+        resultRecordId:
+          $ref: '#/components/schemas/WorkItemId'
+        channelDelivery:
+          $ref: '#/components/schemas/NotificationChannelDeliveryReceipt'
     AutomationRun:
       type: object
       required:
@@ -41254,6 +41530,12 @@ components:
           $ref: '#/components/schemas/NotificationChannelDeliveryReceipt'
           description: Current external delivery outcome for a queued channel message. The automation run's success records
             that it was queued.
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/AutomationRunStep'
+          description: One entry for each step of the rule, in order. A failed run names the failing step, and no step
+            has an effect. Absent for runs from before this property.
       oneOf:
       - required:
         - eventId

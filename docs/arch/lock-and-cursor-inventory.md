@@ -276,7 +276,7 @@
 | [internal/data/workitem/access.go:464](../../internal/data/workitem/access.go#L464) | `lockOrdinaryRecordWrite` | `FOR NO KEY UPDATE OF r` |
 | [internal/data/workitem/access.go:551](../../internal/data/workitem/access.go#L551) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
 | [internal/data/workitem/attachments.go:31](../../internal/data/workitem/attachments.go#L31) | `fileGrantID` | `FOR SHARE` |
-| [internal/data/workitem/automation_worker_access.go:60](../../internal/data/workitem/automation_worker_access.go#L60) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
+| [internal/data/workitem/automation_worker_access.go:64](../../internal/data/workitem/automation_worker_access.go#L64) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
 | [internal/data/workitem/cross_space_link_write_access.go:98](../../internal/data/workitem/cross_space_link_write_access.go#L98) | `lockCrossSpaceLinkWriteProjects` | `FOR UPDATE OF p` |
 | [internal/data/workitem/history.go:1059](../../internal/data/workitem/history.go#L1059) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
 | [internal/data/workitem/idempotency.go:42](../../internal/data/workitem/idempotency.go#L42) | `lockIdempotencyReceiptScope` | `pg_advisory_xact_lock(hashtextextended(` |

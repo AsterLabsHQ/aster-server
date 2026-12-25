@@ -1834,7 +1834,9 @@ sql_reads:
         - project_members
         - project_record_flows
         - projects
+        - spaces
       workitem:
+        - record_assignees
         - record_node_attempts
         - records
   internal/data/crossspace:
