@@ -34,7 +34,7 @@ func TestWorkItemLifecycleAuthorityOnPostgres(t *testing.T) {
 	policy := &configmodel.WorkItemActionPolicy{Archive: editors, Delete: editors, Recover: editors}
 	definition.Types = append(definition.Types,
 		configmodel.ProjectWorkItemType{ID: "delegated", Key: "delegated", Name: "授权给成员", ActionPolicy: policy,
-			WorkflowIDs: definition.Types[0].WorkflowIDs, DefaultWorkflowID: definition.Types[0].DefaultWorkflowID},
+			WorkflowIDs: []string{"regular"}, DefaultWorkflowID: "regular"},
 		configmodel.ProjectWorkItemType{ID: "open-step", Key: "open-step", Name: "公开工序", IsTask: true},
 		configmodel.ProjectWorkItemType{ID: "private-step", Key: "private-step", Name: "私密工序", IsTask: true, Visibility: "participants"},
 	)

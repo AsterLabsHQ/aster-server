@@ -128,12 +128,13 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | webhook_delivery | replay | event_subscription | member, installation | events:manage | Same administrator or current installation authority as subscription management and an eligible event | eligible recent failure | concealed | Refresh route and compare captured and current body |
 | webhook_delivery | send | event_subscription | process | — | Current subscription, audience, project grant and projected body | leased | omitted | Reauthorize with the live projection before network send |
 | work_item | batch_update | project | member, installation | work_items:write | Per-record read, update and batch permissions | active | forbidden | Single commands retain their own checks when applied in bulk |
+| work_item | copy | project | member | — | Readable source work item, project write access, type create and writable initial fields; copying subtasks requires read and create access per visible subtask | active or archived source, new copy | forbidden | Lock source rows FOR SHARE in the same transaction without bumping source revision, skip hidden fields and subtasks without hints, drop invalid values with caller-readable field IDs, and create through the standard creation path |
 | work_item | create | project | member, installation | work_items:read + work_items:write | Current project write access, type create and writable initial fields | new | forbidden | Validate proposed record and links. Replay uses current read and field policy |
-| work_item | delete | project | member | — | Readable record, current delete policy, live tenant administration and direct project administration before evaluating dependencies | active or archived as supported | concealed | — |
+| work_item | delete | project | member | — | Readable record and current delete policy, or direct project administration without one | active or archived as supported | concealed | Evaluate all dependencies. Only administrators learn which kind prevents the change |
 | work_item | export | project | member, installation | work_items:read | Row read, export action and exportable field projection | active | omitted | — |
 | work_item | read | project | member, installation | work_items:read | Project scope, current type and row audience | active, or explicitly archived for eligible members | concealed | — |
-| work_item | recover | project | member | — | Current visibility and recover policy; tasks require live tenant administration and direct project administration before evaluating dependencies | soft deleted | concealed | Identify and lock retained record before recovering |
-| work_item | transition | project | member, installation | work_items:write | Row is readable and actor may perform the current transition | active, current flow revision | forbidden | Use live state, fixed workflow and proposed payload; automatic archive requires live tenant administration and direct project administration |
+| work_item | recover | project | member | — | Current visibility and recover policy, or direct project administration without one | soft deleted | concealed | Identify and lock retained record, then evaluate all dependencies. Only administrators learn which kind prevents the change |
+| work_item | transition | project | member, installation | work_items:write | Row is readable and actor may perform the current transition | active, current flow revision | forbidden | Use live state, fixed workflow and proposed payload; automatic archive also needs the archive policy, or direct project administration without one, and a member |
 | work_item | update | project | member, installation | work_items:read + work_items:write | Current read and write access, action and exact patch policy | active | forbidden | Recheck locked record and evaluate the proposed state |
 | work_item_attachment | download | work_item_field | member, installation | work_items:read | Readable active row, readable field and actual file reference | mounted | concealed | — |
 | work_item_field | read | work_item | member, installation | work_items:read | Current, historical or pinned field policy with current group and role facts | current, retained or flow pinned | omitted | — |
@@ -451,6 +452,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:archive` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:copy` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:restore` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:capabilities` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:changes` | member-only | member-session, member-token | — |
@@ -461,6 +463,8 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/projects/{projectId}/records:select` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/role-default-bindings` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/projects/{projectId}/role-default-bindings` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/settings` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/settings` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/task-templates` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | GET | `/open/v1/projects/{projectId}/template-capture-preview` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/view-recycle-bin` | member-only | member-session, member-token (human or agent) | — |

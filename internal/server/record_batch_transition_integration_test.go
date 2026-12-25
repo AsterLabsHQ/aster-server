@@ -275,7 +275,7 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		want  string
 	}{
 		{editor, []string{old.ID, batchDenied.ID, transitionDenied.ID, unknown}, "update,batchUpdate,transition,export 1; update,transition,export 1; update,batchUpdate,export 1; record_not_found 0"},
-		{owner, []string{old.ID}, "update,batchUpdate,transition,archive,delete,export 1+private"},
+		{owner, []string{old.ID}, "archive,delete,update,batchUpdate,transition,export 1+private"},
 		{viewer, []string{old.ID}, "export 0"},
 		{editor, []string{node.ID}, "update,batchUpdate,export 0"},
 	} {
