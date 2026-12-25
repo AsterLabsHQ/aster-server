@@ -292,6 +292,39 @@ func importOptionPaths(options []importexportbiz.Option) map[string]string {
 	return paths
 }
 
+func importOptionDisabled(options []importexportbiz.Option) map[string]bool {
+	byID := make(map[string]importexportbiz.Option, len(options))
+	hasDisabled := false
+	for _, opt := range options {
+		byID[opt.ID] = opt
+		if opt.Disabled {
+			hasDisabled = true
+		}
+	}
+	if !hasDisabled {
+		return nil
+	}
+	disabled := make(map[string]bool)
+	for _, opt := range options {
+		cur := opt
+		for depth := 0; depth <= 6; depth++ {
+			if cur.Disabled {
+				disabled[opt.ID] = true
+				break
+			}
+			if cur.ParentID == "" {
+				break
+			}
+			parent, ok := byID[cur.ParentID]
+			if !ok {
+				break
+			}
+			cur = parent
+		}
+	}
+	return disabled
+}
+
 func resolveImportOption(options []importexportbiz.Option, raw string) (string, error) {
 	token := strings.TrimSpace(raw)
 	for _, opt := range options {
@@ -299,9 +332,10 @@ func resolveImportOption(options []importexportbiz.Option, raw string) (string, 
 			return opt.ID, nil
 		}
 	}
+	paths := importOptionPaths(options)
 	var matched []string
 	for _, opt := range options {
-		if opt.Label == token {
+		if opt.Label == token || (paths[opt.ID] != "" && paths[opt.ID] == token) {
 			matched = append(matched, opt.ID)
 		}
 	}
@@ -309,21 +343,6 @@ func resolveImportOption(options []importexportbiz.Option, raw string) (string, 
 	case 1:
 		return matched[0], nil
 	case 0:
-		if paths := importOptionPaths(options); len(paths) > 0 {
-			var pathMatched []string
-			for _, opt := range options {
-				if paths[opt.ID] == token {
-					pathMatched = append(pathMatched, opt.ID)
-				}
-			}
-			switch len(pathMatched) {
-			case 1:
-				return pathMatched[0], nil
-			case 0:
-			default:
-				return "", invalid("ambiguous_field_option", "字段选项路径「"+token+"」存在重名，请改用选项 ID")
-			}
-		}
 		return "", invalid("invalid_field_option", "找不到字段选项「"+token+"」")
 	default:
 		return "", invalid("ambiguous_field_option", "字段选项名称「"+token+"」存在重名，请改用完整路径或选项 ID")

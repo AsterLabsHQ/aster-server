@@ -45,6 +45,7 @@ type WorkerCollaborators struct {
 	LoadSource                                                                    func(context.Context, *sql.Tx, automationmodel.Actor, AutomationRuleRevision, string, bool) (automationmodel.WorkerSource, error)
 	ValidateExecutionDefinition                                                   func(context.Context, *sql.Tx, string, string, int64, automationmodel.AutomationTrigger, string, []automationmodel.AutomationCondition, []automationmodel.AutomationAction) error
 	ValidateRecurrenceConditions                                                  func(context.Context, *sql.Tx, string, string, string, []automationmodel.AutomationCondition) error
+	ExpandConditionOptions                                                        func(context.Context, *sql.Tx, string, string, string, []automationmodel.AutomationCondition) ([]automationmodel.AutomationCondition, error)
 	ValidateMetricDigest                                                          func(automationmodel.AutomationTrigger, []automationmodel.AutomationCondition, automationmodel.AutomationAction) error
 	TransitionWorkItem, UpdateWorkItemFields, UpdateWorkItemDates, CreateWorkItem WorkItemMutation
 	LoadNotificationRecipients                                                    func(context.Context, *sql.Tx, WorkItemMutationInput, automationmodel.NotificationNodeOrigin) (automationmodel.NotificationRecipients, error)

@@ -49,8 +49,9 @@ func TestCascadingOptionExportCellFormat(t *testing.T) {
 		{ID: "leaf2", Label: "内存", ParentID: "mid"},
 	}
 	paths := configmodel.OptionPaths(options)
-	singleField := fieldDef{Kind: "select", Options: options, OptionPaths: paths}
-	multiField := fieldDef{Kind: "multi_select", Options: options, OptionPaths: paths}
+	importablePaths := importableOptionPaths(options, paths)
+	singleField := fieldDef{Kind: "select", Options: options, OptionPaths: paths, ImportableOptionPaths: importablePaths}
+	multiField := fieldDef{Kind: "multi_select", Options: options, OptionPaths: paths, ImportableOptionPaths: importablePaths}
 	row := recordQueryRow{
 		RecordQueryItem: workitemquery.RecordQueryItem{
 			ID: "rec-1", TypeID: "task",
@@ -82,5 +83,35 @@ func TestCascadingOptionExportCellFormat(t *testing.T) {
 	}
 	if got := formatImportableExportCell(row, meta, multiField, true, "cats", false); got != "flat|硬件 / 主板 / 电源|硬件 / 主板 / 内存" {
 		t.Fatalf("importable multi cascading export = %q", got)
+	}
+
+	// Colliding " / " label forces importable export to fall back to option ID for lossless round trip.
+	clashOptions := []configmodel.Option{
+		{ID: "flat_ab", Label: "A / B"},
+		{ID: "p_a", Label: "A"},
+		{ID: "c_b", Label: "B", ParentID: "p_a"},
+		{ID: "c_pipe", Label: "X|Y", ParentID: "p_a"},
+	}
+	clashPaths := configmodel.OptionPaths(clashOptions)
+	clashImportable := importableOptionPaths(clashOptions, clashPaths)
+	clashSingle := fieldDef{Kind: "select", Options: clashOptions, OptionPaths: clashPaths, ImportableOptionPaths: clashImportable}
+	clashMulti := fieldDef{Kind: "multi_select", Options: clashOptions, OptionPaths: clashPaths, ImportableOptionPaths: clashImportable}
+	clashRow := recordQueryRow{
+		RecordQueryItem: workitemquery.RecordQueryItem{
+			ID: "rec-2", TypeID: "task",
+			Values: map[string]json.RawMessage{
+				"single": json.RawMessage(`"c_b"`),
+				"multi":  json.RawMessage(`["c_b","c_pipe"]`),
+			},
+		},
+	}
+	if got := recordExportCell(clashRow, meta, clashSingle, true, "single", false); got != "A / B" {
+		t.Fatalf("standard export should still emit path, got %q", got)
+	}
+	if got := formatImportableExportCell(clashRow, meta, clashSingle, true, "single", false); got != "c_b" {
+		t.Fatalf("importable colliding select export = %q, want c_b", got)
+	}
+	if got := formatImportableExportCell(clashRow, meta, clashMulti, true, "multi", false); got != "c_b|c_pipe" {
+		t.Fatalf("importable colliding/pipe multi export = %q, want c_b|c_pipe", got)
 	}
 }

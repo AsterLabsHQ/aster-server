@@ -844,12 +844,10 @@ func planTypeChangeFieldValues(
 
 // Options match by option ID first, then by exact label; disabled, parent, or unmatched options count as dropped.
 func matchTypeChangeOption(sourceOptions, targetOptions []configmodel.Option, sourceID string) (string, bool) {
-	disabled := configmodel.OptionEffectivelyDisabled(targetOptions)
-	parents := configmodel.OptionHasChildren(targetOptions)
-	selectable := func(id string) bool { return !disabled[id] && !parents[id] }
+	selectable := selectableCopyOptions(targetOptions)
 	for _, opt := range targetOptions {
 		if opt.ID == sourceID {
-			if selectable(opt.ID) {
+			if selectable[opt.ID] {
 				return opt.ID, true
 			}
 			return "", false
@@ -867,7 +865,7 @@ func matchTypeChangeOption(sourceOptions, targetOptions []configmodel.Option, so
 		return "", false
 	}
 	for _, opt := range targetOptions {
-		if opt.Label == label && selectable(opt.ID) {
+		if opt.Label == label && selectable[opt.ID] {
 			return opt.ID, true
 		}
 	}

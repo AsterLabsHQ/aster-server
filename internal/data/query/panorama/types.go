@@ -90,6 +90,20 @@ type OptionDef struct {
 	ParentID string `json:"parentId,omitempty"`
 }
 
+func optionParentMap(options []OptionDef) map[string]string {
+	var parents map[string]string
+	for _, opt := range options {
+		if opt.ParentID == "" {
+			continue
+		}
+		if parents == nil {
+			parents = make(map[string]string)
+		}
+		parents[opt.ID] = opt.ParentID
+	}
+	return parents
+}
+
 type optionDef = OptionDef
 
 type fieldDef struct {

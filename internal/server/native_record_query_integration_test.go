@@ -1364,7 +1364,7 @@ func TestFieldOptionsCascadingFiltersAndWritingPathsOnPostgres(t *testing.T) {
 		Name:    "按叶子统计",
 		Display: viewsmodel.MetricChartDisplay{Type: "table"},
 		Query: viewsmodel.PanoramaMetricQueryInput{
-			Filter:    &viewsmodel.RecordQueryFilter{FieldID: "category", Operator: "any_of", Value: json.RawMessage(`["root"]`)},
+			Filter:    &viewsmodel.RecordQueryFilter{FieldID: "category", Operator: "eq", Value: json.RawMessage(`"硬件"`)},
 			Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "column", ColumnID: "category"},
 			Measures:  []viewsmodel.PanoramaMetricMeasure{{ID: "cnt", Operation: "count"}},
 		},
@@ -1378,8 +1378,8 @@ func TestFieldOptionsCascadingFiltersAndWritingPathsOnPostgres(t *testing.T) {
 			bucketCounts[*b.Key] = b.RowCount
 		}
 	}
-	if len(bucketCounts) != 2 || bucketCounts["leaf_a"] != 1 || bucketCounts["leaf_b"] != 1 {
-		t.Fatalf("metric buckets by stored option under parent filter = %+v, want leaf_a=1 leaf_b=1", bucketCounts)
+	if len(bucketCounts) != 2 || bucketCounts["叶子A"] != 1 || bucketCounts["叶子B"] != 1 {
+		t.Fatalf("metric buckets by stored option under parent filter = %+v, want 叶子A=1 叶子B=1", bucketCounts)
 	}
 
 	// 3. Disable in-use options (leaf_b and branch_off) without migrating items, and update completionTips to v2.
@@ -1555,7 +1555,7 @@ func TestFieldOptionsCascadingFiltersAndWritingPathsOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	hasAutoRuleBlocker := slices.ContainsFunc(draftPreview.Issues, func(issue configmodel.ProjectDefinitionPublishIssue) bool {
-		return issue.Section == "automationRules" && issue.Code == "field_option_disabled"
+		return issue.Location != nil && issue.Location.Section == "automationRules" && issue.Code == "field_option_disabled"
 	})
 	if draftPreview.CanPublish || !hasAutoRuleBlocker {
 		t.Fatalf("disabling option used by published automation rule was not blocked: %+v", draftPreview.Issues)

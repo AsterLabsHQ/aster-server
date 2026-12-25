@@ -98,6 +98,7 @@ func NewAutomationRepo(db *sql.DB, crossSpaceHooks crossspacetx.Hooks, workItems
 		LoadSource:                   workitem.LoadAutomationWorkerSourceTx,
 		ValidateExecutionDefinition:  definition.ValidateAutomationExecutionDefinitionTx,
 		ValidateRecurrenceConditions: definition.ValidateAutomationRecurrenceConditionsTx,
+		ExpandConditionOptions:       definition.ExpandAutomationConditionOptionsTx,
 		LoadNotificationRecipients:   workitem.LoadAutomationWorkerRecipientsTx,
 		LoadNotificationChannel: func(ctx context.Context, tx *sql.Tx, input automationtx.WorkItemMutationInput) (notificationmodel.ChannelDelivery, error) {
 			return workitem.LoadAutomationWorkerChannelTx(ctx, tx, input, notification.ProjectAutomationChannelTx)

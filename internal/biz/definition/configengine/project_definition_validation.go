@@ -4,6 +4,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
@@ -458,6 +459,16 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 		if !boundFields[relation.TargetTypeID][relation.TargetFieldID] || field.Kind != "select" ||
 			!slices.ContainsFunc(field.Options, func(option Option) bool { return option.ID == relation.TargetOptionID }) {
 			if visit(invalid("invalid_project_relation_filter", "关系分类限制须使用绑定到目标类型的单选字段及有效选项"), location) {
+				return
+			}
+			continue
+		}
+		if configmodel.OptionHasChildren(field.Options)[relation.TargetOptionID] {
+			name := field.Name
+			if name == "" {
+				name = field.ID
+			}
+			if visit(invalid("field_option_has_children", "字段「"+name+"」只能选择最末级选项"), location) {
 				return
 			}
 			continue

@@ -273,16 +273,7 @@ func (s MetricSource) ColumnOptionParents(columnID string) map[string]string {
 		if col.field.Kind != "select" || len(col.field.Options) == 0 {
 			return nil
 		}
-		var parents map[string]string
-		for _, opt := range col.field.Options {
-			if opt.ParentID != "" {
-				if parents == nil {
-					parents = make(map[string]string)
-				}
-				parents[opt.ID] = opt.ParentID
-			}
-		}
-		return parents
+		return optionParentMap(col.field.Options)
 	}
 	return nil
 }

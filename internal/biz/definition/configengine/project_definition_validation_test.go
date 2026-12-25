@@ -164,7 +164,25 @@ func TestDisabledAndParentOptionPublicationRefusals(t *testing.T) {
 		}
 	})
 
-	// 5. Task template & automation template section issues.
+	// 5. Relation restriction refuses parent option while keeping disabled options non-blocking.
+	t.Run("relation targetOptionId parent refused and disabled allowed", func(t *testing.T) {
+		def := baseDefinition()
+		def.Relations = []Relation{{
+			ID: "rel-parent", Name: "指向父项", ReverseName: "反向",
+			SourceTypeID: "story", TargetTypeID: "task", TargetFieldID: "cat", TargetOptionID: "root",
+		}}
+		issues := collectDefIssues(def)
+		if len(issues) != 1 || !errs.HasCode(issues[0].err, "field_option_has_children") ||
+			issues[0].loc.Section != "relations" || issues[0].loc.ID != "rel-parent" {
+			t.Fatalf("got issues %+v, want field_option_has_children at relations/rel-parent", issues)
+		}
+		def.Relations[0].TargetOptionID = "leaf_off"
+		if issues := collectDefIssues(def); len(issues) != 0 {
+			t.Fatalf("relation referencing disabled leaf should stay publishable, got %+v", issues)
+		}
+	})
+
+	// 6. Task template & automation template section issues.
 	t.Run("task template and automation template", func(t *testing.T) {
 		def := baseDefinition()
 		if err := NormalizeProjectDefinition(&def); err != nil {

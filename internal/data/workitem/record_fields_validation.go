@@ -268,13 +268,7 @@ func validateRecordFieldValue(field configmodel.Field, value json.RawMessage) er
 }
 
 func validateRecordFieldValueChange(field configmodel.Field, previous, next json.RawMessage) error {
-	if err := validateRecordFieldValue(field, next); err != nil {
-		return err
-	}
-	if recordValueCleared(next) {
-		return nil
-	}
-	return workitemmodel.ValidateFieldValueOptionAvailability(field, previous, next)
+	return workitemmodel.ValidateRecordFieldValueChange(field, previous, next)
 }
 
 func memberFieldValues(field configmodel.Field, value json.RawMessage) []string {

@@ -231,7 +231,7 @@ func (s *Service) automationRecurringDeadlineStopped(ctx context.Context, tx *sq
 	if err := s.collaborators.Worker.ValidateRecurrenceConditions(ctx, tx, rule.TenantID, rule.ProjectID, source.TypeID, stopWhen); err != nil {
 		return false, err
 	}
-	return matchAutomationConditions(ctx, tx, rule, source.ID, stopWhen, automationmodel.ConditionMatchAll)
+	return s.matchAutomationConditions(ctx, tx, rule, source.ID, stopWhen, automationmodel.ConditionMatchAll)
 }
 
 type automationRecurringDeadlinePreviewResult struct {

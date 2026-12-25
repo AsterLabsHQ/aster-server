@@ -410,4 +410,46 @@ func TestRecordImportCascadingOptionResolution(t *testing.T) {
 	if id, err := resolveImportOption(options, "sw_dup"); err != nil || id != "sw_dup" {
 		t.Fatalf("option ID = (%q, %v)", id, err)
 	}
+
+	// Label containing " / " resolves when unique, and triggers ambiguity when it collides with a cascading path.
+	slashOptions := []importexportbiz.Option{
+		{ID: "flat_unique", Label: "UI / UX"},
+		{ID: "flat_clash", Label: "A / B"},
+		{ID: "p_a", Label: "A"},
+		{ID: "c_b", Label: "B", ParentID: "p_a"},
+		{ID: "p_dup1", Label: "同组"},
+		{ID: "p_dup2", Label: "同组"},
+		{ID: "c_dup1", Label: "子项", ParentID: "p_dup1"},
+		{ID: "c_dup2", Label: "子项", ParentID: "p_dup2"},
+	}
+	if id, err := resolveImportOption(slashOptions, "UI / UX"); err != nil || id != "flat_unique" {
+		t.Fatalf("unique slash label = (%q, %v), want flat_unique", id, err)
+	}
+	if _, err := resolveImportOption(slashOptions, "A / B"); !errs.HasCode(err, "ambiguous_field_option") {
+		t.Fatalf("colliding slash label vs path = %v, want ambiguous_field_option", err)
+	}
+	if _, err := resolveImportOption(slashOptions, "同组 / 子项"); !errs.HasCode(err, "ambiguous_field_option") {
+		t.Fatalf("duplicate cascading path = %v, want ambiguous_field_option", err)
+	}
+
+	// Spreadsheet template dropdown offers selectable leaf options only, using unambiguous paths or IDs.
+	dropdownOptions := []importexportbiz.Option{
+		{ID: "r_ok", Label: "硬件"},
+		{ID: "leaf_ok", Label: "芯片", ParentID: "r_ok"},
+		{ID: "leaf_off", Label: "已停用", ParentID: "r_ok", Disabled: true},
+		{ID: "r_off", Label: "停用分支", Disabled: true},
+		{ID: "desc_off", Label: "停用后代", ParentID: "r_off"},
+		{ID: "flat_clash", Label: "硬件 / 冲突"},
+		{ID: "leaf_clash", Label: "冲突", ParentID: "r_ok"},
+	}
+	gotDropdown := templateOptionDropdownValues(dropdownOptions)
+	wantDropdown := []string{"硬件 / 芯片", "flat_clash", "leaf_clash"}
+	if len(gotDropdown) != len(wantDropdown) {
+		t.Fatalf("template dropdown = %v, want %v", gotDropdown, wantDropdown)
+	}
+	for i := range wantDropdown {
+		if gotDropdown[i] != wantDropdown[i] {
+			t.Fatalf("template dropdown[%d] = %q, want %q (all=%v)", i, gotDropdown[i], wantDropdown[i], gotDropdown)
+		}
+	}
 }

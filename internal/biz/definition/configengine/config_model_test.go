@@ -178,7 +178,10 @@ func TestNumberFormatValidation(t *testing.T) {
 	// Allowed on formula with resultKind=number and on compound child of kind=number.
 	formulaNum, err := normalize(Field{
 		ID: "total", Name: "合计", Kind: "formula",
-		Formula:      &FieldFormula{Expression: "1 + 2", ResultKind: "number"},
+		Formula: &FormulaDefinition{
+			ResultKind: "number",
+			Expression: FormulaExpression{Op: "literal", Kind: "number", Value: json.RawMessage("1")},
+		},
 		NumberFormat: &NumberFormat{Grouping: true},
 	})
 	if err != nil || formulaNum.NumberFormat == nil || !formulaNum.NumberFormat.Grouping {
@@ -206,7 +209,7 @@ func TestNumberFormatValidation(t *testing.T) {
 		{"unit control char", Field{ID: "n", Name: "N", Kind: "number", NumberFormat: &NumberFormat{Unit: "a\nb"}}},
 		{"on text field", Field{ID: "t", Name: "T", Kind: "text", NumberFormat: &NumberFormat{Grouping: true}}},
 		{"on percentage field", Field{ID: "p", Name: "P", Kind: "percentage", NumberFormat: &NumberFormat{Grouping: true}}},
-		{"on text formula", Field{ID: "f", Name: "F", Kind: "formula", Formula: &FieldFormula{Expression: `"x"`, ResultKind: "text"}, NumberFormat: &NumberFormat{Grouping: true}}},
+		{"on text formula", Field{ID: "f", Name: "F", Kind: "formula", Formula: &FormulaDefinition{ResultKind: "text", Expression: FormulaExpression{Op: "literal", Kind: "text", Value: json.RawMessage(`"x"`)}}, NumberFormat: &NumberFormat{Grouping: true}}},
 		{"on non-number compound child", Field{ID: "c", Name: "C", Kind: CompoundFieldKind, Children: []CompoundFieldChild{{ID: "s", Name: "S", Kind: "text", NumberFormat: &NumberFormat{Grouping: true}}}}},
 	}
 	for _, tc := range invalidCases {

@@ -66,6 +66,10 @@ func TestOptionDisabledAndParentValidationInFieldValues(t *testing.T) {
 	if err := ValidateRecordFieldValueChange(multi, json.RawMessage(`["off_leaf","ok_a"]`), json.RawMessage(`["ok_a"]`)); err != nil {
 		t.Fatalf("removing disabled multi option rejected: %v", err)
 	}
+	// Duplicate option IDs in multi_select are rejected even when already held.
+	if err := ValidateRecordFieldValueChange(multi, json.RawMessage(`["off_leaf"]`), json.RawMessage(`["off_leaf","off_leaf"]`)); !errs.HasCode(err, "invalid_field_value") {
+		t.Fatalf("duplicate multi_select option error = %v, want invalid_field_value", err)
+	}
 	// Newly adding disabled option or parent fails.
 	requireOptionErr(t, ValidateRecordFieldValueChange(multi, json.RawMessage(`["ok_a"]`), json.RawMessage(`["ok_a","off_leaf"]`)), "field_option_disabled", "多选分类")
 	requireOptionErr(t, ValidateRecordFieldValueChange(multi, json.RawMessage(`["ok_a"]`), json.RawMessage(`["ok_a","root"]`)), "field_option_has_children", "多选分类")
@@ -84,6 +88,11 @@ func TestOptionDisabledAndParentValidationInFieldValues(t *testing.T) {
 	keptRows := json.RawMessage(`[{"kind":"off_leaf","labels":["off_desc","ok_b"],"note":"v2"},{"kind":"ok_a"}]`)
 	if err := ValidateRecordFieldValueChange(compound, prevRows, keptRows); err != nil {
 		t.Fatalf("kept compound disabled options rejected: %v", err)
+	}
+	// Reordering compound rows while keeping the same disabled options stays valid.
+	reorderedRows := json.RawMessage(`[{"kind":"ok_a"},{"kind":"off_leaf","labels":["off_desc","ok_b"],"note":"v3"}]`)
+	if err := ValidateRecordFieldValueChange(compound, keptRows, reorderedRows); err != nil {
+		t.Fatalf("reordered compound rows rejected: %v", err)
 	}
 	// Removing disabled options from compound rows succeeds.
 	removedRows := json.RawMessage(`[{"kind":"ok_a","labels":["ok_a"],"note":"v2"}]`)

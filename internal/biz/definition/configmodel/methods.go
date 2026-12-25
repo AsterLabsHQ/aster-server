@@ -143,13 +143,21 @@ func ExpandOptionIDsFromParents(options []string, parents map[string]string, sel
 		return selected, false
 	}
 	seen := make(map[string]bool, len(selected))
+	initial := make(map[string]bool, len(selected))
+	for _, id := range selected {
+		initial[id] = true
+	}
 	expanded := make([]string, 0, len(selected))
+	added := false
 	var appendSubtree func(id string, depth int)
 	appendSubtree = func(id string, depth int) {
 		if seen[id] || depth > MaxOptionDepth+1 {
 			return
 		}
 		seen[id] = true
+		if !initial[id] {
+			added = true
+		}
 		expanded = append(expanded, id)
 		for _, childID := range children[id] {
 			appendSubtree(childID, depth+1)
@@ -158,7 +166,7 @@ func ExpandOptionIDsFromParents(options []string, parents map[string]string, sel
 	for _, id := range selected {
 		appendSubtree(id, 1)
 	}
-	return expanded, len(expanded) > len(selected)
+	return expanded, added
 }
 
 // AsField projects a compound child definition onto a standalone Field value.

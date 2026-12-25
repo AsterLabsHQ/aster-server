@@ -110,7 +110,11 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 			break
 		}
 	}
-	conditions, err := json.Marshal(rule.Conditions)
+	expandedConditions, err := s.expandAutomationConditionOptions(ctx, tx, rule, rule.Conditions)
+	if err != nil {
+		return automationbiz.AutomationCollectionPreview{}, err
+	}
+	conditions, err := json.Marshal(expandedConditions)
 	if err != nil {
 		return automationbiz.AutomationCollectionPreview{}, err
 	}

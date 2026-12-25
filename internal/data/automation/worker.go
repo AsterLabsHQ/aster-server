@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -525,7 +524,7 @@ func (s *Service) evaluateAutomationRule(ctx context.Context, tx *sql.Tx, rule a
 		rule.Trigger, rule.EffectiveConditionMatch(), rule.Conditions, actions); err != nil {
 		return "", err
 	}
-	matched, err := matchAutomationConditions(ctx, tx, rule, source.ID, rule.Conditions, rule.EffectiveConditionMatch())
+	matched, err := s.matchAutomationConditions(ctx, tx, rule, source.ID, rule.Conditions, rule.EffectiveConditionMatch())
 	if err == nil && !matched {
 		return "conditions_not_met", nil
 	}
@@ -633,145 +632,23 @@ const automationConditionsPredicateSQL = `(CASE WHEN jsonb_typeof(automation_con
 		WHERE NOT COALESCE(` + automationConditionSingleMatchSQL + `, false))
 	END)`
 
-func expandAutomationConditionOptions(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string,
+func (s *Service) expandAutomationConditionOptions(ctx context.Context, tx *sql.Tx, rule automationRuleRevision,
 	predicates []AutomationCondition,
 ) ([]AutomationCondition, error) {
-	if len(predicates) == 0 || typeID == "" {
+	if len(predicates) == 0 || rule.Trigger.TypeID == "" || s.collaborators.Worker.ExpandConditionOptions == nil {
 		return predicates, nil
 	}
-	var fieldIDs []string
-	for _, cond := range predicates {
-		if cond.Property != "" || cond.FieldID == "" {
-			continue
-		}
-		switch cond.EffectiveOperator() {
-		case automationmodel.ConditionOperatorEquals, automationmodel.ConditionOperatorNotEquals,
-			automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
-			if !slices.Contains(fieldIDs, cond.FieldID) {
-				fieldIDs = append(fieldIDs, cond.FieldID)
-			}
-		}
-	}
-	if len(fieldIDs) == 0 {
-		return predicates, nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT f.id, f.kind, o.id, COALESCE(o.parent_id, '')
-		FROM field_defs f
-		JOIN field_options o
-		  ON (o.tenant_id, o.project_id, o.type_id, o.field_id) = (f.tenant_id, f.project_id, f.type_id, f.id)
-		WHERE (f.tenant_id, f.project_id, f.type_id) = ($1, $2, $3)
-		  AND f.id = ANY($4::text[])
-		  AND f.kind IN ('select', 'multi_select')
-		ORDER BY f.id, o.position, o.id`, tenantID, projectID, typeID, fieldIDs)
-	if err != nil {
-		return nil, err
-	}
-	type optionRow struct {
-		fieldID, fieldKind, optionID, parentID string
-	}
-	loaded, err := platformdb.ScanRows(rows, func(row scanner) (optionRow, error) {
-		var item optionRow
-		err := row.Scan(&item.fieldID, &item.fieldKind, &item.optionID, &item.parentID)
-		return item, err
-	})
-	if err != nil {
-		return nil, err
-	}
-	type fieldOptionsTree struct {
-		kind     string
-		children map[string][]string
-	}
-	trees := make(map[string]*fieldOptionsTree)
-	hasAnyParent := false
-	for _, row := range loaded {
-		tree := trees[row.fieldID]
-		if tree == nil {
-			tree = &fieldOptionsTree{kind: row.fieldKind, children: make(map[string][]string)}
-			trees[row.fieldID] = tree
-		}
-		if row.parentID != "" {
-			hasAnyParent = true
-			tree.children[row.parentID] = append(tree.children[row.parentID], row.optionID)
-		}
-	}
-	if !hasAnyParent {
-		return predicates, nil
-	}
-	expand := func(children map[string][]string, selected []string) ([]string, bool) {
-		seen := make(map[string]bool, len(selected))
-		out := make([]string, 0, len(selected))
-		var walk func(id string, depth int)
-		walk = func(id string, depth int) {
-			if seen[id] || depth > 6 {
-				return
-			}
-			seen[id] = true
-			out = append(out, id)
-			for _, childID := range children[id] {
-				walk(childID, depth+1)
-			}
-		}
-		for _, id := range selected {
-			walk(id, 1)
-		}
-		return out, len(out) > len(selected)
-	}
-	cloned := slices.Clone(predicates)
-	for i := range cloned {
-		cond := &cloned[i]
-		if cond.Property != "" {
-			continue
-		}
-		tree := trees[cond.FieldID]
-		if tree == nil || len(tree.children) == 0 {
-			continue
-		}
-		op := cond.EffectiveOperator()
-		operand := cond.EffectiveOperand()
-		switch op {
-		case automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
-			var ids []string
-			if json.Unmarshal(operand, &ids) == nil {
-				if expanded, added := expand(tree.children, ids); added {
-					raw, err := json.Marshal(expanded)
-					if err != nil {
-						return nil, err
-					}
-					cond.Value, cond.Equals = raw, nil
-				}
-			}
-		case automationmodel.ConditionOperatorEquals, automationmodel.ConditionOperatorNotEquals:
-			if tree.kind != "select" {
-				continue
-			}
-			var id string
-			if json.Unmarshal(operand, &id) == nil {
-				if expanded, added := expand(tree.children, []string{id}); added {
-					raw, err := json.Marshal(expanded)
-					if err != nil {
-						return nil, err
-					}
-					cond.Value, cond.Equals = raw, nil
-					if op == automationmodel.ConditionOperatorEquals {
-						cond.Operator = automationmodel.ConditionOperatorAnyOf
-					} else {
-						cond.Operator = automationmodel.ConditionOperatorNotEquals
-					}
-				}
-			}
-		}
-	}
-	return cloned, nil
+	return s.collaborators.Worker.ExpandConditionOptions(ctx, tx, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID, predicates)
 }
 
-func matchAutomationConditions(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, recordID string, predicates []AutomationCondition, matchMode string) (bool, error) {
+func (s *Service) matchAutomationConditions(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, recordID string, predicates []AutomationCondition, matchMode string) (bool, error) {
 	if len(predicates) == 0 {
 		return true, nil
 	}
 	if matchMode == "" {
 		matchMode = automationmodel.ConditionMatchAll
 	}
-	expanded, err := expandAutomationConditionOptions(ctx, tx, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID, predicates)
+	expanded, err := s.expandAutomationConditionOptions(ctx, tx, rule, predicates)
 	if err != nil {
 		return false, err
 	}

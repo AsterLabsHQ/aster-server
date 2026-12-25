@@ -237,17 +237,10 @@ func buildOpSourceBatch(sources []panoramaQuerySource, operations ViewOperations
 			colFields[colID] = field.ID
 			if field.Kind == "select" && len(field.Options) > 0 {
 				optMap := make(map[string]string, len(field.Options))
-				var parents map[string]string
 				for _, opt := range field.Options {
 					optMap[opt.ID] = opt.Label
-					if opt.ParentID != "" {
-						if parents == nil {
-							parents = make(map[string]string)
-						}
-						parents[opt.ID] = opt.ParentID
-					}
 				}
-				colOpts[colID] = FilterOptionLabelsWithParents(optMap, parents, operations.Bindings, source.source.ProjectID, source.source.TypeID, colID)
+				colOpts[colID] = FilterOptionLabelsWithParents(optMap, optionParentMap(field.Options), operations.Bindings, source.source.ProjectID, source.source.TypeID, colID)
 			}
 		}
 		colFieldsJSON, err := json.Marshal(colFields)

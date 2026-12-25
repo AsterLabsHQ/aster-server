@@ -249,15 +249,17 @@ func projectTypeFieldMap(definition projectDefinition, kind projectWorkItemTypeD
 	result := make(map[string]fieldDef, len(kind.FieldBindings))
 	for _, binding := range kind.FieldBindings {
 		def := byID[binding.FieldID]
+		optionPaths := configmodel.OptionPaths(def.Options)
 		result[binding.FieldID] = fieldDef{
-			ID:           def.ID,
-			Name:         def.Name,
-			Kind:         def.Kind,
-			Formula:      def.Formula,
-			Options:      def.Options,
-			OptionPaths:  configmodel.OptionPaths(def.Options),
-			ReadRoleIDs:  binding.ReadRoleIDs,
-			ReadGroupIDs: binding.ReadGroupIDs,
+			ID:                    def.ID,
+			Name:                  def.Name,
+			Kind:                  def.Kind,
+			Formula:               def.Formula,
+			Options:               def.Options,
+			OptionPaths:           optionPaths,
+			ImportableOptionPaths: importableOptionPaths(def.Options, optionPaths),
+			ReadRoleIDs:           binding.ReadRoleIDs,
+			ReadGroupIDs:          binding.ReadGroupIDs,
 		}
 	}
 	return result
@@ -1057,6 +1059,32 @@ func recordExportCell(row recordQueryRow, meta recordExportMetadata, field field
 	}
 }
 
+// importableOptionPaths keeps only cascading paths that resolve uniquely back to
+// their option ID on import, avoiding collisions with labels containing " / " or duplicate paths.
+func importableOptionPaths(options []configmodel.Option, paths map[string]string) map[string]string {
+	if len(paths) == 0 {
+		return nil
+	}
+	idSet := make(map[string]bool, len(options))
+	tokenCounts := make(map[string]int, len(options))
+	for _, opt := range options {
+		idSet[opt.ID] = true
+		if opt.Label != "" {
+			tokenCounts[opt.Label]++
+		}
+		if path := paths[opt.ID]; path != "" && path != opt.Label {
+			tokenCounts[path]++
+		}
+	}
+	out := make(map[string]string, len(paths))
+	for id, path := range paths {
+		if tokenCounts[path] == 1 && (!idSet[path] || path == id) {
+			out[id] = path
+		}
+	}
+	return out
+}
+
 func formatImportableExportCell(row recordQueryRow, meta recordExportMetadata, field fieldDef, hasField bool, column string, forCSV bool) string {
 	safe := func(text string) string {
 		if forCSV {
@@ -1093,7 +1121,7 @@ func formatImportableExportCell(row recordQueryRow, meta recordExportMetadata, f
 				var items []string
 				if json.Unmarshal(raw, &items) == nil {
 					for i, id := range items {
-						if path := field.OptionPaths[id]; path != "" {
+						if path := field.ImportableOptionPaths[id]; path != "" && !strings.ContainsRune(path, '|') {
 							items[i] = path
 						}
 					}
@@ -1120,7 +1148,7 @@ func formatImportableExportCell(row recordQueryRow, meta recordExportMetadata, f
 			case "select":
 				var text string
 				if json.Unmarshal(raw, &text) == nil {
-					if path := field.OptionPaths[text]; path != "" {
+					if path := field.ImportableOptionPaths[text]; path != "" {
 						return safe(path)
 					}
 					return safe(text)

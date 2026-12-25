@@ -211,9 +211,9 @@ func scanAutomationCollectionRecord(row scanner) (automationCollectionScannedRec
 
 // Limit the raw page before evaluating public conditions or audience rules.
 // Positions for filtered rows advance the private cursor and never leave it.
-func automationCollectionRecords(ctx context.Context, tx *sql.Tx, rule automationRuleRevision,
+func (s *Service) automationCollectionRecords(ctx context.Context, tx *sql.Tx, rule automationRuleRevision,
 	after, cutoff int64, limit int, occurrenceDate time.Time) ([]automationCollectionScannedRecord, error) {
-	expandedConditions, err := expandAutomationConditionOptions(ctx, tx, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID, rule.Conditions)
+	expandedConditions, err := s.expandAutomationConditionOptions(ctx, tx, rule, rule.Conditions)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +247,7 @@ func automationCollectionRecords(ctx context.Context, tx *sql.Tx, rule automatio
 
 func (s *Service) processAutomationCollectionPage(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
 	candidate automationCollectionCandidate, batch automationCollectionBatchState) (bool, error) {
-	rows, err := automationCollectionRecords(ctx, tx, rule, batch.cursor, batch.enrollmentCutoff, automationCollectionChunkSize, candidate.occurrenceDate)
+	rows, err := s.automationCollectionRecords(ctx, tx, rule, batch.cursor, batch.enrollmentCutoff, automationCollectionChunkSize, candidate.occurrenceDate)
 	if err != nil {
 		return false, err
 	}

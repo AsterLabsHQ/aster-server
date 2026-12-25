@@ -235,7 +235,7 @@ func (draft recordPlanDraftAccess) readDraftDeliverables(ctx context.Context, ro
 			return nil, incompleteRecordPlanScheduleScope()
 		}
 		if validateDesired {
-			if err := workitemmodel.ValidateRecordFieldValue(field, desired); err != nil {
+			if err := workitemmodel.ValidateRecordFieldValueChange(field, anchor.record.Values[id], desired); err != nil {
 				return nil, err
 			}
 		}

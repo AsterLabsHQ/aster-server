@@ -20,14 +20,15 @@ import (
 )
 
 type fieldDef struct {
-	ID           string               `json:"id"`
-	Name         string               `json:"name,omitempty"`
-	Kind         string               `json:"kind"`
-	Formula      *formulaDefinition   `json:"formula,omitempty"`
-	Options      []configmodel.Option `json:"options,omitempty"`
-	OptionPaths  map[string]string    `json:"-"`
-	ReadRoleIDs  []string             `json:"readRoleIds,omitempty"`
-	ReadGroupIDs []string             `json:"readGroupIds,omitempty"`
+	ID                    string               `json:"id"`
+	Name                  string               `json:"name,omitempty"`
+	Kind                  string               `json:"kind"`
+	Formula               *formulaDefinition   `json:"formula,omitempty"`
+	Options               []configmodel.Option `json:"options,omitempty"`
+	OptionPaths           map[string]string    `json:"-"`
+	ImportableOptionPaths map[string]string    `json:"-"`
+	ReadRoleIDs           []string             `json:"readRoleIds,omitempty"`
+	ReadGroupIDs          []string             `json:"readGroupIds,omitempty"`
 }
 
 type (

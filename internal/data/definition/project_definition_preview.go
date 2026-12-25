@@ -13,6 +13,7 @@ import (
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
@@ -295,15 +296,7 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 	next, err = configengine.NormalizeConfigWithCatalog(next, &draft.Configuration)
 	if err != nil {
 		if len(next.TaskTemplates) > 0 {
-			var taskErr error
-			reported := false
-			configengine.CollectProjectTaskTemplateIssues(next.TaskTemplates, next.Types, next.Relations, &draft.Configuration,
-				func(issueErr error, location TemplatePublicationLocation) {
-					reported = true
-					if checked := checkProjectDefinitionPreview(preview, issueErr, location); checked != nil && taskErr == nil {
-						taskErr = checked
-					}
-				})
+			reported, taskErr := collectProjectTaskTemplatePreviewIssues(next, &draft.Configuration, preview)
 			if taskErr != nil {
 				return plan, taskErr
 			}
@@ -366,25 +359,30 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 	if err := checkProjectAutomationTemplatesPreview(next, target, preview); err != nil {
 		return err
 	}
-	if err := scope.checkPublishedAutomationRules(ctx, next, preview); err != nil {
+	if err := scope.checkPublishedAutomationRules(ctx, previous, next, preview); err != nil {
 		return err
 	}
 	return checkProjectDefinitionPreview(preview, roleDefaults.CheckAdoption(ctx, scope.tx, scope.tenant, scope.project, plan.roleDefaultLimits), TemplatePublicationLocation{})
+}
+
+func collectProjectTaskTemplatePreviewIssues(next definitionbiz.ProjectConfig, target *definitionbiz.ProjectDefinition,
+	preview *definitionbiz.ProjectDefinitionPublishPreview,
+) (reported bool, unexpected error) {
+	configengine.CollectProjectTaskTemplateIssues(next.TaskTemplates, next.Types, next.Relations, target,
+		func(issueErr error, location TemplatePublicationLocation) {
+			reported = true
+			if checked := checkProjectDefinitionPreview(preview, issueErr, location); checked != nil && unexpected == nil {
+				unexpected = checked
+			}
+		})
+	return reported, unexpected
 }
 
 func checkProjectTaskTemplatesPreview(next definitionbiz.ProjectConfig, target *definitionbiz.ProjectDefinition,
 	preview *definitionbiz.ProjectDefinitionPublishPreview,
 ) error {
 	if err := configengine.ValidateTaskTemplateCreateForms(*target, next.TaskTemplates); err != nil {
-		var unexpected error
-		reported := false
-		configengine.CollectProjectTaskTemplateIssues(next.TaskTemplates, next.Types, next.Relations, target,
-			func(issueErr error, location TemplatePublicationLocation) {
-				reported = true
-				if checked := checkProjectDefinitionPreview(preview, issueErr, location); checked != nil && unexpected == nil {
-					unexpected = checked
-				}
-			})
+		reported, unexpected := collectProjectTaskTemplatePreviewIssues(next, target, preview)
 		if unexpected != nil {
 			return unexpected
 		}
@@ -393,6 +391,61 @@ func checkProjectTaskTemplatesPreview(next definitionbiz.ProjectConfig, target *
 		}
 	}
 	return nil
+}
+
+func fieldUnavailableOptions(field Field) map[string]bool {
+	switch field.Kind {
+	case "select", "multi_select":
+		disabled := configmodel.OptionEffectivelyDisabled(field.Options)
+		parents := configmodel.OptionHasChildren(field.Options)
+		if len(disabled) == 0 && len(parents) == 0 {
+			return nil
+		}
+		unavailable := make(map[string]bool, len(disabled)+len(parents))
+		for id := range disabled {
+			unavailable[id] = true
+		}
+		for id := range parents {
+			unavailable[id] = true
+		}
+		return unavailable
+	case workitemmodel.CompoundFieldKind:
+		var unavailable map[string]bool
+		for _, child := range field.Children {
+			if child.Kind != "select" && child.Kind != "multi_select" {
+				continue
+			}
+			for id := range fieldUnavailableOptions(child.AsField()) {
+				if unavailable == nil {
+					unavailable = make(map[string]bool)
+				}
+				unavailable[child.ID+"\x00"+id] = true
+			}
+		}
+		return unavailable
+	default:
+		return nil
+	}
+}
+
+func hasNewlyUnavailableOptions(previous, next definitionbiz.ProjectConfig) bool {
+	prevTypes := indexBy(previous.Types, func(kind Type) string { return kind.ID })
+	for _, nextKind := range next.Types {
+		prevFields := indexBy(prevTypes[nextKind.ID].Fields, func(field Field) string { return field.ID })
+		for _, nextField := range nextKind.Fields {
+			nextUnavailable := fieldUnavailableOptions(nextField)
+			if len(nextUnavailable) == 0 {
+				continue
+			}
+			prevUnavailable := fieldUnavailableOptions(prevFields[nextField.ID])
+			for key := range nextUnavailable {
+				if !prevUnavailable[key] {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func checkProjectAutomationTemplatesPreview(next definitionbiz.ProjectConfig, target *definitionbiz.ProjectDefinition,
@@ -418,18 +471,18 @@ func checkProjectAutomationTemplatesPreview(next definitionbiz.ProjectConfig, ta
 
 // checkPublishedAutomationRules refuses disabling an option or making it a parent
 // when an active project automation rule's action would still write that option.
-func (scope configScope) checkPublishedAutomationRules(ctx context.Context, next definitionbiz.ProjectConfig,
+func (scope configScope) checkPublishedAutomationRules(ctx context.Context, previous, next definitionbiz.ProjectConfig,
 	preview *definitionbiz.ProjectDefinitionPublishPreview,
 ) error {
+	if !hasNewlyUnavailableOptions(previous, next) {
+		return nil
+	}
 	rows, err := scope.tx.QueryContext(ctx, `SELECT h.id, r.name, r.trigger, r.action, r.actions
 		FROM automation_rules h
 		JOIN automation_rule_revisions r
 		  ON (r.tenant_id, r.project_id, r.rule_id, r.revision) = (h.tenant_id, h.project_id, h.id, h.current_revision)
 		WHERE h.tenant_id = $1 AND h.project_id = $2 AND h.deleted_at IS NULL
 		ORDER BY h.id`, scope.args()...)
-	if err != nil {
-		return err
-	}
 	rules, err := querySpaceRows(rows, err, func(row scanner) (automationmodel.AutomationRule, error) {
 		var rule automationmodel.AutomationRule
 		var trigger, action, actions []byte

@@ -411,4 +411,24 @@ func TestProjectImportPreservesFieldOptionsNumberFormatAndCompletionTips(t *test
 	if string(beforeJSON) != string(afterJSON) {
 		t.Fatal("mutating rewritten import definition leaked into source definition")
 	}
+
+	// Verify DiffProjectDefinitions detects changes to disabled, parentId, numberFormat, and completionTips.
+	checkDiff := func(name, wantKind, wantID string, mutate func(*ProjectDefinition)) {
+		t.Helper()
+		var modified ProjectDefinition
+		if err := json.Unmarshal(beforeJSON, &modified); err != nil {
+			t.Fatal(err)
+		}
+		mutate(&modified)
+		changes, _, _ := DiffProjectDefinitions(source, modified)
+		if !slices.ContainsFunc(changes, func(c ProjectDefinitionPublishChange) bool {
+			return c.Kind == wantKind && c.ID == wantID && c.Action == "updated"
+		}) {
+			t.Fatalf("%s change not reported by DiffProjectDefinitions: %+v", name, changes)
+		}
+	}
+	checkDiff("option disabled", "field", "cat", func(d *ProjectDefinition) { d.Fields[0].Options[2].Disabled = false })
+	checkDiff("option parentId", "field", "cat", func(d *ProjectDefinition) { d.Fields[0].Options[1].ParentID = "" })
+	checkDiff("numberFormat", "field", "budget", func(d *ProjectDefinition) { d.Fields[1].NumberFormat.Unit = "元" })
+	checkDiff("completionTips", "workflow", "wf-node", func(d *ProjectDefinition) { d.Workflows[0].NodeFlow.Nodes[0].CompletionTips = "更新提示" })
 }

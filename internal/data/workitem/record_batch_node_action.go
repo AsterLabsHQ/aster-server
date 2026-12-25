@@ -19,6 +19,7 @@ import (
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
@@ -639,9 +640,27 @@ func (access recordAccess) validateRecordNodeSubmissionValues(ctx context.Contex
 	if err := access.checkPinnedFieldWrites(ctx, record, form, values); err != nil {
 		return err
 	}
+	var currentFields map[string]configmodel.Field
+	if kind, err := scanType(access.tx.QueryRowContext(ctx, projectTypesQuery+` AND t.id = $3`,
+		access.actor.TenantID(), access.projectID, record.TypeID)); err == nil {
+		currentFields = indexBy(kind.Fields, func(field configmodel.Field) string { return field.ID })
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	for _, id := range ids {
-		if err := validateRecordFieldValue(fields[id], values[id]); err != nil {
-			return err
+		field := fields[id]
+		current, bound := currentFields[id]
+		var previous json.RawMessage
+		if bound && current.Kind == field.Kind {
+			previous = projectPinnedCompoundValue(field, current, record.Values[id])
+		}
+		if err := validateRecordFieldValueChange(field, previous, values[id]); err != nil {
+			return atFields(err, id)
+		}
+		if bound && current.Kind == field.Kind {
+			if err := workitemmodel.ValidateFieldValueOptionAvailability(current, record.Values[id], values[id]); err != nil {
+				return atFields(err, id)
+			}
 		}
 	}
 	return nil
