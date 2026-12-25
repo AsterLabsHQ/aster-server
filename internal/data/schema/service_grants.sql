@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"5550eb85e0ae76aa9a725031965e9cf783e9a2da98f4d42982af03e313eafcb6","aster_insights_runtime":"26e02a6084a1c8a3e7641f6b81270b4158e893970d7581364f268dd03f80d2e4","aster_planning_runtime":"a93561c1c79171c2a5c991e37a57a5ac3c00391fb65d1e0d02fd012b64a709c4","aster_project_runtime":"bb4e0b9103af412f2536dcb177e19bbf47dccf9479c48f118fe3576d490f6709","aster_workitem_runtime":"c9cf0d38d80d84e7a04d6e4317cdb4f5fd8db4c79615ca2562e3714887bb0560"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"21cbd942897f7d7737ffabc44db825bfa5b556d1155577bcfdeefd0c8ffcaca8","aster_insights_runtime":"26e02a6084a1c8a3e7641f6b81270b4158e893970d7581364f268dd03f80d2e4","aster_planning_runtime":"a93561c1c79171c2a5c991e37a57a5ac3c00391fb65d1e0d02fd012b64a709c4","aster_project_runtime":"bb4e0b9103af412f2536dcb177e19bbf47dccf9479c48f118fe3576d490f6709","aster_workitem_runtime":"c9cf0d38d80d84e7a04d6e4317cdb4f5fd8db4c79615ca2562e3714887bb0560"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -115,6 +115,8 @@ FROM (VALUES
     ('aster_identity_runtime', 'tenant_department_ancestors', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'tenant_department_members', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'tenant_departments', 'identity', 'siud', '', NULL),
+    ('aster_identity_runtime', 'tenant_domains', 'identity', 'siudl', '', NULL),
+    ('aster_identity_runtime', 'tenant_emergency_accounts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'tenant_invitations', 'identity', 'siudl', '', NULL),
     ('aster_identity_runtime', 'tenant_member_audit_events', 'identity', 'si', '', NULL),
     ('aster_identity_runtime', 'tenant_member_reporting_lines', 'identity', 'siud', '', NULL),

@@ -2235,7 +2235,8 @@ paths:
       - Member Identity
       summary: Issue a personal or agent member access token
       description: An active human member issues their own personal token. An active tenant administrator issues read-only
-        tokens for active agent memberships.
+        tokens for active agent memberships. 400 token_expiry_required and 400 token_expiry_too_long follow from tokenMaxDays
+        in the sign-in policy.
       security:
       - memberSessionCookie: []
       requestBody:
@@ -2867,8 +2868,11 @@ paths:
       summary: Issue one 60-second ticket for an active organization membership
       security:
       - accountSessionCookie: []
-      description: 401 invalid_sign_in_ticket means that the handoff is expired, used or for an organization without
-        an active membership. Start the sign-in again.
+      description: '401 invalid_sign_in_ticket means that the handoff is expired, used or for an organization without
+        an active membership. Start the sign-in again. 403 sso_required means that the organization accepts only its
+        sign-in service. 403 emergency_code_required answers an emergency owner who signed in with a password in the
+        last 15 minutes: request a code with the purpose emergency and send challengeId and code. The session lasts one
+        hour and cannot be renewed, and all owners get a mail.'
       requestBody:
         required: true
         content:
@@ -2880,6 +2884,14 @@ paths:
               properties:
                 state:
                   type: string
+                challengeId:
+                  type: string
+                  description: 'Only for emergency access: from requestVerificationCode with the purpose emergency.'
+                  format: uuid
+                code:
+                  type: string
+                  description: Only for emergency access, together with challengeId.
+                  pattern: ^[0-9]{6}$
               additionalProperties: false
       parameters:
       - $ref: '#/components/parameters/AccountSessionCSRF'
@@ -3004,9 +3016,9 @@ paths:
       operationId: requestVerificationCode
       summary: Send a verification code
       description: 'A code has 6 digits and is valid for 10 minutes. The answer is the same whether or not an account
-        has this address. It sets a short-lived cookie, and only the same browser can use the code. add_contact needs
-        an account session and its CSRF token. register sends no code while registration is closed, unless an open invitation
-        exists for the address.
+        has this address. It sets a short-lived cookie, and only the same browser can use the code. add_contact and emergency
+        need an account session and its CSRF token. emergency works only with a verified address of the account. register
+        sends no code while registration is closed, unless an open invitation exists for the address.
 
         429 verification_code_rate_limited means that the last code is less than 60 seconds old or that the address received
         10 codes in a day. 409 identity_key_not_configured means that the deployment does not send codes.'
@@ -3031,6 +3043,7 @@ paths:
                   - reset_password
                   - add_contact
                   - register
+                  - emergency
                 kind:
                   type: string
                   enum:
@@ -3046,7 +3059,7 @@ paths:
         schema:
           type: string
           minLength: 1
-        description: Current CSRF token returned by GET /open/v1/account/session. Required for add_contact.
+        description: Current CSRF token returned by GET /open/v1/account/session. Required for add_contact and emergency.
       responses:
         '202':
           description: The code was sent if the address can receive one.
@@ -4425,7 +4438,8 @@ paths:
       - Member Identity
       summary: Stop offering a sign-in service
       description: Ends the sessions that it opened. Owners only, with a sign-in in the last 15 minutes. 409 sign_in_method_required
-        means that members would have no way to sign in.
+        means that members would have no way to sign in. 409 sso_connection_required means that it is the last tested
+        service while ssoRequired is true.
       security:
       - memberSessionCookie: []
       parameters:
@@ -4481,7 +4495,10 @@ paths:
       - Member Identity
       summary: Change how members sign in
       description: Owners only, with a sign-in in the last 15 minutes. 409 stale_sign_in_policy means that expectedRevision
-        is not current, and 409 sign_in_method_required that no service is active while passwords are off.
+        is not current, and 409 sign_in_method_required that no service is active while passwords are off. ssoRequired
+        needs a service that was tested with its present configuration (409 sso_connection_not_ready), an owner who entered
+        through a service (409 sso_owner_not_linked) and at least one emergency owner (409 emergency_owner_required).
+        An emergency owner has a personal account with a password and a verified e-mail address (400 invalid_emergency_owner).
       security:
       - memberSessionCookie: []
       requestBody:
@@ -4495,6 +4512,9 @@ paths:
               - joinMode
               - sessionHours
               - expectedRevision
+              - ssoRequired
+              - emergencyMemberIds
+              - tokenMaxDays
               properties:
                 passwordEnabled:
                   type: boolean
@@ -4510,6 +4530,20 @@ paths:
                 expectedRevision:
                   type: integer
                   minimum: 0
+                ssoRequired:
+                  type: boolean
+                emergencyMemberIds:
+                  type: array
+                  items:
+                    type: string
+                  maxItems: 100
+                  uniqueItems: true
+                tokenMaxDays:
+                  type:
+                  - integer
+                  - 'null'
+                  minimum: 1
+                  maximum: 365
               additionalProperties: false
       parameters:
       - $ref: '#/components/parameters/SessionCSRF'
@@ -4527,6 +4561,154 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
         '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/tenant/domains:
+    get:
+      operationId: listTenantDomains
+      tags:
+      - Member Identity
+      summary: List the domains of the organization
+      description: Owners only.
+      security:
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The domains.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TenantDomain'
+                    maxItems: 20
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createTenantDomain
+      tags:
+      - Member Identity
+      summary: Add a domain
+      description: Publish the returned TXT record, then verify the domain. Owners only, with a sign-in in the last 15
+        minutes. 409 domain_exists, 409 domain_taken when another organization verified it, and 409 domain_limit_reached
+        after 20 domains.
+      security:
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - domain
+              properties:
+                domain:
+                  type: string
+                  minLength: 3
+                  maxLength: 253
+              additionalProperties: false
+      parameters:
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '201':
+          description: The domain, not verified yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantDomain'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/tenant/domains/{domain}:verify:
+    post:
+      operationId: verifyTenantDomain
+      tags:
+      - Member Identity
+      summary: Verify a domain
+      description: Looks for the TXT record. In a verified domain, a managed member with the same e-mail address is linked
+        to their first sign-in through a service of the organization. Owners only, with a sign-in in the last 15 minutes.
+        409 domain_not_verified means that the record was not found, 429 domain_check_too_soon that the last check is
+        less than 10 seconds old, and 503 domain_lookup_failed that DNS did not answer.
+      security:
+      - memberSessionCookie: []
+      parameters:
+      - name: domain
+        in: path
+        schema:
+          type: string
+          minLength: 3
+          maxLength: 253
+        required: true
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '200':
+          description: The verified domain.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantDomain'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/tenant/domains/{domain}:
+    delete:
+      operationId: deleteTenantDomain
+      tags:
+      - Member Identity
+      summary: Remove a domain
+      description: Links of members stay. Owners only, with a sign-in in the last 15 minutes.
+      security:
+      - memberSessionCookie: []
+      parameters:
+      - name: domain
+        in: path
+        schema:
+          type: string
+          minLength: 3
+          maxLength: 253
+        required: true
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '204':
+          description: The domain was removed.
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
@@ -30216,10 +30398,13 @@ components:
       - joinMode
       - sessionHours
       - revision
+      - ssoRequired
+      - emergencyMemberIds
+      - tokenMaxDays
       properties:
         passwordEnabled:
           type: boolean
-          description: Whether members can sign in with a password. Owners always can.
+          description: Whether members can sign in with a password. Owners always can, unless ssoRequired is true.
         joinMode:
           type: string
           description: sso creates a member for a person who is new to the organization. invite_only refuses them.
@@ -30236,6 +30421,24 @@ components:
           type: integer
           description: 0 until the policy was saved for the first time.
           minimum: 0
+        ssoRequired:
+          type: boolean
+          description: Members can only enter through a sign-in service of the organization. Turning it on ends all other
+            sessions.
+        emergencyMemberIds:
+          type: array
+          items:
+            type: string
+          description: Owners with a personal account who can still enter with their password and an e-mail code.
+          maxItems: 100
+          uniqueItems: true
+        tokenMaxDays:
+          type:
+          - integer
+          - 'null'
+          description: Longest life of a personal access token in days, also for present tokens. null means no limit.
+          minimum: 1
+          maximum: 365
     ConnectionStart:
       type: object
       required:
@@ -30440,6 +30643,33 @@ components:
           format: int64
           minimum: 0
       additionalProperties: false
+    TenantDomain:
+      type: object
+      required:
+      - domain
+      - recordName
+      - recordValue
+      - verifiedAt
+      - lastCheckedAt
+      properties:
+        domain:
+          type: string
+        recordName:
+          type: string
+          description: Name of the DNS TXT record that proves the ownership.
+        recordValue:
+          type: string
+        verifiedAt:
+          type:
+          - string
+          - 'null'
+          description: null until the record was found.
+          format: date-time
+        lastCheckedAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
     SearchCategory:
       type: string
       enum:

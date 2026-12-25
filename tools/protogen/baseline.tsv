@@ -15,7 +15,7 @@ POST	/open/v1/account/organizations	createAccountOrganization	identity	true	fals
 PUT	/open/v1/account/password	changeAccountPassword	identity	true	false	64	[]	2c31bd0ca6c23530d30b1032e4f2087acb7c9a138e47867d146fe4adec2022ea
 POST	/open/v1/account/password-setup:inspect	inspectAccountPasswordSetup	identity	true	false	256	[]	3baada53a00c2b75548118e678226f4bf725e8a44d442a7f63634888cab2d8cd
 POST	/open/v1/account/password-setup:complete	completeAccountPasswordSetup	identity	true	false	256	[]	f0e050df628ac08dfc08294e202e8fab88a0a36cb9cb0460c1692b8e5f6df9cb
-POST	/open/v1/account/verification-codes	requestVerificationCode	identity	true	false	65	[]	ad60d77ef2b007ce3963edc986c19f6f1db5759bc7cbb6f3c83718aaab9ac59a
+POST	/open/v1/account/verification-codes	requestVerificationCode	identity	true	false	65	[]	0786350010223491cf7eb0515faae97e826e581cd5ed565df8f4a3ab26465d20
 POST	/open/v1/account/session:by-code	createAccountSessionByCode	identity	true	false	2048	[]	7d7d3b56224fb2be5c097809e6fd6d9b12beaf11ec6652dfa227d1ded3f898d4
 POST	/open/v1/account:register	registerAccount	identity	true	false	2048	[]	0e31f1da1338ac0f5d71fa20e7b03d52e83c8b6ac00c3f3ecff5f6edae507a6d
 POST	/open/v1/account/password:reset	resetAccountPassword	identity	true	false	2048	[]	2e417a525ebdcb4d868dd53a0f7c49aa45858fc52d38aaa0fb67af89c46c1612
@@ -28,7 +28,7 @@ POST	/open/v1/account/invitations/{invitationId}:accept	acceptAccountInvitation	
 POST	/open/v1/account/invitations/{invitationId}:decline	declineAccountInvitation	identity	true	false	64	[]	85cf1e9edbab64f7671bb2fa8c336a5107fe646f3e5fb435672ed67323ce8b33
 GET	/open/v1/platform/settings	getPlatformSettings	identity	true	false	64	[]	6cba5427d7da065846bf64a2d22e50dc877af14cd1d20a7765642d8b01571358
 PUT	/open/v1/platform/settings	updatePlatformSettings	identity	true	false	64	[]	cadfc1aa65bfa5d2a57b2656d00a0bce6f7d5f8c91f9340016042534ea5d3013
-POST	/open/v1/account/enter:issue	issueOrganizationSignInTicket	identity	true	false	64	[]	3b3d26f9f123994ef6aafd5ae4217ca01df34dbb7adf4d4210b05dc01a590c2a
+POST	/open/v1/account/enter:issue	issueOrganizationSignInTicket	identity	true	false	64	[]	1bf73fb22ad6ed5a1d3f0114a7065a68f11b14810bc51f38e85d8f4bd1d9558f
 GET	/open/v1/auth/enter	startOrganizationSignIn	identity	true	false	1	[]	4b0599884778e6cad9b35e72c1a6d5a17e602169ce014c6c9d64b6c88d321d47
 POST	/open/v1/auth/enter:complete	completeOrganizationSignIn	identity	true	false	32	[]	5f82c9fcf8f4e0e136db292875f7fb287b9d19ca8d43071762634c3f9bdd7270
 GET	/open/v1/auth/methods	getSignInMethods	identity	true	false	1	[]	d2d45dc5260779bf54d937cf645c1965275c62f5312ac4a2382a583e5dddc59a
@@ -53,9 +53,13 @@ PUT	/open/v1/tenant/identity-connections/{connectionId}	updateIdentityConnection
 DELETE	/open/v1/tenant/identity-connections/{connectionId}	deleteIdentityConnection	identity	true	false	2	[]	3e38e8341d5cdb49019ba11c10f136381cb81807749b45ecfdea1c2369d23656
 POST	/open/v1/tenant/identity-connections/{connectionId}:test	testIdentityConnection	identity	true	false	2	[]	22df92047b7862746401a375c963a84f9327b5ee74c568df508c9416012d904b
 POST	/open/v1/tenant/identity-connections/{connectionId}:activate	activateIdentityConnection	identity	true	false	2	[]	d769de53e8585fc4291d8ee3b200f92a591fd264ff285be037d4a8f1111001fe
-POST	/open/v1/tenant/identity-connections/{connectionId}:disable	disableIdentityConnection	identity	true	false	2	[]	9040e88942464280b8603f03825c7c07eb10dcc0b90a3a5f6f2eb06f8532320c
+POST	/open/v1/tenant/identity-connections/{connectionId}:disable	disableIdentityConnection	identity	true	false	2	[]	a4cfde7f0b6ee7647ff0454d17199e0d6665047a53a84c90f6dd1dd3932cdc62
 GET	/open/v1/tenant/sign-in-policy	getSignInPolicy	identity	true	false	2	[]	1fdc4c84fea54b3d076f149cd8c71b51b209dd7ed1c17e8484ce36033fe7e248
-PUT	/open/v1/tenant/sign-in-policy	updateSignInPolicy	identity	true	false	2	[]	08cb7509ea4d35d52791be342dbc82d9110511ff35a572bc91d68ac9618fa61a
+PUT	/open/v1/tenant/sign-in-policy	updateSignInPolicy	identity	true	false	2	[]	f8fd2c2793fe4d32120398114f2c79db9ffe6a00b2514c0635448dce8bf87ed5
+GET	/open/v1/tenant/domains	listTenantDomains	identity	true	false	2	[]	6cd538778b472dd1609da8b528adc617f35a88a22ea529fc9d6b495aadcc3a8e
+POST	/open/v1/tenant/domains	createTenantDomain	identity	true	false	2	[]	fe552e15df6be274b9fe9f186c2510319e5bc4ede78181286256614b6a334694
+POST	/open/v1/tenant/domains/{domain}:verify	verifyTenantDomain	identity	true	false	2	[]	b445f5901dd688dbd60c4b19bbd51960342018dbf0f51fff3fc686b7d6c64191
+DELETE	/open/v1/tenant/domains/{domain}	deleteTenantDomain	identity	true	false	2	[]	33727059c69f6693b7d926dda8dc699ba186c9dafe7a35be361d5c5c373b232d
 DELETE	/open/v1/auth/session	logoutMemberSession	identity	true	false	3	[]	996570d6b3cdb7992d2132ec69b361383655b3d22ea9dbbce2f5a30b1f5f6b6e
 GET	/open/v1/tenant	getCurrentTenantProfile	identity	true	false	6	[]	0ae7994e81b9fa766b99fa267ea96ddc1ae65800a4d529ee8d4967150687f3cb
 GET	/open/v1/tenant/members	listTenantMembers	identity	true	false	6	[]	4360ef391b7a47865387322f5e6f41c9cbf2220d50d9aa62b2a9b42652db4fb0
@@ -71,7 +75,7 @@ POST	/open/v1/tenant/invitations/{invitationId}:resend	resendTenantInvitation	id
 DELETE	/open/v1/tenant/invitations/{invitationId}	revokeTenantInvitation	identity	true	false	6	[]	b2d201cada398adc45dbb883ba95839c87362b58961b4390490a64f55e43ea12
 POST	/open/v1/tenant/members/{memberId}/password-setup	issuePasswordSetup	identity	true	false	2	[]	6c5d2768850a03394611bbc66a232b084839cfe1cf2a9396774349ccb2d93380
 GET	/open/v1/tenant/members/{memberId}/access-tokens	listMemberAccessTokens	identity	true	false	6	[]	c0e48653f8cf602255269ae9ce496dff74fecf4ad7b046ec61d642c7a3590381
-POST	/open/v1/tenant/members/{memberId}/access-tokens	issueMemberAccessToken	identity	true	false	2	[]	88abada443ea99d34676c118b876fb80855c95f4652d6c9c21396f0b7fbb20c8
+POST	/open/v1/tenant/members/{memberId}/access-tokens	issueMemberAccessToken	identity	true	false	2	[]	14cc0ba58ca309b54903942f5a9b8fb83642902cf4ffed6722c4ce5fda38ebaa
 DELETE	/open/v1/tenant/members/{memberId}/access-tokens/{tokenId}	revokeMemberAccessToken	identity	true	false	6	[]	d363dc70d910f5ea5055c3709d469822aca4e1cad5fbf0a2b33e30081ea46bd3
 GET	/open/v1/tenant/organization-directory	getOrganizationDirectory	identity	true	false	6	[]	acbcd926a6aeed4faf6580a271a9a1d2309b358085dafc5cc852616f2fd90c7f
 PUT	/open/v1/tenant/organization-directory	replaceOrganizationDirectory	identity	true	false	6	[]	1809ad3e6f200fccd010aaa4f5ce1ac722167d5e12b11212bbb1d052cb02fce9

@@ -26,11 +26,11 @@ func grantKey(role string) string {
 // Later releases of a role; the others are still at v1. An installed manifest
 // must match the binary of the same version, so each change needs a new one.
 var grantReleases = map[string]int64{
-	"aster_identity_runtime": 7,
+	"aster_identity_runtime": 8,
 	"aster_insights_runtime": 3,
 	"aster_planning_runtime": 4,
 	"aster_project_runtime":  4,
-	"aster_runtime":          8,
+	"aster_runtime":          9,
 	"aster_workitem_runtime": 2,
 }
 

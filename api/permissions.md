@@ -625,6 +625,10 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/tenant/agents` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/agents/{agentId}` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/tenant/agents/{agentId}` | session-only | member-session | — |
+| GET | `/open/v1/tenant/domains` | session-only | member-session | — |
+| POST | `/open/v1/tenant/domains` | session-only | member-session | — |
+| DELETE | `/open/v1/tenant/domains/{domain}` | session-only | member-session | — |
+| POST | `/open/v1/tenant/domains/{domain}:verify` | session-only | member-session | — |
 | GET | `/open/v1/tenant/identity-connections` | session-only | member-session | — |
 | POST | `/open/v1/tenant/identity-connections` | session-only | member-session | — |
 | DELETE | `/open/v1/tenant/identity-connections/{connectionId}` | session-only | member-session | — |

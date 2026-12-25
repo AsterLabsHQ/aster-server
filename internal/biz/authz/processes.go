@@ -36,6 +36,7 @@ var processEntries = []ProcessEntry{
 	{"issue-password-setup", operator, "Operator database write authority. Issues a personal or managed account password setup credential."},
 	{"set-account-contact", operator, "Operator database write authority. Records a verified personal account contact."},
 	{"create-platform-admin", operator, "Operator database write authority. Establishes a personal platform administrator."},
+	{"disable-sso-required", operator, "Operator database write authority. Ends the enforced sign-in of one organization when its service fails."},
 	{"import-holidays", operator, "Operator database write authority and access to the supplied holiday calendar file."},
 	{"bench-seed", benchmark, "Explicit benchmark database guard. Replaces seeded benchmark content."},
 	{"bench-run", benchmark, "Explicit benchmark database guard. Reads fixture identities and optionally starts a local API."},

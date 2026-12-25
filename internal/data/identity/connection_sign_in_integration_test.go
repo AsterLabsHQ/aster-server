@@ -708,6 +708,12 @@ func TestEnforcedSignInPolicyAndAutoLinkOnPostgres(t *testing.T) {
 	})
 	requireIdentityError(t, err, http.StatusConflict, "emergency_owner_required")
 
+	// Disabling the connection ended the session of the linked member.
+	_, err = w.svc.ResolveMemberSession(w.ctx, tenant, autoLinked.Token)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	autoLinked, err = w.signIn(tenant, conn.ID, "sub-managed", nil)
+	mustIdentity(t, err)
+
 	// Switching ssoRequired on succeeds and revokes non-OIDC sessions while keeping OIDC sessions.
 	policy, err := w.svc.UpdateSignInPolicy(w.ctx, w.owner, "p-on", ownerOIDCSession.Token, identitybiz.SignInPolicyInput{
 		PasswordEnabled: true, JoinMode: identitybiz.JoinInviteOnly, SessionHours: 168, SSORequired: true,
