@@ -264,6 +264,29 @@ func (s MetricSource) CompileSourceFilter() (json.RawMessage, error) {
 	return json.RawMessage(raw), nil
 }
 
+// ColumnOptionParents returns optionID -> parentID for cascading options on columnID.
+func (s MetricSource) ColumnOptionParents(columnID string) map[string]string {
+	for _, col := range s.raw.mappings {
+		if col.id != columnID {
+			continue
+		}
+		if col.field.Kind != "select" || len(col.field.Options) == 0 {
+			return nil
+		}
+		var parents map[string]string
+		for _, opt := range col.field.Options {
+			if opt.ParentID != "" {
+				if parents == nil {
+					parents = make(map[string]string)
+				}
+				parents[opt.ID] = opt.ParentID
+			}
+		}
+		return parents
+	}
+	return nil
+}
+
 // ColumnFieldSpec returns the mapped field ID, field kind, and select option labels (nil if non-select)
 // for columnID on this source.
 func (s MetricSource) ColumnFieldSpec(columnID string) (fieldID, fieldKind string, selectOptions map[string]string) {

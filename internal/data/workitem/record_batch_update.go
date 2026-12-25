@@ -394,7 +394,7 @@ func (access recordAccess) checkRecordBatchField(ctx context.Context, record wor
 	if !exists {
 		return unknownRecordField()
 	}
-	if err := validateRecordFieldValue(field, value); err != nil {
+	if err := validateRecordFieldValueChange(field, record.Values[id], value); err != nil {
 		return err
 	}
 	if field.Kind == attachmentFieldKind && !jsonValuesEqual(record.Values[id], value) {

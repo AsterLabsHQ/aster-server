@@ -829,7 +829,7 @@ func planTypeChangeFieldValues(
 		}
 		relaxed := field
 		relaxed.Required = false
-		if validateErr := validateRecordFieldValue(relaxed, raw); validateErr != nil {
+		if validateErr := validateRecordFieldValueChange(relaxed, nil, raw); validateErr != nil {
 			return nil, nil, nil, nil, atFields(validateErr, fieldID)
 		}
 		finalValues[fieldID] = raw
@@ -842,11 +842,17 @@ func planTypeChangeFieldValues(
 	return finalValues, previews, droppedFieldIDs, attachmentRetained, nil
 }
 
-// Options match by option ID first, then by exact label; unmatched options count as dropped.
+// Options match by option ID first, then by exact label; disabled, parent, or unmatched options count as dropped.
 func matchTypeChangeOption(sourceOptions, targetOptions []configmodel.Option, sourceID string) (string, bool) {
+	disabled := configmodel.OptionEffectivelyDisabled(targetOptions)
+	parents := configmodel.OptionHasChildren(targetOptions)
+	selectable := func(id string) bool { return !disabled[id] && !parents[id] }
 	for _, opt := range targetOptions {
 		if opt.ID == sourceID {
-			return opt.ID, true
+			if selectable(opt.ID) {
+				return opt.ID, true
+			}
+			return "", false
 		}
 	}
 	var label string
@@ -861,7 +867,7 @@ func matchTypeChangeOption(sourceOptions, targetOptions []configmodel.Option, so
 		return "", false
 	}
 	for _, opt := range targetOptions {
-		if opt.Label == label {
+		if opt.Label == label && selectable(opt.ID) {
 			return opt.ID, true
 		}
 	}

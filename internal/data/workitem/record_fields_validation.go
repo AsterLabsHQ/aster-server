@@ -267,6 +267,16 @@ func validateRecordFieldValue(field configmodel.Field, value json.RawMessage) er
 	return validateSnapshotFieldValue(field, value)
 }
 
+func validateRecordFieldValueChange(field configmodel.Field, previous, next json.RawMessage) error {
+	if err := validateRecordFieldValue(field, next); err != nil {
+		return err
+	}
+	if recordValueCleared(next) {
+		return nil
+	}
+	return workitemmodel.ValidateFieldValueOptionAvailability(field, previous, next)
+}
+
 func memberFieldValues(field configmodel.Field, value json.RawMessage) []string {
 	return fieldReferenceValues(field, value, "member", "multi_member")
 }
@@ -389,7 +399,7 @@ func recordDefaultsWithInputs(values map[string]json.RawMessage, config configmo
 		if !exists {
 			return nil, unknownRecordField()
 		}
-		if err := validateRecordFieldValue(field, value); err != nil {
+		if err := validateRecordFieldValueChange(field, nil, value); err != nil {
 			return nil, atFields(err, id)
 		}
 		if !recordValueCleared(value) {
@@ -623,7 +633,7 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 			if !exists {
 				return nil, nil, unknownRecordField()
 			}
-			if err := validateRecordFieldValue(field, value); err != nil {
+			if err := validateRecordFieldValueChange(field, before.Values[id], value); err != nil {
 				return nil, nil, atFields(err, id)
 			}
 			collectNewFieldMembers(members, field, before.Values[id], value)
@@ -715,8 +725,13 @@ func applyRecordTransitionForm(values map[string]json.RawMessage, currentFields 
 			}
 			continue
 		}
-		if err := validateRecordFieldValue(field, value); err != nil {
+		if err := validateRecordFieldValueChange(field, previousMemberValue, value); err != nil {
 			return nil, atFields(err, field.ID)
+		}
+		if bound && current.Kind == field.Kind {
+			if err := workitemmodel.ValidateFieldValueOptionAvailability(current, values[field.ID], value); err != nil {
+				return nil, atFields(err, field.ID)
+			}
 		}
 		collectNewFieldMembers(members, field, previousMemberValue, value)
 		if bound && (current.Kind != field.Kind || validateRecordFieldValue(current, value) != nil ||
@@ -780,15 +795,26 @@ func validateFields(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID
 			return err
 		}
 		if options := choiceFieldOptions(field, raw); len(options) > 0 {
-			var count int
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM field_options
-				WHERE (tenant_id, project_id, type_id, field_id) = ($1, $2, $3, $4) AND id = ANY($5::text[])`,
-				tenantID, projectID, typeID, fieldID, options).Scan(&count); err != nil {
+			optRows, err := tx.QueryContext(ctx, `SELECT id, disabled, COALESCE(parent_id, '') FROM field_options
+				WHERE (tenant_id, project_id, type_id, field_id) = ($1, $2, $3, $4)`,
+				tenantID, projectID, typeID, fieldID)
+			loadedOptions, err := scanRows(optRows, err, func(row scanner) (configmodel.Option, error) {
+				var opt configmodel.Option
+				err := row.Scan(&opt.ID, &opt.Disabled, &opt.ParentID)
+				return opt, err
+			})
+			if err != nil {
 				return err
 			}
-			if count != len(options) {
-				return invalid("invalid_field_option", "字段选项无效")
+			field.Options = loadedOptions
+			for _, id := range options {
+				if !slices.ContainsFunc(field.Options, func(opt configmodel.Option) bool { return opt.ID == id }) {
+					return invalid("invalid_field_option", "字段选项无效")
+				}
 			}
+		}
+		if err := workitemmodel.ValidateFieldValueOptionAvailability(field, previous[fieldID], raw); err != nil {
+			return err
 		}
 		collectNewFieldMembers(members, field, previous[fieldID], raw)
 	}
@@ -799,11 +825,11 @@ func recordFieldKind(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeI
 	if strings.ContainsRune(fieldID, 0) {
 		return configmodel.Field{}, invalid("invalid_field", "无效的字段标识")
 	}
-	var field configmodel.Field
+	field := configmodel.Field{ID: fieldID}
 	var children []byte
-	err := tx.QueryRowContext(ctx, `SELECT kind, required, compound_children, COALESCE(compound_layout, '') FROM field_defs
+	err := tx.QueryRowContext(ctx, `SELECT name, kind, required, compound_children, COALESCE(compound_layout, '') FROM field_defs
 		WHERE tenant_id = $1 AND project_id = $2 AND type_id = $3 AND id = $4`,
-		tenantID, projectID, typeID, fieldID).Scan(&field.Kind, &field.Required, &children, &field.CompoundLayout)
+		tenantID, projectID, typeID, fieldID).Scan(&field.Name, &field.Kind, &field.Required, &children, &field.CompoundLayout)
 	if errors.Is(err, sql.ErrNoRows) {
 		return configmodel.Field{}, unknownRecordField()
 	}

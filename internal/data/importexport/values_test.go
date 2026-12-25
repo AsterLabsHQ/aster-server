@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
 )
 
@@ -377,5 +378,36 @@ func testCellRules() CellRules {
 			}
 			return schedule, nil
 		},
+	}
+}
+
+func TestRecordImportCascadingOptionResolution(t *testing.T) {
+	options := []importexportbiz.Option{
+		{ID: "r_hw", Label: "硬件"},
+		{ID: "r_sw", Label: "软件"},
+		{ID: "hw_sub", Label: "核心", ParentID: "r_hw"},
+		{ID: "sw_sub", Label: "核心", ParentID: "r_sw"},
+		{ID: "hw_leaf", Label: "芯片", ParentID: "hw_sub"},
+		{ID: "hw_dup", Label: "其他", ParentID: "hw_sub"},
+		{ID: "sw_dup", Label: "其他", ParentID: "sw_sub"},
+	}
+	// Unique label resolves directly.
+	if id, err := resolveImportOption(options, "芯片"); err != nil || id != "hw_leaf" {
+		t.Fatalf("unique label = (%q, %v), want hw_leaf", id, err)
+	}
+	// Ambiguous bare label is rejected with ambiguous_field_option.
+	if _, err := resolveImportOption(options, "其他"); !errs.HasCode(err, "ambiguous_field_option") {
+		t.Fatalf("ambiguous label error = %v, want ambiguous_field_option", err)
+	}
+	// Full cascading path disambiguates duplicate labels at any level.
+	if id, err := resolveImportOption(options, "硬件 / 核心 / 其他"); err != nil || id != "hw_dup" {
+		t.Fatalf("full path hw_dup = (%q, %v)", id, err)
+	}
+	if id, err := resolveImportOption(options, "软件 / 核心 / 其他"); err != nil || id != "sw_dup" {
+		t.Fatalf("full path sw_dup = (%q, %v)", id, err)
+	}
+	// Option ID still resolves directly.
+	if id, err := resolveImportOption(options, "sw_dup"); err != nil || id != "sw_dup" {
+		t.Fatalf("option ID = (%q, %v)", id, err)
 	}
 }

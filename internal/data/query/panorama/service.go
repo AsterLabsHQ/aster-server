@@ -177,7 +177,7 @@ const (
 			'formula', f.formula,
 			'readRoleIds', NULLIF(f.read_role_ids, '{}'::text[]),
 			'readGroupIds', NULLIF(f.read_group_ids, '{}'::text[]),
-			'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label, 'color', o.color)
+			'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label, 'color', o.color, 'disabled', o.disabled, 'parentId', o.parent_id)
 				ORDER BY o.position, o.id) FROM field_options o WHERE
 				(o.tenant_id, o.project_id, o.type_id, o.field_id) = (f.tenant_id, f.project_id, f.type_id, f.id)
 			), '[]'::jsonb)) ORDER BY f.position, f.id)

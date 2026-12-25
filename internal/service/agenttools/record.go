@@ -40,8 +40,10 @@ type searchOutput struct {
 }
 
 type option struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Disabled bool   `json:"disabled,omitempty"`
+	ParentID string `json:"parentId,omitempty"`
 }
 
 type field struct {
@@ -105,7 +107,9 @@ func (h *Handler) readRecord(ctx context.Context, actor workitembiz.Actor, proje
 		// The values of files are upload references, which no tool can use.
 		shown := field{ID: definition.ID, Name: definition.Name, Kind: definition.Kind, ReadOnly: definition.ReadOnly || definition.Kind == attachmentsField, Value: item.Values[definition.ID]}
 		for _, choice := range definition.Options[:min(len(definition.Options), maxFieldOptions)] {
-			shown.Options = append(shown.Options, option{choice.ID, choice.Label})
+			shown.Options = append(shown.Options, option{
+				ID: choice.ID, Name: choice.Label, Disabled: choice.Disabled, ParentID: choice.ParentID,
+			})
 		}
 		out.Fields = append(out.Fields, shown)
 	}

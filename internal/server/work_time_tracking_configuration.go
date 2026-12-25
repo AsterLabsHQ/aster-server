@@ -76,6 +76,12 @@ func validateDefinitionWorkPolicies(raw []byte) error {
 						return errors.New("invalid workflow node planning or time tracking flag")
 					}
 				}
+				if strings.EqualFold(name, "completionTips") {
+					var tips *string
+					if name != "completionTips" || json.Unmarshal(value, &tips) != nil || tips == nil {
+						return errors.New("workflow node completionTips must be a string")
+					}
+				}
 				return nil
 			}); err != nil {
 				return err

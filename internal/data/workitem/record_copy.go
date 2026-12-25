@@ -826,6 +826,18 @@ func planRecordCopy(source workitembiz.Record, cfg recordCopyContext) recordCopy
 	return recordCopyPlan{input: input, droppedFieldIDs: dropped}
 }
 
+func selectableCopyOptions(options []configmodel.Option) map[string]bool {
+	disabled := configmodel.OptionEffectivelyDisabled(options)
+	parents := configmodel.OptionHasChildren(options)
+	selectable := make(map[string]bool, len(options))
+	for _, opt := range options {
+		if !disabled[opt.ID] && !parents[opt.ID] {
+			selectable[opt.ID] = true
+		}
+	}
+	return selectable
+}
+
 func sanitizeCopyFieldValue(field configmodel.Field, raw json.RawMessage, activeMembers map[string]bool) (json.RawMessage, bool, bool) {
 	switch field.Kind {
 	case "select":
@@ -833,7 +845,7 @@ func sanitizeCopyFieldValue(field configmodel.Field, raw json.RawMessage, active
 		if json.Unmarshal(raw, &id) != nil {
 			return nil, false, true
 		}
-		if slices.ContainsFunc(field.Options, func(opt configmodel.Option) bool { return opt.ID == id }) {
+		if selectableCopyOptions(field.Options)[id] {
 			return raw, true, false
 		}
 		return nil, false, true
@@ -846,9 +858,10 @@ func sanitizeCopyFieldValue(field configmodel.Field, raw json.RawMessage, active
 		if len(ids) == 0 {
 			return nil, false, false
 		}
+		selectable := selectableCopyOptions(field.Options)
 		valid := make([]string, 0, len(ids))
 		for _, id := range ids {
-			if slices.ContainsFunc(field.Options, func(opt configmodel.Option) bool { return opt.ID == id }) {
+			if selectable[id] {
 				valid = append(valid, id)
 			}
 		}

@@ -3,13 +3,14 @@ package configmodel
 import "encoding/json"
 
 type CompoundFieldChild struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	HelpText  string          `json:"helpText,omitempty"`
-	HelpLinks []FieldHelpLink `json:"helpLinks,omitempty"`
-	Kind      string          `json:"kind"`
-	Required  bool            `json:"required,omitempty"`
-	Options   []Option        `json:"options,omitempty"`
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	HelpText     string          `json:"helpText,omitempty"`
+	HelpLinks    []FieldHelpLink `json:"helpLinks,omitempty"`
+	Kind         string          `json:"kind"`
+	Required     bool            `json:"required,omitempty"`
+	Options      []Option        `json:"options,omitempty"`
+	NumberFormat *NumberFormat   `json:"numberFormat,omitempty"`
 }
 
 type ProjectConfig struct {
@@ -109,6 +110,14 @@ type FieldHelpLink struct {
 	URL   string `json:"url"`
 }
 
+// NumberFormat controls display formatting for numeric fields without changing storage or computation.
+type NumberFormat struct {
+	Decimals *int   `json:"decimals,omitempty"`
+	Grouping bool   `json:"grouping,omitempty"`
+	Style    string `json:"style,omitempty"`
+	Unit     string `json:"unit,omitempty"`
+}
+
 type Type struct {
 	ID                 string                   `json:"id"`
 	Key                string                   `json:"key"`
@@ -153,6 +162,7 @@ type Field struct {
 	Children       []CompoundFieldChild `json:"children,omitempty"`
 	CompoundLayout string               `json:"compoundLayout,omitempty"`
 	Formula        *FormulaDefinition   `json:"formula,omitempty"`
+	NumberFormat   *NumberFormat        `json:"numberFormat,omitempty"`
 }
 
 type Relation struct {

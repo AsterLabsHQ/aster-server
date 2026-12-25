@@ -11,6 +11,7 @@ import (
 
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
 	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
@@ -1219,5 +1220,364 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	must(t, err)
 	if sAutoResumedReport.Sprint.State != "active" {
 		t.Fatalf("resumed sprint did not return to active state: %+v", sAutoResumedReport.Sprint)
+	}
+}
+
+func TestFieldOptionsCascadingFiltersAndWritingPathsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openViewIntegrationDB(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "field-options"}
+	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "fang"}
+	adminWI := workItemActorForAPITest(t, admin)
+	adminDef := definitionActorForAPITest(t, admin)
+
+	space, err := world.Definition.CreateSpace(ctx, adminDef, "选项与节点提示验证")
+	must(t, err)
+
+	two := 2
+	zero := 0
+	options := []configmodel.Option{
+		{ID: "root", Label: "硬件"},
+		{ID: "sub", Label: "芯片", ParentID: "root"},
+		{ID: "leaf_a", Label: "叶子A", ParentID: "sub"},
+		{ID: "leaf_b", Label: "叶子B", ParentID: "sub"},
+		{ID: "branch_off", Label: "停用分支"},
+		{ID: "leaf_c", Label: "分支叶子", ParentID: "branch_off"},
+	}
+	def := configmodel.ProjectDefinition{
+		Revision: 1,
+		Roles:    []configmodel.ProjectRoleDefinition{{ID: "lead", Key: "lead", Name: "负责人"}},
+		Fields: []configmodel.ProjectField{
+			{ID: "category", Key: "category", Name: "主分类", Kind: "select", Options: options},
+			{ID: "multi_cat", Key: "multi_cat", Name: "多选分类", Kind: "multi_select", Options: slices.Clone(options)},
+			{ID: "note", Key: "note", Name: "备注", Kind: "text"},
+			{ID: "cost", Key: "cost", Name: "预算", Kind: "number", NumberFormat: &configmodel.NumberFormat{Decimals: &two, Grouping: true, Style: "plain", Unit: "元"}},
+			{
+				ID: "items", Key: "items", Name: "明细", Kind: "compound",
+				Children: []configmodel.CompoundFieldChild{
+					{ID: "sub_cat", Name: "子分类", Kind: "select", Options: slices.Clone(options)},
+					{ID: "qty", Name: "数量", Kind: "number", NumberFormat: &configmodel.NumberFormat{Decimals: &zero, Unit: "件"}},
+				},
+			},
+		},
+		Workflows: []configmodel.ProjectWorkflow{
+			{
+				ID: "delivery-flow", Key: "delivery-flow", Name: "交付节点流", InitialStatusID: "todo",
+				Statuses: []configmodel.WorkflowStatus{
+					{ID: "todo", Name: "待开始", Category: "todo"},
+					{ID: "doing", Name: "进行中", Category: "in_progress"},
+					{ID: "done", Name: "已完成", Category: "done"},
+				},
+				NodeFlow: &configmodel.ProjectNodeFlow{
+					StartNodeID: "review", InProgressStatusID: "doing", CompletedStatusID: "done",
+					Nodes: []configmodel.ProjectWorkflowNode{{
+						ID: "review", Name: "复核", Completion: "any", RoleIDs: []string{"lead"},
+						CompletionTips: "旧版本完成提示",
+					}},
+				},
+			},
+			{
+				ID: "story-flow", Key: "story-flow", Name: "需求状态流", InitialStatusID: "todo",
+				Statuses: []configmodel.WorkflowStatus{
+					{ID: "todo", Name: "待开始", Category: "todo"},
+					{ID: "done", Name: "已完成", Category: "done"},
+				},
+				Transitions: []configmodel.ProjectWorkflowTransition{{From: "todo", To: "done"}},
+			},
+		},
+		Types: []configmodel.ProjectWorkItemType{
+			{
+				ID: "bug", Key: "bug", Name: "缺陷",
+				RoleIDs: []string{"lead"}, WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow",
+				FieldBindings: []configmodel.ProjectFieldBinding{
+					{FieldID: "category"}, {FieldID: "multi_cat"}, {FieldID: "note"}, {FieldID: "cost"}, {FieldID: "items"},
+				},
+			},
+			{
+				ID: "story", Key: "story", Name: "需求",
+				RoleIDs: []string{"lead"}, WorkflowIDs: []string{"story-flow"}, DefaultWorkflowID: "story-flow",
+				FieldBindings: []configmodel.ProjectFieldBinding{
+					{FieldID: "category"}, {FieldID: "multi_cat"}, {FieldID: "note"},
+				},
+			},
+		},
+	}
+
+	release := publishViewFixtureTemplate(t, world, admin, space.ID, def)
+	project, err := createViewFixtureProjectFromTemplate(ctx, world, adminDef, configmodel.CreateProjectInput{Name: "选项与节点提示项目", SpaceID: space.ID}, release)
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, adminDef, project.ID, viewer.MemberID, "viewer")
+	must(t, err)
+
+	// 1. Choosing a parent option on create fails with 400 field_option_has_children.
+	_, err = world.WorkItems.CreateRecord(ctx, adminWI, project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "bug", Title: "父级不可选",
+		Values: map[string]json.RawMessage{"category": json.RawMessage(`"sub"`)},
+	}, "")
+	requireDomainError(t, err, http.StatusBadRequest, "field_option_has_children")
+
+	// Create records with grandchildren leaf_a, leaf_b, and branch_off -> leaf_c.
+	createBug := func(title string, values map[string]json.RawMessage) workitemmodel.Record {
+		t.Helper()
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
+			TypeID: "bug", Title: title, Values: values,
+			RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
+		}, "")
+		must(t, err)
+		return item
+	}
+	recA := createBug("记录A", map[string]json.RawMessage{
+		"category":  json.RawMessage(`"leaf_a"`),
+		"multi_cat": json.RawMessage(`["leaf_a"]`),
+		"cost":      json.RawMessage(`12.5`),
+	})
+	recB := createBug("记录B", map[string]json.RawMessage{
+		"category":  json.RawMessage(`"leaf_b"`),
+		"multi_cat": json.RawMessage(`["leaf_a","leaf_b"]`),
+		"items":     json.RawMessage(`[{"sub_cat":"leaf_b","qty":3}]`),
+	})
+	recC := createBug("记录C", map[string]json.RawMessage{
+		"category": json.RawMessage(`"leaf_c"`),
+	})
+
+	// 2. Saved view and metric chart with parent filter match grandchildren, while grouping stays by stored option.
+	parentFilter := &viewsmodel.RecordQueryFilter{
+		FieldID: "category", Operator: "eq", Value: json.RawMessage(`"root"`),
+	}
+	savedView, err := world.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewsmodel.ViewInput{
+		Name: "根分类视图", TypeID: "bug", Mode: "list", Visibility: "shared", Filter: parentFilter,
+	})
+	must(t, err)
+	viewPage, err := world.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, admin), project.ID, workitemquery.RecordQueryInput{
+		ViewID: savedView.ID,
+	})
+	must(t, err)
+	gotViewIDs := make([]string, 0, len(viewPage.Items))
+	for _, item := range viewPage.Items {
+		gotViewIDs = append(gotViewIDs, item.ID)
+	}
+	if len(gotViewIDs) != 2 || !slices.Contains(gotViewIDs, recA.ID) || !slices.Contains(gotViewIDs, recB.ID) || slices.Contains(gotViewIDs, recC.ID) {
+		t.Fatalf("saved view parent filter = %v, want [%s %s]", gotViewIDs, recA.ID, recB.ID)
+	}
+	chart, err := world.Views.CreateProjectViewMetricChart(ctx, viewFixtureActor(t, admin), project.ID, savedView.ID, viewsmodel.MetricChartInput{
+		Name:    "按叶子统计",
+		Display: viewsmodel.MetricChartDisplay{Type: "table"},
+		Query: viewsmodel.PanoramaMetricQueryInput{
+			Filter:    &viewsmodel.RecordQueryFilter{FieldID: "category", Operator: "any_of", Value: json.RawMessage(`["root"]`)},
+			Dimension: &viewsmodel.PanoramaMetricDimension{Kind: "column", ColumnID: "category"},
+			Measures:  []viewsmodel.PanoramaMetricMeasure{{ID: "cnt", Operation: "count"}},
+		},
+	})
+	must(t, err)
+	metricResult, err := world.Metrics.QueryProjectViewMetricChart(ctx, viewFixtureMetricCaller(t, admin), project.ID, savedView.ID, chart.ID)
+	must(t, err)
+	bucketCounts := make(map[string]int64, len(metricResult.Buckets))
+	for _, b := range metricResult.Buckets {
+		if b.Key != nil {
+			bucketCounts[*b.Key] = b.RowCount
+		}
+	}
+	if len(bucketCounts) != 2 || bucketCounts["leaf_a"] != 1 || bucketCounts["leaf_b"] != 1 {
+		t.Fatalf("metric buckets by stored option under parent filter = %+v, want leaf_a=1 leaf_b=1", bucketCounts)
+	}
+
+	// 3. Disable in-use options (leaf_b and branch_off) without migrating items, and update completionTips to v2.
+	cfgV2, err := editViewFixtureDefinition(t, ctx, world, admin, project.ID, func(next *configmodel.ProjectDefinition) {
+		for i := range next.Fields {
+			if next.Fields[i].ID == "category" || next.Fields[i].ID == "multi_cat" {
+				for j := range next.Fields[i].Options {
+					if next.Fields[i].Options[j].ID == "leaf_b" || next.Fields[i].Options[j].ID == "branch_off" {
+						next.Fields[i].Options[j].Disabled = true
+					}
+				}
+			}
+			if next.Fields[i].ID == "items" {
+				for j := range next.Fields[i].Children[0].Options {
+					if next.Fields[i].Children[0].Options[j].ID == "leaf_b" {
+						next.Fields[i].Children[0].Options[j].Disabled = true
+					}
+				}
+			}
+		}
+		for i := range next.Workflows {
+			if next.Workflows[i].ID == "delivery-flow" {
+				next.Workflows[i].NodeFlow.Nodes[0].CompletionTips = "新版本完成提示"
+			}
+		}
+	})
+	must(t, err)
+
+	// 4. Completion tips in RecordNodeFlow reflect the flow version pinned to each item for every reader.
+	newerItem := createBug("新版流程记录", map[string]json.RawMessage{"category": json.RawMessage(`"leaf_a"`)})
+	olderFlow, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, viewer), project.ID, recA.ID)
+	must(t, err)
+	newerFlow, err := world.Nodes.RecordNodeFlow(ctx, workItemActorForAPITest(t, viewer), project.ID, newerItem.ID)
+	must(t, err)
+	if len(olderFlow.NodeFlow.Nodes) != 1 || olderFlow.NodeFlow.Nodes[0].CompletionTips != "旧版本完成提示" {
+		t.Fatalf("older flow completionTips = %+v, want 旧版本完成提示", olderFlow.NodeFlow.Nodes)
+	}
+	if len(newerFlow.NodeFlow.Nodes) != 1 || newerFlow.NodeFlow.Nodes[0].CompletionTips != "新版本完成提示" {
+		t.Fatalf("newer flow completionTips = %+v, want 新版本完成提示", newerFlow.NodeFlow.Nodes)
+	}
+
+	// 5. Update writing path: kept disabled option succeeds; newly adding disabled/ancestor-disabled/parent fails.
+	_, err = world.WorkItems.UpdateRecord(ctx, adminWI, project.ID, recB.ID, workitemtx.UpdateRecordTxInput{
+		WorkItemRevision: currentWorkItemRevision(t, world, admin, project.ID, recB.ID),
+		Values:           map[string]json.RawMessage{"note": json.RawMessage(`"保留旧停用选项"`)},
+	})
+	must(t, err)
+	_, err = world.WorkItems.UpdateRecord(ctx, adminWI, project.ID, recA.ID, workitemtx.UpdateRecordTxInput{
+		WorkItemRevision: currentWorkItemRevision(t, world, admin, project.ID, recA.ID),
+		Values:           map[string]json.RawMessage{"category": json.RawMessage(`"leaf_b"`)},
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "field_option_disabled")
+	_, err = world.WorkItems.UpdateRecord(ctx, adminWI, project.ID, recA.ID, workitemtx.UpdateRecordTxInput{
+		WorkItemRevision: currentWorkItemRevision(t, world, admin, project.ID, recA.ID),
+		Values:           map[string]json.RawMessage{"category": json.RawMessage(`"leaf_c"`)},
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "field_option_disabled")
+	_, err = world.WorkItems.UpdateRecord(ctx, adminWI, project.ID, recA.ID, workitemtx.UpdateRecordTxInput{
+		WorkItemRevision: currentWorkItemRevision(t, world, admin, project.ID, recA.ID),
+		Values:           map[string]json.RawMessage{"category": json.RawMessage(`"sub"`)},
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "field_option_has_children")
+
+	// 6. Batch update writing path: preview blocks newly adding disabled or parent option.
+	batchDisabled, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, adminWI, project.ID, workitemmodel.RecordBatchUpdateInput{
+		ExpectedConfigRevision: cfgV2.Revision,
+		Items:                  []workitemmodel.RecordBatchUpdateItem{{ID: recA.ID, Revision: currentWorkItemRevision(t, world, admin, project.ID, recA.ID)}},
+		Values:                 map[string]json.RawMessage{"category": json.RawMessage(`"leaf_b"`)},
+	})
+	must(t, err)
+	if batchDisabled.CanApply || len(batchDisabled.Items) != 1 || batchDisabled.Items[0].Allowed || batchDisabled.Items[0].Code != "field_option_disabled" {
+		t.Fatalf("batch disabled preview = %+v, want field_option_disabled", batchDisabled)
+	}
+	batchParent, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, adminWI, project.ID, workitemmodel.RecordBatchUpdateInput{
+		ExpectedConfigRevision: cfgV2.Revision,
+		Items:                  []workitemmodel.RecordBatchUpdateItem{{ID: recA.ID, Revision: currentWorkItemRevision(t, world, admin, project.ID, recA.ID)}},
+		Values:                 map[string]json.RawMessage{"category": json.RawMessage(`"root"`)},
+	})
+	must(t, err)
+	if batchParent.CanApply || len(batchParent.Items) != 1 || batchParent.Items[0].Allowed || batchParent.Items[0].Code != "field_option_has_children" {
+		t.Fatalf("batch parent preview = %+v, want field_option_has_children", batchParent)
+	}
+
+	// 7. Copy writing path: drops disabled single/multi/compound options and reports them.
+	copied, err := world.WorkItems.CopyWorkItem(ctx, adminWI, project.ID, recB.ID, workitemmodel.CopyWorkItemInput{}, "")
+	must(t, err)
+	var copiedMulti []string
+	if copied.Values["category"] != nil || json.Unmarshal(copied.Values["multi_cat"], &copiedMulti) != nil || !slices.Equal(copiedMulti, []string{"leaf_a"}) ||
+		!slices.Contains(copied.DroppedFieldIDs, "category") || !slices.Contains(copied.DroppedFieldIDs, "multi_cat") ||
+		!slices.Contains(copied.DroppedFieldIDs, "items") {
+		t.Fatalf("copy did not drop and report disabled options: values=%+v dropped=%v", copied.Values, copied.DroppedFieldIDs)
+	}
+
+	// 8. Type change writing path: drops disabled option on target and rejects caller-supplied disabled option.
+	tcBadInput := workitemmodel.RecordTypeChangeInput{
+		TargetTypeID:     "story",
+		ExpectedRevision: currentWorkItemRevision(t, world, admin, project.ID, recB.ID),
+		Values:           map[string]json.RawMessage{"category": json.RawMessage(`"leaf_b"`)},
+	}
+	_, err = world.WorkItems.PreviewRecordTypeChange(ctx, adminWI, project.ID, recB.ID, tcBadInput)
+	requireDomainError(t, err, http.StatusBadRequest, "field_option_disabled")
+
+	tcInput := workitemmodel.RecordTypeChangeInput{
+		TargetTypeID:     "story",
+		ExpectedRevision: currentWorkItemRevision(t, world, admin, project.ID, recB.ID),
+	}
+	tcPreview, err := world.WorkItems.PreviewRecordTypeChange(ctx, adminWI, project.ID, recB.ID, tcInput)
+	must(t, err)
+	catDroppedInPreview := slices.ContainsFunc(tcPreview.Fields, func(f workitemmodel.RecordTypeChangeFieldMappingPreview) bool {
+		return f.SourceFieldID == "category" && f.TargetFieldID == nil
+	})
+	if tcPreview.Action != "change" || !catDroppedInPreview {
+		t.Fatalf("type change preview did not report dropped disabled category: %+v", tcPreview)
+	}
+	tcChanged, err := world.WorkItems.ChangeRecordType(ctx, adminWI, project.ID, recB.ID, tcInput, tcPreview.PreviewHash)
+	must(t, err)
+	var changedMulti []string
+	if tcChanged.Values["category"] != nil || json.Unmarshal(tcChanged.Values["multi_cat"], &changedMulti) != nil || !slices.Equal(changedMulti, []string{"leaf_a"}) {
+		t.Fatalf("type change did not omit disabled options: %+v", tcChanged.Values)
+	}
+
+	// 9. Automation writing path: parent condition matches grandchild; disabled action rejected; disabling option used by published rule blocks draft.
+	cred := installAutomationApp(t, world, admin, project, "级联自动化应用", "editor", automationmodel.ExecutorScopes())
+	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "disabled-target", automationmodel.AutomationRuleInput{
+		Name: "写入停用选项", InstallationID: cred.Installation.ID, Enabled: true,
+		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
+		Action:  automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"category": json.RawMessage(`"leaf_b"`)}},
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "field_option_disabled")
+
+	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "parent-cond", automationmodel.AutomationRuleInput{
+		Name: "父级条件匹配后代", InstallationID: cred.Installation.ID, Enabled: true,
+		Trigger:    automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "category", Equals: json.RawMessage(`"root"`)}},
+		Action:     automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"note": json.RawMessage(`"自动化命中"`), "category": json.RawMessage(`"leaf_a"`)}},
+	})
+	must(t, err)
+	autoTarget := createBug("触发级联条件", map[string]json.RawMessage{"category": json.RawMessage(`"leaf_a"`)})
+	for range 5 {
+		ran, runErr := world.Automation.RunNextAutomation(ctx)
+		must(t, runErr)
+		if !ran {
+			break
+		}
+	}
+	afterAuto, err := world.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, admin), project.ID, workitemquery.RecordQueryInput{
+		TypeIDs: []string{"bug"},
+		Filter:  &viewsmodel.RecordQueryFilter{FieldID: "note", Operator: "eq", Value: json.RawMessage(`"自动化命中"`)},
+	})
+	must(t, err)
+	if len(afterAuto.Items) != 1 || afterAuto.Items[0].ID != autoTarget.ID {
+		t.Fatalf("automation with parent condition did not match grandchild item %s: %+v", autoTarget.ID, afterAuto.Items)
+	}
+
+	// Disabling leaf_a in a subsequent draft is refused because published rule parent-cond writes leaf_a.
+	draft, err := world.Definition.ProjectDefinitionDraft(ctx, adminDef, project.ID)
+	must(t, err)
+	for i := range draft.Configuration.Fields {
+		if draft.Configuration.Fields[i].ID == "category" {
+			for j := range draft.Configuration.Fields[i].Options {
+				if draft.Configuration.Fields[i].Options[j].ID == "leaf_a" {
+					draft.Configuration.Fields[i].Options[j].Disabled = true
+				}
+			}
+		}
+	}
+	draft, err = world.Definition.SaveProjectDefinitionDraft(ctx, adminDef, project.ID, configmodel.SaveProjectDefinitionDraftInput{
+		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: draft.Configuration,
+	})
+	must(t, err)
+	draftPreview, err := world.Definition.PreviewProjectDefinitionDraft(ctx, adminDef, project.ID, configmodel.PreviewProjectDefinitionDraftInput{
+		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision,
+	})
+	must(t, err)
+	hasAutoRuleBlocker := slices.ContainsFunc(draftPreview.Issues, func(issue configmodel.ProjectDefinitionPublishIssue) bool {
+		return issue.Section == "automationRules" && issue.Code == "field_option_disabled"
+	})
+	if draftPreview.CanPublish || !hasAutoRuleBlocker {
+		t.Fatalf("disabling option used by published automation rule was not blocked: %+v", draftPreview.Issues)
+	}
+
+	// 10. Import writing path: accepts cascading path, rejects disabled and parent options.
+	importActor := importexportbiz.Actor{Subject: identityTestSubject(t, admin), RequestID: "import-field-options"}
+	csvBody := "__title,category\n合法路径行,硬件 / 芯片 / 叶子A\n停用选项行,硬件 / 芯片 / 叶子B\n父级选项行,硬件 / 芯片\n"
+	session, err := world.ImportExport.CreateRecordImport(ctx, importActor, project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID: "bug", FileName: "options.csv", Content: strings.NewReader(csvBody),
+	})
+	must(t, err)
+	importPreview, err := world.ImportExport.PreviewRecordImport(ctx, importActor, project.ID, session.ID)
+	must(t, err)
+	if importPreview.CreatableRows != 1 || importPreview.ErrorRows != 2 {
+		t.Fatalf("import preview counts = creatable:%d error:%d errors:%+v", importPreview.CreatableRows, importPreview.ErrorRows, importPreview.RowErrors)
+	}
+	gotImportCodes := make(map[int]string, len(importPreview.RowErrors))
+	for _, re := range importPreview.RowErrors {
+		gotImportCodes[re.RowNumber] = re.Code
+	}
+	if gotImportCodes[3] != "field_option_disabled" || gotImportCodes[4] != "field_option_has_children" {
+		t.Fatalf("import row errors = %+v, want row 3 field_option_disabled and row 4 field_option_has_children", importPreview.RowErrors)
 	}
 }

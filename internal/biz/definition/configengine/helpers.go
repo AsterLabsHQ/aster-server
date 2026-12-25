@@ -53,6 +53,7 @@ type (
 	NodeAssigneeDefaultSource          = configmodel.NodeAssigneeDefaultSource
 	NodeAssigneeDefaults               = configmodel.NodeAssigneeDefaults
 	NotificationTemplate               = notificationmodel.NotificationTemplate
+	NumberFormat                       = configmodel.NumberFormat
 	Option                             = configmodel.Option
 	PanoramaMetricDateRange            = viewsmodel.PanoramaMetricDateRange
 	PanoramaMetricDimension            = viewsmodel.PanoramaMetricDimension

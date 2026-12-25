@@ -235,10 +235,10 @@ const projectTypeColumns = `t.id, t.key, t.name, t.is_task, t.disabled, t.work_t
 		t.action_policy, to_jsonb(t.read_group_ids), t.visibility_rules, t.overall_schedule, COALESCE((
 		SELECT jsonb_agg(jsonb_build_object('id', f.id, 'key', f.key, 'name', f.name, 'kind', f.kind,
 			'required', f.required, 'helpText', f.help_text, 'helpLinks', f.help_links,
-			'children', f.compound_children, 'compoundLayout', f.compound_layout, 'formula', f.formula,
+			'children', f.compound_children, 'compoundLayout', f.compound_layout, 'formula', f.formula, 'numberFormat', f.number_format,
 			'readRoleIds', NULLIF(f.read_role_ids, '{}'::text[]),
 			'writeRoleIds', NULLIF(f.write_role_ids, '{}'::text[]), 'readGroupIds', NULLIF(f.read_group_ids, '{}'::text[]),
-			'writeGroupIds', NULLIF(f.write_group_ids, '{}'::text[]), 'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label, 'color', o.color)
+			'writeGroupIds', NULLIF(f.write_group_ids, '{}'::text[]), 'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label, 'color', o.color, 'disabled', o.disabled, 'parentId', o.parent_id)
 				ORDER BY o.position, o.id) FROM field_options o WHERE
 				(o.tenant_id, o.project_id, o.type_id, o.field_id) = (f.tenant_id, f.project_id, f.type_id, f.id)
 			), '[]'::jsonb)) ORDER BY f.position, f.id)

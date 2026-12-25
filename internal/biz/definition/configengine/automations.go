@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
@@ -1000,6 +1001,9 @@ func ValidateAutomationRuleReferencesWithWorkflowCheck(kinds map[string]Type, de
 			if !automationFieldReadable(field) || len(field.WriteRoleIDs) != 0 || len(field.WriteGroupIDs) != 0 || validateRecordField(field, value) != nil {
 				return invalidAutomationDefinition("动作字段须对项目公开读写，且提供有效值")
 			}
+			if err := workitemmodel.ValidateFieldValueOptionAvailability(field, nil, value); err != nil {
+				return err
+			}
 		}
 		if action.Kind == "create_record" {
 			if err := ValidateAutomationCreation(definition, target, action.Values); err != nil {
@@ -1422,6 +1426,9 @@ func ValidateAutomationCreation(definition *ProjectDefinition, target Type, valu
 		err = ValidateCreateFormFields(config, kind, resolved)
 	}
 	if err != nil {
+		if errs.HasCode(err, "field_option_disabled") || errs.HasCode(err, "field_option_has_children") {
+			return err
+		}
 		return invalidAutomationDefinition("创建动作须提供工作项类型及创建表单的必填字段")
 	}
 	if GeneratedRecordNeedsBusinessLine(kind.BusinessLineForm, resolved, nil) {

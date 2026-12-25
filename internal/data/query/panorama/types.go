@@ -84,8 +84,10 @@ type storedPanoramaView struct {
 
 // OptionDef describes one select/multi-select option on a work item field.
 type OptionDef struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Disabled bool   `json:"disabled,omitempty"`
+	ParentID string `json:"parentId,omitempty"`
 }
 
 type optionDef = OptionDef

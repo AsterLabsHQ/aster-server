@@ -302,3 +302,113 @@ func TestTerminationReasonsValidationAndCopy(t *testing.T) {
 		t.Fatalf("materialized termination reasons = %+v, want %+v", materialized.Types[0].TerminationReasons, reasons)
 	}
 }
+
+func TestProjectImportPreservesFieldOptionsNumberFormatAndCompletionTips(t *testing.T) {
+	decimals := 2
+	childDecimals := 0
+	source := ProjectDefinition{
+		Revision: 1,
+		Fields: []ProjectField{
+			{
+				ID: "cat", Key: "cat", Name: "分类", Kind: "select",
+				Options: []Option{
+					{ID: "opt_root", Label: "根"},
+					{ID: "opt_child", Label: "子项", ParentID: "opt_root"},
+					{ID: "opt_old", Label: "已停用", ParentID: "opt_root", Disabled: true},
+				},
+			},
+			{
+				ID: "budget", Key: "budget", Name: "预算", Kind: "number",
+				NumberFormat: &NumberFormat{Decimals: &decimals, Grouping: true, Style: "plain", Unit: "万元"},
+			},
+			{
+				ID: "items", Key: "items", Name: "明细", Kind: CompoundFieldKind,
+				Children: []CompoundFieldChild{
+					{
+						ID: "sub_cat", Name: "子分类", Kind: "select",
+						Options: []Option{
+							{ID: "s_root", Label: "类目"},
+							{ID: "s_leaf", Label: "明细项", ParentID: "s_root", Disabled: true},
+						},
+					},
+					{
+						ID: "qty", Name: "数量", Kind: "number",
+						NumberFormat: &NumberFormat{Decimals: &childDecimals, Unit: "件"},
+					},
+				},
+			},
+		},
+		Roles: []ProjectRoleDefinition{{ID: "lead", Key: "lead", Name: "负责人"}},
+		Workflows: []ProjectWorkflow{{
+			ID: "wf-node", Key: "wf-node", Name: "交付流", InitialStatusID: "todo",
+			Statuses: []WorkflowStatus{
+				{ID: "todo", Name: "待开始", Category: "todo"},
+				{ID: "doing", Name: "进行中", Category: "in_progress"},
+				{ID: "done", Name: "已完成", Category: "done"},
+			},
+			NodeFlow: &ProjectNodeFlow{
+				StartNodeID: "n1", InProgressStatusID: "doing", CompletedStatusID: "done",
+				Nodes: []ProjectWorkflowNode{{
+					ID: "n1", Name: "复核", Completion: "any", RoleIDs: []string{"lead"},
+					CompletionTips: "请确认交付清单与预算无误后再完成",
+				}},
+			},
+		}},
+		Types: []ProjectWorkItemType{{
+			ID: "story", Key: "story", Name: "需求",
+			RoleIDs: []string{"lead"}, WorkflowIDs: []string{"wf-node"}, DefaultWorkflowID: "wf-node",
+			FieldBindings: []ProjectFieldBinding{{FieldID: "cat"}, {FieldID: "budget"}, {FieldID: "items"}},
+		}},
+	}
+	if err := NormalizeProjectDefinition(&source); err != nil {
+		t.Fatalf("normalize source: %v", err)
+	}
+	beforeJSON, err := json.Marshal(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remap := map[ProjectTemplateImportReference]string{
+		{Kind: "field", ID: "cat"}:        "new-cat",
+		{Kind: "field", ID: "budget"}:     "new-budget",
+		{Kind: "field", ID: "items"}:      "new-items",
+		{Kind: "role", ID: "lead"}:        "new-lead",
+		{Kind: "workflow", ID: "wf-node"}: "new-wf-node",
+		{Kind: "type", ID: "story"}:       "new-story",
+	}
+	var rewritten ProjectDefinition
+	for _, component := range projectImportComponents(source) {
+		next := rewriteProjectImportComponent(component, remap, "copy-"+component.Key, "Copy "+component.Name)
+		appendProjectImportComponent(&rewritten, next)
+	}
+	if err := NormalizeProjectDefinition(&rewritten); err != nil {
+		t.Fatalf("normalize rewritten: %v", err)
+	}
+	// Verify options (disabled + parentId), numberFormat (field + compound child), and completionTips survive ID rewriting.
+	fieldsByID := make(map[string]ProjectField, len(rewritten.Fields))
+	for _, f := range rewritten.Fields {
+		fieldsByID[f.ID] = f
+	}
+	if !reflect.DeepEqual(fieldsByID["new-cat"].Options, source.Fields[0].Options) {
+		t.Fatalf("select options lost on import rewrite: %+v", fieldsByID["new-cat"].Options)
+	}
+	if !reflect.DeepEqual(fieldsByID["new-budget"].NumberFormat, source.Fields[1].NumberFormat) {
+		t.Fatalf("field numberFormat lost on import rewrite: %+v", fieldsByID["new-budget"].NumberFormat)
+	}
+	if !reflect.DeepEqual(fieldsByID["new-items"].Children, source.Fields[2].Children) {
+		t.Fatalf("compound child options/numberFormat lost on import rewrite: %+v", fieldsByID["new-items"].Children)
+	}
+	if got := rewritten.Workflows[0].NodeFlow.Nodes[0].CompletionTips; got != "请确认交付清单与预算无误后再完成" {
+		t.Fatalf("completionTips lost on import rewrite: %q", got)
+	}
+	// Mutating rewritten pointers must not mutate source.
+	*fieldsByID["new-budget"].NumberFormat.Decimals = 5
+	*fieldsByID["new-items"].Children[1].NumberFormat.Decimals = 4
+	fieldsByID["new-cat"].Options[2].Disabled = false
+	afterJSON, err := json.Marshal(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(beforeJSON) != string(afterJSON) {
+		t.Fatal("mutating rewritten import definition leaked into source definition")
+	}
+}

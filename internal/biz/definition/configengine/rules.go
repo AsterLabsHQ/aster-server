@@ -211,6 +211,11 @@ func ValidateWorkflowSelectionRule(rule WorkflowSelectionRule, kind ProjectWorkI
 		if err := ValidateProjectFormCondition(&condition, fields, bound, restricted); err != nil {
 			return invalid("invalid_workflow_selection_condition", "流程选择规则须使用此工作项类型公开可读的布尔或单选字段及有效选项")
 		}
+		if field := fields[condition.FieldID]; field.Kind == "select" {
+			if err := workitemmodel.ValidateFieldValueOptionAvailability(field.AsProjectField(true), nil, condition.Equals); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

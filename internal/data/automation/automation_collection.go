@@ -213,7 +213,11 @@ func scanAutomationCollectionRecord(row scanner) (automationCollectionScannedRec
 // Positions for filtered rows advance the private cursor and never leave it.
 func automationCollectionRecords(ctx context.Context, tx *sql.Tx, rule automationRuleRevision,
 	after, cutoff int64, limit int, occurrenceDate time.Time) ([]automationCollectionScannedRecord, error) {
-	conditions, err := json.Marshal(rule.Conditions)
+	expandedConditions, err := expandAutomationConditionOptions(ctx, tx, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID, rule.Conditions)
+	if err != nil {
+		return nil, err
+	}
+	conditions, err := json.Marshal(expandedConditions)
 	if err != nil {
 		return nil, err
 	}

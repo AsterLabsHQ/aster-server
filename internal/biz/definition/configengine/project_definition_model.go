@@ -47,6 +47,7 @@ func normalizeProjectDefinition(config *ProjectDefinition) error {
 		field.HelpText, field.HelpLinks = kind.Fields[0].HelpText, kind.Fields[0].HelpLinks
 		field.Options = kind.Fields[0].Options
 		field.Children, field.CompoundLayout = kind.Fields[0].Children, kind.Fields[0].CompoundLayout
+		field.NumberFormat = kind.Fields[0].NumberFormat
 	}
 	for i := range config.Roles {
 		role := &config.Roles[i]

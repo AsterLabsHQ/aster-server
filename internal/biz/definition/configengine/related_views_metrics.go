@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 )
 
 const MaxRelatedViewNameRunes = 120
@@ -618,6 +619,7 @@ func RelatedViewFilterField(kind string, options []Option) RecordFilterField {
 	for _, option := range options {
 		field.Options = append(field.Options, option.ID)
 	}
+	field.OptionParents = configmodel.OptionParentMap(options)
 	return field
 }
 

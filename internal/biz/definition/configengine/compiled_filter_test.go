@@ -2,6 +2,8 @@ package configengine
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -446,5 +448,102 @@ func TestCompileRecordFilterSprintProperty(t *testing.T) {
 		if _, err := NormalizeRecordQueryFilter(&invalidFilter); !errs.HasCode(err, "invalid_record_filter") {
 			t.Fatalf("expected invalid_record_filter for %+v, got %v", invalidFilter, err)
 		}
+	}
+}
+
+func TestCompileRecordFilterCascadingOptionExpansion(t *testing.T) {
+	optionParents := map[string]string{
+		"child":      "root",
+		"grandchild": "child",
+		"other":      "",
+	}
+	fields := map[string]RecordFilterField{
+		"cat": {
+			Kind:          "select",
+			Options:       []string{"root", "child", "grandchild", "other"},
+			OptionParents: optionParents,
+		},
+		"cats": {
+			Kind:          "multi_select",
+			Options:       []string{"root", "child", "grandchild", "other"},
+			OptionParents: optionParents,
+		},
+	}
+
+	// eq and ne on a parent expand once at compile time to include children and grandchildren.
+	for _, op := range []string{"eq", "ne"} {
+		nodes, err := CompileRecordFilter(RecordQueryFilter{
+			FieldID: "cat", Operator: op, Value: json.RawMessage(`"root"`),
+		}, fields, RecordFilterNative)
+		if err != nil {
+			t.Fatalf("compile select %s parent: %v", op, err)
+		}
+		var expanded []string
+		if len(nodes) != 1 || nodes[0].JSONKind != "string" || json.Unmarshal(nodes[0].Value, &expanded) != nil ||
+			!slices.Equal(expanded, []string{"root", "child", "grandchild"}) {
+			t.Fatalf("select %s parent compiled = %+v", op, nodes)
+		}
+	}
+
+	// Leaf eq stays a scalar string payload.
+	leafNodes, err := CompileRecordFilter(RecordQueryFilter{
+		FieldID: "cat", Operator: "eq", Value: json.RawMessage(`"grandchild"`),
+	}, fields, RecordFilterNative)
+	if err != nil || len(leafNodes) != 1 || leafNodes[0].JSONKind != "string" || string(leafNodes[0].Value) != `"grandchild"` {
+		t.Fatalf("select eq leaf compiled = %+v, %v", leafNodes, err)
+	}
+
+	// any_of and none_of expand on both select and multi_select.
+	for _, tc := range []struct {
+		fieldID  string
+		wantKind string
+	}{
+		{"cat", "string"},
+		{"cats", "array"},
+	} {
+		for _, op := range []string{"any_of", "none_of"} {
+			nodes, err := CompileRecordFilter(RecordQueryFilter{
+				FieldID: tc.fieldID, Operator: op, Value: json.RawMessage(`["root"]`),
+			}, fields, RecordFilterNative)
+			if err != nil {
+				t.Fatalf("compile %s %s parent: %v", tc.fieldID, op, err)
+			}
+			var expanded []string
+			if len(nodes) != 1 || nodes[0].JSONKind != tc.wantKind || json.Unmarshal(nodes[0].Value, &expanded) != nil ||
+				!slices.Equal(expanded, []string{"root", "child", "grandchild"}) {
+				t.Fatalf("%s %s parent compiled = %+v", tc.fieldID, op, nodes)
+			}
+		}
+	}
+
+	// Caller list limit stays 100, while the expanded descendant list may exceed 100.
+	largeOptions := make([]string, 0, 121)
+	largeParents := make(map[string]string, 121)
+	largeOptions = append(largeOptions, "root")
+	for i := range 120 {
+		id := fmt.Sprintf("leaf_%03d", i)
+		largeOptions = append(largeOptions, id)
+		largeParents[id] = "root"
+	}
+	largeField := RecordFilterField{Kind: "select", Options: largeOptions, OptionParents: largeParents}
+	jsonKind, expandedRaw, _, err := CompileRecordFilterOperand(RecordQueryFilter{
+		Operator: "any_of", Value: json.RawMessage(`["root"]`),
+	}, largeField)
+	if err != nil {
+		t.Fatalf("expanded list >100 should succeed: %v", err)
+	}
+	var expandedLarge []string
+	if jsonKind != "string" || json.Unmarshal(expandedRaw, &expandedLarge) != nil || len(expandedLarge) != 121 {
+		t.Fatalf("expected 121 expanded values, got kind=%q len=%d", jsonKind, len(expandedLarge))
+	}
+	overLimit := make([]string, 101)
+	for i := range overLimit {
+		overLimit[i] = fmt.Sprintf("leaf_%03d", i)
+	}
+	overRaw, _ := json.Marshal(overLimit)
+	if _, _, _, err := CompileRecordFilterOperand(RecordQueryFilter{
+		Operator: "any_of", Value: overRaw,
+	}, largeField); !errs.HasCode(err, "invalid_record_filter") {
+		t.Fatalf("caller sending 101 values should still be rejected, got %v", err)
 	}
 }

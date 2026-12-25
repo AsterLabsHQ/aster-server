@@ -322,28 +322,33 @@ func (scope configScope) saveField(ctx context.Context, typeID string, field Fie
 	if err != nil {
 		return err
 	}
+	numberFormat, err := json.Marshal(field.NumberFormat)
+	if err != nil {
+		return err
+	}
 	if _, err := scope.tx.ExecContext(ctx, `INSERT INTO field_defs (tenant_id, project_id, type_id, id, key, name, kind, position, required,
-		read_role_ids, write_role_ids, read_group_ids, write_group_ids, compound_children, compound_layout, formula, help_text, help_links)
+		read_role_ids, write_role_ids, read_group_ids, write_group_ids, compound_children, compound_layout, formula, help_text, help_links, number_format)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($10::text[], '{}'), COALESCE($11::text[], '{}'),
 			COALESCE($12::text[], '{}'), COALESCE($13::text[], '{}'),
 			CASE WHEN $7 = 'compound' THEN $14::jsonb END, NULLIF($15, ''), CASE WHEN $7 = 'formula' THEN $16::jsonb END,
-			NULLIF($17, ''), NULLIF($18::jsonb, 'null'::jsonb))
+			NULLIF($17, ''), NULLIF($18::jsonb, 'null'::jsonb), CASE WHEN $7 IN ('number', 'formula') THEN NULLIF($19::jsonb, 'null'::jsonb) END)
 		ON CONFLICT (tenant_id, project_id, type_id, id) DO UPDATE
 		SET name = excluded.name, kind = excluded.kind, position = excluded.position, required = excluded.required,
 			read_role_ids = excluded.read_role_ids, write_role_ids = excluded.write_role_ids,
 			read_group_ids = excluded.read_group_ids, write_group_ids = excluded.write_group_ids,
 			compound_children = excluded.compound_children, compound_layout = excluded.compound_layout, formula = excluded.formula,
-			help_text = excluded.help_text, help_links = excluded.help_links`,
+			help_text = excluded.help_text, help_links = excluded.help_links, number_format = excluded.number_format`,
 		scope.args(typeID, field.ID, field.Key, field.Name, field.Kind, position, field.Required,
-			field.ReadRoleIDs, field.WriteRoleIDs, field.ReadGroupIDs, field.WriteGroupIDs, string(children), field.CompoundLayout, string(formula), field.HelpText, string(helpLinks))...); err != nil {
+			field.ReadRoleIDs, field.WriteRoleIDs, field.ReadGroupIDs, field.WriteGroupIDs, string(children), field.CompoundLayout, string(formula), field.HelpText, string(helpLinks), string(numberFormat))...); err != nil {
 		return err
 	}
 	for optionPosition, option := range field.Options {
-		if _, err := scope.tx.ExecContext(ctx, `INSERT INTO field_options (tenant_id, project_id, type_id, field_id, id, label, position, color)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''))
+		if _, err := scope.tx.ExecContext(ctx, `INSERT INTO field_options (tenant_id, project_id, type_id, field_id, id, label, position, color, disabled, parent_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), $9, NULLIF($10, ''))
 			ON CONFLICT (tenant_id, project_id, type_id, field_id, id) DO UPDATE
-			SET label = excluded.label, position = excluded.position, color = excluded.color`,
-			scope.args(typeID, field.ID, option.ID, option.Label, optionPosition, option.Color)...); err != nil {
+			SET label = excluded.label, position = excluded.position, color = excluded.color,
+				disabled = excluded.disabled, parent_id = excluded.parent_id`,
+			scope.args(typeID, field.ID, option.ID, option.Label, optionPosition, option.Color, option.Disabled, option.ParentID)...); err != nil {
 			return err
 		}
 	}
@@ -457,10 +462,10 @@ const projectTypeColumns = `t.id, t.key, t.name, t.is_task, t.disabled, t.work_t
 		t.action_policy, to_jsonb(t.read_group_ids), t.visibility_rules, t.overall_schedule, COALESCE((
 		SELECT jsonb_agg(jsonb_build_object('id', f.id, 'key', f.key, 'name', f.name, 'kind', f.kind,
 			'required', f.required, 'helpText', f.help_text, 'helpLinks', f.help_links,
-			'children', f.compound_children, 'compoundLayout', f.compound_layout, 'formula', f.formula,
+			'children', f.compound_children, 'compoundLayout', f.compound_layout, 'formula', f.formula, 'numberFormat', f.number_format,
 			'readRoleIds', NULLIF(f.read_role_ids, '{}'::text[]),
 			'writeRoleIds', NULLIF(f.write_role_ids, '{}'::text[]), 'readGroupIds', NULLIF(f.read_group_ids, '{}'::text[]),
-			'writeGroupIds', NULLIF(f.write_group_ids, '{}'::text[]), 'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label, 'color', o.color)
+			'writeGroupIds', NULLIF(f.write_group_ids, '{}'::text[]), 'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label, 'color', o.color, 'disabled', o.disabled, 'parentId', o.parent_id)
 				ORDER BY o.position, o.id) FROM field_options o WHERE
 				(o.tenant_id, o.project_id, o.type_id, o.field_id) = (f.tenant_id, f.project_id, f.type_id, f.id)
 			), '[]'::jsonb)) ORDER BY f.position, f.id)

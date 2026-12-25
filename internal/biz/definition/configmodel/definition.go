@@ -192,6 +192,7 @@ type ProjectField struct {
 	Children       []CompoundFieldChild `json:"children,omitempty"`
 	CompoundLayout string               `json:"compoundLayout,omitempty"`
 	Formula        *FormulaDefinition   `json:"formula,omitempty"`
+	NumberFormat   *NumberFormat        `json:"numberFormat,omitempty"`
 }
 
 type ProjectRoleDefinition struct {

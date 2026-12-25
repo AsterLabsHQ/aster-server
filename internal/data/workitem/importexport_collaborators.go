@@ -306,13 +306,20 @@ func projectImportExportType(definition configmodel.ProjectDefinition, kind conf
 	for id, field := range projectTypeFields(definition, kind) {
 		options := make([]importexportmodel.Option, len(field.Options))
 		for i, option := range field.Options {
-			options[i] = importexportmodel.Option{ID: option.ID, Label: option.Label}
+			options[i] = importexportmodel.Option{
+				ID: option.ID, Label: option.Label, Disabled: option.Disabled, ParentID: option.ParentID,
+			}
 		}
 		result.Fields[id] = importexportmodel.Field{
 			ID: field.ID, Name: field.Name, Kind: field.Kind, Required: field.Required, Options: options,
 			ReadRoleIDs: field.ReadRoleIDs, WriteRoleIDs: field.WriteRoleIDs,
 			ReadGroupIDs: field.ReadGroupIDs, WriteGroupIDs: field.WriteGroupIDs,
-			ValidateValue: func(value json.RawMessage) error { return validateSnapshotFieldValue(field, value) },
+			ValidateValue: func(value json.RawMessage) error {
+				if err := validateSnapshotFieldValue(field, value); err != nil {
+					return err
+				}
+				return workitemmodel.ValidateFieldValueOptionAvailability(field, nil, value)
+			},
 		}
 	}
 	for i, binding := range kind.FieldBindings {

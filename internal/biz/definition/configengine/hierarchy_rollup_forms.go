@@ -9,6 +9,7 @@ import (
 
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
@@ -588,6 +589,9 @@ func ValidateTaskTemplateItemCreateForm(config ProjectDefinition, workflows map[
 		err = validateCreateFormFieldsWithInputs(config, kind, values, entry.InputFieldIDs)
 	}
 	if err != nil {
+		if errs.HasCode(err, "field_option_disabled") || errs.HasCode(err, "field_option_has_children") {
+			return err
+		}
 		return invalid("task_template_create_form_incompatible", fmt.Sprintf("任务模板 %s 的子任务 %s 不符合创建字段要求", templateID, entry.ID))
 	}
 	if GeneratedRecordNeedsBusinessLine(kind.BusinessLineForm, values, entry.InputFieldIDs) {

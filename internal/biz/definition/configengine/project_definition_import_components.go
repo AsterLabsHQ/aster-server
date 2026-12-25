@@ -1,6 +1,10 @@
 package configengine
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+)
 
 const (
 	projectDefinitionType           = "type"
@@ -193,6 +197,7 @@ func rewriteProjectImportDefinition(definition any, id, key, name string, rewrit
 		value.Options = slices.Clone(value.Options)
 		value.HelpLinks = slices.Clone(value.HelpLinks)
 		value.Children = CloneCompoundChildren(value.Children)
+		value.NumberFormat = configmodel.CloneNumberFormat(value.NumberFormat)
 		value.Formula = cloneFieldFormulaWithReferences(value.Formula,
 			func(id string) string { return rewrite(projectDefinitionField, id) },
 			func(id string) string { return rewrite(projectDefinitionRollup, id) })

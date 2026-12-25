@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	formulaexpr "github.com/AsterLabsHQ/aster-server/internal/biz/formula"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
@@ -485,10 +486,11 @@ func NormalizeRecordFilterValue(raw json.RawMessage) (json.RawMessage, error) {
 }
 
 type RecordFilterField struct {
-	Kind         string
-	Formula      bool
-	Options      []string
-	MaxTagValues int
+	Kind          string
+	Formula       bool
+	Options       []string
+	OptionParents map[string]string
+	MaxTagValues  int
 	// AnyOption accepts IDs that are no longer among the options.
 	AnyOption               bool
 	Zone                    string
@@ -1422,6 +1424,7 @@ func validateViewFieldCriteria(input ViewInput, fields map[string]Field) error {
 		for _, option := range field.Options {
 			definition.Options = append(definition.Options, option.ID)
 		}
+		definition.OptionParents = configmodel.OptionParentMap(field.Options)
 		filterFields[id] = definition
 	}
 	if err := ValidateRecordFieldSorts(input.FieldSorts, filterFields); err != nil || input.Filter == nil {

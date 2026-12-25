@@ -240,6 +240,9 @@ func validateTaskTemplateValues(kind Type, item TaskTemplateItem) error {
 		if err := workitemmodel.ValidateSnapshotFieldValue(field, raw); err != nil {
 			return err
 		}
+		if err := workitemmodel.ValidateFieldValueOptionAvailability(field, nil, raw); err != nil {
+			return err
+		}
 	}
 	return nil
 }

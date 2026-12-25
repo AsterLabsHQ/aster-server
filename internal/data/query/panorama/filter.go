@@ -22,10 +22,17 @@ func panoramaPublicFilterFields(filter panoramaquery.RecordQueryFilter, fields [
 			continue
 		}
 		var options []string
+		var parents map[string]string
 		for _, option := range field.Options {
 			options = append(options, option.ID)
+			if option.ParentID != "" {
+				if parents == nil {
+					parents = make(map[string]string)
+				}
+				parents[option.ID] = option.ParentID
+			}
 		}
-		filterFields[field.ID] = configengine.RecordFilterField{Kind: field.Kind, Options: options}
+		filterFields[field.ID] = configengine.RecordFilterField{Kind: field.Kind, Options: options, OptionParents: parents}
 	}
 	return filterFields
 }

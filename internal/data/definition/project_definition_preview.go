@@ -7,11 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 
+	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
 type projectDefinitionPublication struct {
@@ -291,6 +294,23 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 	}
 	next, err = configengine.NormalizeConfigWithCatalog(next, &draft.Configuration)
 	if err != nil {
+		if len(next.TaskTemplates) > 0 {
+			var taskErr error
+			reported := false
+			configengine.CollectProjectTaskTemplateIssues(next.TaskTemplates, next.Types, next.Relations, &draft.Configuration,
+				func(issueErr error, location TemplatePublicationLocation) {
+					reported = true
+					if checked := checkProjectDefinitionPreview(preview, issueErr, location); checked != nil && taskErr == nil {
+						taskErr = checked
+					}
+				})
+			if taskErr != nil {
+				return plan, taskErr
+			}
+			if reported {
+				return plan, nil
+			}
+		}
 		return plan, checkProjectDefinitionPreview(preview, err, TemplatePublicationLocation{})
 	}
 	plan = projectDefinitionPublication{previous: previous, next: next, roleDefaultLimits: roleDefaults.KeyLimits(&target), upgrade: upgrade}
@@ -319,10 +339,6 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 		func() error {
 			return scope.checkCompatibility(ctx, previous, next)
 		},
-		func() error { return configengine.ValidateTaskTemplateCreateForms(*target, next.TaskTemplates) },
-		func() error {
-			return configengine.ValidateAutomationTemplates(next.AutomationTemplates, next.Types, target)
-		},
 	}
 	if plan.upgrade != nil {
 		checks = append(checks, func() error {
@@ -331,7 +347,7 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 		})
 	} else {
 		// Keep the regular publication checks and their issue order.
-		checks = slices.Insert(checks, 1,
+		checks = append(checks,
 			func() error {
 				return scope.checkModuleDefaultViews(ctx, previous, next, prior, target)
 			},
@@ -344,5 +360,134 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 			return err
 		}
 	}
+	if err := checkProjectTaskTemplatesPreview(next, target, preview); err != nil {
+		return err
+	}
+	if err := checkProjectAutomationTemplatesPreview(next, target, preview); err != nil {
+		return err
+	}
+	if err := scope.checkPublishedAutomationRules(ctx, next, preview); err != nil {
+		return err
+	}
 	return checkProjectDefinitionPreview(preview, roleDefaults.CheckAdoption(ctx, scope.tx, scope.tenant, scope.project, plan.roleDefaultLimits), TemplatePublicationLocation{})
+}
+
+func checkProjectTaskTemplatesPreview(next definitionbiz.ProjectConfig, target *definitionbiz.ProjectDefinition,
+	preview *definitionbiz.ProjectDefinitionPublishPreview,
+) error {
+	if err := configengine.ValidateTaskTemplateCreateForms(*target, next.TaskTemplates); err != nil {
+		var unexpected error
+		reported := false
+		configengine.CollectProjectTaskTemplateIssues(next.TaskTemplates, next.Types, next.Relations, target,
+			func(issueErr error, location TemplatePublicationLocation) {
+				reported = true
+				if checked := checkProjectDefinitionPreview(preview, issueErr, location); checked != nil && unexpected == nil {
+					unexpected = checked
+				}
+			})
+		if unexpected != nil {
+			return unexpected
+		}
+		if !reported {
+			return checkProjectDefinitionPreview(preview, err, TemplatePublicationLocation{})
+		}
+	}
+	return nil
+}
+
+func checkProjectAutomationTemplatesPreview(next definitionbiz.ProjectConfig, target *definitionbiz.ProjectDefinition,
+	preview *definitionbiz.ProjectDefinitionPublishPreview,
+) error {
+	if len(next.AutomationTemplates) == 0 {
+		return nil
+	}
+	if err := configengine.NormalizeAutomationTemplates(next.AutomationTemplates); err != nil {
+		return checkProjectDefinitionPreview(preview, err, TemplatePublicationLocation{Section: "automationTemplates"})
+	}
+	kinds := indexBy(next.Types, func(kind Type) string { return kind.ID })
+	for _, preset := range next.AutomationTemplates {
+		if err := configengine.ValidateAutomationRuleReferences(kinds, target, preset.Trigger, preset.EffectiveConditionMatch(), preset.Conditions, preset.EffectiveActions()); err != nil {
+			location := TemplatePublicationLocation{Section: "automationTemplates", ID: preset.ID, Name: preset.Name}
+			if checkErr := checkProjectDefinitionPreview(preview, configengine.AutomationTemplateError(preset.ID, err), location); checkErr != nil {
+				return checkErr
+			}
+		}
+	}
+	return nil
+}
+
+// checkPublishedAutomationRules refuses disabling an option or making it a parent
+// when an active project automation rule's action would still write that option.
+func (scope configScope) checkPublishedAutomationRules(ctx context.Context, next definitionbiz.ProjectConfig,
+	preview *definitionbiz.ProjectDefinitionPublishPreview,
+) error {
+	rows, err := scope.tx.QueryContext(ctx, `SELECT h.id, r.name, r.trigger, r.action, r.actions
+		FROM automation_rules h
+		JOIN automation_rule_revisions r
+		  ON (r.tenant_id, r.project_id, r.rule_id, r.revision) = (h.tenant_id, h.project_id, h.id, h.current_revision)
+		WHERE h.tenant_id = $1 AND h.project_id = $2 AND h.deleted_at IS NULL
+		ORDER BY h.id`, scope.args()...)
+	if err != nil {
+		return err
+	}
+	rules, err := querySpaceRows(rows, err, func(row scanner) (automationmodel.AutomationRule, error) {
+		var rule automationmodel.AutomationRule
+		var trigger, action, actions []byte
+		if err := row.Scan(&rule.ID, &rule.Name, &trigger, &action, &actions); err != nil {
+			return automationmodel.AutomationRule{}, err
+		}
+		if err := json.Unmarshal(trigger, &rule.Trigger); err != nil {
+			return automationmodel.AutomationRule{}, err
+		}
+		if len(action) > 0 {
+			if err := json.Unmarshal(action, &rule.Action); err != nil {
+				return automationmodel.AutomationRule{}, err
+			}
+		}
+		if len(actions) > 0 {
+			if err := json.Unmarshal(actions, &rule.Actions); err != nil {
+				return automationmodel.AutomationRule{}, err
+			}
+		}
+		rule.SyncActions()
+		return rule, nil
+	})
+	if err != nil || len(rules) == 0 {
+		return err
+	}
+	kinds := indexBy(next.Types, func(kind Type) string { return kind.ID })
+	fieldsByType := make(map[string]map[string]Field, len(next.Types))
+	for _, kind := range next.Types {
+		fieldsByType[kind.ID] = indexBy(kind.Fields, func(field Field) string { return field.ID })
+	}
+	for _, rule := range rules {
+		location := TemplatePublicationLocation{Section: "automationRules", ID: rule.ID, Name: rule.Name}
+		for _, action := range rule.EffectiveActions() {
+			var targetTypeID string
+			switch action.Kind {
+			case "set_fields":
+				targetTypeID = rule.Trigger.TypeID
+			case "create_record":
+				targetTypeID = action.TypeID
+			default:
+				continue
+			}
+			if _, ok := kinds[targetTypeID]; !ok {
+				continue
+			}
+			targetFields := fieldsByType[targetTypeID]
+			for _, fieldID := range slices.Sorted(maps.Keys(action.Values)) {
+				field, ok := targetFields[fieldID]
+				if !ok {
+					continue
+				}
+				if err := workitemmodel.ValidateFieldValueOptionAvailability(field, nil, action.Values[fieldID]); err != nil {
+					if checkErr := checkProjectDefinitionPreview(preview, err, location); checkErr != nil {
+						return checkErr
+					}
+				}
+			}
+		}
+	}
+	return nil
 }

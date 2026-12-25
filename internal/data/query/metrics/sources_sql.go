@@ -612,7 +612,7 @@ func sourceColumnMaps(source querypanorama.MetricSource, columnIDs []string, bin
 		}
 		colFields[colID] = fid
 		if kind == "select" && len(opts) > 0 {
-			colOpts[colID] = querypanorama.FilterOptionLabels(opts, bindings, source.ProjectID(), source.TypeID(), colID)
+			colOpts[colID] = querypanorama.FilterOptionLabelsWithParents(opts, source.ColumnOptionParents(colID), bindings, source.ProjectID(), source.TypeID(), colID)
 		}
 	}
 	return colFields, colOpts

@@ -21,12 +21,19 @@ const (
 		AND (n.field_kind NOT IN ('text','rich_text') OR stored.val <> '""'::jsonb)
 		AND (n.json_kind <> 'array' OR stored.val <> '[]'::jsonb)
 	WHEN 'eq' THEN
-		jsonb_typeof(stored.val) = n.json_kind AND stored.val = n.val
+		jsonb_typeof(stored.val) = n.json_kind
+		AND CASE
+			WHEN n.field_kind = 'select' AND jsonb_typeof(n.val) = 'array' THEN n.val ? (stored.val#>>'{}')
+			ELSE stored.val = n.val
+		END
 	WHEN 'ne' THEN
 		jsonb_typeof(stored.val) = n.json_kind
 		AND (n.field_kind NOT IN ('text','rich_text') OR stored.val <> '""'::jsonb)
 		AND (n.json_kind <> 'array' OR stored.val <> '[]'::jsonb)
-		AND stored.val <> n.val
+		AND CASE
+			WHEN n.field_kind = 'select' AND jsonb_typeof(n.val) = 'array' THEN NOT (n.val ? (stored.val#>>'{}'))
+			ELSE stored.val <> n.val
+		END
 	WHEN 'contains' THEN
 		CASE WHEN n.json_kind = 'array' THEN
 			jsonb_typeof(stored.val) = n.json_kind AND (stored.val ? n.val_text)

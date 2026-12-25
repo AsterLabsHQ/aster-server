@@ -13,6 +13,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
@@ -171,7 +172,7 @@ func (access readAccess) writeRecordExport(ctx context.Context, revision int64, 
 		includeParent:   slices.Contains(input.Columns, workitemquery.ColParent),
 		limits:          limits,
 	}
-	needsDefinition := input.Importable || input.Format == workitemquery.FormatXLSX
+	needsDefinition := input.Importable || input.Format == workitemquery.FormatXLSX || (query.FieldIDs != nil && len(*query.FieldIDs) > 0)
 	for _, col := range input.Columns {
 		if strings.HasPrefix(col, workitemquery.RelationColPrefix) || strings.HasPrefix(col, workitemquery.RelationReversePrefix) {
 			needsDefinition = true
@@ -253,6 +254,8 @@ func projectTypeFieldMap(definition projectDefinition, kind projectWorkItemTypeD
 			Name:         def.Name,
 			Kind:         def.Kind,
 			Formula:      def.Formula,
+			Options:      def.Options,
+			OptionPaths:  configmodel.OptionPaths(def.Options),
 			ReadRoleIDs:  binding.ReadRoleIDs,
 			ReadGroupIDs: binding.ReadGroupIDs,
 		}
@@ -949,11 +952,11 @@ func (export *recordExportWriter) writePage(ctx context.Context, access readAcce
 		typeFields := export.fieldsByType[row.TypeID]
 		cells := make([]string, len(export.columns))
 		for index, column := range export.columns {
+			field, hasField := typeFields[column]
 			if export.importable {
-				field, hasField := typeFields[column]
 				cells[index] = formatImportableExportCell(row, meta, field, hasField, column, forCSV)
 			} else {
-				cells[index] = recordExportCell(row, meta, column, forCSV)
+				cells[index] = recordExportCell(row, meta, field, hasField, column, forCSV)
 			}
 		}
 		if err := export.write(cells); err != nil {
@@ -986,7 +989,7 @@ func (export *recordExportWriter) write(cells []string) error {
 	return export.writer.Error()
 }
 
-func recordExportCell(row recordQueryRow, meta recordExportMetadata, column string, forCSV bool) string {
+func recordExportCell(row recordQueryRow, meta recordExportMetadata, field fieldDef, hasField bool, column string, forCSV bool) string {
 	safe := func(text string) string {
 		if forCSV {
 			return safeRecordCSVText(text)
@@ -1015,6 +1018,34 @@ func recordExportCell(row recordQueryRow, meta recordExportMetadata, column stri
 		value := row.Values[column]
 		if len(value) == 0 || string(value) == "null" {
 			return ""
+		}
+		if hasField && len(field.OptionPaths) > 0 {
+			switch field.Kind {
+			case "select":
+				var id string
+				if json.Unmarshal(value, &id) == nil {
+					if path := field.OptionPaths[id]; path != "" {
+						return safe(path)
+					}
+					return safe(id)
+				}
+			case "multi_select":
+				var items []string
+				if json.Unmarshal(value, &items) == nil {
+					replaced := false
+					for i, id := range items {
+						if path := field.OptionPaths[id]; path != "" {
+							items[i] = path
+							replaced = true
+						}
+					}
+					if replaced {
+						if encoded, err := json.Marshal(items); err == nil {
+							return string(encoded)
+						}
+					}
+				}
+			}
 		}
 		if value[0] == '"' {
 			var text string
@@ -1058,7 +1089,17 @@ func formatImportableExportCell(row recordQueryRow, meta recordExportMetadata, f
 		}
 		if hasField {
 			switch field.Kind {
-			case "multi_select", "multi_member", "tags":
+			case "multi_select":
+				var items []string
+				if json.Unmarshal(raw, &items) == nil {
+					for i, id := range items {
+						if path := field.OptionPaths[id]; path != "" {
+							items[i] = path
+						}
+					}
+					return safe(strings.Join(items, "|"))
+				}
+			case "multi_member", "tags":
 				var items []string
 				if json.Unmarshal(raw, &items) == nil {
 					return safe(strings.Join(items, "|"))
@@ -1076,7 +1117,15 @@ func formatImportableExportCell(row recordQueryRow, meta recordExportMetadata, f
 					}
 					return "false"
 				}
-			case "text", "rich_text", "url", "date", "select", "member":
+			case "select":
+				var text string
+				if json.Unmarshal(raw, &text) == nil {
+					if path := field.OptionPaths[text]; path != "" {
+						return safe(path)
+					}
+					return safe(text)
+				}
+			case "text", "rich_text", "url", "date", "member":
 				var text string
 				if json.Unmarshal(raw, &text) == nil {
 					return safe(text)

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
@@ -312,6 +313,32 @@ func CompileRecordFilterOperand(filter RecordQueryFilter, field RecordFilterFiel
 	case "lt", "lte", "gt", "gte":
 		if field.Kind == "date" {
 			return kind, nil, value, nil
+		}
+	case "any_of", "none_of":
+		if len(field.OptionParents) > 0 && (field.Kind == "select" || field.Kind == "multi_select") {
+			var ids []string
+			if json.Unmarshal(filter.Value, &ids) == nil {
+				if expanded, added := configmodel.ExpandOptionIDsFromParents(field.Options, field.OptionParents, ids); added {
+					raw, err := json.Marshal(expanded)
+					if err != nil {
+						return "", nil, "", err
+					}
+					return kind, raw, "", nil
+				}
+			}
+		}
+	case "eq", "ne":
+		if len(field.OptionParents) > 0 && field.Kind == "select" {
+			var id string
+			if json.Unmarshal(filter.Value, &id) == nil {
+				if expanded, added := configmodel.ExpandOptionIDsFromParents(field.Options, field.OptionParents, []string{id}); added {
+					raw, err := json.Marshal(expanded)
+					if err != nil {
+						return "", nil, "", err
+					}
+					return kind, raw, "", nil
+				}
+			}
 		}
 	}
 	return kind, slices.Clone(filter.Value), "", nil

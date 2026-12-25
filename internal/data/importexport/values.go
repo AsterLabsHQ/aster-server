@@ -254,6 +254,44 @@ func parseImportBoolean(raw string) (json.RawMessage, error) {
 	}
 }
 
+func importOptionPaths(options []importexportbiz.Option) map[string]string {
+	byID := make(map[string]importexportbiz.Option, len(options))
+	hasParent := false
+	for _, opt := range options {
+		byID[opt.ID] = opt
+		if opt.ParentID != "" {
+			hasParent = true
+		}
+	}
+	if !hasParent {
+		return nil
+	}
+	paths := make(map[string]string)
+	for _, opt := range options {
+		if opt.ParentID == "" {
+			continue
+		}
+		parts := []string{opt.Label}
+		seen := map[string]bool{opt.ID: true}
+		cur := opt
+		for cur.ParentID != "" && len(parts) <= 5 {
+			if seen[cur.ParentID] {
+				break
+			}
+			parent, ok := byID[cur.ParentID]
+			if !ok {
+				break
+			}
+			seen[parent.ID] = true
+			parts = append(parts, parent.Label)
+			cur = parent
+		}
+		slices.Reverse(parts)
+		paths[opt.ID] = strings.Join(parts, " / ")
+	}
+	return paths
+}
+
 func resolveImportOption(options []importexportbiz.Option, raw string) (string, error) {
 	token := strings.TrimSpace(raw)
 	for _, opt := range options {
@@ -271,9 +309,24 @@ func resolveImportOption(options []importexportbiz.Option, raw string) (string, 
 	case 1:
 		return matched[0], nil
 	case 0:
+		if paths := importOptionPaths(options); len(paths) > 0 {
+			var pathMatched []string
+			for _, opt := range options {
+				if paths[opt.ID] == token {
+					pathMatched = append(pathMatched, opt.ID)
+				}
+			}
+			switch len(pathMatched) {
+			case 1:
+				return pathMatched[0], nil
+			case 0:
+			default:
+				return "", invalid("ambiguous_field_option", "字段选项路径「"+token+"」存在重名，请改用选项 ID")
+			}
+		}
 		return "", invalid("invalid_field_option", "找不到字段选项「"+token+"」")
 	default:
-		return "", invalid("ambiguous_field_option", "字段选项名称「"+token+"」存在重名，请改用选项 ID")
+		return "", invalid("ambiguous_field_option", "字段选项名称「"+token+"」存在重名，请改用完整路径或选项 ID")
 	}
 }
 

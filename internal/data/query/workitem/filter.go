@@ -47,7 +47,8 @@ func loadRecordFilterFields(ctx context.Context, access readAccess, typeIDs []st
 		authzsql.GroupIDsColumn(authzsql.Table("kind")),
 	)
 	query := `SELECT f.id, f.kind, COALESCE(f.formula->>'resultKind',''), COALESCE((
-		SELECT jsonb_agg(o.id) FROM field_options o WHERE (o.tenant_id, o.project_id, o.type_id, o.field_id)
+		SELECT jsonb_agg(jsonb_build_object('id', o.id, 'parentId', COALESCE(o.parent_id, '')) ORDER BY o.position, o.id)
+		FROM field_options o WHERE (o.tenant_id, o.project_id, o.type_id, o.field_id)
 			= (f.tenant_id, f.project_id, f.type_id, f.id)), '[]'::jsonb)
 		FROM field_defs f JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (f.tenant_id, f.project_id, f.type_id)
 		WHERE (f.tenant_id, f.project_id, f.type_id) = ($1, $2, $3) AND f.id = ANY($4::text[])
@@ -64,8 +65,21 @@ func loadRecordFilterFields(ctx context.Context, access readAccess, typeIDs []st
 		if err := rows.Scan(&id, &field.Kind, &resultKind, &options); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal(options, &field.Options); err != nil {
+		var optionEntries []struct {
+			ID       string `json:"id"`
+			ParentID string `json:"parentId"`
+		}
+		if err := json.Unmarshal(options, &optionEntries); err != nil {
 			return nil, err
+		}
+		for _, opt := range optionEntries {
+			field.Options = append(field.Options, opt.ID)
+			if opt.ParentID != "" {
+				if field.OptionParents == nil {
+					field.OptionParents = make(map[string]string)
+				}
+				field.OptionParents[opt.ID] = opt.ParentID
+			}
 		}
 		if field.Kind == workitemquery.FormulaFieldKind {
 			field.Formula = true

@@ -96,6 +96,7 @@ type ProjectWorkflowNode struct {
 	BaseDurationWorkdays       *int                     `json:"baseDurationWorkdays,omitempty"`
 	Milestone                  bool                     `json:"milestone,omitempty"`
 	Conclusion                 *ProjectNodeConclusion   `json:"conclusion,omitempty"`
+	CompletionTips             string                   `json:"completionTips,omitempty"`
 }
 
 type ProjectNodeEdge struct {

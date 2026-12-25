@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 )
 
@@ -36,5 +37,50 @@ func TestImportableExportCellFormat(t *testing.T) {
 	}
 	if got := formatImportableExportCell(row, meta, fieldDef{}, false, workitemquery.RelationColPrefix+"rel1", false); got != "peer-1|peer-2" {
 		t.Fatalf("relation cell = %q", got)
+	}
+}
+
+func TestCascadingOptionExportCellFormat(t *testing.T) {
+	options := []configmodel.Option{
+		{ID: "flat", Label: "平级"},
+		{ID: "root", Label: "硬件"},
+		{ID: "mid", Label: "主板", ParentID: "root"},
+		{ID: "leaf", Label: "电源", ParentID: "mid"},
+		{ID: "leaf2", Label: "内存", ParentID: "mid"},
+	}
+	paths := configmodel.OptionPaths(options)
+	singleField := fieldDef{Kind: "select", Options: options, OptionPaths: paths}
+	multiField := fieldDef{Kind: "multi_select", Options: options, OptionPaths: paths}
+	row := recordQueryRow{
+		RecordQueryItem: workitemquery.RecordQueryItem{
+			ID: "rec-1", TypeID: "task",
+			Values: map[string]json.RawMessage{
+				"cat_flat": json.RawMessage(`"flat"`),
+				"cat_deep": json.RawMessage(`"leaf"`),
+				"cats":     json.RawMessage(`["flat","leaf","leaf2"]`),
+			},
+		},
+	}
+	meta := recordExportMetadata{}
+
+	// Flat option without a parent keeps its stored ID as before.
+	if got := recordExportCell(row, meta, singleField, true, "cat_flat", false); got != "flat" {
+		t.Fatalf("standard flat export = %q, want flat", got)
+	}
+	if got := formatImportableExportCell(row, meta, singleField, true, "cat_flat", false); got != "flat" {
+		t.Fatalf("importable flat export = %q, want flat", got)
+	}
+	// Parented option exports its full "Parent / Child" path in both standard and importable formats.
+	if got := recordExportCell(row, meta, singleField, true, "cat_deep", false); got != "硬件 / 主板 / 电源" {
+		t.Fatalf("standard cascading export = %q", got)
+	}
+	if got := formatImportableExportCell(row, meta, singleField, true, "cat_deep", false); got != "硬件 / 主板 / 电源" {
+		t.Fatalf("importable cascading export = %q", got)
+	}
+	if got := recordExportCell(row, meta, multiField, true, "cats", false); got != `["flat","硬件 / 主板 / 电源","硬件 / 主板 / 内存"]` {
+		t.Fatalf("standard multi cascading export = %q", got)
+	}
+	if got := formatImportableExportCell(row, meta, multiField, true, "cats", false); got != "flat|硬件 / 主板 / 电源|硬件 / 主板 / 内存" {
+		t.Fatalf("importable multi cascading export = %q", got)
 	}
 }
