@@ -66,7 +66,10 @@ func TestRuntimeStatusActiveGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	releases := currentGrantVersions()
 	zero, one, two := int64(0), int64(1), int64(2)
+	own, shared := releases[role].Version, releases["aster_runtime"].Version
+	ownNext, sharedNext := own+1, shared+1
 	for _, tc := range []struct {
 		name, login, checksum string
 		version, minimum      *int64
@@ -76,20 +79,20 @@ func TestRuntimeStatusActiveGrants(t *testing.T) {
 		{"legacy service", role, digest, nil, nil, true, nil},
 		{"legacy mismatch", role, "old", nil, nil, true, RuntimeSchemaBehind},
 		{"legacy shared", "aster_runtime", "", nil, nil, true, nil},
-		{"shared", "aster_runtime", baselineChecksum, &one, &one, false, nil},
-		{"wrong shared digest", "aster_runtime", digest, &one, &one, false, RuntimeSchemaBehind},
-		{"equal", role, digest, &one, &one, false, nil},
-		{"mismatch", role, "other", &one, &one, false, RuntimeSchemaBehind},
-		{"expand", role, "other", &two, &one, false, nil},
-		{"grants floor", role, digest, &two, &two, false, RuntimeSchemaUpgradeRequired},
-		{"shared grants floor", "aster_runtime", baselineChecksum, &two, &two, false, RuntimeSchemaUpgradeRequired},
-		{"floor above installed version", role, digest, &one, &two, false, RuntimeSchemaBehind},
+		{"shared", "aster_runtime", releases["aster_runtime"].Checksum, &shared, &shared, false, nil},
+		{"wrong shared digest", "aster_runtime", digest, &shared, &shared, false, RuntimeSchemaBehind},
+		{"equal", role, digest, &own, &own, false, nil},
+		{"mismatch", role, "other", &own, &own, false, RuntimeSchemaBehind},
+		{"expand", role, "other", &ownNext, &own, false, nil},
+		{"grants floor", role, digest, &ownNext, &ownNext, false, RuntimeSchemaUpgradeRequired},
+		{"shared grants floor", "aster_runtime", releases["aster_runtime"].Checksum, &sharedNext, &sharedNext, false, RuntimeSchemaUpgradeRequired},
+		{"floor above installed version", role, digest, &own, &ownNext, false, RuntimeSchemaBehind},
 		{"behind", role, digest, &zero, &zero, false, RuntimeSchemaBehind},
 		{"desired only", role, digest, nil, nil, false, RuntimeSchemaBehind},
-		{"missing floor", role, digest, &two, nil, false, RuntimeSchemaBehind},
-		{"missing checksum", role, "", &two, &one, false, RuntimeSchemaBehind},
-		{"missing checksum before grants floor", role, "", &two, &two, false, RuntimeSchemaBehind},
-		{"shared missing checksum before grants floor", "aster_runtime", "", &two, &two, false, RuntimeSchemaBehind},
+		{"missing floor", role, digest, &ownNext, nil, false, RuntimeSchemaBehind},
+		{"missing checksum", role, "", &ownNext, &own, false, RuntimeSchemaBehind},
+		{"missing checksum before grants floor", role, "", &ownNext, &ownNext, false, RuntimeSchemaBehind},
+		{"shared missing checksum before grants floor", "aster_runtime", "", &sharedNext, &sharedNext, false, RuntimeSchemaBehind},
 		{"new role missing checksum before grants floor", "aster_relay_v2_runtime", "", &two, &one, false, RuntimeSchemaBehind},
 		{"new role v1", "aster_identity_api_runtime", "new", &one, &zero, false, nil},
 		{"new role ahead", "aster_identity_worker_runtime", "new", &two, &zero, false, nil},
@@ -130,7 +133,8 @@ func TestRequiredActiveGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	one := int64(1)
-	for _, version := range []int64{1, 2} {
+	own := currentGrantVersions()[role].Version
+	for _, version := range []int64{own, own + 1} {
 		s := runtimeStatus{Migrations: []migration{}, GrantsVersion: &version, GrantsMinimum: &one, Checksum: digest}
 		for _, change := range []func([]runtimeGrant) []runtimeGrant{
 			func(g []runtimeGrant) []runtimeGrant { return g[1:] },
@@ -147,12 +151,12 @@ func TestRequiredActiveGrants(t *testing.T) {
 		s.Active = slices.Clone(required)
 		s.Active[lock].Permissions = "su"
 		s.Active[lock].LockColumn = ""
-		if err := s.checkGrants(role); (err == nil) != (version > 1) {
+		if err := s.checkGrants(role); (err == nil) != (version > own) {
 			t.Fatalf("v%d table UPDATE replacing lock grant: %v", version, err)
 		}
 		s.Active = append(slices.Clone(required), runtimeGrant{"new_table", "s", ""})
 		slices.Reverse(s.Active)
-		if err := s.checkGrants(role); (err == nil) != (version > 1) {
+		if err := s.checkGrants(role); (err == nil) != (version > own) {
 			t.Fatalf("v%d expanded grants: %v", version, err)
 		}
 	}
