@@ -1935,10 +1935,12 @@ sql_reads:
         - automation_rule_revisions
         - automation_runs
       identity:
+        - account_contacts
         - tenant_department_ancestors
         - tenant_department_members
         - tenant_members
         - tenant_permission_groups
+        - tenants
         - users
       openplatform:
         - applications

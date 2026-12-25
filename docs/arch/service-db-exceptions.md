@@ -124,7 +124,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## project
 
-本服务 36 张，跨服务只读 46 张，例外 71 张（写入 61 张，锁定读取 17 张）。
+本服务 36 张，跨服务只读 47 张，例外 71 张（写入 61 张，锁定读取 18 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -156,7 +156,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `member_comment_mention_notifications` | notification | SI | B2-H | `data/notification.AppendCommentMentionNotificationsTx` |
 | `member_follower_notifications` | notification | SI | B2-H | `data/notification.writeFollowerNotifications` |
 | `member_metric_digest_notifications` | notification | SI | B2-H | `data/notification.EnqueueMemberMetricDigestTx` |
-| `member_notification_preferences` | notification | SIU | B2-H | `data/notification.Service.UpdateMemberNotificationPreferences` |
+| `member_notification_preferences` | notification | SIUL | B2-H B2-L1 | `data/notification.Service.UpdateMemberNotificationPreferences` |
 | `member_notifications` | notification | SIUL | B2-H B2-L1 | `data/notification.AppendCommentMentionNotificationsTx`、`data/notification.AppendRecordImportNotificationTx`、`data/notification.AppendReviewIssueNotificationsTx`、`data/notification.AppendWorkItemAssignedNotificationsTx`、`data/notification.AppendWorkItemNodeAssignedNotificationsTx`、`data/notification.EnqueueMemberMetricDigestTx`、`data/notification.NotifyNodeConsentRevokedTx`、`data/notification.WriteAutomationNotificationsTx`、`data/notification.appendSpaceAccessNotificationsTx`、`data/notification.markVisibleMemberNotificationsRead`、`data/notification.notifyAgentRunTx`、`data/notification.writeFollowerNotifications` |
 | `member_personal_notifications` | notification | SI | B2-H | `data/notification.AppendWorkItemAssignedNotificationsTx`、`data/notification.AppendWorkItemNodeAssignedNotificationsTx` |
 | `member_record_import_notifications` | notification | SI | B2-H | `data/notification.AppendRecordImportNotificationTx` |

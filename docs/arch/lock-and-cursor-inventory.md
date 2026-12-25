@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 295 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 300 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -105,13 +105,13 @@
 | [internal/data/identity/identity_connections.go:585](../../internal/data/identity/identity_connections.go#L585) | `OperatorDisableSSORequired` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/identity_connections.go:722](../../internal/data/identity/identity_connections.go#L722) | `VerifyTenantDomain` | `FOR UPDATE` |
 | [internal/data/identity/identity_connections.go:785](../../internal/data/identity/identity_connections.go#L785) | `VerifyTenantDomain` | `FOR UPDATE` |
-| [internal/data/identity/invitations.go:486](../../internal/data/identity/invitations.go#L486) | `ResendTenantInvitation` | `FOR UPDATE OF i` |
-| [internal/data/identity/invitations.go:562](../../internal/data/identity/invitations.go#L562) | `RevokeTenantInvitation` | `FOR UPDATE` |
+| [internal/data/identity/invitations.go:479](../../internal/data/identity/invitations.go#L479) | `ResendTenantInvitation` | `FOR UPDATE OF i` |
+| [internal/data/identity/invitations.go:555](../../internal/data/identity/invitations.go#L555) | `RevokeTenantInvitation` | `FOR UPDATE` |
+| [internal/data/identity/invitations.go:695](../../internal/data/identity/invitations.go#L695) | `AcceptAccountInvitation` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/invitations.go:702](../../internal/data/identity/invitations.go#L702) | `AcceptAccountInvitation` | `FOR NO KEY UPDATE` |
-| [internal/data/identity/invitations.go:709](../../internal/data/identity/invitations.go#L709) | `AcceptAccountInvitation` | `FOR NO KEY UPDATE` |
-| [internal/data/identity/invitations.go:724](../../internal/data/identity/invitations.go#L724) | `AcceptAccountInvitation` | `FOR UPDATE` |
-| [internal/data/identity/invitations.go:842](../../internal/data/identity/invitations.go#L842) | `DeclineAccountInvitation` | `FOR NO KEY UPDATE` |
-| [internal/data/identity/invitations.go:856](../../internal/data/identity/invitations.go#L856) | `DeclineAccountInvitation` | `FOR UPDATE` |
+| [internal/data/identity/invitations.go:717](../../internal/data/identity/invitations.go#L717) | `AcceptAccountInvitation` | `FOR UPDATE` |
+| [internal/data/identity/invitations.go:835](../../internal/data/identity/invitations.go#L835) | `DeclineAccountInvitation` | `FOR NO KEY UPDATE` |
+| [internal/data/identity/invitations.go:849](../../internal/data/identity/invitations.go#L849) | `DeclineAccountInvitation` | `FOR UPDATE` |
 | [internal/data/identity/member_access_tokens.go:107](../../internal/data/identity/member_access_tokens.go#L107) | `lockMemberAccessTokenActorAccount` | `FOR NO KEY UPDATE OF account` |
 | [internal/data/identity/member_login.go:139](../../internal/data/identity/member_login.go#L139) | `IssueSignInTicket` | `FOR SHARE OF s` |
 | [internal/data/identity/member_login.go:181](../../internal/data/identity/member_login.go#L181) | `IssueSignInTicket` | `FOR UPDATE` |
@@ -169,6 +169,10 @@
 | [internal/data/media/worker.go:135](../../internal/data/media/worker.go#L135) | `claim` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/media/worker.go:168](../../internal/data/media/worker.go#L168) | `lock` | `FOR UPDATE` |
 | [internal/data/notification/automation_channels.go:30](../../internal/data/notification/automation_channels.go#L30) | `ProjectAutomationChannelTx` | `FOR SHARE OF c` |
+| [internal/data/notification/mail.go:142](../../internal/data/notification/mail.go#L142) | `claimDailyNotificationMailSQL` | `FOR UPDATE OF pref SKIP LOCKED` |
+| [internal/data/notification/mail.go:158](../../internal/data/notification/mail.go#L158) | `claimRetryingInstantMailSQL` | `FOR UPDATE OF d SKIP LOCKED` |
+| [internal/data/notification/mail.go:176](../../internal/data/notification/mail.go#L176) | `claimFreshInstantMailSQL` | `FOR UPDATE OF n SKIP LOCKED` |
+| [internal/data/notification/mail.go:583](../../internal/data/notification/mail.go#L583) | `settleDailyMailTx` | `FOR UPDATE` |
 | [internal/data/notification/member_notification_actions.go:103](../../internal/data/notification/member_notification_actions.go#L103) | `NotificationActionSeedTx` | `FOR SHARE OF notification` |
 | [internal/data/notification/member_notification_merge.go:48](../../internal/data/notification/member_notification_merge.go#L48) | `LockMemberNotificationRecipientsTx` | `pg_advisory_xact_lock(high, low) FROM keys ORDER BY high, low` |
 | [internal/data/notification/member_notifications.go:380](../../internal/data/notification/member_notifications.go#L380) | `lockMemberNotificationWrite` | `FOR SHARE OF project` |
@@ -180,6 +184,7 @@
 | [internal/data/notification/notification_channel_delivery.go:294](../../internal/data/notification/notification_channel_delivery.go#L294) | `prepareNotificationChannelDeliveryOnce` | `FOR SHARE` |
 | [internal/data/notification/notification_channel_delivery.go:373](../../internal/data/notification/notification_channel_delivery.go#L373) | `loadNotificationDeliveryAuthority` | `FOR UPDATE OF d` |
 | [internal/data/notification/notification_channels.go:261](../../internal/data/notification/notification_channels.go#L261) | `lockNotificationChannel` | `FOR UPDATE` |
+| [internal/data/notification/preferences.go:158](../../internal/data/notification/preferences.go#L158) | `UpdateMemberNotificationPreferences` | `FOR UPDATE` |
 | [internal/data/openplatform/application_authorization.go:44](../../internal/data/openplatform/application_authorization.go#L44) | `lockTenantDirectory` | `FOR SHARE` |
 | [internal/data/openplatform/application_authorization.go:62](../../internal/data/openplatform/application_authorization.go#L62) | `lockTenantAdmin` | `FOR SHARE OF account` |
 | [internal/data/openplatform/application_authorization.go:67](../../internal/data/openplatform/application_authorization.go#L67) | `lockTenantAdmin` | `FOR SHARE` |
@@ -311,7 +316,7 @@
 | [internal/data/definition/permission_group_usage.go:111](../../internal/data/definition/permission_group_usage.go#L111) | `decodePermissionGroupUsageCursor` |
 | [internal/data/definition/space_access_request_query.go:104](../../internal/data/definition/space_access_request_query.go#L104) | `decodeSpaceAccessRequestPosition` |
 | [internal/data/definition/space_audit.go:105](../../internal/data/definition/space_audit.go#L105) | `decodeSpaceAuditPosition` |
-| [internal/data/identity/invitations.go:116](../../internal/data/identity/invitations.go#L116) | `decodeTenantInvitationCursor` |
+| [internal/data/identity/invitations.go:109](../../internal/data/identity/invitations.go#L109) | `decodeTenantInvitationCursor` |
 | [internal/data/notification/member_notifications.go:465](../../internal/data/notification/member_notifications.go#L465) | `decodeMemberNotificationPosition` |
 | [internal/data/openplatform/event_subscription_cursor.go:89](../../internal/data/openplatform/event_subscription_cursor.go#L89) | `encodeEventCursor` |
 | [internal/data/openplatform/event_subscription_cursor.go:138](../../internal/data/openplatform/event_subscription_cursor.go#L138) | `decodeEventCursor` |

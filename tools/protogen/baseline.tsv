@@ -101,8 +101,8 @@ GET	/open/v1/me/recent-items	listRecentSearchItems	insights	true	false	6	[]	dea6
 POST	/open/v1/me/recent-items	recordRecentSearchItem	insights	true	false	6	[]	c621569d35ffb9fb5e5c0e4a1b44d96584d421c576ddd816db0ffa242b7b0136
 GET	/open/v1/me/notifications	listMemberNotifications	project	true	false	6	[]	7082a2bf032d659d3ce69b384441e6257f6673f55b392c42328c661541100c7d
 GET	/open/v1/me/notifications/unread-count	countUnreadMemberNotifications	project	true	false	6	[]	3af7d63eb4a5ce32edb9a7e8c13b2b30aa48b64b99e0f9994703de656d86b04a
-GET	/open/v1/me/notification-preferences	getMemberNotificationPreferences	project	true	false	6	[]	cbf80666cd4d8146a44b36987ad528a96589df7f0f4d8a73f29bf5b1b101d1f9
-PUT	/open/v1/me/notification-preferences	updateMemberNotificationPreferences	project	true	false	6	[]	e792aa4755eb84fb559aca173a1d681fc0a87e035df535751a40aa6b108e520c
+GET	/open/v1/me/notification-preferences	getMemberNotificationPreferences	project	true	false	6	[]	1f953eb0ddcdc4e87c64bff464dd66114aac0e5f9cab40a2f4687e6bcd752972
+PUT	/open/v1/me/notification-preferences	updateMemberNotificationPreferences	project	true	false	6	[]	81f47e3d13c0b410b9b9a8e19e01243482bc7f055932645e0cbf8be61957e685
 GET	/open/v1/me/followed-work-items	listFollowedWorkItems	workitem	true	false	6	[]	5e040776cd4714e456d381befe0980ff2825f736ba6e3f461637024705862a69
 POST	/open/v1/me/notifications/{notificationId}:read	markMemberNotificationRead	project	true	false	6	[]	3f0c13e3303b2f516989bfd43dc97e5be0406cbd6655c9838eaf99b0e2ae6708
 GET	/open/v1/me/notifications/{notificationId}/metric-digest	getMemberMetricDigest	project	true	false	6	[]	71f6f85fa43cd813f232810e33cc327bcd1dc3ca3b0c4b42aeecd9cda89eab8a

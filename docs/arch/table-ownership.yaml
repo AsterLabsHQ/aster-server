@@ -2,22 +2,22 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: 956ea112b9ccb0a45019fa6b1e04cc5583247256440ceac9037a00e3ab326257
+sql_sha256: 8a9a190709506bcbb9e7bd070f75c4831161e7de457ee898479b711c07b28a0c
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
-  application_tables: 219
+  application_tables: 220
   functions: 62
   triggers: 44
   trigger_tiers:
     A: 20
     B: 24
     C: 0
-  foreign_keys: 436
+  foreign_keys: 437
   cross_domain_foreign_keys: 222
-  foreign_keys_with_mutating_action: 105
+  foreign_keys_with_mutating_action: 106
 tables:
   - name: account_contacts
     owner: identity
@@ -253,6 +253,9 @@ tables:
   - name: member_metric_digest_notifications
     owner: notification
     source: internal/data/schema/migrations/0001_baseline.sql:2429
+  - name: member_notification_mail_deliveries
+    owner: notification
+    source: internal/data/schema/migrations/0023_notification_mail.sql:49
   - name: member_notification_preferences
     owner: notification
     source: internal/data/schema/migrations/0010_personal_notifications.sql:63
@@ -3353,6 +3356,19 @@ foreign_keys:
     on_delete: no action
     on_update: no action
     source: internal/data/schema/migrations/0021_enforced_sign_in.sql:15
+  - table: member_notification_mail_deliveries
+    owner: notification
+    columns:
+      - tenant_id
+      - notification_id
+    references: member_notifications
+    referenced_owner: notification
+    referenced_columns:
+      - tenant_id
+      - id
+    on_delete: cascade
+    on_update: no action
+    source: internal/data/schema/migrations/0023_notification_mail.sql:64
   - table: record_node_review_stamps
     owner: review
     columns:

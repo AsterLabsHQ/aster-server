@@ -126,7 +126,7 @@ func TestSharedInventoryIncludesIncrementsButNotServiceTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline)+"\nCREATE TABLE runtime_active_grants(id int);\nCREATE TABLE record_exports(id int);\nCREATE TABLE record_batches(id int);\nCREATE TABLE member_notification_preferences(id int);\nCREATE TABLE member_personal_notifications(id int);\nCREATE TABLE connection_sign_ins(id int);\nCREATE TABLE external_identities(id int);\nCREATE TABLE identity_audit_events(id int);\nCREATE TABLE identity_connections(id int);\nCREATE TABLE tenant_sign_in_policies(id int);\nCREATE TABLE member_work_times(id int);\nCREATE TABLE identity_messages(id int);\nCREATE TABLE verification_challenges(id int);\nCREATE TABLE tenant_invitations(id int);\nCREATE TABLE invitation_role_jobs(id int);\nCREATE TABLE metric_work_item_status_spans(id int);\nCREATE TABLE metric_status_span_progress(id int);\nCREATE TABLE platform_settings(id int);\nCREATE TABLE tenant_emergency_accounts(id int);\nCREATE TABLE tenant_domains(id int);\nCREATE TABLE invitation_role_receipts(id int);\nCREATE TABLE member_notification_mail_deliveries(id int);")
+	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline)+"\nCREATE TABLE runtime_active_grants(id int);\nCREATE TABLE record_exports(id int);\nCREATE TABLE record_batches(id int);\nCREATE TABLE member_notification_preferences(id int);\nCREATE TABLE member_personal_notifications(id int);\nCREATE TABLE connection_sign_ins(id int);\nCREATE TABLE external_identities(id int);\nCREATE TABLE identity_audit_events(id int);\nCREATE TABLE identity_connections(id int);\nCREATE TABLE tenant_sign_in_policies(id int);\nCREATE TABLE member_work_times(id int);\nCREATE TABLE identity_messages(id int);\nCREATE TABLE verification_challenges(id int);\nCREATE TABLE tenant_invitations(id int);\nCREATE TABLE invitation_role_jobs(id int);\nCREATE TABLE metric_work_item_status_spans(id int);\nCREATE TABLE metric_status_span_progress(id int);\nCREATE TABLE platform_settings(id int);\nCREATE TABLE tenant_emergency_accounts(id int);\nCREATE TABLE tenant_domains(id int);\nCREATE TABLE member_notification_mail_deliveries(id int);")
 	writeMigrationFixture(t, root, InfraTemplateSQL, infraTemplateFixture(t))
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_unrelated.sql", "CREATE TABLE unrelated(id int);")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0002_domain.sql", "CREATE TABLE unrelated_domain(id int);")
@@ -245,7 +245,7 @@ func TestActiveSQLInventory(t *testing.T) {
 	if inventory.SQLFile != ActiveBaselineSQL {
 		t.Fatalf("active inventory uses %q, want %q", inventory.SQLFile, ActiveBaselineSQL)
 	}
-	if counts.Tables != 219 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 436 ||
+	if counts.Tables != 220 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 437 ||
 		!reflect.DeepEqual(counts.TriggerTier, map[string]int{"A": 20, "B": 24, "C": 0}) ||
 		inventory.Ledger.Name != "schema_migrations" {
 		t.Fatalf("unexpected PostgreSQL inventory: %+v", counts)

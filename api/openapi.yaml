@@ -12317,10 +12317,10 @@ paths:
       tags:
       - Member Identity
       summary: Read the current member's notification preferences
-      description: Nothing is muted before the first change.
+      description: Nothing is muted and no mail is sent before the first change.
       responses:
         '200':
-          description: The muted kinds and projects.
+          description: The muted kinds and projects and the e-mail settings.
           content:
             application/json:
               schema:
@@ -12339,7 +12339,8 @@ paths:
       - Member Identity
       summary: Replace the current member's notification preferences
       description: Mutes later inbox notifications. Earlier ones stay in the inbox. Mentions, space access reviews and
-        questions of agents are always delivered.
+        questions of agents are always delivered. A muted notification sends no mail either. A mail is sent only while
+        the member can still read the notification, at most 100 a day.
       requestBody:
         required: true
         content:
@@ -38919,12 +38920,98 @@ components:
       - work_item_assigned
       - work_item_node_assigned
       - work_item_due
+    EmailNotificationKind:
+      type: string
+      enum:
+      - space_access_review
+      - space_access_result
+      - automation_work_item
+      - followed_work_item
+      - comment_mention
+      - metric_digest
+      - review_issue
+      - record_import_completed
+      - node_consent_revoked
+      - agent_question
+      - agent_completed
+      - agent_failed
+      - work_item_assigned
+      - work_item_node_assigned
+      - work_item_due
+    EmailNotificationPreferences:
+      type: object
+      required:
+      - mode
+      - kinds
+      - timeZone
+      - dailyHour
+      properties:
+        mode:
+          type: string
+          enum:
+          - 'off'
+          - instant
+          - daily
+          description: instant sends a notification that is still unread after two minutes. daily sends one mail with
+            the unread notifications since the last one. Both start with the notifications that arrive after the change.
+        kinds:
+          type: array
+          items:
+            $ref: '#/components/schemas/EmailNotificationKind'
+          description: Empty for every kind that is not muted.
+          maxItems: 50
+          uniqueItems: true
+        timeZone:
+          type: string
+          description: IANA name, for the daily mail.
+          minLength: 1
+          maxLength: 128
+        dailyHour:
+          type: integer
+          minimum: 0
+          maximum: 23
+        address:
+          type: string
+          description: The verified address of the account, masked. Absent when there is none; no mail is sent then.
+      additionalProperties: false
+    UpdateEmailNotificationPreferences:
+      type: object
+      required:
+      - mode
+      properties:
+        mode:
+          type: string
+          enum:
+          - 'off'
+          - instant
+          - daily
+          description: instant sends a notification that is still unread after two minutes. daily sends one mail with
+            the unread notifications since the last one. Both start with the notifications that arrive after the change.
+        kinds:
+          type: array
+          items:
+            $ref: '#/components/schemas/EmailNotificationKind'
+          description: Empty for every kind that is not muted.
+          maxItems: 50
+          uniqueItems: true
+        timeZone:
+          type: string
+          description: IANA name. An absent value keeps the stored one.
+          minLength: 1
+          maxLength: 128
+        dailyHour:
+          type: integer
+          description: An absent value keeps the stored one.
+          minimum: 0
+          maximum: 23
+      additionalProperties: false
     MemberNotificationPreferences:
       type: object
       required:
       - revision
       - mutedKinds
       - mutedProjectIds
+      - email
       properties:
         revision:
           type: integer
@@ -38942,6 +39029,8 @@ components:
             type: string
           maxItems: 200
           uniqueItems: true
+        email:
+          $ref: '#/components/schemas/EmailNotificationPreferences'
       additionalProperties: false
     UpdateMemberNotificationPreferences:
       type: object
@@ -38965,6 +39054,9 @@ components:
             type: string
           maxItems: 200
           uniqueItems: true
+        email:
+          $ref: '#/components/schemas/UpdateEmailNotificationPreferences'
+          description: An absent object keeps the stored settings.
       additionalProperties: false
     MemberNotificationPage:
       type: object

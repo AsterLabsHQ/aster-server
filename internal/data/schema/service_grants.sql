@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"21cbd942897f7d7737ffabc44db825bfa5b556d1155577bcfdeefd0c8ffcaca8","aster_insights_runtime":"26e02a6084a1c8a3e7641f6b81270b4158e893970d7581364f268dd03f80d2e4","aster_planning_runtime":"a93561c1c79171c2a5c991e37a57a5ac3c00391fb65d1e0d02fd012b64a709c4","aster_project_runtime":"bb4e0b9103af412f2536dcb177e19bbf47dccf9479c48f118fe3576d490f6709","aster_workitem_runtime":"2e807c382505c6ffad2d5a4e8f47c14acdc697db14f7d8ce14897a27ac6157bc"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"21cbd942897f7d7737ffabc44db825bfa5b556d1155577bcfdeefd0c8ffcaca8","aster_insights_runtime":"26e02a6084a1c8a3e7641f6b81270b4158e893970d7581364f268dd03f80d2e4","aster_planning_runtime":"a93561c1c79171c2a5c991e37a57a5ac3c00391fb65d1e0d02fd012b64a709c4","aster_project_runtime":"37fe947a534f7c8d36e950aa4b696c3fd6944be8e6432f67ad2aab32b6b3d133","aster_workitem_runtime":"2e807c382505c6ffad2d5a4e8f47c14acdc697db14f7d8ce14897a27ac6157bc"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -414,6 +414,7 @@ FROM (VALUES
     ('aster_planning_runtime', 'tenants', 'identity', 'sl', 'B2-L1', 'runtime_lock'),
     ('aster_planning_runtime', 'users', 'identity', 'sl', 'B2-L1', 'runtime_lock'),
     ('aster_planning_runtime', 'work_time_entries', 'planning', 'siud', '', NULL),
+    ('aster_project_runtime', 'account_contacts', 'identity', 's', '', NULL),
     ('aster_project_runtime', 'active_projects', '', 's', '', NULL),
     ('aster_project_runtime', 'active_spaces', '', 's', '', NULL),
     ('aster_project_runtime', 'agent_attempts', 'agent', 'su', 'C6', NULL),
@@ -470,7 +471,7 @@ FROM (VALUES
     ('aster_project_runtime', 'member_comment_mention_notifications', 'notification', 'si', 'B2-H', NULL),
     ('aster_project_runtime', 'member_follower_notifications', 'notification', 'si', 'B2-H', NULL),
     ('aster_project_runtime', 'member_metric_digest_notifications', 'notification', 'si', 'B2-H', NULL),
-    ('aster_project_runtime', 'member_notification_preferences', 'notification', 'siu', 'B2-H', NULL),
+    ('aster_project_runtime', 'member_notification_preferences', 'notification', 'siul', 'B2-H B2-L1', NULL),
     ('aster_project_runtime', 'member_notifications', 'notification', 'siul', 'B2-H B2-L1', NULL),
     ('aster_project_runtime', 'member_personal_notifications', 'notification', 'si', 'B2-H', NULL),
     ('aster_project_runtime', 'member_record_import_notifications', 'notification', 'si', 'B2-H', NULL),
