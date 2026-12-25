@@ -92,7 +92,7 @@ func LoadAutomationRunChannelDeliveriesTx(ctx context.Context, tx *sql.Tx, tenan
 			items[i].ChannelDelivery = receipt
 			for j := range items[i].Steps {
 				if (items[i].Steps[j].Kind == "send_channel_message" || items[i].Steps[j].Kind == "send_metric_digest") &&
-					items[i].Steps[j].Status == "applied" {
+					items[i].Steps[j].Status == "succeeded" {
 					copy := *receipt
 					items[i].Steps[j].ChannelDelivery = &copy
 				}

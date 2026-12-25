@@ -440,7 +440,7 @@ func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor ac
 		if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT automation_step`); err != nil {
 			return "", err
 		}
-		steps[i].Status = "applied"
+		steps[i].Status = "succeeded"
 		steps[i].ResultRecordID = stepResultID
 		anyApplied = true
 		if stepResultID != "" {
@@ -550,7 +550,7 @@ func automationTransitionEventCurrent(ctx context.Context, tx *sql.Tx, rule auto
 
 const automationConditionSingleMatchSQL = `(SELECT CASE
 	WHEN condition->>'property' = 'assignee' THEN
-		CASE COALESCE(NULLIF(condition->>'operator', ''), 'equals')
+		CASE COALESCE(NULLIF(condition->>'operator', ''), 'eq')
 		WHEN 'is_empty' THEN NOT EXISTS (SELECT 1 FROM record_assignees assignee
 			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (item.tenant_id, item.project_id, item.id))
 		WHEN 'is_set' THEN EXISTS (SELECT 1 FROM record_assignees assignee
@@ -562,14 +562,14 @@ const automationConditionSingleMatchSQL = `(SELECT CASE
 			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (item.tenant_id, item.project_id, item.id)
 			AND operand.val ? assignee.member_id)
 		ELSE false END
-	ELSE CASE COALESCE(NULLIF(condition->>'operator', ''), 'equals')
+	ELSE CASE COALESCE(NULLIF(condition->>'operator', ''), 'eq')
 		WHEN 'is_empty' THEN
 			stored.val IS NULL OR stored.val = 'null'::jsonb OR stored.val = '""'::jsonb OR stored.val = '[]'::jsonb
 		WHEN 'is_set' THEN
 			stored.val IS NOT NULL AND stored.val <> 'null'::jsonb AND stored.val <> '""'::jsonb AND stored.val <> '[]'::jsonb
-		WHEN 'equals' THEN
+		WHEN 'eq' THEN
 			operand.val IS NOT NULL AND stored.val = operand.val
-		WHEN 'not_equals' THEN
+		WHEN 'ne' THEN
 			stored.val IS NOT NULL AND stored.val <> 'null'::jsonb AND stored.val <> '""'::jsonb AND stored.val <> '[]'::jsonb
 			AND jsonb_typeof(stored.val) = jsonb_typeof(operand.val) AND stored.val <> operand.val
 		WHEN 'any_of' THEN
@@ -586,7 +586,7 @@ const automationConditionSingleMatchSQL = `(SELECT CASE
 			WHEN jsonb_typeof(stored.val) = 'string' THEN
 				operand.val ? (stored.val#>>'{}')
 			ELSE false END, false)
-		WHEN 'greater' THEN
+		WHEN 'gt' THEN
 			CASE WHEN jsonb_typeof(stored.val) = 'number' AND jsonb_typeof(operand.val) = 'number' THEN
 				stored.val > operand.val
 			WHEN jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'string'
@@ -596,7 +596,7 @@ const automationConditionSingleMatchSQL = `(SELECT CASE
 				AND pg_input_is_valid(operand.val#>>'{}', 'pg_catalog.date') THEN
 				(stored.val#>>'{}')::date > (operand.val#>>'{}')::date
 			ELSE false END
-		WHEN 'less' THEN
+		WHEN 'lt' THEN
 			CASE WHEN jsonb_typeof(stored.val) = 'number' AND jsonb_typeof(operand.val) = 'number' THEN
 				stored.val < operand.val
 			WHEN jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'string'

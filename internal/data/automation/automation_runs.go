@@ -258,6 +258,9 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 		case automationTransitionStatus:
 			overlay.Status = action.ToStatusID
 		case automationSetDates:
+			if action, err = resolveAutomationDates(ctx, tx, rule, action); err != nil {
+				return automationbiz.AutomationPreview{}, err
+			}
 			if action.StartDate != nil {
 				value := *action.StartDate
 				overlay.StartDate = &value

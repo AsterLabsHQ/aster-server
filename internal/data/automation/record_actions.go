@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"time"
 
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
@@ -83,7 +84,24 @@ func bindAutomationStepAction(ctx context.Context, tx *sql.Tx, actor actor, rule
 	if err != nil {
 		return ctx, nil, err
 	}
+	if command.Action, err = resolveAutomationDates(ctx, tx, rule, command.Action); err != nil {
+		return ctx, nil, err
+	}
 	return automationtx.WithActionExecution(ctx, command), command, nil
+}
+
+// resolveAutomationDates counts relative dates from the current day of the space that holds the project.
+func resolveAutomationDates(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, action automationmodel.AutomationAction) (automationmodel.AutomationAction, error) {
+	if !action.HasRelativeDates() {
+		return action, nil
+	}
+	var today time.Time
+	if err := tx.QueryRowContext(ctx, `SELECT (now() AT TIME ZONE s.base_time_zone)::date FROM projects p
+		JOIN spaces s ON (s.tenant_id, s.id) = (p.tenant_id, p.space_id)
+		WHERE (p.tenant_id, p.id) = ($1,$2)`, rule.TenantID, rule.ProjectID).Scan(&today); err != nil {
+		return action, err
+	}
+	return action.ResolveDates(today), nil
 }
 
 func (s *Service) applyAutomationNotification(ctx context.Context, tx *sql.Tx, source automationWorkItem,
