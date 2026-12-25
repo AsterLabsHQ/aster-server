@@ -283,6 +283,7 @@ func TestViewQuickFiltersOnPostgres(t *testing.T) {
 			{ID: "priority", Key: "priority", Name: "优先级", Kind: "select", Options: []configmodel.Option{{ID: "high", Label: "高"}, {ID: "low", Label: "低"}}},
 			{ID: "area", Key: "area", Name: "模块", Kind: "select", Options: []configmodel.Option{
 				{ID: "api", Label: "接口"},
+				{ID: "api_v1", Label: "接口V1", ParentID: "api"},
 				{ID: "api_v2", Label: "接口V2", ParentID: "api"},
 				{ID: "ui", Label: "界面"},
 			}},
@@ -339,11 +340,11 @@ func TestViewQuickFiltersOnPostgres(t *testing.T) {
 		must(t, err)
 		return item
 	}
-	// s2 uses child option "api_v2" under parent "api" so quick filter "area=api" verifies option expansion.
-	s1 := createStory("高优接口一", "high", "api", "vip")
+	// s2 and s1 use child options under parent "api" so quick filter "area=api" verifies option expansion.
+	s1 := createStory("高优接口一", "high", "api_v1", "vip")
 	s2 := createStory("高优接口二", "high", "api_v2", "")
 	s3 := createStory("高优界面", "high", "ui", "")
-	_ = createStory("低优接口", "low", "api", "")
+	_ = createStory("低优接口", "low", "api_v1", "")
 
 	// Plain view without quick filters keeps exact JSON without quickFilters key.
 	plainView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewsmodel.ViewInput{

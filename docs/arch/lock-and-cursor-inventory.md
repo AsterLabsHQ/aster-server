@@ -263,7 +263,7 @@
 | [internal/data/views/panorama_view_access.go:599](../../internal/data/views/panorama_view_access.go#L599) | `PinPanoramaWorkloadView` | `FOR SHARE OF v` |
 | [internal/data/views/project_view_access.go:309](../../internal/data/views/project_view_access.go#L309) | `validateViewAccessGroups` | `FOR SHARE OF permission_group` |
 | [internal/data/views/project_view_commands.go:59](../../internal/data/views/project_view_commands.go#L59) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
-| [internal/data/views/project_view_commands.go:451](../../internal/data/views/project_view_commands.go#L451) | `lockProjectViewReadableGroups` | `FOR SHARE OF g` |
+| [internal/data/views/project_view_commands.go:463](../../internal/data/views/project_view_commands.go#L463) | `lockProjectViewReadableGroups` | `FOR SHARE OF g` |
 | [internal/data/views/service.go:327](../../internal/data/views/service.go#L327) | `lockTenantDirectory` | `FOR SHARE` |
 | [internal/data/views/service.go:360](../../internal/data/views/service.go#L360) | `spaceAccess` | `FOR UPDATE OF s` |
 | [internal/data/views/status_spans.go:176](../../internal/data/views/status_spans.go#L176) | `advanceStatusSpansTx` | `FOR UPDATE` |
@@ -279,7 +279,7 @@
 | [internal/data/workitem/attachments.go:31](../../internal/data/workitem/attachments.go#L31) | `fileGrantID` | `FOR SHARE` |
 | [internal/data/workitem/automation_worker_access.go:64](../../internal/data/workitem/automation_worker_access.go#L64) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
 | [internal/data/workitem/cross_space_link_write_access.go:98](../../internal/data/workitem/cross_space_link_write_access.go#L98) | `lockCrossSpaceLinkWriteProjects` | `FOR UPDATE OF p` |
-| [internal/data/workitem/history.go:1063](../../internal/data/workitem/history.go#L1063) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
+| [internal/data/workitem/history.go:1565](../../internal/data/workitem/history.go#L1565) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
 | [internal/data/workitem/idempotency.go:42](../../internal/data/workitem/idempotency.go#L42) | `lockIdempotencyReceiptScope` | `pg_advisory_xact_lock(hashtextextended(` |
 | [internal/data/workitem/node_intent_locks.go:48](../../internal/data/workitem/node_intent_locks.go#L48) | `lockNodeIntentRoots` | `FOR NO KEY UPDATE OF r NOWAIT` |
 | [internal/data/workitem/node_intents.go:410](../../internal/data/workitem/node_intents.go#L410) | `WithdrawRecordNodeIntent` | `FOR UPDATE` |
@@ -309,7 +309,7 @@
 
 ## 命名的游标编解码入口
 
-当前 Go 源码共找到 40 个 `encode` / `decode` 命名入口。直接内联编码的游标及无编解码器的工作水位见锁序地图。
+当前 Go 源码共找到 41 个 `encode` / `decode` 命名入口。直接内联编码的游标及无编解码器的工作水位见锁序地图。
 
 | 源码 | 函数 |
 |---|---|
@@ -338,13 +338,14 @@
 | [internal/data/query/search/types.go:153](../../internal/data/query/search/types.go#L153) | `encodeSearchPosition` |
 | [internal/data/query/views/tree.go:122](../../internal/data/query/views/tree.go#L122) | `encodeRecordQueryCursor` |
 | [internal/data/query/views/tree.go:142](../../internal/data/query/views/tree.go#L142) | `decodeRecordQueryCursor` |
-| [internal/data/query/views/tree.go:679](../../internal/data/query/views/tree.go#L679) | `encodeCursor` |
+| [internal/data/query/views/tree.go:697](../../internal/data/query/views/tree.go#L697) | `encodeCursor` |
 | [internal/data/query/workitem/changes.go:39](../../internal/data/query/workitem/changes.go#L39) | `decodeRecordChangeCursor` |
 | [internal/data/query/workitem/cross_project.go:1022](../../internal/data/query/workitem/cross_project.go#L1022) | `encodeCrossProjectRecordCursor` |
 | [internal/data/query/workitem/cross_project.go:1030](../../internal/data/query/workitem/cross_project.go#L1030) | `decodeCrossProjectRecordCursor` |
-| [internal/data/query/workitem/query_sql.go:296](../../internal/data/query/workitem/query_sql.go#L296) | `encodeRecordQueryCursor` |
-| [internal/data/query/workitem/query_sql.go:315](../../internal/data/query/workitem/query_sql.go#L315) | `decodeRecordQueryCursor` |
+| [internal/data/query/workitem/query_sql.go:303](../../internal/data/query/workitem/query_sql.go#L303) | `encodeRecordQueryCursor` |
+| [internal/data/query/workitem/query_sql.go:322](../../internal/data/query/workitem/query_sql.go#L322) | `decodeRecordQueryCursor` |
 | [internal/data/review/issues.go:327](../../internal/data/review/issues.go#L327) | `decodeReviewIssueCursor` |
+| [internal/data/workitem/history.go:914](../../internal/data/workitem/history.go#L914) | `decodeRecordHistoryQueryPosition` |
 | [internal/data/workitem/link_filter.go:142](../../internal/data/workitem/link_filter.go#L142) | `encodeRecordCandidateCursor` |
 | [internal/data/workitem/link_filter.go:151](../../internal/data/workitem/link_filter.go#L151) | `decodeRecordCandidateCursor` |
 | [internal/data/workitem/link_query.go:233](../../internal/data/workitem/link_query.go#L233) | `encodeRecordLinkCursor` |

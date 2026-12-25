@@ -19935,6 +19935,88 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}:update-field-group:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    post:
+      operationId: updateRecordFieldGroup
+      tags:
+      - Records
+      summary: Change one group of a compound field
+      description: 'Appends, replaces or removes a single group, so that two people can change different groups of the
+        same field at the same time. There is no item revision in the request: for replace and remove the group is compared
+        with expected instead, and 409 field_group_changed means that it is no longer the same or no longer at this position.
+        Validation, rights, history and notifications are those of an update of the whole field. A field of another kind
+        returns 400 field_is_not_compound.'
+      success:
+        description: The item with its new revision.
+        headers:
+          X-Request-ID:
+            $ref: '#/components/headers/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRecordFieldGroupInput'
+      responses:
+        '200':
+          $ref: '#/components/responses/WorkItemResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records:query-history:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: queryRecordHistory
+      tags:
+      - Records
+      summary: Read the change history of several work items
+      description: The entries of listRecordHistory for up to 50 items or for the whole project, newest first, with the
+        same rules for hidden fields, links and comments. A page looks through a limited number of changes, so continue
+        with nextCursor until it is absent. When using a member session cookie, send its CSRF header.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordHistoryQueryInput'
+      responses:
+        '200':
+          description: A page of changes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordHistoryQueryPage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records/{recordId}:archive:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -28697,6 +28779,24 @@ components:
       type: string
       pattern: ^[0-9a-f]{64}$
       description: An opaque update precondition scoped to the current caller and work item.
+    ViewQuickFilter:
+      type: object
+      required:
+      - id
+      - name
+      - filter
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+          description: Unique in the view. A new filter gets its ID from the client.
+        name:
+          type: string
+          description: Unique in the view.
+          minLength: 1
+          maxLength: 60
+        filter:
+          $ref: '#/components/schemas/RecordQueryFilter'
+      additionalProperties: false
     RuntimeUUID:
       type: string
       format: uuid
@@ -31705,6 +31805,13 @@ components:
             or fieldSorts in a query or query export takes precedence. Tree and schedule queries keep their own order.
           minItems: 1
           maxItems: 3
+        quickFilters:
+          type: array
+          items:
+            $ref: '#/components/schemas/ViewQuickFilter'
+          description: Named filters that readers of the view switch on and off. A filter on fields that the caller cannot
+            read is left out.
+          maxItems: 10
       dependentRequired:
         filter:
         - typeId
@@ -34786,6 +34893,14 @@ components:
             open ones below. Only together with offset or positionOf. A list schedule has a single level and ignores
             them.'
           maxItems: 1000
+          uniqueItems: true
+        quickFilterIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Quick filters of the view to switch on. An item has to match all of them. An unknown ID, or one
+            that the caller cannot read, returns 400 view_quick_filter_not_found.
+          maxItems: 10
           uniqueItems: true
       dependentRequired:
         parentId:
@@ -43628,6 +43743,12 @@ components:
           description: Shared ordering for list and board views, not combined with formulaSort.
           minItems: 1
           maxItems: 3
+        quickFilters:
+          type: array
+          items:
+            $ref: '#/components/schemas/ViewQuickFilter'
+          description: Named filters that readers of the view switch on and off.
+          maxItems: 10
       description: Portable project-wide shared condition view settings. Template capture excludes restricted views and
         fixed views. The source project's access grants and fixed work item membership are omitted.
       additionalProperties: false
@@ -48523,6 +48644,14 @@ components:
           type: boolean
           description: Only work items without assignees.
           const: true
+        quickFilterIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Quick filters of the view in viewId to switch on. An item has to match all of them. An unknown
+            ID, or one that the caller cannot read, returns 400 view_quick_filter_not_found.
+          maxItems: 10
+          uniqueItems: true
       description: 'Formula predicates and formulaSort require a single effective type, which
 
         can come from the query or the selected saved view. When using a formula
@@ -51375,3 +51504,129 @@ components:
           type: integer
           description: Present when more than 200 items were to be moved. Repeat the request with the new revision.
           minimum: 1
+    UpdateRecordFieldGroupInput:
+      type: object
+      required:
+      - fieldId
+      - action
+      properties:
+        fieldId:
+          $ref: '#/components/schemas/Id'
+          description: A compound field of the item.
+        action:
+          type: string
+          enum:
+          - append
+          - replace
+          - remove
+        index:
+          type: integer
+          description: Position of the group, counted from 0.
+          minimum: 0
+        expected:
+          type: object
+          description: The cells of the group as the caller read them. A null cell is the same as an absent one.
+        group:
+          type: object
+          description: All cells of the new group by sub-field ID.
+      additionalProperties: false
+      oneOf:
+      - properties:
+          action:
+            const: append
+        required:
+        - group
+        not:
+          anyOf:
+          - required:
+            - index
+          - required:
+            - expected
+      - properties:
+          action:
+            const: replace
+        required:
+        - index
+        - expected
+        - group
+      - properties:
+          action:
+            const: remove
+        required:
+        - index
+        - expected
+        not:
+          required:
+          - group
+    RecordHistoryQueryInput:
+      type: object
+      properties:
+        recordIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemId'
+          description: Omit for all work items of the project that the caller can read. An item that the caller cannot
+            read is left out without a hint.
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+        memberIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Only changes that these members made.
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+        eventTypes:
+          type: array
+          items:
+            type: string
+          description: Only these event types, as in RecordHistoryEntry.type.
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+        from:
+          type: string
+          description: Earliest time, inclusive.
+          format: date-time
+        to:
+          type: string
+          description: Latest time, inclusive. At most 366 days after from.
+          format: date-time
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+        cursor:
+          type: string
+          description: nextCursor of the previous page of the same query.
+          maxLength: 512
+      additionalProperties: false
+    RecordHistoryQueryEntry:
+      allOf:
+      - $ref: '#/components/schemas/RecordHistoryEntry'
+      - type: object
+        required:
+        - recordId
+        properties:
+          recordId:
+            $ref: '#/components/schemas/WorkItemId'
+            description: The work item that this entry belongs to. A link between two of the items gives one entry for
+              each.
+    RecordHistoryQueryPage:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordHistoryQueryEntry'
+          description: Newest first. A page can have fewer entries than the limit, or none, although more follow.
+          maxItems: 100
+        nextCursor:
+          type: string
+          description: Present while older entries may exist.
+          maxLength: 512

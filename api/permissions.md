@@ -487,12 +487,14 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:resume` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:terminate` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:unfreeze` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:update-field-group` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:attachments` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:capabilities` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:changes` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:export` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | POST | `/open/v1/projects/{projectId}/records:group` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:query` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records:query-history` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:rank` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:select` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/role-default-bindings` | member-only | member-session, member-token (human or agent) | — |

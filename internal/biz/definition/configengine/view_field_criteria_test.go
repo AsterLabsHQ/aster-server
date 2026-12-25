@@ -119,7 +119,7 @@ func TestSavedViewQuickFilters(t *testing.T) {
 		}},
 	}
 	propQF := ViewQuickFilter{
-		ID: "mine", Name: "我负责的", Filter: &RecordQueryFilter{Property: "assignee", Operator: "eq", IncludeCurrentMember: true},
+		ID: "mine", Name: "我负责的", Filter: &RecordQueryFilter{Property: "assignee", Operator: "any_of", IncludeCurrentMember: true},
 	}
 
 	// View without quick filters keeps exact JSON (no quickFilters key).

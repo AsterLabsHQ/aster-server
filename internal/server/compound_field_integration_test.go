@@ -310,19 +310,19 @@ func TestUpdateRecordFieldGroupOnPostgres(t *testing.T) {
 			{ID: "readonly_bids", Key: "readonly_bids", Name: "只读明细", Kind: "compound", Children: []configmodel.CompoundFieldChild{
 				{ID: "item", Name: "项目", Kind: "text", Required: true},
 			}},
-			{ID: "req_bids", Key: "req_bids", Name: "必填明细", Kind: "compound", Required: true, Children: []configmodel.CompoundFieldChild{
+			{ID: "req_bids", Key: "req_bids", Name: "必填明细", Kind: "compound", Children: []configmodel.CompoundFieldChild{
 				{ID: "item", Name: "项目", Kind: "text", Required: true},
 			}},
 			{ID: "summary", Key: "summary", Name: "摘要", Kind: "text"},
 		},
-		Roles: []configmodel.ProjectRoleDefinition{{ID: "lead", Key: "lead", Name: "审核人"}},
+		Roles: []configmodel.ProjectRoleDefinition{{ID: "lead", Key: "lead", Name: "审核人", Multiple: true}},
 		Types: []configmodel.ProjectWorkItemType{{
 			ID: "purchase", Key: "purchase", Name: "采购", RoleIDs: []string{"lead"},
 			WorkflowIDs: []string{"buy"}, DefaultWorkflowID: "buy",
 			FieldBindings: []configmodel.ProjectFieldBinding{
 				{FieldID: "bids", ReadRoleIDs: []string{"lead"}, WriteRoleIDs: []string{"lead"}},
 				{FieldID: "readonly_bids", WriteRoleIDs: []string{"lead"}},
-				{FieldID: "req_bids"},
+				{FieldID: "req_bids", Required: true},
 				{FieldID: "summary"},
 			},
 		}},
