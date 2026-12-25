@@ -437,6 +437,8 @@ POST	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/r
 GET	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-issues	listRecordReviewIssues	workitem	true	true	14	[["work_items:read"]]	01c5515b43863ba99db99f8c2d03ae1a160ecdac9254ce4337cc7331caf67466
 PUT	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/assignees	setRecordNodeAssignees	workitem	true	false	6	[]	7de72572da3cf97dc1302053f29b264c23baab46b74446b71239234c3d87e9cf
 POST	/open/v1/projects/{projectId}/records/{recordId}:copy	copyRecord	workitem	true	false	6	[]	05eac68aa9691f32b2a593702a149dd7ba5b66fae31c998b9dae3ac607061ad9
+POST	/open/v1/projects/{projectId}/records/{recordId}:preview-type-change	previewRecordTypeChange	workitem	true	false	6	[]	9cb9c084d776295a3c3b57f01625e76593bbb34bae4a941e43f1d1ecb0366e48
+POST	/open/v1/projects/{projectId}/records/{recordId}:change-type	changeRecordType	workitem	true	false	6	[]	eec052d4386eb2b1a3392a26ade479aedcbf45f77d418b4674566d7576fbfab3
 POST	/open/v1/projects/{projectId}/records/{recordId}:archive	archiveRecord	workitem	true	false	6	[]	a787106140e8b4f493dff05120c73e1de1af564bcfeb404e89da0b7142ce0880
 POST	/open/v1/projects/{projectId}/records/{recordId}:restore	restoreRecord	workitem	true	false	6	[]	1d48af2c4e9f3f213be077c9de7bef30c64d1eba727e746e3381a514a983008e
 GET	/open/v1/projects/{projectId}/records/{recordId}/history	listRecordHistory	workitem	true	false	6	[]	73cd9a6946e5685d9d5a6ab6226aab89b8d84ea4117975d0fdf595b95dc14b49

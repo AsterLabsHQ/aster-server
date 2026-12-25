@@ -19551,6 +19551,97 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}:preview-type-change:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    post:
+      operationId: previewRecordTypeChange
+      tags:
+      - Records
+      summary: Preview another type for a work item
+      description: 'Shows what a change of the type within the project keeps and loses. ID, code, title, comments, history,
+        followers and work time always stay. An option of a select field stays when the target field has the same ID
+        or label. A link stays when the target type has a relation with the same name, direction and other type.
+
+        The caller needs the rights to update the item and to create the target type. 409 type_change_requires_administrator
+        means that the change concerns data that the caller cannot read or write.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordTypeChangeInput'
+      responses:
+        '200':
+          description: What would happen. A change that is not possible is blocked and has issues.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordTypeChangePreview'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}:change-type:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    post:
+      operationId: changeRecordType
+      tags:
+      - Records
+      summary: Change the type of a work item
+      description: Applies the previewed change with one event, work_item.type_changed. 409 stale_workflow_migration_preview
+        means that something changed since the preview, and 409 stale_revision that the item changed. A blocked change
+        answers 409 with the code of the first issue of the preview, for example record_type_change_has_plan, record_type_change_bound_task
+        or record_type_change_has_cross_space_links. Callers who are not administrators get record_type_change_blocked
+        for all dependencies of the item, because the reason could reveal hidden data.
+      success:
+        description: The item with its new type.
+        headers:
+          X-Request-ID:
+            $ref: '#/components/headers/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordTypeChangeCommit'
+      responses:
+        '200':
+          $ref: '#/components/responses/WorkItemResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records/{recordId}:archive:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -37981,6 +38072,7 @@ components:
           - work_item.restored
           - work_item.deleted
           - work_item.recovered
+          - work_item.type_changed
         content:
           $ref: '#/components/schemas/NotificationContent'
         actionable:
@@ -45312,6 +45404,7 @@ components:
             - archive
             - unarchive
             - delete
+            - changeType
           description: What the requesting member may do with the item in its current state. A dependency can still prevent
             it. Present for members in detail forms.
           uniqueItems: true
@@ -47008,6 +47101,7 @@ components:
             - delete
             - export
             - unarchive
+            - changeType
           description: What the caller may do with the item. An item with a node workflow never lists transition, because
             node commands move it.
           uniqueItems: true
@@ -49336,11 +49430,12 @@ components:
             and deactivatedRoleIds. work_item.business_line_changed has previousBusinessLineId and businessLineId, null
             when unset. work_item.archived has archivedAt, work_item.restored previousArchivedAt, work_item.deleted deletedAt
             and work_item.recovered previousDeletedAt. work_item.workflow_migrated has previousWorkflowId, workflowId,
-            previousStatus, status, previousProjectRevision and projectRevision. work_item.linked and work_item.unlinked
-            have relationId, sourceId and targetId. work_item.comment_created, comment_updated and comment_deleted have
-            recordId, commentId and commentRevision. work_item.plan_baseline_created and plan_baseline_deleted have baselineId.
-            The node events node_activated, node_confirmed, node_completed and node_returned have nodeId, attempt and
-            workflowId. node_confirmed adds completed and may add conclusionId, conclusionRevised and conclusionBlocked,
+            previousStatus, status, previousProjectRevision and projectRevision. work_item.type_changed has previousTypeId,
+            typeId, previousWorkflowId, workflowId, previousStatus, status, fieldIds and droppedFieldIds. work_item.linked
+            and work_item.unlinked have relationId, sourceId and targetId. work_item.comment_created, comment_updated
+            and comment_deleted have recordId, commentId and commentRevision. work_item.plan_baseline_created and plan_baseline_deleted
+            have baselineId. The node events node_activated, node_confirmed, node_completed and node_returned have nodeId,
+            attempt and workflowId. node_confirmed adds completed and may add conclusionId, conclusionRevised and conclusionBlocked,
             all three only for the voter and administrators. node_completed adds selectedSuccessorIds and may add confirmationOverridden,
             completionTrigger (deliverables), conclusionId, conclusionOutcome (passed, failed or neutral) and conclusionSource
             (single, rule, independent or override). node_returned adds targetNodeId and targetAttempt and may add delegated.
@@ -50044,3 +50139,161 @@ components:
           type: object
           additionalProperties: true
       description: A message that the server could not process.
+    RecordTypeChangeFieldMapping:
+      type: object
+      required:
+      - sourceFieldId
+      - targetFieldId
+      properties:
+        sourceFieldId:
+          $ref: '#/components/schemas/Id'
+        targetFieldId:
+          $ref: '#/components/schemas/Id'
+      additionalProperties: false
+    RecordTypeChangeInput:
+      type: object
+      required:
+      - targetTypeId
+      - expectedRevision
+      properties:
+        targetTypeId:
+          $ref: '#/components/schemas/Id'
+        targetWorkflowId:
+          $ref: '#/components/schemas/Id'
+          description: The default workflow of the target type when omitted.
+        targetStatusId:
+          $ref: '#/components/schemas/Id'
+          description: When omitted, the status with the present ID if the target workflow has it, otherwise its initial
+            status. A node workflow always starts at its initial status.
+        fieldMappings:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordTypeChangeFieldMapping'
+          description: Fields without a mapping go to the target field with the same key and kind.
+          maxItems: 200
+        values:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FieldValue'
+          description: Values of target fields. They win over mapped values.
+          maxProperties: 80
+          propertyNames:
+            $ref: '#/components/schemas/Id'
+        expectedRevision:
+          $ref: '#/components/schemas/WorkItemRevision'
+      additionalProperties: false
+    RecordTypeChangeCommit:
+      type: object
+      required:
+      - targetTypeId
+      - expectedRevision
+      - previewHash
+      properties:
+        targetTypeId:
+          $ref: '#/components/schemas/Id'
+        targetWorkflowId:
+          $ref: '#/components/schemas/Id'
+          description: The default workflow of the target type when omitted.
+        targetStatusId:
+          $ref: '#/components/schemas/Id'
+          description: When omitted, the status with the present ID if the target workflow has it, otherwise its initial
+            status. A node workflow always starts at its initial status.
+        fieldMappings:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordTypeChangeFieldMapping'
+          description: Fields without a mapping go to the target field with the same key and kind.
+          maxItems: 200
+        values:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FieldValue'
+          description: Values of target fields. They win over mapped values.
+          maxProperties: 80
+          propertyNames:
+            $ref: '#/components/schemas/Id'
+        expectedRevision:
+          $ref: '#/components/schemas/WorkItemRevision'
+        previewHash:
+          type: string
+          description: From the preview of the same input.
+          pattern: ^[0-9a-f]{64}$
+      additionalProperties: false
+    RecordTypeChangeFieldResult:
+      type: object
+      required:
+      - sourceFieldId
+      - targetFieldId
+      properties:
+        sourceFieldId:
+          $ref: '#/components/schemas/Id'
+        targetFieldId:
+          type:
+          - string
+          - 'null'
+          description: null when the value is lost.
+    RecordTypeChangeDroppedLink:
+      type: object
+      required:
+      - relationId
+      - count
+      properties:
+        relationId:
+          $ref: '#/components/schemas/Id'
+        count:
+          type: integer
+          minimum: 1
+    RecordTypeChangePreview:
+      type: object
+      required:
+      - previewHash
+      - action
+      - targetWorkflowId
+      - targetStatusId
+      - availableWorkflows
+      - availableStatuses
+      - fields
+      - missingFieldIds
+      - droppedLinks
+      - issues
+      properties:
+        previewHash:
+          type: string
+          description: Empty when the change is blocked.
+        action:
+          type: string
+          enum:
+          - change
+          - blocked
+        targetWorkflowId:
+          type: string
+        targetStatusId:
+          type: string
+        availableWorkflows:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordWorkflowMigrationOption'
+        availableStatuses:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkflowStatus'
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordTypeChangeFieldResult'
+          description: The custom fields of the item that have a value.
+        missingFieldIds:
+          type: array
+          items:
+            type: string
+          description: Required fields of the target type without a value.
+        droppedLinks:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordTypeChangeDroppedLink'
+          description: Links that the target type has no equivalent relation for.
+        issues:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConfigurationIssue'
+          description: Why the change is blocked.

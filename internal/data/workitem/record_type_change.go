@@ -924,11 +924,12 @@ func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw js
 		}
 		srcChildren := indexBy(srcField.Children, func(c configmodel.CompoundFieldChild) string { return c.ID })
 		dstChildren := indexBy(dstField.Children, func(c configmodel.CompoundFieldChild) string { return c.ID })
-		dstByKeyKind := make(map[fieldKeyKind]configmodel.CompoundFieldChild, len(dstField.Children))
+		// A column has no key of its own; its name takes that part.
+		dstByNameKind := make(map[fieldKeyKind]configmodel.CompoundFieldChild, len(dstField.Children))
 		for _, child := range dstField.Children {
-			kk := fieldKeyKind{key: child.Key, kind: child.Kind}
-			if _, exists := dstByKeyKind[kk]; !exists {
-				dstByKeyKind[kk] = child
+			kk := fieldKeyKind{key: child.Name, kind: child.Kind}
+			if _, exists := dstByNameKind[kk]; !exists {
+				dstByNameKind[kk] = child
 			}
 		}
 		dropped := false
@@ -943,7 +944,7 @@ func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw js
 				}
 				dstChild, dstOK := dstChildren[childID]
 				if !dstOK || dstChild.Kind != srcChild.Kind {
-					dstChild, dstOK = dstByKeyKind[fieldKeyKind{key: srcChild.Key, kind: srcChild.Kind}]
+					dstChild, dstOK = dstByNameKind[fieldKeyKind{key: srcChild.Name, kind: srcChild.Kind}]
 				}
 				if !dstOK {
 					dropped = true
@@ -1670,25 +1671,32 @@ func checkRecordTypeChangeStateBlockers(ctx context.Context, access recordAccess
 	if err != nil {
 		return err
 	}
-	blockers := []struct {
-		hit     bool
-		code    string
-		message string
-	}{
-		{boundTask, typeChangeBoundTaskCode, "此工作项已作为节点任务绑定或包含节点绑定任务，无法变更类型"},
-		{hasPlan, typeChangeHasPlanCode, "此工作项已有当前流程的计划表或草稿，无法变更类型"},
-		{reviewDeliverable, typeChangeReviewDeliverableCode, "此工作项是或包含已生成的评审或计划交付物，无法变更类型"},
-		{openReviewIssues, typeChangeOpenReviewIssuesCode, "此工作项存在未关闭的评审问题门禁，无法变更类型"},
-		{crossSpaceLinks, typeChangeCrossSpaceLinksCode, "此工作项存在跨空间关联，请先解除关联后再变更类型"},
-		{metricSnapshots, typeChangeMetricSnapshotsCode, "此工作项已作为指标快照锚点，无法变更类型"},
-		{planDependencies, typeChangePlanDependenciesCode, "存在依赖此工作项节点的计划活动依赖，请先解除后再变更类型"},
-		{planDateRules, typeChangePlanDateRulesCode, "此工作项仍被计划日期规则引用，请先解除后再变更类型"},
-		{activeAgentRun, typeChangeActiveAgentRunCode, "此工作项有正在执行的智能体任务，请待完成后再变更类型"},
+	if boundTask {
+		plan.blockState(access.admin, typeChangeBoundTaskCode, "此工作项已作为节点任务绑定或包含节点绑定任务，无法变更类型")
 	}
-	for _, b := range blockers {
-		if b.hit {
-			plan.blockState(access.admin, b.code, b.message)
-		}
+	if hasPlan {
+		plan.blockState(access.admin, typeChangeHasPlanCode, "此工作项已有当前流程的计划表或草稿，无法变更类型")
+	}
+	if reviewDeliverable {
+		plan.blockState(access.admin, typeChangeReviewDeliverableCode, "此工作项是或包含已生成的评审或计划交付物，无法变更类型")
+	}
+	if openReviewIssues {
+		plan.blockState(access.admin, typeChangeOpenReviewIssuesCode, "此工作项存在未关闭的评审问题门禁，无法变更类型")
+	}
+	if crossSpaceLinks {
+		plan.blockState(access.admin, typeChangeCrossSpaceLinksCode, "此工作项存在跨空间关联，请先解除关联后再变更类型")
+	}
+	if metricSnapshots {
+		plan.blockState(access.admin, typeChangeMetricSnapshotsCode, "此工作项已作为指标快照锚点，无法变更类型")
+	}
+	if planDependencies {
+		plan.blockState(access.admin, typeChangePlanDependenciesCode, "存在依赖此工作项节点的计划活动依赖，请先解除后再变更类型")
+	}
+	if planDateRules {
+		plan.blockState(access.admin, typeChangePlanDateRulesCode, "此工作项仍被计划日期规则引用，请先解除后再变更类型")
+	}
+	if activeAgentRun {
+		plan.blockState(access.admin, typeChangeActiveAgentRunCode, "此工作项有正在执行的智能体任务，请待完成后再变更类型")
 	}
 	return nil
 }
@@ -1952,7 +1960,7 @@ func (s *Service) applyRecordTypeChange(ctx context.Context, access recordAccess
 	if plan.targetFlow.NodeFlow != nil && len(plan.nodeState.Attempts) > 0 {
 		started := plan.nodeState.Attempts[len(plan.nodeState.Attempts)-1]
 		if started.InvalidatedAt == nil && started.State == nodeActive {
-			if err := s.appendRecordNodeActivated(ctx, tx, actor, projectID, after, started); err != nil {
+			if err := s.appendRecordNodeActivated(ctx, tx, actor, projectID, after, started, false); err != nil {
 				return workitembiz.Record{}, err
 			}
 		}
