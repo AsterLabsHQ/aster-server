@@ -1931,6 +1931,7 @@ sql_reads:
         - agent_run_activities
         - agent_runs
       automation:
+        - automation_record_node_dates
         - automation_rule_revisions
         - automation_runs
       identity:
@@ -1962,8 +1963,10 @@ sql_reads:
         - record_comments
         - record_followers
         - record_import_sessions
+        - record_node_assignees
         - record_node_attempts
         - record_review_issues
+        - record_role_assignments
         - records
   internal/data/openplatform:
     service: openplatform
