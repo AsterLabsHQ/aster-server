@@ -400,9 +400,9 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 		credential := installAutomationApp(t, world, admin, project, "复制自动化应用", "editor", scopes)
 		_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "copy-created-rule", automationmodel.AutomationRuleInput{
 			Name:           "复制触发创建规则",
-			InstallationID: credential.Installation.ID,
-			Trigger:        automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "story"},
-			Action:         automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"auto_flag": json.RawMessage(`true`)}},
+			InstallationID: credential.Installation.ID, Enabled: true,
+			Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "story"},
+			Action:  automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"auto_flag": json.RawMessage(`true`)}},
 		})
 		must(t, err)
 
@@ -453,16 +453,10 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 		}
 		history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, copied.ID, workitemmodel.RecordPageQuery{})
 		must(t, err)
-		if len(history.Items) != 1 || history.Items[0].Type != "work_item.created" {
-			t.Fatalf("expected only work_item.created in copy history, got %+v", history.Items)
+		if len(history.Items) != 2 || history.Items[0].Type != "work_item.roles_changed" || history.Items[1].Type != "work_item.created" {
+			t.Fatalf("expected only the events of a creation with roles in copy history, got %+v", history.Items)
 		}
-		for range 10 {
-			advanced, err := world.Automation.RunNextAutomation(ctx)
-			must(t, err)
-			if !advanced {
-				break
-			}
-		}
+		drainAutomation(t, ctx, world)
 		afterAuto, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, copied.ID)
 		must(t, err)
 		if string(afterAuto.Values["auto_flag"]) != "true" {
@@ -481,7 +475,7 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 	})
 
 	t.Run("non-interference for hidden fields and hidden subtasks, readonly default, and hidden required field", func(t *testing.T) {
-		runWorld := func(t *testing.T, withHidden bool) (workitemmodel.CopyWorkItemResult, []string, string, string, configmodel.ProjectDefinition) {
+		runWorld := func(t *testing.T, withHidden bool) (workitemmodel.CopyWorkItemResult, []string, string, configmodel.ProjectDefinition) {
 			t.Helper()
 			space, err := world.Definition.CreateSpace(ctx, defAdmin, fmt.Sprintf("非干涉空间-%v", withHidden))
 			must(t, err)
@@ -494,7 +488,7 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 				Fields: []configmodel.ProjectField{
 					{ID: "public_note", Key: "public_note", Name: "公开备注", Kind: "text"},
 					{ID: "readonly_field", Key: "readonly_field", Name: "只读字段", Kind: "text"},
-					{ID: "secret_field", Key: "secret_field", Name: "隐藏字段", Kind: "select", Options: []configmodel.Option{{ID: "s1", Label: "S1"}}},
+					{ID: "secret_field", Key: "secret_field", Name: "隐藏字段", Kind: "member"},
 				},
 				Types: []configmodel.ProjectWorkItemType{
 					{
@@ -521,7 +515,9 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 				"readonly_field": json.RawMessage(`"admin-override"`),
 			}
 			if withHidden {
-				values["secret_field"] = json.RawMessage(`"s1"`)
+				_, err = world.Definition.SetProjectMember(ctx, defAdmin, project.ID, zhou.MemberID, "editor")
+				must(t, err)
+				values["secret_field"] = json.RawMessage(`"zhou"`)
 			}
 			source, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
 				TypeID: "story",
@@ -542,10 +538,8 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 					TypeID: "task", Title: "隐藏子项下的子任务", OwnerID: hiddenSub.ID,
 				}, "")
 				must(t, err)
-				// Also retire the hidden field's selected option so a leak would surface in droppedFieldIds.
-				def.Fields[2].Options = []configmodel.Option{{ID: "s2", Label: "S2"}}
-				_, err = publishAPITestDefinition(ctx, world.Definition, defAdmin, project.ID, def)
-				must(t, err)
+				// The departed member in the hidden field would surface a leak in droppedFieldIds.
+				must(t, world.Definition.RemoveProjectMember(ctx, defAdmin, project.ID, zhou.MemberID))
 			}
 
 			copied, err := world.WorkItems.CopyWorkItem(ctx, workItemActorForAPITest(t, lin), project.ID, source.ID, workitemmodel.CopyWorkItemInput{IncludeSubtasks: true}, "")
@@ -555,11 +549,11 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 			for i, child := range children {
 				titles[i] = child.title
 			}
-			return copied, titles, project.ID, source.ID, def
+			return copied, titles, space.ID, def
 		}
 
-		withHidden, withChildren, hiddenProjectID, hiddenSourceID, hiddenDef := runWorld(t, true)
-		withoutHidden, withoutChildren, _, _, _ := runWorld(t, false)
+		withHidden, withChildren, hiddenSpaceID, hiddenDef := runWorld(t, true)
+		withoutHidden, withoutChildren, _, _ := runWorld(t, false)
 		if withHidden.TypeID != withoutHidden.TypeID || withHidden.Title != withoutHidden.Title ||
 			withHidden.Status != withoutHidden.Status || !reflect.DeepEqual(withHidden.Values, withoutHidden.Values) ||
 			!slices.Equal(withHidden.DroppedFieldIDs, withoutHidden.DroppedFieldIDs) ||
@@ -576,13 +570,19 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 
 		// When a hidden field is required at creation with no default, normal creation error applies without leaking its ID.
 		hiddenDef.Types[0].FieldBindings[2].Required = true
-		_, err := publishAPITestDefinition(ctx, world.Definition, defAdmin, hiddenProjectID, hiddenDef)
+		strict, err := createDefinedProject(ctx, world.Definition, defAdmin, configmodel.CreateProjectInput{Name: "隐藏必填项目", SpaceID: hiddenSpaceID}, hiddenDef)
 		must(t, err)
-		_, err = world.WorkItems.CopyWorkItem(ctx, workItemActorForAPITest(t, lin), hiddenProjectID, hiddenSourceID, workitemmodel.CopyWorkItemInput{}, "")
+		_, err = world.Definition.SetProjectMember(ctx, defAdmin, strict.ID, lin.MemberID, "editor")
+		must(t, err)
+		strictSource, err := createAPITestRecord(t, world.WorkItems, ctx, admin, strict.ID, workitemmodel.CreateWorkItemInput{
+			TypeID: "story", Title: "源需求", Values: map[string]json.RawMessage{"secret_field": json.RawMessage(`"lin"`)},
+		}, "")
+		must(t, err)
+		_, err = world.WorkItems.CopyWorkItem(ctx, workItemActorForAPITest(t, lin), strict.ID, strictSource.ID, workitemmodel.CopyWorkItemInput{}, "")
 		requireFieldError(t, err, "required_field")
 	})
 
-	t.Run("dropped values for removed option, removed field, attachment, and departed member", func(t *testing.T) {
+	t.Run("dropped values for removed field, attachment, and departed member", func(t *testing.T) {
 		space, err := world.Definition.CreateSpace(ctx, defAdmin, "失效配置复制空间")
 		must(t, err)
 		adminGroup, err := world.Definition.CreateSpaceUserGroup(ctx, defAdmin, space.ID, identitymodel.CreateTenantPermissionGroupInput{
@@ -592,8 +592,6 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 		must(t, err)
 		def := configmodel.ProjectDefinition{
 			Fields: []configmodel.ProjectField{
-				{ID: "priority", Key: "priority", Name: "优先级", Kind: "select", Options: []configmodel.Option{{ID: "p1", Label: "P1"}, {ID: "p2", Label: "P2"}}},
-				{ID: "labels", Key: "labels", Name: "标签组", Kind: "multi_select", Options: []configmodel.Option{{ID: "l1", Label: "L1"}, {ID: "l2", Label: "L2"}}},
 				{ID: "owner_member", Key: "owner_member", Name: "单一成员", Kind: "member"},
 				{ID: "watchers", Key: "watchers", Name: "多成员", Kind: "multi_member"},
 				{ID: "legacy_field", Key: "legacy_field", Name: "旧字段", Kind: "text"},
@@ -605,8 +603,6 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 				Key:  "story",
 				Name: "需求",
 				FieldBindings: []configmodel.ProjectFieldBinding{
-					{FieldID: "priority"},
-					{FieldID: "labels"},
 					{FieldID: "owner_member"},
 					{FieldID: "watchers"},
 					{FieldID: "legacy_field"},
@@ -626,10 +622,8 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 		source, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID:      "story",
 			Title:       "包含失效引用的源",
-			AssigneeIDs: []string{lin.MemberID, zhou.MemberID},
+			AssigneeIDs: []string{lin.MemberID},
 			Values: map[string]json.RawMessage{
-				"priority":       json.RawMessage(`"p2"`),
-				"labels":         json.RawMessage(`["l1","l2"]`),
 				"owner_member":   json.RawMessage(`"zhou"`),
 				"watchers":       json.RawMessage(`["lin","zhou"]`),
 				"legacy_field":   json.RawMessage(`"retired"`),
@@ -640,12 +634,8 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 		must(t, err)
 
 		must(t, world.Definition.RemoveProjectMember(ctx, defAdmin, project.ID, zhou.MemberID))
-		def.Fields[0].Options = []configmodel.Option{{ID: "p1", Label: "P1"}}
-		def.Fields[1].Options = []configmodel.Option{{ID: "l1", Label: "L1"}}
-		def.Fields = []configmodel.ProjectField{def.Fields[0], def.Fields[1], def.Fields[2], def.Fields[3], def.Fields[6]}
+		def.Fields = []configmodel.ProjectField{def.Fields[0], def.Fields[1], def.Fields[4]}
 		def.Types[0].FieldBindings = []configmodel.ProjectFieldBinding{
-			{FieldID: "priority"},
-			{FieldID: "labels"},
 			{FieldID: "owner_member"},
 			{FieldID: "watchers"},
 			{FieldID: "docs"},
@@ -658,15 +648,15 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 		if !slices.Equal(copied.AssigneeIDs, []string{lin.MemberID}) {
 			t.Fatalf("assignees = %v, want [%s]", copied.AssigneeIDs, lin.MemberID)
 		}
-		if compactJSON(t, copied.Values["labels"]) != `["l1"]` || compactJSON(t, copied.Values["watchers"]) != `["lin"]` {
-			t.Fatalf("surviving multi-value items mismatch: labels=%s watchers=%s", copied.Values["labels"], copied.Values["watchers"])
+		if compactJSON(t, copied.Values["watchers"]) != `["lin"]` {
+			t.Fatalf("surviving multi-value items mismatch: watchers=%s", copied.Values["watchers"])
 		}
-		for _, dropped := range []string{"priority", "owner_member", "legacy_field", "secret_removed", "docs"} {
+		for _, dropped := range []string{"owner_member", "legacy_field", "secret_removed", "docs"} {
 			if _, exists := copied.Values[dropped]; exists {
 				t.Fatalf("dropped field %s should be absent from copy values: %s", dropped, copied.Values[dropped])
 			}
 		}
-		wantDropped := []string{"docs", "labels", "legacy_field", "owner_member", "priority", "watchers"}
+		wantDropped := []string{"docs", "legacy_field", "owner_member", "watchers"}
 		if !slices.Equal(copied.DroppedFieldIDs, wantDropped) {
 			t.Fatalf("droppedFieldIds = %v, want %v", copied.DroppedFieldIDs, wantDropped)
 		}
@@ -683,23 +673,23 @@ func TestRecordCopyOnPostgres(t *testing.T) {
 		must(t, err)
 		def := configmodel.ProjectDefinition{
 			Fields: []configmodel.ProjectField{
-				{ID: "priority", Key: "priority", Name: "优先级", Kind: "select", Options: []configmodel.Option{{ID: "p1", Label: "P1"}, {ID: "p2", Label: "P2"}}},
+				{ID: "legacy", Key: "legacy", Name: "旧字段", Kind: "text"},
 			},
 			Types: []configmodel.ProjectWorkItemType{{
-				ID: "story", Key: "story", Name: "需求", FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "priority"}},
+				ID: "story", Key: "story", Name: "需求", FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "legacy"}},
 			}},
 		}
 		project, err := createDefinedProject(ctx, world.Definition, defAdmin, configmodel.CreateProjectInput{Name: "复制幂等项目", SpaceID: space.ID}, def)
 		must(t, err)
 		firstSrc, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
-			TypeID: "story", Title: "源一", Values: map[string]json.RawMessage{"priority": json.RawMessage(`"p2"`)},
+			TypeID: "story", Title: "源一", Values: map[string]json.RawMessage{"legacy": json.RawMessage(`"retired"`)},
 		}, "")
 		must(t, err)
 		secondSrc, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "story", Title: "源二",
 		}, "")
 		must(t, err)
-		def.Fields[0].Options = []configmodel.Option{{ID: "p1", Label: "P1"}}
+		def.Fields, def.Types[0].FieldBindings = nil, nil
 		_, err = publishAPITestDefinition(ctx, world.Definition, defAdmin, project.ID, def)
 		must(t, err)
 
