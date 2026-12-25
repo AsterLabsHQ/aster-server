@@ -12,6 +12,7 @@ import (
 
 func TestOptionDisabledAndParentValidation(t *testing.T) {
 	normalize := func(field Field) (Field, error) {
+		field.Key = field.ID
 		kind := Type{Fields: []Field{field}}
 		err := NormalizeFields(&kind)
 		return kind.Fields[0], err
@@ -137,6 +138,7 @@ func TestOptionDisabledAndParentValidation(t *testing.T) {
 func TestNumberFormatValidation(t *testing.T) {
 	intPtr := func(v int) *int { return &v }
 	normalize := func(field Field) (Field, error) {
+		field.Key = field.ID
 		kind := Type{Fields: []Field{field}}
 		err := NormalizeFields(&kind)
 		return kind.Fields[0], err

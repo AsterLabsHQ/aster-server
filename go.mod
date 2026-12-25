@@ -3,7 +3,7 @@ module github.com/AsterLabsHQ/aster-server
 go 1.26.12
 
 require (
-	github.com/AsterLabsHQ/aster-proto v0.0.0-20261225160540-ce69cd13b7bd
+	github.com/AsterLabsHQ/aster-proto v0.0.0-20261225181410-979783d102c6
 	github.com/alexedwards/argon2id v1.0.0
 	github.com/aws/aws-sdk-go-v2 v1.49.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.30

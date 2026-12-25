@@ -43,12 +43,13 @@ func TestDisabledAndParentOptionPublicationRefusals(t *testing.T) {
 						StartNodeID: "n1", InProgressStatusID: "doing", CompletedStatusID: "done",
 						Nodes: []ProjectWorkflowNode{
 							{ID: "n1", Name: "开始", Completion: "any", RoleIDs: []string{"lead"}},
-							{ID: "n2", Name: "结束", Completion: "any", RoleIDs: []string{"lead"}},
+							{ID: "n2", Name: "复核", Completion: "any", RoleIDs: []string{"lead"}},
+							{ID: "n3", Name: "结束", Completion: "any", RoleIDs: []string{"lead"}},
 						},
 						Edges: []ProjectNodeEdge{
 							// Edge conditions with disabled options stay valid.
 							{From: "n1", To: "n2", Condition: &ProjectNodeCondition{FieldID: "cat", Equals: json.RawMessage(`"leaf_off"`)}},
-							{From: "n1", To: "n2", Otherwise: true},
+							{From: "n1", To: "n3", Otherwise: true},
 						},
 					},
 				},
@@ -61,8 +62,8 @@ func TestDisabledAndParentOptionPublicationRefusals(t *testing.T) {
 					// Visibility conditions with disabled options stay valid.
 					VisibilityRules: []WorkItemVisibilityRule{{
 						ID: "vis-1", Name: "可见规则", Match: "all",
-						Conditions: []WorkItemVisibilityCondition{{FieldID: "cat", Operator: "equals", Value: json.RawMessage(`"leaf_off"`)}},
-						RoleIDs:    []string{"lead"},
+						Conditions:   []WorkItemVisibilityCondition{{FieldID: "cat", Operator: "equals", Value: json.RawMessage(`"leaf_off"`)}},
+						Participants: true,
 					}},
 				},
 				{
@@ -151,16 +152,20 @@ func TestDisabledAndParentOptionPublicationRefusals(t *testing.T) {
 	// 4. Node deliverable generation with disabled option.
 	t.Run("node deliverable disabled option", func(t *testing.T) {
 		def := baseDefinition()
+		def.Types = append(def.Types, ProjectWorkItemType{
+			ID: "document", Key: "document", Name: "文档", WorkflowIDs: []string{"wf-main"}, DefaultWorkflowID: "wf-main",
+			FieldBindings: []ProjectFieldBinding{{FieldID: "cat"}},
+		})
 		def.Workflows[1].NodeFlow.Nodes[0].PlanDeliverables = &ProjectPlanDeliverables{
 			Generate: []ProjectPlanDeliverableGeneration{{
-				ID: "gen-1", TargetTypeID: "task", Title: "交付子任务",
+				ID: "gen-1", TargetTypeID: "document", Title: "交付文档",
 				Values: map[string]json.RawMessage{"cat": json.RawMessage(`"leaf_off"`)},
 			}},
 		}
 		issues := collectDefIssues(def)
 		if len(issues) != 1 || !errs.HasCode(issues[0].err, "field_option_disabled") ||
-			issues[0].loc.Section != "workflows" || issues[0].loc.ID != "wf-node" || issues[0].loc.ItemID != "n1" {
-			t.Fatalf("got issues %+v, want field_option_disabled at workflows/wf-node/n1", issues)
+			issues[0].loc.Section != "workflows" || issues[0].loc.ID != "wf-node" || issues[0].loc.ItemID != "gen-1" {
+			t.Fatalf("got issues %+v, want field_option_disabled at workflows/wf-node/gen-1", issues)
 		}
 	})
 

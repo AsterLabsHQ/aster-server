@@ -23124,6 +23124,9 @@ components:
           $ref: '#/components/schemas/CompoundFieldLayout'
         formula:
           $ref: '#/components/schemas/FieldFormula'
+        numberFormat:
+          $ref: '#/components/schemas/NumberFormat'
+          description: For number fields and formulas with a number result.
       additionalProperties: false
       allOf:
       - $ref: '#/components/schemas/CompoundFieldMetadataRule'
@@ -23667,6 +23670,10 @@ components:
         conclusion:
           $ref: '#/components/schemas/ProjectNodeConclusion'
           description: Optional review conclusions for a manual node. A linked node resource's conclusion is authoritative.
+        completionTips:
+          type: string
+          description: Plain text to show to a person before they complete the node. Not for automatic nodes.
+          maxLength: 1000
       additionalProperties: false
       anyOf:
       - required:
@@ -25415,6 +25422,15 @@ components:
           - brown
           description: A named color, so that every client can pick shades that fit its theme. Absent when no color was
             chosen.
+        disabled:
+          type: boolean
+          description: Cannot be chosen any more. Work items that have the option keep it. The options below a disabled
+            one are disabled too.
+          default: false
+        parentId:
+          $ref: '#/components/schemas/Id'
+          description: Another option of the same field, at most 5 levels. An option that has others below it cannot
+            be chosen, and a filter by it includes them.
     FieldHelpLinks:
       type: array
       items:
@@ -25441,6 +25457,29 @@ components:
             at most 2048 UTF-8 bytes after trimming.
           minLength: 1
           maxLength: 2048
+      additionalProperties: false
+    NumberFormat:
+      type: object
+      properties:
+        decimals:
+          type: integer
+          description: 'Number of decimal places. Omitted: as entered.'
+          minimum: 0
+          maximum: 6
+        grouping:
+          type: boolean
+          description: Separate the thousands.
+          default: false
+        style:
+          type: string
+          enum:
+          - plain
+          - percent
+        unit:
+          type: string
+          description: Shown after the number.
+          maxLength: 16
+      description: How clients show the numbers of a field. Stored values, calculations, filters and exports do not change.
       additionalProperties: false
     Field:
       type: object
@@ -25491,6 +25530,9 @@ components:
           $ref: '#/components/schemas/CompoundFieldLayout'
         formula:
           $ref: '#/components/schemas/FieldFormula'
+        numberFormat:
+          $ref: '#/components/schemas/NumberFormat'
+          description: For number fields and formulas with a number result.
       allOf:
       - $ref: '#/components/schemas/CompoundFieldMetadataRule'
       - $ref: '#/components/schemas/FormulaFieldMetadataRule'
@@ -26130,6 +26172,9 @@ components:
           items:
             $ref: '#/components/schemas/FieldOption'
           maxItems: 100
+        numberFormat:
+          $ref: '#/components/schemas/NumberFormat'
+          description: For number fields and formulas with a number result.
       additionalProperties: false
       if:
         properties:
@@ -46662,6 +46707,9 @@ components:
           $ref: '#/components/schemas/CompoundFieldLayout'
         formula:
           $ref: '#/components/schemas/FieldFormula'
+        numberFormat:
+          $ref: '#/components/schemas/NumberFormat'
+          description: For number fields and formulas with a number result.
       additionalProperties: false
       allOf:
       - $ref: '#/components/schemas/CompoundFieldMetadataRule'
