@@ -72,12 +72,12 @@
 | [internal/data/definition/project_workflow_upgrade_jobs.go:118](../../internal/data/definition/project_workflow_upgrade_jobs.go#L118) | `runClaimedWorkflowUpgrade` | `FOR UPDATE` |
 | [internal/data/definition/service.go:149](../../internal/data/definition/service.go#L149) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
 | [internal/data/definition/service.go:151](../../internal/data/definition/service.go#L151) | `lockTenantDirectory` | `FOR SHARE` |
-| [internal/data/definition/space_access_requests.go:265](../../internal/data/definition/space_access_requests.go#L265) | `lockSpaceAccessRequestScope` | `FOR UPDATE` |
+| [internal/data/definition/space_access_requests.go:277](../../internal/data/definition/space_access_requests.go#L277) | `lockSpaceAccessRequestScope` | `FOR UPDATE` |
 | [internal/data/definition/space_business_lines.go:115](../../internal/data/definition/space_business_lines.go#L115) | `lockBusinessLineDirectoryRevisionSQL` | `FOR UPDATE` |
 | [internal/data/definition/space_recycle_bin.go:159](../../internal/data/definition/space_recycle_bin.go#L159) | `changeSpaceLifecycle` | `FOR UPDATE` |
 | [internal/data/definition/space_recycle_bin.go:163](../../internal/data/definition/space_recycle_bin.go#L163) | `changeSpaceLifecycle` | `FOR UPDATE OF s` |
-| [internal/data/definition/space_user_groups.go:204](../../internal/data/definition/space_user_groups.go#L204) | `lockSpaceUserGroups` | `FOR UPDATE OF g NOWAIT` |
-| [internal/data/definition/space_user_groups.go:239](../../internal/data/definition/space_user_groups.go#L239) | `loadSpacePermissionGroup` | `FOR UPDATE` |
+| [internal/data/definition/space_user_groups.go:267](../../internal/data/definition/space_user_groups.go#L267) | `lockSpaceUserGroups` | `FOR UPDATE OF g NOWAIT` |
+| [internal/data/definition/space_user_groups.go:302](../../internal/data/definition/space_user_groups.go#L302) | `loadSpacePermissionGroup` | `FOR UPDATE` |
 | [internal/data/definition/spaces.go:31](../../internal/data/definition/spaces.go#L31) | `spaceAccess` | `FOR UPDATE OF s` |
 | [internal/data/definition/work_item_type_reuse.go:32](../../internal/data/definition/work_item_type_reuse.go#L32) | `selectWorkItemTypeReuseLockSQL` | `FOR UPDATE` |
 | [internal/data/definition/work_item_type_reuse.go:306](../../internal/data/definition/work_item_type_reuse.go#L306) | `lockWorkItemTypeReuseEndpoints` | `FOR SHARE` |

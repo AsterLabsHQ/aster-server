@@ -2,7 +2,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: 8a8696f33468232809611a9ca7914779e7a5722e2e6bc057be1a82bdd2f225e4
+sql_sha256: 1adb31c049e200546b5a42c2f2d30d54f15f4b85c5e23fc5bae451d73223cf49
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留

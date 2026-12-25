@@ -156,6 +156,7 @@ DELETE	/open/v1/spaces/{spaceId}/notification-channels/{channelId}	deleteSpaceNo
 PUT	/open/v1/spaces/{spaceId}/access-policy	replaceSpaceAccessPolicy	project	true	false	6	[]	7b8a3f0854652b93b1a4ab27df22dc88b07c37f66b019d49bbde5fcfa12f247f
 GET	/open/v1/spaces/{spaceId}/access-requests	listSpaceAccessRequests	project	true	false	6	[]	b96fee74d1095fccd4b9bed18bbccf9ed0ac403b7a44b9d8d4aca66ae35ef95e
 POST	/open/v1/spaces/{spaceId}/access-requests	submitSpaceAccessRequest	project	true	false	6	[]	d531cad43e9be4436db6b3713ccda6c239718734640406f1dd5c55408f20dd3d
+GET	/open/v1/spaces/{spaceId}/access-availability	getSpaceAccessAvailability	project	true	false	6	[]	30653767aeab364e50c677a883c6bc4bb6dfbd2da6e11aba45529b15d0acce89
 GET	/open/v1/spaces/{spaceId}/access-requests/{requestId}	getSpaceAccessRequestDetail	project	true	false	6	[]	fce51340f21ccfc179929fad5baa328e2f72693d3337513e945ef46a10c5dc6a
 POST	/open/v1/spaces/{spaceId}/access-requests/{requestId}:decide	decideSpaceAccessRequest	project	true	false	6	[]	8b325d689745e683d0ccda24db8de51164ffcc71f31652e72e808264b088a2ac
 GET	/open/v1/spaces/{spaceId}/members	listSpaceMembers	project	true	false	6	[]	91d43906120c10c4a4b5ecd554afb9bbc7196dd5cb5dd6b5feff08bdd686adf5
@@ -163,7 +164,7 @@ GET	/open/v1/spaces/{spaceId}/member-candidates	listSpaceMemberCandidates	projec
 GET	/open/v1/spaces/{spaceId}/permission-groups	listSpacePermissionGroups	project	true	false	6	[]	a2a6de45992766788f00394a7db15e00083104f5d443b8c8ad95c99e432b5c04
 GET	/open/v1/spaces/{spaceId}/permission-groups/{groupId}/usage	listSpacePermissionGroupUsage	project	true	false	6	[]	8d6ab045164a7f1bd0cb8408f511509bd163c8d376de438b82f42bbe188278a2
 GET	/open/v1/spaces/{spaceId}/permission-groups/{groupId}/historical-usage	listSpacePermissionGroupHistoricalUsage	project	true	false	6	[]	ad53dbcef6b58b2759647f6e1e03810cae5393eef3921ca09e9af54264f95da2
-GET	/open/v1/spaces/{spaceId}/user-group-departments	searchSpacePermissionGroupDepartments	project	true	false	6	[]	ab496de75989f777d438ffcabe4971c4f35362e3b4de24cf3e586307163b7dc0
+GET	/open/v1/spaces/{spaceId}/user-group-departments	searchSpacePermissionGroupDepartments	project	true	false	6	[]	4ebafd6284bc40f7b2183365716bf5382e3404bf3c12648aeb0c3f3cfab48d4b
 GET	/open/v1/spaces/{spaceId}/system-user-group-departments	getSpaceDepartmentGrants	project	true	false	6	[]	480d1ab8b09cadee1a412c7ede04a58d3fb39407221a08b17c7f33a878a55705
 PUT	/open/v1/spaces/{spaceId}/system-user-group-departments	replaceSpaceDepartmentGrants	project	true	false	6	[]	85f1b100cec7e8ca7d95c5eda4e599a84b45b1189bcca54e484ca3b002a85000
 GET	/open/v1/spaces/{spaceId}/user-groups	listSpaceUserGroups	project	true	false	6	[]	e6d27a52ce200f0ea92c70dfc7ae3c9dc5ad1bb8b61d7b5bbce53b05fe5d2f70
@@ -365,6 +366,7 @@ POST	/open/v1/projects/{projectId}/records/batch-transition:preview	previewRecor
 POST	/open/v1/projects/{projectId}/records/batch-transition:apply	applyRecordBatchTransition	workitem	true	false	6	[]	8adc30a91c82fb5c9d783193ed2d5851397165e4589e3cbbcc7360e62997b22b
 POST	/open/v1/projects/{projectId}/records/batch-transition:targets	listRecordTransitionTargets	workitem	true	false	6	[]	474581b56d8c103c68dffc1822a0810302564d00425fefda0d1b697776c89609
 POST	/open/v1/projects/{projectId}/records:capabilities	listRecordCapabilities	workitem	true	false	6	[]	fdf15d121dcfc28f7e99e9754277c6d265013daccd6331eb9be3ca2382143109
+POST	/open/v1/projects/{projectId}/records:attachments	listRecordAttachments	workitem	true	false	6	[]	27652130d9f1f7c186cf48d5b92694c4511028adfd3ac73ff423d7378de1bd79
 POST	/open/v1/projects/{projectId}/records:rank	rankRecords	workitem	true	false	6	[]	97e8ab88b93578cea68af209dca98565ec2f032e00688c94b26d1642f5127b3f
 POST	/open/v1/projects/{projectId}/records/batch-node-action:preview	previewRecordBatchNodeAction	workitem	true	false	6	[]	60e68b594564d013b794781f00fa757f29a82c3138b261d972724c80bc385a85
 POST	/open/v1/projects/{projectId}/records/batch-node-action:apply	applyRecordBatchNodeAction	workitem	true	false	6	[]	cfc8354b240bf70788a1831c02db284a1990870ffa53a89718aa9c4884c444e0
@@ -391,7 +393,7 @@ GET	/open/v1/projects/{projectId}/records/{recordId}/cross-space-related-view-cr
 POST	/open/v1/projects/{projectId}/records/{recordId}/cross-space-links	createCrossSpaceRecordLink	workitem	true	true	14	[["work_items:write"]]	7cbb2c9aea435eb6479d573de257c918ced942c1fc5f122980d8979a7a8a317e
 DELETE	/open/v1/projects/{projectId}/records/{recordId}/cross-space-links/{linkId}	deleteCrossSpaceRecordLink	workitem	true	true	14	[["work_items:write"]]	92036856cc4a7d49ce2dc74a02457ebfb8b9ddabb70ec19b8190ad958a433ed4
 GET	/open/v1/projects/{projectId}/records/{recordId}/cross-space-link-candidates	listCrossSpaceLinkCandidates	workitem	true	true	14	[["work_items:read"]]	1807dccfede7a2ebd539170d3c1c0bfbaf79ddee56f4b7c0c1f75bf89a8cc32e
-POST	/open/v1/projects/{projectId}/file-uploads	createFileUpload	workitem	true	true	14	[["work_items:write"]]	f27d53260e0c22378012ad103764ca415a010719c55debd94d1c0bfd3a85bfbd
+POST	/open/v1/projects/{projectId}/file-uploads	createFileUpload	workitem	true	true	14	[["work_items:write"]]	acc0ff970394fe8afa61ffcf1d8f124d74b5bc3d19d9dd021cf09be7404a7167
 POST	/open/v1/projects/{projectId}/file-uploads:batch	createFileUploadBatch	workitem	true	true	14	[["work_items:write"]]	84db280392aa9d7ee73cac00a288bad086afbcc5f472b2a018a889af9478c2c5
 GET	/open/v1/projects/{projectId}/file-uploads/{uploadId}	getFileUpload	workitem	true	true	14	[["work_items:write"]]	0338df460dd47f648f14ea6dbcc02653ff5896858cd809691e8b00d609130e3e
 DELETE	/open/v1/projects/{projectId}/file-uploads/{uploadId}	cancelFileUpload	workitem	true	true	14	[["work_items:write"]]	9845f5158ed6914814c1ecb28db05f241464f51b77ffc239f03403ea5af6932c

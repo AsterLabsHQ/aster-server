@@ -12927,10 +12927,10 @@ paths:
       operationId: searchSpacePermissionGroupDepartments
       tags:
       - Spaces
-      summary: Find active departments by exact name as a space administrator
-      description: Matches one trimmed, case-sensitive department name in the current tenant. Returns up to 1000 active
-        matches ordered by department key. Each result contains only the department ID, key, name and optional parent
-        key.
+      summary: Find active departments by name as a space administrator
+      description: Supply either name or search. name matches one trimmed, case-sensitive department name and returns
+        up to 1000 active matches. search matches a part of the name in any case and returns up to 50. Both order by
+        department key. Each result contains only the department ID, key, name and optional parent key.
       parameters:
       - name: name
         in: query
@@ -12938,7 +12938,14 @@ paths:
           type: string
           minLength: 1
           maxLength: 120
-        required: true
+        description: The exact name.
+      - name: search
+        in: query
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description: A part of the name, in any case.
       responses:
         '200':
           description: Department options for use in custom group bindings.
@@ -13273,6 +13280,32 @@ paths:
         '413':
           $ref: '#/components/responses/Error'
         '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/spaces/{spaceId}/access-availability:
+    parameters:
+    - $ref: '#/components/parameters/SpaceId'
+    get:
+      operationId: getSpaceAccessAvailability
+      tags:
+      - Spaces
+      summary: See whether the caller can ask for access to a space
+      description: For the page that a person sees at the address of a space without access. It answers members of the
+        space, people with a pending request and, while the space has active approvers, every member of the organization.
+        Otherwise 404 space_access_request_unavailable, which is also the answer for an unknown space.
+      responses:
+        '200':
+          description: What the caller can do.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpaceAccessAvailability'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
@@ -15030,6 +15063,46 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RecordCapabilities'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records:attachments:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: listRecordAttachments
+      tags:
+      - Records
+      summary: Describe the files of work items
+      description: 'Names the files in the attachment fields that the caller may read, for up to 100 items, without a
+        download address. Request the address of one file with getWorkItemAttachmentDownload when somebody opens it.
+        Browser session requests require the current CSRF token.
+
+        '
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordAttachmentsInput'
+      responses:
+        '200':
+          description: The files of the requested items.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RecordAttachments'
+                    description: Items in request order. An item without readable files, or that the caller cannot see,
+                      is left out.
         default:
           $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records:rank:
@@ -16913,10 +16986,10 @@ paths:
       tags:
       - Records
       summary: Reserve a private multipart upload
-      description: Requires current project write access. Supply a display name without a path, byte count and whole-file
-        SHA-256. Reuse the same key and input to recover this session. The server sets a fixed expiresAt at creation
-        (default 24 hours, maximum 7 days). Finish verification and bind the file before that deadline. Poll until uploading
-        before requesting part URLs.
+      description: Requires current project write access. Supply a display name without a path, and byte count. The whole-file
+        SHA-256 is optional. Reuse the same key and input to recover this session. The server sets a fixed expiresAt
+        at creation (default 24 hours, maximum 7 days). Finish verification and bind the file before that deadline. Poll
+        until uploading before requesting part URLs.
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -20926,6 +20999,21 @@ components:
         spaceId:
           $ref: '#/components/schemas/Id'
           description: Owning space for a space user group. Omission denotes a tenant-wide group.
+        memberCount:
+          type: integer
+          description: People who are in the group directly or through a department. Only in the user group directory
+            of a space.
+          minimum: 0
+    PermissionGroupDepartment:
+      type: object
+      required:
+      - id
+      - name
+      properties:
+        id:
+          $ref: '#/components/schemas/OrganizationDepartmentId'
+        name:
+          type: string
     WorkCalendarRevision:
       type: integer
       format: int64
@@ -20948,6 +21036,12 @@ components:
             $ref: '#/components/schemas/PermissionGroupMemberIds'
           departmentIds:
             $ref: '#/components/schemas/PermissionGroupDepartmentIds'
+          departments:
+            type: array
+            items:
+              $ref: '#/components/schemas/PermissionGroupDepartment'
+            description: The departments of departmentIds with their names, also inactive ones. Only for user groups
+              of a space.
     Error:
       type: object
       required:
@@ -37945,6 +38039,7 @@ components:
       - reason
       - status
       - createdAt
+      - applicantName
       properties:
         id:
           $ref: '#/components/schemas/Id'
@@ -37966,7 +38061,31 @@ components:
         decidedAt:
           type: string
           format: date-time
+        applicantName:
+          type: string
+          description: Present name of the applicant, who is not a member of the space yet.
+        decidedByName:
+          type: string
+          description: Present name of the member who decided.
       additionalProperties: false
+    SpaceAccessAvailability:
+      type: object
+      required:
+      - spaceName
+      - member
+      - canRequest
+      properties:
+        spaceName:
+          type: string
+        member:
+          type: boolean
+          description: Whether the caller already has access.
+        canRequest:
+          type: boolean
+          description: Whether the space accepts a request of the caller.
+        pendingRequestId:
+          $ref: '#/components/schemas/Id'
+          description: The caller's request that waits for a decision. A new request has to replace it.
     SpaceAccessRequestPage:
       type: object
       required:
@@ -38051,6 +38170,11 @@ components:
               departmentIds:
                 $ref: '#/components/schemas/PermissionGroupDepartmentIds'
                 description: Configured department grants for this system group.
+              departments:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PermissionGroupDepartment'
+                description: The departments of departmentIds with their names.
           minItems: 2
           maxItems: 2
         customGroups:
@@ -38405,6 +38529,10 @@ components:
           $ref: '#/components/schemas/Id'
         revision:
           $ref: '#/components/schemas/Revision'
+        name:
+          type: string
+          description: The name when the event happened. For space_member and space_access_request the name of the member
+            or applicant. Missing for older events and for settings that have no name.
       additionalProperties: false
     SpaceAuditEntry:
       type: object
@@ -38440,6 +38568,146 @@ components:
           minLength: 1
           maxLength: 512
       additionalProperties: false
+    SpaceAuditDetails:
+      type: object
+      properties:
+        before:
+          $ref: '#/components/schemas/SpaceAuditSnapshot'
+          description: space.settings_updated, space.user_group_updated, space.system_department_grants_updated and space.access_policy_updated.
+        after:
+          $ref: '#/components/schemas/SpaceAuditSnapshot'
+          description: Like before, and also space.user_group_created.
+        changedFields:
+          type: array
+          items:
+            type: string
+          description: 'space.settings_updated: name, iconKey, baseTimeZone or showLateNodes.'
+        memberId:
+          $ref: '#/components/schemas/Id'
+          description: space.membership_updated.
+        action:
+          type: string
+          enum:
+          - added
+          - removed
+          - role_changed
+          description: space.membership_updated.
+        role:
+          type: string
+          enum:
+          - admin
+          - member
+          description: space.membership_updated. Missing when the member was removed.
+        previousRole:
+          type: string
+          enum:
+          - admin
+          - member
+          description: space.membership_updated. Missing when the member was added.
+        status:
+          type: string
+          enum:
+          - pending
+          - superseded
+          - approved
+          - rejected
+          description: space.access_request_submitted, space.access_request_superseded and space.access_request_decided.
+        spaceId:
+          $ref: '#/components/schemas/Id'
+          description: space.deleted and space.restored.
+        projectId:
+          $ref: '#/components/schemas/Id'
+          description: space.project_deleted and space.project_restored.
+        templateId:
+          $ref: '#/components/schemas/Id'
+          description: Events of project templates.
+        templateRevision:
+          type: integer
+          description: space.project_template_published.
+        draftRevision:
+          type: integer
+          description: space.project_template_draft_derived, space.project_template_published and space.project_template_components_imported.
+        lifecycleRevision:
+          type: integer
+          description: Events that delete or restore something with a recycle bin of its own.
+        viewId:
+          $ref: '#/components/schemas/Id'
+          description: Events of panorama views.
+        boardId:
+          $ref: '#/components/schemas/Id'
+          description: Events of metric boards.
+        chartId:
+          $ref: '#/components/schemas/Id'
+          description: Events of metric charts.
+        ownerKind:
+          type: string
+          enum:
+          - panorama_view
+          - metric_board
+          description: 'Events of metric charts: where the chart is.'
+        ownerId:
+          $ref: '#/components/schemas/Id'
+          description: The view or board of ownerKind.
+        revision:
+          type: integer
+          description: The revision after the event.
+        enabled:
+          type: boolean
+          description: Events of notification channels.
+      description: What the event of this type recorded. Older and unknown events can have no properties. Later versions
+        can add some.
+    SpaceAuditSnapshot:
+      type: object
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+          description: User group.
+        spaceId:
+          $ref: '#/components/schemas/Id'
+          description: Settings and user group.
+        name:
+          type: string
+          description: Settings and user group.
+        iconKey:
+          type: string
+          description: Settings. Empty for the default icon.
+        baseTimeZone:
+          type: string
+          description: Settings.
+        showLateNodes:
+          type: boolean
+          description: Settings.
+        active:
+          type: boolean
+          description: User group.
+        revision:
+          type: integer
+        memberIds:
+          type: array
+          items:
+            type: string
+          description: User group.
+        departmentIds:
+          type: array
+          items:
+            type: string
+          description: User group.
+        adminDepartmentIds:
+          type: array
+          items:
+            type: string
+          description: Department grants.
+        memberDepartmentIds:
+          type: array
+          items:
+            type: string
+          description: Department grants.
+        approverMemberIds:
+          type: array
+          items:
+            type: string
+          description: Access policy.
+      description: The settings, user group, department grants or access policy, with the properties of that resource.
     SpaceAuditDetail:
       allOf:
       - $ref: '#/components/schemas/SpaceAuditEntry'
@@ -38448,9 +38716,7 @@ components:
         - details
         properties:
           details:
-            type: object
-            description: Approved event-specific metadata. Older and unrecognized events may return an empty object.
-            additionalProperties: true
+            $ref: '#/components/schemas/SpaceAuditDetails'
       unevaluatedProperties: false
     ProjectConfigurationAuditActor:
       type: object
@@ -45109,7 +45375,6 @@ components:
       required:
       - fileName
       - sizeBytes
-      - sha256
       properties:
         fileName:
           type: string
@@ -45123,6 +45388,8 @@ components:
           minimum: 1
         sha256:
           $ref: '#/components/schemas/FileSHA256'
+          description: 'The digest of the whole file. Optional: the digests of the parts protect the transfer, and the
+            server computes this one during verification.'
       additionalProperties: false
     FileUpload:
       type: object
@@ -45131,7 +45398,6 @@ components:
       - state
       - fileName
       - sizeBytes
-      - sha256
       - partBytes
       - expiresAt
       properties:
@@ -45156,6 +45422,7 @@ components:
           minimum: 1
         sha256:
           $ref: '#/components/schemas/FileSHA256'
+          description: Missing until verification when the request left it out.
         partBytes:
           type: integer
           format: int64
@@ -45208,7 +45475,6 @@ components:
             - idempotencyKey
             - fileName
             - sizeBytes
-            - sha256
             properties:
               clientId:
                 $ref: '#/components/schemas/Id'
@@ -45225,6 +45491,8 @@ components:
                 minimum: 1
               sha256:
                 $ref: '#/components/schemas/FileSHA256'
+                description: 'The digest of the whole file. Optional: the digests of the parts protect the transfer,
+                  and the server computes this one during verification.'
             additionalProperties: false
           minItems: 1
           maxItems: 100
@@ -45562,6 +45830,59 @@ components:
           description: Readable fields of the source or its subtasks with a value that was not copied completely, because
             the field, an option or a member is gone, or because the value is a file.
           uniqueItems: true
+    RecordAttachmentsInput:
+      type: object
+      required:
+      - recordIds
+      properties:
+        recordIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemId'
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+      additionalProperties: false
+    RecordAttachments:
+      type: object
+      required:
+      - recordId
+      - attachments
+      properties:
+        recordId:
+          $ref: '#/components/schemas/WorkItemId'
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordAttachment'
+          description: In upload order. The value of the field has the order that people see.
+    RecordAttachment:
+      type: object
+      required:
+      - id
+      - fieldId
+      - fileName
+      - sizeBytes
+      - contentType
+      - uploadedAt
+      properties:
+        id:
+          $ref: '#/components/schemas/FileUploadId'
+        fieldId:
+          $ref: '#/components/schemas/Id'
+        fileName:
+          type: string
+        sizeBytes:
+          type: integer
+          format: int64
+          minimum: 1
+        contentType:
+          type: string
+          description: The usual media type of the file name, for an icon or a viewer. It was not checked against the
+            content.
+        uploadedAt:
+          type: string
+          format: date-time
     RecordCapabilitiesInput:
       type: object
       required:

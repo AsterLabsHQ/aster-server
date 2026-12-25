@@ -68,7 +68,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	for _, item := range []struct {
 		actor testworld.Actor
 		space string
-	}{{applicant, schema.DemoProjectID}, {foreign, space.ID}, {applicant, "missing"}} {
+	}{{another, schema.DemoProjectID}, {foreign, space.ID}, {applicant, "missing"}} {
 		_, err := repo.Definition.SpaceAccessAvailability(ctx, definitionActorForTest(item.actor), item.space)
 		requireStatus(t, err, http.StatusNotFound)
 	}

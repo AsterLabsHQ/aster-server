@@ -470,6 +470,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:archive` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:copy` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:restore` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records:attachments` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:capabilities` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:changes` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:export` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
@@ -518,6 +519,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/spaces` | member-only | member-session, member-token | — |
 | GET | `/open/v1/spaces/recycle-bin` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/spaces/recycle-bin/{spaceId}:restore` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/access-availability` | member-only | member-session, member-token | — |
 | GET | `/open/v1/spaces/{spaceId}/access-policy` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/spaces/{spaceId}/access-policy` | member-only | member-session, member-token | — |
 | GET | `/open/v1/spaces/{spaceId}/access-requests` | member-only | member-session, member-token (human or agent) | — |
