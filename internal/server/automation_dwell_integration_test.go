@@ -276,7 +276,7 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 	}
 }
 
-func TestAutomationDwellSkipsTerminatedOnPostgres(t *testing.T) {
+func TestAutomationDwellSkipsTerminatedAndFrozenOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := pgfixture.Open(t, ctx)
 	world := projectfixture.New(db)
@@ -320,7 +320,20 @@ func TestAutomationDwellSkipsTerminatedOnPostgres(t *testing.T) {
 		t.Fatal("dwell automation ran on a terminated work item")
 	}
 
+	_, err = world.WorkItems.FreezeRecord(ctx, adminAct, project.ID, rec.ID, workitemmodel.FreezeRecordInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, rec.ID),
+	})
+	must(t, err)
 	_, err = world.WorkItems.ResumeRecord(ctx, adminAct, project.ID, rec.ID, workitemmodel.ResumeRecordInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, rec.ID),
+	})
+	must(t, err)
+	worked, err = world.Automation.RunNextDwellAutomation(ctx, afterDwell)
+	must(t, err)
+	if worked {
+		t.Fatal("dwell automation ran on a frozen work item")
+	}
+	_, err = world.WorkItems.UnfreezeRecord(ctx, adminAct, project.ID, rec.ID, workitemmodel.UnfreezeRecordInput{
 		Revision: currentWorkItemRevision(t, world, admin, project.ID, rec.ID),
 	})
 	must(t, err)

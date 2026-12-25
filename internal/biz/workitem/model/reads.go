@@ -31,7 +31,7 @@ type CreatedTaskTemplateApplication struct {
 // RecordTermination records when, by whom, and why a work item was terminated.
 type RecordTermination struct {
 	At       time.Time `json:"at"`
-	MemberID string    `json:"memberId"`
+	MemberID string    `json:"memberId,omitempty"`
 	ReasonID string    `json:"reasonId,omitempty"`
 	Note     string    `json:"note,omitempty"`
 }
@@ -39,7 +39,7 @@ type RecordTermination struct {
 // RecordFreeze records when, by whom, and why a work item was frozen.
 type RecordFreeze struct {
 	At       time.Time `json:"at"`
-	MemberID string    `json:"memberId"`
+	MemberID string    `json:"memberId,omitempty"`
 	Note     string    `json:"note,omitempty"`
 }
 
