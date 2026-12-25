@@ -207,7 +207,7 @@ func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchema
 			owner == "definition" && table == "invitation_role_receipts" ||
 			owner == "views" && slices.Contains([]string{"metric_work_item_status_spans", "metric_status_span_progress"}, table) ||
 			owner == "planning" && table == "member_work_times" ||
-			owner == "notification" && slices.Contains([]string{"member_agent_notifications", "member_notification_preferences", "member_personal_notifications"}, table) ||
+			owner == "notification" && slices.Contains([]string{"member_agent_notifications", "member_notification_mail_deliveries", "member_notification_preferences", "member_personal_notifications"}, table) ||
 			owner == "importexport" && table == "record_exports"
 	}
 	tables := sqlSchemaDelta[archmap.SQLTable]{Added: schema.AddedTables, Removed: schema.RemovedTables}
