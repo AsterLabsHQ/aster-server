@@ -8702,6 +8702,27 @@ initialization_rebuild_and_dynamic_go_paths:
     source: internal/data/identity/platform_admin.go:58
   - kind: maintenance
     entry: create-tenant
+    function: insertTenantTx
+    operation: insert
+    tables:
+      - tenants
+    source: internal/data/identity/tenant_provisioning.go:225
+  - kind: maintenance
+    entry: create-tenant
+    function: attachTenantOwnerTx
+    operation: insert
+    tables:
+      - tenant_members
+    source: internal/data/identity/tenant_provisioning.go:235
+  - kind: maintenance
+    entry: create-tenant
+    function: attachTenantOwnerTx
+    operation: insert
+    tables:
+      - tenant_admins
+    source: internal/data/identity/tenant_provisioning.go:239
+  - kind: maintenance
+    entry: create-tenant
     function: provisionTenantOwner
     operation: insert
     tables:
