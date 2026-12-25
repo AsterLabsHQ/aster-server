@@ -358,10 +358,10 @@ func loadTaskTemplatesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 }
 
 func captureProjectAutomationTemplatesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, config definitionbiz.ProjectConfig, definition *definitionbiz.ProjectDefinition) ([]AutomationTemplate, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT h.id, r.name, r.trigger, r.conditions, r.action
+	rows, err := tx.QueryContext(ctx, `SELECT h.id, r.name, r.trigger, r.condition_match, r.conditions, r.action, r.actions
 		FROM automation_rules h
 		JOIN automation_rule_revisions r ON (r.tenant_id, r.project_id, r.rule_id, r.revision) = (h.tenant_id, h.project_id, h.id, h.current_revision)
-		WHERE h.tenant_id = $1 AND h.project_id = $2 AND NOT EXISTS (
+		WHERE h.tenant_id = $1 AND h.project_id = $2 AND h.deleted_at IS NULL AND NOT EXISTS (
 			SELECT 1 FROM automation_template_activations a
 			WHERE (a.tenant_id, a.project_id, a.rule_id) = (h.tenant_id, h.project_id, h.id)
 		) ORDER BY h.id`, tenantID, projectID)
@@ -373,30 +373,43 @@ func captureProjectAutomationTemplatesTx(ctx context.Context, tx *sql.Tx, tenant
 	seen := indexBy(presets, func(preset AutomationTemplate) string { return preset.ID })
 	types := indexBy(config.Types, func(kind Type) string { return kind.ID })
 	for rows.Next() {
-		var id, name string
-		var rawTrigger, rawConditions, rawAction []byte
-		if err := rows.Scan(&id, &name, &rawTrigger, &rawConditions, &rawAction); err != nil {
+		var id, name, conditionMatch string
+		var rawTrigger, rawConditions, rawAction, rawActions []byte
+		if err := rows.Scan(&id, &name, &rawTrigger, &conditionMatch, &rawConditions, &rawAction, &rawActions); err != nil {
 			return nil, err
 		}
 		var trigger automationmodel.AutomationTrigger
 		var conditions []automationmodel.AutomationCondition
-		var action automationmodel.AutomationAction
+		var actions []automationmodel.AutomationAction
 		if err := json.Unmarshal(rawTrigger, &trigger); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(rawConditions, &conditions); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal(rawAction, &action); err != nil {
-			return nil, err
+		if len(rawActions) > 0 {
+			if err := json.Unmarshal(rawActions, &actions); err != nil {
+				return nil, err
+			}
+		} else {
+			var action automationmodel.AutomationAction
+			if err := json.Unmarshal(rawAction, &action); err != nil {
+				return nil, err
+			}
+			actions = []automationmodel.AutomationAction{action}
 		}
-		if _, exists := seen[id]; exists || action.Kind == configengine.AutomationSendChannelMessage || action.Kind == configengine.AutomationSendMetricDigest {
+		nonPortable := slices.ContainsFunc(actions, func(action automationmodel.AutomationAction) bool {
+			return action.Kind == configengine.AutomationSendChannelMessage || action.Kind == configengine.AutomationSendMetricDigest
+		})
+		if _, exists := seen[id]; exists || nonPortable {
 			continue
 		}
-		if configengine.ValidateAutomationReferences(types, definition, trigger, conditions, action) != nil {
+		if configengine.ValidateAutomationRuleReferences(types, definition, trigger, conditionMatch, conditions, actions) != nil {
 			continue
 		}
-		presets = append(presets, AutomationTemplate{ID: id, Name: name, Trigger: trigger, Conditions: conditions, Action: action})
+		preset := AutomationTemplate{ID: id, Name: name, Trigger: trigger, ConditionMatch: conditionMatch, Conditions: conditions, Actions: actions}
+		preset.SyncActions()
+		presets = append(presets, preset)
 		if len(presets) > configengine.MaxAutomationTemplates {
 			break
 		}

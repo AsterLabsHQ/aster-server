@@ -23,6 +23,13 @@ type AutomationPreviewInput struct {
 	ExpectedRevision *int64 `json:"expectedRevision,omitempty"`
 }
 
+type AutomationPreviewStep struct {
+	Kind                string                                      `json:"kind"`
+	Status              string                                      `json:"status"`
+	ReasonCode          string                                      `json:"reasonCode,omitempty"`
+	RecipientResolution []AutomationNotificationRecipientResolution `json:"recipientResolution,omitempty"`
+}
+
 type AutomationPreview struct {
 	RuleID              string                                      `json:"ruleId"`
 	RuleRevision        int64                                       `json:"ruleRevision"`
@@ -39,6 +46,15 @@ type AutomationPreview struct {
 	Status              string                                      `json:"status"`
 	ReasonCode          string                                      `json:"reasonCode,omitempty"`
 	RecipientResolution []AutomationNotificationRecipientResolution `json:"recipientResolution,omitempty"`
+	Steps               []AutomationPreviewStep                     `json:"steps,omitempty"`
+}
+
+type AutomationRunStep struct {
+	Kind            string                                                `json:"kind"`
+	Status          string                                                `json:"status"`
+	ReasonCode      string                                                `json:"reasonCode,omitempty"`
+	ResultRecordID  string                                                `json:"resultRecordId,omitempty"`
+	ChannelDelivery *notificationmodel.NotificationChannelDeliveryReceipt `json:"channelDelivery,omitempty"`
 }
 
 type AutomationRun struct {
@@ -61,6 +77,7 @@ type AutomationRun struct {
 	ReasonCode        string                                                `json:"reasonCode,omitempty"`
 	ProcessedAt       time.Time                                             `json:"processedAt"`
 	ChannelDelivery   *notificationmodel.NotificationChannelDeliveryReceipt `json:"channelDelivery,omitempty"`
+	Steps             []AutomationRunStep                                   `json:"steps,omitempty"`
 }
 
 type AutomationRunPage struct {

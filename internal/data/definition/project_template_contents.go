@@ -75,6 +75,9 @@ func decodeProjectTemplateSnapshot(raw []byte) (projectTemplateContents, error) 
 	if err := configengine.NormalizeTemplateViewSnapshots(snapshot.SharedViews); err != nil {
 		return projectTemplateContents{}, err
 	}
+	for i := range snapshot.AutomationTemplates {
+		snapshot.AutomationTemplates[i].SyncActions()
+	}
 	return projectTemplateContentsFor(snapshot.Definition, snapshot.Modules, snapshot.TaskTemplates,
 		snapshot.AutomationTemplates, snapshot.RecordNumberSeries, snapshot.SharedViews), nil
 }

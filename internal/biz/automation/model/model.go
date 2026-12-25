@@ -7,7 +7,30 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
+)
+
+const (
+	MaxAutomationActions = 10
+
+	ConditionMatchAll = "all"
+	ConditionMatchAny = "any"
+
+	ConditionOperatorEquals    = "equals"
+	ConditionOperatorNotEquals = "not_equals"
+	ConditionOperatorAnyOf     = "any_of"
+	ConditionOperatorNoneOf    = "none_of"
+	ConditionOperatorGreater   = "greater"
+	ConditionOperatorLess      = "less"
+	ConditionOperatorContains  = "contains"
+	ConditionOperatorIsEmpty   = "is_empty"
+	ConditionOperatorIsSet     = "is_set"
+
+	ConditionPropertyStatus   = "status"
+	ConditionPropertyAssignee = "assignee"
+	ConditionPropertyType     = "type"
+	ConditionPropertyDueDate  = "due_date"
 )
 
 type AutomationTrigger struct {
@@ -67,8 +90,34 @@ type AutomationSchedule struct {
 }
 
 type AutomationCondition struct {
-	FieldID string          `json:"fieldId"`
-	Equals  json.RawMessage `json:"equals"`
+	FieldID  string          `json:"fieldId,omitempty"`
+	Property string          `json:"property,omitempty"`
+	Operator string          `json:"operator,omitempty"`
+	Equals   json.RawMessage `json:"equals,omitempty"`
+	Value    json.RawMessage `json:"value,omitempty"`
+}
+
+func (condition AutomationCondition) EffectiveOperator() string {
+	if condition.Operator == "" {
+		return ConditionOperatorEquals
+	}
+	return condition.Operator
+}
+
+func (condition AutomationCondition) EffectiveOperand() json.RawMessage {
+	if len(condition.Value) > 0 {
+		return condition.Value
+	}
+	return condition.Equals
+}
+
+// Normalize keeps equals as the canonical stored operand for the equals
+// operator so old clients continue to read it unchanged.
+func (condition *AutomationCondition) Normalize() {
+	if condition.EffectiveOperator() == ConditionOperatorEquals && len(condition.Equals) == 0 && len(condition.Value) > 0 {
+		condition.Equals = slices.Clone(condition.Value)
+		condition.Value = nil
+	}
 }
 
 type AutomationAction struct {
@@ -76,6 +125,8 @@ type AutomationAction struct {
 	TypeID               string                                  `json:"typeId,omitempty"`
 	Title                string                                  `json:"title,omitempty"`
 	Values               map[string]json.RawMessage              `json:"values,omitempty"`
+	StartDate            *string                                 `json:"startDate,omitempty"`
+	DueDate              *string                                 `json:"dueDate,omitempty"`
 	WorkflowID           string                                  `json:"workflowId,omitempty"`
 	FromStatusID         string                                  `json:"fromStatusId,omitempty"`
 	ToStatusID           string                                  `json:"toStatusId,omitempty"`
@@ -86,14 +137,92 @@ type AutomationAction struct {
 	MemberIDs            []string                                `json:"memberIds,omitempty"`
 }
 
+func (action AutomationAction) IsZero() bool {
+	return action.Kind == "" && action.TypeID == "" && action.Title == "" && action.Values == nil &&
+		action.StartDate == nil && action.DueDate == nil &&
+		action.WorkflowID == "" && action.FromStatusID == "" && action.ToStatusID == "" &&
+		action.Recipients == nil && action.NotificationTemplate == nil && action.ChannelID == "" &&
+		action.Charts == nil && action.MemberIDs == nil
+}
+
+func (action AutomationAction) Clone() AutomationAction {
+	copied := action
+	if action.Values != nil {
+		copied.Values = make(map[string]json.RawMessage, len(action.Values))
+		for k, v := range action.Values {
+			copied.Values[k] = slices.Clone(v)
+		}
+	}
+	if action.StartDate != nil {
+		v := *action.StartDate
+		copied.StartDate = &v
+	}
+	if action.DueDate != nil {
+		v := *action.DueDate
+		copied.DueDate = &v
+	}
+	if action.Recipients != nil {
+		copied.Recipients = slices.Clone(action.Recipients)
+		for i := range copied.Recipients {
+			copied.Recipients[i].MemberIDs = slices.Clone(copied.Recipients[i].MemberIDs)
+			copied.Recipients[i].RoleIDs = slices.Clone(copied.Recipients[i].RoleIDs)
+		}
+	}
+	if action.NotificationTemplate != nil {
+		copied.NotificationTemplate = action.NotificationTemplate.Normalized()
+	}
+	copied.Charts = slices.Clone(action.Charts)
+	copied.MemberIDs = slices.Clone(action.MemberIDs)
+	return copied
+}
+
 type AutomationRuleInput struct {
 	ExpectedRevision int64                 `json:"expectedRevision"`
 	Name             string                `json:"name"`
 	InstallationID   string                `json:"installationId"`
 	Enabled          bool                  `json:"enabled"`
 	Trigger          AutomationTrigger     `json:"trigger"`
+	ConditionMatch   string                `json:"conditionMatch,omitempty"`
 	Conditions       []AutomationCondition `json:"conditions,omitempty"`
-	Action           AutomationAction      `json:"action"`
+	Action           AutomationAction      `json:"action,omitzero"`
+	Actions          []AutomationAction    `json:"actions,omitempty"`
+}
+
+func ResolveAutomationActions(action AutomationAction, actions []AutomationAction) ([]AutomationAction, bool, error) {
+	hasAction := !action.IsZero()
+	hasActions := actions != nil
+	if hasAction && hasActions {
+		return nil, false, errs.Invalid("invalid_automation_definition", "不能同时提供 action 和 actions")
+	}
+	if hasActions {
+		if len(actions) < 1 || len(actions) > MaxAutomationActions {
+			return nil, false, errs.Invalid("invalid_automation_definition", "自动化动作数量须为 1 至 10 个")
+		}
+		result := make([]AutomationAction, len(actions))
+		for i, step := range actions {
+			result[i] = step.Clone()
+		}
+		return result, false, nil
+	}
+	if hasAction {
+		return []AutomationAction{action.Clone()}, true, nil
+	}
+	return nil, false, errs.Invalid("invalid_automation_definition", "请提供 1 至 10 个自动化动作")
+}
+
+func NormalizeConditionMatch(value string) (string, error) {
+	switch value {
+	case "", ConditionMatchAll:
+		return ConditionMatchAll, nil
+	case ConditionMatchAny:
+		return ConditionMatchAny, nil
+	default:
+		return "", errs.Invalid("invalid_automation_definition", "条件匹配方式须为 all 或 any")
+	}
+}
+
+func (input AutomationRuleInput) ResolveActions() ([]AutomationAction, bool, error) {
+	return ResolveAutomationActions(input.Action, input.Actions)
 }
 
 type AutomationRule struct {
@@ -104,9 +233,45 @@ type AutomationRule struct {
 	InstallationID string                `json:"installationId"`
 	Enabled        bool                  `json:"enabled"`
 	Trigger        AutomationTrigger     `json:"trigger"`
+	ConditionMatch string                `json:"conditionMatch,omitempty"`
 	Conditions     []AutomationCondition `json:"conditions"`
-	Action         AutomationAction      `json:"action"`
+	Action         AutomationAction      `json:"action,omitzero"`
+	Actions        []AutomationAction    `json:"actions"`
 	UpdatedAt      time.Time             `json:"updatedAt"`
+}
+
+func (rule AutomationRule) EffectiveConditionMatch() string {
+	if rule.ConditionMatch == ConditionMatchAny {
+		return ConditionMatchAny
+	}
+	return ConditionMatchAll
+}
+
+func (rule AutomationRule) EffectiveActions() []AutomationAction {
+	if len(rule.Actions) > 0 {
+		return rule.Actions
+	}
+	if !rule.Action.IsZero() {
+		return []AutomationAction{rule.Action}
+	}
+	return nil
+}
+
+// SyncActions keeps Actions populated and exposes Action only for single-step rules.
+func (rule *AutomationRule) SyncActions() {
+	actions := rule.EffectiveActions()
+	rule.Actions = actions
+	if len(actions) == 1 {
+		rule.Action = actions[0]
+	} else {
+		rule.Action = AutomationAction{}
+	}
+	if rule.ConditionMatch == "" {
+		rule.ConditionMatch = ConditionMatchAll
+	}
+	if rule.Conditions == nil {
+		rule.Conditions = []AutomationCondition{}
+	}
 }
 
 type AutomationNotificationRecipient struct {
@@ -143,11 +308,44 @@ type AutomationCollectionFilter struct {
 
 // AutomationTemplate is a portable rule definition. A project binds its own execution identity.
 type AutomationTemplate struct {
-	ID         string                `json:"id"`
-	Name       string                `json:"name"`
-	Trigger    AutomationTrigger     `json:"trigger"`
-	Conditions []AutomationCondition `json:"conditions"`
-	Action     AutomationAction      `json:"action"`
+	ID             string                `json:"id"`
+	Name           string                `json:"name"`
+	Trigger        AutomationTrigger     `json:"trigger"`
+	ConditionMatch string                `json:"conditionMatch,omitempty"`
+	Conditions     []AutomationCondition `json:"conditions"`
+	Action         AutomationAction      `json:"action,omitzero"`
+	Actions        []AutomationAction    `json:"actions,omitempty"`
+}
+
+func (template AutomationTemplate) EffectiveConditionMatch() string {
+	if template.ConditionMatch == ConditionMatchAny {
+		return ConditionMatchAny
+	}
+	return ConditionMatchAll
+}
+
+func (template AutomationTemplate) EffectiveActions() []AutomationAction {
+	if len(template.Actions) > 0 {
+		return template.Actions
+	}
+	if !template.Action.IsZero() {
+		return []AutomationAction{template.Action}
+	}
+	return nil
+}
+
+// SyncActions keeps Actions populated and exposes Action only for single-step presets.
+func (template *AutomationTemplate) SyncActions() {
+	actions := template.EffectiveActions()
+	template.Actions = actions
+	if len(actions) == 1 {
+		template.Action = actions[0]
+	} else {
+		template.Action = AutomationAction{}
+	}
+	if template.Conditions == nil {
+		template.Conditions = []AutomationCondition{}
+	}
 }
 
 func CloneAutomationCollectionFilters(filters []AutomationCollectionFilter) []AutomationCollectionFilter {
@@ -194,12 +392,67 @@ func (action *AutomationAction) Normalize() {
 	switch action.Kind {
 	case "create_record":
 		action.Title = strings.TrimSpace(action.Title)
+	case "set_dates":
+		if action.StartDate != nil {
+			value := strings.TrimSpace(*action.StartDate)
+			action.StartDate = &value
+		}
+		if action.DueDate != nil {
+			value := strings.TrimSpace(*action.DueDate)
+			action.DueDate = &value
+		}
 	case "send_notification", "send_channel_message":
 		action.NotificationTemplate = action.NotificationTemplate.Normalized()
 	case "send_metric_digest":
 		action.MemberIDs = slices.Clone(action.MemberIDs)
 		slices.Sort(action.MemberIDs)
 	}
+}
+
+func NormalizeConditions(conditions []AutomationCondition) []AutomationCondition {
+	if conditions == nil {
+		return []AutomationCondition{}
+	}
+	result := slices.Clone(conditions)
+	for i := range result {
+		result[i].Normalize()
+	}
+	return result
+}
+
+// EqualConditions reports whether two condition lists hold the same predicates
+// ignoring order and default operator spelling.
+func EqualConditions(left, right []AutomationCondition) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	if len(left) == 0 {
+		return true
+	}
+	counts := make(map[string]int, len(left))
+	key := func(condition AutomationCondition) string {
+		normalized := condition
+		normalized.Normalize()
+		normalized.Operator = normalized.EffectiveOperator()
+		raw, _ := json.Marshal(normalized)
+		return string(raw)
+	}
+	for _, c := range left {
+		counts[key(c)]++
+	}
+	for _, c := range right {
+		k := key(c)
+		if counts[k] == 0 {
+			return false
+		}
+		counts[k]--
+	}
+	for _, v := range counts {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (action AutomationAction) IncludesRecipient(kind string) bool {

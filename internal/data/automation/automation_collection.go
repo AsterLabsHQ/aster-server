@@ -101,7 +101,7 @@ func (s *Service) openAutomationCollection(ctx context.Context, tx *sql.Tx, rule
 	var cutoff int64
 	status := "running"
 	definitionErr := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, rule.TenantID, rule.ProjectID, configRevision,
-		rule.Trigger, rule.Conditions, rule.Action)
+		rule.Trigger, rule.EffectiveConditionMatch(), rule.Conditions, rule.EffectiveActions())
 	if definitionErr != nil {
 		if automationDomainCode(definitionErr) == "" {
 			return false, definitionErr
@@ -183,7 +183,7 @@ func (s *Service) advanceAutomationCollection(ctx context.Context, tx *sql.Tx, c
 	}
 	// Validate current field policy before reading attributes for matching.
 	if err := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, pinned.TenantID, pinned.ProjectID, configRevision,
-		pinned.Trigger, pinned.Conditions, pinned.Action); err != nil {
+		pinned.Trigger, pinned.EffectiveConditionMatch(), pinned.Conditions, pinned.EffectiveActions()); err != nil {
 		if automationDomainCode(err) != "" {
 			return cancelAutomationCollection(ctx, tx, current, candidate.batchID)
 		}
@@ -227,13 +227,14 @@ func automationCollectionRecords(ctx context.Context, tx *sql.Tx, rule automatio
 		WHERE (tenant_id,project_id,type_id) = ($1,$2,$3)
 		AND collection_position > $4 AND collection_position <= $5 ORDER BY collection_position LIMIT $6
 	) SELECT item.collection_position, CASE WHEN matched.visible THEN item.id::text ELSE '' END FROM page item
-	CROSS JOIN (SELECT $7::jsonb AS predicates) automation_condition
+	CROSS JOIN (SELECT $7::jsonb AS predicates, $11::text AS match_mode) automation_condition
 	CROSS JOIN (SELECT $8::jsonb AS filters, $9::date AS anchor_date, $10::text AS time_zone) collection_input
 	CROSS JOIN LATERAL (SELECT true AND `+authzsql.PublicRowVisible(authzsql.Table("item"), authzsql.Active)+`
 		AND `+automationConditionsPredicateSQL+`
 		AND `+automationCollectionFilterPredicateSQL+` AS visible) matched
 	ORDER BY item.collection_position`, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID, after, cutoff, limit,
-		string(conditions), string(filters), occurrenceDate.Format(time.DateOnly), rule.Trigger.Collection.TimeZone)
+		string(conditions), string(filters), occurrenceDate.Format(time.DateOnly), rule.Trigger.Collection.TimeZone,
+		rule.EffectiveConditionMatch())
 	if err != nil {
 		return nil, err
 	}

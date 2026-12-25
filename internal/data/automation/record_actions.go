@@ -12,15 +12,21 @@ import (
 
 const (
 	automationTransitionStatus             = "transition_status"
+	automationSetDates                     = "set_dates"
 	automationSendNotification             = "send_notification"
 	automationTransitionSourceMismatchCode = "transition_source_mismatch"
 	automationNotificationNoRecipientsCode = "automation_notification_no_recipients"
 )
 
-func (s *Service) applyAutomationRecordAction(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
-	source automationWorkItem, runID string, origin automationmodel.NotificationNodeOrigin, dryRun bool,
+func automationActionMutatesSource(kind string) bool {
+	return kind == "set_fields" || kind == automationTransitionStatus || kind == automationSetDates
+}
+
+func (s *Service) applyAutomationStepAction(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
+	source automationWorkItem, runID string, stepIndex int, origin automationmodel.NotificationNodeOrigin,
+	previewOverlay *automationtx.PreviewSourceOverlay, dryRun bool,
 ) (string, []automationmodel.AutomationNotificationRecipientResolution, error) {
-	ctx, command, err := bindAutomationAction(ctx, tx, actor, rule, configRevision, source, runID, dryRun)
+	ctx, command, err := bindAutomationStepAction(ctx, tx, actor, rule, configRevision, source, runID, stepIndex, dryRun)
 	if err != nil {
 		return "", nil, err
 	}
@@ -29,7 +35,7 @@ func (s *Service) applyAutomationRecordAction(ctx context.Context, tx *sql.Tx, a
 	}
 	input := automationtx.WorkItemMutationInput{
 		Actor: actor, ProjectID: rule.ProjectID, SourceID: source.ID, ConfigRevision: configRevision,
-		Action: command.Action, DryRun: dryRun, Notifications: s.notificationWriter,
+		Action: command.Action, DryRun: dryRun, Notifications: s.notificationWriter, PreviewOverlay: previewOverlay,
 	}
 	worker := s.collaborators.Worker
 	switch command.Action.Kind {
@@ -41,6 +47,12 @@ func (s *Service) applyAutomationRecordAction(ctx context.Context, tx *sql.Tx, a
 			return "", nil, invalidAutomationDefinition("设置字段须填写目标字段及值")
 		}
 		resultID, err := worker.UpdateWorkItemFields(ctx, tx, input)
+		return resultID, nil, err
+	case automationSetDates:
+		if command.Action.StartDate == nil && command.Action.DueDate == nil {
+			return "", nil, invalidAutomationDefinition("设置排期日期须填写开始日期或截止日期")
+		}
+		resultID, err := worker.UpdateWorkItemDates(ctx, tx, input)
 		return resultID, nil, err
 	case "create_record":
 		resultID, err := worker.CreateWorkItem(ctx, tx, input)
@@ -55,10 +67,10 @@ func (s *Service) applyAutomationRecordAction(ctx context.Context, tx *sql.Tx, a
 	}
 }
 
-func bindAutomationAction(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
-	source automationWorkItem, runID string, dryRun bool,
+func bindAutomationStepAction(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
+	source automationWorkItem, runID string, stepIndex int, dryRun bool,
 ) (context.Context, *automationtx.ActionExecution, error) {
-	command, err := automationtx.PrepareActionExecution(ctx, tx, actor, rule, configRevision, source, runID, dryRun, func() error {
+	command, err := automationtx.PrepareStepExecution(ctx, tx, actor, rule, configRevision, source, runID, stepIndex, dryRun, func() error {
 		var valid bool
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM automation_runs
 			WHERE (tenant_id,project_id,id,rule_id,rule_revision,source_record_id)=($1,$2,$3,$4,$5,$6)

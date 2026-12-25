@@ -35,21 +35,21 @@ func LoadAutomationTemplatesTx(ctx context.Context, tx *sql.Tx, tenantID, projec
 }
 
 func ValidateAutomationDefinitionTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64,
-	trigger automationmodel.AutomationTrigger, conditions []automationmodel.AutomationCondition, action automationmodel.AutomationAction,
+	trigger automationmodel.AutomationTrigger, conditionMatch string, conditions []automationmodel.AutomationCondition, actions []automationmodel.AutomationAction,
 ) error {
-	return validateAutomationDefinition(ctx, tx, tenantID, projectID, revision, trigger, conditions, action, false)
+	return validateAutomationDefinition(ctx, tx, tenantID, projectID, revision, trigger, conditionMatch, conditions, actions, false)
 }
 
 func ValidateAutomationExecutionDefinitionTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64,
-	trigger automationmodel.AutomationTrigger, conditions []automationmodel.AutomationCondition, action automationmodel.AutomationAction,
+	trigger automationmodel.AutomationTrigger, conditionMatch string, conditions []automationmodel.AutomationCondition, actions []automationmodel.AutomationAction,
 ) error {
-	return validateAutomationDefinition(ctx, tx, tenantID, projectID, revision, trigger, conditions, action, true)
+	return validateAutomationDefinition(ctx, tx, tenantID, projectID, revision, trigger, conditionMatch, conditions, actions, true)
 }
 
 func validateAutomationDefinition(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64,
-	trigger automationmodel.AutomationTrigger, conditions []automationmodel.AutomationCondition, action automationmodel.AutomationAction, executing bool,
+	trigger automationmodel.AutomationTrigger, conditionMatch string, conditions []automationmodel.AutomationCondition, actions []automationmodel.AutomationAction, executing bool,
 ) error {
-	if err := configengine.ValidateAutomationTriggerShape(trigger, conditions, action); err != nil {
+	if err := configengine.ValidateAutomationRuleShape(trigger, conditionMatch, conditions, actions); err != nil {
 		return err
 	}
 	if trigger.EventType == configengine.AutomationRecurringScheduledEvent {
@@ -63,11 +63,11 @@ func validateAutomationDefinition(ctx context.Context, tx *sql.Tx, tenantID, pro
 	// Node recipients also recheck the pinned source when resolving the event.
 	checkWorkflow := !executing || (!automationmodel.IsNodeDeadline(trigger) && trigger.EventType != configengine.AutomationDwellEventType &&
 		trigger.EventType != configengine.AutomationCollectionEventType &&
-		!(action.Kind == configengine.AutomationSendNotification && action.IncludesRecipient(configengine.AutomationNotificationTriggerNodeAssignees)))
+		!configengine.AutomationActionsIncludeTriggerNodeRecipients(actions))
 	var definition *definitionbiz.ProjectDefinition
-	if action.Kind == "create_record" || (!executing && action.Kind == configengine.AutomationTransitionStatus) ||
-		(action.Kind == configengine.AutomationSendNotification && action.IncludesRecipient(configengine.AutomationNotificationRoles)) || (checkWorkflow &&
+	if configengine.AutomationActionsNeedDefinition(actions, executing) || (checkWorkflow &&
 		(trigger.StatusID != "" || trigger.NodeID != "" || trigger.NodeIDs != nil || trigger.WorkflowID != "" ||
+			configengine.AutomationConditionsNeedWorkflow(conditions) ||
 			(trigger.Collection != nil && slices.ContainsFunc(trigger.Collection.Filters, configengine.AutomationCollectionFilterNeedsWorkflow)))) {
 		loaded, err := loadProjectDefinition(ctx, tx, tenantID, projectID, revision)
 		if err != nil {
@@ -77,9 +77,9 @@ func validateAutomationDefinition(ctx context.Context, tx *sql.Tx, tenantID, pro
 	}
 	kinds := indexBy(types, func(kind Type) string { return kind.ID })
 	if !executing {
-		return configengine.ValidateAutomationReferences(kinds, definition, trigger, conditions, action)
+		return configengine.ValidateAutomationRuleReferences(kinds, definition, trigger, conditionMatch, conditions, actions)
 	}
-	return configengine.ValidateAutomationReferencesWithWorkflowCheck(kinds, definition, trigger, conditions, action, checkWorkflow)
+	return configengine.ValidateAutomationRuleReferencesWithWorkflowCheck(kinds, definition, trigger, conditionMatch, conditions, actions, checkWorkflow)
 }
 
 func ValidateAutomationRecurrenceConditionsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string, conditions []automationmodel.AutomationCondition) error {

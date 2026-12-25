@@ -76,14 +76,22 @@ func LoadAutomationRuleExecutionTx(ctx context.Context, tx *sql.Tx, rule automat
 	if err != nil || rule.ID == "" || rule.Revision < 1 {
 		return ctx, automationmodel.Actor{}, automationmodel.AuthorityUnavailable()
 	}
-	actionJSON, err := json.Marshal(rule.Action)
+	actions := rule.EffectiveActions()
+	actionsJSON, err := json.Marshal(actions)
 	if err != nil {
 		return ctx, automationmodel.Actor{}, err
+	}
+	var actionJSON []byte
+	if len(actions) == 1 {
+		actionJSON, err = json.Marshal(actions[0])
+		if err != nil {
+			return ctx, automationmodel.Actor{}, err
+		}
 	}
 	execution := &automationtx.InstallationExecution{
 		Tx: tx, Subject: subject, ProjectID: rule.ProjectID, ProjectRevision: grant.ProjectRevision,
 		AuthorizationID: grant.AuthorizationID, InstallationLocked: lock, RuleID: rule.ID,
-		RuleRevision: rule.Revision, SourceTypeID: rule.Trigger.TypeID, ActionJSON: actionJSON,
+		RuleRevision: rule.Revision, SourceTypeID: rule.Trigger.TypeID, ActionJSON: actionJSON, ActionsJSON: actionsJSON,
 	}
 	return automationtx.WithInstallationExecution(ctx, execution), actor, nil
 }

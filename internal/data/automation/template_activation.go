@@ -129,7 +129,7 @@ func (s *Service) ActivateProjectAutomationTemplate(ctx context.Context, actor a
 	preset := presets[index]
 	rule, err := s.saveAutomationRuleRevision(ctx, tx, actor, projectID, revision, uuid.NewString(), 0, automationbiz.AutomationRuleInput{
 		Name: preset.Name, InstallationID: input.InstallationID, Enabled: true,
-		Trigger: preset.Trigger, Conditions: preset.Conditions, Action: preset.Action,
+		Trigger: preset.Trigger, ConditionMatch: preset.EffectiveConditionMatch(), Conditions: preset.Conditions, Actions: preset.EffectiveActions(),
 	})
 	if err != nil {
 		return automationbiz.AutomationRule{}, err

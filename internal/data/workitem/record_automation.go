@@ -3,7 +3,9 @@ package workitem
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 
@@ -20,6 +22,7 @@ import (
 
 const (
 	automationTransitionStatus             = "transition_status"
+	automationSetDates                     = "set_dates"
 	automationTransitionSourceMismatchCode = "transition_source_mismatch"
 )
 
@@ -67,11 +70,82 @@ func requireAutomationFieldUpdate(ctx context.Context, access recordAccess, sour
 		return automationmodel.AuthorityUnavailable()
 	}
 	input.sharedProjectLock = false
+	input.previewOverlay = nil
 	expected, err := normalizeRecordUpdate(access.actor, workitemtx.UpdateRecordTxInput{Revision: source.Revision, Values: command.Action.Values})
 	if err != nil || !reflect.DeepEqual(expected, input) {
 		return automationmodel.AuthorityUnavailable()
 	}
 	return nil
+}
+
+func mergedAutomationSchedule(before *Schedule, action automationmodel.AutomationAction) *Schedule {
+	var next Schedule
+	if before != nil {
+		next = *before
+	}
+	if action.StartDate != nil {
+		next.StartDate = *action.StartDate
+	}
+	if action.DueDate != nil {
+		next.DueDate = *action.DueDate
+	}
+	// Return a non-nil empty schedule so normalizeRecordUpdate records scheduleProvided when clearing dates.
+	if next.StartDate == "" && next.DueDate == "" && next.EstimateMinutes == nil {
+		return &Schedule{}
+	}
+	return &next
+}
+
+func requireAutomationDateUpdate(ctx context.Context, access recordAccess, source workitembiz.Record, input recordUpdate, dryRun bool) error {
+	command, err := requireAutomationAction(access, source, automationSetDates, dryRun, ctx)
+	if err != nil || (!dryRun && !access.writing) {
+		return automationmodel.AuthorityUnavailable()
+	}
+	input.previewOverlay = nil
+	expected, err := normalizeRecordUpdate(access.actor, workitemtx.UpdateRecordTxInput{
+		Revision: source.Revision,
+		Schedule: mergedAutomationSchedule(source.Schedule, command.Action),
+	})
+	if err != nil || !reflect.DeepEqual(expected, input) {
+		return automationmodel.AuthorityUnavailable()
+	}
+	return nil
+}
+
+func applyPreviewOverlay(record *workitembiz.Record, overlay *automationtx.PreviewSourceOverlay) {
+	if overlay == nil {
+		return
+	}
+	if overlay.Status != "" {
+		record.Status = overlay.Status
+	}
+	if len(overlay.Values) > 0 {
+		values := maps.Clone(record.Values)
+		if values == nil {
+			values = make(map[string]json.RawMessage, len(overlay.Values))
+		}
+		for id, value := range overlay.Values {
+			applyRecordValue(values, id, value)
+		}
+		record.Values = values
+	}
+	if overlay.StartDate != nil || overlay.DueDate != nil {
+		var next Schedule
+		if record.Schedule != nil {
+			next = *record.Schedule
+		}
+		if overlay.StartDate != nil {
+			next.StartDate = *overlay.StartDate
+		}
+		if overlay.DueDate != nil {
+			next.DueDate = *overlay.DueDate
+		}
+		if next.StartDate == "" && next.DueDate == "" && next.EstimateMinutes == nil {
+			record.Schedule = nil
+		} else {
+			record.Schedule = &next
+		}
+	}
 }
 
 func requireAutomationRecordCreation(ctx context.Context, access recordAccess, tx *sql.Tx, actor workitembiz.Actor,
@@ -113,8 +187,14 @@ func requireAutomationStatusTransition(ctx context.Context, access recordAccess,
 	return nil
 }
 
-func requireAutomationTransitionForm(form *configmodel.RecordTransitionForm) error {
-	if form != nil && slices.ContainsFunc(form.Fields, func(field configmodel.Field) bool { return field.Required }) {
+func requireAutomationTransitionForm(form *configmodel.RecordTransitionForm, before workitembiz.Record) error {
+	if form == nil {
+		return nil
+	}
+	// Earlier steps or existing values may satisfy required transition fields; automation still cannot submit form inputs directly.
+	if slices.ContainsFunc(form.Fields, func(field configmodel.Field) bool {
+		return field.Required && !recordFormHasRequiredValue(field, before.Values[field.ID])
+	}) {
 		return invalid("transition_required_field", "自动化无法提交需要填写必填字段的流转表单")
 	}
 	return nil
@@ -174,16 +254,22 @@ func (s *Service) TransitionAutomationWorkItemTx(ctx context.Context, tx *sql.Tx
 	if err != nil {
 		return "", err
 	}
+	if input.DryRun && input.PreviewOverlay != nil {
+		applyPreviewOverlay(&source, input.PreviewOverlay)
+	}
 	if !automationWorkerSourceFromRecord(source).TransitionSourceMatches(input.Action) {
 		return "", automationTransitionSourceMismatch()
 	}
 	access.writing = !input.DryRun
 	configRev := input.ConfigRevision
-	update := recordUpdate{UpdateRecordTxInput: workitemtx.UpdateRecordTxInput{
-		Revision:               source.Revision,
-		ExpectedConfigRevision: &configRev,
-		Status:                 &input.Action.ToStatusID,
-	}}
+	update := recordUpdate{
+		UpdateRecordTxInput: workitemtx.UpdateRecordTxInput{
+			Revision:               source.Revision,
+			ExpectedConfigRevision: &configRev,
+			Status:                 &input.Action.ToStatusID,
+		},
+		previewOverlay: input.PreviewOverlay,
+	}
 	result, err := s.updateRecordInTransaction(ctx, access, input.ConfigRevision, source.ID, update, input.DryRun)
 	return result.ID, err
 }
@@ -200,6 +286,9 @@ func (s *Service) UpdateAutomationWorkItemFieldsTx(ctx context.Context, tx *sql.
 	if err != nil {
 		return "", err
 	}
+	if input.DryRun && input.PreviewOverlay != nil {
+		update.previewOverlay = input.PreviewOverlay
+	}
 	if execution := automationExecutionForActor(ctx, access.actor); execution != nil && !input.DryRun {
 		update.sharedProjectLock = execution.SharedProject
 	}
@@ -207,6 +296,32 @@ func (s *Service) UpdateAutomationWorkItemFieldsTx(ctx context.Context, tx *sql.
 	if errors.Is(err, errFieldsRequireExclusiveProject) {
 		return "", automationmodel.ErrWorkerNeedsExclusiveProject
 	}
+	return result.ID, err
+}
+
+// UpdateAutomationWorkItemDatesTx updates start/due schedule dates directly
+// through the workitem domain inside the caller's transaction.
+func (s *Service) UpdateAutomationWorkItemDatesTx(ctx context.Context, tx *sql.Tx, input automationtx.WorkItemMutationInput) (string, error) {
+	ctx = notificationtx.WithWriter(ctx, input.Notifications)
+	access, source, err := loadAutomationActionWorkItem(ctx, tx, input)
+	if err != nil {
+		return "", err
+	}
+	if input.DryRun && input.PreviewOverlay != nil {
+		applyPreviewOverlay(&source, input.PreviewOverlay)
+	}
+	access.writing = !input.DryRun
+	update, err := normalizeRecordUpdate(access.actor, workitemtx.UpdateRecordTxInput{
+		Revision: source.Revision,
+		Schedule: mergedAutomationSchedule(source.Schedule, input.Action),
+	})
+	if err != nil {
+		return "", err
+	}
+	if input.DryRun && input.PreviewOverlay != nil {
+		update.previewOverlay = input.PreviewOverlay
+	}
+	result, err := s.updateRecordInTransaction(ctx, access, input.ConfigRevision, source.ID, update, input.DryRun)
 	return result.ID, err
 }
 

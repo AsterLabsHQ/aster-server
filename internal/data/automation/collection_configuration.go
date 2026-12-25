@@ -60,15 +60,18 @@ func sameAutomationCollectionWork(ctx context.Context, tx *sql.Tx, left, right a
 	if (len(leftFilters) == 0) != (len(rightFilters) == 0) {
 		return false, nil
 	}
+	if left.EffectiveConditionMatch() != right.EffectiveConditionMatch() {
+		return false, nil
+	}
 	sameConditions, err := sameAutomationConditions(ctx, tx, left.Conditions, right.Conditions)
 	if err != nil || !sameConditions {
 		return false, err
 	}
-	a, err := json.Marshal(left.Action)
+	a, err := json.Marshal(left.EffectiveActions())
 	if err != nil {
 		return false, err
 	}
-	b, err := json.Marshal(right.Action)
+	b, err := json.Marshal(right.EffectiveActions())
 	if err != nil {
 		return false, err
 	}

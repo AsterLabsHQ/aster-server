@@ -657,6 +657,7 @@ type recordUpdate struct {
 	removedDeliverableLinks         []workitembiz.Link
 	deferRecordAudienceCheck        bool
 	sharedProjectLock               bool
+	previewOverlay                  *automationtx.PreviewSourceOverlay
 }
 
 var errFieldsRequireExclusiveProject = errors.New("field update needs the exclusive project lock")
@@ -853,6 +854,9 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	if err != nil {
 		return workitembiz.Record{}, err
 	}
+	if dryRun && input.previewOverlay != nil {
+		applyPreviewOverlay(&before, input.previewOverlay)
+	}
 	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision != configRevision {
 		return workitembiz.Record{}, conflict("stale_config_revision", "项目配置已更新，请重新加载详情表单后再提交")
 	}
@@ -863,6 +867,10 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	if (actor.IsApplication() && (input.Status != nil || input.TransitionValues != nil)) ||
 		(command != nil && command.Action.Kind == automationTransitionStatus) {
 		if err := requireAutomationStatusTransition(ctx, access, before, input, dryRun); err != nil {
+			return workitembiz.Record{}, err
+		}
+	} else if command != nil && command.Action.Kind == automationSetDates {
+		if err := requireAutomationDateUpdate(ctx, access, before, input, dryRun); err != nil {
 			return workitembiz.Record{}, err
 		}
 	} else if automationExecutionForActor(ctx, actor) != nil {
@@ -999,7 +1007,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			return workitembiz.Record{}, err
 		}
 		if actor.IsApplication() {
-			if err := requireAutomationTransitionForm(form); err != nil {
+			if err := requireAutomationTransitionForm(form, before); err != nil {
 				return workitembiz.Record{}, err
 			}
 		}

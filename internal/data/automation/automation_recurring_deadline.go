@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
 )
 
@@ -33,7 +34,7 @@ const automationRecurringPublicStopFieldsSQL = `NOT EXISTS (
 	SELECT 1 FROM jsonb_array_elements(COALESCE(r.trigger #> '{deadline,recurrence,stopWhen}', '[]'::jsonb)) predicate
 	LEFT JOIN field_defs stop_field ON (stop_field.tenant_id, stop_field.project_id, stop_field.type_id, stop_field.id) =
 		(kind.tenant_id, kind.project_id, kind.id, predicate->>'fieldId')
-	WHERE NOT project_public_field_allows(stop_field.read_role_ids, stop_field.read_group_ids)
+	WHERE COALESCE(predicate->>'fieldId', '') <> '' AND NOT project_public_field_allows(stop_field.read_role_ids, stop_field.read_group_ids)
 )`
 
 // The due-index arm and preview share current source resolution. The expressions
@@ -230,7 +231,7 @@ func (s *Service) automationRecurringDeadlineStopped(ctx context.Context, tx *sq
 	if err := s.collaborators.Worker.ValidateRecurrenceConditions(ctx, tx, rule.TenantID, rule.ProjectID, source.TypeID, stopWhen); err != nil {
 		return false, err
 	}
-	return matchAutomationConditions(ctx, tx, rule, source.ID, stopWhen)
+	return matchAutomationConditions(ctx, tx, rule, source.ID, stopWhen, automationmodel.ConditionMatchAll)
 }
 
 type automationRecurringDeadlinePreviewResult struct {

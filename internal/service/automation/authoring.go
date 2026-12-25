@@ -34,6 +34,8 @@ const automationRecurringScheduled = "automation.recurring_scheduled"
 
 const automationSendMetricDigest = "send_metric_digest"
 
+const automationSetDates = "set_dates"
+
 func (v AuthoringValidation) Templates(value json.RawMessage) error {
 	var presets []json.RawMessage
 	if err := json.Unmarshal(value, &presets); err != nil {
@@ -48,57 +50,56 @@ func (v AuthoringValidation) Templates(value json.RawMessage) error {
 }
 
 func (v AuthoringValidation) template(raw []byte) error {
-	if err := v.ValidateObjectProperties(raw, "id", "name", "trigger", "conditions", "action"); err != nil {
+	if err := v.ValidateObjectProperties(raw, "id", "name", "trigger", "conditionMatch", "conditions", "action", "actions"); err != nil {
 		return err
 	}
-	var trigger, matchConditions, action json.RawMessage
+	var trigger, conditionMatch, matchConditions, action, actions json.RawMessage
 	if err := v.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
 		case "trigger":
 			trigger = value
+		case "conditionMatch":
+			conditionMatch = value
 		case "conditions":
 			matchConditions = value
-			var conditions []json.RawMessage
-			if err := json.Unmarshal(value, &conditions); err != nil {
-				return err
-			}
-			for _, condition := range conditions {
-				if err := v.ValidateObjectProperties(condition, "fieldId", "equals"); err != nil {
-					return err
-				}
-			}
 		case "action":
 			action = value
+		case "actions":
+			actions = value
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
-	return v.authoring(trigger, matchConditions, action, true)
+	return v.authoring(trigger, conditionMatch, matchConditions, action, actions, true)
 }
 
 func (v AuthoringValidation) rule(raw []byte) error {
-	if err := v.ValidateObjectProperties(raw, "expectedRevision", "name", "installationId", "enabled", "trigger", "conditions", "action"); err != nil {
+	if err := v.ValidateObjectProperties(raw, "expectedRevision", "name", "installationId", "enabled", "trigger", "conditionMatch", "conditions", "action", "actions"); err != nil {
 		return err
 	}
-	var trigger, conditions, action json.RawMessage
+	var trigger, conditionMatch, conditions, action, actions json.RawMessage
 	if err := v.ValidateObjectMembers(raw, true, func(name string, value json.RawMessage) error {
 		switch name {
 		case "trigger":
 			trigger = value
+		case "conditionMatch":
+			conditionMatch = value
 		case "conditions":
 			conditions = value
 		case "action":
 			action = value
+		case "actions":
+			actions = value
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
-	return v.authoring(trigger, conditions, action, false)
+	return v.authoring(trigger, conditionMatch, conditions, action, actions, false)
 }
 
-func (v AuthoringValidation) authoring(trigger, conditions, action json.RawMessage, templateAction bool) error {
+func (v AuthoringValidation) authoring(trigger, conditionMatch, conditions, action, actions json.RawMessage, templateAction bool) error {
 	var origin struct {
 		EventType string `json:"eventType"`
 	}
@@ -107,8 +108,23 @@ func (v AuthoringValidation) authoring(trigger, conditions, action json.RawMessa
 			return err
 		}
 	}
+	if conditionMatch != nil {
+		var mode string
+		if err := json.Unmarshal(conditionMatch, &mode); err != nil ||
+			(mode != automationmodel.ConditionMatchAll && mode != automationmodel.ConditionMatchAny) {
+			return errors.New("conditionMatch must be all or any")
+		}
+	}
+	if action != nil && actions != nil {
+		return errors.New("action and actions are mutually exclusive")
+	}
+	if conditions != nil {
+		if err := v.conditions(conditions); err != nil {
+			return err
+		}
+	}
 	recurring := origin.EventType == automationRecurringScheduled
-	if recurring && (templateAction || action == nil) {
+	if recurring && (templateAction || (action == nil && actions == nil)) {
 		return errors.New("recurring schedules require a project metric digest action")
 	}
 	if action != nil {
@@ -116,14 +132,28 @@ func (v AuthoringValidation) authoring(trigger, conditions, action json.RawMessa
 			return err
 		}
 	}
+	if actions != nil {
+		var steps []json.RawMessage
+		if err := json.Unmarshal(actions, &steps); err != nil || len(steps) < 1 || len(steps) > automationmodel.MaxAutomationActions {
+			return errors.New("actions must be an array of 1 to 10 steps")
+		}
+		if recurring && len(steps) != 1 {
+			return errors.New("recurring schedules allow only one metric digest action")
+		}
+		for _, step := range steps {
+			if err := v.action(step, trigger, templateAction, recurring); err != nil {
+				return err
+			}
+		}
+	}
 	if trigger == nil {
 		return nil
 	}
-	return v.trigger(trigger, conditions)
+	return v.trigger(trigger, conditionMatch, conditions)
 }
 
 func (v AuthoringValidation) action(raw, trigger []byte, templateAction, recurring bool) error {
-	if err := v.ValidateObjectProperties(raw, "kind", "typeId", "title", "values", "workflowId", "fromStatusId", "toStatusId", "recipients", "channelId", "notificationTemplate", "charts", "memberIds"); err != nil {
+	if err := v.ValidateObjectProperties(raw, "kind", "typeId", "title", "values", "workflowId", "fromStatusId", "toStatusId", "startDate", "dueDate", "recipients", "channelId", "notificationTemplate", "charts", "memberIds"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -160,10 +190,27 @@ func (v AuthoringValidation) action(raw, trigger []byte, templateAction, recurri
 			return errors.New("channel actions require only kind, a valid channelId and notificationTemplate")
 		}
 		return v.notificationTemplate(fields["notificationTemplate"])
+	case automationSetDates:
+		if fields["startDate"] == nil && fields["dueDate"] == nil {
+			return errors.New("set_dates requires startDate or dueDate")
+		}
+		for key, value := range fields {
+			switch key {
+			case "kind":
+			case "startDate", "dueDate":
+				var date string
+				if bytes.Equal(bytes.TrimSpace(value), []byte("null")) || json.Unmarshal(value, &date) != nil {
+					return errors.New("set_dates date values must be strings")
+				}
+			default:
+				return errors.New("set_dates accepts only kind, startDate and dueDate")
+			}
+		}
+		return nil
 	}
 	if fields["recipients"] != nil || fields["channelId"] != nil || fields["notificationTemplate"] != nil ||
-		fields["charts"] != nil || fields["memberIds"] != nil {
-		return errors.New("notification settings require a matching notification action")
+		fields["charts"] != nil || fields["memberIds"] != nil || fields["startDate"] != nil || fields["dueDate"] != nil {
+		return errors.New("action properties do not match the selected action kind")
 	}
 	if values := fields["values"]; values != nil {
 		return v.ValidateFieldAssignments(values)
@@ -251,7 +298,7 @@ func (v AuthoringValidation) notificationTemplate(templateJSON []byte) error {
 	return v.ValidateNotificationTemplate(&template)
 }
 
-func (v AuthoringValidation) trigger(raw, conditions []byte) error {
+func (v AuthoringValidation) trigger(raw, conditionMatch, conditions []byte) error {
 	if err := v.ValidateObjectProperties(raw, "eventType", "typeId", "fieldId", "statusId", "nodeId", "nodeIds", "workflowId", "includeImported", "deadline", "dwell", "collection", "schedule"); err != nil {
 		return err
 	}
@@ -274,7 +321,7 @@ func (v AuthoringValidation) trigger(raw, conditions []byte) error {
 		return v.collectionTrigger(raw, conditions, fields)
 	}
 	if eventType == automationRecurringScheduled {
-		return v.recurringTrigger(raw, conditions, fields["schedule"])
+		return v.recurringTrigger(raw, conditionMatch, conditions, fields["schedule"])
 	}
 	if fields["schedule"] != nil {
 		return errors.New("schedule settings require a recurring trigger")
@@ -303,12 +350,18 @@ func (v AuthoringValidation) trigger(raw, conditions []byte) error {
 	return nil
 }
 
-func (v AuthoringValidation) recurringTrigger(raw, conditions, calendar json.RawMessage) error {
+func (v AuthoringValidation) recurringTrigger(raw, conditionMatch, conditions, calendar json.RawMessage) error {
 	if err := v.ValidateObjectProperties(raw, "eventType", "schedule"); err != nil {
 		return err
 	}
 	if err := v.ValidateObjectProperties(calendar, "frequency", "every", "startDate", "endDate", "localTime", "timeZone", "weekday", "monthDay"); err != nil {
 		return err
+	}
+	if conditionMatch != nil {
+		var mode string
+		if json.Unmarshal(conditionMatch, &mode) != nil || mode != automationmodel.ConditionMatchAll {
+			return errors.New("recurring schedules do not use work item condition match modes")
+		}
 	}
 	var matches []json.RawMessage
 	if conditions != nil && (json.Unmarshal(conditions, &matches) != nil || len(matches) != 0) {
@@ -364,7 +417,7 @@ func (v AuthoringValidation) collectionTrigger(raw, conditions []byte, fields ma
 	if err := v.collectionFilters(schedule.Filters); err != nil {
 		return err
 	}
-	return v.scalarConditions(matches)
+	return v.conditionList(matches)
 }
 
 func validateAutomationCalendar(schedule automationCalendarJSON) error {
@@ -435,33 +488,120 @@ func (v AuthoringValidation) deadline(raw []byte) error {
 	if recurrence.StopWhen != nil && (len(recurrence.StopWhen) == 0 || len(recurrence.StopWhen) > 20) {
 		return errors.New("recurrence.stopWhen must contain 1 to 20 conditions")
 	}
-	return v.scalarConditions(recurrence.StopWhen)
+	return v.conditionList(recurrence.StopWhen)
 }
 
-func (v AuthoringValidation) scalarConditions(conditions []json.RawMessage) error {
+func (v AuthoringValidation) conditions(raw json.RawMessage) error {
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return err
+	}
+	return v.conditionList(list)
+}
+
+func (v AuthoringValidation) conditionList(conditions []json.RawMessage) error {
 	for _, rawCondition := range conditions {
-		if err := v.ValidateObjectProperties(rawCondition, "fieldId", "equals"); err != nil {
+		if err := v.ValidateObjectProperties(rawCondition, "fieldId", "property", "operator", "equals", "value"); err != nil {
 			return err
 		}
-		var condition struct {
-			FieldID string `json:"fieldId"`
-			Equals  any    `json:"equals"`
-		}
-		decoder := json.NewDecoder(bytes.NewReader(rawCondition))
-		decoder.UseNumber()
-		if err := decoder.Decode(&condition); err != nil {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(rawCondition, &fields); err != nil {
 			return err
 		}
-		if !automationmodel.ValidIdentifier(condition.FieldID) {
-			return errors.New("automation condition requires a valid fieldId")
+		hasField := fields["fieldId"] != nil
+		hasProperty := fields["property"] != nil
+		if hasField == hasProperty {
+			return errors.New("automation condition requires either fieldId or property")
 		}
-		switch condition.Equals.(type) {
-		case bool, string, json.Number:
+		if hasField {
+			var fieldID string
+			if err := json.Unmarshal(fields["fieldId"], &fieldID); err != nil || !automationmodel.ValidIdentifier(fieldID) {
+				return errors.New("automation condition requires a valid fieldId")
+			}
+		} else {
+			var property string
+			if err := json.Unmarshal(fields["property"], &property); err != nil || !validConditionProperty(property) {
+				return errors.New("automation condition requires a supported property")
+			}
+		}
+		op := automationmodel.ConditionOperatorEquals
+		if rawOp := fields["operator"]; rawOp != nil {
+			var parsed string
+			if err := json.Unmarshal(rawOp, &parsed); err != nil || parsed == "" {
+				return errors.New("automation condition operator must be a non-empty string")
+			}
+			op = parsed
+		}
+		hasEquals := fields["equals"] != nil
+		hasValue := fields["value"] != nil
+		if hasEquals && hasValue {
+			return errors.New("automation condition cannot specify both equals and value")
+		}
+		switch op {
+		case automationmodel.ConditionOperatorIsEmpty, automationmodel.ConditionOperatorIsSet:
+			if hasEquals || hasValue {
+				return errors.New("presence condition operators do not accept an operand")
+			}
+		case automationmodel.ConditionOperatorEquals:
+			operand := fields["equals"]
+			if !hasEquals {
+				operand = fields["value"]
+			}
+			if !validConditionScalar(operand) {
+				return errors.New("automation condition equals must be a scalar")
+			}
+		case automationmodel.ConditionOperatorNotEquals, automationmodel.ConditionOperatorGreater,
+			automationmodel.ConditionOperatorLess, automationmodel.ConditionOperatorContains:
+			if hasEquals || !validConditionScalar(fields["value"]) {
+				return errors.New("automation condition operator requires a scalar value")
+			}
+		case automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
+			if hasEquals || !hasValue {
+				return errors.New("set condition operator requires a value array")
+			}
+			var rawItems []json.RawMessage
+			if err := json.Unmarshal(fields["value"], &rawItems); err != nil || len(rawItems) == 0 || len(rawItems) > 50 {
+				return errors.New("set condition operator requires a non-empty string array")
+			}
+			for _, item := range rawItems {
+				var text string
+				if bytes.Equal(bytes.TrimSpace(item), []byte("null")) || json.Unmarshal(item, &text) != nil {
+					return errors.New("set condition operator requires a non-empty string array")
+				}
+			}
 		default:
-			return errors.New("automation condition equals must be a scalar")
+			return errors.New("unsupported automation condition operator")
 		}
 	}
 	return nil
+}
+
+func validConditionProperty(property string) bool {
+	switch property {
+	case automationmodel.ConditionPropertyStatus, automationmodel.ConditionPropertyAssignee,
+		automationmodel.ConditionPropertyType, automationmodel.ConditionPropertyDueDate:
+		return true
+	default:
+		return false
+	}
+}
+
+func validConditionScalar(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return false
+	}
+	switch value.(type) {
+	case bool, string, json.Number:
+		return true
+	default:
+		return false
+	}
 }
 
 func (v AuthoringValidation) nodeIDs(fields map[string]json.RawMessage, eventType string) error {

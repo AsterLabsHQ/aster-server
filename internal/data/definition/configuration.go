@@ -106,6 +106,9 @@ func readConfig(ctx context.Context, tx *sql.Tx, tenantID, projectID string, rev
 			if err := json.Unmarshal(automationJSON, &automationTemplates); err != nil {
 				return definitionbiz.ProjectConfig{}, err
 			}
+			for i := range automationTemplates {
+				automationTemplates[i].SyncActions()
+			}
 		}
 		if len(numberSeriesJSON) > 0 {
 			if err := json.Unmarshal(numberSeriesJSON, &numberSeries); err != nil {

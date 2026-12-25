@@ -1,6 +1,7 @@
 package configengine
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 const (
 	MaxAutomationTemplates = automationmodel.MaxAutomationTemplates
+	MaxAutomationActions   = automationmodel.MaxAutomationActions
 	MaxMetricDigestCharts  = automationmodel.MaxMetricDigestCharts
 	MaxMetricDigestMembers = automationmodel.MaxMetricDigestMembers
 
@@ -36,6 +38,7 @@ const (
 	AutomationCollectionWeek           = "week"
 	AutomationCollectionMonth          = "month"
 	AutomationTransitionStatus         = "transition_status"
+	AutomationSetDates                 = "set_dates"
 	AutomationSendNotification         = "send_notification"
 	AutomationSendChannelMessage       = "send_channel_message"
 	AutomationSendMetricDigest         = "send_metric_digest"
@@ -69,11 +72,11 @@ func invalidAutomationDefinition(message string) error {
 }
 
 func NormalizeAutomationTemplates(templates []AutomationTemplate) error {
-	return automationmodel.NormalizeAutomationTemplates(templates, ValidateAutomationTriggerShape)
+	return automationmodel.NormalizeAutomationTemplates(templates, ValidateAutomationRuleShape)
 }
 
 func NormalizeAutomationTemplate(preset *AutomationTemplate, seen map[string]bool) error {
-	return automationmodel.NormalizeAutomationTemplate(preset, seen, ValidateAutomationTriggerShape)
+	return automationmodel.NormalizeAutomationTemplate(preset, seen, ValidateAutomationRuleShape)
 }
 
 func ValidateAutomationTemplates(templates []AutomationTemplate, types []Type, definition *ProjectDefinition) error {
@@ -82,7 +85,7 @@ func ValidateAutomationTemplates(templates []AutomationTemplate, types []Type, d
 	}
 	kinds := indexBy(types, func(kind Type) string { return kind.ID })
 	for _, preset := range templates {
-		if err := ValidateAutomationReferences(kinds, definition, preset.Trigger, preset.Conditions, preset.Action); err != nil {
+		if err := ValidateAutomationRuleReferences(kinds, definition, preset.Trigger, preset.EffectiveConditionMatch(), preset.Conditions, preset.EffectiveActions()); err != nil {
 			return AutomationTemplateError(preset.ID, err)
 		}
 	}
@@ -155,7 +158,8 @@ func ValidateMetricDigestAutomation(trigger AutomationTrigger, conditions []Auto
 		return err
 	}
 	if len(action.Charts) == 0 || len(action.Charts) > MaxMetricDigestCharts || action.TypeID != "" || action.Title != "" ||
-		action.Values != nil || action.WorkflowID != "" || action.FromStatusID != "" || action.ToStatusID != "" ||
+		action.Values != nil || action.StartDate != nil || action.DueDate != nil ||
+		action.WorkflowID != "" || action.FromStatusID != "" || action.ToStatusID != "" ||
 		action.Recipients != nil || action.NotificationTemplate != nil {
 		return invalidAutomationDefinition("度量摘要须选择 1 至 10 张已保存图表和一个发送目标")
 	}
@@ -305,10 +309,25 @@ func automationWorkflowContainsCollectionStatuses(statuses []WorkflowStatus, ids
 }
 
 func ValidateAutomationTriggerShape(trigger AutomationTrigger, conditions []AutomationCondition, action AutomationAction) error {
-	if trigger.EventType == AutomationRecurringScheduledEvent || action.Kind == AutomationSendMetricDigest {
-		return ValidateMetricDigestAutomation(trigger, conditions, action)
+	return ValidateAutomationRuleShape(trigger, "", conditions, []AutomationAction{action})
+}
+
+func ValidateAutomationRuleShape(trigger AutomationTrigger, conditionMatch string, conditions []AutomationCondition, actions []AutomationAction) error {
+	matchMode, err := automationmodel.NormalizeConditionMatch(conditionMatch)
+	if err != nil {
+		return err
 	}
-	if trigger.Schedule != nil || action.Charts != nil || action.MemberIDs != nil {
+	if len(actions) < 1 || len(actions) > MaxAutomationActions {
+		return invalidAutomationDefinition("自动化动作数量须为 1 至 10 个")
+	}
+	hasMetricDigest := slices.ContainsFunc(actions, func(action AutomationAction) bool { return action.Kind == AutomationSendMetricDigest })
+	if trigger.EventType == AutomationRecurringScheduledEvent || hasMetricDigest {
+		if len(actions) != 1 || matchMode != automationmodel.ConditionMatchAll {
+			return invalidAutomationDefinition("度量摘要仅支持单个摘要动作，且不支持多步骤或条件匹配")
+		}
+		return ValidateMetricDigestAutomation(trigger, conditions, actions[0])
+	}
+	if trigger.Schedule != nil {
 		return invalidAutomationDefinition("定时循环、度量图表和直接收件人仅用于度量摘要")
 	}
 	if trigger.Dwell != nil && trigger.EventType != AutomationDwellEventType {
@@ -356,10 +375,88 @@ func ValidateAutomationTriggerShape(trigger AutomationTrigger, conditions []Auto
 		trigger.EventType != "work_item.node_activated" && !automationmodel.IsScheduledTrigger(trigger) {
 		return invalidAutomationDefinition("只有节点激活或完成事件可按工作流或节点触发")
 	}
-	if !configIdentifier.MatchString(trigger.TypeID) || len(conditions) > 20 || len(action.Values) > 80 {
+	if !configIdentifier.MatchString(trigger.TypeID) || len(conditions) > 20 {
 		return invalidAutomationDefinition("请选择触发工作项类型，检查条件与字段数量")
 	}
-	return validateAutomationActionShape(trigger, action)
+	for _, condition := range conditions {
+		if !validAutomationConditionShape(condition) {
+			return invalidAutomationDefinition("条件须填写有效的字段或内置属性、运算符及比较值")
+		}
+	}
+	if trigger.Deadline != nil && trigger.Deadline.Recurrence != nil {
+		for _, condition := range trigger.Deadline.Recurrence.StopWhen {
+			if !validAutomationConditionShape(condition) {
+				return invalidAutomationDefinition("停止条件须填写有效的字段或内置属性、运算符及比较值")
+			}
+		}
+	}
+	expectedStatusID := trigger.StatusID
+	seenTransition := false
+	transitionWorkflowID := ""
+	notificationCount, channelCount := 0, 0
+	for _, action := range actions {
+		if action.Charts != nil || action.MemberIDs != nil {
+			return invalidAutomationDefinition("定时循环、度量图表和直接收件人仅用于度量摘要")
+		}
+		if len(action.Values) > 80 {
+			return invalidAutomationDefinition("请选择触发工作项类型，检查条件与字段数量")
+		}
+		if action.Kind == AutomationSendNotification {
+			notificationCount++
+			if notificationCount > 1 {
+				return invalidAutomationDefinition("每条规则最多包含一个站内通知动作")
+			}
+		}
+		if action.Kind == AutomationSendChannelMessage {
+			channelCount++
+			if channelCount > 1 {
+				return invalidAutomationDefinition("每条规则最多包含一个外部渠道通知动作")
+			}
+		}
+		if err := validateAutomationActionShape(trigger, action, expectedStatusID, seenTransition, transitionWorkflowID); err != nil {
+			return err
+		}
+		if action.Kind == AutomationTransitionStatus {
+			expectedStatusID = action.ToStatusID
+			seenTransition = true
+			transitionWorkflowID = action.WorkflowID
+		}
+	}
+	return nil
+}
+
+func validAutomationConditionShape(condition AutomationCondition) bool {
+	if (condition.FieldID == "") == (condition.Property == "") {
+		return false
+	}
+	if condition.FieldID != "" && !configIdentifier.MatchString(condition.FieldID) {
+		return false
+	}
+	if condition.Property != "" {
+		switch condition.Property {
+		case automationmodel.ConditionPropertyStatus, automationmodel.ConditionPropertyAssignee,
+			automationmodel.ConditionPropertyType, automationmodel.ConditionPropertyDueDate:
+		default:
+			return false
+		}
+	}
+	hasEquals := len(bytes.TrimSpace(condition.Equals)) > 0
+	hasValue := len(bytes.TrimSpace(condition.Value)) > 0
+	if hasEquals && hasValue {
+		return false
+	}
+	switch condition.EffectiveOperator() {
+	case automationmodel.ConditionOperatorEquals:
+		return hasEquals || hasValue
+	case automationmodel.ConditionOperatorNotEquals, automationmodel.ConditionOperatorAnyOf,
+		automationmodel.ConditionOperatorNoneOf, automationmodel.ConditionOperatorGreater,
+		automationmodel.ConditionOperatorLess, automationmodel.ConditionOperatorContains:
+		return !hasEquals && hasValue
+	case automationmodel.ConditionOperatorIsEmpty, automationmodel.ConditionOperatorIsSet:
+		return !hasEquals && !hasValue
+	default:
+		return false
+	}
 }
 
 func validateAutomationCollectionTrigger(trigger AutomationTrigger, conditions []AutomationCondition) error {
@@ -519,19 +616,42 @@ func validAutomationTimeZone(name string) bool {
 	return err == nil
 }
 
-func validateAutomationActionShape(trigger AutomationTrigger, action AutomationAction) error {
+func validateAutomationActionShape(trigger AutomationTrigger, action AutomationAction, expectedStatusID string, seenTransition bool, transitionWorkflowID string) error {
 	switch action.Kind {
 	case AutomationSendNotification:
-		if action.ChannelID != "" {
+		if action.ChannelID != "" || action.StartDate != nil || action.DueDate != nil {
 			return invalidAutomationDefinition("站内通知使用成员收件人")
 		}
 		return validateAutomationNotificationAction(trigger, action)
 	case AutomationSendChannelMessage:
 		if !validSystemUUID(action.ChannelID) || action.Recipients != nil || action.TypeID != "" || action.Title != "" ||
-			action.Values != nil || action.WorkflowID != "" || action.FromStatusID != "" || action.ToStatusID != "" {
+			action.Values != nil || action.StartDate != nil || action.DueDate != nil ||
+			action.WorkflowID != "" || action.FromStatusID != "" || action.ToStatusID != "" {
 			return invalidAutomationDefinition("外部通知动作只配置当前空间的渠道和通知模板")
 		}
 		return ValidateNotificationTemplate(action.NotificationTemplate, nil, false)
+	case AutomationSetDates:
+		if action.Recipients != nil || action.NotificationTemplate != nil || action.ChannelID != "" ||
+			action.TypeID != "" || action.Title != "" || action.Values != nil ||
+			action.WorkflowID != "" || action.FromStatusID != "" || action.ToStatusID != "" {
+			return invalidAutomationDefinition("设置排期日期仅支持开始日期和截止日期")
+		}
+		if action.StartDate == nil && action.DueDate == nil {
+			return invalidAutomationDefinition("设置排期日期须至少填写开始日期或截止日期")
+		}
+		if action.StartDate != nil && !planningmodel.ValidScheduleDate(*action.StartDate) {
+			return invalidAutomationDefinition("开始日期须为空或有效的 YYYY-MM-DD 日期")
+		}
+		if action.DueDate != nil && !planningmodel.ValidScheduleDate(*action.DueDate) {
+			return invalidAutomationDefinition("截止日期须为空或有效的 YYYY-MM-DD 日期")
+		}
+		if action.StartDate != nil && action.DueDate != nil && *action.StartDate != "" && *action.DueDate != "" && *action.StartDate > *action.DueDate {
+			return invalidAutomationDefinition("截止日期不能早于开始日期")
+		}
+		return nil
+	}
+	if action.StartDate != nil || action.DueDate != nil {
+		return invalidAutomationDefinition("开始日期和截止日期仅适用于设置排期日期动作")
 	}
 	if action.Recipients != nil || action.NotificationTemplate != nil || action.ChannelID != "" {
 		return invalidAutomationDefinition("收件人、渠道和模板用于通知动作")
@@ -556,10 +676,13 @@ func validateAutomationActionShape(trigger AutomationTrigger, action AutomationA
 	if trigger.WorkflowID != "" && trigger.WorkflowID != action.WorkflowID {
 		return invalidAutomationDefinition("触发工作流须与状态流转动作的工作流一致")
 	}
-	if trigger.StatusID != "" && trigger.StatusID != action.FromStatusID {
+	if seenTransition && transitionWorkflowID != action.WorkflowID {
+		return invalidAutomationDefinition("同一规则内的状态流转步骤须属于同一状态工作流")
+	}
+	if expectedStatusID != "" && expectedStatusID != action.FromStatusID {
 		return invalidAutomationDefinition("触发状态须与状态流转动作的来源状态一致")
 	}
-	if trigger.Collection != nil && !automationCollectionCanMatchStatusTransition(trigger.Collection.Filters, action) {
+	if !seenTransition && trigger.Collection != nil && !automationCollectionCanMatchStatusTransition(trigger.Collection.Filters, action) {
 		return invalidAutomationDefinition("定时集合筛选须允许状态流转动作的来源状态和工作流")
 	}
 	return nil
@@ -721,17 +844,43 @@ func ValidateAutomationNotificationRoleReferences(definition *ProjectDefinition,
 
 func ValidateAutomationReferences(kinds map[string]Type, definition *ProjectDefinition,
 	trigger AutomationTrigger, conditions []AutomationCondition, action AutomationAction) error {
-	if err := ValidateAutomationReferencesWithWorkflowCheck(kinds, definition, trigger, conditions, action, true); err != nil {
+	return ValidateAutomationRuleReferences(kinds, definition, trigger, "", conditions, []AutomationAction{action})
+}
+
+func ValidateAutomationRuleReferences(kinds map[string]Type, definition *ProjectDefinition,
+	trigger AutomationTrigger, conditionMatch string, conditions []AutomationCondition, actions []AutomationAction) error {
+	if err := ValidateAutomationRuleReferencesWithWorkflowCheck(kinds, definition, trigger, conditionMatch, conditions, actions, true); err != nil {
 		return err
 	}
-	if action.Kind == AutomationTransitionStatus {
-		return validateAutomationStatusTransition(kinds[trigger.TypeID], definition, action)
+	earlierSetValues := make(map[string]json.RawMessage)
+	for _, action := range actions {
+		switch action.Kind {
+		case "set_fields":
+			for id, value := range action.Values {
+				workitemmodel.ApplyRecordValue(earlierSetValues, id, value)
+			}
+		case AutomationTransitionStatus:
+			if err := validateAutomationStatusTransition(kinds[trigger.TypeID], definition, action, earlierSetValues); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
 
 func ValidateAutomationReferencesWithWorkflowCheck(kinds map[string]Type, definition *ProjectDefinition,
 	trigger AutomationTrigger, conditions []AutomationCondition, action AutomationAction, checkWorkflow bool) error {
+	return ValidateAutomationRuleReferencesWithWorkflowCheck(kinds, definition, trigger, "", conditions, []AutomationAction{action}, checkWorkflow)
+}
+
+func ValidateAutomationRuleReferencesWithWorkflowCheck(kinds map[string]Type, definition *ProjectDefinition,
+	trigger AutomationTrigger, conditionMatch string, conditions []AutomationCondition, actions []AutomationAction, checkWorkflow bool) error {
+	if err := ValidateAutomationRuleShape(trigger, conditionMatch, conditions, actions); err != nil {
+		return err
+	}
+	if trigger.EventType == AutomationRecurringScheduledEvent {
+		return nil
+	}
 	source := kinds[trigger.TypeID]
 	if source.ID == "" || source.Visibility == ParticipantsRecordVisibility || len(source.ReadGroupIDs) != 0 {
 		return invalidAutomationDefinition("触发工作项类型须存在并对项目公开")
@@ -760,8 +909,8 @@ func ValidateAutomationReferencesWithWorkflowCheck(kinds map[string]Type, defini
 			return invalidAutomationDefinition("公式字段不会产生字段变更事件，请选择实际写入的字段作为触发条件")
 		}
 	}
-	if !validAutomationConditionReferences(sourceFields, conditions) {
-		return invalidAutomationDefinition("条件须比较公开可读的受支持字段，并提供有效的标量值")
+	if !validAutomationConditionReferences(kinds, source, sourceFields, definition, conditions, checkWorkflow) {
+		return invalidAutomationDefinition("条件须比较公开可读的受支持字段或内置属性，并提供有效的比较值")
 	}
 	if trigger.Collection != nil {
 		if err := ValidateAutomationCollectionFilterReferences(trigger.Collection.Filters, source, sourceFields, definition, checkWorkflow); err != nil {
@@ -769,81 +918,279 @@ func ValidateAutomationReferencesWithWorkflowCheck(kinds map[string]Type, defini
 		}
 	}
 	if deadline := trigger.Deadline; deadline != nil && deadline.Recurrence != nil {
-		if err := ValidateAutomationRecurrenceConditions(source, deadline.Recurrence.StopWhen); err != nil {
+		if err := validateAutomationRecurrenceConditionsWithContext(kinds, source, definition, deadline.Recurrence.StopWhen, checkWorkflow); err != nil {
 			return err
 		}
 	}
 
-	target := source
-	if err := validateAutomationActionShape(trigger, action); err != nil {
-		return err
-	}
-	switch action.Kind {
-	case "set_fields":
-		if action.TypeID != "" || action.Title != "" || len(action.Values) == 0 {
-			return invalidAutomationDefinition("设置字段须填写当前工作项的目标字段及值")
+	for _, action := range actions {
+		target := source
+		switch action.Kind {
+		case "set_fields":
+			if action.TypeID != "" || action.Title != "" || len(action.Values) == 0 {
+				return invalidAutomationDefinition("设置字段须填写当前工作项的目标字段及值")
+			}
+		case AutomationSetDates:
+			continue
+		case "create_record":
+			target = kinds[action.TypeID]
+			if target.ID == "" || target.Visibility == ParticipantsRecordVisibility || len(target.ReadGroupIDs) != 0 {
+				return invalidAutomationDefinition("创建工作项的类型须存在并对项目公开")
+			}
+			if _, err := normalizeRecordTitle(action.Title); err != nil {
+				return invalidAutomationDefinition("创建工作项须填写有效的标题")
+			}
+		case AutomationSendNotification:
+			if err := ValidateNotificationTemplate(action.NotificationTemplate, source.Fields, true); err != nil {
+				return err
+			}
+			if err := ValidateAutomationNotificationRoleReferences(definition, source.ID, action); err != nil {
+				return err
+			}
+			if checkWorkflow && action.IncludesRecipient(AutomationNotificationTriggerNodeAssignees) {
+				if err := ValidateAutomationNotificationNodeWorkflow(definition, trigger); err != nil {
+					return err
+				}
+			}
+			continue
+		case AutomationSendChannelMessage:
+			if err := ValidateNotificationTemplate(action.NotificationTemplate, source.Fields, true); err != nil {
+				return err
+			}
+			continue
+		case AutomationTransitionStatus:
+			continue
+		default:
+			return invalidAutomationDefinition("请选择设置字段、设置排期日期、创建工作项、状态流转或通知动作")
 		}
-	case "create_record":
-		target = kinds[action.TypeID]
-		if target.ID == "" || target.Visibility == ParticipantsRecordVisibility || len(target.ReadGroupIDs) != 0 {
-			return invalidAutomationDefinition("创建工作项的类型须存在并对项目公开")
+		targetFields := indexBy(target.Fields, func(field Field) string { return field.ID })
+		for id, value := range action.Values {
+			field := targetFields[id]
+			if FieldValueReferencesMembers(field, value) {
+				return invalidAutomationDefinition("自动化动作不能写入人员字段")
+			}
+			if field.Kind == AttachmentFieldKind {
+				return invalidAutomationDefinition("自动化动作不能写入附件字段")
+			}
+			if !automationFieldReadable(field) || len(field.WriteRoleIDs) != 0 || len(field.WriteGroupIDs) != 0 || validateRecordField(field, value) != nil {
+				return invalidAutomationDefinition("动作字段须对项目公开读写，且提供有效值")
+			}
 		}
-		if _, err := normalizeRecordTitle(action.Title); err != nil {
-			return invalidAutomationDefinition("创建工作项须填写有效的标题")
+		if action.Kind == "create_record" {
+			if err := ValidateAutomationCreation(definition, target, action.Values); err != nil {
+				return err
+			}
 		}
-	case AutomationSendNotification:
-		if err := ValidateNotificationTemplate(action.NotificationTemplate, source.Fields, true); err != nil {
-			return err
-		}
-		if err := ValidateAutomationNotificationRoleReferences(definition, source.ID, action); err != nil {
-			return err
-		}
-		if checkWorkflow && action.IncludesRecipient(AutomationNotificationTriggerNodeAssignees) {
-			return ValidateAutomationNotificationNodeWorkflow(definition, trigger)
-		}
-		return nil
-	case AutomationSendChannelMessage:
-		return ValidateNotificationTemplate(action.NotificationTemplate, source.Fields, true)
-	case AutomationTransitionStatus:
-		return nil
-	default:
-		return invalidAutomationDefinition("请选择设置字段、创建工作项、状态流转或通知动作")
-	}
-	targetFields := indexBy(target.Fields, func(field Field) string { return field.ID })
-	for id, value := range action.Values {
-		field := targetFields[id]
-		if FieldValueReferencesMembers(field, value) {
-			return invalidAutomationDefinition("自动化动作不能写入人员字段")
-		}
-		if field.Kind == AttachmentFieldKind {
-			return invalidAutomationDefinition("自动化动作不能写入附件字段")
-		}
-		if !automationFieldReadable(field) || len(field.WriteRoleIDs) != 0 || len(field.WriteGroupIDs) != 0 || validateRecordField(field, value) != nil {
-			return invalidAutomationDefinition("动作字段须对项目公开读写，且提供有效值")
-		}
-	}
-	if action.Kind == "create_record" {
-		return ValidateAutomationCreation(definition, target, action.Values)
 	}
 	return nil
 }
 
 func ValidateAutomationRecurrenceConditions(source Type, stopWhen []AutomationCondition) error {
-	if len(stopWhen) != 0 && !validAutomationConditionReferences(indexBy(source.Fields, func(field Field) string { return field.ID }), stopWhen) {
-		return invalidAutomationDefinition("停止条件须比较公开可读的受支持字段，并提供有效的标量值")
+	return validateAutomationRecurrenceConditionsWithContext(nil, source, nil, stopWhen, false)
+}
+
+func validateAutomationRecurrenceConditionsWithContext(kinds map[string]Type, source Type, definition *ProjectDefinition, stopWhen []AutomationCondition, checkWorkflow bool) error {
+	if len(stopWhen) != 0 && !validAutomationConditionReferences(kinds, source, indexBy(source.Fields, func(field Field) string { return field.ID }), definition, stopWhen, checkWorkflow) {
+		return invalidAutomationDefinition("停止条件须比较公开可读的受支持字段或内置属性，并提供有效的比较值")
 	}
 	return nil
 }
 
-func validAutomationConditionReferences(fields map[string]Field, conditions []AutomationCondition) bool {
+func automationAllowedStatusIDs(source Type, definition *ProjectDefinition) map[string]bool {
+	allowed := make(map[string]bool)
+	if definition != nil {
+		if kind, err := workitemmodel.ConfiguredProjectType(*definition, source.ID); err == nil && len(kind.WorkflowIDs) > 0 {
+			for _, workflow := range definition.Workflows {
+				if slices.Contains(kind.WorkflowIDs, workflow.ID) {
+					for _, status := range workflow.Statuses {
+						allowed[status.ID] = true
+					}
+				}
+			}
+			return allowed
+		}
+	}
+	workflow := source.Workflow
+	if workflow == nil {
+		workflow = DefaultWorkflow()
+	}
+	for _, status := range workflow.Statuses {
+		allowed[status.ID] = true
+	}
+	return allowed
+}
+
+func validAutomationConditionReferences(kinds map[string]Type, source Type, fields map[string]Field, definition *ProjectDefinition, conditions []AutomationCondition, checkWorkflow bool) bool {
+	var allowedStatuses map[string]bool
 	for _, condition := range conditions {
+		if !validAutomationConditionShape(condition) {
+			return false
+		}
+		op := condition.EffectiveOperator()
+		operand := condition.EffectiveOperand()
+		if condition.Property != "" {
+			if !validAutomationPropertyCondition(condition.Property, op, operand, kinds, source, definition, checkWorkflow, &allowedStatuses) {
+				return false
+			}
+			continue
+		}
 		field := fields[condition.FieldID]
-		if !automationFieldReadable(field) || !automationConditionFieldKind(field.Kind) || workitemmodel.RecordValueCleared(condition.Equals) ||
-			validateRecordField(field, condition.Equals) != nil {
+		if !automationFieldReadable(field) || field.Kind == FormulaFieldKind {
+			return false
+		}
+		if !validAutomationFieldCondition(field, op, operand) {
 			return false
 		}
 	}
 	return true
+}
+
+func validAutomationPropertyCondition(property, op string, operand json.RawMessage, kinds map[string]Type, source Type,
+	definition *ProjectDefinition, checkWorkflow bool, allowedStatuses *map[string]bool,
+) bool {
+	switch property {
+	case automationmodel.ConditionPropertyStatus:
+		switch op {
+		case automationmodel.ConditionOperatorIsEmpty, automationmodel.ConditionOperatorIsSet:
+			return true
+		case automationmodel.ConditionOperatorEquals, automationmodel.ConditionOperatorNotEquals:
+			var id string
+			if json.Unmarshal(operand, &id) != nil || !configIdentifier.MatchString(id) {
+				return false
+			}
+			if !checkWorkflow {
+				return true
+			}
+			if *allowedStatuses == nil {
+				*allowedStatuses = automationAllowedStatusIDs(source, definition)
+			}
+			return (*allowedStatuses)[id]
+		case automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
+			var ids []string
+			if json.Unmarshal(operand, &ids) != nil || len(ids) == 0 || !validDefinitionIDs(ids, 50) {
+				return false
+			}
+			if !checkWorkflow {
+				return true
+			}
+			if *allowedStatuses == nil {
+				*allowedStatuses = automationAllowedStatusIDs(source, definition)
+			}
+			for _, id := range ids {
+				if !(*allowedStatuses)[id] {
+					return false
+				}
+			}
+			return true
+		default:
+			return false
+		}
+	case automationmodel.ConditionPropertyType:
+		validType := func(id string) bool {
+			if !configIdentifier.MatchString(id) {
+				return false
+			}
+			if kinds == nil {
+				return true
+			}
+			kind := kinds[id]
+			return kind.ID != "" && kind.Visibility != ParticipantsRecordVisibility && len(kind.ReadGroupIDs) == 0
+		}
+		switch op {
+		case automationmodel.ConditionOperatorIsEmpty, automationmodel.ConditionOperatorIsSet:
+			return true
+		case automationmodel.ConditionOperatorEquals, automationmodel.ConditionOperatorNotEquals:
+			var id string
+			return json.Unmarshal(operand, &id) == nil && validType(id)
+		case automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
+			var ids []string
+			if json.Unmarshal(operand, &ids) != nil || len(ids) == 0 || !validDefinitionIDs(ids, 50) {
+				return false
+			}
+			for _, id := range ids {
+				if !validType(id) {
+					return false
+				}
+			}
+			return true
+		default:
+			return false
+		}
+	case automationmodel.ConditionPropertyAssignee:
+		switch op {
+		case automationmodel.ConditionOperatorIsEmpty, automationmodel.ConditionOperatorIsSet:
+			return true
+		case automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
+			var ids []string
+			return json.Unmarshal(operand, &ids) == nil && len(ids) > 0 && len(ids) <= 50 &&
+				workitemmodel.ValidateSnapshotFieldValue(Field{Kind: "multi_member"}, operand) == nil
+		default:
+			return false
+		}
+	case automationmodel.ConditionPropertyDueDate:
+		switch op {
+		case automationmodel.ConditionOperatorIsEmpty, automationmodel.ConditionOperatorIsSet:
+			return true
+		case automationmodel.ConditionOperatorEquals, automationmodel.ConditionOperatorNotEquals,
+			automationmodel.ConditionOperatorGreater, automationmodel.ConditionOperatorLess:
+			return !workitemmodel.RecordValueCleared(operand) &&
+				workitemmodel.ValidateSnapshotFieldValue(Field{Kind: "date"}, operand) == nil
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+}
+
+func validAutomationFieldCondition(field Field, op string, operand json.RawMessage) bool {
+	switch op {
+	case automationmodel.ConditionOperatorIsEmpty, automationmodel.ConditionOperatorIsSet:
+		return field.Kind != "" && field.Kind != FormulaFieldKind
+	case automationmodel.ConditionOperatorEquals, automationmodel.ConditionOperatorNotEquals:
+		if !automationConditionFieldKind(field.Kind) && field.Kind != "member" {
+			return false
+		}
+		return !workitemmodel.RecordValueCleared(operand) && workitemmodel.ValidateSnapshotFieldValue(field, operand) == nil
+	case automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
+		switch field.Kind {
+		case "select", "multi_select":
+			var ids []string
+			return json.Unmarshal(operand, &ids) == nil && len(ids) > 0 && len(ids) <= 50 &&
+				workitemmodel.ValidateSnapshotFieldValue(Field{Kind: "multi_select", Options: field.Options}, operand) == nil
+		case "member", "multi_member":
+			var ids []string
+			return json.Unmarshal(operand, &ids) == nil && len(ids) > 0 && len(ids) <= 50 &&
+				workitemmodel.ValidateSnapshotFieldValue(Field{Kind: "multi_member"}, operand) == nil
+		case "tags":
+			tags, err := workitemmodel.ParseTagList(operand)
+			return err == nil && len(tags) > 0 && len(tags) <= 20
+		default:
+			return false
+		}
+	case automationmodel.ConditionOperatorGreater, automationmodel.ConditionOperatorLess:
+		switch field.Kind {
+		case "number", "percentage", "date":
+			return !workitemmodel.RecordValueCleared(operand) && workitemmodel.ValidateSnapshotFieldValue(field, operand) == nil
+		default:
+			return false
+		}
+	case automationmodel.ConditionOperatorContains:
+		switch field.Kind {
+		case "text", "url":
+			var text string
+			return json.Unmarshal(operand, &text) == nil && text != "" &&
+				workitemmodel.ValidateSnapshotFieldValue(Field{Kind: "text"}, operand) == nil
+		case "rich_text":
+			var text string
+			return json.Unmarshal(operand, &text) == nil && text != "" &&
+				workitemmodel.ValidateSnapshotFieldValue(Field{Kind: "rich_text"}, operand) == nil
+		default:
+			return false
+		}
+	default:
+		return false
+	}
 }
 
 func validateAutomationDwellStatus(definition *ProjectDefinition, source Type, trigger AutomationTrigger) error {
@@ -932,7 +1279,7 @@ func automationConditionFieldKind(kind string) bool {
 	}
 }
 
-func validateAutomationStatusTransition(source Type, definition *ProjectDefinition, action AutomationAction) error {
+func validateAutomationStatusTransition(source Type, definition *ProjectDefinition, action AutomationAction, earlierSetValues map[string]json.RawMessage) error {
 	invalidEdge := func() error {
 		return invalidAutomationDefinition("请选择触发工作项类型的状态流程和允许直接流转的状态，流转须省略角色要求和必填表单内容")
 	}
@@ -974,11 +1321,48 @@ func validateAutomationStatusTransition(source Type, definition *ProjectDefiniti
 		}
 		form := DefinitionRecordForm(*definition, edge.FormID)
 		if form != nil && form.Context == "transition" && form.TypeID == source.ID && len(form.RequiredRoleIDs) == 0 &&
-			!slices.ContainsFunc(form.Fields, func(field ProjectFormField) bool { return field.Required || field.RequiredWhen != nil }) {
+			automationTransitionFormSatisfied(source, *form, earlierSetValues) {
 			return nil
 		}
 	}
 	return invalidEdge()
+}
+
+func automationTransitionFormSatisfied(source Type, form ProjectForm, earlierSetValues map[string]json.RawMessage) bool {
+	sourceFields := indexBy(source.Fields, func(field Field) string { return field.ID })
+	for _, field := range form.Fields {
+		if !field.Required && field.RequiredWhen == nil {
+			continue
+		}
+		if len(earlierSetValues) == 0 {
+			return false
+		}
+		value, present := earlierSetValues[field.FieldID]
+		if !present || !workitemmodel.RecordFormHasRequiredValue(sourceFields[field.FieldID], value) {
+			return false
+		}
+	}
+	return true
+}
+
+func AutomationConditionsNeedWorkflow(conditions []AutomationCondition) bool {
+	return slices.ContainsFunc(conditions, func(condition AutomationCondition) bool {
+		return condition.Property == automationmodel.ConditionPropertyStatus
+	})
+}
+
+func AutomationActionsNeedDefinition(actions []AutomationAction, executing bool) bool {
+	return slices.ContainsFunc(actions, func(action AutomationAction) bool {
+		return action.Kind == "create_record" ||
+			(!executing && action.Kind == AutomationTransitionStatus) ||
+			(action.Kind == AutomationSendNotification && action.IncludesRecipient(AutomationNotificationRoles))
+	})
+}
+
+func AutomationActionsIncludeTriggerNodeRecipients(actions []AutomationAction) bool {
+	return slices.ContainsFunc(actions, func(action AutomationAction) bool {
+		return action.Kind == AutomationSendNotification && action.IncludesRecipient(AutomationNotificationTriggerNodeAssignees)
+	})
 }
 
 func ValidateAutomationCreation(definition *ProjectDefinition, target Type, values map[string]json.RawMessage) error {

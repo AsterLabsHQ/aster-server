@@ -15,8 +15,13 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
 )
 
+const (
+	automationMultiStepActionKind          = "multi_step"
+	automationMultiStepRequiresActionsCode = "automation_multi_step_requires_actions"
+)
+
 const automationRuleColumns = `r.tenant_id, r.project_id, r.rule_id, r.revision, r.name, r.installation_id,
-	r.authorization_id, r.enabled, r.trigger, r.conditions, r.action, r.start_position, r.created_at,
+	r.authorization_id, r.enabled, r.trigger, r.conditions, r.condition_match, r.action, r.actions, r.start_position, r.created_at,
 	r.recurrence_generation, r.recurrence_started_at, r.recurrence_active_since, r.collection_generation, r.collection_active_since,
 	r.schedule_generation, r.schedule_active_since`
 
@@ -30,9 +35,9 @@ func scanAutomationRule(row scanner) (automationRuleRevision, error) {
 
 func scanAutomationRuleWithPrefix(row scanner, prefix ...any) (automationRuleRevision, error) {
 	var rule automationRuleRevision
-	var trigger, conditions, action []byte
+	var trigger, conditions, action, actions []byte
 	if err := row.Scan(append(prefix, &rule.TenantID, &rule.ProjectID, &rule.ID, &rule.Revision, &rule.Name, &rule.InstallationID,
-		&rule.AuthorizationID, &rule.Enabled, &trigger, &conditions, &action, &rule.StartPosition, &rule.UpdatedAt,
+		&rule.AuthorizationID, &rule.Enabled, &trigger, &conditions, &rule.ConditionMatch, &action, &actions, &rule.StartPosition, &rule.UpdatedAt,
 		&rule.RecurrenceGeneration, &rule.RecurrenceStartedAt, &rule.RecurrenceActiveSince, &rule.CollectionGeneration, &rule.CollectionActiveSince,
 		&rule.ScheduleGeneration, &rule.ScheduleActiveSince)...); err != nil {
 		return automationRuleRevision{}, err
@@ -43,8 +48,18 @@ func scanAutomationRuleWithPrefix(row scanner, prefix ...any) (automationRuleRev
 	if err := json.Unmarshal(conditions, &rule.Conditions); err != nil {
 		return automationRuleRevision{}, err
 	}
+	if err := json.Unmarshal(action, &rule.Action); err != nil {
+		return automationRuleRevision{}, err
+	}
+	if len(actions) > 0 {
+		if err := json.Unmarshal(actions, &rule.Actions); err != nil {
+			return automationRuleRevision{}, err
+		}
+	}
+	rule.ConditionMatch = rule.EffectiveConditionMatch()
+	rule.SyncActions()
 	rule.UpdatedAt = rule.UpdatedAt.UTC()
-	return rule, json.Unmarshal(action, &rule.Action)
+	return rule, nil
 }
 
 func loadAutomationRule(ctx context.Context, tx *sql.Tx, tenantID, projectID, ruleID string) (automationRuleRevision, error) {
@@ -191,18 +206,44 @@ func (s *Service) saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, ac
 	if err != nil {
 		return automationbiz.AutomationRule{}, err
 	}
-	input.Action.Normalize()
-	if err := s.collaborators.ValidateDefinition(ctx, tx, actor.TenantID, projectID, configRevision, input.Trigger, input.Conditions, input.Action); err != nil {
+	actions, usedLegacyAction, err := input.ResolveActions()
+	if err != nil {
 		return automationbiz.AutomationRule{}, err
 	}
-	if input.Action.Kind == automationSendMetricDigest {
-		if err := s.collaborators.AuthorizeMetricDigest(ctx, tx, actor, projectID, input.Action); err != nil {
+	conditionMatch, err := automationmodel.NormalizeConditionMatch(input.ConditionMatch)
+	if err != nil {
+		return automationbiz.AutomationRule{}, err
+	}
+	if previous > 0 && usedLegacyAction {
+		// Prevent old clients writing back singular "action" from silently dropping steps.
+		prior, err := loadAutomationRule(ctx, tx, actor.TenantID, projectID, ruleID)
+		if err != nil {
+			return automationbiz.AutomationRule{}, err
+		}
+		if len(prior.EffectiveActions()) > 1 {
+			return automationbiz.AutomationRule{}, conflict(automationMultiStepRequiresActionsCode, "当前规则包含多个动作步骤，请使用 actions 字段更新")
+		}
+	}
+	input.Conditions = automationmodel.NormalizeConditions(input.Conditions)
+	if input.Trigger.Deadline != nil && input.Trigger.Deadline.Recurrence != nil && input.Trigger.Deadline.Recurrence.StopWhen != nil {
+		input.Trigger.Deadline.Recurrence.StopWhen = automationmodel.NormalizeConditions(input.Trigger.Deadline.Recurrence.StopWhen)
+	}
+	for i := range actions {
+		actions[i].Normalize()
+	}
+	if err := s.collaborators.ValidateDefinition(ctx, tx, actor.TenantID, projectID, configRevision, input.Trigger, conditionMatch, input.Conditions, actions); err != nil {
+		return automationbiz.AutomationRule{}, err
+	}
+	if len(actions) == 1 && actions[0].Kind == automationSendMetricDigest {
+		if err := s.collaborators.AuthorizeMetricDigest(ctx, tx, actor, projectID, actions[0]); err != nil {
 			return automationbiz.AutomationRule{}, err
 		}
 	}
-	if input.Action.Kind == automationSendChannelMessage || (input.Action.Kind == automationSendMetricDigest && input.Action.ChannelID != "") {
-		if err := s.collaborators.LockProjectNotificationChannel(ctx, tx, actor.TenantID, projectID, input.Action.ChannelID); err != nil {
-			return automationbiz.AutomationRule{}, err
+	for _, action := range actions {
+		if action.Kind == automationSendChannelMessage || (action.Kind == automationSendMetricDigest && action.ChannelID != "") {
+			if err := s.collaborators.LockProjectNotificationChannel(ctx, tx, actor.TenantID, projectID, action.ChannelID); err != nil {
+				return automationbiz.AutomationRule{}, err
+			}
 		}
 	}
 	input.Trigger.NormalizeSelectors()
@@ -231,7 +272,9 @@ func (s *Service) saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, ac
 	}
 	rule := automationRuleRevision{TenantID: actor.TenantID, AuthorizationID: authorizationID,
 		AutomationRule: automationbiz.AutomationRule{ID: ruleID, ProjectID: projectID, Revision: previous + 1, Name: input.Name,
-			InstallationID: input.InstallationID, Enabled: input.Enabled, Trigger: input.Trigger, Conditions: input.Conditions, Action: input.Action}}
+			InstallationID: input.InstallationID, Enabled: input.Enabled, Trigger: input.Trigger,
+			ConditionMatch: conditionMatch, Conditions: input.Conditions, Actions: actions}}
+	rule.SyncActions()
 	if err := assignAutomationRecurrence(ctx, tx, &rule, previous); err != nil {
 		return automationbiz.AutomationRule{}, err
 	}
@@ -327,16 +370,16 @@ func sameAutomationConditions(ctx context.Context, tx *sql.Tx, left, right []Aut
 	if len(left) == 0 || len(right) == 0 {
 		return len(left) == len(right), nil
 	}
-	a, err := json.Marshal(left)
+	a, err := json.Marshal(automationmodel.NormalizeConditions(left))
 	if err != nil {
 		return false, err
 	}
-	b, err := json.Marshal(right)
+	b, err := json.Marshal(automationmodel.NormalizeConditions(right))
 	if err != nil {
 		return false, err
 	}
 	var same bool
-	// AND predicates have no order. JSONB containment also matches the
+	// Condition lists have no order. JSONB containment also matches the
 	// execution comparison for alternate numeric and string spellings.
 	err = tx.QueryRowContext(ctx, `SELECT $1::jsonb @> $2::jsonb AND $2::jsonb @> $1::jsonb`, string(a), string(b)).Scan(&same)
 	return same, err
@@ -391,22 +434,35 @@ func persistAutomationRule(ctx context.Context, tx *sql.Tx, memberID string, rul
 	if err != nil {
 		return err
 	}
-	action, err := json.Marshal(rule.Action)
+	actions := rule.EffectiveActions()
+	actionsJSON, err := json.Marshal(actions)
 	if err != nil {
 		return err
 	}
+	// Multi-step rules store a sentinel in legacy "action" so older workers fail
+	// validation instead of silently executing only the first step.
+	var actionJSON []byte
+	if len(actions) == 1 {
+		actionJSON, err = json.Marshal(actions[0])
+		if err != nil {
+			return err
+		}
+	} else {
+		actionJSON = []byte(`{"kind":"` + automationMultiStepActionKind + `"}`)
+	}
+	conditionMatch := rule.EffectiveConditionMatch()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO automation_rules (tenant_id, project_id, id, current_revision) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (tenant_id, project_id, id) DO UPDATE SET current_revision = EXCLUDED.current_revision`,
 		rule.TenantID, rule.ProjectID, rule.ID, rule.Revision); err != nil {
 		return err
 	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO automation_rule_revisions
-		(tenant_id, project_id, rule_id, revision, name, installation_id, authorization_id, enabled, trigger, conditions, action, start_position,
+		(tenant_id, project_id, rule_id, revision, name, installation_id, authorization_id, enabled, trigger, conditions, condition_match, action, actions, start_position,
 		 created_by_member_id, recurrence_generation, recurrence_started_at, recurrence_active_since, collection_generation, collection_active_since,
 		 schedule_generation, schedule_active_since)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING created_at`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING created_at`,
 		rule.TenantID, rule.ProjectID, rule.ID, rule.Revision, rule.Name, rule.InstallationID, rule.AuthorizationID, rule.Enabled,
-		string(trigger), string(conditions), string(action), rule.StartPosition, memberID,
+		string(trigger), string(conditions), conditionMatch, string(actionJSON), string(actionsJSON), rule.StartPosition, memberID,
 		rule.RecurrenceGeneration, rule.RecurrenceStartedAt, rule.RecurrenceActiveSince,
 		rule.CollectionGeneration, rule.CollectionActiveSince, rule.ScheduleGeneration, rule.ScheduleActiveSince).Scan(&rule.UpdatedAt)
 	if err != nil {
