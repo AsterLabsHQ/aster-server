@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"b0fe3c84fe24e106bea08a5cb0d82935ba344568c12b7e0e0ef5cde93c7e1153","aster_insights_runtime":"08a46ad6f19d726b2513bf40d2d285173e38027fec39c7cf4bb7236b95f02ea9","aster_planning_runtime":"efc07c64fee15d44cd20263b49e83ad013f7f3ae981859aa67d131ed9d8bc28e","aster_project_runtime":"b3d64857d2c8793710112da2e062596e463cec655e7734143f701a259e55a2b5","aster_workitem_runtime":"c9cf0d38d80d84e7a04d6e4317cdb4f5fd8db4c79615ca2562e3714887bb0560"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"5915f6ed7848133ae74d288ac709b3f5fbe4892b328cd2c3acff3805725dd8eb","aster_insights_runtime":"08a46ad6f19d726b2513bf40d2d285173e38027fec39c7cf4bb7236b95f02ea9","aster_planning_runtime":"efc07c64fee15d44cd20263b49e83ad013f7f3ae981859aa67d131ed9d8bc28e","aster_project_runtime":"b3d64857d2c8793710112da2e062596e463cec655e7734143f701a259e55a2b5","aster_workitem_runtime":"c9cf0d38d80d84e7a04d6e4317cdb4f5fd8db4c79615ca2562e3714887bb0560"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -30,6 +30,7 @@ FROM (VALUES
     ('aster_identity_runtime', 'audit_events', 'per_service_infra', 'i', '', NULL),
     ('aster_identity_runtime', 'automation_active_node_dwell_opened_at(jsonb)', '', 'x', '', NULL),
     ('aster_identity_runtime', 'background_job_leases', 'per_service_infra', 'siudl', '', NULL),
+    ('aster_identity_runtime', 'connection_sign_ins', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'cross_project_node_start_jobs', 'planning', 'i', 'C1/C3/D5', NULL),
     ('aster_identity_runtime', 'cross_project_plan_dependencies', 'planning', 's', '', NULL),
     ('aster_identity_runtime', 'cross_space_event_authorizations', 'workitem', 's', '', NULL),
@@ -42,7 +43,10 @@ FROM (VALUES
     ('aster_identity_runtime', 'event_relay_streams', 'per_service_infra', 'siu', '', NULL),
     ('aster_identity_runtime', 'event_subscriptions', 'openplatform', 'siul', 'B2-H B2-L1', NULL),
     ('aster_identity_runtime', 'event_webhook_deliveries', 'openplatform', 'su', 'B2-H', NULL),
+    ('aster_identity_runtime', 'external_identities', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'field_defs', 'project', 's', '', NULL),
+    ('aster_identity_runtime', 'identity_audit_events', 'identity', 'siud', '', NULL),
+    ('aster_identity_runtime', 'identity_connections', 'identity', 'siudl', '', NULL),
     ('aster_identity_runtime', 'managed_logins', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'member_access_tokens', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'member_agent_notifications', 'notification', 'si', 'C6', NULL),
@@ -119,6 +123,7 @@ FROM (VALUES
     ('aster_identity_runtime', 'tenant_permission_group_members', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'tenant_permission_groups', 'identity', 'siudl', '', NULL),
     ('aster_identity_runtime', 'tenant_planning_team_departments', 'planning', 's', '', NULL),
+    ('aster_identity_runtime', 'tenant_sign_in_policies', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'tenants', 'identity', 'siudl', '', NULL),
     ('aster_identity_runtime', 'user_account_audit_events', 'identity', 'si', '', NULL),
     ('aster_identity_runtime', 'users', 'identity', 'siudl', '', NULL),

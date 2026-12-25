@@ -80,7 +80,7 @@ func wireMediaQueues(cfg conf.Config, resources *data.Resources, client files.Cl
 	return v, nil
 }
 
-func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) worker.WorkflowRunner {
+func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) (worker.WorkflowRunner, error) {
 	workerConfig := cfg.Worker
 	txManager := resources.Tx
 	service := identity.NewAgentService(txManager)
@@ -95,7 +95,12 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
-	identityService := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup)
+	secrets, err := membership.NewSecrets(cfg)
+	if err != nil {
+		return nil, err
+	}
+	oidcClient := membership.NewOIDCClient(cfg)
+	identityService := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup, secrets, oidcClient)
 	projectMemberWorkItemCleanup := project.NewProjectMemberCleanup(hooks, projectMemberDeactivationCleanup)
 	definitionService := project.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
 	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
@@ -116,7 +121,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 		Identity:       identityService,
 	}
 	workflowRunner := worker.NewWorkflowRunner(workerConfig, workers)
-	return workflowRunner
+	return workflowRunner, nil
 }
 
 func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.Store) *automation.Service {
