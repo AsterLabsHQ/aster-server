@@ -373,6 +373,9 @@ func TestSignInPolicyOnPostgres(t *testing.T) {
 	if _, err = w.svc.RenewMemberSession(w.ctx, tenant, before.Token); err == nil {
 		t.Fatal("a session outlived the limit of the organization")
 	}
+	if _, err = w.svc.ResolveMemberSession(w.ctx, tenant, before.Token); err == nil {
+		t.Fatal("the renewal did not end the session")
+	}
 
 	links, err := w.svc.IdentityLinks(w.ctx, subject)
 	mustIdentity(t, err)

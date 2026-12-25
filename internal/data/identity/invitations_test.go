@@ -19,15 +19,19 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
 )
 
-type stubInvitationRoleAuthorizer struct {
+type stubInvitationRoles struct {
 	check func(ctx context.Context, tx *sql.Tx, actor authz.Subject, grant identitybiz.InvitationRoleGrant) error
 }
 
-func (s stubInvitationRoleAuthorizer) AuthorizeInvitationRoleGrantTx(ctx context.Context, tx *sql.Tx, actor authz.Subject, grant identitybiz.InvitationRoleGrant) error {
+func (s stubInvitationRoles) AuthorizeInvitationRoleGrantTx(ctx context.Context, tx *sql.Tx, actor authz.Subject, grant identitybiz.InvitationRoleGrant) error {
 	if s.check == nil {
 		return nil
 	}
 	return s.check(ctx, tx, actor, grant)
+}
+
+func (stubInvitationRoles) QueueInvitationRolesTx(context.Context, *sql.Tx, identitybiz.AcceptedInvitationRoles) error {
+	return nil
 }
 
 func invitationTokenFromLink(t *testing.T, rawLink string) string {
@@ -62,7 +66,7 @@ func TestMemberInvitationsLifecycleOnPostgres(t *testing.T) {
 	db := openIdentityTestDB(t, ctx)
 	tx := platformdb.NewTxManager(db)
 	var denyRole bool
-	authorizer := stubInvitationRoleAuthorizer{
+	authorizer := stubInvitationRoles{
 		check: func(_ context.Context, _ *sql.Tx, _ authz.Subject, grant identitybiz.InvitationRoleGrant) error {
 			if denyRole {
 				return errs.Forbidden("project_admin_required", "需要项目管理员权限")
@@ -72,7 +76,7 @@ func TestMemberInvitationsLifecycleOnPostgres(t *testing.T) {
 	}
 	svc := identity.NewService(tx,
 		identity.WithSecrets(newTestSecrets(t)),
-		identity.WithInvitationRoleAuthorizer(authorizer),
+		identity.WithInvitationRoles(authorizer),
 	)
 	sender := &captureMailSender{}
 	const accountOrigin = "https://account.example.test"

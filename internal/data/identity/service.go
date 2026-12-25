@@ -15,10 +15,12 @@ import (
 // transaction holds the affected project lock.
 type ProjectMemberDeactivation func(ctx context.Context, tx *sql.Tx, subject authz.Subject, requestID, projectID, memberID string) error
 
-// InvitationRoleAuthorizer verifies that an inviter may currently assign
-// a requested space or project role under the project service's rules.
-type InvitationRoleAuthorizer interface {
+// InvitationRoles is the part of an invitation that the project service owns.
+// It checks that an inviter may assign a space or project role now, and keeps
+// the roles of an accepted invitation until its job grants them.
+type InvitationRoles interface {
 	AuthorizeInvitationRoleGrantTx(ctx context.Context, tx *sql.Tx, actor authz.Subject, grant identitybiz.InvitationRoleGrant) error
+	QueueInvitationRolesTx(ctx context.Context, tx *sql.Tx, roles identitybiz.AcceptedInvitationRoles) error
 }
 
 type Option func(*Service)
@@ -27,8 +29,8 @@ func WithProjectMemberDeactivation(cleanup ProjectMemberDeactivation) Option {
 	return func(service *Service) { service.deactivateProjectMember = cleanup }
 }
 
-func WithInvitationRoleAuthorizer(authorizer InvitationRoleAuthorizer) Option {
-	return func(service *Service) { service.roleAuthorizer = authorizer }
+func WithInvitationRoles(roles InvitationRoles) Option {
+	return func(service *Service) { service.invitationRoles = roles }
 }
 
 // WithTXTResolver overrides the default net.Resolver used for domain verification.
@@ -40,7 +42,7 @@ func WithTXTResolver(resolver identitybiz.TXTResolver) Option {
 type Service struct {
 	tx                      *platformdb.TxManager
 	deactivateProjectMember ProjectMemberDeactivation
-	roleAuthorizer          InvitationRoleAuthorizer
+	invitationRoles         InvitationRoles
 	secrets                 *Secrets
 	oidc                    *OIDCClient
 	dns                     identitybiz.TXTResolver

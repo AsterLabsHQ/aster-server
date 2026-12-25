@@ -32,7 +32,7 @@ var LookupSet = wire.NewSet(
 )
 
 var ProviderSet = wire.NewSet(
-	NewDeactivationCleanup, NewInvitationRoleAuthorizer, NewSecrets, NewOIDCClient, NewIdentityRepo,
+	NewDeactivationCleanup, NewInvitationRoles, NewSecrets, NewOIDCClient, NewIdentityRepo,
 	wire.Bind(new(identitybiz.Repo), new(*identity.Service)),
 	wire.Bind(new(definition.SpacePermissionGroupMutations), new(*identity.Service)),
 	wire.Bind(new(identitybiz.TenantLookup), new(*identity.Service)),
@@ -47,8 +47,8 @@ func NewDeactivationCleanup() definition.ProjectMemberDeactivationCleanup {
 	return definitionProjectMemberCleanup{}
 }
 
-func NewInvitationRoleAuthorizer() identity.InvitationRoleAuthorizer {
-	return definitionInvitationRoleAuthorizer{}
+func NewInvitationRoles() identity.InvitationRoles {
+	return definitionInvitationRoles{}
 }
 
 // NewSecrets reads the key that protects sign-in credentials.
@@ -61,22 +61,26 @@ func NewOIDCClient(cfg conf.Config) *identity.OIDCClient {
 	return identity.NewOIDCClient(cfg.SingleSignOn.PrivateCIDRs)
 }
 
-func NewIdentityRepo(tx *platformdb.TxManager, cleanup definition.ProjectMemberDeactivationCleanup, authorizer identity.InvitationRoleAuthorizer, secrets *identity.Secrets, client *identity.OIDCClient) *identity.Service {
+func NewIdentityRepo(tx *platformdb.TxManager, cleanup definition.ProjectMemberDeactivationCleanup, roles identity.InvitationRoles, secrets *identity.Secrets, client *identity.OIDCClient) *identity.Service {
 	deactivate := func(ctx context.Context, tx *sql.Tx, subject authz.Subject, requestID, projectID, memberID string) error {
 		return definition.ApplyProjectMemberDeactivation(ctx, tx, cleanup, subject, requestID, projectID, memberID)
 	}
 	return identity.NewService(tx,
 		identity.WithProjectMemberDeactivation(deactivate),
-		identity.WithInvitationRoleAuthorizer(authorizer),
+		identity.WithInvitationRoles(roles),
 		identity.WithSecrets(secrets),
 		identity.WithOIDCClient(client),
 	)
 }
 
-type definitionInvitationRoleAuthorizer struct{}
+type definitionInvitationRoles struct{}
 
-func (definitionInvitationRoleAuthorizer) AuthorizeInvitationRoleGrantTx(ctx context.Context, tx *sql.Tx, actor authz.Subject, grant identitybiz.InvitationRoleGrant) error {
+func (definitionInvitationRoles) AuthorizeInvitationRoleGrantTx(ctx context.Context, tx *sql.Tx, actor authz.Subject, grant identitybiz.InvitationRoleGrant) error {
 	return definition.AuthorizeInvitationRoleGrantTx(ctx, tx, actor, grant)
+}
+
+func (definitionInvitationRoles) QueueInvitationRolesTx(ctx context.Context, tx *sql.Tx, roles identitybiz.AcceptedInvitationRoles) error {
+	return definition.QueueInvitationRolesTx(ctx, tx, roles)
 }
 
 func memberCleanupActor(actor definitionbiz.Actor) workitemmodel.Actor {
