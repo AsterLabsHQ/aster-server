@@ -472,6 +472,26 @@ active_schema:
       referenced_columns: [id]
       on_delete: cascade
       on_update: no action
+    - table: records
+      owner: workitem
+      columns: [tenant_id, terminated_by_member_id]
+      constraint: records_terminated_by_member_fk
+      references: tenant_members
+      referenced_owner: identity
+      referenced_columns: [tenant_id, id]
+      on_delete: set null
+      on_update: no action
+      delete_sets: [terminated_by_member_id]
+    - table: records
+      owner: workitem
+      columns: [tenant_id, frozen_by_member_id]
+      constraint: records_frozen_by_member_fk
+      references: tenant_members
+      referenced_owner: identity
+      referenced_columns: [tenant_id, id]
+      on_delete: set null
+      on_update: no action
+      delete_sets: [frozen_by_member_id]
   foreign_key_delete_actions:
     - table: record_node_assignees
       constraint: record_node_assignees_tenant_id_project_id_member_id_fkey
