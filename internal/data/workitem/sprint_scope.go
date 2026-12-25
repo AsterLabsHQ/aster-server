@@ -108,7 +108,10 @@ func loadCurrentSprintProjectConfigTx(ctx context.Context, tx *sql.Tx, tenantID,
 		return cached.config, nil
 	}
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT r.definition
+	// Definitions can be large; only the sprint types and the relations matter here.
+	err := tx.QueryRowContext(ctx, `SELECT jsonb_build_object(
+			'types', jsonb_path_query_array(r.definition, '$.types[*] ? (exists (@.sprint))'),
+			'relations', COALESCE(r.definition->'relations', '[]'::jsonb))
 		FROM projects p
 		JOIN project_config_revisions r
 		  ON (r.tenant_id, r.project_id, r.revision) = (

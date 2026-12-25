@@ -292,7 +292,9 @@ func loadProjectSprintFilterConfigsTx(ctx context.Context, tx *sql.Tx, tenantID 
 	if len(projectIDs) == 0 {
 		return configs, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT p.id, rev.definition
+	rows, err := tx.QueryContext(ctx, `SELECT p.id, jsonb_build_object(
+			'types', jsonb_path_query_array(rev.definition, '$.types[*] ? (exists (@.sprint))'),
+			'relations', COALESCE(rev.definition->'relations', '[]'::jsonb))
 		FROM projects p
 		JOIN project_config_revisions rev
 			ON (rev.tenant_id, rev.project_id, rev.revision) = (
