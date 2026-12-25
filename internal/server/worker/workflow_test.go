@@ -200,7 +200,7 @@ func TestWorkflowJobsStopJoinsAllWorkers(t *testing.T) {
 	if err := stop(); err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs.stopped) != 9 {
+	if len(jobs.stopped) != 10 {
 		t.Fatal("stop returned before all workflow workers exited")
 	}
 }

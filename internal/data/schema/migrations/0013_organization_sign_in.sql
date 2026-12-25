@@ -77,6 +77,13 @@ ALTER TABLE member_sessions
 CREATE INDEX member_sessions_by_connection ON member_sessions (connection_id)
     WHERE connection_id IS NOT NULL AND revoked_at IS NULL;
 
+-- The first sign-in through a service creates an account for the organization
+-- without an acting member.
+ALTER TABLE user_account_audit_events
+    DROP CONSTRAINT user_account_audit_actor,
+    ADD CONSTRAINT user_account_audit_actor CHECK ((actor_member_id IS NULL OR actor_tenant_id IS NOT NULL)
+        AND (actor_user_id IS NULL OR actor_member_id IS NOT NULL));
+
 ALTER TABLE users
     DROP CONSTRAINT users_creation_provenance,
     ADD CONSTRAINT users_creation_provenance CHECK (

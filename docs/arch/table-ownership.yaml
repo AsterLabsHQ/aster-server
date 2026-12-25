@@ -2,22 +2,22 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: bd193db7b5fdf6e9d7feb79067a2b6ebd48dc3b32eaa2447218ee942a5259db5
+sql_sha256: b7858b9ce9626348db43a2bf73de05de9f5be49fe2b93add82ed9bac1b3ffd70
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
-  application_tables: 204
+  application_tables: 216
   functions: 62
   triggers: 44
   trigger_tiers:
     A: 20
     B: 24
     C: 0
-  foreign_keys: 423
+  foreign_keys: 432
   cross_domain_foreign_keys: 222
-  foreign_keys_with_mutating_action: 104
+  foreign_keys_with_mutating_action: 105
 tables:
   - name: account_contacts
     owner: identity
@@ -121,6 +121,9 @@ tables:
   - name: background_job_leases
     owner: platform
     source: internal/data/schema/migrations/0001_baseline.sql:6805
+  - name: connection_sign_ins
+    owner: identity
+    source: internal/data/schema/migrations/0013_organization_sign_in.sql:34
   - name: cross_project_node_start_jobs
     owner: planning
     source: internal/data/schema/migrations/0001_baseline.sql:1781
@@ -187,6 +190,9 @@ tables:
   - name: event_webhook_dispatch_progress
     owner: openplatform
     source: internal/data/schema/migrations/0001_baseline.sql:2284
+  - name: external_identities
+    owner: identity
+    source: internal/data/schema/migrations/0013_organization_sign_in.sql:20
   - name: field_defs
     owner: definition
     source: internal/data/schema/migrations/0001_baseline.sql:2292
@@ -205,6 +211,18 @@ tables:
   - name: idempotency_keys
     owner: workitem
     source: internal/data/schema/migrations/0001_baseline.sql:2346
+  - name: identity_audit_events
+    owner: identity
+    source: internal/data/schema/migrations/0013_organization_sign_in.sql:59
+  - name: identity_connections
+    owner: identity
+    source: internal/data/schema/migrations/0013_organization_sign_in.sql:4
+  - name: identity_messages
+    owner: identity
+    source: internal/data/schema/migrations/0015_verification_codes.sql:28
+  - name: invitation_role_jobs
+    owner: definition
+    source: internal/data/schema/migrations/0018_member_invitations.sql:45
   - name: job_delivery_scopes
     owner: platform
     source: internal/data/schema/migrations/0001_baseline.sql:6825
@@ -256,6 +274,9 @@ tables:
   - name: member_space_access_notifications
     owner: notification
     source: internal/data/schema/migrations/0001_baseline.sql:2504
+  - name: member_work_times
+    owner: planning
+    source: internal/data/schema/migrations/0014_member_work_times.sql:4
   - name: metric_board_group_grants
     owner: views
     source: internal/data/schema/migrations/0001_baseline.sql:6261
@@ -274,6 +295,12 @@ tables:
   - name: metric_charts
     owner: views
     source: internal/data/schema/migrations/0001_baseline.sql:2539
+  - name: metric_status_span_progress
+    owner: views
+    source: internal/data/schema/migrations/0019_work_item_status_spans.sql:34
+  - name: metric_work_item_status_spans
+    owner: views
+    source: internal/data/schema/migrations/0019_work_item_status_spans.sql:5
   - name: module_defs
     owner: definition
     source: internal/data/schema/migrations/0001_baseline.sql:2524
@@ -568,6 +595,9 @@ tables:
   - name: tenant_departments
     owner: identity
     source: internal/data/schema/migrations/0001_baseline.sql:3722
+  - name: tenant_invitations
+    owner: identity
+    source: internal/data/schema/migrations/0018_member_invitations.sql:3
   - name: tenant_member_audit_events
     owner: identity
     source: internal/data/schema/migrations/0001_baseline.sql:3738
@@ -610,6 +640,9 @@ tables:
   - name: tenant_planning_teams
     owner: planning
     source: internal/data/schema/migrations/0001_baseline.sql:3881
+  - name: tenant_sign_in_policies
+    owner: identity
+    source: internal/data/schema/migrations/0013_organization_sign_in.sql:50
   - name: tenant_work_calendar_revisions
     owner: planning
     source: internal/data/schema/migrations/0001_baseline.sql:3901
@@ -622,6 +655,9 @@ tables:
   - name: users
     owner: identity
     source: internal/data/schema/migrations/0001_baseline.sql:4023
+  - name: verification_challenges
+    owner: identity
+    source: internal/data/schema/migrations/0015_verification_codes.sql:3
   - name: work_item_type_reuse_components
     owner: definition
     source: internal/data/schema/migrations/0001_baseline.sql:5723
@@ -3163,6 +3199,115 @@ foreign_keys:
     on_delete: cascade
     on_update: no action
     source: internal/data/schema/migrations/0010_personal_notifications.sql:36
+  - table: identity_connections
+    owner: identity
+    columns:
+      - tenant_id
+    references: tenants
+    referenced_owner: identity
+    referenced_columns:
+      - id
+    on_delete: no action
+    on_update: no action
+    source: internal/data/schema/migrations/0013_organization_sign_in.sql:5
+  - table: external_identities
+    owner: identity
+    columns:
+      - tenant_id
+      - connection_id
+    references: identity_connections
+    referenced_owner: identity
+    referenced_columns:
+      - tenant_id
+      - id
+    on_delete: no action
+    on_update: no action
+    source: internal/data/schema/migrations/0013_organization_sign_in.sql:28
+  - table: external_identities
+    owner: identity
+    columns:
+      - tenant_id
+      - member_id
+    references: tenant_members
+    referenced_owner: identity
+    referenced_columns:
+      - tenant_id
+      - id
+    on_delete: no action
+    on_update: no action
+    source: internal/data/schema/migrations/0013_organization_sign_in.sql:29
+  - table: connection_sign_ins
+    owner: identity
+    columns:
+      - tenant_id
+      - connection_id
+    references: identity_connections
+    referenced_owner: identity
+    referenced_columns:
+      - tenant_id
+      - id
+    on_delete: cascade
+    on_update: no action
+    source: internal/data/schema/migrations/0013_organization_sign_in.sql:46
+  - table: tenant_sign_in_policies
+    owner: identity
+    columns:
+      - tenant_id
+    references: tenants
+    referenced_owner: identity
+    referenced_columns:
+      - id
+    on_delete: no action
+    on_update: no action
+    source: internal/data/schema/migrations/0013_organization_sign_in.sql:51
+  - table: verification_challenges
+    owner: identity
+    columns:
+      - user_id
+    references: users
+    referenced_owner: identity
+    referenced_columns:
+      - id
+    on_delete: no action
+    on_update: no action
+    source: internal/data/schema/migrations/0015_verification_codes.sql:8
+  - table: tenant_invitations
+    owner: identity
+    columns:
+      - tenant_id
+    references: tenants
+    referenced_owner: identity
+    referenced_columns:
+      - id
+    on_delete: no action
+    on_update: no action
+    source: internal/data/schema/migrations/0018_member_invitations.sql:4
+  - table: tenant_invitations
+    owner: identity
+    columns:
+      - tenant_id
+      - invited_by_member_id
+    references: tenant_members
+    referenced_owner: identity
+    referenced_columns:
+      - tenant_id
+      - id
+    on_delete: no action
+    on_update: no action
+    source: internal/data/schema/migrations/0018_member_invitations.sql:21
+  - table: tenant_invitations
+    owner: identity
+    columns:
+      - tenant_id
+      - accepted_member_id
+    references: tenant_members
+    referenced_owner: identity
+    referenced_columns:
+      - tenant_id
+      - id
+    on_delete: no action
+    on_update: no action
+    source: internal/data/schema/migrations/0018_member_invitations.sql:22
   - table: record_node_review_stamps
     owner: review
     columns:

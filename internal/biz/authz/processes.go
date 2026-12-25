@@ -69,6 +69,7 @@ func WorkflowWorkerEntries() []WorkflowWorkerEntry {
 		{"RunNextRecordExport", "Write the file of a queued export with the current access of its owner. Store it privately under a fenced lease"},
 		{"RunNextRecordImport", "Recheck the originating member or installation, captured application scopes and current project grants for every batch"},
 		{"RunNextRecordNodeIntent", "Revalidate each originating member and exact node attempt before an atomic submission group. Keep waiting and worker diagnostics private."},
+		{"RunNextStatusSpans", "Derive the time that work items spent in each status from the events of one project. Readers check visibility"},
 		{"RunNextWorkItemTypeReuse", "Retry pending reuse under current source, target and approval state"},
 	}
 }
