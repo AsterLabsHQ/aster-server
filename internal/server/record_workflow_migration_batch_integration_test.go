@@ -181,7 +181,7 @@ func TestRecordWorkflowMigrationBatchOnPostgres(t *testing.T) {
 		result.Items[0].Revision != edited.Revision+1 {
 		t.Fatalf("second apply did not skip the migrated record and apply the newly previewed status: %+v", result)
 	}
-	inbox, err := world.Notifications.MemberNotifications(ctx, identityTestSubject(t, editor), notificationbiz.MemberNotificationQuery{})
+	inbox, err := world.Notifications.MemberNotifications(ctx, identityTestSubject(t, editor), notificationbiz.MemberNotificationQuery{Kind: "followed_work_item"})
 	must(t, err)
 	migrationNotice := func(recordID string) bool {
 		return slices.ContainsFunc(inbox.Items, func(item notificationbiz.MemberNotification) bool {
