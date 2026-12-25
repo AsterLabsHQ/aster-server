@@ -38,9 +38,12 @@ const memberNotificationColumns = `notification.id, notification.kind, COALESCE(
 	CASE WHEN mention.notification_id IS NOT NULL OR review_issue.notification_id IS NOT NULL OR agent.id IS NOT NULL THEN ` + recordDisplayCodeSQL + ` ELSE '' END, r.archived_at IS NOT NULL,
 	COALESCE(CASE WHEN digest.notification_id IS NOT NULL THEN rule_revision.name END,''),
 	COALESCE(record_import.import_id::text,''),
+	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.mode END,''),
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.file_name END,''),
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.total_rows END,0),
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.created_rows END,0),
+	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.updated_rows END,0),
+	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.unchanged_rows END,0),
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.failed_rows END,0),
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.skipped_rows END,0),
 	COALESCE(agent.id::text,''), COALESCE(agent_notice.activity_seq,0)`
@@ -138,14 +141,14 @@ const memberNotificationVisibilityDeleted = `)
 func scanMemberNotification(row platformdb.RowScanner) (notificationbiz.MemberNotification, error) {
 	var item notificationbiz.MemberNotification
 	var readAt sql.NullTime
-	var commentID, digestTitle, importFileName string
+	var commentID, digestTitle, importMode, importFileName string
 	workItem := &notificationbiz.NotificationWorkItem{}
-	var importTotal, importCreated, importFailed, importSkipped int
+	var importTotal, importCreated, importUpdated, importUnchanged, importFailed, importSkipped int
 	var archived bool
 	err := row.Scan(&item.ID, &item.Kind, &item.SpaceID, &item.RequestID, &item.Status, &item.ProjectID,
 		&item.RecordID, &item.EventType, &item.Actionable, &item.CreatedAt, &item.LatestAt, &item.MergeCount, &readAt,
 		&commentID, &workItem.Title, &workItem.DisplayCode, &archived, &digestTitle,
-		&item.ImportID, &importFileName, &importTotal, &importCreated, &importFailed, &importSkipped,
+		&item.ImportID, &importMode, &importFileName, &importTotal, &importCreated, &importUpdated, &importUnchanged, &importFailed, &importSkipped,
 		&item.RunID, &item.ActivitySeq)
 	if err == nil {
 		item.CreatedAt = item.CreatedAt.UTC()
@@ -164,8 +167,8 @@ func scanMemberNotification(row platformdb.RowScanner) (notificationbiz.MemberNo
 			item.Content = &notificationbiz.NotificationContent{Title: digestTitle, DigestURL: memberMetricDigestURL(item.ID)}
 		}
 		if item.Kind == recordImportNotificationKind {
-			item.Content = recordImportNotificationContent(item.ProjectID, item.ImportID, item.Status, importFileName,
-				importTotal, importCreated, importFailed, importSkipped)
+			item.Content = recordImportNotificationContent(item.ProjectID, item.ImportID, importMode, item.Status, importFileName,
+				importTotal, importCreated, importUpdated, importUnchanged, importFailed, importSkipped)
 		}
 		if item.Kind == notificationmodel.NodeConsentRevokedKind {
 			item.Content = &notificationbiz.NotificationContent{Title: nodeConsentRevokedTitle}

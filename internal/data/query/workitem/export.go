@@ -22,6 +22,7 @@ import (
 
 var exportColumnTitles = map[string]string{
 	workitemquery.ColID:        "工作项 ID",
+	workitemquery.ColCode:      "展示编号",
 	workitemquery.ColTitle:     "名称",
 	workitemquery.ColType:      "工作项类型 ID",
 	workitemquery.ColStatus:    "状态 ID",
@@ -64,7 +65,11 @@ func normalizeRecordExport(input *workitemquery.RecordExportInput) (workitemquer
 		return workitemquery.RecordQueryInput{}, "", errs.Invalid("invalid_record_export", "仅按工作项标识导出时可忽略不可用的记录")
 	}
 	if input.Columns == nil {
-		input.Columns = []string{workitemquery.ColTitle}
+		if input.Importable {
+			input.Columns = []string{workitemquery.ColID, workitemquery.ColCode, workitemquery.ColTitle}
+		} else {
+			input.Columns = []string{workitemquery.ColTitle}
+		}
 	}
 	if len(input.Columns) == 0 || !validDefinitionIDs(input.Columns, 84) {
 		return workitemquery.RecordQueryInput{}, "", errs.Invalid("invalid_record_export", "请选择 1 至 84 个不同的导出列")
@@ -168,6 +173,7 @@ func (access readAccess) writeRecordExport(ctx context.Context, revision int64, 
 		columns:         input.Columns,
 		format:          input.Format,
 		importable:      input.Importable,
+		includeCode:     slices.Contains(input.Columns, workitemquery.ColCode),
 		includeSchedule: slices.Contains(input.Columns, workitemquery.ColSchedule),
 		includeParent:   slices.Contains(input.Columns, workitemquery.ColParent),
 		limits:          limits,
@@ -216,6 +222,7 @@ type exportSchedule struct {
 
 type recordExportMetadata struct {
 	id             string
+	displayCode    string
 	schedule       string
 	scheduleStruct *exportSchedule
 	parentID       string
@@ -226,6 +233,7 @@ type recordExportWriter struct {
 	columns         []string
 	format          string
 	importable      bool
+	includeCode     bool
 	includeSchedule bool
 	includeParent   bool
 	relationColumns []exportRelationColumn
@@ -820,8 +828,8 @@ func (plan projectRecordQuery) queryExportCandidateIDs(ctx context.Context, limi
 	return platformdb.ScanRows(rows, scanString)
 }
 
-func loadRecordExportMetadata(ctx context.Context, access readAccess, rows []recordQueryRow, includeSchedule, includeParent bool, relationColumns []exportRelationColumn) (map[string]recordExportMetadata, error) {
-	if len(rows) == 0 || (!includeSchedule && !includeParent && len(relationColumns) == 0) {
+func loadRecordExportMetadata(ctx context.Context, access readAccess, rows []recordQueryRow, includeCode, includeSchedule, includeParent bool, relationColumns []exportRelationColumn) (map[string]recordExportMetadata, error) {
+	if len(rows) == 0 || (!includeCode && !includeSchedule && !includeParent && len(relationColumns) == 0) {
 		return nil, nil
 	}
 	ids := make([]string, 0, len(rows))
@@ -829,6 +837,36 @@ func loadRecordExportMetadata(ctx context.Context, access readAccess, rows []rec
 		ids = append(ids, row.ID)
 	}
 	byID := make(map[string]recordExportMetadata, len(rows))
+	if includeCode {
+		type codePair struct {
+			id   string
+			code string
+		}
+		codeRows, err := access.tx.QueryContext(ctx, `SELECT r.id::text, `+sqlRecordDisplayCode+`
+			FROM records r
+			WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.id = ANY($3::uuid[])`,
+			access.tenantID(), access.projectID, ids)
+		if err != nil {
+			return nil, err
+		}
+		codes, err := platformdb.ScanRows(codeRows, func(row platformdb.RowScanner) (codePair, error) {
+			var p codePair
+			err := row.Scan(&p.id, &p.code)
+			return p, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, pair := range codes {
+			if pair.code == "" {
+				continue
+			}
+			meta := byID[pair.id]
+			meta.id = pair.id
+			meta.displayCode = pair.code
+			byID[pair.id] = meta
+		}
+	}
 	if includeSchedule {
 		schedRows, err := access.tx.QueryContext(ctx, `SELECT id,jsonb_strip_nulls(jsonb_build_object(
 			'startDate',planned_start_date,'dueDate',planned_due_date,'estimateMinutes',estimate_minutes))::text
@@ -852,7 +890,13 @@ func loadRecordExportMetadata(ctx context.Context, access readAccess, rows []rec
 		if err != nil {
 			return nil, err
 		}
-		byID = indexBy(items, func(item recordExportMetadata) string { return item.id })
+		for _, item := range items {
+			meta := byID[item.id]
+			meta.id = item.id
+			meta.schedule = item.schedule
+			meta.scheduleStruct = item.scheduleStruct
+			byID[item.id] = meta
+		}
 	}
 	if includeParent {
 		type parentPair struct {
@@ -944,7 +988,7 @@ func loadRecordExportMetadata(ctx context.Context, access readAccess, rows []rec
 }
 
 func (export *recordExportWriter) writePage(ctx context.Context, access readAccess, rows []recordQueryRow) error {
-	metadata, err := loadRecordExportMetadata(ctx, access, rows, export.includeSchedule, export.includeParent, export.relationColumns)
+	metadata, err := loadRecordExportMetadata(ctx, access, rows, export.includeCode, export.includeSchedule, export.includeParent, export.relationColumns)
 	if err != nil {
 		return err
 	}
@@ -1001,6 +1045,11 @@ func recordExportCell(row recordQueryRow, meta recordExportMetadata, field field
 	switch column {
 	case workitemquery.ColID:
 		return safe(row.ID)
+	case workitemquery.ColCode:
+		if meta.displayCode != "" {
+			return safe(meta.displayCode)
+		}
+		return safe(row.DisplayCode)
 	case workitemquery.ColTitle:
 		return safe(row.Title)
 	case workitemquery.ColType:
@@ -1095,6 +1144,11 @@ func formatImportableExportCell(row recordQueryRow, meta recordExportMetadata, f
 	switch column {
 	case workitemquery.ColID:
 		return safe(row.ID)
+	case workitemquery.ColCode:
+		if meta.displayCode != "" {
+			return safe(meta.displayCode)
+		}
+		return safe(row.DisplayCode)
 	case workitemquery.ColTitle:
 		return safe(row.Title)
 	case workitemquery.ColType:

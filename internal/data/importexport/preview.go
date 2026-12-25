@@ -42,10 +42,10 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 		if err != nil {
 			return importexportbiz.RecordImportPreviewResult{}, err
 		}
-		if err := access.CheckCreatable(ctx, row.session.TypeID); err != nil {
+		if err := checkImportTypeAccess(ctx, access, row.session.Mode, row.session.TypeID); err != nil {
 			return importexportbiz.RecordImportPreviewResult{}, err
 		}
-		schema, err := s.loadRecordImportSchemaContext(ctx, actor, access, revision, row.session.TypeID)
+		schema, err := s.loadRecordImportSchemaContext(ctx, actor, access, revision, row.session.Mode, row.session.TypeID)
 		if err != nil {
 			return importexportbiz.RecordImportPreviewResult{}, err
 		}
@@ -56,18 +56,16 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 		}
 		schema.date1904 = row.session.Date1904
 		columns := source.EvaluateMappings(schema, row.session.Columns)
-		columnErrors := make([]importexportbiz.RecordImportColumn, 0)
-		for _, col := range columns {
-			if col.Status == "error" {
-				columnErrors = append(columnErrors, col)
-			}
-		}
+		columnErrors := recordImportMappingErrors(row.session.Mode, columns)
 
 		members, err := s.loadRecordImportMemberDirectory(ctx, tx, actor.TenantID(), projectID)
 		if err != nil {
 			return importexportbiz.RecordImportPreviewResult{}, err
 		}
 		checker := s.newRecordImportPreviewChecker(tx, actor, projectID, access)
+		if row.session.Mode == importexportbiz.RecordImportModeUpdate {
+			return s.previewUpdateRecordImportTx(ctx, tx, actor, projectID, importID, revision, row, access, source, schema, columns, columnErrors, members, checker)
+		}
 		selfHierarchyRel := schema.selfHierarchyRelation()
 
 		type fetchedImportRow struct {
@@ -356,8 +354,8 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 		var previewHash string
 		if len(columnErrors) == 0 && validRows > 0 {
 			previewHash, err = computeRecordImportPreviewHash(
-				actor.TenantID(), projectID, importID, actor, row.session.TypeID,
-				revision, row.session.MappingRevision, columns, len(rowNumbers), validRows, errorRows,
+				actor.TenantID(), projectID, importID, actor, row.session.Mode, row.session.TypeID,
+				revision, row.session.MappingRevision, columns, len(rowNumbers), validRows, 0, 0, errorRows,
 			)
 			if err != nil {
 				return importexportbiz.RecordImportPreviewResult{}, err
@@ -384,7 +382,7 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 		}
 
 		visibleColumns := projectRecordImportColumns(source, schema, row.session.HeaderMode, columns, nil)
-		columnErrors = recordImportColumnErrors(visibleColumns)
+		columnErrors = recordImportMappingErrors(row.session.Mode, visibleColumns)
 		return importexportbiz.RecordImportPreviewResult{
 			ImportID:        importID,
 			ConfigRevision:  revision,
@@ -398,4 +396,203 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 			PreviewHash:     previewHash,
 		}, nil
 	})
+}
+
+func (s *Service) previewUpdateRecordImportTx(ctx context.Context, tx *sql.Tx, actor importexportbiz.Actor,
+	projectID, importID string, revision int64, row recordImportSessionRow, access recordAccess,
+	source recordImportSource, schema recordImportSchemaContext, columns, columnErrors []importexportbiz.RecordImportColumn,
+	members recordImportMemberDirectory, checker *recordImportPreviewChecker,
+) (importexportbiz.RecordImportPreviewResult, error) {
+	type fetchedImportRow struct {
+		rowNumber int
+		rowIndex  int
+		rawCells  []string
+	}
+	idCol, hasIDCol := findUpdateIdentifierColumn(columns)
+	rowNumbers := make([]int, 0, row.session.TotalRows)
+	rowErrorsByRow := make(map[int][]importexportbiz.RecordImportRowError)
+	rowChanged := make(map[int]bool)
+	seenTargetRows := make(map[string][]int)
+
+	lastRowIndex := 0
+	for {
+		rows, err := tx.QueryContext(ctx, `SELECT row_number, row_index, raw_cells
+		FROM record_import_rows
+		WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid AND row_index > $4
+		ORDER BY row_index ASC
+		LIMIT $5`, actor.TenantID(), projectID, importID, lastRowIndex, recordImportReadBatchSize)
+		if err != nil {
+			return importexportbiz.RecordImportPreviewResult{}, err
+		}
+		batch, err := platformdb.ScanRows(rows, func(r scanner) (fetchedImportRow, error) {
+			var item fetchedImportRow
+			var rawJSON []byte
+			if err := r.Scan(&item.rowNumber, &item.rowIndex, &rawJSON); err != nil {
+				return fetchedImportRow{}, err
+			}
+			if err := json.Unmarshal(rawJSON, &item.rawCells); err != nil {
+				return fetchedImportRow{}, err
+			}
+			return item, nil
+		})
+		if err != nil {
+			return importexportbiz.RecordImportPreviewResult{}, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, item := range batch {
+			lastRowIndex = item.rowIndex
+			rowNumbers = append(rowNumbers, item.rowNumber)
+
+			parsed := source.ParseRow(schema, columns, members, item.rowNumber, item.rawCells)
+			if hasIDCol && !parsed.erroredColumns[idCol.Target] {
+				var resolvedID string
+				if idCol.Target == importexportbiz.ImportColID {
+					_, visible, err := checker.loadVisibleLocalRecord(ctx, parsed.targetRecordID)
+					if err != nil {
+						return importexportbiz.RecordImportPreviewResult{}, err
+					}
+					if !visible {
+						parsed.addError(importexportbiz.ImportColID, "record_not_found", "工作项不存在或无法访问")
+					} else {
+						resolvedID = parsed.targetRecordID
+					}
+				} else {
+					id, visible, err := checker.resolveVisibleRecordByCode(ctx, parsed.targetDisplayCode)
+					if err != nil {
+						return importexportbiz.RecordImportPreviewResult{}, err
+					}
+					if !visible {
+						parsed.addError(importexportbiz.ImportColCode, "record_not_found", "工作项不存在或无法访问")
+					} else {
+						resolvedID = id
+					}
+				}
+				if resolvedID != "" {
+					seenTargetRows[resolvedID] = append(seenTargetRows[resolvedID], item.rowNumber)
+					parsed.updateInput.RecordID = resolvedID
+					if len(parsed.errors) == 0 {
+						res, err := access.PrepareUpdate(ctx, revision, parsed.updateInput)
+						if err != nil {
+							var domain *Error
+							if !errors.As(err, &domain) || domain.Status < 400 || domain.Status >= 500 {
+								return importexportbiz.RecordImportPreviewResult{}, err
+							}
+							parsed.addErr(mapUpdateErrorColumn(err, idCol.Target), err)
+						} else {
+							rowChanged[item.rowNumber] = res.Changed
+						}
+					}
+				}
+			}
+			if len(parsed.errors) > 0 {
+				rowErrorsByRow[item.rowNumber] = parsed.errors
+			}
+		}
+		if len(batch) < recordImportReadBatchSize {
+			break
+		}
+	}
+
+	// Duplicate rows targeting the same active item invalidate every conflicting row.
+	for _, dupRows := range seenTargetRows {
+		if len(dupRows) <= 1 {
+			continue
+		}
+		for _, r := range dupRows {
+			rowErrorsByRow[r] = append(rowErrorsByRow[r], importexportbiz.RecordImportRowError{
+				RowNumber: r,
+				Column:    idCol.Target,
+				Code:      "duplicate_import_record",
+				Message:   "导入文件中存在多行指向同一工作项",
+			})
+			delete(rowChanged, r)
+		}
+	}
+
+	allRowErrors := make([]importexportbiz.RecordImportRowError, 0)
+	updatableRows := 0
+	unchangedRows := 0
+	errorRows := 0
+	updates := make([]previewRowUpdatePayload, 0, recordImportInsertBatchSize)
+	for _, r := range rowNumbers {
+		errs := rowErrorsByRow[r]
+		rowValid := len(errs) == 0 && len(columnErrors) == 0
+		if len(errs) > 0 {
+			allRowErrors = append(allRowErrors, errs...)
+		}
+		if rowValid {
+			if rowChanged[r] {
+				updatableRows++
+			} else {
+				unchangedRows++
+			}
+		} else {
+			errorRows++
+		}
+		updates = append(updates, previewRowUpdatePayload{
+			RowNumber:     r,
+			PreviewValid:  rowValid,
+			PreviewErrors: errs,
+		})
+		if len(updates) >= recordImportInsertBatchSize {
+			if err := updateRecordImportRowPreviewBatch(ctx, tx, actor.TenantID(), projectID, importID, updates); err != nil {
+				return importexportbiz.RecordImportPreviewResult{}, err
+			}
+			updates = updates[:0]
+		}
+	}
+	if err := updateRecordImportRowPreviewBatch(ctx, tx, actor.TenantID(), projectID, importID, updates); err != nil {
+		return importexportbiz.RecordImportPreviewResult{}, err
+	}
+
+	validRows := updatableRows + unchangedRows
+	var previewHash string
+	if len(columnErrors) == 0 && validRows > 0 {
+		var err error
+		previewHash, err = computeRecordImportPreviewHash(
+			actor.TenantID(), projectID, importID, actor, row.session.Mode, row.session.TypeID,
+			revision, row.session.MappingRevision, columns, len(rowNumbers), 0, updatableRows, unchangedRows, errorRows,
+		)
+		if err != nil {
+			return importexportbiz.RecordImportPreviewResult{}, err
+		}
+	}
+
+	columnsJSON, err := json.Marshal(columns)
+	if err != nil {
+		return importexportbiz.RecordImportPreviewResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE record_import_sessions
+	SET columns = $4::jsonb,
+		valid_rows = $5,
+		error_rows = $6,
+		preview_hash = NULLIF($7, ''),
+		preview_config_revision = $8,
+		preview_mapping_revision = $9,
+		previewed_at = clock_timestamp(),
+		updated_at = GREATEST(updated_at, clock_timestamp())
+	WHERE tenant_id = $1 AND project_id = $2 AND id = $3::uuid`,
+		actor.TenantID(), projectID, importID, string(columnsJSON), validRows, errorRows,
+		previewHash, revision, row.session.MappingRevision); err != nil {
+		return importexportbiz.RecordImportPreviewResult{}, err
+	}
+
+	visibleColumns := projectRecordImportColumns(source, schema, row.session.HeaderMode, columns, nil)
+	columnErrors = recordImportMappingErrors(row.session.Mode, visibleColumns)
+	return importexportbiz.RecordImportPreviewResult{
+		ImportID:        importID,
+		ConfigRevision:  revision,
+		MappingRevision: row.session.MappingRevision,
+		TotalRows:       len(rowNumbers),
+		CreatableRows:   0,
+		UpdatableRows:   updatableRows,
+		UnchangedRows:   unchangedRows,
+		ErrorRows:       errorRows,
+		Columns:         visibleColumns,
+		ColumnErrors:    columnErrors,
+		RowErrors:       allRowErrors,
+		PreviewHash:     previewHash,
+	}, nil
 }

@@ -111,7 +111,7 @@ var subscriptionEventTypes = map[string]struct {
 }{
 	"project.config_published":             {"项目配置已发布，请重新读取当前配置。", []string{"revision"}},
 	"work_item.created":                    {"工作项创建完成。", []string{"typeId", "ownerId", "workflowId", "businessLineId", "displayCode", "origin", "importId"}},
-	RecordImportCompletedEvent:             {"工作项批量导入任务执行结束。", []string{"importId", "typeId", "status", "totalRows", "createdRows", "failedRows", "skippedRows"}},
+	RecordImportCompletedEvent:             {"工作项批量导入任务执行结束。", []string{"importId", "mode", "typeId", "status", "totalRows", "createdRows", "updatedRows", "unchangedRows", "failedRows", "skippedRows"}},
 	RecordBusinessLineChangedEvent:         {"工作项的业务线归属已分配、变更或清除。", []string{"previousBusinessLineId", "businessLineId"}},
 	RecordAssigneesChangedEvent:            {"工作项的负责人名单已调整。", []string{}},
 	RecordFollowedEvent:                    {"有成员关注了这个工作项。", []string{}},
@@ -119,7 +119,7 @@ var subscriptionEventTypes = map[string]struct {
 	RecordCommentMentionedEvent:            {"工作项的评论有新增成员提及。", []string{}},
 	RecordRolesChangedEvent:                {"工作项中的流程角色人员已调整。", []string{"roleIds"}},
 	RecordRoleAppearanceChangedEvent:       {"工作项已启用或停用部分流程角色。", []string{"activatedRoleIds", "deactivatedRoleIds"}},
-	"work_item.updated":                    {"工作项的标题或自定义字段发生变更。", []string{"titleChanged", "fieldIds"}},
+	"work_item.updated":                    {"工作项的标题或自定义字段发生变更。", []string{"titleChanged", "fieldIds", "origin", "importId"}},
 	"work_item.status_changed":             {"工作项从一个状态流转到另一个状态。", []string{"previousStatus", "status"}},
 	"work_item.workflow_migrated":          {"工作项已采用另一个已发布的流程版本。", []string{"workflowId", "previousStatus", "status", "projectRevision"}},
 	RecordTypeChangedEvent:                 {"工作项已变更为同项目中的另一种类型。", []string{"previousTypeId", "typeId", "previousStatus", "status", "statusCategory", "previousWorkflowId", "workflowId", "fieldIds", "droppedFieldIds"}},
@@ -224,8 +224,11 @@ var subscriptionEventFieldSpecs = map[string]struct {
 	"baselineId":             {eventIdentifier, `"019b76da-a801-7a87-858d-5ed207400010"`},
 	"origin":                 {eventIdentifier, `"import"`},
 	"importId":               {eventWorkItemID, `"019b76b1-5d7d-703e-8113-4eba4b56b34e"`},
+	"mode":                   {eventIdentifier, `"create"`},
 	"totalRows":              {eventNonNegativeInteger, `100`},
 	"createdRows":            {eventNonNegativeInteger, `98`},
+	"updatedRows":            {eventNonNegativeInteger, `10`},
+	"unchangedRows":          {eventNonNegativeInteger, `5`},
 	"failedRows":             {eventNonNegativeInteger, `2`},
 	"skippedRows":            {eventNonNegativeInteger, `0`},
 }
@@ -244,13 +247,15 @@ func EventCatalog() []EventType {
 		dataSchema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
 		if configRevisionField := projectConfigEventRevisionField(eventType); configRevisionField != "" {
 			dataSchema["required"] = []string{configRevisionField}
+		} else if eventType == RecordImportCompletedEvent {
+			// Keep mode, updatedRows and unchangedRows optional so adding them is non-breaking.
+			dataSchema["required"] = []string{"importId", "typeId", "status", "totalRows", "createdRows", "failedRows", "skippedRows"}
 		} else if isRecordLinkEvent(eventType) || IsCrossSpaceLinkEvent(eventType) ||
 			IsRecordRecycleEvent(eventType) || IsRecordReviewElementEvent(eventType) ||
 			eventType == RecordReviewIssueRaisedEvent ||
 			eventType == RecordBusinessLineChangedEvent || eventType == RecordRolesChangedEvent ||
 			eventType == RecordRoleAppearanceChangedEvent || eventType == RecordNodeAssigneesChangedEvent ||
-			eventType == RecordPlanBaselineCreatedEvent || eventType == RecordPlanBaselineDeletedEvent ||
-			eventType == RecordImportCompletedEvent {
+			eventType == RecordPlanBaselineCreatedEvent || eventType == RecordPlanBaselineDeletedEvent {
 			dataSchema["required"] = slices.Clone(fields)
 		}
 		if eventType == RecordRolesChangedEvent {
@@ -444,9 +449,19 @@ func ProjectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 		}
 	}
 	if event.Type == RecordImportCompletedEvent {
-		var importID, status string
+		var importID, status, mode string
+		required := []string{"importId", "typeId", "status", "totalRows", "createdRows", "failedRows", "skippedRows"}
+		for _, field := range required {
+			if _, ok := public[field]; !ok {
+				return SubscriptionEvent{}, errors.New("invalid record import event data")
+			}
+		}
+		if rawMode, ok := public["mode"]; ok {
+			if json.Unmarshal(rawMode, &mode) != nil || (mode != "create" && mode != "update") {
+				return SubscriptionEvent{}, errors.New("invalid record import event data")
+			}
+		}
 		if event.Resource.Revision != 0 || !platformid.IsValidUUIDv7(event.Resource.ID) ||
-			len(public) != len(definition.fields) ||
 			json.Unmarshal(public["importId"], &importID) != nil || importID != event.Resource.ID ||
 			json.Unmarshal(public["status"], &status) != nil ||
 			(status != "succeeded" && status != "partially_succeeded" &&

@@ -4,7 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"maps"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
@@ -14,7 +18,9 @@ import (
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	importexporttx "github.com/AsterLabsHQ/aster-server/internal/data/tx/importexport"
+	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
 // ImportExportProjectCollaborators connects import previews to the exact
@@ -99,6 +105,9 @@ func (s *Service) bindImportExportProjectAccess(access recordAccess) importexpor
 		CheckCreatable: func(ctx context.Context, typeID string) error {
 			return access.loadCreatableRecordType(ctx, typeID, access.writing)
 		},
+		CheckTypeAccessible: func(ctx context.Context, typeID string) error {
+			return access.loadUpdatableRecordType(ctx, typeID, access.writing)
+		},
 		Definition: func(ctx context.Context, revision int64, typeID string) (importexportmodel.Definition, error) {
 			definition, err := loadDefinition(ctx, revision)
 			if err != nil {
@@ -134,6 +143,9 @@ func (s *Service) bindImportExportProjectAccess(access recordAccess) importexpor
 			}
 			record, err := findRecord(ctx, tx, actor.TenantID(), projectID, recordID)
 			return projectImportExportRecord(record), err
+		},
+		ResolveRecordByCode: func(ctx context.Context, code string) (string, error) {
+			return resolveImportExportRecordByCode(ctx, access, code)
 		},
 		CrossSpaceEndpoint: func(ctx context.Context, recordID string) (importexportmodel.CrossSpaceEndpoint, error) {
 			return loadImportExportEndpoint(ctx, access, recordID)
@@ -172,6 +184,9 @@ func (s *Service) bindImportExportProjectAccess(access recordAccess) importexpor
 			rowAccess.projectDefinitions = access.projectDefinitions
 			creation, err := s.prepareRecordCreation(ctx, tx, rowAccess, actor, projectID, revision, normalized, recordCreationOptions{}, false)
 			return importexportmodel.Record{ID: creation.Record.ID, TypeID: creation.Record.TypeID, Values: creation.Record.Values}, err
+		},
+		PrepareUpdate: func(ctx context.Context, revision int64, input importexportmodel.UpdateRecordInput) (importexportmodel.UpdateRecordResult, error) {
+			return s.applyImportExportRecordUpdate(ctx, access, revision, "", input, true)
 		},
 		CheckProspectiveAudience: func(ctx context.Context, record importexportmodel.Record) error {
 			return checkProspectiveImportRecordAudience(ctx, access, record)
@@ -319,6 +334,9 @@ func projectImportExportType(definition configmodel.ProjectDefinition, kind conf
 					return err
 				}
 				return workitemmodel.ValidateFieldValueOptionAvailability(field, nil, value)
+			},
+			ValidateUpdateValue: func(value json.RawMessage) error {
+				return validateSnapshotFieldValue(field, value)
 			},
 		}
 	}
@@ -494,7 +512,151 @@ func (s *Service) ImportExportWriteAccessTx(ctx context.Context, tx *sql.Tx, act
 			}, datePlan, dateProjectsLocked)
 			return record.ID, err
 		},
+		UpdateRecord: func(ctx context.Context, revision int64, importID string, input importexportmodel.UpdateRecordInput) (importexportmodel.UpdateRecordResult, error) {
+			return s.applyImportExportRecordUpdate(ctx, access, revision, importID, input, false)
+		},
 	}, nil
+}
+
+func resolveImportExportRecordByCode(ctx context.Context, access recordAccess, code string) (string, error) {
+	prefix, digits, ok := strings.Cut(code, "-")
+	if !ok || prefix == "" || digits == "" {
+		return "", invisibleRecord()
+	}
+	number, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil || number <= 0 {
+		return "", invisibleRecord()
+	}
+	var id string
+	err = access.tx.QueryRowContext(ctx, `SELECT r.id::text
+		FROM records r
+		JOIN project_record_number_series series
+			ON (series.tenant_id, series.project_id, series.id) = (r.tenant_id, r.project_id, r.number_series_id)
+		WHERE r.tenant_id = $1 AND r.project_id = $2
+			AND series.prefix = $3 AND r.record_number = $4
+			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.Active),
+		access.actor.TenantID(), access.projectID, prefix, number, access.memberID(), access.admin).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", invisibleRecord()
+	}
+	return id, err
+}
+
+func (s *Service) applyImportExportRecordUpdate(ctx context.Context, access recordAccess, revision int64, importID string,
+	input importexportmodel.UpdateRecordInput, dryRun bool,
+) (importexportmodel.UpdateRecordResult, error) {
+	recordID := input.RecordID
+	if recordID == "" && input.DisplayCode != "" {
+		resolved, err := resolveImportExportRecordByCode(ctx, access, input.DisplayCode)
+		if err != nil {
+			return importexportmodel.UpdateRecordResult{}, err
+		}
+		recordID = resolved
+	}
+	if recordID == "" {
+		return importexportmodel.UpdateRecordResult{}, invisibleRecord()
+	}
+	// Use a fresh access per row so cached group checks never cross rows during preview.
+	rowAccess := recordAccessFromContext(access.tx, importWorkItemScope(access))
+	rowAccess.projectDefinitions = access.projectDefinitions
+	if err := rowAccess.requireRecordVisibility(ctx, recordID, true); err != nil {
+		return importexportmodel.UpdateRecordResult{}, err
+	}
+	before, err := findFullRecord(ctx, rowAccess.tx, rowAccess.actor.TenantID(), rowAccess.projectID, recordID)
+	if err != nil {
+		return importexportmodel.UpdateRecordResult{}, err
+	}
+	if before.TypeID != input.TypeID {
+		return importexportmodel.UpdateRecordResult{}, invalid("record_type_mismatch", "工作项类型与当前导入会话不一致")
+	}
+
+	var values map[string]json.RawMessage
+	if len(input.Values) > 0 {
+		values = input.Values
+	}
+	var schedule *Schedule
+	if input.Schedule != nil {
+		copied := Schedule(*input.Schedule)
+		// The import schedule column carries dates only, so preserve any stored estimate.
+		if before.Schedule != nil && before.Schedule.EstimateMinutes != nil {
+			est := *before.Schedule.EstimateMinutes
+			copied.EstimateMinutes = &est
+		}
+		schedule = &copied
+	}
+
+	// A row with no editable values still checks update permission and mutability.
+	if input.Title == nil && values == nil && input.AssigneeIDs == nil && schedule == nil {
+		action, err := rowAccess.loadRecordActionAccess(ctx, before.ID)
+		if err != nil {
+			return importexportmodel.UpdateRecordResult{}, err
+		}
+		if err := action.require(ctx, rowAccess, before, action.policy.Update, !dryRun); err != nil {
+			return importexportmodel.UpdateRecordResult{}, err
+		}
+		if err := requireRecordMutable(before); err != nil {
+			return importexportmodel.UpdateRecordResult{}, err
+		}
+		return importexportmodel.UpdateRecordResult{RecordID: before.ID, Changed: false}, nil
+	}
+
+	txInput := workitemtx.UpdateRecordTxInput{
+		Revision:    before.Revision,
+		Title:       input.Title,
+		Values:      values,
+		AssigneeIDs: input.AssigneeIDs,
+		Schedule:    schedule,
+		ImportID:    importID,
+	}
+	update, err := normalizeRecordUpdate(rowAccess.actor, txInput)
+	if err != nil {
+		return importexportmodel.UpdateRecordResult{}, err
+	}
+	after, err := s.updateRecordInTransaction(ctx, rowAccess, revision, before.ID, update, dryRun)
+	if err != nil {
+		if domain, ok := errs.As(err); ok && domain.Code == "field_write_forbidden" && len(values) > 0 {
+			if forbiddenIDs := forbiddenImportFieldIDs(ctx, rowAccess, before, values); len(forbiddenIDs) > 0 {
+				err = domain.WithDetails(map[string]any{"fieldIds": forbiddenIDs})
+			}
+		}
+		return importexportmodel.UpdateRecordResult{}, err
+	}
+	if !dryRun {
+		return importexportmodel.UpdateRecordResult{RecordID: before.ID, Changed: after.Revision != before.Revision}, nil
+	}
+	changed := after.Title != before.Title ||
+		!slices.Equal(before.AssigneeIDs, after.AssigneeIDs) ||
+		!schedulesEqual(before.Schedule, after.Schedule) ||
+		slices.ContainsFunc(slices.Sorted(maps.Keys(values)), func(id string) bool {
+			return !jsonValuesEqual(before.Values[id], after.Values[id])
+		})
+	return importexportmodel.UpdateRecordResult{RecordID: before.ID, Changed: changed}, nil
+}
+
+func forbiddenImportFieldIDs(ctx context.Context, access recordAccess, record workitembiz.Record, values map[string]json.RawMessage) []string {
+	if access.admin || len(values) == 0 {
+		return nil
+	}
+	policies, err := access.fieldPoliciesFor(ctx, record.TypeID, mapKeys(values))
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, id := range slices.Sorted(maps.Keys(values)) {
+		policy, ok := policies[id]
+		if !ok {
+			continue
+		}
+		canRead, err := access.allowsRecordField(ctx, record, policy.read, false)
+		if err != nil || !canRead {
+			continue
+		}
+		canWrite, err := access.allowsRecordField(ctx, record, policy.write, false)
+		if err != nil || !canWrite {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // LockImportExportCreationProjectsTx locks both writable targets and readable

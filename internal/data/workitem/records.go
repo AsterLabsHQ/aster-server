@@ -819,7 +819,7 @@ func crossSpaceStatusWriteMatches(write *workitemtx.CrossSpaceStatusWriteInput, 
 		!dryRun && !input.batch && !input.scheduleProvided && !input.deferRecordAudienceCheck &&
 		input.Title == nil && input.Values == nil && input.TransitionValues == nil && input.BusinessLineID == nil &&
 		input.Schedule == nil && input.AssigneeIDs == nil && input.RoleAssignments == nil && input.RoleAppearanceOverrides == nil &&
-		input.roleAssignmentPatchID == "" && len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
+		input.roleAssignmentPatchID == "" && input.ImportID == "" && len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
 }
 
 func crossSpaceStatusAuditFor(write *workitemtx.CrossSpaceStatusWriteInput, toStatusCategory string, archivedAt *time.Time, archiveOnEnter bool, cause automationmodel.Cause) *workitemtx.CrossSpaceStatusAudit {
@@ -1217,8 +1217,13 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	}
 	ctx = automationtx.WithCause(ctx, tx, actor.TenantID(), eventCause)
 	if scheduleChanged {
+		scheduleData := map[string]any{"previousSchedule": before.Schedule, "schedule": result.Schedule}
+		if input.ImportID != "" {
+			scheduleData["origin"] = "import"
+			scheduleData["importId"] = input.ImportID
+		}
 		if err := s.appendProjectEvent(ctx, tx, actor, projectID, "work_item.schedule_changed", recordResource(result),
-			map[string]any{"previousSchedule": before.Schedule, "schedule": result.Schedule}); err != nil {
+			scheduleData); err != nil {
 			return workitembiz.Record{}, err
 		}
 	}
@@ -1235,14 +1240,24 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 	}
 	if fieldsChanged {
+		updatedData := map[string]any{"titleChanged": titleChanged, "fieldIds": changedIDs}
+		if input.ImportID != "" {
+			updatedData["origin"] = "import"
+			updatedData["importId"] = input.ImportID
+		}
 		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.updated", recordResource(result),
-			map[string]any{"titleChanged": titleChanged, "fieldIds": changedIDs}, recordContentChanges(before, result, changedIDs), nil); err != nil {
+			updatedData, recordContentChanges(before, result, changedIDs), nil); err != nil {
 			return workitembiz.Record{}, err
 		}
 	}
 	if assigneesChanged {
+		assigneesData := map[string]any{"previousAssigneeIds": before.AssigneeIDs, "assigneeIds": result.AssigneeIDs}
+		if input.ImportID != "" {
+			assigneesData["origin"] = "import"
+			assigneesData["importId"] = input.ImportID
+		}
 		if err := s.appendProjectEvent(ctx, tx, actor, projectID, recordAssigneesChangedEvent, recordResource(result),
-			map[string]any{"previousAssigneeIds": before.AssigneeIDs, "assigneeIds": result.AssigneeIDs}); err != nil {
+			assigneesData); err != nil {
 			return workitembiz.Record{}, err
 		}
 	}

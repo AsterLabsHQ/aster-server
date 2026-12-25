@@ -15,6 +15,7 @@ type recordImportTarget struct {
 	FieldKind               string
 	Required                bool
 	Writable                bool
+	AutoIgnore              bool
 	Hidden                  bool
 	ReadOnlyReason          string
 	ForbiddenReason         string
@@ -28,6 +29,7 @@ type recordImportTarget struct {
 }
 
 type recordImportSchemaContext struct {
+	mode               string
 	typeID             string
 	kind               ProjectWorkItemType
 	cellRules          CellRules
@@ -36,6 +38,10 @@ type recordImportSchemaContext struct {
 	byName             map[string][]recordImportTarget
 	hierarchyRelations []Relation
 	date1904           bool
+}
+
+func (schema recordImportSchemaContext) isUpdate() bool {
+	return schema.mode == importexportbiz.RecordImportModeUpdate
 }
 
 func (schema recordImportSchemaContext) writableTargets() []recordImportTarget {
@@ -85,7 +91,18 @@ func normalizeRecordImportFormat(format string, defaultFormat string) (string, e
 	return format, nil
 }
 
-func (s *Service) loadRecordImportSchemaContext(ctx context.Context, actor importexportbiz.Actor, access recordAccess, revision int64, typeID string) (recordImportSchemaContext, error) {
+func normalizeRecordImportMode(raw string) (string, error) {
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	if mode == "" {
+		return importexportbiz.RecordImportModeCreate, nil
+	}
+	if mode != importexportbiz.RecordImportModeCreate && mode != importexportbiz.RecordImportModeUpdate {
+		return "", invalid("invalid_import_mode", "导入模式仅支持 create 或 update")
+	}
+	return mode, nil
+}
+
+func (s *Service) loadRecordImportSchemaContext(ctx context.Context, actor importexportbiz.Actor, access recordAccess, revision int64, mode, typeID string) (recordImportSchemaContext, error) {
 	definition, err := access.Definition(ctx, revision, typeID)
 	if err != nil {
 		return recordImportSchemaContext{}, err
@@ -94,32 +111,50 @@ func (s *Service) loadRecordImportSchemaContext(ctx context.Context, actor impor
 	if err != nil {
 		return recordImportSchemaContext{}, err
 	}
-	return s.buildRecordImportSchemaContext(ctx, actor, access, definition, kind)
+	return s.buildRecordImportSchemaContext(ctx, actor, access, definition, kind, mode)
 }
 
-func (s *Service) buildRecordImportSchemaContext(ctx context.Context, actor importexportbiz.Actor, access recordAccess, definition ProjectDefinition, kind ProjectWorkItemType) (recordImportSchemaContext, error) {
+func (s *Service) buildRecordImportSchemaContext(ctx context.Context, actor importexportbiz.Actor, access recordAccess, definition ProjectDefinition, kind ProjectWorkItemType, mode string) (recordImportSchemaContext, error) {
+	if mode == "" {
+		mode = importexportbiz.RecordImportModeCreate
+	}
 	typeID := kind.ID
 	schema := recordImportSchemaContext{
+		mode:      mode,
 		typeID:    typeID,
 		kind:      kind,
 		cellRules: s.collaborators.CellRules,
 		byID:      make(map[string]recordImportTarget),
 		byName:    make(map[string][]recordImportTarget),
 	}
+	isUpdate := schema.isUpdate()
 	for _, rel := range definition.Relations {
 		if rel.Hierarchy && rel.TargetTypeID == typeID {
 			schema.hierarchyRelations = append(schema.hierarchyRelations, rel)
 		}
 	}
+	if isUpdate {
+		for _, id := range []string{importexportbiz.ImportColID, importexportbiz.ImportColCode} {
+			schema.addTarget(recordImportTarget{
+				ID:        id,
+				Name:      recordExportColumnTitles[id],
+				Category:  "identifier",
+				FieldKind: "identifier",
+				Writable:  true,
+			})
+		}
+	}
 	schema.addTarget(recordImportTarget{
 		ID: importexportbiz.ImportColTitle, Name: recordExportColumnTitles[importexportbiz.ImportColTitle], Category: "builtin",
-		FieldKind: "text", Required: true, Writable: true,
+		FieldKind: "text", Required: !isUpdate, Writable: true,
 	})
 	parentTarget := recordImportTarget{
 		ID: importexportbiz.ImportColParent, Name: recordExportColumnTitles[importexportbiz.ImportColParent], Category: "builtin",
-		FieldKind: "parent", Writable: kind.IsTask || len(schema.hierarchyRelations) > 0,
+		FieldKind: "parent", Writable: !isUpdate && (kind.IsTask || len(schema.hierarchyRelations) > 0),
 	}
-	if !parentTarget.Writable {
+	if isUpdate {
+		parentTarget.ReadOnlyReason = "更新导入不支持修改父工作项"
+	} else if !parentTarget.Writable {
 		parentTarget.ReadOnlyReason = "当前工作项类型未配置父子层级关系，无法导入父工作项列"
 	}
 	schema.addTarget(parentTarget)
@@ -129,7 +164,11 @@ func (s *Service) buildRecordImportSchemaContext(ctx context.Context, actor impo
 		FieldKind: "multi_member", Writable: !actor.IsApplication(),
 	}
 	if !assigneesTarget.Writable {
-		assigneesTarget.ForbiddenReason = "应用身份在创建工作项时无权指派执行成员"
+		if isUpdate {
+			assigneesTarget.ForbiddenReason = "应用身份在更新工作项时无权修改执行成员"
+		} else {
+			assigneesTarget.ForbiddenReason = "应用身份在创建工作项时无权指派执行成员"
+		}
 	}
 	schema.addTarget(assigneesTarget)
 
@@ -172,7 +211,7 @@ func (s *Service) buildRecordImportSchemaContext(ctx context.Context, actor impo
 			Name:      field.Name,
 			Category:  "field",
 			FieldKind: field.Kind,
-			Required:  field.Required || formRequired[field.ID],
+			Required:  !isUpdate && (field.Required || formRequired[field.ID]),
 			Options:   slices.Clone(field.Options),
 			Field:     &fieldCopy,
 		}
@@ -185,6 +224,10 @@ func (s *Service) buildRecordImportSchemaContext(ctx context.Context, actor impo
 			canWrite, err := access.AllowsField(ctx, typeID, field, true)
 			if err != nil {
 				return recordImportSchemaContext{}, err
+			}
+			// A member may hold a field's write role on specific items; ordinary update enforces it per row.
+			if !canWrite && isUpdate && !actor.IsApplication() && len(field.WriteRoleIDs) > 0 {
+				canWrite = true
 			}
 			if !canWrite {
 				target.ForbiddenReason = "当前身份没有字段「" + field.Name + "」的写权限"
@@ -216,10 +259,13 @@ func (s *Service) buildRecordImportSchemaContext(ctx context.Context, actor impo
 				Name:              rel.Name,
 				Category:          "relation",
 				FieldKind:         "relation",
-				Writable:          canReadFilter && peerReadable,
+				Writable:          !isUpdate && canReadFilter && peerReadable,
 				Hidden:            !canReadFilter || !peerReadable,
 				Relation:          &relCopy,
 				RelationDirection: "forward",
+			}
+			if isUpdate {
+				target.ReadOnlyReason = "更新导入不支持修改关联关系"
 			}
 			schema.addTarget(target)
 		}
@@ -234,10 +280,13 @@ func (s *Service) buildRecordImportSchemaContext(ctx context.Context, actor impo
 				Name:              rel.ReverseName,
 				Category:          "relation",
 				FieldKind:         "relation",
-				Writable:          canReadFilter && peerReadable,
+				Writable:          !isUpdate && canReadFilter && peerReadable,
 				Hidden:            !canReadFilter || !peerReadable,
 				Relation:          &relCopy,
 				RelationDirection: "reverse",
+			}
+			if isUpdate {
+				target.ReadOnlyReason = "更新导入不支持修改关联关系"
 			}
 			schema.addTarget(target)
 		}
@@ -261,12 +310,14 @@ func (s *Service) buildRecordImportSchemaContext(ctx context.Context, actor impo
 				Name:                    csField.Name,
 				Category:                "cross_space_field",
 				FieldKind:               "cross_space_relation",
-				Required:                csField.RequiredOnCreate,
+				Required:                !isUpdate && csField.RequiredOnCreate,
 				CrossSpaceField:         &csCopy,
 				CrossSpaceRelationID:    relID,
 				CrossSpacePeerProjectID: peerProjectID,
 			}
-			if relID != "" && peerProjectID != "" {
+			if isUpdate {
+				target.ReadOnlyReason = "更新导入不支持修改跨空间关联字段"
+			} else if relID != "" && peerProjectID != "" {
 				target.Writable = true
 			} else {
 				target.ReadOnlyReason = "跨空间关联字段尚未绑定有效关系，无法导入"
@@ -275,7 +326,21 @@ func (s *Service) buildRecordImportSchemaContext(ctx context.Context, actor impo
 		}
 	}
 
-	for _, id := range []string{importexportbiz.ImportColID, importexportbiz.ImportColType, importexportbiz.ImportColStatus} {
+	if !isUpdate {
+		// Create mode ignores exported identifier columns on upload so importable exports still create cleanly.
+		for _, id := range []string{importexportbiz.ImportColID, importexportbiz.ImportColCode} {
+			schema.addTarget(recordImportTarget{
+				ID:             id,
+				Name:           recordExportColumnTitles[id],
+				Category:       "readonly_builtin",
+				FieldKind:      "readonly",
+				Writable:       false,
+				AutoIgnore:     true,
+				ReadOnlyReason: "系统只读列不能导入",
+			})
+		}
+	}
+	for _, id := range []string{importexportbiz.ImportColType, importexportbiz.ImportColStatus} {
 		schema.addTarget(recordImportTarget{
 			ID:             id,
 			Name:           recordExportColumnTitles[id],
@@ -297,14 +362,14 @@ func (s *Service) buildRecordImportSchemaContext(ctx context.Context, actor impo
 }
 
 var recordExportColumnTitles = map[string]string{
-	"__id": "工作项 ID", "__title": "名称", "__type": "工作项类型 ID", "__status": "状态 ID",
+	"__id": "工作项 ID", "__code": "展示编号", "__title": "名称", "__type": "工作项类型 ID", "__status": "状态 ID",
 	"__parent": "父工作项", "__assignees": "执行成员 ID", "__schedule": "排期",
 }
 
 func isBuiltinImportHeaderID(raw string) bool {
 	if raw == importexportbiz.ImportColTitle || raw == importexportbiz.ImportColParent || raw == importexportbiz.ImportColAssignees ||
 		raw == importexportbiz.ImportColSchedule || raw == importexportbiz.ImportColError ||
-		raw == importexportbiz.ImportColID || raw == importexportbiz.ImportColType || raw == importexportbiz.ImportColStatus {
+		raw == importexportbiz.ImportColID || raw == importexportbiz.ImportColCode || raw == importexportbiz.ImportColType || raw == importexportbiz.ImportColStatus {
 		return true
 	}
 	return strings.HasPrefix(raw, importexportbiz.ImportRelationPrefix) ||
@@ -312,12 +377,14 @@ func isBuiltinImportHeaderID(raw string) bool {
 		strings.HasPrefix(raw, importexportbiz.ImportCrossSpacePrefix)
 }
 
-func evaluateImportTargetColumn(col *importexportbiz.RecordImportColumn, target recordImportTarget) {
+func evaluateImportTargetColumn(col *importexportbiz.RecordImportColumn, target recordImportTarget, autoMatch bool) {
 	col.Target = target.ID
 	col.TargetName = target.Name
 	col.TargetKind = target.FieldKind
-	if target.Category == "annotation" {
+	if target.Category == "annotation" || (autoMatch && target.AutoIgnore) {
 		col.Target = ""
+		col.TargetName = ""
+		col.TargetKind = ""
 		col.Ignored = true
 		col.Status = "ignored"
 		col.ErrorCode = ""
@@ -389,7 +456,7 @@ func matchRecordImportHeaders(schema recordImportSchemaContext, row1, row2 []str
 				col.ErrorCode = "unknown_column"
 				col.ErrorMessage = "找不到字段 ID「" + trimmed + "」"
 			} else {
-				evaluateImportTargetColumn(&col, target)
+				evaluateImportTargetColumn(&col, target, true)
 			}
 		} else {
 			matches := schema.byName[trimmed]
@@ -399,7 +466,7 @@ func matchRecordImportHeaders(schema recordImportSchemaContext, row1, row2 []str
 				col.ErrorCode = "unknown_column"
 				col.ErrorMessage = "找不到字段名称「" + trimmed + "」"
 			case 1:
-				evaluateImportTargetColumn(&col, matches[0])
+				evaluateImportTargetColumn(&col, matches[0], true)
 			default:
 				col.Status = "error"
 				col.ErrorCode = "ambiguous_column_name"
@@ -410,6 +477,25 @@ func matchRecordImportHeaders(schema recordImportSchemaContext, row1, row2 []str
 	}
 
 	markDuplicateRecordImportTargets(columns)
+	if schema.isUpdate() {
+		// When an exported file carries both __id and __code, prefer __id and auto-ignore __code.
+		hasID := slices.ContainsFunc(columns, func(c importexportbiz.RecordImportColumn) bool {
+			return !c.Ignored && c.Status == "matched" && c.Target == importexportbiz.ImportColID
+		})
+		if hasID {
+			for i := range columns {
+				if !columns[i].Ignored && columns[i].Status == "matched" && columns[i].Target == importexportbiz.ImportColCode {
+					columns[i].Target = ""
+					columns[i].TargetName = ""
+					columns[i].TargetKind = ""
+					columns[i].Ignored = true
+					columns[i].Status = "ignored"
+					columns[i].ErrorCode = ""
+					columns[i].ErrorMessage = ""
+				}
+			}
+		}
+	}
 
 	headerRows := 1
 	if headerMode == "id" && len(row2) > 0 && isDisplayNameHeaderRow(schema, columns, row2) {
@@ -486,14 +572,63 @@ func evaluateRecordImportColumnMappings(schema recordImportSchemaContext, column
 			col.ErrorMessage = "找不到字段 ID「" + targetID + "」"
 			continue
 		}
-		evaluateImportTargetColumn(col, target)
+		evaluateImportTargetColumn(col, target, false)
 	}
 	markDuplicateRecordImportTargets(result)
+	if schema.isUpdate() {
+		hasID := slices.ContainsFunc(result, func(c importexportbiz.RecordImportColumn) bool {
+			return !c.Ignored && c.Status == "matched" && c.Target == importexportbiz.ImportColID
+		})
+		if hasID {
+			for i := range result {
+				if !result[i].Ignored && result[i].Status == "matched" && result[i].Target == importexportbiz.ImportColCode {
+					result[i].Status = "error"
+					result[i].WarningCode = ""
+					result[i].WarningMessage = ""
+					result[i].ErrorCode = "conflicting_identifier_mapping"
+					result[i].ErrorMessage = "已映射工作项 ID 列，不能同时映射展示编号列，请忽略展示编号列"
+				}
+			}
+		}
+	}
 	hasLabelRow := slices.ContainsFunc(result, func(c importexportbiz.RecordImportColumn) bool { return c.LabelHeader != "" })
 	for i := range result {
 		applyImportColumnLabelWarning(&result[i], schema, hasLabelRow)
 	}
 	return result
+}
+
+func findUpdateIdentifierColumn(columns []importexportbiz.RecordImportColumn) (importexportbiz.RecordImportColumn, bool) {
+	for _, col := range columns {
+		if !col.Ignored && col.Status == "matched" &&
+			(col.Target == importexportbiz.ImportColID || col.Target == importexportbiz.ImportColCode) {
+			return col, true
+		}
+	}
+	return importexportbiz.RecordImportColumn{}, false
+}
+
+func recordImportMappingErrors(mode string, columns []importexportbiz.RecordImportColumn) []importexportbiz.RecordImportColumn {
+	errs := recordImportColumnErrors(columns)
+	if mode != importexportbiz.RecordImportModeUpdate {
+		return errs
+	}
+	hasAnyIdentifier := slices.ContainsFunc(columns, func(col importexportbiz.RecordImportColumn) bool {
+		return !col.Ignored && (col.Target == importexportbiz.ImportColID || col.Target == importexportbiz.ImportColCode)
+	})
+	if !hasAnyIdentifier {
+		errs = append(errs, importexportbiz.RecordImportColumn{
+			Index:        0,
+			RawHeader:    "",
+			Target:       importexportbiz.ImportColID,
+			TargetName:   recordExportColumnTitles[importexportbiz.ImportColID],
+			TargetKind:   "identifier",
+			Status:       "error",
+			ErrorCode:    "missing_identifier_column",
+			ErrorMessage: "更新模式必须映射工作项 ID（__id）或展示编号（__code）列",
+		})
+	}
+	return errs
 }
 
 func normalizeImportHeaderLabel(raw string) string {

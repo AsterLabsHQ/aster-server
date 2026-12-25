@@ -55,6 +55,7 @@ const (
 	RecordImportSheet = "工作项导入"
 
 	ColID                  = "__id"
+	ColCode                = "__code"
 	ColTitle               = "__title"
 	ColType                = "__type"
 	ColStatus              = "__status"

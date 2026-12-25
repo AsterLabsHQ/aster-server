@@ -761,6 +761,37 @@ func (access recordAccess) loadCreatableRecordType(ctx context.Context, typeID s
 	return err
 }
 
+// loadUpdatableRecordType checks that a type exists and is accessible to the
+// caller without requiring creation permission or an enabled type.
+func (access recordAccess) loadUpdatableRecordType(ctx context.Context, typeID string, lockGroups bool) error {
+	var visibility string
+	var rawGroups []byte
+	err := access.tx.QueryRowContext(ctx, `SELECT visibility, to_jsonb(read_group_ids) FROM entity_types
+		WHERE tenant_id = $1 AND project_id = $2 AND id = $3`, access.actor.TenantID(), access.projectID, typeID).
+		Scan(&visibility, &rawGroups)
+	if errors.Is(err, sql.ErrNoRows) {
+		return invalid("unknown_type", "请选择当前项目的工作项类型")
+	}
+	if err != nil {
+		return err
+	}
+	if access.actor.IsApplication() && visibility == participantsRecordVisibility {
+		return forbidden("record_type_access_forbidden", "应用无法访问仅对参与人员可见的工作项类型")
+	}
+	var groups []string
+	if err := json.Unmarshal(rawGroups, &groups); err != nil {
+		return err
+	}
+	allowed, err := access.canReadTypeGroups(ctx, groups, lockGroups)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return forbidden("record_type_access_forbidden", "当前身份无法访问此工作项类型")
+	}
+	return nil
+}
+
 func (access recordAccess) loadCreatableRecordTypeWithWorkflow(ctx context.Context, typeID string, lockGroups bool) (bool, []byte, error) {
 	var isTask, disabled bool
 	var visibility string

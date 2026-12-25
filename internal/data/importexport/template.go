@@ -41,7 +41,7 @@ func (s *Service) RecordImportTemplate(ctx context.Context, actor importexportbi
 		if err := access.CheckCreatable(ctx, typeID); err != nil {
 			return recordImportSchemaContext{}, err
 		}
-		return s.loadRecordImportSchemaContext(ctx, actor, access, revision, typeID)
+		return s.loadRecordImportSchemaContext(ctx, actor, access, revision, importexportbiz.RecordImportModeCreate, typeID)
 	})
 	if err != nil {
 		return importexportbiz.RecordImportTemplateResult{}, err

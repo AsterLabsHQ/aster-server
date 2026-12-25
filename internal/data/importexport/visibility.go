@@ -36,7 +36,7 @@ func (s *Service) projectRecordImportSession(ctx context.Context, actor importex
 				return importexportbiz.RecordImportSession{}, visibility, err
 			}
 			if readable {
-				schema, err = s.buildRecordImportSchemaContext(ctx, actor, access, definition, kind)
+				schema, err = s.buildRecordImportSchemaContext(ctx, actor, access, definition, kind, session.Mode)
 				if err != nil {
 					return importexportbiz.RecordImportSession{}, visibility, err
 				}
@@ -130,12 +130,39 @@ func (visibility recordImportOutputVisibility) safeImportErrorDescription(column
 	if code == "import_canceled" {
 		return "导入任务已取消"
 	}
+	if code == "record_visibility_rule_forbidden" && column == "" {
+		return "此操作会使工作项超出当前身份的可见范围"
+	}
 	target, readable := visibility.targets[column]
 	if !readable || target.Category == "relation" || target.Category == "cross_space_field" || column == importexportbiz.ImportColParent {
 		return ""
 	}
 	var message string
 	switch code {
+	case "missing_record_identifier":
+		message = "缺少工作项标识"
+	case "invalid_record_identifier":
+		message = "工作项标识格式无效"
+	case "record_not_found":
+		message = "工作项不存在或无法访问"
+	case "record_type_mismatch":
+		message = "工作项类型与当前导入会话不一致"
+	case "duplicate_import_record":
+		message = "导入文件中存在多行指向同一工作项"
+	case "record_frozen":
+		message = "该工作项已冻结，请先解冻后再操作"
+	case "record_terminated":
+		message = "该工作项已终止，请先恢复后再操作"
+	case "record_action_forbidden":
+		message = "当前身份没有此工作项类型的操作权限"
+	case "field_write_forbidden":
+		message = "当前身份没有该字段的写权限"
+	case "relation_filter_conflict":
+		message = "字段修改会使已有的关联失效，请先调整关联"
+	case "detail_form_required_field":
+		message = "请保留或补齐详情表单的必填字段"
+	case "record_visibility_rule_forbidden":
+		message = "此操作会使工作项超出当前身份的可见范围"
 	case "required_field":
 		message = "必填字段「" + target.Name + "」不能为空"
 	case "invalid_title":
@@ -143,7 +170,7 @@ func (visibility recordImportOutputVisibility) safeImportErrorDescription(column
 			return ""
 		}
 		message = "标题应为 1 至 200 个字符"
-	case "invalid_field_value", "invalid_field_option", "duplicate_field_option", "invalid_member", "invalid_assignee":
+	case "invalid_field_value", "invalid_field_option", "disabled_field_option", "duplicate_field_option", "invalid_member", "invalid_assignee":
 		message = "填写的字段值无效"
 	case "invalid_schedule", "invalid_schedule_date", "invalid_schedule_range", "invalid_estimate_minutes":
 		message = "排期值无效"
