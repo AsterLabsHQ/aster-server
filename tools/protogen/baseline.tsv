@@ -13,6 +13,12 @@ GET	/open/v1/account/organizations	listAccountOrganizations	identity	true	false	
 PUT	/open/v1/account/password	changeAccountPassword	identity	true	false	64	[]	2c31bd0ca6c23530d30b1032e4f2087acb7c9a138e47867d146fe4adec2022ea
 POST	/open/v1/account/password-setup:inspect	inspectAccountPasswordSetup	identity	true	false	256	[]	3baada53a00c2b75548118e678226f4bf725e8a44d442a7f63634888cab2d8cd
 POST	/open/v1/account/password-setup:complete	completeAccountPasswordSetup	identity	true	false	256	[]	f0e050df628ac08dfc08294e202e8fab88a0a36cb9cb0460c1692b8e5f6df9cb
+POST	/open/v1/account/verification-codes	requestVerificationCode	identity	true	false	65	[]	298a9a243d8b78328c9aeb4fd01b86cedeb54d155ca06209790067e5b436fcc5
+POST	/open/v1/account/session:by-code	createAccountSessionByCode	identity	true	false	2048	[]	7d7d3b56224fb2be5c097809e6fd6d9b12beaf11ec6652dfa227d1ded3f898d4
+POST	/open/v1/account/password:reset	resetAccountPassword	identity	true	false	2048	[]	2e417a525ebdcb4d868dd53a0f7c49aa45858fc52d38aaa0fb67af89c46c1612
+GET	/open/v1/account/contacts	listAccountContacts	identity	true	false	64	[]	0fbfd64acc127d90d2833a8d3cbb7d2acaee00b4144fcb7737002b862c1984cc
+POST	/open/v1/account/contacts	addAccountContact	identity	true	false	64	[]	95ba4534de39594ae109770588445578aab6abc6cfce6ded0e3a8e6b19a826c6
+DELETE	/open/v1/account/contacts/{kind}/{value}	deleteAccountContact	identity	true	false	64	[]	8f7a806dac714f6bd0e451885d71ddb74032ca673fe7825490b2bcd14ec39015
 POST	/open/v1/account/enter:issue	issueOrganizationSignInTicket	identity	true	false	64	[]	3b3d26f9f123994ef6aafd5ae4217ca01df34dbb7adf4d4210b05dc01a590c2a
 GET	/open/v1/auth/enter	startOrganizationSignIn	identity	true	false	1	[]	4b0599884778e6cad9b35e72c1a6d5a17e602169ce014c6c9d64b6c88d321d47
 POST	/open/v1/auth/enter:complete	completeOrganizationSignIn	identity	true	false	32	[]	5f82c9fcf8f4e0e136db292875f7fb287b9d19ca8d43071762634c3f9bdd7270

@@ -155,16 +155,22 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/healthz` | public | anonymous | — |
 | POST | `/oauth/token` | credential-exchange | installation-secret | — |
 | GET | `/open/v1/account` | public | anonymous | — |
+| GET | `/open/v1/account/contacts` | account-session | account-session | — |
+| POST | `/open/v1/account/contacts` | account-session | account-session | — |
+| DELETE | `/open/v1/account/contacts/{kind}/{value}` | account-session | account-session | — |
 | GET | `/open/v1/account/enter` | public | anonymous | — |
 | POST | `/open/v1/account/enter:issue` | account-session | account-session | — |
 | GET | `/open/v1/account/organizations` | account-session | account-session | — |
 | PUT | `/open/v1/account/password` | account-session | account-session | — |
 | POST | `/open/v1/account/password-setup:complete` | credential-exchange | password-setup-token | — |
 | POST | `/open/v1/account/password-setup:inspect` | credential-exchange | password-setup-token | — |
+| POST | `/open/v1/account/password:reset` | credential-exchange | verification-code | — |
 | DELETE | `/open/v1/account/session` | account-session | account-session | — |
 | GET | `/open/v1/account/session` | account-session | account-session | — |
 | POST | `/open/v1/account/session` | credential-exchange | password | — |
+| POST | `/open/v1/account/session:by-code` | credential-exchange | verification-code | — |
 | POST | `/open/v1/account/session:renew` | account-session | account-session | — |
+| POST | `/open/v1/account/verification-codes` | credential-exchange | anonymous, account-session | — |
 | POST | `/open/v1/agent-runtime/v1/claim` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/heartbeat` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/mcp` | agent-run | agent-run | — |

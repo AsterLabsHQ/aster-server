@@ -156,7 +156,15 @@ func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue
 	}
 	notificationService := project.NewDeliveryChannels(txManager, channelConfig)
 	notificationChannelSender := notification.NewNotificationChannelSender()
-	v2, err := NewDeliveryQueues(service, client, v, notificationService, notificationChannelSender)
+	identityService, err := NewIdentityMailService(cfg, txManager)
+	if err != nil {
+		return nil, err
+	}
+	mailSender, err := NewIdentityMailSender(cfg)
+	if err != nil {
+		return nil, err
+	}
+	v2, err := NewDeliveryQueues(service, client, v, notificationService, notificationChannelSender, identityService, mailSender)
 	if err != nil {
 		return nil, err
 	}
