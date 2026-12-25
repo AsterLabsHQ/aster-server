@@ -626,7 +626,7 @@ func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess,
 		}
 	}
 	if startedNode != nil {
-		if err := s.appendRecordNodeActivated(ctx, tx, actor, projectID, result, *startedNode); err != nil {
+		if err := s.appendRecordNodeActivated(ctx, tx, actor, projectID, result, *startedNode, creation.importID != ""); err != nil {
 			return err
 		}
 	}
