@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"21cbd942897f7d7737ffabc44db825bfa5b556d1155577bcfdeefd0c8ffcaca8","aster_insights_runtime":"26e02a6084a1c8a3e7641f6b81270b4158e893970d7581364f268dd03f80d2e4","aster_planning_runtime":"a93561c1c79171c2a5c991e37a57a5ac3c00391fb65d1e0d02fd012b64a709c4","aster_project_runtime":"37fe947a534f7c8d36e950aa4b696c3fd6944be8e6432f67ad2aab32b6b3d133","aster_workitem_runtime":"2e807c382505c6ffad2d5a4e8f47c14acdc697db14f7d8ce14897a27ac6157bc"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"21cbd942897f7d7737ffabc44db825bfa5b556d1155577bcfdeefd0c8ffcaca8","aster_insights_runtime":"26e02a6084a1c8a3e7641f6b81270b4158e893970d7581364f268dd03f80d2e4","aster_planning_runtime":"eb24e3454f9edcc96e84afa6eb986e33893d8ee5c9d9eb1b9c2353ccad240260","aster_project_runtime":"e82a69973a7b66b4a181d35ede88c0f74fe92084960e1699b230566ee6d7a5ad","aster_workitem_runtime":"b6feccc0b2462422675f40e0d3c7436a1d33998a9671e7750b93bb0b904bc555"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -391,6 +391,7 @@ FROM (VALUES
     ('aster_planning_runtime', 'space_event_outbox', 'project', 's', '', NULL),
     ('aster_planning_runtime', 'space_members', 'project', 's', '', NULL),
     ('aster_planning_runtime', 'spaces', 'project', 's', '', NULL),
+    ('aster_planning_runtime', 'sprint_scope_entries', 'workitem', 'siud', 'C3', NULL),
     ('aster_planning_runtime', 'task_dependencies', 'planning', 'siud', '', NULL),
     ('aster_planning_runtime', 'task_template_applications', 'planning', 'siud', '', NULL),
     ('aster_planning_runtime', 'tasks', 'planning', 'siud', '', NULL),
@@ -587,6 +588,7 @@ FROM (VALUES
     ('aster_project_runtime', 'space_event_outbox', 'project', 'si', '', NULL),
     ('aster_project_runtime', 'space_members', 'project', 'siud', '', NULL),
     ('aster_project_runtime', 'spaces', 'project', 'siudl', '', NULL),
+    ('aster_project_runtime', 'sprint_scope_entries', 'workitem', 'siud', 'C2', NULL),
     ('aster_project_runtime', 'task_dependencies', 'planning', 's', '', NULL),
     ('aster_project_runtime', 'tasks', 'planning', 'si', 'C3', NULL),
     ('aster_project_runtime', 'tenant_admins', 'identity', 'sl', 'B2-L1', 'runtime_lock'),
@@ -767,6 +769,7 @@ FROM (VALUES
     ('aster_workitem_runtime', 'space_event_outbox', 'project', 's', '', NULL),
     ('aster_workitem_runtime', 'space_members', 'project', 's', '', NULL),
     ('aster_workitem_runtime', 'spaces', 'project', 'sl', 'B2-L3', 'runtime_lock'),
+    ('aster_workitem_runtime', 'sprint_scope_entries', 'workitem', 'siud', '', NULL),
     ('aster_workitem_runtime', 'task_dependencies', 'planning', 'si', 'C3', NULL),
     ('aster_workitem_runtime', 'task_template_applications', 'planning', 'si', 'C3', NULL),
     ('aster_workitem_runtime', 'tasks', 'planning', 'si', 'C3', NULL),
