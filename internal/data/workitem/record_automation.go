@@ -241,6 +241,14 @@ func automationWorkerSourceFromRecord(source workitembiz.Record) automationmodel
 		ID: source.ID, TypeID: source.TypeID, WorkflowID: source.WorkflowID, Status: source.Status,
 		Revision: source.Revision, RecoveredRevision: source.RecoveredRevision(), ArchivedAt: source.ArchivedAt, HasNodeFlow: source.HasNodeFlow,
 	}
+	if source.Termination != nil {
+		at := source.Termination.At
+		item.TerminatedAt = &at
+	}
+	if source.Freeze != nil {
+		at := source.Freeze.At
+		item.FrozenAt = &at
+	}
 	if source.Workflow != nil {
 		item.StatusCategory = statusCategory(source.Workflow, source.Status)
 	}

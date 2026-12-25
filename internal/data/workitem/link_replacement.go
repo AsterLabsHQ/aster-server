@@ -150,13 +150,18 @@ func (s *Service) removeExpectedLink(ctx context.Context, access recordAccess, p
 	// edge sufficient for an ordinary relation. Hierarchy keeps its own guard.
 	tenantID, projectID := access.actor.TenantID(), access.projectID
 	var sourceArchived, targetArchived, sourceDeleted, targetDeleted bool
+	var sourceTerminated, targetTerminated, sourceFrozen, targetFrozen bool
 	checkErr := access.tx.QueryRowContext(ctx, `SELECT source.archived_at IS NOT NULL, target.archived_at IS NOT NULL,
-			source.deleted_at IS NOT NULL, target.deleted_at IS NOT NULL
+			source.deleted_at IS NOT NULL, target.deleted_at IS NOT NULL,
+			source.terminated_at IS NOT NULL, target.terminated_at IS NOT NULL,
+			source.frozen_at IS NOT NULL, target.frozen_at IS NOT NULL
 			FROM record_links link
 			JOIN records source ON (source.tenant_id, source.project_id, source.id) = (link.tenant_id, link.project_id, link.source_id)
 			JOIN records target ON (target.tenant_id, target.project_id, target.id) = (link.tenant_id, link.project_id, link.target_id)
 			WHERE (link.tenant_id, link.project_id, link.relation_id, link.source_id, link.target_id) = ($1, $2, $3, $4, $5)`,
-		tenantID, projectID, previous.RelationID, previous.SourceID, previous.TargetID).Scan(&sourceArchived, &targetArchived, &sourceDeleted, &targetDeleted)
+		tenantID, projectID, previous.RelationID, previous.SourceID, previous.TargetID).
+		Scan(&sourceArchived, &targetArchived, &sourceDeleted, &targetDeleted,
+			&sourceTerminated, &targetTerminated, &sourceFrozen, &targetFrozen)
 	if errors.Is(checkErr, sql.ErrNoRows) {
 		return conflict("stale_link", "当前关联已变化，请刷新后重试")
 	}
@@ -165,6 +170,12 @@ func (s *Service) removeExpectedLink(ctx context.Context, access recordAccess, p
 	}
 	if (sourceArchived && !sourceDeleted) || (targetArchived && !targetDeleted) {
 		return conflict("record_link_archived", "关联包含已归档工作项，请先恢复再取消关联")
+	}
+	if (sourceTerminated && !sourceDeleted) || (targetTerminated && !targetDeleted) {
+		return conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
+	}
+	if (sourceFrozen && !sourceDeleted) || (targetFrozen && !targetDeleted) {
+		return conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
 	}
 	var (
 		deleted sql.Result

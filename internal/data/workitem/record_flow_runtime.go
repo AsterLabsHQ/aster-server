@@ -478,6 +478,36 @@ func invalidateRecordNodeMemberVotes(ctx context.Context, tx *sql.Tx, nodeStarts
 	return refs, saveRecordNodeState(ctx, tx, nodeStarts, tenantID, projectID, recordID, state)
 }
 
+func invalidateAllRecordNodeVotes(ctx context.Context, tx *sql.Tx, nodeStarts planningtx.NodeStartWriter, tenantID, projectID, recordID string) ([]recordNodeAttemptRef, error) {
+	state, err := loadActiveRecordNodeAttempts(ctx, tx, tenantID, projectID, recordID)
+	if err != nil || len(state.Attempts) == 0 {
+		return nil, err
+	}
+	now := nodeActionTime()
+	var refs []recordNodeAttemptRef
+	for i := range state.Attempts {
+		attempt := &state.Attempts[i]
+		if attempt.State != nodeActive || attempt.InvalidatedAt != nil {
+			continue
+		}
+		changed := false
+		for j := range attempt.Votes {
+			if attempt.Votes[j].RevokedAt == nil {
+				attempt.Votes[j].RevokedAt = &now
+				attempt.Conclusion = nil
+				changed = true
+			}
+		}
+		if changed {
+			refs = append(refs, recordNodeAttemptRef{NodeID: attempt.NodeID, Attempt: attempt.Attempt})
+		}
+	}
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	return refs, saveRecordNodeState(ctx, tx, nodeStarts, tenantID, projectID, recordID, state)
+}
+
 func (s *Service) appendRecordNodeActivated(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, record workitembiz.Record, attempt configmodel.RecordNodeAttempt) error {
 	if workitemtx.DeliverableNodeActivationInheritsCause(ctx, tx, actor.TenantID(), actor.MemberID(), actor.IsApplication(), projectID, record, attempt) {
 		cause := automationmodel.MergeCause(automationtx.CauseFrom(ctx, tx, actor.TenantID()), attempt.AutomationCause)
@@ -634,7 +664,8 @@ func initializeRecordNodeAssignees(ctx context.Context, tx *sql.Tx, tenantID, pr
 
 func editableRecordNodeAssignees(node configmodel.ProjectWorkflowNode, record workitembiz.Record, flow recordFlowSnapshot, phase string, managesRestricted bool) bool {
 	return effectiveNodeAssigneeMode(node) != nodeAssigneeModeRoleLinked &&
-		record.ArchivedAt == nil && record.Status != flow.NodeFlow.CompletedStatusID &&
+		record.ArchivedAt == nil && record.Termination == nil && record.Freeze == nil &&
+		record.Status != flow.NodeFlow.CompletedStatusID &&
 		node.Completion != automaticNodeCompletion &&
 		phase != nodeCompleted && phase != nodeSkipped && (!node.Restricted || managesRestricted)
 }
@@ -658,7 +689,7 @@ func planRecordNodeAssigneeRefills(ctx context.Context, access recordAccess, bef
 func planRecordNodeAssigneeRefillsWithState(ctx context.Context, access recordAccess, before, after workitembiz.Record,
 	beforeLineKey, afterLineKey string, candidateState *recordNodeState,
 ) (map[string][]string, error) {
-	if !after.HasNodeFlow || after.ArchivedAt != nil ||
+	if !after.HasNodeFlow || after.ArchivedAt != nil || after.Termination != nil || after.Freeze != nil ||
 		(beforeLineKey == afterLineKey && maps.EqualFunc(before.Values, after.Values, jsonValuesEqual) &&
 			maps.EqualFunc(before.RoleAssignments, after.RoleAssignments, slices.Equal[[]string])) {
 		return nil, nil

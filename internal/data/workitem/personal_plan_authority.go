@@ -91,6 +91,11 @@ func AuthorizeRecordNodePersonalPlanTx(ctx context.Context, tx *sql.Tx, actor pl
 		return planningmodel.PersonalPlanAuthority{}, err
 	}
 	record, flow, node := scope.record, scope.flow, scope.node
+	if write {
+		if err := requireRecordMutable(record); err != nil {
+			return planningmodel.PersonalPlanAuthority{}, err
+		}
+	}
 	isOwner := scope.eligible[access.memberID()]
 	revision, err := access.workItemRevision(ctx, recordID, authzsql.Active)
 	if err != nil {
@@ -105,6 +110,7 @@ func AuthorizeRecordNodePersonalPlanTx(ctx context.Context, tx *sql.Tx, actor pl
 		ProjectAdmin:     access.admin,
 		CanChangeMode: func(ctx context.Context, phase string) (bool, error) {
 			if access.actor.IsApplication() || (!access.admin && !access.projectEditor) || (!access.admin && !isOwner) ||
+				record.Termination != nil || record.Freeze != nil ||
 				!workitemmodel.RecordNodeAssigneePhaseEditable(node, record, *flow, phase, true) {
 				return false, nil
 			}

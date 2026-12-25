@@ -20,7 +20,14 @@ const (
 	statusSpanEventBatch  = 200
 )
 
-var statusSpanEventTypes = []string{"work_item.created", "work_item.status_changed", "work_item.workflow_migrated", "work_item.type_changed"}
+var statusSpanEventTypes = []string{
+	"work_item.created",
+	"work_item.status_changed",
+	"work_item.workflow_migrated",
+	"work_item.type_changed",
+	"work_item.terminated",
+	"work_item.resumed",
+}
 
 type statusSpanRow struct {
 	Seq             int        `json:"seq"`
@@ -53,6 +60,7 @@ type statusSpanRecordMeta struct {
 	createdAt             time.Time
 	statusEnteredAt       sql.NullTime
 	statusEnteredRevision sql.NullInt64
+	terminatedAt          sql.NullTime
 	configRevision        int64
 	flowKey               string
 	flowConfigRevision    int64
@@ -291,6 +299,13 @@ func statusSpansOfRecordTx(ctx context.Context, tx *sql.Tx, meta statusSpanRecor
 	if meta.statusEnteredRevision.Valid && meta.statusEnteredRevision.Int64 > 0 {
 		span.EnteredRevision = meta.statusEnteredRevision.Int64
 	}
+	if meta.terminatedAt.Valid {
+		exitedAt := meta.terminatedAt.Time.UTC()
+		if exitedAt.Before(span.EnteredAt) {
+			exitedAt = span.EnteredAt
+		}
+		span.ExitedAt = &exitedAt
+	}
 	return []statusSpanRow{span}, nil
 }
 
@@ -439,6 +454,71 @@ func buildStatusSpansTx(ctx context.Context, tx *sql.Tx, meta statusSpanRecordMe
 				EnteredRevision: rev,
 				Synthetic:       false,
 			})
+		case "work_item.terminated":
+			// Close the active span at termination so terminated items leave open flow counts.
+			if len(spans) == 0 {
+				statusID := firstPreviousStatus(i + 1)
+				if statusID == "" {
+					statusID = meta.status
+				}
+				initialTypeID := typeAt(1)
+				cat, err := resolveAt(1, initialTypeID, statusID, "", "", 0)
+				if err != nil {
+					return nil, err
+				}
+				if configIdentifier.MatchString(statusID) && validStatusSpanCategory(cat) {
+					initialAt := meta.createdAt.UTC()
+					if ev.occurredAt.UTC().Before(initialAt) {
+						initialAt = ev.occurredAt.UTC()
+					}
+					spans = append(spans, statusSpanRow{
+						TypeID:          initialTypeID,
+						StatusID:        statusID,
+						StatusCategory:  cat,
+						EnteredAt:       initialAt,
+						EnteredRevision: 1,
+						Synthetic:       true,
+					})
+				}
+			}
+			if last := len(spans) - 1; last >= 0 && spans[last].ExitedAt == nil {
+				exitedAt := ev.occurredAt.UTC()
+				if exitedAt.Before(spans[last].EnteredAt) {
+					exitedAt = spans[last].EnteredAt
+				}
+				spans[last].ExitedAt = &exitedAt
+			}
+		case "work_item.resumed":
+			// Start a fresh span in the same status when a terminated item resumes.
+			if len(spans) > 0 && spans[len(spans)-1].ExitedAt == nil {
+				continue
+			}
+			var statusID, cat string
+			if len(spans) > 0 {
+				prev := spans[len(spans)-1]
+				spanTypeID, statusID, cat = prev.TypeID, prev.StatusID, prev.StatusCategory
+			} else {
+				statusID = firstPreviousStatus(i + 1)
+				if statusID == "" {
+					statusID = meta.status
+				}
+				var err error
+				cat, err = resolveAt(rev, spanTypeID, statusID, "", "", 0)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if !configIdentifier.MatchString(statusID) || !validStatusSpanCategory(cat) {
+				continue
+			}
+			spans = append(spans, statusSpanRow{
+				TypeID:          spanTypeID,
+				StatusID:        statusID,
+				StatusCategory:  cat,
+				EnteredAt:       ev.occurredAt.UTC(),
+				EnteredRevision: rev,
+				Synthetic:       false,
+			})
 		}
 	}
 	return spans, nil
@@ -491,16 +571,22 @@ func closeStatusSpans(spans []statusSpanRow) []statusSpanRow {
 	closed := make([]statusSpanRow, 0, len(spans))
 	for _, span := range spans {
 		if last := len(closed) - 1; last >= 0 {
-			if span.EnteredAt.Before(closed[last].EnteredAt) {
+			if closed[last].ExitedAt != nil && span.EnteredAt.Before(*closed[last].ExitedAt) {
+				span.EnteredAt = *closed[last].ExitedAt
+			} else if span.EnteredAt.Before(closed[last].EnteredAt) {
 				span.EnteredAt = closed[last].EnteredAt
 			}
 			if closed[last].EnteredRevision == span.EnteredRevision {
 				closed = closed[:last]
 			}
 		}
-		if last := len(closed) - 1; last >= 0 {
+		if last := len(closed) - 1; last >= 0 && closed[last].ExitedAt == nil {
 			enteredAt := span.EnteredAt
 			closed[last].ExitedAt = &enteredAt
+		}
+		if span.ExitedAt != nil && span.ExitedAt.Before(span.EnteredAt) {
+			enteredAt := span.EnteredAt
+			span.ExitedAt = &enteredAt
 		}
 		span.Seq = len(closed) + 1
 		closed = append(closed, span)
@@ -533,7 +619,7 @@ func replaceStatusSpansTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, 
 
 func loadStatusSpanRecordMetaTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (statusSpanRecordMeta, bool, error) {
 	return platformdb.ScanOptional(tx.QueryRowContext(ctx, `SELECT tenant_id, project_id, id, type_id, status, created_at,
-			status_entered_at, status_entered_revision, config_revision, flow_key, flow_config_revision
+			status_entered_at, status_entered_revision, terminated_at, config_revision, flow_key, flow_config_revision
 		FROM records
 		WHERE (tenant_id, project_id, id) = ($1, $2, $3)`, tenantID, projectID, recordID), scanStatusSpanRecordMeta)
 }
@@ -541,7 +627,7 @@ func loadStatusSpanRecordMetaTx(ctx context.Context, tx *sql.Tx, tenantID, proje
 func scanStatusSpanRecordMeta(row platformdb.RowScanner) (statusSpanRecordMeta, error) {
 	var meta statusSpanRecordMeta
 	err := row.Scan(&meta.tenantID, &meta.projectID, &meta.id, &meta.typeID, &meta.status, &meta.createdAt,
-		&meta.statusEnteredAt, &meta.statusEnteredRevision, &meta.configRevision, &meta.flowKey, &meta.flowConfigRevision)
+		&meta.statusEnteredAt, &meta.statusEnteredRevision, &meta.terminatedAt, &meta.configRevision, &meta.flowKey, &meta.flowConfigRevision)
 	return meta, err
 }
 
@@ -564,7 +650,7 @@ func loadStatusSpanAuditEventsTx(ctx context.Context, tx *sql.Tx, tenantID, proj
 	rows, err := tx.QueryContext(ctx, `SELECT event_type, resource_revision, occurred_at, details
 		FROM audit_events
 		WHERE (tenant_id, project_id, resource_type, resource_id) = ($1, $2, 'work_item', $3)
-		  AND event_type IN ('work_item.created', 'work_item.status_changed', 'work_item.workflow_migrated', 'work_item.type_changed')
+		  AND event_type IN ('work_item.created', 'work_item.status_changed', 'work_item.workflow_migrated', 'work_item.type_changed', 'work_item.terminated', 'work_item.resumed')
 		ORDER BY COALESCE(resource_revision, 0) ASC, occurred_at ASC, id ASC`, tenantID, projectID, recordID)
 	if err != nil {
 		return nil, err

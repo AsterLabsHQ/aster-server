@@ -229,3 +229,91 @@ func TestDueRemindersOnPostgres(t *testing.T) {
 		t.Fatalf("the muted kind still wrote %d notices", n)
 	}
 }
+
+func TestDueRemindersSkipTerminatedAndFrozenOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	reminders := notification.NewDueReminders(platformdb.NewTxManager(db))
+
+	ownerSub := dueTestSubject(t, schema.DemoTenantID, schema.DemoMemberID)
+	assigneeSub := dueTestSubject(t, schema.DemoTenantID, "chen")
+	defActor := func(sub authz.Subject) definitionbiz.Actor { return definitionbiz.Actor{Subject: sub} }
+	wiActor := func(sub authz.Subject) workitemmodel.Actor { return workitemmodel.Actor{Subject: sub} }
+
+	space, err := world.Definition.CreateSpace(ctx, defActor(ownerSub), "终止冻结到期空间")
+	dueTestMust(t, err)
+	_, err = world.Definition.UpdateSpaceSettings(ctx, defActor(ownerSub), space.ID, definitionbiz.UpdateSpaceSettingsInput{
+		ExpectedRevision: 1, Name: space.Name, BaseTimeZone: "Asia/Shanghai",
+	})
+	dueTestMust(t, err)
+
+	def := projectfixture.BatchWorkflowMigrationDefinition()
+	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, defActor(ownerSub),
+		configmodel.CreateProjectInput{Name: "终止冻结到期项目", SpaceID: space.ID}, def)
+	dueTestMust(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, defActor(ownerSub), project.ID, assigneeSub.MemberID(), "editor")
+	dueTestMust(t, err)
+
+	revision := func(recordID string) workitemmodel.WorkItemRevision {
+		t.Helper()
+		current, err := world.WorkItems.Record(ctx, wiActor(ownerSub), project.ID, recordID)
+		dueTestMust(t, err)
+		return current.WorkItemRevision
+	}
+	createDue := func(title string) workitemmodel.Record {
+		t.Helper()
+		item, err := world.WorkItems.CreateRecord(ctx, wiActor(ownerSub), project.ID, workitemmodel.CreateWorkItemInput{
+			TypeID:      "issue",
+			Title:       title,
+			AssigneeIDs: []string{assigneeSub.MemberID()},
+			Schedule:    &workitemmodel.Schedule{DueDate: "2026-07-10"},
+		}, "")
+		dueTestMust(t, err)
+		return item
+	}
+
+	openItem := createDue("正常事项")
+	terminatedItem := createDue("已终止事项")
+	frozenItem := createDue("已冻结事项")
+
+	_, err = world.WorkItems.TerminateRecord(ctx, wiActor(ownerSub), project.ID, terminatedItem.ID, workitemmodel.TerminateRecordInput{
+		Revision: revision(terminatedItem.ID),
+	})
+	dueTestMust(t, err)
+	_, err = world.WorkItems.FreezeRecord(ctx, wiActor(ownerSub), project.ID, frozenItem.ID, workitemmodel.FreezeRecordInput{
+		Revision: revision(frozenItem.ID),
+	})
+	dueTestMust(t, err)
+
+	// Day before due date: only openItem triggers a due reminder.
+	dayBefore := time.Date(2026, 7, 8, 17, 0, 0, 0, time.UTC)
+	n, err := reminders.NotifyDueWorkItemsAt(ctx, dayBefore)
+	dueTestMust(t, err)
+	if n != 1 {
+		t.Fatalf("day-before scan wrote %d notices, want 1 (open item only)", n)
+	}
+	page, err := world.Notifications.MemberNotifications(ctx, assigneeSub, notificationfixture.MemberNotificationQuery{
+		ProjectID: project.ID, Kind: notificationmodel.WorkItemDueKind,
+	})
+	dueTestMust(t, err)
+	if len(page.Items) != 1 || page.Items[0].RecordID != openItem.ID {
+		t.Fatalf("expected reminder only for open item, got %+v", page.Items)
+	}
+
+	// Resuming and unfreezing restores reminder eligibility on the next scan.
+	_, err = world.WorkItems.ResumeRecord(ctx, wiActor(ownerSub), project.ID, terminatedItem.ID, workitemmodel.ResumeRecordInput{
+		Revision: revision(terminatedItem.ID),
+	})
+	dueTestMust(t, err)
+	_, err = world.WorkItems.UnfreezeRecord(ctx, wiActor(ownerSub), project.ID, frozenItem.ID, workitemmodel.UnfreezeRecordInput{
+		Revision: revision(frozenItem.ID),
+	})
+	dueTestMust(t, err)
+
+	n, err = reminders.NotifyDueWorkItemsAt(ctx, dayBefore.Add(time.Hour))
+	dueTestMust(t, err)
+	if n != 2 {
+		t.Fatalf("post-resume/unfreeze scan wrote %d notices, want 2", n)
+	}
+}

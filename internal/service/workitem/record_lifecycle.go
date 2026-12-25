@@ -233,6 +233,97 @@ func (h *Handler) RestoreArchivedRecord(ctx kratoshttp.Context, actor workitembi
 	return h.setRecordArchived(ctx, actor, false)
 }
 
+// TerminateRecord handles POST /open/v1/projects/{projectId}/records/{recordId}:terminate.
+func (h *Handler) TerminateRecord(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	input, ok := readJSON[workitembiz.TerminateRecordInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		return h.hooks.ValidateObjectProperties(raw, "revision", "reasonId", "note")
+	})
+	if !ok {
+		return nil
+	}
+	if !input.Revision.Valid() {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current work item revision")
+	}
+	if input.ReasonID != "" && !h.hooks.ValidIdentifier(input.ReasonID) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_termination_reason", "supply a valid termination reason identifier")
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	record, err := h.service.TerminateRecord(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, workitembiz.WorkItemSnapshot{Record: record, Revision: record.WorkItemRevision})
+}
+
+// ResumeRecord handles POST /open/v1/projects/{projectId}/records/{recordId}:resume.
+func (h *Handler) ResumeRecord(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	input, ok := readJSON[workitembiz.ResumeRecordInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		return h.hooks.ValidateObjectProperties(raw, "revision", "note")
+	})
+	if !ok {
+		return nil
+	}
+	if !input.Revision.Valid() {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current work item revision")
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	record, err := h.service.ResumeRecord(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, workitembiz.WorkItemSnapshot{Record: record, Revision: record.WorkItemRevision})
+}
+
+// FreezeRecord handles POST /open/v1/projects/{projectId}/records/{recordId}:freeze.
+func (h *Handler) FreezeRecord(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	input, ok := readJSON[workitembiz.FreezeRecordInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		return h.hooks.ValidateObjectProperties(raw, "revision", "note")
+	})
+	if !ok {
+		return nil
+	}
+	if !input.Revision.Valid() {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current work item revision")
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	record, err := h.service.FreezeRecord(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, workitembiz.WorkItemSnapshot{Record: record, Revision: record.WorkItemRevision})
+}
+
+// UnfreezeRecord handles POST /open/v1/projects/{projectId}/records/{recordId}:unfreeze.
+func (h *Handler) UnfreezeRecord(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	input, ok := readJSON[workitembiz.UnfreezeRecordInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		return h.hooks.ValidateObjectProperties(raw, "revision", "note")
+	})
+	if !ok {
+		return nil
+	}
+	if !input.Revision.Valid() {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current work item revision")
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	record, err := h.service.UnfreezeRecord(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, workitembiz.WorkItemSnapshot{Record: record, Revision: record.WorkItemRevision})
+}
+
 func (h *Handler) setRecordArchived(ctx kratoshttp.Context, actor workitembiz.Actor, archived bool) error {
 	revision, ok := h.readWorkItemLifecycleRevision(ctx)
 	if !ok {

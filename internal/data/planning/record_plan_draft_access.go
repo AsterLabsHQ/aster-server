@@ -143,6 +143,9 @@ func (s *Service) loadRecordPlanDraftWrite(ctx context.Context, tx *sql.Tx, acto
 	if err != nil {
 		return failure(err)
 	}
+	if err := requireRecordMutable(draft.root); err != nil {
+		return failure(err)
+	}
 	switch command {
 	case publishPlanDraft:
 		if err := draft.requireDraftAdminCommand("record_plan_draft.publish", recordPlanDraftPublishForbidden()); err != nil {
@@ -180,7 +183,7 @@ func loadRecordPlanDraftAccess(ctx context.Context, scope authz.Context[sql.Tx],
 		return result, err
 	}
 	result.root = root
-	if !canWrite || configRevision == 0 {
+	if !canWrite || configRevision == 0 || root.Termination != nil || root.Freeze != nil {
 		return result, nil
 	}
 	action, err := access.loadRecordActionAccess(ctx, rootID)

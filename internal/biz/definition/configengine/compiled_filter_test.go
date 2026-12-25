@@ -320,3 +320,52 @@ func TestCompileRecordFilterProperties(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileRecordFilterStateProperty(t *testing.T) {
+	fields := map[string]RecordFilterField{}
+	AllowRecordFilterProperties(fields, "UTC")
+
+	for _, op := range []string{"any_of", "none_of"} {
+		filter, err := NormalizeRecordQueryFilter(&RecordQueryFilter{
+			Property: "state",
+			Operator: op,
+			Value:    json.RawMessage(`["open","frozen","terminated"]`),
+		})
+		if err != nil {
+			t.Fatalf("state %s normalize failed: %v", op, err)
+		}
+		nodes, err := CompileRecordFilter(*filter, fields, RecordFilterNative)
+		if err != nil {
+			t.Fatalf("state %s compile failed: %v", op, err)
+		}
+		if len(nodes) != 1 || nodes[0].FieldID != "record.state" || nodes[0].Part != "property" || nodes[0].Operator != op {
+			t.Fatalf("unexpected compiled state node: %+v", nodes)
+		}
+	}
+
+	// Operators other than any_of/none_of are rejected.
+	for _, op := range []string{"eq", "ne", "all_of"} {
+		raw := json.RawMessage(`"open"`)
+		if op == "all_of" {
+			raw = json.RawMessage(`["open"]`)
+		}
+		if _, err := NormalizeRecordQueryFilter(&RecordQueryFilter{Property: "state", Operator: op, Value: raw}); !errs.HasCode(err, "invalid_record_filter") {
+			t.Fatalf("state operator %s expected invalid_record_filter, got %v", op, err)
+		}
+	}
+
+	// Unknown state value or empty list is rejected at compile time.
+	for _, raw := range []string{`["archived"]`, `[]`} {
+		filter, err := NormalizeRecordQueryFilter(&RecordQueryFilter{
+			Property: "state",
+			Operator: "any_of",
+			Value:    json.RawMessage(raw),
+		})
+		if err != nil {
+			t.Fatalf("normalize %s: %v", raw, err)
+		}
+		if _, err := CompileRecordFilter(*filter, fields, RecordFilterNative); !errs.HasCode(err, "invalid_record_filter") {
+			t.Fatalf("state value %s expected invalid_record_filter, got %v", raw, err)
+		}
+	}
+}

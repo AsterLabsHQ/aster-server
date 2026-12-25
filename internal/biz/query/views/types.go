@@ -296,6 +296,21 @@ type Schedule struct {
 	EstimateMinutes *int   `json:"estimateMinutes,omitempty"`
 }
 
+// RecordTermination records when, by whom, and why a work item was terminated.
+type RecordTermination struct {
+	At       time.Time `json:"at"`
+	MemberID string    `json:"memberId"`
+	ReasonID string    `json:"reasonId,omitempty"`
+	Note     string    `json:"note,omitempty"`
+}
+
+// RecordFreeze records when, by whom, and why a work item was frozen.
+type RecordFreeze struct {
+	At       time.Time `json:"at"`
+	MemberID string    `json:"memberId"`
+	Note     string    `json:"note,omitempty"`
+}
+
 // WorkItemQuerySnapshot is the compact authorized work item projection returned
 // inside each tree row. Its JSON layout matches api.recordTreeRowResponse.Record.
 type WorkItemQuerySnapshot struct {
@@ -311,6 +326,8 @@ type WorkItemQuerySnapshot struct {
 	CanEdit               bool                       `json:"canEdit"`
 	HasNewWorkflowVersion *bool                      `json:"hasNewWorkflowVersion,omitempty"`
 	Schedule              *Schedule                  `json:"schedule,omitempty"`
+	Termination           *RecordTermination         `json:"termination,omitempty"`
+	Freeze                *RecordFreeze              `json:"freeze,omitempty"`
 	StatusName            string                     `json:"statusName,omitempty"`
 	StatusCategory        string                     `json:"statusCategory,omitempty"`
 	StatusColor           string                     `json:"statusColor,omitempty"`

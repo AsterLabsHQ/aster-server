@@ -59,7 +59,7 @@ const automationScheduledQueueRulesSQL = automationScheduledGrantedRulesSQL + `
 const automationDeadlineIndexedSourcesSQL = `
 		SELECT item.id, item.planned_due_date AS source_date, ''::text, 0::integer, NULL::timestamptz FROM records item
 		WHERE (item.tenant_id, item.project_id, item.type_id) = (kind.tenant_id, kind.project_id, kind.id)
-		AND item.archived_at IS NULL AND item.deleted_at IS NULL AND settings.source = 'planned_due_date'
+		AND item.archived_at IS NULL AND item.deleted_at IS NULL AND item.terminated_at IS NULL AND item.frozen_at IS NULL AND settings.source = 'planned_due_date'
 		AND item.planned_due_date BETWEEN bounds.earliest AND bounds.latest
 		AND ` + automationScheduledAudienceSQL + `
 		UNION ALL
@@ -69,7 +69,7 @@ const automationDeadlineIndexedSourcesSQL = `
 			(field.tenant_id, field.project_id, field.type_id, field.id)
 		JOIN records item ON (item.tenant_id, item.project_id, item.type_id, item.id) =
 			(date_value.tenant_id, date_value.project_id, date_value.type_id, date_value.record_id)
-		WHERE settings.source = 'date_field' AND item.archived_at IS NULL AND item.deleted_at IS NULL
+		WHERE settings.source = 'date_field' AND item.archived_at IS NULL AND item.deleted_at IS NULL AND item.terminated_at IS NULL AND item.frozen_at IS NULL
 		AND (field.tenant_id, field.project_id, field.type_id, field.id) = (kind.tenant_id, kind.project_id, kind.id, r.trigger->>'fieldId')
 		AND ` + automationDeadlinePublicDateFieldSQL + `
 		AND date_value.value_date BETWEEN bounds.earliest AND bounds.latest
@@ -211,7 +211,7 @@ func consumeAutomationDeadline(ctx context.Context, tx *sql.Tx, rule automationR
 		(tenant_id, project_id, rule_id, rule_revision, record_id, source_date, node_id, node_attempt)
 		SELECT item.tenant_id, item.project_id, $3, $4::bigint, item.id, $6::date, $7::text, $8::integer
 		FROM records item WHERE (item.tenant_id, item.project_id, item.id) = ($1,$2,$5)
-			AND item.archived_at IS NULL AND item.deleted_at IS NULL
+			AND item.archived_at IS NULL AND item.deleted_at IS NULL AND item.terminated_at IS NULL AND item.frozen_at IS NULL
 		ON CONFLICT DO NOTHING RETURNING 1`,
 		rule.TenantID, rule.ProjectID, rule.ID, candidate.ruleRevision, candidate.recordID, candidate.sourceDate,
 		candidate.nodeID, candidate.nodeAttempt).Scan(&inserted)

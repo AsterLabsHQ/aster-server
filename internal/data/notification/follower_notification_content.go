@@ -165,6 +165,14 @@ func followerNotificationTitle(eventType, title string) string {
 		change = "已归档"
 	case "work_item.restored":
 		change = "已从归档恢复"
+	case eventmodel.RecordTerminatedEvent:
+		change = "已终止"
+	case eventmodel.RecordResumedEvent:
+		change = "已从终止恢复"
+	case eventmodel.RecordFrozenEvent:
+		change = "已冻结"
+	case eventmodel.RecordUnfrozenEvent:
+		change = "已解冻"
 	case eventmodel.RecordDeletedEvent:
 		change = "已移入回收站"
 	case eventmodel.RecordRecoveredEvent:

@@ -222,7 +222,7 @@ func (draft recordPlanDraftAccess) readDraftDeliverables(ctx context.Context, ro
 	if err != nil {
 		return nil, err
 	}
-	if err := action.require(ctx, access, anchor.record, action.policy.Update, access.writing); err != nil {
+	if err := action.requireUpdate(ctx, access, anchor.record, access.writing); err != nil {
 		if !validateDesired && isUnavailablePlanDeliverable(err) {
 			return nil, incompleteRecordPlanScheduleScope()
 		}

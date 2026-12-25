@@ -448,7 +448,8 @@ func (merger *templateUpgradeMerger) mergeField(base, local, incoming templateUp
 func templateUpgradeListIdentity(key string) []string {
 	switch key {
 	case "nodes", "options", "statuses", "children", "tabs", "groups", "relatedViews", "sources", "columns",
-		"workflowSelectionRules", "roleDefaultRules", "crossSpaceFields", "crossProjectDateRulePresets", "generate", "items":
+		"workflowSelectionRules", "roleDefaultRules", "crossSpaceFields", "crossProjectDateRulePresets", "generate", "items",
+		"terminationReasons":
 		return []string{"id"}
 	case "fields", "fieldBindings":
 		return []string{"fieldId"}

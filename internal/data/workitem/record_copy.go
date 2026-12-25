@@ -186,7 +186,14 @@ func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, p
 		if source.OwnerID != "" {
 			err := access.requireRecordVisibility(ctx, source.OwnerID, true)
 			if err == nil {
-				ownerID = source.OwnerID
+				parent, findErr := findFullRecord(ctx, tx, actor.TenantID(), projectID, source.OwnerID)
+				if findErr != nil {
+					if !errs.HasCode(findErr, "record_not_found") {
+						return findErr
+					}
+				} else if requireRecordMutable(parent) == nil {
+					ownerID = source.OwnerID
+				}
 			} else if !errs.HasCode(err, "record_not_found") {
 				return err
 			}

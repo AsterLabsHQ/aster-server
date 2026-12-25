@@ -154,7 +154,7 @@ func requireRecordTaskNodeUpdate(ctx context.Context, access planAccess, record 
 	if err != nil {
 		return err
 	}
-	return action.require(ctx, access, record, action.policy.Update, access.writing)
+	return action.requireUpdate(ctx, access, record, access.writing)
 }
 
 func recordAuthorizationSubject(actor planningbiz.Actor) (authz.Subject, error) {

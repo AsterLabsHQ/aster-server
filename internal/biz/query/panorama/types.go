@@ -91,6 +91,21 @@ type RecordHierarchyParent struct {
 	Title       string `json:"title"`
 }
 
+// RecordTermination records when, by whom, and why a work item was terminated.
+type RecordTermination struct {
+	At       time.Time `json:"at"`
+	MemberID string    `json:"memberId"`
+	ReasonID string    `json:"reasonId,omitempty"`
+	Note     string    `json:"note,omitempty"`
+}
+
+// RecordFreeze records when, by whom, and why a work item was frozen.
+type RecordFreeze struct {
+	At       time.Time `json:"at"`
+	MemberID string    `json:"memberId"`
+	Note     string    `json:"note,omitempty"`
+}
+
 // RecordQueryItem holds projected work item fields for a query row.
 type RecordQueryItem struct {
 	ID                    string                     `json:"id"`
@@ -108,6 +123,8 @@ type RecordQueryItem struct {
 	CreatedAt             time.Time                  `json:"createdAt"`
 	CanEdit               bool                       `json:"canEdit"`
 	HasNewWorkflowVersion *bool                      `json:"hasNewWorkflowVersion,omitempty"`
+	Termination           *RecordTermination         `json:"termination,omitempty"`
+	Freeze                *RecordFreeze              `json:"freeze,omitempty"`
 }
 
 // WorkItemQuerySnapshot pairs a projected work item row with its scoped revision.

@@ -63,6 +63,10 @@ type stubService struct {
 	lastReplaceInput    workitembiz.ReplaceProjectRoleDefaultBindingsInput
 	lastLinkQuery       workitembiz.RecordLinkQueryInput
 	lastLink            workitembiz.Link
+	lastTerminateInput  workitembiz.TerminateRecordInput
+	lastResumeInput     workitembiz.ResumeRecordInput
+	lastFreezeInput     workitembiz.FreezeRecordInput
+	lastUnfreezeInput   workitembiz.UnfreezeRecordInput
 	lastReplaceRel      string
 	lastReplaceLink     workitembiz.ReplaceLinkInput
 	lastCandQuery       workitembiz.RecordLinkCandidateQuery
@@ -272,6 +276,26 @@ func (s *stubService) UpdateWorkItem(_ context.Context, _ workitembiz.Actor, pro
 
 func (s *stubService) SetRecordArchived(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.WorkItemRevision, _ bool) (workitembiz.Record, error) {
 	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return s.record, s.err
+}
+
+func (s *stubService) TerminateRecord(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.TerminateRecordInput) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastTerminateInput = projectID, recordID, input
+	return s.record, s.err
+}
+
+func (s *stubService) ResumeRecord(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.ResumeRecordInput) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastResumeInput = projectID, recordID, input
+	return s.record, s.err
+}
+
+func (s *stubService) FreezeRecord(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.FreezeRecordInput) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastFreezeInput = projectID, recordID, input
+	return s.record, s.err
+}
+
+func (s *stubService) UnfreezeRecord(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.UnfreezeRecordInput) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastUnfreezeInput = projectID, recordID, input
 	return s.record, s.err
 }
 
@@ -821,6 +845,10 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		r.Handle(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}", func(ctx kratoshttp.Context) error { return h.DeleteRecord(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:archive", func(ctx kratoshttp.Context) error { return h.ArchiveRecord(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:restore", func(ctx kratoshttp.Context) error { return h.RestoreArchivedRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:terminate", func(ctx kratoshttp.Context) error { return h.TerminateRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:resume", func(ctx kratoshttp.Context) error { return h.ResumeRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:freeze", func(ctx kratoshttp.Context) error { return h.FreezeRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:unfreeze", func(ctx kratoshttp.Context) error { return h.UnfreezeRecord(ctx, actor) })
 		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/record-recycle-bin", func(ctx kratoshttp.Context) error { return h.RecordRecycleBin(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/record-recycle-bin/{recordId}:restore", func(ctx kratoshttp.Context) error { return h.RestoreRecordFromRecycleBin(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-update:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordBatchUpdate(ctx, actor) })
@@ -954,6 +982,94 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		wSrv.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"invalid_workflow_migration_preview"`) {
 			t.Fatalf("change type without previewHash got %d %s", rec.Code, rec.Body.String())
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":terminate",
+			strings.NewReader(`{"revision":"`+string(rev)+`","reasonId":"dup","note":"not needed"}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || wStub.lastTerminateInput.Revision != rev ||
+			wStub.lastTerminateInput.ReasonID != "dup" || wStub.lastTerminateInput.Note != "not needed" ||
+			!strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) {
+			t.Fatalf("terminate got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastTerminateInput)
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":resume",
+			strings.NewReader(`{"revision":"`+string(rev)+`","note":"back"}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || wStub.lastResumeInput.Revision != rev || wStub.lastResumeInput.Note != "back" {
+			t.Fatalf("resume got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastResumeInput)
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":freeze",
+			strings.NewReader(`{"revision":"`+string(rev)+`","note":"hold"}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || wStub.lastFreezeInput.Revision != rev || wStub.lastFreezeInput.Note != "hold" {
+			t.Fatalf("freeze got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastFreezeInput)
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":unfreeze",
+			strings.NewReader(`{"revision":"`+string(rev)+`","note":"go"}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || wStub.lastUnfreezeInput.Revision != rev || wStub.lastUnfreezeInput.Note != "go" {
+			t.Fatalf("unfreeze got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastUnfreezeInput)
+		}
+
+		for _, action := range []string{":terminate", ":resume", ":freeze", ":unfreeze"} {
+			rec = httptest.NewRecorder()
+			wSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+action, strings.NewReader(`{}`)))
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"invalid_revision"`) {
+				t.Fatalf("%s without revision got %d %s", action, rec.Code, rec.Body.String())
+			}
+		}
+	})
+
+	t.Run("terminate and freeze reject unknown JSON properties", func(t *testing.T) {
+		hooks := testHooks()
+		hooks.ValidateObjectProperties = func(raw []byte, allowed ...string) error {
+			var obj map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &obj); err != nil {
+				return err
+			}
+			for key := range obj {
+				found := false
+				for _, allow := range allowed {
+					if key == allow {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return errors.New("unknown property: " + key)
+				}
+			}
+			return nil
+		}
+		strictSrv := kratoshttp.NewServer()
+		h := NewHandler(&stubService{}, hooks)
+		r := strictSrv.Route("/")
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:terminate", func(ctx kratoshttp.Context) error { return h.TerminateRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:resume", func(ctx kratoshttp.Context) error { return h.ResumeRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:freeze", func(ctx kratoshttp.Context) error { return h.FreezeRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:unfreeze", func(ctx kratoshttp.Context) error { return h.UnfreezeRecord(ctx, actor) })
+		rev := strings.Repeat("b", 64)
+		for _, tc := range []struct {
+			action string
+			body   string
+		}{
+			{":terminate", `{"revision":"` + rev + `","extra":1}`},
+			{":resume", `{"revision":"` + rev + `","reasonId":"dup"}`},
+			{":freeze", `{"revision":"` + rev + `","reasonId":"dup"}`},
+			{":unfreeze", `{"revision":"` + rev + `","extra":true}`},
+		} {
+			rec := httptest.NewRecorder()
+			strictSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/r1"+tc.action, strings.NewReader(tc.body)))
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("%s accepted unknown property: %d %s", tc.action, rec.Code, rec.Body.String())
+			}
 		}
 	})
 

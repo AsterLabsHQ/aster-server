@@ -17,21 +17,21 @@ const (
 	COALESCE(audit.caused_by_automation_run_id, audit.actor_automation_run_id) AS run_id`
 	planActivityAuditScopeSQL = `(audit.tenant_id, audit.project_id, audit.resource_id) = (r.tenant_id, r.project_id, r.id::text)
 		AND audit.resource_type = 'work_item' AND r.archived_at IS NULL AND r.deleted_at IS NULL`
-	planActivityDoneParam4SQL = `CASE WHEN r.deleted_at IS NOT NULL THEN false WHEN ($4::text) <> '' THEN EXISTS (
+	planActivityDoneParam4SQL = `CASE WHEN r.deleted_at IS NOT NULL THEN false WHEN r.terminated_at IS NOT NULL THEN true WHEN ($4::text) <> '' THEN EXISTS (
 		SELECT 1 FROM record_node_attempts a WHERE (a.tenant_id, a.project_id, a.record_id, a.current_node_id)
 			= (r.tenant_id, r.project_id, r.id, ($4::text)) AND a.snapshot->>'state' = 'completed'
 	) ELSE EXISTS (
 		SELECT 1 FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
 		WHERE status_definition->>'id' = r.status AND status_definition->>'category' = 'done'
 	) END`
-	planActivityDoneEmptyNodeSQL = `CASE WHEN r.deleted_at IS NOT NULL THEN false WHEN (''::text) <> '' THEN EXISTS (
+	planActivityDoneEmptyNodeSQL = `CASE WHEN r.deleted_at IS NOT NULL THEN false WHEN r.terminated_at IS NOT NULL THEN true WHEN (''::text) <> '' THEN EXISTS (
 		SELECT 1 FROM record_node_attempts a WHERE (a.tenant_id, a.project_id, a.record_id, a.current_node_id)
 			= (r.tenant_id, r.project_id, r.id, (''::text)) AND a.snapshot->>'state' = 'completed'
 	) ELSE EXISTS (
 		SELECT 1 FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
 		WHERE status_definition->>'id' = r.status AND status_definition->>'category' = 'done'
 	) END`
-	planActivityDonePredNodeSQL = `CASE WHEN r.deleted_at IS NOT NULL THEN false WHEN (d.predecessor_node_id) <> '' THEN EXISTS (
+	planActivityDonePredNodeSQL = `CASE WHEN r.deleted_at IS NOT NULL THEN false WHEN r.terminated_at IS NOT NULL THEN true WHEN (d.predecessor_node_id) <> '' THEN EXISTS (
 		SELECT 1 FROM record_node_attempts a WHERE (a.tenant_id, a.project_id, a.record_id, a.current_node_id)
 			= (r.tenant_id, r.project_id, r.id, (d.predecessor_node_id)) AND a.snapshot->>'state' = 'completed'
 	) ELSE EXISTS (

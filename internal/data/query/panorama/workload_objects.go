@@ -56,7 +56,7 @@ const (
 
 	panoramaTaskWorkloadScheduleBlankSQL = `(r.planned_start_date IS NULL AND r.planned_due_date IS NULL AND r.estimate_minutes IS NULL)`
 
-	panoramaRecordWorkloadOpenStatusSQL = `EXISTS (SELECT 1 FROM project_record_flows flow
+	panoramaRecordWorkloadOpenStatusSQL = `r.terminated_at IS NULL AND EXISTS (SELECT 1 FROM project_record_flows flow
 		CROSS JOIN LATERAL jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
 		WHERE (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 			=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
@@ -201,7 +201,7 @@ func queryPanoramaMetricObjectParents(ctx context.Context, tx *sql.Tx, source pa
 	fieldReadable := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("filter_field"), authzsql.Param(4), authzsql.Param(5))
 	unrestricted := source.access.admin || source.typeUnrestricted
 	query := `SELECT r.id, r.title, r.status, r.created_at FROM records r
-		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.type_id = $3 AND ` + lifecycle + `
+		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.type_id = $3 AND r.terminated_at IS NULL AND ` + lifecycle + `
 		AND ($6::boolean OR ` + rowVisible + `)
 		AND ($7::text = '' OR EXISTS (SELECT 1 FROM panorama_view_records pinned
 			WHERE (pinned.tenant_id, pinned.view_id, pinned.project_id, pinned.record_id) = (r.tenant_id, $7::text, r.project_id, r.id)))
@@ -277,7 +277,7 @@ func filterPanoramaNodeTeamWorkloadParents(ctx context.Context, tx *sql.Tx, sour
 	query := `SELECT r.id FROM records r
 		JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 		WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[])
-		AND ` + lifecycle + ` AND ` + panoramaTeamWorkloadEnabledSQL + ` AND ($5::boolean OR (NULLIF(($4)::text,'') IS NOT NULL AND COALESCE((
+		AND r.terminated_at IS NULL AND ` + lifecycle + ` AND ` + panoramaTeamWorkloadEnabledSQL + ` AND ($5::boolean OR (NULLIF(($4)::text,'') IS NOT NULL AND COALESCE((
 			((kind.action_policy->'teamWorkload')->'projectEditors'='true'::jsonb AND ($6)::boolean)
 			OR ((kind.action_policy->'teamWorkload')->'creator'='true'::jsonb AND r.created_by_member_id=$4)
 			OR ((kind.action_policy->'teamWorkload')->'assignees'='true'::jsonb AND EXISTS (
@@ -755,7 +755,7 @@ func loadPanoramaNodePersonalPlanModes(ctx context.Context, access readAccess, r
 	rows, err := access.tx.QueryContext(ctx, `WITH record_pin AS MATERIALIZED (
 		SELECT r.tenant_id,r.project_id,r.id,r.flow_config_revision,r.type_id,r.flow_key,
 			`+recordWorkflowEpochForRecordSQL+` AS workflow_epoch FROM records r
-		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND r.archived_at IS NULL
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND r.archived_at IS NULL AND r.terminated_at IS NULL
 	)
 	SELECT selected.node_id, COALESCE(head.mode,selected.configured_mode),
 		jsonb_build_array(r.flow_config_revision,r.type_id,r.flow_key,r.workflow_epoch)::text
@@ -823,7 +823,7 @@ func loadPanoramaCallerNodeTaskPlans(ctx context.Context, access readAccess, rec
 		JOIN record_assignees assignee ON (assignee.tenant_id,assignee.project_id,assignee.record_id,assignee.member_id)=
 			(task.tenant_id,task.project_id,task.id,$5)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND binding.owner_node_id=ANY($4::text[])
-		AND task.archived_at IS NULL AND (task.planned_start_date IS NOT NULL OR task.planned_due_date IS NOT NULL OR task.estimate_minutes IS NOT NULL)
+		AND task.archived_at IS NULL AND task.terminated_at IS NULL AND (task.planned_start_date IS NOT NULL OR task.planned_due_date IS NOT NULL OR task.estimate_minutes IS NOT NULL)
 		AND ` + rowVisible + ` GROUP BY binding.owner_node_id`
 	rows, err := access.tx.QueryContext(ctx, query,
 		access.tenantID(), access.projectID, recordID, nodeIDs, access.memberID(), access.admin)
@@ -1065,7 +1065,7 @@ func visitRecordNodePlanningTasks(ctx context.Context, access readAccess, record
 		FROM records r JOIN record_node_task_bindings binding ON ` + currentRecordTaskNodeScope + `
 		JOIN records task ON (task.tenant_id,task.project_id,task.id)=(binding.tenant_id,binding.project_id,binding.task_id)
 		WHERE (r.tenant_id,r.project_id,r.id,binding.owner_node_id)=($1,$2,$3,$4)
-		AND task.archived_at IS NULL AND `
+		AND task.archived_at IS NULL AND task.terminated_at IS NULL AND `
 	var rows *sql.Rows
 	var err error
 	if onlyCallerTasks {
@@ -1514,7 +1514,7 @@ func loadPanoramaTeamPlanAvailability(ctx context.Context, access readAccess, re
 		FROM records r JOIN record_node_task_bindings binding ON ` + currentRecordTaskNodeScope + `
 		JOIN records task ON (task.tenant_id,task.project_id,task.id)=(binding.tenant_id,binding.project_id,binding.task_id)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3) AND binding.owner_node_id=ANY($4::text[])
-		AND task.archived_at IS NULL AND (task.planned_start_date IS NOT NULL OR task.planned_due_date IS NOT NULL OR task.estimate_minutes IS NOT NULL)
+		AND task.archived_at IS NULL AND task.terminated_at IS NULL AND (task.planned_start_date IS NOT NULL OR task.planned_due_date IS NOT NULL OR task.estimate_minutes IS NOT NULL)
 		AND ` + rowVisible + `
 		AND EXISTS (
 			SELECT 1 FROM record_assignees a
@@ -1814,7 +1814,7 @@ func loadPanoramaRecordWorkloadSchedules(ctx context.Context, tx *sql.Tx, source
 				panoramaTeamActionColsSQL + `
 				FROM records r JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 				JOIN tasks task ON (task.tenant_id,task.project_id,task.id)=(r.tenant_id,r.project_id,r.id)
-				WHERE (r.tenant_id,r.project_id,r.type_id)=($1,$2,$6) AND r.id=ANY($3::uuid[]) AND r.archived_at IS NULL
+				WHERE (r.tenant_id,r.project_id,r.type_id)=($1,$2,$6) AND r.id=ANY($3::uuid[]) AND r.archived_at IS NULL AND r.terminated_at IS NULL
 				AND kind.is_task AND ` + panoramaTaskWorkloadUnboundSQL + ` AND ` + panoramaTeamWorkloadEnabledSQL + `
 				AND ` + rowVisible
 			dbRows, err = tx.QueryContext(ctx, query, access.tenantID(), access.projectID, recordIDs, access.memberID(), access.admin, source.source.TypeID, includeBlank)
@@ -1824,7 +1824,7 @@ func loadPanoramaRecordWorkloadSchedules(ctx context.Context, tx *sql.Tx, source
 				panoramaPersonalActionColsSQL + `
 				FROM records r JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 				JOIN tasks task ON (task.tenant_id,task.project_id,task.id)=(r.tenant_id,r.project_id,r.id)
-				WHERE (r.tenant_id,r.project_id,r.type_id)=($1,$2,$6) AND r.id=ANY($3::uuid[]) AND r.archived_at IS NULL
+				WHERE (r.tenant_id,r.project_id,r.type_id)=($1,$2,$6) AND r.id=ANY($3::uuid[]) AND r.archived_at IS NULL AND r.terminated_at IS NULL
 				AND kind.is_task AND ` + panoramaTaskWorkloadUnboundSQL + `
 				AND ` + rowVisible
 			dbRows, err = tx.QueryContext(ctx, query, access.tenantID(), access.projectID, recordIDs, access.memberID(), access.admin, source.source.TypeID, includeBlank)
@@ -1841,7 +1841,7 @@ func loadPanoramaRecordWorkloadSchedules(ctx context.Context, tx *sql.Tx, source
 				=(r.tenant_id,r.project_id,r.type_id,$8,'number')
 			CROSS JOIN LATERAL (SELECT CASE WHEN jsonb_typeof(r.attributes->estimate_field.id)='number'
 				THEN (r.attributes->>estimate_field.id)::numeric END AS minutes) estimate
-			WHERE (r.tenant_id,r.project_id,r.type_id)=($1,$2,$6) AND r.id=ANY($3::uuid[]) AND r.archived_at IS NULL
+			WHERE (r.tenant_id,r.project_id,r.type_id)=($1,$2,$6) AND r.id=ANY($3::uuid[]) AND r.archived_at IS NULL AND r.terminated_at IS NULL
 			AND NOT kind.is_task AND NOT EXISTS (SELECT 1 FROM project_record_flows flow
 				WHERE (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 				=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key) AND jsonb_typeof(flow.snapshot->'nodeFlow')='object')`
@@ -2099,8 +2099,8 @@ func queryPanoramaSubtaskWorkloadBatch(ctx context.Context, tx *sql.Tx, access r
 		JOIN tasks task ON (task.tenant_id,task.project_id,task.owner_id)=(owner.tenant_id,owner.project_id,owner.id)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=(task.tenant_id,task.project_id,task.id)
 		JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id) AND kind.is_task
-		WHERE (owner.tenant_id,owner.project_id)=($1,$2) AND owner.id=ANY($3::uuid[]) AND owner.archived_at IS NULL
-		AND NOT (r.id=ANY($3::uuid[])) AND r.archived_at IS NULL AND ($6::uuid IS NULL OR r.id > $6::uuid)
+		WHERE (owner.tenant_id,owner.project_id)=($1,$2) AND owner.id=ANY($3::uuid[]) AND owner.archived_at IS NULL AND owner.terminated_at IS NULL
+		AND NOT (r.id=ANY($3::uuid[])) AND r.archived_at IS NULL AND r.terminated_at IS NULL AND ($6::uuid IS NULL OR r.id > $6::uuid)
 		AND (NOT ` + panoramaTaskWorkloadScheduleBlankSQL + ` OR ($8::boolean AND ` + panoramaRecordWorkloadOpenStatusSQL + `))
 		AND ` + panoramaTaskWorkloadUnboundSQL + ` AND `
 	const subtaskSelectPrefix = `SELECT owner.id,r.type_id,kind.name,r.title,r.status,r.created_at,r.id,` +
@@ -2433,7 +2433,7 @@ func loadSpaceWorkloadSources(ctx context.Context, tx *sql.Tx, subject authz.Sub
 			LEFT JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 				=(record.tenant_id,record.project_id,record.flow_config_revision,record.type_id,record.flow_key)
 			WHERE (record.tenant_id,record.project_id,record.type_id)=(kind.tenant_id,kind.project_id,kind.id)
-			AND record.archived_at IS NULL AND ` + rowVisible + `
+			AND record.archived_at IS NULL AND record.terminated_at IS NULL AND ` + rowVisible + `
 			AND (kind.is_task OR CASE WHEN jsonb_typeof(kind.overall_schedule->'roleIds')='array'
 				THEN jsonb_array_length(kind.overall_schedule->'roleIds')>0 ELSE false END OR EXISTS (
 				SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(flow.snapshot->'nodeFlow'->'nodes')='array'

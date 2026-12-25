@@ -159,6 +159,9 @@ func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recor
 	if err := action.require(ctx, access, record, action.policy.Transition, false); err != nil {
 		return err
 	}
+	if err := requireRecordMutable(record); err != nil {
+		return err
+	}
 	item.BatchAllowed, err = action.allows(ctx, access, record, action.policy.BatchUpdate, false)
 	if err != nil {
 		return err

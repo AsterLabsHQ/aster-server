@@ -836,6 +836,18 @@ type linkRecord struct {
 	RoleAssignments map[string][]string
 	BusinessLineID  string
 	ArchivedAt      *time.Time
+	TerminatedAt    *time.Time
+	FrozenAt        *time.Time
+}
+
+func requireLinkRecordMutable(record linkRecord) error {
+	if record.TerminatedAt != nil {
+		return conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
+	}
+	if record.FrozenAt != nil {
+		return conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
+	}
+	return nil
 }
 
 func findRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (linkRecord, error) {
@@ -857,6 +869,7 @@ func lookupLinkRecordWithLifecycle(ctx context.Context, tx *sql.Tx, tenantID, pr
 	var result linkRecord
 	var values, roles []byte
 	err := tx.QueryRowContext(ctx, `SELECT r.id, r.type_id, r.title, r.status, r.attributes, r.revision, r.archived_at,
+		r.terminated_at, r.frozen_at,
 		(SELECT jsonb_object_agg(roles.role_id, roles.member_ids) FROM (
 			SELECT a.role_id, jsonb_agg(a.member_id ORDER BY a.member_id) AS member_ids FROM record_role_assignments a
 			WHERE (a.tenant_id, a.project_id, a.record_id) = (r.tenant_id, r.project_id, r.id) GROUP BY a.role_id
@@ -865,7 +878,8 @@ func lookupLinkRecordWithLifecycle(ctx context.Context, tx *sql.Tx, tenantID, pr
 		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND `+
 		authzsql.RecordLifecycle(authzsql.Table("r"), lifecycle),
 		tenantID, projectID, recordID).
-		Scan(&result.ID, &result.TypeID, &result.Title, &result.Status, &values, &result.Revision, &result.ArchivedAt, &roles, &result.BusinessLineID)
+		Scan(&result.ID, &result.TypeID, &result.Title, &result.Status, &values, &result.Revision, &result.ArchivedAt,
+			&result.TerminatedAt, &result.FrozenAt, &roles, &result.BusinessLineID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return linkRecord{}, invisibleRecord()
 	}

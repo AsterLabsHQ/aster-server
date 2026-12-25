@@ -28,6 +28,21 @@ type CreatedTaskTemplateApplication struct {
 	TaskIDs    []string `json:"taskIds"`
 }
 
+// RecordTermination records when, by whom, and why a work item was terminated.
+type RecordTermination struct {
+	At       time.Time `json:"at"`
+	MemberID string    `json:"memberId"`
+	ReasonID string    `json:"reasonId,omitempty"`
+	Note     string    `json:"note,omitempty"`
+}
+
+// RecordFreeze records when, by whom, and why a work item was frozen.
+type RecordFreeze struct {
+	At       time.Time `json:"at"`
+	MemberID string    `json:"memberId"`
+	Note     string    `json:"note,omitempty"`
+}
+
 // Record represents a work item returned across domain, read, and write surfaces.
 type Record struct {
 	ID                      string                              `json:"id"`
@@ -47,6 +62,8 @@ type Record struct {
 	Workflow                *configmodel.Workflow               `json:"workflow,omitempty"`
 	Schedule                *Schedule                           `json:"schedule,omitempty"`
 	ArchivedAt              *time.Time                          `json:"archivedAt,omitempty"`
+	Termination             *RecordTermination                  `json:"termination,omitempty"`
+	Freeze                  *RecordFreeze                       `json:"freeze,omitempty"`
 	WorkflowID              string                              `json:"workflowId,omitempty"`
 	RoleAssignments         map[string][]string                 `json:"roleAssignments,omitempty"`
 	FlowTransitions         []configmodel.RecordFlowTransition  `json:"flowTransitions,omitempty"`
@@ -154,6 +171,7 @@ type RecordSchemaType struct {
 	Disabled               bool                                 `json:"disabled,omitempty"`
 	WorkTimeTracking       string                               `json:"workTimeTracking,omitempty"`
 	OverallSchedule        *configmodel.WorkItemOverallSchedule `json:"overallSchedule,omitempty"`
+	TerminationReasons     []configmodel.TerminationReason      `json:"terminationReasons,omitempty"`
 	Visibility             string                               `json:"visibility"`
 	Fields                 []configmodel.Field                  `json:"fields"`
 	PublicFilterFieldIDs   []string                             `json:"publicFilterFieldIds,omitempty"`

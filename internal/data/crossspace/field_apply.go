@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 )
 
 func (s *Service) applyCrossSpaceSyncJob(ctx context.Context, tx *sql.Tx, job crossSpaceSyncJob) (status, code string, err error) {
@@ -168,6 +169,12 @@ func (s *Service) updateCrossSpaceSyncFields(ctx context.Context, tx *sql.Tx, jo
 		return "", "", err
 	}
 	if err := write(ctx); err != nil {
+		if errs.HasCode(err, "record_terminated") {
+			return crossSpaceSyncSkipped, "record_terminated", nil
+		}
+		if errs.HasCode(err, "record_frozen") {
+			return crossSpaceSyncSkipped, "record_frozen", nil
+		}
 		switch status := crossSpaceSyncDomainStatus(err); {
 		case status == 403:
 			return crossSpaceSyncSkipped, "target_action_denied", nil

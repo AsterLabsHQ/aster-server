@@ -9,6 +9,8 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
@@ -325,6 +327,44 @@ func (action recordActionAccess) lifecycleActions(ctx context.Context, access re
 	}
 	if allowed {
 		actions = append(actions, name)
+	}
+	if record.ArchivedAt == nil {
+		human, err := authzread.IsHumanMemberTx(ctx, access.tx, access.actor.Subject)
+		if err != nil {
+			return nil, err
+		}
+		if human {
+			if record.Termination == nil {
+				if statusCategory(record.Workflow, record.Status) != "done" {
+					canTerminate, err := action.allowsRemoval(ctx, access, record, action.policy.Archive, false)
+					if err != nil {
+						return nil, err
+					}
+					if canTerminate {
+						actions = append(actions, workitemmodel.RecordCapabilityTerminate)
+					}
+				}
+			} else {
+				canResume, err := action.allows(ctx, access, record, action.policy.Restore, false)
+				if err != nil {
+					return nil, err
+				}
+				if canResume {
+					actions = append(actions, workitemmodel.RecordCapabilityResume)
+				}
+			}
+			canFreeze, err := action.allows(ctx, access, record, action.policy.Update, false)
+			if err != nil {
+				return nil, err
+			}
+			if canFreeze {
+				if record.Freeze == nil {
+					actions = append(actions, workitemmodel.RecordCapabilityFreeze)
+				} else {
+					actions = append(actions, workitemmodel.RecordCapabilityUnfreeze)
+				}
+			}
+		}
 	}
 	allowed, err = action.allowsRemoval(ctx, access, record, action.policy.Delete, false)
 	if allowed {

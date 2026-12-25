@@ -148,6 +148,70 @@ func (writer recordLifecycleWriter) SetRecordArchivedAtTx(ctx context.Context, t
 	return next, writer.effects.refreshRecordEffects(ctx, tx, tenantID, projectID, recordID, false, datesChanged)
 }
 
+func (writer recordLifecycleWriter) SetRecordTerminatedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, termination *workitemmodel.RecordTermination, revision int64) (int64, error) {
+	var (
+		at       *time.Time
+		memberID string
+		reasonID string
+		note     string
+	)
+	if termination != nil {
+		at = &termination.At
+		memberID = termination.MemberID
+		reasonID = termination.ReasonID
+		note = termination.Note
+	}
+	var next int64
+	var terminatedNow, datesChanged bool
+	err := tx.QueryRowContext(ctx, `UPDATE records r
+		SET terminated_at = $4,
+			terminated_by_member_id = NULLIF($5, ''),
+			termination_reason_id = NULLIF($6, ''),
+			termination_note = NULLIF($7, ''),
+			revision = r.revision + 1
+		FROM records previous
+		WHERE (r.tenant_id, r.project_id, r.id, r.revision) = ($1, $2, $3, $8)
+		  AND (previous.tenant_id, previous.project_id, previous.id) = (r.tenant_id, r.project_id, r.id)
+		RETURNING r.revision,
+			previous.terminated_at IS NULL AND r.terminated_at IS NOT NULL,
+			r.archived_at IS NULL AND r.deleted_at IS NULL AND r.frozen_at IS NULL AND (previous.terminated_at IS NULL) <> (r.terminated_at IS NULL)`,
+		tenantID, projectID, recordID, at, memberID, reasonID, note, revision).Scan(&next, &terminatedNow, &datesChanged)
+	if err != nil {
+		return 0, err
+	}
+	return next, writer.effects.refreshRecordEffects(ctx, tx, tenantID, projectID, recordID, terminatedNow, datesChanged)
+}
+
+func (writer recordLifecycleWriter) SetRecordFrozenTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, freeze *workitemmodel.RecordFreeze, revision int64) (int64, error) {
+	var (
+		at       *time.Time
+		memberID string
+		note     string
+	)
+	if freeze != nil {
+		at = &freeze.At
+		memberID = freeze.MemberID
+		note = freeze.Note
+	}
+	var next int64
+	var datesChanged bool
+	err := tx.QueryRowContext(ctx, `UPDATE records r
+		SET frozen_at = $4,
+			frozen_by_member_id = NULLIF($5, ''),
+			freeze_note = NULLIF($6, ''),
+			revision = r.revision + 1
+		FROM records previous
+		WHERE (r.tenant_id, r.project_id, r.id, r.revision) = ($1, $2, $3, $7)
+		  AND (previous.tenant_id, previous.project_id, previous.id) = (r.tenant_id, r.project_id, r.id)
+		RETURNING r.revision,
+			r.archived_at IS NULL AND r.deleted_at IS NULL AND r.terminated_at IS NULL AND (previous.frozen_at IS NULL) <> (r.frozen_at IS NULL)`,
+		tenantID, projectID, recordID, at, memberID, note, revision).Scan(&next, &datesChanged)
+	if err != nil {
+		return 0, err
+	}
+	return next, writer.effects.refreshRecordEffects(ctx, tx, tenantID, projectID, recordID, false, datesChanged)
+}
+
 func (writer recordLifecycleWriter) MarkRecordDeletedTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, revision int64, memberID string) (int64, time.Time, error) {
 	var next int64
 	var deletedAt time.Time

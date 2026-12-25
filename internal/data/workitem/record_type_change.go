@@ -293,6 +293,9 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 	if err := action.require(ctx, access, before, action.policy.Update, access.writing); err != nil {
 		return plan, err
 	}
+	if err := requireRecordMutable(before); err != nil {
+		return plan, err
+	}
 
 	definition, err := loadProjectDefinition(ctx, access.tx, access.actor.TenantID(), access.projectID, configRevision)
 	if err != nil {
@@ -1724,7 +1727,7 @@ func (s *Service) checkTypeChangeStatusPrerequisites(
 				}
 				return err
 			}
-			if statusCategory(pred.Workflow, pred.Status) != "done" {
+			if pred.Termination == nil && statusCategory(pred.Workflow, pred.Status) != "done" {
 				issue := incompleteTaskDependency(dep.Kind)
 				plan.blockState(access.admin, issue.Code, issue.Message)
 				break
@@ -2023,7 +2026,7 @@ func (s *Service) applyRecordTypeChange(ctx context.Context, access recordAccess
 // work item and create at least one other enabled compatible type in the project.
 func (access recordAccess) canChangeRecordType(ctx context.Context, configRevision int64, record workitembiz.Record, canUpdate bool) (bool, error) {
 	if !canUpdate || access.actor.Kind() != authz.Member || access.actor.IsApplication() ||
-		record.ArchivedAt != nil || (!access.admin && !access.projectEditor) {
+		record.ArchivedAt != nil || record.Termination != nil || record.Freeze != nil || (!access.admin && !access.projectEditor) {
 		return false, nil
 	}
 	human, err := authzread.IsHumanMemberTx(ctx, access.tx, access.actor.Subject)

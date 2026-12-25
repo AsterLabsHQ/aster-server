@@ -261,10 +261,39 @@ const (
 	RecordCapabilityTransition  = "transition"
 	RecordCapabilityArchive     = "archive"
 	RecordCapabilityUnarchive   = "unarchive"
+	RecordCapabilityTerminate   = "terminate"
+	RecordCapabilityResume      = "resume"
+	RecordCapabilityFreeze      = "freeze"
+	RecordCapabilityUnfreeze    = "unfreeze"
 	RecordCapabilityDelete      = "delete"
 	RecordCapabilityExport      = "export"
 	RecordCapabilityChangeType  = "changeType"
 )
+
+// TerminateRecordInput terminates one work item with an optional configured reason and note.
+type TerminateRecordInput struct {
+	Revision WorkItemRevision `json:"revision"`
+	ReasonID string           `json:"reasonId,omitempty"`
+	Note     string           `json:"note,omitempty"`
+}
+
+// ResumeRecordInput resumes one terminated work item with an optional note.
+type ResumeRecordInput struct {
+	Revision WorkItemRevision `json:"revision"`
+	Note     string           `json:"note,omitempty"`
+}
+
+// FreezeRecordInput freezes one work item with an optional note.
+type FreezeRecordInput struct {
+	Revision WorkItemRevision `json:"revision"`
+	Note     string           `json:"note,omitempty"`
+}
+
+// UnfreezeRecordInput unfreezes one frozen work item with an optional note.
+type UnfreezeRecordInput struct {
+	Revision WorkItemRevision `json:"revision"`
+	Note     string           `json:"note,omitempty"`
+}
 
 // RecordCapabilityItem tells what the caller may do with one work item.
 type RecordCapabilityItem struct {

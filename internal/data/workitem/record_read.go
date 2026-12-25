@@ -78,7 +78,9 @@ const recordColumns = `r.id, r.type_id, r.title, r.status, r.attributes, r.revis
 	(SELECT jsonb_object_agg(roles.role_id, roles.member_ids) FROM (
 		SELECT a.role_id, jsonb_agg(a.member_id ORDER BY a.member_id) AS member_ids FROM record_role_assignments a
 		WHERE (a.tenant_id, a.project_id, a.record_id) = (r.tenant_id, r.project_id, r.id) GROUP BY a.role_id
-	) roles), COALESCE(r.business_line_id, ''), r.inactive_role_ids, r.recovered_revision, ` + recordDisplayCodeSQL + ", " + recordHasNewWorkflowVersionSQL
+	) roles), COALESCE(r.business_line_id, ''), r.inactive_role_ids, r.recovered_revision, ` + recordDisplayCodeSQL + ", " + recordHasNewWorkflowVersionSQL + `,
+	r.terminated_at, COALESCE(r.terminated_by_member_id, ''), COALESCE(r.termination_reason_id, ''), COALESCE(r.termination_note, ''),
+	r.frozen_at, COALESCE(r.frozen_by_member_id, ''), COALESCE(r.freeze_note, '')`
 
 const recordFrom = ` FROM records r
 	LEFT JOIN tasks t ON (t.tenant_id, t.project_id, t.id) = (r.tenant_id, r.project_id, r.id)
@@ -97,17 +99,38 @@ func scanFullRecordWithPrefix(row scanner, prefix ...any) (workitembiz.Record, e
 	var schedule Schedule
 	var minutes sql.NullInt32
 	var recoveredRevision int64
+	var terminatedAt, frozenAt *time.Time
+	var terminatedBy, terminationReason, terminationNote, frozenBy, freezeNote string
 	if err := row.Scan(append(prefix, &result.ID, &result.TypeID, &result.Title, &result.Status, &values, &result.Revision,
 		&result.OwnerID, &assignees, &schedule.StartDate, &schedule.DueDate, &minutes, &predecessors, &result.ArchivedAt,
 		&result.WorkflowID, &flow,
 		&roles, &result.BusinessLineID, &inactiveRoleIDs, &recoveredRevision,
-		&result.DisplayCode, &result.HasNewWorkflowVersion)...); err != nil {
+		&result.DisplayCode, &result.HasNewWorkflowVersion,
+		&terminatedAt, &terminatedBy, &terminationReason, &terminationNote,
+		&frozenAt, &frozenBy, &freezeNote)...); err != nil {
 		return workitembiz.Record{}, err
 	}
 	result.SetRecoveredRevision(recoveredRevision)
 	if result.ArchivedAt != nil {
 		archivedAt := result.ArchivedAt.UTC()
 		result.ArchivedAt = &archivedAt
+	}
+	if terminatedAt != nil {
+		at := terminatedAt.UTC()
+		result.Termination = &workitembiz.RecordTermination{
+			At:       at,
+			MemberID: terminatedBy,
+			ReasonID: terminationReason,
+			Note:     terminationNote,
+		}
+	}
+	if frozenAt != nil {
+		at := frozenAt.UTC()
+		result.Freeze = &workitembiz.RecordFreeze{
+			At:       at,
+			MemberID: frozenBy,
+			Note:     freezeNote,
+		}
 	}
 	if err := json.Unmarshal(values, &result.Values); err != nil {
 		return workitembiz.Record{}, err
@@ -147,6 +170,17 @@ func scanFullRecordWithPrefix(row scanner, prefix ...any) (workitembiz.Record, e
 
 func findFullRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitembiz.Record, error) {
 	return lookupFullRecord(ctx, tx, tenantID, projectID, recordID, false)
+}
+
+// requireRecordMutable blocks mutations on terminated or frozen items; terminated wins when both hold.
+func requireRecordMutable(record workitembiz.Record) error {
+	if record.Termination != nil {
+		return conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
+	}
+	if record.Freeze != nil {
+		return conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
+	}
+	return nil
 }
 
 func findFullRecordIncludingArchived(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitembiz.Record, error) {

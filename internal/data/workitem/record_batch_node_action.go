@@ -391,6 +391,9 @@ func (access recordAccess) loadRecordNodeActionAdmission(ctx context.Context, re
 	if err := action.require(ctx, access, before, action.policy.Transition, access.writing); err != nil {
 		return nil, err
 	}
+	if err := requireRecordMutable(before); err != nil {
+		return nil, err
+	}
 	flow, state, err := loadRequiredRecordNodeFlow(ctx, tx, actor.TenantID(), projectID, recordID)
 	if err != nil {
 		return nil, err

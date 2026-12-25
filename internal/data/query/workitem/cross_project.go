@@ -145,7 +145,11 @@ func (s *Service) QueryRecordsAcrossProjects(ctx context.Context, caller workite
 		for i, summary := range hierarchy {
 			item := &page.Items[i]
 			item.Parent, item.ChildCount = summary.parent, &summary.childCount
-			item.Schedule, item.StatusName, item.StatusCategory, item.StatusColor = summary.Schedule, summary.StatusName, summary.StatusCategory, summary.StatusColor
+			item.Schedule, item.Termination, item.Freeze = summary.Schedule, summary.Termination, summary.Freeze
+			item.StatusName, item.StatusCategory, item.StatusColor = summary.StatusName, summary.StatusCategory, summary.StatusColor
+			if summary.Termination != nil || summary.Freeze != nil {
+				item.CanEdit = false
+			}
 			item.WorkItemRevision = revisions[workItemRevisionKey{item.ProjectID, item.ID}]
 			if item.WorkItemRevision == "" {
 				return invisibleRecord()

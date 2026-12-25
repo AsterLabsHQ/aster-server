@@ -220,3 +220,59 @@ func TestStatusSpansAcrossTypeChangeOnPostgres(t *testing.T) {
 		t.Fatalf("span type_ids = %v, want %v", types, want)
 	}
 }
+
+func TestStatusSpansTerminationAndResumptionOnPostgres(t *testing.T) {
+	w := openSpanWorld(t, "span-terminate")
+	start := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
+	at := func(hours int) time.Time { return start.Add(time.Duration(hours) * time.Hour) }
+
+	w.change(t, w.recordA, "work_item.created", 1, at(0), `{"typeId":"task","status":"open","statusCategory":"todo"}`, true)
+	w.change(t, w.recordA, "work_item.status_changed", 2, at(2), `{"previousStatus":"open","status":"working","statusCategory":"in_progress"}`, false)
+	w.change(t, w.recordA, "work_item.terminated", 3, at(5), `{"terminatedAt":"2026-05-01T14:00:00Z"}`, false)
+	if runs := w.run(t); runs != 1 {
+		t.Fatalf("termination pass took %d runs, want 1", runs)
+	}
+
+	type spanRow struct {
+		statusID  string
+		category  string
+		enteredAt time.Time
+		exitedAt  sql.NullTime
+	}
+	readSpans := func() []spanRow {
+		t.Helper()
+		rows, err := w.db.QueryContext(t.Context(), `SELECT status_id, status_category, entered_at, exited_at
+			FROM metric_work_item_status_spans
+			WHERE (tenant_id, project_id, record_id) = ($1, $2, $3) ORDER BY seq`, w.tenantID, w.projectID, w.recordA)
+		mustViews(t, err)
+		defer rows.Close()
+		var out []spanRow
+		for rows.Next() {
+			var r spanRow
+			mustViews(t, rows.Scan(&r.statusID, &r.category, &r.enteredAt, &r.exitedAt))
+			out = append(out, r)
+		}
+		mustViews(t, rows.Err())
+		return out
+	}
+
+	got := readSpans()
+	if len(got) != 2 || got[1].statusID != "working" || !got[1].exitedAt.Valid || !got[1].exitedAt.Time.Equal(at(5)) {
+		t.Fatalf("expected working span closed at termination %v, got %+v", at(5), got)
+	}
+
+	// Resuming opens a fresh span in the same status, leaving a gap while terminated.
+	w.change(t, w.recordA, "work_item.resumed", 4, at(9), `{"previousTerminatedAt":"2026-05-01T14:00:00Z"}`, false)
+	w.change(t, w.recordA, "work_item.status_changed", 5, at(12), `{"previousStatus":"working","status":"finished","statusCategory":"done"}`, false)
+	if runs := w.run(t); runs != 1 {
+		t.Fatalf("resumption pass took %d runs, want 1", runs)
+	}
+	got = readSpans()
+	if len(got) != 4 ||
+		got[1].statusID != "working" || !got[1].exitedAt.Valid || !got[1].exitedAt.Time.Equal(at(5)) ||
+		got[2].statusID != "working" || got[2].category != "in_progress" || !got[2].enteredAt.Equal(at(9)) ||
+		!got[2].exitedAt.Valid || !got[2].exitedAt.Time.Equal(at(12)) ||
+		got[3].statusID != "finished" || got[3].category != "done" || !got[3].enteredAt.Equal(at(12)) || got[3].exitedAt.Valid {
+		t.Fatalf("unexpected spans after resume and completion: %+v", got)
+	}
+}

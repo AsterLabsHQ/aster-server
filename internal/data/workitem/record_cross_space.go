@@ -103,15 +103,20 @@ func resolveCrossSpaceRelatedView(ctx context.Context, anchor crossSpaceLinkRead
 }
 
 func requireCrossSpaceLinkRecordUpdate(ctx context.Context, access recordAccess, recordID string) error {
-	policy, err := access.loadRecordActionAccess(ctx, recordID)
-	if err != nil || policy.policy.Update == nil {
-		return err
-	}
 	record, err := findFullRecord(ctx, access.tx, access.actor.TenantID(), access.projectID, recordID)
 	if err != nil {
 		return err
 	}
-	return policy.require(ctx, access, record, policy.policy.Update, access.writing)
+	policy, err := access.loadRecordActionAccess(ctx, recordID)
+	if err != nil {
+		return err
+	}
+	if policy.policy.Update != nil {
+		if err := policy.require(ctx, access, record, policy.policy.Update, access.writing); err != nil {
+			return err
+		}
+	}
+	return requireRecordMutable(record)
 }
 
 func writableCrossSpaceLinkRecord(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, recordID string, fresh bool) (crossSpaceLinkRecord, error) {

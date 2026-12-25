@@ -38,6 +38,8 @@ func recordFilterProperty(name string) (RecordFilterField, bool) {
 		return RecordFilterField{Kind: "number"}, true
 	case "type", "status":
 		return RecordFilterField{Kind: "select", AnyOption: true}, true
+	case "state":
+		return RecordFilterField{Kind: "select", Options: []string{"open", "frozen", "terminated"}}, true
 	case "assignee":
 		return RecordFilterField{Kind: "multi_member"}, true
 	case "created_at", "updated_at", "start_date", "due_date":
@@ -51,7 +53,7 @@ func recordFilterProperty(name string) (RecordFilterField, bool) {
 // views evaluate them. zone is the time zone of the space, in which times
 // become days.
 func AllowRecordFilterProperties(fields map[string]RecordFilterField, zone string) {
-	for _, name := range []string{"title", "number", "estimate_minutes", "type", "status", "assignee", "created_at", "updated_at", "start_date", "due_date"} {
+	for _, name := range []string{"title", "number", "estimate_minutes", "type", "status", "state", "assignee", "created_at", "updated_at", "start_date", "due_date"} {
 		field, _ := recordFilterProperty(name)
 		field.Zone = zone
 		fields[recordPropertyPrefix+name] = field
@@ -198,6 +200,9 @@ func CompileRecordFilter(filter RecordQueryFilter, fields map[string]RecordFilte
 			node.Part = "property"
 			if filter.Property == "assignee" && (filter.Operator == "eq" || filter.Operator == "ne") {
 				return invalidRecordFilter("负责人条件须使用属于任一、都不属于或包含全部")
+			}
+			if filter.Property == "state" && filter.Operator != "any_of" && filter.Operator != "none_of" {
+				return invalidRecordFilter("工作项状态条件须使用属于任一或都不属于")
 			}
 		}
 		if filter.Part != "" {

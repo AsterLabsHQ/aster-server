@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
@@ -64,7 +65,9 @@ const (
 		(SELECT jsonb_object_agg(roles.role_id, roles.member_ids) FROM (
 			SELECT a.role_id, jsonb_agg(a.member_id ORDER BY a.member_id) AS member_ids FROM record_role_assignments a
 			WHERE (a.tenant_id, a.project_id, a.record_id) = (r.tenant_id, r.project_id, r.id) GROUP BY a.role_id
-		) roles), COALESCE(r.business_line_id, ''), r.inactive_role_ids, r.recovered_revision, ` + workitemtx.RecordDisplayCodeSQL + `, ` + recordHasNewWorkflowVersionSQL
+		) roles), COALESCE(r.business_line_id, ''), r.inactive_role_ids, r.recovered_revision, ` + workitemtx.RecordDisplayCodeSQL + `, ` + recordHasNewWorkflowVersionSQL + `,
+		r.terminated_at, COALESCE(r.terminated_by_member_id, ''), COALESCE(r.termination_reason_id, ''), COALESCE(r.termination_note, ''),
+		r.frozen_at, COALESCE(r.frozen_by_member_id, ''), COALESCE(r.freeze_note, '')`
 
 	recordFrom = ` FROM records r
 		LEFT JOIN tasks t ON (t.tenant_id, t.project_id, t.id) = (r.tenant_id, r.project_id, r.id)
@@ -815,17 +818,38 @@ func scanRecord(row scanner) (workitemmodel.Record, error) {
 	var schedule workitemmodel.Schedule
 	var minutes sql.NullInt32
 	var recoveredRevision int64
+	var terminatedAt, frozenAt *time.Time
+	var terminatedBy, terminationReason, terminationNote, frozenBy, freezeNote string
 	if err := row.Scan(&result.ID, &result.TypeID, &result.Title, &result.Status, &values, &result.Revision,
 		&result.OwnerID, &assignees, &schedule.StartDate, &schedule.DueDate, &minutes, &predecessors, &result.ArchivedAt,
 		&result.WorkflowID, &flow,
 		&roles, &result.BusinessLineID, &inactiveRoleIDs, &recoveredRevision,
-		&result.DisplayCode, &result.HasNewWorkflowVersion); err != nil {
+		&result.DisplayCode, &result.HasNewWorkflowVersion,
+		&terminatedAt, &terminatedBy, &terminationReason, &terminationNote,
+		&frozenAt, &frozenBy, &freezeNote); err != nil {
 		return workitemmodel.Record{}, err
 	}
 	result.SetRecoveredRevision(recoveredRevision)
 	if result.ArchivedAt != nil {
 		archivedAt := result.ArchivedAt.UTC()
 		result.ArchivedAt = &archivedAt
+	}
+	if terminatedAt != nil {
+		at := terminatedAt.UTC()
+		result.Termination = &workitemmodel.RecordTermination{
+			At:       at,
+			MemberID: terminatedBy,
+			ReasonID: terminationReason,
+			Note:     terminationNote,
+		}
+	}
+	if frozenAt != nil {
+		at := frozenAt.UTC()
+		result.Freeze = &workitemmodel.RecordFreeze{
+			At:       at,
+			MemberID: frozenBy,
+			Note:     freezeNote,
+		}
 	}
 	if err := json.Unmarshal(values, &result.Values); err != nil {
 		return workitemmodel.Record{}, err
@@ -865,6 +889,24 @@ func scanRecord(row scanner) (workitemmodel.Record, error) {
 
 func findRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitemmodel.Record, error) {
 	return lookupRecord(ctx, tx, tenantID, projectID, recordID, false)
+}
+
+// requireRecordMutable blocks plan mutations on terminated or frozen items; terminated wins when both hold.
+func requireRecordMutable(record workitemmodel.Record) error {
+	if record.Termination != nil {
+		return conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
+	}
+	if record.Freeze != nil {
+		return conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
+	}
+	return nil
+}
+
+func (action recordActionAccess) requireUpdate(ctx context.Context, access planAccess, record workitemmodel.Record, lockGroups bool) error {
+	if err := action.require(ctx, access, record, action.policy.Update, lockGroups); err != nil {
+		return err
+	}
+	return requireRecordMutable(record)
 }
 
 func lookupRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, includeArchived bool) (workitemmodel.Record, error) {

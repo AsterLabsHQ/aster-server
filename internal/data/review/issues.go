@@ -40,7 +40,7 @@ const reviewIssuesSelectPrefix = `SELECT issue.id,issue.type_id,issue.title,issu
 
 const reviewIssuesSelectSuffix = ` THEN element.id::text ELSE '' END,
 	q.source_workflow_id,q.source_node_attempt,q.raised_at,
-	issue.archived_at IS NOT NULL OR issue.deleted_at IS NOT NULL OR COALESCE(issue_status.item->>'category'='done',false)
+	issue.archived_at IS NOT NULL OR issue.terminated_at IS NOT NULL OR issue.deleted_at IS NOT NULL OR COALESCE(issue_status.item->>'category'='done',false)
 	FROM record_review_issues q
 	JOIN records issue ON (issue.tenant_id,issue.project_id,issue.id)=(q.tenant_id,q.project_id,q.issue_record_id)
 	JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)

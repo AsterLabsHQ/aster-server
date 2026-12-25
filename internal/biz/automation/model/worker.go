@@ -15,7 +15,7 @@ var ErrWorkerNeedsExclusiveProject = errors.New("automation work needs the exclu
 type WorkerSource struct {
 	ID, TypeID, WorkflowID, Status, StatusCategory string
 	Revision, RecoveredRevision                    int64
-	ArchivedAt                                     *time.Time
+	ArchivedAt, TerminatedAt, FrozenAt             *time.Time
 	HasNodeFlow                                    bool
 }
 

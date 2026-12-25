@@ -313,6 +313,9 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 		if err != nil {
 			return recordCreation{}, err
 		}
+		if err := requireRecordMutable(parent); err != nil {
+			return recordCreation{}, err
+		}
 		if input.OwnerNodeID != "" && s.planningHooks.InsertTaskOnCreate.ValidateTaskOwnerNode != nil {
 			if err := s.planningHooks.InsertTaskOnCreate.ValidateTaskOwnerNode(ctx, tx, actor, projectID, access.admin, access.writing, parent, input.OwnerNodeID, !opts.taskTemplateNewParent); err != nil {
 				return recordCreation{}, err
@@ -901,6 +904,9 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		if err := action.require(ctx, access, before, action.policy.Transition, lockActionGroups); err != nil {
 			return workitembiz.Record{}, err
 		}
+	}
+	if err := requireRecordMutable(before); err != nil {
+		return workitembiz.Record{}, err
 	}
 	if input.batch && input.Status != nil {
 		if before.HasNodeFlow {

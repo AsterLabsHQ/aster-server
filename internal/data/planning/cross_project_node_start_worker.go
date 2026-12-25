@@ -154,7 +154,8 @@ func (command nodeStartReconciliation) consume(ctx context.Context, jobID int64)
 		JOIN records AS target ON (target.tenant_id,target.project_id,target.id) =
 			(dependency.tenant_id,dependency.target_project_id,dependency.target_record_id)
 		WHERE (dependency.tenant_id,dependency.target_project_id,dependency.target_record_id)=($1,$2,$3)
-			AND target.archived_at IS NULL AND target.deleted_at IS NULL`, command.tenantID, projectID, recordID).Scan(&hasNodeStartDependency, &hasCompletionDependency)
+			AND target.archived_at IS NULL AND target.deleted_at IS NULL
+			AND target.terminated_at IS NULL AND target.frozen_at IS NULL`, command.tenantID, projectID, recordID).Scan(&hasNodeStartDependency, &hasCompletionDependency)
 	if err != nil {
 		return err
 	}
@@ -217,6 +218,9 @@ func reconcileRecordNodeStartAttemptsWithCauses(ctx context.Context, access plan
 	record, err := findRecord(ctx, access.tx, access.tenantID(), access.projectID, recordID)
 	if err != nil {
 		return err
+	}
+	if record.Termination != nil || record.Freeze != nil {
+		return nil
 	}
 	reader, err := access.requireWorkItemNodeReads()
 	if err != nil {

@@ -126,6 +126,7 @@ type (
 	TemplateSimulationStepResult       = configmodel.TemplateSimulationStepResult
 	TemplateViewSnapshot               = configmodel.TemplateViewSnapshot
 	TenantPermissionGroupSummary       = configmodel.TenantPermissionGroupSummary
+	TerminationReason                  = configmodel.TerminationReason
 	Type                               = configmodel.Type
 	ViewInput                          = configmodel.ViewInput
 	WorkItemActionPolicy               = configmodel.WorkItemActionPolicy

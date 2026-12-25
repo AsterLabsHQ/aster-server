@@ -410,6 +410,9 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 	if err := action.require(ctx, access, before, action.policy.Update, true); err != nil {
 		return err
 	}
+	if err := requireRecordMutable(before); err != nil {
+		return err
+	}
 	if err := access.checkFieldWrites(ctx, before, write.values); err != nil {
 		return err
 	}
@@ -661,6 +664,9 @@ func (s *Service) completeCrossSpaceNode(ctx context.Context, command crossSpace
 		return false, err
 	}
 	if err := action.require(ctx, access, before, action.policy.Transition, true); err != nil {
+		return false, err
+	}
+	if err := requireRecordMutable(before); err != nil {
 		return false, err
 	}
 	flow, state, err := loadRequiredRecordNodeFlow(ctx, tx, actor.TenantID(), projectID, recordID)
@@ -921,7 +927,7 @@ func currentCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, job crosss
 			AND (($9='source_to_target' AND (trigger.details->>'targetProjectId',trigger.details->>'targetRecordId')=($2,$4))
 				OR ($9='target_to_source' AND (trigger.details->>'sourceProjectId',trigger.details->>'sourceRecordId')=($2,$4))))
 		OR (trigger.resource_type='work_item'
-			AND trigger.event_type IN ('work_item.status_changed','work_item.workflow_migrated','work_item.archived','`+eventmodel.RecordDeletedEvent+`')
+			AND trigger.event_type IN ('work_item.status_changed','work_item.workflow_migrated','work_item.archived','`+eventmodel.RecordTerminatedEvent+`','`+eventmodel.RecordDeletedEvent+`')
 			AND EXISTS (SELECT 1 FROM record_review_issues receipt
 				JOIN records r ON (r.tenant_id,r.project_id,r.id)=(receipt.tenant_id,receipt.project_id,receipt.source_record_id)
 				JOIN records issue ON (issue.tenant_id,issue.project_id,issue.id)=(receipt.tenant_id,receipt.project_id,receipt.issue_record_id)
@@ -1020,6 +1026,11 @@ func captureCrossSpaceNodeSyncSnapshot(ctx context.Context, tx *sql.Tx, tenantID
 	}
 	if record.WorkflowID != ref.WorkflowID || !record.HasNodeFlow {
 		return snapshot, invisibleRecord()
+	}
+	if target {
+		if err := requireRecordMutable(record); err != nil {
+			return snapshot, err
+		}
 	}
 	snapshot.RecordRevision = record.Revision
 	revision, flow, err := recordWorkflowMigrationOrigin(ctx, tx, tenantID, projectID, recordID)

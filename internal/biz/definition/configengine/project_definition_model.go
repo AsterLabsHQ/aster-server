@@ -183,6 +183,10 @@ func normalizeProjectType(kind *ProjectWorkItemType, fieldsByID map[string]Proje
 		}
 		kind.Baseline = &policy
 	}
+	kind.TerminationReasons, err = NormalizeTerminationReasons(kind.TerminationReasons)
+	if err != nil {
+		return err
+	}
 	return NormalizeProjectTypeFormSelection(kind)
 }
 

@@ -451,7 +451,11 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:archive` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:freeze` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:restore` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:resume` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:terminate` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:unfreeze` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:capabilities` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:changes` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:export` | installation | member-session, member-token (human or agent), installation-token | work_items:read |

@@ -9,9 +9,11 @@ import (
 )
 
 // RowDetails are the parts of a listed item that do not depend on the selected
-// columns: its own plan, and its status in the workflow version that it uses.
+// columns: its own plan, lifecycle state, and its status in the workflow version that it uses.
 type RowDetails struct {
 	Schedule                                *viewsquery.Schedule
+	Termination                             *viewsquery.RecordTermination
+	Freeze                                  *viewsquery.RecordFreeze
 	StatusName, StatusCategory, StatusColor string
 }
 
@@ -20,6 +22,8 @@ type RowDetails struct {
 func ReadRowDetailsTx(ctx context.Context, tx *sql.Tx, tenantID string, projectIDs, ids []string) ([]RowDetails, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(to_char(r.planned_start_date, 'YYYY-MM-DD'), ''),
 			COALESCE(to_char(r.planned_due_date, 'YYYY-MM-DD'), ''), r.estimate_minutes,
+			r.terminated_at, COALESCE(r.terminated_by_member_id, ''), COALESCE(r.termination_reason_id, ''), COALESCE(r.termination_note, ''),
+			r.frozen_at, COALESCE(r.frozen_by_member_id, ''), COALESCE(r.freeze_note, ''),
 			COALESCE(status.definition->>'name', ''), COALESCE(status.definition->>'category', ''),
 			`+platformdb.RecordStatusColorSQL+`
 		FROM unnest($2::text[], $3::uuid[]) WITH ORDINALITY AS listed(project_id, id, place)
@@ -36,9 +40,32 @@ func ReadRowDetailsTx(ctx context.Context, tx *sql.Tx, tenantID string, projectI
 	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (RowDetails, error) {
 		var item RowDetails
 		var schedule viewsquery.Schedule
-		err := row.Scan(&schedule.StartDate, &schedule.DueDate, &schedule.EstimateMinutes, &item.StatusName, &item.StatusCategory, &item.StatusColor)
+		var terminatedAt, frozenAt sql.NullTime
+		var terminatedBy, terminationReasonID, terminationNote string
+		var frozenBy, freezeNote string
+		err := row.Scan(
+			&schedule.StartDate, &schedule.DueDate, &schedule.EstimateMinutes,
+			&terminatedAt, &terminatedBy, &terminationReasonID, &terminationNote,
+			&frozenAt, &frozenBy, &freezeNote,
+			&item.StatusName, &item.StatusCategory, &item.StatusColor,
+		)
 		if schedule != (viewsquery.Schedule{}) {
 			item.Schedule = &schedule
+		}
+		if terminatedAt.Valid {
+			item.Termination = &viewsquery.RecordTermination{
+				At:       terminatedAt.Time.UTC(),
+				MemberID: terminatedBy,
+				ReasonID: terminationReasonID,
+				Note:     terminationNote,
+			}
+		}
+		if frozenAt.Valid {
+			item.Freeze = &viewsquery.RecordFreeze{
+				At:       frozenAt.Time.UTC(),
+				MemberID: frozenBy,
+				Note:     freezeNote,
+			}
 		}
 		return item, err
 	})
@@ -58,7 +85,11 @@ func (access readAccess) completeRows(ctx context.Context, rows []viewsquery.Tre
 	}
 	for i, found := range details {
 		record := &rows[i].Record
-		record.Schedule, record.StatusName, record.StatusCategory, record.StatusColor = found.Schedule, found.StatusName, found.StatusCategory, found.StatusColor
+		record.Schedule, record.Termination, record.Freeze = found.Schedule, found.Termination, found.Freeze
+		record.StatusName, record.StatusCategory, record.StatusColor = found.StatusName, found.StatusCategory, found.StatusColor
+		if found.Termination != nil || found.Freeze != nil {
+			record.CanEdit = false
+		}
 	}
 	return nil
 }

@@ -129,7 +129,7 @@ func requireTaskDependencyUpdate(ctx context.Context, access planAccess, record 
 	if err != nil {
 		return err
 	}
-	return action.require(ctx, access, record, action.policy.Update, true)
+	return action.requireUpdate(ctx, access, record, true)
 }
 
 func missingTaskDependencyEndpoint() error {
@@ -348,7 +348,7 @@ func validateTaskDependencyBoundaries(ctx context.Context, tx *sql.Tx, tenantID,
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r
 		JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 			=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
-		WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[]) AND NOT EXISTS (
+		WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[]) AND r.terminated_at IS NULL AND NOT EXISTS (
 			SELECT 1 FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
 			WHERE status_definition->>'id'=r.status AND status_definition->>'category'='done'
 		))`, tenantID, projectID, ids).Scan(&incomplete)

@@ -47,6 +47,8 @@ type (
 	RecordRelatedViewPage                  = workitemmodel.RecordRelatedViewPage
 	RecordRelatedViewQuery                 = workitemmodel.RecordRelatedViewQuery
 	Record                                 = workitemmodel.Record
+	RecordTermination                      = workitemmodel.RecordTermination
+	RecordFreeze                           = workitemmodel.RecordFreeze
 	WorkItemSnapshot                       = workitemmodel.WorkItemSnapshot
 	Workspace                              = workitemmodel.Workspace
 	MyWorkQuery                            = workitemmodel.MyWorkQuery

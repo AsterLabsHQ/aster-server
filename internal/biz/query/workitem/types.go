@@ -221,25 +221,27 @@ type RecordHierarchyParent struct {
 // RecordQueryItem represents one authorized work item in a query page.
 // Its JSON layout matches the public WorkItemQuerySnapshot HTTP contract directly.
 type RecordQueryItem struct {
-	ID                    string                     `json:"id"`
-	Parent                *RecordHierarchyParent     `json:"parent,omitempty"`
-	ChildCount            *int64                     `json:"childCount,omitempty"`
-	DisplayCode           string                     `json:"displayCode,omitempty"`
-	TypeID                string                     `json:"typeId"`
-	BusinessLineID        string                     `json:"businessLineId,omitempty"`
-	Title                 string                     `json:"title"`
-	Status                string                     `json:"status"`
-	WorkItemRevision      WorkItemRevision           `json:"revision"`
-	Revision              int64                      `json:"-"`
-	Values                map[string]json.RawMessage `json:"values"`
-	AssigneeIDs           []string                   `json:"assigneeIds"`
-	CreatedAt             time.Time                  `json:"createdAt"`
-	CanEdit               bool                       `json:"canEdit"`
-	HasNewWorkflowVersion *bool                      `json:"hasNewWorkflowVersion,omitempty"`
-	Schedule              *viewsquery.Schedule       `json:"schedule,omitempty"`
-	StatusName            string                     `json:"statusName,omitempty"`
-	StatusCategory        string                     `json:"statusCategory,omitempty"`
-	StatusColor           string                     `json:"statusColor,omitempty"`
+	ID                    string                        `json:"id"`
+	Parent                *RecordHierarchyParent        `json:"parent,omitempty"`
+	ChildCount            *int64                        `json:"childCount,omitempty"`
+	DisplayCode           string                        `json:"displayCode,omitempty"`
+	TypeID                string                        `json:"typeId"`
+	BusinessLineID        string                        `json:"businessLineId,omitempty"`
+	Title                 string                        `json:"title"`
+	Status                string                        `json:"status"`
+	WorkItemRevision      WorkItemRevision              `json:"revision"`
+	Revision              int64                         `json:"-"`
+	Values                map[string]json.RawMessage    `json:"values"`
+	AssigneeIDs           []string                      `json:"assigneeIds"`
+	CreatedAt             time.Time                     `json:"createdAt"`
+	CanEdit               bool                          `json:"canEdit"`
+	HasNewWorkflowVersion *bool                         `json:"hasNewWorkflowVersion,omitempty"`
+	Schedule              *viewsquery.Schedule          `json:"schedule,omitempty"`
+	Termination           *viewsquery.RecordTermination `json:"termination,omitempty"`
+	Freeze                *viewsquery.RecordFreeze      `json:"freeze,omitempty"`
+	StatusName            string                        `json:"statusName,omitempty"`
+	StatusCategory        string                        `json:"statusCategory,omitempty"`
+	StatusColor           string                        `json:"statusColor,omitempty"`
 }
 
 // RecordQueryPage is one paginated single-project query response.

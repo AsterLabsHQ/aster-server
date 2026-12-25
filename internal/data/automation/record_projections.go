@@ -29,7 +29,8 @@ func (dateProjectionWriter) InsertRecordDatesTx(ctx context.Context, tx *sql.Tx,
 		SELECT r.tenant_id, r.project_id, r.type_id, r.id, dates.field_id, dates.value_date
 		FROM records r CROSS JOIN LATERAL automation_extract_iso_date_attributes(r.attributes) dates
 		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)
-		  AND r.archived_at IS NULL AND r.deleted_at IS NULL AND r.attributes <> '{}'::jsonb`,
+		  AND r.archived_at IS NULL AND r.deleted_at IS NULL AND r.terminated_at IS NULL AND r.frozen_at IS NULL
+		  AND r.attributes <> '{}'::jsonb`,
 		tenantID, projectID, recordID)
 	return err
 }

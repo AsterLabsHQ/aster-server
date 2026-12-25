@@ -51,6 +51,10 @@ type Repo interface {
 	CopyWorkItem(context.Context, Actor, string, string, CopyWorkItemInput, string) (CopyWorkItemResult, error)
 	UpdateWorkItem(context.Context, Actor, string, string, UpdateWorkItemInput) (Record, error)
 	SetRecordArchived(context.Context, Actor, string, string, WorkItemRevision, bool) (Record, error)
+	TerminateRecord(context.Context, Actor, string, string, TerminateRecordInput) (Record, error)
+	ResumeRecord(context.Context, Actor, string, string, ResumeRecordInput) (Record, error)
+	FreezeRecord(context.Context, Actor, string, string, FreezeRecordInput) (Record, error)
+	UnfreezeRecord(context.Context, Actor, string, string, UnfreezeRecordInput) (Record, error)
 	DeleteRecord(context.Context, Actor, string, string, WorkItemRevision) error
 	RecordRecycleBin(context.Context, Actor, string, RecordPageQuery) (RecordRecycleBinPage, error)
 	RestoreRecordFromRecycleBin(context.Context, Actor, string, string, WorkItemRevision) (RecordRecycleBinEntry, error)

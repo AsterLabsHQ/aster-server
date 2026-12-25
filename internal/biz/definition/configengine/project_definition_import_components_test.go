@@ -2,9 +2,12 @@ package configengine
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 )
 
 func TestProjectImportComponentDependenciesAndRewrite(t *testing.T) {
@@ -14,6 +17,10 @@ func TestProjectImportComponentDependenciesAndRewrite(t *testing.T) {
 		Types: []ProjectWorkItemType{{
 			ID: "shared", Key: "work", Name: "Work",
 			ReadGroupIDs: []string{"shared"},
+			TerminationReasons: []TerminationReason{
+				{ID: "duplicate", Name: "重复需求"},
+				{ID: "obsolete", Name: "已过期", Disabled: true},
+			},
 			RoleIDs:      []string{"shared", "z-role"}, WorkflowIDs: []string{"shared", "node-workflow"}, DefaultWorkflowID: "shared",
 			VisibilityRules: []WorkItemVisibilityRule{{ID: "managers", Name: "Managers", Match: "always",
 				ManagersOf: []WorkItemManagerAudience{{Source: "role", RoleID: "shared", Scope: "chain"}, {Source: "creator", Scope: "direct"}}}},
@@ -175,6 +182,10 @@ func TestProjectImportComponentDependenciesAndRewrite(t *testing.T) {
 		rollupValue.SourceTypeID != "new-type" || rewritten.Fields[0].Options[0].ID != "shared" {
 		t.Fatalf("wrong form, relation, rollup or option rewrite: %+v", rewritten)
 	}
+	if !slices.Equal(mappedType.TerminationReasons, config.Types[0].TerminationReasons) {
+		t.Fatalf("termination reasons were not copied during template import: %+v", mappedType.TerminationReasons)
+	}
+	rewritten.Types[0].TerminationReasons[0].Name = "changed"
 	rewritten.Fields[0].Options[0].Label = "changed"
 	rewritten.Types[0].FieldBindings[0].DefaultValue[0] = '0'
 	rewritten.Types[0].ActionPolicy.Update.GroupIDs[0] = "changed"
@@ -222,5 +233,76 @@ func TestProjectImportRelatedViewNameTemplateFieldDependency(t *testing.T) {
 	rewritten[0].Text = "Changed "
 	if nameTemplate[0].Text != "Review " || nameTemplate[2].FieldID != field.ID {
 		t.Fatalf("editing the imported title changed the original: %+v", nameTemplate)
+	}
+}
+
+func TestTerminationReasonsValidationAndCopy(t *testing.T) {
+	reasons, err := NormalizeTerminationReasons([]TerminationReason{
+		{ID: "dup", Name: " 重复工作项 "},
+		{ID: "cancel", Name: "需求取消", Disabled: true},
+	})
+	if err != nil {
+		t.Fatalf("valid termination reasons rejected: %v", err)
+	}
+	if len(reasons) != 2 || reasons[0].Name != "重复工作项" || !reasons[1].Disabled {
+		t.Fatalf("unexpected normalized termination reasons: %+v", reasons)
+	}
+
+	// Empty list normalizes to nil.
+	if empty, err := NormalizeTerminationReasons(nil); err != nil || empty != nil {
+		t.Fatalf("empty reasons = %+v, %v", empty, err)
+	}
+
+	// Maximum 30 reasons allowed; 31st is rejected.
+	thirty := make([]TerminationReason, MaxTerminationReasons)
+	for i := range thirty {
+		thirty[i] = TerminationReason{ID: fmt.Sprintf("reason_%02d", i+1), Name: fmt.Sprintf("原因 %d", i+1)}
+	}
+	if _, err := NormalizeTerminationReasons(thirty); err != nil {
+		t.Fatalf("30 termination reasons rejected: %v", err)
+	}
+	over := append(slices.Clone(thirty), TerminationReason{ID: "reason_31", Name: "原因 31"})
+	if _, err := NormalizeTerminationReasons(over); !errs.HasCode(err, "invalid_termination_reasons") {
+		t.Fatalf("31 reasons error = %v", err)
+	}
+
+	// Invalid ID, duplicate ID, and empty name are rejected.
+	for name, bad := range map[string][]TerminationReason{
+		"bad_id":     {{ID: "bad id!", Name: "无效"}},
+		"dup_id":     {{ID: "dup", Name: "A"}, {ID: "dup", Name: "B"}},
+		"empty_name": {{ID: "empty", Name: "   "}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := NormalizeTerminationReasons(bad); !errs.HasCode(err, "invalid_termination_reasons") {
+				t.Fatalf("%s error = %v", name, err)
+			}
+		})
+	}
+
+	// MaterializeProjectDefinition preserves termination reasons on copied definitions.
+	def := ProjectDefinition{
+		Types: []ProjectWorkItemType{{
+			ID:                 "task",
+			Key:                "task",
+			Name:               "任务",
+			WorkflowIDs:        []string{"wf"},
+			DefaultWorkflowID:  "wf",
+			TerminationReasons: reasons,
+		}},
+		Workflows: []ProjectWorkflow{{
+			ID: "wf", Key: "wf", Name: "默认流程", InitialStatusID: "open",
+			Statuses: []WorkflowStatus{{ID: "open", Name: "待处理", Category: "todo"}, {ID: "done", Name: "已完成", Category: "done"}},
+		}},
+	}
+	normalized, err := NormalizeProjectDefinition(def)
+	if err != nil {
+		t.Fatalf("normalize definition: %v", err)
+	}
+	materialized, err := MaterializeProjectDefinition(normalized)
+	if err != nil {
+		t.Fatalf("materialize definition: %v", err)
+	}
+	if !slices.Equal(materialized.Types[0].TerminationReasons, reasons) {
+		t.Fatalf("materialized termination reasons = %+v, want %+v", materialized.Types[0].TerminationReasons, reasons)
 	}
 }

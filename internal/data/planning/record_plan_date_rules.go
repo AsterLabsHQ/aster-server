@@ -133,7 +133,7 @@ func requireRecordPlanScheduleRoot(ctx context.Context, access planAccess, rootI
 	if err != nil {
 		return workitemmodel.Record{}, err
 	}
-	if err := action.require(ctx, access, root, action.policy.Update, access.writing); err != nil {
+	if err := action.requireUpdate(ctx, access, root, access.writing); err != nil {
 		return workitemmodel.Record{}, err
 	}
 	return root, nil
@@ -448,7 +448,7 @@ func requireRecordPlanDateRuleTargetEdits(ctx context.Context, access planAccess
 			if err != nil {
 				return err
 			}
-			if err := action.require(ctx, access, record, action.policy.Update, true); err != nil {
+			if err := action.requireUpdate(ctx, access, record, true); err != nil {
 				return err
 			}
 			checked[endpoint.RecordID] = true

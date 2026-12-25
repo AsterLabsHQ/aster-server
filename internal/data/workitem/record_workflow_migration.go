@@ -289,7 +289,11 @@ func (scope recordWorkflowMigrationScope) checkBatchPredecessorPass(ctx context.
 					changed = true
 					break
 				}
-				category = statusCategory(predecessor.Workflow, predecessor.Status)
+				if predecessor.Termination != nil {
+					category = "done"
+				} else {
+					category = statusCategory(predecessor.Workflow, predecessor.Status)
+				}
 			}
 			if category != "done" {
 				issue := incompleteTaskDependency(dependency.Kind)
@@ -343,6 +347,14 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 	entry.item.SourceStatusID = before.Status
 	if input.ExpectedRevision != revision {
 		entry.issue("stale_revision", "工作项已更新，请刷新列表后重新预览")
+		return entry, nil
+	}
+	if before.Termination != nil {
+		entry.issue("record_terminated", "该工作项已终止，请先恢复后再操作")
+		return entry, nil
+	}
+	if before.Freeze != nil {
+		entry.issue("record_frozen", "该工作项已冻结，请先解冻后再操作")
 		return entry, nil
 	}
 	kind, exists := scope.kinds[before.TypeID]

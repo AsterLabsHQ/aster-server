@@ -8,6 +8,7 @@ import (
 
 	crossspacebiz "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace"
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 )
 
 type crossSpaceNodeSyncWork struct {
@@ -140,6 +141,12 @@ func (s *Service) applyCrossSpaceNodeSyncJob(ctx context.Context, tx *sql.Tx, jo
 }
 
 func nodeSyncEndpointOutcome(err error) (status, code string, result error) {
+	if errs.HasCode(err, "record_terminated") {
+		return crossSpaceSyncSkipped, "record_terminated", nil
+	}
+	if errs.HasCode(err, "record_frozen") {
+		return crossSpaceSyncSkipped, "record_frozen", nil
+	}
 	if crossSpaceSyncDomainStatus(err) == 404 {
 		return crossSpaceSyncSkipped, "endpoint_unavailable", nil
 	}

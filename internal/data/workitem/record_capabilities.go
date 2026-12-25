@@ -80,6 +80,8 @@ func (check recordCapabilityCheck) load(ctx context.Context, item *workitembiz.R
 	if err != nil {
 		return err
 	}
+	mutable := record.Termination == nil && record.Freeze == nil
+	canEdit := check.canEdit && mutable
 	allowed := make(map[string]bool)
 	for _, candidate := range []struct {
 		name       string
@@ -87,9 +89,9 @@ func (check recordCapabilityCheck) load(ctx context.Context, item *workitembiz.R
 		applicable bool
 		readers    bool
 	}{
-		{workitemmodel.RecordCapabilityUpdate, action.policy.Update, check.canEdit, false},
-		{workitemmodel.RecordCapabilityBatchUpdate, action.policy.BatchUpdate, check.canEdit, false},
-		{workitemmodel.RecordCapabilityTransition, action.policy.Transition, check.canEdit && !record.HasNodeFlow, false},
+		{workitemmodel.RecordCapabilityUpdate, action.policy.Update, canEdit, false},
+		{workitemmodel.RecordCapabilityBatchUpdate, action.policy.BatchUpdate, canEdit, false},
+		{workitemmodel.RecordCapabilityTransition, action.policy.Transition, canEdit && !record.HasNodeFlow, false},
 		{workitemmodel.RecordCapabilityExport, action.policy.Export, true, true},
 	} {
 		if !candidate.applicable {

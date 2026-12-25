@@ -95,6 +95,9 @@ func projectRecordSchema(revision int64, types []configmodel.Type, relations []c
 		if schedule := kind.OverallSchedule; schedule != nil && readable[schedule.DateRangeFieldID] && readable[schedule.EstimateFieldID] {
 			projected.OverallSchedule = cloneWorkItemOverallSchedule(schedule)
 		}
+		if len(projectType.TerminationReasons) > 0 {
+			projected.TerminationReasons = slices.Clone(projectType.TerminationReasons)
+		}
 		projected.Workflows, projected.DefaultWorkflowID = recordSchemaWorkflows(kind.Workflow, projectType, workflows)
 		projected.WorkflowSelectionRules = visibleWorkflowSelectionRules(projectType.WorkflowSelectionRules, readable)
 		visibleFields[kind.ID] = readable

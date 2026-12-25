@@ -92,6 +92,7 @@ const (
 			WHEN 'record.number' THEN to_jsonb(r.record_number)
 			WHEN 'record.type' THEN to_jsonb(r.type_id)
 			WHEN 'record.status' THEN to_jsonb(r.status)
+			WHEN 'record.state' THEN to_jsonb(CASE WHEN r.terminated_at IS NOT NULL THEN 'terminated' WHEN r.frozen_at IS NOT NULL THEN 'frozen' ELSE 'open' END)
 			WHEN 'record.assignee' THEN (SELECT COALESCE(jsonb_agg(assignee.member_id), '[]'::jsonb) FROM record_assignees assignee
 				WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (r.tenant_id, r.project_id, r.id))
 			WHEN 'record.created_at' THEN to_jsonb(to_char(r.created_at AT TIME ZONE n.zone, 'YYYY-MM-DD'))
@@ -109,6 +110,7 @@ const (
 			WHEN 'record.number' THEN to_jsonb(nr.record_number)
 			WHEN 'record.type' THEN to_jsonb(nr.type_id)
 			WHEN 'record.status' THEN to_jsonb(nr.status)
+			WHEN 'record.state' THEN to_jsonb(CASE WHEN nr.terminated_at IS NOT NULL THEN 'terminated' WHEN nr.frozen_at IS NOT NULL THEN 'frozen' ELSE 'open' END)
 			WHEN 'record.assignee' THEN (SELECT COALESCE(jsonb_agg(assignee.member_id), '[]'::jsonb) FROM record_assignees assignee
 				WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (nr.tenant_id, nr.project_id, nr.id))
 			WHEN 'record.created_at' THEN to_jsonb(to_char(nr.created_at AT TIME ZONE n.zone, 'YYYY-MM-DD'))

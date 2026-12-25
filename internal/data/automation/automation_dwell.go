@@ -32,7 +32,7 @@ const automationDwellStatusSourceSQL = `
 	SELECT item.id, ''::text, item.status_entered_revision, item.status_entered_at, item.status
 	FROM records item
 	JOIN project_record_flows pinned ON ` + automationDwellPinnedFlowSQL + `
-	WHERE settings.source = 'status' AND item.archived_at IS NULL AND item.deleted_at IS NULL
+	WHERE settings.source = 'status' AND item.archived_at IS NULL AND item.deleted_at IS NULL AND item.terminated_at IS NULL
 	AND (item.tenant_id, item.project_id, item.type_id) = (kind.tenant_id, kind.project_id, kind.id)
 	AND item.status = r.trigger->>'statusId'
 	AND (NULLIF(r.trigger->>'workflowId', '') IS NULL OR item.flow_key = r.trigger->>'workflowId')
@@ -46,7 +46,7 @@ const automationDwellNodeSourceSQL = `
 	FROM record_node_attempts plan
 	JOIN records item ON (item.tenant_id, item.project_id, item.id) = (plan.tenant_id, plan.project_id, plan.record_id)
 	JOIN project_record_flows pinned ON ` + automationDwellPinnedFlowSQL + `
-	WHERE settings.source = 'node' AND item.archived_at IS NULL AND item.deleted_at IS NULL
+	WHERE settings.source = 'node' AND item.archived_at IS NULL AND item.deleted_at IS NULL AND item.terminated_at IS NULL
 	AND (plan.tenant_id, plan.project_id, item.type_id) = (kind.tenant_id, kind.project_id, kind.id)
 	AND item.flow_key = r.trigger->>'workflowId'
 	AND ` + automationScheduledNodeSelectorSQL + `
@@ -179,7 +179,7 @@ func consumeAutomationDwell(ctx context.Context, tx *sql.Tx, rule automationRule
 		(tenant_id, project_id, rule_id, rule_revision, record_id, node_id, entry_revision)
 		SELECT item.tenant_id, item.project_id, $3, $4::bigint, item.id, $6::text, $7::bigint
 		FROM records item WHERE (item.tenant_id, item.project_id, item.id) = ($1,$2,$5)
-			AND item.archived_at IS NULL AND item.deleted_at IS NULL
+			AND item.archived_at IS NULL AND item.deleted_at IS NULL AND item.terminated_at IS NULL
 		ON CONFLICT DO NOTHING RETURNING 1`,
 		rule.TenantID, rule.ProjectID, rule.ID, candidate.ruleRevision, candidate.recordID, candidate.nodeID, candidate.entryRevision).Scan(&inserted)
 	if errors.Is(err, sql.ErrNoRows) {

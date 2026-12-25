@@ -73,7 +73,7 @@ func (s *Service) RecordDetailForm(ctx context.Context, actor workitembiz.Actor,
 		if err != nil {
 			return err
 		}
-		canEdit = canEdit && record.ArchivedAt == nil
+		canEdit = canEdit && record.ArchivedAt == nil && record.Termination == nil && record.Freeze == nil
 		var action recordActionAccess
 		if canEdit || actor.Kind() == authz.Member {
 			action, err = access.loadRecordActionAccess(ctx, record.ID)

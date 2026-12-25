@@ -52,7 +52,7 @@ const automationScheduledNodeSelectorSQL = `(CASE WHEN r.trigger ? 'nodeIds' THE
     AND ((r.trigger->'nodeIds') ? plan.node_id)
     ELSE NULLIF(r.trigger->>'nodeId', '') IS NULL OR plan.node_id = r.trigger->>'nodeId' END)`
 
-const automationDeadlineNodeEligibleSQL = `item.archived_at IS NULL AND item.deleted_at IS NULL AND item.flow_key = r.trigger->>'workflowId'
+const automationDeadlineNodeEligibleSQL = `item.archived_at IS NULL AND item.deleted_at IS NULL AND item.terminated_at IS NULL AND item.frozen_at IS NULL AND item.flow_key = r.trigger->>'workflowId'
 	AND item.status <> (pinned.snapshot #>> '{nodeFlow,completedStatusId}')
 	AND (pinned.snapshot #> '{nodeFlow,nodes}') @> jsonb_build_array(jsonb_build_object('id', plan.node_id))
 	AND ` + automationScheduledNodeSelectorSQL + `

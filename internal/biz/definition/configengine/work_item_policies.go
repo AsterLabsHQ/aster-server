@@ -352,3 +352,32 @@ func ValidateProjectOverallSchedule(kind Type, definition *ProjectDefinition) er
 			return defined && slices.Contains(definition.Types[typeIndex].RoleIDs, id)
 		})
 }
+
+const MaxTerminationReasons = 30
+
+func CloneTerminationReasons(reasons []TerminationReason) []TerminationReason {
+	if len(reasons) == 0 {
+		return nil
+	}
+	return slices.Clone(reasons)
+}
+
+func NormalizeTerminationReasons(reasons []TerminationReason) ([]TerminationReason, error) {
+	if len(reasons) == 0 {
+		return nil, nil
+	}
+	if len(reasons) > MaxTerminationReasons {
+		return nil, invalid("invalid_termination_reasons", "终止原因最多可配置 30 项")
+	}
+	seen := make(map[string]bool, len(reasons))
+	normalized := make([]TerminationReason, 0, len(reasons))
+	for _, reason := range reasons {
+		reason.Name = strings.TrimSpace(reason.Name)
+		if !configIdentifier.MatchString(reason.ID) || !configText(reason.Name, 120) || seen[reason.ID] {
+			return nil, invalid("invalid_termination_reasons", "终止原因的标识和名称须有效且不重复")
+		}
+		seen[reason.ID] = true
+		normalized = append(normalized, reason)
+	}
+	return normalized, nil
+}

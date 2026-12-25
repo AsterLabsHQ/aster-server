@@ -981,7 +981,7 @@ func queryPanoramaTimelineNodeTasks(ctx context.Context, access readAccess, item
 		WHERE (a.tenant_id,a.project_id,a.record_id)=(task.tenant_id,task.project_id,task.id) AND tm.disabled_at IS NULL
 	) assignee ON true
 	JOIN picks picked ON (picked.parent_id,picked.node_id,picked.member_id)=(selected.parent_id,selected.node_id,assignee.member_id)
-	WHERE r.archived_at IS NULL AND task.archived_at IS NULL AND ` + rowVisible + `
+	WHERE r.archived_at IS NULL AND r.terminated_at IS NULL AND task.archived_at IS NULL AND task.terminated_at IS NULL AND ` + rowVisible + `
 	AND (task.planned_start_date IS NOT NULL OR task.planned_due_date IS NOT NULL OR task.estimate_minutes IS NOT NULL)
 	AND (task.planned_start_date IS NULL OR task.planned_start_date <= $9::date)
 	AND (task.planned_due_date IS NULL OR task.planned_due_date >= $8::date)

@@ -110,19 +110,20 @@ type FieldHelpLink struct {
 }
 
 type Type struct {
-	ID               string                   `json:"id"`
-	Key              string                   `json:"key"`
-	Name             string                   `json:"name"`
-	IsTask           bool                     `json:"isTask"`
-	Disabled         bool                     `json:"disabled,omitempty"`
-	WorkTimeTracking string                   `json:"workTimeTracking,omitempty"`
-	OverallSchedule  *WorkItemOverallSchedule `json:"overallSchedule,omitempty"`
-	Visibility       string                   `json:"visibility,omitempty"`
-	ReadGroupIDs     []string                 `json:"readGroupIds,omitempty"`
-	VisibilityRules  []WorkItemVisibilityRule `json:"visibilityRules,omitempty"`
-	ActionPolicy     *WorkItemActionPolicy    `json:"actionPolicy,omitempty"`
-	Fields           []Field                  `json:"fields"`
-	Workflow         *Workflow                `json:"workflow,omitempty"`
+	ID                 string                   `json:"id"`
+	Key                string                   `json:"key"`
+	Name               string                   `json:"name"`
+	IsTask             bool                     `json:"isTask"`
+	Disabled           bool                     `json:"disabled,omitempty"`
+	WorkTimeTracking   string                   `json:"workTimeTracking,omitempty"`
+	OverallSchedule    *WorkItemOverallSchedule `json:"overallSchedule,omitempty"`
+	TerminationReasons []TerminationReason      `json:"terminationReasons,omitempty"`
+	Visibility         string                   `json:"visibility,omitempty"`
+	ReadGroupIDs       []string                 `json:"readGroupIds,omitempty"`
+	VisibilityRules    []WorkItemVisibilityRule `json:"visibilityRules,omitempty"`
+	ActionPolicy       *WorkItemActionPolicy    `json:"actionPolicy,omitempty"`
+	Fields             []Field                  `json:"fields"`
+	Workflow           *Workflow                `json:"workflow,omitempty"`
 }
 
 type Module struct {
@@ -316,6 +317,13 @@ type WorkItemOverallSchedule struct {
 	DateRangeFieldID string   `json:"dateRangeFieldId"`
 	EstimateFieldID  string   `json:"estimateFieldId"`
 	RoleIDs          []string `json:"roleIds"`
+}
+
+// TerminationReason is one configured reason selectable when terminating a work item.
+type TerminationReason struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Disabled bool   `json:"disabled,omitempty"`
 }
 
 type WorkItemVisibilityRule struct {

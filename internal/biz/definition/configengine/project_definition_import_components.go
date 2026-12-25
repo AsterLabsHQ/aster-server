@@ -143,6 +143,7 @@ func rewriteProjectImportDefinition(definition any, id, key, name string, rewrit
 			slices.Sort(policy.EditorRoleIDs)
 			value.Baseline = &policy
 		}
+		value.TerminationReasons = CloneTerminationReasons(value.TerminationReasons)
 		value.DetailFormVariants = slices.Clone(value.DetailFormVariants)
 		for i := range value.DetailFormVariants {
 			variant := &value.DetailFormVariants[i]

@@ -165,6 +165,7 @@ type (
 	TemplateSimulationStep             = configmodel.TemplateSimulationStep
 	TemplateSimulationStepResult       = configmodel.TemplateSimulationStepResult
 	TemplateViewSnapshot               = configmodel.TemplateViewSnapshot
+	TerminationReason                  = configmodel.TerminationReason
 	Type                               = configmodel.Type
 	ViewInput                          = viewsmodel.ViewInput
 	WorkItemActionPolicy               = configmodel.WorkItemActionPolicy

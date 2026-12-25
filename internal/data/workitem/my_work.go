@@ -40,7 +40,7 @@ const myWorkAssignedRecordsSQL = `WITH potential_node_work AS MATERIALIZED (
 		ON node.definition->>'id'=attempt.current_node_id
 	LEFT JOIN automation_record_node_dates plan ON (plan.tenant_id,plan.project_id,plan.record_id,plan.node_id,plan.flow_key,plan.flow_config_revision)
 		=(r.tenant_id,r.project_id,r.id,attempt.current_node_id,r.flow_key,r.flow_config_revision)
-	WHERE r.archived_at IS NULL AND COALESCE(node.definition->>'completion','any')<>'automatic'
+	WHERE r.archived_at IS NULL AND r.terminated_at IS NULL AND COALESCE(node.definition->>'completion','any')<>'automatic'
 		AND COALESCE(node.definition->>'assigneeMode','') IN ('','role_linked','direct','role_scope')
 		AND (COALESCE(node.definition->>'assigneeMode','') IN ('','role_linked') OR EXISTS (
 			SELECT 1 FROM record_node_assignees assigned WHERE
@@ -73,7 +73,7 @@ const myWorkVisibleSQL = `
 		SELECT item->>'name' AS name, item->>'category' AS category
 		FROM jsonb_array_elements(flow.snapshot->'statuses') AS item WHERE item->>'id' = r.status LIMIT 1
 	) status ON true
-	WHERE r.tenant_id = $1 AND r.archived_at IS NULL AND ($3::boolean OR status.category IS DISTINCT FROM 'done')
+	WHERE r.tenant_id = $1 AND r.archived_at IS NULL AND ($3::boolean OR (r.terminated_at IS NULL AND status.category IS DISTINCT FROM 'done'))
 		AND ` + tenantMemberActiveSQL + ` AND `
 
 // Work without a due date comes last. The project order ignores the dates.

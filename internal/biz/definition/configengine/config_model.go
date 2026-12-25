@@ -110,6 +110,11 @@ func NormalizeConfigWithCatalog(config ProjectConfig, definition *ProjectDefinit
 		if err := ValidateProjectOverallSchedule(*kind, definition); err != nil {
 			return ProjectConfig{}, err
 		}
+		var reasonErr error
+		kind.TerminationReasons, reasonErr = NormalizeTerminationReasons(kind.TerminationReasons)
+		if reasonErr != nil {
+			return ProjectConfig{}, reasonErr
+		}
 		var formulaErr error
 		formulaexpr.ValidateFieldsWithRollups(kind.Fields, rollups, kind.ID, func(_ Field, err error) bool { formulaErr = err; return true })
 		if formulaErr != nil {

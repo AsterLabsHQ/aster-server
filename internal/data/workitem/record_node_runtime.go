@@ -155,7 +155,7 @@ func (s *Service) projectRecordNodeAssignees(ctx context.Context, access recordA
 		}
 		managesRestricted = delegation == businessLineNodeSuperAdmin
 	}
-	if (manual || access.admin) && result.State == nodeActive && record.ArchivedAt == nil && (access.admin || access.projectEditor) {
+	if (manual || access.admin) && result.State == nodeActive && record.ArchivedAt == nil && record.Termination == nil && record.Freeze == nil && (access.admin || access.projectEditor) {
 		access.writing = false
 		action, err := access.loadRecordActionAccess(ctx, record.ID)
 		if err != nil {
@@ -302,7 +302,7 @@ func projectRecordNodeMutationRevisions(ctx context.Context, access recordAccess
 ) error {
 	byID := indexBy(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) string { return node.ID })
 	var mayMutateReviewElements bool
-	if access.admin && !access.actor.IsApplication() && record.ArchivedAt == nil && result.State == nodeActive {
+	if access.admin && !access.actor.IsApplication() && record.ArchivedAt == nil && record.Termination == nil && record.Freeze == nil && result.State == nodeActive {
 		denied := recordLifecycleTopologyAuthorityRequired()
 		err := requireCompleteProjectTenantAdmin(ctx, access.tx, access.actor, false, denied)
 		if err != nil && !errors.Is(err, denied) {
@@ -347,7 +347,7 @@ func projectRecordNodeMutationRevisions(ctx context.Context, access recordAccess
 }
 
 func projectedReviewNodeRevisionRequests(access recordAccess, record workitembiz.Record, definition configmodel.ProjectWorkflowNode, node configmodel.RecordNode, mayMutateReviewElements bool) []recordNodeRevisionRequest {
-	if record.ArchivedAt != nil || node.State != nodeActive || access.actor.IsApplication() || (!access.admin && !access.projectEditor) {
+	if record.ArchivedAt != nil || record.Termination != nil || record.Freeze != nil || node.State != nodeActive || access.actor.IsApplication() || (!access.admin && !access.projectEditor) {
 		return nil
 	}
 	owner := access.admin || slices.Contains(node.AssigneeIDs, access.actor.MemberID())
@@ -386,7 +386,7 @@ func projectRecordNodeSubmissions(ctx context.Context, access recordAccess, reco
 		return err
 	}
 	result.SubmissionProfile = profile
-	if record.ArchivedAt != nil || access.actor.IsApplication() || (!access.admin && !access.projectEditor) || result.State != nodeActive ||
+	if record.ArchivedAt != nil || record.Termination != nil || record.Freeze != nil || access.actor.IsApplication() || (!access.admin && !access.projectEditor) || result.State != nodeActive ||
 		(profile == nodeSubmissionDirectAdministrator && !access.admin) {
 		return nil
 	}
@@ -476,6 +476,9 @@ func (s *Service) SetRecordNodeAssignees(ctx context.Context, actor workitembiz.
 			return err
 		}
 		if err := action.require(ctx, access, record, action.policy.Update, true); err != nil {
+			return err
+		}
+		if err := requireRecordMutable(record); err != nil {
 			return err
 		}
 		flow, state, err := loadRequiredRecordNodeFlow(ctx, tx, actor.TenantID(), projectID, recordID)

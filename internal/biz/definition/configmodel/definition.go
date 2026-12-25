@@ -156,6 +156,7 @@ type ProjectWorkItemType struct {
 	DetailFormVariants           []ProjectDetailFormVariant         `json:"detailFormVariants,omitempty"`
 	DetailMetricCharts           []ProjectDetailMetricChart         `json:"detailMetricCharts,omitempty"`
 	Baseline                     *ProjectWorkItemBaselinePolicy     `json:"baseline,omitempty"`
+	TerminationReasons           []TerminationReason                `json:"terminationReasons,omitempty"`
 }
 
 type ProjectWorkItemBaselinePolicy struct {

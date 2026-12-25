@@ -41,6 +41,12 @@ func validateDefinitionWorkPolicies(raw []byte) error {
 				}
 				return validateOverallScheduleJSON(value)
 			}
+			if strings.EqualFold(name, "terminationReasons") {
+				if name != "terminationReasons" {
+					return errors.New("use the terminationReasons work item type property")
+				}
+				return validateTerminationReasonsJSON(value)
+			}
 			if strings.EqualFold(name, "actionPolicy") {
 				_, err := validateStrictWorkItemActionRules(value)
 				return err
@@ -142,6 +148,25 @@ func validateOverallScheduleJSON(raw json.RawMessage) error {
 			return errors.New("overallSchedule role IDs must be valid and distinct")
 		}
 		roles[roleID] = struct{}{}
+	}
+	return nil
+}
+
+func validateTerminationReasonsJSON(raw json.RawMessage) error {
+	if string(raw) == "null" {
+		return nil
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return errors.New("terminationReasons must be an array")
+	}
+	if len(items) > 30 {
+		return errors.New("terminationReasons accepts at most 30 entries")
+	}
+	for _, item := range items {
+		if err := validateObjectProperties(item, "id", "name", "disabled"); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -109,7 +109,7 @@ func loadDueNotificationCandidates(ctx context.Context, tx *sql.Tx, now time.Tim
 		JOIN users account ON account.id = member.user_id
 		LEFT JOIN member_notification_preferences pref
 			ON (pref.tenant_id, pref.member_id) = (r.tenant_id, ra.member_id)
-		WHERE r.archived_at IS NULL AND r.deleted_at IS NULL
+		WHERE r.archived_at IS NULL AND r.deleted_at IS NULL AND r.terminated_at IS NULL AND r.frozen_at IS NULL
 			AND r.planned_due_date IS NOT NULL
 			AND r.planned_due_date IN (
 				($1::timestamptz AT TIME ZONE s.base_time_zone)::date + 1,
@@ -162,7 +162,7 @@ func loadDueNotificationCandidates(ctx context.Context, tx *sql.Tx, now time.Tim
 		JOIN users account ON account.id = member.user_id
 		LEFT JOIN member_notification_preferences pref
 			ON (pref.tenant_id, pref.member_id) = (r.tenant_id, recipient.member_id)
-		WHERE r.archived_at IS NULL AND r.deleted_at IS NULL
+		WHERE r.archived_at IS NULL AND r.deleted_at IS NULL AND r.terminated_at IS NULL AND r.frozen_at IS NULL
 			AND plan.due_date IS NOT NULL
 			AND plan.due_date IN (
 				($1::timestamptz AT TIME ZONE s.base_time_zone)::date + 1,

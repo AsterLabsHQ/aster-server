@@ -200,6 +200,10 @@ func (s *Service) completeCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx, 
 		return "", "", err
 	}
 	switch domain.Code {
+	case "record_terminated":
+		return crossSpaceSyncSkipped, "record_terminated", nil
+	case "record_frozen":
+		return crossSpaceSyncSkipped, "record_frozen", nil
 	case "cross_space_flow_prerequisite_unmet":
 		return crossSpaceSyncSkipped, "prerequisite_unmet", nil
 	case "node_attempt_conflict", "node_not_active":
@@ -239,8 +243,13 @@ func (s *Service) transitionCrossSpaceFlowTarget(ctx context.Context, tx *sql.Tx
 		return "", "", err
 	}
 	if err := write(automationtx.WithCause(ctx, tx, job.TenantID, cause)); err != nil {
-		var domain *errs.Error
-		if errors.As(err, &domain) && domain.Code == "cross_space_flow_prerequisite_unmet" {
+		if errs.HasCode(err, "record_terminated") {
+			return crossSpaceSyncSkipped, "record_terminated", nil
+		}
+		if errs.HasCode(err, "record_frozen") {
+			return crossSpaceSyncSkipped, "record_frozen", nil
+		}
+		if errs.HasCode(err, "cross_space_flow_prerequisite_unmet") {
 			return crossSpaceSyncSkipped, "prerequisite_unmet", nil
 		}
 		switch status := crossSpaceSyncDomainStatus(err); {

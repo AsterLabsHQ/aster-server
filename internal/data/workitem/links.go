@@ -85,13 +85,18 @@ func (s *Service) DeleteLink(ctx context.Context, actor workitembiz.Actor, proje
 func (s *Service) deleteAuthorizedLinkInTransaction(ctx context.Context, access recordAccess, link workitembiz.Link, revision int64) error {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	var sourceArchived, targetArchived, sourceDeleted, targetDeleted bool
+	var sourceTerminated, targetTerminated, sourceFrozen, targetFrozen bool
 	err := tx.QueryRowContext(ctx, `SELECT source.archived_at IS NOT NULL, target.archived_at IS NOT NULL,
-			source.deleted_at IS NOT NULL, target.deleted_at IS NOT NULL
+			source.deleted_at IS NOT NULL, target.deleted_at IS NOT NULL,
+			source.terminated_at IS NOT NULL, target.terminated_at IS NOT NULL,
+			source.frozen_at IS NOT NULL, target.frozen_at IS NOT NULL
 			FROM record_links link
 			JOIN records source ON (source.tenant_id, source.project_id, source.id) = (link.tenant_id, link.project_id, link.source_id)
 			JOIN records target ON (target.tenant_id, target.project_id, target.id) = (link.tenant_id, link.project_id, link.target_id)
 			WHERE link.tenant_id = $1 AND link.project_id = $2 AND link.relation_id = $3 AND link.source_id = $4 AND link.target_id = $5`,
-		actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID).Scan(&sourceArchived, &targetArchived, &sourceDeleted, &targetDeleted)
+		actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID).
+		Scan(&sourceArchived, &targetArchived, &sourceDeleted, &targetDeleted,
+			&sourceTerminated, &targetTerminated, &sourceFrozen, &targetFrozen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -105,6 +110,12 @@ func (s *Service) deleteAuthorizedLinkInTransaction(ctx context.Context, access 
 	}
 	if (sourceArchived && !sourceDeleted) || (targetArchived && !targetDeleted) {
 		return conflict("record_link_archived", "关联包含已归档工作项，请先恢复再取消关联")
+	}
+	if (sourceTerminated && !sourceDeleted) || (targetTerminated && !targetDeleted) {
+		return conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
+	}
+	if (sourceFrozen && !sourceDeleted) || (targetFrozen && !targetDeleted) {
+		return conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
 	}
 	if err := s.requireDeliverableLinkPublication(ctx, access, revision, link); err != nil {
 		return err
@@ -334,6 +345,12 @@ func validateLinkDefinition(ctx context.Context, access recordAccess, link worki
 	}
 	target, err := findEndpoint(ctx, tx, tenantID, projectID, link.TargetID)
 	if err != nil {
+		return configmodel.Relation{}, err
+	}
+	if err := requireLinkRecordMutable(source); err != nil {
+		return configmodel.Relation{}, err
+	}
+	if err := requireLinkRecordMutable(target); err != nil {
 		return configmodel.Relation{}, err
 	}
 	if source.TypeID != definition.SourceTypeID || target.TypeID != definition.TargetTypeID {

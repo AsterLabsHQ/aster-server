@@ -50,6 +50,10 @@ type (
 	RecordTypeChangeFieldMappingPreview = workitemmodel.RecordTypeChangeFieldMappingPreview
 	RecordTypeChangeDroppedLink         = workitemmodel.RecordTypeChangeDroppedLink
 	RecordTypeChangePreview             = workitemmodel.RecordTypeChangePreview
+	TerminateRecordInput                = workitemmodel.TerminateRecordInput
+	ResumeRecordInput                   = workitemmodel.ResumeRecordInput
+	FreezeRecordInput                   = workitemmodel.FreezeRecordInput
+	UnfreezeRecordInput                 = workitemmodel.UnfreezeRecordInput
 )
 
 const (
@@ -59,4 +63,8 @@ const (
 	RecordBatchArchive         = workitemmodel.RecordBatchArchive
 	RecordBatchDelete          = workitemmodel.RecordBatchDelete
 	RecordCapabilityChangeType = workitemmodel.RecordCapabilityChangeType
+	RecordCapabilityTerminate  = workitemmodel.RecordCapabilityTerminate
+	RecordCapabilityResume     = workitemmodel.RecordCapabilityResume
+	RecordCapabilityFreeze     = workitemmodel.RecordCapabilityFreeze
+	RecordCapabilityUnfreeze   = workitemmodel.RecordCapabilityUnfreeze
 )

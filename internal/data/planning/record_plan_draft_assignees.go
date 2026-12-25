@@ -187,7 +187,7 @@ func (draft recordPlanDraftAccess) applyDraftNodeAssignees(ctx context.Context, 
 	if err != nil {
 		return err
 	}
-	if err := action.require(ctx, access, node.record, action.policy.Update, true); err != nil {
+	if err := action.requireUpdate(ctx, access, node.record, true); err != nil {
 		return err
 	}
 	if err := requireRecordPlanLivePublication(ctx, access, node.record, draft.flow); err != nil {

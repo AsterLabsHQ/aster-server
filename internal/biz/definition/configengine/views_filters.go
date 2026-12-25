@@ -355,6 +355,9 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, a
 		if _, ok := recordFilterProperty(input.Property); !ok || input.FieldID != "" || input.Part != "" || input.AnchorFieldID != "" {
 			return RecordQueryFilter{}, invalidRecordFilter("每个条件须指定一个字段或一个有效的内置属性")
 		}
+		if input.Property == "state" && input.Operator != "any_of" && input.Operator != "none_of" {
+			return RecordQueryFilter{}, invalidRecordFilter("工作项状态条件须使用属于任一或都不属于")
+		}
 	} else if !configIdentifier.MatchString(input.FieldID) {
 		return RecordQueryFilter{}, invalidRecordFilter("字段筛选条件需要有效的字段标识")
 	}

@@ -186,6 +186,9 @@ func createRecordPlanBaselineInTx(ctx context.Context, access planAccess, config
 	if !allowed {
 		return planningbiz.RecordPlanBaselineSummary{}, planBaselineForbidden()
 	}
+	if err := requireRecordMutable(root); err != nil {
+		return planningbiz.RecordPlanBaselineSummary{}, err
+	}
 	var lockedRev int64
 	err = access.tx.QueryRowContext(ctx, `SELECT revision FROM records
 		WHERE (tenant_id,project_id,id)=($1,$2,$3) AND deleted_at IS NULL FOR UPDATE`,
@@ -592,6 +595,9 @@ func (s *Service) UpdateRecordPlanBaseline(ctx context.Context, actor planningbi
 		if err != nil {
 			return err
 		}
+		if err := requireRecordMutable(root); err != nil {
+			return err
+		}
 		policy, err := loadRecordPlanBaselinePolicy(ctx, tx, actor.TenantID(), projectID, form.revision, root.TypeID)
 		if err != nil {
 			return err
@@ -665,6 +671,9 @@ func (s *Service) DeleteRecordPlanBaseline(ctx context.Context, actor planningbi
 		}
 		root, err := findRecord(ctx, tx, actor.TenantID(), projectID, recordID)
 		if err != nil {
+			return err
+		}
+		if err := requireRecordMutable(root); err != nil {
 			return err
 		}
 		policy, err := loadRecordPlanBaselinePolicy(ctx, tx, actor.TenantID(), projectID, form.revision, root.TypeID)
