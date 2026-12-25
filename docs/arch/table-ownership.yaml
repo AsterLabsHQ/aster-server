@@ -2,14 +2,14 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: 594380c1034822103fc18f9ebbfd62f51588244d013c76cf4d628e189c2b8219
+sql_sha256: bd193db7b5fdf6e9d7feb79067a2b6ebd48dc3b32eaa2447218ee942a5259db5
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
   application_tables: 204
-  functions: 62
+  functions: 63
   triggers: 44
   trigger_tiers:
     A: 20
@@ -903,6 +903,12 @@ functions:
     source: internal/data/schema/migrations/0001_baseline.sql:427
     language: sql
     definition_sha256: ae616fa4e5c5c8479013e19baaf69d41eb0bc6ec493fd70dc6f803c502f06188
+  - name: project_configuration_audit_allows
+    signature: project_configuration_audit_allows(event_type text , resource_type text)
+    owner: definition
+    source: internal/data/schema/migrations/0011_project_settings_audit.sql:4
+    language: sql
+    definition_sha256: c2e3ec8802bd64f16721002eb6960e2d3414348413f4db91f357c1c7a19b306f
   - name: project_cross_space_customer_event
     signature: project_cross_space_customer_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
     owner: eventkit

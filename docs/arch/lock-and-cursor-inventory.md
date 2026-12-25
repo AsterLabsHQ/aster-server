@@ -1,9 +1,10 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 266 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 269 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
+| [internal/biz/authz/permissions.go:119](../../internal/biz/authz/permissions.go#L119) | `permissions` | `FOR SHARE in the same transaction without bumping source revision, skip hidden fields and subtasks without hints, drop invalid values with caller-readable field IDs, and create through the standard creation path` |
 | [internal/data/agent/attempt_control.go:85](../../internal/data/agent/attempt_control.go#L85) | `lockAttempt` | `FOR UPDATE OF a` |
 | [internal/data/agent/claim.go:46](../../internal/data/agent/claim.go#L46) | `Claim` | `pg_advisory_xact_lock(hashtextextended($1,0))` |
 | [internal/data/agent/config_store.go:33](../../internal/data/agent/config_store.go#L33) | `lockAgentMember` | `FOR UPDATE` |
@@ -257,8 +258,8 @@
 | [internal/data/workitem/node_intents.go:571](../../internal/data/workitem/node_intents.go#L571) | `lockNodeIntentWorkerScopes` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/workitem/record_access_writes.go:416](../../internal/data/workitem/record_access_writes.go#L416) | `lockTenantAdminSubject` | `FOR SHARE OF account` |
 | [internal/data/workitem/record_access_writes.go:421](../../internal/data/workitem/record_access_writes.go#L421) | `lockTenantAdminSubject` | `FOR SHARE` |
-| [internal/data/workitem/record_access_writes.go:521](../../internal/data/workitem/record_access_writes.go#L521) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
-| [internal/data/workitem/record_access_writes.go:542](../../internal/data/workitem/record_access_writes.go#L542) | `manageProjectConfiguration` | `FOR UPDATE` |
+| [internal/data/workitem/record_access_writes.go:501](../../internal/data/workitem/record_access_writes.go#L501) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
+| [internal/data/workitem/record_access_writes.go:522](../../internal/data/workitem/record_access_writes.go#L522) | `manageProjectConfiguration` | `FOR UPDATE` |
 | [internal/data/workitem/record_batch_job.go:297](../../internal/data/workitem/record_batch_job.go#L297) | `CancelRecordBatch` | `FOR UPDATE` |
 | [internal/data/workitem/record_batch_job.go:374](../../internal/data/workitem/record_batch_job.go#L374) | `claimRecordBatch` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/workitem/record_batch_job.go:445](../../internal/data/workitem/record_batch_job.go#L445) | `runRecordBatch` | `FOR UPDATE` |
@@ -267,6 +268,8 @@
 | [internal/data/workitem/record_batch_node_action.go:680](../../internal/data/workitem/record_batch_node_action.go#L680) | `readNodeIntentMemberFence` | `FOR SHARE OF member,account` |
 | [internal/data/workitem/record_business_line.go:171](../../internal/data/workitem/record_business_line.go#L171) | `readCreateBusinessLineDirectoryRevision` | `FOR SHARE` |
 | [internal/data/workitem/record_business_line.go:227](../../internal/data/workitem/record_business_line.go#L227) | `resolveRecordBusinessLine` | `FOR SHARE` |
+| [internal/data/workitem/record_copy.go:352](../../internal/data/workitem/record_copy.go#L352) | `lockRecordForCopy` | `FOR SHARE OF r` |
+| [internal/data/workitem/record_copy.go:401](../../internal/data/workitem/record_copy.go#L401) | `loadCopyableSubtasks` | `FOR SHARE OF r` |
 | [internal/data/workitem/record_cross_space.go:288](../../internal/data/workitem/record_cross_space.go#L288) | `sqlLockCreationProjectShare` | `FOR SHARE OF p` |
 | [internal/data/workitem/record_cross_space.go:289](../../internal/data/workitem/record_cross_space.go#L289) | `sqlLockCreationProjectUpdate` | `FOR UPDATE OF p` |
 | [test/testworld/identityfixture/tenant_admin.go:15](../../test/testworld/identityfixture/tenant_admin.go#L15) | `BootstrapTenantAdmin` | `FOR NO KEY UPDATE` |
