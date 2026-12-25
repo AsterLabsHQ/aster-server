@@ -385,7 +385,7 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		tableOwners["record_batches"] = "workitem"
 		tableOwners["metric_work_item_status_spans"] = "views"
 		tableOwners["metric_status_span_progress"] = "views"
-		tableOwners["invitation_role_receipts"] = "definition"
+		tableOwners["invitation_role_jobs"] = "definition"
 		tableOwners["member_work_times"] = "planning"
 		for _, name := range []string{"member_agent_notifications", "member_notification_preferences", "member_personal_notifications"} {
 			tableOwners[name] = "notification"

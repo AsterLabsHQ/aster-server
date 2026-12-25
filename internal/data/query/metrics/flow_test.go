@@ -440,6 +440,7 @@ func TestFlowMetricsPercentilesVisibilityLifecycleAndErrorsOnPostgres(t *testing
 	exec(`INSERT INTO metric_status_span_progress (tenant_id, project_id, last_sequence, backfilled_at) VALUES ($1, $2, 4, $3)`, w.tenantID, w.projectA, base)
 	currentThrough(nil)
 	exec(`INSERT INTO metric_status_span_progress (tenant_id, project_id, last_sequence, backfilled_at) VALUES ($1, $2, 0, $3)`, w.tenantID, w.projectB, base)
+	exec(`INSERT INTO event_relay_streams (tenant_id, scope_kind, scope_id, last_sequence) VALUES ($1, 'project', $2, 6)`, w.tenantID, w.projectA)
 	exec(`INSERT INTO event_relay_queue (tenant_id, scope_kind, scope_id, stream_sequence, event_id, event_type, schema_version, occurred_at) VALUES
 		($1, 'project', $2, 4, 'flow-seen', 'work_item.created', 1, $3),
 		($1, 'project', $2, 5, 'flow-other', 'work_item.updated', 1, $3),
