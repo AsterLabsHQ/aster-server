@@ -57,6 +57,21 @@ active_schema:
       referenced_columns: [tenant_id, id]
       on_delete: no action
       on_update: no action
+  replaced_functions:
+    - before:
+          name: project_configuration_audit_allows
+          signature: project_configuration_audit_allows(event_type text , resource_type text)
+          owner: definition
+          source: ""
+          language: sql
+          definition_sha256: ae616fa4e5c5c8479013e19baaf69d41eb0bc6ec493fd70dc6f803c502f06188
+      after:
+          name: project_configuration_audit_allows
+          signature: project_configuration_audit_allows(event_type text , resource_type text)
+          owner: definition
+          source: ""
+          language: sql
+          definition_sha256: c2e3ec8802bd64f16721002eb6960e2d3414348413f4db91f357c1c7a19b306f
   added_tables:
     - name: runtime_active_grants
       owner: platform

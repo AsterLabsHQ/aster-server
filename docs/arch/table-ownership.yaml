@@ -9,7 +9,7 @@ tier_policy:
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
   application_tables: 204
-  functions: 63
+  functions: 62
   triggers: 44
   trigger_tiers:
     A: 20
@@ -897,12 +897,6 @@ functions:
     source: internal/data/schema/migrations/0001_baseline.sql:415
     language: plpgsql
     definition_sha256: 8951a7db2873422be6b99827e1a86269bc831de94d013ecd2323ed3d990f9a9d
-  - name: project_configuration_audit_allows
-    signature: project_configuration_audit_allows(event_type text , resource_type text)
-    owner: definition
-    source: internal/data/schema/migrations/0001_baseline.sql:427
-    language: sql
-    definition_sha256: ae616fa4e5c5c8479013e19baaf69d41eb0bc6ec493fd70dc6f803c502f06188
   - name: project_configuration_audit_allows
     signature: project_configuration_audit_allows(event_type text , resource_type text)
     owner: definition
