@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 289 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 292 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -95,13 +95,13 @@
 | [internal/data/identity/account_operator.go:54](../../internal/data/identity/account_operator.go#L54) | `SetAccountContact` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/account_operator.go:66](../../internal/data/identity/account_operator.go#L66) | `lockOperatorContact` | `pg_advisory_xact_lock(20261213,hashtext($1))` |
 | [internal/data/identity/account_operator.go:76](../../internal/data/identity/account_operator.go#L76) | `lockPersonalAccountByContact` | `FOR NO KEY UPDATE OF u` |
-| [internal/data/identity/account_sessions.go:177](../../internal/data/identity/account_sessions.go#L177) | `RequirePlatformAdminSessionTx` | `FOR SHARE OF s` |
-| [internal/data/identity/account_sessions.go:184](../../internal/data/identity/account_sessions.go#L184) | `RequirePlatformAdminSessionTx` | `FOR SHARE` |
+| [internal/data/identity/account_sessions.go:181](../../internal/data/identity/account_sessions.go#L181) | `requirePlatformAdminSessionTx` | `FOR SHARE OF s` |
+| [internal/data/identity/account_sessions.go:188](../../internal/data/identity/account_sessions.go#L188) | `requirePlatformAdminSessionTx` | `FOR SHARE` |
 | [internal/data/identity/authorization.go:72](../../internal/data/identity/authorization.go#L72) | `RequireTenantAdminTx` | `FOR SHARE OF account` |
 | [internal/data/identity/authorization.go:77](../../internal/data/identity/authorization.go#L77) | `RequireTenantAdminTx` | `FOR SHARE` |
 | [internal/data/identity/authorization.go:111](../../internal/data/identity/authorization.go#L111) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/authorization.go:113](../../internal/data/identity/authorization.go#L113) | `lockTenantDirectory` | `FOR SHARE` |
-| [internal/data/identity/connection_sign_in.go:215](../../internal/data/identity/connection_sign_in.go#L215) | `requireActiveConnection` | `FOR SHARE` |
+| [internal/data/identity/connection_sign_in.go:220](../../internal/data/identity/connection_sign_in.go#L220) | `requireActiveConnection` | `FOR SHARE` |
 | [internal/data/identity/invitations.go:486](../../internal/data/identity/invitations.go#L486) | `ResendTenantInvitation` | `FOR UPDATE OF i` |
 | [internal/data/identity/invitations.go:562](../../internal/data/identity/invitations.go#L562) | `RevokeTenantInvitation` | `FOR UPDATE` |
 | [internal/data/identity/invitations.go:702](../../internal/data/identity/invitations.go#L702) | `AcceptAccountInvitation` | `FOR NO KEY UPDATE` |
@@ -131,16 +131,19 @@
 | [internal/data/identity/password_logins.go:185](../../internal/data/identity/password_logins.go#L185) | `lockUserAccount` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/password_setups.go:37](../../internal/data/identity/password_setups.go#L37) | `passwordLoginMember` | `FOR NO KEY UPDATE OF m` |
 | [internal/data/identity/password_setups.go:304](../../internal/data/identity/password_setups.go#L304) | `lockPasswordRow` | `FOR UPDATE` |
+| [internal/data/identity/platform_admin.go:112](../../internal/data/identity/platform_admin.go#L112) | `loadPlatformSettingsForShareTx` | `FOR SHARE` |
 | [internal/data/identity/tenant_directory.go:242](../../internal/data/identity/tenant_directory.go#L242) | `deactivateTenantMember` | `FOR UPDATE OF p` |
 | [internal/data/identity/tenant_directory.go:259](../../internal/data/identity/tenant_directory.go#L259) | `deactivateTenantMember` | `FOR UPDATE OF s` |
 | [internal/data/identity/tenant_permission_groups.go:69](../../internal/data/identity/tenant_permission_groups.go#L69) | `loadTenantPermissionGroup` | `FOR UPDATE` |
-| [internal/data/identity/tenant_provisioning.go:124](../../internal/data/identity/tenant_provisioning.go#L124) | `requireUninitializedSingleTenant` | `pg_advisory_xact_lock(20261212,1)` |
+| [internal/data/identity/tenant_provisioning.go:133](../../internal/data/identity/tenant_provisioning.go#L133) | `CreateAccountOrganization` | `FOR NO KEY UPDATE` |
+| [internal/data/identity/tenant_provisioning.go:144](../../internal/data/identity/tenant_provisioning.go#L144) | `CreateAccountOrganization` | `FOR SHARE` |
+| [internal/data/identity/tenant_provisioning.go:206](../../internal/data/identity/tenant_provisioning.go#L206) | `requireUninitializedSingleTenant` | `pg_advisory_xact_lock(20261212,1)` |
 | [internal/data/identity/tenant_roles.go:59](../../internal/data/identity/tenant_roles.go#L59) | `lockTenantRoleAccounts` | `FOR NO KEY UPDATE OF m` |
 | [internal/data/identity/tenant_roles.go:65](../../internal/data/identity/tenant_roles.go#L65) | `lockTenantRoleAccounts` | `FOR NO KEY UPDATE OF u` |
-| [internal/data/identity/verification_codes.go:113](../../internal/data/identity/verification_codes.go#L113) | `requireAccountSession` | `FOR SHARE OF s` |
-| [internal/data/identity/verification_codes.go:208](../../internal/data/identity/verification_codes.go#L208) | `RequestVerificationCode` | `pg_advisory_xact_lock(20261225,hashtext($1))` |
-| [internal/data/identity/verification_codes.go:588](../../internal/data/identity/verification_codes.go#L588) | `DeliverNextIdentityMail` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/identity/verification_codes.go:605](../../internal/data/identity/verification_codes.go#L605) | `DeliverNextIdentityMail` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/identity/verification_codes.go:137](../../internal/data/identity/verification_codes.go#L137) | `requireAccountSession` | `FOR SHARE OF s` |
+| [internal/data/identity/verification_codes.go:232](../../internal/data/identity/verification_codes.go#L232) | `RequestVerificationCode` | `pg_advisory_xact_lock(20261225,hashtext($1))` |
+| [internal/data/identity/verification_codes.go:732](../../internal/data/identity/verification_codes.go#L732) | `DeliverNextIdentityMail` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/identity/verification_codes.go:749](../../internal/data/identity/verification_codes.go#L749) | `DeliverNextIdentityMail` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/importexport/application_execution.go:52](../../internal/data/importexport/application_execution.go#L52) | `loadImportInstallationProof` | `FOR UPDATE` |
 | [internal/data/importexport/application_execution.go:169](../../internal/data/importexport/application_execution.go#L169) | `LockBatchErrorProjectScopeTx` | `FOR UPDATE` |
 | [internal/data/importexport/execution.go:196](../../internal/data/importexport/execution.go#L196) | `lockRecordImportAdmission` | `pg_advisory_xact_lock(hashtext('record_import:' \|\| $1))` |

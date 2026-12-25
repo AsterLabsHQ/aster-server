@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"4bd23e4bcd831efa5386f16e00368894a705a4eb367e1a852a22620c1cb9e7a8","aster_insights_runtime":"26e02a6084a1c8a3e7641f6b81270b4158e893970d7581364f268dd03f80d2e4","aster_planning_runtime":"a93561c1c79171c2a5c991e37a57a5ac3c00391fb65d1e0d02fd012b64a709c4","aster_project_runtime":"bb4e0b9103af412f2536dcb177e19bbf47dccf9479c48f118fe3576d490f6709","aster_workitem_runtime":"c9cf0d38d80d84e7a04d6e4317cdb4f5fd8db4c79615ca2562e3714887bb0560"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"5550eb85e0ae76aa9a725031965e9cf783e9a2da98f4d42982af03e313eafcb6","aster_insights_runtime":"26e02a6084a1c8a3e7641f6b81270b4158e893970d7581364f268dd03f80d2e4","aster_planning_runtime":"a93561c1c79171c2a5c991e37a57a5ac3c00391fb65d1e0d02fd012b64a709c4","aster_project_runtime":"bb4e0b9103af412f2536dcb177e19bbf47dccf9479c48f118fe3576d490f6709","aster_workitem_runtime":"c9cf0d38d80d84e7a04d6e4317cdb4f5fd8db4c79615ca2562e3714887bb0560"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -57,7 +57,8 @@ FROM (VALUES
     ('aster_identity_runtime', 'member_sessions', 'identity', 'siudl', '', NULL),
     ('aster_identity_runtime', 'parse_work_item_uuid(text)', '', 'x', '', NULL),
     ('aster_identity_runtime', 'permission_group_space_allows(text, text, text, text, text)', '', 'x', '', NULL),
-    ('aster_identity_runtime', 'platform_admins', 'identity', 'siud', '', NULL),
+    ('aster_identity_runtime', 'platform_admins', 'identity', 'siudl', '', NULL),
+    ('aster_identity_runtime', 'platform_settings', 'identity', 'siudl', '', NULL),
     ('aster_identity_runtime', 'project_config_revisions', 'project', 's', '', NULL),
     ('aster_identity_runtime', 'project_configuration_audit_allows(text, text)', '', 'x', '', NULL),
     ('aster_identity_runtime', 'project_cross_space_customer_event(text, text, text, jsonb)', '', 'x', '', NULL),

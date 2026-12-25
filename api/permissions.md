@@ -165,6 +165,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/account/invitations/{invitationId}:decline` | account-session | account-session | — |
 | POST | `/open/v1/account/invitations:inspect` | public | anonymous | — |
 | GET | `/open/v1/account/organizations` | account-session | account-session | — |
+| POST | `/open/v1/account/organizations` | account-session | account-session | — |
 | PUT | `/open/v1/account/password` | account-session | account-session | — |
 | POST | `/open/v1/account/password-setup:complete` | credential-exchange | password-setup-token | — |
 | POST | `/open/v1/account/password-setup:inspect` | credential-exchange | password-setup-token | — |
@@ -174,7 +175,9 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/account/session` | credential-exchange | password | — |
 | POST | `/open/v1/account/session:by-code` | credential-exchange | verification-code | — |
 | POST | `/open/v1/account/session:renew` | account-session | account-session | — |
+| GET | `/open/v1/account/sign-in-options` | public | anonymous | — |
 | POST | `/open/v1/account/verification-codes` | credential-exchange | anonymous, account-session | — |
+| POST | `/open/v1/account:register` | credential-exchange | verification-code | — |
 | POST | `/open/v1/agent-runtime/v1/claim` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/heartbeat` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/mcp` | agent-run | agent-run | — |
@@ -284,6 +287,8 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/planning-teams` | member-only | member-session, member-token | — |
 | GET | `/open/v1/planning-teams/{teamId}` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/planning-teams/{teamId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/platform/settings` | account-session | account-session | — |
+| PUT | `/open/v1/platform/settings` | account-session | account-session | — |
 | GET | `/open/v1/projects` | installation | member-session, member-token (human or agent), installation-token | projects:read |
 | POST | `/open/v1/projects` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/recycle-bin` | member-only | member-session, member-token (human or agent) | — |

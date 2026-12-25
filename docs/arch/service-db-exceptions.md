@@ -8,7 +8,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## identity
 
-本服务 35 张，跨服务只读 22 张，例外 32 张（写入 29 张，锁定读取 11 张）。
+本服务 36 张，跨服务只读 22 张，例外 32 张（写入 29 张，锁定读取 11 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -72,7 +72,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
-| `account_sessions` | identity | SL | B2-L1 | `data/identity.Service.RequirePlatformAdminSessionTx` |
+| `account_sessions` | identity | SL | B2-L1 | `data/identity.requirePlatformAdminSessionTx` |
 | `agent_attempts` | agent | SU | C6 | `data/agent.Service.retireAttempt` |
 | `agent_limits` | agent | SL | B2-L1 | `data/agent.runTarget.pin` |
 | `agent_run_activities` | agent | SI | C6 | `data/agent.appendState` |
@@ -97,7 +97,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `member_personal_notifications` | notification | SI | C6 | `data/notification.AppendWorkItemAssignedNotificationsTx`、`data/notification.AppendWorkItemNodeAssignedNotificationsTx` |
 | `member_record_import_notifications` | notification | SI | C6 | `data/notification.AppendRecordImportNotificationTx` |
 | `member_review_issue_notifications` | notification | SI | C6 | `data/notification.AppendReviewIssueNotificationsTx` |
-| `platform_admins` | identity | SL | B2-L1 | `data/identity.Service.RequirePlatformAdminSessionTx` |
+| `platform_admins` | identity | SL | B2-L1 | `data/identity.requirePlatformAdminSessionTx` |
 | `project_members` | project | SL | B2-L3 | `data/authzread.projectRoleAccess` |
 | `project_record_flows` | project | SI | C2 | `data/definition.PinRecordFlowTx` |
 | `project_record_number_series` | workitem | SU | C2 | `data/workitem.recordNumberingWriter.IssueRecordNumberTx` |

@@ -2607,6 +2607,35 @@ paths:
           description: Account center continuation page
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/account/sign-in-options:
+    get:
+      operationId: getAccountSignInOptions
+      summary: See how people can sign in at the account center
+      security: []
+      responses:
+        '200':
+          description: The usable ways.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - password
+                - code
+                - registration
+                properties:
+                  password:
+                    type: boolean
+                  code:
+                    type: boolean
+                  registration:
+                    type: boolean
+                    description: False also hides the form from invited people. Their invitation page can still offer
+                      it.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/account/session:
     post:
       operationId: createAccountSession
@@ -2774,6 +2803,64 @@ paths:
                           format: uri
         default:
           $ref: '#/components/responses/Error'
+    post:
+      operationId: createAccountOrganization
+      summary: Create an organization
+      description: The account becomes the owner. 403 organization_creation_disabled means that only platform administrators
+        may do this. 409 organization_limit_reached means that the account created 3 organizations already. 409 tenant_slug_taken
+        and 400 invalid_tenant_slug concern the slug. 409 single_tenant_limit means that the deployment has one organization
+        only.
+      security:
+      - accountSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - slug
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                slug:
+                  type: string
+                  description: The subdomain of the organization.
+                  pattern: ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$
+              additionalProperties: false
+      parameters:
+      - $ref: '#/components/parameters/AccountSessionCSRF'
+      responses:
+        '201':
+          description: The new organization.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - tenantId
+                - memberId
+                - slug
+                properties:
+                  tenantId:
+                    $ref: '#/components/schemas/Id'
+                  memberId:
+                    $ref: '#/components/schemas/Id'
+                  slug:
+                    type: string
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/account/enter:issue:
     post:
       operationId: issueOrganizationSignInTicket
@@ -2918,7 +3005,8 @@ paths:
       summary: Send a verification code
       description: 'A code has 6 digits and is valid for 10 minutes. The answer is the same whether or not an account
         has this address. It sets a short-lived cookie, and only the same browser can use the code. add_contact needs
-        an account session and its CSRF token.
+        an account session and its CSRF token. register sends no code while registration is closed, unless an open invitation
+        exists for the address.
 
         429 verification_code_rate_limited means that the last code is less than 60 seconds old or that the address received
         10 codes in a day. 409 identity_key_not_configured means that the deployment does not send codes.'
@@ -2942,6 +3030,7 @@ paths:
                   - sign_in
                   - reset_password
                   - add_contact
+                  - register
                 kind:
                   type: string
                   enum:
@@ -3006,6 +3095,58 @@ paths:
           description: Account session established
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/account:register:
+    post:
+      operationId: registerAccount
+      summary: Create a personal account
+      description: The code comes from a request with the purpose register. 401 invalid_verification_code covers a wrong,
+        used and expired code, five wrong attempts, and another browser. 409 contact_taken means that an account already
+        has the address. 403 registration_closed means that registration is closed and no open invitation exists for
+        the address.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - challengeId
+              - code
+              - name
+              properties:
+                challengeId:
+                  type: string
+                  format: uuid
+                code:
+                  type: string
+                  pattern: ^[0-9]{6}$
+                name:
+                  type: string
+                  description: Name of the person.
+                  minLength: 1
+                  maxLength: 120
+                password:
+                  type: string
+                  description: 10 to 256 characters. Without a password the person signs in with codes.
+                  minLength: 10
+                  maxLength: 256
+              additionalProperties: false
+      responses:
+        '204':
+          description: Account created and account session established.
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
         '429':
@@ -3281,6 +3422,60 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
         '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/platform/settings:
+    get:
+      operationId: getPlatformSettings
+      summary: Read the platform settings
+      description: Needs the account session of a platform administrator, otherwise 403 platform_admin_required.
+      security:
+      - accountSessionCookie: []
+      responses:
+        '200':
+          description: The settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformSettings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: updatePlatformSettings
+      summary: Change the platform settings
+      description: Needs the account session of a platform administrator, otherwise 403 platform_admin_required. 403
+        recent_authentication_required means that the last sign-in is more than 15 minutes ago. 409 stale_platform_settings
+        means that the revision is old. A method that is not allowed any more answers 403 sign_in_method_disabled in
+        every organization. Open sessions continue.
+      security:
+      - accountSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlatformSettings'
+      parameters:
+      - $ref: '#/components/parameters/AccountSessionCSRF'
+      responses:
+        '200':
+          description: The new settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformSettings'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
@@ -30211,6 +30406,40 @@ components:
           $ref: '#/components/schemas/Id'
         memberId:
           $ref: '#/components/schemas/Id'
+    PlatformSettings:
+      type: object
+      required:
+      - registrationOpen
+      - organizationCreation
+      - allowedMethods
+      - revision
+      properties:
+        registrationOpen:
+          type: boolean
+          description: Whether anyone can register. People with an open invitation always can.
+        organizationCreation:
+          type: string
+          enum:
+          - any_account
+          - platform_admin
+        allowedMethods:
+          type: array
+          items:
+            type: string
+            enum:
+            - password
+            - code
+            - sso
+          description: password, code or both must stay, so that the account center can be reached.
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+        revision:
+          type: integer
+          description: 0 stands for the defaults of the deployment. An update names the revision that it replaces.
+          format: int64
+          minimum: 0
+      additionalProperties: false
     SearchCategory:
       type: string
       enum:
