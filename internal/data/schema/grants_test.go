@@ -1,6 +1,9 @@
 package schema
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestInstalledGrantsAreMonotone(t *testing.T) {
 	v := grantVersion{2, 1, "abc"}
@@ -28,9 +31,18 @@ func TestSharedPlan(t *testing.T) {
 	if _, err := grantPayload(versions); err != nil {
 		t.Fatal(err)
 	}
-	for role, v := range versions {
-		if v.Version != 1 || v.Minimum != 0 {
-			t.Errorf("%s release %+v", role, v)
+	// Without a new release, an installed database refuses a changed manifest.
+	_, released := frozenV1(t)
+	for role, installed := range released {
+		if !versions[role].accepts(installed) {
+			t.Errorf("the grants of %s changed: add a release in grants.go", role)
+		}
+	}
+	for role := range released {
+		for _, grant := range embeddedGrants(role) {
+			if !strings.Contains(desiredSQL, "'"+grant.Object+"'") {
+				t.Errorf("aster_runtime has no access to %s: list it in desired.sql", grant.Object)
+			}
 		}
 	}
 	versions["aster_new_runtime"] = grantVersion{1, 1, baselineChecksum}
