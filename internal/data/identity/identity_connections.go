@@ -484,6 +484,12 @@ func (s *Service) UpdateSignInPolicy(ctx context.Context, actor authz.Subject, r
 			return err
 		}
 		if input.SSORequired {
+			if !before.SSORequired {
+				// Nobody could enter while the platform refuses this method.
+				if err := requirePlatformMethodAllowedTx(ctx, tx, identitybiz.SignInMethodSSO); err != nil {
+					return err
+				}
+			}
 			var readyConnection, ownerSignedIn bool
 			if err := tx.QueryRowContext(ctx, `SELECT
 				EXISTS (SELECT 1 FROM identity_connections WHERE tenant_id=$1 AND status='active' AND tested_revision IS NOT DISTINCT FROM revision),
