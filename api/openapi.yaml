@@ -2737,6 +2737,255 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/account/verification-codes:
+    post:
+      operationId: requestVerificationCode
+      summary: Send a verification code
+      description: 'A code has 6 digits and is valid for 10 minutes. The answer is the same whether or not an account
+        has this address. It sets a short-lived cookie, and only the same browser can use the code. add_contact needs
+        an account session and its CSRF token.
+
+        429 verification_code_rate_limited means that the last code is less than 60 seconds old or that the address received
+        10 codes in a day. 409 identity_key_not_configured means that the deployment does not send codes.'
+      security:
+      - {}
+      - accountSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - purpose
+              - kind
+              - target
+              properties:
+                purpose:
+                  type: string
+                  enum:
+                  - sign_in
+                  - reset_password
+                  - add_contact
+                kind:
+                  type: string
+                  enum:
+                  - email
+                target:
+                  type: string
+                  minLength: 3
+                  maxLength: 254
+              additionalProperties: false
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        schema:
+          type: string
+          minLength: 1
+        description: Current CSRF token returned by GET /open/v1/account/session. Required for add_contact.
+      responses:
+        '202':
+          description: The code was sent if the address can receive one.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerificationChallenge'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/account/session:by-code:
+    post:
+      operationId: createAccountSessionByCode
+      summary: Sign in to the account center with a verification code
+      description: Single-address deployments may also establish a member session. 401 invalid_verification_code covers
+        a wrong, used and expired code, five wrong attempts, and another browser.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - challengeId
+              - code
+              properties:
+                challengeId:
+                  type: string
+                  format: uuid
+                code:
+                  type: string
+                  pattern: ^[0-9]{6}$
+              additionalProperties: false
+      responses:
+        '204':
+          description: Account session established
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/account/password:reset:
+    post:
+      operationId: resetAccountPassword
+      summary: Set a new account password with a verification code
+      description: Ends the older account and member sessions, and opens a new account session. It also sets the first
+        password of an account. 401 invalid_verification_code covers a wrong, used and expired code, five wrong attempts,
+        and another browser. 400 invalid_password means that the password does not have 10 to 256 characters.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - challengeId
+              - code
+              - newPassword
+              properties:
+                challengeId:
+                  type: string
+                  format: uuid
+                code:
+                  type: string
+                  pattern: ^[0-9]{6}$
+                newPassword:
+                  type: string
+                  format: password
+                  writeOnly: true
+                  minLength: 10
+                  maxLength: 256
+              additionalProperties: false
+      responses:
+        '204':
+          description: Password set and new account session issued
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/account/contacts:
+    get:
+      operationId: listAccountContacts
+      summary: List the verified addresses of the account
+      security:
+      - accountSessionCookie: []
+      responses:
+        '200':
+          description: The addresses.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AccountContact'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: addAccountContact
+      summary: Add an address to the account
+      description: The code comes from a request with the purpose add_contact. 403 recent_authentication_required means
+        that the last sign-in is more than 15 minutes ago. 403 invalid_verification_code covers a wrong, used and expired
+        code. 409 contact_taken means that an account already has the address.
+      security:
+      - accountSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - challengeId
+              - code
+              properties:
+                challengeId:
+                  type: string
+                  format: uuid
+                code:
+                  type: string
+                  pattern: ^[0-9]{6}$
+              additionalProperties: false
+      parameters:
+      - $ref: '#/components/parameters/AccountSessionCSRF'
+      responses:
+        '201':
+          description: The new address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountContact'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/account/contacts/{kind}/{value}:
+    delete:
+      operationId: deleteAccountContact
+      summary: Remove an address from the account
+      description: 403 recent_authentication_required means that the last sign-in is more than 15 minutes ago. 409 last_account_contact
+        means that the account has no other address.
+      security:
+      - accountSessionCookie: []
+      parameters:
+      - name: kind
+        in: path
+        schema:
+          type: string
+          enum:
+          - email
+          - phone
+        required: true
+      - name: value
+        in: path
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 254
+        required: true
+      - $ref: '#/components/parameters/AccountSessionCSRF'
+      responses:
+        '204':
+          description: The address was removed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/auth/enter:
     get:
       operationId: startOrganizationSignIn
@@ -2797,12 +3046,20 @@ paths:
                 required:
                 - password
                 - tenantName
+                - connections
                 properties:
                   password:
                     type: boolean
+                    description: Whether members can use a password. Owners always can.
                   tenantName:
                     type: string
                     description: The name of the organization at this address, for the sign-in page.
+                  connections:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SignInConnection'
+                    description: The active sign-in services of the organization. A browser opens startConnectionSignIn
+                      for one of them.
   /open/v1/auth/session:
     get:
       operationId: getMemberSession
@@ -3079,6 +3336,697 @@ paths:
       responses:
         '204':
           description: The password was changed.
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/me/sessions:
+    get:
+      operationId: listOwnSessions
+      tags:
+      - Member Identity
+      summary: List where the caller is signed in
+      description: The active browser sessions of the caller in this organization, the current one first, then the newest.
+      security:
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The active sessions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - method
+                      - signedInAt
+                      - expiresAt
+                      - current
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        method:
+                          type: string
+                          description: 'How the person signed in: password or password_setup. More values can follow.'
+                        signedInAt:
+                          type: string
+                          format: date-time
+                        expiresAt:
+                          type: string
+                          format: date-time
+                        current:
+                          type: boolean
+                          description: Whether this request came from the session.
+                    maxItems: 100
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/me/sessions/{sessionId}:
+    delete:
+      operationId: endOwnSession
+      tags:
+      - Member Identity
+      summary: Sign the caller out in one other place
+      description: Also ends the account session that opened it, together with everything that this account session opened.
+        404 member_session_not_found means that the session does not exist or already ended. 409 current_member_session
+        means that the caller has to use logoutMemberSession for the current session.
+      security:
+      - memberSessionCookie: []
+      parameters:
+      - name: sessionId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '204':
+          description: The session ended.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/me/sessions:end-others:
+    post:
+      operationId: endOtherOwnSessions
+      tags:
+      - Member Identity
+      summary: Sign the caller out everywhere except here
+      description: Also ends the account sessions that opened the other sessions. The current session stays.
+      security:
+      - memberSessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '204':
+          description: The other sessions ended.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/auth/connections/{connectionId}:start:
+    get:
+      operationId: startConnectionSignIn
+      tags:
+      - Member Identity
+      summary: Send the browser to the sign-in service of the organization
+      description: 'Sets a short-lived cookie that binds the sign-in to this browser. It is opened by a browser navigation.
+        A failure also answers 303, to /?signInError=<code> of the organization: identity_connection_not_found, identity_provider_unavailable
+        or identity_key_not_configured.'
+      security: []
+      parameters:
+      - name: connectionId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      responses:
+        '303':
+          description: Redirect to the sign-in service.
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/auth/connections/{connectionId}/callback:
+    get:
+      operationId: completeConnectionSignIn
+      tags:
+      - Member Identity
+      summary: Complete a sign-in, a link or a test
+      description: 'The sign-in service returns the browser to this address, which has to be registered there. A sign-in
+        sets the member session cookie and answers 303 to /. A link answers 303 to /?connection=link and a test to /?connection=test.
+        It is opened by a browser navigation. A failure also answers 303, to /?signInError=<code> of the organization:
+        invalid_connection_sign_in, identity_provider_failed, identity_not_linked, identity_link_required, identity_already_linked,
+        stale_identity_connection or member_identity_not_bound.'
+      security: []
+      parameters:
+      - name: connectionId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - name: state
+        in: query
+        schema:
+          type: string
+        description: The state of the redirect.
+      - name: code
+        in: query
+        schema:
+          type: string
+        description: The code of the sign-in service.
+      - name: error
+        in: query
+        schema:
+          type: string
+        description: The error of the sign-in service.
+      responses:
+        '303':
+          description: Redirect to the organization.
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/me/identity-links:
+    get:
+      operationId: listOwnIdentityLinks
+      tags:
+      - Member Identity
+      summary: List the sign-in services linked to the caller
+      security:
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The linked services.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - connectionId
+                      - connectionName
+                      - linkedAt
+                      properties:
+                        connectionId:
+                          type: string
+                          format: uuid
+                        connectionName:
+                          type: string
+                        linkedAt:
+                          type: string
+                          format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: startOwnIdentityLink
+      tags:
+      - Member Identity
+      summary: Link a sign-in service to the caller
+      description: The caller then signs in to the service at the returned address. 409 identity_provider_unavailable
+        means that the service did not answer.
+      security:
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - connectionId
+              properties:
+                connectionId:
+                  type: string
+                  format: uuid
+              additionalProperties: false
+      parameters:
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '200':
+          description: The address to open.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectionStart'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/me/identity-links/{connectionId}:
+    delete:
+      operationId: removeOwnIdentityLink
+      tags:
+      - Member Identity
+      summary: Remove a sign-in service from the caller
+      description: Ends the sessions that the service opened. 409 last_sign_in_method means that the caller has no password.
+      security:
+      - memberSessionCookie: []
+      parameters:
+      - name: connectionId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '204':
+          description: The link was removed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/tenant/identity-connections:
+    get:
+      operationId: listIdentityConnections
+      tags:
+      - Member Identity
+      summary: List the sign-in services of the organization
+      description: Owners only.
+      security:
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The sign-in services.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/IdentityConnection'
+                    maxItems: 10
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createIdentityConnection
+      tags:
+      - Member Identity
+      summary: Add a sign-in service
+      description: Starts as a draft. Owners only, with a sign-in in the last 15 minutes. 409 identity_key_not_configured
+        means that the deployment has no key to protect secrets, and 409 identity_connection_limit that the organization
+        has 10 services.
+      security:
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - issuer
+              - clientId
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                issuer:
+                  type: string
+                  description: The https address of the OpenID Connect service, without a query. It cannot change after
+                    the first activation.
+                  format: uri
+                  maxLength: 512
+                clientId:
+                  type: string
+                  description: It cannot change after the first activation.
+                  minLength: 1
+                  maxLength: 255
+                clientSecret:
+                  type: string
+                  description: Omit it to keep the present secret, or for an application without one.
+                  format: password
+                  writeOnly: true
+                  minLength: 1
+                  maxLength: 4096
+              additionalProperties: false
+      parameters:
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '201':
+          description: The new service.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityConnection'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/tenant/identity-connections/{connectionId}:
+    get:
+      operationId: getIdentityConnection
+      tags:
+      - Member Identity
+      summary: Get a sign-in service
+      description: Owners only.
+      security:
+      - memberSessionCookie: []
+      parameters:
+      - name: connectionId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      responses:
+        '200':
+          description: The sign-in service.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityConnection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: updateIdentityConnection
+      tags:
+      - Member Identity
+      summary: Replace the configuration of a sign-in service
+      description: A new issuer, client or secret needs a new test before the next activation. An active service stays
+        active with a new secret. Owners only, with a sign-in in the last 15 minutes. 409 stale_identity_connection means
+        that expectedRevision is not current, and 409 identity_connection_in_use that the issuer and client can no longer
+        change.
+      security:
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - name
+              - issuer
+              - clientId
+              - expectedRevision
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 120
+                issuer:
+                  type: string
+                  description: The https address of the OpenID Connect service, without a query. It cannot change after
+                    the first activation.
+                  format: uri
+                  maxLength: 512
+                clientId:
+                  type: string
+                  description: It cannot change after the first activation.
+                  minLength: 1
+                  maxLength: 255
+                clientSecret:
+                  type: string
+                  description: Omit it to keep the present secret, or for an application without one.
+                  format: password
+                  writeOnly: true
+                  minLength: 1
+                  maxLength: 4096
+                expectedRevision:
+                  type: integer
+                  minimum: 1
+              additionalProperties: false
+      parameters:
+      - name: connectionId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '200':
+          description: The changed service.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityConnection'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: deleteIdentityConnection
+      tags:
+      - Member Identity
+      summary: Delete a sign-in service
+      description: Only a service that is not active and has no linked members. Owners only, with a sign-in in the last
+        15 minutes. Otherwise 409 identity_connection_in_use.
+      security:
+      - memberSessionCookie: []
+      parameters:
+      - name: connectionId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '204':
+          description: The service was deleted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/tenant/identity-connections/{connectionId}:test:
+    post:
+      operationId: testIdentityConnection
+      tags:
+      - Member Identity
+      summary: Test the present configuration of a sign-in service
+      description: The owner then signs in to the service at the returned address. This links nothing and opens no session.
+        Owners only, with a sign-in in the last 15 minutes.
+      security:
+      - memberSessionCookie: []
+      parameters:
+      - name: connectionId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '200':
+          description: The address to open.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConnectionStart'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/tenant/identity-connections/{connectionId}:activate:
+    post:
+      operationId: activateIdentityConnection
+      tags:
+      - Member Identity
+      summary: Offer a sign-in service to members
+      description: Owners only, with a sign-in in the last 15 minutes. 409 identity_connection_not_tested means that
+        the present configuration has no successful test.
+      security:
+      - memberSessionCookie: []
+      parameters:
+      - name: connectionId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '200':
+          description: The active service.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityConnection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/tenant/identity-connections/{connectionId}:disable:
+    post:
+      operationId: disableIdentityConnection
+      tags:
+      - Member Identity
+      summary: Stop offering a sign-in service
+      description: Ends the sessions that it opened. Owners only, with a sign-in in the last 15 minutes. 409 sign_in_method_required
+        means that members would have no way to sign in.
+      security:
+      - memberSessionCookie: []
+      parameters:
+      - name: connectionId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '200':
+          description: The disabled service.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IdentityConnection'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/tenant/sign-in-policy:
+    get:
+      operationId: getSignInPolicy
+      tags:
+      - Member Identity
+      summary: Get how members sign in
+      description: Owners only.
+      security:
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The policy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignInPolicy'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: updateSignInPolicy
+      tags:
+      - Member Identity
+      summary: Change how members sign in
+      description: Owners only, with a sign-in in the last 15 minutes. 409 stale_sign_in_policy means that expectedRevision
+        is not current, and 409 sign_in_method_required that no service is active while passwords are off.
+      security:
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - passwordEnabled
+              - joinMode
+              - sessionHours
+              - expectedRevision
+              properties:
+                passwordEnabled:
+                  type: boolean
+                joinMode:
+                  type: string
+                  enum:
+                  - invite_only
+                  - sso
+                sessionHours:
+                  type: integer
+                  minimum: 1
+                  maximum: 720
+                expectedRevision:
+                  type: integer
+                  minimum: 0
+              additionalProperties: false
+      parameters:
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '200':
+          description: The changed policy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignInPolicy'
         '400':
           $ref: '#/components/responses/Error'
         '401':
@@ -7258,6 +8206,83 @@ paths:
                           type: string
                           description: Regional holiday name when source is holiday.
                     maxItems: 366
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/tenant/members/{memberId}/work-time:
+    get:
+      operationId: getMemberWorkTime
+      summary: Get the working time and absences of a member
+      description: A member without own settings is at revision 0 and uses the calendar of the organization. Members
+        use their own id. Administrators of the organization can use the id of any active member. Everybody else gets
+        404 tenant_member_not_found.
+      parameters:
+      - name: memberId
+        in: path
+        schema:
+          type: string
+        required: true
+      responses:
+        '200':
+          description: The working time.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberWorkTime'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: replaceMemberWorkTime
+      summary: Replace the working time and absences of a member
+      description: Workload timelines then compare the plans of the member with this time. Days off of the organization
+        stay days off. Members use their own id. Administrators of the organization can use the id of any active member.
+        Everybody else gets 404 tenant_member_not_found. 400 invalid_member_work_time names the first value that cannot
+        be used, and 409 stale_member_work_time_revision means that expectedRevision is not current.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - expectedRevision
+              - absences
+              properties:
+                expectedRevision:
+                  type: integer
+                  minimum: 0
+                dailyMinutes:
+                  type: integer
+                  description: Minutes on each working day of the organization. Omit it to use the standard of the organization.
+                  minimum: 1
+                  maximum: 1440
+                absences:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/MemberWorkTimeAbsence'
+                  description: Periods with other working time, such as leave, in date order. They do not overlap.
+                  maxItems: 200
+              additionalProperties: false
+      parameters:
+      - name: memberId
+        in: path
+        schema:
+          type: string
+        required: true
+      responses:
+        '200':
+          description: The saved working time.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberWorkTime'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
   /open/v1/holiday-calendars:
@@ -24200,8 +25225,44 @@ components:
             const: column
           columnId:
             $ref: '#/components/schemas/Id'
+          granularity:
+            type: string
+            description: Groups dates by period. The key of a bucket is its first day, and weeks start on Monday. Only
+              for dates.
+            enum:
+            - day
+            - week
+            - month
+            - quarter
         additionalProperties: false
-      description: Optional grouping by source project or by one readable column of the selected object kind.
+      - type: object
+        required:
+        - kind
+        - property
+        properties:
+          kind:
+            const: property
+          property:
+            type: string
+            description: A built-in date of work items. Points in time use the time zone of the space that holds the
+              view or board.
+            enum:
+            - created_at
+            - updated_at
+            - start_date
+            - due_date
+          granularity:
+            type: string
+            description: Groups dates by period. The key of a bucket is its first day, and weeks start on Monday. The
+              default is day.
+            enum:
+            - day
+            - week
+            - month
+            - quarter
+        additionalProperties: false
+      description: Optional grouping by source project, by one readable column of the selected object kind, or by a built-in
+        date of work items. Periods without items have no bucket.
     PanoramaMetricMeasure:
       oneOf:
       - type: object
@@ -28469,6 +29530,138 @@ components:
             $ref: '#/components/schemas/WebhookDelivery'
         nextCursor:
           type: string
+    SignInConnection:
+      type: object
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+    IdentityConnection:
+      type: object
+      required:
+      - id
+      - name
+      - issuer
+      - clientId
+      - hasSecret
+      - status
+      - tested
+      - revision
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        issuer:
+          type: string
+          format: uri
+        clientId:
+          type: string
+        hasSecret:
+          type: boolean
+        status:
+          type: string
+          enum:
+          - draft
+          - active
+          - disabled
+        tested:
+          type: boolean
+          description: Whether an owner signed in with the present configuration.
+        revision:
+          type: integer
+          minimum: 1
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        lastFailure:
+          type: string
+          description: Why the latest sign-in failed. A successful test removes it.
+    SignInPolicy:
+      type: object
+      required:
+      - passwordEnabled
+      - joinMode
+      - sessionHours
+      - revision
+      properties:
+        passwordEnabled:
+          type: boolean
+          description: Whether members can sign in with a password. Owners always can.
+        joinMode:
+          type: string
+          description: sso creates a member for a person who is new to the organization. invite_only refuses them.
+          enum:
+          - invite_only
+          - sso
+        sessionHours:
+          type: integer
+          description: The hours after which a member has to sign in again. A change applies to open sessions at their
+            next renewal.
+          minimum: 1
+          maximum: 720
+        revision:
+          type: integer
+          description: 0 until the policy was saved for the first time.
+          minimum: 0
+    ConnectionStart:
+      type: object
+      required:
+      - url
+      - expiresAt
+      properties:
+        url:
+          type: string
+          description: Open this address in the same browser.
+          format: uri
+        expiresAt:
+          type: string
+          format: date-time
+    VerificationChallenge:
+      type: object
+      required:
+      - challengeId
+      - expiresAt
+      - resendAfter
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: date-time
+        resendAfter:
+          type: string
+          description: The time from which another code can be requested.
+          format: date-time
+    AccountContact:
+      type: object
+      required:
+      - kind
+      - value
+      - verifiedAt
+      properties:
+        kind:
+          type: string
+          enum:
+          - email
+          - phone
+        value:
+          type: string
+        verifiedAt:
+          type: string
+          format: date-time
     SearchCategory:
       type: string
       enum:
@@ -30401,6 +31594,15 @@ components:
             minimum: 0
           description: The same planned minutes for each date of days, in the same order, rounded to whole minutes. Compare
             them with availableMinutes to find an overload. Omitted when no item has a known allocation.
+          minItems: 1
+          maxItems: 366
+        availableMinutes:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+          description: The minutes that this member can work on each date of days, in the same order. Omitted when they
+            equal those of the organization.
           minItems: 1
           maxItems: 366
       additionalProperties: false
@@ -35133,6 +36335,54 @@ components:
           format: int64
           minimum: 1
       additionalProperties: false
+    MemberWorkTime:
+      type: object
+      required:
+      - memberId
+      - absences
+      - revision
+      properties:
+        memberId:
+          $ref: '#/components/schemas/Id'
+        dailyMinutes:
+          type: integer
+          description: Minutes on each working day of the organization. Omitted when the member uses the standard of
+            the organization.
+          minimum: 1
+          maximum: 1440
+        absences:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemberWorkTimeAbsence'
+          description: Periods with other working time, such as leave, in date order. They do not overlap.
+          maxItems: 200
+        revision:
+          type: integer
+          description: 0 until the working time was saved for the first time.
+          minimum: 0
+        updatedAt:
+          type: string
+          format: date-time
+    MemberWorkTimeAbsence:
+      type: object
+      required:
+      - startDate
+      - endDate
+      - minutes
+      properties:
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          description: Inclusive, at most 366 days in one period.
+          format: date
+        minutes:
+          type: integer
+          description: Minutes that remain on each working day of the period, 0 for a whole day off. Never more than
+            the daily minutes count.
+          minimum: 0
+          maximum: 1440
     PermissionGroupUsageSourceKind:
       type: string
       enum:
