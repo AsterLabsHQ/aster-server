@@ -61,7 +61,13 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	v2 := data.NewWebhookKey(cfg)
 	client := webhook.NewClient()
 	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
-	service := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup)
+	invitationRoles := membership.NewInvitationRoles()
+	secrets, err := membership.NewSecrets(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	oidcClient := membership.NewOIDCClient(cfg)
+	service := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup, invitationRoles, secrets, oidcClient)
 	db := resources.DB
 	v3 := data.NewMemberTokenHumanCheck(db)
 	agentService := identity.NewAgentService(txManager)
@@ -146,6 +152,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 		NodeCompletion: nodecompleteService,
 		Reminders:      dueReminders,
 		Identity:       service,
+		StatusSpans:    service5,
 	}
 	workflowRunner := worker.NewWorkflowRunner(workerConfig, workers)
 	app, cleanup, err := server.NewApp(cfg, httpServer, service, workflowRunner, logger)

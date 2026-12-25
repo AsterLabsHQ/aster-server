@@ -322,8 +322,8 @@ func TestAutomationMultiStepAndConditionsHTTP(t *testing.T) {
 	t.Run("run list with and without steps", func(t *testing.T) {
 		data := &automationMultiStepTestStore{runs: automationmodel.AutomationRunPage{Items: []automationmodel.AutomationRun{
 			{ID: "new-run", RuleID: "rule", RuleRevision: 2, Status: "succeeded", ResultRecordID: "rec-1", Steps: []automationmodel.AutomationRunStep{
-				{Kind: "set_fields", Status: "applied", ResultRecordID: "rec-1"},
-				{Kind: "send_channel_message", Status: "applied", ChannelDelivery: &notificationmodel.NotificationChannelDeliveryReceipt{ID: "del-1", ChannelID: "ch-1", Status: "queued"}},
+				{Kind: "set_fields", Status: "succeeded", ResultRecordID: "rec-1"},
+				{Kind: "send_channel_message", Status: "succeeded", ChannelDelivery: &notificationmodel.NotificationChannelDeliveryReceipt{ID: "del-1", ChannelID: "ch-1", Status: "pending"}},
 			}},
 			{ID: "old-run", RuleID: "rule", RuleRevision: 1, Status: "succeeded", ResultRecordID: "rec-0"},
 		}}}

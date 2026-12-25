@@ -338,6 +338,13 @@ func newMailTestService(t *testing.T, db *sql.DB, authorize func(context.Context
 
 func attachVerifiedEmail(t *testing.T, db *sql.DB, tenantID, memberID, email string) {
 	t.Helper()
+	// Only a personal account has contacts, and the demo accounts belong to the organization.
+	execNotification(t, db, `DELETE FROM managed_logins WHERE tenant_id = $1
+		AND user_id = (SELECT user_id FROM tenant_members WHERE (tenant_id, id) = ($1, $2))`, tenantID, memberID)
+	execNotification(t, db, `ALTER TABLE users DISABLE TRIGGER account_owner_immutable`)
+	execNotification(t, db, `UPDATE users SET managed_by_tenant_id = NULL
+		WHERE id = (SELECT user_id FROM tenant_members WHERE (tenant_id, id) = ($1, $2))`, tenantID, memberID)
+	execNotification(t, db, `ALTER TABLE users ENABLE TRIGGER account_owner_immutable`)
 	execNotification(t, db, `INSERT INTO account_contacts (user_id, kind, normalized_value, verified_at)
 		SELECT user_id, 'email', $3, statement_timestamp()
 		FROM tenant_members WHERE (tenant_id, id) = ($1, $2)`, tenantID, memberID, email)
@@ -370,6 +377,8 @@ func seedDeletedFollowedNotice(t *testing.T, db *sql.DB, tenantID, projectID, re
 		(tenant_id, id, recipient_member_id, kind, created_at, latest_at, latest_source_id, merge_count)
 		VALUES ($1, $2, $3, 'followed_work_item', $4, $4, $5, 1)`,
 		tenantID, id, memberID, at, eventID)
+	execNotification(t, db, `INSERT INTO audit_events (tenant_id, project_id, id, request_id, event_type, resource_type, resource_id, actor_member_id, details, occurred_at)
+		VALUES ($1, $2, $3, 'req-deleted', 'work_item.deleted', 'work_item', $4, 'fang', '{}', $5)`, tenantID, projectID, eventID, recordID, at)
 	execNotification(t, db, `INSERT INTO member_follower_notifications
 		(tenant_id, notification_id, recipient_member_id, kind, project_id, record_id, event_id, event_type)
 		VALUES ($1, $2, $3, 'followed_work_item', $4, $5::uuid, $6, 'work_item.deleted')`,
@@ -554,6 +563,13 @@ func TestNotificationMailDailyTimeZonesDSTAndOverflowOnPostgres(t *testing.T) {
 		t.Fatalf("DST daily next = %v, want %v (09:00 EDT)", nextNY.UTC(), wantDST)
 	}
 
+	// Next day for zhou with no new notices sends nothing (previous 55 are already behind cursor).
+	worked, err = service.DeliverNextNotificationMailAt(ctx, sender, shDay1.Add(24*time.Hour))
+	mustNotification(t, err)
+	if !worked || len(sender.drain()) != 0 {
+		t.Fatal("daily mail re-sent old unread notices with no news")
+	}
+
 	// Seed 1 notice for chen and verify delivery at 13:00 UTC (09:00 EDT, 23h after EST run), not before.
 	seedPersonalAssignedNotice(t, db, tenant, project, record, "chen", wantDST.Add(-time.Hour))
 	worked, err = service.DeliverNextNotificationMailAt(ctx, sender, wantDST.Add(-time.Minute))
@@ -569,13 +585,6 @@ func TestNotificationMailDailyTimeZonesDSTAndOverflowOnPostgres(t *testing.T) {
 	mails = sender.drain()
 	if len(mails) != 1 || mails[0].to != "chen@example.test" {
 		t.Fatalf("unexpected DST daily mail: %+v", mails)
-	}
-
-	// Next day for zhou with no new notices sends nothing (previous 55 are already behind cursor).
-	worked, err = service.DeliverNextNotificationMailAt(ctx, sender, shDay1.Add(24*time.Hour))
-	mustNotification(t, err)
-	if !worked || len(sender.drain()) != 0 {
-		t.Fatal("daily mail re-sent old unread notices with no news")
 	}
 }
 
@@ -622,6 +631,7 @@ func TestNotificationMailEligibilityAccessMuteAndLimitsOnPostgres(t *testing.T) 
 	attachVerifiedEmail(t, db, tenant, "lin", "lin@example.test")
 	enableInstant("lin", []string{})
 	seedPersonalAssignedNotice(t, db, tenant, project, record, "lin", noticeAt)
+	execNotification(t, db, `DELETE FROM record_assignees WHERE (tenant_id, project_id, member_id) = ($1, $2, 'lin')`, tenant, project)
 	execNotification(t, db, `DELETE FROM project_members WHERE (tenant_id, project_id, member_id) = ($1, $2, 'lin')`, tenant, project)
 	worked, err = service.DeliverNextNotificationMailAt(ctx, sender, now)
 	mustNotification(t, err)

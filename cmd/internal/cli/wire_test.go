@@ -57,8 +57,8 @@ func TestWireCommandGraphs(t *testing.T) {
 	if len(delivery) != 3 || delivery[0].Run == nil || delivery[1].Run == nil || delivery[2].Run == nil {
 		t.Fatal("incomplete event delivery graph")
 	}
-	if wireWorkflowJobs(cfg, resources, client.Store) == nil {
-		t.Fatal("missing workflow runner")
+	if start, err := wireWorkflowJobs(cfg, resources, client.Store); err != nil || start == nil {
+		t.Fatalf("missing workflow runner: %v", err)
 	}
 	if wireSchema(resources) == nil || wireAutomation(cfg, resources, client.Store) == nil || wireIdentity(resources) == nil ||
 		wireSearch(resources) == nil || wireHolidayImporter(resources) == nil {

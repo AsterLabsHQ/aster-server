@@ -125,7 +125,7 @@ func (s *Service) runMetricDigestOccurrence(ctx context.Context, tx *sql.Tx, rul
 	if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT metric_digest_enqueue`); err != nil {
 		return false, err
 	}
-	stepStatus := "applied"
+	stepStatus := "succeeded"
 	if status == "skipped" || status == "failed" {
 		stepStatus = status
 	}

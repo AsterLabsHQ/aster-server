@@ -181,7 +181,7 @@ func TestRecordWorkflowMigrationBatchOnPostgres(t *testing.T) {
 		result.Items[0].Revision != edited.Revision+1 {
 		t.Fatalf("second apply did not skip the migrated record and apply the newly previewed status: %+v", result)
 	}
-	inbox, err := world.Notifications.MemberNotifications(ctx, identityTestSubject(t, editor), notificationbiz.MemberNotificationQuery{})
+	inbox, err := world.Notifications.MemberNotifications(ctx, identityTestSubject(t, editor), notificationbiz.MemberNotificationQuery{Kind: "followed_work_item"})
 	must(t, err)
 	migrationNotice := func(recordID string) bool {
 		return slices.ContainsFunc(inbox.Items, func(item notificationbiz.MemberNotification) bool {
@@ -400,17 +400,13 @@ func typeChangeTestDefinition() configmodel.ProjectDefinition {
 	one := 1
 	return configmodel.ProjectDefinition{
 		Revision: 1,
-		RecordNumberSeries: []configmodel.RecordNumberSeries{
-			{ID: "bug-seq", Prefix: "BUG", TypeIDs: []string{"bug"}},
-		},
 		Roles: []configmodel.ProjectRoleDefinition{
 			{ID: "lead", Key: "lead", Name: "负责人", Multiple: false},
 			{ID: "qa", Key: "qa", Name: "测试", Multiple: true},
 			{ID: "pm", Key: "pm", Name: "产品", Multiple: false},
 		},
 		Fields: []configmodel.ProjectField{
-			{ID: "bug_note", Key: "summary_note", Name: "说明", Kind: "text"},
-			{ID: "req_note", Key: "summary_note", Name: "需求说明", Kind: "text"},
+			{ID: "note", Key: "summary_note", Name: "说明", Kind: "text"},
 			{ID: "bug_severity", Key: "severity", Name: "严重程度", Kind: "select", Options: []configmodel.Option{
 				{ID: "p0", Label: "紧急"}, {ID: "p1", Label: "高"}, {ID: "orphan", Label: "仅缺陷"},
 			}},
@@ -420,7 +416,7 @@ func typeChangeTestDefinition() configmodel.ProjectDefinition {
 			{ID: "bug_labels", Key: "labels", Name: "标签", Kind: "multi_select", Options: []configmodel.Option{
 				{ID: "a", Label: "前端"}, {ID: "b", Label: "后端"}, {ID: "c", Label: "仅缺陷"},
 			}},
-			{ID: "req_labels", Key: "labels", Name: "需求标签", Kind: "multi_select", Options: []configmodel.Option{
+			{ID: "req_labels", Key: "req_labels", Name: "需求标签", Kind: "multi_select", Options: []configmodel.Option{
 				{ID: "a", Label: "前端"}, {ID: "be", Label: "后端"},
 			}},
 			{ID: "bug_extra", Key: "bug_extra", Name: "附加信息", Kind: "text"},
@@ -475,7 +471,7 @@ func typeChangeTestDefinition() configmodel.ProjectDefinition {
 				ID: "bug", Key: "bug", Name: "缺陷",
 				RoleIDs: []string{"lead", "qa"}, WorkflowIDs: []string{"bug-flow"}, DefaultWorkflowID: "bug-flow",
 				FieldBindings: []configmodel.ProjectFieldBinding{
-					{FieldID: "bug_note"},
+					{FieldID: "note"},
 					{FieldID: "bug_severity"},
 					{FieldID: "bug_labels"},
 					{FieldID: "bug_extra"},
@@ -486,7 +482,7 @@ func typeChangeTestDefinition() configmodel.ProjectDefinition {
 				ID: "requirement", Key: "requirement", Name: "需求",
 				RoleIDs: []string{"lead", "pm"}, WorkflowIDs: []string{"req-flow"}, DefaultWorkflowID: "req-flow",
 				FieldBindings: []configmodel.ProjectFieldBinding{
-					{FieldID: "req_note"},
+					{FieldID: "note"},
 					{FieldID: "req_priority"},
 					{FieldID: "req_labels"},
 					{FieldID: "req_mapped"},
@@ -497,7 +493,7 @@ func typeChangeTestDefinition() configmodel.ProjectDefinition {
 				ID: "delivery", Key: "delivery", Name: "交付项",
 				RoleIDs: []string{"lead"}, WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow",
 				FieldBindings: []configmodel.ProjectFieldBinding{
-					{FieldID: "req_note"},
+					{FieldID: "note"},
 				},
 			},
 			{
@@ -539,6 +535,11 @@ func TestRecordTypeChangeOnPostgres(t *testing.T) {
 		Name: "类型变更项目", SpaceID: space.ID,
 	}, release)
 	must(t, err)
+	numbered, err := world.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
+	must(t, err)
+	numbered.RecordNumberSeries = []configmodel.RecordNumberSeries{{ID: "bug-seq", Prefix: "BUG", TypeIDs: []string{"bug"}}}
+	_, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, owner), project.ID, projectContent(numbered))
+	must(t, err)
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, editor.MemberID, "editor")
 	must(t, err)
 	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, viewer.MemberID, "viewer")
@@ -552,7 +553,7 @@ func TestRecordTypeChangeOnPostgres(t *testing.T) {
 	bug, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "bug", Title: "登录后列表闪烁",
 		Values: map[string]json.RawMessage{
-			"bug_note":     json.RawMessage(`"保留说明"`),
+			"note":         json.RawMessage(`"保留说明"`),
 			"bug_severity": json.RawMessage(`"p1"`),
 			"bug_labels":   json.RawMessage(`["a","b","c"]`),
 			"bug_extra":    json.RawMessage(`"显式映射内容"`),
@@ -604,6 +605,7 @@ func TestRecordTypeChangeOnPostgres(t *testing.T) {
 	rev := currentWorkItemRevision(t, world, owner, project.ID, bug.ID)
 	mappings := []workitembiz.RecordTypeChangeFieldMapping{
 		{SourceFieldID: "bug_severity", TargetFieldID: "req_priority"},
+		{SourceFieldID: "bug_labels", TargetFieldID: "req_labels"},
 		{SourceFieldID: "bug_extra", TargetFieldID: "req_mapped"},
 	}
 	blockedPreview, err := world.WorkItems.PreviewRecordTypeChange(ctx, ownerActor, project.ID, bug.ID, workitembiz.RecordTypeChangeInput{
@@ -652,9 +654,9 @@ func TestRecordTypeChangeOnPostgres(t *testing.T) {
 		t.Fatalf("changed record header mismatch: %+v", changed)
 	}
 	// Check kept, label-matched option, partial multi_select, caller override, and dropped field.
-	if string(changed.Values["req_note"]) != `"保留说明"` ||
+	if string(changed.Values["note"]) != `"保留说明"` ||
 		string(changed.Values["req_priority"]) != `"high"` ||
-		string(changed.Values["req_labels"]) != `["a","be"]` ||
+		string(changed.Values["req_labels"]) != `["a", "be"]` ||
 		string(changed.Values["req_mapped"]) != `"调用方覆盖值"` ||
 		string(changed.Values["req_required"]) != `"所有测试通过"` ||
 		changed.Values["bug_only"] != nil {
@@ -677,11 +679,11 @@ func TestRecordTypeChangeOnPostgres(t *testing.T) {
 	}
 
 	// Moved links exist in both directions; dropped links are gone.
-	outLinks, err := world.WorkItems.ListRecordLinks(ctx, ownerActor, project.ID, bug.ID, workitembiz.RecordLinkQueryInput{RelationID: "req_epic", Direction: "outgoing"})
+	outLinks, err := world.WorkItems.ListRecordLinks(ctx, ownerActor, project.ID, bug.ID, workitembiz.RecordLinkQueryInput{RelationID: "req_epic", Direction: "outbound"})
 	must(t, err)
-	inLinks, err := world.WorkItems.ListRecordLinks(ctx, ownerActor, project.ID, bug.ID, workitembiz.RecordLinkQueryInput{RelationID: "epic_req", Direction: "incoming"})
+	inLinks, err := world.WorkItems.ListRecordLinks(ctx, ownerActor, project.ID, bug.ID, workitembiz.RecordLinkQueryInput{RelationID: "epic_req", Direction: "inbound"})
 	must(t, err)
-	limLinks, err := world.WorkItems.ListRecordLinks(ctx, ownerActor, project.ID, bug.ID, workitembiz.RecordLinkQueryInput{RelationID: "req_limited", Direction: "outgoing"})
+	limLinks, err := world.WorkItems.ListRecordLinks(ctx, ownerActor, project.ID, bug.ID, workitembiz.RecordLinkQueryInput{RelationID: "req_limited", Direction: "outbound"})
 	must(t, err)
 	if len(outLinks.Items) != 1 || len(inLinks.Items) != 1 || len(limLinks.Items) != 1 {
 		t.Fatalf("moved links mismatch: out=%d in=%d limited=%d", len(outLinks.Items), len(inLinks.Items), len(limLinks.Items))

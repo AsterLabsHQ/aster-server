@@ -26,7 +26,7 @@ func TestSharedBacklogUpgradeOnPostgres(t *testing.T) {
 	db := pgfixture.OpenWithTracer(t, ctx, trace)
 	tx := data.NewTxManager(db)
 	resources := &data.Resources{DB: db, Tx: tx, Events: outbox.NewService(tx)}
-	workflowQueues := []string{"cross_project_node_start", "cross_space_sync", "record_batch", "record_export", "record_import", "record_node_intent", "work_item_type_reuse"}
+	workflowQueues := []string{"cross_project_node_start", "cross_space_sync", "invitation_roles", "record_batch", "record_export", "record_import", "record_node_intent", "work_item_status_spans", "work_item_type_reuse"}
 	for _, tc := range []struct {
 		role   conf.Role
 		inline bool

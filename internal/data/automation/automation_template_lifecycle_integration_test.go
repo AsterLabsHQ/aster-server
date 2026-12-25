@@ -122,7 +122,7 @@ func TestAutomationMultiStepTemplateLifecycleOnPostgres(t *testing.T) {
 		ConditionMatch: "any",
 		Conditions: []automationmodel.AutomationCondition{
 			{FieldID: "priority", Operator: "any_of", Value: json.RawMessage(`["urgent"]`)},
-			{Property: "due_date", Operator: "less", Value: json.RawMessage(`"2026-07-05"`)},
+			{Property: "due_date", Operator: "lt", Value: json.RawMessage(`"2026-07-05"`)},
 		},
 		Actions: []automationmodel.AutomationAction{
 			{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"待核实"`)}},
@@ -194,7 +194,7 @@ func TestAutomationMultiStepTemplateLifecycleOnPostgres(t *testing.T) {
 		Trigger:        automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
 		ConditionMatch: "any",
 		Conditions: []automationmodel.AutomationCondition{
-			{FieldID: "priority", Operator: "not_equals", Value: json.RawMessage(`"low"`)},
+			{FieldID: "priority", Operator: "ne", Value: json.RawMessage(`"normal"`)},
 			{Property: "assignee", Operator: "is_empty"},
 		},
 		Actions: []automationmodel.AutomationAction{

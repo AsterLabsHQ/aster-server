@@ -170,7 +170,7 @@ var dataPeers = map[string][]string{
 	"search":         {"authzsql", "db", "searchtext", "tx/search"},
 	"tx/automation":  {"outbox", "tx/notification"},
 	"tx/views":       {"tx/definition"},
-	"views":          {"authzread", "authzsql", "db", "tx/views"},
+	"views":          {"authzread", "authzsql", "db", "jobs", "tx/views"},
 	"workitem":       {"authzread", "authzsql", "db", "files", "filestore", "filtersql", "jobs", "media", "tx/agent", "tx/automation", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification", "tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem"},
 	"query/backlog":  {"automation", "query/backlog/queues"},
 }

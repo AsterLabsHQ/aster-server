@@ -46,9 +46,12 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 			t.Fatalf("identity grants: desired=%d active=%v, want %d and %v", desired, active, wantDesired, wantActive)
 		}
 	}
-	checkVersions(1, sql.NullInt64{Int64: 1, Valid: true})
+	var release, floor int64
+	must(t, db.QueryRowContext(ctx, `SELECT DISTINCT grants_version, min_compatible_grants_version
+		FROM runtime_service_grants_desired WHERE role_name = 'aster_identity_runtime'`).Scan(&release, &floor))
+	checkVersions(release, sql.NullInt64{Int64: release, Valid: true})
 	check(nil)
-	checkIncompleteGrants(t, db, identity)
+	checkIncompleteGrants(t, db, identity, release, floor)
 	must(t, schema.CheckRuntimeSchema(ctx, shared))
 	if err := schema.CheckServiceRuntimeSchema(ctx, shared, "relay_v2"); !errors.Is(err, schema.RuntimeSchemaInsufficientPrivileges) {
 		t.Fatalf("relay accepted shared credentials: %v", err)
@@ -119,19 +122,20 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 	assertRuntimeMutationDenied(t, shared, "SELECT * FROM grant_probe")
 	var namespace string
 	must(t, db.QueryRowContext(ctx, "SELECT current_schema()").Scan(&namespace))
-	// Publish the pending v2 before startup. Commit the real deployment
+	// Publish the pending release before startup. Commit the real deployment
 	// block in between the reader's login and status queries.
 	var originalView string
 	must(t, db.QueryRowContext(ctx, "SELECT pg_get_viewdef('runtime_service_grants_desired'::regclass)").Scan(&originalView))
-	exec(`CREATE OR REPLACE VIEW runtime_service_grants_desired AS
- WITH previous AS (` + strings.TrimSuffix(strings.TrimSpace(originalView), ";") + `)
+	exec(fmt.Sprintf(`CREATE OR REPLACE VIEW runtime_service_grants_desired AS
+ WITH previous AS (%[1]s)
  SELECT * FROM previous WHERE role_name <> 'aster_identity_runtime'
  UNION ALL
- SELECT role_name, object_name, owner_service, permissions, task, 'expanded', lock_column, 2::bigint, 0::bigint
+ SELECT role_name, object_name, owner_service, permissions, task, 'expanded', lock_column, %[2]d::bigint, %[3]d::bigint
  FROM previous WHERE role_name = 'aster_identity_runtime'
  UNION ALL
- SELECT 'aster_identity_runtime', 'grant_probe', 'identity', 's', '', 'expanded', NULL, 2::bigint, 0::bigint`)
-	checkVersions(2, sql.NullInt64{Int64: 1, Valid: true})
+ SELECT 'aster_identity_runtime', 'grant_probe', 'identity', 's', '', 'expanded', NULL, %[2]d::bigint, %[3]d::bigint`,
+		strings.TrimSuffix(strings.TrimSpace(originalView), ";"), release+1, floor))
+	checkVersions(release+1, sql.NullInt64{Int64: release, Valid: true})
 	check(nil)
 	tracer := &grantCommitTracer{commit: func() {
 		grantRuntimeFixtureAccess(t, db, "aster_identity_runtime")
@@ -144,7 +148,7 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 	defer pool.Close()
 	must(t, schema.CheckServiceRuntimeSchema(ctx, pool, "identity"))
 	tracer.assertAttempts(t, 2)
-	checkVersions(2, sql.NullInt64{Int64: 2, Valid: true})
+	checkVersions(release+1, sql.NullInt64{Int64: release + 1, Valid: true})
 	exec("REVOKE SELECT ON grant_probe FROM aster_identity_runtime")
 	tracer.times = nil
 	if err := schema.CheckServiceRuntimeSchema(ctx, pool, "identity"); !errors.Is(err, schema.RuntimeSchemaInsufficientPrivileges) {
@@ -152,18 +156,18 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 	}
 	tracer.assertAttempts(t, 4)
 	exec("GRANT SELECT ON grant_probe TO aster_identity_runtime")
-	exec("UPDATE runtime_active_grants SET min_compatible_grants_version = 2 WHERE role_name = 'aster_identity_runtime'")
+	exec("UPDATE runtime_active_grants SET min_compatible_grants_version = $1 WHERE role_name = 'aster_identity_runtime'", release+1)
 	tracer.times = nil
 	if err := schema.CheckServiceRuntimeSchema(ctx, pool, "identity"); !errors.Is(err, schema.RuntimeSchemaUpgradeRequired) {
 		t.Fatalf("grants contract: %v", err)
 	}
 	tracer.assertAttempts(t, 1)
 	exec("DELETE FROM runtime_active_grants WHERE role_name = 'aster_identity_runtime'")
-	checkVersions(2, sql.NullInt64{})
+	checkVersions(release+1, sql.NullInt64{})
 	check(schema.RuntimeSchemaBehind)
 }
 
-func checkIncompleteGrants(t *testing.T, db, identity *sql.DB) {
+func checkIncompleteGrants(t *testing.T, db, identity *sql.DB, release, floor int64) {
 	t.Helper()
 	ctx := t.Context()
 	exec := func(query string) {
@@ -179,32 +183,37 @@ func checkIncompleteGrants(t *testing.T, db, identity *sql.DB) {
 	}
 	const role = " WHERE role_name = 'aster_identity_runtime'"
 	const oneObject = role + " AND object_name = 'record_comments'"
-	const reset = `UPDATE runtime_active_grants a SET grants_version = 1,
-		min_compatible_grants_version = 0, role_grants_checksum = g.grants_checksum
+	reset := fmt.Sprintf(`UPDATE runtime_active_grants a SET grants_version = %d,
+		min_compatible_grants_version = %d, role_grants_checksum = g.grants_checksum
 		FROM runtime_service_grants g WHERE a.role_name = 'aster_identity_runtime'
-		AND g.role_name = a.role_name AND g.object_name = a.object_name`
+		AND g.role_name = a.role_name AND g.object_name = a.object_name`, release, floor)
+	next := fmt.Sprintf("grants_version = %d", release+1)
+	otherFloor := int64(0) // a valid floor that differs from the others
+	if floor == 0 {
+		otherFloor = 1
+	}
 	for _, field := range []string{
-		"grants_version = 2", "grants_version = NULL",
+		next, "grants_version = NULL",
 		"role_grants_checksum = 'other'", "role_grants_checksum = NULL",
-		"min_compatible_grants_version = 1", "min_compatible_grants_version = NULL",
+		fmt.Sprintf("min_compatible_grants_version = %d", otherFloor), "min_compatible_grants_version = NULL",
 	} {
 		exec("UPDATE runtime_active_grants SET " + field + oneObject)
 		reject(field, schema.RuntimeSchemaBehind)
 		exec(reset)
 	}
 	exec("UPDATE runtime_active_grants SET role_grants_checksum = 'wrong'" + role)
-	reject("wrong v1 digest", schema.RuntimeSchemaBehind)
+	reject("wrong digest", schema.RuntimeSchemaBehind)
 	exec(reset)
 
 	// A matching ACL for the remaining rows cannot prove completeness.
 	exec("DELETE FROM runtime_active_grants" + oneObject)
 	exec("REVOKE SELECT ON record_comments FROM aster_identity_runtime")
-	reject("missing v1 object and ACL", schema.RuntimeSchemaBehind)
-	exec("UPDATE runtime_active_grants SET grants_version = 2, role_grants_checksum = 'expanded'" + role)
-	reject("missing required object and ACL in v2", schema.RuntimeSchemaBehind)
+	reject("missing object and ACL", schema.RuntimeSchemaBehind)
+	exec("UPDATE runtime_active_grants SET " + next + ", role_grants_checksum = 'expanded'" + role)
+	reject("missing required object and ACL in the next release", schema.RuntimeSchemaBehind)
 	exec(reset)
-	exec(`INSERT INTO runtime_active_grants SELECT role_name, object_name, owner_service,
-		permissions, task, grants_checksum, lock_column, 1, 0 FROM runtime_service_grants` + oneObject)
+	exec(fmt.Sprintf(`INSERT INTO runtime_active_grants SELECT role_name, object_name, owner_service,
+		permissions, task, grants_checksum, lock_column, %d, %d FROM runtime_service_grants`, release, floor) + oneObject)
 	exec("GRANT SELECT ON record_comments TO aster_identity_runtime")
 
 	const lock = role + " AND object_name = 'projects'"

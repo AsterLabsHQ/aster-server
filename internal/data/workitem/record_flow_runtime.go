@@ -508,12 +508,15 @@ func invalidateAllRecordNodeVotes(ctx context.Context, tx *sql.Tx, nodeStarts pl
 	return refs, saveRecordNodeState(ctx, tx, nodeStarts, tenantID, projectID, recordID, state)
 }
 
-func (s *Service) appendRecordNodeActivated(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, record workitembiz.Record, attempt configmodel.RecordNodeAttempt) error {
+func (s *Service) appendRecordNodeActivated(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, record workitembiz.Record, attempt configmodel.RecordNodeAttempt, imported bool) error {
 	if workitemtx.DeliverableNodeActivationInheritsCause(ctx, tx, actor.TenantID(), actor.MemberID(), actor.IsApplication(), projectID, record, attempt) {
 		cause := automationmodel.MergeCause(automationtx.CauseFrom(ctx, tx, actor.TenantID()), attempt.AutomationCause)
 		ctx = automationtx.WithCause(ctx, tx, actor.TenantID(), cause)
 	}
 	data := map[string]any{"nodeId": attempt.NodeID, "attempt": attempt.Attempt, "workflowId": record.WorkflowID}
+	if imported {
+		data["origin"] = "import"
+	}
 	return s.appendProjectEvent(ctx, tx, actor, projectID, "work_item.node_activated", recordResource(record), data)
 }
 

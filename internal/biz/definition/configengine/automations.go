@@ -619,6 +619,28 @@ func validAutomationTimeZone(name string) bool {
 	return err == nil
 }
 
+func validAutomationDate(value string) bool {
+	_, relative := automationmodel.RelativeAutomationDate(value)
+	return relative || planningmodel.ValidScheduleDate(value)
+}
+
+// automationDatesReversed compares two dates of the same form. A calendar date
+// beside a relative one is checked when the rule runs.
+func automationDatesReversed(start, due string) bool {
+	if start == "" || due == "" {
+		return false
+	}
+	startDays, startRelative := automationmodel.RelativeAutomationDate(start)
+	dueDays, dueRelative := automationmodel.RelativeAutomationDate(due)
+	if startRelative != dueRelative {
+		return false
+	}
+	if startRelative {
+		return startDays > dueDays
+	}
+	return start > due
+}
+
 func validateAutomationActionShape(trigger AutomationTrigger, action AutomationAction, expectedStatusID string, seenTransition bool, transitionWorkflowID string) error {
 	switch action.Kind {
 	case AutomationSendNotification:
@@ -642,13 +664,13 @@ func validateAutomationActionShape(trigger AutomationTrigger, action AutomationA
 		if action.StartDate == nil && action.DueDate == nil {
 			return invalidAutomationDefinition("设置排期日期须至少填写开始日期或截止日期")
 		}
-		if action.StartDate != nil && !planningmodel.ValidScheduleDate(*action.StartDate) {
-			return invalidAutomationDefinition("开始日期须为空或有效的 YYYY-MM-DD 日期")
+		if action.StartDate != nil && !validAutomationDate(*action.StartDate) {
+			return invalidAutomationDefinition("开始日期须为空、有效的 YYYY-MM-DD 日期或 today、today+N、today-N（N 为 1 至 999 天）")
 		}
-		if action.DueDate != nil && !planningmodel.ValidScheduleDate(*action.DueDate) {
-			return invalidAutomationDefinition("截止日期须为空或有效的 YYYY-MM-DD 日期")
+		if action.DueDate != nil && !validAutomationDate(*action.DueDate) {
+			return invalidAutomationDefinition("截止日期须为空、有效的 YYYY-MM-DD 日期或 today、today+N、today-N（N 为 1 至 999 天）")
 		}
-		if action.StartDate != nil && action.DueDate != nil && *action.StartDate != "" && *action.DueDate != "" && *action.StartDate > *action.DueDate {
+		if action.StartDate != nil && action.DueDate != nil && automationDatesReversed(*action.StartDate, *action.DueDate) {
 			return invalidAutomationDefinition("截止日期不能早于开始日期")
 		}
 		return nil

@@ -36,6 +36,7 @@ var processEntries = []ProcessEntry{
 	{"issue-password-setup", operator, "Operator database write authority. Issues a personal or managed account password setup credential."},
 	{"set-account-contact", operator, "Operator database write authority. Records a verified personal account contact."},
 	{"create-platform-admin", operator, "Operator database write authority. Establishes a personal platform administrator."},
+	{"disable-sso-required", operator, "Operator database write authority. Ends the enforced sign-in of one organization when its service fails."},
 	{"import-holidays", operator, "Operator database write authority and access to the supplied holiday calendar file."},
 	{"bench-seed", benchmark, "Explicit benchmark database guard. Replaces seeded benchmark content."},
 	{"bench-run", benchmark, "Explicit benchmark database guard. Reads fixture identities and optionally starts a local API."},
@@ -69,6 +70,7 @@ func WorkflowWorkerEntries() []WorkflowWorkerEntry {
 		{"RunNextRecordExport", "Write the file of a queued export with the current access of its owner. Store it privately under a fenced lease"},
 		{"RunNextRecordImport", "Recheck the originating member or installation, captured application scopes and current project grants for every batch"},
 		{"RunNextRecordNodeIntent", "Revalidate each originating member and exact node attempt before an atomic submission group. Keep waiting and worker diagnostics private."},
+		{"RunNextStatusSpans", "Derive the time that work items spent in each status from the events of one project. Readers check visibility"},
 		{"RunNextWorkItemTypeReuse", "Retry pending reuse under current source, target and approval state"},
 	}
 }

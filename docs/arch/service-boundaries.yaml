@@ -172,6 +172,8 @@ db_exception_tasks:
   identity:
     writes: {agent: B2-H, notification: C6, openplatform: B2-H, workitem: C1}
     write_tables:
+      # 接受邀请的同一事务登记待授予的角色，由 project 的任务授予。C1 改为事件后解除。
+      invitation_role_jobs: C1
       cross_project_node_start_jobs: C1/C3/D5
       # C1 仅更新 records.revision。触发器只监听 INSERT 或 UPDATE OF attributes，扫描未区分更新列。
       record_field_clocks: C1

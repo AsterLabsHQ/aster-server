@@ -463,8 +463,8 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 	}
 	for _, bad := range []automationmodel.AutomationCondition{
 		{FieldID: "priority", Operator: "any_of", Value: json.RawMessage(`["unknown"]`)},
-		{FieldID: "points", Operator: "greater", Value: json.RawMessage(`"5"`)},
-		{FieldID: "target", Operator: "less", Value: json.RawMessage(`"2026-02-30"`)},
+		{FieldID: "points", Operator: "gt", Value: json.RawMessage(`"5"`)},
+		{FieldID: "target", Operator: "lt", Value: json.RawMessage(`"2026-02-30"`)},
 		{FieldID: "summary", Operator: "contains", Value: json.RawMessage(`"` + string(longText) + `"`)},
 		{FieldID: "hidden", Operator: "is_set"},
 		{FieldID: "removed", Operator: "is_empty"},
@@ -510,13 +510,13 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 		},
 	}, "")
 	must(t, err)
+	missEvent := statusAutomationEventID(t, db, admin, project, nonMatchingItem, "work_item.created")
 	reviewStatus := "review"
 	nonMatchingItem, err = world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, nonMatchingItem.ID, workitemtx.UpdateRecordTxInput{
 		Revision: nonMatchingItem.Revision, Status: &reviewStatus,
 	})
 	must(t, err)
 	matchEvent := statusAutomationEventID(t, db, admin, project, matchingItem, "work_item.created")
-	missEvent := statusAutomationEventID(t, db, admin, project, nonMatchingItem, "work_item.created")
 
 	for i, tc := range []struct {
 		name           string
@@ -526,26 +526,26 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 		skipMiss       bool
 	}{
 		{"legacy equals", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage(`"high"`)}}, false, false},
-		{"not_equals", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "not_equals", Value: json.RawMessage(`"low"`)}}, true, false},
+		{"not_equals", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "ne", Value: json.RawMessage(`"low"`)}}, true, false},
 		{"any_of select", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "any_of", Value: json.RawMessage(`["high","crit"]`)}}, true, false},
 		{"none_of multi_select", "all", []automationmodel.AutomationCondition{{FieldID: "labels", Operator: "none_of", Value: json.RawMessage(`["ui"]`)}}, true, false},
 		{"any_of tags", "all", []automationmodel.AutomationCondition{{FieldID: "tags", Operator: "any_of", Value: json.RawMessage(`["p0"]`)}}, true, false},
 		{"any_of member", "all", []automationmodel.AutomationCondition{{FieldID: "owner", Operator: "any_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}, true, false},
 		{"none_of multi_member", "all", []automationmodel.AutomationCondition{{FieldID: "reviewers", Operator: "none_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}, true, false},
-		{"greater number", "all", []automationmodel.AutomationCondition{{FieldID: "points", Operator: "greater", Value: json.RawMessage(`10`)}}, true, false},
-		{"less percentage", "all", []automationmodel.AutomationCondition{{FieldID: "progress", Operator: "less", Value: json.RawMessage(`50`)}}, true, false},
-		{"less date", "all", []automationmodel.AutomationCondition{{FieldID: "target", Operator: "less", Value: json.RawMessage(`"2026-06-01"`)}}, true, false},
-		{"greater date", "all", []automationmodel.AutomationCondition{{FieldID: "target", Operator: "greater", Value: json.RawMessage(`"2026-05-01"`)}}, true, true},
+		{"greater number", "all", []automationmodel.AutomationCondition{{FieldID: "points", Operator: "gt", Value: json.RawMessage(`10`)}}, true, false},
+		{"less percentage", "all", []automationmodel.AutomationCondition{{FieldID: "progress", Operator: "lt", Value: json.RawMessage(`50`)}}, true, false},
+		{"less date", "all", []automationmodel.AutomationCondition{{FieldID: "target", Operator: "lt", Value: json.RawMessage(`"2026-06-01"`)}}, true, false},
+		{"greater date", "all", []automationmodel.AutomationCondition{{FieldID: "target", Operator: "gt", Value: json.RawMessage(`"2026-05-01"`)}}, true, true},
 		{"contains text special", "all", []automationmodel.AutomationCondition{{FieldID: "summary", Operator: "contains", Value: json.RawMessage(`"100% _timeout_ \\a.*b"`)}}, true, false},
 		{"is_empty", "all", []automationmodel.AutomationCondition{{FieldID: "marker", Operator: "is_empty"}}, true, false},
 		{"is_set", "all", []automationmodel.AutomationCondition{{FieldID: "owner", Operator: "is_set"}}, true, false},
-		{"property status equals", "all", []automationmodel.AutomationCondition{{Property: "status", Operator: "equals", Value: json.RawMessage(`"open"`)}}, true, false},
-		{"property type equals", "all", []automationmodel.AutomationCondition{{Property: "type", Operator: "equals", Value: json.RawMessage(`"story"`)}}, true, true},
+		{"property status equals", "all", []automationmodel.AutomationCondition{{Property: "status", Operator: "eq", Value: json.RawMessage(`"open"`)}}, true, false},
+		{"property type equals", "all", []automationmodel.AutomationCondition{{Property: "type", Operator: "eq", Value: json.RawMessage(`"story"`)}}, true, true},
 		{"property assignee any_of", "all", []automationmodel.AutomationCondition{{Property: "assignee", Operator: "any_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}, true, false},
-		{"property due_date less", "all", []automationmodel.AutomationCondition{{Property: "due_date", Operator: "less", Value: json.RawMessage(`"2026-06-01"`)}}, true, false},
+		{"property due_date less", "all", []automationmodel.AutomationCondition{{Property: "due_date", Operator: "lt", Value: json.RawMessage(`"2026-06-01"`)}}, true, false},
 		{"conditionMatch any", "any", []automationmodel.AutomationCondition{
-			{FieldID: "priority", Operator: "equals", Value: json.RawMessage(`"crit"`)},
-			{FieldID: "points", Operator: "greater", Value: json.RawMessage(`10`)},
+			{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"crit"`)},
+			{FieldID: "points", Operator: "gt", Value: json.RawMessage(`10`)},
 		}, true, false},
 		{"conditionMatch any legacy equals", "any", []automationmodel.AutomationCondition{
 			{FieldID: "priority", Equals: json.RawMessage(`"high"`)},
@@ -584,17 +584,17 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 		}
 	}
 
-	// Verify filtersql parity on unset/NULL values: not_equals does NOT match unset, none_of DOES match unset.
+	// Verify filtersql parity on unset/NULL values: ne does NOT match unset, none_of DOES match unset.
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "unset-ne", automationmodel.AutomationRuleInput{
 		Name: "空值不等于", InstallationID: credential.Installation.ID, Enabled: true, Trigger: trigger,
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "marker", Operator: "not_equals", Value: json.RawMessage(`"other"`)}},
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "marker", Operator: "ne", Value: json.RawMessage(`"other"`)}},
 		Actions:    []automationmodel.AutomationAction{markAction},
 	})
 	must(t, err)
 	unsetNE, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, "unset-ne", automationmodel.AutomationPreviewInput{EventID: matchEvent})
 	must(t, err)
 	if unsetNE.Status != "skipped" || unsetNE.ReasonCode != "conditions_not_met" {
-		t.Fatalf("not_equals unexpectedly matched unset field: %+v", unsetNE)
+		t.Fatalf("ne unexpectedly matched unset field: %+v", unsetNE)
 	}
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "unset-none-of", automationmodel.AutomationRuleInput{
 		Name: "空值none_of", InstallationID: credential.Installation.ID, Enabled: true, Trigger: trigger,
@@ -610,7 +610,7 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 	// Verify negative match for greater date and property type none_of.
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "gt-date-miss", automationmodel.AutomationRuleInput{
 		Name: "日期大于未命中", InstallationID: credential.Installation.ID, Enabled: true, Trigger: trigger,
-		Conditions: []automationmodel.AutomationCondition{{FieldID: "target", Operator: "greater", Value: json.RawMessage(`"2026-06-01"`)}},
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "target", Operator: "gt", Value: json.RawMessage(`"2026-06-01"`)}},
 		Actions:    []automationmodel.AutomationAction{markAction},
 	})
 	must(t, err)
@@ -726,12 +726,12 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 	const chainRuleID = "chain-three-steps"
 	chainRule, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, chainRuleID, automationmodel.AutomationRuleInput{
 		Name: "三步依赖链", InstallationID: credential.Installation.ID, Enabled: true,
-		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "story"},
+		Trigger:    automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "story"},
 		Conditions: []automationmodel.AutomationCondition{{FieldID: "tag", Equals: json.RawMessage(`"chain"`)}},
 		Actions: []automationmodel.AutomationAction{
 			{Kind: "set_fields", Values: map[string]json.RawMessage{"note": json.RawMessage(`"自动补齐说明"`)}},
 			{Kind: "transition_status", WorkflowID: "flow", FromStatusID: "open", ToStatusID: "closed"},
-			{Kind: "set_dates", StartDate: strPtr("2026-06-01"), DueDate: strPtr("2026-06-15")},
+			{Kind: "set_dates", StartDate: strPtr("today"), DueDate: strPtr("today+14")},
 		},
 	})
 	must(t, err)
@@ -759,8 +759,12 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 	}
 	drainAutomation(t, ctx, world)
 	afterChain := read(chainItem.ID)
+	var today, inTwoWeeks string
+	must(t, db.QueryRow(`SELECT to_char(day, 'YYYY-MM-DD'), to_char(day + 14, 'YYYY-MM-DD') FROM (
+		SELECT (now() AT TIME ZONE s.base_time_zone)::date AS day FROM projects p
+		JOIN spaces s ON (s.tenant_id, s.id) = (p.tenant_id, p.space_id) WHERE p.id = $1) d`, project.ID).Scan(&today, &inTwoWeeks))
 	if afterChain.Status != "closed" || string(afterChain.Values["note"]) != `"自动补齐说明"` ||
-		afterChain.Schedule == nil || afterChain.Schedule.StartDate != "2026-06-01" || afterChain.Schedule.DueDate != "2026-06-15" ||
+		afterChain.Schedule == nil || afterChain.Schedule.StartDate != today || afterChain.Schedule.DueDate != inTwoWeeks ||
 		afterChain.Revision != chainItem.Revision+3 {
 		t.Fatalf("3-step chain did not apply all mutations in order: %+v", afterChain)
 	}

@@ -1268,7 +1268,7 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 func (s *Service) appendRecordNodeStarts(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, record workitembiz.Record, attempts []configmodel.RecordNodeAttempt) error {
 	for _, attempt := range attempts {
 		if attempt.State == nodeActive {
-			if err := s.appendRecordNodeActivated(ctx, tx, actor, projectID, record, attempt); err != nil {
+			if err := s.appendRecordNodeActivated(ctx, tx, actor, projectID, record, attempt, false); err != nil {
 				return err
 			}
 		}

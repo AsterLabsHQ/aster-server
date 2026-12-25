@@ -3,7 +3,9 @@ package model
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,12 +23,12 @@ const (
 	ConditionMatchAll = "all"
 	ConditionMatchAny = "any"
 
-	ConditionOperatorEquals    = "equals"
-	ConditionOperatorNotEquals = "not_equals"
+	ConditionOperatorEquals    = "eq"
+	ConditionOperatorNotEquals = "ne"
 	ConditionOperatorAnyOf     = "any_of"
 	ConditionOperatorNoneOf    = "none_of"
-	ConditionOperatorGreater   = "greater"
-	ConditionOperatorLess      = "less"
+	ConditionOperatorGreater   = "gt"
+	ConditionOperatorLess      = "lt"
 	ConditionOperatorContains  = "contains"
 	ConditionOperatorIsEmpty   = "is_empty"
 	ConditionOperatorIsSet     = "is_set"
@@ -181,6 +183,48 @@ func (action AutomationAction) Clone() AutomationAction {
 	copied.Charts = slices.Clone(action.Charts)
 	copied.MemberIDs = slices.Clone(action.MemberIDs)
 	return copied
+}
+
+var relativeAutomationDate = regexp.MustCompile(`^today(?:([+-][1-9][0-9]{0,2}))?$`)
+
+// RelativeAutomationDate reads a date of set_dates that depends on the day of the run, such as today+3.
+func RelativeAutomationDate(value string) (days int, relative bool) {
+	match := relativeAutomationDate.FindStringSubmatch(value)
+	if match == nil {
+		return 0, false
+	}
+	if match[1] != "" {
+		days, _ = strconv.Atoi(match[1])
+	}
+	return days, true
+}
+
+// ResolveDates replaces the relative dates of set_dates by calendar dates, counted from the day of the run.
+func (action AutomationAction) ResolveDates(today time.Time) AutomationAction {
+	resolve := func(value *string) *string {
+		if value == nil {
+			return nil
+		}
+		if days, relative := RelativeAutomationDate(*value); relative {
+			date := today.AddDate(0, 0, days).Format(time.DateOnly)
+			return &date
+		}
+		return value
+	}
+	action.StartDate, action.DueDate = resolve(action.StartDate), resolve(action.DueDate)
+	return action
+}
+
+// HasRelativeDates reports whether the action needs the day of the run.
+func (action AutomationAction) HasRelativeDates() bool {
+	for _, value := range []*string{action.StartDate, action.DueDate} {
+		if value != nil {
+			if _, relative := RelativeAutomationDate(*value); relative {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type AutomationRuleInput struct {

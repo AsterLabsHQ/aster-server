@@ -41,7 +41,9 @@ type activeSchemaRegister struct {
 	AddedForeignKeys        []archmap.SQLForeignKey        `yaml:"added_foreign_keys"`
 	RemovedTables           []archmap.SQLTable             `yaml:"removed_tables"`
 	RemovedForeignKeys      []archmap.SQLForeignKey        `yaml:"removed_foreign_keys"`
-	Identity                identitySchemaRegister         `yaml:"identity"`
+	// Functions that a later migration defines again with the same signature.
+	ReplacedFunctions []sqlSchemaReplacement[archmap.SQLFunction] `yaml:"replaced_functions"`
+	Identity          identitySchemaRegister                      `yaml:"identity"`
 }
 
 // identitySchemaRegister records the approved replacement of the account and
@@ -132,6 +134,11 @@ func checkSQLRegistry(root string) (writeRegistry, error) {
 	if err := applyIdentitySchemaRegister(&expected, activeRegister.Schema.Identity); err != nil {
 		return writeRegistry{}, err
 	}
+	if err := applySQLSchemaDelta("function", &expected.Functions, sqlSchemaDelta[archmap.SQLFunction]{Replaced: activeRegister.Schema.ReplacedFunctions},
+		func(routine archmap.SQLFunction) string { return routine.Signature },
+		func(archmap.SQLFunction) bool { return true }); err != nil {
+		return writeRegistry{}, fmt.Errorf("active_schema: %w", err)
+	}
 	active, err := archmap.InspectSQLInventory(root)
 	if err != nil {
 		return writeRegistry{}, fmt.Errorf("active SQL inventory: %w", err)
@@ -204,10 +211,10 @@ func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchema
 	}
 	allowed := func(owner, table string) bool {
 		return owner == "platform" || owner == "workitem" || owner == "agent" && archmap.IsActiveAgentTable(table) ||
-			owner == "definition" && table == "invitation_role_receipts" ||
 			owner == "views" && slices.Contains([]string{"metric_work_item_status_spans", "metric_status_span_progress"}, table) ||
+			owner == "definition" && table == "invitation_role_jobs" ||
 			owner == "planning" && table == "member_work_times" ||
-			owner == "notification" && slices.Contains([]string{"member_agent_notifications", "member_notification_preferences", "member_personal_notifications"}, table) ||
+			owner == "notification" && slices.Contains([]string{"member_agent_notifications", "member_notification_mail_deliveries", "member_notification_preferences", "member_personal_notifications"}, table) ||
 			owner == "importexport" && table == "record_exports"
 	}
 	tables := sqlSchemaDelta[archmap.SQLTable]{Added: schema.AddedTables, Removed: schema.RemovedTables}
