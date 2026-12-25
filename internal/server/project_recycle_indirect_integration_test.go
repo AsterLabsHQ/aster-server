@@ -45,7 +45,7 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 	}, "")
 	must(t, err)
 	drainAutomation(t, ctx, world)
-	inbox, err := notifications.MemberNotifications(ctx, identityTestSubject(t, admin), notificationmodel.MemberNotificationQuery{})
+	inbox, err := notifications.MemberNotifications(ctx, identityTestSubject(t, admin), notificationmodel.MemberNotificationQuery{Kind: "automation_work_item"})
 	must(t, err)
 	if len(inbox.Items) != 1 || inbox.UnreadCount != 1 || inbox.Items[0].RecordID != peer.ID {
 		t.Fatalf("expected an unread notice for the peer: %+v", inbox)
@@ -99,7 +99,7 @@ func TestProjectRecycleIndirectAccessOnPostgres(t *testing.T) {
 		if (len(links.Items) != 0) != visible || (len(links.Relations) != 0) != visible {
 			t.Fatalf("unexpected peer visibility in cross-space links: %+v, want %v", links, visible)
 		}
-		inbox, err := notifications.MemberNotifications(ctx, identityTestSubject(t, admin), notificationmodel.MemberNotificationQuery{})
+		inbox, err := notifications.MemberNotifications(ctx, identityTestSubject(t, admin), notificationmodel.MemberNotificationQuery{Kind: "automation_work_item"})
 		must(t, err)
 		if (len(inbox.Items) != 0) != visible || (inbox.UnreadCount != 0) != visible {
 			t.Fatalf("unexpected peer visibility in member inbox: %+v, want %v", inbox, visible)
