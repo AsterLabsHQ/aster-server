@@ -15,8 +15,8 @@ ALTER TABLE member_notification_preferences
     ADD COLUMN email_daily_hour smallint NOT NULL DEFAULT 9
         CONSTRAINT member_notification_preferences_email_daily_hour_check
             CHECK (email_daily_hour BETWEEN 0 AND 23),
+    ADD COLUMN email_since_at timestamptz,
     ADD COLUMN email_daily_next_at timestamptz,
-    ADD COLUMN email_daily_cursor_at timestamptz,
     ADD COLUMN email_daily_attempts integer NOT NULL DEFAULT 0
         CONSTRAINT member_notification_preferences_email_daily_attempts_check
             CHECK (email_daily_attempts >= 0),
@@ -46,10 +46,6 @@ CREATE INDEX member_notification_preferences_email_daily_recent_idx
     ON member_notification_preferences (tenant_id, email_daily_last_attempt_at DESC)
     WHERE email_daily_last_attempt_at IS NOT NULL;
 
-CREATE INDEX member_notifications_unread_latest_idx
-    ON member_notifications (latest_at DESC, tenant_id, recipient_member_id, id)
-    WHERE read_at IS NULL;
-
 CREATE TABLE member_notification_mail_deliveries (
     tenant_id text NOT NULL,
     notification_id text NOT NULL,
@@ -62,7 +58,7 @@ CREATE TABLE member_notification_mail_deliveries (
     next_attempt_at timestamptz,
     lease_token uuid,
     lease_expires_at timestamptz,
-    last_attempt_at timestamptz,
+    last_attempt_at timestamptz NOT NULL,
     failure_reason text,
     PRIMARY KEY (tenant_id, notification_id),
     FOREIGN KEY (tenant_id, notification_id) REFERENCES member_notifications (tenant_id, id) ON DELETE CASCADE,
@@ -86,5 +82,4 @@ CREATE INDEX member_notification_mail_deliveries_leased_idx
     WHERE status = 'leased';
 
 CREATE INDEX member_notification_mail_deliveries_tenant_recent_idx
-    ON member_notification_mail_deliveries (tenant_id, last_attempt_at DESC)
-    WHERE last_attempt_at IS NOT NULL;
+    ON member_notification_mail_deliveries (tenant_id, last_attempt_at DESC);

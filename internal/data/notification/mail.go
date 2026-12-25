@@ -7,14 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
-	_ "time/tzdata"
-
-	"github.com/google/uuid"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/clock"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
@@ -22,22 +19,24 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
+	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
 	"github.com/AsterLabsHQ/aster-server/pkg/jobrunner"
 	"github.com/AsterLabsHQ/aster-server/pkg/smtpmail"
 )
 
 const (
 	notificationMailQueueName         = jobs.DeliveryQueue("notification_mail")
-	notificationMailCandidatesPerPoll = 16
-	notificationMailTenantLimit       = jobs.DeliveryTenantLimit
-	notificationMailLeaseSeconds      = 45
 	notificationMailRetryBase         = 5 * time.Second
 	notificationMailRetryLimit        = 2 * time.Minute
 	notificationMailInstantMaxAge     = 24 * time.Hour
+	notificationMailMaxRenderAttempts = 5
 	notificationMailDailyLimit        = 100
 	notificationMailDailyDigestMax    = 50
 	notificationMailMaxSubjectRunes   = 120
 )
+
+// errNotificationMailRender hides titles and payloads when rendering fails.
+var errNotificationMailRender = errors.New("notification mail render failed")
 
 // MailSender delivers plain-text personal notification e-mails.
 type MailSender interface {
@@ -49,256 +48,159 @@ type notificationMailLease struct {
 	tenantID       string
 	memberID       string
 	notificationID string
-	token          uuid.UUID
+	token          string
 	attempts       int
 	targetLatestAt time.Time
-	dailyDueAt     time.Time
-	dailyCursorAt  *time.Time
 	leaseExpiresAt time.Time
 }
 
 type notificationMailDispatch struct {
-	to        string
-	subject   string
-	body      string
-	latestAt  time.Time
-	memberDay string
-	timeZone  string
-	dailyHour int
+	to, subject, body, memberDay string
+	latestAt                     time.Time
 }
 
-type notificationMailSkip struct {
-	reason        string
-	expired       bool
-	advanceCursor bool
-	timeZone      string
-	dailyHour     int
+type notificationMailOutcome struct {
+	kind, reason, memberDay string
+	latestAt                time.Time
+	advance, renderErr      bool
+	giveUp                  bool
 }
 
 const notificationMailInflightCTE = `WITH inflight_entries AS MATERIALIZED (
-	SELECT tenant_id, recipient_member_id AS member_id
-	FROM member_notification_mail_deliveries
-	WHERE status = 'leased' AND lease_expires_at > $1::timestamptz
+	SELECT tenant_id, recipient_member_id AS member_id FROM member_notification_mail_deliveries
+	WHERE ($2::text = '' OR tenant_id = $2) AND status = 'leased' AND lease_expires_at > $1::timestamptz
 	UNION ALL
-	SELECT tenant_id, member_id
-	FROM member_notification_preferences
-	WHERE email_daily_lease_token IS NOT NULL AND email_daily_lease_expires_at > $1::timestamptz
-),
-inflight_tenants AS MATERIALIZED (
-	SELECT tenant_id, count(*) AS cnt
-	FROM inflight_entries
-	GROUP BY tenant_id
+	SELECT tenant_id, member_id FROM member_notification_preferences
+	WHERE ($2::text = '' OR tenant_id = $2) AND email_daily_lease_token IS NOT NULL AND email_daily_lease_expires_at > $1::timestamptz
+), inflight_tenants AS MATERIALIZED (
+	SELECT tenant_id, count(*) AS cnt FROM inflight_entries GROUP BY tenant_id
 )`
 
-const notificationMailTenantInflightCTE = `WITH inflight_entries AS MATERIALIZED (
-	SELECT tenant_id, recipient_member_id AS member_id
-	FROM member_notification_mail_deliveries
-	WHERE tenant_id = $1 AND status = 'leased' AND lease_expires_at > $2::timestamptz
-	UNION ALL
-	SELECT tenant_id, member_id
-	FROM member_notification_preferences
-	WHERE tenant_id = $1 AND email_daily_lease_token IS NOT NULL AND email_daily_lease_expires_at > $2::timestamptz
-)`
+const notificationMailDailyReadySQL = `pref.email_mode = 'daily'
+	AND pref.email_daily_next_at IS NOT NULL AND pref.email_daily_next_at <= $1::timestamptz
+	AND (pref.email_daily_lease_expires_at IS NULL OR pref.email_daily_lease_expires_at <= $1::timestamptz)`
+
+const notificationMailRetryReadySQL = `((d.status = 'retrying' AND d.next_attempt_at <= $1::timestamptz)
+	OR (d.status = 'leased' AND d.lease_expires_at <= $1::timestamptz))`
+
+const notificationMailInstantReadySQL = `pref.email_mode = 'instant'
+	AND n.read_at IS NULL
+	AND n.latest_at > $1::timestamptz - interval '24 hours'
+	AND n.latest_at <= $1::timestamptz - interval '2 minutes'
+	AND (pref.email_since_at IS NULL OR n.latest_at > pref.email_since_at)
+	AND NOT (n.kind = ANY(pref.muted_kinds))
+	AND (cardinality(pref.email_kinds) = 0 OR n.kind = ANY(pref.email_kinds))
+	AND (d.notification_id IS NULL OR (
+		d.status IN ('sent', 'skipped', 'failed')
+		AND n.latest_at > d.target_latest_at
+		AND (d.sent_at IS NULL OR d.sent_at <= $1::timestamptz - interval '10 minutes')
+	))`
 
 const selectReadyNotificationMailTenantSQL = notificationMailInflightCTE + `,
 ready_tenants AS (
-	SELECT pref.tenant_id
-	FROM member_notification_preferences pref
-	WHERE pref.email_mode = 'daily'
-		AND pref.email_daily_next_at IS NOT NULL
-		AND pref.email_daily_next_at <= $1::timestamptz
-		AND (pref.email_daily_lease_expires_at IS NULL OR pref.email_daily_lease_expires_at <= $1::timestamptz)
-		AND NOT (pref.tenant_id = ANY($2::text[]))
-		AND NOT EXISTS (
-			SELECT 1 FROM inflight_entries ie
-			WHERE (ie.tenant_id, ie.member_id) = (pref.tenant_id, pref.member_id)
-		)
+	SELECT pref.tenant_id FROM member_notification_preferences pref
+	WHERE ` + notificationMailDailyReadySQL + `
+		AND NOT (pref.tenant_id = ANY($4::text[]))
+		AND NOT EXISTS (SELECT 1 FROM inflight_entries ie WHERE (ie.tenant_id, ie.member_id) = (pref.tenant_id, pref.member_id))
 		AND COALESCE((SELECT it.cnt FROM inflight_tenants it WHERE it.tenant_id = pref.tenant_id), 0) < $3
 	UNION
-	SELECT d.tenant_id
-	FROM member_notification_mail_deliveries d
-	WHERE ((d.status = 'retrying' AND d.next_attempt_at <= $1::timestamptz)
-			OR (d.status = 'leased' AND d.lease_expires_at <= $1::timestamptz))
-		AND NOT (d.tenant_id = ANY($2::text[]))
-		AND NOT EXISTS (
-			SELECT 1 FROM inflight_entries ie
-			WHERE (ie.tenant_id, ie.member_id) = (d.tenant_id, d.recipient_member_id)
-		)
+	SELECT d.tenant_id FROM member_notification_mail_deliveries d
+	WHERE ` + notificationMailRetryReadySQL + `
+		AND NOT (d.tenant_id = ANY($4::text[]))
+		AND NOT EXISTS (SELECT 1 FROM inflight_entries ie WHERE (ie.tenant_id, ie.member_id) = (d.tenant_id, d.recipient_member_id))
 		AND COALESCE((SELECT it.cnt FROM inflight_tenants it WHERE it.tenant_id = d.tenant_id), 0) < $3
 	UNION
-	SELECT n.tenant_id
-	FROM member_notifications n
-	JOIN member_notification_preferences pref
-		ON (pref.tenant_id, pref.member_id) = (n.tenant_id, n.recipient_member_id)
-	LEFT JOIN member_notification_mail_deliveries d
-		ON (d.tenant_id, d.notification_id) = (n.tenant_id, n.id)
-	WHERE pref.email_mode = 'instant'
-		AND n.read_at IS NULL
-		AND n.latest_at > $1::timestamptz - interval '24 hours'
-		AND n.latest_at <= $1::timestamptz - interval '2 minutes'
-		AND NOT (n.tenant_id = ANY($2::text[]))
-		AND (
-			d.notification_id IS NULL
-			OR (
-				d.status IN ('sent', 'skipped', 'failed')
-				AND n.latest_at > d.target_latest_at
-				AND (d.sent_at IS NULL OR d.sent_at <= $1::timestamptz - interval '10 minutes')
-			)
-		)
-		AND NOT EXISTS (
-			SELECT 1 FROM inflight_entries ie
-			WHERE (ie.tenant_id, ie.member_id) = (n.tenant_id, n.recipient_member_id)
-		)
-		AND COALESCE((SELECT it.cnt FROM inflight_tenants it WHERE it.tenant_id = n.tenant_id), 0) < $3
+	SELECT n.tenant_id FROM member_notification_preferences pref
+	JOIN member_notifications n ON (n.tenant_id, n.recipient_member_id) = (pref.tenant_id, pref.member_id)
+	LEFT JOIN member_notification_mail_deliveries d ON (d.tenant_id, d.notification_id) = (n.tenant_id, n.id)
+	WHERE ` + notificationMailInstantReadySQL + `
+		AND NOT (pref.tenant_id = ANY($4::text[]))
+		AND NOT EXISTS (SELECT 1 FROM inflight_entries ie WHERE (ie.tenant_id, ie.member_id) = (pref.tenant_id, pref.member_id))
+		AND COALESCE((SELECT it.cnt FROM inflight_tenants it WHERE it.tenant_id = pref.tenant_id), 0) < $3
 )
-SELECT ready.tenant_id
-FROM ready_tenants ready
+SELECT ready.tenant_id FROM ready_tenants ready
 LEFT JOIN LATERAL (
-	SELECT d.last_attempt_at
-	FROM member_notification_mail_deliveries d
-	WHERE d.tenant_id = ready.tenant_id AND d.last_attempt_at IS NOT NULL
-	ORDER BY d.last_attempt_at DESC
-	LIMIT 1
+	SELECT d.last_attempt_at FROM member_notification_mail_deliveries d
+	WHERE d.tenant_id = ready.tenant_id ORDER BY d.last_attempt_at DESC LIMIT 1
 ) recent_instant ON true
 LEFT JOIN LATERAL (
-	SELECT p.email_daily_last_attempt_at
-	FROM member_notification_preferences p
+	SELECT p.email_daily_last_attempt_at FROM member_notification_preferences p
 	WHERE p.tenant_id = ready.tenant_id AND p.email_daily_last_attempt_at IS NOT NULL
-	ORDER BY p.email_daily_last_attempt_at DESC
-	LIMIT 1
+	ORDER BY p.email_daily_last_attempt_at DESC LIMIT 1
 ) recent_daily ON true
 ORDER BY GREATEST(
 	COALESCE(recent_instant.last_attempt_at, '-infinity'::timestamptz),
 	COALESCE(recent_daily.email_daily_last_attempt_at, '-infinity'::timestamptz)
-), ready.tenant_id COLLATE "C"
-LIMIT 1`
+), ready.tenant_id COLLATE "C" LIMIT 1`
 
-const claimDailyNotificationMailSQL = notificationMailTenantInflightCTE + `,
+const claimDailyNotificationMailSQL = notificationMailInflightCTE + `,
 due AS MATERIALIZED (
-	SELECT pref.tenant_id, pref.member_id
-	FROM member_notification_preferences pref
-	WHERE pref.tenant_id = $1
-		AND pref.email_mode = 'daily'
-		AND pref.email_daily_next_at IS NOT NULL
-		AND pref.email_daily_next_at <= $2::timestamptz
-		AND (pref.email_daily_lease_expires_at IS NULL OR pref.email_daily_lease_expires_at <= $2::timestamptz)
+	SELECT pref.tenant_id, pref.member_id FROM member_notification_preferences pref
+	WHERE pref.tenant_id = $2 AND ` + notificationMailDailyReadySQL + `
 		AND (SELECT count(*) FROM inflight_entries) < $3
-		AND NOT EXISTS (
-			SELECT 1 FROM inflight_entries ie
-			WHERE (ie.tenant_id, ie.member_id) = (pref.tenant_id, pref.member_id)
-		)
-	ORDER BY pref.email_daily_next_at, pref.member_id COLLATE "C"
-	LIMIT 1
-	FOR UPDATE OF pref SKIP LOCKED
+		AND NOT EXISTS (SELECT 1 FROM inflight_entries ie WHERE (ie.tenant_id, ie.member_id) = (pref.tenant_id, pref.member_id))
+	ORDER BY pref.email_daily_next_at, pref.member_id COLLATE "C" LIMIT 1 FOR UPDATE OF pref SKIP LOCKED
 )
 UPDATE member_notification_preferences pref
 SET email_daily_lease_token = $4::uuid,
-	email_daily_lease_expires_at = $2::timestamptz + $5::integer * interval '1 second',
+	email_daily_lease_expires_at = $1::timestamptz + $5::integer * interval '1 second',
 	email_daily_attempts = pref.email_daily_attempts + 1,
-	email_daily_last_attempt_at = $2::timestamptz
-FROM due
-WHERE (pref.tenant_id, pref.member_id) = (due.tenant_id, due.member_id)
-RETURNING pref.tenant_id, pref.member_id, pref.email_daily_next_at,
-	pref.email_daily_cursor_at, pref.email_daily_attempts, pref.email_daily_lease_expires_at`
+	email_daily_last_attempt_at = $1::timestamptz
+FROM due WHERE (pref.tenant_id, pref.member_id) = (due.tenant_id, due.member_id)
+RETURNING pref.tenant_id, pref.member_id, pref.email_daily_attempts, pref.email_daily_lease_expires_at`
 
-const claimRetryingInstantMailSQL = notificationMailTenantInflightCTE + `,
+const claimRetryingInstantMailSQL = notificationMailInflightCTE + `,
 due AS MATERIALIZED (
-	SELECT d.tenant_id, d.notification_id
-	FROM member_notification_mail_deliveries d
-	WHERE d.tenant_id = $1
-		AND ((d.status = 'retrying' AND d.next_attempt_at <= $2::timestamptz)
-			OR (d.status = 'leased' AND d.lease_expires_at <= $2::timestamptz))
+	SELECT d.tenant_id, d.notification_id FROM member_notification_mail_deliveries d
+	WHERE d.tenant_id = $2 AND ` + notificationMailRetryReadySQL + `
 		AND (SELECT count(*) FROM inflight_entries) < $3
-		AND NOT EXISTS (
-			SELECT 1 FROM inflight_entries ie
-			WHERE (ie.tenant_id, ie.member_id) = (d.tenant_id, d.recipient_member_id)
-		)
-	ORDER BY COALESCE(d.next_attempt_at, d.lease_expires_at), d.notification_id COLLATE "C"
-	LIMIT 1
-	FOR UPDATE OF d SKIP LOCKED
+		AND NOT EXISTS (SELECT 1 FROM inflight_entries ie WHERE (ie.tenant_id, ie.member_id) = (d.tenant_id, d.recipient_member_id))
+	ORDER BY COALESCE(d.next_attempt_at, d.lease_expires_at), d.notification_id COLLATE "C" LIMIT 1 FOR UPDATE OF d SKIP LOCKED
 )
 UPDATE member_notification_mail_deliveries d
-SET status = 'leased',
-	attempts = d.attempts + 1,
-	next_attempt_at = NULL,
-	lease_token = $4::uuid,
-	lease_expires_at = $2::timestamptz + $5::integer * interval '1 second',
-	last_attempt_at = $2::timestamptz
-FROM due
-WHERE (d.tenant_id, d.notification_id) = (due.tenant_id, due.notification_id)
-RETURNING d.tenant_id, d.notification_id, d.recipient_member_id,
-	d.target_latest_at, d.attempts, d.lease_expires_at`
+SET status = 'leased', attempts = d.attempts + 1, next_attempt_at = NULL,
+	lease_token = $4::uuid, lease_expires_at = $1::timestamptz + $5::integer * interval '1 second',
+	last_attempt_at = $1::timestamptz
+FROM due WHERE (d.tenant_id, d.notification_id) = (due.tenant_id, due.notification_id)
+RETURNING d.tenant_id, d.notification_id, d.recipient_member_id, d.target_latest_at, d.attempts, d.lease_expires_at`
 
-const claimFreshInstantMailSQL = notificationMailTenantInflightCTE + `,
+const claimFreshInstantMailSQL = notificationMailInflightCTE + `,
 candidate AS MATERIALIZED (
 	SELECT n.tenant_id, n.id AS notification_id, n.recipient_member_id, n.latest_at
-	FROM member_notifications n
-	JOIN member_notification_preferences pref
-		ON (pref.tenant_id, pref.member_id) = (n.tenant_id, n.recipient_member_id)
-	LEFT JOIN member_notification_mail_deliveries d
-		ON (d.tenant_id, d.notification_id) = (n.tenant_id, n.id)
-	WHERE n.tenant_id = $1
-		AND pref.email_mode = 'instant'
-		AND n.read_at IS NULL
-		AND n.latest_at > $2::timestamptz - interval '24 hours'
-		AND n.latest_at <= $2::timestamptz - interval '2 minutes'
-		AND (
-			d.notification_id IS NULL
-			OR (
-				d.status IN ('sent', 'skipped', 'failed')
-				AND n.latest_at > d.target_latest_at
-				AND (d.sent_at IS NULL OR d.sent_at <= $2::timestamptz - interval '10 minutes')
-			)
-		)
+	FROM member_notification_preferences pref
+	JOIN member_notifications n ON (n.tenant_id, n.recipient_member_id) = (pref.tenant_id, pref.member_id)
+	LEFT JOIN member_notification_mail_deliveries d ON (d.tenant_id, d.notification_id) = (n.tenant_id, n.id)
+	WHERE pref.tenant_id = $2 AND ` + notificationMailInstantReadySQL + `
 		AND (SELECT count(*) FROM inflight_entries) < $3
-		AND NOT EXISTS (
-			SELECT 1 FROM inflight_entries ie
-			WHERE (ie.tenant_id, ie.member_id) = (n.tenant_id, n.recipient_member_id)
-		)
-	ORDER BY n.latest_at ASC, n.id COLLATE "C"
-	LIMIT 1
-	FOR UPDATE OF n SKIP LOCKED
+		AND NOT EXISTS (SELECT 1 FROM inflight_entries ie WHERE (ie.tenant_id, ie.member_id) = (pref.tenant_id, pref.member_id))
+	ORDER BY n.latest_at ASC, n.id COLLATE "C" LIMIT 1 FOR UPDATE OF n SKIP LOCKED
 )
 INSERT INTO member_notification_mail_deliveries (
 	tenant_id, notification_id, recipient_member_id,
 	status, target_latest_at, attempts, lease_token, lease_expires_at, last_attempt_at
 )
 SELECT c.tenant_id, c.notification_id, c.recipient_member_id,
-	'leased', c.latest_at, 1, $4::uuid,
-	$2::timestamptz + $5::integer * interval '1 second', $2::timestamptz
+	'leased', c.latest_at, 1, $4::uuid, $1::timestamptz + $5::integer * interval '1 second', $1::timestamptz
 FROM candidate c
 ON CONFLICT (tenant_id, notification_id) DO UPDATE
-SET status = 'leased',
-	target_latest_at = EXCLUDED.target_latest_at,
-	attempts = 1,
-	next_attempt_at = NULL,
-	lease_token = EXCLUDED.lease_token,
-	lease_expires_at = EXCLUDED.lease_expires_at,
-	last_attempt_at = EXCLUDED.last_attempt_at,
-	failure_reason = NULL
+SET status = 'leased', target_latest_at = EXCLUDED.target_latest_at, attempts = 1, next_attempt_at = NULL,
+	lease_token = EXCLUDED.lease_token, lease_expires_at = EXCLUDED.lease_expires_at,
+	last_attempt_at = EXCLUDED.last_attempt_at, failure_reason = NULL
 WHERE member_notification_mail_deliveries.status IN ('sent', 'skipped', 'failed')
 	AND EXCLUDED.target_latest_at > member_notification_mail_deliveries.target_latest_at
-RETURNING tenant_id, notification_id, recipient_member_id,
-	target_latest_at, attempts, lease_expires_at`
+	AND (member_notification_mail_deliveries.sent_at IS NULL
+		OR member_notification_mail_deliveries.sent_at <= $1::timestamptz - interval '10 minutes')
+RETURNING tenant_id, notification_id, recipient_member_id, target_latest_at, attempts, lease_expires_at`
 
 const notificationMailMemberStateSQL = `SELECT t.name,
-	COALESCE(
-		m.kind = 'human' AND m.disabled_at IS NULL AND m.left_at IS NULL AND u.status = 'active'
-		AND NOT EXISTS (
-			SELECT 1 FROM account_passwords ap
-			WHERE ap.user_id = u.id AND ap.locked_until > $3::timestamptz
-		),
-		false
-	),
+	COALESCE(m.kind = 'human' AND m.disabled_at IS NULL AND m.left_at IS NULL AND u.status = 'active', false),
 	COALESCE((
-		SELECT c.normalized_value
-		FROM account_contacts c
+		SELECT c.normalized_value FROM account_contacts c
 		WHERE c.user_id = u.id AND c.kind = 'email' AND c.verified_at IS NOT NULL
-		ORDER BY c.verified_at ASC, c.normalized_value COLLATE "C" ASC
-		LIMIT 1
+		ORDER BY c.verified_at ASC, c.normalized_value COLLATE "C" ASC LIMIT 1
 	), ''),
 	pref.email_mode, to_jsonb(pref.email_kinds), to_jsonb(pref.muted_kinds), to_jsonb(pref.muted_project_ids),
-	pref.email_time_zone, pref.email_daily_hour,
+	pref.email_time_zone, pref.email_daily_hour, pref.email_since_at,
 	COALESCE(to_char(pref.email_sent_day, 'YYYY-MM-DD'), ''), pref.email_sent_count
 FROM member_notification_preferences pref
 JOIN tenants t ON t.id = pref.tenant_id
@@ -316,7 +218,7 @@ const notificationMailPreferenceFilterSQL = ` AND notification.read_at IS NULL
 // DeliverNextNotificationMail claims and sends one due personal notification
 // e-mail (instant or daily digest). Without a sender it stays idle.
 func (s *Service) DeliverNextNotificationMail(ctx context.Context, sender MailSender) (bool, error) {
-	return s.DeliverNextNotificationMailAt(ctx, sender, clock.System().Now())
+	return s.DeliverNextNotificationMailAt(ctx, sender, s.now())
 }
 
 // DeliverNextNotificationMailAt runs one delivery step at the supplied instant.
@@ -325,6 +227,7 @@ func (s *Service) DeliverNextNotificationMailAt(ctx context.Context, sender Mail
 		return false, nil
 	}
 	now = now.UTC()
+	started := time.Now()
 	job, err := s.claimNextNotificationMail(ctx, now)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -334,31 +237,44 @@ func (s *Service) DeliverNextNotificationMailAt(ctx context.Context, sender Mail
 	}
 	dispatch, skip, err := s.prepareNotificationMail(ctx, job, now)
 	if err != nil {
-		return true, errors.Join(err, s.settleNotificationMailFailure(ctx, job, now, notificationmodel.DefaultEmailTimeZone, notificationmodel.DefaultEmailDailyHour, job.targetLatestAt))
+		return true, errors.Join(err, s.settleNotificationMail(ctx, job, now, notificationMailOutcome{
+			kind: "failed", latestAt: job.targetLatestAt, renderErr: true,
+		}))
 	}
 	if skip != nil {
-		return true, s.settleNotificationMailSkip(ctx, job, now, *skip)
+		return true, s.settleNotificationMail(ctx, job, now, *skip)
 	}
 	if dispatch == nil {
 		return true, nil
 	}
-	if sendErr := sender.SendPlainText(ctx, dispatch.to, dispatch.subject, dispatch.body); sendErr != nil {
-		safeErr := smtpmail.SanitizeError(ctx, sendErr)
-		return true, errors.Join(safeErr, s.settleNotificationMailFailure(ctx, job, now, dispatch.timeZone, dispatch.dailyHour, dispatch.latestAt))
+	// Do not start SMTP after the committed lease has elapsed.
+	remaining := job.leaseExpiresAt.Sub(now) - time.Since(started)
+	if remaining <= 0 {
+		return true, nil
 	}
-	return true, s.settleNotificationMailSuccess(ctx, job, now, *dispatch)
+	sendCtx, cancel := context.WithTimeout(ctx, remaining)
+	defer cancel()
+	if sendErr := sender.SendPlainText(sendCtx, dispatch.to, dispatch.subject, dispatch.body); sendErr != nil {
+		safeErr := smtpmail.SanitizeError(sendCtx, sendErr)
+		return true, errors.Join(safeErr, s.settleNotificationMail(ctx, job, now, notificationMailOutcome{
+			kind: "failed", latestAt: dispatch.latestAt,
+		}))
+	}
+	return true, s.settleNotificationMail(ctx, job, now, notificationMailOutcome{
+		kind: "sent", latestAt: dispatch.latestAt, memberDay: dispatch.memberDay,
+	})
 }
 
 func (s *Service) claimNextNotificationMail(ctx context.Context, now time.Time) (notificationMailLease, error) {
 	claimCtx, cancel := jobrunner.AdmissionContext(ctx)
 	defer cancel()
 	skipped := make([]string, 0)
-	for range notificationMailCandidatesPerPoll {
+	for range notificationChannelCandidatesPerPoll {
 		var tenantID string
 		var job notificationMailLease
 		err := s.tx.ReadWrite(claimCtx, func(tx *sql.Tx) error {
 			err := tx.QueryRowContext(claimCtx, selectReadyNotificationMailTenantSQL,
-				now, skipped, notificationMailTenantLimit).Scan(&tenantID)
+				now, "", jobs.DeliveryTenantLimit, skipped).Scan(&tenantID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}
@@ -375,7 +291,7 @@ func (s *Service) claimNextNotificationMail(ctx context.Context, now time.Time) 
 			}
 			return err
 		})
-		if err != nil || job.token != uuid.Nil {
+		if err != nil || job.token != "" {
 			return job, err
 		}
 		if tenantID == "" {
@@ -387,47 +303,33 @@ func (s *Service) claimNextNotificationMail(ctx context.Context, now time.Time) 
 }
 
 func claimTenantNotificationMailTx(ctx context.Context, tx *sql.Tx, tenantID string, now time.Time) (notificationMailLease, error) {
-	token, err := platformid.NewUUIDv7()
+	token, err := platformid.NewString()
 	if err != nil {
 		return notificationMailLease{}, err
 	}
+	leaseSeconds := int(webhook.DeliveryLeaseDuration / time.Second)
 	var job notificationMailLease
-	var cursor sql.NullTime
 	err = tx.QueryRowContext(ctx, claimDailyNotificationMailSQL,
-		tenantID, now, notificationMailTenantLimit, token, notificationMailLeaseSeconds).
-		Scan(&job.tenantID, &job.memberID, &job.dailyDueAt, &cursor, &job.attempts, &job.leaseExpiresAt)
+		now, tenantID, jobs.DeliveryTenantLimit, token, leaseSeconds).
+		Scan(&job.tenantID, &job.memberID, &job.attempts, &job.leaseExpiresAt)
 	if err == nil {
-		job.daily = true
-		job.token = token
-		job.dailyDueAt = job.dailyDueAt.UTC()
-		job.leaseExpiresAt = job.leaseExpiresAt.UTC()
-		if cursor.Valid {
-			t := cursor.Time.UTC()
-			job.dailyCursorAt = &t
-		}
+		job.daily, job.token, job.leaseExpiresAt = true, token, job.leaseExpiresAt.UTC()
 		return job, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return notificationMailLease{}, err
 	}
-
-	err = tx.QueryRowContext(ctx, claimRetryingInstantMailSQL,
-		tenantID, now, notificationMailTenantLimit, token, notificationMailLeaseSeconds).
-		Scan(&job.tenantID, &job.notificationID, &job.memberID, &job.targetLatestAt, &job.attempts, &job.leaseExpiresAt)
-	if err == nil {
-		job.token = token
-		job.targetLatestAt = job.targetLatestAt.UTC()
-		job.leaseExpiresAt = job.leaseExpiresAt.UTC()
-		return job, nil
+	if job, err := scanInstantMailLease(tx.QueryRowContext(ctx, claimRetryingInstantMailSQL,
+		now, tenantID, jobs.DeliveryTenantLimit, token, leaseSeconds), token); err == nil || !errors.Is(err, sql.ErrNoRows) {
+		return job, err
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return notificationMailLease{}, err
-	}
+	return scanInstantMailLease(tx.QueryRowContext(ctx, claimFreshInstantMailSQL,
+		now, tenantID, jobs.DeliveryTenantLimit, token, leaseSeconds), token)
+}
 
-	err = tx.QueryRowContext(ctx, claimFreshInstantMailSQL,
-		tenantID, now, notificationMailTenantLimit, token, notificationMailLeaseSeconds).
-		Scan(&job.tenantID, &job.notificationID, &job.memberID, &job.targetLatestAt, &job.attempts, &job.leaseExpiresAt)
-	if err != nil {
+func scanInstantMailLease(row *sql.Row, token string) (notificationMailLease, error) {
+	var job notificationMailLease
+	if err := row.Scan(&job.tenantID, &job.notificationID, &job.memberID, &job.targetLatestAt, &job.attempts, &job.leaseExpiresAt); err != nil {
 		return notificationMailLease{}, err
 	}
 	job.token = token
@@ -437,362 +339,353 @@ func claimTenantNotificationMailTx(ctx context.Context, tx *sql.Tx, tenantID str
 }
 
 type notificationMailMemberState struct {
-	orgName         string
-	active          bool
-	email           string
-	mode            string
-	emailKinds      []string
-	mutedKinds      []string
-	mutedProjectIDs []string
-	timeZone        string
-	dailyHour       int
-	sentDay         string
-	sentCount       int
+	orgName, email, mode, timeZone, sentDay string
+	active                                  bool
+	dailyHour, sentCount                    int
+	emailKinds, mutedKinds, mutedProjectIDs []string
+	sinceAt                                 *time.Time
 }
 
-func (s *Service) prepareNotificationMail(ctx context.Context, job notificationMailLease, now time.Time) (*notificationMailDispatch, *notificationMailSkip, error) {
-	tx, err := s.tx.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, nil, err
-	}
-	defer tx.Rollback()
-
-	actor, err := authz.NewMemberSubject(job.tenantID, job.memberID)
-	if err != nil {
-		return nil, &notificationMailSkip{reason: "member_inactive", timeZone: notificationmodel.DefaultEmailTimeZone, dailyHour: notificationmodel.DefaultEmailDailyHour}, nil
-	}
-	var state notificationMailMemberState
-	var emailKindsRaw, mutedKindsRaw, mutedProjectsRaw []byte
-	err = tx.QueryRowContext(ctx, notificationMailMemberStateSQL, job.tenantID, job.memberID, now).
-		Scan(&state.orgName, &state.active, &state.email, &state.mode,
-			&emailKindsRaw, &mutedKindsRaw, &mutedProjectsRaw,
-			&state.timeZone, &state.dailyHour, &state.sentDay, &state.sentCount)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, &notificationMailSkip{reason: "member_inactive", timeZone: notificationmodel.DefaultEmailTimeZone, dailyHour: notificationmodel.DefaultEmailDailyHour}, nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := errors.Join(
-		json.Unmarshal(emailKindsRaw, &state.emailKinds),
-		json.Unmarshal(mutedKindsRaw, &state.mutedKinds),
-		json.Unmarshal(mutedProjectsRaw, &state.mutedProjectIDs),
-	); err != nil {
-		return nil, nil, err
-	}
-	if state.emailKinds == nil {
-		state.emailKinds = []string{}
-	}
-	if state.mutedKinds == nil {
-		state.mutedKinds = []string{}
-	}
-	if state.mutedProjectIDs == nil {
-		state.mutedProjectIDs = []string{}
-	}
-	if !validEmailTimeZone(state.timeZone) {
-		state.timeZone = notificationmodel.DefaultEmailTimeZone
-	}
-
-	skip := func(reason string) (*notificationMailDispatch, *notificationMailSkip, error) {
-		return nil, &notificationMailSkip{reason: reason, timeZone: state.timeZone, dailyHour: state.dailyHour}, nil
-	}
-	if job.daily && state.mode != notificationmodel.EmailModeDaily {
-		return skip("mode_changed")
-	}
-	if !job.daily && state.mode != notificationmodel.EmailModeInstant {
-		return skip("mode_changed")
-	}
-	if !state.active {
-		return skip("member_inactive")
-	}
-	if s.collaborators.Inbox.Authorize != nil {
-		if _, err := s.collaborators.Inbox.Authorize(ctx, tx, actor, memberNotificationReadPermission); err != nil {
-			if _, ok := errs.As(err); ok {
-				return skip("member_inactive")
-			}
-			return nil, nil, err
+func (s *Service) prepareNotificationMail(ctx context.Context, job notificationMailLease, now time.Time) (*notificationMailDispatch, *notificationMailOutcome, error) {
+	var dispatch *notificationMailDispatch
+	var skip *notificationMailOutcome
+	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
+		actor, err := authz.NewMemberSubject(job.tenantID, job.memberID)
+		if err != nil {
+			skip = &notificationMailOutcome{kind: "skipped", reason: "member_inactive"}
+			return nil
 		}
-	}
-	if state.email == "" {
-		return skip("no_verified_email")
-	}
-	loc, err := time.LoadLocation(state.timeZone)
-	if err != nil {
-		loc = time.UTC
-	}
-	memberDay := now.In(loc).Format("2006-01-02")
-	if state.sentDay == memberDay && state.sentCount >= notificationMailDailyLimit {
-		return nil, &notificationMailSkip{
-			reason:        "daily_limit",
-			advanceCursor: job.daily,
-			timeZone:      state.timeZone,
-			dailyHour:     state.dailyHour,
-		}, nil
-	}
-
-	workItemTemplate, baseOrigin, err := s.notificationMailLinks(ctx, tx, job.tenantID)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	visibility := memberNotificationVisibilityStart +
-		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) +
-		memberNotificationVisibilityDeleted +
-		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) + `))))`
-
-	if !job.daily {
-		if !job.targetLatestAt.After(now.Add(-notificationMailInstantMaxAge)) {
-			return nil, &notificationMailSkip{reason: "expired", expired: true, timeZone: state.timeZone, dailyHour: state.dailyHour}, nil
-		}
-		item, err := scanMemberNotification(tx.QueryRowContext(ctx,
-			`SELECT `+memberNotificationColumns+memberNotificationFrom+` WHERE `+visibility+
-				` AND notification.id = $3`+notificationMailPreferenceFilterSQL,
-			job.tenantID, job.memberID, job.notificationID, state.mutedKinds, state.mutedProjectIDs, state.emailKinds))
+		var state notificationMailMemberState
+		var emailKindsRaw, mutedKindsRaw, mutedProjectsRaw []byte
+		var sinceAt sql.NullTime
+		err = tx.QueryRowContext(ctx, notificationMailMemberStateSQL, job.tenantID, job.memberID).
+			Scan(&state.orgName, &state.active, &state.email, &state.mode,
+				&emailKindsRaw, &mutedKindsRaw, &mutedProjectsRaw,
+				&state.timeZone, &state.dailyHour, &sinceAt, &state.sentDay, &state.sentCount)
 		if errors.Is(err, sql.ErrNoRows) {
-			return skip("not_eligible")
+			skip = &notificationMailOutcome{kind: "skipped", reason: "member_inactive"}
+			return nil
 		}
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
-		if !item.LatestAt.After(now.Add(-notificationMailInstantMaxAge)) {
-			return nil, &notificationMailSkip{reason: "expired", expired: true, timeZone: state.timeZone, dailyHour: state.dailyHour}, nil
+		if err := errors.Join(
+			json.Unmarshal(emailKindsRaw, &state.emailKinds),
+			json.Unmarshal(mutedKindsRaw, &state.mutedKinds),
+			json.Unmarshal(mutedProjectsRaw, &state.mutedProjectIDs),
+		); err != nil {
+			return err
 		}
-		items := []notificationbiz.MemberNotification{item}
-		if err := s.renderMemberNotificationsWithoutActions(ctx, tx, actor, items); err != nil {
-			return nil, nil, err
+		if sinceAt.Valid {
+			t := sinceAt.Time.UTC()
+			state.sinceAt = &t
 		}
-		subject, body := formatInstantNotificationMail(state.orgName, items[0], workItemTemplate, baseOrigin)
-		if err := tx.Commit(); err != nil {
-			return nil, nil, err
+		if !validEmailTimeZone(state.timeZone) {
+			state.timeZone = notificationmodel.DefaultEmailTimeZone
 		}
-		return &notificationMailDispatch{
-			to:        state.email,
-			subject:   subject,
-			body:      body,
-			latestAt:  items[0].LatestAt,
-			memberDay: memberDay,
-			timeZone:  state.timeZone,
-			dailyHour: state.dailyHour,
-		}, nil, nil
-	}
+		skipWith := func(reason string) error {
+			skip = &notificationMailOutcome{kind: "skipped", reason: reason}
+			return nil
+		}
+		if (job.daily && state.mode != notificationmodel.EmailModeDaily) ||
+			(!job.daily && state.mode != notificationmodel.EmailModeInstant) {
+			return skipWith("mode_changed")
+		}
+		if !state.active {
+			return skipWith("member_inactive")
+		}
+		if s.collaborators.Inbox.Authorize != nil {
+			if _, err := s.collaborators.Inbox.Authorize(ctx, tx, actor, memberNotificationReadPermission); err != nil {
+				if _, ok := errs.As(err); ok {
+					return skipWith("member_inactive")
+				}
+				return err
+			}
+		}
+		if state.email == "" {
+			return skipWith("no_verified_email")
+		}
+		loc, err := time.LoadLocation(state.timeZone)
+		if err != nil {
+			loc = time.UTC
+		}
+		memberDay := now.In(loc).Format("2006-01-02")
+		if state.sentDay == memberDay && state.sentCount >= notificationMailDailyLimit {
+			skip = &notificationMailOutcome{kind: "skipped", reason: "daily_limit", advance: job.daily}
+			return nil
+		}
+		workItemTemplate, baseOrigin, err := s.notificationMailLinks(ctx, tx, job.tenantID)
+		if err != nil {
+			return err
+		}
 
-	var totalCount int
-	var maxLatestAt sql.NullTime
-	if err := tx.QueryRowContext(ctx,
-		`SELECT count(*), MAX(notification.latest_at)`+memberNotificationFrom+` WHERE `+visibility+
-			` AND ($3::timestamptz IS NULL OR notification.latest_at > $3::timestamptz)`+
-			` AND notification.latest_at <= $7::timestamptz`+notificationMailPreferenceFilterSQL,
-		job.tenantID, job.memberID, job.dailyCursorAt, state.mutedKinds, state.mutedProjectIDs, state.emailKinds, now).
-		Scan(&totalCount, &maxLatestAt); err != nil {
-		return nil, nil, err
+		visibility := memberNotificationVisibilityStart +
+			authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) +
+			memberNotificationVisibilityDeleted +
+			authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) + `))))`
+
+		if !job.daily {
+			if !job.targetLatestAt.After(now.Add(-notificationMailInstantMaxAge)) {
+				skip = &notificationMailOutcome{kind: "skipped", reason: "expired", giveUp: true}
+				return nil
+			}
+			item, err := scanMemberNotification(tx.QueryRowContext(ctx,
+				`SELECT `+memberNotificationColumns+memberNotificationFrom+` WHERE `+visibility+
+					` AND notification.id = $3`+notificationMailPreferenceFilterSQL,
+				job.tenantID, job.memberID, job.notificationID, state.mutedKinds, state.mutedProjectIDs, state.emailKinds))
+			if errors.Is(err, sql.ErrNoRows) {
+				return skipWith("not_eligible")
+			}
+			if err != nil {
+				return err
+			}
+			if !item.LatestAt.After(now.Add(-notificationMailInstantMaxAge)) {
+				skip = &notificationMailOutcome{kind: "skipped", reason: "expired", giveUp: true}
+				return nil
+			}
+			if state.sinceAt != nil && !item.LatestAt.After(*state.sinceAt) {
+				return skipWith("not_eligible")
+			}
+			rendered, _, err := s.renderMailNotifications(ctx, tx, actor, []notificationbiz.MemberNotification{item}, false)
+			if err != nil {
+				return err
+			}
+			subject, body := formatInstantNotificationMail(state.orgName, rendered[0], workItemTemplate, baseOrigin)
+			dispatch = &notificationMailDispatch{to: state.email, subject: subject, body: body, latestAt: rendered[0].LatestAt, memberDay: memberDay}
+			return nil
+		}
+
+		var totalCount int
+		var maxLatestAt sql.NullTime
+		if err := tx.QueryRowContext(ctx,
+			`SELECT count(*), MAX(notification.latest_at)`+memberNotificationFrom+` WHERE `+visibility+
+				` AND ($3::timestamptz IS NULL OR notification.latest_at > $3::timestamptz)`+
+				` AND notification.latest_at <= $7::timestamptz`+notificationMailPreferenceFilterSQL,
+			job.tenantID, job.memberID, state.sinceAt, state.mutedKinds, state.mutedProjectIDs, state.emailKinds, now).
+			Scan(&totalCount, &maxLatestAt); err != nil {
+			return err
+		}
+		if totalCount == 0 || !maxLatestAt.Valid {
+			return skipWith("no_notices")
+		}
+		rows, err := tx.QueryContext(ctx,
+			`SELECT `+memberNotificationColumns+memberNotificationFrom+` WHERE `+visibility+
+				` AND ($3::timestamptz IS NULL OR notification.latest_at > $3::timestamptz)`+
+				` AND notification.latest_at <= $7::timestamptz`+notificationMailPreferenceFilterSQL+
+				` ORDER BY notification.latest_at DESC, notification.id DESC LIMIT $8`,
+			job.tenantID, job.memberID, state.sinceAt, state.mutedKinds, state.mutedProjectIDs, state.emailKinds, now, notificationMailDailyDigestMax)
+		if err != nil {
+			return err
+		}
+		items, err := platformdb.ScanRows(rows, scanMemberNotification)
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			return skipWith("no_notices")
+		}
+		rendered, dropped, err := s.renderMailNotifications(ctx, tx, actor, items, true)
+		if err != nil {
+			return err
+		}
+		subject, body := formatDailyNotificationMail(state.orgName, rendered, max(len(rendered), totalCount-dropped), workItemTemplate, baseOrigin)
+		dispatch = &notificationMailDispatch{to: state.email, subject: subject, body: body, latestAt: maxLatestAt.Time.UTC(), memberDay: memberDay}
+		return nil
+	})
+	return dispatch, skip, err
+}
+
+// renderMailNotifications reuses inbox rendering and isolates single-item
+// failures in daily digests so a poisoned notice does not block healthy ones.
+func (s *Service) renderMailNotifications(ctx context.Context, tx *sql.Tx, actor authz.Subject,
+	items []notificationbiz.MemberNotification, allowPartial bool,
+) ([]notificationbiz.MemberNotification, int, error) {
+	if !allowPartial {
+		if err := s.renderMemberNotificationsWithoutActions(ctx, tx, actor, items); err != nil {
+			if ctx.Err() != nil {
+				return nil, 0, ctx.Err()
+			}
+			return nil, 0, errNotificationMailRender
+		}
+		return items, 0, nil
 	}
-	if totalCount == 0 || !maxLatestAt.Valid {
-		return skip("no_notices")
+	orig := slices.Clone(items)
+	if err := platformdb.WithSavepoint(ctx, tx, func() error {
+		return s.renderMemberNotificationsWithoutActions(ctx, tx, actor, items)
+	}); err == nil {
+		return items, 0, nil
+	} else if ctx.Err() != nil {
+		return nil, 0, ctx.Err()
 	}
-	rows, err := tx.QueryContext(ctx,
-		`SELECT `+memberNotificationColumns+memberNotificationFrom+` WHERE `+visibility+
-			` AND ($3::timestamptz IS NULL OR notification.latest_at > $3::timestamptz)`+
-			` AND notification.latest_at <= $7::timestamptz`+notificationMailPreferenceFilterSQL+
-			` ORDER BY notification.latest_at DESC, notification.id DESC LIMIT $8`,
-		job.tenantID, job.memberID, job.dailyCursorAt, state.mutedKinds, state.mutedProjectIDs, state.emailKinds, now, notificationMailDailyDigestMax)
-	if err != nil {
-		return nil, nil, err
+	if len(orig) == 1 {
+		return nil, 0, errNotificationMailRender
 	}
-	items, err := platformdb.ScanRows(rows, scanMemberNotification)
-	if err != nil {
-		return nil, nil, err
+	rendered := make([]notificationbiz.MemberNotification, 0, len(orig))
+	dropped := 0
+	for _, candidate := range orig {
+		single := []notificationbiz.MemberNotification{candidate}
+		if err := platformdb.WithSavepoint(ctx, tx, func() error {
+			return s.renderMemberNotificationsWithoutActions(ctx, tx, actor, single)
+		}); err != nil {
+			if ctx.Err() != nil {
+				return nil, 0, ctx.Err()
+			}
+			dropped++
+			continue
+		}
+		rendered = append(rendered, single[0])
 	}
-	if len(items) == 0 {
-		return skip("no_notices")
+	if len(rendered) == 0 {
+		return nil, dropped, errNotificationMailRender
 	}
-	if err := s.renderMemberNotificationsWithoutActions(ctx, tx, actor, items); err != nil {
-		return nil, nil, err
-	}
-	subject, body := formatDailyNotificationMail(state.orgName, items, totalCount, workItemTemplate, baseOrigin)
-	if err := tx.Commit(); err != nil {
-		return nil, nil, err
-	}
-	return &notificationMailDispatch{
-		to:        state.email,
-		subject:   subject,
-		body:      body,
-		latestAt:  maxLatestAt.Time.UTC(),
-		memberDay: memberDay,
-		timeZone:  state.timeZone,
-		dailyHour: state.dailyHour,
-	}, nil, nil
+	return rendered, dropped, nil
 }
 
 func (s *Service) notificationMailLinks(ctx context.Context, tx *sql.Tx, tenantID string) (string, string, error) {
 	if s.channels.workItemURL != "" {
-		workItemTemplate, err := s.channels.workItemTemplate(ctx, tx, tenantID)
+		template, err := s.channels.workItemTemplate(ctx, tx, tenantID)
 		if err != nil {
 			return "", "", err
 		}
-		origin := notificationmodel.MetricDigestBaseURL(workItemTemplate)
+		origin := notificationmodel.MetricDigestBaseURL(template)
 		if origin == "" {
-			if parsed, err := url.Parse(notificationmodel.WorkItemURL(workItemTemplate, "project", "record")); err == nil &&
+			if parsed, err := url.Parse(notificationmodel.WorkItemURL(template, "project", "record")); err == nil &&
 				(parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != "" {
 				origin = parsed.Scheme + "://" + parsed.Host
 			}
 		}
-		return workItemTemplate, origin, nil
+		return template, origin, nil
 	}
 	if s.channels.organizationOrigin != nil {
 		origin, err := s.channels.organizationOrigin(ctx, tx, tenantID)
-		if err != nil {
-			return "", "", err
-		}
-		return "", origin, nil
+		return "", origin, err
 	}
 	return "", "", nil
 }
 
-func (s *Service) settleNotificationMailSuccess(attemptCtx context.Context, job notificationMailLease, now time.Time, dispatch notificationMailDispatch) error {
+func (s *Service) settleNotificationMail(attemptCtx context.Context, job notificationMailLease, now time.Time, outcome notificationMailOutcome) error {
 	ctx, cancel := jobrunner.SettlementContext(attemptCtx)
 	defer cancel()
 	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 		if job.daily {
-			nextAt, err := nextDailyRunAt(now, dispatch.timeZone, dispatch.dailyHour)
-			if err != nil {
-				return err
-			}
-			_, err = tx.ExecContext(ctx, `UPDATE member_notification_preferences
-				SET email_daily_next_at = $4,
-					email_daily_cursor_at = GREATEST(COALESCE(email_daily_cursor_at, '-infinity'::timestamptz), $5::timestamptz),
-					email_daily_attempts = 0,
-					email_daily_lease_token = NULL,
-					email_daily_lease_expires_at = NULL,
-					email_sent_count = CASE WHEN email_sent_day = $6::date THEN email_sent_count + 1 ELSE 1 END,
-					email_sent_day = $6::date
-				WHERE (tenant_id, member_id, email_daily_lease_token) = ($1, $2, $3)`,
-				job.tenantID, job.memberID, job.token, nextAt, dispatch.latestAt, dispatch.memberDay)
-			return err
+			return settleDailyMailTx(ctx, tx, job, now, outcome)
 		}
+		return settleInstantMailTx(ctx, tx, job, now, outcome)
+	})
+}
+
+func settleDailyMailTx(ctx context.Context, tx *sql.Tx, job notificationMailLease, now time.Time, outcome notificationMailOutcome) error {
+	var mode, timeZone string
+	var dailyHour int
+	err := tx.QueryRowContext(ctx, `SELECT email_mode, email_time_zone, email_daily_hour
+		FROM member_notification_preferences
+		WHERE (tenant_id, member_id, email_daily_lease_token) = ($1, $2, $3::uuid)
+		FOR UPDATE`, job.tenantID, job.memberID, job.token).Scan(&mode, &timeZone, &dailyHour)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var nextAt, sinceAt *time.Time
+	var sentDay *string
+	resetAttempts := true
+	if outcome.kind == "sent" {
+		sentDay = &outcome.memberDay
+	}
+	// If preferences changed away from daily during SMTP, keep the new mode,
+	// schedule, and cutoff intact while releasing the lease and counting sends.
+	if mode == notificationmodel.EmailModeDaily {
+		if !validEmailTimeZone(timeZone) {
+			timeZone = notificationmodel.DefaultEmailTimeZone
+		}
+		nextSlot, err := nextDailyRunAt(now, timeZone, dailyHour)
+		if err != nil {
+			nextSlot = now.Add(24 * time.Hour)
+		}
+		nextAt = &nextSlot
+		switch outcome.kind {
+		case "sent":
+			sinceAt = &outcome.latestAt
+		case "skipped":
+			if outcome.advance {
+				sinceAt = &now
+			}
+		case "failed":
+			delay := jobrunner.RetryDelay(notificationMailRetryBase, notificationMailRetryLimit, max(0, job.attempts-1))
+			nextRetry := now.Add(delay)
+			if !(outcome.renderErr && job.attempts >= notificationMailMaxRenderAttempts) && nextRetry.Before(nextSlot) {
+				nextAt = &nextRetry
+				resetAttempts = false
+			} else if outcome.renderErr {
+				sinceAt = &now
+			}
+		}
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE member_notification_preferences
+		SET email_daily_next_at = COALESCE($4, email_daily_next_at),
+			email_since_at = CASE WHEN $5::timestamptz IS NOT NULL
+				THEN GREATEST(COALESCE(email_since_at, '-infinity'::timestamptz), $5::timestamptz)
+				ELSE email_since_at END,
+			email_daily_attempts = CASE WHEN $6 THEN 0 ELSE email_daily_attempts END,
+			email_daily_lease_token = NULL,
+			email_daily_lease_expires_at = NULL,
+			email_sent_count = CASE WHEN $7::date IS NULL THEN email_sent_count
+				WHEN email_sent_day = $7::date THEN email_sent_count + 1 ELSE 1 END,
+			email_sent_day = COALESCE($7::date, email_sent_day)
+		WHERE (tenant_id, member_id, email_daily_lease_token) = ($1, $2, $3::uuid)`,
+		job.tenantID, job.memberID, job.token, nextAt, sinceAt, resetAttempts, sentDay)
+	return err
+}
+
+func settleInstantMailTx(ctx context.Context, tx *sql.Tx, job notificationMailLease, now time.Time, outcome notificationMailOutcome) error {
+	if outcome.kind == "sent" {
 		res, err := tx.ExecContext(ctx, `UPDATE member_notification_mail_deliveries
-			SET status = 'sent',
-				target_latest_at = $4,
-				sent_latest_at = $4,
-				sent_at = $5,
-				next_attempt_at = NULL,
-				lease_token = NULL,
-				lease_expires_at = NULL,
-				failure_reason = NULL
-			WHERE (tenant_id, notification_id, lease_token) = ($1, $2, $3) AND status = 'leased'`,
-			job.tenantID, job.notificationID, job.token, dispatch.latestAt, now)
+			SET status = 'sent', target_latest_at = $4, sent_latest_at = $4, sent_at = $5,
+				next_attempt_at = NULL, lease_token = NULL, lease_expires_at = NULL, failure_reason = NULL
+			WHERE (tenant_id, notification_id, lease_token) = ($1, $2, $3::uuid) AND status = 'leased'`,
+			job.tenantID, job.notificationID, job.token, outcome.latestAt, now)
 		if err != nil {
 			return err
 		}
-		count, err := res.RowsAffected()
-		if err != nil || count == 0 {
+		if count, err := res.RowsAffected(); err != nil || count == 0 {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE member_notification_preferences
 			SET email_sent_count = CASE WHEN email_sent_day = $3::date THEN email_sent_count + 1 ELSE 1 END,
 				email_sent_day = $3::date
 			WHERE (tenant_id, member_id) = ($1, $2)`,
-			job.tenantID, job.memberID, dispatch.memberDay)
+			job.tenantID, job.memberID, outcome.memberDay)
 		return err
-	})
-}
+	}
 
-func (s *Service) settleNotificationMailSkip(attemptCtx context.Context, job notificationMailLease, now time.Time, skip notificationMailSkip) error {
-	ctx, cancel := jobrunner.SettlementContext(attemptCtx)
-	defer cancel()
-	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		if job.daily {
-			if skip.reason == "mode_changed" {
-				_, err := tx.ExecContext(ctx, `UPDATE member_notification_preferences
-					SET email_daily_attempts = 0,
-						email_daily_lease_token = NULL,
-						email_daily_lease_expires_at = NULL
-					WHERE (tenant_id, member_id, email_daily_lease_token) = ($1, $2, $3)`,
-					job.tenantID, job.memberID, job.token)
-				return err
-			}
-			nextAt, err := nextDailyRunAt(now, skip.timeZone, skip.dailyHour)
-			if err != nil {
-				return err
-			}
-			_, err = tx.ExecContext(ctx, `UPDATE member_notification_preferences
-				SET email_daily_next_at = $4,
-					email_daily_cursor_at = CASE WHEN $5
-						THEN GREATEST(COALESCE(email_daily_cursor_at, '-infinity'::timestamptz), $6::timestamptz)
-						ELSE email_daily_cursor_at END,
-					email_daily_attempts = 0,
-					email_daily_lease_token = NULL,
-					email_daily_lease_expires_at = NULL
-				WHERE (tenant_id, member_id, email_daily_lease_token) = ($1, $2, $3)`,
-				job.tenantID, job.memberID, job.token, nextAt, skip.advanceCursor, now)
-			return err
-		}
-		status := "skipped"
-		if skip.expired {
+	status, reason := "skipped", outcome.reason
+	var nextAttempt *time.Time
+	switch outcome.kind {
+	case "skipped":
+		if outcome.giveUp {
 			status = "failed"
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE member_notification_mail_deliveries
-			SET status = $4,
-				next_attempt_at = NULL,
-				lease_token = NULL,
-				lease_expires_at = NULL,
-				failure_reason = $5
-			WHERE (tenant_id, notification_id, lease_token) = ($1, $2, $3) AND status = 'leased'`,
-			job.tenantID, job.notificationID, job.token, status, skip.reason)
-		return err
-	})
-}
-
-func (s *Service) settleNotificationMailFailure(attemptCtx context.Context, job notificationMailLease, now time.Time, timeZone string, dailyHour int, noticeLatestAt time.Time) error {
-	ctx, cancel := jobrunner.SettlementContext(attemptCtx)
-	defer cancel()
-	delay := jobrunner.RetryDelay(notificationMailRetryBase, notificationMailRetryLimit, max(0, job.attempts-1))
-	nextRetry := now.Add(delay)
-	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		if job.daily {
-			nextSlot, err := nextDailyRunAt(now, timeZone, dailyHour)
-			if err != nil {
-				nextSlot = now.Add(24 * time.Hour)
+	case "failed":
+		delay := jobrunner.RetryDelay(notificationMailRetryBase, notificationMailRetryLimit, max(0, job.attempts-1))
+		nextRetry := now.Add(delay)
+		switch {
+		case outcome.renderErr && job.attempts >= notificationMailMaxRenderAttempts:
+			status, reason = "failed", "render_error"
+		case !nextRetry.Before(outcome.latestAt.Add(notificationMailInstantMaxAge)):
+			status, reason = "failed", "expired"
+		default:
+			status, nextAttempt, reason = "retrying", &nextRetry, "smtp_error"
+			if outcome.renderErr {
+				reason = "render_error"
 			}
-			if !nextRetry.Before(nextSlot) || !nextRetry.Before(job.dailyDueAt.Add(notificationMailInstantMaxAge)) {
-				_, err = tx.ExecContext(ctx, `UPDATE member_notification_preferences
-					SET email_daily_next_at = $4,
-						email_daily_attempts = 0,
-						email_daily_lease_token = NULL,
-						email_daily_lease_expires_at = NULL
-					WHERE (tenant_id, member_id, email_daily_lease_token) = ($1, $2, $3)`,
-					job.tenantID, job.memberID, job.token, nextSlot)
-				return err
-			}
-			_, err = tx.ExecContext(ctx, `UPDATE member_notification_preferences
-				SET email_daily_next_at = $4,
-					email_daily_lease_token = NULL,
-					email_daily_lease_expires_at = NULL
-				WHERE (tenant_id, member_id, email_daily_lease_token) = ($1, $2, $3)`,
-				job.tenantID, job.memberID, job.token, nextRetry)
-			return err
 		}
-		expiresAt := noticeLatestAt.Add(notificationMailInstantMaxAge)
-		if !nextRetry.Before(expiresAt) {
-			_, err := tx.ExecContext(ctx, `UPDATE member_notification_mail_deliveries
-				SET status = 'failed',
-					next_attempt_at = NULL,
-					lease_token = NULL,
-					lease_expires_at = NULL,
-					failure_reason = 'expired'
-				WHERE (tenant_id, notification_id, lease_token) = ($1, $2, $3) AND status = 'leased'`,
-				job.tenantID, job.notificationID, job.token)
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE member_notification_mail_deliveries
-			SET status = 'retrying',
-				next_attempt_at = $4,
-				lease_token = NULL,
-				lease_expires_at = NULL,
-				failure_reason = 'smtp_error'
-			WHERE (tenant_id, notification_id, lease_token) = ($1, $2, $3) AND status = 'leased'`,
-			job.tenantID, job.notificationID, job.token, nextRetry)
-		return err
-	})
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE member_notification_mail_deliveries
+		SET status = $4, next_attempt_at = $5, lease_token = NULL, lease_expires_at = NULL, failure_reason = $6
+		WHERE (tenant_id, notification_id, lease_token) = ($1, $2, $3::uuid) AND status = 'leased'`,
+		job.tenantID, job.notificationID, job.token, status, nextAttempt, reason)
+	return err
 }
 
 func formatInstantNotificationMail(orgName string, item notificationbiz.MemberNotification, workItemTemplate, baseOrigin string) (string, string) {
@@ -807,63 +700,43 @@ func formatInstantNotificationMail(orgName string, item notificationbiz.MemberNo
 	}
 
 	var body strings.Builder
-	body.WriteString("您好：\r\n\r\n")
-	body.WriteString(title)
-	body.WriteString("\r\n")
-	if item.Content != nil {
-		if item.Content.WorkItem != nil && item.Content.WorkItem.DisplayCode != "" {
-			code := smtpmail.SanitizeHeaderText(item.Content.WorkItem.DisplayCode)
-			if code != "" {
-				body.WriteString("工作项编号：")
-				body.WriteString(code)
-				body.WriteString("\r\n")
+	writeLine := func(line string) { body.WriteString(line); body.WriteString("\r\n") }
+	writeLine("您好：\r\n")
+	writeLine(title)
+	if c := item.Content; c != nil {
+		if c.WorkItem != nil {
+			if code := smtpmail.SanitizeHeaderText(c.WorkItem.DisplayCode); code != "" {
+				writeLine("工作项编号：" + code)
 			}
 		}
-		if item.Content.StatusChange != nil {
-			prev := item.Content.StatusChange.PreviousStatusName
+		if sc := c.StatusChange; sc != nil {
+			prev, curr := sc.PreviousStatusName, sc.StatusName
 			if prev == "" {
-				prev = item.Content.StatusChange.PreviousStatus
+				prev = sc.PreviousStatus
 			}
-			curr := item.Content.StatusChange.StatusName
 			if curr == "" {
-				curr = item.Content.StatusChange.Status
+				curr = sc.Status
 			}
 			if prev != "" && curr != "" {
-				body.WriteString("状态变更：")
-				body.WriteString(smtpmail.SanitizeHeaderText(prev))
-				body.WriteString(" -> ")
-				body.WriteString(smtpmail.SanitizeHeaderText(curr))
-				body.WriteString("\r\n")
+				writeLine("状态变更：" + smtpmail.SanitizeHeaderText(prev) + " -> " + smtpmail.SanitizeHeaderText(curr))
 			}
 		}
-		if item.Content.Due != nil && item.Content.Due.DueDate != "" {
-			body.WriteString("截止日期：")
-			body.WriteString(smtpmail.SanitizeHeaderText(item.Content.Due.DueDate))
-			body.WriteString("\r\n")
+		if c.Due != nil && c.Due.DueDate != "" {
+			writeLine("截止日期：" + smtpmail.SanitizeHeaderText(c.Due.DueDate))
 		}
-		for _, paragraph := range item.Content.Paragraphs {
-			line := sanitizeMailBodyLine(paragraph)
-			if line != "" {
-				body.WriteString("\r\n")
-				body.WriteString(line)
-				body.WriteString("\r\n")
+		for _, paragraph := range c.Paragraphs {
+			if line := smtpmail.SanitizeHeaderText(paragraph); line != "" {
+				writeLine("\r\n" + line)
 			}
 		}
-		for _, field := range item.Content.Fields {
-			label := smtpmail.SanitizeHeaderText(field.Label)
-			value := smtpmail.SanitizeHeaderText(field.Value)
-			if label != "" {
-				body.WriteString(label)
-				body.WriteString("：")
-				body.WriteString(value)
-				body.WriteString("\r\n")
+		for _, field := range c.Fields {
+			if label := smtpmail.SanitizeHeaderText(field.Label); label != "" {
+				writeLine(label + "：" + smtpmail.SanitizeHeaderText(field.Value))
 			}
 		}
 	}
 	if link := notificationMailItemURL(workItemTemplate, baseOrigin, item); link != "" {
-		body.WriteString("\r\n查看详情：\r\n")
-		body.WriteString(link)
-		body.WriteString("\r\n")
+		writeLine("\r\n查看详情：\r\n" + link)
 	}
 	appendNotificationMailOptOut(&body, baseOrigin)
 	return subject, body.String()
@@ -873,21 +746,19 @@ func formatDailyNotificationMail(orgName string, items []notificationbiz.MemberN
 	org := smtpmail.SanitizeHeaderText(orgName)
 	subject := fmt.Sprintf("每日未读通知汇总（%d 条）", totalCount)
 	if org != "" {
-		subject = truncateRunes(fmt.Sprintf("[%s] 每日未读通知汇总（%d 条）", org, totalCount), notificationMailMaxSubjectRunes)
+		subject = truncateRunes(fmt.Sprintf("[%s] %s", org, subject), notificationMailMaxSubjectRunes)
 	}
 
 	var body strings.Builder
-	body.WriteString("您好：\r\n\r\n")
-	body.WriteString(fmt.Sprintf("您有 %d 条新的未读通知：\r\n\r\n", totalCount))
+	body.WriteString(fmt.Sprintf("您好：\r\n\r\n您有 %d 条新的未读通知：\r\n\r\n", totalCount))
 	limit := min(len(items), notificationMailDailyDigestMax)
 	for i := range limit {
-		item := items[i]
-		title := smtpmail.SanitizeHeaderText(notificationMailTitle(item))
+		title := smtpmail.SanitizeHeaderText(notificationMailTitle(items[i]))
 		if title == "" {
 			title = "新的未读通知"
 		}
 		body.WriteString(fmt.Sprintf("%d. %s", i+1, title))
-		if link := notificationMailItemURL(workItemTemplate, baseOrigin, item); link != "" {
+		if link := notificationMailItemURL(workItemTemplate, baseOrigin, items[i]); link != "" {
 			body.WriteString(" ")
 			body.WriteString(link)
 		}
@@ -949,22 +820,6 @@ func notificationMailItemURL(workItemTemplate, baseOrigin string, item notificat
 		return baseOrigin
 	}
 	return ""
-}
-
-func sanitizeMailBodyLine(raw string) string {
-	var b strings.Builder
-	b.Grow(len(raw))
-	for _, r := range raw {
-		switch {
-		case r == '\r' || r == '\n' || r == '\t':
-			b.WriteByte(' ')
-		case r < 0x20 || r == 0x7f:
-			continue
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return strings.TrimSpace(b.String())
 }
 
 func truncateRunes(value string, maxRunes int) string {

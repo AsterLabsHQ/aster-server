@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/clock"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
@@ -61,6 +62,8 @@ func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 			return authz.NewTenantContext(tx, subject, subject.TenantID(), permission)
 		},
 	}})
+	fixedClock := clock.NewFixed(time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC))
+	service.clock = fixedClock
 
 	// Default read must not create a row.
 	got, err := service.MemberNotificationPreferences(ctx, member)
@@ -188,7 +191,19 @@ func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected saved email preferences: %+v", savedEmail)
 	}
 
-	// Updating without email preserves the stored email configuration.
+	// Updating without email preserves the stored email configuration and cutoff.
+	dailySwitchAt := fixedClock.Now()
+	readSinceAt := func() sql.NullTime {
+		t.Helper()
+		var since sql.NullTime
+		mustNotification(t, db.QueryRowContext(ctx, `SELECT email_since_at FROM member_notification_preferences WHERE (tenant_id,member_id)=($1,$2)`,
+			tenant, member.MemberID()).Scan(&since))
+		return since
+	}
+	if since := readSinceAt(); !since.Valid || !since.Time.UTC().Equal(dailySwitchAt) {
+		t.Fatalf("daily email_since_at = %v, want %v", since, dailySwitchAt)
+	}
+	fixedClock.Advance(10 * time.Minute)
 	keptEmail, err := service.UpdateMemberNotificationPreferences(ctx, member, notificationbiz.UpdateMemberNotificationPreferencesInput{
 		ExpectedRevision: 3,
 		MutedKinds:       []string{"work_item_due"},
@@ -200,6 +215,34 @@ func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 		!slices.Equal(keptEmail.Email.Kinds, []string{"comment_mention", "work_item_assigned"}) ||
 		keptEmail.Email.TimeZone != ny || keptEmail.Email.DailyHour != hour {
 		t.Fatalf("update without email overwrote stored email config: %+v", keptEmail)
+	}
+	if since := readSinceAt(); !since.Valid || !since.Time.UTC().Equal(dailySwitchAt) {
+		t.Fatalf("update without email moved email_since_at = %v, want %v", since, dailySwitchAt)
+	}
+
+	// Switching to instant records the switch time; changing other settings keeps it.
+	fixedClock.Advance(10 * time.Minute)
+	instantSwitchAt := fixedClock.Now()
+	_, err = service.UpdateMemberNotificationPreferences(ctx, member, notificationbiz.UpdateMemberNotificationPreferencesInput{
+		ExpectedRevision: 4,
+		MutedKinds:       []string{},
+		MutedProjectIDs:  []string{},
+		Email:            &notificationbiz.EmailNotificationPreferencesInput{Mode: notificationmodel.EmailModeInstant},
+	})
+	mustNotification(t, err)
+	if since := readSinceAt(); !since.Valid || !since.Time.UTC().Equal(instantSwitchAt) {
+		t.Fatalf("instant email_since_at = %v, want %v", since, instantSwitchAt)
+	}
+	fixedClock.Advance(15 * time.Minute)
+	_, err = service.UpdateMemberNotificationPreferences(ctx, member, notificationbiz.UpdateMemberNotificationPreferencesInput{
+		ExpectedRevision: 5,
+		MutedKinds:       []string{},
+		MutedProjectIDs:  []string{},
+		Email:            &notificationbiz.EmailNotificationPreferencesInput{Mode: notificationmodel.EmailModeInstant, Kinds: []string{"comment_mention"}},
+	})
+	mustNotification(t, err)
+	if since := readSinceAt(); !since.Valid || !since.Time.UTC().Equal(instantSwitchAt) {
+		t.Fatalf("changing instant kinds moved email_since_at = %v, want %v", since, instantSwitchAt)
 	}
 }
 

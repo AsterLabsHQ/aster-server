@@ -106,10 +106,7 @@ func (s *Service) UpdateMemberNotificationPreferences(ctx context.Context, actor
 			return json.Unmarshal(emailKinds, &result.Email.Kinds)
 		}
 
-		var now time.Time
-		if err := authTx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
-			return err
-		}
+		now := s.now()
 		if input.ExpectedRevision == 0 {
 			timeZone := notificationmodel.DefaultEmailTimeZone
 			if emailUpdate.timeZone != nil {
@@ -119,7 +116,10 @@ func (s *Service) UpdateMemberNotificationPreferences(ctx context.Context, actor
 			if emailUpdate.dailyHour != nil {
 				dailyHour = *emailUpdate.dailyHour
 			}
-			var nextDaily *time.Time
+			var sinceAt, nextDaily *time.Time
+			if emailUpdate.mode != notificationmodel.EmailModeOff {
+				sinceAt = &now
+			}
 			if emailUpdate.mode == notificationmodel.EmailModeDaily {
 				next, err := nextDailyRunAt(now, timeZone, dailyHour)
 				if err != nil {
@@ -129,12 +129,12 @@ func (s *Service) UpdateMemberNotificationPreferences(ctx context.Context, actor
 			}
 			err = authTx.QueryRowContext(ctx, `INSERT INTO member_notification_preferences (
 					tenant_id, member_id, muted_kinds, muted_project_ids,
-					email_mode, email_kinds, email_time_zone, email_daily_hour, email_daily_next_at
-				) VALUES ($1, $2, $3::text[], $4::text[], $5, $6::text[], $7, $8, $9)
+					email_mode, email_kinds, email_time_zone, email_daily_hour, email_since_at, email_daily_next_at
+				) VALUES ($1, $2, $3::text[], $4::text[], $5, $6::text[], $7, $8, $9, $10)
 				ON CONFLICT (tenant_id, member_id) DO NOTHING
 				RETURNING revision`,
 				tenantID, memberID, result.MutedKinds, result.MutedProjectIDs,
-				emailUpdate.mode, emailUpdate.kinds, timeZone, dailyHour, nextDaily).Scan(&result.Revision)
+				emailUpdate.mode, emailUpdate.kinds, timeZone, dailyHour, sinceAt, nextDaily).Scan(&result.Revision)
 			if errors.Is(err, sql.ErrNoRows) {
 				return errs.Conflict("stale_notification_preferences", "通知偏好已更新，请刷新后重试")
 			}
@@ -151,11 +151,12 @@ func (s *Service) UpdateMemberNotificationPreferences(ctx context.Context, actor
 		var currentRev int64
 		var currentMode, currentTimeZone string
 		var currentDailyHour int
-		var currentDailyNext sql.NullTime
-		err = authTx.QueryRowContext(ctx, `SELECT revision, email_mode, email_time_zone, email_daily_hour, email_daily_next_at
+		var currentSinceAt, currentDailyNext sql.NullTime
+		err = authTx.QueryRowContext(ctx, `SELECT revision, email_mode, email_time_zone, email_daily_hour,
+				email_since_at, email_daily_next_at
 			FROM member_notification_preferences
 			WHERE (tenant_id, member_id) = ($1, $2) FOR UPDATE`, tenantID, memberID).
-			Scan(&currentRev, &currentMode, &currentTimeZone, &currentDailyHour, &currentDailyNext)
+			Scan(&currentRev, &currentMode, &currentTimeZone, &currentDailyHour, &currentSinceAt, &currentDailyNext)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && currentRev != input.ExpectedRevision) {
 			return errs.Conflict("stale_notification_preferences", "通知偏好已更新，请刷新后重试")
 		}
@@ -170,14 +171,24 @@ func (s *Service) UpdateMemberNotificationPreferences(ctx context.Context, actor
 		if emailUpdate.dailyHour != nil {
 			dailyHour = *emailUpdate.dailyHour
 		}
+		// Enabling instant or daily starts from the switch moment so older notices
+		// are skipped; changing other settings leaves the stored cutoff intact.
+		var sinceAt *time.Time
+		if emailUpdate.mode != notificationmodel.EmailModeOff {
+			if emailUpdate.mode != currentMode {
+				sinceAt = &now
+			} else if currentSinceAt.Valid {
+				t := currentSinceAt.Time.UTC()
+				sinceAt = &t
+			}
+		}
 		var nextDaily *time.Time
-		resetDailyLease := true
+		resetAttempts := emailUpdate.mode != currentMode || emailUpdate.mode != notificationmodel.EmailModeDaily ||
+			currentTimeZone != timeZone || currentDailyHour != dailyHour
 		if emailUpdate.mode == notificationmodel.EmailModeDaily {
-			if currentMode == notificationmodel.EmailModeDaily && currentTimeZone == timeZone &&
-				currentDailyHour == dailyHour && currentDailyNext.Valid {
+			if !resetAttempts && currentDailyNext.Valid {
 				next := currentDailyNext.Time.UTC()
 				nextDaily = &next
-				resetDailyLease = false
 			} else {
 				next, err := nextDailyRunAt(now, timeZone, dailyHour)
 				if err != nil {
@@ -186,18 +197,20 @@ func (s *Service) UpdateMemberNotificationPreferences(ctx context.Context, actor
 				nextDaily = &next
 			}
 		}
+		// Keep any active daily lease so an in-flight SMTP attempt settles cleanly
+		// and records its sent count without losing the updated schedule.
 		err = authTx.QueryRowContext(ctx, `UPDATE member_notification_preferences
 			SET muted_kinds=$3::text[], muted_project_ids=$4::text[],
 				email_mode=$5, email_kinds=$6::text[], email_time_zone=$7, email_daily_hour=$8,
-				email_daily_next_at=$9,
-				email_daily_attempts=CASE WHEN $10 THEN 0 ELSE email_daily_attempts END,
-				email_daily_lease_token=CASE WHEN $10 THEN NULL ELSE email_daily_lease_token END,
-				email_daily_lease_expires_at=CASE WHEN $10 THEN NULL ELSE email_daily_lease_expires_at END,
+				email_since_at=$9, email_daily_next_at=$10,
+				email_daily_attempts=CASE WHEN $11 THEN 0 ELSE email_daily_attempts END,
+				email_daily_lease_token=CASE WHEN email_daily_lease_expires_at <= $12::timestamptz THEN NULL ELSE email_daily_lease_token END,
+				email_daily_lease_expires_at=CASE WHEN email_daily_lease_expires_at <= $12::timestamptz THEN NULL ELSE email_daily_lease_expires_at END,
 				revision=revision+1, updated_at=clock_timestamp()
-			WHERE (tenant_id, member_id, revision) = ($1, $2, $11)
+			WHERE (tenant_id, member_id, revision) = ($1, $2, $13)
 			RETURNING revision`,
 			tenantID, memberID, result.MutedKinds, result.MutedProjectIDs,
-			emailUpdate.mode, emailUpdate.kinds, timeZone, dailyHour, nextDaily, resetDailyLease, input.ExpectedRevision).
+			emailUpdate.mode, emailUpdate.kinds, timeZone, dailyHour, sinceAt, nextDaily, resetAttempts, now, input.ExpectedRevision).
 			Scan(&result.Revision)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errs.Conflict("stale_notification_preferences", "通知偏好已更新，请刷新后重试")
@@ -316,13 +329,45 @@ func nextDailyRunAt(now time.Time, timeZone string, dailyHour int) (time.Time, e
 	if err != nil {
 		return time.Time{}, err
 	}
-	local := now.In(loc)
-	y, m, d := local.Date()
-	candidate := time.Date(y, m, d, dailyHour, 0, 0, 0, loc)
+	y, m, d := now.In(loc).Date()
+	candidate := civilHourAt(y, m, d, dailyHour, loc)
 	if !candidate.After(now) {
-		candidate = time.Date(y, m, d+1, dailyHour, 0, 0, 0, loc)
+		ny, nm, nd := time.Date(y, m, d+1, 12, 0, 0, 0, time.UTC).Date()
+		candidate = civilHourAt(ny, nm, nd, dailyHour, loc)
 	}
 	return candidate.UTC(), nil
+}
+
+// civilHourAt maps (y, m, d, hour:00) in loc to one unambiguous instant:
+// repeated fall-back hours use the first occurrence; skipped spring-forward
+// hours fire at the transition instant right after the gap.
+func civilHourAt(y int, m time.Month, d, hour int, loc *time.Location) time.Time {
+	t := time.Date(y, m, d, hour, 0, 0, 0, loc)
+	if t.Year() == y && t.Month() == m && t.Day() == d && t.Hour() == hour && t.Minute() == 0 {
+		if start, _ := t.ZoneBounds(); !start.IsZero() {
+			_, curOff := t.Zone()
+			_, prevOff := start.Add(-time.Second).In(loc).Zone()
+			if prevOff > curOff {
+				earlier := t.Add(-time.Duration(prevOff-curOff) * time.Second)
+				if earlier.Year() == y && earlier.Month() == m && earlier.Day() == d && earlier.Hour() == hour && earlier.Minute() == 0 {
+					return earlier
+				}
+			}
+		}
+		return t
+	}
+	// Compare requested civil wall clock against t to tell whether Go landed
+	// before or after the spring-forward jump.
+	gotWall := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.UTC)
+	wantWall := time.Date(y, m, d, hour, 0, 0, 0, time.UTC)
+	start, end := t.ZoneBounds()
+	if gotWall.Before(wantWall) && !end.IsZero() {
+		return end.In(loc)
+	}
+	if !start.IsZero() {
+		return start.In(loc)
+	}
+	return t
 }
 
 // loadMemberVerifiedEmailTx resolves the member's own verified e-mail contact,

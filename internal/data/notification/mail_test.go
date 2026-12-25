@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/clock"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
@@ -21,6 +22,7 @@ import (
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	platformschema "github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/pkg/smtpmail"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 )
 
 type sentNotificationMail struct {
@@ -252,6 +254,31 @@ func TestNotificationMailHeaderInjectionAndDSTSchedule(t *testing.T) {
 		t.Fatalf("spring-forward next = %v, want %v", springNext, wantSpring)
 	}
 
+	// Non-existent hour 02:00 on America/New_York spring-forward fires at the jump
+	// instant 03:00 EDT (07:00 UTC), never backwards at 01:00 EST (06:00 UTC).
+	beforeMissingNY := time.Date(2026, 3, 7, 7, 0, 0, 0, time.UTC) // 02:00 EST
+	missingNY, err := nextDailyRunAt(beforeMissingNY, "America/New_York", 2)
+	mustNotification(t, err)
+	wantMissingNY := time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC) // 03:00 EDT
+	if !missingNY.Equal(wantMissingNY) {
+		t.Fatalf("spring-forward missing hour NY = %v, want %v", missingNY, wantMissingNY)
+	}
+	afterMissingNY, err := nextDailyRunAt(wantMissingNY, "America/New_York", 2)
+	mustNotification(t, err)
+	wantNextDayNY := time.Date(2026, 3, 9, 6, 0, 0, 0, time.UTC) // 02:00 EDT
+	if !afterMissingNY.Equal(wantNextDayNY) {
+		t.Fatalf("day after missing hour NY = %v, want %v", afterMissingNY, wantNextDayNY)
+	}
+
+	// Non-existent hour 02:00 on Europe/Berlin spring-forward (2026-03-29 02:00 CET -> 03:00 CEST = 01:00 UTC).
+	beforeMissingBerlin := time.Date(2026, 3, 28, 1, 0, 0, 0, time.UTC) // 02:00 CET
+	missingBerlin, err := nextDailyRunAt(beforeMissingBerlin, "Europe/Berlin", 2)
+	mustNotification(t, err)
+	wantMissingBerlin := time.Date(2026, 3, 29, 1, 0, 0, 0, time.UTC) // 03:00 CEST
+	if !missingBerlin.Equal(wantMissingBerlin) {
+		t.Fatalf("spring-forward missing hour Berlin = %v, want %v", missingBerlin, wantMissingBerlin)
+	}
+
 	// DST fall-back in America/New_York: 2026-11-01 repeats 01:00.
 	// 2026-10-31 09:00 EDT = 13:00 UTC -> next run 2026-11-01 09:00 EST = 14:00 UTC (25h later).
 	beforeFall := time.Date(2026, 10, 31, 13, 0, 0, 0, time.UTC)
@@ -268,7 +295,23 @@ func TestNotificationMailHeaderInjectionAndDSTSchedule(t *testing.T) {
 	mustNotification(t, err)
 	wantNextDayOneAM := time.Date(2026, 11, 2, 6, 0, 0, 0, time.UTC) // 01:00 EST next day
 	if !afterOneAM.Equal(wantNextDayOneAM) {
-		t.Fatalf("fall-back repeated hour next = %v, want %v", afterOneAM, wantNextDayOneAM)
+		t.Fatalf("fall-back repeated hour NY = %v, want %v", afterOneAM, wantNextDayOneAM)
+	}
+
+	// Repeated hour 02:00 on Europe/Berlin fall-back (2026-10-25): fires at first
+	// 02:00 CEST (00:00 UTC), then advances to next day 02:00 CET (01:00 UTC).
+	beforeFallBerlin := time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC) // 02:00 CEST
+	firstFallBerlin, err := nextDailyRunAt(beforeFallBerlin, "Europe/Berlin", 2)
+	mustNotification(t, err)
+	wantFirstFallBerlin := time.Date(2026, 10, 25, 0, 0, 0, 0, time.UTC) // first 02:00 CEST
+	if !firstFallBerlin.Equal(wantFirstFallBerlin) {
+		t.Fatalf("fall-back first repeated hour Berlin = %v, want %v", firstFallBerlin, wantFirstFallBerlin)
+	}
+	afterFallBerlin, err := nextDailyRunAt(wantFirstFallBerlin, "Europe/Berlin", 2)
+	mustNotification(t, err)
+	wantNextDayBerlin := time.Date(2026, 10, 26, 1, 0, 0, 0, time.UTC) // 02:00 CET
+	if !afterFallBerlin.Equal(wantNextDayBerlin) {
+		t.Fatalf("fall-back next day Berlin = %v, want %v", afterFallBerlin, wantNextDayBerlin)
 	}
 }
 
@@ -317,6 +360,23 @@ func seedPersonalAssignedNotice(t *testing.T, db *sql.DB, tenantID, projectID, r
 	return id
 }
 
+func seedDeletedFollowedNotice(t *testing.T, db *sql.DB, tenantID, projectID, recordID, memberID string, at time.Time) string {
+	t.Helper()
+	id, err := platformid.NewString()
+	mustNotification(t, err)
+	eventID, err := platformid.NewString()
+	mustNotification(t, err)
+	execNotification(t, db, `INSERT INTO member_notifications
+		(tenant_id, id, recipient_member_id, kind, created_at, latest_at, latest_source_id, merge_count)
+		VALUES ($1, $2, $3, 'followed_work_item', $4, $4, $5, 1)`,
+		tenantID, id, memberID, at, eventID)
+	execNotification(t, db, `INSERT INTO member_follower_notifications
+		(tenant_id, notification_id, recipient_member_id, kind, project_id, record_id, event_id, event_type)
+		VALUES ($1, $2, $3, 'followed_work_item', $4, $5::uuid, $6, 'work_item.deleted')`,
+		tenantID, id, memberID, projectID, recordID, eventID)
+	return id
+}
+
 func TestNotificationMailInstantLifecycleOnPostgres(t *testing.T) {
 	db := openNotificationTestDB(t)
 	ctx := t.Context()
@@ -326,7 +386,13 @@ func TestNotificationMailInstantLifecycleOnPostgres(t *testing.T) {
 	mustNotification(t, err)
 	attachVerifiedEmail(t, db, tenant, "zhou", "zhou@example.test")
 
+	base := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	fixedClock := clock.NewFixed(base.Add(-time.Minute))
 	service := newMailTestService(t, db, nil)
+	service.clock = fixedClock
+
+	// Pre-existing unread notice created before switching instant on must NOT be mailed.
+	nBefore := seedPersonalAssignedNotice(t, db, tenant, project, record, "zhou", base.Add(-5*time.Minute))
 	_, err = service.UpdateMemberNotificationPreferences(ctx, zhou, notificationbiz.UpdateMemberNotificationPreferencesInput{
 		ExpectedRevision: 0,
 		MutedKinds:       []string{},
@@ -335,25 +401,33 @@ func TestNotificationMailInstantLifecycleOnPostgres(t *testing.T) {
 	})
 	mustNotification(t, err)
 
-	sender := &captureNotificationMailSender{}
-	base := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	// Seed notices after switch, then change another setting (must not move cutoff).
 	n1 := seedPersonalAssignedNotice(t, db, tenant, project, record, "zhou", base)
 	nRead := seedPersonalAssignedNotice(t, db, tenant, project, record, "zhou", base)
-	nOld := seedPersonalAssignedNotice(t, db, tenant, project, record, "zhou", base.Add(-25*time.Hour))
-	_ = nOld
+	seedPersonalAssignedNotice(t, db, tenant, project, record, "zhou", base.Add(-25*time.Hour))
 
-	// Before 2 minutes: nothing is sent.
+	fixedClock.Set(base.Add(time.Minute))
+	_, err = service.UpdateMemberNotificationPreferences(ctx, zhou, notificationbiz.UpdateMemberNotificationPreferencesInput{
+		ExpectedRevision: 1,
+		MutedKinds:       []string{"work_item_due"},
+		MutedProjectIDs:  []string{},
+		Email:            &notificationbiz.EmailNotificationPreferencesInput{Mode: notificationmodel.EmailModeInstant},
+	})
+	mustNotification(t, err)
+
+	sender := &captureNotificationMailSender{}
+	// Before 2 minutes: nothing is sent (nBefore is older than the instant switch cutoff).
 	worked, err := service.DeliverNextNotificationMailAt(ctx, sender, base.Add(119*time.Second))
 	mustNotification(t, err)
 	if worked || len(sender.drain()) != 0 {
-		t.Fatal("sent instant mail before 2-minute delay")
+		t.Fatal("sent instant mail before 2-minute delay or for pre-switch notice")
 	}
 
 	// Read one notice before 2 minutes: it must never be mailed.
 	execNotification(t, db, `UPDATE member_notifications SET read_at = $3 WHERE (tenant_id, id) = ($1, $2)`,
 		tenant, nRead, base.Add(90*time.Second))
 
-	// At exactly 2 minutes: n1 is sent (old and read notices are ignored).
+	// At exactly 2 minutes: n1 is sent (pre-switch, old, and read notices are ignored).
 	worked, err = service.DeliverNextNotificationMailAt(ctx, sender, base.Add(2*time.Minute))
 	mustNotification(t, err)
 	if !worked {
@@ -369,10 +443,19 @@ func TestNotificationMailInstantLifecycleOnPostgres(t *testing.T) {
 	worked, err = service.DeliverNextNotificationMailAt(ctx, sender, base.Add(2*time.Minute))
 	mustNotification(t, err)
 	if worked {
-		t.Fatal("sent old or read notice")
+		t.Fatal("sent pre-switch, old, or read notice")
 	}
 
-	// Merge moves latest_at forward: must wait 10 minutes after last mail (sent at base+2m -> due at base+12m).
+	// Merging nBefore after the switch moves its latest_at past the cutoff so it goes out.
+	execNotification(t, db, `UPDATE member_notifications SET latest_at = $3, merge_count = 2 WHERE (tenant_id, id) = ($1, $2)`,
+		tenant, nBefore, base.Add(3*time.Minute))
+	worked, err = service.DeliverNextNotificationMailAt(ctx, sender, base.Add(5*time.Minute))
+	mustNotification(t, err)
+	if !worked || len(sender.drain()) != 1 {
+		t.Fatal("did not send pre-switch notice after new merge moved latest_at past cutoff")
+	}
+
+	// Merge moves latest_at forward on n1: must wait 10 minutes after last mail (sent at base+2m -> due at base+12m).
 	execNotification(t, db, `UPDATE member_notifications SET latest_at = $3, merge_count = 2 WHERE (tenant_id, id) = ($1, $2)`,
 		tenant, n1, base.Add(5*time.Minute))
 	worked, err = service.DeliverNextNotificationMailAt(ctx, sender, base.Add(11*time.Minute+59*time.Second))
@@ -406,7 +489,17 @@ func TestNotificationMailDailyTimeZonesDSTAndOverflowOnPostgres(t *testing.T) {
 	attachVerifiedEmail(t, db, tenant, "zhou", "zhou@example.test")
 	attachVerifiedEmail(t, db, tenant, "chen", "chen@example.test")
 
+	// Before DST spring-forward (2026-03-07):
+	// Asia/Shanghai 09:00 = 01:00 UTC; America/New_York 09:00 EST = 14:00 UTC.
+	shDay1 := time.Date(2026, 3, 7, 1, 0, 0, 0, time.UTC)
+	nyDay1 := time.Date(2026, 3, 7, 14, 0, 0, 0, time.UTC)
+	fixedClock := clock.NewFixed(shDay1.Add(-2 * time.Hour))
 	service := newMailTestService(t, db, nil)
+	service.clock = fixedClock
+
+	// Pre-switch unread notice for zhou must NOT appear in the first daily digest.
+	seedPersonalAssignedNotice(t, db, tenant, project, record, "zhou", shDay1.Add(-3*time.Hour))
+
 	shanghai, ny := "Asia/Shanghai", "America/New_York"
 	hour9 := 9
 	_, err = service.UpdateMemberNotificationPreferences(ctx, zhou, notificationbiz.UpdateMemberNotificationPreferencesInput{
@@ -420,20 +513,14 @@ func TestNotificationMailDailyTimeZonesDSTAndOverflowOnPostgres(t *testing.T) {
 	})
 	mustNotification(t, err)
 
-	// Pin both schedules before DST spring-forward (2026-03-07):
-	// Asia/Shanghai 09:00 = 01:00 UTC; America/New_York 09:00 EST = 14:00 UTC.
-	shDay1 := time.Date(2026, 3, 7, 1, 0, 0, 0, time.UTC)
-	nyDay1 := time.Date(2026, 3, 7, 14, 0, 0, 0, time.UTC)
-	execNotification(t, db, `UPDATE member_notification_preferences SET email_daily_next_at = $3 WHERE (tenant_id, member_id) = ($1, $2)`, tenant, "zhou", shDay1)
-	execNotification(t, db, `UPDATE member_notification_preferences SET email_daily_next_at = $3 WHERE (tenant_id, member_id) = ($1, $2)`, tenant, "chen", nyDay1)
-
-	// Seed 55 unread notices for zhou (tests >50 truncation) and 0 for chen on day 1 (tests no empty mail).
+	// Seed 55 unread notices for zhou after the switch (tests >50 truncation and exclusion of pre-switch notice)
+	// and 0 for chen on day 1 (tests no empty mail).
 	for i := range 55 {
 		seedPersonalAssignedNotice(t, db, tenant, project, record, "zhou", shDay1.Add(-time.Duration(60-i)*time.Minute))
 	}
 
 	sender := &captureNotificationMailSender{}
-	// At 01:00 UTC (09:00 Asia/Shanghai), only zhou runs.
+	// At 01:00 UTC (09:00 Asia/Shanghai), only zhou runs and gets exactly 55 (not 56).
 	worked, err := service.DeliverNextNotificationMailAt(ctx, sender, shDay1)
 	mustNotification(t, err)
 	if !worked {
@@ -507,6 +594,7 @@ func TestNotificationMailEligibilityAccessMuteAndLimitsOnPostgres(t *testing.T) 
 		}
 		return authz.NewTenantContext(tx, subject, subject.TenantID(), permission)
 	})
+	service.clock = clock.NewFixed(now.Add(-10 * time.Minute))
 	sender := &captureNotificationMailSender{}
 
 	enableInstant := func(memberID string, mutedProjects []string) {
@@ -551,7 +639,7 @@ func TestNotificationMailEligibilityAccessMuteAndLimitsOnPostgres(t *testing.T) 
 		t.Fatal("sent mail for muted project")
 	}
 
-	// 4. Disabled member, locked account, suspended user account, and suspended organization.
+	// 4. Disabled member, temporary password lock, suspended organization, suspended user account, and agent.
 	attachVerifiedEmail(t, db, tenant, "zhou", "zhou@example.test")
 	enableInstant("zhou", []string{})
 
@@ -565,15 +653,15 @@ func TestNotificationMailEligibilityAccessMuteAndLimitsOnPostgres(t *testing.T) 
 	}
 	execNotification(t, db, `UPDATE tenant_members SET disabled_at = NULL WHERE (tenant_id, id) = ($1, 'zhou')`, tenant)
 
-	// 4b. Locked account.
+	// 4b. Temporary password lock (locked_until) must NOT stop mails.
 	seedPersonalAssignedNotice(t, db, tenant, project, record, "zhou", noticeAt)
 	execNotification(t, db, `UPDATE account_passwords SET locked_until = $2
 		WHERE user_id = (SELECT user_id FROM tenant_members WHERE (tenant_id, id) = ($1, 'zhou'))`,
 		tenant, now.Add(time.Hour))
 	worked, err = service.DeliverNextNotificationMailAt(ctx, sender, now)
 	mustNotification(t, err)
-	if !worked || len(sender.drain()) != 0 {
-		t.Fatal("sent mail to locked account")
+	if !worked || len(sender.drain()) != 1 {
+		t.Fatal("temporary password lock stopped notification mail")
 	}
 	execNotification(t, db, `UPDATE account_passwords SET locked_until = NULL
 		WHERE user_id = (SELECT user_id FROM tenant_members WHERE (tenant_id, id) = ($1, 'zhou'))`, tenant)
@@ -649,8 +737,12 @@ func TestNotificationMailRetryConcurrencyFairnessAndNoLeakOnPostgres(t *testing.
 	attachVerifiedEmail(t, db, tenant, "zhou", "secret.zhou@example.test")
 	attachVerifiedEmail(t, db, tenant, "chen", "chen@example.test")
 
+	now := time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC)
+	fixedClock := clock.NewFixed(now.Add(-25 * time.Hour))
 	service := newMailTestService(t, db, nil)
+	service.clock = fixedClock
 	replica := newMailTestService(t, db, nil)
+	replica.clock = fixedClock
 	for _, m := range []string{"zhou", "chen"} {
 		sub, err := authz.NewMemberSubject(tenant, m)
 		mustNotification(t, err)
@@ -661,7 +753,6 @@ func TestNotificationMailRetryConcurrencyFairnessAndNoLeakOnPostgres(t *testing.
 		mustNotification(t, err)
 	}
 
-	now := time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC)
 	n1 := seedPersonalAssignedNotice(t, db, tenant, project, record, "zhou", now.Add(-5*time.Minute))
 
 	// 1. SMTP error retries with backoff and never leaks email address or title in error or logs.
@@ -677,9 +768,11 @@ func TestNotificationMailRetryConcurrencyFairnessAndNoLeakOnPostgres(t *testing.
 	if !worked || !errors.Is(err, smtpmail.ErrDelivery) {
 		t.Fatalf("got worked=%t err=%v, want true and smtpmail.ErrDelivery", worked, err)
 	}
+	diag := fmt.Sprint(telemetry.ErrorLogAttrs(err))
 	if strings.Contains(err.Error(), "secret.zhou@example.test") || strings.Contains(err.Error(), secretTitle) ||
-		strings.Contains(logs.text(), "secret.zhou@example.test") || strings.Contains(logs.text(), secretTitle) {
-		t.Fatalf("sensitive info leaked: err=%v logs=%s", err, logs.text())
+		strings.Contains(logs.text(), "secret.zhou@example.test") || strings.Contains(logs.text(), secretTitle) ||
+		strings.Contains(diag, "secret.zhou@example.test") || strings.Contains(diag, secretTitle) {
+		t.Fatalf("sensitive info leaked: err=%v logs=%s diag=%s", err, logs.text(), diag)
 	}
 
 	// Before retry backoff (5s): not claimed.
@@ -719,7 +812,14 @@ func TestNotificationMailRetryConcurrencyFairnessAndNoLeakOnPostgres(t *testing.
 		_, err := service.DeliverNextNotificationMailAt(ctx, slowSender, now.Add(10*time.Second))
 		done <- err
 	}()
-	firstTo := <-started
+	var firstTo string
+	select {
+	case firstTo = <-started:
+	case err := <-done:
+		t.Fatalf("first worker finished before SMTP: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 	secondSender := &captureNotificationMailSender{}
 	worked, err = replica.DeliverNextNotificationMailAt(ctx, secondSender, now.Add(10*time.Second))
 	mustNotification(t, err)
@@ -776,5 +876,175 @@ func TestNotificationMailRetryConcurrencyFairnessAndNoLeakOnPostgres(t *testing.
 	firstFair := fairSender.drain()
 	if !worked || len(firstFair) != 1 || firstFair[0].to != "alice@other.test" {
 		t.Fatalf("expected least-recently-served org (%s) first, got %+v", otherTenant, firstFair)
+	}
+}
+
+func TestNotificationMailPoisonedTwoOrgsAndLivePrefsChangeOnPostgres(t *testing.T) {
+	db := openNotificationTestDB(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	mustNotification(t, platformschema.SeedDemo(ctx, db))
+	const (
+		tenant         = platformschema.DemoTenantID
+		project        = platformschema.DemoProjectID
+		healthyRecord  = "019b76da-a800-7e34-a779-9aa59db4f3b1"
+		poisonedRecord = "019b76da-a800-7ace-b016-428607d88f5c"
+	)
+	now := time.Date(2026, 6, 4, 10, 0, 0, 0, time.UTC)
+	execNotification(t, db, `UPDATE records SET deleted_at = $3, record_recycle_stamp = gen_random_uuid()
+		WHERE (tenant_id, project_id, id) = ($1, $2, $4::uuid)`,
+		tenant, project, now.Add(-10*time.Minute), poisonedRecord)
+
+	service := newMailTestService(t, db, nil)
+	fixedClock := clock.NewFixed(now.Add(-10 * time.Minute))
+	service.clock = fixedClock
+	service.collaborators.Inbox.RecycleLinkVisible = func(_ context.Context, _ *sql.Tx, _ authz.Subject, _, recordID, _ string) (bool, error) {
+		if recordID == poisonedRecord {
+			return false, errors.New("poisoned-secret-title-leak")
+		}
+		return false, nil
+	}
+
+	zhou, err := authz.NewMemberSubject(tenant, "zhou")
+	mustNotification(t, err)
+	attachVerifiedEmail(t, db, tenant, "zhou", "zhou@example.test")
+	_, err = service.UpdateMemberNotificationPreferences(ctx, zhou, notificationbiz.UpdateMemberNotificationPreferencesInput{
+		ExpectedRevision: 0, MutedKinds: []string{}, MutedProjectIDs: []string{},
+		Email: &notificationbiz.EmailNotificationPreferencesInput{Mode: notificationmodel.EmailModeInstant},
+	})
+	mustNotification(t, err)
+
+	// 1. Poisoned instant notice fails with sanitized error, stops after bounded tries,
+	// and never blocks another healthy notice for the same member.
+	nPoison := seedDeletedFollowedNotice(t, db, tenant, project, poisonedRecord, "zhou", now.Add(-5*time.Minute))
+	seedPersonalAssignedNotice(t, db, tenant, project, healthyRecord, "zhou", now.Add(-4*time.Minute))
+
+	sender := &captureNotificationMailSender{}
+	worked, err := service.DeliverNextNotificationMailAt(ctx, sender, now)
+	if !worked || !errors.Is(err, errNotificationMailRender) || strings.Contains(err.Error(), "poisoned-secret-title-leak") {
+		t.Fatalf("poisoned attempt 1 = worked:%t err:%v", worked, err)
+	}
+	// While nPoison is waiting on backoff, the member's healthy notice is delivered immediately.
+	worked, err = service.DeliverNextNotificationMailAt(ctx, sender, now)
+	mustNotification(t, err)
+	if !worked || len(sender.drain()) != 1 {
+		t.Fatal("poisoned notice blocked healthy notice for the same member")
+	}
+	// Exhaust the bounded retry limit on nPoison.
+	step := now
+	for attempt := 2; attempt <= notificationMailMaxRenderAttempts; attempt++ {
+		step = step.Add(3 * time.Minute)
+		worked, err = service.DeliverNextNotificationMailAt(ctx, sender, step)
+		if !worked || !errors.Is(err, errNotificationMailRender) {
+			t.Fatalf("poisoned attempt %d = worked:%t err:%v", attempt, worked, err)
+		}
+	}
+	var status, reason string
+	mustNotification(t, db.QueryRowContext(ctx, `SELECT status, COALESCE(failure_reason, '')
+		FROM member_notification_mail_deliveries WHERE (tenant_id, notification_id) = ($1, $2)`,
+		tenant, nPoison).Scan(&status, &reason))
+	if status != "failed" || reason != "render_error" {
+		t.Fatalf("poisoned notice settled as (%q, %q), want (failed, render_error)", status, reason)
+	}
+	// After hitting the cap it is never claimed again.
+	worked, err = service.DeliverNextNotificationMailAt(ctx, sender, step.Add(10*time.Minute))
+	mustNotification(t, err)
+	if worked {
+		t.Fatal("poisoned notice was retried beyond bounded attempts")
+	}
+
+	// 2. Poisoned notice in a daily digest does not block healthy notices in the same digest.
+	chen, err := authz.NewMemberSubject(tenant, "chen")
+	mustNotification(t, err)
+	attachVerifiedEmail(t, db, tenant, "chen", "chen@example.test")
+	dailyStart := time.Date(2026, 6, 5, 0, 0, 0, 0, time.UTC) // 08:00 Asia/Shanghai
+	dailyDue := time.Date(2026, 6, 5, 1, 0, 0, 0, time.UTC)   // 09:00 Asia/Shanghai
+	fixedClock.Set(dailyStart)
+	hour9 := 9
+	_, err = service.UpdateMemberNotificationPreferences(ctx, chen, notificationbiz.UpdateMemberNotificationPreferencesInput{
+		ExpectedRevision: 0, MutedKinds: []string{}, MutedProjectIDs: []string{},
+		Email: &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", DailyHour: &hour9},
+	})
+	mustNotification(t, err)
+	seedDeletedFollowedNotice(t, db, tenant, project, poisonedRecord, "chen", dailyStart.Add(10*time.Minute))
+	seedPersonalAssignedNotice(t, db, tenant, project, healthyRecord, "chen", dailyStart.Add(20*time.Minute))
+
+	worked, err = service.DeliverNextNotificationMailAt(ctx, sender, dailyDue)
+	mustNotification(t, err)
+	mails := sender.drain()
+	if !worked || len(mails) != 1 || !strings.Contains(mails[0].subject, "1") || !strings.Contains(mails[0].body, "山路相遇") {
+		t.Fatalf("daily digest with one poisoned notice = %+v", mails)
+	}
+
+	// 3. Preference change during in-flight daily SMTP: changing dailyHour from 9 to 10
+	// still advances email_since_at (no duplicates) and schedules at 10:00.
+	day2Due := time.Date(2026, 6, 6, 1, 0, 0, 0, time.UTC) // 09:00 Asia/Shanghai
+	seedPersonalAssignedNotice(t, db, tenant, project, healthyRecord, "chen", day2Due.Add(-15*time.Minute))
+	hour10 := 10
+	livePrefsSender := &captureNotificationMailSender{
+		hook: func(hookCtx context.Context, _, _, _ string) error {
+			fixedClock.Set(day2Due.Add(2 * time.Second))
+			_, updateErr := service.UpdateMemberNotificationPreferences(hookCtx, chen, notificationbiz.UpdateMemberNotificationPreferencesInput{
+				ExpectedRevision: 1, MutedKinds: []string{}, MutedProjectIDs: []string{},
+				Email: &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", DailyHour: &hour10},
+			})
+			return updateErr
+		},
+	}
+	worked, err = service.DeliverNextNotificationMailAt(ctx, livePrefsSender, day2Due)
+	mustNotification(t, err)
+	if !worked || len(livePrefsSender.drain()) != 1 {
+		t.Fatal("daily mail did not send while preferences updated in flight")
+	}
+	var nextAt time.Time
+	mustNotification(t, db.QueryRowContext(ctx, `SELECT email_daily_next_at FROM member_notification_preferences
+		WHERE (tenant_id, member_id) = ($1, 'chen')`, tenant).Scan(&nextAt))
+	wantHour10 := time.Date(2026, 6, 6, 2, 0, 0, 0, time.UTC) // 10:00 Asia/Shanghai
+	if !nextAt.UTC().Equal(wantHour10) {
+		t.Fatalf("next daily run after live dailyHour update = %v, want %v", nextAt.UTC(), wantHour10)
+	}
+	// At 10:00 Asia/Shanghai, previously sent notice must NOT be duplicated.
+	worked, err = service.DeliverNextNotificationMailAt(ctx, sender, wantHour10)
+	mustNotification(t, err)
+	if !worked || len(sender.drain()) != 0 {
+		t.Fatal("daily mail duplicated notice after live dailyHour update")
+	}
+
+	// 4. Member of two organizations: one user account gets separate org-branded mails
+	// and links; disabling membership in org A does not stop org B.
+	const orgTwo = "org-two"
+	execNotification(t, db, `INSERT INTO tenants (id, slug, name) VALUES ($1, $1, '二号组织')`, orgTwo)
+	var zhouUserID string
+	mustNotification(t, db.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE (tenant_id, id) = ($1, 'zhou')`, tenant).Scan(&zhouUserID))
+	execNotification(t, db, `INSERT INTO tenant_members (tenant_id, id, user_id, name) VALUES ($1, 'zhou', $2::uuid, '周')`, orgTwo, zhouUserID)
+	zhouTwo, err := authz.NewMemberSubject(orgTwo, "zhou")
+	mustNotification(t, err)
+	orgTime := time.Date(2026, 6, 7, 10, 0, 0, 0, time.UTC)
+	fixedClock.Set(orgTime.Add(-10 * time.Minute))
+	_, err = service.UpdateMemberNotificationPreferences(ctx, zhouTwo, notificationbiz.UpdateMemberNotificationPreferencesInput{
+		ExpectedRevision: 0, MutedKinds: []string{}, MutedProjectIDs: []string{},
+		Email: &notificationbiz.EmailNotificationPreferencesInput{Mode: notificationmodel.EmailModeInstant},
+	})
+	mustNotification(t, err)
+	execNotification(t, db, `UPDATE tenant_members SET disabled_at = $2 WHERE (tenant_id, id) = ($1, 'zhou')`, tenant, orgTime)
+	seedPersonalAssignedNotice(t, db, tenant, project, healthyRecord, "zhou", orgTime.Add(-5*time.Minute))
+	otherID, err := platformid.NewString()
+	mustNotification(t, err)
+	execNotification(t, db, `INSERT INTO member_notifications (tenant_id, id, recipient_member_id, kind, created_at, latest_at)
+		VALUES ($1, $2, 'zhou', 'node_consent_revoked', $3, $3)`, orgTwo, otherID, orgTime.Add(-5*time.Minute))
+
+	var gotTwoOrg []sentNotificationMail
+	for range 5 {
+		worked, err = service.DeliverNextNotificationMailAt(ctx, sender, orgTime)
+		mustNotification(t, err)
+		if !worked {
+			break
+		}
+		gotTwoOrg = append(gotTwoOrg, sender.drain()...)
+	}
+	if len(gotTwoOrg) != 1 || gotTwoOrg[0].to != "zhou@example.test" ||
+		!strings.Contains(gotTwoOrg[0].subject, "[二号组织]") ||
+		!strings.Contains(gotTwoOrg[0].body, "https://org-two.ones.example.test") {
+		t.Fatalf("unexpected two-org delivery = %+v", gotTwoOrg)
 	}
 }
