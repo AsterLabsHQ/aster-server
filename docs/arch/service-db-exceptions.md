@@ -39,7 +39,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `projects` | project | SL | B2-L3 | `data/authzread.projectRoleAccess`、`data/identity.Service.deactivateTenantMember`、`data/identity.lockOrganizationReportingProjects`、`data/openplatform.lockEventProject` |
 | `record_field_clocks` | workitem | SIU | C1 | `SQL sync_record_field_clocks` |
 | `record_node_attempts` | workitem | SIU | C1 | `data/workitem.recordNodeWriter.SaveRecordNodeAttemptsTx` |
-| `record_node_intent_items` | workitem | SD | C1 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
+| `record_node_intent_items` | workitem | SU | C1 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `record_node_intents` | workitem | SU | C1 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `records` | workitem | SUL | C1 B2-L3 | `data/agent.runTarget.lockRecord`、`data/workitem.recordCommandWriter.IncrementRecordRevisionTx` |
 | `spaces` | project | SL | B2-L3 | `data/identity.Service.deactivateTenantMember`、`data/identity.lockOrganizationDirectorySpaces` |
@@ -108,18 +108,18 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `record_links` | workitem | SID | C3 | `data/workitem.Service.deleteAuthorizedLinkInTransaction`、`data/workitem.insertRecordLink` |
 | `record_node_assignees` | workitem | SID | C3 | `data/workitem.recordNodeWriter.DeleteRecordNodeAssigneesTx`、`data/workitem.recordNodeWriter.InsertRecordNodeAssigneeSetsTx` |
 | `record_node_attempts` | workitem | SIU | C3 | `data/workitem.recordNodeWriter.SaveRecordNodeAttemptsTx` |
-| `record_node_intent_items` | workitem | SD | C3 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
+| `record_node_intent_items` | workitem | SU | C3 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `record_node_intents` | workitem | SU | C3 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `record_node_roster_stamps` | workitem | SIU | C3 | `SQL advance_record_node_roster_stamp` |
 | `record_role_assignments` | workitem | SID | C3 | `data/workitem.recordAssignmentWriter.ReplaceRecordRoleAssignmentsTx` |
 | `records` | workitem | SIUL | C3 B2-L3 | `data/agent.runTarget.lockRecord`、`data/automation.dateProjectionWriter.RefreshPlanNodeDatesTx`、`data/planning.createRecordPlanBaselineInTx`、`data/planning.lockScheduleRecords`、`data/workitem.recordCommandWriter.BumpRecordRevisionTx`、`data/workitem.recordCommandWriter.CreateRecordTx`、`data/workitem.recordCommandWriter.TouchRecordRevisionTx`、`data/workitem.recordCommandWriter.UpdateDeliverableNodeStatusTx`、`data/workitem.recordCommandWriter.UpdateRecordTx` |
 | `search_documents` | insights | SIUD | C5 | `data/search.upsertSearchDocuments` |
 | `space_business_line_directories` | project | SL | B2-L3 | `data/workitem.readCreateBusinessLineDirectoryRevision`、`data/workitem.resolveBusinessLineNodeGrant`、`data/workitem.resolveRecordBusinessLine` |
-| `tenant_admins` | identity | SL | B2-L1 | `data/planning.lockTenantAdminSubject`、`data/workitem.lockTenantAdminSubject` |
+| `tenant_admins` | identity | SL | B2-L1 | `data/planning.lockTenantAdminSubject` |
 | `tenant_members` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities` |
 | `tenant_permission_groups` | identity | SL | B2-L1 | `data/agent.runTarget.lockRecord`、`data/authzread.MatchesPermissionGroup`、`data/planning.planAccess.lockRecordVisibilityGroups`、`data/workitem.recordAccess.lockRecordVisibilityGroups` |
 | `tenants` | identity | SL | B2-L1 | `data/agent.runTarget.lockMembers`、`data/planning.lockTenantDirectoryTx`、`data/workitem.lockTenantDirectory` |
-| `users` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities`、`data/identity.lockUserAccount`、`data/workitem.lockTenantAdminSubject` |
+| `users` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities`、`data/identity.lockUserAccount` |
 
 ## project
 
@@ -178,7 +178,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `record_links` | workitem | SI | C2 | `data/workitem.insertRecordLink` |
 | `record_node_assignees` | workitem | SID | C1/C2 | `data/workitem.ClearMemberNodeAssigneesTx`、`data/workitem.recordNodeWriter.InsertRecordNodeAssigneeSetsTx` |
 | `record_node_attempts` | workitem | SIU | C2 | `data/workitem.recordNodeWriter.SaveRecordNodeAttemptsTx` |
-| `record_node_intent_items` | workitem | SD | C1/C2 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
+| `record_node_intent_items` | workitem | SU | C1/C2 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `record_node_intents` | workitem | SU | C1/C2 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `record_node_roster_stamps` | workitem | SIU | C2 | `SQL advance_record_node_roster_stamp` |
 | `record_node_task_bindings` | planning | SIUD | C3 | `data/planning.saveRecordTaskNodeBinding` |

@@ -562,6 +562,11 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		if err != nil {
 			return SQLInventory{}, err
 		}
+		// A later migration can define a function again; the last definition counts.
+		if index := slices.IndexFunc(inventory.Functions, func(earlier SQLFunction) bool { return earlier.Signature == routine.Signature }); index >= 0 {
+			inventory.Functions[index] = routine
+			continue
+		}
 		inventory.Functions = append(inventory.Functions, routine)
 	}
 	allWrites := collectSQLRoutineWrites(inventory.Functions)

@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"9b5513a4716b44b1dfa5004642acfea37edcd9800793651d09df8a6dcc683bfc","aster_insights_runtime":"08a46ad6f19d726b2513bf40d2d285173e38027fec39c7cf4bb7236b95f02ea9","aster_planning_runtime":"e92aab3caf58bdb224ba79ba52632ee31baf572dc4b2718d64577b2019afa839","aster_project_runtime":"3c74af66e1648dfc436093886a1f25eb30f1d845865164da653fdd8c2ec2c876","aster_workitem_runtime":"c9cf0d38d80d84e7a04d6e4317cdb4f5fd8db4c79615ca2562e3714887bb0560"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"b0fe3c84fe24e106bea08a5cb0d82935ba344568c12b7e0e0ef5cde93c7e1153","aster_insights_runtime":"08a46ad6f19d726b2513bf40d2d285173e38027fec39c7cf4bb7236b95f02ea9","aster_planning_runtime":"efc07c64fee15d44cd20263b49e83ad013f7f3ae981859aa67d131ed9d8bc28e","aster_project_runtime":"b3d64857d2c8793710112da2e062596e463cec655e7734143f701a259e55a2b5","aster_workitem_runtime":"c9cf0d38d80d84e7a04d6e4317cdb4f5fd8db4c79615ca2562e3714887bb0560"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -88,7 +88,7 @@ FROM (VALUES
     ('aster_identity_runtime', 'record_node_assignees', 'workitem', 's', '', NULL),
     ('aster_identity_runtime', 'record_node_attempt_shared_facts(jsonb)', '', 'x', '', NULL),
     ('aster_identity_runtime', 'record_node_attempts', 'workitem', 'siu', 'C1', NULL),
-    ('aster_identity_runtime', 'record_node_intent_items', 'workitem', 'sd', 'C1', NULL),
+    ('aster_identity_runtime', 'record_node_intent_items', 'workitem', 'su', 'C1', NULL),
     ('aster_identity_runtime', 'record_node_intents', 'workitem', 'su', 'C1', NULL),
     ('aster_identity_runtime', 'record_plan_generated_deliverables', 'planning', 's', '', NULL),
     ('aster_identity_runtime', 'record_review_issues', 'workitem', 's', '', NULL),
@@ -344,7 +344,7 @@ FROM (VALUES
     ('aster_planning_runtime', 'record_node_assignees', 'workitem', 'sid', 'C3', NULL),
     ('aster_planning_runtime', 'record_node_attempt_shared_facts(jsonb)', '', 'x', '', NULL),
     ('aster_planning_runtime', 'record_node_attempts', 'workitem', 'siu', 'C3', NULL),
-    ('aster_planning_runtime', 'record_node_intent_items', 'workitem', 'sd', 'C3', NULL),
+    ('aster_planning_runtime', 'record_node_intent_items', 'workitem', 'su', 'C3', NULL),
     ('aster_planning_runtime', 'record_node_intents', 'workitem', 'su', 'C3', NULL),
     ('aster_planning_runtime', 'record_node_personal_plan_revisions', 'planning', 'si', '', NULL),
     ('aster_planning_runtime', 'record_node_roster_stamps', 'workitem', 'siu', 'C3', NULL),
@@ -534,7 +534,7 @@ FROM (VALUES
     ('aster_project_runtime', 'record_node_assignees', 'workitem', 'sid', 'C1/C2', NULL),
     ('aster_project_runtime', 'record_node_attempt_shared_facts(jsonb)', '', 'x', '', NULL),
     ('aster_project_runtime', 'record_node_attempts', 'workitem', 'siu', 'C2', NULL),
-    ('aster_project_runtime', 'record_node_intent_items', 'workitem', 'sd', 'C1/C2', NULL),
+    ('aster_project_runtime', 'record_node_intent_items', 'workitem', 'su', 'C1/C2', NULL),
     ('aster_project_runtime', 'record_node_intents', 'workitem', 'su', 'C1/C2', NULL),
     ('aster_project_runtime', 'record_node_personal_plan_revisions', 'planning', 's', '', NULL),
     ('aster_project_runtime', 'record_node_review_stamps', 'workitem', 's', '', NULL),
