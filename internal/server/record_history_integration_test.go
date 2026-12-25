@@ -487,4 +487,62 @@ func TestQueryRecordHistoryOnPostgres(t *testing.T) {
 		From: &tooWideFrom, To: &tooWideTo,
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_history_query")
+
+	// Member filter does not reveal hidden follower events or hidden-field-only updates.
+	must(t, world.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, editor), project.ID, reqA.ID, "", true))
+	adminByViewer := collectMulti(viewer, workitemmodel.RecordHistoryQueryInput{
+		RecordIDs:  []string{reqA.ID},
+		MemberIDs:  []string{admin.MemberID},
+		EventTypes: []string{"work_item.updated"},
+	})
+	if len(adminByViewer) != 0 {
+		t.Fatalf("memberIds filter leaked hidden-field-only update: %+v", adminByViewer)
+	}
+	editorAll := collectMulti(viewer, workitemmodel.RecordHistoryQueryInput{
+		RecordIDs: []string{reqA.ID},
+		MemberIDs: []string{editor.MemberID},
+	})
+	for _, item := range editorAll {
+		if item.Type == "work_item.followed" || item.Type == "work_item.unfollowed" {
+			t.Fatalf("memberIds filter leaked follower event: %+v", item)
+		}
+	}
+
+	// Equal timestamps paginate cleanly without gaps or duplicates.
+	_, err = db.ExecContext(ctx, `INSERT INTO audit_events
+		(id,tenant_id,project_id,actor_member_id,request_id,event_type,resource_type,resource_id,resource_revision,details,occurred_at)
+		VALUES ('eq-ts-a',$1,$2,$3,'eq','work_item.updated','work_item',$4,1,'{"titleChanged":true,"fieldIds":[]}','2025-02-01 00:00:00+00'),
+		       ('eq-ts-b',$1,$2,$3,'eq','work_item.updated','work_item',$4,1,'{"titleChanged":true,"fieldIds":[]}','2025-02-01 00:00:00+00')`,
+		admin.TenantID, project.ID, admin.MemberID, reqA.ID)
+	must(t, err)
+	eqFrom := time.Date(2025, 1, 31, 0, 0, 0, 0, time.UTC)
+	eqTo := time.Date(2025, 2, 2, 0, 0, 0, 0, time.UTC)
+	eqItems := collectMulti(viewer, workitemmodel.RecordHistoryQueryInput{
+		RecordIDs: []string{reqA.ID}, From: &eqFrom, To: &eqTo, Limit: 1,
+	})
+	if len(eqItems) != 2 || eqItems[0].ID != "eq-ts-b" || eqItems[1].ID != "eq-ts-a" {
+		t.Fatalf("equal timestamps pagination mismatch: %+v", eqItems)
+	}
+
+	// Scan cap of 500 with no visible entries returns a nextCursor and reaches older visible rows.
+	_, err = db.ExecContext(ctx, `INSERT INTO audit_events
+		(id,tenant_id,project_id,actor_member_id,request_id,event_type,resource_type,resource_id,resource_revision,details,occurred_at)
+		SELECT 'hidden-scan-' || lpad(g::text, 4, '0'), $1, $2, $3, 'scan', 'work_item.updated', 'work_item', $4, 1,
+		       '{"titleChanged":true,"fieldIds":[]}'::jsonb,
+		       '2099-01-01 00:00:00+00'::timestamptz + g * interval '1 second'
+		FROM generate_series(1, 501) AS g`,
+		admin.TenantID, project.ID, admin.MemberID, hiddenC.ID)
+	must(t, err)
+	firstBounded, err := world.WorkItems.QueryRecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemmodel.RecordHistoryQueryInput{Limit: 10})
+	must(t, err)
+	if len(firstBounded.Items) != 0 || firstBounded.NextCursor == "" {
+		t.Fatalf("500-row scan cap over hidden events did not return empty page with nextCursor: %+v", firstBounded)
+	}
+	secondBounded, err := world.WorkItems.QueryRecordHistory(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemmodel.RecordHistoryQueryInput{
+		Limit: 10, Cursor: firstBounded.NextCursor,
+	})
+	must(t, err)
+	if len(secondBounded.Items) == 0 {
+		t.Fatalf("continuing from 500-row scan cap cursor did not reach visible entries: %+v", secondBounded)
+	}
 }

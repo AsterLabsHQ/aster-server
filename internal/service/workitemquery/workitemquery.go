@@ -24,6 +24,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/internal/service/httperr"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
@@ -620,8 +621,9 @@ func ValidateRecordQueryJSON(raw []byte) error {
 		switch key {
 		case "typeIds", "statusIds", "search", "assigneeId", "viewId", "fieldIds", "sort", "cursor":
 		case "quickFilterIds":
-			if err := validateQuickFilterIDsJSON(value); err != nil {
-				return err
+			var ids []string
+			if json.Unmarshal(value, &ids) != nil || ids == nil || !validate.ValidDefinitionIDs(ids, viewsmodel.MaxViewQuickFilters) {
+				return errors.New("quickFilterIds must be an array of up to 10 unique identifiers")
 			}
 		case "formulaSort":
 			if err := ValidateRecordFormulaSortJSON(value); err != nil {
@@ -680,24 +682,6 @@ func ValidateRecordQueryJSON(raw []byte) error {
 		default:
 			return errors.New("unknown record query property")
 		}
-	}
-	return nil
-}
-
-func validateQuickFilterIDsJSON(raw json.RawMessage) error {
-	var ids []string
-	if json.Unmarshal(raw, &ids) != nil || ids == nil || len(ids) > viewsmodel.MaxViewQuickFilters {
-		return errors.New("quickFilterIds must be an array of up to 10 unique identifiers")
-	}
-	seen := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		if !validIdentifier(id) {
-			return errors.New("invalid quickFilterId")
-		}
-		if _, dup := seen[id]; dup {
-			return errors.New("duplicate quickFilterId")
-		}
-		seen[id] = struct{}{}
 	}
 	return nil
 }

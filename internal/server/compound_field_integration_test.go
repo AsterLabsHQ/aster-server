@@ -305,6 +305,10 @@ func TestUpdateRecordFieldGroupOnPostgres(t *testing.T) {
 			{ID: "bids", Key: "bids", Name: "报价明细", Kind: "compound", Children: []configmodel.CompoundFieldChild{
 				{ID: "vendor", Name: "供应方", Kind: "text", Required: true},
 				{ID: "quote", Name: "报价", Kind: "number"},
+				{ID: "tier", Name: "档位", Kind: "select", Options: []configmodel.Option{{ID: "legacy", Label: "旧档"}, {ID: "std", Label: "标准"}}},
+			}},
+			{ID: "readonly_bids", Key: "readonly_bids", Name: "只读明细", Kind: "compound", Children: []configmodel.CompoundFieldChild{
+				{ID: "item", Name: "项目", Kind: "text", Required: true},
 			}},
 			{ID: "req_bids", Key: "req_bids", Name: "必填明细", Kind: "compound", Required: true, Children: []configmodel.CompoundFieldChild{
 				{ID: "item", Name: "项目", Kind: "text", Required: true},
@@ -317,6 +321,7 @@ func TestUpdateRecordFieldGroupOnPostgres(t *testing.T) {
 			WorkflowIDs: []string{"buy"}, DefaultWorkflowID: "buy",
 			FieldBindings: []configmodel.ProjectFieldBinding{
 				{FieldID: "bids", ReadRoleIDs: []string{"lead"}, WriteRoleIDs: []string{"lead"}},
+				{FieldID: "readonly_bids", WriteRoleIDs: []string{"lead"}},
 				{FieldID: "req_bids"},
 				{FieldID: "summary"},
 			},
@@ -350,9 +355,13 @@ func TestUpdateRecordFieldGroupOnPostgres(t *testing.T) {
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "field_is_not_compound")
 
-	// Read-only / unauthorized field -> 403 field_write_forbidden.
+	// Unreadable field and readable-but-read-only field -> 403 field_write_forbidden.
 	_, err = repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, outsider), project.ID, item.ID, workitemmodel.UpdateRecordFieldGroupInput{
 		FieldID: "bids", Action: workitemmodel.RecordFieldGroupAppend, Group: json.RawMessage(`{"vendor":"X"}`),
+	})
+	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
+	_, err = repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, outsider), project.ID, item.ID, workitemmodel.UpdateRecordFieldGroupInput{
+		FieldID: "readonly_bids", Action: workitemmodel.RecordFieldGroupAppend, Group: json.RawMessage(`{"item":"X"}`),
 	})
 	requireDomainError(t, err, http.StatusForbidden, "field_write_forbidden")
 
@@ -461,6 +470,37 @@ func TestUpdateRecordFieldGroupOnPostgres(t *testing.T) {
 		FieldID: "req_bids", Action: workitemmodel.RecordFieldGroupRemove, Index: &idx0, Expected: json.RawMessage(`{"item":"R1"}`),
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "required_field")
+
+	// Disabled option retained in another group stays valid; adding a new disabled option is rejected.
+	optItem, err := repo.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "purchase", Title: "含旧档位采购单",
+		RoleAssignments: map[string][]string{"lead": {admin.MemberID}},
+		Values: map[string]json.RawMessage{
+			"bids":     json.RawMessage(`[{"vendor":"Old","tier":"legacy"},{"vendor":"New","tier":"std"}]`),
+			"req_bids": json.RawMessage(`[{"item":"R1"}]`),
+		},
+	}, "")
+	must(t, err)
+	draftDisabled := draft
+	draftDisabled.Fields = slices.Clone(draft.Fields)
+	draftDisabled.Fields[0].Children = slices.Clone(draft.Fields[0].Children)
+	draftDisabled.Fields[0].Children[2].Options = []configmodel.Option{{ID: "legacy", Label: "旧档", Disabled: true}, {ID: "std", Label: "标准"}}
+	cfgBefore, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
+	must(t, err)
+	tplDisabled := publishAPITestTemplate(t, repo, admin, space.ID, draftDisabled)
+	_, err = adoptFieldTemplate(t, ctx, repo, admin, project.ID, cfgBefore.Revision, tplDisabled)
+	must(t, err)
+	_, err = repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, admin), project.ID, optItem.ID, workitemmodel.UpdateRecordFieldGroupInput{
+		FieldID: "bids", Action: workitemmodel.RecordFieldGroupReplace, Index: &idx1,
+		Expected: json.RawMessage(`{"vendor":"New","tier":"std"}`),
+		Group:    json.RawMessage(`{"vendor":"New2","tier":"std"}`),
+	})
+	must(t, err)
+	_, err = repo.WorkItems.UpdateRecordFieldGroup(ctx, workItemActorForAPITest(t, admin), project.ID, optItem.ID, workitemmodel.UpdateRecordFieldGroupInput{
+		FieldID: "bids", Action: workitemmodel.RecordFieldGroupAppend,
+		Group: json.RawMessage(`{"vendor":"Bad","tier":"legacy"}`),
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "field_option_disabled")
 
 	// Frozen item refuses update-field-group identically to ordinary update.
 	_, err = repo.WorkItems.FreezeRecord(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID, workitemmodel.FreezeRecordInput{

@@ -1234,6 +1234,134 @@ func CombineRecordQueryFilters(filters ...*RecordQueryFilter) *RecordQueryFilter
 	}
 }
 
+func filterPropertyStringValues(raw json.RawMessage) []string {
+	var single string
+	if json.Unmarshal(raw, &single) == nil && single != "" {
+		return []string{single}
+	}
+	var list []string
+	if json.Unmarshal(raw, &list) == nil {
+		return list
+	}
+	return nil
+}
+
+// CollectRecordFilterPropertyTypes collects work-item type IDs referenced by
+// built-in "type" property leaves so non-admin view projection can hide restricted types.
+func CollectRecordFilterPropertyTypes(filter *RecordQueryFilter, dst []string) []string {
+	if filter == nil {
+		return dst
+	}
+	for i := range filter.All {
+		dst = CollectRecordFilterPropertyTypes(&filter.All[i], dst)
+	}
+	for i := range filter.Any {
+		dst = CollectRecordFilterPropertyTypes(&filter.Any[i], dst)
+	}
+	if filter.Property == "type" {
+		for _, id := range filterPropertyStringValues(filter.Value) {
+			if !slices.Contains(dst, id) {
+				dst = append(dst, id)
+			}
+		}
+	}
+	return dst
+}
+
+// CollectRecordFilterSprintIDs collects explicit sprint UUIDs referenced by
+// built-in "sprint" property leaves so non-admin view projection can hide unreadable sprints.
+func CollectRecordFilterSprintIDs(filter *RecordQueryFilter, dst []string) []string {
+	if filter == nil {
+		return dst
+	}
+	for i := range filter.All {
+		dst = CollectRecordFilterSprintIDs(&filter.All[i], dst)
+	}
+	for i := range filter.Any {
+		dst = CollectRecordFilterSprintIDs(&filter.Any[i], dst)
+	}
+	if filter.Property == "sprint" {
+		for _, id := range filterPropertyStringValues(filter.Value) {
+			if workitemmodel.ValidWorkItemID(id) && !slices.Contains(dst, id) {
+				dst = append(dst, id)
+			}
+		}
+	}
+	return dst
+}
+
+// ProjectSavedViewFilter removes unreadable custom fields and built-in type or
+// sprint leaves that name hidden types or sprints from a saved view filter.
+func ProjectSavedViewFilter(filter *RecordQueryFilter, fields, readableTypes, readableSprints map[string]bool) *RecordQueryFilter {
+	if filter == nil {
+		return nil
+	}
+	if filter.FieldID != "" {
+		if !fields[filter.FieldID] {
+			return nil
+		}
+		return filter
+	}
+	if filter.Property != "" {
+		if filter.Property == "type" {
+			for _, id := range filterPropertyStringValues(filter.Value) {
+				if !readableTypes[id] {
+					return nil
+				}
+			}
+		} else if filter.Property == "sprint" {
+			for _, id := range filterPropertyStringValues(filter.Value) {
+				if workitemmodel.ValidWorkItemID(id) && !readableSprints[id] {
+					return nil
+				}
+			}
+		}
+		return filter
+	}
+	children := filter.All
+	if filter.Any != nil {
+		children = filter.Any
+	}
+	visible := make([]RecordQueryFilter, 0, len(children))
+	for i := range children {
+		if child := ProjectSavedViewFilter(&children[i], fields, readableTypes, readableSprints); child != nil {
+			visible = append(visible, *child)
+		}
+	}
+	switch len(visible) {
+	case 0:
+		return nil
+	case 1:
+		return &visible[0]
+	default:
+		if filter.Any != nil {
+			return &RecordQueryFilter{Any: visible}
+		}
+		return &RecordQueryFilter{All: visible}
+	}
+}
+
+// ProjectSavedViewQuickFilters projects each quick filter for a non-admin caller,
+// omitting entries whose projected filter becomes empty.
+func ProjectSavedViewQuickFilters(quickFilters []ViewQuickFilter, fields, readableTypes, readableSprints map[string]bool) []ViewQuickFilter {
+	if len(quickFilters) == 0 {
+		return nil
+	}
+	visible := make([]ViewQuickFilter, 0, len(quickFilters))
+	for _, item := range quickFilters {
+		filter := ProjectSavedViewFilter(item.Filter, fields, readableTypes, readableSprints)
+		if filter == nil {
+			continue
+		}
+		item.Filter = filter
+		visible = append(visible, item)
+	}
+	if len(visible) == 0 {
+		return nil
+	}
+	return visible
+}
+
 func NormalizeViewFieldCriteria(input *ViewInput) error {
 	if input.TypeID == "" {
 		if input.Filter != nil && len(CollectRecordFilterFields(*input.Filter, nil)) != 0 {

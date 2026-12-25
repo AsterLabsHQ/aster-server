@@ -164,7 +164,11 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 				if err != nil {
 					return viewsmodel.ProjectViewUpdatePlan{}, err
 				}
-				input, err = mergeScopedProjectViewSettings(item.ViewInput, visible.ViewInput, input, fields)
+				readableTypes, readableSprints, err := projection.readableFilterPropertyTargets(ctx, input)
+				if err != nil {
+					return viewsmodel.ProjectViewUpdatePlan{}, err
+				}
+				input, err = mergeScopedProjectViewSettings(item.ViewInput, visible.ViewInput, input, fields, readableTypes, readableSprints)
 				if err != nil {
 					return viewsmodel.ProjectViewUpdatePlan{}, err
 				}
@@ -292,10 +296,14 @@ func (projection projectViewSettingsProjection) metadata(ctx context.Context, vi
 		if err != nil {
 			return err
 		}
-		view.ViewInput = projectSavedViewFieldSettings(view.ViewInput, fields)
+		readableTypes, readableSprints, err := projection.readableFilterPropertyTargets(ctx, view.ViewInput)
+		if err != nil {
+			return err
+		}
+		view.ViewInput = projectSavedViewFieldSettings(view.ViewInput, fields, readableTypes, readableSprints)
 		if view.Schedule != nil {
 			schedule := *view.Schedule
-			schedule.Columns = projectSavedViewFieldSettings(ViewInput{Columns: schedule.Columns}, fields).Columns
+			schedule.Columns = projectSavedViewFieldSettings(ViewInput{Columns: schedule.Columns}, fields, nil, nil).Columns
 			if view.CriteriaAudience == projectViewCriteriaAdmins {
 				schedule.NodeFilter = nil
 			}
@@ -363,7 +371,11 @@ func (projection projectViewSettingsProjection) projectTreeSettings(ctx context.
 			continue
 		}
 		override := view.Tree.Level(number + 2)
-		projected := projectSavedViewFieldSettings(ViewInput{Filter: override.Filter, FormulaSort: override.FormulaSort, Columns: override.Columns}, fields)
+		readableTypes, readableSprints, err := projection.readableFilterPropertyTargets(ctx, ViewInput{Filter: override.Filter})
+		if err != nil {
+			return err
+		}
+		projected := projectSavedViewFieldSettings(ViewInput{Filter: override.Filter, FormulaSort: override.FormulaSort, Columns: override.Columns}, fields, readableTypes, readableSprints)
 		override.Filter, override.FormulaSort, override.Columns = projected.Filter, projected.FormulaSort, projected.Columns
 		if override.Filter != nil || override.FormulaSort != nil || override.Columns != nil || override.Sort != "" {
 			settings.Levels = append(settings.Levels, override)
@@ -371,7 +383,7 @@ func (projection projectViewSettingsProjection) projectTreeSettings(ctx context.
 		if schedule != nil {
 			level := number + 2
 			if columns := view.Schedule.ColumnsForLevel(level); columns != nil {
-				visible := projectSavedViewFieldSettings(ViewInput{Columns: columns}, fields).Columns
+				visible := projectSavedViewFieldSettings(ViewInput{Columns: columns}, fields, nil, nil).Columns
 				schedule.Levels = append(schedule.Levels, ProjectViewScheduleLevel{Level: level, Columns: visible})
 			}
 		}
@@ -463,11 +475,62 @@ func lockProjectViewReadableGroups(ctx context.Context, access projectViewAccess
 	return slices.DeleteFunc(locked, func(id string) bool { return !slices.Contains(active, id) }), nil
 }
 
+func (projection projectViewSettingsProjection) readableFilterPropertyTargets(ctx context.Context, input ViewInput) (map[string]bool, map[string]bool, error) {
+	typeIDs := configengine.CollectRecordFilterPropertyTypes(input.Filter, nil)
+	sprintIDs := configengine.CollectRecordFilterSprintIDs(input.Filter, nil)
+	for _, qf := range input.QuickFilters {
+		typeIDs = configengine.CollectRecordFilterPropertyTypes(qf.Filter, typeIDs)
+		sprintIDs = configengine.CollectRecordFilterSprintIDs(qf.Filter, sprintIDs)
+	}
+	var readableTypes, readableSprints map[string]bool
+	if len(typeIDs) != 0 {
+		groupGrant := authzsql.ActivePermissionGroup(
+			authzsql.Ref("kind.tenant_id"),
+			authzsql.Ref("kind.project_id"),
+			authzsql.Param(4),
+			authzsql.GroupIDsColumn(authzsql.Table("kind")),
+		)
+		rows, err := projection.access.tx.QueryContext(ctx, `SELECT kind.id FROM entity_types kind
+			WHERE (kind.tenant_id, kind.project_id) = ($1, $2) AND kind.id = ANY($3::text[])
+			  AND (cardinality(kind.read_group_ids) = 0 OR `+groupGrant+`)`,
+			projection.access.actor.TenantID(), projection.access.projectID, typeIDs, projection.access.memberID())
+		if err != nil {
+			return nil, nil, err
+		}
+		visible, err := platformdb.ScanRows(rows, scanProjectViewGroupID)
+		if err != nil {
+			return nil, nil, err
+		}
+		readableTypes = make(map[string]bool, len(visible))
+		for _, id := range visible {
+			readableTypes[id] = true
+		}
+	}
+	if len(sprintIDs) != 0 {
+		rows, err := projection.access.tx.QueryContext(ctx, `SELECT r.id::text FROM records r
+			WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.id = ANY($3::uuid[])
+			  AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Ref("false"), authzsql.Active),
+			projection.access.actor.TenantID(), projection.access.projectID, sprintIDs, projection.access.memberID())
+		if err != nil {
+			return nil, nil, err
+		}
+		visible, err := platformdb.ScanRows(rows, scanProjectViewGroupID)
+		if err != nil {
+			return nil, nil, err
+		}
+		readableSprints = make(map[string]bool, len(visible))
+		for _, id := range visible {
+			readableSprints[id] = true
+		}
+	}
+	return readableTypes, readableSprints, nil
+}
+
 // This is a projection for settings responses. Queries still receive the
 // original saved expression, including its exact grouping semantics.
-func projectSavedViewFieldSettings(input ViewInput, fields map[string]bool) ViewInput {
-	input.Filter = projectSavedViewFilter(input.Filter, fields)
-	input.QuickFilters = projectSavedViewQuickFilters(input.QuickFilters, fields)
+func projectSavedViewFieldSettings(input ViewInput, fields, readableTypes, readableSprints map[string]bool) ViewInput {
+	input.Filter = configengine.ProjectSavedViewFilter(input.Filter, fields, readableTypes, readableSprints)
+	input.QuickFilters = configengine.ProjectSavedViewQuickFilters(input.QuickFilters, fields, readableTypes, readableSprints)
 	if input.FormulaSort != nil && !fields[input.FormulaSort.FieldID] {
 		input.FormulaSort = nil
 	}
@@ -484,61 +547,6 @@ func projectSavedViewFieldSettings(input ViewInput, fields map[string]bool) View
 		input.Columns = &columns
 	}
 	return input
-}
-
-func projectSavedViewQuickFilters(quickFilters []viewsmodel.ViewQuickFilter, fields map[string]bool) []viewsmodel.ViewQuickFilter {
-	if len(quickFilters) == 0 {
-		return nil
-	}
-	visible := make([]viewsmodel.ViewQuickFilter, 0, len(quickFilters))
-	for _, item := range quickFilters {
-		filter := projectSavedViewFilter(item.Filter, fields)
-		if filter == nil {
-			continue
-		}
-		item.Filter = filter
-		visible = append(visible, item)
-	}
-	if len(visible) == 0 {
-		return nil
-	}
-	return visible
-}
-
-func projectSavedViewFilter(filter *RecordQueryFilter, fields map[string]bool) *RecordQueryFilter {
-	if filter == nil {
-		return nil
-	}
-	if filter.FieldID != "" {
-		if !fields[filter.FieldID] {
-			return nil
-		}
-		return filter
-	}
-	if filter.Property != "" {
-		return filter
-	}
-	children := filter.All
-	if filter.Any != nil {
-		children = filter.Any
-	}
-	visible := make([]RecordQueryFilter, 0, len(children))
-	for i := range children {
-		if child := projectSavedViewFilter(&children[i], fields); child != nil {
-			visible = append(visible, *child)
-		}
-	}
-	switch len(visible) {
-	case 0:
-		return nil
-	case 1:
-		return &visible[0]
-	default:
-		if filter.Any != nil {
-			return &RecordQueryFilter{Any: visible}
-		}
-		return &RecordQueryFilter{All: visible}
-	}
 }
 
 func projectViewSettingsRevisionFor(access projectViewAccess, view SavedView) (ProjectViewSettingsRevision, error) {
@@ -573,9 +581,13 @@ func (projection projectViewSettingsProjection) validateSubmittedFields(ctx cont
 	if err != nil {
 		return err
 	}
-	projected := projectSavedViewFieldSettings(input, fields)
-	if (input.Filter != nil && savedViewFilterHasUnreadableField(*input.Filter, fields)) ||
-		savedViewQuickFiltersHaveUnreadableField(input.QuickFilters, fields) ||
+	readableTypes, readableSprints, err := projection.readableFilterPropertyTargets(ctx, input)
+	if err != nil {
+		return err
+	}
+	projected := projectSavedViewFieldSettings(input, fields, readableTypes, readableSprints)
+	if (input.Filter != nil && savedViewFilterHasUnreadableTarget(*input.Filter, fields, readableTypes, readableSprints)) ||
+		savedViewQuickFiltersHaveUnreadableTarget(input.QuickFilters, fields, readableTypes, readableSprints) ||
 		input.FormulaSort != projected.FormulaSort || input.GroupFieldID != projected.GroupFieldID ||
 		len(input.FieldSorts) != len(projected.FieldSorts) ||
 		(input.Columns != nil && slices.ContainsFunc(*input.Columns, func(id string) bool {
@@ -599,7 +611,11 @@ func (projection projectViewSettingsProjection) validateSubmittedTreeLevels(ctx 
 		if err != nil {
 			return err
 		}
-		if !visible || (level.Filter != nil && savedViewFilterHasUnreadableField(*level.Filter, fields)) ||
+		readableTypes, readableSprints, err := projection.readableFilterPropertyTargets(ctx, ViewInput{Filter: level.Filter})
+		if err != nil {
+			return err
+		}
+		if !visible || (level.Filter != nil && savedViewFilterHasUnreadableTarget(*level.Filter, fields, readableTypes, readableSprints)) ||
 			(level.FormulaSort != nil && !fields[level.FormulaSort.FieldID]) ||
 			(level.Columns != nil && slices.ContainsFunc(*level.Columns, func(id string) bool {
 				return !configengine.ProjectViewSystemColumn(id) && !fields[id]
@@ -635,9 +651,15 @@ func savedViewFilterHasUnreadableField(filter RecordQueryFilter, readable map[st
 	return slices.ContainsFunc(configengine.CollectRecordFilterFields(filter, nil), func(id string) bool { return !readable[id] })
 }
 
-func savedViewQuickFiltersHaveUnreadableField(quickFilters []viewsmodel.ViewQuickFilter, readable map[string]bool) bool {
+func savedViewFilterHasUnreadableTarget(filter RecordQueryFilter, readableFields, readableTypes, readableSprints map[string]bool) bool {
+	return savedViewFilterHasUnreadableField(filter, readableFields) ||
+		slices.ContainsFunc(configengine.CollectRecordFilterPropertyTypes(&filter, nil), func(id string) bool { return !readableTypes[id] }) ||
+		slices.ContainsFunc(configengine.CollectRecordFilterSprintIDs(&filter, nil), func(id string) bool { return !readableSprints[id] })
+}
+
+func savedViewQuickFiltersHaveUnreadableTarget(quickFilters []viewsmodel.ViewQuickFilter, readableFields, readableTypes, readableSprints map[string]bool) bool {
 	return slices.ContainsFunc(quickFilters, func(item viewsmodel.ViewQuickFilter) bool {
-		return item.Filter != nil && savedViewFilterHasUnreadableField(*item.Filter, readable)
+		return item.Filter != nil && savedViewFilterHasUnreadableTarget(*item.Filter, readableFields, readableTypes, readableSprints)
 	})
 }
 
@@ -705,9 +727,9 @@ func (projection projectViewSettingsProjection) prepareTreeViewUpdate(ctx contex
 
 // Scoped saves may update neighboring settings. Omission retains exact stored
 // criteria; echoing the visible criteria does not replace their private terms.
-func mergeScopedProjectViewSettings(stored, visible, input ViewInput, fields map[string]bool) (ViewInput, error) {
-	if (input.Filter != nil && !reflect.DeepEqual(projectSavedViewFilter(input.Filter, fields), visible.Filter)) ||
-		(len(input.QuickFilters) != 0 && !reflect.DeepEqual(projectSavedViewQuickFilters(input.QuickFilters, fields), visible.QuickFilters)) ||
+func mergeScopedProjectViewSettings(stored, visible, input ViewInput, fields, readableTypes, readableSprints map[string]bool) (ViewInput, error) {
+	if (input.Filter != nil && !reflect.DeepEqual(configengine.ProjectSavedViewFilter(input.Filter, fields, readableTypes, readableSprints), visible.Filter)) ||
+		(len(input.QuickFilters) != 0 && !reflect.DeepEqual(configengine.ProjectSavedViewQuickFilters(input.QuickFilters, fields, readableTypes, readableSprints), visible.QuickFilters)) ||
 		(input.FormulaSort != nil && !reflect.DeepEqual(input.FormulaSort, visible.FormulaSort)) ||
 		(len(input.FieldSorts) != 0 && !slices.Equal(input.FieldSorts, visible.FieldSorts)) ||
 		(input.GroupFieldID != "" && input.GroupFieldID != visible.GroupFieldID) {

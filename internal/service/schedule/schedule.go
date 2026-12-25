@@ -22,6 +22,7 @@ import (
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	schedulequery "github.com/AsterLabsHQ/aster-server/internal/biz/query/schedule"
 	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	"github.com/AsterLabsHQ/aster-server/internal/service/httperr"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
@@ -191,18 +192,8 @@ func validateScheduleQueryJSON(raw []byte) error {
 			}
 		case "quickFilterIds":
 			var ids []string
-			if json.Unmarshal(value, &ids) != nil || ids == nil || len(ids) > viewsquery.MaxViewQuickFilters {
+			if json.Unmarshal(value, &ids) != nil || ids == nil || !validate.ValidDefinitionIDs(ids, viewsquery.MaxViewQuickFilters) {
 				return errors.New("quickFilterIds must be an array of up to 10 unique identifiers")
-			}
-			seen := make(map[string]struct{}, len(ids))
-			for _, id := range ids {
-				if !identifierPattern.MatchString(id) {
-					return errors.New("invalid quickFilterId")
-				}
-				if _, dup := seen[id]; dup {
-					return errors.New("duplicate quickFilterId")
-				}
-				seen[id] = struct{}{}
 			}
 		default:
 			return errors.New("unknown tree query property")

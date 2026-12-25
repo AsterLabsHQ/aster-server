@@ -487,10 +487,14 @@ func (projection viewSettingsProjection) metadata(ctx context.Context, view *vie
 		if err != nil {
 			return err
 		}
-		view.ViewInput = projectSavedViewFieldSettings(view.ViewInput, fields)
+		readableTypes, readableSprints, err := projection.readableFilterPropertyTargets(ctx, view.ViewInput)
+		if err != nil {
+			return err
+		}
+		view.ViewInput = projectSavedViewFieldSettings(view.ViewInput, fields, readableTypes, readableSprints)
 		if view.Schedule != nil {
 			schedule := *view.Schedule
-			schedule.Columns = projectSavedViewFieldSettings(viewsquery.ViewInput{Columns: schedule.Columns}, fields).Columns
+			schedule.Columns = projectSavedViewFieldSettings(viewsquery.ViewInput{Columns: schedule.Columns}, fields, nil, nil).Columns
 			if view.CriteriaAudience == projectViewCriteriaAdmins {
 				schedule.NodeFilter = nil
 			}
@@ -556,7 +560,11 @@ func (projection viewSettingsProjection) projectTreeSettings(ctx context.Context
 			continue
 		}
 		override := view.Tree.Level(number + 2)
-		projected := projectSavedViewFieldSettings(viewsquery.ViewInput{Filter: override.Filter, FormulaSort: override.FormulaSort, Columns: override.Columns}, fields)
+		readableTypes, readableSprints, err := projection.readableFilterPropertyTargets(ctx, viewsquery.ViewInput{Filter: override.Filter})
+		if err != nil {
+			return err
+		}
+		projected := projectSavedViewFieldSettings(viewsquery.ViewInput{Filter: override.Filter, FormulaSort: override.FormulaSort, Columns: override.Columns}, fields, readableTypes, readableSprints)
 		override.Filter, override.FormulaSort, override.Columns = projected.Filter, projected.FormulaSort, projected.Columns
 		if override.Filter != nil || override.FormulaSort != nil || override.Columns != nil || override.Sort != "" {
 			settings.Levels = append(settings.Levels, override)
@@ -564,7 +572,7 @@ func (projection viewSettingsProjection) projectTreeSettings(ctx context.Context
 		if schedule != nil {
 			level := number + 2
 			if columns := view.Schedule.ColumnsForLevel(level); columns != nil {
-				visibleCols := projectSavedViewFieldSettings(viewsquery.ViewInput{Columns: columns}, fields).Columns
+				visibleCols := projectSavedViewFieldSettings(viewsquery.ViewInput{Columns: columns}, fields, nil, nil).Columns
 				schedule.Levels = append(schedule.Levels, viewsquery.ProjectViewScheduleLevel{Level: level, Columns: visibleCols})
 			}
 		}
@@ -623,9 +631,60 @@ func (projection viewSettingsProjection) readableFields(ctx context.Context, typ
 	return visible, nil
 }
 
-func projectSavedViewFieldSettings(input viewsquery.ViewInput, fields map[string]bool) viewsquery.ViewInput {
-	input.Filter = projectSavedViewFilter(input.Filter, fields)
-	input.QuickFilters = projectSavedViewQuickFilters(input.QuickFilters, fields)
+func (projection viewSettingsProjection) readableFilterPropertyTargets(ctx context.Context, input viewsquery.ViewInput) (map[string]bool, map[string]bool, error) {
+	typeIDs := configengine.CollectRecordFilterPropertyTypes(input.Filter, nil)
+	sprintIDs := configengine.CollectRecordFilterSprintIDs(input.Filter, nil)
+	for _, qf := range input.QuickFilters {
+		typeIDs = configengine.CollectRecordFilterPropertyTypes(qf.Filter, typeIDs)
+		sprintIDs = configengine.CollectRecordFilterSprintIDs(qf.Filter, sprintIDs)
+	}
+	var readableTypes, readableSprints map[string]bool
+	if len(typeIDs) != 0 {
+		groupGrant := authzsql.ActivePermissionGroup(
+			authzsql.Ref("kind.tenant_id"),
+			authzsql.Ref("kind.project_id"),
+			authzsql.Param(4),
+			authzsql.GroupIDsColumn(authzsql.Table("kind")),
+		)
+		rows, err := projection.access.tx.QueryContext(ctx, `SELECT kind.id FROM entity_types kind
+			WHERE (kind.tenant_id, kind.project_id) = ($1, $2) AND kind.id = ANY($3::text[])
+			  AND (cardinality(kind.read_group_ids) = 0 OR `+groupGrant+`)`,
+			projection.access.caller.Subject.TenantID(), projection.access.projectID, typeIDs, projection.access.memberID())
+		if err != nil {
+			return nil, nil, err
+		}
+		visible, err := platformdb.ScanRows(rows, scanString)
+		if err != nil {
+			return nil, nil, err
+		}
+		readableTypes = make(map[string]bool, len(visible))
+		for _, id := range visible {
+			readableTypes[id] = true
+		}
+	}
+	if len(sprintIDs) != 0 {
+		rows, err := projection.access.tx.QueryContext(ctx, `SELECT r.id::text FROM records r
+			WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.id = ANY($3::uuid[])
+			  AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Ref("false"), authzsql.Active),
+			projection.access.caller.Subject.TenantID(), projection.access.projectID, sprintIDs, projection.access.memberID())
+		if err != nil {
+			return nil, nil, err
+		}
+		visible, err := platformdb.ScanRows(rows, scanString)
+		if err != nil {
+			return nil, nil, err
+		}
+		readableSprints = make(map[string]bool, len(visible))
+		for _, id := range visible {
+			readableSprints[id] = true
+		}
+	}
+	return readableTypes, readableSprints, nil
+}
+
+func projectSavedViewFieldSettings(input viewsquery.ViewInput, fields, readableTypes, readableSprints map[string]bool) viewsquery.ViewInput {
+	input.Filter = configengine.ProjectSavedViewFilter(input.Filter, fields, readableTypes, readableSprints)
+	input.QuickFilters = configengine.ProjectSavedViewQuickFilters(input.QuickFilters, fields, readableTypes, readableSprints)
 	if input.FormulaSort != nil && !fields[input.FormulaSort.FieldID] {
 		input.FormulaSort = nil
 	}
@@ -642,25 +701,6 @@ func projectSavedViewFieldSettings(input viewsquery.ViewInput, fields map[string
 	return input
 }
 
-func projectSavedViewQuickFilters(quickFilters []viewsquery.ViewQuickFilter, fields map[string]bool) []viewsquery.ViewQuickFilter {
-	if len(quickFilters) == 0 {
-		return nil
-	}
-	visible := make([]viewsquery.ViewQuickFilter, 0, len(quickFilters))
-	for _, item := range quickFilters {
-		filter := projectSavedViewFilter(item.Filter, fields)
-		if filter == nil {
-			continue
-		}
-		item.Filter = filter
-		visible = append(visible, item)
-	}
-	if len(visible) == 0 {
-		return nil
-	}
-	return visible
-}
-
 func readableFieldSorts(sorts []viewsquery.RecordFieldSort, fields map[string]bool) []viewsquery.RecordFieldSort {
 	return slices.DeleteFunc(slices.Clone(sorts), func(sort viewsquery.RecordFieldSort) bool {
 		return sort.FieldID != "" && !fields[sort.FieldID]
@@ -673,42 +713,6 @@ func projectViewSystemColumn(id string) bool {
 		return true
 	default:
 		return false
-	}
-}
-
-func projectSavedViewFilter(filter *viewsquery.RecordQueryFilter, fields map[string]bool) *viewsquery.RecordQueryFilter {
-	if filter == nil {
-		return nil
-	}
-	if filter.FieldID != "" {
-		if !fields[filter.FieldID] {
-			return nil
-		}
-		return filter
-	}
-	if filter.Property != "" {
-		return filter
-	}
-	children := filter.All
-	if filter.Any != nil {
-		children = filter.Any
-	}
-	visible := make([]viewsquery.RecordQueryFilter, 0, len(children))
-	for i := range children {
-		if child := projectSavedViewFilter(&children[i], fields); child != nil {
-			visible = append(visible, *child)
-		}
-	}
-	switch len(visible) {
-	case 0:
-		return nil
-	case 1:
-		return &visible[0]
-	default:
-		if filter.Any != nil {
-			return &viewsquery.RecordQueryFilter{Any: visible}
-		}
-		return &viewsquery.RecordQueryFilter{All: visible}
 	}
 }
 

@@ -3,6 +3,8 @@ package model
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -497,6 +499,47 @@ func ValidFieldDecimal(value json.Number, percentage bool) bool {
 // ValidFieldURL validates an absolute HTTP(S) URL for url fields and help links.
 func ValidFieldURL(value string) bool {
 	return validate.ValidFieldURL(value)
+}
+
+// ParseCompoundGroupCells decodes one compound group JSON object without
+// duplicate keys. When dropNulls is true, explicit null cells are omitted so
+// comparisons match storage where empty optional cells are absent.
+func ParseCompoundGroupCells(raw json.RawMessage, dropNulls bool) (map[string]json.RawMessage, error) {
+	badGroup := errs.Invalid("invalid_record_field_group", "复合字段分组须为键不重复的 JSON 对象")
+	if !ValidFieldJSON(raw) {
+		return nil, badGroup
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return nil, badGroup
+	}
+	cells := make(map[string]json.RawMessage)
+	seen := make(map[string]bool)
+	for decoder.More() {
+		key, err := decoder.Token()
+		id, ok := key.(string)
+		if err != nil || !ok || seen[id] {
+			return nil, badGroup
+		}
+		seen[id] = true
+		var cell json.RawMessage
+		if err := decoder.Decode(&cell); err != nil {
+			return nil, badGroup
+		}
+		if dropNulls && RecordValueCleared(cell) {
+			continue
+		}
+		cells[id] = cell
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return nil, badGroup
+	}
+	var extra any
+	if !errors.Is(decoder.Decode(&extra), io.EOF) {
+		return nil, badGroup
+	}
+	return cells, nil
 }
 
 // ParseCompoundFieldRows parses a compound field's JSON array of non-empty row objects.

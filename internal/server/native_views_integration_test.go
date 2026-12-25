@@ -273,11 +273,21 @@ func TestViewQuickFiltersOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, admin), space.ID, viewer.MemberID, "member")
 	must(t, err)
 
+	secretGroup, err := repo.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, admin), admin.RequestID, identitybiz.CreateTenantPermissionGroupInput{
+		Name: "快捷筛选撤销组", MemberIDs: []string{admin.MemberID, viewer.MemberID},
+	})
+	must(t, err)
+
 	def := configmodel.ProjectDefinition{
 		Fields: []configmodel.ProjectField{
 			{ID: "priority", Key: "priority", Name: "优先级", Kind: "select", Options: []configmodel.Option{{ID: "high", Label: "高"}, {ID: "low", Label: "低"}}},
-			{ID: "area", Key: "area", Name: "模块", Kind: "select", Options: []configmodel.Option{{ID: "api", Label: "接口"}, {ID: "ui", Label: "界面"}}},
+			{ID: "area", Key: "area", Name: "模块", Kind: "select", Options: []configmodel.Option{
+				{ID: "api", Label: "接口"},
+				{ID: "api_v2", Label: "接口V2", ParentID: "api"},
+				{ID: "ui", Label: "界面"},
+			}},
 			{ID: "secret_note", Key: "secret_note", Name: "内部备注", Kind: "text"},
+			{ID: "group_note", Key: "group_note", Name: "分组备注", Kind: "text"},
 		},
 		Roles: []configmodel.ProjectRoleDefinition{{ID: "lead", Key: "lead", Name: "负责人"}},
 		Workflows: []configmodel.ProjectWorkflow{{
@@ -296,6 +306,7 @@ func TestViewQuickFiltersOnPostgres(t *testing.T) {
 					{FieldID: "priority"},
 					{FieldID: "area"},
 					{FieldID: "secret_note", ReadRoleIDs: []string{"lead"}},
+					{FieldID: "group_note", ReadGroupIDs: []string{secretGroup.ID}},
 				},
 			},
 			{ID: "subtask", Key: "subtask", Name: "子任务", IsTask: true, WorkflowIDs: []string{"flow"}, DefaultWorkflowID: "flow"},
@@ -328,8 +339,9 @@ func TestViewQuickFiltersOnPostgres(t *testing.T) {
 		must(t, err)
 		return item
 	}
+	// s2 uses child option "api_v2" under parent "api" so quick filter "area=api" verifies option expansion.
 	s1 := createStory("高优接口一", "high", "api", "vip")
-	s2 := createStory("高优接口二", "high", "api", "")
+	s2 := createStory("高优接口二", "high", "api_v2", "")
 	s3 := createStory("高优界面", "high", "ui", "")
 	_ = createStory("低优接口", "low", "api", "")
 
@@ -485,6 +497,57 @@ func TestViewQuickFiltersOnPostgres(t *testing.T) {
 		},
 	})
 	requireDomainError(t, err, http.StatusForbidden, "project_view_criteria_forbidden")
+
+	// Depth-4 Any view filter combined with depth-4 Any quick filter (depth 5 in SQL rollup)
+	// plus built-in state property quick filter.
+	deepViewFilter := &viewsmodel.RecordQueryFilter{Any: []viewsmodel.RecordQueryFilter{{All: []viewsmodel.RecordQueryFilter{{Any: []viewsmodel.RecordQueryFilter{
+		{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"high"`)},
+	}}}}}}
+	deepQF := &viewsmodel.RecordQueryFilter{Any: []viewsmodel.RecordQueryFilter{{All: []viewsmodel.RecordQueryFilter{{Any: []viewsmodel.RecordQueryFilter{
+		{FieldID: "area", Operator: "eq", Value: json.RawMessage(`"api"`)},
+	}}}}}}
+	deepView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewsmodel.ViewInput{
+		Name: "深层快捷筛选", Visibility: "shared", Mode: "list", TypeID: "story",
+		Filter: deepViewFilter,
+		QuickFilters: []viewsmodel.ViewQuickFilter{
+			{ID: "qf-deep", Name: "深层接口", Filter: deepQF},
+			{ID: "qf-open", Name: "正常态", Filter: &viewsmodel.RecordQueryFilter{Property: "state", Operator: "any_of", Value: json.RawMessage(`["open"]`)}},
+		},
+	})
+	must(t, err)
+	deepPage, err := repo.WorkItemQuery.QueryRecords(ctx, viewerCaller, project.ID, workitemquery.RecordQueryInput{
+		ViewID: deepView.ID, QuickFilterIDs: []string{"qf-deep", "qf-open"}, IncludeTotal: true,
+	})
+	must(t, err)
+	if deepPage.Total == nil || *deepPage.Total != 2 || len(deepPage.Items) != 2 {
+		t.Fatalf("depth-5 combined quick filter got total=%v items=%d, want 2", deepPage.Total, len(deepPage.Items))
+	}
+
+	// Personal view whose quick filter field later becomes unreadable: stripped on read and matches 0 rows on query.
+	personalQFView, err := repo.Views.CreateView(ctx, viewFixtureActor(t, viewer), project.ID, viewsmodel.ViewInput{
+		Name: "个人分组快捷筛选", Visibility: "private", Mode: "list", TypeID: "story",
+		QuickFilters: []viewsmodel.ViewQuickFilter{
+			{ID: "qf-grp", Name: "分组备注有值", Filter: &viewsmodel.RecordQueryFilter{FieldID: "group_note", Operator: "is_empty"}},
+			{ID: "qf-ui", Name: "界面", Filter: &viewsmodel.RecordQueryFilter{FieldID: "area", Operator: "eq", Value: json.RawMessage(`"ui"`)}},
+		},
+	})
+	must(t, err)
+	_, err = repo.Identity.UpdateTenantPermissionGroup(ctx, identityTestSubject(t, admin), admin.RequestID, secretGroup.ID, identitybiz.UpdateTenantPermissionGroupInput{
+		Name: secretGroup.Name, Revision: secretGroup.Revision, Active: true, MemberIDs: []string{admin.MemberID},
+	})
+	must(t, err)
+	revokedView, err := viewsReader.View(ctx, viewer, project.ID, personalQFView.ID)
+	must(t, err)
+	if len(revokedView.QuickFilters) != 1 || revokedView.QuickFilters[0].ID != "qf-ui" {
+		t.Fatalf("revoked personal quick filter was not stripped on read: %+v", revokedView.QuickFilters)
+	}
+	revokedPage, err := repo.WorkItemQuery.QueryRecords(ctx, viewerCaller, project.ID, workitemquery.RecordQueryInput{
+		ViewID: personalQFView.ID, QuickFilterIDs: []string{"qf-grp"},
+	})
+	must(t, err)
+	if len(revokedPage.Items) != 0 {
+		t.Fatalf("revoked is_empty quick filter leaked rows: %+v", revokedPage.Items)
+	}
 
 	// Copy of view (via template capture -> new project) preserves quickFilters cleanly.
 	captured, err := repo.Definition.CreateTemplate(ctx, definitionActorForAPITest(t, admin), configmodel.CreateTemplateInput{

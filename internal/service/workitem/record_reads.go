@@ -225,55 +225,34 @@ func (h *Handler) QueryRecordHistory(ctx kratoshttp.Context, actor workitembiz.A
 	return ctx.JSON(http.StatusOK, page)
 }
 
+func validateUniqueStringList(raw json.RawMessage, minLen, maxLen int, valid func(string) bool) error {
+	var items []string
+	if json.Unmarshal(raw, &items) != nil || len(items) < minLen || len(items) > maxLen {
+		return errors.New("invalid list length")
+	}
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		if !valid(item) {
+			return errors.New("invalid list element")
+		}
+		if _, dup := seen[item]; dup {
+			return errors.New("duplicate list element")
+		}
+		seen[item] = struct{}{}
+	}
+	return nil
+}
+
 func (h *Handler) validateQueryRecordHistoryJSON(raw []byte) error {
 	var fromTime, toTime *time.Time
 	err := h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
 		case "recordIds":
-			var ids []string
-			if json.Unmarshal(value, &ids) != nil || len(ids) < 1 || len(ids) > workitemmodel.MaxRecordHistoryQueryRecords {
-				return errors.New("recordIds must contain 1 to 50 valid work item IDs")
-			}
-			seen := make(map[string]struct{}, len(ids))
-			for _, id := range ids {
-				if !workitembiz.ValidWorkItemID(id) {
-					return errors.New("invalid work item ID in recordIds")
-				}
-				if _, dup := seen[id]; dup {
-					return errors.New("duplicate work item ID in recordIds")
-				}
-				seen[id] = struct{}{}
-			}
+			return validateUniqueStringList(value, 1, workitemmodel.MaxRecordHistoryQueryRecords, workitembiz.ValidWorkItemID)
 		case "memberIds":
-			var ids []string
-			if json.Unmarshal(value, &ids) != nil || len(ids) < 1 || len(ids) > workitemmodel.MaxRecordHistoryQueryMembers {
-				return errors.New("memberIds must contain 1 to 20 valid member IDs")
-			}
-			seen := make(map[string]struct{}, len(ids))
-			for _, id := range ids {
-				if !h.hooks.ValidIdentifier(id) {
-					return errors.New("invalid member ID in memberIds")
-				}
-				if _, dup := seen[id]; dup {
-					return errors.New("duplicate member ID in memberIds")
-				}
-				seen[id] = struct{}{}
-			}
+			return validateUniqueStringList(value, 1, workitemmodel.MaxRecordHistoryQueryMembers, h.hooks.ValidIdentifier)
 		case "eventTypes":
-			var types []string
-			if json.Unmarshal(value, &types) != nil || len(types) < 1 || len(types) > workitemmodel.MaxRecordHistoryQueryEventTypes {
-				return errors.New("eventTypes must contain 1 to 50 event types")
-			}
-			seen := make(map[string]struct{}, len(types))
-			for _, eventType := range types {
-				if eventType == "" {
-					return errors.New("invalid eventType")
-				}
-				if _, dup := seen[eventType]; dup {
-					return errors.New("duplicate eventType")
-				}
-				seen[eventType] = struct{}{}
-			}
+			return validateUniqueStringList(value, 1, workitemmodel.MaxRecordHistoryQueryEventTypes, func(s string) bool { return s != "" })
 		case "from", "to":
 			var text string
 			if json.Unmarshal(value, &text) != nil {

@@ -238,4 +238,46 @@ func TestSavedViewQuickFilters(t *testing.T) {
 		src.QuickFilters[0].Filter.All[0].FieldID != "priority" {
 		t.Fatalf("template import quick filter rewrite failed: src=%+v rewritten=%+v", src.QuickFilters, rewritten.QuickFilters)
 	}
+
+	// Non-admin projection strips unreadable custom fields, restricted type leaves,
+	// and unreadable explicit sprint UUIDs while preserving visible property leaves.
+	const hiddenSprint = "01961409-0ed9-720a-902a-100000000099"
+	const visibleSprint = "01961409-0ed9-720a-902a-100000000098"
+	projectedQFs := ProjectSavedViewQuickFilters([]ViewQuickFilter{
+		{ID: "hidden-type", Name: "Hidden Type", Filter: &RecordQueryFilter{Property: "type", Operator: "eq", Value: json.RawMessage(`"secret_type"`)}},
+		{ID: "visible-type", Name: "Visible Type", Filter: &RecordQueryFilter{Property: "type", Operator: "eq", Value: json.RawMessage(`"issue"`)}},
+		{ID: "hidden-sprint", Name: "Hidden Sprint", Filter: &RecordQueryFilter{Property: "sprint", Operator: "any_of", Value: json.RawMessage(`["` + hiddenSprint + `"]`)}},
+		{ID: "active-sprint", Name: "Active Sprint", Filter: &RecordQueryFilter{Property: "sprint", Operator: "any_of", Value: json.RawMessage(`["active","` + visibleSprint + `"]`)}},
+		{ID: "state-open", Name: "Open State", Filter: &RecordQueryFilter{Property: "state", Operator: "any_of", Value: json.RawMessage(`["open"]`)}},
+	}, map[string]bool{"priority": true}, map[string]bool{"issue": true}, map[string]bool{visibleSprint: true})
+	if len(projectedQFs) != 3 || projectedQFs[0].ID != "visible-type" || projectedQFs[1].ID != "active-sprint" || projectedQFs[2].ID != "state-open" {
+		t.Fatalf("unexpected non-admin quick filter projection: %+v", projectedQFs)
+	}
+
+	// Combining depth-4 Any filters with quick filters reaches depth 5 and compiles cleanly,
+	// and >64 combined nodes across multiple quick filters compile without error.
+	depth4Any := &RecordQueryFilter{Any: []RecordQueryFilter{{All: []RecordQueryFilter{{Any: []RecordQueryFilter{
+		{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"high"`)},
+	}}}}}}
+	combinedDepth5 := CombineRecordQueryFilters(depth4Any, depth4Any)
+	filterFields := map[string]RecordFilterField{
+		"priority": {Kind: "select", Options: []string{"high", "low", "urgent"}, OptionParents: map[string]string{"urgent": "high"}},
+	}
+	AllowRecordFilterProperties(filterFields, "")
+	compiled, err := CompileRecordFilter(*combinedDepth5, filterFields, RecordFilterNative)
+	if err != nil {
+		t.Fatalf("compile depth-5 combined filter: %v", err)
+	}
+	maxDepth := 0
+	for _, node := range compiled {
+		if node.Depth > maxDepth {
+			maxDepth = node.Depth
+		}
+		if node.Op == "leaf" && string(node.Value) != `["high","urgent"]` {
+			t.Fatalf("option parent did not expand in compiled quick filter: %s", node.Value)
+		}
+	}
+	if maxDepth != 5 {
+		t.Fatalf("combined depth-4 Any filter maxDepth = %d, want 5", maxDepth)
+	}
 }

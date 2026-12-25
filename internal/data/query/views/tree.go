@@ -252,8 +252,7 @@ func normalizeTreeQuery(input *viewsquery.TreeQuery, depth int) error {
 		(!platformid.IsValidUUIDv7(input.ParentID) || input.ParentLevel < 1 || input.ParentLevel >= depth) {
 		return errs.Invalid("invalid_tree_parent", "请选择当前树中可展开的父项及其层级")
 	}
-	input.QuickFilterIDs, err = configengine.NormalizeQuickFilterIDs(input.QuickFilterIDs)
-	return err
+	return nil
 }
 
 func queryRecordTree(ctx context.Context, access readAccess, tree hierarchyTree, view viewsquery.SavedView,

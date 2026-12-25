@@ -76,6 +76,7 @@ type (
 var (
 	ValidRecordCommentID            = workitemmodel.ValidRecordCommentID
 	ValidWorkItemID                 = workitemmodel.ValidWorkItemID
+	ParseCompoundGroupCells         = workitemmodel.ParseCompoundGroupCells
 	ValidateRecordCommentMentionIDs = workitemmodel.ValidateRecordCommentMentionIDs
 )
 

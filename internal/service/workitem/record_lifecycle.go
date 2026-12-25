@@ -1,10 +1,8 @@
 package workitem
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -270,12 +268,12 @@ func (h *Handler) validateUpdateRecordFieldGroupJSON(raw []byte) error {
 			}
 			hasIndex = true
 		case "expected":
-			if err := validateCompoundGroupObjectJSON(value); err != nil {
+			if _, err := workitembiz.ParseCompoundGroupCells(value, true); err != nil {
 				return err
 			}
 			hasExpected = true
 		case "group":
-			if err := validateCompoundGroupObjectJSON(value); err != nil {
+			if _, err := workitembiz.ParseCompoundGroupCells(value, false); err != nil {
 				return err
 			}
 			hasGroup = true
@@ -303,38 +301,6 @@ func (h *Handler) validateUpdateRecordFieldGroupJSON(raw []byte) error {
 		if !hasIndex || !hasExpected || hasGroup {
 			return errors.New("remove requires index and expected and forbids group")
 		}
-	}
-	return nil
-}
-
-func validateCompoundGroupObjectJSON(raw json.RawMessage) error {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	token, err := decoder.Token()
-	if err != nil || token != json.Delim('{') {
-		return errors.New("expected a JSON object")
-	}
-	seen := make(map[string]struct{})
-	for decoder.More() {
-		key, err := decoder.Token()
-		name, ok := key.(string)
-		if err != nil || !ok {
-			return errors.New("expected an object field")
-		}
-		if _, dup := seen[name]; dup {
-			return errors.New("duplicate object field")
-		}
-		seen[name] = struct{}{}
-		var cell json.RawMessage
-		if err := decoder.Decode(&cell); err != nil {
-			return err
-		}
-	}
-	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
-		return errors.New("expected a JSON object")
-	}
-	var extra any
-	if !errors.Is(decoder.Decode(&extra), io.EOF) {
-		return errors.New("unexpected trailing JSON")
 	}
 	return nil
 }
