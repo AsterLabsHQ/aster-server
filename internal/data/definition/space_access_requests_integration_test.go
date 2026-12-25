@@ -54,6 +54,12 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	})
 	requireStatus(t, err, http.StatusBadRequest)
 
+	closed, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), "不接受申请")
+	must(t, err)
+	_, err = repo.Definition.ReplaceSpaceAccessPolicy(ctx, definitionActorForTest(owner), closed.ID, definitionfixture.ReplaceSpaceAccessPolicyInput{
+		ExpectedRevision: policy.Revision, ApproverMemberIDs: []string{},
+	})
+	must(t, err)
 	for _, item := range []struct {
 		actor           testworld.Actor
 		space           string
@@ -68,7 +74,7 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	for _, item := range []struct {
 		actor testworld.Actor
 		space string
-	}{{another, schema.DemoProjectID}, {foreign, space.ID}, {applicant, "missing"}} {
+	}{{applicant, closed.ID}, {foreign, space.ID}, {applicant, "missing"}} {
 		_, err := repo.Definition.SpaceAccessAvailability(ctx, definitionActorForTest(item.actor), item.space)
 		requireStatus(t, err, http.StatusNotFound)
 	}
