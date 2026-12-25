@@ -45,6 +45,7 @@ var nonBacklogQueues = map[string]conf.Role{
 	"agent_run":              "agent",
 	"media_process":          "asset",
 	"media_cleanup":          "asset",
+	"notification_mail":      "notification",
 	"work_item_due_reminder": "notification",
 }
 

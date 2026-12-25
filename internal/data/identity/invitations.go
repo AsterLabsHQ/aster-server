@@ -20,6 +20,7 @@ import (
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/pkg/smtpmail"
 )
 
 const (
@@ -97,15 +98,7 @@ func validAccountOrigin(origin string) bool {
 }
 
 func maskInvitationEmail(target string) string {
-	local, domain, ok := strings.Cut(target, "@")
-	if !ok || domain == "" {
-		return "***"
-	}
-	runes := []rune(local)
-	if len(runes) <= 1 {
-		return "***@" + domain
-	}
-	return string(runes[0]) + "***@" + domain
+	return smtpmail.MaskAddress(target)
 }
 
 func tenantInvitationCursorScope(tenantID string) string {

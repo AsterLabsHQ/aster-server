@@ -59,7 +59,7 @@ func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.
 func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue, error) {
 	panic(wire.Build(
 		data.ProviderSet, identityproviders.DeliverySet, projectproviders.DeliverySet,
-		NewIdentityMailService, NewIdentityMailSender, NewDeliveryQueues,
+		NewIdentityMailService, NewIdentityMailSender, NewNotificationMailSender, NewDeliveryQueues,
 	))
 }
 

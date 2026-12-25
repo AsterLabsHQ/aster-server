@@ -21,13 +21,20 @@ func (h *Handler) memberNotificationPreferences(ctx kratoshttp.Context, subject 
 
 func (h *Handler) updateMemberNotificationPreferences(ctx kratoshttp.Context, subject authz.Subject, requestID string) error {
 	input, ok := readJSON[notificationbiz.UpdateMemberNotificationPreferencesInput](h, ctx, func(raw []byte) error {
-		var required struct {
-			ExpectedRevision *int64 `json:"expectedRevision"`
+		var fields struct {
+			ExpectedRevision *int64          `json:"expectedRevision"`
+			Email            json.RawMessage `json:"email"`
 		}
-		if json.Unmarshal(raw, &required) != nil || required.ExpectedRevision == nil {
+		if json.Unmarshal(raw, &fields) != nil || fields.ExpectedRevision == nil {
 			return errors.New("missing expected revision")
 		}
-		return h.hooks.ValidateObjectProperties(raw, "expectedRevision", "mutedKinds", "mutedProjectIds")
+		if err := h.hooks.ValidateObjectProperties(raw, "expectedRevision", "mutedKinds", "mutedProjectIds", "email"); err != nil {
+			return err
+		}
+		if len(fields.Email) > 0 {
+			return h.hooks.ValidateObjectProperties(fields.Email, "mode", "kinds", "timeZone", "dailyHour")
+		}
+		return nil
 	})
 	if !ok {
 		return nil

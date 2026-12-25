@@ -36,6 +36,13 @@ const memberNotificationSources = `SELECT notification.id,
 		AND notification.kind NOT IN ('metric_digest','record_import_completed','` + notificationmodel.NodeConsentRevokedKind + `','` + notificationmodel.WorkItemDueKind + `') AND `
 
 func (s *Service) renderMemberNotifications(ctx context.Context, tx *sql.Tx, actor authz.Subject, items []notificationbiz.MemberNotification) error {
+	if err := s.renderMemberNotificationsWithoutActions(ctx, tx, actor, items); err != nil {
+		return err
+	}
+	return s.attachMemberNotificationActions(ctx, tx, actor, items)
+}
+
+func (s *Service) renderMemberNotificationsWithoutActions(ctx context.Context, tx *sql.Tx, actor authz.Subject, items []notificationbiz.MemberNotification) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -48,10 +55,7 @@ func (s *Service) renderMemberNotifications(ctx context.Context, tx *sql.Tx, act
 	if err := s.renderPersonalNotifications(ctx, tx, actor, items); err != nil {
 		return err
 	}
-	if err := attachMemberNotificationSources(ctx, tx, actor, items); err != nil {
-		return err
-	}
-	return s.attachMemberNotificationActions(ctx, tx, actor, items)
+	return attachMemberNotificationSources(ctx, tx, actor, items)
 }
 
 func attachMemberNotificationSources(ctx context.Context, tx *sql.Tx, actor authz.Subject, items []notificationbiz.MemberNotification) error {

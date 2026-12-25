@@ -16,4 +16,8 @@ type NotificationDue = notificationmodel.NotificationDue
 
 type MemberNotificationPreferences = notificationmodel.MemberNotificationPreferences
 
+type EmailNotificationPreferences = notificationmodel.EmailNotificationPreferences
+
+type EmailNotificationPreferencesInput = notificationmodel.EmailNotificationPreferencesInput
+
 type UpdateMemberNotificationPreferencesInput = notificationmodel.UpdateMemberNotificationPreferencesInput

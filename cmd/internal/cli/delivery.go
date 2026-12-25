@@ -11,6 +11,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
 	"github.com/AsterLabsHQ/aster-server/pkg/jobrunner"
+	"github.com/AsterLabsHQ/aster-server/pkg/smtpmail"
 )
 
 // NewIdentityMailService supplies the sealed-message store for deliver-events.
@@ -30,6 +31,19 @@ func NewIdentityMailSender(cfg conf.Config) (identity.MailSender, error) {
 	return identity.NewSMTPMailer(cfg.Mail)
 }
 
+// NewNotificationMailSender returns nil when SMTP is unconfigured so the notification mail job is not started.
+func NewNotificationMailSender(cfg conf.Config) (notification.MailSender, error) {
+	if !cfg.Mail.Configured() {
+		return nil, nil
+	}
+	return smtpmail.NewClient(smtpmail.Config{
+		SMTPAddr:     cfg.Mail.SMTPAddr,
+		SMTPUser:     cfg.Mail.SMTPUser,
+		SMTPPassword: cfg.Mail.SMTPPassword.Value(),
+		From:         cfg.Mail.From,
+	})
+}
+
 // NewDeliveryQueues constructs the senders without starting any polling.
 func NewDeliveryQueues(
 	platform *openplatform.Service,
@@ -39,13 +53,14 @@ func NewDeliveryQueues(
 	sender notification.NotificationChannelSender,
 	identities *identity.Service,
 	mail identity.MailSender,
+	notificationMail notification.MailSender,
 ) ([]jobrunner.Queue, error) {
 	if len(key) == 0 {
 		return nil, &conf.ValidationError{Role: conf.RoleDeliverEvents, Issues: []conf.Issue{{
 			EnvVar: "ONES_WEBHOOK_SIGNING_KEY", Message: "ONES_WEBHOOK_SIGNING_KEY is required to deliver events",
 		}}}
 	}
-	return []jobrunner.Queue{
+	queues := []jobrunner.Queue{
 		{Name: string(jobs.WebhookDeliveryQueue), Parallelism: 4, Run: func(ctx context.Context) (bool, error) {
 			return platform.DeliverNextWebhook(ctx, webhooks, key)
 		}},
@@ -55,5 +70,11 @@ func NewDeliveryQueues(
 		{Name: "identity_mail", Parallelism: 4, Run: func(ctx context.Context) (bool, error) {
 			return identities.DeliverNextIdentityMail(ctx, mail)
 		}},
-	}, nil
+	}
+	if notificationMail != nil {
+		queues = append(queues, jobrunner.Queue{Name: "notification_mail", Parallelism: 4, Run: func(ctx context.Context) (bool, error) {
+			return channels.DeliverNextNotificationMail(ctx, notificationMail)
+		}})
+	}
+	return queues, nil
 }

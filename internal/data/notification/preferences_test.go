@@ -144,12 +144,103 @@ func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 		ExpectedRevision: 1, MutedKinds: []string{}, MutedProjectIDs: []string{},
 	})
 	mustNotification(t, err)
-	if replaced.Revision != 2 || len(replaced.MutedKinds) != 0 || len(replaced.MutedProjectIDs) != 0 {
+	if replaced.Revision != 2 || len(replaced.MutedKinds) != 0 || len(replaced.MutedProjectIDs) != 0 ||
+		replaced.Email.Mode != notificationmodel.EmailModeOff || replaced.Email.Address != "" {
 		t.Fatalf("unexpected replaced preferences: %+v", replaced)
 	}
 	readBack, err := service.MemberNotificationPreferences(ctx, member)
 	mustNotification(t, err)
-	if readBack.Revision != 2 || len(readBack.MutedKinds) != 0 || len(readBack.MutedProjectIDs) != 0 {
+	if readBack.Revision != 2 || len(readBack.MutedKinds) != 0 || len(readBack.MutedProjectIDs) != 0 ||
+		readBack.Email.Mode != notificationmodel.EmailModeOff || readBack.Email.TimeZone != "Asia/Shanghai" ||
+		readBack.Email.DailyHour != 9 || readBack.Email.Address != "" {
 		t.Fatalf("read back mismatch: %+v", readBack)
+	}
+
+	// Attaching a verified email contact exposes its masked form on read and update.
+	execNotification(t, db, `INSERT INTO account_contacts (user_id, kind, normalized_value, verified_at)
+		SELECT user_id, 'email', 'alice@example.test', statement_timestamp()
+		FROM tenant_members WHERE (tenant_id, id) = ($1, $2)`, tenant, member.MemberID())
+	withAddress, err := service.MemberNotificationPreferences(ctx, member)
+	mustNotification(t, err)
+	if withAddress.Email.Address != "a***@example.test" {
+		t.Fatalf("masked address = %q, want a***@example.test", withAddress.Email.Address)
+	}
+
+	// Updating with email persists mode, kinds, timeZone, and dailyHour.
+	ny := "America/New_York"
+	hour := 7
+	savedEmail, err := service.UpdateMemberNotificationPreferences(ctx, member, notificationbiz.UpdateMemberNotificationPreferencesInput{
+		ExpectedRevision: 2,
+		MutedKinds:       []string{},
+		MutedProjectIDs:  []string{},
+		Email: &notificationbiz.EmailNotificationPreferencesInput{
+			Mode:      notificationmodel.EmailModeDaily,
+			Kinds:     []string{"work_item_assigned", "comment_mention", "work_item_assigned"},
+			TimeZone:  &ny,
+			DailyHour: &hour,
+		},
+	})
+	mustNotification(t, err)
+	if savedEmail.Revision != 3 || savedEmail.Email.Mode != notificationmodel.EmailModeDaily ||
+		!slices.Equal(savedEmail.Email.Kinds, []string{"comment_mention", "work_item_assigned"}) ||
+		savedEmail.Email.TimeZone != ny || savedEmail.Email.DailyHour != hour ||
+		savedEmail.Email.Address != "a***@example.test" {
+		t.Fatalf("unexpected saved email preferences: %+v", savedEmail)
+	}
+
+	// Updating without email preserves the stored email configuration.
+	keptEmail, err := service.UpdateMemberNotificationPreferences(ctx, member, notificationbiz.UpdateMemberNotificationPreferencesInput{
+		ExpectedRevision: 3,
+		MutedKinds:       []string{"work_item_due"},
+		MutedProjectIDs:  []string{},
+	})
+	mustNotification(t, err)
+	if keptEmail.Revision != 4 || !slices.Equal(keptEmail.MutedKinds, []string{"work_item_due"}) ||
+		keptEmail.Email.Mode != notificationmodel.EmailModeDaily ||
+		!slices.Equal(keptEmail.Email.Kinds, []string{"comment_mention", "work_item_assigned"}) ||
+		keptEmail.Email.TimeZone != ny || keptEmail.Email.DailyHour != hour {
+		t.Fatalf("update without email overwrote stored email config: %+v", keptEmail)
+	}
+}
+
+func TestEmailNotificationPreferencesValidation(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	intPtr := func(v int) *int { return &v }
+	checkInvalid := func(name string, email *notificationbiz.EmailNotificationPreferencesInput) {
+		t.Helper()
+		_, _, err := validateNotificationPreferences(notificationbiz.UpdateMemberNotificationPreferencesInput{
+			ExpectedRevision: 0,
+			MutedKinds:       []string{},
+			MutedProjectIDs:  []string{},
+			Email:            email,
+		})
+		if !errs.HasCode(err, "invalid_notification_preferences") {
+			t.Errorf("%s: got %v, want invalid_notification_preferences", name, err)
+		}
+	}
+	checkInvalid("bad mode", &notificationbiz.EmailNotificationPreferencesInput{Mode: "weekly"})
+	checkInvalid("empty mode", &notificationbiz.EmailNotificationPreferencesInput{Mode: ""})
+	checkInvalid("bad kind", &notificationbiz.EmailNotificationPreferencesInput{Mode: "instant", Kinds: []string{"unknown_kind"}})
+	checkInvalid("empty tz", &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", TimeZone: strPtr("")})
+	checkInvalid("local tz", &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", TimeZone: strPtr("Local")})
+	checkInvalid("posix tz", &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", TimeZone: strPtr("posix/UTC")})
+	checkInvalid("unknown tz", &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", TimeZone: strPtr("Mars/Olympus")})
+	checkInvalid("negative hour", &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", DailyHour: intPtr(-1)})
+	checkInvalid("hour 24", &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", DailyHour: intPtr(24)})
+
+	_, validated, err := validateNotificationPreferences(notificationbiz.UpdateMemberNotificationPreferencesInput{
+		ExpectedRevision: 0,
+		MutedKinds:       []string{},
+		MutedProjectIDs:  []string{},
+		Email: &notificationbiz.EmailNotificationPreferencesInput{
+			Mode:      "daily",
+			Kinds:     []string{"work_item_due", "comment_mention", "work_item_due"},
+			TimeZone:  strPtr(" Asia/Shanghai "),
+			DailyHour: intPtr(0),
+		},
+	})
+	if err != nil || validated == nil || !slices.Equal(validated.kinds, []string{"comment_mention", "work_item_due"}) ||
+		validated.timeZone == nil || *validated.timeZone != "Asia/Shanghai" || validated.dailyHour == nil || *validated.dailyHour != 0 {
+		t.Fatalf("valid email preferences rejected: %+v, %v", validated, err)
 	}
 }

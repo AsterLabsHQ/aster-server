@@ -67,6 +67,25 @@ func TestWireCommandGraphs(t *testing.T) {
 	if n := resources.DB.Stats().OpenConnections; n != 0 {
 		t.Fatalf("constructors opened %d database connections", n)
 	}
+
+	// Without SMTP settings, notification_mail is not started.
+	mailSender, err := NewNotificationMailSender(cfg)
+	if err != nil || mailSender != nil {
+		t.Fatalf("unconfigured notification mail sender = (%v, %v), want (nil, nil)", mailSender, err)
+	}
+	cfg.Mail = conf.MailConfig{SMTPAddr: "127.0.0.1:2525", From: "no-reply@example.test"}
+	mailSender, err = NewNotificationMailSender(cfg)
+	if err != nil || mailSender == nil {
+		t.Fatalf("configured notification mail sender = (%v, %v)", mailSender, err)
+	}
+	withSMTP, err := NewDeliveryQueues(nil, nil, cfg.Webhook.SigningKey.Bytes(), nil, nil, nil, nil, mailSender)
+	if err != nil || len(withSMTP) != 4 || withSMTP[3].Name != "notification_mail" {
+		t.Fatalf("queues with SMTP = %+v, %v", withSMTP, err)
+	}
+	withoutSMTP, err := NewDeliveryQueues(nil, nil, cfg.Webhook.SigningKey.Bytes(), nil, nil, nil, nil, nil)
+	if err != nil || len(withoutSMTP) != 3 {
+		t.Fatalf("queues without SMTP = %+v, %v", withoutSMTP, err)
+	}
 }
 
 func TestWireCancelledBrokerStartupReturnsNoClients(t *testing.T) {

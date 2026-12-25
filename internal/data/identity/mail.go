@@ -3,27 +3,20 @@ package identity
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
-	"mime"
 	"net"
-	"net/mail"
-	"net/netip"
-	"net/smtp"
 	"net/url"
-	"strings"
 	"time"
 
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/pkg/smtpmail"
 )
 
-const defaultSMTPTimeout = 15 * time.Second
-
 var (
-	errInvalidMailHeader = errors.New("invalid mail header value")
-	errSMTPTLSRequired   = errors.New("smtp server requires TLS")
-	errSMTPDelivery      = errors.New("smtp delivery failed")
+	errInvalidMailHeader = smtpmail.ErrInvalidHeader
+	errSMTPTLSRequired   = smtpmail.ErrTLSRequired
+	errSMTPDelivery      = smtpmail.ErrDelivery
 )
 
 // MailSender delivers account verification, invitation, and emergency access messages.
@@ -35,10 +28,7 @@ type MailSender interface {
 
 // SMTPMailer sends verification messages over SMTP with mandatory TLS outside loopback.
 type SMTPMailer struct {
-	addr           string
-	user           string
-	password       string
-	from           string
+	client         *smtpmail.Client
 	implicitTLS    bool
 	timeout        time.Duration
 	tlsConfig      *tls.Config
@@ -47,34 +37,26 @@ type SMTPMailer struct {
 
 // NewSMTPMailer constructs an SMTP sender from validated process mail settings.
 func NewSMTPMailer(cfg conf.MailConfig) (*SMTPMailer, error) {
-	host, port, err := net.SplitHostPort(cfg.SMTPAddr)
-	if err != nil || host == "" || port == "" || hasHeaderControl(cfg.SMTPAddr) {
-		return nil, errors.New("invalid SMTP address")
-	}
-	if hasHeaderControl(cfg.From) {
-		return nil, errInvalidMailHeader
-	}
-	parsed, err := mail.ParseAddress(cfg.From)
-	if err != nil || parsed.Address == "" || hasHeaderControl(parsed.Address) || hasHeaderControl(parsed.Name) {
-		return nil, errInvalidMailHeader
-	}
-	if hasHeaderControl(cfg.SMTPUser) || hasHeaderControl(cfg.SMTPPassword.Value()) {
-		return nil, errInvalidMailHeader
+	client, err := smtpmail.NewClient(smtpmail.Config{
+		SMTPAddr:     cfg.SMTPAddr,
+		SMTPUser:     cfg.SMTPUser,
+		SMTPPassword: cfg.SMTPPassword.Value(),
+		From:         cfg.From,
+	})
+	if err != nil {
+		return nil, err
 	}
 	return &SMTPMailer{
-		addr:        cfg.SMTPAddr,
-		user:        cfg.SMTPUser,
-		password:    cfg.SMTPPassword.Value(),
-		from:        cfg.From,
-		implicitTLS: port == "465",
-		timeout:     defaultSMTPTimeout,
+		client:      client,
+		implicitTLS: client.ImplicitTLS,
+		timeout:     client.Timeout,
 	}, nil
 }
 
 // SendVerificationMail formats and sends a plain-text Chinese verification mail.
 // Returned errors are sanitized so callers never log codes, targets or payloads.
 func (m *SMTPMailer) SendVerificationMail(ctx context.Context, target, purpose, code string) error {
-	envelopeFrom, envelopeTo, rawMsg, err := formatVerificationMail(m.from, target, purpose, code)
+	envelopeFrom, envelopeTo, rawMsg, err := formatVerificationMail(m.client.From(), target, purpose, code)
 	if err != nil {
 		return err
 	}
@@ -84,7 +66,7 @@ func (m *SMTPMailer) SendVerificationMail(ctx context.Context, target, purpose, 
 // SendInvitationMail formats and sends a plain-text Chinese organization invitation mail.
 // Returned errors are sanitized so callers never log tokens, targets or payloads.
 func (m *SMTPMailer) SendInvitationMail(ctx context.Context, target, organizationName, inviterName, link string) error {
-	envelopeFrom, envelopeTo, rawMsg, err := formatInvitationMail(m.from, target, organizationName, inviterName, link)
+	envelopeFrom, envelopeTo, rawMsg, err := formatInvitationMail(m.client.From(), target, organizationName, inviterName, link)
 	if err != nil {
 		return err
 	}
@@ -93,7 +75,7 @@ func (m *SMTPMailer) SendInvitationMail(ctx context.Context, target, organizatio
 
 // SendEmergencyAccessMail formats and sends a plain-text Chinese emergency access alert mail.
 func (m *SMTPMailer) SendEmergencyAccessMail(ctx context.Context, target, organizationName, actorName string, occurredAt time.Time) error {
-	envelopeFrom, envelopeTo, rawMsg, err := formatEmergencyAccessMail(m.from, target, organizationName, actorName, occurredAt)
+	envelopeFrom, envelopeTo, rawMsg, err := formatEmergencyAccessMail(m.client.From(), target, organizationName, actorName, occurredAt)
 	if err != nil {
 		return err
 	}
@@ -101,124 +83,16 @@ func (m *SMTPMailer) SendEmergencyAccessMail(ctx context.Context, target, organi
 }
 
 func (m *SMTPMailer) sendRawMail(ctx context.Context, envelopeFrom, envelopeTo string, rawMsg []byte) error {
-	timeout := m.timeout
-	if timeout <= 0 {
-		timeout = defaultSMTPTimeout
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	deadline, _ := ctx.Deadline()
-
-	host, _, err := net.SplitHostPort(m.addr)
-	if err != nil {
-		return errSMTPDelivery
-	}
-	tlsCfg := m.clientTLSConfig(host)
-	dialer := &net.Dialer{Timeout: timeout}
-	var conn net.Conn
-	if m.implicitTLS {
-		conn, err = (&tls.Dialer{NetDialer: dialer, Config: tlsCfg}).DialContext(ctx, "tcp", m.addr)
-	} else {
-		conn, err = dialer.DialContext(ctx, "tcp", m.addr)
-	}
-	if err != nil {
-		return sanitizeSMTPError(ctx, err)
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(deadline)
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stop()
-
-	client, err := smtp.NewClient(conn, host)
-	if err != nil {
-		return sanitizeSMTPError(ctx, err)
-	}
-	defer client.Close()
-
-	if !m.implicitTLS {
-		if ok, _ := client.Extension("STARTTLS"); ok {
-			if err := client.StartTLS(tlsCfg); err != nil {
-				return sanitizeSMTPError(ctx, err)
-			}
-		} else if !m.plaintextAllowed(conn) {
-			return errSMTPTLSRequired
-		}
-	}
-	if m.user != "" {
-		if err := client.Auth(smtp.PlainAuth("", m.user, m.password, host)); err != nil {
-			return sanitizeSMTPError(ctx, err)
-		}
-	}
-	if err := client.Mail(envelopeFrom); err != nil {
-		return sanitizeSMTPError(ctx, err)
-	}
-	if err := client.Rcpt(envelopeTo); err != nil {
-		return sanitizeSMTPError(ctx, err)
-	}
-	writer, err := client.Data()
-	if err != nil {
-		return sanitizeSMTPError(ctx, err)
-	}
-	if _, err := writer.Write(rawMsg); err != nil {
-		_ = writer.Close()
-		return sanitizeSMTPError(ctx, err)
-	}
-	if err := writer.Close(); err != nil {
-		return sanitizeSMTPError(ctx, err)
-	}
-	_ = client.Quit()
-	return nil
-}
-
-func (m *SMTPMailer) clientTLSConfig(host string) *tls.Config {
-	if m.tlsConfig == nil {
-		return &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
-	}
-	cfg := m.tlsConfig.Clone()
-	if cfg.ServerName == "" {
-		cfg.ServerName = host
-	}
-	if cfg.MinVersion == 0 {
-		cfg.MinVersion = tls.VersionTLS12
-	}
-	return cfg
-}
-
-func (m *SMTPMailer) plaintextAllowed(conn net.Conn) bool {
-	if m.allowPlaintext != nil {
-		return m.allowPlaintext(conn)
-	}
-	return isLoopbackConn(conn)
-}
-
-func isLoopbackConn(conn net.Conn) bool {
-	tcp, ok := conn.RemoteAddr().(*net.TCPAddr)
-	if !ok {
-		return false
-	}
-	addr, ok := netip.AddrFromSlice(tcp.IP)
-	return ok && addr.Unmap().IsLoopback()
-}
-
-func sanitizeSMTPError(ctx context.Context, err error) error {
-	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
-		return context.Canceled
-	}
-	var netErr net.Error
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) ||
-		(errors.As(err, &netErr) && netErr.Timeout()) {
-		return context.DeadlineExceeded
-	}
-	return errSMTPDelivery
+	client := *m.client
+	client.ImplicitTLS = m.implicitTLS
+	client.Timeout = m.timeout
+	client.TLSConfig = m.tlsConfig
+	client.AllowPlaintext = m.allowPlaintext
+	return client.SendRaw(ctx, envelopeFrom, envelopeTo, rawMsg)
 }
 
 func hasHeaderControl(value string) bool {
-	for _, r := range value {
-		if r < 0x20 || r == 0x7f {
-			return true
-		}
-	}
-	return false
+	return smtpmail.HasHeaderControl(value)
 }
 
 func validVerificationCodeFormat(code string) bool {
@@ -256,75 +130,12 @@ func verificationMailContent(purpose, code string) (string, string, error) {
 	return subject, body, nil
 }
 
-func validEncodedHeader(value string) bool {
-	for i := 0; i < len(value); i++ {
-		b := value[i]
-		if b == '\r' {
-			// RFC 2047 folding emits CRLF followed by one space.
-			if i+2 >= len(value) || value[i+1] != '\n' || value[i+2] != ' ' {
-				return false
-			}
-			i += 2
-			continue
-		}
-		if b < 0x20 || b == 0x7f {
-			return false
-		}
-	}
-	return true
-}
-
 func sanitizeMailName(raw string) string {
-	var b strings.Builder
-	b.Grow(len(raw))
-	space := false
-	for _, r := range raw {
-		if r < 0x20 || r == 0x7f || r == ' ' || r == '\t' {
-			if b.Len() > 0 && !space {
-				b.WriteByte(' ')
-				space = true
-			}
-			continue
-		}
-		b.WriteRune(r)
-		space = false
-	}
-	return strings.TrimSpace(b.String())
+	return smtpmail.SanitizeHeaderText(raw)
 }
 
 func formatPlainTextMail(from, to, subject, body string) (string, string, []byte, error) {
-	if hasHeaderControl(from) || hasHeaderControl(to) || hasHeaderControl(subject) {
-		return "", "", nil, errInvalidMailHeader
-	}
-	fromAddr, err := mail.ParseAddress(from)
-	if err != nil || fromAddr.Address == "" || hasHeaderControl(fromAddr.Address) || hasHeaderControl(fromAddr.Name) {
-		return "", "", nil, errInvalidMailHeader
-	}
-	normalizedTo, ok := identitybiz.NormalizeContact("email", to)
-	if !ok || normalizedTo != to {
-		return "", "", nil, errInvalidMailHeader
-	}
-	toAddr, err := mail.ParseAddress(to)
-	if err != nil || toAddr.Address != to || hasHeaderControl(toAddr.Address) {
-		return "", "", nil, errInvalidMailHeader
-	}
-	fromHeader := fromAddr.String()
-	encodedSubject := mime.BEncoding.Encode("utf-8", subject)
-	if hasHeaderControl(fromHeader) || !validEncodedHeader(encodedSubject) {
-		return "", "", nil, errInvalidMailHeader
-	}
-	var msg strings.Builder
-	msg.WriteString("From: ")
-	msg.WriteString(fromHeader)
-	msg.WriteString("\r\nTo: ")
-	msg.WriteString(toAddr.Address)
-	msg.WriteString("\r\nSubject: ")
-	msg.WriteString(encodedSubject)
-	msg.WriteString("\r\nDate: ")
-	msg.WriteString(time.Now().UTC().Format(time.RFC1123Z))
-	msg.WriteString("\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n")
-	msg.WriteString(body)
-	return fromAddr.Address, toAddr.Address, []byte(msg.String()), nil
+	return smtpmail.FormatPlainText(from, to, subject, body)
 }
 
 func formatVerificationMail(from, to, purpose, code string) (string, string, []byte, error) {
