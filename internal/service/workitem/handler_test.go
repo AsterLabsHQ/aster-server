@@ -53,36 +53,36 @@ type stubService struct {
 	moveSprintResult  workitembiz.MoveSprintItemsResult
 	err               error
 
-	lastProjectID       string
-	lastRecordID        string
-	lastTypeID          string
-	lastSprintQuery     workitembiz.ProjectSprintQuery
-	lastMoveSprintInput workitembiz.MoveSprintItemsInput
-	lastMyWorkQuery     workitembiz.MyWorkQuery
-	lastPageQuery       workitembiz.RecordPageQuery
-	lastCommentID       string
-	lastMemberID        string
-	lastFollowing       bool
-	lastIdempotency     string
-	lastDeleteRev       int64
-	lastDownloadID      string
-	lastReplaceInput    workitembiz.ReplaceProjectRoleDefaultBindingsInput
-	lastLinkQuery       workitembiz.RecordLinkQueryInput
-	lastLink            workitembiz.Link
-	lastTerminateInput  workitembiz.TerminateRecordInput
-	lastResumeInput     workitembiz.ResumeRecordInput
-	lastFreezeInput     workitembiz.FreezeRecordInput
-	lastUnfreezeInput   workitembiz.UnfreezeRecordInput
-	lastReplaceRel      string
-	lastReplaceLink     workitembiz.ReplaceLinkInput
-	lastCandQuery       workitembiz.RecordLinkCandidateQuery
-	lastViewID          string
-	lastSourceID        string
-	lastAttachGuard     workitembiz.RecordLinkViewAttachGuard
-	lastAttachIDs       []string
-	lastPreviewHash     string
-	lastViewLinkInput   workitembiz.CreateRecordLinkFromViewInput
-	lastRelatedQuery    workitembiz.RecordRelatedViewQuery
+	lastProjectID         string
+	lastRecordID          string
+	lastTypeID            string
+	lastSprintQuery       workitembiz.ProjectSprintQuery
+	lastMoveSprintInput   workitembiz.MoveSprintItemsInput
+	lastMyWorkQuery       workitembiz.MyWorkQuery
+	lastPageQuery         workitembiz.RecordPageQuery
+	lastCommentID         string
+	lastMemberID          string
+	lastFollowing         bool
+	lastIdempotency       string
+	lastDeleteRev         int64
+	lastDownloadID        string
+	lastReplaceInput      workitembiz.ReplaceProjectRoleDefaultBindingsInput
+	lastLinkQuery         workitembiz.RecordLinkQueryInput
+	lastLink              workitembiz.Link
+	lastTerminateInput    workitembiz.TerminateRecordInput
+	lastResumeInput       workitembiz.ResumeRecordInput
+	lastFreezeInput       workitembiz.FreezeRecordInput
+	lastUnfreezeInput     workitembiz.UnfreezeRecordInput
+	lastReplaceRel        string
+	lastReplaceLink       workitembiz.ReplaceLinkInput
+	lastCandQuery         workitembiz.RecordLinkCandidateQuery
+	lastViewID            string
+	lastSourceID          string
+	lastAttachGuard       workitembiz.RecordLinkViewAttachGuard
+	lastAttachIDs         []string
+	lastPreviewHash       string
+	lastViewLinkInput     workitembiz.CreateRecordLinkFromViewInput
+	lastRelatedQuery      workitembiz.RecordRelatedViewQuery
 	lastCopyInput         workitembiz.CopyWorkItemInput
 	lastTypeChangeInput   workitembiz.RecordTypeChangeInput
 	lastFieldGroupInput   workitembiz.UpdateRecordFieldGroupInput
