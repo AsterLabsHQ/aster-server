@@ -32,13 +32,14 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	txManager := resources.Tx
 	v := data.NewHealthCheck(txManager)
 	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
+	invitationRoleAuthorizer := membership.NewInvitationRoleAuthorizer()
 	secrets, err := membership.NewSecrets(config)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
 	oidcClient := membership.NewOIDCClient(config)
-	service := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup, secrets, oidcClient)
+	service := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup, invitationRoleAuthorizer, secrets, oidcClient)
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
 	openplatformService := openplatform.NewService(txManager)

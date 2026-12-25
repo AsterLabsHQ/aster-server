@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 279 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 287 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -101,6 +101,13 @@
 | [internal/data/identity/authorization.go:111](../../internal/data/identity/authorization.go#L111) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
 | [internal/data/identity/authorization.go:113](../../internal/data/identity/authorization.go#L113) | `lockTenantDirectory` | `FOR SHARE` |
 | [internal/data/identity/connection_sign_in.go:215](../../internal/data/identity/connection_sign_in.go#L215) | `requireActiveConnection` | `FOR SHARE` |
+| [internal/data/identity/invitations.go:486](../../internal/data/identity/invitations.go#L486) | `ResendTenantInvitation` | `FOR UPDATE OF i` |
+| [internal/data/identity/invitations.go:562](../../internal/data/identity/invitations.go#L562) | `RevokeTenantInvitation` | `FOR UPDATE` |
+| [internal/data/identity/invitations.go:702](../../internal/data/identity/invitations.go#L702) | `AcceptAccountInvitation` | `FOR NO KEY UPDATE` |
+| [internal/data/identity/invitations.go:709](../../internal/data/identity/invitations.go#L709) | `AcceptAccountInvitation` | `FOR NO KEY UPDATE` |
+| [internal/data/identity/invitations.go:723](../../internal/data/identity/invitations.go#L723) | `AcceptAccountInvitation` | `FOR UPDATE` |
+| [internal/data/identity/invitations.go:829](../../internal/data/identity/invitations.go#L829) | `DeclineAccountInvitation` | `FOR NO KEY UPDATE` |
+| [internal/data/identity/invitations.go:843](../../internal/data/identity/invitations.go#L843) | `DeclineAccountInvitation` | `FOR UPDATE` |
 | [internal/data/identity/member_access_tokens.go:107](../../internal/data/identity/member_access_tokens.go#L107) | `lockMemberAccessTokenActorAccount` | `FOR NO KEY UPDATE OF account` |
 | [internal/data/identity/member_login.go:96](../../internal/data/identity/member_login.go#L96) | `IssueSignInTicket` | `FOR SHARE OF s` |
 | [internal/data/identity/member_login.go:102](../../internal/data/identity/member_login.go#L102) | `IssueSignInTicket` | `FOR UPDATE` |
@@ -111,6 +118,7 @@
 | [internal/data/identity/member_login.go:226](../../internal/data/identity/member_login.go#L226) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF a SKIP LOCKED` |
 | [internal/data/identity/member_login.go:234](../../internal/data/identity/member_login.go#L234) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/identity/member_login.go:243](../../internal/data/identity/member_login.go#L243) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/identity/member_login.go:251](../../internal/data/identity/member_login.go#L251) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/identity/member_sessions.go:319](../../internal/data/identity/member_sessions.go#L319) | `requireMemberSession` | `FOR SHARE OF session` |
 | [internal/data/identity/organization_directory.go:328](../../internal/data/identity/organization_directory.go#L328) | `lockOrganizationDirectorySpaces` | `FOR UPDATE OF space NOWAIT` |
 | [internal/data/identity/organization_directory.go:344](../../internal/data/identity/organization_directory.go#L344) | `lockOrganizationDepartmentGroups` | `FOR UPDATE OF permission_group NOWAIT` |
@@ -199,11 +207,11 @@
 | [internal/data/planning/record_plan_schedule_locks.go:83](../../internal/data/planning/record_plan_schedule_locks.go#L83) | `lockScheduleRecords` | `FOR NO KEY UPDATE OF r` |
 | [internal/data/planning/record_plan_schedule_snapshot.go:196](../../internal/data/planning/record_plan_schedule_snapshot.go#L196) | `lockCrossProjectWriteProjects` | `FOR UPDATE OF p` |
 | [internal/data/planning/record_plan_schedule_undo.go:224](../../internal/data/planning/record_plan_schedule_undo.go#L224) | `loadRecordPlanScheduleApplication` | `FOR UPDATE` |
-| [internal/data/planning/service.go:280](../../internal/data/planning/service.go#L280) | `lockTenantDirectoryTx` | `FOR NO KEY UPDATE` |
-| [internal/data/planning/service.go:282](../../internal/data/planning/service.go#L282) | `lockTenantDirectoryTx` | `FOR SHARE` |
+| [internal/data/planning/service.go:281](../../internal/data/planning/service.go#L281) | `lockTenantDirectoryTx` | `FOR NO KEY UPDATE` |
+| [internal/data/planning/service.go:283](../../internal/data/planning/service.go#L283) | `lockTenantDirectoryTx` | `FOR SHARE` |
 | [internal/data/planning/work_calendar.go:334](../../internal/data/planning/work_calendar.go#L334) | `authorizeMemberWorkTimeTx` | `FOR SHARE` |
 | [internal/data/planning/work_calendar.go:372](../../internal/data/planning/work_calendar.go#L372) | `loadMemberWorkTimeTx` | `FOR UPDATE` |
-| [internal/data/planning/work_time_entries.go:510](../../internal/data/planning/work_time_entries.go#L510) | `lockWorkTimeDailyLimitTx` | `pg_advisory_xact_lock($1::integer,` |
+| [internal/data/planning/work_time_entries.go:552](../../internal/data/planning/work_time_entries.go#L552) | `lockWorkTimeDailyLimitTx` | `pg_advisory_xact_lock($1::integer,` |
 | [internal/data/query/metrics/notification_digest.go:270](../../internal/data/query/metrics/notification_digest.go#L270) | `lockDigestInstallationProjects` | `FOR SHARE OF g` |
 | [internal/data/query/metrics/notification_digest.go:289](../../internal/data/query/metrics/notification_digest.go#L289) | `lockDigestPublisherProjects` | `FOR SHARE OF m` |
 | [internal/data/query/panorama/view_commands.go:276](../../internal/data/query/panorama/view_commands.go#L276) | `lockPanoramaProjectsForWrite` | `FOR UPDATE` |
@@ -286,7 +294,7 @@
 
 ## 命名的游标编解码入口
 
-当前 Go 源码共找到 38 个 `encode` / `decode` 命名入口。直接内联编码的游标及无编解码器的工作水位见锁序地图。
+当前 Go 源码共找到 39 个 `encode` / `decode` 命名入口。直接内联编码的游标及无编解码器的工作水位见锁序地图。
 
 | 源码 | 函数 |
 |---|---|
@@ -295,12 +303,13 @@
 | [internal/data/definition/permission_group_usage.go:111](../../internal/data/definition/permission_group_usage.go#L111) | `decodePermissionGroupUsageCursor` |
 | [internal/data/definition/space_access_request_query.go:104](../../internal/data/definition/space_access_request_query.go#L104) | `decodeSpaceAccessRequestPosition` |
 | [internal/data/definition/space_audit.go:105](../../internal/data/definition/space_audit.go#L105) | `decodeSpaceAuditPosition` |
+| [internal/data/identity/invitations.go:116](../../internal/data/identity/invitations.go#L116) | `decodeTenantInvitationCursor` |
 | [internal/data/notification/member_notifications.go:465](../../internal/data/notification/member_notifications.go#L465) | `decodeMemberNotificationPosition` |
 | [internal/data/openplatform/event_subscription_cursor.go:89](../../internal/data/openplatform/event_subscription_cursor.go#L89) | `encodeEventCursor` |
 | [internal/data/openplatform/event_subscription_cursor.go:138](../../internal/data/openplatform/event_subscription_cursor.go#L138) | `decodeEventCursor` |
 | [internal/data/planning/cross_project_plan_dependency_query.go:99](../../internal/data/planning/cross_project_plan_dependency_query.go#L99) | `encodeCrossProjectPlanDependencyPosition` |
-| [internal/data/planning/work_time_entries.go:641](../../internal/data/planning/work_time_entries.go#L641) | `encodeWorkTimeEntryCursor` |
-| [internal/data/planning/work_time_entries.go:649](../../internal/data/planning/work_time_entries.go#L649) | `decodeWorkTimeEntryCursor` |
+| [internal/data/planning/work_time_entries.go:683](../../internal/data/planning/work_time_entries.go#L683) | `encodeWorkTimeEntryCursor` |
+| [internal/data/planning/work_time_entries.go:691](../../internal/data/planning/work_time_entries.go#L691) | `decodeWorkTimeEntryCursor` |
 | [internal/data/query/metrics/drilldown_sql.go:38](../../internal/data/query/metrics/drilldown_sql.go#L38) | `encodeMetricCursor` |
 | [internal/data/query/metrics/drilldown_sql.go:43](../../internal/data/query/metrics/drilldown_sql.go#L43) | `decodeMetricOperationCursor` |
 | [internal/data/query/panorama/view_operations.go:826](../../internal/data/query/panorama/view_operations.go#L826) | `encodePanoramaOperationCursor` |

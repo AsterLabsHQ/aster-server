@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"2eb765d986c825ed37ce9a0440bd6b792388c9bdf22e859f6fbddba26ca059da","aster_insights_runtime":"60e18ad6ad7de52cbe3c7556d12e6aad1e87b90d6b4331c643e9b87a186c9c6d","aster_planning_runtime":"a93561c1c79171c2a5c991e37a57a5ac3c00391fb65d1e0d02fd012b64a709c4","aster_project_runtime":"b3d64857d2c8793710112da2e062596e463cec655e7734143f701a259e55a2b5","aster_workitem_runtime":"c9cf0d38d80d84e7a04d6e4317cdb4f5fd8db4c79615ca2562e3714887bb0560"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"c044450f856f6d3bd3bd5bb2d6ab7f818acc314704c181bb18820ff863f84b7c","aster_insights_runtime":"60e18ad6ad7de52cbe3c7556d12e6aad1e87b90d6b4331c643e9b87a186c9c6d","aster_planning_runtime":"a93561c1c79171c2a5c991e37a57a5ac3c00391fb65d1e0d02fd012b64a709c4","aster_project_runtime":"77df98eb98c8d546d270a60649149b55ad07d0b53a17ab7485dde5d6e0a88096","aster_workitem_runtime":"c9cf0d38d80d84e7a04d6e4317cdb4f5fd8db4c79615ca2562e3714887bb0560"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -113,6 +113,7 @@ FROM (VALUES
     ('aster_identity_runtime', 'tenant_department_ancestors', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'tenant_department_members', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'tenant_departments', 'identity', 'siud', '', NULL),
+    ('aster_identity_runtime', 'tenant_invitations', 'identity', 'siudl', '', NULL),
     ('aster_identity_runtime', 'tenant_member_audit_events', 'identity', 'si', '', NULL),
     ('aster_identity_runtime', 'tenant_member_reporting_lines', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'tenant_members', 'identity', 'siudl', '', NULL),
@@ -456,6 +457,7 @@ FROM (VALUES
     ('aster_project_runtime', 'file_objects', 'asset', 'sidl', 'C4 B2-L2', 'runtime_lock'),
     ('aster_project_runtime', 'file_quotas', 'asset', 'siul', 'C4 B2-L2', NULL),
     ('aster_project_runtime', 'file_uploads', 'asset', 'su', 'C4', NULL),
+    ('aster_project_runtime', 'invitation_role_receipts', 'project', 'siud', '', NULL),
     ('aster_project_runtime', 'media_runs', 'asset', 'sd', 'C4', NULL),
     ('aster_project_runtime', 'member_agent_notifications', 'notification', 'si', 'B2-H', NULL),
     ('aster_project_runtime', 'member_automation_notifications', 'notification', 'si', 'B2-H', NULL),

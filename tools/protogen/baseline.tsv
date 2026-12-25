@@ -19,6 +19,10 @@ POST	/open/v1/account/password:reset	resetAccountPassword	identity	true	false	20
 GET	/open/v1/account/contacts	listAccountContacts	identity	true	false	64	[]	0fbfd64acc127d90d2833a8d3cbb7d2acaee00b4144fcb7737002b862c1984cc
 POST	/open/v1/account/contacts	addAccountContact	identity	true	false	64	[]	95ba4534de39594ae109770588445578aab6abc6cfce6ded0e3a8e6b19a826c6
 DELETE	/open/v1/account/contacts/{kind}/{value}	deleteAccountContact	identity	true	false	64	[]	8f7a806dac714f6bd0e451885d71ddb74032ca673fe7825490b2bcd14ec39015
+POST	/open/v1/account/invitations:inspect	inspectAccountInvitation	identity	true	false	1	[]	647d460e445b826d1b80ee62b31ec2fce779a22e21d83f6953fea11e1657520d
+GET	/open/v1/account/invitations	listAccountInvitations	identity	true	false	64	[]	b753aeeb2b25179d0b7b0d75f511cfa890450ada65ebdfca7447264b84ff7be8
+POST	/open/v1/account/invitations/{invitationId}:accept	acceptAccountInvitation	identity	true	false	64	[]	19582871349861fc977fae923f81283ffdcceada489ef4e3b86c48d5883858c6
+POST	/open/v1/account/invitations/{invitationId}:decline	declineAccountInvitation	identity	true	false	64	[]	85cf1e9edbab64f7671bb2fa8c336a5107fe646f3e5fb435672ed67323ce8b33
 POST	/open/v1/account/enter:issue	issueOrganizationSignInTicket	identity	true	false	64	[]	3b3d26f9f123994ef6aafd5ae4217ca01df34dbb7adf4d4210b05dc01a590c2a
 GET	/open/v1/auth/enter	startOrganizationSignIn	identity	true	false	1	[]	4b0599884778e6cad9b35e72c1a6d5a17e602169ce014c6c9d64b6c88d321d47
 POST	/open/v1/auth/enter:complete	completeOrganizationSignIn	identity	true	false	32	[]	5f82c9fcf8f4e0e136db292875f7fb287b9d19ca8d43071762634c3f9bdd7270
@@ -56,6 +60,10 @@ PUT	/open/v1/tenant/members/{memberId}/profile	updateTenantMemberProfile	identit
 PUT	/open/v1/tenant/members/{memberId}/active	setTenantMemberActive	identity	true	false	6	[]	fbb59b4719a00596d8cd34c49ab76e2a64ff5a7c231bf348e64f518efd7f4fa6
 PUT	/open/v1/tenant/members/{memberId}/role	setTenantMemberRole	identity	true	false	2	[]	4c9ceda91e8938644a96b0f830f7e45761b45c0dafda0d91f8f776a20c70aa14
 PUT	/open/v1/tenant/members/{memberId}/login	setTenantMemberLogin	identity	true	false	6	[]	f216a09f334aefbaf8ebccda0edd98d0e264471c23cf655d9db78fefa4cc4336
+GET	/open/v1/tenant/invitations	listTenantInvitations	identity	true	false	6	[]	5d30a1cc220eb486648c54942c76778bb70f4692030f0d1baaf36365a7f23a9f
+POST	/open/v1/tenant/invitations	createTenantInvitations	identity	true	false	6	[]	03ff2a1d8c91a09ea7ea0f443665f2eba95c9ce0f88d7ed702283be414137303
+POST	/open/v1/tenant/invitations/{invitationId}:resend	resendTenantInvitation	identity	true	false	6	[]	dfb58bda68ddd2cccac4b4332d09a800dd15ccfab582c2819fe1fa8f29260b57
+DELETE	/open/v1/tenant/invitations/{invitationId}	revokeTenantInvitation	identity	true	false	6	[]	b2d201cada398adc45dbb883ba95839c87362b58961b4390490a64f55e43ea12
 POST	/open/v1/tenant/members/{memberId}/password-setup	issuePasswordSetup	identity	true	false	2	[]	6c5d2768850a03394611bbc66a232b084839cfe1cf2a9396774349ccb2d93380
 GET	/open/v1/tenant/members/{memberId}/access-tokens	listMemberAccessTokens	identity	true	false	6	[]	c0e48653f8cf602255269ae9ce496dff74fecf4ad7b046ec61d642c7a3590381
 POST	/open/v1/tenant/members/{memberId}/access-tokens	issueMemberAccessToken	identity	true	false	2	[]	88abada443ea99d34676c118b876fb80855c95f4652d6c9c21396f0b7fbb20c8

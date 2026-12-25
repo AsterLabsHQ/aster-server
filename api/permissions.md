@@ -160,6 +160,10 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/account/contacts/{kind}/{value}` | account-session | account-session | — |
 | GET | `/open/v1/account/enter` | public | anonymous | — |
 | POST | `/open/v1/account/enter:issue` | account-session | account-session | — |
+| GET | `/open/v1/account/invitations` | account-session | account-session | — |
+| POST | `/open/v1/account/invitations/{invitationId}:accept` | account-session | account-session | — |
+| POST | `/open/v1/account/invitations/{invitationId}:decline` | account-session | account-session | — |
+| POST | `/open/v1/account/invitations:inspect` | public | anonymous | — |
 | GET | `/open/v1/account/organizations` | account-session | account-session | — |
 | PUT | `/open/v1/account/password` | account-session | account-session | — |
 | POST | `/open/v1/account/password-setup:complete` | credential-exchange | password-setup-token | — |
@@ -623,6 +627,10 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/tenant/identity-connections/{connectionId}:activate` | session-only | member-session | — |
 | POST | `/open/v1/tenant/identity-connections/{connectionId}:disable` | session-only | member-session | — |
 | POST | `/open/v1/tenant/identity-connections/{connectionId}:test` | session-only | member-session | — |
+| GET | `/open/v1/tenant/invitations` | member-only | member-session, member-token | — |
+| POST | `/open/v1/tenant/invitations` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/tenant/invitations/{invitationId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/tenant/invitations/{invitationId}:resend` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/members` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/tenant/members` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/members/{memberId}` | member-only | member-session, member-token (human or agent) | — |
@@ -690,6 +698,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `NotifyDueWorkItems` | Remind current handlers of open work items that they can read, once for each due date |
 | `RunNextCrossProjectNodeStart` | Reconcile plan work against current cross-project scheduling authority |
 | `RunNextCrossSpaceSync` | Run approved cross-space synchronization against current grants and queue proof |
+| `RunNextInvitationRoles` | Apply accepted organization invitation space and project role grants using the inviter's current rights |
 | `RunNextProjectWorkflowUpgrade` | Apply eligible published workflow upgrades using current project state |
 | `RunNextRecordBatch` | Change the work items of a due batch in groups with the current access of the member who created it |
 | `RunNextRecordExport` | Write the file of a queued export with the current access of its owner. Store it privately under a fenced lease |

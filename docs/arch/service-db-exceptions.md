@@ -8,7 +8,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## identity
 
-本服务 34 张，跨服务只读 22 张，例外 31 张（写入 28 张，锁定读取 11 张）。
+本服务 35 张，跨服务只读 22 张，例外 31 张（写入 28 张，锁定读取 11 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -42,7 +42,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `record_node_intent_items` | workitem | SU | C1 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `record_node_intents` | workitem | SU | C1 | `data/workitem.revokeMemberPendingCosignIntentsTx` |
 | `records` | workitem | SUL | C1 B2-L3 | `data/agent.runTarget.lockRecord`、`data/workitem.recordCommandWriter.IncrementRecordRevisionTx` |
-| `spaces` | project | SL | B2-L3 | `data/identity.Service.deactivateTenantMember`、`data/identity.lockOrganizationDirectorySpaces` |
+| `spaces` | project | SL | B2-L3 | `data/definition.spaceAccess`、`data/identity.Service.deactivateTenantMember`、`data/identity.lockOrganizationDirectorySpaces` |
 
 ## insights
 
@@ -123,7 +123,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## project
 
-本服务 35 张，跨服务只读 46 张，例外 71 张（写入 61 张，锁定读取 17 张）。
+本服务 36 张，跨服务只读 46 张，例外 71 张（写入 61 张，锁定读取 17 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |

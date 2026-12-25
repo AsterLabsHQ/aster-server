@@ -2,20 +2,20 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: 1adb31c049e200546b5a42c2f2d30d54f15f4b85c5e23fc5bae451d73223cf49
+sql_sha256: 31a1c8a2b92d426b33e2460b9948db7774619749b374021457d40f23f8884670
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
-  application_tables: 212
+  application_tables: 214
   functions: 62
   triggers: 44
   trigger_tiers:
     A: 20
     B: 24
     C: 0
-  foreign_keys: 429
+  foreign_keys: 432
   cross_domain_foreign_keys: 222
   foreign_keys_with_mutating_action: 105
 tables:
@@ -220,6 +220,9 @@ tables:
   - name: identity_messages
     owner: identity
     source: internal/data/schema/migrations/0015_verification_codes.sql:28
+  - name: invitation_role_receipts
+    owner: definition
+    source: internal/data/schema/migrations/0018_member_invitations.sql:49
   - name: job_delivery_scopes
     owner: platform
     source: internal/data/schema/migrations/0001_baseline.sql:6825
@@ -586,6 +589,9 @@ tables:
   - name: tenant_departments
     owner: identity
     source: internal/data/schema/migrations/0001_baseline.sql:3722
+  - name: tenant_invitations
+    owner: identity
+    source: internal/data/schema/migrations/0018_member_invitations.sql:3
   - name: tenant_member_audit_events
     owner: identity
     source: internal/data/schema/migrations/0001_baseline.sql:3738
@@ -3259,6 +3265,43 @@ foreign_keys:
     on_delete: no action
     on_update: no action
     source: internal/data/schema/migrations/0015_verification_codes.sql:8
+  - table: tenant_invitations
+    owner: identity
+    columns:
+      - tenant_id
+    references: tenants
+    referenced_owner: identity
+    referenced_columns:
+      - id
+    on_delete: no action
+    on_update: no action
+    source: internal/data/schema/migrations/0018_member_invitations.sql:4
+  - table: tenant_invitations
+    owner: identity
+    columns:
+      - tenant_id
+      - invited_by_member_id
+    references: tenant_members
+    referenced_owner: identity
+    referenced_columns:
+      - tenant_id
+      - id
+    on_delete: no action
+    on_update: no action
+    source: internal/data/schema/migrations/0018_member_invitations.sql:21
+  - table: tenant_invitations
+    owner: identity
+    columns:
+      - tenant_id
+      - accepted_member_id
+    references: tenant_members
+    referenced_owner: identity
+    referenced_columns:
+      - tenant_id
+      - id
+    on_delete: no action
+    on_update: no action
+    source: internal/data/schema/migrations/0018_member_invitations.sql:22
   - table: record_node_review_stamps
     owner: review
     columns:

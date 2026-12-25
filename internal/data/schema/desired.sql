@@ -165,7 +165,9 @@ WITH shared_v1(object_name, permissions) AS (
         ('tenant_sign_in_policies', 'siud', 3),
         ('member_work_times', 'siud', 4),
         ('identity_messages', 'siud', 5),
-        ('verification_challenges', 'siud', 5)
+        ('verification_challenges', 'siud', 5),
+        ('invitation_role_receipts', 'siud', 6),
+        ('tenant_invitations', 'siud', 6)
 ), shared_roles(role_name) AS (
     SELECT 'aster_runtime'::text
     UNION ALL

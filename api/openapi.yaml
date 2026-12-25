@@ -2022,6 +2022,181 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/tenant/invitations:
+    get:
+      operationId: listTenantInvitations
+      tags:
+      - Member Identity
+      summary: List invitations
+      description: Requires an organization administrator.
+      parameters:
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      responses:
+        '200':
+          description: One page of invitations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TenantInvitation'
+                    description: Newest first.
+                  nextCursor:
+                    type: string
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createTenantInvitations
+      tags:
+      - Member Identity
+      summary: Invite people by e-mail
+      description: Creates all invitations or none. A link is valid for 7 days. Requires an organization administrator.
+        409 already_tenant_member and 409 invitation_pending name the address in details.target. 429 invitation_rate_limited
+        means that the organization sent 200 invitations in the last 24 hours. 409 identity_key_not_configured means
+        that the deployment does not send mail.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - targets
+              properties:
+                targets:
+                  type: array
+                  items:
+                    type: string
+                    minLength: 3
+                    maxLength: 254
+                  description: E-mail addresses.
+                  minItems: 1
+                  maxItems: 50
+                  uniqueItems: true
+                roleGrants:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/InvitationRoleGrant'
+                  description: Roles that everyone in targets gets a few seconds after accepting. The caller must be
+                    able to give each role now and at that time.
+                  maxItems: 20
+              additionalProperties: false
+      responses:
+        '201':
+          description: The invitations. The mails follow within seconds.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TenantInvitation'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/tenant/invitations/{invitationId}:resend:
+    post:
+      operationId: resendTenantInvitation
+      tags:
+      - Member Identity
+      summary: Send an invitation again
+      description: The new link is valid for 7 days, and the old one stops working. Requires an organization administrator.
+        409 invitation_not_open means that the invitation is closed or expired. 429 invitation_resend_rate_limited means
+        that the last mail is less than 60 seconds old. 429 invitation_rate_limited means that the organization sent
+        200 invitations in the last 24 hours. 409 identity_key_not_configured means that the deployment does not send
+        mail.
+      parameters:
+      - name: invitationId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      responses:
+        '200':
+          description: The invitation with its new end.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantInvitation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/tenant/invitations/{invitationId}:
+    delete:
+      operationId: revokeTenantInvitation
+      tags:
+      - Member Identity
+      summary: Withdraw an open invitation
+      description: Requires an organization administrator. 409 invitation_not_open means that the invitation is closed
+        or expired.
+      parameters:
+      - name: invitationId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      responses:
+        '204':
+          description: The link stopped working.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/tenant/members/{memberId}/access-tokens:
     parameters:
     - $ref: '#/components/parameters/TenantMemberId'
@@ -2983,6 +3158,129 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
         '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/account/invitations:inspect:
+    post:
+      operationId: inspectAccountInvitation
+      summary: Read an invitation link before sign-in
+      description: The link alone does not let anybody join. 404 invalid_invitation covers an unknown, used, expired
+        and revoked invitation, and an inviter who no longer administers the organization.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - token
+              properties:
+                token:
+                  type: string
+                  description: The fragment of the link in the mail.
+                  minLength: 1
+                  maxLength: 256
+              additionalProperties: false
+      responses:
+        '200':
+          description: The organization and the hidden address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationInspection'
+        '404':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/account/invitations:
+    get:
+      operationId: listAccountInvitations
+      summary: List open invitations for the verified addresses of the account
+      security:
+      - accountSessionCookie: []
+      responses:
+        '200':
+          description: The open invitations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AccountInvitation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/account/invitations/{invitationId}:accept:
+    post:
+      operationId: acceptAccountInvitation
+      summary: Join an organization
+      description: Creates the member. Roles of the invitation follow within seconds. The account must have the invited
+        address as a verified contact, otherwise 403 invitation_contact_required. 404 invalid_invitation covers an unknown,
+        used, expired and revoked invitation, and an inviter who no longer administers the organization. 403 member_identity_not_bound
+        means that the organization disabled this member. 409 already_tenant_member means that the account already is
+        a member.
+      security:
+      - accountSessionCookie: []
+      parameters:
+      - name: invitationId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - $ref: '#/components/parameters/AccountSessionCSRF'
+      responses:
+        '200':
+          description: The new member.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptedInvitation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/account/invitations/{invitationId}:decline:
+    post:
+      operationId: declineAccountInvitation
+      summary: Decline an invitation
+      description: The account must have the invited address as a verified contact, otherwise 403 invitation_contact_required.
+        404 invalid_invitation covers an unknown, used, expired and revoked invitation, and an inviter who no longer
+        administers the organization.
+      security:
+      - accountSessionCookie: []
+      parameters:
+      - name: invitationId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - $ref: '#/components/parameters/AccountSessionCSRF'
+      responses:
+        '204':
+          description: The invitation is closed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
@@ -29756,6 +30054,129 @@ components:
         verifiedAt:
           type: string
           format: date-time
+    InvitationRoleGrant:
+      type: object
+      required:
+      - role
+      properties:
+        spaceId:
+          $ref: '#/components/schemas/Id'
+        projectId:
+          $ref: '#/components/schemas/Id'
+        role:
+          type: string
+          description: admin or member in a space; admin, editor or viewer in a project.
+          enum:
+          - admin
+          - member
+          - editor
+          - viewer
+      additionalProperties: false
+      oneOf:
+      - required:
+        - spaceId
+      - required:
+        - projectId
+    TenantInvitation:
+      type: object
+      required:
+      - id
+      - target
+      - roleGrants
+      - invitedBy
+      - status
+      - createdAt
+      - expiresAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        target:
+          type: string
+        roleGrants:
+          type: array
+          items:
+            $ref: '#/components/schemas/InvitationRoleGrant'
+        invitedBy:
+          type: object
+          required:
+          - id
+          - name
+          properties:
+            id:
+              $ref: '#/components/schemas/Id'
+            name:
+              type: string
+        status:
+          type: string
+          enum:
+          - pending
+          - expired
+          - accepted
+          - declined
+          - revoked
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+    InvitationInspection:
+      type: object
+      required:
+      - organization
+      - target
+      - expiresAt
+      properties:
+        organization:
+          type: object
+          required:
+          - name
+          properties:
+            name:
+              type: string
+        target:
+          type: string
+          description: The invited address, partly hidden.
+        expiresAt:
+          type: string
+          format: date-time
+    AccountInvitation:
+      type: object
+      required:
+      - id
+      - organization
+      - inviterName
+      - expiresAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        organization:
+          type: object
+          required:
+          - id
+          - name
+          properties:
+            id:
+              $ref: '#/components/schemas/Id'
+            name:
+              type: string
+        inviterName:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+    AcceptedInvitation:
+      type: object
+      required:
+      - tenantId
+      - memberId
+      properties:
+        tenantId:
+          $ref: '#/components/schemas/Id'
+        memberId:
+          $ref: '#/components/schemas/Id'
     SearchCategory:
       type: string
       enum:
@@ -36399,6 +36820,17 @@ components:
           items:
             $ref: '#/components/schemas/WorkTimeSummaryGroup'
           maxItems: 500
+        nodeMinutes:
+          type: integer
+          description: Minutes on workflow nodes, which totalMinutes does not include. Nodes that the caller cannot read
+            are left out. Present when the request names no node.
+          format: int64
+          minimum: 0
+        nodeEntryCount:
+          type: integer
+          description: Number of entries in nodeMinutes.
+          format: int64
+          minimum: 0
       additionalProperties: false
       dependentRequired:
         nodeId:
