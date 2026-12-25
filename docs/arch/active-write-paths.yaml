@@ -15,8 +15,8 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
-  desired_sha256: 783bb9c1e9d462e3851c979286a9d682833c0daf7d5bb248e88d51e394d666e5
-  sql_sha256: 6797d6d3383af3401f5ddd8cfa96e18214c01b5894a1903e50c7e5c3bc5ce797
+  desired_sha256: 9925448cca0df72978ec5fd1bdc85c3d40a06f01c0865be6935544029dfa76c7
+  sql_sha256: bd193db7b5fdf6e9d7feb79067a2b6ebd48dc3b32eaa2447218ee942a5259db5
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -57,6 +57,21 @@ active_schema:
       referenced_columns: [tenant_id, id]
       on_delete: no action
       on_update: no action
+  replaced_functions:
+    - before:
+          name: project_configuration_audit_allows
+          signature: project_configuration_audit_allows(event_type text , resource_type text)
+          owner: definition
+          source: ""
+          language: sql
+          definition_sha256: ae616fa4e5c5c8479013e19baaf69d41eb0bc6ec493fd70dc6f803c502f06188
+      after:
+          name: project_configuration_audit_allows
+          signature: project_configuration_audit_allows(event_type text , resource_type text)
+          owner: definition
+          source: ""
+          language: sql
+          definition_sha256: c2e3ec8802bd64f16721002eb6960e2d3414348413f4db91f357c1c7a19b306f
   added_tables:
     - name: runtime_active_grants
       owner: platform
@@ -370,6 +385,7 @@ active_schema:
     - table: member_personal_notifications
       owner: notification
       columns: [tenant_id, notification_id, recipient_member_id, kind]
+      constraint: member_personal_notifications_header_fkey
       references: member_notifications
       referenced_owner: notification
       referenced_columns: [tenant_id, id, recipient_member_id, kind]
