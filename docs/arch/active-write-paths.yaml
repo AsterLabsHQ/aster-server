@@ -352,6 +352,7 @@ active_schema:
     - table: member_personal_notifications
       owner: notification
       columns: [tenant_id, notification_id, recipient_member_id, kind]
+      constraint: member_personal_notifications_header_fkey
       references: member_notifications
       referenced_owner: notification
       referenced_columns: [tenant_id, id, recipient_member_id, kind]
