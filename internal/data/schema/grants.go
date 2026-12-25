@@ -26,11 +26,18 @@ func grantKey(role string) string {
 // Later releases of a role; the others are still at v1. An installed manifest
 // must match the binary of the same version, so each change needs a new one.
 var grantReleases = map[string]int64{
-	"aster_identity_runtime": 2,
-	"aster_planning_runtime": 2,
-	"aster_project_runtime":  2,
+	"aster_identity_runtime": 3,
+	"aster_planning_runtime": 3,
+	"aster_project_runtime":  3,
 	"aster_runtime":          2,
 	"aster_workitem_runtime": 2,
+}
+
+// The first release that took a right away. Binaries below it refuse to start.
+var grantFloors = map[string]int64{
+	"aster_identity_runtime": 3,
+	"aster_planning_runtime": 3,
+	"aster_project_runtime":  3,
 }
 
 // Register the first release at v1/min=0. Bump a role independently of the
@@ -44,7 +51,7 @@ func currentGrantVersions() map[string]grantVersion {
 	digests["aster_runtime"] = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(desiredSQL, "\r\n", "\n"))))
 	versions := make(map[string]grantVersion, len(digests))
 	for role, digest := range digests {
-		versions[role] = grantVersion{max(1, grantReleases[role]), 0, digest}
+		versions[role] = grantVersion{max(1, grantReleases[role]), grantFloors[role], digest}
 	}
 	return versions
 }
