@@ -301,6 +301,10 @@ func TestAutomationMultiStepActionsAndRequiredTransitionForm(t *testing.T) {
 	if err := ValidateAutomationRuleReferences(kinds, &config, trigger, "all", nil, []automationmodel.AutomationAction{transition, setNote}); !errs.HasCode(err, "invalid_automation_definition") {
 		t.Fatalf("transition before set_fields must fail required form check, got %v", err)
 	}
+	blankNote := automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"note": json.RawMessage(`"   "`)}}
+	if err := ValidateAutomationRuleReferences(kinds, &config, trigger, "all", nil, []automationmodel.AutomationAction{blankNote, transition}); !errs.HasCode(err, "invalid_automation_definition") {
+		t.Fatalf("blank text in set_fields must not satisfy required transition form, got %v", err)
+	}
 	if err := ValidateAutomationRuleReferences(kinds, &config, trigger, "all", nil, []automationmodel.AutomationAction{{Kind: AutomationSetDates, StartDate: &start, DueDate: &badDue}}); !errs.HasCode(err, "invalid_automation_definition") {
 		t.Fatalf("reversed set_dates range must fail, got %v", err)
 	}
@@ -315,6 +319,50 @@ func TestAutomationMultiStepActionsAndRequiredTransitionForm(t *testing.T) {
 		NotificationTemplate: &NotificationTemplate{Title: "通知"}}
 	if err := ValidateAutomationRuleShape(trigger, "all", nil, []automationmodel.AutomationAction{notify, notify}); !errs.HasCode(err, "invalid_automation_definition") {
 		t.Fatalf("duplicate send_notification steps must fail, got %v", err)
+	}
+
+	// Single-step template normalization keeps legacy JSON shape (Action only, Actions nil, ConditionMatch empty).
+	singlePreset := automationmodel.AutomationTemplate{
+		ID: "single", Name: "单步预设", Trigger: trigger,
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "note", Operator: "equals", Value: json.RawMessage(`"ok"`)}},
+		Actions:    []automationmodel.AutomationAction{setNote},
+	}
+	if err := NormalizeAutomationTemplate(&singlePreset, map[string]bool{}); err != nil {
+		t.Fatalf("normalize single-step preset: %v", err)
+	}
+	if singlePreset.Action.Kind != "set_fields" || singlePreset.Actions != nil || singlePreset.ConditionMatch != "" ||
+		singlePreset.Conditions[0].Operator != "" || string(singlePreset.Conditions[0].Equals) != `"ok"` {
+		t.Fatalf("single-step preset did not keep legacy canonical shape: %+v", singlePreset)
+	}
+
+	// Template upgrade merge switching from single-step to multi-step with local edit must not emit both action and actions.
+	basePreset := singlePreset
+	localPreset := singlePreset
+	localPreset.Action = automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"note": json.RawMessage(`"本地修改"`)}}
+	incomingPreset := automationmodel.AutomationTemplate{
+		ID: "single", Name: "单步预设", Trigger: trigger, Conditions: singlePreset.Conditions,
+		Actions: []automationmodel.AutomationAction{setNote, setDates},
+	}
+	makeContents := func(preset automationmodel.AutomationTemplate) projectTemplateContents {
+		return projectTemplateContentsFor(config, nil, nil, []automationmodel.AutomationTemplate{preset}, nil, nil)
+	}
+	mergedLocal, changes, err := mergeTemplateUpgradeContents(makeContents(basePreset), makeContents(localPreset), makeContents(incomingPreset),
+		map[string]string{"automationTemplates/single": "project"}, nil)
+	if err != nil {
+		t.Fatalf("merge project resolution failed: %v", err)
+	}
+	if len(changes) != 1 || changes[0].Action != "conflict" || len(mergedLocal.config.AutomationTemplates) != 1 ||
+		mergedLocal.config.AutomationTemplates[0].Action.Kind != "set_fields" || len(mergedLocal.config.AutomationTemplates[0].Actions) != 0 {
+		t.Fatalf("project resolution mixed action and actions: changes=%+v templates=%+v", changes, mergedLocal.config.AutomationTemplates)
+	}
+	mergedTemplate, _, err := mergeTemplateUpgradeContents(makeContents(basePreset), makeContents(localPreset), makeContents(incomingPreset),
+		map[string]string{"automationTemplates/single": "template"}, nil)
+	if err != nil {
+		t.Fatalf("merge template resolution failed: %v", err)
+	}
+	if len(mergedTemplate.config.AutomationTemplates) != 1 || !mergedTemplate.config.AutomationTemplates[0].Action.IsZero() ||
+		len(mergedTemplate.config.AutomationTemplates[0].Actions) != 2 {
+		t.Fatalf("template resolution did not keep multi-step actions cleanly: %+v", mergedTemplate.config.AutomationTemplates)
 	}
 
 	sourceType := ProjectTemplateImportReference{Kind: projectDefinitionType, ID: "old-type"}

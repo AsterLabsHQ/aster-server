@@ -2,7 +2,6 @@ package model
 
 import (
 	"errors"
-	"reflect"
 	"strings"
 	"unicode/utf8"
 
@@ -54,12 +53,7 @@ func NormalizeAutomationTemplate(preset *AutomationTemplate, seen map[string]boo
 		deadline.Recurrence = &recurrence
 		preset.Trigger.Deadline = &deadline
 	}
-	// Allow idempotent re-normalization of a stored single-step template where both action and actions[0] match.
-	legacyAction := preset.Action
-	if len(preset.Actions) == 1 && !legacyAction.IsZero() && reflect.DeepEqual(legacyAction, preset.Actions[0]) {
-		legacyAction = AutomationAction{}
-	}
-	actions, _, err := ResolveAutomationActions(legacyAction, preset.Actions)
+	actions, _, err := ResolveAutomationActions(preset.Action, preset.Actions)
 	if err != nil {
 		return TemplateError(preset.ID, err)
 	}
@@ -77,11 +71,12 @@ func NormalizeAutomationTemplate(preset *AutomationTemplate, seen map[string]boo
 	} else {
 		preset.ConditionMatch = ""
 	}
-	preset.Actions = actions
 	if len(actions) == 1 {
 		preset.Action = actions[0]
+		preset.Actions = nil
 	} else {
 		preset.Action = AutomationAction{}
+		preset.Actions = actions
 	}
 	if err := validate(preset.Trigger, conditionMatch, preset.Conditions, actions); err != nil {
 		return TemplateError(preset.ID, err)

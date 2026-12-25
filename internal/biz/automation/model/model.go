@@ -12,7 +12,11 @@ import (
 )
 
 const (
-	MaxAutomationActions = 10
+	MaxAutomationActions                = 10
+	MaxAutomationConditions             = 20
+	MaxAutomationConditionListItems     = 50
+	MaxAutomationConditionTextRunes     = 1000
+	MaxAutomationConditionListItemRunes = 128
 
 	ConditionMatchAll = "all"
 	ConditionMatchAny = "any"
@@ -111,12 +115,15 @@ func (condition AutomationCondition) EffectiveOperand() json.RawMessage {
 	return condition.Equals
 }
 
-// Normalize keeps equals as the canonical stored operand for the equals
-// operator so old clients continue to read it unchanged.
+// Normalize keeps equals as the canonical stored operand with the default
+// operator omitted so old rules, templates and clients keep identical JSON.
 func (condition *AutomationCondition) Normalize() {
-	if condition.EffectiveOperator() == ConditionOperatorEquals && len(condition.Equals) == 0 && len(condition.Value) > 0 {
-		condition.Equals = slices.Clone(condition.Value)
-		condition.Value = nil
+	if condition.EffectiveOperator() == ConditionOperatorEquals {
+		condition.Operator = ""
+		if len(condition.Equals) == 0 && len(condition.Value) > 0 {
+			condition.Equals = slices.Clone(condition.Value)
+			condition.Value = nil
+		}
 	}
 }
 
@@ -334,17 +341,19 @@ func (template AutomationTemplate) EffectiveActions() []AutomationAction {
 	return nil
 }
 
-// SyncActions keeps Actions populated and exposes Action only for single-step presets.
+// SyncActions stores single-step presets in Action only so unchanged old
+// templates keep their exact serialized form and digest.
 func (template *AutomationTemplate) SyncActions() {
 	actions := template.EffectiveActions()
-	template.Actions = actions
 	if len(actions) == 1 {
 		template.Action = actions[0]
+		template.Actions = nil
 	} else {
 		template.Action = AutomationAction{}
+		template.Actions = actions
 	}
-	if template.Conditions == nil {
-		template.Conditions = []AutomationCondition{}
+	if template.ConditionMatch != ConditionMatchAny {
+		template.ConditionMatch = ""
 	}
 }
 
@@ -418,41 +427,6 @@ func NormalizeConditions(conditions []AutomationCondition) []AutomationCondition
 		result[i].Normalize()
 	}
 	return result
-}
-
-// EqualConditions reports whether two condition lists hold the same predicates
-// ignoring order and default operator spelling.
-func EqualConditions(left, right []AutomationCondition) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	if len(left) == 0 {
-		return true
-	}
-	counts := make(map[string]int, len(left))
-	key := func(condition AutomationCondition) string {
-		normalized := condition
-		normalized.Normalize()
-		normalized.Operator = normalized.EffectiveOperator()
-		raw, _ := json.Marshal(normalized)
-		return string(raw)
-	}
-	for _, c := range left {
-		counts[key(c)]++
-	}
-	for _, c := range right {
-		k := key(c)
-		if counts[k] == 0 {
-			return false
-		}
-		counts[k]--
-	}
-	for _, v := range counts {
-		if v != 0 {
-			return false
-		}
-	}
-	return true
 }
 
 func (action AutomationAction) IncludesRecipient(kind string) bool {

@@ -10,13 +10,16 @@ ALTER TABLE automation_rule_revisions
 	ADD CONSTRAINT automation_rule_revisions_condition_match_check
 		CHECK (condition_match IN ('all', 'any')) NOT VALID,
 	ADD CONSTRAINT automation_rule_revisions_actions_check
-		CHECK (actions IS NULL OR (
-			jsonb_typeof(actions) = 'array'
+		CHECK ((actions IS NULL AND condition_match = 'all') OR (
+			actions IS NOT NULL
+			AND jsonb_typeof(actions) = 'array'
 			AND jsonb_array_length(actions) BETWEEN 1 AND 10
-			AND (trigger_event_type <> 'automation.recurring_scheduled' OR jsonb_array_length(actions) = 1)
+			AND (trigger_event_type <> 'automation.recurring_scheduled' OR (
+				jsonb_array_length(actions) = 1 AND condition_match = 'all' AND action = actions->0
+			))
 			AND (
-				(jsonb_array_length(actions) = 1 AND action = actions->0)
-				OR (jsonb_array_length(actions) > 1 AND action = '{"kind":"multi_step"}'::jsonb)
+				(jsonb_array_length(actions) = 1 AND condition_match = 'all' AND action = actions->0)
+				OR action = '{"kind":"multi_step"}'::jsonb
 			)
 		)) NOT VALID;
 

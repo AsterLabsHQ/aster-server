@@ -346,6 +346,37 @@ func TestAutomationMultiStepAndConditionsHTTP(t *testing.T) {
 		}
 	})
 
+	// Reject requests exceeding condition count, any_of list length, text length, or null conditions.
+	t.Run("condition validation limits", func(t *testing.T) {
+		twentyOne := strings.Repeat(`{"fieldId":"priority","equals":"high"},`, 21)
+		twentyOne = "[" + strings.TrimSuffix(twentyOne, ",") + "]"
+		fiftyOne := strings.Repeat(`"a",`, 51)
+		fiftyOne = "[" + strings.TrimSuffix(fiftyOne, ",") + "]"
+		tooLong := strings.Repeat("x", automationmodel.MaxAutomationConditionTextRunes+1)
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{"null conditions", `{"name":"空条件","installationId":"executor","enabled":true,"trigger":` + trigger + `,"conditions":null,"action":` + setFields + `}`},
+			{"too many conditions", `{"name":"超限条件","installationId":"executor","enabled":true,"trigger":` + trigger + `,"conditions":` + twentyOne + `,"action":` + setFields + `}`},
+			{"too many any_of items", `{"name":"超限列表","installationId":"executor","enabled":true,"trigger":` + trigger + `,"conditions":[{"fieldId":"priority","operator":"any_of","value":` + fiftyOne + `}],"action":` + setFields + `}`},
+			{"too long text operand", `{"name":"超长文本","installationId":"executor","enabled":true,"trigger":` + trigger + `,"conditions":[{"fieldId":"summary","operator":"contains","value":"` + tooLong + `"}],"action":` + setFields + `}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				data := &automationMultiStepTestStore{}
+				server := testServer(t, data)
+				req := httptest.NewRequest(http.MethodPut, "/open/v1/projects/project/automation-rules/rule", strings.NewReader(tc.body))
+				req.Header.Set("Authorization", "Bearer "+testToken)
+				req.Header.Set("Content-Type", "application/json")
+				res := httptest.NewRecorder()
+				server.ServeHTTP(res, req)
+				if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"invalid_json"`) {
+					t.Fatalf("%s: expected invalid_json, got %d %s", tc.name, res.Code, res.Body)
+				}
+			})
+		}
+	})
+
 	// Preview preserves top-level fields for step 1 and includes steps array.
 	t.Run("multi step preview shape", func(t *testing.T) {
 		data := &automationMultiStepTestStore{}

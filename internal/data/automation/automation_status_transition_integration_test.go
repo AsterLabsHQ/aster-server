@@ -456,11 +456,16 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 	trigger := automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "story"}
 	markAction := automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"marker": json.RawMessage(`"hit"`)}}
 
-	// Invalid operands and restricted/removed fields must be rejected.
+	// Invalid operands, oversized texts, and restricted/removed fields must be rejected.
+	longText := make([]byte, automationmodel.MaxAutomationConditionTextRunes+1)
+	for i := range longText {
+		longText[i] = 'a'
+	}
 	for _, bad := range []automationmodel.AutomationCondition{
 		{FieldID: "priority", Operator: "any_of", Value: json.RawMessage(`["unknown"]`)},
 		{FieldID: "points", Operator: "greater", Value: json.RawMessage(`"5"`)},
 		{FieldID: "target", Operator: "less", Value: json.RawMessage(`"2026-02-30"`)},
+		{FieldID: "summary", Operator: "contains", Value: json.RawMessage(`"` + string(longText) + `"`)},
 		{FieldID: "hidden", Operator: "is_set"},
 		{FieldID: "removed", Operator: "is_empty"},
 	} {
@@ -475,7 +480,7 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 		TypeID: "story", Title: "命中事项", AssigneeIDs: []string{assignee.MemberID},
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-05-01", DueDate: "2026-05-20"},
 		Values: map[string]json.RawMessage{
-			"summary":   json.RawMessage(`"Database Timeout Alert"`),
+			"summary":   json.RawMessage(`"Database 100% _Timeout_ \\a.*b Alert"`),
 			"points":    json.RawMessage(`12`),
 			"progress":  json.RawMessage(`45`),
 			"urgent":    json.RawMessage(`true`),
@@ -492,48 +497,60 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 		TypeID: "story", Title: "未命中事项",
 		Schedule: &workitemmodel.Schedule{StartDate: "2026-06-01", DueDate: "2026-06-30"},
 		Values: map[string]json.RawMessage{
-			"summary":  json.RawMessage(`"Routine cleanup"`),
-			"points":   json.RawMessage(`2`),
-			"progress": json.RawMessage(`95`),
-			"urgent":   json.RawMessage(`false`),
-			"target":   json.RawMessage(`"2026-06-20"`),
-			"priority": json.RawMessage(`"low"`),
-			"labels":   json.RawMessage(`["ui"]`),
-			"tags":     json.RawMessage(`["docs"]`),
-			"marker":   json.RawMessage(`"already"`),
+			"summary":   json.RawMessage(`"Routine cleanup"`),
+			"points":    json.RawMessage(`2`),
+			"progress":  json.RawMessage(`95`),
+			"urgent":    json.RawMessage(`false`),
+			"target":    json.RawMessage(`"2026-06-20"`),
+			"priority":  json.RawMessage(`"low"`),
+			"labels":    json.RawMessage(`["ui"]`),
+			"tags":      json.RawMessage(`["docs"]`),
+			"reviewers": json.RawMessage(`["` + assignee.MemberID + `"]`),
+			"marker":    json.RawMessage(`"already"`),
 		},
 	}, "")
+	must(t, err)
+	reviewStatus := "review"
+	nonMatchingItem, err = world.WorkItems.UpdateRecord(ctx, workItemActor(admin), project.ID, nonMatchingItem.ID, workitemtx.UpdateRecordTxInput{
+		Revision: nonMatchingItem.Revision, Status: &reviewStatus,
+	})
 	must(t, err)
 	matchEvent := statusAutomationEventID(t, db, admin, project, matchingItem, "work_item.created")
 	missEvent := statusAutomationEventID(t, db, admin, project, nonMatchingItem, "work_item.created")
 
 	for i, tc := range []struct {
-		name       string
-		match      string
-		conditions []automationmodel.AutomationCondition
+		name           string
+		match          string
+		conditions     []automationmodel.AutomationCondition
+		expectSentinel bool
+		skipMiss       bool
 	}{
-		{"legacy equals", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage(`"high"`)}}},
-		{"not_equals", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "not_equals", Value: json.RawMessage(`"low"`)}}},
-		{"any_of select", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "any_of", Value: json.RawMessage(`["high","crit"]`)}}},
-		{"none_of multi_select", "all", []automationmodel.AutomationCondition{{FieldID: "labels", Operator: "none_of", Value: json.RawMessage(`["ui"]`)}}},
-		{"any_of tags", "all", []automationmodel.AutomationCondition{{FieldID: "tags", Operator: "any_of", Value: json.RawMessage(`["p0"]`)}}},
-		{"any_of member", "all", []automationmodel.AutomationCondition{{FieldID: "owner", Operator: "any_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}},
-		{"none_of multi_member", "all", []automationmodel.AutomationCondition{{FieldID: "reviewers", Operator: "none_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}},
-		{"greater number", "all", []automationmodel.AutomationCondition{{FieldID: "points", Operator: "greater", Value: json.RawMessage(`10`)}}},
-		{"less percentage", "all", []automationmodel.AutomationCondition{{FieldID: "progress", Operator: "less", Value: json.RawMessage(`50`)}}},
-		{"less date", "all", []automationmodel.AutomationCondition{{FieldID: "target", Operator: "less", Value: json.RawMessage(`"2026-06-01"`)}}},
-		{"greater date", "all", []automationmodel.AutomationCondition{{FieldID: "target", Operator: "greater", Value: json.RawMessage(`"2026-05-01"`)}}},
-		{"contains text", "all", []automationmodel.AutomationCondition{{FieldID: "summary", Operator: "contains", Value: json.RawMessage(`"timeout"`)}}},
-		{"is_empty", "all", []automationmodel.AutomationCondition{{FieldID: "marker", Operator: "is_empty"}}},
-		{"is_set", "all", []automationmodel.AutomationCondition{{FieldID: "owner", Operator: "is_set"}}},
-		{"property status equals", "all", []automationmodel.AutomationCondition{{Property: "status", Operator: "equals", Value: json.RawMessage(`"open"`)}}},
-		{"property type equals", "all", []automationmodel.AutomationCondition{{Property: "type", Operator: "equals", Value: json.RawMessage(`"story"`)}}},
-		{"property assignee any_of", "all", []automationmodel.AutomationCondition{{Property: "assignee", Operator: "any_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}},
-		{"property due_date less", "all", []automationmodel.AutomationCondition{{Property: "due_date", Operator: "less", Value: json.RawMessage(`"2026-06-01"`)}}},
+		{"legacy equals", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Equals: json.RawMessage(`"high"`)}}, false, false},
+		{"not_equals", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "not_equals", Value: json.RawMessage(`"low"`)}}, true, false},
+		{"any_of select", "all", []automationmodel.AutomationCondition{{FieldID: "priority", Operator: "any_of", Value: json.RawMessage(`["high","crit"]`)}}, true, false},
+		{"none_of multi_select", "all", []automationmodel.AutomationCondition{{FieldID: "labels", Operator: "none_of", Value: json.RawMessage(`["ui"]`)}}, true, false},
+		{"any_of tags", "all", []automationmodel.AutomationCondition{{FieldID: "tags", Operator: "any_of", Value: json.RawMessage(`["p0"]`)}}, true, false},
+		{"any_of member", "all", []automationmodel.AutomationCondition{{FieldID: "owner", Operator: "any_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}, true, false},
+		{"none_of multi_member", "all", []automationmodel.AutomationCondition{{FieldID: "reviewers", Operator: "none_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}, true, false},
+		{"greater number", "all", []automationmodel.AutomationCondition{{FieldID: "points", Operator: "greater", Value: json.RawMessage(`10`)}}, true, false},
+		{"less percentage", "all", []automationmodel.AutomationCondition{{FieldID: "progress", Operator: "less", Value: json.RawMessage(`50`)}}, true, false},
+		{"less date", "all", []automationmodel.AutomationCondition{{FieldID: "target", Operator: "less", Value: json.RawMessage(`"2026-06-01"`)}}, true, false},
+		{"greater date", "all", []automationmodel.AutomationCondition{{FieldID: "target", Operator: "greater", Value: json.RawMessage(`"2026-05-01"`)}}, true, true},
+		{"contains text special", "all", []automationmodel.AutomationCondition{{FieldID: "summary", Operator: "contains", Value: json.RawMessage(`"100% _timeout_ \\a.*b"`)}}, true, false},
+		{"is_empty", "all", []automationmodel.AutomationCondition{{FieldID: "marker", Operator: "is_empty"}}, true, false},
+		{"is_set", "all", []automationmodel.AutomationCondition{{FieldID: "owner", Operator: "is_set"}}, true, false},
+		{"property status equals", "all", []automationmodel.AutomationCondition{{Property: "status", Operator: "equals", Value: json.RawMessage(`"open"`)}}, true, false},
+		{"property type equals", "all", []automationmodel.AutomationCondition{{Property: "type", Operator: "equals", Value: json.RawMessage(`"story"`)}}, true, true},
+		{"property assignee any_of", "all", []automationmodel.AutomationCondition{{Property: "assignee", Operator: "any_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}}, true, false},
+		{"property due_date less", "all", []automationmodel.AutomationCondition{{Property: "due_date", Operator: "less", Value: json.RawMessage(`"2026-06-01"`)}}, true, false},
 		{"conditionMatch any", "any", []automationmodel.AutomationCondition{
 			{FieldID: "priority", Operator: "equals", Value: json.RawMessage(`"crit"`)},
 			{FieldID: "points", Operator: "greater", Value: json.RawMessage(`10`)},
-		}},
+		}, true, false},
+		{"conditionMatch any legacy equals", "any", []automationmodel.AutomationCondition{
+			{FieldID: "priority", Equals: json.RawMessage(`"high"`)},
+		}, true, false},
+		{"conditionMatch any empty", "any", nil, true, true},
 	} {
 		ruleID := "cond-op-" + string(rune('a'+i))
 		_, err := world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationmodel.AutomationRuleInput{
@@ -541,12 +558,23 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 			Trigger: trigger, ConditionMatch: tc.match, Conditions: tc.conditions, Actions: []automationmodel.AutomationAction{markAction},
 		})
 		must(t, err)
+		var storedKind string
+		must(t, db.QueryRowContext(ctx, `SELECT action->>'kind' FROM automation_rule_revisions
+			WHERE (tenant_id, project_id, rule_id, revision) = ($1, $2, $3, 1)`,
+			admin.TenantID, project.ID, ruleID).Scan(&storedKind))
+		wantKind := "set_fields"
+		if tc.expectSentinel {
+			wantKind = "multi_step"
+		}
+		if storedKind != wantKind {
+			t.Fatalf("%s stored legacy action kind=%q, want %q", tc.name, storedKind, wantKind)
+		}
 		hit, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationmodel.AutomationPreviewInput{EventID: matchEvent})
 		must(t, err)
 		if hit.Status != "would_apply" {
 			t.Fatalf("%s did not match matching item: %+v", tc.name, hit)
 		}
-		if tc.name == "property status equals" || tc.name == "property type equals" || tc.name == "none_of multi_member" || tc.name == "greater date" {
+		if tc.skipMiss {
 			continue
 		}
 		miss, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, ruleID, automationmodel.AutomationPreviewInput{EventID: missEvent})
@@ -554,6 +582,53 @@ func TestAutomationConditionsAllOperatorsOnPostgres(t *testing.T) {
 		if miss.Status != "skipped" || miss.ReasonCode != "conditions_not_met" {
 			t.Fatalf("%s unexpectedly matched non-matching item: %+v", tc.name, miss)
 		}
+	}
+
+	// Verify filtersql parity on unset/NULL values: not_equals does NOT match unset, none_of DOES match unset.
+	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "unset-ne", automationmodel.AutomationRuleInput{
+		Name: "空值不等于", InstallationID: credential.Installation.ID, Enabled: true, Trigger: trigger,
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "marker", Operator: "not_equals", Value: json.RawMessage(`"other"`)}},
+		Actions:    []automationmodel.AutomationAction{markAction},
+	})
+	must(t, err)
+	unsetNE, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, "unset-ne", automationmodel.AutomationPreviewInput{EventID: matchEvent})
+	must(t, err)
+	if unsetNE.Status != "skipped" || unsetNE.ReasonCode != "conditions_not_met" {
+		t.Fatalf("not_equals unexpectedly matched unset field: %+v", unsetNE)
+	}
+	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "unset-none-of", automationmodel.AutomationRuleInput{
+		Name: "空值none_of", InstallationID: credential.Installation.ID, Enabled: true, Trigger: trigger,
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "owner", Operator: "none_of", Value: json.RawMessage(`["` + assignee.MemberID + `"]`)}},
+		Actions:    []automationmodel.AutomationAction{markAction},
+	})
+	must(t, err)
+	unsetNoneOf, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, "unset-none-of", automationmodel.AutomationPreviewInput{EventID: missEvent})
+	must(t, err)
+	if unsetNoneOf.Status != "would_apply" {
+		t.Fatalf("none_of did not match unset member field: %+v", unsetNoneOf)
+	}
+	// Verify negative match for greater date and property type none_of.
+	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "gt-date-miss", automationmodel.AutomationRuleInput{
+		Name: "日期大于未命中", InstallationID: credential.Installation.ID, Enabled: true, Trigger: trigger,
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "target", Operator: "greater", Value: json.RawMessage(`"2026-06-01"`)}},
+		Actions:    []automationmodel.AutomationAction{markAction},
+	})
+	must(t, err)
+	gtMiss, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, "gt-date-miss", automationmodel.AutomationPreviewInput{EventID: matchEvent})
+	must(t, err)
+	if gtMiss.Status != "skipped" || gtMiss.ReasonCode != "conditions_not_met" {
+		t.Fatalf("greater date unexpectedly matched earlier date: %+v", gtMiss)
+	}
+	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, "type-none-of", automationmodel.AutomationRuleInput{
+		Name: "类型排除", InstallationID: credential.Installation.ID, Enabled: true, Trigger: trigger,
+		Conditions: []automationmodel.AutomationCondition{{Property: "type", Operator: "none_of", Value: json.RawMessage(`["story"]`)}},
+		Actions:    []automationmodel.AutomationAction{markAction},
+	})
+	must(t, err)
+	typeMiss, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, "type-none-of", automationmodel.AutomationPreviewInput{EventID: matchEvent})
+	must(t, err)
+	if typeMiss.Status != "skipped" || typeMiss.ReasonCode != "conditions_not_met" {
+		t.Fatalf("type none_of unexpectedly matched story: %+v", typeMiss)
 	}
 
 	// Simulate a pre-migration stored rule row (actions IS NULL, old equals JSON) and verify read + execution.
@@ -597,22 +672,29 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 	}
 	definition := configmodel.ProjectDefinition{
 		Revision: 1,
+		Roles:    []configmodel.ProjectRoleDefinition{{ID: "lead", Key: "lead", Name: "负责人"}},
 		Fields: []configmodel.ProjectField{
 			{ID: "note", Key: "note", Name: "关闭说明", Kind: "text"},
 			{ID: "tag", Key: "tag", Name: "处理标记", Kind: "text"},
+			{ID: "secret", Key: "secret", Name: "受限审批", Kind: "text"},
 		},
 		Forms: []configmodel.ProjectForm{{
 			ID: "close-form", Key: "close-form", Name: "关闭表单", TypeID: "story", Context: "transition",
 			Fields: []configmodel.ProjectFormField{{FieldID: "note", Required: true}},
 		}},
 		Types: []configmodel.ProjectWorkItemType{
-			{ID: "story", Key: "story", Name: "事项", WorkflowIDs: []string{"flow"}, DefaultWorkflowID: "flow",
-				FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "note"}, {FieldID: "tag"}}},
+			{ID: "story", Key: "story", Name: "事项", WorkflowIDs: []string{"flow", "guarded"}, DefaultWorkflowID: "flow", RoleIDs: []string{"lead"},
+				FieldBindings: []configmodel.ProjectFieldBinding{
+					{FieldID: "note"}, {FieldID: "tag"},
+					{FieldID: "secret", ReadRoleIDs: []string{"lead"}},
+				}},
 			{ID: "followup", Key: "followup", Name: "跟进", WorkflowIDs: []string{"plain"}, DefaultWorkflowID: "plain"},
 		},
 		Workflows: []configmodel.ProjectWorkflow{
 			{ID: "flow", Key: "flow", Name: "带表单流转", InitialStatusID: "open", Statuses: statuses,
 				Transitions: []configmodel.ProjectWorkflowTransition{{From: "open", To: "closed", FormID: "close-form"}}},
+			{ID: "guarded", Key: "guarded", Name: "受限流", InitialStatusID: "open", Statuses: statuses,
+				Transitions: []configmodel.ProjectWorkflowTransition{{From: "open", To: "closed"}}},
 			{ID: "plain", Key: "plain", Name: "普通流", InitialStatusID: "open", Statuses: statuses,
 				Transitions: []configmodel.ProjectWorkflowTransition{{From: "open", To: "closed"}}},
 		},
@@ -694,13 +776,14 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 		t.Fatalf("re-running worker after completion repeated work: worked=%v rev=%d", worked, read(chainItem.ID).Revision)
 	}
 
-	// 2. Failing 4th step rolls back item mutation, inbox notification, and channel delivery atomically.
+	// 2. Failing final step rolls back created item, field mutation, events, inbox notification, and channel delivery atomically.
 	const rollbackRuleID = "rollback-on-failure"
 	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, rollbackRuleID, automationmodel.AutomationRuleInput{
 		Name: "失败整体回滚", InstallationID: credential.Installation.ID, Enabled: true,
 		Trigger:    automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "story"},
 		Conditions: []automationmodel.AutomationCondition{{FieldID: "tag", Equals: json.RawMessage(`"rollback"`)}},
 		Actions: []automationmodel.AutomationAction{
+			{Kind: "create_record", TypeID: "followup", Title: "不应创建的跟进"},
 			{Kind: "set_fields", Values: map[string]json.RawMessage{"note": json.RawMessage(`"不应保留"`)}},
 			{Kind: "send_notification", Recipients: []automationmodel.AutomationNotificationRecipient{{Kind: "record_assignees"}},
 				NotificationTemplate: &notificationmodel.NotificationTemplate{Title: "不应入箱"}},
@@ -721,6 +804,12 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 	if afterRollback.Revision != rollbackItem.Revision || afterRollback.Values["note"] != nil {
 		t.Fatalf("failed step left record mutation behind: %+v", afterRollback)
 	}
+	var rolledBackFollowups int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records WHERE (tenant_id,project_id,type_id)=($1,$2,'followup')`,
+		admin.TenantID, project.ID).Scan(&rolledBackFollowups))
+	if rolledBackFollowups != 0 {
+		t.Fatalf("failed step left %d created records behind", rolledBackFollowups)
+	}
 	inbox, err := world.Notifications.MemberNotifications(ctx, actorSubject(assignee), notificationfixture.MemberNotificationQuery{Kind: "automation_work_item"})
 	must(t, err)
 	if len(inbox.Items) != 0 {
@@ -734,9 +823,15 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 	rbRuns, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, rollbackRuleID, automationmodel.RecordPageQuery{})
 	must(t, err)
 	if len(rbRuns.Items) != 1 || rbRuns.Items[0].Status != "failed" || rbRuns.Items[0].ReasonCode != "invalid_schedule_range" ||
-		len(rbRuns.Items[0].Steps) != 4 || rbRuns.Items[0].Steps[0].Status != "skipped" || rbRuns.Items[0].Steps[3].Status != "failed" ||
-		rbRuns.Items[0].Steps[3].ReasonCode != "invalid_schedule_range" {
+		len(rbRuns.Items[0].Steps) != 5 || rbRuns.Items[0].Steps[0].Status != "skipped" || rbRuns.Items[0].Steps[4].Status != "failed" ||
+		rbRuns.Items[0].Steps[4].ReasonCode != "invalid_schedule_range" {
 		t.Fatalf("failed run did not report the failing step cleanly: %+v", rbRuns.Items)
+	}
+	var leakedEvents int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE (tenant_id,project_id)=($1,$2) AND actor_automation_run_id=$3`,
+		admin.TenantID, project.ID, rbRuns.Items[0].ID).Scan(&leakedEvents))
+	if leakedEvents != 0 {
+		t.Fatalf("failed step left %d audit events behind", leakedEvents)
 	}
 
 	// 3. create_record followed by set_fields on source + loop protection + causation depth once per run + channel receipt on step.
@@ -777,27 +872,72 @@ func TestAutomationMultiStepExecutionAndRollbackOnPostgres(t *testing.T) {
 	if createdFollowup.TypeID != "followup" {
 		t.Fatalf("run resultRecordId was not the created item: %+v", createdFollowup)
 	}
-	var distinctRuns int
-	must(t, db.QueryRowContext(ctx, `SELECT count(DISTINCT actor_automation_run_id) FROM audit_events
+	var auditCount, distinctRuns int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*), count(DISTINCT actor_automation_run_id) FROM audit_events
 		WHERE (tenant_id, project_id) = ($1, $2) AND actor_automation_run_id = $3`,
-		admin.TenantID, project.ID, spawnRuns.Items[0].ID).Scan(&distinctRuns))
-	if distinctRuns != 1 {
-		t.Fatalf("multi-step run did not share one causation run id: %d", distinctRuns)
+		admin.TenantID, project.ID, spawnRuns.Items[0].ID).Scan(&auditCount, &distinctRuns))
+	if auditCount < 2 || distinctRuns != 1 {
+		t.Fatalf("multi-step run did not share one causation run id across steps: count=%d distinct=%d", auditCount, distinctRuns)
 	}
 
-	// Verify run list with both legacy (steps IS NULL) and new runs.
+	// Verify run list with both legacy (steps IS NULL) and new runs without relying on ordering.
 	_, err = db.ExecContext(ctx, `INSERT INTO automation_runs
-		(tenant_id, project_id, id, rule_id, rule_revision, trigger_position, status, source_record_id)
-		VALUES ($1, $2, 'legacy-run-no-steps', $3, 1, 1, 'succeeded', $4)`,
+		(tenant_id, project_id, id, rule_id, rule_revision, trigger_position, status, source_record_id, scheduled_for)
+		VALUES ($1, $2, 'legacy-run-no-steps', $3, 1, 1, 'succeeded', $4, TIMESTAMPTZ '2026-01-01T00:00:00Z')`,
 		admin.TenantID, project.ID, createAndEditID, spawnItem.ID)
 	must(t, err)
 	mixedRuns, err := world.Automation.ListAutomationRuns(ctx, automationActor(admin), project.ID, createAndEditID, automationmodel.RecordPageQuery{})
 	must(t, err)
-	if len(mixedRuns.Items) != 2 || len(mixedRuns.Items[0].Steps) != 3 || len(mixedRuns.Items[1].Steps) != 0 {
+	stepsByID := make(map[string]int, len(mixedRuns.Items))
+	for _, run := range mixedRuns.Items {
+		stepsByID[run.ID] = len(run.Steps)
+	}
+	if len(mixedRuns.Items) != 2 || stepsByID[spawnRuns.Items[0].ID] != 3 || stepsByID["legacy-run-no-steps"] != 0 {
 		t.Fatalf("run list did not distinguish runs with and without stored steps: %+v", mixedRuns.Items)
 	}
 
-	// 4. Reduced installation grant blocks execution and preview.
+	// 4. Hidden required transition field cannot be satisfied by a value the installation may not read.
+	const hiddenTransitionRuleID = "hidden-transition-form"
+	_, err = world.Automation.PutAutomationRule(ctx, automationActor(admin), project.ID, hiddenTransitionRuleID, automationmodel.AutomationRuleInput{
+		Name: "受限表单流转", InstallationID: credential.Installation.ID, Enabled: true,
+		Trigger:    automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "story"},
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "tag", Equals: json.RawMessage(`"secret-check"`)}},
+		Actions: []automationmodel.AutomationAction{
+			{Kind: "transition_status", WorkflowID: "guarded", FromStatusID: "open", ToStatusID: "closed"},
+		},
+	})
+	must(t, err)
+	nextDef := readAutomationProjectDefinition(t, world, admin, project.ID)
+	nextDef.Forms = append(nextDef.Forms, configmodel.ProjectForm{
+		ID: "secret-form", Key: "secret-form", Name: "受限关闭表单", TypeID: "story", Context: "transition",
+		Fields: []configmodel.ProjectFormField{{FieldID: "secret", Required: true}},
+	})
+	for i := range nextDef.Workflows {
+		if nextDef.Workflows[i].ID == "guarded" {
+			nextDef.Workflows[i].Transitions[0].FormID = "secret-form"
+		}
+	}
+	publishAutomationProjectDefinition(t, world, admin, project.ID, nextDef)
+	secretItem, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "story", WorkflowID: "guarded", Title: "含受限审批值",
+		Values: map[string]json.RawMessage{
+			"tag":    json.RawMessage(`"secret-check"`),
+			"secret": json.RawMessage(`"已审批"`),
+		},
+	}, "")
+	must(t, err)
+	secretEvent := statusAutomationEventID(t, db, admin, project, secretItem, "work_item.created")
+	secretPreview, err := world.Automation.PreviewAutomationRule(ctx, automationActor(admin), project.ID, hiddenTransitionRuleID, automationmodel.AutomationPreviewInput{EventID: secretEvent})
+	must(t, err)
+	if secretPreview.Status != "failed" || secretPreview.ReasonCode != "transition_required_field" {
+		t.Fatalf("preview relied on unreadable required transition field: %+v", secretPreview)
+	}
+	drainAutomation(t, ctx, world)
+	if afterSecret := read(secretItem.ID); afterSecret.Status != "open" {
+		t.Fatalf("execution transitioned using unreadable required field: %+v", afterSecret)
+	}
+
+	// 5. Reduced installation grant blocks execution and preview.
 	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, actorSubject(admin), admin.RequestID, credential.Installation.ID, project.ID, "viewer")
 	must(t, err)
 	reducedItem, err := world.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{

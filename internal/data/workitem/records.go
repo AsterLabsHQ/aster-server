@@ -1007,7 +1007,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			return workitembiz.Record{}, err
 		}
 		if actor.IsApplication() {
-			if err := requireAutomationTransitionForm(form, before); err != nil {
+			if err := requireAutomationTransitionForm(ctx, access, form, before); err != nil {
 				return workitembiz.Record{}, err
 			}
 		}

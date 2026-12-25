@@ -425,6 +425,30 @@ func staleAutomationRule() error {
 	return conflict("stale_revision", "自动化规则已更新，请刷新后重试")
 }
 
+// automationRuleRequiresLegacySentinel reports whether an older worker binary
+// would misread or mis-evaluate this rule if its action column held actions[0].
+func automationRuleRequiresLegacySentinel(rule automationRuleRevision) bool {
+	actions := rule.EffectiveActions()
+	if len(actions) != 1 || rule.EffectiveConditionMatch() != automationmodel.ConditionMatchAll {
+		return true
+	}
+	if actions[0].Kind == automationSetDates {
+		return true
+	}
+	if slices.ContainsFunc(rule.Conditions, automationConditionRequiresNewWorker) {
+		return true
+	}
+	if rule.Trigger.Deadline != nil && rule.Trigger.Deadline.Recurrence != nil &&
+		slices.ContainsFunc(rule.Trigger.Deadline.Recurrence.StopWhen, automationConditionRequiresNewWorker) {
+		return true
+	}
+	return false
+}
+
+func automationConditionRequiresNewWorker(condition AutomationCondition) bool {
+	return condition.Property != "" || condition.EffectiveOperator() != automationmodel.ConditionOperatorEquals
+}
+
 func persistAutomationRule(ctx context.Context, tx *sql.Tx, memberID string, rule *automationRuleRevision) error {
 	trigger, err := json.Marshal(rule.Trigger)
 	if err != nil {
@@ -439,10 +463,10 @@ func persistAutomationRule(ctx context.Context, tx *sql.Tx, memberID string, rul
 	if err != nil {
 		return err
 	}
-	// Multi-step rules store a sentinel in legacy "action" so older workers fail
-	// validation instead of silently executing only the first step.
+	// Rules using multi-step actions, conditionMatch "any", new operators/properties,
+	// or set_dates store a sentinel in legacy "action" so older workers reject them cleanly.
 	var actionJSON []byte
-	if len(actions) == 1 {
+	if !automationRuleRequiresLegacySentinel(*rule) {
 		actionJSON, err = json.Marshal(actions[0])
 		if err != nil {
 			return err

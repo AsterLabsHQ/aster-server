@@ -87,6 +87,6 @@ func ValidateAutomationRecurrenceConditionsTx(ctx context.Context, tx *sql.Tx, t
 	if err != nil {
 		return err
 	}
-	kind := indexBy(types, func(kind Type) string { return kind.ID })[typeID]
-	return configengine.ValidateAutomationRecurrenceConditions(kind, conditions)
+	kinds := indexBy(types, func(kind Type) string { return kind.ID })
+	return configengine.ValidateAutomationRecurrenceConditions(kinds, kinds[typeID], conditions)
 }

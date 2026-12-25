@@ -7,7 +7,6 @@ import (
 	"errors"
 	"maps"
 	"reflect"
-	"slices"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
@@ -187,15 +186,30 @@ func requireAutomationStatusTransition(ctx context.Context, access recordAccess,
 	return nil
 }
 
-func requireAutomationTransitionForm(form *configmodel.RecordTransitionForm, before workitembiz.Record) error {
+func requireAutomationTransitionForm(ctx context.Context, access recordAccess, form *configmodel.RecordTransitionForm, before workitembiz.Record) error {
 	if form == nil {
 		return nil
 	}
-	// Earlier steps or existing values may satisfy required transition fields; automation still cannot submit form inputs directly.
-	if slices.ContainsFunc(form.Fields, func(field configmodel.Field) bool {
-		return field.Required && !recordFormHasRequiredValue(field, before.Values[field.ID])
-	}) {
-		return invalid("transition_required_field", "自动化无法提交需要填写必填字段的流转表单")
+	// Earlier steps or existing public values may satisfy required transition fields,
+	// but the installation must never rely on values it is not allowed to read.
+	var readable map[string]bool
+	for _, field := range form.Fields {
+		if !field.Required {
+			continue
+		}
+		if len(field.ReadRoleIDs) != 0 || len(field.ReadGroupIDs) != 0 {
+			return invalid("transition_required_field", "自动化无法提交需要填写必填字段的流转表单")
+		}
+		if readable == nil {
+			var err error
+			readable, err = access.readableRecordFieldIDs(ctx, before)
+			if err != nil {
+				return err
+			}
+		}
+		if !readable[field.ID] || !recordFormHasRequiredValue(field, before.Values[field.ID]) {
+			return invalid("transition_required_field", "自动化无法提交需要填写必填字段的流转表单")
+		}
 	}
 	return nil
 }

@@ -385,9 +385,28 @@ func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor ac
 		steps[i] = automationmodel.AutomationRunStep{Kind: action.Kind, Status: "skipped"}
 	}
 	currentSource := source
+	execution := automationtx.InstallationExecutionForActor(ctx, actor)
+	sharedProject := execution != nil && execution.SharedProject
 	status, reason := "succeeded", ""
 	var firstCreatedID, firstResultID, firstSkippedReason string
 	anyApplied := false
+	failRun := func(stepIndex int, code string) error {
+		// Roll back every earlier step so no partial mutations or deliveries persist.
+		if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT automation_action`); rollbackErr != nil {
+			return rollbackErr
+		}
+		for j := range steps {
+			steps[j].Status = "skipped"
+			steps[j].ReasonCode = ""
+			steps[j].ResultRecordID = ""
+		}
+		steps[stepIndex].Status = "failed"
+		steps[stepIndex].ReasonCode = code
+		status, reason = "failed", code
+		firstCreatedID, firstResultID = "", ""
+		anyApplied = false
+		return nil
+	}
 	for i, action := range actions {
 		if _, err := tx.ExecContext(ctx, `SAVEPOINT automation_step`); err != nil {
 			return "", err
@@ -399,13 +418,13 @@ func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor ac
 			if code == "" {
 				return "", err
 			}
-			if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT automation_step`); rollbackErr != nil {
-				return "", rollbackErr
-			}
-			if _, releaseErr := tx.ExecContext(ctx, `RELEASE SAVEPOINT automation_step`); releaseErr != nil {
-				return "", releaseErr
-			}
 			if automationActionSkipped(code) {
+				if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT automation_step`); rollbackErr != nil {
+					return "", rollbackErr
+				}
+				if _, releaseErr := tx.ExecContext(ctx, `RELEASE SAVEPOINT automation_step`); releaseErr != nil {
+					return "", releaseErr
+				}
 				steps[i].Status = "skipped"
 				steps[i].ReasonCode = code
 				if firstSkippedReason == "" {
@@ -413,20 +432,9 @@ func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor ac
 				}
 				continue
 			}
-			// A failing step rolls back every earlier step so no partial mutations or deliveries persist.
-			if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT automation_action`); rollbackErr != nil {
+			if rollbackErr := failRun(i, code); rollbackErr != nil {
 				return "", rollbackErr
 			}
-			for j := range steps {
-				steps[j].Status = "skipped"
-				steps[j].ReasonCode = ""
-				steps[j].ResultRecordID = ""
-			}
-			steps[i].Status = "failed"
-			steps[i].ReasonCode = code
-			status, reason = "failed", code
-			firstCreatedID, firstResultID = "", ""
-			anyApplied = false
 			break
 		}
 		if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT automation_step`); err != nil {
@@ -443,11 +451,18 @@ func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor ac
 				firstResultID = stepResultID
 			}
 		}
-		if automationActionMutatesSource(action.Kind) && i+1 < len(actions) {
-			// Reload so later steps observe the updated revision, status, fields and schedule.
-			reloaded, err := s.collaborators.Worker.LoadSource(ctx, tx, actor, rule, currentSource.ID, false)
+		if (automationActionMutatesSource(action.Kind) || action.Kind == "create_record") && i+1 < len(actions) {
+			// Reload under the same lock mode so later steps see the new revision and visibility.
+			reloaded, err := s.collaborators.Worker.LoadSource(ctx, tx, actor, rule, currentSource.ID, sharedProject)
 			if err != nil {
-				return "", err
+				code := automationDomainCode(err)
+				if code == "" {
+					return "", err
+				}
+				if rollbackErr := failRun(i, code); rollbackErr != nil {
+					return "", rollbackErr
+				}
+				break
 			}
 			currentSource = reloaded
 		}
@@ -533,77 +548,83 @@ func automationTransitionEventCurrent(ctx context.Context, tx *sql.Tx, rule auto
 	return current, err
 }
 
-const automationConditionSingleMatchSQL = `(SELECT CASE COALESCE(NULLIF(condition->>'operator', ''), 'equals')
-	WHEN 'is_empty' THEN
-		stored.val IS NULL OR stored.val = 'null'::jsonb OR stored.val = '""'::jsonb OR stored.val = '[]'::jsonb
-	WHEN 'is_set' THEN
-		stored.val IS NOT NULL AND stored.val <> 'null'::jsonb AND stored.val <> '""'::jsonb AND stored.val <> '[]'::jsonb
-	WHEN 'equals' THEN
-		CASE WHEN jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'string'
-			AND (stored.val#>>'{}') ~ '^\d{4}-\d{2}-\d{2}$' AND (operand.val#>>'{}') ~ '^\d{4}-\d{2}-\d{2}$'
-			AND pg_input_is_valid(stored.val#>>'{}', 'pg_catalog.date')
-			AND pg_input_is_valid(operand.val#>>'{}', 'pg_catalog.date')
-		THEN (stored.val#>>'{}')::date = (operand.val#>>'{}')::date
-		ELSE stored.val IS NOT DISTINCT FROM operand.val END
-	WHEN 'not_equals' THEN
-		stored.val IS NOT NULL AND stored.val <> 'null'::jsonb AND stored.val <> '""'::jsonb AND stored.val <> '[]'::jsonb
-		AND CASE WHEN jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'string'
-			AND (stored.val#>>'{}') ~ '^\d{4}-\d{2}-\d{2}$' AND (operand.val#>>'{}') ~ '^\d{4}-\d{2}-\d{2}$'
-			AND pg_input_is_valid(stored.val#>>'{}', 'pg_catalog.date')
-			AND pg_input_is_valid(operand.val#>>'{}', 'pg_catalog.date')
-		THEN (stored.val#>>'{}')::date <> (operand.val#>>'{}')::date
-		ELSE stored.val IS DISTINCT FROM operand.val END
-	WHEN 'any_of' THEN
-		CASE WHEN jsonb_typeof(operand.val) <> 'array' THEN false
-		WHEN jsonb_typeof(stored.val) = 'array' THEN
-			EXISTS (SELECT 1 FROM jsonb_array_elements_text(operand.val) AS want(v) WHERE stored.val ? want.v)
-		WHEN jsonb_typeof(stored.val) = 'string' THEN
-			operand.val ? (stored.val#>>'{}')
+const automationConditionSingleMatchSQL = `(SELECT CASE
+	WHEN condition->>'property' = 'assignee' THEN
+		CASE COALESCE(NULLIF(condition->>'operator', ''), 'equals')
+		WHEN 'is_empty' THEN NOT EXISTS (SELECT 1 FROM record_assignees assignee
+			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (item.tenant_id, item.project_id, item.id))
+		WHEN 'is_set' THEN EXISTS (SELECT 1 FROM record_assignees assignee
+			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (item.tenant_id, item.project_id, item.id))
+		WHEN 'any_of' THEN jsonb_typeof(operand.val) = 'array' AND EXISTS (SELECT 1 FROM record_assignees assignee
+			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (item.tenant_id, item.project_id, item.id)
+			AND operand.val ? assignee.member_id)
+		WHEN 'none_of' THEN jsonb_typeof(operand.val) = 'array' AND NOT EXISTS (SELECT 1 FROM record_assignees assignee
+			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (item.tenant_id, item.project_id, item.id)
+			AND operand.val ? assignee.member_id)
 		ELSE false END
-	WHEN 'none_of' THEN
-		NOT COALESCE(CASE WHEN jsonb_typeof(operand.val) <> 'array' THEN false
-		WHEN jsonb_typeof(stored.val) = 'array' THEN
-			EXISTS (SELECT 1 FROM jsonb_array_elements_text(operand.val) AS want(v) WHERE stored.val ? want.v)
-		WHEN jsonb_typeof(stored.val) = 'string' THEN
-			operand.val ? (stored.val#>>'{}')
-		ELSE false END, false)
-	WHEN 'greater' THEN
-		CASE WHEN jsonb_typeof(stored.val) = 'number' AND jsonb_typeof(operand.val) = 'number' THEN
-			stored.val > operand.val
-		WHEN jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'string'
-			AND (stored.val#>>'{}') ~ '^\d{4}-\d{2}-\d{2}$' AND (operand.val#>>'{}') ~ '^\d{4}-\d{2}-\d{2}$'
-			AND pg_input_is_valid(stored.val#>>'{}', 'pg_catalog.date')
-			AND pg_input_is_valid(operand.val#>>'{}', 'pg_catalog.date') THEN
-			(stored.val#>>'{}')::date > (operand.val#>>'{}')::date
+	ELSE CASE COALESCE(NULLIF(condition->>'operator', ''), 'equals')
+		WHEN 'is_empty' THEN
+			stored.val IS NULL OR stored.val = 'null'::jsonb OR stored.val = '""'::jsonb OR stored.val = '[]'::jsonb
+		WHEN 'is_set' THEN
+			stored.val IS NOT NULL AND stored.val <> 'null'::jsonb AND stored.val <> '""'::jsonb AND stored.val <> '[]'::jsonb
+		WHEN 'equals' THEN
+			operand.val IS NOT NULL AND stored.val = operand.val
+		WHEN 'not_equals' THEN
+			stored.val IS NOT NULL AND stored.val <> 'null'::jsonb AND stored.val <> '""'::jsonb AND stored.val <> '[]'::jsonb
+			AND jsonb_typeof(stored.val) = jsonb_typeof(operand.val) AND stored.val <> operand.val
+		WHEN 'any_of' THEN
+			CASE WHEN jsonb_typeof(operand.val) <> 'array' THEN false
+			WHEN jsonb_typeof(stored.val) = 'array' THEN
+				EXISTS (SELECT 1 FROM jsonb_array_elements_text(operand.val) AS want(v) WHERE stored.val ? want.v)
+			WHEN jsonb_typeof(stored.val) = 'string' THEN
+				operand.val ? (stored.val#>>'{}')
+			ELSE false END
+		WHEN 'none_of' THEN
+			jsonb_typeof(operand.val) = 'array' AND NOT COALESCE(CASE
+			WHEN jsonb_typeof(stored.val) = 'array' THEN
+				EXISTS (SELECT 1 FROM jsonb_array_elements_text(operand.val) AS want(v) WHERE stored.val ? want.v)
+			WHEN jsonb_typeof(stored.val) = 'string' THEN
+				operand.val ? (stored.val#>>'{}')
+			ELSE false END, false)
+		WHEN 'greater' THEN
+			CASE WHEN jsonb_typeof(stored.val) = 'number' AND jsonb_typeof(operand.val) = 'number' THEN
+				stored.val > operand.val
+			WHEN jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'string'
+				AND (stored.val#>>'{}') COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+				AND (operand.val#>>'{}') COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+				AND pg_input_is_valid(stored.val#>>'{}', 'pg_catalog.date')
+				AND pg_input_is_valid(operand.val#>>'{}', 'pg_catalog.date') THEN
+				(stored.val#>>'{}')::date > (operand.val#>>'{}')::date
+			ELSE false END
+		WHEN 'less' THEN
+			CASE WHEN jsonb_typeof(stored.val) = 'number' AND jsonb_typeof(operand.val) = 'number' THEN
+				stored.val < operand.val
+			WHEN jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'string'
+				AND (stored.val#>>'{}') COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+				AND (operand.val#>>'{}') COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+				AND pg_input_is_valid(stored.val#>>'{}', 'pg_catalog.date')
+				AND pg_input_is_valid(operand.val#>>'{}', 'pg_catalog.date') THEN
+				(stored.val#>>'{}')::date < (operand.val#>>'{}')::date
+			ELSE false END
+		WHEN 'contains' THEN
+			jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'string'
+			AND strpos(lower(stored.val#>>'{}'), lower(operand.val#>>'{}')) > 0
 		ELSE false END
-	WHEN 'less' THEN
-		CASE WHEN jsonb_typeof(stored.val) = 'number' AND jsonb_typeof(operand.val) = 'number' THEN
-			stored.val < operand.val
-		WHEN jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'string'
-			AND (stored.val#>>'{}') ~ '^\d{4}-\d{2}-\d{2}$' AND (operand.val#>>'{}') ~ '^\d{4}-\d{2}-\d{2}$'
-			AND pg_input_is_valid(stored.val#>>'{}', 'pg_catalog.date')
-			AND pg_input_is_valid(operand.val#>>'{}', 'pg_catalog.date') THEN
-			(stored.val#>>'{}')::date < (operand.val#>>'{}')::date
-		ELSE false END
-	WHEN 'contains' THEN
-		jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'string'
-		AND strpos(lower(stored.val#>>'{}'), lower(operand.val#>>'{}')) > 0
-	ELSE false END
+	END
 	FROM (SELECT CASE COALESCE(condition->>'property', '')
 		WHEN '' THEN item.attributes -> (condition->>'fieldId')
 		WHEN 'status' THEN to_jsonb(item.status)
 		WHEN 'type' THEN to_jsonb(item.type_id)
 		WHEN 'due_date' THEN CASE WHEN item.planned_due_date IS NOT NULL THEN to_jsonb(to_char(item.planned_due_date, 'YYYY-MM-DD')) END
-		WHEN 'assignee' THEN (SELECT COALESCE(jsonb_agg(assignee.member_id), '[]'::jsonb) FROM record_assignees assignee
-			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (item.tenant_id, item.project_id, item.id))
-		END AS val OFFSET 0) stored
+		END AS val) stored
 	CROSS JOIN (SELECT COALESCE(condition->'value', condition->'equals') AS val) operand)`
 
-const automationConditionsPredicateSQL = `(jsonb_array_length(automation_condition.predicates) = 0 OR
+const automationConditionsPredicateSQL = `(CASE WHEN jsonb_typeof(automation_condition.predicates) = 'array'
+	THEN jsonb_array_length(automation_condition.predicates) ELSE 0 END = 0 OR
 	CASE COALESCE(NULLIF(automation_condition.match_mode, ''), 'all')
-	WHEN 'any' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(automation_condition.predicates) condition
+	WHEN 'any' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(NULLIF(automation_condition.predicates, 'null'::jsonb), '[]'::jsonb)) condition
 		WHERE COALESCE(` + automationConditionSingleMatchSQL + `, false))
-	ELSE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(automation_condition.predicates) condition
+	ELSE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(NULLIF(automation_condition.predicates, 'null'::jsonb), '[]'::jsonb)) condition
 		WHERE NOT COALESCE(` + automationConditionSingleMatchSQL + `, false))
 	END)`
 

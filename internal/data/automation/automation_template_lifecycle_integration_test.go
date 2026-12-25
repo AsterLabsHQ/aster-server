@@ -43,6 +43,14 @@ func TestAutomationTemplateLifecycleOnPostgres(t *testing.T) {
 	if len(first.Configuration.AutomationTemplates) != 1 || first.Configuration.AutomationTemplates[0].ID != presets[0].ID {
 		t.Fatalf("first template release lost its portable automation: %+v", first.Configuration.AutomationTemplates)
 	}
+	// Verify unchanged single-step old template keeps its exact legacy JSON shape (no actions/conditionMatch).
+	legacyPresetRaw, err := json.Marshal(first.Configuration.AutomationTemplates[0])
+	must(t, err)
+	var legacyPresetFields map[string]json.RawMessage
+	must(t, json.Unmarshal(legacyPresetRaw, &legacyPresetFields))
+	if legacyPresetFields["action"] == nil || legacyPresetFields["actions"] != nil || legacyPresetFields["conditionMatch"] != nil {
+		t.Fatalf("single-step template changed legacy JSON shape: %s", legacyPresetRaw)
+	}
 
 	create := configmodel.CreateProjectInput{Name: "带有待启用规则的项目", SpaceID: space.ID, TemplateID: template.ID, TemplateRevision: first.Revision}
 	preview, err := world.Definition.PreviewProjectCreation(ctx, definitionActor(owner), create)
@@ -180,15 +188,36 @@ func TestAutomationMultiStepTemplateLifecycleOnPostgres(t *testing.T) {
 		},
 	})
 	must(t, err)
+	// Add a standalone portable multi-step rule directly on the project to verify capture from automation_rule_revisions.
+	_, err = world.Automation.PutAutomationRule(ctx, automationActor(owner), project.ID, "captured-multi", automationmodel.AutomationRuleInput{
+		Name: "项目新增多步规则", InstallationID: credential.Installation.ID, Enabled: true,
+		Trigger:        automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
+		ConditionMatch: "any",
+		Conditions: []automationmodel.AutomationCondition{
+			{FieldID: "priority", Operator: "not_equals", Value: json.RawMessage(`"low"`)},
+			{Property: "assignee", Operator: "is_empty"},
+		},
+		Actions: []automationmodel.AutomationAction{
+			{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"已捕获"`)}},
+			{Kind: "set_dates", StartDate: &start, DueDate: &due},
+		},
+	})
+	must(t, err)
 	captured, err := world.Definition.CreateTemplate(ctx, definitionActor(owner), configmodel.CreateTemplateInput{
 		Name: "从多步项目另存", ProjectID: project.ID,
 	})
 	must(t, err)
 	capturedRelease, err := world.Definition.TemplateRelease(ctx, definitionActor(owner), captured.ID, captured.Revision)
 	must(t, err)
-	if len(capturedRelease.Configuration.AutomationTemplates) != 1 || capturedRelease.Configuration.AutomationTemplates[0].ConditionMatch != "any" ||
-		len(capturedRelease.Configuration.AutomationTemplates[0].Actions) != 2 ||
+	capturedByID := make(map[string]automationmodel.AutomationTemplate, len(capturedRelease.Configuration.AutomationTemplates))
+	for _, p := range capturedRelease.Configuration.AutomationTemplates {
+		capturedByID[p.ID] = p
+	}
+	capturedRule, hasCaptured := capturedByID["captured-multi"]
+	if len(capturedRelease.Configuration.AutomationTemplates) != 2 || !hasCaptured ||
+		capturedRule.ConditionMatch != "any" || len(capturedRule.Actions) != 2 || !capturedRule.Action.IsZero() ||
+		capturedByID["triage-multi"].ConditionMatch != "any" || len(capturedByID["triage-multi"].Actions) != 2 ||
 		slices.ContainsFunc(capturedRelease.Configuration.AutomationTemplates, func(p automationmodel.AutomationTemplate) bool { return p.ID == "channel-multi" }) {
-		t.Fatalf("captured template did not preserve portable multi-step rule or leaked channel rule: %+v", capturedRelease.Configuration.AutomationTemplates)
+		t.Fatalf("captured template did not preserve portable multi-step rules or leaked channel rule: %+v", capturedRelease.Configuration.AutomationTemplates)
 	}
 }

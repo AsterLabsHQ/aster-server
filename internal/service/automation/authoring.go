@@ -6,10 +6,12 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 )
 
 // AuthoringValidation applies the same strict transport rules to project
@@ -492,6 +494,9 @@ func (v AuthoringValidation) deadline(raw []byte) error {
 }
 
 func (v AuthoringValidation) conditions(raw json.RawMessage) error {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return errors.New("conditions must be an array")
+	}
 	var list []json.RawMessage
 	if err := json.Unmarshal(raw, &list); err != nil {
 		return err
@@ -500,6 +505,9 @@ func (v AuthoringValidation) conditions(raw json.RawMessage) error {
 }
 
 func (v AuthoringValidation) conditionList(conditions []json.RawMessage) error {
+	if len(conditions) > automationmodel.MaxAutomationConditions {
+		return errors.New("automation conditions exceed maximum count")
+	}
 	for _, rawCondition := range conditions {
 		if err := v.ValidateObjectProperties(rawCondition, "fieldId", "property", "operator", "equals", "value"); err != nil {
 			return err
@@ -560,12 +568,15 @@ func (v AuthoringValidation) conditionList(conditions []json.RawMessage) error {
 				return errors.New("set condition operator requires a value array")
 			}
 			var rawItems []json.RawMessage
-			if err := json.Unmarshal(fields["value"], &rawItems); err != nil || len(rawItems) == 0 || len(rawItems) > 50 {
+			if err := json.Unmarshal(fields["value"], &rawItems); err != nil ||
+				len(rawItems) == 0 || len(rawItems) > automationmodel.MaxAutomationConditionListItems {
 				return errors.New("set condition operator requires a non-empty string array")
 			}
 			for _, item := range rawItems {
 				var text string
-				if bytes.Equal(bytes.TrimSpace(item), []byte("null")) || json.Unmarshal(item, &text) != nil {
+				if bytes.Equal(bytes.TrimSpace(item), []byte("null")) || !validate.ValidFieldJSON(item) ||
+					json.Unmarshal(item, &text) != nil || text == "" || strings.ContainsRune(text, 0) ||
+					utf8.RuneCountInString(text) > automationmodel.MaxAutomationConditionListItemRunes {
 					return errors.New("set condition operator requires a non-empty string array")
 				}
 			}
@@ -587,7 +598,7 @@ func validConditionProperty(property string) bool {
 }
 
 func validConditionScalar(raw json.RawMessage) bool {
-	if len(raw) == 0 {
+	if len(raw) == 0 || !validate.ValidFieldJSON(raw) {
 		return false
 	}
 	var value any
@@ -596,9 +607,11 @@ func validConditionScalar(raw json.RawMessage) bool {
 	if err := decoder.Decode(&value); err != nil {
 		return false
 	}
-	switch value.(type) {
-	case bool, string, json.Number:
+	switch typed := value.(type) {
+	case bool, json.Number:
 		return true
+	case string:
+		return !strings.ContainsRune(typed, 0) && utf8.RuneCountInString(typed) <= automationmodel.MaxAutomationConditionTextRunes
 	default:
 		return false
 	}

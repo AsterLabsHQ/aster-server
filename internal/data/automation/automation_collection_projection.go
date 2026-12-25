@@ -159,10 +159,14 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 			plan := plans[sample.RecordID]
 			sample.RecipientResolution = plan.Resolution
 			if plan.HasRecipients {
-				sample.ActionStatus = "would_apply"
-			} else {
+				if result.ActionIssue == nil {
+					sample.ActionStatus = "would_apply"
+				}
+			} else if len(actions) == 1 {
 				sample.ActionStatus = "skipped"
 				sample.ReasonCode = "automation_notification_no_recipients"
+			} else if result.ActionIssue == nil {
+				sample.ActionStatus = "would_apply"
 			}
 		}
 	}

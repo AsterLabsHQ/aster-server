@@ -15,10 +15,13 @@ import (
 )
 
 const (
-	MaxAutomationTemplates = automationmodel.MaxAutomationTemplates
-	MaxAutomationActions   = automationmodel.MaxAutomationActions
-	MaxMetricDigestCharts  = automationmodel.MaxMetricDigestCharts
-	MaxMetricDigestMembers = automationmodel.MaxMetricDigestMembers
+	MaxAutomationTemplates          = automationmodel.MaxAutomationTemplates
+	MaxAutomationActions            = automationmodel.MaxAutomationActions
+	MaxAutomationConditions         = automationmodel.MaxAutomationConditions
+	MaxAutomationConditionListItems = automationmodel.MaxAutomationConditionListItems
+	MaxAutomationConditionTextRunes = automationmodel.MaxAutomationConditionTextRunes
+	MaxMetricDigestCharts           = automationmodel.MaxMetricDigestCharts
+	MaxMetricDigestMembers          = automationmodel.MaxMetricDigestMembers
 
 	MaxNotificationTemplateCharacters = 500
 	MaxNotificationTemplateReferences = 20
@@ -375,7 +378,7 @@ func ValidateAutomationRuleShape(trigger AutomationTrigger, conditionMatch strin
 		trigger.EventType != "work_item.node_activated" && !automationmodel.IsScheduledTrigger(trigger) {
 		return invalidAutomationDefinition("只有节点激活或完成事件可按工作流或节点触发")
 	}
-	if !configIdentifier.MatchString(trigger.TypeID) || len(conditions) > 20 {
+	if !configIdentifier.MatchString(trigger.TypeID) || len(conditions) > MaxAutomationConditions {
 		return invalidAutomationDefinition("请选择触发工作项类型，检查条件与字段数量")
 	}
 	for _, condition := range conditions {
@@ -595,7 +598,7 @@ func validateAutomationDeadlineTrigger(trigger AutomationTrigger) error {
 		if recurrence.EveryDays < 1 || recurrence.EveryDays > 365 {
 			return invalidAutomationDefinition("重复间隔须为 1 至 365 个自然日")
 		}
-		if recurrence.StopWhen != nil && (len(recurrence.StopWhen) < 1 || len(recurrence.StopWhen) > 20) {
+		if recurrence.StopWhen != nil && (len(recurrence.StopWhen) < 1 || len(recurrence.StopWhen) > MaxAutomationConditions) {
 			return invalidAutomationDefinition("停止条件须包含 1 至 20 项比较")
 		}
 	}
@@ -985,8 +988,8 @@ func ValidateAutomationRuleReferencesWithWorkflowCheck(kinds map[string]Type, de
 	return nil
 }
 
-func ValidateAutomationRecurrenceConditions(source Type, stopWhen []AutomationCondition) error {
-	return validateAutomationRecurrenceConditionsWithContext(nil, source, nil, stopWhen, false)
+func ValidateAutomationRecurrenceConditions(kinds map[string]Type, source Type, stopWhen []AutomationCondition) error {
+	return validateAutomationRecurrenceConditionsWithContext(kinds, source, nil, stopWhen, false)
 }
 
 func validateAutomationRecurrenceConditionsWithContext(kinds map[string]Type, source Type, definition *ProjectDefinition, stopWhen []AutomationCondition, checkWorkflow bool) error {
@@ -1067,7 +1070,7 @@ func validAutomationPropertyCondition(property, op string, operand json.RawMessa
 			return (*allowedStatuses)[id]
 		case automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
 			var ids []string
-			if json.Unmarshal(operand, &ids) != nil || len(ids) == 0 || !validDefinitionIDs(ids, 50) {
+			if json.Unmarshal(operand, &ids) != nil || len(ids) == 0 || !validDefinitionIDs(ids, MaxAutomationConditionListItems) {
 				return false
 			}
 			if !checkWorkflow {
@@ -1104,7 +1107,7 @@ func validAutomationPropertyCondition(property, op string, operand json.RawMessa
 			return json.Unmarshal(operand, &id) == nil && validType(id)
 		case automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
 			var ids []string
-			if json.Unmarshal(operand, &ids) != nil || len(ids) == 0 || !validDefinitionIDs(ids, 50) {
+			if json.Unmarshal(operand, &ids) != nil || len(ids) == 0 || !validDefinitionIDs(ids, MaxAutomationConditionListItems) {
 				return false
 			}
 			for _, id := range ids {
@@ -1122,7 +1125,7 @@ func validAutomationPropertyCondition(property, op string, operand json.RawMessa
 			return true
 		case automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
 			var ids []string
-			return json.Unmarshal(operand, &ids) == nil && len(ids) > 0 && len(ids) <= 50 &&
+			return json.Unmarshal(operand, &ids) == nil && len(ids) > 0 && len(ids) <= MaxAutomationConditionListItems &&
 				workitemmodel.ValidateSnapshotFieldValue(Field{Kind: "multi_member"}, operand) == nil
 		default:
 			return false
@@ -1143,6 +1146,11 @@ func validAutomationPropertyCondition(property, op string, operand json.RawMessa
 	}
 }
 
+func validAutomationConditionTextOperand(operand json.RawMessage) bool {
+	var text string
+	return json.Unmarshal(operand, &text) == nil && utf8.RuneCountInString(text) <= MaxAutomationConditionTextRunes
+}
+
 func validAutomationFieldCondition(field Field, op string, operand json.RawMessage) bool {
 	switch op {
 	case automationmodel.ConditionOperatorIsEmpty, automationmodel.ConditionOperatorIsSet:
@@ -1151,16 +1159,19 @@ func validAutomationFieldCondition(field Field, op string, operand json.RawMessa
 		if !automationConditionFieldKind(field.Kind) && field.Kind != "member" {
 			return false
 		}
+		if (field.Kind == "text" || field.Kind == "rich_text" || field.Kind == "url") && !validAutomationConditionTextOperand(operand) {
+			return false
+		}
 		return !workitemmodel.RecordValueCleared(operand) && workitemmodel.ValidateSnapshotFieldValue(field, operand) == nil
 	case automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
 		switch field.Kind {
 		case "select", "multi_select":
 			var ids []string
-			return json.Unmarshal(operand, &ids) == nil && len(ids) > 0 && len(ids) <= 50 &&
+			return json.Unmarshal(operand, &ids) == nil && len(ids) > 0 && len(ids) <= MaxAutomationConditionListItems &&
 				workitemmodel.ValidateSnapshotFieldValue(Field{Kind: "multi_select", Options: field.Options}, operand) == nil
 		case "member", "multi_member":
 			var ids []string
-			return json.Unmarshal(operand, &ids) == nil && len(ids) > 0 && len(ids) <= 50 &&
+			return json.Unmarshal(operand, &ids) == nil && len(ids) > 0 && len(ids) <= MaxAutomationConditionListItems &&
 				workitemmodel.ValidateSnapshotFieldValue(Field{Kind: "multi_member"}, operand) == nil
 		case "tags":
 			tags, err := workitemmodel.ParseTagList(operand)
@@ -1180,10 +1191,12 @@ func validAutomationFieldCondition(field Field, op string, operand json.RawMessa
 		case "text", "url":
 			var text string
 			return json.Unmarshal(operand, &text) == nil && text != "" &&
+				utf8.RuneCountInString(text) <= MaxAutomationConditionTextRunes &&
 				workitemmodel.ValidateSnapshotFieldValue(Field{Kind: "text"}, operand) == nil
 		case "rich_text":
 			var text string
 			return json.Unmarshal(operand, &text) == nil && text != "" &&
+				utf8.RuneCountInString(text) <= MaxAutomationConditionTextRunes &&
 				workitemmodel.ValidateSnapshotFieldValue(Field{Kind: "rich_text"}, operand) == nil
 		default:
 			return false
@@ -1338,7 +1351,10 @@ func automationTransitionFormSatisfied(source Type, form ProjectForm, earlierSet
 			return false
 		}
 		value, present := earlierSetValues[field.FieldID]
-		if !present || !workitemmodel.RecordFormHasRequiredValue(sourceFields[field.FieldID], value) {
+		// Mark Required so blank text or empty lists fail just as they do on transition execution.
+		targetField := sourceFields[field.FieldID]
+		targetField.Required = true
+		if !present || !workitemmodel.RecordFormHasRequiredValue(targetField, value) {
 			return false
 		}
 	}

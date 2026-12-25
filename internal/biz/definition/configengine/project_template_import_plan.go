@@ -213,11 +213,12 @@ func rewriteImportedTemplateAutomation(rule AutomationTemplate, id, name string,
 	for i := range actions {
 		actions[i] = rewriteImportedAutomationAction(actions[i], rewrite)
 	}
-	rule.Actions = actions
 	if len(actions) == 1 {
 		rule.Action = actions[0]
+		rule.Actions = nil
 	} else {
 		rule.Action = AutomationAction{}
+		rule.Actions = actions
 	}
 	return rule
 }
