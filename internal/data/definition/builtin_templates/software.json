@@ -115,6 +115,12 @@
         "id": "iteration",
         "key": "iteration",
         "name": "迭代",
+        "sprint": {
+          "itemRelationIds": [
+            "iteration_requirement",
+            "iteration_bug"
+          ]
+        },
         "fieldBindings": [
           {
             "fieldId": "iteration_goal"
@@ -257,6 +263,14 @@
         "reverseName": "所属迭代",
         "sourceTypeId": "iteration",
         "targetTypeId": "requirement",
+        "targetMax": 1
+      },
+      {
+        "id": "iteration_bug",
+        "name": "迭代缺陷",
+        "reverseName": "所属迭代",
+        "sourceTypeId": "iteration",
+        "targetTypeId": "bug",
         "targetMax": 1
       },
       {

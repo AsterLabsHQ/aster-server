@@ -93,6 +93,25 @@ const (
 			WHEN 'record.type' THEN to_jsonb(r.type_id)
 			WHEN 'record.status' THEN to_jsonb(r.status)
 			WHEN 'record.state' THEN to_jsonb(CASE WHEN r.terminated_at IS NOT NULL THEN 'terminated' WHEN r.frozen_at IS NOT NULL THEN 'frozen' ELSE 'open' END)
+			WHEN 'record.sprint' THEN (
+				SELECT to_jsonb(sprint.id::text)
+				FROM (
+					SELECT l.source_id AS sprint_id
+					FROM jsonb_array_elements_text(COALESCE((NULLIF(n.val_text, '')::jsonb)->'src', '[]'::jsonb)) AS rel(id)
+					JOIN record_links l
+						ON (l.tenant_id, l.project_id, l.target_id) = (r.tenant_id, r.project_id, r.id)
+						AND l.relation_id COLLATE "C" = rel.id COLLATE "C"
+					UNION ALL
+					SELECT l.target_id AS sprint_id
+					FROM jsonb_array_elements_text(COALESCE((NULLIF(n.val_text, '')::jsonb)->'tgt', '[]'::jsonb)) AS rel(id)
+					JOIN record_links l
+						ON (l.tenant_id, l.project_id, l.source_id) = (r.tenant_id, r.project_id, r.id)
+						AND l.relation_id COLLATE "C" = rel.id COLLATE "C"
+				) link
+				JOIN records sprint ON (sprint.tenant_id, sprint.project_id, sprint.id) = (r.tenant_id, r.project_id, link.sprint_id)
+				WHERE sprint.archived_at IS NULL AND sprint.deleted_at IS NULL
+				LIMIT 1
+			)
 			WHEN 'record.assignee' THEN (SELECT COALESCE(jsonb_agg(assignee.member_id), '[]'::jsonb) FROM record_assignees assignee
 				WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (r.tenant_id, r.project_id, r.id))
 			WHEN 'record.created_at' THEN to_jsonb(to_char(r.created_at AT TIME ZONE n.zone, 'YYYY-MM-DD'))
@@ -111,6 +130,25 @@ const (
 			WHEN 'record.type' THEN to_jsonb(nr.type_id)
 			WHEN 'record.status' THEN to_jsonb(nr.status)
 			WHEN 'record.state' THEN to_jsonb(CASE WHEN nr.terminated_at IS NOT NULL THEN 'terminated' WHEN nr.frozen_at IS NOT NULL THEN 'frozen' ELSE 'open' END)
+			WHEN 'record.sprint' THEN (
+				SELECT to_jsonb(sprint.id::text)
+				FROM (
+					SELECT l.source_id AS sprint_id
+					FROM jsonb_array_elements_text(COALESCE((NULLIF(n.val_text, '')::jsonb)->'src', '[]'::jsonb)) AS rel(id)
+					JOIN record_links l
+						ON (l.tenant_id, l.project_id, l.target_id) = (nr.tenant_id, nr.project_id, nr.id)
+						AND l.relation_id COLLATE "C" = rel.id COLLATE "C"
+					UNION ALL
+					SELECT l.target_id AS sprint_id
+					FROM jsonb_array_elements_text(COALESCE((NULLIF(n.val_text, '')::jsonb)->'tgt', '[]'::jsonb)) AS rel(id)
+					JOIN record_links l
+						ON (l.tenant_id, l.project_id, l.source_id) = (nr.tenant_id, nr.project_id, nr.id)
+						AND l.relation_id COLLATE "C" = rel.id COLLATE "C"
+				) link
+				JOIN records sprint ON (sprint.tenant_id, sprint.project_id, sprint.id) = (nr.tenant_id, nr.project_id, link.sprint_id)
+				WHERE sprint.archived_at IS NULL AND sprint.deleted_at IS NULL
+				LIMIT 1
+			)
 			WHEN 'record.assignee' THEN (SELECT COALESCE(jsonb_agg(assignee.member_id), '[]'::jsonb) FROM record_assignees assignee
 				WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (nr.tenant_id, nr.project_id, nr.id))
 			WHEN 'record.created_at' THEN to_jsonb(to_char(nr.created_at AT TIME ZONE n.zone, 'YYYY-MM-DD'))

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
 // CompiledRecordFilterNode is a topologically ordered node consumed by the
@@ -30,6 +31,10 @@ type CompiledRecordFilterNode struct {
 // custom fields share one map and one column of the evaluator.
 const recordPropertyPrefix = "record."
 
+// EmptySprintFilterSentinel stands in for an empty resolved sprint set so
+// any_of matches nothing and none_of matches everything without an empty array.
+const EmptySprintFilterSentinel = "00000000-0000-0000-0000-000000000000"
+
 func recordFilterProperty(name string) (RecordFilterField, bool) {
 	switch name {
 	case "title":
@@ -40,6 +45,8 @@ func recordFilterProperty(name string) (RecordFilterField, bool) {
 		return RecordFilterField{Kind: "select", AnyOption: true}, true
 	case "state":
 		return RecordFilterField{Kind: "select", Options: []string{"open", "frozen", "terminated"}}, true
+	case "sprint":
+		return RecordFilterField{Kind: "select", AnyOption: true}, true
 	case "assignee":
 		return RecordFilterField{Kind: "multi_member"}, true
 	case "created_at", "updated_at", "start_date", "due_date":
@@ -53,11 +60,18 @@ func recordFilterProperty(name string) (RecordFilterField, bool) {
 // views evaluate them. zone is the time zone of the space, in which times
 // become days.
 func AllowRecordFilterProperties(fields map[string]RecordFilterField, zone string) {
-	for _, name := range []string{"title", "number", "estimate_minutes", "type", "status", "state", "assignee", "created_at", "updated_at", "start_date", "due_date"} {
+	for _, name := range []string{"title", "number", "estimate_minutes", "type", "status", "state", "sprint", "assignee", "created_at", "updated_at", "start_date", "due_date"} {
 		field, _ := recordFilterProperty(name)
 		field.Zone = zone
 		fields[recordPropertyPrefix+name] = field
 	}
+}
+
+// RecordFilterUsesSprint reports whether a filter references the built-in sprint property.
+func RecordFilterUsesSprint(filter *RecordQueryFilter) bool {
+	return filter != nil && (filter.Property == "sprint" ||
+		slices.ContainsFunc(filter.All, func(child RecordQueryFilter) bool { return RecordFilterUsesSprint(&child) }) ||
+		slices.ContainsFunc(filter.Any, func(child RecordQueryFilter) bool { return RecordFilterUsesSprint(&child) }))
 }
 
 // RecordFilterNeedsZone reports whether evaluating a filter depends on the time
@@ -203,6 +217,49 @@ func CompileRecordFilter(filter RecordQueryFilter, fields map[string]RecordFilte
 			}
 			if filter.Property == "state" && filter.Operator != "any_of" && filter.Operator != "none_of" {
 				return invalidRecordFilter("工作项状态条件须使用属于任一或都不属于")
+			}
+			if filter.Property == "sprint" {
+				if filter.IncludeCurrentMember || filter.RelativeDate != nil || filter.AnchorFieldID != "" {
+					return invalidRecordFilter("迭代条件不支持当前成员、相对日期或锚点")
+				}
+				switch filter.Operator {
+				case "is_empty", "is_set":
+					if len(filter.Value) != 0 {
+						return invalidRecordFilter("为空和有值条件无需提供比较值")
+					}
+				case "any_of", "none_of":
+					var items []string
+					if json.Unmarshal(filter.Value, &items) != nil || len(items) == 0 {
+						return invalidRecordFilter("迭代条件至少需要一个有效的迭代标识或 active")
+					}
+					for _, item := range items {
+						if item != "active" && item != EmptySprintFilterSentinel && !workitemmodel.ValidWorkItemID(item) {
+							return invalidRecordFilter("迭代条件须使用有效的迭代标识或 active")
+						}
+					}
+				default:
+					return invalidRecordFilter("迭代条件须使用属于任一、都不属于、为空或有值")
+				}
+				rawRelations, err := json.Marshal(struct {
+					Src []string `json:"src,omitempty"`
+					Tgt []string `json:"tgt,omitempty"`
+				}{
+					Src: field.SprintSourceRelationIDs,
+					Tgt: field.SprintTargetRelationIDs,
+				})
+				if err != nil {
+					return err
+				}
+				node.Op = "leaf"
+				node.FieldKind = "select"
+				node.JSONKind = "string"
+				node.Operator = filter.Operator
+				if filter.Operator == "any_of" || filter.Operator == "none_of" {
+					node.Value = slices.Clone(filter.Value)
+				}
+				node.ValueText = string(rawRelations)
+				nodes = append(nodes, node)
+				return nil
 			}
 		}
 		if filter.Part != "" {

@@ -118,6 +118,7 @@ type Type struct {
 	WorkTimeTracking   string                   `json:"workTimeTracking,omitempty"`
 	OverallSchedule    *WorkItemOverallSchedule `json:"overallSchedule,omitempty"`
 	TerminationReasons []TerminationReason      `json:"terminationReasons,omitempty"`
+	Sprint             *SprintSettings          `json:"sprint,omitempty"`
 	Visibility         string                   `json:"visibility,omitempty"`
 	ReadGroupIDs       []string                 `json:"readGroupIds,omitempty"`
 	VisibilityRules    []WorkItemVisibilityRule `json:"visibilityRules,omitempty"`
@@ -324,6 +325,12 @@ type TerminationReason struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Disabled bool   `json:"disabled,omitempty"`
+}
+
+// SprintSettings marks a work item type as a sprint type and lists the relations
+// linking items into sprints of this type.
+type SprintSettings struct {
+	ItemRelationIDs []string `json:"itemRelationIds"`
 }
 
 type WorkItemVisibilityRule struct {

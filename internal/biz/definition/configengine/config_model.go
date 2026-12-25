@@ -115,6 +115,11 @@ func NormalizeConfigWithCatalog(config ProjectConfig, definition *ProjectDefinit
 		if reasonErr != nil {
 			return ProjectConfig{}, reasonErr
 		}
+		var sprintErr error
+		kind.Sprint, sprintErr = NormalizeSprintSettings(kind.Sprint)
+		if sprintErr != nil {
+			return ProjectConfig{}, sprintErr
+		}
 		var formulaErr error
 		formulaexpr.ValidateFieldsWithRollups(kind.Fields, rollups, kind.ID, func(_ Field, err error) bool { formulaErr = err; return true })
 		if formulaErr != nil {
@@ -167,6 +172,9 @@ func NormalizeConfigWithCatalog(config ProjectConfig, definition *ProjectDefinit
 		if field.HasReadRestrictions() {
 			return ProjectConfig{}, invalid("restricted_relation_field", "关系分类限制不能使用读取权限受限的字段")
 		}
+	}
+	if err := ValidateProjectConfigSprintSettings(config, definition); err != nil {
+		return ProjectConfig{}, err
 	}
 	if err := NormalizeTaskTemplates(config.TaskTemplates, typeIDs, relationIDs); err != nil {
 		return ProjectConfig{}, err

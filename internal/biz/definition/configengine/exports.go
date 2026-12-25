@@ -365,6 +365,7 @@ func materializeProjectDefinition(definition ProjectDefinition) ProjectConfig {
 			WorkTimeTracking:   kind.WorkTimeTracking,
 			OverallSchedule:    CloneWorkItemOverallSchedule(kind.OverallSchedule),
 			TerminationReasons: CloneTerminationReasons(kind.TerminationReasons),
+			Sprint:             CloneSprintSettings(kind.Sprint),
 			VisibilityRules:    CloneWorkItemVisibilityRules(kind.VisibilityRules),
 			Fields:             make([]Field, 0, len(kind.FieldBindings)), Workflow: defaultWorkflow()}
 		for _, binding := range kind.FieldBindings {

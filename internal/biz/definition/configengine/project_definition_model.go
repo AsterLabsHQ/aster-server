@@ -187,6 +187,10 @@ func normalizeProjectType(kind *ProjectWorkItemType, fieldsByID map[string]Proje
 	if err != nil {
 		return err
 	}
+	kind.Sprint, err = NormalizeSprintSettings(kind.Sprint)
+	if err != nil {
+		return err
+	}
 	return NormalizeProjectTypeFormSelection(kind)
 }
 

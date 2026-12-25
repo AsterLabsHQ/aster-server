@@ -34,10 +34,16 @@ func (linkWriter) InsertLink(ctx context.Context, tx *sql.Tx, input workitemmode
 }
 
 func (linkWriter) DeleteLink(ctx context.Context, tx *sql.Tx, tenantID, projectID string, link workitembiz.Link) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM record_links
+	res, err := tx.ExecContext(ctx, `DELETE FROM record_links
 		WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND source_id = $4 AND target_id = $5`,
 		tenantID, projectID, link.RelationID, link.SourceID, link.TargetID)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		return syncSprintScopeOnLinkChangeTx(ctx, tx, tenantID, projectID, link, false)
+	}
+	return nil
 }
 
 func (s *Service) CreateLink(ctx context.Context, actor workitembiz.Actor, projectID string, input workitembiz.CreateLinkInput) (workitembiz.Link, error) {
@@ -123,6 +129,9 @@ func (s *Service) deleteAuthorizedLinkInTransaction(ctx context.Context, access 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM record_links
 			WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND source_id = $4 AND target_id = $5`,
 		actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID); err != nil {
+		return err
+	}
+	if err := syncSprintScopeOnLinkChangeTx(ctx, tx, actor.TenantID(), projectID, link, false); err != nil {
 		return err
 	}
 	return s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.unlinked", link)
@@ -312,7 +321,13 @@ func insertRecordLink(ctx context.Context, access recordAccess, input workitembi
 	if isRecordHierarchyParentConflict(err) {
 		err = recordHierarchyParentConflict()
 	}
-	return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	if err := syncSprintScopeOnLinkChangeTx(ctx, tx, tenantID, projectID, input, true); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func validateLink(ctx context.Context, access recordAccess, link workitembiz.Link, creating bool) (configmodel.Relation, error) {

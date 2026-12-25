@@ -369,3 +369,82 @@ func TestCompileRecordFilterStateProperty(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileRecordFilterSprintProperty(t *testing.T) {
+	fields := map[string]RecordFilterField{}
+	AllowRecordFilterProperties(fields, "UTC")
+	sprintField := fields["record.sprint"]
+	sprintField.SprintSourceRelationIDs = []string{"iteration_requirement"}
+	sprintField.SprintTargetRelationIDs = []string{"bug_iteration"}
+	fields["record.sprint"] = sprintField
+
+	const sprintID = "019b76da-a800-7afb-8cc7-19e3a0ae7724"
+	for _, op := range []string{"any_of", "none_of"} {
+		filter, err := NormalizeRecordQueryFilter(&RecordQueryFilter{
+			Property: "sprint",
+			Operator: op,
+			Value:    json.RawMessage(`["active","` + sprintID + `"]`),
+		})
+		if err != nil {
+			t.Fatalf("sprint %s normalize failed: %v", op, err)
+		}
+		if !RecordFilterUsesSprint(filter) {
+			t.Fatalf("RecordFilterUsesSprint returned false for %+v", filter)
+		}
+		if err := ValidateRecordFilter(*filter, fields); err != nil {
+			t.Fatalf("sprint %s saved view validation failed: %v", op, err)
+		}
+		nodes, err := CompileRecordFilter(*filter, fields, RecordFilterNative)
+		if err != nil {
+			t.Fatalf("sprint %s compile failed: %v", op, err)
+		}
+		if len(nodes) != 1 || nodes[0].FieldID != "record.sprint" || nodes[0].Part != "property" ||
+			nodes[0].Operator != op || nodes[0].ValueText != `{"src":["iteration_requirement"],"tgt":["bug_iteration"]}` {
+			t.Fatalf("unexpected compiled sprint node: %+v", nodes)
+		}
+	}
+
+	for _, op := range []string{"is_empty", "is_set"} {
+		filter, err := NormalizeRecordQueryFilter(&RecordQueryFilter{
+			Property: "sprint",
+			Operator: op,
+		})
+		if err != nil {
+			t.Fatalf("sprint %s normalize failed: %v", op, err)
+		}
+		if err := ValidateRecordFilter(*filter, fields); err != nil {
+			t.Fatalf("sprint %s validate failed: %v", op, err)
+		}
+		nodes, err := CompileRecordFilter(*filter, fields, RecordFilterNative)
+		if err != nil {
+			t.Fatalf("sprint %s compile failed: %v", op, err)
+		}
+		if len(nodes) != 1 || nodes[0].FieldID != "record.sprint" || nodes[0].Operator != op || len(nodes[0].Value) != 0 {
+			t.Fatalf("unexpected compiled sprint presence node: %+v", nodes)
+		}
+	}
+
+	// Sentinel compiles cleanly when no sprints match at runtime.
+	sentinelNode, err := CompileRecordFilter(RecordQueryFilter{
+		Property: "sprint",
+		Operator: "any_of",
+		Value:    json.RawMessage(`["` + EmptySprintFilterSentinel + `"]`),
+	}, fields, RecordFilterNative)
+	if err != nil || len(sentinelNode) != 1 {
+		t.Fatalf("sentinel compile failed: %v %+v", err, sentinelNode)
+	}
+
+	// Unsupported operators, invalid values, and includeCurrentMember are rejected.
+	for _, invalidFilter := range []RecordQueryFilter{
+		{Property: "sprint", Operator: "eq", Value: json.RawMessage(`"` + sprintID + `"`)},
+		{Property: "sprint", Operator: "all_of", Value: json.RawMessage(`["` + sprintID + `"]`)},
+		{Property: "sprint", Operator: "any_of", Value: json.RawMessage(`[]`)},
+		{Property: "sprint", Operator: "any_of", Value: json.RawMessage(`["not-a-sprint-id"]`)},
+		{Property: "sprint", Operator: "any_of", IncludeCurrentMember: true},
+		{Property: "sprint", Operator: "is_empty", Value: json.RawMessage(`["active"]`)},
+	} {
+		if _, err := NormalizeRecordQueryFilter(&invalidFilter); !errs.HasCode(err, "invalid_record_filter") {
+			t.Fatalf("expected invalid_record_filter for %+v, got %v", invalidFilter, err)
+		}
+	}
+}

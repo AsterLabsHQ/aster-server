@@ -546,3 +546,25 @@ type RecordTypeChangePreview struct {
 	DroppedLinks       []RecordTypeChangeDroppedLink         `json:"droppedLinks"`
 	Issues             []configmodel.ConfigurationIssue      `json:"issues"`
 }
+
+// MoveSprintItemsInput moves linked items from a sprint to another sprint or out of sprints.
+type MoveSprintItemsInput struct {
+	Revision       WorkItemRevision `json:"revision"`
+	TargetSprintID string           `json:"targetSprintId,omitempty"`
+	RecordIDs      *[]string        `json:"recordIds,omitempty"`
+}
+
+// MoveSprintItemsSkipped reports one item that could not be moved.
+type MoveSprintItemsSkipped struct {
+	ID      string `json:"id"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// MoveSprintItemsResult summarizes moved and skipped items and the updated sprint revision.
+type MoveSprintItemsResult struct {
+	Moved     []string                 `json:"moved"`
+	Skipped   []MoveSprintItemsSkipped `json:"skipped"`
+	Revision  WorkItemRevision         `json:"revision"`
+	Remaining int                      `json:"remaining,omitempty"`
+}

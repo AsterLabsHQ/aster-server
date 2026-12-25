@@ -358,6 +358,16 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, a
 		if input.Property == "state" && input.Operator != "any_of" && input.Operator != "none_of" {
 			return RecordQueryFilter{}, invalidRecordFilter("工作项状态条件须使用属于任一或都不属于")
 		}
+		if input.Property == "sprint" {
+			switch input.Operator {
+			case "any_of", "none_of", "is_empty", "is_set":
+			default:
+				return RecordQueryFilter{}, invalidRecordFilter("迭代条件须使用属于任一、都不属于、为空或有值")
+			}
+			if input.IncludeCurrentMember {
+				return RecordQueryFilter{}, invalidRecordFilter("迭代条件不支持当前成员")
+			}
+		}
 	} else if !configIdentifier.MatchString(input.FieldID) {
 		return RecordQueryFilter{}, invalidRecordFilter("字段筛选条件需要有效的字段标识")
 	}
@@ -387,6 +397,17 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, a
 		input.Value, err = NormalizeRecordFilterValue(input.Value)
 		if err != nil {
 			return RecordQueryFilter{}, err
+		}
+		if input.Property == "sprint" {
+			var items []string
+			if json.Unmarshal(input.Value, &items) != nil || len(items) == 0 {
+				return RecordQueryFilter{}, invalidRecordFilter("迭代条件至少需要一个有效的迭代标识或 active")
+			}
+			for _, item := range items {
+				if item != "active" && !workitemmodel.ValidWorkItemID(item) {
+					return RecordQueryFilter{}, invalidRecordFilter("迭代条件须使用有效的迭代标识或 active")
+				}
+			}
 		}
 	default:
 		return RecordQueryFilter{}, invalidRecordFilter("筛选运算符不受支持")
@@ -469,8 +490,10 @@ type RecordFilterField struct {
 	Options      []string
 	MaxTagValues int
 	// AnyOption accepts IDs that are no longer among the options.
-	AnyOption bool
-	Zone      string
+	AnyOption               bool
+	Zone                    string
+	SprintSourceRelationIDs []string
+	SprintTargetRelationIDs []string
 }
 
 type RecordFormulaQueryPredicateMode uint8

@@ -708,6 +708,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		workItemMemberOrInstallation(routeauth.HTTP(sharedworkitempb.OperationRecordsAPIGetProjectRecordSchema), workItemHandler.ProjectRecordSchema, workItemsRead),
 		mountPanorama(panoramaHandler.PanoramaWorkloadSourceOptionsRoute()),
 		workItemMemberOrInstallation(routeauth.HTTP(sharedworkitempb.OperationRecordsAPIGetCreateRecordForm), workItemHandler.CreateRecordForm, workItemsWrite),
+		workItemMemberOrInstallation(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListProjectSprints), workItemHandler.ListProjectSprints, workItemsRead),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListArchivedRecords), workItemHandler.ArchivedRecords),
 		workItemMemberOrInstallation(routeauth.HTTP(sharedworkitempb.OperationRecordsAPIGetRecord), workItemHandler.Record, workItemsRead),
 	)
@@ -755,6 +756,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIResumeRecord), workItemHandler.ResumeRecord),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIFreezeRecord), workItemHandler.FreezeRecord),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIUnfreezeRecord), workItemHandler.UnfreezeRecord),
+		workItemMemberOrInstallation(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIGetSprintReport), workItemHandler.GetSprintReport, workItemsRead),
+		workItemMemberOrInstallation(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIMoveSprintItems), workItemHandler.MoveSprintItems, workItemsWrite),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListRecordHistory), workItemHandler.RecordHistory),
 		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIListRecordComments), workItemHandler.RecordComments),
 		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIListRecordFollowers), workItemHandler.RecordFollowers),

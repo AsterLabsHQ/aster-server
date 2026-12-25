@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	openplatformbiz "github.com/AsterLabsHQ/aster-server/internal/biz/openplatform"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
@@ -595,5 +597,586 @@ func TestRecordFieldSortsOnPostgres(t *testing.T) {
 	} {
 		_, err := repo.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, input)
 		requireDomainError(t, err, http.StatusBadRequest, want)
+	}
+}
+
+func TestSprintsEndToEndOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openViewIntegrationDB(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "sprint-integration"}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou", RequestID: "sprint-editor"}
+	adminWI := workItemActorForAPITest(t, admin)
+	editorWI := workItemActorForAPITest(t, editor)
+	adminDef := definitionActorForAPITest(t, admin)
+
+	space, err := world.Definition.CreateSpace(ctx, adminDef, "迭代集成测试")
+	must(t, err)
+
+	one := 1
+	sprintDef := configmodel.ProjectDefinition{
+		Revision: 1,
+		Roles: []configmodel.ProjectRoleDefinition{
+			{ID: "developer", Key: "developer", Name: "开发", Multiple: true},
+		},
+		Workflows: []configmodel.ProjectWorkflow{
+			{
+				ID: "iter-flow", Key: "iter-flow", Name: "迭代流程", InitialStatusID: "planned",
+				Statuses: []configmodel.WorkflowStatus{
+					{ID: "planned", Name: "未开始", Category: "todo"},
+					{ID: "active", Name: "进行中", Category: "in_progress"},
+					{ID: "done", Name: "已完成", Category: "done"},
+				},
+				Transitions: []configmodel.ProjectWorkflowTransition{
+					{From: "planned", To: "active"},
+					{From: "active", To: "done"},
+					{From: "done", To: "active"},
+					{From: "active", To: "planned"},
+				},
+			},
+			{
+				ID: "item-flow", Key: "item-flow", Name: "工作项流程", InitialStatusID: "todo",
+				Statuses: []configmodel.WorkflowStatus{
+					{ID: "todo", Name: "待处理", Category: "todo"},
+					{ID: "doing", Name: "进行中", Category: "in_progress"},
+					{ID: "done", Name: "已完成", Category: "done"},
+				},
+				Transitions: []configmodel.ProjectWorkflowTransition{
+					{From: "todo", To: "doing"},
+					{From: "doing", To: "done"},
+					{From: "todo", To: "done"},
+					{From: "done", To: "todo"},
+				},
+			},
+		},
+		Types: []configmodel.ProjectWorkItemType{
+			{
+				ID: "iteration", Key: "iteration", Name: "迭代",
+				RoleIDs: []string{"developer"}, WorkflowIDs: []string{"iter-flow"}, DefaultWorkflowID: "iter-flow",
+				Sprint: &configmodel.SprintSettings{ItemRelationIDs: []string{"iter_req", "iter_secret", "iter_locked"}},
+			},
+			{
+				ID: "private-iteration", Key: "private-iteration", Name: "受限迭代",
+				Visibility: "participants", RoleIDs: []string{"developer"},
+				WorkflowIDs: []string{"iter-flow"}, DefaultWorkflowID: "iter-flow",
+				Sprint: &configmodel.SprintSettings{ItemRelationIDs: []string{"piter_bug"}},
+			},
+			{
+				ID: "requirement", Key: "requirement", Name: "需求",
+				RoleIDs: []string{"developer"}, WorkflowIDs: []string{"item-flow"}, DefaultWorkflowID: "item-flow",
+				TerminationReasons: []configmodel.TerminationReason{{ID: "dropped", Name: "取消"}},
+			},
+			{
+				ID: "bug", Key: "bug", Name: "缺陷",
+				RoleIDs: []string{"developer"}, WorkflowIDs: []string{"item-flow"}, DefaultWorkflowID: "item-flow",
+			},
+			{
+				ID: "secret-story", Key: "secret-story", Name: "私密需求",
+				Visibility: "participants", RoleIDs: []string{"developer"},
+				WorkflowIDs: []string{"item-flow"}, DefaultWorkflowID: "item-flow",
+			},
+			{
+				ID: "locked-story", Key: "locked-story", Name: "仅管理员修改",
+				RoleIDs: []string{"developer"}, WorkflowIDs: []string{"item-flow"}, DefaultWorkflowID: "item-flow",
+				ActionPolicy: &configmodel.WorkItemActionPolicy{
+					Update: &configmodel.WorkItemActionRule{RoleIDs: []string{"developer"}},
+				},
+			},
+			{
+				ID: "note", Key: "note", Name: "普通记录",
+				WorkflowIDs: []string{"item-flow"}, DefaultWorkflowID: "item-flow",
+			},
+		},
+		Relations: []configmodel.Relation{
+			{ID: "iter_req", Name: "迭代需求", ReverseName: "所属迭代", SourceTypeID: "iteration", TargetTypeID: "requirement", TargetMax: &one},
+			{ID: "iter_secret", Name: "迭代私密需求", ReverseName: "所属迭代", SourceTypeID: "iteration", TargetTypeID: "secret-story", TargetMax: &one},
+			{ID: "iter_locked", Name: "迭代受控需求", ReverseName: "所属迭代", SourceTypeID: "iteration", TargetTypeID: "locked-story", TargetMax: &one},
+			{ID: "piter_bug", Name: "受限迭代缺陷", ReverseName: "所属受限迭代", SourceTypeID: "private-iteration", TargetTypeID: "bug", TargetMax: &one},
+		},
+	}
+
+	release := publishViewFixtureTemplate(t, world, admin, space.ID, sprintDef)
+	project, err := createViewFixtureProjectFromTemplate(ctx, world, adminDef, configmodel.CreateProjectInput{Name: "迭代主项目", SpaceID: space.ID}, release)
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, adminDef, project.ID, editor.MemberID, "editor")
+	must(t, err)
+
+	// 1. Validate draft rejection of broken sprint settings.
+	draft, err := world.Definition.ProjectDefinitionDraft(ctx, adminDef, project.ID)
+	must(t, err)
+	broken := draft.Configuration
+	broken.Relations[0].TargetMax = nil
+	savedBroken, err := world.Definition.SaveProjectDefinitionDraft(ctx, adminDef, project.ID, configmodel.SaveProjectDefinitionDraftInput{
+		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: broken,
+	})
+	must(t, err)
+	_, err = world.Definition.PublishProjectDefinitionDraft(ctx, adminDef, project.ID, configmodel.PublishProjectDefinitionDraftInput{
+		Revision: savedBroken.Revision, BaseProjectRevision: savedBroken.BaseProjectRevision,
+	})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_sprint_settings")
+	// Restore clean draft so project stays valid.
+	_, err = world.Definition.SaveProjectDefinitionDraft(ctx, adminDef, project.ID, configmodel.SaveProjectDefinitionDraftInput{
+		Revision: savedBroken.Revision, BaseProjectRevision: savedBroken.BaseProjectRevision, Configuration: draft.Configuration,
+	})
+	must(t, err)
+
+	// 2. Template capture & copy preserves sprint settings; definition without sprint stays free of "sprint".
+	captured, err := world.Definition.CreateTemplate(ctx, adminDef, configmodel.CreateTemplateInput{ProjectID: project.ID, Name: "迭代模板拷贝"})
+	must(t, err)
+	copiedProject, err := createViewFixtureProjectFromTemplate(ctx, world, adminDef, configmodel.CreateProjectInput{Name: "迭代拷贝项目", SpaceID: space.ID}, captured)
+	must(t, err)
+	copiedSchema, err := world.WorkItems.ProjectRecordSchema(ctx, adminWI, copiedProject.ID)
+	must(t, err)
+	iterIdx := slices.IndexFunc(copiedSchema.Types, func(kind workitemmodel.RecordSchemaType) bool { return kind.ID == "iteration" })
+	if iterIdx < 0 || copiedSchema.Types[iterIdx].Sprint == nil || !slices.Equal(copiedSchema.Types[iterIdx].Sprint.ItemRelationIDs, []string{"iter_req", "iter_secret", "iter_locked"}) {
+		t.Fatalf("copied project lost sprint settings: %+v", copiedSchema.Types)
+	}
+	plainDef := projectfixture.SampleDefinition()
+	plainRaw, err := json.Marshal(plainDef)
+	must(t, err)
+	if strings.Contains(string(plainRaw), `"sprint"`) {
+		t.Fatalf("plain definition unexpectedly contained sprint: %s", plainRaw)
+	}
+
+	intPtr := func(v int) *int { return &v }
+	strPtr := func(v string) *string { return &v }
+	createItem := func(typeID, title string, startDate string, est *int, roles map[string][]string) workitemmodel.Record {
+		t.Helper()
+		var sched *workitemmodel.Schedule
+		if startDate != "" || est != nil {
+			sched = &workitemmodel.Schedule{StartDate: startDate, EstimateMinutes: est}
+		}
+		rec, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
+			TypeID: typeID, Title: title, Schedule: sched, RoleAssignments: roles,
+		}, "")
+		must(t, err)
+		return rec
+	}
+	transition := func(id, status string) workitemmodel.Record {
+		t.Helper()
+		current, err := world.WorkItems.Record(ctx, adminWI, project.ID, id)
+		must(t, err)
+		updated, err := world.WorkItems.UpdateWorkItem(ctx, adminWI, project.ID, id, workitemmodel.UpdateWorkItemInput{
+			Revision: current.WorkItemRevision, Status: strPtr(status),
+		})
+		must(t, err)
+		return updated
+	}
+	linkItem := func(relID, sprintID, itemID string) {
+		t.Helper()
+		_, err := world.WorkItems.CreateLink(ctx, adminWI, project.ID, workitemmodel.CreateLinkInput{
+			RelationID: relID, SourceID: sprintID, TargetID: itemID,
+		})
+		must(t, err)
+	}
+	unlinkItem := func(relID, sprintID, itemID string) {
+		t.Helper()
+		must(t, world.WorkItems.DeleteLink(ctx, adminWI, project.ID, workitemmodel.Link{
+			RelationID: relID, SourceID: sprintID, TargetID: itemID,
+		}))
+	}
+
+	// 3. Scope lifecycle: plan -> start -> add -> remove -> complete -> reopen -> restart.
+	s1 := createItem("iteration", "Sprint 1", "2026-06-01", nil, nil)
+	req1 := createItem("requirement", "Req 1", "", intPtr(120), nil)
+	req2 := createItem("requirement", "Req 2", "", intPtr(60), nil)
+	req3 := createItem("requirement", "Req 3", "", intPtr(30), nil)
+	req4 := createItem("requirement", "Req 4", "", intPtr(45), nil)
+	linkItem("iter_req", s1.ID, req1.ID)
+	linkItem("iter_req", s1.ID, req2.ID)
+
+	plannedReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	must(t, err)
+	if plannedReport.Sprint.State != "planned" || plannedReport.Committed.ItemCount != 2 || plannedReport.Committed.EstimateMinutes != 180 {
+		t.Fatalf("unexpected planned sprint report: %+v", plannedReport)
+	}
+	// Start sprint1.
+	transition(s1.ID, "active")
+	// Add req3, remove req2 while active.
+	linkItem("iter_req", s1.ID, req3.ID)
+	unlinkItem("iter_req", s1.ID, req2.ID)
+	// Complete req1, then complete sprint1.
+	transition(req1.ID, "done")
+	transition(s1.ID, "done")
+
+	// Changing req1 back to todo AFTER sprint completion must NOT change completed report snapshot.
+	transition(req1.ID, "todo")
+	doneReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	must(t, err)
+	if doneReport.Sprint.State != "completed" ||
+		doneReport.Committed.ItemCount != 2 || doneReport.Committed.EstimateMinutes != 180 ||
+		doneReport.Added.ItemCount != 1 || doneReport.Added.EstimateMinutes != 30 ||
+		doneReport.Removed.ItemCount != 1 || doneReport.Removed.EstimateMinutes != 60 ||
+		doneReport.Completed.ItemCount != 1 || doneReport.Completed.EstimateMinutes != 120 ||
+		doneReport.Incomplete.ItemCount != 1 || doneReport.Incomplete.EstimateMinutes != 30 {
+		t.Fatalf("unexpected completed sprint report: %+v", doneReport)
+	}
+	// Change links while completed: add req4, remove req3; then reopen sprint1.
+	linkItem("iter_req", s1.ID, req4.ID)
+	unlinkItem("iter_req", s1.ID, req3.ID)
+	transition(s1.ID, "active")
+	reopenedReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	must(t, err)
+	if reopenedReport.Sprint.State != "active" || reopenedReport.Sprint.ItemCount != 2 ||
+		reopenedReport.Added.ItemCount != 2 || reopenedReport.Removed.ItemCount != 2 ||
+		reopenedReport.Completed.ItemCount != 0 || reopenedReport.Incomplete.ItemCount != 2 {
+		t.Fatalf("unexpected reopened sprint report: %+v", reopenedReport)
+	}
+	// Restart: active -> planned -> active replaces scope rows with current links (req1, req4) as initial.
+	transition(s1.ID, "planned")
+	transition(s1.ID, "active")
+	restartedReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	must(t, err)
+	if restartedReport.Committed.ItemCount != 2 || restartedReport.Committed.EstimateMinutes != 165 ||
+		restartedReport.Added.ItemCount != 0 || restartedReport.Removed.ItemCount != 0 {
+		t.Fatalf("unexpected restarted sprint report: %+v", restartedReport)
+	}
+
+	// 4. Every status/link change path: archive/restore, delete/restore, replace link, type change, batch transition, automation.
+	// Archive & restore closes and reopens scope row.
+	_, err = world.WorkItems.SetRecordArchived(ctx, adminWI, project.ID, req4.ID, lifecycleFixtureRevision(t, world, admin, project.ID, req4.ID), true)
+	must(t, err)
+	afterArchive, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	must(t, err)
+	if afterArchive.Sprint.ItemCount != 1 {
+		t.Fatalf("archived item should leave active sprint count, got %+v", afterArchive.Sprint)
+	}
+	_, err = world.WorkItems.SetRecordArchived(ctx, adminWI, project.ID, req4.ID, lifecycleFixtureRevision(t, world, admin, project.ID, req4.ID), false)
+	must(t, err)
+	afterUnarchive, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	must(t, err)
+	if afterUnarchive.Sprint.ItemCount != 2 {
+		t.Fatalf("unarchived item should rejoin active sprint count, got %+v", afterUnarchive.Sprint)
+	}
+
+	// Delete & restore from recycle bin.
+	must(t, world.WorkItems.DeleteRecord(ctx, adminWI, project.ID, req4.ID, lifecycleFixtureRevision(t, world, admin, project.ID, req4.ID)))
+	afterDelete, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	must(t, err)
+	if afterDelete.Sprint.ItemCount != 1 {
+		t.Fatalf("deleted item should leave active sprint count, got %+v", afterDelete.Sprint)
+	}
+	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, adminWI, project.ID, req4.ID, recycleFixtureRevision(t, world, admin, project.ID, req4.ID))
+	must(t, err)
+	afterRecover, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	must(t, err)
+	if afterRecover.Sprint.ItemCount != 2 {
+		t.Fatalf("recovered item should rejoin active sprint count, got %+v", afterRecover.Sprint)
+	}
+
+	// ReplaceLink moves req4 from s1 to sBatch.
+	sBatch := createItem("iteration", "Sprint Batch", "2026-06-15", nil, nil)
+	_, err = world.WorkItems.ReplaceLink(ctx, adminWI, project.ID, "iter_req", workitemmodel.ReplaceLinkInput{
+		Direction: "inbound", AnchorID: req4.ID, PreviousID: s1.ID, ReplacementID: sBatch.ID, ExpectedConfigRevision: 1,
+	}, "replace-sprint-link-1")
+	must(t, err)
+	afterReplace, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	must(t, err)
+	if afterReplace.Sprint.ItemCount != 1 {
+		t.Fatalf("ReplaceLink did not update s1 scope count: %+v", afterReplace.Sprint)
+	}
+
+	// Batch transition starts sBatch and records scope row for req4.
+	sBatchCurrent, err := world.WorkItems.Record(ctx, adminWI, project.ID, sBatch.ID)
+	must(t, err)
+	batchIn := workitemmodel.RecordBatchTransitionInput{
+		ExpectedConfigRevision: 1,
+		Items:                  []workitemmodel.RecordBatchTransitionItem{{ID: sBatch.ID, Revision: sBatchCurrent.WorkItemRevision, Status: "active"}},
+	}
+	batchPreview, err := world.WorkItems.PreviewRecordBatchTransition(ctx, adminWI, project.ID, batchIn)
+	must(t, err)
+	batchIn.PreviewHash = batchPreview.PreviewHash
+	batchIn.IdempotencyKey = "sprint-batch-start"
+	_, err = world.WorkItems.ApplyRecordBatchTransition(ctx, adminWI, project.ID, batchIn)
+	must(t, err)
+	sBatchReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, sBatch.ID)
+	must(t, err)
+	if sBatchReport.Sprint.State != "active" || sBatchReport.Committed.ItemCount != 1 {
+		t.Fatalf("batch transition did not start sBatch scope: %+v", sBatchReport)
+	}
+
+	// Type change on req4 from requirement -> note drops iter_req link and closes open scope row in sBatch.
+	req4Loaded, err := world.WorkItems.Record(ctx, adminWI, project.ID, req4.ID)
+	must(t, err)
+	typeChangeIn := workitemmodel.RecordTypeChangeInput{
+		TargetTypeID: "note", TargetWorkflowID: "item-flow", TargetStatusID: "todo", ExpectedRevision: req4Loaded.WorkItemRevision,
+	}
+	tcPreview, err := world.WorkItems.PreviewRecordTypeChange(ctx, adminWI, project.ID, req4.ID, typeChangeIn)
+	must(t, err)
+	_, err = world.WorkItems.ChangeRecordType(ctx, adminWI, project.ID, req4.ID, typeChangeIn, tcPreview.PreviewHash)
+	must(t, err)
+	sBatchAfterTC, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, sBatch.ID)
+	must(t, err)
+	if sBatchAfterTC.Sprint.ItemCount != 0 || sBatchAfterTC.Removed.ItemCount != 1 {
+		t.Fatalf("type change did not close scope row in sBatch: %+v", sBatchAfterTC)
+	}
+	// Complete sBatch so it stays in completed state for list ordering tests below.
+	transition(sBatch.ID, "done")
+
+	// Automation status transition starts sAuto and records scope row.
+	cred := installStatusAutomationApp(t, world, admin, project)
+	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "auto-start-sprint", automationmodel.AutomationRuleInput{
+		Name: "自动开始迭代", InstallationID: cred.Installation.ID, Enabled: true,
+		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.updated", TypeID: "iteration"},
+		Action:  automationmodel.AutomationAction{Kind: "transition_status", WorkflowID: "iter-flow", FromStatusID: "planned", ToStatusID: "active"},
+	})
+	must(t, err)
+	sAuto := createItem("iteration", "Sprint Auto", "2026-07-01", nil, nil)
+	autoReq := createItem("requirement", "Auto Req", "", intPtr(50), nil)
+	linkItem("iter_req", sAuto.ID, autoReq.ID)
+	sAutoLoaded, err := world.WorkItems.Record(ctx, adminWI, project.ID, sAuto.ID)
+	must(t, err)
+	_, err = world.WorkItems.UpdateWorkItem(ctx, adminWI, project.ID, sAuto.ID, workitemmodel.UpdateWorkItemInput{
+		Revision: sAutoLoaded.WorkItemRevision, Title: strPtr("Sprint Auto Triggered"),
+	})
+	must(t, err)
+	drainAutomation(t, ctx, world)
+	sAutoReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, sAuto.ID)
+	must(t, err)
+	if sAutoReport.Sprint.State != "active" || sAutoReport.Committed.ItemCount != 1 || sAutoReport.Committed.EstimateMinutes != 50 {
+		t.Fatalf("automation transition did not record sprint scope: %+v", sAutoReport)
+	}
+	// Disable automation rule so later sprint updates do not trigger it.
+	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "auto-start-sprint", automationmodel.AutomationRuleInput{
+		Name: "自动开始迭代", InstallationID: cred.Installation.ID, Enabled: false,
+		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.updated", TypeID: "iteration"},
+		Action:  automationmodel.AutomationAction{Kind: "transition_status", WorkflowID: "iter-flow", FromStatusID: "planned", ToStatusID: "active"},
+	})
+	must(t, err)
+
+	// 5. Report with hidden items, 404 on hidden sprint, 409 on non-sprint.
+	visibleSecret := createItem("secret-story", "Visible Secret", "", intPtr(20), map[string][]string{"developer": {editor.MemberID}})
+	hiddenSecret := createItem("secret-story", "Hidden Secret", "", intPtr(90), nil)
+	linkItem("iter_secret", s1.ID, visibleSecret.ID)
+	linkItem("iter_secret", s1.ID, hiddenSecret.ID)
+
+	editorReport, err := world.WorkItems.GetSprintReport(ctx, editorWI, project.ID, s1.ID)
+	must(t, err)
+	if editorReport.Sprint.ItemCount != 2 || editorReport.Sprint.EstimateMinutes != 140 {
+		t.Fatalf("editor sprint report leaked hidden item: %+v", editorReport.Sprint)
+	}
+	reportJSON, err := json.Marshal(editorReport)
+	must(t, err)
+	if strings.Contains(string(reportJSON), "hiddenItemCount") || strings.Contains(string(reportJSON), hiddenSecret.ID) {
+		t.Fatalf("editor sprint report JSON leaked hidden item: %s", reportJSON)
+	}
+	privateSprint := createItem("private-iteration", "Hidden Sprint", "2026-08-01", nil, nil)
+	privateBug := createItem("bug", "Bug In Hidden Sprint", "", nil, nil)
+	linkItem("piter_bug", privateSprint.ID, privateBug.ID)
+	_, err = world.WorkItems.GetSprintReport(ctx, editorWI, project.ID, privateSprint.ID)
+	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	_, err = world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, req1.ID)
+	requireDomainError(t, err, http.StatusConflict, "record_is_not_sprint")
+
+	// 6. MoveSprintItems: completed sprint -> planned next sprint, frozen/hidden/forbidden/repeated, out of sprints.
+	sCompleted := createItem("iteration", "Sprint Completed", "2026-05-01", nil, nil)
+	sNext := createItem("iteration", "Sprint Next", "2026-09-01", nil, nil)
+	mOpen := createItem("requirement", "Move Open", "", intPtr(15), nil)
+	mDone := createItem("requirement", "Move Done", "", intPtr(15), nil)
+	mTerm := createItem("requirement", "Move Terminated", "", intPtr(15), nil)
+	mFrozen := createItem("requirement", "Move Frozen", "", intPtr(15), nil)
+	mHidden := createItem("secret-story", "Move Hidden", "", intPtr(15), nil)
+	mLocked := createItem("locked-story", "Move Locked", "", intPtr(15), nil)
+	linkItem("iter_req", sCompleted.ID, mOpen.ID)
+	linkItem("iter_req", sCompleted.ID, mDone.ID)
+	linkItem("iter_req", sCompleted.ID, mTerm.ID)
+	linkItem("iter_req", sCompleted.ID, mFrozen.ID)
+	linkItem("iter_secret", sCompleted.ID, mHidden.ID)
+	linkItem("iter_locked", sCompleted.ID, mLocked.ID)
+	transition(mDone.ID, "done")
+	_, err = world.WorkItems.TerminateRecord(ctx, adminWI, project.ID, mTerm.ID, workitemmodel.TerminateRecordInput{
+		Revision: lifecycleFixtureRevision(t, world, admin, project.ID, mTerm.ID), ReasonID: "dropped",
+	})
+	must(t, err)
+	_, err = world.WorkItems.FreezeRecord(ctx, adminWI, project.ID, mFrozen.ID, workitemmodel.FreezeRecordInput{
+		Revision: lifecycleFixtureRevision(t, world, admin, project.ID, mFrozen.ID), Note: "hold",
+	})
+	must(t, err)
+	transition(sCompleted.ID, "active")
+	transition(sCompleted.ID, "done")
+
+	// Omitting recordIds as editor moves mOpen, skips mFrozen & mLocked, ignores mDone/mTerm/mHidden (hidden not mentioned!).
+	scEditor, err := world.WorkItems.Record(ctx, editorWI, project.ID, sCompleted.ID)
+	must(t, err)
+	moveAuto, err := world.WorkItems.MoveSprintItems(ctx, editorWI, project.ID, sCompleted.ID, workitemmodel.MoveSprintItemsInput{
+		Revision: scEditor.WorkItemRevision, TargetSprintID: sNext.ID,
+	})
+	must(t, err)
+	if !slices.Equal(moveAuto.Moved, []string{mOpen.ID}) {
+		t.Fatalf("expected only mOpen moved, got %+v", moveAuto)
+	}
+	skippedCodes := make(map[string]string, len(moveAuto.Skipped))
+	for _, sk := range moveAuto.Skipped {
+		skippedCodes[sk.ID] = sk.Code
+	}
+	if skippedCodes[mFrozen.ID] != "record_frozen" || skippedCodes[mLocked.ID] != "record_action_forbidden" {
+		t.Fatalf("unexpected skipped items: %+v", moveAuto.Skipped)
+	}
+	if _, leaked := skippedCodes[mHidden.ID]; leaked {
+		t.Fatalf("omitted recordIds leaked hidden item in skipped: %+v", moveAuto.Skipped)
+	}
+	// Explicitly naming mHidden as editor returns record_not_found in skipped.
+	namedHidden := []string{mHidden.ID}
+	moveNamed, err := world.WorkItems.MoveSprintItems(ctx, editorWI, project.ID, sCompleted.ID, workitemmodel.MoveSprintItemsInput{
+		Revision: moveAuto.Revision, TargetSprintID: sNext.ID, RecordIDs: &namedHidden,
+	})
+	must(t, err)
+	if len(moveNamed.Moved) != 0 || len(moveNamed.Skipped) != 1 || moveNamed.Skipped[0].Code != "record_not_found" {
+		t.Fatalf("expected record_not_found for explicitly named hidden item, got %+v", moveNamed)
+	}
+	// Repeating move of mOpen is harmless.
+	namedOpen := []string{mOpen.ID}
+	moveRepeat, err := world.WorkItems.MoveSprintItems(ctx, editorWI, project.ID, sCompleted.ID, workitemmodel.MoveSprintItemsInput{
+		Revision: moveNamed.Revision, TargetSprintID: sNext.ID, RecordIDs: &namedOpen,
+	})
+	must(t, err)
+	if len(moveRepeat.Moved) != 0 || len(moveRepeat.Skipped) != 0 {
+		t.Fatalf("expected harmless repeat move, got %+v", moveRepeat)
+	}
+	// Move mOpen out of sprints (targetSprintId omitted).
+	sNextLoaded, err := world.WorkItems.Record(ctx, adminWI, project.ID, sNext.ID)
+	must(t, err)
+	moveOut, err := world.WorkItems.MoveSprintItems(ctx, adminWI, project.ID, sNext.ID, workitemmodel.MoveSprintItemsInput{
+		Revision: sNextLoaded.WorkItemRevision, RecordIDs: &namedOpen,
+	})
+	must(t, err)
+	if !slices.Equal(moveOut.Moved, []string{mOpen.ID}) {
+		t.Fatalf("expected mOpen moved out of sprint, got %+v", moveOut)
+	}
+
+	// 7. ListProjectSprints: state ordering (active -> planned -> completed), state filter, cursor pagination.
+	var allSprints []workitemmodel.SprintSummary
+	cursor := ""
+	for {
+		page, err := world.WorkItems.ListProjectSprints(ctx, editorWI, project.ID, workitemmodel.ProjectSprintQuery{
+			TypeID: "iteration", Limit: 2, Cursor: cursor,
+		})
+		must(t, err)
+		allSprints = append(allSprints, page.Items...)
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	gotStates := make([]string, len(allSprints))
+	for i, sp := range allSprints {
+		gotStates[i] = sp.State
+	}
+	// Active (s1, sAuto), then planned (sNext), then completed (sCompleted, sBatch).
+	wantStates := []string{"active", "active", "planned", "completed", "completed"}
+	if !slices.Equal(gotStates, wantStates) {
+		t.Fatalf("unexpected sprint list order: got %v want %v (%+v)", gotStates, wantStates, allSprints)
+	}
+	activeOnly, err := world.WorkItems.ListProjectSprints(ctx, editorWI, project.ID, workitemmodel.ProjectSprintQuery{
+		TypeID: "iteration", State: "active",
+	})
+	must(t, err)
+	if len(activeOnly.Items) != 2 || activeOnly.Items[0].ID != s1.ID || activeOnly.Items[1].ID != sAuto.ID {
+		t.Fatalf("unexpected active sprints list: %+v", activeOnly.Items)
+	}
+
+	// 8. Filter property "sprint" (ID, "active", is_empty, saved view) + sprintId projection on list rows & item details.
+	queryIDs := func(actor testworld.Actor, input workitemquery.RecordQueryInput) ([]string, map[string]string) {
+		t.Helper()
+		page, err := world.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, input)
+		must(t, err)
+		ids := make([]string, 0, len(page.Items))
+		sprintByItem := make(map[string]string, len(page.Items))
+		for _, item := range page.Items {
+			ids = append(ids, item.ID)
+			sprintByItem[item.ID] = item.SprintID
+		}
+		return ids, sprintByItem
+	}
+	byID, sprintMap := queryIDs(editor, workitemquery.RecordQueryInput{
+		TypeIDs: []string{"requirement"},
+		Filter:  &viewsmodel.RecordQueryFilter{Property: "sprint", Operator: "any_of", Value: json.RawMessage(`["` + s1.ID + `"]`)},
+	})
+	if !slices.Equal(byID, []string{req1.ID}) || sprintMap[req1.ID] != s1.ID {
+		t.Fatalf("sprint filter by ID failed: ids=%v sprintMap=%v", byID, sprintMap)
+	}
+	byActive, _ := queryIDs(editor, workitemquery.RecordQueryInput{
+		TypeIDs: []string{"requirement"},
+		Filter:  &viewsmodel.RecordQueryFilter{Property: "sprint", Operator: "any_of", Value: json.RawMessage(`["active"]`)},
+	})
+	if len(byActive) != 2 || !slices.Contains(byActive, req1.ID) || !slices.Contains(byActive, autoReq.ID) {
+		t.Fatalf("sprint filter by active failed: %v", byActive)
+	}
+	emptySprint, _ := queryIDs(editor, workitemquery.RecordQueryInput{
+		TypeIDs: []string{"requirement"},
+		Filter:  &viewsmodel.RecordQueryFilter{Property: "sprint", Operator: "is_empty"},
+	})
+	if !slices.Contains(emptySprint, req2.ID) || !slices.Contains(emptySprint, mOpen.ID) || slices.Contains(emptySprint, req1.ID) {
+		t.Fatalf("sprint is_empty filter failed: %v", emptySprint)
+	}
+	// Saved view with "active" sprint filter.
+	savedSprintView, err := world.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewsmodel.ViewInput{
+		Name: "当前迭代需求", TypeID: "requirement", Visibility: "shared", Mode: "list",
+		Filter: &viewsmodel.RecordQueryFilter{Property: "sprint", Operator: "any_of", Value: json.RawMessage(`["active"]`)},
+	})
+	must(t, err)
+	fromView, _ := queryIDs(editor, workitemquery.RecordQueryInput{ViewID: savedSprintView.ID})
+	if len(fromView) != 2 || !slices.Contains(fromView, req1.ID) || !slices.Contains(fromView, autoReq.ID) {
+		t.Fatalf("saved view with active sprint filter failed: %v", fromView)
+	}
+	// Item detail returns sprintId for visible sprint, and omits sprintId for hidden sprint.
+	req1Detail, err := world.WorkItems.Record(ctx, editorWI, project.ID, req1.ID)
+	must(t, err)
+	if req1Detail.SprintID != s1.ID {
+		t.Fatalf("item detail missing sprintId: got %q want %q", req1Detail.SprintID, s1.ID)
+	}
+	bugDetailEditor, err := world.WorkItems.Record(ctx, editorWI, project.ID, privateBug.ID)
+	must(t, err)
+	if bugDetailEditor.SprintID != "" {
+		t.Fatalf("item detail leaked hidden sprintId: %q", bugDetailEditor.SprintID)
+	}
+	bugDetailAdmin, err := world.WorkItems.Record(ctx, adminWI, project.ID, privateBug.ID)
+	must(t, err)
+	if bugDetailAdmin.SprintID != privateSprint.ID {
+		t.Fatalf("admin item detail missing sprintId: got %q want %q", bugDetailAdmin.SprintID, privateSprint.ID)
+	}
+	_, bugListEditor := queryIDs(editor, workitemquery.RecordQueryInput{TypeIDs: []string{"bug"}})
+	if bugListEditor[privateBug.ID] != "" {
+		t.Fatalf("list row leaked hidden sprintId: %q", bugListEditor[privateBug.ID])
+	}
+	// Hidden sprint must appear empty to editor under is_empty.
+	bugEmptyEditor, _ := queryIDs(editor, workitemquery.RecordQueryInput{
+		TypeIDs: []string{"bug"},
+		Filter:  &viewsmodel.RecordQueryFilter{Property: "sprint", Operator: "is_empty"},
+	})
+	if !slices.Contains(bugEmptyEditor, privateBug.ID) {
+		t.Fatalf("hidden sprint should count as is_empty for non-reader: %v", bugEmptyEditor)
+	}
+
+	// 9. Concurrency: two simultaneous requests linking the same item to two different sprints.
+	raceItem := createItem("requirement", "Concurrent Req", "", nil, nil)
+	startGate := make(chan struct{})
+	var wg sync.WaitGroup
+	errsCh := make(chan error, 2)
+	for _, targetSprintID := range []string{s1.ID, sNext.ID} {
+		wg.Add(1)
+		go func(sprintID string) {
+			defer wg.Done()
+			<-startGate
+			_, linkErr := world.WorkItems.CreateLink(ctx, adminWI, project.ID, workitemmodel.CreateLinkInput{
+				RelationID: "iter_req", SourceID: sprintID, TargetID: raceItem.ID,
+			})
+			errsCh <- linkErr
+		}(targetSprintID)
+	}
+	close(startGate)
+	wg.Wait()
+	close(errsCh)
+	var okCount, limitCount int
+	for linkErr := range errsCh {
+		if linkErr == nil {
+			okCount++
+		} else {
+			requireDomainError(t, linkErr, http.StatusConflict, "relation_limit")
+			limitCount++
+		}
+	}
+	if okCount != 1 || limitCount != 1 {
+		t.Fatalf("expected 1 success and 1 relation_limit in concurrent link race, got ok=%d limit=%d", okCount, limitCount)
 	}
 }

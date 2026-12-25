@@ -81,6 +81,7 @@ func (s *Service) QueryRecords(ctx context.Context, caller workitemquery.Caller,
 		for i, summary := range hierarchy {
 			item := &page.Items[i]
 			item.Parent, item.ChildCount = summary.parent, &summary.childCount
+			item.SprintID = summary.SprintID
 			item.Schedule, item.Termination, item.Freeze = summary.Schedule, summary.Termination, summary.Freeze
 			item.StatusName, item.StatusCategory, item.StatusColor = summary.StatusName, summary.StatusCategory, summary.StatusColor
 			if summary.Termination != nil || summary.Freeze != nil {
@@ -1947,8 +1948,13 @@ func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, subject authz
 	if err != nil {
 		return nil, err
 	}
+	sprintIDs, err := queryviews.ReadRowSprintIDsTx(ctx, tx, subject.TenantID(), memberID, projects, ids, admins)
+	if err != nil {
+		return nil, err
+	}
 	for i := range summaries {
 		summaries[i].RowDetails = details[i]
+		summaries[i].SprintID = sprintIDs[i]
 	}
 	return summaries, nil
 }

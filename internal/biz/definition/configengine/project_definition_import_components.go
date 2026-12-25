@@ -144,6 +144,11 @@ func rewriteProjectImportDefinition(definition any, id, key, name string, rewrit
 			value.Baseline = &policy
 		}
 		value.TerminationReasons = CloneTerminationReasons(value.TerminationReasons)
+		if value.Sprint != nil {
+			sprint := CloneSprintSettings(value.Sprint)
+			sprint.ItemRelationIDs = rewriteProjectImportReferences(sprint.ItemRelationIDs, projectDefinitionRelation, rewrite)
+			value.Sprint = sprint
+		}
 		value.DetailFormVariants = slices.Clone(value.DetailFormVariants)
 		for i := range value.DetailFormVariants {
 			variant := &value.DetailFormVariants[i]

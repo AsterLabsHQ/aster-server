@@ -172,7 +172,8 @@ WITH shared_v1(object_name, permissions) AS (
         ('metric_work_item_status_spans', 'siud', 7),
         ('platform_settings', 'siud', 8),
         ('tenant_domains', 'siud', 9),
-        ('tenant_emergency_accounts', 'siud', 9)
+        ('tenant_emergency_accounts', 'siud', 9),
+        ('sprint_scope_entries', 'siud', 10)
 ), shared_roles(role_name) AS (
     SELECT 'aster_runtime'::text
     UNION ALL

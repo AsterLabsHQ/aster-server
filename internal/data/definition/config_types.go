@@ -126,6 +126,7 @@ type (
 	TemplateSimulationStepResult       = configmodel.TemplateSimulationStepResult
 	TemplateViewSnapshot               = configmodel.TemplateViewSnapshot
 	TenantPermissionGroupSummary       = configmodel.TenantPermissionGroupSummary
+	SprintSettings                     = configmodel.SprintSettings
 	TerminationReason                  = configmodel.TerminationReason
 	Type                               = configmodel.Type
 	ViewInput                          = configmodel.ViewInput

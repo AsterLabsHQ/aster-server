@@ -50,6 +50,7 @@ type Record struct {
 	ChildCount              *int64                              `json:"childCount,omitempty"`
 	DisplayCode             string                              `json:"displayCode,omitempty"`
 	TypeID                  string                              `json:"typeId"`
+	SprintID                string                              `json:"sprintId,omitempty"`
 	BusinessLineID          string                              `json:"businessLineId,omitempty"`
 	Title                   string                              `json:"title"`
 	Status                  string                              `json:"status"`
@@ -172,6 +173,7 @@ type RecordSchemaType struct {
 	WorkTimeTracking       string                               `json:"workTimeTracking,omitempty"`
 	OverallSchedule        *configmodel.WorkItemOverallSchedule `json:"overallSchedule,omitempty"`
 	TerminationReasons     []configmodel.TerminationReason      `json:"terminationReasons,omitempty"`
+	Sprint                 *configmodel.SprintSettings          `json:"sprint,omitempty"`
 	Visibility             string                               `json:"visibility"`
 	Fields                 []configmodel.Field                  `json:"fields"`
 	PublicFilterFieldIDs   []string                             `json:"publicFilterFieldIds,omitempty"`
@@ -356,4 +358,67 @@ func (e *RecordHistoryEntry) SetRevision(rev int64) { e.revision = rev }
 type RecordHistoryPage struct {
 	Items      []RecordHistoryEntry `json:"items"`
 	NextCursor string               `json:"nextCursor,omitempty"`
+}
+
+// ProjectSprintQuery filters and paginates sprint work items within a project.
+type ProjectSprintQuery struct {
+	TypeID string
+	State  string
+	Limit  int
+	Cursor string
+}
+
+// SprintSummary describes one sprint work item and its caller-visible progress totals.
+type SprintSummary struct {
+	ID                       string     `json:"id"`
+	DisplayCode              string     `json:"displayCode,omitempty"`
+	Title                    string     `json:"title"`
+	TypeID                   string     `json:"typeId"`
+	Status                   string     `json:"status"`
+	State                    string     `json:"state"`
+	StartDate                string     `json:"startDate,omitempty"`
+	DueDate                  string     `json:"dueDate,omitempty"`
+	StartedAt                *time.Time `json:"startedAt,omitempty"`
+	CompletedAt              *time.Time `json:"completedAt,omitempty"`
+	ItemCount                int        `json:"itemCount"`
+	CompletedItemCount       int        `json:"completedItemCount"`
+	EstimateMinutes          int64      `json:"estimateMinutes"`
+	CompletedEstimateMinutes int64      `json:"completedEstimateMinutes"`
+}
+
+// ProjectSprintPage is one cursor-paginated page of project sprints.
+type ProjectSprintPage struct {
+	Items      []SprintSummary `json:"items"`
+	NextCursor string          `json:"nextCursor,omitempty"`
+}
+
+// SprintScopeTotals aggregates item count and estimate minutes for one report bucket.
+type SprintScopeTotals struct {
+	ItemCount       int   `json:"itemCount"`
+	EstimateMinutes int64 `json:"estimateMinutes"`
+}
+
+// SprintReportItem is one caller-visible work item in a sprint report.
+type SprintReportItem struct {
+	ID              string     `json:"id"`
+	DisplayCode     string     `json:"displayCode,omitempty"`
+	Title           string     `json:"title"`
+	TypeID          string     `json:"typeId"`
+	Status          string     `json:"status"`
+	StatusCategory  string     `json:"statusCategory"`
+	EstimateMinutes *int       `json:"estimateMinutes,omitempty"`
+	Scope           string     `json:"scope"`
+	Completed       bool       `json:"completed"`
+	RemovedAt       *time.Time `json:"removedAt,omitempty"`
+}
+
+// SprintReport summarizes committed, added, removed, completed, and incomplete sprint scope.
+type SprintReport struct {
+	Sprint     SprintSummary      `json:"sprint"`
+	Committed  SprintScopeTotals  `json:"committed"`
+	Added      SprintScopeTotals  `json:"added"`
+	Removed    SprintScopeTotals  `json:"removed"`
+	Completed  SprintScopeTotals  `json:"completed"`
+	Incomplete SprintScopeTotals  `json:"incomplete"`
+	Items      []SprintReportItem `json:"items"`
 }

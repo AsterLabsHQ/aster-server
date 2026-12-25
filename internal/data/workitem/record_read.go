@@ -381,6 +381,10 @@ func (s *Service) Record(ctx context.Context, actor workitembiz.Actor, projectID
 		}
 		summary := hierarchy[0]
 		record.Parent, record.ChildCount = summary.parent, &summary.childCount
+		record.SprintID, err = loadRecordSprintIDTx(ctx, tx, actor, projectID, record.TypeID, record.ID, access.admin)
+		if err != nil {
+			return err
+		}
 		record.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, authzsql.Active)
 		if err != nil {
 			return err

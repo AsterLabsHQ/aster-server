@@ -226,6 +226,7 @@ type RecordQueryItem struct {
 	ChildCount            *int64                        `json:"childCount,omitempty"`
 	DisplayCode           string                        `json:"displayCode,omitempty"`
 	TypeID                string                        `json:"typeId"`
+	SprintID              string                        `json:"sprintId,omitempty"`
 	BusinessLineID        string                        `json:"businessLineId,omitempty"`
 	Title                 string                        `json:"title"`
 	Status                string                        `json:"status"`

@@ -54,6 +54,9 @@ type (
 	ResumeRecordInput                   = workitemmodel.ResumeRecordInput
 	FreezeRecordInput                   = workitemmodel.FreezeRecordInput
 	UnfreezeRecordInput                 = workitemmodel.UnfreezeRecordInput
+	MoveSprintItemsInput                = workitemmodel.MoveSprintItemsInput
+	MoveSprintItemsSkipped              = workitemmodel.MoveSprintItemsSkipped
+	MoveSprintItemsResult               = workitemmodel.MoveSprintItemsResult
 )
 
 const (

@@ -317,6 +317,7 @@ type WorkItemQuerySnapshot struct {
 	ID                    string                     `json:"id"`
 	DisplayCode           string                     `json:"displayCode,omitempty"`
 	TypeID                string                     `json:"typeId"`
+	SprintID              string                     `json:"sprintId,omitempty"`
 	BusinessLineID        string                     `json:"businessLineId,omitempty"`
 	Title                 string                     `json:"title"`
 	Status                string                     `json:"status"`

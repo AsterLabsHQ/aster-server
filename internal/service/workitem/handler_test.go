@@ -47,11 +47,16 @@ type stubService struct {
 	rollups           workitembiz.RecordRollups
 	archivedPage      workitembiz.ArchivedRecordPage
 	historyPage       workitembiz.RecordHistoryPage
+	sprintPage        workitembiz.ProjectSprintPage
+	sprintReport      workitembiz.SprintReport
+	moveSprintResult  workitembiz.MoveSprintItemsResult
 	err               error
 
 	lastProjectID       string
 	lastRecordID        string
 	lastTypeID          string
+	lastSprintQuery     workitembiz.ProjectSprintQuery
+	lastMoveSprintInput workitembiz.MoveSprintItemsInput
 	lastMyWorkQuery     workitembiz.MyWorkQuery
 	lastPageQuery       workitembiz.RecordPageQuery
 	lastCommentID       string
@@ -419,6 +424,21 @@ func (s *stubService) ChangeRecordType(_ context.Context, _ workitembiz.Actor, p
 	return s.record, s.err
 }
 
+func (s *stubService) ListProjectSprints(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.ProjectSprintQuery) (workitembiz.ProjectSprintPage, error) {
+	s.lastProjectID, s.lastSprintQuery = projectID, input
+	return s.sprintPage, s.err
+}
+
+func (s *stubService) GetSprintReport(_ context.Context, _ workitembiz.Actor, projectID, recordID string) (workitembiz.SprintReport, error) {
+	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return s.sprintReport, s.err
+}
+
+func (s *stubService) MoveSprintItems(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.MoveSprintItemsInput) (workitembiz.MoveSprintItemsResult, error) {
+	s.lastProjectID, s.lastRecordID, s.lastMoveSprintInput = projectID, recordID, input
+	return s.moveSprintResult, s.err
+}
+
 type stubCrossSpaceAttach struct {
 	preview crossspacemodel.RelatedViewAttachPreview
 	links   []crossspacemodel.CrossSpaceRecordLink
@@ -557,6 +577,9 @@ func newTestServer(t *testing.T, svc workitembiz.Repo, actor workitembiz.Actor) 
 	bind(http.MethodPost, "/api/v1/projects/{projectId}/links", h.CreateLink)
 	bind(http.MethodPost, "/api/v1/projects/{projectId}/links/{relationId}:replace", h.ReplaceLink)
 	bind(http.MethodDelete, "/api/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}", h.DeleteLink)
+	bind(http.MethodGet, "/api/v1/projects/{projectId}/sprints", h.ListProjectSprints)
+	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/sprint-report", h.GetSprintReport)
+	bind(http.MethodPost, "/api/v1/projects/{projectId}/records/{recordId}:move-sprint-items", h.MoveSprintItems)
 	return srv
 }
 

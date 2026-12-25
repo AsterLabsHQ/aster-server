@@ -15,8 +15,8 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
-  desired_sha256: b059ac98bfb690f715aad26f2e3d56f895682ecc7466f6fee0ac07624461a8ba
-  sql_sha256: d4fa6946169ac26a0b1e8e1bf787dd9d1f2bf30b829f5ce952c8ae603674fcba
+  desired_sha256: 537cea9d5fcc0ffa358b223e856b81a59746d1d4f6ad5cfaca13315dea8d1fa0
+  sql_sha256: f2b698e67e6c2e0b57113437fa0aecc50fcf719a4e0a11c34344202347973e19
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -119,6 +119,8 @@ active_schema:
     - name: record_file_bindings
       owner: workitem
     - name: record_batches
+      owner: workitem
+    - name: sprint_scope_entries
       owner: workitem
     - name: record_exports
       owner: importexport
@@ -228,6 +230,24 @@ active_schema:
       referenced_owner: platform
       referenced_columns: [tenant_id, project_id, id, use_kind]
       on_delete: no action
+      on_update: no action
+    - table: sprint_scope_entries
+      owner: workitem
+      columns: [tenant_id, project_id, sprint_id]
+      constraint: sprint_scope_entries_sprint_fkey
+      references: records
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: cascade
+      on_update: no action
+    - table: sprint_scope_entries
+      owner: workitem
+      columns: [tenant_id, project_id, record_id]
+      constraint: sprint_scope_entries_record_fkey
+      references: records
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: cascade
       on_update: no action
     - table: agent_attempts
       owner: agent

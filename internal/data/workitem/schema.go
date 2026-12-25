@@ -103,11 +103,26 @@ func projectRecordSchema(revision int64, types []configmodel.Type, relations []c
 		visibleFields[kind.ID] = readable
 		result.Types = append(result.Types, projected)
 	}
+	visibleRelations := make(map[string]bool, len(relations))
 	for _, relation := range relations {
 		target := visibleFields[relation.TargetTypeID]
 		if visibleFields[relation.SourceTypeID] != nil && target != nil && (relation.TargetFieldID == "" || target[relation.TargetFieldID]) {
 			result.Relations = append(result.Relations, relation)
+			visibleRelations[relation.ID] = true
 		}
+	}
+	for i := range result.Types {
+		projectType := projectTypes[result.Types[i].ID]
+		if projectType.Sprint == nil {
+			continue
+		}
+		ids := make([]string, 0, len(projectType.Sprint.ItemRelationIDs))
+		for _, id := range projectType.Sprint.ItemRelationIDs {
+			if visibleRelations[id] {
+				ids = append(ids, id)
+			}
+		}
+		result.Types[i].Sprint = &configmodel.SprintSettings{ItemRelationIDs: ids}
 	}
 	return result
 }

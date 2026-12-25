@@ -465,6 +465,9 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 			return
 		}
 	}
+	if ValidateProjectDefinitionSprintSettings(config.Types, workflows, relations, visit) {
+		return
+	}
 	if VisitProjectHierarchyTreeIssues(config.HierarchyTrees, types, relations, visit) {
 		return
 	}

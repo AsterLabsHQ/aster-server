@@ -3,14 +3,18 @@ package views
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
 
 // RowDetails are the parts of a listed item that do not depend on the selected
 // columns: its own plan, lifecycle state, and its status in the workflow version that it uses.
 type RowDetails struct {
+	SprintID                                string
 	Schedule                                *viewsquery.Schedule
 	Termination                             *viewsquery.RecordTermination
 	Freeze                                  *viewsquery.RecordFreeze
@@ -71,20 +75,97 @@ func ReadRowDetailsTx(ctx context.Context, tx *sql.Tx, tenantID string, projectI
 	})
 }
 
+// ReadRowSprintIDsTx reads the caller-visible sprint ID of each listed item in
+// one batched query, returning empty strings when an item has no visible sprint.
+func ReadRowSprintIDsTx(ctx context.Context, tx *sql.Tx, tenantID, memberID string, projectIDs, ids []string, admins []bool) ([]string, error) {
+	result := make([]string, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	distinctProjects := make([]string, 0, len(projectIDs))
+	seen := make(map[string]bool, len(projectIDs))
+	for _, projectID := range projectIDs {
+		if !seen[projectID] {
+			seen[projectID] = true
+			distinctProjects = append(distinctProjects, projectID)
+		}
+	}
+	configs, err := loadProjectSprintFilterConfigsTx(ctx, tx, tenantID, distinctProjects)
+	if err != nil {
+		return nil, err
+	}
+	type projectSprintRelations struct {
+		Src []string `json:"src,omitempty"`
+		Tgt []string `json:"tgt,omitempty"`
+	}
+	relMap := make(map[string]projectSprintRelations, len(configs))
+	for projectID, cfg := range configs {
+		if cfg.hasRelations() {
+			relMap[projectID] = projectSprintRelations{Src: cfg.srcRelIDs, Tgt: cfg.tgtRelIDs}
+		}
+	}
+	if len(relMap) == 0 {
+		return result, nil
+	}
+	relJSON, err := json.Marshal(relMap)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(found.sprint_id::text, '')
+		FROM unnest($2::text[], $3::uuid[], $4::boolean[]) WITH ORDINALITY AS listed(project_id, id, admin, place)
+		LEFT JOIN LATERAL (
+			SELECT sprint.id AS sprint_id
+			FROM (
+				SELECT l.source_id AS sprint_id
+				FROM jsonb_array_elements_text(COALESCE(($5::jsonb)->listed.project_id->'src', '[]'::jsonb)) AS rel(id)
+				JOIN record_links l
+					ON (l.tenant_id, l.project_id, l.target_id) = ($1, listed.project_id, listed.id)
+					AND l.relation_id COLLATE "C" = rel.id COLLATE "C"
+				UNION ALL
+				SELECT l.target_id AS sprint_id
+				FROM jsonb_array_elements_text(COALESCE(($5::jsonb)->listed.project_id->'tgt', '[]'::jsonb)) AS rel(id)
+				JOIN record_links l
+					ON (l.tenant_id, l.project_id, l.source_id) = ($1, listed.project_id, listed.id)
+					AND l.relation_id COLLATE "C" = rel.id COLLATE "C"
+			) link
+			JOIN records sprint
+				ON (sprint.tenant_id, sprint.project_id, sprint.id) = ($1, listed.project_id, link.sprint_id)
+			WHERE `+authzsql.RowVisible(authzsql.Table("sprint"), authzsql.Param(6), authzsql.Ref("listed.admin"), authzsql.Active)+`
+			LIMIT 1
+		) found ON true
+		ORDER BY listed.place`, tenantID, projectIDs, ids, admins, string(relJSON), memberID)
+	if err != nil {
+		return nil, err
+	}
+	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
+		var sprintID string
+		return sprintID, row.Scan(&sprintID)
+	})
+}
+
 func (access readAccess) completeRows(ctx context.Context, rows []viewsquery.TreeRow) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	projectIDs, ids := make([]string, len(rows)), make([]string, len(rows))
+	projectIDs, ids, admins := make([]string, len(rows)), make([]string, len(rows)), make([]bool, len(rows))
 	for i, row := range rows {
-		projectIDs[i], ids[i] = access.projectID, row.Record.ID
+		projectIDs[i], ids[i], admins[i] = access.projectID, row.Record.ID, access.admin
 	}
 	details, err := ReadRowDetailsTx(ctx, access.tx, access.caller.Subject.TenantID(), projectIDs, ids)
 	if err != nil {
 		return err
 	}
+	memberID := ""
+	if access.caller.Subject.Kind() == authz.Member {
+		memberID = access.caller.Subject.MemberID()
+	}
+	sprintIDs, err := ReadRowSprintIDsTx(ctx, access.tx, access.caller.Subject.TenantID(), memberID, projectIDs, ids, admins)
+	if err != nil {
+		return err
+	}
 	for i, found := range details {
 		record := &rows[i].Record
+		record.SprintID = sprintIDs[i]
 		record.Schedule, record.Termination, record.Freeze = found.Schedule, found.Termination, found.Freeze
 		record.StatusName, record.StatusCategory, record.StatusColor = found.StatusName, found.StatusCategory, found.StatusColor
 		if found.Termination != nil || found.Freeze != nil {

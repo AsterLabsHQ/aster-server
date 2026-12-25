@@ -211,6 +211,9 @@ func (s *Service) removeExpectedLink(ctx context.Context, access recordAccess, p
 	if count != 1 {
 		return conflict("stale_link", "当前关联已变化，请刷新后重试")
 	}
+	if err := syncSprintScopeOnLinkChangeTx(ctx, access.tx, tenantID, projectID, previous, false); err != nil {
+		return err
+	}
 	return s.appendLinkEvent(ctx, access.tx, access.actor, projectID, "work_item.unlinked", previous)
 }
 
