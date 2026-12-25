@@ -214,7 +214,7 @@ func TestSprintSettingsValidation(t *testing.T) {
 				if errs.HasCode(err, "invalid_sprint_settings") {
 					foundIssue = true
 				}
-				return true
+				return foundIssue
 			})
 			if !foundIssue {
 				t.Fatalf("expected publication issue invalid_sprint_settings")

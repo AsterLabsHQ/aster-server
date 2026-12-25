@@ -226,7 +226,7 @@ func (s *Service) automationCollectionRecords(ctx context.Context, tx *sql.Tx, r
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `WITH page AS MATERIALIZED (
-		SELECT tenant_id,project_id,id,type_id,attributes,created_by_member_id,collection_position,archived_at,deleted_at,terminated_at,
+		SELECT tenant_id,project_id,id,type_id,attributes,created_by_member_id,collection_position,archived_at,deleted_at,terminated_at,frozen_at,
 			status,config_revision,flow_key,flow_config_revision,planned_start_date,planned_due_date FROM records
 		WHERE (tenant_id,project_id,type_id) = ($1,$2,$3)
 		AND collection_position > $4 AND collection_position <= $5 ORDER BY collection_position LIMIT $6

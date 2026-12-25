@@ -21,7 +21,7 @@ func TestProjectImportComponentDependenciesAndRewrite(t *testing.T) {
 				{ID: "duplicate", Name: "重复需求"},
 				{ID: "obsolete", Name: "已过期", Disabled: true},
 			},
-			RoleIDs:      []string{"shared", "z-role"}, WorkflowIDs: []string{"shared", "node-workflow"}, DefaultWorkflowID: "shared",
+			RoleIDs: []string{"shared", "z-role"}, WorkflowIDs: []string{"shared", "node-workflow"}, DefaultWorkflowID: "shared",
 			VisibilityRules: []WorkItemVisibilityRule{{ID: "managers", Name: "Managers", Match: "always",
 				ManagersOf: []WorkItemManagerAudience{{Source: "role", RoleID: "shared", Scope: "chain"}, {Source: "creator", Scope: "direct"}}}},
 			CreateFormID: "create", DetailFormID: "shared",

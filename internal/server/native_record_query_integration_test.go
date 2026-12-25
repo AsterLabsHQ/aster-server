@@ -1422,24 +1422,24 @@ func TestFieldOptionsCascadingFiltersAndWritingPathsOnPostgres(t *testing.T) {
 	}
 
 	// 5. Update writing path: kept disabled option succeeds; newly adding disabled/ancestor-disabled/parent fails.
-	_, err = world.WorkItems.UpdateRecord(ctx, adminWI, project.ID, recB.ID, workitemtx.UpdateRecordTxInput{
-		WorkItemRevision: currentWorkItemRevision(t, world, admin, project.ID, recB.ID),
-		Values:           map[string]json.RawMessage{"note": json.RawMessage(`"保留旧停用选项"`)},
+	_, err = world.WorkItems.UpdateWorkItem(ctx, adminWI, project.ID, recB.ID, workitemmodel.UpdateWorkItemInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, recB.ID),
+		Values:   map[string]json.RawMessage{"note": json.RawMessage(`"保留旧停用选项"`)},
 	})
 	must(t, err)
-	_, err = world.WorkItems.UpdateRecord(ctx, adminWI, project.ID, recA.ID, workitemtx.UpdateRecordTxInput{
-		WorkItemRevision: currentWorkItemRevision(t, world, admin, project.ID, recA.ID),
-		Values:           map[string]json.RawMessage{"category": json.RawMessage(`"leaf_b"`)},
+	_, err = world.WorkItems.UpdateWorkItem(ctx, adminWI, project.ID, recA.ID, workitemmodel.UpdateWorkItemInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, recA.ID),
+		Values:   map[string]json.RawMessage{"category": json.RawMessage(`"leaf_b"`)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "field_option_disabled")
-	_, err = world.WorkItems.UpdateRecord(ctx, adminWI, project.ID, recA.ID, workitemtx.UpdateRecordTxInput{
-		WorkItemRevision: currentWorkItemRevision(t, world, admin, project.ID, recA.ID),
-		Values:           map[string]json.RawMessage{"category": json.RawMessage(`"leaf_c"`)},
+	_, err = world.WorkItems.UpdateWorkItem(ctx, adminWI, project.ID, recA.ID, workitemmodel.UpdateWorkItemInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, recA.ID),
+		Values:   map[string]json.RawMessage{"category": json.RawMessage(`"leaf_c"`)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "field_option_disabled")
-	_, err = world.WorkItems.UpdateRecord(ctx, adminWI, project.ID, recA.ID, workitemtx.UpdateRecordTxInput{
-		WorkItemRevision: currentWorkItemRevision(t, world, admin, project.ID, recA.ID),
-		Values:           map[string]json.RawMessage{"category": json.RawMessage(`"sub"`)},
+	_, err = world.WorkItems.UpdateWorkItem(ctx, adminWI, project.ID, recA.ID, workitemmodel.UpdateWorkItemInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, recA.ID),
+		Values:   map[string]json.RawMessage{"category": json.RawMessage(`"sub"`)},
 	})
 	requireDomainError(t, err, http.StatusBadRequest, "field_option_has_children")
 
