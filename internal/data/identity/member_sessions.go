@@ -152,6 +152,7 @@ func (s *Service) RenewMemberSession(ctx context.Context, tenantID, raw string) 
 	}
 	digest := sha256.Sum256([]byte(raw))
 	var session identitybiz.MemberSession
+	var ended error
 	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 		// The account session comes first, as in a sign-out. Each statement checks
 		// a session again after it waited for a revocation.
@@ -162,17 +163,25 @@ func (s *Service) RenewMemberSession(ctx context.Context, tenantID, raw string) 
 			digest[:], tenantID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE member_sessions s SET expires_at=GREATEST(s.expires_at,
-				LEAST(statement_timestamp()+`+sessionLifetimeSQL+`,s.authenticated_at+`+memberSessionLimitSQL+`,
-					(SELECT a.expires_at FROM account_sessions a WHERE a.digest=s.account_session_digest)))
+		// The organization can have shortened its limit since the last renewal.
+		if _, err := tx.ExecContext(ctx, `UPDATE member_sessions s SET
+				revoked_at=CASE WHEN s.authenticated_at+`+memberSessionLimitSQL+`<=statement_timestamp() THEN statement_timestamp() END,
+				expires_at=CASE WHEN s.authenticated_at+`+memberSessionLimitSQL+`<=statement_timestamp() THEN s.expires_at
+					ELSE LEAST(s.authenticated_at+`+memberSessionLimitSQL+`,GREATEST(s.expires_at,LEAST(statement_timestamp()+`+sessionLifetimeSQL+`,
+						(SELECT a.expires_at FROM account_sessions a WHERE a.digest=s.account_session_digest)))) END
 			WHERE s.digest=$1 AND s.tenant_id=$2 AND s.revoked_at IS NULL AND s.expires_at>statement_timestamp()`,
 			digest[:], tenantID); err != nil {
 			return err
 		}
-		var err error
-		session, err = scanMemberSession(tx.QueryRowContext(ctx, resolvedMemberSessionSQL, digest[:], tenantID))
-		return err
+		session, ended = scanMemberSession(tx.QueryRowContext(ctx, resolvedMemberSessionSQL, digest[:], tenantID))
+		if _, ok := errs.As(ended); ok {
+			return nil // keep the end of the session
+		}
+		return ended
 	})
+	if err == nil {
+		err = ended
+	}
 	if err != nil {
 		return identitybiz.MemberSession{}, err
 	}
