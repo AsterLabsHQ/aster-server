@@ -30,10 +30,18 @@ type sentInvitationMail struct {
 	link             string
 }
 
+type sentEmergencyAccessMail struct {
+	target           string
+	organizationName string
+	actorName        string
+	occurredAt       time.Time
+}
+
 type captureMailSender struct {
 	mu          sync.Mutex
 	sent        []sentVerificationMail
 	invitations []sentInvitationMail
+	emergencies []sentEmergencyAccessMail
 	err         error
 }
 
@@ -62,6 +70,21 @@ func (c *captureMailSender) SendInvitationMail(_ context.Context, target, organi
 	return nil
 }
 
+func (c *captureMailSender) SendEmergencyAccessMail(_ context.Context, target, organizationName, actorName string, occurredAt time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	c.emergencies = append(c.emergencies, sentEmergencyAccessMail{
+		target:           target,
+		organizationName: organizationName,
+		actorName:        actorName,
+		occurredAt:       occurredAt,
+	})
+	return nil
+}
+
 func (c *captureMailSender) pop(t *testing.T) sentVerificationMail {
 	t.Helper()
 	c.mu.Lock()
@@ -84,6 +107,14 @@ func (c *captureMailSender) popInvitation(t *testing.T) sentInvitationMail {
 	msg := c.invitations[0]
 	c.invitations = c.invitations[1:]
 	return msg
+}
+
+func (c *captureMailSender) drainEmergencies() []sentEmergencyAccessMail {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	items := append([]sentEmergencyAccessMail(nil), c.emergencies...)
+	c.emergencies = nil
+	return items
 }
 
 func (c *captureMailSender) count() int {

@@ -47,9 +47,9 @@ func TestMembersEndTheirOtherSessionsOnPostgres(t *testing.T) {
 	// The phone also opened another organization from its account session.
 	start, err := svc.StartSignIn(ctx, elsewhere.TenantID)
 	mustIdentity(t, err)
-	ticket, _, err := svc.IssueSignInTicket(ctx, phoneAccount, start.State)
+	ticket, _, err := svc.IssueSignInTicket(ctx, phoneAccount, identitybiz.SignInTicketInput{State: start.State})
 	mustIdentity(t, err)
-	phoneElsewhere, err := svc.RedeemSignInTicket(ctx, elsewhere.TenantID, start.State, ticket, start.BrowserToken)
+	phoneElsewhere, err := svc.RedeemSignInTicket(ctx, elsewhere.TenantID, start.State, ticket, start.BrowserToken, "req-redeem")
 	mustIdentity(t, err)
 
 	items := active(here)

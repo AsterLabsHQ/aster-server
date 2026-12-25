@@ -23,12 +23,13 @@ import (
 )
 
 const (
-	verifyBrowserPrefix        = "ones_verify_"
-	verificationCodeTemplate   = "verification_code"
-	verificationDailyLimit     = 10
-	verificationResendInterval = 60 * time.Second
-	identityMailRetryBase      = 5 * time.Second
-	identityMailRetryLimit     = 2 * time.Minute
+	verifyBrowserPrefix         = "ones_verify_"
+	verificationCodeTemplate    = "verification_code"
+	emergencyAccessMailTemplate = "emergency_access"
+	verificationDailyLimit      = 10
+	verificationResendInterval  = 60 * time.Second
+	identityMailRetryBase       = 5 * time.Second
+	identityMailRetryLimit      = 2 * time.Minute
 )
 
 var errIdentityMailSealed = errors.New("identity mail payload could not be opened")
@@ -38,6 +39,14 @@ type sealedVerificationPayload struct {
 	Purpose  string `json:"purpose"`
 	Code     string `json:"code"`
 	Target   string `json:"target"`
+}
+
+type sealedEmergencyAccessPayload struct {
+	Template         string    `json:"template"`
+	Target           string    `json:"target"`
+	OrganizationName string    `json:"organizationName"`
+	ActorName        string    `json:"actorName"`
+	OccurredAt       time.Time `json:"occurredAt"`
 }
 
 type verifiedChallenge struct {
@@ -118,7 +127,8 @@ func validVerificationPurpose(purpose string) bool {
 	case identitybiz.VerificationPurposeSignIn,
 		identitybiz.VerificationPurposeResetPassword,
 		identitybiz.VerificationPurposeAddContact,
-		identitybiz.VerificationPurposeRegister:
+		identitybiz.VerificationPurposeRegister,
+		identitybiz.VerificationPurposeEmergency:
 		return true
 	default:
 		return false
@@ -184,7 +194,8 @@ func (s *Service) RequestVerificationCode(ctx context.Context, accountToken stri
 		return identitybiz.VerificationChallenge{}, invalidAccountContact()
 	}
 	var callerID uuid.UUID
-	if input.Purpose == identitybiz.VerificationPurposeAddContact {
+	requiresSession := input.Purpose == identitybiz.VerificationPurposeAddContact || input.Purpose == identitybiz.VerificationPurposeEmergency
+	if requiresSession {
 		session, err := s.ResolveAccountSession(ctx, accountToken)
 		if err != nil {
 			return identitybiz.VerificationChallenge{}, err
@@ -232,7 +243,7 @@ func (s *Service) RequestVerificationCode(ctx context.Context, accountToken stri
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(20261225,hashtext($1))`, input.Kind+":"+target); err != nil {
 			return err
 		}
-		if input.Purpose == identitybiz.VerificationPurposeAddContact {
+		if requiresSession {
 			if err := requireAccountSession(ctx, tx, callerID, accountToken, false); err != nil {
 				return err
 			}
@@ -261,6 +272,19 @@ func (s *Service) RequestVerificationCode(ctx context.Context, accountToken stri
 		var queueMail bool
 		switch input.Purpose {
 		case identitybiz.VerificationPurposeAddContact:
+			userID = uuid.NullUUID{UUID: callerID, Valid: true}
+			queueMail = true
+		case identitybiz.VerificationPurposeEmergency:
+			var owns bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM account_contacts
+				WHERE user_id=$1 AND (kind,normalized_value)=($2,$3) AND verified_at IS NOT NULL
+			)`, callerID, input.Kind, target).Scan(&owns); err != nil {
+				return err
+			}
+			if !owns {
+				return accountContactNotFound()
+			}
 			userID = uuid.NullUUID{UUID: callerID, Valid: true}
 			queueMail = true
 		case identitybiz.VerificationPurposeRegister:
@@ -424,7 +448,7 @@ func (s *Service) AccountCodeLogin(ctx context.Context, memberTenantID, challeng
 		}
 		credential, err := issueMemberSession(ctx, tx, memberTenantID, memberID, userID, "code",
 			&memberSessionOrigin{digest: digestAccountSession(account.Token), authenticatedAt: account.AuthenticatedAt, expiresAt: account.ExpiresAt})
-		if errs.HasCode(err, codePasswordSignInDisabled) {
+		if errs.HasCode(err, codePasswordSignInDisabled) || errs.HasCode(err, codeSSORequired) {
 			return nil
 		}
 		if err != nil {
@@ -786,6 +810,13 @@ func (s *Service) DeliverNextIdentityMail(ctx context.Context, sender MailSender
 			return true, errors.Join(errIdentityMailSealed, s.settleIdentityMailFailure(ctx, msg.id, leaseToken, msg.attempts))
 		}
 		sendErr = sender.SendInvitationMail(ctx, payload.Target, payload.OrganizationName, payload.InviterName, payload.URL)
+	case emergencyAccessMailTemplate:
+		var payload sealedEmergencyAccessPayload
+		if err := json.Unmarshal([]byte(opened), &payload); err != nil || payload.Template != msg.template ||
+			payload.Target != msg.target || payload.OrganizationName == "" || payload.ActorName == "" || payload.OccurredAt.IsZero() {
+			return true, errors.Join(errIdentityMailSealed, s.settleIdentityMailFailure(ctx, msg.id, leaseToken, msg.attempts))
+		}
+		sendErr = sender.SendEmergencyAccessMail(ctx, payload.Target, payload.OrganizationName, payload.ActorName, payload.OccurredAt)
 	default:
 		return true, errors.Join(errIdentityMailSealed, s.settleIdentityMailFailure(ctx, msg.id, leaseToken, msg.attempts))
 	}
@@ -796,6 +827,57 @@ func (s *Service) DeliverNextIdentityMail(ctx context.Context, sender MailSender
 	defer cancelSettle()
 	_, err = s.tx.DB().ExecContext(settleCtx, `DELETE FROM identity_messages WHERE id=$1 AND lease_token=$2`, msg.id, leaseToken)
 	return true, err
+}
+
+func (s *Service) queueEmergencyAccessMailsTx(ctx context.Context, tx *sql.Tx, tenantID, orgName, actorName string, occurredAt time.Time) error {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT c.normalized_value
+		FROM tenant_admins a
+		JOIN tenant_members m ON (m.tenant_id,m.id)=(a.tenant_id,a.member_id)
+		JOIN users u ON u.id=m.user_id
+		JOIN account_contacts c ON c.user_id=u.id
+		WHERE a.tenant_id=$1 AND a.role='owner'
+			AND m.kind='human' AND m.disabled_at IS NULL AND m.left_at IS NULL
+			AND u.status='active'
+			AND c.kind='email' AND c.verified_at IS NOT NULL
+		ORDER BY c.normalized_value`, tenantID)
+	if err != nil {
+		return err
+	}
+	targets, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
+		var target string
+		err := row.Scan(&target)
+		return target, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, target := range targets {
+		messageID, err := platformid.NewUUIDv7()
+		if err != nil {
+			return err
+		}
+		rawPayload, err := json.Marshal(sealedEmergencyAccessPayload{
+			Template:         emergencyAccessMailTemplate,
+			Target:           target,
+			OrganizationName: orgName,
+			ActorName:        actorName,
+			OccurredAt:       occurredAt.UTC(),
+		})
+		if err != nil {
+			return err
+		}
+		sealedPayload, err := s.secrets.seal(identityMessageSealScope(messageID), string(rawPayload))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO identity_messages
+			(id,target,template,payload_sealed,next_attempt_at,created_at,expires_at)
+			VALUES ($1,$2,$3,$4,statement_timestamp(),statement_timestamp(),statement_timestamp()+interval '24 hours')`,
+			messageID, target, emergencyAccessMailTemplate, sealedPayload); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) settleIdentityMailFailure(attemptCtx context.Context, id, leaseToken uuid.UUID, attempts int) error {

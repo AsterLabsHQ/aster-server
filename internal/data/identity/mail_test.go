@@ -29,6 +29,7 @@ func TestVerificationMailFormatAndHeaderSafety(t *testing.T) {
 		{identitybiz.VerificationPurposeResetPassword, "重置账号密码"},
 		{identitybiz.VerificationPurposeAddContact, "绑定新邮箱"},
 		{identitybiz.VerificationPurposeRegister, "注册个人账号"},
+		{identitybiz.VerificationPurposeEmergency, "组织应急登录"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.purpose, func(t *testing.T) {
@@ -459,5 +460,15 @@ func TestInvitationMailFormatAndHeaderSafety(t *testing.T) {
 	srv.close()
 	if !strings.Contains(srv.data, link) || !strings.Contains(srv.data, "星尘组织") || !strings.Contains(srv.data, "7 天") {
 		t.Fatalf("delivered invitation mail missing fields: %q", srv.data)
+	}
+
+	at := time.Date(2026, 12, 25, 1, 2, 3, 0, time.UTC)
+	if _, _, raw, err := formatEmergencyAccessMail("no-reply@example.test", "owner@example.test", "星尘组织", "应急管理员", at); err != nil {
+		t.Fatalf("formatEmergencyAccessMail failed: %v", err)
+	} else if !strings.Contains(string(raw), "星尘组织") || !strings.Contains(string(raw), "应急管理员") || !strings.Contains(string(raw), "2026-12-25T01:02:03Z") {
+		t.Fatalf("emergency alert mail missing fields: %q", string(raw))
+	}
+	if _, _, _, err := formatEmergencyAccessMail("no-reply@example.test", "owner@example.test", "", "管理员", at); !errors.Is(err, errInvalidMailHeader) {
+		t.Fatalf("got %v, want errInvalidMailHeader", err)
 	}
 }

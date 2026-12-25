@@ -4,6 +4,7 @@ package identity
 import (
 	"context"
 	"database/sql"
+	"net"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
@@ -30,6 +31,11 @@ func WithInvitationRoleAuthorizer(authorizer InvitationRoleAuthorizer) Option {
 	return func(service *Service) { service.roleAuthorizer = authorizer }
 }
 
+// WithTXTResolver overrides the default net.Resolver used for domain verification.
+func WithTXTResolver(resolver identitybiz.TXTResolver) Option {
+	return func(service *Service) { service.dns = resolver }
+}
+
 // Service manages identity operations and their transaction boundaries.
 type Service struct {
 	tx                      *platformdb.TxManager
@@ -37,10 +43,11 @@ type Service struct {
 	roleAuthorizer          InvitationRoleAuthorizer
 	secrets                 *Secrets
 	oidc                    *OIDCClient
+	dns                     identitybiz.TXTResolver
 }
 
 func NewService(tx *platformdb.TxManager, options ...Option) *Service {
-	service := &Service{tx: tx}
+	service := &Service{tx: tx, dns: net.DefaultResolver}
 	for _, option := range options {
 		option(service)
 	}

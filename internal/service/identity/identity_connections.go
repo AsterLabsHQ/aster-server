@@ -187,10 +187,44 @@ func (h *Handler) signInPolicy(ctx kratoshttp.Context, actor authz.Subject, requ
 }
 
 func (h *Handler) updateSignInPolicy(ctx kratoshttp.Context, actor authz.Subject, requestID, token string) error {
-	input, ok := readJSON[identitybiz.SignInPolicyInput](h, ctx)
+	input, ok := readJSONWithValidator[identitybiz.SignInPolicyInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		return h.hooks.ValidateObjectMembers(raw, true, nil, "tokenmaxdays")
+	})
 	if !ok {
 		return nil
 	}
 	policy, err := h.service.UpdateSignInPolicy(ctx, actor, requestID, token, input)
 	return h.writeSetting(ctx, requestID, http.StatusOK, policy, err)
+}
+
+func (h *Handler) tenantDomains(ctx kratoshttp.Context, actor authz.Subject, requestID string) error {
+	items, err := h.service.TenantDomains(ctx, actor)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	return listItems(ctx, items)
+}
+
+func (h *Handler) createTenantDomain(ctx kratoshttp.Context, actor authz.Subject, requestID, token string) error {
+	input, ok := readJSON[struct {
+		Domain string `json:"domain"`
+	}](h, ctx)
+	if !ok {
+		return nil
+	}
+	item, err := h.service.CreateTenantDomain(ctx, actor, requestID, token, input.Domain)
+	return h.writeSetting(ctx, requestID, http.StatusCreated, item, err)
+}
+
+func (h *Handler) verifyTenantDomain(ctx kratoshttp.Context, actor authz.Subject, requestID, token string) error {
+	item, err := h.service.VerifyTenantDomain(ctx, actor, requestID, token, ctx.Vars().Get("domain"))
+	return h.writeSetting(ctx, requestID, http.StatusOK, item, err)
+}
+
+func (h *Handler) deleteTenantDomain(ctx kratoshttp.Context, actor authz.Subject, requestID, token string) error {
+	if err := h.service.DeleteTenantDomain(ctx, actor, requestID, token, ctx.Vars().Get("domain")); err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
 }

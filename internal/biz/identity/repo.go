@@ -58,8 +58,12 @@ type Repo interface {
 	DeleteIdentityConnection(ctx context.Context, actor authz.Subject, requestID, sessionToken, id string) error
 	SignInPolicy(context.Context, authz.Subject) (SignInPolicy, error)
 	UpdateSignInPolicy(ctx context.Context, actor authz.Subject, requestID, sessionToken string, input SignInPolicyInput) (SignInPolicy, error)
-	IssueSignInTicket(context.Context, string, string) (string, AccountOrganization, error)
-	RedeemSignInTicket(context.Context, string, string, string, string) (MemberSessionCredential, error)
+	TenantDomains(context.Context, authz.Subject) ([]TenantDomain, error)
+	CreateTenantDomain(ctx context.Context, actor authz.Subject, requestID, sessionToken, domain string) (TenantDomain, error)
+	VerifyTenantDomain(ctx context.Context, actor authz.Subject, requestID, sessionToken, domain string) (TenantDomain, error)
+	DeleteTenantDomain(ctx context.Context, actor authz.Subject, requestID, sessionToken, domain string) error
+	IssueSignInTicket(ctx context.Context, accountToken string, input SignInTicketInput) (string, AccountOrganization, error)
+	RedeemSignInTicket(ctx context.Context, tenantID, state, ticket, browserToken, requestID string) (MemberSessionCredential, error)
 	SetTenantMemberLogin(context.Context, authz.Subject, string, string) (TenantMember, error)
 	IssuePasswordSetup(context.Context, authz.Subject, string) (PasswordSetup, error)
 	MemberPasswordSetup(context.Context, string, string) (PasswordSetupInvitation, error)

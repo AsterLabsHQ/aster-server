@@ -26,10 +26,11 @@ var (
 	errSMTPDelivery      = errors.New("smtp delivery failed")
 )
 
-// MailSender delivers account verification and organization invitation messages.
+// MailSender delivers account verification, invitation, and emergency access messages.
 type MailSender interface {
 	SendVerificationMail(ctx context.Context, target, purpose, code string) error
 	SendInvitationMail(ctx context.Context, target, organizationName, inviterName, link string) error
+	SendEmergencyAccessMail(ctx context.Context, target, organizationName, actorName string, occurredAt time.Time) error
 }
 
 // SMTPMailer sends verification messages over SMTP with mandatory TLS outside loopback.
@@ -84,6 +85,15 @@ func (m *SMTPMailer) SendVerificationMail(ctx context.Context, target, purpose, 
 // Returned errors are sanitized so callers never log tokens, targets or payloads.
 func (m *SMTPMailer) SendInvitationMail(ctx context.Context, target, organizationName, inviterName, link string) error {
 	envelopeFrom, envelopeTo, rawMsg, err := formatInvitationMail(m.from, target, organizationName, inviterName, link)
+	if err != nil {
+		return err
+	}
+	return m.sendRawMail(ctx, envelopeFrom, envelopeTo, rawMsg)
+}
+
+// SendEmergencyAccessMail formats and sends a plain-text Chinese emergency access alert mail.
+func (m *SMTPMailer) SendEmergencyAccessMail(ctx context.Context, target, organizationName, actorName string, occurredAt time.Time) error {
+	envelopeFrom, envelopeTo, rawMsg, err := formatEmergencyAccessMail(m.from, target, organizationName, actorName, occurredAt)
 	if err != nil {
 		return err
 	}
@@ -237,6 +247,8 @@ func verificationMailContent(purpose, code string) (string, string, error) {
 		subject, action = "邮箱绑定验证码", "绑定新邮箱"
 	case identitybiz.VerificationPurposeRegister:
 		subject, action = "注册验证码", "注册个人账号"
+	case identitybiz.VerificationPurposeEmergency:
+		subject, action = "应急登录验证码", "组织应急登录"
 	default:
 		return "", "", errInvalidMailHeader
 	}
@@ -335,5 +347,17 @@ func formatInvitationMail(from, to, organizationName, inviterName, link string) 
 	}
 	subject := fmt.Sprintf("加入 %s 组织邀请", orgName)
 	body := fmt.Sprintf("您好：\r\n\r\n%s 邀请您加入组织「%s」。\r\n\r\n请打开以下链接查看并处理邀请：\r\n%s\r\n\r\n该邀请 7 天内有效。如非本人预期，请忽略此邮件。\r\n", inviter, orgName, link)
+	return formatPlainTextMail(from, to, subject, body)
+}
+
+func formatEmergencyAccessMail(from, to, organizationName, actorName string, occurredAt time.Time) (string, string, []byte, error) {
+	orgName := sanitizeMailName(organizationName)
+	actor := sanitizeMailName(actorName)
+	if orgName == "" || actor == "" || occurredAt.IsZero() {
+		return "", "", nil, errInvalidMailHeader
+	}
+	subject := fmt.Sprintf("%s 应急登录通知", orgName)
+	body := fmt.Sprintf("您好：\r\n\r\n应急所有者 %s 于 %s 通过应急通道登录了组织「%s」。\r\n\r\n如非预期操作，请立即检查组织登录服务与安全审计记录。\r\n",
+		actor, occurredAt.UTC().Format(time.RFC3339), orgName)
 	return formatPlainTextMail(from, to, subject, body)
 }

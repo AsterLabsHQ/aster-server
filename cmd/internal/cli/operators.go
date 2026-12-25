@@ -70,6 +70,9 @@ func (cmd invocation) runOperator(processContext, ctx context.Context, cfg conf.
 	case "set-account-contact":
 		identities := wireIdentity(resources)
 		return identities.SetAccountContact(ctx, uuid.MustParse(args[1]), strings.TrimPrefix(args[2], "--"), args[3])
+	case "disable-sso-required":
+		identities := wireIdentity(resources)
+		return identities.OperatorDisableSSORequired(ctx, args[1])
 	case "import-holidays":
 		return importHolidayCalendarFile(ctx, wireHolidayImporter(resources), args[1], args[2], args[3])
 	default:

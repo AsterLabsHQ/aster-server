@@ -57,7 +57,7 @@ func RoleForCommand(command string) (Role, bool) {
 		return RoleMigrate, true
 	case "seed-demo", "search-reindex", "rebuild-event-projection", "inspect-event-pipeline",
 		"create-tenant", "issue-password-setup", "create-platform-admin", "set-account-contact",
-		"import-holidays",
+		"disable-sso-required", "import-holidays",
 		"bench-seed", "bench-run", "bench-write", "bench-fast":
 		return RoleOperator, true
 	default:

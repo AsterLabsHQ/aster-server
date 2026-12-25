@@ -265,7 +265,7 @@ func (s *Service) AccountPasswordLogin(ctx context.Context, memberTenantID strin
 		}
 		credential, err := issueMemberSession(ctx, tx, memberTenantID, memberID, proof.id, "password",
 			&memberSessionOrigin{digest: digestAccountSession(account.Token), authenticatedAt: account.AuthenticatedAt, expiresAt: account.ExpiresAt})
-		if errs.HasCode(err, codePasswordSignInDisabled) {
+		if errs.HasCode(err, codePasswordSignInDisabled) || errs.HasCode(err, codeSSORequired) {
 			// The account center stays open to a person whose organization uses another service.
 			return nil
 		}

@@ -64,9 +64,9 @@ func TestAccountOrganizationCreationOnPostgres(t *testing.T) {
 	}
 	attempt, err := svc.StartSignIn(ctx, first.TenantID)
 	mustIdentity(t, err)
-	ticket, _, err := svc.IssueSignInTicket(ctx, creatorSession, attempt.State)
+	ticket, _, err := svc.IssueSignInTicket(ctx, creatorSession, identitybiz.SignInTicketInput{State: attempt.State})
 	mustIdentity(t, err)
-	entered, err := svc.RedeemSignInTicket(ctx, first.TenantID, attempt.State, ticket, attempt.BrowserToken)
+	entered, err := svc.RedeemSignInTicket(ctx, first.TenantID, attempt.State, ticket, attempt.BrowserToken, "req-redeem")
 	mustIdentity(t, err)
 	if entered.TenantID != first.TenantID || entered.MemberID != first.MemberID || !entered.TenantAdmin {
 		t.Fatalf("unexpected ticket handoff session: %+v", entered)

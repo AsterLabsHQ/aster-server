@@ -54,6 +54,8 @@ func validPathIdentifier(name, value string) bool {
 		return viewsmodel.ValidMetricChartSnapshotID(value)
 	case "importId", "exportId", "batchId", "uploadId", "attachmentId", "runId":
 		return platformid.IsValidUUIDv7(value)
+	case "domain":
+		return len(value) >= 1 && len(value) <= 253 && !strings.ContainsAny(value, "/\\ \t\r\n\x00")
 	default:
 		return validIdentifier(value)
 	}

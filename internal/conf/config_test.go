@@ -331,6 +331,7 @@ func TestRoleForCommandCoverage(t *testing.T) {
 		"migrate":                  RoleMigrate,
 		"import-holidays":          RoleOperator,
 		"create-tenant":            RoleOperator,
+		"disable-sso-required":     RoleOperator,
 		"rebuild-event-projection": RoleOperator,
 	} {
 		got, ok := RoleForCommand(cmd)

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/google/uuid"
 	"golang.org/x/oauth2"
@@ -287,7 +288,11 @@ func (s *Service) signInWithIdentity(ctx context.Context, pending pendingConnect
 			if known {
 				return invalidConnectionSignIn()
 			}
-			userID, err = provisionIdentityMember(ctx, tx, pending, person)
+			var linked bool
+			userID, linked, err = autoLinkManagedIdentity(ctx, tx, pending, person)
+			if err == nil && !linked {
+				userID, err = provisionIdentityMember(ctx, tx, pending, person)
+			}
 		}
 		if err != nil {
 			return err
@@ -306,9 +311,69 @@ func (s *Service) signInWithIdentity(ctx context.Context, pending pendingConnect
 			return err
 		}
 		session, err = issueMemberSession(ctx, tx, pending.tenantID, memberID, userID, "oidc", &memberSessionOrigin{connectionID: &pending.id})
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE external_identities SET last_login_at=GREATEST(last_login_at,statement_timestamp())
+			WHERE (tenant_id,connection_id,subject)=($1,$2,$3)`, pending.tenantID, pending.id, person.subject)
 		return err
 	})
 	return session, err
+}
+
+// autoLinkManagedIdentity links a managed member of this organization when OIDC
+// delivers a verified email in a verified organization domain. Personal accounts
+// are never auto-linked.
+func autoLinkManagedIdentity(ctx context.Context, tx *sql.Tx, pending pendingConnection, person externalIdentity) (uuid.UUID, bool, error) {
+	if !person.emailVerified {
+		return uuid.Nil, false, nil
+	}
+	email, ok := identitybiz.NormalizeContact("email", person.email)
+	if !ok {
+		return uuid.Nil, false, nil
+	}
+	_, domain, ok := strings.Cut(email, "@")
+	if !ok || domain == "" {
+		return uuid.Nil, false, nil
+	}
+	var verifiedDomain bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM tenant_domains WHERE (tenant_id,domain)=($1,$2) AND verified_at IS NOT NULL
+	)`, pending.tenantID, domain).Scan(&verifiedDomain); err != nil {
+		return uuid.Nil, false, err
+	}
+	if !verifiedDomain {
+		return uuid.Nil, false, nil
+	}
+	type candidate struct {
+		memberID string
+		userID   uuid.UUID
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT m.id,m.user_id FROM tenant_members m
+		JOIN users u ON u.id=m.user_id
+		WHERE m.tenant_id=$1 AND m.kind='human' AND u.managed_by_tenant_id=$1
+			AND lower(m.work_email)=$2
+			AND m.disabled_at IS NULL AND m.left_at IS NULL AND u.status='active'
+			AND NOT EXISTS (
+				SELECT 1 FROM external_identities e
+				WHERE (e.tenant_id,e.connection_id,e.member_id)=(m.tenant_id,$3,m.id)
+			)
+		LIMIT 2`, pending.tenantID, email, pending.id)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	matches, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (candidate, error) {
+		var item candidate
+		err := row.Scan(&item.memberID, &item.userID)
+		return item, err
+	})
+	if err != nil || len(matches) != 1 {
+		return uuid.Nil, false, err
+	}
+	if err := insertExternalIdentity(ctx, tx, pending, person.subject, matches[0].memberID); err != nil {
+		return uuid.Nil, false, err
+	}
+	return matches[0].userID, true, nil
 }
 
 // provisionIdentityMember creates a member for a person who is new to the

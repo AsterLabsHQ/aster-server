@@ -7,6 +7,7 @@ const (
 	VerificationPurposeResetPassword = "reset_password"
 	VerificationPurposeAddContact    = "add_contact"
 	VerificationPurposeRegister      = "register"
+	VerificationPurposeEmergency     = "emergency"
 )
 
 type RequestVerificationCodeInput struct {

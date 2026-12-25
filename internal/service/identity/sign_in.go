@@ -11,6 +11,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 )
 
 const (
@@ -62,15 +63,17 @@ func (h *Handler) issueSignInTicket(ctx kratoshttp.Context) error {
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	input, ok := readJSON[struct {
-		State string `json:"state"`
-	}](h, ctx)
+	input, ok := readJSON[identitybiz.SignInTicketInput](h, ctx)
 	if !ok {
 		return nil
 	}
-	ticket, org, err := h.service.IssueSignInTicket(ctx, raw, input.State)
+	input.BrowserToken = h.verifyBrowserToken(ctx.Request())
+	ticket, org, err := h.service.IssueSignInTicket(ctx, raw, input)
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	if input.ChallengeID != "" || input.Code != "" {
+		h.setMemberCookie(ctx, h.verifyCookieName(), "", time.Unix(1, 0))
 	}
 	origin, err := h.hooks.OrganizationOrigin(org.Slug)
 	if err != nil {
@@ -113,7 +116,7 @@ func (h *Handler) redeemSignInTicket(ctx kratoshttp.Context) error {
 	if err != nil || len(form) != 2 || len(form["state"]) != 1 || len(form["ticket"]) != 1 {
 		return h.hooks.ReportError(ctx, requestID, signInRejected())
 	}
-	member, err := h.service.RedeemSignInTicket(ctx, site.TenantID, form.Get("state"), form.Get("ticket"), cookies[0].Value)
+	member, err := h.service.RedeemSignInTicket(ctx, site.TenantID, form.Get("state"), form.Get("ticket"), cookies[0].Value, requestID)
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}

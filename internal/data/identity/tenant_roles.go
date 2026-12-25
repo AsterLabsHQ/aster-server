@@ -101,6 +101,9 @@ func (s *Service) SetTenantMemberRole(ctx context.Context, actor authz.Subject, 
 			if err := requireAnotherTenantOwner(ctx, tx, tenantID, memberID); err != nil {
 				return err
 			}
+			if err := removeEmergencyOwnerTx(ctx, tx, tenantID, memberID); err != nil {
+				return err
+			}
 		}
 		if role != tenantRoleMember {
 			if err := requireEligibleTenantRoleTarget(ctx, tx, member, role); err != nil {

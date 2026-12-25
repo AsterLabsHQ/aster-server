@@ -125,6 +125,20 @@ func (s *Service) IssueMemberAccessToken(ctx context.Context, subject authz.Subj
 		if err := authorizeMemberAccessTokens(ctx, tx, subject, memberID, memberAccessTokenIssue); err != nil {
 			return err
 		}
+		var tokenMaxDays sql.NullInt32
+		err := tx.QueryRowContext(ctx, `SELECT token_max_days FROM tenant_sign_in_policies WHERE tenant_id = $1`,
+			subject.TenantID()).Scan(&tokenMaxDays)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if tokenMaxDays.Valid {
+			if input.ExpiresInDays == nil {
+				return errs.Invalid("token_expiry_required", "组织要求为访问令牌设置有效期")
+			}
+			if *input.ExpiresInDays > int(tokenMaxDays.Int32) {
+				return errs.Invalid("token_expiry_too_long", "访问令牌有效期超过组织允许的上限")
+			}
+		}
 		var accountID uuid.NullUUID
 		if err := tx.QueryRowContext(ctx, `SELECT user_id FROM tenant_members WHERE (tenant_id, id) = ($1, $2)`,
 			subject.TenantID(), memberID).Scan(&accountID); err != nil {
@@ -205,8 +219,27 @@ func (s *Service) ResolveMemberAccessToken(ctx context.Context, tenantID, raw st
 		SELECT t.id, t.tenant_id, t.member_id, t.last_used_at FROM member_access_tokens t
 		JOIN tenant_members m ON (m.tenant_id, m.id) = (t.tenant_id, t.member_id)
 		LEFT JOIN users u ON u.id = m.user_id
-		WHERE t.digest = $1 AND t.tenant_id = $2 AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > clock_timestamp())
-		AND m.disabled_at IS NULL AND (m.user_id IS NULL OR u.status = 'active')
+		LEFT JOIN tenant_sign_in_policies p ON p.tenant_id = t.tenant_id
+		WHERE t.digest = $1 AND t.tenant_id = $2 AND t.revoked_at IS NULL
+		AND (t.expires_at IS NULL OR t.expires_at > clock_timestamp())
+		AND (p.token_max_days IS NULL OR t.created_at + make_interval(days => p.token_max_days) > clock_timestamp())
+		AND m.disabled_at IS NULL AND m.left_at IS NULL AND (m.user_id IS NULL OR u.status = 'active')
+		AND (
+			NOT COALESCE(p.sso_required, false)
+			OR m.kind = 'agent'
+			OR EXISTS (
+				SELECT 1 FROM tenant_emergency_accounts e
+				JOIN tenant_admins a ON (a.tenant_id, a.member_id) = (e.tenant_id, e.member_id)
+				WHERE (e.tenant_id, e.member_id) = (m.tenant_id, m.id) AND a.role = 'owner'
+			)
+			OR EXISTS (
+				SELECT 1 FROM external_identities ei
+				JOIN identity_connections ic ON (ic.tenant_id, ic.id) = (ei.tenant_id, ei.connection_id)
+				WHERE (ei.tenant_id, ei.member_id) = (m.tenant_id, m.id)
+					AND ic.status = 'active'
+					AND ei.last_login_at > clock_timestamp() - interval '30 days'
+			)
+		)
 	), used AS (
 		UPDATE member_access_tokens t SET last_used_at = clock_timestamp() FROM token
 		WHERE (t.tenant_id,t.id) = (token.tenant_id,token.id) AND (token.last_used_at IS NULL OR token.last_used_at < clock_timestamp() - interval '1 minute')

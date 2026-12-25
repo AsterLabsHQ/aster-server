@@ -354,9 +354,9 @@ func TestSignInMethodsRefusedByPlatformAndOrganizationOnPostgres(t *testing.T) {
 	}
 	startTicket, err := svc.StartSignIn(ctx, org.TenantID)
 	mustIdentity(t, err)
-	ticket, _, err := svc.IssueSignInTicket(ctx, codeAccount.Token, startTicket.State)
+	ticket, _, err := svc.IssueSignInTicket(ctx, codeAccount.Token, identitybiz.SignInTicketInput{State: startTicket.State})
 	mustIdentity(t, err)
-	_, err = svc.RedeemSignInTicket(ctx, org.TenantID, startTicket.State, ticket, startTicket.BrowserToken)
+	_, err = svc.RedeemSignInTicket(ctx, org.TenantID, startTicket.State, ticket, startTicket.BrowserToken, "req-redeem")
 	requireIdentityError(t, err, http.StatusForbidden, "password_sign_in_disabled")
 
 	// Organization disabling OIDC connection keeps identity_connection_not_found / invalid_connection_sign_in.

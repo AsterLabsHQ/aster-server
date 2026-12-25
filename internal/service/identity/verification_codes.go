@@ -44,7 +44,7 @@ func (h *Handler) requestVerificationCode(ctx kratoshttp.Context) error {
 	}
 	input.SingleAddress = site.Single
 	var accountToken string
-	if input.Purpose == identitybiz.VerificationPurposeAddContact {
+	if input.Purpose == identitybiz.VerificationPurposeAddContact || input.Purpose == identitybiz.VerificationPurposeEmergency {
 		accountToken, err = AccountSessionToken(ctx.Request(), h.secureCookies, true)
 		if err != nil {
 			return h.hooks.ReportError(ctx, requestID, err)

@@ -68,7 +68,7 @@ func TestAccountSessionsAndOrganizationTicketsOnPostgres(t *testing.T) {
 		t.Helper()
 		start, err := svc.StartSignIn(ctx, second.TenantID)
 		mustIdentity(t, err)
-		ticket, org, err := svc.IssueSignInTicket(ctx, account.Token, start.State)
+		ticket, org, err := svc.IssueSignInTicket(ctx, account.Token, identitybiz.SignInTicketInput{State: start.State})
 		mustIdentity(t, err)
 		if org.TenantID != second.TenantID {
 			t.Fatal("ticket emitted the wrong host coordinate")
@@ -77,19 +77,19 @@ func TestAccountSessionsAndOrganizationTicketsOnPostgres(t *testing.T) {
 	}
 	notAllowed, err := svc.StartSignIn(ctx, other.TenantID)
 	mustIdentity(t, err)
-	_, _, err = svc.IssueSignInTicket(ctx, account.Token, notAllowed.State)
+	_, _, err = svc.IssueSignInTicket(ctx, account.Token, identitybiz.SignInTicketInput{State: notAllowed.State})
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
 
 	start, ticket := makeTicket()
-	_, _, err = svc.IssueSignInTicket(ctx, account.Token, start.State)
+	_, _, err = svc.IssueSignInTicket(ctx, account.Token, identitybiz.SignInTicketInput{State: start.State})
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
 	mismatched, err := svc.StartSignIn(ctx, second.TenantID)
 	mustIdentity(t, err)
-	_, err = svc.RedeemSignInTicket(ctx, first.TenantID, start.State, ticket, start.BrowserToken)
+	_, err = svc.RedeemSignInTicket(ctx, first.TenantID, start.State, ticket, start.BrowserToken, "req-redeem")
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
-	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, start.State, ticket, mismatched.BrowserToken)
+	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, start.State, ticket, mismatched.BrowserToken, "req-redeem")
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
-	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, mismatched.State, ticket, start.BrowserToken)
+	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, mismatched.State, ticket, start.BrowserToken, "req-redeem")
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
 
 	type exchange struct {
@@ -101,7 +101,7 @@ func TestAccountSessionsAndOrganizationTicketsOnPostgres(t *testing.T) {
 	for range 2 {
 		go func() {
 			<-begin
-			member, err := svc.RedeemSignInTicket(ctx, second.TenantID, start.State, ticket, start.BrowserToken)
+			member, err := svc.RedeemSignInTicket(ctx, second.TenantID, start.State, ticket, start.BrowserToken, "req-redeem")
 			result <- exchange{member, err}
 		}()
 	}
@@ -121,7 +121,7 @@ func TestAccountSessionsAndOrganizationTicketsOnPostgres(t *testing.T) {
 	if redeemed.Token == "" {
 		t.Fatal("neither exchange redeemed the bound ticket")
 	}
-	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, start.State, ticket, start.BrowserToken)
+	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, start.State, ticket, start.BrowserToken, "req-redeem")
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
 
 	expired, expiredTicket := makeTicket()
@@ -129,17 +129,17 @@ func TestAccountSessionsAndOrganizationTicketsOnPostgres(t *testing.T) {
 	execIdentity(t, ctx, db, `UPDATE sign_in_tickets
 		SET issued_at=statement_timestamp()-interval '61 seconds',expires_at=statement_timestamp()-interval '1 second'
 		WHERE digest=$1`, digest[:])
-	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, expired.State, expiredTicket, expired.BrowserToken)
+	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, expired.State, expiredTicket, expired.BrowserToken, "req-redeem")
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
 	if cleaned, err := svc.CleanupExpiredMemberSessions(ctx); err != nil || cleaned != 1 {
 		t.Fatalf("expired ticket cleanup count=%d, error=%v", cleaned, err)
 	}
-	_, _, err = svc.IssueSignInTicket(ctx, account.Token, expired.State)
+	_, _, err = svc.IssueSignInTicket(ctx, account.Token, identitybiz.SignInTicketInput{State: expired.State})
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
 
 	outstanding, outstandingTicket := makeTicket()
 	mustIdentity(t, svc.RevokeAccountSession(ctx, account.Token))
-	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, outstanding.State, outstandingTicket, outstanding.BrowserToken)
+	_, err = svc.RedeemSignInTicket(ctx, second.TenantID, outstanding.State, outstandingTicket, outstanding.BrowserToken, "req-redeem")
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_sign_in_ticket")
 	_, err = svc.ResolveMemberSession(ctx, first.TenantID, coIssued.Token)
 	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")

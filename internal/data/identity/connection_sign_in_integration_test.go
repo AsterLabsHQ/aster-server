@@ -3,8 +3,13 @@ package identity_test
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -405,5 +410,528 @@ func TestConnectionCallbackAddressOnPostgres(t *testing.T) {
 	}
 	if got := address.Query().Get("scope"); got != "openid profile email" {
 		t.Fatalf("scope %q", got)
+	}
+}
+
+type fakeTXTResolver struct {
+	mu      sync.Mutex
+	records map[string][]string
+	err     error
+	onCall  func(ctx context.Context, name string)
+}
+
+func (r *fakeTXTResolver) LookupTXT(ctx context.Context, name string) ([]string, error) {
+	r.mu.Lock()
+	hook := r.onCall
+	r.mu.Unlock()
+	if hook != nil {
+		hook(ctx, name)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.err != nil {
+		return nil, r.err
+	}
+	return slices.Clone(r.records[name]), nil
+}
+
+func (r *fakeTXTResolver) set(name string, values ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.records == nil {
+		r.records = map[string][]string{}
+	}
+	r.records[name] = slices.Clone(values)
+}
+
+func (r *fakeTXTResolver) setErr(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.err = err
+}
+
+func newConnectionWorldWithResolver(t *testing.T, resolver identitybiz.TXTResolver) *connectionWorld {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	t.Cleanup(cancel)
+	w := &connectionWorld{T: t, ctx: ctx, db: openIdentityTestDB(t, ctx), provider: identity.NewProviderFixture(t)}
+	secrets, err := identity.NewSecrets(make([]byte, 32))
+	mustIdentity(t, err)
+	w.svc = identity.NewService(platformdb.NewTxManager(w.db),
+		identity.WithSecrets(secrets),
+		identity.WithOIDCClient(w.provider.Client()),
+		identity.WithTXTResolver(resolver),
+	)
+	w.owner, w.token = w.organization("acme")
+	return w
+}
+
+func TestTenantDomainsOnPostgres(t *testing.T) {
+	resolver := &fakeTXTResolver{}
+	w := newConnectionWorldWithResolver(t, resolver)
+	otherOwner, otherToken := w.organization("other")
+
+	member, err := w.svc.CreateTenantMember(w.ctx, w.owner, "member", identitybiz.CreateTenantMemberInput{
+		Kind: identity.MemberKindHuman, Name: "Member", Login: "domain-member",
+	})
+	mustIdentity(t, err)
+	setup, err := w.svc.IssuePasswordSetup(w.ctx, w.owner, member.ID)
+	mustIdentity(t, err)
+	memberSession, err := w.svc.CompleteMemberPasswordSetup(w.ctx, w.owner.TenantID(), setup.Token, connectionPassword)
+	mustIdentity(t, err)
+	memberSubj, err := authz.NewMemberSubject(w.owner.TenantID(), member.ID)
+	mustIdentity(t, err)
+
+	// Non-owners cannot list or manage domains.
+	_, err = w.svc.TenantDomains(w.ctx, memberSubj)
+	requireIdentityError(t, err, http.StatusForbidden, "tenant_owner_required")
+	_, err = w.svc.CreateTenantDomain(w.ctx, memberSubj, "d-member", memberSession.Token, "acme.example")
+	requireIdentityError(t, err, http.StatusForbidden, "tenant_owner_required")
+
+	// Invalid domains are rejected before persistence.
+	for _, bad := range []string{"", "localhost", "com", "127.0.0.1", "::1", "bad..example", "bücher.example", "foo.123"} {
+		_, err = w.svc.CreateTenantDomain(w.ctx, w.owner, "d-bad", w.token, bad)
+		requireIdentityError(t, err, http.StatusBadRequest, "invalid_domain")
+	}
+
+	// Normalization, punycode acceptance, and duplicate check.
+	created, err := w.svc.CreateTenantDomain(w.ctx, w.owner, "d-create", w.token, "  ACME.Example  ")
+	mustIdentity(t, err)
+	if created.Domain != "acme.example" || created.RecordName != "_aster-challenge.acme.example" ||
+		created.VerifiedAt != nil || created.LastCheckedAt != nil {
+		t.Fatalf("unexpected created domain: %+v", created)
+	}
+	_, err = w.svc.CreateTenantDomain(w.ctx, w.owner, "d-dup", w.token, "acme.example")
+	requireIdentityError(t, err, http.StatusConflict, "domain_exists")
+
+	puny, err := w.svc.CreateTenantDomain(w.ctx, w.owner, "d-puny", w.token, "XN--BCHER-KVA.Example")
+	mustIdentity(t, err)
+	if puny.Domain != "xn--bcher-kva.example" {
+		t.Fatalf("unexpected punycode domain: %+v", puny)
+	}
+
+	// Foreign owner cannot verify or delete another organization's domain.
+	_, err = w.svc.VerifyTenantDomain(w.ctx, otherOwner, "d-foreign-v", otherToken, "acme.example")
+	requireIdentityError(t, err, http.StatusNotFound, "domain_not_found")
+	err = w.svc.DeleteTenantDomain(w.ctx, otherOwner, "d-foreign-d", otherToken, "acme.example")
+	requireIdentityError(t, err, http.StatusNotFound, "domain_not_found")
+
+	// Lookup failure returns 503 and enforces the 10-second rate limit.
+	resolver.setErr(errors.New("temporary dns failure"))
+	_, err = w.svc.VerifyTenantDomain(w.ctx, w.owner, "d-fail", w.token, "acme.example")
+	requireIdentityError(t, err, http.StatusServiceUnavailable, "domain_lookup_failed")
+	_, err = w.svc.VerifyTenantDomain(w.ctx, w.owner, "d-soon", w.token, "acme.example")
+	requireIdentityError(t, err, http.StatusTooManyRequests, "domain_check_too_soon")
+
+	// NXDOMAIN and mismatched TXT record both return 409 domain_not_verified.
+	execIdentity(t, w.ctx, w.db, `UPDATE tenant_domains SET last_checked_at=statement_timestamp()-interval '11 seconds' WHERE domain='acme.example'`)
+	resolver.setErr(&net.DNSError{Err: "no such host", Name: created.RecordName, IsNotFound: true})
+	_, err = w.svc.VerifyTenantDomain(w.ctx, w.owner, "d-nx", w.token, "acme.example")
+	requireIdentityError(t, err, http.StatusConflict, "domain_not_verified")
+
+	execIdentity(t, w.ctx, w.db, `UPDATE tenant_domains SET last_checked_at=statement_timestamp()-interval '11 seconds' WHERE domain='acme.example'`)
+	resolver.setErr(nil)
+	resolver.set(created.RecordName, "aster-verify=wrong")
+	_, err = w.svc.VerifyTenantDomain(w.ctx, w.owner, "d-wrong", w.token, "acme.example")
+	requireIdentityError(t, err, http.StatusConflict, "domain_not_verified")
+
+	// Matching TXT record verifies the domain; another org then sees domain_taken.
+	execIdentity(t, w.ctx, w.db, `UPDATE tenant_domains SET last_checked_at=statement_timestamp()-interval '11 seconds' WHERE domain='acme.example'`)
+	resolver.set(created.RecordName, created.RecordValue)
+	verified, err := w.svc.VerifyTenantDomain(w.ctx, w.owner, "d-ok", w.token, "acme.example")
+	mustIdentity(t, err)
+	if verified.VerifiedAt == nil || verified.LastCheckedAt == nil {
+		t.Fatalf("expected verified timestamps: %+v", verified)
+	}
+	_, err = w.svc.CreateTenantDomain(w.ctx, otherOwner, "d-taken", otherToken, "acme.example")
+	requireIdentityError(t, err, http.StatusConflict, "domain_taken")
+
+	// Two organizations can hold the same pending domain, and parallel
+	// verifications admit exactly one winner and refuse the other with domain_taken.
+	pendingA, err := w.svc.CreateTenantDomain(w.ctx, w.owner, "d-race-a", w.token, "race.example")
+	mustIdentity(t, err)
+	pendingB, err := w.svc.CreateTenantDomain(w.ctx, otherOwner, "d-race-b", otherToken, "race.example")
+	mustIdentity(t, err)
+	resolver.set(pendingA.RecordName, pendingA.RecordValue, pendingB.RecordValue)
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	resolver.mu.Lock()
+	resolver.onCall = func(_ context.Context, name string) {
+		if name == pendingA.RecordName {
+			entered <- struct{}{}
+			<-release
+		}
+	}
+	resolver.mu.Unlock()
+	type verifyResult struct {
+		domain identitybiz.TenantDomain
+		err    error
+	}
+	results := make(chan verifyResult, 2)
+	go func() {
+		d, err := w.svc.VerifyTenantDomain(w.ctx, w.owner, "d-race-va", w.token, "race.example")
+		results <- verifyResult{d, err}
+	}()
+	go func() {
+		d, err := w.svc.VerifyTenantDomain(w.ctx, otherOwner, "d-race-vb", otherToken, "race.example")
+		results <- verifyResult{d, err}
+	}()
+	<-entered
+	<-entered
+	close(release)
+	resolver.mu.Lock()
+	resolver.onCall = nil
+	resolver.mu.Unlock()
+	winners, taken := 0, 0
+	for range 2 {
+		res := <-results
+		if res.err == nil {
+			if res.domain.VerifiedAt == nil {
+				t.Fatalf("winner missing verifiedAt: %+v", res.domain)
+			}
+			winners++
+		} else {
+			requireIdentityError(t, res.err, http.StatusConflict, "domain_taken")
+			taken++
+		}
+	}
+	if winners != 1 || taken != 1 {
+		t.Fatalf("parallel verify winners=%d taken=%d, want 1 and 1", winners, taken)
+	}
+
+	// Delete removes the domain; 20-domain limit is enforced.
+	mustIdentity(t, w.svc.DeleteTenantDomain(w.ctx, w.owner, "d-del-puny", w.token, "xn--bcher-kva.example"))
+	mustIdentity(t, w.svc.DeleteTenantDomain(w.ctx, w.owner, "d-del-race", w.token, "race.example"))
+	for i := range 19 {
+		_, err = w.svc.CreateTenantDomain(w.ctx, w.owner, "d-fill", w.token, fmt.Sprintf("d%d.example", i))
+		mustIdentity(t, err)
+	}
+	_, err = w.svc.CreateTenantDomain(w.ctx, w.owner, "d-limit", w.token, "overflow.example")
+	requireIdentityError(t, err, http.StatusConflict, "domain_limit_reached")
+	listed, err := w.svc.TenantDomains(w.ctx, w.owner)
+	mustIdentity(t, err)
+	if len(listed) != 20 {
+		t.Fatalf("expected 20 domains, got %d", len(listed))
+	}
+}
+
+func TestEnforcedSignInPolicyAndAutoLinkOnPostgres(t *testing.T) {
+	resolver := &fakeTXTResolver{}
+	w := newConnectionWorldWithResolver(t, resolver)
+	tenant := w.owner.TenantID()
+
+	// Verify corporate domain acme.example for automatic managed-account linking.
+	dom, err := w.svc.CreateTenantDomain(w.ctx, w.owner, "dom-create", w.token, "acme.example")
+	mustIdentity(t, err)
+	resolver.set(dom.RecordName, dom.RecordValue)
+	_, err = w.svc.VerifyTenantDomain(w.ctx, w.owner, "dom-verify", w.token, "acme.example")
+	mustIdentity(t, err)
+
+	conn := w.active(w.owner, w.token)
+
+	// Provision a managed member with a work email in the verified domain.
+	managed, err := w.svc.CreateTenantMember(w.ctx, w.owner, "m-create", identitybiz.CreateTenantMemberInput{
+		Kind: identity.MemberKindHuman, Name: "Managed User", Login: "managed-user",
+	})
+	mustIdentity(t, err)
+	workEmail := "managed@acme.example"
+	_, err = w.svc.UpdateTenantMemberProfile(w.ctx, w.owner, "m-email", managed.ID, identitybiz.UpdateTenantMemberProfileInput{
+		Revision: managed.Revision,
+		Profile:  &identitybiz.TenantMemberProfile{Name: &managed.Name, WorkEmail: &workEmail},
+	})
+	mustIdentity(t, err)
+	managedSetup, err := w.svc.IssuePasswordSetup(w.ctx, w.owner, managed.ID)
+	mustIdentity(t, err)
+	managedPwdSession, err := w.svc.CompleteMemberPasswordSetup(w.ctx, tenant, managedSetup.Token, connectionPassword)
+	mustIdentity(t, err)
+
+	// Unverified email does NOT auto-link.
+	_, err = w.signIn(tenant, conn.ID, "sub-unverified", map[string]any{"email": "managed@acme.example", "email_verified": false})
+	requireIdentityError(t, err, http.StatusForbidden, "identity_not_linked")
+
+	// Verified email in verified domain auto-links the managed account.
+	autoLinked, err := w.signIn(tenant, conn.ID, "sub-managed", map[string]any{"email": "MANAGED@acme.example", "email_verified": true})
+	mustIdentity(t, err)
+	if autoLinked.MemberID != managed.ID {
+		t.Fatalf("auto-link bound to %q, want %q", autoLinked.MemberID, managed.ID)
+	}
+
+	// Personal accounts NEVER auto-link, even with a verified email in the verified domain.
+	personalEmail := "owner@acme.example"
+	execIdentity(t, w.ctx, w.db, `UPDATE tenant_members SET work_email=$3 WHERE (tenant_id,id)=($1,$2)`, tenant, w.owner.MemberID(), personalEmail)
+	execIdentity(t, w.ctx, w.db, `INSERT INTO account_contacts (user_id,kind,normalized_value,verified_at)
+		SELECT user_id,'email',$3,statement_timestamp() FROM tenant_members WHERE (tenant_id,id)=($1,$2)`, tenant, w.owner.MemberID(), personalEmail)
+	_, err = w.signIn(tenant, conn.ID, "sub-personal-attempt", map[string]any{"email": personalEmail, "email_verified": true})
+	requireIdentityError(t, err, http.StatusForbidden, "identity_not_linked")
+
+	// Without a configured mail/secrets key, ssoRequired is refused with identity_key_not_configured.
+	noSecretsSvc := identity.NewService(platformdb.NewTxManager(w.db))
+	_, err = noSecretsSvc.UpdateSignInPolicy(w.ctx, w.owner, "p-nosec", w.token, identitybiz.SignInPolicyInput{
+		PasswordEnabled: true, JoinMode: identitybiz.JoinInviteOnly, SessionHours: 168, SSORequired: true, EmergencyMemberIDs: []string{w.owner.MemberID()},
+	})
+	requireIdentityError(t, err, http.StatusConflict, "identity_key_not_configured")
+
+	// Emergency owner must be an active personal-account owner with password and verified email.
+	_, err = w.svc.UpdateSignInPolicy(w.ctx, w.owner, "p-bad-eo", w.token, identitybiz.SignInPolicyInput{
+		PasswordEnabled: true, JoinMode: identitybiz.JoinInviteOnly, SessionHours: 168, EmergencyMemberIDs: []string{managed.ID},
+	})
+	requireIdentityError(t, err, http.StatusBadRequest, "invalid_emergency_owner")
+
+	// Missing ready connection -> sso_connection_not_ready.
+	_, err = w.svc.SetIdentityConnectionActive(w.ctx, w.owner, "c-disable", w.token, conn.ID, false)
+	mustIdentity(t, err)
+	_, err = w.svc.UpdateSignInPolicy(w.ctx, w.owner, "p-noconn", w.token, identitybiz.SignInPolicyInput{
+		PasswordEnabled: true, JoinMode: identitybiz.JoinInviteOnly, SessionHours: 168, SSORequired: true, EmergencyMemberIDs: []string{w.owner.MemberID()},
+	})
+	requireIdentityError(t, err, http.StatusConflict, "sso_connection_not_ready")
+
+	// Re-activate connection. Linking without signing in -> sso_owner_not_linked.
+	_, err = w.svc.SetIdentityConnectionActive(w.ctx, w.owner, "c-enable", w.token, conn.ID, true)
+	mustIdentity(t, err)
+	linkStart, err := w.svc.StartIdentityLink(w.ctx, w.owner, conn.ID, connectionOrigin)
+	mustIdentity(t, err)
+	_, err = w.finish(tenant, conn.ID, linkStart, "owner-sub", nil)
+	mustIdentity(t, err)
+	_, err = w.svc.UpdateSignInPolicy(w.ctx, w.owner, "p-nolast", w.token, identitybiz.SignInPolicyInput{
+		PasswordEnabled: true, JoinMode: identitybiz.JoinInviteOnly, SessionHours: 168, SSORequired: true, EmergencyMemberIDs: []string{w.owner.MemberID()},
+	})
+	requireIdentityError(t, err, http.StatusConflict, "sso_owner_not_linked")
+
+	// Owner signs in with the active connection, then missing emergency owner -> emergency_owner_required.
+	ownerOIDCSession, err := w.signIn(tenant, conn.ID, "owner-sub", nil)
+	mustIdentity(t, err)
+	_, err = w.svc.UpdateSignInPolicy(w.ctx, w.owner, "p-noeo", ownerOIDCSession.Token, identitybiz.SignInPolicyInput{
+		PasswordEnabled: true, JoinMode: identitybiz.JoinInviteOnly, SessionHours: 168, SSORequired: true,
+	})
+	requireIdentityError(t, err, http.StatusConflict, "emergency_owner_required")
+
+	// Switching ssoRequired on succeeds and revokes non-OIDC sessions while keeping OIDC sessions.
+	policy, err := w.svc.UpdateSignInPolicy(w.ctx, w.owner, "p-on", ownerOIDCSession.Token, identitybiz.SignInPolicyInput{
+		PasswordEnabled: true, JoinMode: identitybiz.JoinInviteOnly, SessionHours: 168, SSORequired: true,
+		EmergencyMemberIDs: []string{w.owner.MemberID()},
+	})
+	mustIdentity(t, err)
+	if !policy.SSORequired || len(policy.EmergencyMemberIDs) != 1 || policy.EmergencyMemberIDs[0] != w.owner.MemberID() {
+		t.Fatalf("unexpected policy: %+v", policy)
+	}
+	_, err = w.svc.ResolveMemberSession(w.ctx, tenant, managedPwdSession.Token)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	_, err = w.svc.ResolveMemberSession(w.ctx, tenant, w.token)
+	requireIdentityError(t, err, http.StatusUnauthorized, "invalid_member_session")
+	_, err = w.svc.ResolveMemberSession(w.ctx, tenant, ownerOIDCSession.Token)
+	mustIdentity(t, err)
+	_, err = w.svc.ResolveMemberSession(w.ctx, tenant, autoLinked.Token)
+	mustIdentity(t, err)
+
+	// Every non-OIDC sign-in method is refused with 403 sso_required, for owners too.
+	_, err = w.svc.PasswordLogin(w.ctx, tenant, identitybiz.PasswordLoginInput{Login: "acme@example.test", Password: connectionPassword})
+	requireIdentityError(t, err, http.StatusForbidden, "sso_required")
+	_, err = w.svc.PasswordLogin(w.ctx, tenant, identitybiz.PasswordLoginInput{Login: "managed-user", Password: connectionPassword})
+	requireIdentityError(t, err, http.StatusForbidden, "sso_required")
+	reSetup, err := w.svc.IssuePasswordSetup(w.ctx, w.owner, managed.ID)
+	mustIdentity(t, err)
+	_, err = w.svc.CompleteMemberPasswordSetup(w.ctx, tenant, reSetup.Token, "another valid password")
+	requireIdentityError(t, err, http.StatusForbidden, "sso_required")
+
+	// Code login still opens account center, withholds member session, and ticket fails with sso_required.
+	sender := &captureMailSender{}
+	codeChallenge, err := w.svc.RequestVerificationCode(w.ctx, "", identitybiz.RequestVerificationCodeInput{
+		Purpose: identitybiz.VerificationPurposeSignIn, Kind: "email", Target: "acme@example.test",
+	})
+	mustIdentity(t, err)
+	codeMail := deliverVerificationCode(t, w.ctx, w.svc, sender)
+	codeAccount, codeMember, err := w.svc.AccountCodeLogin(w.ctx, tenant, codeChallenge.ChallengeID, codeMail.code, codeChallenge.BrowserToken)
+	mustIdentity(t, err)
+	if codeAccount.Token == "" || codeMember != nil {
+		t.Fatalf("code login should withhold member session under ssoRequired: member=%+v", codeMember)
+	}
+	codeStart, err := w.svc.StartSignIn(w.ctx, tenant)
+	mustIdentity(t, err)
+	_, _, err = w.svc.IssueSignInTicket(w.ctx, codeAccount.Token, identitybiz.SignInTicketInput{State: codeStart.State})
+	requireIdentityError(t, err, http.StatusForbidden, "sso_required")
+
+	// Active connection sign-in is still accepted.
+	_, err = w.signIn(tenant, conn.ID, "sub-managed", nil)
+	mustIdentity(t, err)
+
+	// Last ready connection cannot be disabled under ssoRequired.
+	_, err = w.svc.SetIdentityConnectionActive(w.ctx, w.owner, "c-disable-last", ownerOIDCSession.Token, conn.ID, false)
+	requireIdentityError(t, err, http.StatusConflict, "sso_connection_required")
+
+	// Add a second owner (non-emergency) so last_tenant_owner does not mask emergency_owner_required.
+	secondOwnerEmail := "second-owner@example.test"
+	secondUserID := seedPersonalTestAccount(t, w.ctx, w.db, "Second Owner", "")
+	execIdentity(t, w.ctx, w.db, `INSERT INTO account_contacts (user_id,kind,normalized_value,verified_at) VALUES ($1,'email',$2,statement_timestamp())`, secondUserID, secondOwnerEmail)
+	execIdentity(t, w.ctx, w.db, `INSERT INTO tenant_members (tenant_id,id,user_id) VALUES ($1,'owner-2',$2)`, tenant, secondUserID)
+	execIdentity(t, w.ctx, w.db, `INSERT INTO tenant_admins (tenant_id,member_id,role) VALUES ($1,'owner-2','owner')`, tenant)
+	secondOwnerSubj, err := authz.NewMemberSubject(tenant, "owner-2")
+	mustIdentity(t, err)
+
+	// Last emergency owner cannot be demoted or deactivated while ssoRequired holds.
+	_, err = w.svc.SetTenantMemberRole(w.ctx, w.owner, "demote-last-eo", w.owner.MemberID(), "admin", ownerOIDCSession.Token)
+	requireIdentityError(t, err, http.StatusConflict, "emergency_owner_required")
+	_, err = w.svc.SetTenantMemberActive(w.ctx, secondOwnerSubj, "deact-last-eo", w.owner.MemberID(), false)
+	requireIdentityError(t, err, http.StatusConflict, "emergency_owner_required")
+
+	// Adding a second emergency owner allows demoting one, automatically removing them from the list.
+	execIdentity(t, w.ctx, w.db, `INSERT INTO account_passwords (user_id,password_hash,password_set_at)
+		SELECT $1,password_hash,statement_timestamp() FROM account_passwords WHERE password_hash IS NOT NULL LIMIT 1`, secondUserID)
+	curPolicy, err := w.svc.SignInPolicy(w.ctx, w.owner)
+	mustIdentity(t, err)
+	_, err = w.svc.UpdateSignInPolicy(w.ctx, w.owner, "p-two-eo", ownerOIDCSession.Token, identitybiz.SignInPolicyInput{
+		PasswordEnabled: true, JoinMode: identitybiz.JoinInviteOnly, SessionHours: 168, SSORequired: true,
+		EmergencyMemberIDs: []string{w.owner.MemberID(), "owner-2"}, ExpectedRevision: curPolicy.Revision,
+	})
+	mustIdentity(t, err)
+	_, err = w.svc.SetTenantMemberRole(w.ctx, w.owner, "demote-second-eo", "owner-2", "admin", ownerOIDCSession.Token)
+	mustIdentity(t, err)
+	afterDemote, err := w.svc.SignInPolicy(w.ctx, w.owner)
+	mustIdentity(t, err)
+	if !slices.Equal(afterDemote.EmergencyMemberIDs, []string{w.owner.MemberID()}) {
+		t.Fatalf("expected demoted owner removed from emergency list, got %v", afterDemote.EmergencyMemberIDs)
+	}
+
+	// Operator CLI method switches ssoRequired off and writes an audit event.
+	mustIdentity(t, w.svc.OperatorDisableSSORequired(w.ctx, tenant))
+	afterOp, err := w.svc.SignInPolicy(w.ctx, w.owner)
+	mustIdentity(t, err)
+	if afterOp.SSORequired {
+		t.Fatal("expected OperatorDisableSSORequired to switch ssoRequired off")
+	}
+	var opAudits int
+	mustIdentity(t, w.db.QueryRowContext(w.ctx, `SELECT count(*) FROM identity_audit_events WHERE tenant_id=$1 AND action='sso_required_disabled'`, tenant).Scan(&opAudits))
+	if opAudits != 1 {
+		t.Fatalf("expected 1 sso_required_disabled audit event, got %d", opAudits)
+	}
+}
+
+func TestEmergencyAccessOnPostgres(t *testing.T) {
+	w := newConnectionWorld(t)
+	tenant := w.owner.TenantID()
+	conn := w.active(w.owner, w.token)
+
+	// Add a second active owner with a verified email who is NOT on the emergency list.
+	secondEmail := "second-owner@example.test"
+	otherOrg, err := w.svc.CreateTenant(w.ctx, identity.CreateTenantInput{
+		Slug: "second-home", Name: "Second Home", OwnerName: "Second Owner", OwnerEmail: secondEmail,
+	})
+	mustIdentity(t, err)
+	_, err = w.svc.CompleteAccountPasswordSetup(w.ctx, otherOrg.Setup.Token, connectionPassword)
+	mustIdentity(t, err)
+	var secondUserID string
+	mustIdentity(t, w.db.QueryRowContext(w.ctx, `SELECT user_id::text FROM tenant_members WHERE (tenant_id,id)=($1,$2)`,
+		otherOrg.TenantID, otherOrg.MemberID).Scan(&secondUserID))
+	execIdentity(t, w.ctx, w.db, `INSERT INTO tenant_members (tenant_id,id,user_id) VALUES ($1,'owner-2',$2::uuid)`, tenant, secondUserID)
+	execIdentity(t, w.ctx, w.db, `INSERT INTO tenant_admins (tenant_id,member_id,role) VALUES ($1,'owner-2','owner')`, tenant)
+
+	// Enable ssoRequired with only w.owner as emergency owner.
+	linkStart, err := w.svc.StartIdentityLink(w.ctx, w.owner, conn.ID, connectionOrigin)
+	mustIdentity(t, err)
+	_, err = w.finish(tenant, conn.ID, linkStart, "owner-sub", nil)
+	mustIdentity(t, err)
+	ownerOIDC, err := w.signIn(tenant, conn.ID, "owner-sub", nil)
+	mustIdentity(t, err)
+	_, err = w.svc.UpdateSignInPolicy(w.ctx, w.owner, "p-on", ownerOIDC.Token, identitybiz.SignInPolicyInput{
+		PasswordEnabled: false, JoinMode: identitybiz.JoinInviteOnly, SessionHours: 168,
+		SSORequired: true, EmergencyMemberIDs: []string{w.owner.MemberID()},
+	})
+	mustIdentity(t, err)
+
+	// Non-emergency owner is refused with 403 sso_required.
+	secondAccount, _, err := w.svc.AccountPasswordLogin(w.ctx, "", identitybiz.PasswordLoginInput{Login: secondEmail, Password: connectionPassword})
+	mustIdentity(t, err)
+	attemptOther, err := w.svc.StartSignIn(w.ctx, tenant)
+	mustIdentity(t, err)
+	_, _, err = w.svc.IssueSignInTicket(w.ctx, secondAccount.Token, identitybiz.SignInTicketInput{State: attemptOther.State})
+	requireIdentityError(t, err, http.StatusForbidden, "sso_required")
+
+	// Emergency owner signs in to account center with password.
+	ownerAccount, coMember, err := w.svc.AccountPasswordLogin(w.ctx, tenant, identitybiz.PasswordLoginInput{Login: "acme@example.test", Password: connectionPassword})
+	mustIdentity(t, err)
+	if coMember != nil {
+		t.Fatal("account password login must not co-issue a member session when ssoRequired is true")
+	}
+
+	// Without code -> 403 emergency_code_required.
+	attempt, err := w.svc.StartSignIn(w.ctx, tenant)
+	mustIdentity(t, err)
+	_, _, err = w.svc.IssueSignInTicket(w.ctx, ownerAccount.Token, identitybiz.SignInTicketInput{State: attempt.State})
+	requireIdentityError(t, err, http.StatusForbidden, "emergency_code_required")
+
+	// Request emergency verification code bound to ownerAccount.
+	sender := &captureMailSender{}
+	challenge, err := w.svc.RequestVerificationCode(w.ctx, ownerAccount.Token, identitybiz.RequestVerificationCodeInput{
+		Purpose: identitybiz.VerificationPurposeEmergency, Kind: "email", Target: "acme@example.test",
+	})
+	mustIdentity(t, err)
+	mail := deliverVerificationCode(t, w.ctx, w.svc, sender)
+	if mail.purpose != identitybiz.VerificationPurposeEmergency {
+		t.Fatalf("unexpected verification purpose %q", mail.purpose)
+	}
+
+	// Wrong code -> 403 invalid_verification_code.
+	_, _, err = w.svc.IssueSignInTicket(w.ctx, ownerAccount.Token, identitybiz.SignInTicketInput{
+		State: attempt.State, ChallengeID: challenge.ChallengeID, Code: "000000", BrowserToken: challenge.BrowserToken,
+	})
+	requireIdentityError(t, err, http.StatusForbidden, "invalid_verification_code")
+
+	// Old password sign-in (>15 minutes ago) -> 403 sso_required.
+	execIdentity(t, w.ctx, w.db, `UPDATE account_sessions SET authenticated_at=statement_timestamp()-interval '16 minutes' WHERE revoked_at IS NULL`)
+	_, _, err = w.svc.IssueSignInTicket(w.ctx, ownerAccount.Token, identitybiz.SignInTicketInput{
+		State: attempt.State, ChallengeID: challenge.ChallengeID, Code: mail.code, BrowserToken: challenge.BrowserToken,
+	})
+	requireIdentityError(t, err, http.StatusForbidden, "sso_required")
+
+	// Fresh password sign-in + right emergency code succeeds.
+	execIdentity(t, w.ctx, w.db, `UPDATE account_sessions SET authenticated_at=statement_timestamp() WHERE revoked_at IS NULL`)
+	ticket, _, err := w.svc.IssueSignInTicket(w.ctx, ownerAccount.Token, identitybiz.SignInTicketInput{
+		State: attempt.State, ChallengeID: challenge.ChallengeID, Code: mail.code, BrowserToken: challenge.BrowserToken,
+	})
+	mustIdentity(t, err)
+	emergencySession, err := w.svc.RedeemSignInTicket(w.ctx, tenant, attempt.State, ticket, attempt.BrowserToken, "req-emergency")
+	mustIdentity(t, err)
+
+	// Method is 'emergency', lasts at most 1 hour, and does not renew.
+	if emergencySession.ExpiresAt.Sub(time.Now().UTC()) > time.Hour+time.Minute ||
+		!emergencySession.RenewableUntil.Equal(emergencySession.ExpiresAt) {
+		t.Fatalf("unexpected emergency session lifetime: %+v", emergencySession)
+	}
+	var method string
+	mustIdentity(t, w.db.QueryRowContext(w.ctx, `SELECT method FROM member_sessions WHERE tenant_id=$1 AND method='emergency'`, tenant).Scan(&method))
+	if method != "emergency" {
+		t.Fatalf("unexpected session method %q", method)
+	}
+	execIdentity(t, w.ctx, w.db, `UPDATE member_sessions SET expires_at=statement_timestamp()+interval '20 minutes' WHERE tenant_id=$1 AND method='emergency'`, tenant)
+	beforeRenew, err := w.svc.ResolveMemberSession(w.ctx, tenant, emergencySession.Token)
+	mustIdentity(t, err)
+	afterRenew, err := w.svc.RenewMemberSession(w.ctx, tenant, emergencySession.Token)
+	mustIdentity(t, err)
+	if !afterRenew.ExpiresAt.Equal(beforeRenew.ExpiresAt) {
+		t.Fatalf("emergency session renewed: before=%v after=%v", beforeRenew.ExpiresAt, afterRenew.ExpiresAt)
+	}
+
+	// Audit event recorded and alert mails queued for all owners with verified email.
+	var auditCount int
+	mustIdentity(t, w.db.QueryRowContext(w.ctx, `SELECT count(*) FROM identity_audit_events
+		WHERE tenant_id=$1 AND actor_member_id=$2 AND request_id='req-emergency' AND action='emergency_sign_in'`,
+		tenant, w.owner.MemberID()).Scan(&auditCount))
+	if auditCount != 1 {
+		t.Fatalf("emergency_sign_in audit count = %d, want 1", auditCount)
+	}
+	for range 2 {
+		worked, err := w.svc.DeliverNextIdentityMail(w.ctx, sender)
+		mustIdentity(t, err)
+		if !worked {
+			t.Fatal("expected emergency alert mail for each owner")
+		}
+	}
+	alerts := sender.drainEmergencies()
+	if len(alerts) != 2 {
+		t.Fatalf("expected 2 owner alert mails, got %+v", alerts)
+	}
+	gotTargets := []string{alerts[0].target, alerts[1].target}
+	slices.Sort(gotTargets)
+	if !slices.Equal(gotTargets, []string{"acme@example.test", secondEmail}) {
+		t.Fatalf("unexpected alert recipients: %v", gotTargets)
 	}
 }
