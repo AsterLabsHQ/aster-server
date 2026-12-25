@@ -614,7 +614,7 @@ func (s *Service) RestoreMetricBoardFromRecycleBin(ctx context.Context, actor Ac
 		if err := s.writeCatalogSearchTitle(ctx, tx, actor.TenantID(), entry.ProjectID, "dashboard", entry.ID, entry.Name); err != nil {
 			return MetricBoardRecycleBinEntry{}, err
 		}
-		board := MetricBoard{MetricBoardScope: entry.MetricBoardScope, ID: entry.ID, Revision: entry.Revision}
+		board := MetricBoard{MetricBoardScope: entry.MetricBoardScope, ID: entry.ID, Name: entry.Name, Revision: entry.Revision}
 		if err := s.appendMetricBoardEvent(ctx, tx, actor, board, "restored"); err != nil {
 			return MetricBoardRecycleBinEntry{}, err
 		}
