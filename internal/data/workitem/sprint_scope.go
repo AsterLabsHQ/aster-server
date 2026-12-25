@@ -119,7 +119,8 @@ func loadCurrentSprintProjectConfigTx(ctx context.Context, tx *sql.Tx, tenantID,
 				ORDER BY latest.revision DESC LIMIT 1
 			))
 		  )
-		WHERE (p.tenant_id, p.id) = ($1, $2)`, tenantID, projectID).Scan(&raw)
+		WHERE (p.tenant_id, p.id) = ($1, $2)
+		  AND jsonb_path_exists(r.definition, '$.types[*].sprint')`, tenantID, projectID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sprintProjectConfig{}, nil
 	}
@@ -150,7 +151,7 @@ func sprintStatusCategoryTx(ctx context.Context, tx *sql.Tx, tenantID, projectID
 	return category, err
 }
 
-func loadSprintLinkedActiveItemsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, sprintID string, sourceRelIDs, targetRelIDs []string) ([]string, error) {
+func loadSprintLinkedItemsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, sprintID string, sourceRelIDs, targetRelIDs []string, includeTerminated bool) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT item.id::text
 		FROM (
 			SELECT link.target_id AS item_id
@@ -166,7 +167,8 @@ func loadSprintLinkedActiveItemsTx(ctx context.Context, tx *sql.Tx, tenantID, pr
 		JOIN records item
 		  ON (item.tenant_id, item.project_id, item.id) = ($1, $2, linked.item_id)
 		WHERE item.archived_at IS NULL AND item.deleted_at IS NULL
-		ORDER BY item.id`, tenantID, projectID, sprintID, sourceRelIDs, targetRelIDs)
+		  AND ($6::boolean OR item.terminated_at IS NULL)
+		ORDER BY item.id`, tenantID, projectID, sprintID, sourceRelIDs, targetRelIDs, includeTerminated)
 	return scanRows(rows, err, func(row scanner) (string, error) {
 		var id string
 		err := row.Scan(&id)
@@ -229,13 +231,6 @@ func syncSprintScopeOnStatusChangeTx(ctx context.Context, tx *sql.Tx, change spr
 		return err
 
 	case "in_progress":
-		items, err := loadSprintLinkedActiveItemsTx(ctx, tx, change.tenantID, change.projectID, change.recordID, sourceRelIDs, targetRelIDs)
-		if err != nil {
-			return err
-		}
-		if len(items) > maxSprintScopeItems {
-			return sprintTooLargeError()
-		}
 		if prevCat == "done" {
 			var hasRows bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
@@ -245,8 +240,22 @@ func syncSprintScopeOnStatusChangeTx(ctx context.Context, tx *sql.Tx, change spr
 				return err
 			}
 			if hasRows {
+				items, err := loadSprintLinkedItemsTx(ctx, tx, change.tenantID, change.projectID, change.recordID, sourceRelIDs, targetRelIDs, true)
+				if err != nil {
+					return err
+				}
+				if len(items) > maxSprintScopeItems {
+					return sprintTooLargeError()
+				}
 				return reopenSprintScopeTx(ctx, tx, change.tenantID, change.projectID, change.recordID, items, now)
 			}
+		}
+		items, err := loadSprintLinkedItemsTx(ctx, tx, change.tenantID, change.projectID, change.recordID, sourceRelIDs, targetRelIDs, false)
+		if err != nil {
+			return err
+		}
+		if len(items) > maxSprintScopeItems {
+			return sprintTooLargeError()
 		}
 		return startSprintScopeTx(ctx, tx, change.tenantID, change.projectID, change.recordID, items, now)
 
@@ -261,7 +270,7 @@ func syncSprintScopeOnStatusChangeTx(ctx context.Context, tx *sql.Tx, change spr
 				return err
 			}
 			if !hasOpen {
-				items, err := loadSprintLinkedActiveItemsTx(ctx, tx, change.tenantID, change.projectID, change.recordID, sourceRelIDs, targetRelIDs)
+				items, err := loadSprintLinkedItemsTx(ctx, tx, change.tenantID, change.projectID, change.recordID, sourceRelIDs, targetRelIDs, false)
 				if err != nil {
 					return err
 				}
@@ -333,14 +342,14 @@ func reopenSprintScopeTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, s
 		SET removed_at = GREATEST($4::timestamptz, added_at)
 		WHERE (tenant_id, project_id, sprint_id) = ($1, $2, $3::uuid)
 		  AND removed_at IS NULL
-		  AND NOT (record_id = ANY(COALESCE($5::uuid[], ARRAY[]::uuid[])))`,
-		tenantID, projectID, sprintID, at, itemIDs); err != nil {
+		  AND NOT (record_id = ANY($5::uuid[]))`,
+		tenantID, projectID, sprintID, at, sliceOrEmpty(itemIDs)); err != nil {
 		return err
 	}
 	if len(itemIDs) == 0 {
 		return nil
 	}
-	// Open a new non-initial stay for any currently linked item without an open row.
+	// Open a new non-initial stay for any currently linked non-terminated item without an open row.
 	_, err := tx.ExecContext(ctx, `INSERT INTO sprint_scope_entries
 		(tenant_id, project_id, sprint_id, record_id, seq, added_at, initial, estimate_minutes)
 		SELECT $1, $2, $3::uuid, item.id,
@@ -354,6 +363,7 @@ func reopenSprintScopeTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, s
 		FROM records item
 		WHERE (item.tenant_id, item.project_id) = ($1, $2)
 		  AND item.id = ANY($5::uuid[])
+		  AND item.terminated_at IS NULL
 		  AND NOT EXISTS (
 			SELECT 1 FROM sprint_scope_entries open_stay
 			WHERE (open_stay.tenant_id, open_stay.project_id, open_stay.sprint_id, open_stay.record_id)
@@ -363,25 +373,36 @@ func reopenSprintScopeTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, s
 	return err
 }
 
-func addActiveSprintScopeItemTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, sprintID, itemID string) error {
-	var isActiveSprint bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM records sprint
+// lockActiveSprintRowTx locks the sprint row before checking whether it is
+// currently active so scope mutations serialize against start, completion, and
+// concurrent item additions.
+func lockActiveSprintRowTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, sprintID string) (bool, error) {
+	var isActive bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_def
+			WHERE status_def->>'id' = sprint.status AND status_def->>'category' = 'in_progress'
+		)
+		FROM records sprint
 		JOIN project_record_flows flow
 		  ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
 		   = (sprint.tenant_id, sprint.project_id, sprint.flow_config_revision, sprint.type_id, sprint.flow_key)
 		WHERE (sprint.tenant_id, sprint.project_id, sprint.id) = ($1, $2, $3::uuid)
-		  AND sprint.archived_at IS NULL AND sprint.deleted_at IS NULL
-		  AND EXISTS (
-			SELECT 1 FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_def
-			WHERE status_def->>'id' = sprint.status AND status_def->>'category' = 'in_progress'
-		  )
-	)`, tenantID, projectID, sprintID).Scan(&isActiveSprint); err != nil || !isActiveSprint {
+		  AND sprint.archived_at IS NULL AND sprint.deleted_at IS NULL AND sprint.terminated_at IS NULL
+		FOR NO KEY UPDATE OF sprint`, tenantID, projectID, sprintID).Scan(&isActive)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return isActive, err
+}
+
+func addActiveSprintScopeItemTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, sprintID, itemID string, enforceLimit bool) error {
+	isActiveSprint, err := lockActiveSprintRowTx(ctx, tx, tenantID, projectID, sprintID)
+	if err != nil || !isActiveSprint {
 		return err
 	}
 	var activeItem bool
 	var estimate sql.NullInt32
-	err := tx.QueryRowContext(ctx, `SELECT archived_at IS NULL AND deleted_at IS NULL, estimate_minutes
+	err = tx.QueryRowContext(ctx, `SELECT archived_at IS NULL AND deleted_at IS NULL AND terminated_at IS NULL, estimate_minutes
 		FROM records
 		WHERE (tenant_id, project_id, id) = ($1, $2, $3::uuid)`,
 		tenantID, projectID, itemID).Scan(&activeItem, &estimate)
@@ -407,7 +428,7 @@ func addActiveSprintScopeItemTx(ctx context.Context, tx *sql.Tx, tenantID, proje
 	if alreadyOpen {
 		return nil
 	}
-	if openCount >= maxSprintScopeItems {
+	if enforceLimit && openCount >= maxSprintScopeItems {
 		return sprintTooLargeError()
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -425,21 +446,15 @@ func addActiveSprintScopeItemTx(ctx context.Context, tx *sql.Tx, tenantID, proje
 }
 
 func closeActiveSprintScopeItemTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, sprintID, itemID string) error {
+	isActiveSprint, err := lockActiveSprintRowTx(ctx, tx, tenantID, projectID, sprintID)
+	if err != nil || !isActiveSprint {
+		return err
+	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	_, err := tx.ExecContext(ctx, `UPDATE sprint_scope_entries entry
-		SET removed_at = GREATEST($5::timestamptz, entry.added_at)
-		FROM records sprint
-		JOIN project_record_flows flow
-		  ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
-		   = (sprint.tenant_id, sprint.project_id, sprint.flow_config_revision, sprint.type_id, sprint.flow_key)
-		WHERE (entry.tenant_id, entry.project_id, entry.sprint_id, entry.record_id) = ($1, $2, $3::uuid, $4::uuid)
-		  AND entry.removed_at IS NULL
-		  AND (sprint.tenant_id, sprint.project_id, sprint.id) = (entry.tenant_id, entry.project_id, entry.sprint_id)
-		  AND sprint.archived_at IS NULL AND sprint.deleted_at IS NULL
-		  AND EXISTS (
-			SELECT 1 FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_def
-			WHERE status_def->>'id' = sprint.status AND status_def->>'category' = 'in_progress'
-		  )`, tenantID, projectID, sprintID, itemID, now)
+	_, err = tx.ExecContext(ctx, `UPDATE sprint_scope_entries
+		SET removed_at = GREATEST($5::timestamptz, added_at)
+		WHERE (tenant_id, project_id, sprint_id, record_id) = ($1, $2, $3::uuid, $4::uuid)
+		  AND removed_at IS NULL`, tenantID, projectID, sprintID, itemID, now)
 	return err
 }
 
@@ -459,13 +474,13 @@ func syncSprintScopeOnLinkChangeTx(ctx context.Context, tx *sql.Tx, tenantID, pr
 		sprintID, itemID = link.SourceID, link.TargetID
 	}
 	if added {
-		return addActiveSprintScopeItemTx(ctx, tx, tenantID, projectID, sprintID, itemID)
+		return addActiveSprintScopeItemTx(ctx, tx, tenantID, projectID, sprintID, itemID, true)
 	}
 	return closeActiveSprintScopeItemTx(ctx, tx, tenantID, projectID, sprintID, itemID)
 }
 
 // syncSprintScopeOnItemLifecycleTx closes or reopens a linked item's active-sprint
-// stay when the item is archived, restored, soft-deleted, or recovered.
+// stay when the item is archived, restored, soft-deleted, recovered, or resumed.
 func syncSprintScopeOnItemLifecycleTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, typeID string, active bool) error {
 	cfg, err := loadCurrentSprintProjectConfigTx(ctx, tx, tenantID, projectID)
 	if err != nil || cfg.empty() {
@@ -476,22 +491,23 @@ func syncSprintScopeOnItemLifecycleTx(ctx context.Context, tx *sql.Tx, tenantID,
 		return nil
 	}
 	if !active {
-		now := time.Now().UTC().Truncate(time.Microsecond)
-		_, err := tx.ExecContext(ctx, `UPDATE sprint_scope_entries entry
-			SET removed_at = GREATEST($4::timestamptz, entry.added_at)
-			FROM records sprint
-			JOIN project_record_flows flow
-			  ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
-			   = (sprint.tenant_id, sprint.project_id, sprint.flow_config_revision, sprint.type_id, sprint.flow_key)
-			WHERE (entry.tenant_id, entry.project_id, entry.record_id) = ($1, $2, $3::uuid)
-			  AND entry.removed_at IS NULL
-			  AND (sprint.tenant_id, sprint.project_id, sprint.id) = (entry.tenant_id, entry.project_id, entry.sprint_id)
-			  AND sprint.archived_at IS NULL AND sprint.deleted_at IS NULL
-			  AND EXISTS (
-				SELECT 1 FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_def
-				WHERE status_def->>'id' = sprint.status AND status_def->>'category' = 'in_progress'
-			  )`, tenantID, projectID, recordID, now)
-		return err
+		rows, err := tx.QueryContext(ctx, `SELECT sprint_id::text FROM sprint_scope_entries
+			WHERE (tenant_id, project_id, record_id) = ($1, $2, $3::uuid)
+			  AND removed_at IS NULL
+			ORDER BY sprint_id`, tenantID, projectID, recordID)
+		sprintIDs, err := scanRows(rows, err, func(row scanner) (string, error) {
+			var id string
+			return id, row.Scan(&id)
+		})
+		if err != nil {
+			return err
+		}
+		for _, sprintID := range sprintIDs {
+			if err := closeActiveSprintScopeItemTx(ctx, tx, tenantID, projectID, sprintID, recordID); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	var sprintID string
 	if rel.sprintIsSrc {
@@ -509,7 +525,55 @@ func syncSprintScopeOnItemLifecycleTx(ctx context.Context, tx *sql.Tx, tenantID,
 	if err != nil {
 		return err
 	}
-	return addActiveSprintScopeItemTx(ctx, tx, tenantID, projectID, sprintID, recordID)
+	return addActiveSprintScopeItemTx(ctx, tx, tenantID, projectID, sprintID, recordID, false)
+}
+
+// syncSprintScopeOnTerminationTx freezes an active sprint's final columns when
+// the sprint is terminated, reopens them on resume, and records resumed items
+// that were terminated before their active sprint started.
+func syncSprintScopeOnTerminationTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, typeID, status string, flowConfigRev int64, flowKey string, terminated, live bool) error {
+	if !live {
+		return nil
+	}
+	cfg, err := loadCurrentSprintProjectConfigTx(ctx, tx, tenantID, projectID)
+	if err != nil || cfg.empty() {
+		return err
+	}
+	if _, isSprint := cfg.bySprintType[typeID]; isSprint {
+		cat, err := sprintStatusCategoryTx(ctx, tx, tenantID, projectID, typeID, flowConfigRev, flowKey, status)
+		if err != nil || cat != "in_progress" {
+			return err
+		}
+		if terminated {
+			return completeSprintScopeTx(ctx, tx, tenantID, projectID, recordID)
+		}
+		sourceRelIDs, targetRelIDs := cfg.splitRelations(typeID)
+		sourceRelIDs, targetRelIDs = sliceOrEmpty(sourceRelIDs), sliceOrEmpty(targetRelIDs)
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		var hasRows bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM sprint_scope_entries
+			WHERE (tenant_id, project_id, sprint_id) = ($1, $2, $3::uuid)
+		)`, tenantID, projectID, recordID).Scan(&hasRows); err != nil {
+			return err
+		}
+		if hasRows {
+			items, err := loadSprintLinkedItemsTx(ctx, tx, tenantID, projectID, recordID, sourceRelIDs, targetRelIDs, true)
+			if err != nil {
+				return err
+			}
+			return reopenSprintScopeTx(ctx, tx, tenantID, projectID, recordID, items, now)
+		}
+		items, err := loadSprintLinkedItemsTx(ctx, tx, tenantID, projectID, recordID, sourceRelIDs, targetRelIDs, false)
+		if err != nil {
+			return err
+		}
+		return startSprintScopeTx(ctx, tx, tenantID, projectID, recordID, items, now)
+	}
+	if !terminated {
+		return syncSprintScopeOnItemLifecycleTx(ctx, tx, tenantID, projectID, recordID, typeID, true)
+	}
+	return nil
 }
 
 func loadRecordSprintIDTx(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, typeID, recordID string, admin bool) (string, error) {

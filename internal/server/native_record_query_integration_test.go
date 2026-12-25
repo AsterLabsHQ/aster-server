@@ -705,6 +705,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	draft, err := world.Definition.ProjectDefinitionDraft(ctx, adminDef, project.ID)
 	must(t, err)
 	broken := draft.Configuration
+	broken.Relations = slices.Clone(draft.Configuration.Relations)
 	broken.Relations[0].TargetMax = nil
 	savedBroken, err := world.Definition.SaveProjectDefinitionDraft(ctx, adminDef, project.ID, configmodel.SaveProjectDefinitionDraftInput{
 		Revision: draft.Revision, BaseProjectRevision: draft.BaseProjectRevision, Configuration: broken,
@@ -799,8 +800,10 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	transition(req1.ID, "done")
 	transition(s1.ID, "done")
 
-	// Changing req1 back to todo AFTER sprint completion must NOT change completed report snapshot.
+	// Changing req1 back to todo or archiving req3 AFTER sprint completion must NOT change completed report snapshot.
 	transition(req1.ID, "todo")
+	_, err = world.WorkItems.SetRecordArchived(ctx, adminWI, project.ID, req3.ID, lifecycleFixtureRevision(t, world, admin, project.ID, req3.ID), true)
+	must(t, err)
 	doneReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
 	must(t, err)
 	if doneReport.Sprint.State != "completed" ||
@@ -811,6 +814,8 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 		doneReport.Incomplete.ItemCount != 1 || doneReport.Incomplete.EstimateMinutes != 30 {
 		t.Fatalf("unexpected completed sprint report: %+v", doneReport)
 	}
+	_, err = world.WorkItems.SetRecordArchived(ctx, adminWI, project.ID, req3.ID, lifecycleFixtureRevision(t, world, admin, project.ID, req3.ID), false)
+	must(t, err)
 	// Change links while completed: add req4, remove req3; then reopen sprint1.
 	linkItem("iter_req", s1.ID, req4.ID)
 	unlinkItem("iter_req", s1.ID, req3.ID)
@@ -915,7 +920,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 
 	// Automation status transition starts sAuto and records scope row.
 	cred := installStatusAutomationApp(t, world, admin, project)
-	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "auto-start-sprint", automationmodel.AutomationRuleInput{
+	autoRule, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "auto-start-sprint", automationmodel.AutomationRuleInput{
 		Name: "自动开始迭代", InstallationID: cred.Installation.ID, Enabled: true,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.updated", TypeID: "iteration"},
 		Action:  automationmodel.AutomationAction{Kind: "transition_status", WorkflowID: "iter-flow", FromStatusID: "planned", ToStatusID: "active"},
@@ -938,7 +943,8 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	}
 	// Disable automation rule so later sprint updates do not trigger it.
 	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "auto-start-sprint", automationmodel.AutomationRuleInput{
-		Name: "自动开始迭代", InstallationID: cred.Installation.ID, Enabled: false,
+		ExpectedRevision: autoRule.Revision,
+		Name:             "自动开始迭代", InstallationID: cred.Installation.ID, Enabled: false,
 		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.updated", TypeID: "iteration"},
 		Action:  automationmodel.AutomationAction{Kind: "transition_status", WorkflowID: "iter-flow", FromStatusID: "planned", ToStatusID: "active"},
 	})
@@ -1178,5 +1184,40 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	}
 	if okCount != 1 || limitCount != 1 {
 		t.Fatalf("expected 1 success and 1 relation_limit in concurrent link race, got ok=%d limit=%d", okCount, limitCount)
+	}
+
+	// 10. Terminating an active sprint makes it non-active (completed snapshot), and resuming restores active tracking.
+	_, err = world.WorkItems.TerminateRecord(ctx, adminWI, project.ID, sAuto.ID, workitemmodel.TerminateRecordInput{
+		Revision: lifecycleFixtureRevision(t, world, admin, project.ID, sAuto.ID),
+	})
+	must(t, err)
+	sAutoTermReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, sAuto.ID)
+	must(t, err)
+	if sAutoTermReport.Sprint.State != "completed" || sAutoTermReport.Incomplete.ItemCount != 1 || sAutoTermReport.Incomplete.EstimateMinutes != 50 {
+		t.Fatalf("terminated active sprint report unexpected: %+v", sAutoTermReport)
+	}
+	byActiveAfterTerm, _ := queryIDs(editor, workitemquery.RecordQueryInput{
+		TypeIDs: []string{"requirement"},
+		Filter:  &viewsmodel.RecordQueryFilter{Property: "sprint", Operator: "any_of", Value: json.RawMessage(`["active"]`)},
+	})
+	if slices.Contains(byActiveAfterTerm, autoReq.ID) {
+		t.Fatalf("terminated sprint still matched active filter: %v", byActiveAfterTerm)
+	}
+	_, err = world.WorkItems.MoveSprintItems(ctx, adminWI, project.ID, sAuto.ID, workitemmodel.MoveSprintItemsInput{
+		Revision: lifecycleFixtureRevision(t, world, admin, project.ID, sAuto.ID), TargetSprintID: sNext.ID,
+	})
+	requireDomainError(t, err, http.StatusConflict, "record_terminated")
+	_, err = world.WorkItems.MoveSprintItems(ctx, adminWI, project.ID, s1.ID, workitemmodel.MoveSprintItemsInput{
+		Revision: lifecycleFixtureRevision(t, world, admin, project.ID, s1.ID), TargetSprintID: sAuto.ID,
+	})
+	requireDomainError(t, err, http.StatusConflict, "sprint_target_unavailable")
+	_, err = world.WorkItems.ResumeRecord(ctx, adminWI, project.ID, sAuto.ID, workitemmodel.ResumeRecordInput{
+		Revision: lifecycleFixtureRevision(t, world, admin, project.ID, sAuto.ID),
+	})
+	must(t, err)
+	sAutoResumedReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, sAuto.ID)
+	must(t, err)
+	if sAutoResumedReport.Sprint.State != "active" {
+		t.Fatalf("resumed sprint did not return to active state: %+v", sAutoResumedReport.Sprint)
 	}
 }

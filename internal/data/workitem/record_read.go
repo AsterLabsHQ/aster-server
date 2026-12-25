@@ -360,7 +360,7 @@ func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, actor workite
 func (s *Service) Record(ctx context.Context, actor workitembiz.Actor, projectID, recordID string) (workitembiz.Record, error) {
 	var result workitembiz.Record
 	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
-		access, err := authorizeRecordRead(ctx, tx, actor, projectID)
+		access, revision, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item.read")
 		if err != nil {
 			return err
 		}
@@ -381,9 +381,11 @@ func (s *Service) Record(ctx context.Context, actor workitembiz.Actor, projectID
 		}
 		summary := hierarchy[0]
 		record.Parent, record.ChildCount = summary.parent, &summary.childCount
-		record.SprintID, err = loadRecordSprintIDTx(ctx, tx, actor, projectID, record.TypeID, record.ID, access.admin)
-		if err != nil {
-			return err
+		if revision > 0 {
+			record.SprintID, err = loadRecordSprintIDTx(ctx, tx, actor, projectID, record.TypeID, record.ID, access.admin)
+			if err != nil {
+				return err
+			}
 		}
 		record.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, authzsql.Active)
 		if err != nil {

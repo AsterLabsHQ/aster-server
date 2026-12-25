@@ -229,6 +229,18 @@ func ResolveRecordFilterTx(
 	filter *viewsquery.RecordQueryFilter,
 	fields map[string]configengine.RecordFilterField,
 ) (*viewsquery.RecordQueryFilter, error) {
+	return resolveRecordFilterTx(ctx, tx, caller, projectID, filter, fields, false)
+}
+
+func resolveRecordFilterTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	caller viewsquery.Caller,
+	projectID string,
+	filter *viewsquery.RecordQueryFilter,
+	fields map[string]configengine.RecordFilterField,
+	publicRead bool,
+) (*viewsquery.RecordQueryFilter, error) {
 	dynamic := configengine.RecordFilterIsDynamic(filter)
 	needsZone := configengine.RecordFilterNeedsZone(filter)
 	usesSprint := configengine.RecordFilterUsesSprint(filter)
@@ -257,7 +269,7 @@ func ResolveRecordFilterTx(
 		if resolved == filter {
 			resolved = configengine.CloneRecordFilter(filter, nil)
 		}
-		if err := resolveSprintFilterTx(ctx, tx, caller, projectID, resolved, fields); err != nil {
+		if err := resolveSprintFilterTx(ctx, tx, caller, projectID, resolved, fields, publicRead); err != nil {
 			return nil, err
 		}
 	}
@@ -291,7 +303,8 @@ func loadProjectSprintFilterConfigsTx(ctx context.Context, tx *sql.Tx, tenantID 
 					ORDER BY latest.revision DESC LIMIT 1
 				))
 			)
-		WHERE p.tenant_id = $1 AND p.id = ANY($2::text[])`, tenantID, projectIDs)
+		WHERE p.tenant_id = $1 AND p.id = ANY($2::text[])
+		  AND jsonb_path_exists(rev.definition, '$.types[*].sprint')`, tenantID, projectIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -384,6 +397,7 @@ func resolveSprintFilterTx(
 	projectID string,
 	filter *viewsquery.RecordQueryFilter,
 	fields map[string]configengine.RecordFilterField,
+	publicRead bool,
 ) error {
 	configs, err := loadProjectSprintFilterConfigsTx(ctx, tx, caller.Subject.TenantID(), []string{projectID})
 	if err != nil {
@@ -407,32 +421,61 @@ func resolveSprintFilterTx(
 	if len(cfg.sprintTypeIDs) > 0 && (req.needsActive || len(req.explicitIDs) > 0 || (req.hasPresence && cfg.restricted)) {
 		memberID := ""
 		admin := false
-		if caller.Subject.Kind() == authz.Member {
+		memberHasProject := true
+		if !publicRead && caller.Subject.Kind() == authz.Member {
 			memberID = caller.Subject.MemberID()
 			_, role, err := authzread.ProjectRoleAccess(ctx, tx, caller.Subject, projectID, false)
 			if err != nil {
-				return err
+				if errs.HasCode(err, "project_not_found") {
+					memberHasProject = false
+				} else {
+					return err
+				}
+			} else {
+				admin = role == "admin"
 			}
-			admin = role == "admin"
 		}
-		if req.needsActive {
-			rows, err := tx.QueryContext(ctx, `SELECT r.id::text
-				FROM records r
-				JOIN project_record_flows flow
-					ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
-					 = (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
-				CROSS JOIN LATERAL (
-					SELECT definition->>'category' AS category
-					FROM jsonb_array_elements(flow.snapshot->'statuses') AS definition
-					WHERE definition->>'id' = r.status
-					LIMIT 1
-				) status
-				WHERE r.tenant_id = $1 AND r.project_id = $2
-					AND r.type_id = ANY($3::text[])
-					AND status.category = 'in_progress'
-					AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)+`
-				ORDER BY r.id`,
-				caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs, memberID, admin)
+		if req.needsActive && memberHasProject {
+			var rows *sql.Rows
+			if publicRead {
+				rows, err = tx.QueryContext(ctx, `SELECT r.id::text
+					FROM records r
+					JOIN project_record_flows flow
+						ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+						 = (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
+					CROSS JOIN LATERAL (
+						SELECT definition->>'category' AS category
+						FROM jsonb_array_elements(flow.snapshot->'statuses') AS definition
+						WHERE definition->>'id' = r.status
+						LIMIT 1
+					) status
+					WHERE r.tenant_id = $1 AND r.project_id = $2
+						AND r.type_id = ANY($3::text[])
+						AND r.terminated_at IS NULL
+						AND status.category = 'in_progress'
+						AND `+authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active)+`
+					ORDER BY r.id`,
+					caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs)
+			} else {
+				rows, err = tx.QueryContext(ctx, `SELECT r.id::text
+					FROM records r
+					JOIN project_record_flows flow
+						ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+						 = (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
+					CROSS JOIN LATERAL (
+						SELECT definition->>'category' AS category
+						FROM jsonb_array_elements(flow.snapshot->'statuses') AS definition
+						WHERE definition->>'id' = r.status
+						LIMIT 1
+					) status
+					WHERE r.tenant_id = $1 AND r.project_id = $2
+						AND r.type_id = ANY($3::text[])
+						AND r.terminated_at IS NULL
+						AND status.category = 'in_progress'
+						AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)+`
+					ORDER BY r.id`,
+					caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs, memberID, admin)
+			}
 			if err != nil {
 				return err
 			}
@@ -444,14 +487,25 @@ func resolveSprintFilterTx(
 				return err
 			}
 		}
-		if len(req.explicitIDs) > 0 {
-			rows, err := tx.QueryContext(ctx, `SELECT r.id::text
-				FROM records r
-				WHERE r.tenant_id = $1 AND r.project_id = $2
-					AND r.type_id = ANY($3::text[])
-					AND r.id = ANY($4::uuid[])
-					AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.Active),
-				caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs, req.explicitIDs, memberID, admin)
+		if len(req.explicitIDs) > 0 && memberHasProject {
+			var rows *sql.Rows
+			if publicRead {
+				rows, err = tx.QueryContext(ctx, `SELECT r.id::text
+					FROM records r
+					WHERE r.tenant_id = $1 AND r.project_id = $2
+						AND r.type_id = ANY($3::text[])
+						AND r.id = ANY($4::uuid[])
+						AND `+authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active),
+					caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs, req.explicitIDs)
+			} else {
+				rows, err = tx.QueryContext(ctx, `SELECT r.id::text
+					FROM records r
+					WHERE r.tenant_id = $1 AND r.project_id = $2
+						AND r.type_id = ANY($3::text[])
+						AND r.id = ANY($4::uuid[])
+						AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.Active),
+					caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs, req.explicitIDs, memberID, admin)
+			}
 			if err != nil {
 				return err
 			}
@@ -467,24 +521,37 @@ func resolveSprintFilterTx(
 			}
 		}
 		// Restricted sprint types cannot use raw link presence without leaking hidden sprints.
-		if req.hasPresence && cfg.restricted && !admin {
+		if req.hasPresence && cfg.restricted && (publicRead || !admin) {
 			rewritePresence = true
-			rows, err := tx.QueryContext(ctx, `SELECT r.id::text
-				FROM records r
-				WHERE r.tenant_id = $1 AND r.project_id = $2
-					AND r.type_id = ANY($3::text[])
-					AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)+`
-				ORDER BY r.id`,
-				caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs, memberID, admin)
-			if err != nil {
-				return err
-			}
-			visibleAllSprints, err = platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
-				var id string
-				return id, row.Scan(&id)
-			})
-			if err != nil {
-				return err
+			if memberHasProject {
+				var rows *sql.Rows
+				if publicRead {
+					rows, err = tx.QueryContext(ctx, `SELECT r.id::text
+						FROM records r
+						WHERE r.tenant_id = $1 AND r.project_id = $2
+							AND r.type_id = ANY($3::text[])
+							AND `+authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active)+`
+						ORDER BY r.id`,
+						caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs)
+				} else {
+					rows, err = tx.QueryContext(ctx, `SELECT r.id::text
+						FROM records r
+						WHERE r.tenant_id = $1 AND r.project_id = $2
+							AND r.type_id = ANY($3::text[])
+							AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)+`
+						ORDER BY r.id`,
+						caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs, memberID, admin)
+				}
+				if err != nil {
+					return err
+				}
+				visibleAllSprints, err = platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
+					var id string
+					return id, row.Scan(&id)
+				})
+				if err != nil {
+					return err
+				}
 			}
 		}
 	}

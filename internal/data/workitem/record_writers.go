@@ -98,6 +98,18 @@ func (recordCommandWriter) IncrementRecordRevisionTx(ctx context.Context, tx *sq
 	return revision, err
 }
 
+func (recordCommandWriter) TouchRecordHeaderGenerationTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (int64, error) {
+	var revision int64
+	err := tx.QueryRowContext(ctx, `UPDATE records
+		SET revision = revision + 1,
+			record_header_generation = record_header_generation + 1,
+			record_header_changed_at = GREATEST(statement_timestamp(), record_header_changed_at, created_at)
+		WHERE (tenant_id, project_id, id) = ($1, $2, $3)
+		RETURNING revision`,
+		tenantID, projectID, recordID).Scan(&revision)
+	return revision, err
+}
+
 func (recordCommandWriter) TouchRecordRevisionTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE records SET revision=revision+1 WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
 		tenantID, projectID, recordID)
@@ -194,8 +206,9 @@ func (writer recordLifecycleWriter) SetRecordTerminatedTx(ctx context.Context, t
 		reasonID = termination.ReasonID
 		note = termination.Note
 	}
-	var next int64
-	var terminatedNow, datesChanged bool
+	var next, flowConfigRev int64
+	var terminatedNow, datesChanged, termChanged, isTerminated, isLive bool
+	var typeID, status, flowKey string
 	err := tx.QueryRowContext(ctx, `UPDATE records r
 		SET terminated_at = $4,
 			terminated_by_member_id = NULLIF($5, ''),
@@ -207,12 +220,26 @@ func (writer recordLifecycleWriter) SetRecordTerminatedTx(ctx context.Context, t
 		  AND (previous.tenant_id, previous.project_id, previous.id) = (r.tenant_id, r.project_id, r.id)
 		RETURNING r.revision,
 			previous.terminated_at IS NULL AND r.terminated_at IS NOT NULL,
-			r.archived_at IS NULL AND r.deleted_at IS NULL AND r.frozen_at IS NULL AND (previous.terminated_at IS NULL) <> (r.terminated_at IS NULL)`,
-		tenantID, projectID, recordID, at, memberID, reasonID, note, revision).Scan(&next, &terminatedNow, &datesChanged)
+			r.archived_at IS NULL AND r.deleted_at IS NULL AND r.frozen_at IS NULL AND (previous.terminated_at IS NULL) <> (r.terminated_at IS NULL),
+			(previous.terminated_at IS NULL) <> (r.terminated_at IS NULL),
+			r.terminated_at IS NOT NULL,
+			r.archived_at IS NULL AND r.deleted_at IS NULL,
+			r.type_id, r.status, r.flow_config_revision, r.flow_key`,
+		tenantID, projectID, recordID, at, memberID, reasonID, note, revision).Scan(
+		&next, &terminatedNow, &datesChanged, &termChanged, &isTerminated, &isLive,
+		&typeID, &status, &flowConfigRev, &flowKey)
 	if err != nil {
 		return 0, err
 	}
-	return next, writer.effects.refreshRecordEffects(ctx, tx, tenantID, projectID, recordID, terminatedNow, datesChanged)
+	if err := writer.effects.refreshRecordEffects(ctx, tx, tenantID, projectID, recordID, terminatedNow, datesChanged); err != nil {
+		return 0, err
+	}
+	if termChanged {
+		if err := syncSprintScopeOnTerminationTx(ctx, tx, tenantID, projectID, recordID, typeID, status, flowConfigRev, flowKey, isTerminated, isLive); err != nil {
+			return 0, err
+		}
+	}
+	return next, nil
 }
 
 func (writer recordLifecycleWriter) SetRecordFrozenTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, freeze *workitemmodel.RecordFreeze, revision int64) (int64, error) {

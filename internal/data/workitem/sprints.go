@@ -78,6 +78,11 @@ func parseSprintListPagination(input workitembiz.ProjectSprintQuery, actor worki
 		!workitembiz.ValidWorkItemID(pos.ID) || pos.StateRank < 0 || pos.StateRank > 2 {
 		return 0, sprintListCursor{}, invalidCursor
 	}
+	if pos.StartDate != "" {
+		if _, err := time.Parse(time.DateOnly, pos.StartDate); err != nil {
+			return 0, sprintListCursor{}, invalidCursor
+		}
+	}
 	if pos.StateRank == 2 && (pos.CompletedAt == nil || pos.CompletedAt.IsZero()) {
 		return 0, sprintListCursor{}, invalidCursor
 	}
@@ -102,49 +107,34 @@ func encodeSprintListCursor(scope string, item workitembiz.SprintSummary) (strin
 	return base64.RawURLEncoding.EncodeToString(encoded), nil
 }
 
-const sprintRowSelectSQL = `SELECT
-		s.id::text, s.display_code, s.title, s.type_id, s.status, s.state,
-		s.start_date, s.due_date, s.started_at, s.completed_at
-	FROM (
-		SELECT
+const (
+	sprintRowCoreSQL = `SELECT
 			r.id,
 			` + recordDisplayCodeSQL + ` AS display_code,
 			r.title,
 			r.type_id,
 			r.status,
-			CASE COALESCE(status_def.category, 'todo')
-				WHEN 'in_progress' THEN 'active'
-				WHEN 'done' THEN 'completed'
+			CASE
+				WHEN COALESCE(status_def.category, 'todo') = 'done' THEN 'completed'
+				WHEN COALESCE(status_def.category, 'todo') = 'in_progress' AND r.terminated_at IS NOT NULL THEN 'completed'
+				WHEN COALESCE(status_def.category, 'todo') = 'in_progress' THEN 'active'
 				ELSE 'planned'
 			END AS state,
-			CASE COALESCE(status_def.category, 'todo')
-				WHEN 'in_progress' THEN 0
-				WHEN 'done' THEN 2
+			CASE
+				WHEN COALESCE(status_def.category, 'todo') = 'done' THEN 2
+				WHEN COALESCE(status_def.category, 'todo') = 'in_progress' AND r.terminated_at IS NOT NULL THEN 2
+				WHEN COALESCE(status_def.category, 'todo') = 'in_progress' THEN 0
 				ELSE 1
 			END AS state_rank,
 			r.planned_start_date,
 			COALESCE(to_char(r.planned_start_date, 'YYYY-MM-DD'), '') AS start_date,
 			COALESCE(to_char(r.planned_due_date, 'YYYY-MM-DD'), '') AS due_date,
-			CASE COALESCE(status_def.category, 'todo')
-				WHEN 'in_progress' THEN COALESCE(
-					(SELECT min(e.added_at) FROM sprint_scope_entries e
-					 WHERE (e.tenant_id, e.project_id, e.sprint_id) = (r.tenant_id, r.project_id, r.id) AND e.initial),
-					r.status_entered_at
-				)
-				WHEN 'done' THEN COALESCE(
-					(SELECT min(e.added_at) FROM sprint_scope_entries e
-					 WHERE (e.tenant_id, e.project_id, e.sprint_id) = (r.tenant_id, r.project_id, r.id) AND e.initial),
-					(SELECT min(e.added_at) FROM sprint_scope_entries e
-					 WHERE (e.tenant_id, e.project_id, e.sprint_id) = (r.tenant_id, r.project_id, r.id)),
-					(SELECT min(ev.occurred_at) FROM audit_events ev
-					 WHERE (ev.tenant_id, ev.project_id, ev.resource_type, ev.resource_id) = (r.tenant_id, r.project_id, 'work_item', r.id::text)
-					   AND ev.event_type IN ('work_item.status_changed', 'work_item.workflow_migrated', 'work_item.type_changed')
-					   AND ev.details->>'statusCategory' = 'in_progress')
-				)
-				ELSE NULL
-			END AS started_at,
-			CASE WHEN COALESCE(status_def.category, 'todo') = 'done'
-				THEN COALESCE(r.status_entered_at, r.updated_at, r.created_at)
+			r.status_entered_at,
+			CASE
+				WHEN COALESCE(status_def.category, 'todo') = 'done'
+					THEN COALESCE(r.status_entered_at, r.updated_at, r.created_at)
+				WHEN COALESCE(status_def.category, 'todo') = 'in_progress' AND r.terminated_at IS NOT NULL
+					THEN r.terminated_at
 				ELSE NULL
 			END AS completed_at
 		FROM records r
@@ -158,6 +148,26 @@ const sprintRowSelectSQL = `SELECT
 			LIMIT 1
 		) status_def ON true
 		WHERE (r.tenant_id, r.project_id) = ($1, $2)`
+
+	sprintStartedAtSQL = `CASE p.state
+		WHEN 'active' THEN COALESCE(
+			(SELECT min(e.added_at) FROM sprint_scope_entries e
+			 WHERE (e.tenant_id, e.project_id, e.sprint_id) = ($1, $2, p.id) AND e.initial),
+			p.status_entered_at
+		)
+		WHEN 'completed' THEN COALESCE(
+			(SELECT min(e.added_at) FROM sprint_scope_entries e
+			 WHERE (e.tenant_id, e.project_id, e.sprint_id) = ($1, $2, p.id) AND e.initial),
+			(SELECT min(e.added_at) FROM sprint_scope_entries e
+			 WHERE (e.tenant_id, e.project_id, e.sprint_id) = ($1, $2, p.id)),
+			(SELECT min(ev.occurred_at) FROM audit_events ev
+			 WHERE (ev.tenant_id, ev.project_id, ev.resource_type, ev.resource_id) = ($1, $2, 'work_item', p.id::text)
+			   AND ev.event_type IN ('work_item.status_changed', 'work_item.workflow_migrated', 'work_item.type_changed')
+			   AND ev.details->>'statusCategory' = 'in_progress')
+		)
+		ELSE NULL
+	END`
+)
 
 func scanSprintSummary(row scanner) (workitembiz.SprintSummary, error) {
 	var item workitembiz.SprintSummary
@@ -209,27 +219,40 @@ func (s *Service) ListProjectSprints(ctx context.Context, actor workitembiz.Acto
 		} else {
 			typeIDs = cfg.sprintTypeIDs()
 		}
-		rows, err := tx.QueryContext(ctx, sprintRowSelectSQL+`
-			AND r.type_id = ANY($5::text[])
-			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+`
-		) s
-		WHERE ($6::text = '' OR s.state = $6)
-		  AND (
-			$7::uuid IS NULL
-			OR s.state_rank > $8
-			OR (s.state_rank = $8 AND s.state_rank IN (0, 1)
-				AND (COALESCE(s.planned_start_date, '9999-12-31'::date), s.id)
-				  > (COALESCE(NULLIF($9, '')::date, '9999-12-31'::date), $7::uuid))
-			OR (s.state_rank = $8 AND s.state_rank = 2
-				AND (s.completed_at, s.id) < ($10::timestamptz, $7::uuid))
-		  )
+		rows, err := tx.QueryContext(ctx, `SELECT
+			p.id::text, p.display_code, p.title, p.type_id, p.status, p.state,
+			p.start_date, p.due_date, `+sprintStartedAtSQL+`, p.completed_at
+		FROM (
+			SELECT s.id, s.display_code, s.title, s.type_id, s.status, s.state, s.state_rank,
+				s.planned_start_date, s.start_date, s.due_date, s.status_entered_at, s.completed_at
+			FROM (`+sprintRowCoreSQL+`
+				AND r.type_id = ANY($5::text[])
+				AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+`
+			) s
+			WHERE ($6::text = '' OR s.state = $6)
+			  AND (
+				$7::uuid IS NULL
+				OR s.state_rank > $8
+				OR (s.state_rank = $8 AND s.state_rank IN (0, 1)
+					AND (COALESCE(s.planned_start_date, '9999-12-31'::date), s.id)
+					  > (COALESCE(NULLIF($9, '')::date, '9999-12-31'::date), $7::uuid))
+				OR (s.state_rank = $8 AND s.state_rank = 2
+					AND (s.completed_at, s.id) < ($10::timestamptz, $7::uuid))
+			  )
+			ORDER BY
+				s.state_rank ASC,
+				CASE WHEN s.state_rank IN (0, 1) THEN COALESCE(s.planned_start_date, '9999-12-31'::date) END ASC,
+				CASE WHEN s.state_rank IN (0, 1) THEN s.id END ASC,
+				CASE WHEN s.state_rank = 2 THEN s.completed_at END DESC,
+				CASE WHEN s.state_rank = 2 THEN s.id END DESC
+			LIMIT $11
+		) p
 		ORDER BY
-			s.state_rank ASC,
-			CASE WHEN s.state_rank IN (0, 1) THEN COALESCE(s.planned_start_date, '9999-12-31'::date) END ASC,
-			CASE WHEN s.state_rank IN (0, 1) THEN s.id END ASC,
-			CASE WHEN s.state_rank = 2 THEN s.completed_at END DESC,
-			CASE WHEN s.state_rank = 2 THEN s.id END DESC
-		LIMIT $11`,
+			p.state_rank ASC,
+			CASE WHEN p.state_rank IN (0, 1) THEN COALESCE(p.planned_start_date, '9999-12-31'::date) END ASC,
+			CASE WHEN p.state_rank IN (0, 1) THEN p.id END ASC,
+			CASE WHEN p.state_rank = 2 THEN p.completed_at END DESC,
+			CASE WHEN p.state_rank = 2 THEN p.id END DESC`,
 			actor.TenantID(), projectID, access.memberID(), access.admin,
 			typeIDs, input.State,
 			sql.NullString{String: cursor.ID, Valid: cursor.ID != ""},
@@ -368,7 +391,7 @@ func populateSprintSummaryTotalsTx(ctx context.Context, access recordAccess, cfg
 			  AND entry.sprint_id = ANY($5::uuid[])
 			  AND entry.removed_at IS NULL
 			  AND COALESCE(entry.final_category, '') <> 'terminated'
-			  AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+`
+			  AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Historical)+`
 			GROUP BY entry.sprint_id`,
 			tenantID, projectID, access.memberID(), access.admin, completedSprintIDs)
 		totals, err := scanRows(rows, err, func(row scanner) (sprintTotalsRow, error) {
@@ -414,10 +437,13 @@ func (s *Service) GetSprintReport(ctx context.Context, actor workitembiz.Actor, 
 		}
 		cfg := buildSprintProjectConfig(definition)
 
-		sprint, err := scanSprintSummary(tx.QueryRowContext(ctx, sprintRowSelectSQL+`
+		sprint, err := scanSprintSummary(tx.QueryRowContext(ctx, `SELECT
+			p.id::text, p.display_code, p.title, p.type_id, p.status, p.state,
+			p.start_date, p.due_date, `+sprintStartedAtSQL+`, p.completed_at
+		FROM (`+sprintRowCoreSQL+`
 			AND r.id = $5::uuid
 			AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted)+`
-		) s`, actor.TenantID(), projectID, access.memberID(), access.admin, recordID))
+		) p`, actor.TenantID(), projectID, access.memberID(), access.admin, recordID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return invisibleRecord()
 		}
@@ -553,7 +579,7 @@ func loadRecordedSprintReportTx(ctx context.Context, access recordAccess, report
 			LIMIT 1
 		) status_def ON true
 		WHERE (entry.tenant_id, entry.project_id, entry.sprint_id) = ($1, $2, $5::uuid)
-		  AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+`
+		  AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Historical)+`
 		ORDER BY r.id ASC, entry.seq ASC`,
 		access.actor.TenantID(), access.projectID, access.memberID(), access.admin, report.Sprint.ID)
 	entries, err := scanRows(rows, err, func(row scanner) (sprintScopeEntryRow, error) {
@@ -685,6 +711,11 @@ func (s *Service) moveSprintItemsWithLimit(ctx context.Context, actor workitembi
 		Skipped: []workitembiz.MoveSprintItemsSkipped{},
 	}
 	err := s.writeProject(ctx, actor, projectID, applicationScopeWorkItemsWrite, func(tx *sql.Tx, configRevision int64) error {
+		if actor.IsApplication() {
+			if err := appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsRead, false); err != nil {
+				return err
+			}
+		}
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
@@ -719,13 +750,11 @@ func (s *Service) moveSprintItemsWithLimit(ctx context.Context, actor workitembi
 		ctx = withSprintConfigContext(ctx, tx, actor.TenantID(), projectID, cfg)
 		relationsByID := indexBy(definition.Relations, func(rel configmodel.Relation) string { return rel.ID })
 
-		var targetIsActive bool
-		var targetOpenCount int
 		if input.TargetSprintID != "" {
 			if input.TargetSprintID == sourceSprint.ID {
 				return conflict("sprint_target_unavailable", "目标迭代不能与当前迭代相同")
 			}
-			if err := access.checkRecordVisibility(ctx, input.TargetSprintID, authzsql.Active); err != nil {
+			if err := access.requireRecordVisibility(ctx, input.TargetSprintID, true); err != nil {
 				return conflict("sprint_target_unavailable", "目标迭代不可用，须为同项目中可访问的待开始或进行中迭代")
 			}
 			targetSprint, err := findFullRecord(ctx, tx, actor.TenantID(), projectID, input.TargetSprintID)
@@ -738,14 +767,6 @@ func (s *Service) moveSprintItemsWithLimit(ctx context.Context, actor workitembi
 			if targetSprint.TypeID != sourceSprint.TypeID || targetSprint.Termination != nil || targetSprint.Freeze != nil ||
 				(targetCat != "todo" && targetCat != "in_progress") {
 				return conflict("sprint_target_unavailable", "目标迭代不可用，须为同项目中可访问的待开始或进行中迭代")
-			}
-			if targetCat == "in_progress" {
-				targetIsActive = true
-				if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sprint_scope_entries
-					WHERE (tenant_id, project_id, sprint_id) = ($1, $2, $3::uuid) AND removed_at IS NULL`,
-					actor.TenantID(), projectID, targetSprint.ID).Scan(&targetOpenCount); err != nil {
-					return err
-				}
 			}
 		}
 
@@ -830,8 +851,8 @@ func (s *Service) moveSprintItemsWithLimit(ctx context.Context, actor workitembi
 			for _, entry := range linkedList {
 				linkedByItem[entry.itemID] = entry
 			}
-			for _, id := range *input.RecordIDs {
-				if err := access.checkRecordVisibility(ctx, id, authzsql.NotDeleted); err != nil {
+			for _, id := range namedIDs {
+				if err := access.requireRecordVisibility(ctx, id, false); err != nil {
 					code, msg, fatal := rejectionReason(err)
 					if fatal != nil {
 						return fatal
@@ -944,43 +965,41 @@ func (s *Service) moveSprintItemsWithLimit(ctx context.Context, actor workitembi
 					result.Skipped = append(result.Skipped, workitembiz.MoveSprintItemsSkipped{ID: item.ID, Code: code, Message: msg})
 					continue
 				}
-				if targetIsActive && targetOpenCount >= maxSprintScopeItems {
-					code, msg, fatal := rejectionReason(sprintTooLargeError())
-					if fatal != nil {
-						return fatal
-					}
-					result.Skipped = append(result.Skipped, workitembiz.MoveSprintItemsSkipped{ID: item.ID, Code: code, Message: msg})
-					continue
-				}
 			}
 
-			if err := s.deleteAuthorizedLinkInTransaction(ctx, access, oldLink, configRevision); err != nil {
-				code, msg, fatal := rejectionReason(err)
+			if _, err := tx.ExecContext(ctx, `SAVEPOINT move_sprint_item`); err != nil {
+				return err
+			}
+			moveErr := s.deleteAuthorizedLinkInTransaction(ctx, access, oldLink, configRevision)
+			if moveErr == nil && input.TargetSprintID != "" {
+				var created bool
+				created, moveErr = insertRecordLink(ctx, access, newLink, relDef, capacity, nil)
+				if moveErr == nil && created {
+					moveErr = s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.linked", newLink)
+				}
+			}
+			if moveErr != nil {
+				if _, rbErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT move_sprint_item`); rbErr != nil {
+					return rbErr
+				}
+				if _, relErr := tx.ExecContext(ctx, `RELEASE SAVEPOINT move_sprint_item`); relErr != nil {
+					return relErr
+				}
+				code, msg, fatal := rejectionReason(moveErr)
 				if fatal != nil {
 					return fatal
 				}
 				result.Skipped = append(result.Skipped, workitembiz.MoveSprintItemsSkipped{ID: item.ID, Code: code, Message: msg})
 				continue
 			}
-			if input.TargetSprintID != "" {
-				created, err := insertRecordLink(ctx, access, newLink, relDef, capacity, nil)
-				if err != nil {
-					return err
-				}
-				if created {
-					if err := s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.linked", newLink); err != nil {
-						return err
-					}
-					if targetIsActive {
-						targetOpenCount++
-					}
-				}
+			if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT move_sprint_item`); err != nil {
+				return err
 			}
 			result.Moved = append(result.Moved, item.ID)
 		}
 
 		if len(result.Moved) > 0 {
-			if _, err := (recordCommandWriter{}).IncrementRecordRevisionTx(ctx, tx, actor.TenantID(), projectID, sourceSprint.ID); err != nil {
+			if _, err := (recordCommandWriter{}).TouchRecordHeaderGenerationTx(ctx, tx, actor.TenantID(), projectID, sourceSprint.ID); err != nil {
 				return err
 			}
 		}

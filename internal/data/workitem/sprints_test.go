@@ -23,6 +23,7 @@ import (
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	platformschema "github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	definitiontx "github.com/AsterLabsHQ/aster-server/internal/data/tx/definition"
 )
 
 type noopSprintAutomationDates struct{}
@@ -183,7 +184,10 @@ func TestMoveSprintItemsCandidateLimitAndTooLargeOnPostgres(t *testing.T) {
 	svc := NewService(platformdb.NewTxManager(db), RecordWriteCollaborators{
 		AutomationDates: noopSprintAutomationDates{},
 		NodeStarts:      noopSprintNodeStarts{},
-	})
+	}, WithRecordCreation(workitembiz.NewCreationUsecase()),
+		WithRecordFlowWriter(definitiontx.ProjectRecordFlowWriterFunc(func(context.Context, *sql.Tx, string, string, int64, string, string, []byte) error {
+			return nil
+		})))
 
 	// 1. Test candidate batch limit + remaining using a lowered limit of 2 instead of creating 201 items.
 	sprint1, err := svc.CreateWorkItem(ctx, admin, projectID, workitembiz.CreateWorkItemInput{

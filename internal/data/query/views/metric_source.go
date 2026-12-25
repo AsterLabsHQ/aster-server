@@ -254,7 +254,7 @@ func PrepareProjectViewMetricCriteriaTx(
 	if err != nil {
 		return MetricViewCriteria{}, err
 	}
-	view.Filter, err = ResolveRecordFilterTx(ctx, tx, caller, projectID, view.Filter, fields)
+	view.Filter, err = resolveRecordFilterTx(ctx, tx, caller, projectID, view.Filter, fields, publicMetricRead)
 	if err != nil {
 		return MetricViewCriteria{}, err
 	}
