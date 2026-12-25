@@ -426,7 +426,6 @@ type sprintValidationType struct {
 	isTask      bool
 	sprint      *SprintSettings
 	workflowIDs []string
-	hasNodeFlow bool
 }
 
 func visitSprintSettingsIssues(
@@ -453,11 +452,6 @@ func visitSprintSettingsIssues(
 				return true
 			}
 			continue
-		}
-		if kind.hasNodeFlow {
-			if visit(invalid("invalid_sprint_settings", "迭代类型的流程须全部为状态流程，不能使用节点流程"), location) {
-				return true
-			}
 		}
 		for _, workflowID := range kind.workflowIDs {
 			if wf, exists := workflows[workflowID]; exists && wf.NodeFlow != nil {
@@ -535,7 +529,7 @@ func ValidateProjectConfigSprintSettings(config ProjectConfig, definition *Proje
 	for i, kind := range config.Types {
 		item := sprintValidationType{
 			id: kind.ID, name: kind.Name, isTask: kind.IsTask,
-			sprint: kind.Sprint, hasNodeFlow: kind.Workflow.NodeFlow != nil,
+			sprint: kind.Sprint,
 		}
 		if defKind, ok := defTypes[kind.ID]; ok {
 			item.workflowIDs = defKind.WorkflowIDs

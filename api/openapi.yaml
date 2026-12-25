@@ -19658,9 +19658,10 @@ paths:
       description: Ends an item that will not be completed. It keeps its status and place in the workflow, leaves the
         open work and the timers of automation rules, and does not count as completed. The confirmations of its active
         nodes are withdrawn. It needs the rights to archive the item. 409 record_already_completed means that the status
-        is a done status, and 409 record_has_active_children that a child is still open. Until the item is resumed, changes
-        return 409 record_terminated; comments, followers, archiving and deleting stay possible. With the current revision,
-        an item that is already in the wanted state is returned unchanged.
+        is a done status, and 409 record_has_active_children that a child is still open; callers who are not administrators
+        get record_termination_blocked instead, because the child can be hidden from them. Until the item is resumed,
+        changes return 409 record_terminated; comments, followers, archiving and deleting stay possible. With the current
+        revision, an item that is already in the wanted state is returned unchanged.
       success:
         description: The terminated item.
         headers:
@@ -19799,6 +19800,125 @@ paths:
       responses:
         '200':
           $ref: '#/components/responses/WorkItemResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/sprints:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listProjectSprints
+      tags:
+      - Records
+      summary: List the sprints of a project
+      description: 'Returns the work items of sprint types that the caller can read: active ones first, then planned
+        ones by start date, then completed ones from the latest. Archived sprints are left out. The numbers count only
+        items that the caller can read.'
+      parameters:
+      - name: typeId
+        in: query
+        schema:
+          $ref: '#/components/schemas/Id'
+        description: Return the sprints of one type.
+      - name: state
+        in: query
+        schema:
+          type: string
+          enum:
+          - planned
+          - active
+          - completed
+        description: Return the sprints in one state.
+      - $ref: '#/components/parameters/RecordPageLimit'
+      - $ref: '#/components/parameters/RecordPageCursor'
+      responses:
+        '200':
+          description: A page of sprints.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SprintPage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}/sprint-report:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    get:
+      operationId: getSprintReport
+      tags:
+      - Records
+      summary: Read the report of a sprint
+      description: 'Compares what the sprint started with and what came of it. The scope is recorded from the start:
+        items that come or leave later appear as added or removed, and completion keeps the result, so that later changes
+        of the items do not alter it. Returning a sprint to the planned state discards the record. 409 record_is_not_sprint
+        means that the type of the item is not a sprint type. Items that the caller cannot read are left out without
+        a hint.'
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SprintReport'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}:move-sprint-items:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    post:
+      operationId: moveSprintItems
+      tags:
+      - Records
+      summary: Move items to another sprint
+      description: Moves items of a sprint into another sprint or out of sprints, for example the unfinished ones before
+        the sprint is completed. An item that cannot be moved stays where it is and is named in skipped. 409 sprint_target_unavailable
+        means that the target does not exist, is not readable, is of another type or no longer accepts items. An active
+        sprint holds at most 1000 items; above that, starting it or linking another item returns 409 sprint_too_large.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveSprintItemsInput'
+      responses:
+        '200':
+          description: What was moved.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveSprintItemsResult'
         '400':
           $ref: '#/components/responses/Error'
         '401':
@@ -22607,6 +22727,10 @@ components:
           description: Reasons to choose from when a work item of this type is terminated. A reason is required while
             one of them is enabled. IDs are unique.
           maxItems: 30
+        sprint:
+          $ref: '#/components/schemas/SprintSettings'
+          description: Present when work items of this type are sprints. The type uses status workflows only. A sprint
+            is planned, active or completed by the category of its status.
       additionalProperties: false
       if:
         required:
@@ -27062,11 +27186,14 @@ components:
           - due_date
           - estimate_minutes
           - state
+          - sprint
           description: A built-in property in place of fieldId. title is a text; number and estimate_minutes are numbers;
             state is open, frozen or terminated and takes any_of and none_of, and an item that is both counts as terminated;
-            type and status are single choices whose values are IDs; assignee is a list of members and does not accept
-            eq and ne; the others are calendar dates. created_at and updated_at compare the day in the time zone of the
-            space. A status ID that no current workflow has is accepted, because items can keep an earlier version.
+            sprint takes any_of and none_of with work item IDs of sprints or the word active for all active sprints,
+            and is_empty and is_set, and treats a sprint that the caller cannot read as absent; type and status are single
+            choices whose values are IDs; assignee is a list of members and does not accept eq and ne; the others are
+            calendar dates. created_at and updated_at compare the day in the time zone of the space. A status ID that
+            no current workflow has is accepted, because items can keep an earlier version.
         part:
           type: string
           enum:
@@ -27645,6 +27772,10 @@ components:
         freeze:
           $ref: '#/components/schemas/RecordFreeze'
           description: Present while the work item is frozen. It cannot be changed until it is unfrozen.
+        sprintId:
+          $ref: '#/components/schemas/WorkItemId'
+          description: The sprint that the work item is in. Absent when there is none or the caller cannot read it. Filled
+            in item details and in lists, not in the answers of changes.
     RecordHierarchyParent:
       type: object
       required:
@@ -28022,6 +28153,21 @@ components:
         note:
           type: string
           maxLength: 1000
+    SprintSettings:
+      type: object
+      required:
+      - itemRelationIds
+      properties:
+        itemRelationIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Relations that put work items into a sprint of this type. Each connects the sprint type with another
+            type and allows an item at most one sprint.
+          minItems: 1
+          maxItems: 10
+          uniqueItems: true
+      additionalProperties: false
     RecordFields:
       type: object
       required:
@@ -28130,6 +28276,10 @@ components:
         freeze:
           $ref: '#/components/schemas/RecordFreeze'
           description: Present while the work item is frozen. It cannot be changed until it is unfrozen.
+        sprintId:
+          $ref: '#/components/schemas/WorkItemId'
+          description: The sprint that the work item is in. Absent when there is none or the caller cannot read it. Filled
+            in item details and in lists, not in the answers of changes.
     ProjectNodeReviewIssues:
       type: object
       required:
@@ -46021,6 +46171,10 @@ components:
             - unarchive
             - delete
             - changeType
+            - terminate
+            - resume
+            - freeze
+            - unfreeze
           description: What the requesting member may do with the item in its current state. A dependency can still prevent
             it. Present for members in detail forms.
           uniqueItems: true
@@ -46466,6 +46620,10 @@ components:
           description: Reasons to choose from when a work item of this type is terminated. A reason is required while
             one of them is enabled. IDs are unique.
           maxItems: 30
+        sprint:
+          $ref: '#/components/schemas/SprintSettings'
+          description: Present when work items of this type are sprints. The type uses status workflows only. A sprint
+            is planned, active or completed by the category of its status.
       additionalProperties: false
     RecordSchemaField:
       type: object
@@ -50951,3 +51109,221 @@ components:
           type: string
           maxLength: 1000
       additionalProperties: false
+    SprintSummary:
+      type: object
+      required:
+      - id
+      - title
+      - typeId
+      - status
+      - state
+      - itemCount
+      - completedItemCount
+      - estimateMinutes
+      - completedEstimateMinutes
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkItemId'
+        displayCode:
+          type: string
+        title:
+          type: string
+        typeId:
+          $ref: '#/components/schemas/Id'
+        status:
+          $ref: '#/components/schemas/Id'
+        state:
+          type: string
+          enum:
+          - planned
+          - active
+          - completed
+          description: 'Follows the category of the status: todo is planned, in_progress is active, done is completed.
+            An active sprint that was terminated counts as completed.'
+        startDate:
+          type: string
+          format: date
+        dueDate:
+          type: string
+          format: date
+        startedAt:
+          type: string
+          description: When the sprint entered the active state.
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+        itemCount:
+          type: integer
+          description: Items in the sprint that the caller can read, without terminated ones. After completion the state
+            at that time.
+          minimum: 0
+        completedItemCount:
+          type: integer
+          minimum: 0
+        estimateMinutes:
+          type: integer
+          minimum: 0
+        completedEstimateMinutes:
+          type: integer
+          minimum: 0
+    SprintPage:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SprintSummary'
+          maxItems: 100
+        nextCursor:
+          type: string
+          maxLength: 512
+    SprintScopeTotals:
+      type: object
+      required:
+      - itemCount
+      - estimateMinutes
+      properties:
+        itemCount:
+          type: integer
+          minimum: 0
+        estimateMinutes:
+          type: integer
+          minimum: 0
+    SprintReportItem:
+      type: object
+      required:
+      - id
+      - title
+      - typeId
+      - status
+      - statusCategory
+      - scope
+      - completed
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkItemId'
+        displayCode:
+          type: string
+        title:
+          type: string
+        typeId:
+          $ref: '#/components/schemas/Id'
+        status:
+          $ref: '#/components/schemas/Id'
+          description: The present status, also in a completed sprint.
+        statusCategory:
+          type: string
+          enum:
+          - todo
+          - in_progress
+          - done
+          - terminated
+          description: In a completed sprint the category at its completion. terminated is an item that ended without
+            being completed.
+        estimateMinutes:
+          type: integer
+          minimum: 0
+        scope:
+          type: string
+          enum:
+          - initial
+          - added
+          - removed
+          description: initial was in the sprint at its start, added came later, removed is no longer in it.
+        completed:
+          type: boolean
+        removedAt:
+          type: string
+          format: date-time
+    SprintReport:
+      type: object
+      required:
+      - sprint
+      - committed
+      - added
+      - removed
+      - completed
+      - incomplete
+      - items
+      properties:
+        sprint:
+          $ref: '#/components/schemas/SprintSummary'
+        committed:
+          $ref: '#/components/schemas/SprintScopeTotals'
+          description: Items in the sprint at its start with their estimates at that time. In a planned sprint its present
+            items.
+        added:
+          $ref: '#/components/schemas/SprintScopeTotals'
+          description: Items that came after the start, also when they were removed again.
+        removed:
+          $ref: '#/components/schemas/SprintScopeTotals'
+        completed:
+          $ref: '#/components/schemas/SprintScopeTotals'
+        incomplete:
+          $ref: '#/components/schemas/SprintScopeTotals'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SprintReportItem'
+          maxItems: 1000
+    MoveSprintItemsInput:
+      type: object
+      required:
+      - revision
+      properties:
+        revision:
+          $ref: '#/components/schemas/WorkItemRevision'
+          description: Revision of the sprint that the items leave.
+        targetSprintId:
+          $ref: '#/components/schemas/WorkItemId'
+          description: A planned or active sprint of the same type. Omit to take the items out of the sprint.
+        recordIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemId'
+          description: Omit to move every item that is not done.
+          minItems: 1
+          maxItems: 200
+          uniqueItems: true
+      additionalProperties: false
+    MoveSprintItemsSkipped:
+      type: object
+      required:
+      - id
+      - code
+      - message
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkItemId'
+        code:
+          type: string
+          description: Error code that a change of this item alone would return.
+        message:
+          type: string
+    MoveSprintItemsResult:
+      type: object
+      required:
+      - moved
+      - skipped
+      - revision
+      properties:
+        moved:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemId'
+          maxItems: 200
+        skipped:
+          type: array
+          items:
+            $ref: '#/components/schemas/MoveSprintItemsSkipped'
+          maxItems: 200
+        revision:
+          $ref: '#/components/schemas/WorkItemRevision'
+          description: New revision of the sprint that the items left.
+        remaining:
+          type: integer
+          description: Present when more than 200 items were to be moved. Repeat the request with the new revision.
+          minimum: 1

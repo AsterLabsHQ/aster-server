@@ -56,11 +56,7 @@ func parseSprintListPagination(input workitembiz.ProjectSprintQuery, actor worki
 	if err != nil {
 		return 0, sprintListCursor{}, err
 	}
-	actorKey := actor.MemberID()
-	if actor.IsApplication() {
-		actorKey = "app:" + actor.InstallationID()
-	}
-	scopeBytes, err := json.Marshal([]string{actor.TenantID(), actorKey, projectID, input.TypeID, input.State})
+	scopeBytes, err := json.Marshal([]string{actor.TenantID(), actor.MemberID(), projectID, input.TypeID, input.State})
 	if err != nil {
 		return 0, sprintListCursor{}, err
 	}
@@ -690,6 +686,9 @@ func (s *Service) MoveSprintItems(ctx context.Context, actor workitembiz.Actor, 
 }
 
 func (s *Service) moveSprintItemsWithLimit(ctx context.Context, actor workitembiz.Actor, projectID, recordID string, input workitembiz.MoveSprintItemsInput, maxMove int) (workitembiz.MoveSprintItemsResult, error) {
+	if actor.IsApplication() {
+		return workitembiz.MoveSprintItemsResult{}, applicationOperationForbidden()
+	}
 	if !workitembiz.ValidWorkItemID(recordID) {
 		return workitembiz.MoveSprintItemsResult{}, invisibleRecord()
 	}
@@ -710,12 +709,7 @@ func (s *Service) moveSprintItemsWithLimit(ctx context.Context, actor workitembi
 		Moved:   []string{},
 		Skipped: []workitembiz.MoveSprintItemsSkipped{},
 	}
-	err := s.writeProject(ctx, actor, projectID, applicationScopeWorkItemsWrite, func(tx *sql.Tx, configRevision int64) error {
-		if actor.IsApplication() {
-			if err := appInstallationAccess(ctx, tx, actor, applicationScopeWorkItemsRead, false); err != nil {
-				return err
-			}
-		}
+	err := s.writeProject(ctx, actor, projectID, "", func(tx *sql.Tx, configRevision int64) error {
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
