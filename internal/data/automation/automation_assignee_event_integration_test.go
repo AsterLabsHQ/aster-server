@@ -86,7 +86,7 @@ func TestAutomationNotificationOnWorkItemAssigneeChange(t *testing.T) {
 		t.Fatalf("assignment event did not drive the notification rule: %+v", runs.Items)
 	}
 	for _, member := range []testworld.Actor{admin, retained, removed, assignee} {
-		inbox, err := notifications.MemberNotifications(ctx, actorSubject(member), notificationfixture.MemberNotificationQuery{})
+		inbox, err := notifications.MemberNotifications(ctx, actorSubject(member), notificationfixture.MemberNotificationQuery{Kind: "automation_work_item"})
 		must(t, err)
 		if member != assignee {
 			if len(inbox.Items) != 0 {

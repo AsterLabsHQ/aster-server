@@ -11156,6 +11156,61 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/settings:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: getProjectSettings
+      tags:
+      - Projects
+      summary: Get project settings
+      description: Any member of the project may read them.
+      responses:
+        '200':
+          description: The project settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectSettings'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: updateProjectSettings
+      tags:
+      - Projects
+      summary: Rename a project
+      description: Requires an administrator of the project or of its space. A name that changed meanwhile gives a conflict.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProjectSettings'
+      responses:
+        '200':
+          description: The saved settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectSettings'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/recycle-bin:
     get:
       operationId: listProjectRecycleBin
@@ -13770,10 +13825,9 @@ paths:
         transition on its pinned status workflow. Each transition must change the item''s status through a configured
         edge. Node workflows use their own node commands. The preview checks any transition form and upload references,
         including archive-on-enter permissions and dependencies where applicable. A transition into an automatic archive
-        status needs live tenant administration and direct administration of the named project. One upload cannot be
-        used on multiple items in the same request. The preview makes no changes, claims no uploads, and returns no form
-        answers. The confirmation hash is available when every item passes. Browser session requests require the current
-        CSRF token.
+        status also needs the archive permission. One upload cannot be used on multiple items in the same request. The
+        preview makes no changes, claims no uploads, and returns no form answers. The confirmation hash is available
+        when every item passes. Browser session requests require the current CSRF token.
 
         '
       security:
@@ -13832,9 +13886,9 @@ paths:
       summary: Confirm and commit a batch of status transitions
       description: 'Send the same work item IDs, revisions, target statuses, and transition form answers as the preview,
         along with the returned hash. The order of items does not affect confirmation or idempotent retries. The project
-        transaction rechecks the transitions, including complete lifecycle topology authority for automatic archive,
-        and commits their changes, upload claims, and events together. Any failure rolls back the batch. The result contains
-        the resulting item revisions and no form answers. Browser session requests require the current CSRF token.
+        transaction rechecks the transitions, including the archive permission for automatic archive, and commits their
+        changes, upload claims, and events together. Any failure rolls back the batch. The result contains the resulting
+        item revisions and no form answers. Browser session requests require the current CSRF token.
 
         '
       security:
@@ -14122,9 +14176,9 @@ paths:
         The preview supplies the order of changes. Archiving puts children before their parents. Restoring from archive
         puts parents before their children. Deletion puts selected children and successors before their owners and predecessors.
         Recovery puts selected owners and predecessors before their children and successors. Other lifecycle dependencies
-        still apply. A changing archive or deletion, and restoring or recovering a task, require live tenant administration
-        and direct administration of the named project. A denied item returns record_lifecycle_topology_authority_required
-        without evaluating its dependencies.
+        still apply. Archive and deletion follow the current rule of the type and, without one, direct administration
+        of this project. A caller who is not an administrator gets record_archive_blocked, record_delete_blocked, record_unarchive_blocked
+        or record_restore_blocked for any dependency.
 
         A valid selection has a confirmation hash bound to the member and project. For archive and restore, a fully authorized
         selection already in the desired state has a hash and no execution order. Deletion requires a visible active
@@ -14186,9 +14240,8 @@ paths:
       - Records
       summary: Commit batch work item lifecycle changes
       description: 'Resend the preview request''s action, expected configuration revision, and item IDs and revisions
-        with the returned preview hash. The project transaction rechecks permissions, revisions, and lifecycle topology
-        authority before evaluating dependencies, then applies changes in dependency order. Any failure rolls back all
-        item changes and events.
+        with the returned preview hash. The project transaction rechecks permissions and revisions before evaluating
+        dependencies, then applies changes in dependency order. Any failure rolls back all item changes and events.
 
         For archive and restore, items already in the desired state still require authorization and receive no direct
         update. Resulting revisions include any workflow changes triggered by restoring archived items. Browser session
@@ -14212,8 +14265,8 @@ paths:
         in: header
         schema:
           $ref: '#/components/schemas/Id'
-        description: Retry the same confirmed batch and receive its original result if current project, item visibility,
-          action policies and any complete lifecycle topology grant still authorize all items.
+        description: Retry the same confirmed batch and receive its original result if current project, item visibility
+          and action policies still authorize all items.
       responses:
         '200':
           description: Resulting revisions for all selected items.
@@ -17336,9 +17389,9 @@ paths:
 
         The current type policy governs ordinary edits and transitions. A request that does both requires both permissions.
 
-        Entering a pinned status with archiveOnEnter also requires the current archive permission, live tenant administration,
-        and direct administration of this project. The ordinary archive constraints still apply. Without both administration
-        grants, the operation returns record_lifecycle_topology_authority_required (403).
+        Entering a pinned status with archiveOnEnter also requires the current archive permission: the archive rule of
+        the type or, without one, direct administration of this project. The ordinary archive constraints still apply.
+        An application returns record_lifecycle_topology_authority_required (403).
 
         The status and archival timestamp are written in one revision. A successful response includes archivedAt and
         the item appears in the archived list.
@@ -17405,9 +17458,8 @@ paths:
       tags:
       - Records
       summary: Move a work item to the project recycle bin
-      description: 'Deleting a work item requires its current scoped revision, live tenant administration, and direct
-        administration of this project. The complete lifecycle topology check returns record_lifecycle_topology_authority_required
-        (403) before checking dependencies.
+      description: 'Deleting a work item requires its current scoped revision and the delete rule of its type or, without
+        one, direct administration of this project.
 
         Deleted work items are hidden from ordinary work item operations, including archived lists.
 
@@ -17588,8 +17640,7 @@ paths:
       - Records
       summary: Restore a deleted work item from the project recycle bin
       description: 'Use the tombstone revision from the recycle bin. A project editor needs current visibility for the
-        deleted work item and an explicit recover rule on its current type. Recovering a task also requires live tenant
-        administration and direct administration of this project before checking dependencies.
+        deleted work item and an explicit recover rule on its current type.
 
         Restoration retains the work item''s ID and prior archive state. A revision mismatch returns stale_revision (409).
 
@@ -17637,6 +17688,62 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}:copy:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    post:
+      operationId: copyRecord
+      tags:
+      - Records
+      summary: Copy a work item
+      description: 'Creates a new item of the same type from the readable values of the source, with the rules, defaults
+        and events of createRecord. Fields that the caller cannot read are left out without a hint. The copy starts at
+        the beginning of the current workflow. It has no comments, history, relations, dependencies, work time or files.
+        Role assignments are copied for administrators of the project; other callers get the role defaults. An archived
+        item can be copied. The copy of a subtask stays under the parent when that is active and readable.
+
+        With includeSubtasks, all copies are created together or not at all. More than 100 readable subtasks return copy_subtask_limit_exceeded
+        (400).'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CopyRecordInput'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        schema:
+          $ref: '#/components/schemas/Id'
+        description: Retry identifier scoped to the acting member and the project. Reuse the same payload for retries.
+      responses:
+        '201':
+          description: The copy, or the original result projected through current permissions for a repeated idempotent
+            request.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CopyRecordResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records/{recordId}:archive:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -17646,9 +17753,9 @@ paths:
       tags:
       - Records
       summary: Archive a work item using its current scoped revision
-      description: 'A changing archive requires project write access, the current type''s archive permission, live tenant
-        administration, and direct administration of this project. The complete lifecycle topology check returns record_lifecycle_topology_authority_required
-        (403) before checking dependencies. An active child prevents
+      description: 'A changing archive requires project write access and the archive rule of the current type or, without
+        one, direct administration of this project. A dependency returns record_archive_blocked (409) to a caller who
+        is not an administrator. An active child prevents
 
         archiving its parent, and an active successor prevents archiving an incomplete
 
@@ -17687,9 +17794,8 @@ paths:
       tags:
       - Records
       summary: Restore an archived work item using its current scoped revision
-      description: 'Project write access and the current type''s restore permission are required. Changing the archive
-        state of a task also requires live tenant administration and direct administration of this project before checking
-        dependencies. Restore an archived parent before
+      description: 'Project write access and the current type''s restore permission are required. A dependency returns
+        record_unarchive_blocked (409) to a caller who is not an administrator. Restore an archived parent before
 
         restoring its child. Restoration retains the work item''s ID, current status and pinned workflow. A later
 
@@ -25792,6 +25898,34 @@ components:
       type: string
       pattern: ^[0-9a-f]{64}$
       description: Opaque revision scoped to the caller, the pinned work item and one operation on the current node round.
+    RecordNodeSubmission:
+      type: object
+      required:
+      - receiptId
+      - action
+      - state
+      - submittedAt
+      properties:
+        receiptId:
+          $ref: '#/components/schemas/Id'
+        action:
+          type: string
+          enum:
+          - confirm
+          - return
+          - override_confirm
+        state:
+          type: string
+          enum:
+          - pending
+          - applied
+          - rejected
+        code:
+          type: string
+          description: What a pending submission waits for, or why it was rejected, as an error code.
+        submittedAt:
+          type: string
+          format: date-time
     RecordNodeFlowSnapshot:
       type: object
       required:
@@ -25932,6 +26066,9 @@ components:
               conclusionRequired:
                 type: boolean
                 description: Whether the caller's confirmation must include conclusionId.
+              submission:
+                $ref: '#/components/schemas/RecordNodeSubmission'
+                description: The caller's latest submission in the current attempt.
         attempts:
           type: array
           items:
@@ -36808,6 +36945,34 @@ components:
         expectedRevision:
           $ref: '#/components/schemas/Revision'
       additionalProperties: false
+    ProjectSettings:
+      type: object
+      required:
+      - projectId
+      - name
+      properties:
+        projectId:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+    UpdateProjectSettings:
+      type: object
+      required:
+      - name
+      - expectedName
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        expectedName:
+          type: string
+          description: The name that the caller has read.
+          minLength: 1
+          maxLength: 120
+      additionalProperties: false
     BusinessLineDirectory:
       type: object
       required:
@@ -42543,6 +42708,24 @@ components:
                   description: A readable default for a creation form field.
                 requiredWhen:
                   $ref: '#/components/schemas/ProjectFormCondition'
+        followed:
+          type: boolean
+          description: Whether the requesting member follows this item. Present for members in detail forms.
+        followerCount:
+          type: integer
+          description: Members listed by the followers operation. Present for members in detail forms.
+          minimum: 0
+        lifecycleActions:
+          type: array
+          items:
+            type: string
+            enum:
+            - archive
+            - unarchive
+            - delete
+          description: What the requesting member may do with the item in its current state. A dependency can still prevent
+            it. Present for members in detail forms.
+          uniqueItems: true
       if:
         required:
         - detailLayout
@@ -44104,6 +44287,31 @@ components:
           propertyNames:
             $ref: '#/components/schemas/Id'
       additionalProperties: false
+    CopyRecordInput:
+      type: object
+      properties:
+        title:
+          type: string
+          description: The title of the source when omitted.
+        includeSubtasks:
+          type: boolean
+          description: Also copy the readable subtasks at every level, at most 100.
+      additionalProperties: false
+    CopyRecordResult:
+      type: object
+      required:
+      - item
+      - droppedFieldIds
+      properties:
+        item:
+          $ref: '#/components/schemas/WorkItemSnapshot'
+        droppedFieldIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Readable fields of the source or its subtasks with a value that was not copied completely, because
+            the field, an option or a member is gone, or because the value is a file.
+          uniqueItems: true
     RecordCapabilitiesInput:
       type: object
       required:
@@ -44155,6 +44363,7 @@ components:
             - archive
             - delete
             - export
+            - unarchive
           description: What the caller may do with the item. An item with a node workflow never lists transition, because
             node commands move it.
           uniqueItems: true
