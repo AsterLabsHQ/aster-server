@@ -106,6 +106,15 @@ func (s *Service) RecordDetailForm(ctx context.Context, actor workitembiz.Actor,
 			if err != nil {
 				return err
 			}
+			if canEdit {
+				canChange, err := access.canChangeRecordType(ctx, revision, record, true)
+				if err != nil {
+					return err
+				}
+				if canChange {
+					form.LifecycleActions = append(form.LifecycleActions, workitembiz.RecordCapabilityChangeType)
+				}
+			}
 		}
 		if canEdit {
 			if !actor.IsApplication() {

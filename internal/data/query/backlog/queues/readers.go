@@ -96,7 +96,7 @@ func Insights(ctx context.Context, s *Snapshot) error {
 			FROM projects p
 			LEFT JOIN metric_status_span_progress progress ON (progress.tenant_id,progress.project_id)=(p.tenant_id,p.id)
 			LEFT JOIN LATERAL (SELECT min(next.occurred_at) AS occurred_at
-				FROM unnest(ARRAY['work_item.created','work_item.status_changed','work_item.workflow_migrated']) AS kind(name)
+				FROM unnest(ARRAY['work_item.created','work_item.status_changed','work_item.workflow_migrated','work_item.type_changed']) AS kind(name)
 				CROSS JOIN LATERAL (SELECT relay.occurred_at FROM event_relay_queue relay
 					WHERE (relay.tenant_id,relay.scope_kind,relay.scope_id,relay.event_type)=(p.tenant_id,'project',p.id,kind.name)
 						AND relay.stream_sequence>progress.last_sequence

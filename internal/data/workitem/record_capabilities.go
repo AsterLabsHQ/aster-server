@@ -108,6 +108,13 @@ func (check recordCapabilityCheck) load(ctx context.Context, item *workitembiz.R
 	if !allowed[workitemmodel.RecordCapabilityUpdate] {
 		return nil
 	}
+	canChange, err := access.canChangeRecordType(ctx, check.configRevision, record, true)
+	if err != nil {
+		return err
+	}
+	if canChange {
+		item.Actions = append(item.Actions, workitemmodel.RecordCapabilityChangeType)
+	}
 	item.WritableFieldIDs, err = check.writableFieldIDs(ctx, record)
 	return err
 }

@@ -263,6 +263,7 @@ const (
 	RecordCapabilityUnarchive   = "unarchive"
 	RecordCapabilityDelete      = "delete"
 	RecordCapabilityExport      = "export"
+	RecordCapabilityChangeType  = "changeType"
 )
 
 // RecordCapabilityItem tells what the caller may do with one work item.
@@ -473,4 +474,46 @@ type RecordWorkflowMigrationPreview struct {
 type RecordWorkflowMigrationResult struct {
 	Items    []Record                         `json:"items"`
 	Outcomes []RecordWorkflowMigrationOutcome `json:"outcomes"`
+}
+
+// RecordTypeChangeFieldMapping maps one source field onto one target field of the same kind.
+type RecordTypeChangeFieldMapping struct {
+	SourceFieldID string `json:"sourceFieldId"`
+	TargetFieldID string `json:"targetFieldId"`
+}
+
+// RecordTypeChangeInput configures changing one work item to another type in the same project.
+type RecordTypeChangeInput struct {
+	TargetTypeID     string                         `json:"targetTypeId"`
+	TargetWorkflowID string                         `json:"targetWorkflowId,omitempty"`
+	TargetStatusID   string                         `json:"targetStatusId,omitempty"`
+	FieldMappings    []RecordTypeChangeFieldMapping `json:"fieldMappings,omitempty"`
+	Values           map[string]json.RawMessage     `json:"values,omitempty"`
+	ExpectedRevision WorkItemRevision               `json:"expectedRevision"`
+}
+
+// RecordTypeChangeFieldMappingPreview reports where one source field moves, or null when dropped.
+type RecordTypeChangeFieldMappingPreview struct {
+	SourceFieldID string  `json:"sourceFieldId"`
+	TargetFieldID *string `json:"targetFieldId"`
+}
+
+// RecordTypeChangeDroppedLink counts links of one relation that cannot move to the target type.
+type RecordTypeChangeDroppedLink struct {
+	RelationID string `json:"relationId"`
+	Count      int    `json:"count"`
+}
+
+// RecordTypeChangePreview is the dry-run result of changing one work item's type.
+type RecordTypeChangePreview struct {
+	PreviewHash        string                                `json:"previewHash"`
+	Action             string                                `json:"action"`
+	TargetWorkflowID   string                                `json:"targetWorkflowId"`
+	TargetStatusID     string                                `json:"targetStatusId"`
+	AvailableWorkflows []RecordWorkflowMigrationOption       `json:"availableWorkflows"`
+	AvailableStatuses  []configmodel.WorkflowStatus          `json:"availableStatuses"`
+	Fields             []RecordTypeChangeFieldMappingPreview `json:"fields"`
+	MissingFieldIDs    []string                              `json:"missingFieldIds"`
+	DroppedLinks       []RecordTypeChangeDroppedLink         `json:"droppedLinks"`
+	Issues             []configmodel.ConfigurationIssue      `json:"issues"`
 }

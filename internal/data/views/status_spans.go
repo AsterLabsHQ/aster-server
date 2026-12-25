@@ -20,7 +20,7 @@ const (
 	statusSpanEventBatch  = 200
 )
 
-var statusSpanEventTypes = []string{"work_item.created", "work_item.status_changed", "work_item.workflow_migrated"}
+var statusSpanEventTypes = []string{"work_item.created", "work_item.status_changed", "work_item.workflow_migrated", "work_item.type_changed"}
 
 type statusSpanRow struct {
 	Seq             int        `json:"seq"`
@@ -34,12 +34,14 @@ type statusSpanRow struct {
 }
 
 type statusSpanEventData struct {
-	TypeID          string `json:"typeId"`
-	WorkflowID      string `json:"workflowId"`
-	Status          string `json:"status"`
-	StatusCategory  string `json:"statusCategory"`
-	PreviousStatus  string `json:"previousStatus"`
-	ProjectRevision int64  `json:"projectRevision"`
+	TypeID             string `json:"typeId"`
+	PreviousTypeID     string `json:"previousTypeId"`
+	WorkflowID         string `json:"workflowId"`
+	PreviousWorkflowID string `json:"previousWorkflowId"`
+	Status             string `json:"status"`
+	StatusCategory     string `json:"statusCategory"`
+	PreviousStatus     string `json:"previousStatus"`
+	ProjectRevision    int64  `json:"projectRevision"`
 }
 
 type statusSpanRecordMeta struct {
@@ -304,28 +306,54 @@ func buildStatusSpansTx(ctx context.Context, tx *sql.Tx, meta statusSpanRecordMe
 	}
 	firstPreviousStatus := func(from int) string {
 		for j := from; j < len(events); j++ {
-			if (events[j].eventType == "work_item.status_changed" || events[j].eventType == "work_item.workflow_migrated") &&
+			if (events[j].eventType == "work_item.status_changed" ||
+				events[j].eventType == "work_item.workflow_migrated" ||
+				events[j].eventType == "work_item.type_changed") &&
 				parsed[j].PreviousStatus != "" {
 				return parsed[j].PreviousStatus
 			}
 		}
 		return ""
 	}
-	resolveAt := func(rev int64, statusID, explicitCategory, explicitFlow string, explicitRev int64) (string, error) {
+	typeAt := func(rev int64) string {
+		current := meta.typeID
+		for i, ev := range events {
+			if ev.eventType == "work_item.type_changed" && parsed[i].PreviousTypeID != "" {
+				current = parsed[i].PreviousTypeID
+				break
+			}
+			if ev.eventType == "work_item.created" && parsed[i].TypeID != "" {
+				current = parsed[i].TypeID
+				break
+			}
+		}
+		for i, ev := range events {
+			if ev.eventType != "work_item.type_changed" || parsed[i].TypeID == "" {
+				continue
+			}
+			evRev := ev.resourceRevision.Int64
+			if evRev < 1 || rev < evRev {
+				break
+			}
+			current = parsed[i].TypeID
+		}
+		return current
+	}
+	resolveAt := func(rev int64, typeID, statusID, explicitCategory, explicitFlow string, explicitRev int64) (string, error) {
 		if validStatusSpanCategory(explicitCategory) {
 			return explicitCategory, nil
 		}
 		if statusID == "" {
 			return "", nil
 		}
-		flowRev, flowKey := flowAtRevision(meta, migrations, rev)
+		flowRev, flowKey := flowAtRevision(meta, migrations, events, parsed, rev)
 		if explicitRev > 0 {
 			flowRev = explicitRev
 		}
 		if explicitFlow != "" {
 			flowKey = explicitFlow
 		}
-		return resolveStatusSpanCategoryTx(ctx, tx, meta.tenantID, meta.projectID, meta.typeID, flowRev, flowKey, statusID, cache)
+		return resolveStatusSpanCategoryTx(ctx, tx, meta.tenantID, meta.projectID, typeID, flowRev, flowKey, statusID, cache)
 	}
 
 	var spans []statusSpanRow
@@ -339,6 +367,7 @@ func buildStatusSpansTx(ctx context.Context, tx *sql.Tx, meta statusSpanRecordMe
 				continue
 			}
 		}
+		spanTypeID := typeAt(rev)
 		switch ev.eventType {
 		case "work_item.created":
 			statusID := data.Status
@@ -348,7 +377,7 @@ func buildStatusSpansTx(ctx context.Context, tx *sql.Tx, meta statusSpanRecordMe
 			if statusID == "" {
 				statusID = meta.status
 			}
-			cat, err := resolveAt(rev, statusID, data.StatusCategory, data.WorkflowID, 0)
+			cat, err := resolveAt(rev, spanTypeID, statusID, data.StatusCategory, data.WorkflowID, 0)
 			if err != nil {
 				return nil, err
 			}
@@ -356,16 +385,17 @@ func buildStatusSpansTx(ctx context.Context, tx *sql.Tx, meta statusSpanRecordMe
 				continue
 			}
 			spans = append(spans, statusSpanRow{
-				TypeID:          meta.typeID,
+				TypeID:          spanTypeID,
 				StatusID:        statusID,
 				StatusCategory:  cat,
 				EnteredAt:       ev.occurredAt.UTC(),
 				EnteredRevision: rev,
 				Synthetic:       false,
 			})
-		case "work_item.status_changed", "work_item.workflow_migrated":
+		case "work_item.status_changed", "work_item.workflow_migrated", "work_item.type_changed":
 			if len(spans) == 0 && data.PreviousStatus != "" && rev > 1 {
-				prevCat, err := resolveAt(1, data.PreviousStatus, "", "", 0)
+				initialTypeID := typeAt(1)
+				prevCat, err := resolveAt(1, initialTypeID, data.PreviousStatus, "", data.PreviousWorkflowID, 0)
 				if err != nil {
 					return nil, err
 				}
@@ -375,7 +405,7 @@ func buildStatusSpansTx(ctx context.Context, tx *sql.Tx, meta statusSpanRecordMe
 						initialAt = ev.occurredAt.UTC()
 					}
 					spans = append(spans, statusSpanRow{
-						TypeID:          meta.typeID,
+						TypeID:          initialTypeID,
 						StatusID:        data.PreviousStatus,
 						StatusCategory:  prevCat,
 						EnteredAt:       initialAt,
@@ -385,21 +415,21 @@ func buildStatusSpansTx(ctx context.Context, tx *sql.Tx, meta statusSpanRecordMe
 				}
 			}
 			statusID := data.Status
-			cat, err := resolveAt(rev, statusID, data.StatusCategory, data.WorkflowID, data.ProjectRevision)
+			cat, err := resolveAt(rev, spanTypeID, statusID, data.StatusCategory, data.WorkflowID, data.ProjectRevision)
 			if err != nil {
 				return nil, err
 			}
 			if !configIdentifier.MatchString(statusID) || !validStatusSpanCategory(cat) {
 				continue
 			}
-			if ev.eventType == "work_item.workflow_migrated" && len(spans) > 0 {
+			if (ev.eventType == "work_item.workflow_migrated" || ev.eventType == "work_item.type_changed") && len(spans) > 0 {
 				prev := spans[len(spans)-1]
-				if prev.StatusID == statusID && prev.StatusCategory == cat {
+				if prev.TypeID == spanTypeID && prev.StatusID == statusID && prev.StatusCategory == cat {
 					continue
 				}
 			}
 			spans = append(spans, statusSpanRow{
-				TypeID:          meta.typeID,
+				TypeID:          spanTypeID,
 				StatusID:        statusID,
 				StatusCategory:  cat,
 				EnteredAt:       ev.occurredAt.UTC(),
@@ -411,16 +441,43 @@ func buildStatusSpansTx(ctx context.Context, tx *sql.Tx, meta statusSpanRecordMe
 	return spans, nil
 }
 
-func flowAtRevision(meta statusSpanRecordMeta, migrations []statusSpanMigration, rev int64) (int64, string) {
-	if len(migrations) == 0 {
-		return meta.flowConfigRevision, meta.flowKey
+func flowAtRevision(meta statusSpanRecordMeta, migrations []statusSpanMigration,
+	events []statusSpanAuditEvent, parsed []statusSpanEventData, rev int64,
+) (int64, string) {
+	flowRev, flowKey := meta.flowConfigRevision, meta.flowKey
+	var latestChangeRev int64
+	if len(migrations) > 0 {
+		flowRev, flowKey = migrations[0].sourceConfigRevision, migrations[0].sourceWorkflowID
+		for _, m := range migrations {
+			if rev < m.recordRevision {
+				break
+			}
+			flowRev, flowKey, latestChangeRev = m.targetConfigRevision, m.targetWorkflowID, m.recordRevision
+		}
 	}
-	flowRev, flowKey := migrations[0].sourceConfigRevision, migrations[0].sourceWorkflowID
-	for _, m := range migrations {
-		if rev < m.recordRevision {
+	for i, ev := range events {
+		if ev.eventType != "work_item.type_changed" {
+			continue
+		}
+		evRev := ev.resourceRevision.Int64
+		if evRev < 1 {
+			continue
+		}
+		if rev < evRev {
+			if latestChangeRev == 0 && parsed[i].PreviousWorkflowID != "" {
+				flowKey = parsed[i].PreviousWorkflowID
+			}
 			break
 		}
-		flowRev, flowKey = m.targetConfigRevision, m.targetWorkflowID
+		if evRev >= latestChangeRev {
+			if parsed[i].ProjectRevision > 0 {
+				flowRev = parsed[i].ProjectRevision
+			}
+			if parsed[i].WorkflowID != "" {
+				flowKey = parsed[i].WorkflowID
+			}
+			latestChangeRev = evRev
+		}
 	}
 	return flowRev, flowKey
 }
@@ -504,7 +561,7 @@ func loadStatusSpanAuditEventsTx(ctx context.Context, tx *sql.Tx, tenantID, proj
 	rows, err := tx.QueryContext(ctx, `SELECT event_type, resource_revision, occurred_at, details
 		FROM audit_events
 		WHERE (tenant_id, project_id, resource_type, resource_id) = ($1, $2, 'work_item', $3)
-		  AND event_type IN ('work_item.created', 'work_item.status_changed', 'work_item.workflow_migrated')
+		  AND event_type IN ('work_item.created', 'work_item.status_changed', 'work_item.workflow_migrated', 'work_item.type_changed')
 		ORDER BY COALESCE(resource_revision, 0) ASC, occurred_at ASC, id ASC`, tenantID, projectID, recordID)
 	if err != nil {
 		return nil, err

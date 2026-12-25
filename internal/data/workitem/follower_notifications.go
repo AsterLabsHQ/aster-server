@@ -39,7 +39,8 @@ func followerEventSource(event eventmodel.ProjectEvent) (followerNotificationSou
 	source := followerNotificationSource{recordID: event.Resource.ID}
 	switch event.Type {
 	case "work_item.status_changed", recordAssigneesChangedEvent,
-		"work_item.archived", "work_item.restored", recordDeletedEvent, recordRecoveredEvent:
+		"work_item.archived", "work_item.restored", recordDeletedEvent, recordRecoveredEvent,
+		eventmodel.RecordTypeChangedEvent:
 		return source, true
 	case "work_item.workflow_migrated":
 		return followerWorkflowMigrationSource(source, event.Data)

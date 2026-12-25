@@ -274,10 +274,10 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		ids   []string
 		want  string
 	}{
-		{editor, []string{old.ID, batchDenied.ID, transitionDenied.ID, unknown}, "update,batchUpdate,transition,export 1; update,transition,export 1; update,batchUpdate,export 1; record_not_found 0"},
-		{owner, []string{old.ID}, "update,batchUpdate,transition,archive,delete,export 1+private"},
+		{editor, []string{old.ID, batchDenied.ID, transitionDenied.ID, unknown}, "update,batchUpdate,transition,export,changeType 1; update,transition,export,changeType 1; update,batchUpdate,export,changeType 1; record_not_found 0"},
+		{owner, []string{old.ID}, "archive,delete,update,batchUpdate,transition,export,changeType 1+private"},
 		{viewer, []string{old.ID}, "export 0"},
-		{editor, []string{node.ID}, "update,batchUpdate,export 0"},
+		{editor, []string{node.ID}, "update,batchUpdate,export,changeType 0"},
 	} {
 		if got := capabilities(trial.actor, trial.ids...); got != trial.want {
 			t.Errorf("capabilities of %s = %q, want %q", trial.actor.MemberID, got, trial.want)

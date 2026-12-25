@@ -270,6 +270,30 @@ func (recordWorkflowMigrationWriter) InsertRecordWorkflowMigrationTx(ctx context
 	return err
 }
 
+func (writer recordWorkflowMigrationWriter) ChangeRecordTypeTx(ctx context.Context, tx *sql.Tx, row workitemmodel.RecordTypeChangeRow) error {
+	var revision int64
+	err := tx.QueryRowContext(ctx, `UPDATE records
+		SET type_id = $4, flow_key = $5, flow_revision_override = $6, status = $7, attributes = $8,
+			business_line_id = CASE WHEN $9 THEN NULLIF($10, '') ELSE business_line_id END,
+			business_line_space_id = CASE WHEN $9 THEN NULLIF($11, '') ELSE business_line_space_id END,
+			inactive_role_ids = $12, revision = revision + 1,
+			status_entered_at = clock_timestamp(),
+			status_entered_revision = revision + 1
+		WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3, $13)
+		  AND archived_at IS NULL AND deleted_at IS NULL
+		RETURNING revision`,
+		row.TenantID, row.ProjectID, row.RecordID, row.TargetTypeID, row.TargetWorkflowID, row.TargetConfigRevision,
+		row.TargetStatusID, row.Attributes, row.BusinessLineChanged, row.BusinessLineID, row.BusinessLineSpaceID,
+		row.InactiveRoleIDs, row.ExpectedRevision).Scan(&revision)
+	if err != nil {
+		return err
+	}
+	if revision != row.RecordRevision {
+		return sql.ErrNoRows
+	}
+	return writer.effects.refreshRecordEffects(ctx, tx, row.TenantID, row.ProjectID, row.RecordID, true, true)
+}
+
 // recordNodeReader exposes transaction-bound reads of pinned node flows,
 // attempts, assignees, role defaults, and business-line node grants owned by workitem.
 type recordNodeReader struct{ nodeStarts planningtx.NodeStartWriter }

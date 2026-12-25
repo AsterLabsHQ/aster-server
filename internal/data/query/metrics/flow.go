@@ -39,7 +39,7 @@ const (
 		FROM unnest($2::text[]) AS p(project_id)
 		LEFT JOIN metric_status_span_progress progress ON (progress.tenant_id, progress.project_id) = ($1, p.project_id)
 		LEFT JOIN LATERAL (SELECT min(next.occurred_at) AS occurred_at
-			FROM unnest(ARRAY['work_item.created', 'work_item.status_changed', 'work_item.workflow_migrated']) AS kind(name)
+			FROM unnest(ARRAY['work_item.created', 'work_item.status_changed', 'work_item.workflow_migrated', 'work_item.type_changed']) AS kind(name)
 			CROSS JOIN LATERAL (SELECT relay.occurred_at FROM event_relay_queue relay
 				WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id, relay.event_type) = ($1, 'project', p.project_id, kind.name)
 					AND relay.stream_sequence > progress.last_sequence

@@ -178,3 +178,42 @@ func TestStatusSpansBackfillInBatchesOnPostgres(t *testing.T) {
 		t.Fatalf("after 250 events: %d spans", spans)
 	}
 }
+
+func TestStatusSpansAcrossTypeChangeOnPostgres(t *testing.T) {
+	w := openSpanWorld(t, "span-type-change")
+	start := time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC)
+	at := func(hours int) time.Time { return start.Add(time.Duration(hours) * time.Hour) }
+
+	execViews(t, w.db, `INSERT INTO project_record_flows (tenant_id, project_id, config_revision, type_id, flow_key, snapshot)
+		VALUES ($1, $2, 1, 'bug', 'bug-flow', '{"statuses":[{"id":"triage","category":"in_progress"},{"id":"fixed","category":"done"}]}'),
+		       ($1, $2, 1, 'story', 'story-flow', '{"statuses":[{"id":"fixed","category":"done"}]}')`,
+		w.tenantID, w.projectID)
+	execViews(t, w.db, `UPDATE records SET type_id = 'story', flow_key = 'story-flow', status = 'fixed', revision = 5
+		WHERE (tenant_id, project_id, id) = ($1, $2, $3)`, w.tenantID, w.projectID, w.recordA)
+
+	w.change(t, w.recordA, "work_item.created", 1, at(0), `{"typeId":"task","workflowId":"default","status":"open","statusCategory":"todo"}`, true)
+	w.change(t, w.recordA, "work_item.status_changed", 2, at(2), `{"previousStatus":"open","status":"working","statusCategory":"in_progress"}`, false)
+	w.change(t, w.recordA, "work_item.type_changed", 3, at(4), `{"previousTypeId":"task","typeId":"bug","previousWorkflowId":"default","workflowId":"bug-flow","previousStatus":"working","status":"triage","statusCategory":"in_progress"}`, false)
+	w.change(t, w.recordA, "work_item.status_changed", 4, at(7), `{"previousStatus":"triage","status":"fixed","statusCategory":"done"}`, false)
+	w.change(t, w.recordA, "work_item.type_changed", 5, at(10), `{"previousTypeId":"bug","typeId":"story","previousWorkflowId":"bug-flow","workflowId":"story-flow","previousStatus":"fixed","status":"fixed","statusCategory":"done"}`, false)
+
+	if runs := w.run(t); runs != 1 {
+		t.Fatalf("expected 1 run, got %d", runs)
+	}
+	w.want(t, w.recordA, "open/todo@1", "working/in_progress@2", "triage/in_progress@3", "fixed/done@4", "fixed/done@5")
+
+	rows, err := w.db.QueryContext(t.Context(), `SELECT type_id FROM metric_work_item_status_spans
+		WHERE (tenant_id, project_id, record_id) = ($1, $2, $3) ORDER BY seq`, w.tenantID, w.projectID, w.recordA)
+	mustViews(t, err)
+	defer rows.Close()
+	var types []string
+	for rows.Next() {
+		var typeID string
+		mustViews(t, rows.Scan(&typeID))
+		types = append(types, typeID)
+	}
+	mustViews(t, rows.Err())
+	if want := []string{"task", "task", "bug", "bug", "story"}; !slices.Equal(types, want) {
+		t.Fatalf("span type_ids = %v, want %v", types, want)
+	}
+}

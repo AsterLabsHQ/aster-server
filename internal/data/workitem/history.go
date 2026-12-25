@@ -385,7 +385,7 @@ func projectRecordHistoryEntry(ctx context.Context, access recordAccess, record 
 			}
 		})
 	}
-	return projectRecordHistoryData(ctx, access, readable, readableComments, redactPersonalOpinion, entry)
+	return projectRecordHistoryData(ctx, access, record, readable, readableComments, redactPersonalOpinion, entry)
 }
 
 // History is a display projection. Audit details may acquire additional fields
@@ -395,6 +395,7 @@ var recordHistoryFields = map[string][]string{
 	"work_item.updated":                               {"titleChanged", "fieldIds"},
 	"work_item.status_changed":                        {"previousStatus", "status"},
 	"work_item.workflow_migrated":                     {"previousWorkflowId", "workflowId", "previousStatus", "status", "previousProjectRevision", "projectRevision", "previousSpaceReleaseRevision", "spaceReleaseRevision", "previousDefinitionSource", "definitionTemplateRevision"},
+	eventmodel.RecordTypeChangedEvent:                 {"previousTypeId", "typeId", "previousStatus", "status", "statusCategory", "previousWorkflowId", "workflowId", "fieldIds", "droppedFieldIds"},
 	"work_item.schedule_changed":                      {"previousSchedule", "schedule"},
 	"work_item.assignees_changed":                     {"previousAssigneeIds", "assigneeIds"},
 	"task.assignees_changed":                          {"previousAssigneeIds", "assigneeIds"},
@@ -425,7 +426,7 @@ var recordHistoryFields = map[string][]string{
 	"work_item.cross_project_plan_dependency_updated": {"operation", "kind"},
 }
 
-func projectRecordHistoryData(ctx context.Context, access recordAccess, readable map[string]bool, readableComments map[string]bool, redactPersonalOpinion bool, entry *workitembiz.RecordHistoryEntry) error {
+func projectRecordHistoryData(ctx context.Context, access recordAccess, record workitembiz.Record, readable map[string]bool, readableComments map[string]bool, redactPersonalOpinion bool, entry *workitembiz.RecordHistoryEntry) error {
 	fields := recordHistoryFields[entry.Type]
 	if len(fields) == 0 || len(entry.Data) == 0 {
 		entry.Data = json.RawMessage("{}")
@@ -466,6 +467,15 @@ func projectRecordHistoryData(ctx context.Context, access recordAccess, readable
 		if commentID == "" || !readableComments[commentID] {
 			delete(data, "mentionMemberIds")
 		}
+	case eventmodel.RecordTypeChangedEvent:
+		if readable != nil {
+			if err := filterHistoryFieldIDs(ctx, access, record, data, "typeId", "fieldIds", readable); err != nil {
+				return err
+			}
+			if err := filterHistoryFieldIDs(ctx, access, record, data, "previousTypeId", "droppedFieldIds", nil); err != nil {
+				return err
+			}
+		}
 	case "work_item.created", "work_item.updated":
 		if readable != nil {
 			if fieldIDs := data["fieldIds"]; len(fieldIDs) > 0 {
@@ -495,6 +505,40 @@ func projectRecordHistoryData(ctx context.Context, access recordAccess, readable
 	}
 	entry.Data, err = json.Marshal(data)
 	return err
+}
+
+func filterHistoryFieldIDs(ctx context.Context, access recordAccess, record workitembiz.Record,
+	data map[string]json.RawMessage, typeKey, fieldKey string, currentReadable map[string]bool,
+) error {
+	rawIDs := data[fieldKey]
+	if len(rawIDs) == 0 {
+		return nil
+	}
+	var ids []string
+	if err := json.Unmarshal(rawIDs, &ids); err != nil {
+		return err
+	}
+	allowed := currentReadable
+	var eventTypeID string
+	if rawType := data[typeKey]; len(rawType) > 0 {
+		_ = json.Unmarshal(rawType, &eventTypeID)
+	}
+	if allowed == nil || (eventTypeID != "" && eventTypeID != record.TypeID) {
+		probe := record
+		if eventTypeID != "" {
+			probe.TypeID = eventTypeID
+		}
+		var err error
+		allowed, err = access.readableAllRecordFieldIDs(ctx, probe)
+		if err != nil {
+			return err
+		}
+	}
+	if allowed != nil {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return !allowed[id] })
+	}
+	data[fieldKey], _ = json.Marshal(sliceOrEmpty(ids))
+	return nil
 }
 
 func selectRecordHistoryFields(raw json.RawMessage, fields []string) (map[string]json.RawMessage, error) {

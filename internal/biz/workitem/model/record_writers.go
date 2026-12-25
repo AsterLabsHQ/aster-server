@@ -88,3 +88,21 @@ type RecordWorkflowMigrationRow struct {
 	ActorMemberID        string
 	Details              string
 }
+
+// RecordTypeChangeRow carries the records columns written by a work-item type change.
+type RecordTypeChangeRow struct {
+	TenantID             string
+	ProjectID            string
+	RecordID             string
+	TargetTypeID         string
+	TargetWorkflowID     string
+	TargetConfigRevision int64
+	TargetStatusID       string
+	Attributes           string
+	BusinessLineChanged  bool
+	BusinessLineID       string
+	BusinessLineSpaceID  string
+	InactiveRoleIDs      any
+	ExpectedRevision     int64
+	RecordRevision       int64
+}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/filestore"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
@@ -38,9 +39,10 @@ type stubService struct {
 	relatedPage   workitembiz.RecordRelatedViewPage
 	myWorkPage    workitembiz.MyWorkPage
 	workspace     workitembiz.Workspace
-	record        workitembiz.Record
-	copyResult    workitembiz.CopyWorkItemResult
-	schema        workitembiz.ProjectRecordSchema
+	record            workitembiz.Record
+	copyResult        workitembiz.CopyWorkItemResult
+	typeChangePreview workitembiz.RecordTypeChangePreview
+	schema            workitembiz.ProjectRecordSchema
 	form          workitembiz.RecordForm
 	rollups       workitembiz.RecordRollups
 	archivedPage  workitembiz.ArchivedRecordPage
@@ -70,8 +72,9 @@ type stubService struct {
 	lastAttachIDs     []string
 	lastPreviewHash   string
 	lastViewLinkInput workitembiz.CreateRecordLinkFromViewInput
-	lastRelatedQuery  workitembiz.RecordRelatedViewQuery
-	lastCopyInput     workitembiz.CopyWorkItemInput
+	lastRelatedQuery    workitembiz.RecordRelatedViewQuery
+	lastCopyInput       workitembiz.CopyWorkItemInput
+	lastTypeChangeInput workitembiz.RecordTypeChangeInput
 }
 
 func (s *stubService) RecordComments(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.RecordPageQuery) (workitembiz.RecordCommentPage, error) {
@@ -380,6 +383,16 @@ func (s *stubService) PreviewRecordWorkflowMigration(_ context.Context, _ workit
 func (s *stubService) ApplyRecordWorkflowMigration(_ context.Context, _ workitembiz.Actor, projectID string, _ workitembiz.RecordWorkflowMigrationInput, _ string) (workitembiz.RecordWorkflowMigrationResult, error) {
 	s.lastProjectID = projectID
 	return workitembiz.RecordWorkflowMigrationResult{Items: []workitembiz.Record{s.record}}, s.err
+}
+
+func (s *stubService) PreviewRecordTypeChange(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.RecordTypeChangeInput) (workitembiz.RecordTypeChangePreview, error) {
+	s.lastProjectID, s.lastRecordID, s.lastTypeChangeInput = projectID, recordID, input
+	return s.typeChangePreview, s.err
+}
+
+func (s *stubService) ChangeRecordType(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.RecordTypeChangeInput, previewHash string) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastTypeChangeInput, s.lastPreviewHash = projectID, recordID, input, previewHash
+	return s.record, s.err
 }
 
 type stubCrossSpaceAttach struct {
@@ -802,6 +815,8 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		r := wSrv.Route("/")
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records", func(ctx kratoshttp.Context) error { return h.CreateWorkItem(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:copy", func(ctx kratoshttp.Context) error { return h.CopyWorkItem(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:preview-type-change", func(ctx kratoshttp.Context) error { return h.PreviewRecordTypeChange(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:change-type", func(ctx kratoshttp.Context) error { return h.ChangeRecordType(ctx, actor) })
 		r.Handle(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}", func(ctx kratoshttp.Context) error { return h.UpdateWorkItem(ctx, actor) })
 		r.Handle(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}", func(ctx kratoshttp.Context) error { return h.DeleteRecord(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:archive", func(ctx kratoshttp.Context) error { return h.ArchiveRecord(ctx, actor) })
@@ -905,6 +920,40 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 			wStub.lastCopyInput.Title == nil || *wStub.lastCopyInput.Title != "Custom copy" || !wStub.lastCopyInput.IncludeSubtasks ||
 			!strings.Contains(rec.Body.String(), `"droppedFieldIds":["priority","files"]`) {
 			t.Fatalf("copy with options got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastCopyInput)
+		}
+
+		wStub.typeChangePreview = workitembiz.RecordTypeChangePreview{
+			PreviewHash: hash, Action: "change", TargetWorkflowID: "wf-2", TargetStatusID: "open",
+			AvailableWorkflows: []workitemmodel.RecordWorkflowMigrationOption{},
+			Fields:             []workitemmodel.RecordTypeChangeFieldMappingPreview{},
+			MissingFieldIDs:    []string{},
+			DroppedLinks:       []workitemmodel.RecordTypeChangeDroppedLink{},
+			Issues:             []configmodel.ConfigurationIssue{},
+		}
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":preview-type-change",
+			strings.NewReader(`{"targetTypeId":"requirement","expectedRevision":"`+string(rev)+`","fieldMappings":[{"sourceFieldId":"f1","targetFieldId":"f2"}],"values":{"f3":"hello"}}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || wStub.lastProjectID != "p1" || wStub.lastRecordID != recID ||
+			wStub.lastTypeChangeInput.TargetTypeID != "requirement" || len(wStub.lastTypeChangeInput.FieldMappings) != 1 ||
+			!strings.Contains(rec.Body.String(), `"action":"change"`) {
+			t.Fatalf("preview type change got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastTypeChangeInput)
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":change-type",
+			strings.NewReader(`{"targetTypeId":"requirement","expectedRevision":"`+string(rev)+`","previewHash":"`+hash+`"}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || wStub.lastPreviewHash != hash || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) {
+			t.Fatalf("change type got %d %s hash=%q", rec.Code, rec.Body.String(), wStub.lastPreviewHash)
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":change-type",
+			strings.NewReader(`{"targetTypeId":"requirement","expectedRevision":"`+string(rev)+`"}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"invalid_workflow_migration_preview"`) {
+			t.Fatalf("change type without previewHash got %d %s", rec.Code, rec.Body.String())
 		}
 	})
 

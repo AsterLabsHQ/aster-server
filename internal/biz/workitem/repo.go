@@ -78,4 +78,6 @@ type Repo interface {
 	SetRecordNodeAssignees(context.Context, Actor, string, string, string, SetRecordNodeAssigneesInput) (RecordNodeFlow, error)
 	PreviewRecordWorkflowMigration(context.Context, Actor, string, RecordWorkflowMigrationInput) (RecordWorkflowMigrationPreview, error)
 	ApplyRecordWorkflowMigration(context.Context, Actor, string, RecordWorkflowMigrationInput, string) (RecordWorkflowMigrationResult, error)
+	PreviewRecordTypeChange(context.Context, Actor, string, string, RecordTypeChangeInput) (RecordTypeChangePreview, error)
+	ChangeRecordType(context.Context, Actor, string, string, RecordTypeChangeInput, string) (Record, error)
 }

@@ -149,6 +149,8 @@ func followerNotificationTitle(eventType, title string) string {
 		change = "的状态已变更"
 	case "work_item.workflow_migrated":
 		change = "的流程进度已更新"
+	case eventmodel.RecordTypeChangedEvent:
+		change = "的类型已变更"
 	case "work_item.node_completed":
 		change = "有节点已完成"
 	case "work_item.node_returned":

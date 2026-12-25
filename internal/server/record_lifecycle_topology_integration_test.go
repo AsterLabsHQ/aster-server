@@ -86,8 +86,8 @@ func TestWorkItemLifecycleAuthorityOnPostgres(t *testing.T) {
 
 	// Without a rule an administrator of the project needs no further role.
 	plain := create("bug", "没有配置规则", "")
-	assertActions(projectAdmin, plain, "archive", "delete")
-	assertActions(editor, plain)
+	assertActions(projectAdmin, plain, "archive", "delete", "changeType")
+	assertActions(editor, plain, "changeType")
 	assertActions(viewer, plain)
 	for _, change := range []func() error{
 		func() error { return archive(editor, plain, true) },
@@ -113,7 +113,7 @@ func TestWorkItemLifecycleAuthorityOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
 	answers := make([][]string, len(parents))
 	for i, id := range parents {
-		assertActions(editor, id, "archive", "delete")
+		assertActions(editor, id, "archive", "delete", "changeType")
 		for _, attempt := range []struct {
 			err  error
 			code string
