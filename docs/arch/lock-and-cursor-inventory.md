@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 271 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 273 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -195,6 +195,8 @@
 | [internal/data/planning/record_plan_schedule_undo.go:224](../../internal/data/planning/record_plan_schedule_undo.go#L224) | `loadRecordPlanScheduleApplication` | `FOR UPDATE` |
 | [internal/data/planning/service.go:280](../../internal/data/planning/service.go#L280) | `lockTenantDirectoryTx` | `FOR NO KEY UPDATE` |
 | [internal/data/planning/service.go:282](../../internal/data/planning/service.go#L282) | `lockTenantDirectoryTx` | `FOR SHARE` |
+| [internal/data/planning/work_calendar.go:334](../../internal/data/planning/work_calendar.go#L334) | `authorizeMemberWorkTimeTx` | `FOR SHARE` |
+| [internal/data/planning/work_calendar.go:372](../../internal/data/planning/work_calendar.go#L372) | `loadMemberWorkTimeTx` | `FOR UPDATE` |
 | [internal/data/planning/work_time_entries.go:510](../../internal/data/planning/work_time_entries.go#L510) | `lockWorkTimeDailyLimitTx` | `pg_advisory_xact_lock($1::integer,` |
 | [internal/data/query/metrics/notification_digest.go:270](../../internal/data/query/metrics/notification_digest.go#L270) | `lockDigestInstallationProjects` | `FOR SHARE OF g` |
 | [internal/data/query/metrics/notification_digest.go:289](../../internal/data/query/metrics/notification_digest.go#L289) | `lockDigestPublisherProjects` | `FOR SHARE OF m` |
@@ -300,8 +302,8 @@
 | [internal/data/query/panorama/view_query.go:1167](../../internal/data/query/panorama/view_query.go#L1167) | `encodePanoramaViewCursor` |
 | [internal/data/query/panorama/view_query.go:1177](../../internal/data/query/panorama/view_query.go#L1177) | `encodePanoramaCursor` |
 | [internal/data/query/panorama/view_query.go:1182](../../internal/data/query/panorama/view_query.go#L1182) | `decodePanoramaViewCursor` |
-| [internal/data/query/panorama/workload_timeline.go:1046](../../internal/data/query/panorama/workload_timeline.go#L1046) | `encodePanoramaWorkloadTimelineCursor` |
-| [internal/data/query/panorama/workload_timeline.go:1054](../../internal/data/query/panorama/workload_timeline.go#L1054) | `decodePanoramaWorkloadTimelineCursor` |
+| [internal/data/query/panorama/workload_timeline.go:1052](../../internal/data/query/panorama/workload_timeline.go#L1052) | `encodePanoramaWorkloadTimelineCursor` |
+| [internal/data/query/panorama/workload_timeline.go:1060](../../internal/data/query/panorama/workload_timeline.go#L1060) | `decodePanoramaWorkloadTimelineCursor` |
 | [internal/data/query/search/types.go:138](../../internal/data/query/search/types.go#L138) | `decodeSearchPosition` |
 | [internal/data/query/search/types.go:153](../../internal/data/query/search/types.go#L153) | `encodeSearchPosition` |
 | [internal/data/query/views/tree.go:122](../../internal/data/query/views/tree.go#L122) | `encodeRecordQueryCursor` |

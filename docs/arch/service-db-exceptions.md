@@ -46,7 +46,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## insights
 
-本服务 19 张，跨服务只读 51 张，例外 14 张（写入 2 张，锁定读取 12 张）。
+本服务 19 张，跨服务只读 52 张，例外 14 张（写入 2 张，锁定读取 12 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -67,7 +67,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## planning
 
-本服务 29 张，跨服务只读 39 张，例外 49 张（写入 33 张，锁定读取 20 张）。
+本服务 30 张，跨服务只读 39 张，例外 49 张（写入 33 张，锁定读取 20 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -115,7 +115,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `records` | workitem | SIUL | C3 B2-L3 | `data/agent.runTarget.lockRecord`、`data/automation.dateProjectionWriter.RefreshPlanNodeDatesTx`、`data/planning.createRecordPlanBaselineInTx`、`data/planning.lockScheduleRecords`、`data/workitem.recordCommandWriter.BumpRecordRevisionTx`、`data/workitem.recordCommandWriter.CreateRecordTx`、`data/workitem.recordCommandWriter.TouchRecordRevisionTx`、`data/workitem.recordCommandWriter.UpdateDeliverableNodeStatusTx`、`data/workitem.recordCommandWriter.UpdateRecordTx` |
 | `search_documents` | insights | SIUD | C5 | `data/search.upsertSearchDocuments` |
 | `space_business_line_directories` | project | SL | B2-L3 | `data/workitem.readCreateBusinessLineDirectoryRevision`、`data/workitem.resolveBusinessLineNodeGrant`、`data/workitem.resolveRecordBusinessLine` |
-| `tenant_admins` | identity | SL | B2-L1 | `data/planning.lockTenantAdminSubject` |
+| `tenant_admins` | identity | SL | B2-L1 | `data/planning.authorizeMemberWorkTimeTx`、`data/planning.lockTenantAdminSubject` |
 | `tenant_members` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities` |
 | `tenant_permission_groups` | identity | SL | B2-L1 | `data/agent.runTarget.lockRecord`、`data/authzread.MatchesPermissionGroup`、`data/planning.planAccess.lockRecordVisibilityGroups`、`data/workitem.recordAccess.lockRecordVisibilityGroups` |
 | `tenants` | identity | SL | B2-L1 | `data/agent.runTarget.lockMembers`、`data/planning.lockTenantDirectoryTx`、`data/workitem.lockTenantDirectory` |

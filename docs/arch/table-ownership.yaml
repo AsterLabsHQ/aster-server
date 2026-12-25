@@ -2,13 +2,13 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: e46ebd048ee1561e3df3c88703d3ef682e8e123a320ed98ac1ccce76917fe676
+sql_sha256: 06d93c71fa064281f394e55df3cdb134dbf9d923c42362a3f20b35f56f8234cf
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
-  application_tables: 209
+  application_tables: 210
   functions: 62
   triggers: 44
   trigger_tiers:
@@ -268,6 +268,9 @@ tables:
   - name: member_space_access_notifications
     owner: notification
     source: internal/data/schema/migrations/0001_baseline.sql:2504
+  - name: member_work_times
+    owner: planning
+    source: internal/data/schema/migrations/0014_member_work_times.sql:4
   - name: metric_board_group_grants
     owner: views
     source: internal/data/schema/migrations/0001_baseline.sql:6261

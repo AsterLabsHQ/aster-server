@@ -2134,6 +2134,7 @@ sql_reads:
         - application_project_grants
         - applications
       planning:
+        - member_work_times
         - record_node_personal_plan_revisions
         - record_node_task_bindings
         - record_plan_revisions

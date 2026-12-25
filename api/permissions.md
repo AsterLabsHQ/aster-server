@@ -42,6 +42,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | member_access_token | manage | tenant | member | — | Active members manage their own tokens. Active tenant administrators can inspect or revoke other tokens and issue read-only agent tokens | active issuance or retained metadata | forbidden | Only the person can issue their own human token. Issuance and revocation recheck the caller under the directory and linked-account locks. Agent tokens are restricted to explicitly approved reads within existing permissions |
 | member_notification | acknowledge | tenant | member | — | Current recipient and current source visibility | retained | concealed | Recheck recipient and source access under the write locks |
 | member_notification | read | tenant | member | — | Current recipient and retained content subject to current visibility | retained | omitted | — |
+| member_work_time | read | tenant | member | — | Active members read their own working time and absences. Active tenant administrators read any active tenant member's working time | active | concealed | — |
+| member_work_time | write | tenant | member | — | Active members replace their own working time and absences. Active tenant administrators replace any active tenant member's working time | active | concealed | Lock the tenant directory and member identities in canonical order, recheck caller and target authority, and compare expectedRevision under the row lock |
 | metric_board | edit | project | member | — | Current project administrator or eligible board collaborator; access and lifecycle operations may require administration | active or eligible soft deleted | forbidden | Recheck the parent and board under existing write locks |
 | metric_board | edit_space | space | member | — | Current space administrator or eligible board collaborator; access and lifecycle operations may require administration | active or eligible soft deleted | forbidden | Recheck the parent and board under existing write locks |
 | metric_board | lookup | tenant | member, installation | work_items:read | Admit the subject before resolving the board home; live container and board access are checked separately | active | concealed | — |
@@ -624,6 +626,8 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/tenant/members/{memberId}/password-setup` | session-only | member-session | — |
 | PUT | `/open/v1/tenant/members/{memberId}/profile` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/tenant/members/{memberId}/role` | session-only | member-session | — |
+| GET | `/open/v1/tenant/members/{memberId}/work-time` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/tenant/members/{memberId}/work-time` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/organization-directory` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/tenant/organization-directory` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/permission-groups` | member-only | member-session, member-token (human or agent) | — |

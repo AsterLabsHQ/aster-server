@@ -7959,6 +7959,83 @@ paths:
                     maxItems: 366
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/tenant/members/{memberId}/work-time:
+    get:
+      operationId: getMemberWorkTime
+      summary: Get the working time and absences of a member
+      description: A member without own settings is at revision 0 and uses the calendar of the organization. Members
+        use their own id. Administrators of the organization can use the id of any active member. Everybody else gets
+        404 tenant_member_not_found.
+      parameters:
+      - name: memberId
+        in: path
+        schema:
+          type: string
+        required: true
+      responses:
+        '200':
+          description: The working time.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberWorkTime'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    put:
+      operationId: replaceMemberWorkTime
+      summary: Replace the working time and absences of a member
+      description: Workload timelines then compare the plans of the member with this time. Days off of the organization
+        stay days off. Members use their own id. Administrators of the organization can use the id of any active member.
+        Everybody else gets 404 tenant_member_not_found. 400 invalid_member_work_time names the first value that cannot
+        be used, and 409 stale_member_work_time_revision means that expectedRevision is not current.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - expectedRevision
+              - absences
+              properties:
+                expectedRevision:
+                  type: integer
+                  minimum: 0
+                dailyMinutes:
+                  type: integer
+                  description: Minutes on each working day of the organization. Omit it to use the standard of the organization.
+                  minimum: 1
+                  maximum: 1440
+                absences:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/MemberWorkTimeAbsence'
+                  description: Periods with other working time, such as leave, in date order. They do not overlap.
+                  maxItems: 200
+              additionalProperties: false
+      parameters:
+      - name: memberId
+        in: path
+        schema:
+          type: string
+        required: true
+      responses:
+        '200':
+          description: The saved working time.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberWorkTime'
+        '400':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/holiday-calendars:
     get:
       operationId: listHolidayCalendars
@@ -24899,8 +24976,44 @@ components:
             const: column
           columnId:
             $ref: '#/components/schemas/Id'
+          granularity:
+            type: string
+            description: Groups dates by period. The key of a bucket is its first day, and weeks start on Monday. Only
+              for dates.
+            enum:
+            - day
+            - week
+            - month
+            - quarter
         additionalProperties: false
-      description: Optional grouping by source project or by one readable column of the selected object kind.
+      - type: object
+        required:
+        - kind
+        - property
+        properties:
+          kind:
+            const: property
+          property:
+            type: string
+            description: A built-in date of work items. Points in time use the time zone of the space that holds the
+              view or board.
+            enum:
+            - created_at
+            - updated_at
+            - start_date
+            - due_date
+          granularity:
+            type: string
+            description: Groups dates by period. The key of a bucket is its first day, and weeks start on Monday. The
+              default is day.
+            enum:
+            - day
+            - week
+            - month
+            - quarter
+        additionalProperties: false
+      description: Optional grouping by source project, by one readable column of the selected object kind, or by a built-in
+        date of work items. Periods without items have no bucket.
     PanoramaMetricMeasure:
       oneOf:
       - type: object
@@ -31200,6 +31313,15 @@ components:
             them with availableMinutes to find an overload. Omitted when no item has a known allocation.
           minItems: 1
           maxItems: 366
+        availableMinutes:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+          description: The minutes that this member can work on each date of days, in the same order. Omitted when they
+            equal those of the organization.
+          minItems: 1
+          maxItems: 366
       additionalProperties: false
     PanoramaWorkloadTimelineItem:
       type: object
@@ -35930,6 +36052,54 @@ components:
           format: int64
           minimum: 1
       additionalProperties: false
+    MemberWorkTime:
+      type: object
+      required:
+      - memberId
+      - absences
+      - revision
+      properties:
+        memberId:
+          $ref: '#/components/schemas/Id'
+        dailyMinutes:
+          type: integer
+          description: Minutes on each working day of the organization. Omitted when the member uses the standard of
+            the organization.
+          minimum: 1
+          maximum: 1440
+        absences:
+          type: array
+          items:
+            $ref: '#/components/schemas/MemberWorkTimeAbsence'
+          description: Periods with other working time, such as leave, in date order. They do not overlap.
+          maxItems: 200
+        revision:
+          type: integer
+          description: 0 until the working time was saved for the first time.
+          minimum: 0
+        updatedAt:
+          type: string
+          format: date-time
+    MemberWorkTimeAbsence:
+      type: object
+      required:
+      - startDate
+      - endDate
+      - minutes
+      properties:
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          description: Inclusive, at most 366 days in one period.
+          format: date
+        minutes:
+          type: integer
+          description: Minutes that remain on each working day of the period, 0 for a whole day off. Never more than
+            the daily minutes count.
+          minimum: 0
+          maximum: 1440
     PermissionGroupUsageSourceKind:
       type: string
       enum:

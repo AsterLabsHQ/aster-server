@@ -63,6 +63,8 @@ PUT	/open/v1/tenant/permission-groups/{groupId}	updateTenantPermissionGroup	iden
 GET	/open/v1/tenant/work-calendar	getTenantWorkCalendar	planning	true	false	6	[]	13ecf41e2d02cbb646760a4b3ba427ed2a6b42b44c9416528d16275f2ee9c255
 PUT	/open/v1/tenant/work-calendar	updateTenantWorkCalendar	planning	true	false	6	[]	2378ca5f4fca81d4fdcefe91b16fdc2486b645faf516a30dcb595cbd3a6b57aa
 POST	/open/v1/tenant/work-calendar:preview	previewTenantWorkCalendar	planning	true	false	6	[]	93e7de94b34d8c9dba27d21698b67788c31716844edbaaf9f8bd86967ba1acf7
+GET	/open/v1/tenant/members/{memberId}/work-time	getMemberWorkTime	planning	true	false	6	[]	e816842e64beae35987b85f740be5821c0a7e637e2f32a918d16ca20616e6ebc
+PUT	/open/v1/tenant/members/{memberId}/work-time	replaceMemberWorkTime	planning	true	false	6	[]	962c4d4ef7d941531c9a85c63de4455119c5980e5c960676973d958e0ce1c53a
 GET	/open/v1/holiday-calendars	listHolidayCalendars	planning	true	false	6	[]	ed36a02b5170d1a7345ab8a3d0325c3448757507d8e7d4b3e1f5ed04a8b88958
 GET	/open/v1/holiday-calendars/{region}/{year}	getHolidayCalendar	planning	true	false	6	[]	23a252fa7406e821d728ad1aa8035632e9773736ef7d11ed94ee7b5df5920694
 PUT	/open/v1/holiday-calendars/{region}/{year}	replaceHolidayCalendar	planning	true	false	64	[]	4fb5bd4bc81639271760ce1229c474f21bb62d3c7b0732e2b01cde0c83c1ba43
