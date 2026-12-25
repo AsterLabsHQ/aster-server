@@ -3089,6 +3089,110 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/me/sessions:
+    get:
+      operationId: listOwnSessions
+      tags:
+      - Member Identity
+      summary: List where the caller is signed in
+      description: The active browser sessions of the caller in this organization, the current one first, then the newest.
+      security:
+      - memberSessionCookie: []
+      responses:
+        '200':
+          description: The active sessions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                      - id
+                      - method
+                      - signedInAt
+                      - expiresAt
+                      - current
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        method:
+                          type: string
+                          description: 'How the person signed in: password or password_setup. More values can follow.'
+                        signedInAt:
+                          type: string
+                          format: date-time
+                        expiresAt:
+                          type: string
+                          format: date-time
+                        current:
+                          type: boolean
+                          description: Whether this request came from the session.
+                    maxItems: 100
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/me/sessions/{sessionId}:
+    delete:
+      operationId: endOwnSession
+      tags:
+      - Member Identity
+      summary: Sign the caller out in one other place
+      description: Also ends the account session that opened it, together with everything that this account session opened.
+        404 member_session_not_found means that the session does not exist or already ended. 409 current_member_session
+        means that the caller has to use logoutMemberSession for the current session.
+      security:
+      - memberSessionCookie: []
+      parameters:
+      - name: sessionId
+        in: path
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '204':
+          description: The session ended.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/me/sessions:end-others:
+    post:
+      operationId: endOtherOwnSessions
+      tags:
+      - Member Identity
+      summary: Sign the caller out everywhere except here
+      description: Also ends the account sessions that opened the other sessions. The current session stays.
+      security:
+      - memberSessionCookie: []
+      parameters:
+      - $ref: '#/components/parameters/SessionCSRF'
+      responses:
+        '204':
+          description: The other sessions ended.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/metric-boards:
     parameters:
     - $ref: '#/components/parameters/ProjectId'

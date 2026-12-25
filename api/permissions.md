@@ -214,6 +214,9 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | PUT | `/open/v1/me/password` | session-only | member-session | — |
 | GET | `/open/v1/me/recent-items` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/me/recent-items` | member-only | member-session, member-token | — |
+| GET | `/open/v1/me/sessions` | session-only | member-session | — |
+| DELETE | `/open/v1/me/sessions/{sessionId}` | session-only | member-session | — |
+| POST | `/open/v1/me/sessions:end-others` | session-only | member-session | — |
 | DELETE | `/open/v1/metric-boards/{boardId}` | member-only | member-session, member-token | — |
 | GET | `/open/v1/metric-boards/{boardId}` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | PUT | `/open/v1/metric-boards/{boardId}` | member-only | member-session, member-token | — |

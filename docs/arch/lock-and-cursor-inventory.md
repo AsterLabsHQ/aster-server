@@ -107,7 +107,7 @@
 | [internal/data/identity/member_login.go:201](../../internal/data/identity/member_login.go#L201) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/identity/member_login.go:210](../../internal/data/identity/member_login.go#L210) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF sign SKIP LOCKED` |
 | [internal/data/identity/member_login.go:219](../../internal/data/identity/member_login.go#L219) | `CleanupExpiredMemberSessions` | `FOR UPDATE OF a SKIP LOCKED` |
-| [internal/data/identity/member_sessions.go:185](../../internal/data/identity/member_sessions.go#L185) | `requireMemberSession` | `FOR SHARE OF session` |
+| [internal/data/identity/member_sessions.go:281](../../internal/data/identity/member_sessions.go#L281) | `requireMemberSession` | `FOR SHARE OF session` |
 | [internal/data/identity/organization_directory.go:328](../../internal/data/identity/organization_directory.go#L328) | `lockOrganizationDirectorySpaces` | `FOR UPDATE OF space NOWAIT` |
 | [internal/data/identity/organization_directory.go:344](../../internal/data/identity/organization_directory.go#L344) | `lockOrganizationDepartmentGroups` | `FOR UPDATE OF permission_group NOWAIT` |
 | [internal/data/identity/organization_reporting_lines.go:108](../../internal/data/identity/organization_reporting_lines.go#L108) | `lockOrganizationReportingProjects` | `FOR UPDATE OF project NOWAIT` |

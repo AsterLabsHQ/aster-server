@@ -23,6 +23,9 @@ POST	/open/v1/auth/session	createPasswordSession	identity	true	false	128	[]	1e42
 POST	/open/v1/auth/password-setup:inspect	inspectPasswordSetup	identity	true	false	256	[]	11c6447a3bd4a2f15da92a5d6a93280082e678c9c8a73d7abf08dfe7fa94a50f
 POST	/open/v1/auth/password-setup:complete	completePasswordSetup	identity	true	false	256	[]	786131fab592e796e099345a6cb088d3148d674061babac084ef16a9ba9528f7
 PUT	/open/v1/me/password	changeOwnPassword	identity	true	false	2	[]	d182680a476269f1ec1fd44ef00b1fba5965daa4411e4bc183175368c7c43b5f
+GET	/open/v1/me/sessions	listOwnSessions	identity	true	false	2	[]	b9281d2a5756108deba3a25d69878e31810c5de12e5ccc89bee44193fc368080
+DELETE	/open/v1/me/sessions/{sessionId}	endOwnSession	identity	true	false	2	[]	254d999e944e43125bcdc918d403c58b783c940d48659a44cd3a0954d5e78030
+POST	/open/v1/me/sessions:end-others	endOtherOwnSessions	identity	true	false	2	[]	0eb63a193cf4373dd42ec97f0e806f5014ef7e69ad670a17950d846130af2150
 DELETE	/open/v1/auth/session	logoutMemberSession	identity	true	false	3	[]	996570d6b3cdb7992d2132ec69b361383655b3d22ea9dbbce2f5a30b1f5f6b6e
 GET	/open/v1/tenant	getCurrentTenantProfile	identity	true	false	6	[]	0ae7994e81b9fa766b99fa267ea96ddc1ae65800a4d529ee8d4967150687f3cb
 GET	/open/v1/tenant/members	listTenantMembers	identity	true	false	6	[]	4360ef391b7a47865387322f5e6f41c9cbf2220d50d9aa62b2a9b42652db4fb0
