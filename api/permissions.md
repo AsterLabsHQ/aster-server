@@ -467,7 +467,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:preview-attach` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}:query` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/rollups` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
-| GET | `/open/v1/projects/{projectId}/records/{recordId}/sprint-report` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/sprint-report` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:apply` | installation | member-session, member-token, installation-token | work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:preview-schedule` | installation | member-session, member-token, installation-token | work_items:write |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
@@ -481,7 +481,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:change-type` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:copy` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:freeze` | member-only | member-session, member-token | — |
-| POST | `/open/v1/projects/{projectId}/records/{recordId}:move-sprint-items` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:move-sprint-items` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:preview-type-change` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:restore` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:resume` | member-only | member-session, member-token | — |
@@ -499,7 +499,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | PUT | `/open/v1/projects/{projectId}/role-default-bindings` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/settings` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/projects/{projectId}/settings` | member-only | member-session, member-token | — |
-| GET | `/open/v1/projects/{projectId}/sprints` | installation | member-session, member-token, installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/sprints` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/task-templates` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | GET | `/open/v1/projects/{projectId}/template-capture-preview` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/view-recycle-bin` | member-only | member-session, member-token (human or agent) | — |

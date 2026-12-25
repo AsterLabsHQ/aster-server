@@ -352,4 +352,4 @@
 | [internal/data/workitem/related_view_read.go:280](../../internal/data/workitem/related_view_read.go#L280) | `decodeDetailRelatedPosition` |
 | [internal/data/workitem/related_view_read.go:620](../../internal/data/workitem/related_view_read.go#L620) | `decodeRelatedViewOperationCursor` |
 | [internal/data/workitem/service.go:389](../../internal/data/workitem/service.go#L389) | `decodeRecordHistoryPosition` |
-| [internal/data/workitem/sprints.go:92](../../internal/data/workitem/sprints.go#L92) | `encodeSprintListCursor` |
+| [internal/data/workitem/sprints.go:88](../../internal/data/workitem/sprints.go#L88) | `encodeSprintListCursor` |
