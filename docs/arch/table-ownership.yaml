@@ -2,7 +2,7 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: d4fa6946169ac26a0b1e8e1bf787dd9d1f2bf30b829f5ce952c8ae603674fcba
+sql_sha256: 6893022caa5eb885d93d2ebace3288cd63e6f1afc90c59d49618b85d3f128548
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
@@ -15,9 +15,9 @@ counts:
     A: 20
     B: 24
     C: 0
-  foreign_keys: 437
-  cross_domain_foreign_keys: 222
-  foreign_keys_with_mutating_action: 106
+  foreign_keys: 439
+  cross_domain_foreign_keys: 224
+  foreign_keys_with_mutating_action: 108
 tables:
   - name: account_contacts
     owner: identity
@@ -905,9 +905,9 @@ functions:
   - name: enqueue_cross_project_node_start_jobs
     signature: enqueue_cross_project_node_start_jobs(source_tenant text , source_project text , source_record uuid , source_node text)
     owner: planning
-    source: internal/data/schema/migrations/0001_baseline.sql:356
+    source: internal/data/schema/migrations/0025_work_item_termination.sql:74
     language: sql
-    definition_sha256: dbceaba2cba73735ed38aa2f8e64d0a0da36e3e0591bd5c95135a2d2255ae956
+    definition_sha256: 8c492a94502c119e0950f984e233c8cb9224b625335ebf0103cea6776c5d48d4
     reads:
       - cross_project_plan_dependencies
       - project_record_flows
@@ -915,7 +915,7 @@ functions:
     writes:
       - operation: insert
         table: cross_project_node_start_jobs
-        line: 359
+        line: 77
     transitive_write_tables:
       - cross_project_node_start_jobs
   - name: parse_work_item_uuid
@@ -8424,6 +8424,38 @@ foreign_keys:
     on_delete: no action
     on_update: no action
     source: internal/data/schema/migrations/0020_account_registration.sql:20
+  - table: records
+    owner: workitem
+    columns:
+      - tenant_id
+      - terminated_by_member_id
+    constraint: records_terminated_by_member_fk
+    references: tenant_members
+    referenced_owner: identity
+    referenced_columns:
+      - tenant_id
+      - id
+    on_delete: set null
+    on_update: no action
+    delete_sets:
+      - terminated_by_member_id
+    source: internal/data/schema/migrations/0025_work_item_termination.sql:32
+  - table: records
+    owner: workitem
+    columns:
+      - tenant_id
+      - frozen_by_member_id
+    constraint: records_frozen_by_member_fk
+    references: tenant_members
+    referenced_owner: identity
+    referenced_columns:
+      - tenant_id
+      - id
+    on_delete: set null
+    on_update: no action
+    delete_sets:
+      - frozen_by_member_id
+    source: internal/data/schema/migrations/0025_work_item_termination.sql:34
 initialization_rebuild_and_dynamic_go_paths:
   - kind: maintenance
     entry: seed-demo

@@ -59,6 +59,40 @@ active_schema:
       on_update: no action
   replaced_functions:
     - before:
+          name: enqueue_cross_project_node_start_jobs
+          signature: enqueue_cross_project_node_start_jobs(source_tenant text , source_project text , source_record uuid , source_node text)
+          owner: planning
+          source: ""
+          language: sql
+          definition_sha256: dbceaba2cba73735ed38aa2f8e64d0a0da36e3e0591bd5c95135a2d2255ae956
+          reads:
+            - cross_project_plan_dependencies
+            - project_record_flows
+            - records
+          writes:
+            - operation: insert
+              table: cross_project_node_start_jobs
+              line: 0
+          transitive_write_tables:
+            - cross_project_node_start_jobs
+      after:
+          name: enqueue_cross_project_node_start_jobs
+          signature: enqueue_cross_project_node_start_jobs(source_tenant text , source_project text , source_record uuid , source_node text)
+          owner: planning
+          source: ""
+          language: sql
+          definition_sha256: 8c492a94502c119e0950f984e233c8cb9224b625335ebf0103cea6776c5d48d4
+          reads:
+            - cross_project_plan_dependencies
+            - project_record_flows
+            - records
+          writes:
+            - operation: insert
+              table: cross_project_node_start_jobs
+              line: 0
+          transitive_write_tables:
+            - cross_project_node_start_jobs
+    - before:
           name: project_customer_work_item_event
           signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
           owner: eventkit

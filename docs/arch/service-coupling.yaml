@@ -1574,6 +1574,24 @@ foreign_keys:
     to_columns: [tenant_id, id]
     on_delete: no action
     on_update: no action
+  - from_service: workitem
+    from_table: records
+    from_columns: [tenant_id, terminated_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: set null
+    delete_sets: [terminated_by_member_id]
+    on_update: no action
+  - from_service: workitem
+    from_table: records
+    from_columns: [tenant_id, frozen_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: set null
+    delete_sets: [frozen_by_member_id]
+    on_update: no action
 infra_foreign_keys:
   - from_service: notification
     from_table: member_review_issue_notifications

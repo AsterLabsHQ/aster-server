@@ -19646,6 +19646,175 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}:terminate:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    post:
+      operationId: terminateRecord
+      tags:
+      - Records
+      summary: Terminate a work item
+      description: Ends an item that will not be completed. It keeps its status and place in the workflow, leaves the
+        open work and the timers of automation rules, and does not count as completed. The confirmations of its active
+        nodes are withdrawn. It needs the rights to archive the item. 409 record_already_completed means that the status
+        is a done status, and 409 record_has_active_children that a child is still open. Until the item is resumed, changes
+        return 409 record_terminated; comments, followers, archiving and deleting stay possible. With the current revision,
+        an item that is already in the wanted state is returned unchanged.
+      success:
+        description: The terminated item.
+        headers:
+          X-Request-ID:
+            $ref: '#/components/headers/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordTerminationInput'
+      responses:
+        '200':
+          $ref: '#/components/responses/WorkItemResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}:resume:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    post:
+      operationId: resumeRecord
+      tags:
+      - Records
+      summary: Resume a terminated work item
+      description: Opens the item again at the same status and node attempts. It needs the rights to restore an archived
+        item. With the current revision, an item that is already in the wanted state is returned unchanged.
+      success:
+        description: The item, open again.
+        headers:
+          X-Request-ID:
+            $ref: '#/components/headers/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordLifecycleInput'
+      responses:
+        '200':
+          $ref: '#/components/responses/WorkItemResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}:freeze:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    post:
+      operationId: freezeRecord
+      tags:
+      - Records
+      summary: Freeze a work item
+      description: Pauses an item. Until it is unfrozen, changes return 409 record_frozen, and automation rules leave
+        it out. It needs the rights to update the item and edit the project. An item can be frozen and terminated at
+        the same time. With the current revision, an item that is already in the wanted state is returned unchanged.
+      success:
+        description: The frozen item.
+        headers:
+          X-Request-ID:
+            $ref: '#/components/headers/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordLifecycleInput'
+      responses:
+        '200':
+          $ref: '#/components/responses/WorkItemResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}:unfreeze:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    post:
+      operationId: unfreezeRecord
+      tags:
+      - Records
+      summary: Unfreeze a work item
+      description: Allows changes again. It needs the rights to update the item and edit the project. With the current
+        revision, an item that is already in the wanted state is returned unchanged.
+      success:
+        description: The item, open for changes.
+        headers:
+          X-Request-ID:
+            $ref: '#/components/headers/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordLifecycleInput'
+      responses:
+        '200':
+          $ref: '#/components/responses/WorkItemResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records/{recordId}:archive:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -22431,6 +22600,13 @@ components:
             roles currently assigned to the reader, or both. Roles and routing key must both match when both are configured.
             Field access is still checked independently.
           maxItems: 80
+        terminationReasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/TerminationReason'
+          description: Reasons to choose from when a work item of this type is terminated. A reason is required while
+            one of them is enabled. IDs are unique.
+          maxItems: 30
       additionalProperties: false
       if:
         required:
@@ -26885,7 +27061,9 @@ components:
           - start_date
           - due_date
           - estimate_minutes
+          - state
           description: A built-in property in place of fieldId. title is a text; number and estimate_minutes are numbers;
+            state is open, frozen or terminated and takes any_of and none_of, and an item that is both counts as terminated;
             type and status are single choices whose values are IDs; assignee is a list of members and does not accept
             eq and ne; the others are calendar dates. created_at and updated_at compare the day in the time zone of the
             space. A status ID that no current workflow has is accepted, because items can keep an earlier version.
@@ -27461,6 +27639,12 @@ components:
             at once. The version that the work item uses decides for a status that is no longer published. Absent when
             no color was chosen.
           readOnly: true
+        termination:
+          $ref: '#/components/schemas/RecordTermination'
+          description: Present while the work item is terminated. It cannot be changed until it is resumed.
+        freeze:
+          $ref: '#/components/schemas/RecordFreeze'
+          description: Present while the work item is frozen. It cannot be changed until it is unfrozen.
     RecordHierarchyParent:
       type: object
       required:
@@ -27790,6 +27974,54 @@ components:
           maximum: 525600
       description: Project calendar dates with inclusive bounds. Start and due dates may be provided independently.
       additionalProperties: false
+    TerminationReason:
+      type: object
+      required:
+      - id
+      - name
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        disabled:
+          type: boolean
+          description: Cannot be chosen any more. Work items that have the reason keep it.
+          default: false
+      additionalProperties: false
+    RecordTermination:
+      type: object
+      required:
+      - at
+      properties:
+        at:
+          type: string
+          format: date-time
+        memberId:
+          $ref: '#/components/schemas/Id'
+          description: Absent when the member no longer exists.
+        reasonId:
+          $ref: '#/components/schemas/Id'
+          description: A termination reason of the type at that time.
+        note:
+          type: string
+          maxLength: 1000
+    RecordFreeze:
+      type: object
+      required:
+      - at
+      properties:
+        at:
+          type: string
+          format: date-time
+        memberId:
+          $ref: '#/components/schemas/Id'
+          description: Absent when the member no longer exists.
+        note:
+          type: string
+          maxLength: 1000
     RecordFields:
       type: object
       required:
@@ -27892,6 +28124,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Id'
+        termination:
+          $ref: '#/components/schemas/RecordTermination'
+          description: Present while the work item is terminated. It cannot be changed until it is resumed.
+        freeze:
+          $ref: '#/components/schemas/RecordFreeze'
+          description: Present while the work item is frozen. It cannot be changed until it is unfrozen.
     ProjectNodeReviewIssues:
       type: object
       required:
@@ -38138,6 +38376,10 @@ components:
           - work_item.deleted
           - work_item.recovered
           - work_item.type_changed
+          - work_item.terminated
+          - work_item.resumed
+          - work_item.frozen
+          - work_item.unfrozen
         content:
           $ref: '#/components/schemas/NotificationContent'
         actionable:
@@ -46217,6 +46459,13 @@ components:
           $ref: '#/components/schemas/Id'
         workflowSelectionRules:
           $ref: '#/components/schemas/WorkflowSelectionRules'
+        terminationReasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/TerminationReason'
+          description: Reasons to choose from when a work item of this type is terminated. A reason is required while
+            one of them is enabled. IDs are unique.
+          maxItems: 30
       additionalProperties: false
     RecordSchemaField:
       type: object
@@ -47476,6 +47725,10 @@ components:
             - export
             - unarchive
             - changeType
+            - terminate
+            - resume
+            - freeze
+            - unfreeze
           description: What the caller may do with the item. An item with a node workflow never lists transition, because
             node commands move it.
           uniqueItems: true
@@ -49802,14 +50055,16 @@ components:
             each null or an object with startDate, dueDate and estimateMinutes. work_item.assignees_changed has previousAssigneeIds
             and assigneeIds. work_item.roles_changed has roleIds, and work_item.role_appearance_changed has activatedRoleIds
             and deactivatedRoleIds. work_item.business_line_changed has previousBusinessLineId and businessLineId, null
-            when unset. work_item.archived has archivedAt, work_item.restored previousArchivedAt, work_item.deleted deletedAt
-            and work_item.recovered previousDeletedAt. work_item.workflow_migrated has previousWorkflowId, workflowId,
-            previousStatus, status, previousProjectRevision and projectRevision. work_item.type_changed has previousTypeId,
-            typeId, previousWorkflowId, workflowId, previousStatus, status, fieldIds and droppedFieldIds. work_item.linked
-            and work_item.unlinked have relationId, sourceId and targetId. work_item.comment_created, comment_updated
-            and comment_deleted have recordId, commentId and commentRevision. work_item.plan_baseline_created and plan_baseline_deleted
-            have baselineId. The node events node_activated, node_confirmed, node_completed and node_returned have nodeId,
-            attempt and workflowId. node_confirmed adds completed and may add conclusionId, conclusionRevised and conclusionBlocked,
+            when unset. work_item.archived has archivedAt, work_item.restored previousArchivedAt, work_item.deleted deletedAt,
+            work_item.terminated terminatedAt and optionally reasonId, work_item.resumed previousTerminatedAt, work_item.frozen
+            frozenAt, work_item.unfrozen previousFrozenAt, each of these four with the note when there is one, and work_item.recovered
+            previousDeletedAt. work_item.workflow_migrated has previousWorkflowId, workflowId, previousStatus, status,
+            previousProjectRevision and projectRevision. work_item.type_changed has previousTypeId, typeId, previousWorkflowId,
+            workflowId, previousStatus, status, fieldIds and droppedFieldIds. work_item.linked and work_item.unlinked
+            have relationId, sourceId and targetId. work_item.comment_created, comment_updated and comment_deleted have
+            recordId, commentId and commentRevision. work_item.plan_baseline_created and plan_baseline_deleted have baselineId.
+            The node events node_activated, node_confirmed, node_completed and node_returned have nodeId, attempt and
+            workflowId. node_confirmed adds completed and may add conclusionId, conclusionRevised and conclusionBlocked,
             all three only for the voter and administrators. node_completed adds selectedSuccessorIds and may add confirmationOverridden,
             completionTrigger (deliverables), conclusionId, conclusionOutcome (passed, failed or neutral) and conclusionSource
             (single, rule, independent or override). node_returned adds targetNodeId and targetAttempt and may add delegated.
@@ -50671,3 +50926,28 @@ components:
           items:
             $ref: '#/components/schemas/ConfigurationIssue'
           description: Why the change is blocked.
+    RecordTerminationInput:
+      type: object
+      required:
+      - revision
+      properties:
+        revision:
+          $ref: '#/components/schemas/WorkItemRevision'
+        reasonId:
+          $ref: '#/components/schemas/Id'
+          description: Required when the type has enabled termination reasons, otherwise not allowed.
+        note:
+          type: string
+          maxLength: 1000
+      additionalProperties: false
+    RecordLifecycleInput:
+      type: object
+      required:
+      - revision
+      properties:
+        revision:
+          $ref: '#/components/schemas/WorkItemRevision'
+        note:
+          type: string
+          maxLength: 1000
+      additionalProperties: false
