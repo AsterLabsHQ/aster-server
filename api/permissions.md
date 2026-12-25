@@ -677,6 +677,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `ones create-platform-admin` | operator | Operator database write authority. Establishes a personal platform administrator. |
 | `ones create-tenant` | operator | Operator database write authority. Bootstraps the owner of an organization. |
 | `ones deliver-events` | worker | Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery. |
+| `ones disable-sso-required` | operator | Operator database write authority. Ends the enforced sign-in of one organization when its service fails. |
 | `ones file-lifecycle` | operator | Database read access to upload lifetimes. Prints lifecycle rules for an operator to apply separately. |
 | `ones import-holidays` | operator | Operator database write authority and access to the supplied holiday calendar file. |
 | `ones inspect-event-pipeline` | operator | Database read access and Kafka metadata access. Contains internal delivery and projection diagnostics. |
