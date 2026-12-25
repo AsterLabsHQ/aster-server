@@ -2,10 +2,12 @@ package schema
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 type grantVersion struct {
@@ -21,6 +23,16 @@ func grantKey(role string) string {
 	return role
 }
 
+// Later releases of a role; the others are still at v1. An installed manifest
+// must match the binary of the same version, so each change needs a new one.
+var grantReleases = map[string]int64{
+	"aster_identity_runtime": 2,
+	"aster_planning_runtime": 2,
+	"aster_project_runtime":  2,
+	"aster_runtime":          2,
+	"aster_workitem_runtime": 2,
+}
+
 // Register the first release at v1/min=0. Bump a role independently of the
 // migration head, raising its floor only for incompatible revocations.
 func currentGrantVersions() map[string]grantVersion {
@@ -28,9 +40,11 @@ func currentGrantVersions() map[string]grantVersion {
 	if err != nil {
 		return nil
 	}
-	versions := map[string]grantVersion{"aster_runtime": {1, 0, baselineChecksum}}
+	// The shared list has no manifest rows; the view that holds it identifies v2 and later.
+	digests["aster_runtime"] = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.ReplaceAll(desiredSQL, "\r\n", "\n"))))
+	versions := make(map[string]grantVersion, len(digests))
 	for role, digest := range digests {
-		versions[role] = grantVersion{1, 0, digest}
+		versions[role] = grantVersion{max(1, grantReleases[role]), 0, digest}
 	}
 	return versions
 }
