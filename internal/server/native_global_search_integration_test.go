@@ -17,7 +17,9 @@ import (
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
+	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/attachmentfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/openplatformfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/projectfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/searchfixture"
@@ -699,4 +701,81 @@ func TestGlobalSearchFindsWorkItemCodesOnPostgres(t *testing.T) {
 	if len(recent) != 1 || recent[0].DisplayCode != "STORY-12" {
 		t.Fatalf("recent items = %+v", recent)
 	}
+}
+
+func TestGlobalSearchFindsAttachedFileNamesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openViewIntegrationDB(t, ctx)
+	store := attachmentfixture.Open(t, nil)
+	repo := projectfixture.New(db, workitemdata.WithFileStore(store))
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	reader := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	definition := projectfixture.SampleDefinition()
+	definition.Fields = append(definition.Fields,
+		configmodel.ProjectField{ID: "files", Key: "files", Name: "附件", Kind: "attachment"},
+		configmodel.ProjectField{ID: "contracts", Key: "contracts", Name: "合同", Kind: "attachment"})
+	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings,
+		configmodel.ProjectFieldBinding{FieldID: "files"}, configmodel.ProjectFieldBinding{FieldID: "contracts", ReadRoleIDs: []string{"qa"}})
+	project := newSearchAcceptanceProject(t, repo, admin, "附件名搜索", definition)
+	_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, reader.MemberID, "viewer")
+	must(t, err)
+	upload := func(name string) string {
+		t.Helper()
+		return uploadAPITestAttachment(t, db, store, repo, admin, project.ID, name, []byte(name)).ID
+	}
+	draft, final := upload("首页_设计稿 V1.PNG"), upload("首页_定稿.pdf")
+	record := searchFixtureRecord(t, repo, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "首页改版",
+		Values: map[string]json.RawMessage{
+			"files": attachmentFieldValue(t, draft, final), "contracts": attachmentFieldValue(t, upload("保密协议.docx")),
+		}})
+	query := func(actor testworld.Actor, text string, scopes ...string) searchfixture.SearchGroup {
+		t.Helper()
+		return querySearchWorkItems(t, repo, actor, searchfixture.GlobalSearchInput{Query: text, MatchScopes: scopes})
+	}
+	hits := query(reader, "设计稿 v1.png")
+	assertSearchItemIDs(t, hits, 1, record.ID)
+	if item := hits.Items[0]; !slices.Equal(item.MatchedScopes, []string{"description"}) || item.Snippet.Text != "首页_设计稿 V1.PNG\n首页_定稿.pdf" ||
+		len(item.Snippet.Highlights) != 1 || item.Snippet.Highlights[0].Start != 3 || item.Snippet.Highlights[0].End != 13 {
+		t.Fatalf("wrong excerpt for a file name: %+v", item)
+	}
+	assertSearchItemIDs(t, query(reader, "首页_定稿", "comment"), 0)
+	assertSearchItemIDs(t, query(admin, "保密协议"), 1, record.ID)
+	assertSearchItemIDs(t, query(reader, "保密协议"), 0)
+
+	record, err = updateAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, record.ID, workitemtx.UpdateRecordTxInput{
+		Revision: record.Revision, Values: map[string]json.RawMessage{"files": attachmentFieldValue(t, final)},
+	})
+	must(t, err)
+	assertSearchItemIDs(t, query(reader, "首页_设计稿"), 0)
+
+	notes := workitemfixture.CreateRecordCommentInput{Body: "**请查看终版**", FileIDs: []string{upload("会议_纪要_终版.md")}}
+	comment, err := repo.WorkItems.CreateRecordComment(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, notes, "")
+	must(t, err)
+	hits = query(reader, "会议_纪要")
+	assertSearchItemIDs(t, hits, 1, record.ID)
+	if item := hits.Items[0]; !slices.Equal(item.MatchedScopes, []string{"comment"}) || item.Snippet.Text != "请查看终版\n会议_纪要_终版.md" {
+		t.Fatalf("wrong excerpt for a comment file: %+v", item)
+	}
+	assertSearchItemIDs(t, query(reader, "请查看终版"), 1, record.ID)
+
+	revision := lifecycleFixtureRevision(t, repo, admin, project.ID, record.ID)
+	must(t, repo.WorkItems.DeleteRecord(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, revision))
+	assertSearchItemIDs(t, query(reader, "首页_定稿"), 0)
+	_, err = repo.WorkItems.RestoreRecordFromRecycleBin(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID,
+		recycleFixtureRevision(t, repo, admin, project.ID, record.ID))
+	must(t, err)
+	assertSearchItemIDs(t, query(reader, "首页_定稿"), 1, record.ID)
+	assertSearchItemIDs(t, query(reader, "会议_纪要"), 1, record.ID)
+	assertSearchItemIDs(t, query(reader, "保密协议"), 0)
+
+	_, err = repo.WorkItems.UpdateRecordComment(ctx, workItemActorForAPITest(t, admin), project.ID, record.ID, comment.ID,
+		workitemfixture.UpdateRecordCommentInput{Revision: comment.Revision, Body: notes.Body, FileIDs: []string{}})
+	must(t, err)
+	assertSearchItemIDs(t, query(reader, "会议_纪要"), 0)
+	assertSearchItemIDs(t, query(reader, "请查看终版"), 1, record.ID)
+	_, err = db.ExecContext(ctx, `DELETE FROM search_documents WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID)
+	must(t, err)
+	_, err = searchfixture.NewWriteService(db).ReindexSearch(ctx, project.ID)
+	must(t, err)
+	assertSearchItemIDs(t, query(reader, "首页_定稿"), 1, record.ID)
 }

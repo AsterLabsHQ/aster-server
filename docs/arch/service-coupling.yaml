@@ -2209,6 +2209,8 @@ sql_reads:
   internal/data/query/search:
     service: insights
     tables_by_service:
+      asset:
+        - file_uploads
       identity:
         - tenant_department_ancestors
         - tenant_department_members
@@ -2233,6 +2235,7 @@ sql_reads:
         - spaces
       workitem:
         - project_record_number_series
+        - record_comment_files
         - record_comments
         - record_field_clocks
         - records
@@ -2321,6 +2324,8 @@ sql_reads:
   internal/data/search:
     service: insights
     tables_by_service:
+      asset:
+        - file_uploads
       identity:
         - tenant_department_ancestors
         - tenant_department_members
@@ -2341,6 +2346,7 @@ sql_reads:
         - space_members
         - spaces
       workitem:
+        - record_comment_files
         - record_comments
         - records
   internal/data/views:

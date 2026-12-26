@@ -14,10 +14,11 @@ type RecordTextInput struct {
 	FieldIDs     []string
 }
 
-// RecordCommentInput carries a work-item comment body to index or clear in the
-// caller's transaction. An empty Body removes the indexed comment fragment.
+// RecordCommentInput carries a work-item comment body and its files to index or clear in the
+// caller's transaction. An empty comment removes the indexed comment fragment.
 type RecordCommentInput struct {
 	RecordID  string
 	CommentID string
 	Body      string
+	FileNames []string
 }
