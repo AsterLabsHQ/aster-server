@@ -62,9 +62,9 @@
 | [internal/data/definition/cross_space_access.go:85](../../internal/data/definition/cross_space_access.go#L85) | `lockCrossSpaceSpacePair` | `FOR UPDATE` |
 | [internal/data/definition/cross_space_access.go:91](../../internal/data/definition/cross_space_access.go#L91) | `shareActiveCrossSpaceSpacePair` | `FOR SHARE NOWAIT` |
 | [internal/data/definition/invitation_roles.go:130](../../internal/data/definition/invitation_roles.go#L130) | `runClaimedInvitationRoles` | `FOR UPDATE` |
-| [internal/data/definition/project_access.go:131](../../internal/data/definition/project_access.go#L131) | `lockProjectAccess` | `FOR UPDATE` |
-| [internal/data/definition/project_access.go:138](../../internal/data/definition/project_access.go#L138) | `lockProjectAccess` | `FOR SHARE` |
-| [internal/data/definition/project_access_requests.go:141](../../internal/data/definition/project_access_requests.go#L141) | `lockProjectAccessRequest` | `FOR UPDATE` |
+| [internal/data/definition/project_access.go:221](../../internal/data/definition/project_access.go#L221) | `lockProjectAccess` | `FOR UPDATE` |
+| [internal/data/definition/project_access.go:228](../../internal/data/definition/project_access.go#L228) | `lockProjectAccess` | `FOR SHARE` |
+| [internal/data/definition/project_access_requests.go:140](../../internal/data/definition/project_access_requests.go#L140) | `lockProjectAccessRequest` | `FOR UPDATE` |
 | [internal/data/definition/project_creation_idempotency.go:82](../../internal/data/definition/project_creation_idempotency.go#L82) | `lockCreationKey` | `pg_advisory_xact_lock($1)` |
 | [internal/data/definition/project_creation_preview.go:143](../../internal/data/definition/project_creation_preview.go#L143) | `authorizeProjectTemplateUse` | `FOR SHARE` |
 | [internal/data/definition/project_creation_preview.go:436](../../internal/data/definition/project_creation_preview.go#L436) | `previewGroups` | `FOR SHARE` |

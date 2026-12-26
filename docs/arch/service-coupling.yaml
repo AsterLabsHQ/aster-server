@@ -2454,7 +2454,6 @@ binary_dependencies:
       - internal/data/planning
     project:
       - internal/data/definition
-      - internal/data/query/definition
     workitem:
       - internal/data/importexport
       - internal/data/workitem
@@ -2475,7 +2474,6 @@ binary_dependencies:
       - internal/data/planning
     project:
       - internal/data/definition
-      - internal/data/query/definition
     workitem:
       - internal/data/importexport
       - internal/data/workitem
@@ -2499,7 +2497,6 @@ binary_dependencies:
       - internal/data/webhook
     project:
       - internal/data/definition
-      - internal/data/query/definition
     workitem:
       - internal/data/crossspace
       - internal/data/crossspace/snapshot
@@ -2558,7 +2555,6 @@ binary_dependencies:
       - internal/data/planning
     project:
       - internal/data/definition
-      - internal/data/query/definition
 transaction_collaborators:
   assemblies:
     - function: NewAgentService

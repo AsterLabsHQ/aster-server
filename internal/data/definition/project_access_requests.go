@@ -9,7 +9,6 @@ import (
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
-	accessquery "github.com/AsterLabsHQ/aster-server/internal/data/query/definition"
 )
 
 func (s *Service) SubmitProjectAccessRequest(ctx context.Context, actor definitionbiz.Actor, projectID, key string,
@@ -28,7 +27,7 @@ func (s *Service) SubmitProjectAccessRequest(ctx context.Context, actor definiti
 		if err != nil {
 			return empty, err
 		}
-		existing, err := accessquery.ScanProjectAccessRequest(tx.QueryRowContext(ctx, `SELECT `+accessquery.ProjectAccessRequestColumns+`
+		existing, err := scanProjectAccessRequest(tx.QueryRowContext(ctx, `SELECT `+projectAccessRequestColumns+`
 			FROM project_access_requests WHERE (tenant_id,project_id,applicant_member_id,idempotency_key)=($1,$2,$3,$4)`,
 			actor.TenantID(), projectID, actor.MemberID(), key))
 		if err == nil {
@@ -61,9 +60,9 @@ func (s *Service) SubmitProjectAccessRequest(ctx context.Context, actor definiti
 		if err != nil {
 			return empty, err
 		}
-		request, err := accessquery.ScanProjectAccessRequest(tx.QueryRowContext(ctx, `INSERT INTO project_access_requests
+		request, err := scanProjectAccessRequest(tx.QueryRowContext(ctx, `INSERT INTO project_access_requests
 			(tenant_id,project_id,id,applicant_member_id,applicant_name,requested_role,reason,idempotency_key)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+accessquery.ProjectAccessRequestColumns,
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+projectAccessRequestColumns,
 			actor.TenantID(), projectID, id, actor.MemberID(), name, input.RequestedRole, input.Reason, key))
 		if err != nil {
 			return empty, err
@@ -136,7 +135,7 @@ func (s *Service) WithdrawProjectAccessRequest(ctx context.Context, actor defini
 }
 
 func lockProjectAccessRequest(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, requestID string, review bool) (definitionbiz.ProjectAccessRequest, error) {
-	request, err := accessquery.ScanProjectAccessRequest(tx.QueryRowContext(ctx, `SELECT `+accessquery.ProjectAccessRequestColumns+`
+	request, err := scanProjectAccessRequest(tx.QueryRowContext(ctx, `SELECT `+projectAccessRequestColumns+`
 		FROM project_access_requests WHERE (tenant_id,project_id,id)=($1,$2,$3)
 			AND (applicant_member_id=$4 OR $5) FOR UPDATE`, actor.TenantID(), projectID, requestID, actor.MemberID(), review))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -148,11 +147,11 @@ func lockProjectAccessRequest(ctx context.Context, tx *sql.Tx, actor definitionb
 func (s *Service) finishProjectAccessRequest(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID string,
 	next definitionbiz.ProjectAccessRequest, eventType string, recipients []string,
 ) (definitionbiz.ProjectAccessRequest, error) {
-	request, err := accessquery.ScanProjectAccessRequest(tx.QueryRowContext(ctx, `UPDATE project_access_requests
+	request, err := scanProjectAccessRequest(tx.QueryRowContext(ctx, `UPDATE project_access_requests
 		SET status=$5, revision=revision+1, granted_role=NULLIF($6,''), decided_by_member_id=NULLIF($7,''),
 			decided_by_name=NULLIF($8,''), decided_at=clock_timestamp()
 		WHERE (tenant_id,project_id,id,revision)=($1,$2,$3,$4) AND status='pending'
-		RETURNING `+accessquery.ProjectAccessRequestColumns, actor.TenantID(), projectID, next.ID, next.Revision-1,
+		RETURNING `+projectAccessRequestColumns, actor.TenantID(), projectID, next.ID, next.Revision-1,
 		next.Status, next.GrantedRole, next.DecidedByMemberID, next.DecidedByName))
 	if errors.Is(err, sql.ErrNoRows) {
 		return definitionbiz.ProjectAccessRequest{}, definitionbiz.StaleProjectAccessRequest()
@@ -186,10 +185,10 @@ func (s *Service) recordProjectAccessRequest(ctx context.Context, tx *sql.Tx, ac
 
 // Direct membership edits and invitation grants supersede pending applications.
 func (s *Service) closeMemberProjectAccessRequest(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, memberID string) error {
-	request, err := accessquery.ScanProjectAccessRequest(tx.QueryRowContext(ctx, `UPDATE project_access_requests
+	request, err := scanProjectAccessRequest(tx.QueryRowContext(ctx, `UPDATE project_access_requests
 		SET status='closed', revision=revision+1, decided_at=clock_timestamp()
 		WHERE (tenant_id,project_id,applicant_member_id)=($1,$2,$3) AND status='pending'
-		RETURNING `+accessquery.ProjectAccessRequestColumns, actor.TenantID(), projectID, memberID))
+		RETURNING `+projectAccessRequestColumns, actor.TenantID(), projectID, memberID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
