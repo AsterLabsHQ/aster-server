@@ -47,7 +47,7 @@ func (svc service) workItemHandler() *workitemapi.Handler {
 	if svc.crossSpace != nil {
 		crossSpaceAttach = workItemCrossSpaceAttachAdapter{service: svc.crossSpace}
 	}
-	return workitemapi.NewHandler(svc.workItem, workitemapi.Hooks{
+	return workitemapi.NewHandler(svc.workItem, svc.workItemBatches, svc.workItemSelection, svc.workItemProjects, workitemapi.Hooks{
 		JSONBodyLimit:                       maxJSONBody,
 		ConfigJSONBodyLimit:                 maxConfigJSONBody,
 		RecordValueJSONBodyLimit:            maxRecordValueJSONBody,

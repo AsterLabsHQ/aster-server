@@ -63,15 +63,6 @@ type (
 	ArchivedRecordPage                     = workitemmodel.ArchivedRecordPage
 	RecordHistoryEntry                     = workitemmodel.RecordHistoryEntry
 	RecordHistoryPage                      = workitemmodel.RecordHistoryPage
-	RecordHistoryQueryInput                = workitemmodel.RecordHistoryQueryInput
-	RecordHistoryQueryEntry                = workitemmodel.RecordHistoryQueryEntry
-	RecordHistoryQueryPage                 = workitemmodel.RecordHistoryQueryPage
-	ProjectSprintQuery                     = workitemmodel.ProjectSprintQuery
-	SprintSummary                          = workitemmodel.SprintSummary
-	ProjectSprintPage                      = workitemmodel.ProjectSprintPage
-	SprintScopeTotals                      = workitemmodel.SprintScopeTotals
-	SprintReportItem                       = workitemmodel.SprintReportItem
-	SprintReport                           = workitemmodel.SprintReport
 )
 
 var (

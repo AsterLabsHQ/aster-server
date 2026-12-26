@@ -279,7 +279,7 @@
 | [internal/data/workitem/attachments.go:31](../../internal/data/workitem/attachments.go#L31) | `fileGrantID` | `FOR SHARE` |
 | [internal/data/workitem/automation_worker_access.go:64](../../internal/data/workitem/automation_worker_access.go#L64) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
 | [internal/data/workitem/cross_space_link_write_access.go:98](../../internal/data/workitem/cross_space_link_write_access.go#L98) | `lockCrossSpaceLinkWriteProjects` | `FOR UPDATE OF p` |
-| [internal/data/workitem/history.go:1565](../../internal/data/workitem/history.go#L1565) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
+| [internal/data/workitem/history.go:1058](../../internal/data/workitem/history.go#L1058) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
 | [internal/data/workitem/idempotency.go:42](../../internal/data/workitem/idempotency.go#L42) | `lockIdempotencyReceiptScope` | `pg_advisory_xact_lock(hashtextextended(` |
 | [internal/data/workitem/node_intent_locks.go:48](../../internal/data/workitem/node_intent_locks.go#L48) | `lockNodeIntentRoots` | `FOR NO KEY UPDATE OF r NOWAIT` |
 | [internal/data/workitem/node_intents.go:410](../../internal/data/workitem/node_intents.go#L410) | `WithdrawRecordNodeIntent` | `FOR UPDATE` |
@@ -304,7 +304,7 @@
 | [internal/data/workitem/record_copy.go:382](../../internal/data/workitem/record_copy.go#L382) | `loadCopyableSubtasks` | `FOR SHARE OF r` |
 | [internal/data/workitem/record_cross_space.go:293](../../internal/data/workitem/record_cross_space.go#L293) | `sqlLockCreationProjectShare` | `FOR SHARE OF p` |
 | [internal/data/workitem/record_cross_space.go:294](../../internal/data/workitem/record_cross_space.go#L294) | `sqlLockCreationProjectUpdate` | `FOR UPDATE OF p` |
-| [internal/data/workitem/sprint_scope.go:394](../../internal/data/workitem/sprint_scope.go#L394) | `lockActiveSprintRowTx` | `FOR NO KEY UPDATE OF sprint` |
+| [internal/data/workitem/sprint_scope.go:321](../../internal/data/workitem/sprint_scope.go#L321) | `lockActiveSprintRowTx` | `FOR NO KEY UPDATE OF sprint` |
 | [test/testworld/identityfixture/tenant_admin.go:15](../../test/testworld/identityfixture/tenant_admin.go#L15) | `BootstrapTenantAdmin` | `FOR NO KEY UPDATE` |
 
 ## 命名的游标编解码入口
@@ -343,15 +343,15 @@
 | [internal/data/query/workitem/changes.go:43](../../internal/data/query/workitem/changes.go#L43) | `decodeRecordChangeCursor` |
 | [internal/data/query/workitem/cross_project.go:1022](../../internal/data/query/workitem/cross_project.go#L1022) | `encodeCrossProjectRecordCursor` |
 | [internal/data/query/workitem/cross_project.go:1030](../../internal/data/query/workitem/cross_project.go#L1030) | `decodeCrossProjectRecordCursor` |
+| [internal/data/query/workitem/history.go:99](../../internal/data/query/workitem/history.go#L99) | `decodeRecordHistoryQueryPosition` |
 | [internal/data/query/workitem/query_sql.go:294](../../internal/data/query/workitem/query_sql.go#L294) | `encodeRecordQueryCursor` |
 | [internal/data/query/workitem/query_sql.go:313](../../internal/data/query/workitem/query_sql.go#L313) | `decodeRecordQueryCursor` |
+| [internal/data/query/workitem/sprints.go:81](../../internal/data/query/workitem/sprints.go#L81) | `encodeSprintListCursor` |
 | [internal/data/review/issues.go:327](../../internal/data/review/issues.go#L327) | `decodeReviewIssueCursor` |
-| [internal/data/workitem/history.go:914](../../internal/data/workitem/history.go#L914) | `decodeRecordHistoryQueryPosition` |
 | [internal/data/workitem/link_filter.go:142](../../internal/data/workitem/link_filter.go#L142) | `encodeRecordCandidateCursor` |
 | [internal/data/workitem/link_filter.go:151](../../internal/data/workitem/link_filter.go#L151) | `decodeRecordCandidateCursor` |
 | [internal/data/workitem/link_query.go:233](../../internal/data/workitem/link_query.go#L233) | `encodeRecordLinkCursor` |
 | [internal/data/workitem/link_query.go:239](../../internal/data/workitem/link_query.go#L239) | `decodeRecordLinkCursor` |
 | [internal/data/workitem/related_view_read.go:280](../../internal/data/workitem/related_view_read.go#L280) | `decodeDetailRelatedPosition` |
 | [internal/data/workitem/related_view_read.go:620](../../internal/data/workitem/related_view_read.go#L620) | `decodeRelatedViewOperationCursor` |
-| [internal/data/workitem/service.go:389](../../internal/data/workitem/service.go#L389) | `decodeRecordHistoryPosition` |
-| [internal/data/workitem/sprints.go:88](../../internal/data/workitem/sprints.go#L88) | `encodeSprintListCursor` |
+| [internal/data/workitem/service.go:383](../../internal/data/workitem/service.go#L383) | `decodeRecordHistoryPosition` |

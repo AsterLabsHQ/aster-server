@@ -55,6 +55,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	agentService := agents.NewAgentService(txManager)
 	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, agentService)
 	service2 := workitem2.NewService(txManager)
+	projectReader := workitem3.NewProjectReader(txManager)
 	delegatedReader := workitem3.NewDelegatedReader(txManager)
 	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
@@ -69,12 +70,16 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		MemberTokenIsHuman: v2,
 		WorkItem:           workitemService,
 		WorkItemQuery:      service2,
+		WorkItemProjects:   projectReader,
 		DelegatedQuery:     delegatedReader,
 		ImportExport:       importexportService,
 		Exports:            exports,
 		Review:             usecase,
 		CrossSpace:         service3,
 		AgentTools:         agentService,
+		WorkItemBatches:    workitemService,
+		WorkItemSelection:  workitemService,
+		AgentWorkItems:     workitemService,
 	}
 	logger := runtime.Logger
 	discoveryDiscovery, cleanup2, err := discovery.New(config)
