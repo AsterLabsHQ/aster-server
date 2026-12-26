@@ -53,17 +53,27 @@ func TestCanonicalOrganizationAndSetupLinks(t *testing.T) {
 }
 
 func TestReservedTenantSlugs(t *testing.T) {
-	for _, slug := range []string{
-		"account", "api", "www", "admin",
-		"static", "assets", "cdn", "mail", "smtp", "app",
-		"login", "sso", "auth", "status", "help", "docs",
-		"support", "platform", "system", "root",
-	} {
+	for _, slug := range []string{"account", "api", "www", "admin"} {
 		if ValidTenantSlug(slug) {
 			t.Fatalf("reserved slug %q was accepted", slug)
 		}
 	}
-	if !ValidTenantSlug("acme-studio") {
-		t.Fatal("valid slug was rejected")
+	addresses, err := NewTenantAddresses(SubdomainAddressMode, "ones.example.test", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slug := range []string{
+		"acme-studio",
+		"static", "assets", "cdn", "mail", "smtp", "app",
+		"login", "sso", "auth", "status", "help", "docs",
+		"support", "platform", "system", "root",
+	} {
+		host := slug + ".ones.example.test"
+		if got, account, ok := addresses.Match(host); !ok || account || got != slug {
+			t.Fatalf("existing tenant host %q did not resolve", host)
+		}
+		if origin, err := addresses.OrganizationOrigin(slug); err != nil || origin != "https://"+host {
+			t.Fatalf("existing tenant %q origin=%q err=%v", slug, origin, err)
+		}
 	}
 }

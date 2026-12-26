@@ -1324,12 +1324,31 @@ func TestAgentRunToolsOnPostgres(t *testing.T) {
 	}
 
 	hidden := world.ticket("Shot secret", "", "2", true)
-	world.ticket("Shot open", "", "3", false)
-	var found struct{ Items []struct{ ID, Title string } }
+	// An agent-only row between two shared rows must not consume a page slot.
+	admin := workItemActorForAPITest(t, world.admin)
+	authzWorldResult(world.workItems.UpdateRecord(ctx, admin, project, hidden.ID, workitemtx.UpdateRecordTxInput{
+		Revision: hidden.Revision, RoleAssignments: map[string][]string{"review-lead": {run.member.ID}},
+	})).require(t)
+	open := world.ticket("Shot open", "", "3", false)
+	type searchResult struct {
+		Items      []struct{ ID, Title string }
+		NextCursor string
+	}
+	var found searchResult
 	if text := tools.call("record_search", map[string]any{"search": "Shot"}, &found); text != "" || len(found.Items) != 2 ||
 		slices.ContainsFunc(found.Items, func(item struct{ ID, Title string }) bool { return item.ID == hidden.ID }) {
 		t.Fatalf("search: %q %+v", text, found)
 	}
+	var first, second searchResult
+	if text := tools.call("record_search", map[string]any{"search": "Shot", "limit": 1}, &first); text != "" ||
+		len(first.Items) != 1 || first.Items[0].ID != open.ID || first.NextCursor == "" {
+		t.Fatalf("first page: %q %+v", text, first)
+	}
+	if text := tools.call("record_search", map[string]any{"search": "Shot", "limit": 1, "cursor": first.NextCursor}, &second); text != "" ||
+		len(second.Items) != 1 || second.Items[0].ID != run.item.ID || second.NextCursor != "" {
+		t.Fatalf("second page: %q %+v", text, second)
+	}
+	tools.refused("record_search", map[string]any{"search": "Other", "cursor": first.NextCursor}, "invalid_cursor")
 	tools.refused("record_read", map[string]any{"recordId": hidden.ID}, "record_not_found")
 
 	read := func() toolRecord {
@@ -1401,13 +1420,17 @@ func TestAgentRunToolsFollowAccessOnPostgres(t *testing.T) {
 	world := newAuthzWorkItemWorld(t)
 	ctx, project := world.ctx, world.project.ID
 	run := startToolRun(t, world)
-	credential := workitembiz.AgentRun{TenantID: world.admin.TenantID, Token: run.token, RequestID: "direct"}
 	actor := workItemActorForAPITest(t, world.admin)
 	title := "Changed by an agent"
 	scope := authzWorldResult(run.agents.ResolveRunToken(ctx, world.admin.TenantID, run.token)).require(t)
+	credential := workitembiz.AgentRun{Subject: scope.Subject, Token: run.token, RequestID: "direct"}
 	if !scope.Allows(agentbiz.ToolPatchRecord) || scope.Allows(agentbiz.ToolTransition) || scope.RecordID != run.item.ID {
 		t.Fatalf("scope of the run: %+v", scope)
 	}
+	mismatched := credential
+	mismatched.Subject = actor.Subject
+	_, err := world.workItems.CommentAsAgent(ctx, mismatched, "Wrong subject", "wrong-subject")
+	requireDomainError(t, err, http.StatusForbidden, "agent_tool_forbidden")
 	scope.Mode = "consult"
 	if scope.Allows(agentbiz.ToolPatchRecord) || !scope.Allows(agentbiz.ToolAddComment) {
 		t.Fatal("an answer to a mention must not change the item")

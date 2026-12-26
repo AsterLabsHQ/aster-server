@@ -45,6 +45,16 @@ func TestInvitationRoleGrantsAndWorkerOnPostgres(t *testing.T) {
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(owner), projDemoted.ID, otherAdmin.MemberID, "admin")
 	must(t, err)
 
+	for _, grant := range []identitybiz.InvitationRoleGrant{
+		{SpaceID: space1.ID, Role: "editor"},
+		{ProjectID: projActive.ID, Role: "member"},
+	} {
+		_, err = repo.Identity.CreateTenantInvitations(ctx, testSubject(owner), "req-invalid-role", accountOrigin, identitybiz.CreateTenantInvitationsInput{
+			Targets: []string{"blocked@roles.example"}, RoleGrants: []identitybiz.InvitationRoleGrant{grant},
+		})
+		requireStatus(t, err, http.StatusBadRequest)
+	}
+
 	// Role the inviter may not give is refused through the wired definition collaborator.
 	_, err = repo.Identity.CreateTenantInvitations(ctx, testSubject(otherAdmin), "req-forbid-proj", accountOrigin, identitybiz.CreateTenantInvitationsInput{
 		Targets:    []string{"blocked@roles.example"},
