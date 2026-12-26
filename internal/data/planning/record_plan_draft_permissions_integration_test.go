@@ -105,6 +105,17 @@ func TestRecordPlanDraftPublishPermissionGuardsLivePathsOnPostgres(t *testing.T)
 	_, err = repo.Planning.ApplyRecordPlanSchedule(ctx, planningActor(editor), project.ID, staged.ID, planningbiz.ApplyRecordPlanScheduleInput{
 		RecordPlanScheduleInput: stagedDuration, PreviewHash: strings.Repeat("0", 64)})
 	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+	before := makeTask(staged.ID, "实施准备")
+	link := planningbiz.UpdateRecordPlanActivityDependenciesInput{Revision: planActivityRevisionFixture(t, repo, editor, project.ID, staged.ID, nodeRow), TargetID: nodeRow,
+		Set: []planningbiz.PlanActivityDependency{{PredecessorID: "record:" + before.ID, Kind: "finish_to_finish"}}}
+	_, err = repo.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(editor), project.ID, staged.ID, link)
+	requireDomainError(t, err, http.StatusForbidden, "record_plan_draft_publish_forbidden")
+	link.Revision = planActivityRevisionFixture(t, repo, publisher, project.ID, staged.ID, nodeRow)
+	linked, err := repo.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(publisher), project.ID, staged.ID, link)
+	must(t, err)
+	link.Revision, link.Remove, link.Set = linked.ActivityRevision, []string{"record:" + before.ID}, nil
+	_, err = repo.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(publisher), project.ID, staged.ID, link)
+	must(t, err)
 	title := "普通详情改名"
 	child, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, child.ID, workitemtx.UpdateRecordTxInput{Revision: child.Revision, Title: &title})
 	must(t, err)
