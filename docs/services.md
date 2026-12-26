@@ -145,6 +145,18 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 设置 `ONES_SMTP_ADDR` 时，`deliver-events` 还需要与身份服务相同的 `ONES_IDENTITY_KEY`，用于解密待发身份邮件。缺少密钥时[配置校验](../internal/conf/config.go)失败，整个投递进程无法启动。两条邮件队列的启停和结算见[后台任务](arch/background-jobs.md#后台任务运行契约)。
 
+### Kafka 连接
+
+`ones relay-events`、`ones project-events` 和 `ones inspect-event-pipeline` 使用[同一套连接配置](../internal/data/kafkaevents/config.go)。
+
+| 环境变量 | 说明 |
+|---|---|
+| `ONES_KAFKA_TLS` | `1` 表示用 TLS 1.2 以上连接 |
+| `ONES_KAFKA_CA` | 验证 Broker 的 CA 文件。不设时用系统信任的 CA |
+| `ONES_KAFKA_CERT`、`ONES_KAFKA_KEY` | 客户端证书和私钥文件，须同时设置 |
+
+三个文件都是 PEM 格式。启动时先检查一遍，之后每次建立连接都重新读取，更换证书不用重启进程。已建立的连接继续使用旧证书，直到断开。客户端证书和 Broker 证书可以由不同的 CA 签发，例如 Strimzi 的 clients CA 和 cluster CA。
+
 ### 后端发现模式
 
 `ONES_DISCOVERY_MODE` 默认是 `static`。上面的本机脚本使用各服务的静态 HTTP 源站，身份校验仍走 `GET /open/v1/me`。此模式不开 gRPC 端口。旧版 `ones serve`、迁移和 worker 忽略拆分服务的发现配置。
