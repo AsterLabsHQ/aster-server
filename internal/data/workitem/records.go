@@ -660,8 +660,9 @@ type recordUpdate struct {
 	removedDeliverableLinks         []workitembiz.Link
 	deferRecordAudienceCheck        bool
 	sharedProjectLock               bool
-	skipProjection                  bool
 	previewOverlay                  *automationtx.PreviewSourceOverlay
+	importMembers                   map[string]bool
+	importType                      *configmodel.ProjectWorkItemType
 }
 
 var errFieldsRequireExclusiveProject = errors.New("field update needs the exclusive project lock")
@@ -820,7 +821,8 @@ func crossSpaceStatusWriteMatches(write *workitemtx.CrossSpaceStatusWriteInput, 
 		!dryRun && !input.batch && !input.scheduleProvided && !input.deferRecordAudienceCheck &&
 		input.Title == nil && input.Values == nil && input.TransitionValues == nil && input.BusinessLineID == nil &&
 		input.Schedule == nil && input.AssigneeIDs == nil && input.RoleAssignments == nil && input.RoleAppearanceOverrides == nil &&
-		input.roleAssignmentPatchID == "" && input.ImportID == "" && !input.skipProjection && len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
+		input.roleAssignmentPatchID == "" && input.ImportID == "" && input.importMembers == nil && input.importType == nil &&
+		len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
 }
 
 func crossSpaceStatusAuditFor(write *workitemtx.CrossSpaceStatusWriteInput, toStatusCategory string, archivedAt *time.Time, archiveOnEnter bool, cause automationmodel.Cause) *workitemtx.CrossSpaceStatusAudit {
@@ -968,7 +970,13 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		result.Status = *input.Status
 	}
 	if input.AssigneeIDs != nil {
-		if err := validateAssignees(ctx, tx, actor.TenantID(), projectID, input.AssigneeIDs); err != nil {
+		if input.importMembers != nil {
+			for _, id := range input.AssigneeIDs {
+				if !input.importMembers[id] {
+					return workitembiz.Record{}, invalid("invalid_assignee", "执行人员必须是当前项目的成员")
+				}
+			}
+		} else if err := validateAssignees(ctx, tx, actor.TenantID(), projectID, input.AssigneeIDs); err != nil {
 			return workitembiz.Record{}, err
 		}
 		result.AssigneeIDs = input.AssigneeIDs
@@ -1080,7 +1088,9 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	assigneesChanged := !slices.Equal(before.AssigneeIDs, result.AssigneeIDs)
 	if assigneesChanged {
 		var taskAssigneesChanged bool
-		if err := tx.QueryRowContext(ctx, `SELECT is_task FROM entity_types WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
+		if input.importType != nil {
+			taskAssigneesChanged = input.importType.IsTask
+		} else if err := tx.QueryRowContext(ctx, `SELECT is_task FROM entity_types WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
 			actor.TenantID(), projectID, result.TypeID).Scan(&taskAssigneesChanged); err != nil {
 			return workitembiz.Record{}, err
 		}
@@ -1112,7 +1122,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 				return workitembiz.Record{}, err
 			}
 		}
-		if dryRun {
+		if dryRun && (input.importType == nil || !action.projectVisible) {
 			if err := access.checkProspectiveRecordAudience(ctx, result); err != nil {
 				return result, err
 			}
@@ -1158,13 +1168,10 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			}
 			return result, nil
 		}
-		if input.skipProjection {
-			return result, nil
-		}
 		return access.projectRecord(ctx, result)
 	}
 	if !statusChanged && !assigneesChanged && !fieldsChanged && !scheduleChanged && !businessLineChanged && !roleAppearanceChanged && len(changedRoleIDs) == 0 {
-		if input.batch || input.skipProjection {
+		if input.batch {
 			return result, nil
 		}
 		return access.projectRecord(ctx, result)
@@ -1341,7 +1348,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			}
 		}
 	}
-	if input.batch || input.skipProjection {
+	if input.batch {
 		return result, nil
 	}
 	return access.projectRecord(ctx, result)
