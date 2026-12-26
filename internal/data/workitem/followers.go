@@ -13,7 +13,7 @@ import (
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
-	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 )
 
 // SetRecordFollower adds or removes a follower on recordID.
@@ -246,7 +246,7 @@ func (s *Service) FollowedRecords(ctx context.Context, actor workitembiz.Actor, 
 			return err
 		}
 		rows, err := scope.Transaction().QueryContext(ctx, `SELECT p.id,p.name,p.space_id,r.id,r.title,kind.id,kind.name,r.status,
-			COALESCE(status.definition->>'name',''),COALESCE(status.definition->>'category',''),`+platformdb.RecordStatusColorSQL+`,
+			COALESCE(status.definition->>'name',''),COALESCE(status.definition->>'category',''),`+statussql.Color+`,
 			`+recordDisplayCodeSQL+`,follower.created_at,r.archived_at
 			FROM record_followers follower
 			JOIN records r ON (r.tenant_id,r.project_id,r.id)=(follower.tenant_id,follower.project_id,follower.record_id)

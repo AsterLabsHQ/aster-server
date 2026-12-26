@@ -23,19 +23,10 @@ import (
 )
 
 const (
-	maxRecordTypeChangeFieldMappings = 200
-
 	typeChangeRequiresAdminCode         = "type_change_requires_administrator"
 	typeChangeBlockedCode               = "record_type_change_blocked"
 	typeChangeStalePreviewCode          = "stale_workflow_migration_preview"
 	typeChangeInvalidPreviewCode        = "invalid_workflow_migration_preview"
-	typeChangeInvalidFieldMappingCode   = "invalid_type_change_field_mapping"
-	typeChangeArchivedCode              = "record_type_change_archived"
-	typeChangeDeletedCode               = "record_type_change_deleted"
-	typeChangeSameTypeCode              = "record_type_change_same_type"
-	typeChangeTargetTypeMissingCode     = "record_type_change_target_type_missing"
-	typeChangeTargetTypeDisabledCode    = "record_type_change_target_type_disabled"
-	typeChangeTaskKindMismatchCode      = "record_type_change_task_kind_mismatch"
 	typeChangeBoundTaskCode             = "record_type_change_bound_task"
 	typeChangeHasPlanCode               = "record_type_change_has_plan"
 	typeChangeReviewDeliverableCode     = "record_type_change_review_deliverable"
@@ -49,8 +40,6 @@ const (
 	typeChangeWorkTimeIncompatibleCode  = "record_type_change_work_time_incompatible"
 	typeChangeMissingRequiredFieldsCode = "record_type_change_missing_required_fields"
 	typeChangeBusinessLineRequiredCode  = "record_type_change_business_line_required"
-	typeChangeStatusFromNodesCode       = "record_type_change_status_from_nodes"
-	typeChangeInvalidStatusCode         = "invalid_status"
 	typeChangeInvalidWorkflowCode       = "invalid_workflow"
 	typeChangeDeliverablesBlockedCode   = "record_type_change_deliverables_blocked"
 )
@@ -223,39 +212,8 @@ func validateRecordTypeChangeActorAndInput(ctx context.Context, actor workitembi
 	if actor.Kind() != authz.Member {
 		return forbidden("tenant_membership_required", "需要组织成员权限")
 	}
-	if !workitembiz.ValidWorkItemID(recordID) {
-		return invalid("invalid_record_id", "请提供有效的工作项标识")
-	}
-	if !workitembiz.ConfigIdentifier.MatchString(input.TargetTypeID) {
-		return invalid("invalid_identifier", "请提供有效的目标工作项类型标识")
-	}
-	if !input.ExpectedRevision.Valid() {
-		return invalid("invalid_revision", "请提供有效的工作项修订号")
-	}
-	if input.TargetWorkflowID != "" && !workitembiz.ConfigIdentifier.MatchString(input.TargetWorkflowID) {
-		return invalid("invalid_identifier", "请提供有效的目标流程标识")
-	}
-	if input.TargetStatusID != "" && !workitembiz.ConfigIdentifier.MatchString(input.TargetStatusID) {
-		return invalid("invalid_identifier", "请提供有效的目标状态标识")
-	}
-	if len(input.FieldMappings) > maxRecordTypeChangeFieldMappings {
-		return invalid(typeChangeInvalidFieldMappingCode, "字段映射数量超出限制")
-	}
-	seenSource := make(map[string]bool, len(input.FieldMappings))
-	seenTarget := make(map[string]bool, len(input.FieldMappings))
-	for _, mapping := range input.FieldMappings {
-		if !workitembiz.ConfigIdentifier.MatchString(mapping.SourceFieldID) ||
-			!workitembiz.ConfigIdentifier.MatchString(mapping.TargetFieldID) ||
-			seenSource[mapping.SourceFieldID] || seenTarget[mapping.TargetFieldID] {
-			return invalid(typeChangeInvalidFieldMappingCode, "字段映射须为一一对应的有效字段标识")
-		}
-		seenSource[mapping.SourceFieldID] = true
-		seenTarget[mapping.TargetFieldID] = true
-	}
-	for fieldID := range input.Values {
-		if !workitembiz.ConfigIdentifier.MatchString(fieldID) {
-			return invalid("invalid_identifier", "字段标识无效")
-		}
+	if err := workitemmodel.ValidateTypeChangeInput(recordID, input); err != nil {
+		return err
 	}
 	if requireHash {
 		raw, err := hex.DecodeString(previewHash)
@@ -326,42 +284,18 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 		}
 	}
 
-	if isDeleted {
-		plan.block(typeChangeDeletedCode, "回收站中的工作项无法变更类型，请先恢复")
+	for _, blocker := range workitemmodel.TypeChangeBlockers(before, isDeleted, input.TargetTypeID, kinds) {
+		plan.block(blocker.Code, blocker.Message)
 	}
-	if before.ArchivedAt != nil {
-		plan.block(typeChangeArchivedCode, "已归档的工作项无法变更类型，请先恢复")
-	}
-	if !targetExists {
-		plan.block(typeChangeTargetTypeMissingCode, "目标工作项类型不存在")
-	} else {
-		if targetKind.Disabled {
-			plan.block(typeChangeTargetTypeDisabledCode, "目标工作项类型已停用，无法变更为此类型")
-		}
-		if input.TargetTypeID == before.TypeID {
-			plan.block(typeChangeSameTypeCode, "目标类型与当前工作项类型相同")
-		}
-	}
-
-	sourceKind, sourceExists := kinds[before.TypeID]
-	if targetExists && sourceExists && sourceKind.IsTask != targetKind.IsTask {
-		plan.block(typeChangeTaskKindMismatchCode, "普通工作项与任务类型之间无法直接变更")
-	}
-	if isDeleted || before.ArchivedAt != nil || !targetExists || targetKind.Disabled ||
-		input.TargetTypeID == before.TypeID || (sourceExists && sourceKind.IsTask != targetKind.IsTask) {
+	if plan.blockedErr != nil {
 		return plan, nil
 	}
 
+	sourceKind := kinds[before.TypeID]
 	plan.targetKind = targetKind
 	plan.after.TypeID = targetKind.ID
 
-	workflowID := input.TargetWorkflowID
-	if workflowID == "" {
-		workflowID = targetKind.DefaultWorkflowID
-		if workflowID == "" && len(targetKind.WorkflowIDs) > 0 {
-			workflowID = targetKind.WorkflowIDs[0]
-		}
-	}
+	workflowID := workitemmodel.TypeChangeWorkflowID(input, targetKind)
 	targetFlow, err := workitemmodel.BuildRecordFlow(definition, targetKind, workflowID, defaultWorkflow())
 	if err != nil {
 		var domain *errs.Error
@@ -374,18 +308,13 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 	plan.targetFlow = targetFlow
 	plan.preview.TargetWorkflowID = workflowID
 	plan.preview.AvailableStatuses = targetFlow.Statuses
-	if !workTimeTrackingAllowsNode(targetKind.WorkTimeTracking) && targetFlow.NodeFlow != nil &&
-		slices.ContainsFunc(targetFlow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool { return node.RequireActualWorkTime }) {
+	if !targetFlow.WorkTimeCompatible(targetKind.WorkTimeTracking) {
 		plan.block(typeChangeWorkTimeIncompatibleCode, "目标工作项类型未开放节点工时登记，不能变更为要求实际工时的流程")
 	}
 
-	targetStatusID, statusOK := resolveTypeChangeStatus(before, targetFlow, input.TargetStatusID)
-	if !statusOK {
-		if targetFlow.NodeFlow != nil {
-			plan.block(typeChangeStatusFromNodesCode, "节点流程的状态由初始节点决定")
-		} else {
-			plan.block(typeChangeInvalidStatusCode, "目标流程不包含所选状态")
-		}
+	targetStatusID, statusErr := workitemmodel.ResolveTypeChangeStatus(before.Status, targetFlow, input.TargetStatusID)
+	if statusErr != nil {
+		plan.block(statusErr.Code, statusErr.Message)
 	} else {
 		plan.preview.TargetStatusID = targetStatusID
 		plan.after.Status = targetStatusID
@@ -417,22 +346,14 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 		}
 	}
 
-	explicitMap, err := validateTypeChangeFieldMappings(sourceFields, targetFields, input.FieldMappings)
+	fields, err := workitemmodel.PlanTypeChangeFields(before, input, sourceKind, targetKind, sourceFields, targetFields, activeMembers)
 	if err != nil {
 		return plan, err
 	}
-	fieldTargets := resolveTypeChangeFieldTargets(sourceKind, sourceFields, targetKind, targetFields, before.Values, explicitMap)
-
-	finalValues, fieldPreviews, droppedFieldIDs, attachmentSources, err := planTypeChangeFieldValues(
-		sourceKind, sourceFields, targetKind, targetFields,
-		before, fieldTargets, input.Values, activeMembers,
-	)
-	if err != nil {
-		return plan, err
-	}
+	finalValues := fields.Values
 	plan.after.Values = finalValues
-	plan.preview.Fields = fieldPreviews
-	plan.droppedFieldIDs = droppedFieldIDs
+	plan.preview.Fields = fields.Previews
+	plan.droppedFieldIDs = fields.DroppedFieldIDs
 
 	blID, blSpaceID, blRoutingKey, blChanged, blErr, err := resolveTypeChangeBusinessLine(ctx, access, before, targetKind, finalValues)
 	if err != nil {
@@ -445,9 +366,9 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 	plan.businessLineSpaceID = blSpaceID
 	plan.businessLineChanged = blChanged
 
-	inactiveRoles := inactiveRolesForTargetType(targetKind, sourceFlow, before, blRoutingKey, finalValues)
+	inactiveRoles := workitemmodel.InactiveRolesForTargetType(targetKind, sourceFlow, before, blRoutingKey, finalValues)
 	plan.after.SetInactiveRoleIDs(inactiveRoles)
-	plan.after.RoleAssignments = keptTypeChangeRoles(before, workitemmodel.ActiveRecordRoles(targetFlow.Roles, inactiveRoles), activeMembers)
+	plan.after.RoleAssignments = workitemmodel.RetainedTypeChangeRoles(before, workitemmodel.ActiveRecordRoles(targetFlow.Roles, inactiveRoles), activeMembers)
 
 	existingLinks, err := loadRecordLinksForTypeChange(ctx, access.tx, access.actor.TenantID(), access.projectID, before.ID)
 	if err != nil {
@@ -470,17 +391,18 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 	if !access.admin {
 		if err := s.checkNonAdminTypeChangeTargetAccess(
 			ctx, access, configRevision, plan.after, targetPolicies,
-			fieldTargets, input.Values, existingLinks, movedLinks, &plan,
+			fields.Targets, input.Values, existingLinks, movedLinks, &plan,
 		); err != nil {
 			return plan, err
 		}
 	}
 
-	if err := validateTypeChangeCallerValues(ctx, access, targetFields, input.Values, attachmentSources, finalValues, &plan); err != nil {
+	if err := validateTypeChangeCallerValues(ctx, access, targetFields, input.Values, fields.RetainedAttachments, finalValues, &plan); err != nil {
 		return plan, err
 	}
 
-	missingFieldIDs := collectTypeChangeMissingRequiredFields(definition, targetKind, targetFields, finalValues)
+	form := definitionRecordForm(definition, targetKind.CreateFormID)
+	missingFieldIDs := workitemmodel.MissingTypeChangeFields(form, targetKind, targetFields, finalValues)
 	if !access.admin {
 		for _, id := range missingFieldIDs {
 			policy, ok := targetPolicies[id]
@@ -509,7 +431,7 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 		return plan, err
 	}
 
-	if statusOK {
+	if statusErr == nil {
 		if err := s.checkTypeChangeStatusPrerequisites(ctx, access, before, targetFlow, targetStatusID, &plan); err != nil {
 			return plan, err
 		}
@@ -613,386 +535,6 @@ func requireTargetTypeCreateAccess(ctx context.Context, access recordAccess, tar
 	return nil
 }
 
-func resolveTypeChangeStatus(before workitembiz.Record, targetFlow recordFlowSnapshot, requested string) (string, bool) {
-	if targetFlow.NodeFlow != nil {
-		if requested != "" && requested != targetFlow.InitialStatusID {
-			return "", false
-		}
-		return targetFlow.InitialStatusID, true
-	}
-	if requested != "" {
-		if slices.ContainsFunc(targetFlow.Statuses, func(status configmodel.WorkflowStatus) bool { return status.ID == requested }) {
-			return requested, true
-		}
-		return "", false
-	}
-	if slices.ContainsFunc(targetFlow.Statuses, func(status configmodel.WorkflowStatus) bool { return status.ID == before.Status }) {
-		return before.Status, true
-	}
-	return targetFlow.InitialStatusID, true
-}
-
-func keptTypeChangeRoles(before workitembiz.Record, activeTargetRoles []configmodel.ProjectRoleDefinition, activeMembers map[string]bool) map[string][]string {
-	keptRoles := make(map[string][]string)
-	for _, role := range activeTargetRoles {
-		srcMembers := before.RoleAssignments[role.ID]
-		if len(srcMembers) == 0 {
-			continue
-		}
-		kept := make([]string, 0, len(srcMembers))
-		for _, memberID := range srcMembers {
-			if activeMembers[memberID] {
-				kept = append(kept, memberID)
-			}
-		}
-		if len(kept) == 0 {
-			continue
-		}
-		if !role.Multiple && len(kept) > 1 {
-			kept = kept[:1]
-		}
-		keptRoles[role.ID] = kept
-	}
-	return keptRoles
-}
-
-func validateTypeChangeFieldMappings(sourceFields, targetFields map[string]configmodel.Field,
-	mappings []workitemmodel.RecordTypeChangeFieldMapping,
-) (map[string]string, error) {
-	explicit := make(map[string]string, len(mappings))
-	for _, mapping := range mappings {
-		src, srcOK := sourceFields[mapping.SourceFieldID]
-		dst, dstOK := targetFields[mapping.TargetFieldID]
-		if !srcOK || !dstOK || src.Kind == formulaFieldKind || dst.Kind == formulaFieldKind {
-			return nil, invalid(typeChangeInvalidFieldMappingCode, "映射的来源字段和目标字段必须存在且可写")
-		}
-		if src.Kind != dst.Kind {
-			return nil, invalid(typeChangeInvalidFieldMappingCode, "仅支持将相同类型的字段进行映射")
-		}
-		explicit[mapping.SourceFieldID] = mapping.TargetFieldID
-	}
-	return explicit, nil
-}
-
-type fieldKeyKind struct {
-	key  string
-	kind string
-}
-
-func resolveTypeChangeFieldTargets(
-	sourceKind configmodel.ProjectWorkItemType,
-	sourceFields map[string]configmodel.Field,
-	targetKind configmodel.ProjectWorkItemType,
-	targetFields map[string]configmodel.Field,
-	sourceValues map[string]json.RawMessage,
-	explicit map[string]string,
-) map[string]string {
-	claimedTargets := make(map[string]bool, len(explicit))
-	for _, dstID := range explicit {
-		claimedTargets[dstID] = true
-	}
-	targetByKeyKind := make(map[fieldKeyKind]string, len(targetKind.FieldBindings))
-	for _, binding := range targetKind.FieldBindings {
-		field, ok := targetFields[binding.FieldID]
-		if !ok || field.Kind == formulaFieldKind || claimedTargets[field.ID] {
-			continue
-		}
-		kk := fieldKeyKind{key: field.Key, kind: field.Kind}
-		if _, exists := targetByKeyKind[kk]; !exists {
-			targetByKeyKind[kk] = field.ID
-		}
-	}
-	targets := make(map[string]string, len(sourceFields))
-	for _, binding := range sourceKind.FieldBindings {
-		src, ok := sourceFields[binding.FieldID]
-		if !ok || src.Kind == formulaFieldKind {
-			continue
-		}
-		if dstID, mapped := explicit[src.ID]; mapped {
-			targets[src.ID] = dstID
-			continue
-		}
-		if dstID, matched := targetByKeyKind[fieldKeyKind{key: src.Key, kind: src.Kind}]; matched && !claimedTargets[dstID] {
-			targets[src.ID] = dstID
-			claimedTargets[dstID] = true
-		}
-	}
-	for id := range sourceValues {
-		if _, exists := targets[id]; !exists {
-			if _, bound := sourceFields[id]; !bound {
-				targets[id] = ""
-			}
-		}
-	}
-	return targets
-}
-
-func planTypeChangeFieldValues(
-	sourceKind configmodel.ProjectWorkItemType,
-	sourceFields map[string]configmodel.Field,
-	targetKind configmodel.ProjectWorkItemType,
-	targetFields map[string]configmodel.Field,
-	before workitembiz.Record,
-	fieldTargets map[string]string,
-	callerValues map[string]json.RawMessage,
-	activeMembers map[string]bool,
-) (
-	finalValues map[string]json.RawMessage,
-	previews []workitemmodel.RecordTypeChangeFieldMappingPreview,
-	droppedFieldIDs []string,
-	attachmentRetained map[string]map[string]bool,
-	err error,
-) {
-	finalValues = make(map[string]json.RawMessage)
-	attachmentRetained = make(map[string]map[string]bool)
-
-	orderedSources := make([]string, 0, len(sourceKind.FieldBindings)+len(before.Values))
-	seenSource := make(map[string]bool)
-	for _, binding := range sourceKind.FieldBindings {
-		if field, ok := sourceFields[binding.FieldID]; ok && field.Kind != formulaFieldKind {
-			orderedSources = append(orderedSources, binding.FieldID)
-			seenSource[binding.FieldID] = true
-		}
-	}
-	for _, id := range slices.Sorted(maps.Keys(before.Values)) {
-		if !seenSource[id] && sourceFields[id].Kind != formulaFieldKind {
-			orderedSources = append(orderedSources, id)
-		}
-	}
-
-	droppedSet := make(map[string]bool)
-	previews = make([]workitemmodel.RecordTypeChangeFieldMappingPreview, 0, len(orderedSources))
-
-	for _, srcID := range orderedSources {
-		dstID := fieldTargets[srcID]
-		raw := before.Values[srcID]
-		hasValue := len(raw) > 0 && !recordValueCleared(raw)
-
-		if dstID == "" {
-			previews = append(previews, workitemmodel.RecordTypeChangeFieldMappingPreview{SourceFieldID: srcID, TargetFieldID: nil})
-			if hasValue {
-				droppedSet[srcID] = true
-			}
-			continue
-		}
-
-		dstField := targetFields[dstID]
-		if !hasValue {
-			id := dstID
-			previews = append(previews, workitemmodel.RecordTypeChangeFieldMappingPreview{SourceFieldID: srcID, TargetFieldID: &id})
-			continue
-		}
-
-		converted, keep, wasDropped := convertFieldValueForTypeChange(sourceFields[srcID], dstField, raw, activeMembers)
-		if keep {
-			finalValues[dstID] = converted
-			if dstField.Kind == attachmentFieldKind {
-				if ids, parseErr := parseAttachmentFieldIDs(converted); parseErr == nil {
-					if attachmentRetained[dstID] == nil {
-						attachmentRetained[dstID] = make(map[string]bool, len(ids))
-					}
-					for _, fileID := range ids {
-						attachmentRetained[dstID][fileID] = true
-					}
-				}
-			}
-			id := dstID
-			previews = append(previews, workitemmodel.RecordTypeChangeFieldMappingPreview{SourceFieldID: srcID, TargetFieldID: &id})
-		} else {
-			previews = append(previews, workitemmodel.RecordTypeChangeFieldMappingPreview{SourceFieldID: srcID, TargetFieldID: nil})
-		}
-		if wasDropped {
-			droppedSet[srcID] = true
-		}
-	}
-
-	for _, binding := range targetKind.FieldBindings {
-		if _, set := finalValues[binding.FieldID]; !set && len(binding.DefaultValue) > 0 && !recordValueCleared(binding.DefaultValue) {
-			if _, overridden := callerValues[binding.FieldID]; !overridden {
-				finalValues[binding.FieldID] = binding.DefaultValue
-			}
-		}
-	}
-
-	for _, fieldID := range slices.Sorted(maps.Keys(callerValues)) {
-		raw := callerValues[fieldID]
-		field, exists := targetFields[fieldID]
-		if !exists {
-			return nil, nil, nil, nil, unknownRecordField()
-		}
-		if field.Kind == formulaFieldKind {
-			return nil, nil, nil, nil, readOnlyFormula()
-		}
-		if recordValueCleared(raw) {
-			delete(finalValues, fieldID)
-			continue
-		}
-		relaxed := field
-		relaxed.Required = false
-		if validateErr := validateRecordFieldValueChange(relaxed, nil, raw); validateErr != nil {
-			return nil, nil, nil, nil, atFields(validateErr, fieldID)
-		}
-		finalValues[fieldID] = raw
-	}
-
-	droppedFieldIDs = slices.Sorted(maps.Keys(droppedSet))
-	if droppedFieldIDs == nil {
-		droppedFieldIDs = []string{}
-	}
-	return finalValues, previews, droppedFieldIDs, attachmentRetained, nil
-}
-
-// Options match by option ID first, then by exact label; disabled, parent, or unmatched options count as dropped.
-func matchTypeChangeOption(sourceOptions, targetOptions []configmodel.Option, sourceID string) (string, bool) {
-	selectable := selectableCopyOptions(targetOptions)
-	for _, opt := range targetOptions {
-		if opt.ID == sourceID {
-			if selectable[opt.ID] {
-				return opt.ID, true
-			}
-			return "", false
-		}
-	}
-	var label string
-	var foundSource bool
-	for _, opt := range sourceOptions {
-		if opt.ID == sourceID {
-			label, foundSource = opt.Label, true
-			break
-		}
-	}
-	if !foundSource {
-		return "", false
-	}
-	for _, opt := range targetOptions {
-		if opt.Label == label && selectable[opt.ID] {
-			return opt.ID, true
-		}
-	}
-	return "", false
-}
-
-func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw json.RawMessage, activeMembers map[string]bool) (json.RawMessage, bool, bool) {
-	switch dstField.Kind {
-	case "select":
-		var id string
-		if json.Unmarshal(raw, &id) != nil {
-			return nil, false, true
-		}
-		matched, ok := matchTypeChangeOption(srcField.Options, dstField.Options, id)
-		if !ok {
-			return nil, false, true
-		}
-		encoded, _ := json.Marshal(matched)
-		return encoded, true, false
-
-	case "multi_select":
-		ids, err := parseFieldIDList(raw)
-		if err != nil {
-			return nil, false, true
-		}
-		if len(ids) == 0 {
-			return nil, false, false
-		}
-		valid := make([]string, 0, len(ids))
-		seen := make(map[string]bool, len(ids))
-		dropped := false
-		for _, id := range ids {
-			matched, ok := matchTypeChangeOption(srcField.Options, dstField.Options, id)
-			if !ok {
-				dropped = true
-				continue
-			}
-			if !seen[matched] {
-				seen[matched] = true
-				valid = append(valid, matched)
-			}
-		}
-		if len(valid) == 0 {
-			return nil, false, true
-		}
-		encoded, _ := json.Marshal(valid)
-		return encoded, true, dropped
-
-	case attachmentFieldKind:
-		ids, err := parseAttachmentFieldIDs(raw)
-		if err != nil || len(ids) == 0 {
-			return nil, false, err != nil
-		}
-		return raw, true, false
-
-	case compoundFieldKind:
-		rows, err := parseCompoundFieldRows(raw)
-		if err != nil {
-			return nil, false, true
-		}
-		if len(rows) == 0 {
-			return nil, false, false
-		}
-		srcChildren := indexBy(srcField.Children, func(c configmodel.CompoundFieldChild) string { return c.ID })
-		dstChildren := indexBy(dstField.Children, func(c configmodel.CompoundFieldChild) string { return c.ID })
-		// A column has no key of its own; its name takes that part.
-		dstByNameKind := make(map[fieldKeyKind]configmodel.CompoundFieldChild, len(dstField.Children))
-		for _, child := range dstField.Children {
-			kk := fieldKeyKind{key: child.Name, kind: child.Kind}
-			if _, exists := dstByNameKind[kk]; !exists {
-				dstByNameKind[kk] = child
-			}
-		}
-		dropped := false
-		out := make([]map[string]json.RawMessage, 0, len(rows))
-		for _, row := range rows {
-			nextRow := make(map[string]json.RawMessage, len(row))
-			for _, childID := range slices.Sorted(maps.Keys(row)) {
-				srcChild, srcOK := srcChildren[childID]
-				if !srcOK {
-					dropped = true
-					continue
-				}
-				dstChild, dstOK := dstChildren[childID]
-				if !dstOK || dstChild.Kind != srcChild.Kind {
-					dstChild, dstOK = dstByNameKind[fieldKeyKind{key: srcChild.Name, kind: srcChild.Kind}]
-				}
-				if !dstOK {
-					dropped = true
-					continue
-				}
-				if _, taken := nextRow[dstChild.ID]; taken {
-					dropped = true
-					continue
-				}
-				cell, keepCell, cellDropped := convertFieldValueForTypeChange(srcChild.AsField(), dstChild.AsField(), row[childID], activeMembers)
-				if cellDropped {
-					dropped = true
-				}
-				if keepCell {
-					nextRow[dstChild.ID] = cell
-				}
-			}
-			rowValid := len(nextRow) > 0
-			for _, child := range dstField.Children {
-				if child.Required && nextRow[child.ID] == nil {
-					rowValid = false
-					break
-				}
-			}
-			if !rowValid {
-				dropped = true
-				continue
-			}
-			out = append(out, nextRow)
-		}
-		if len(out) == 0 {
-			return nil, false, true
-		}
-		encoded, _ := json.Marshal(out)
-		return encoded, true, dropped
-
-	default:
-		return sanitizeCopyFieldValue(dstField, raw, activeMembers)
-	}
-}
-
 func validateTypeChangeCallerValues(
 	ctx context.Context,
 	access recordAccess,
@@ -1044,41 +586,6 @@ func validateTypeChangeCallerValues(
 	}
 	plan.attachmentClaims = claims
 	return nil
-}
-
-func collectTypeChangeMissingRequiredFields(
-	definition configmodel.ProjectDefinition,
-	targetKind configmodel.ProjectWorkItemType,
-	targetFields map[string]configmodel.Field,
-	values map[string]json.RawMessage,
-) []string {
-	missingSet := make(map[string]bool)
-	for _, binding := range targetKind.FieldBindings {
-		field, ok := targetFields[binding.FieldID]
-		if !ok || field.Kind == formulaFieldKind {
-			continue
-		}
-		if binding.Required && !recordFormHasRequiredValue(field, values[binding.FieldID]) {
-			missingSet[binding.FieldID] = true
-		}
-	}
-	if form := definitionRecordForm(definition, targetKind.CreateFormID); form != nil {
-		for _, ff := range form.Fields {
-			field, ok := targetFields[ff.FieldID]
-			if !ok || field.Kind == formulaFieldKind {
-				continue
-			}
-			if (ff.Required || projectFormConditionMatches(ff.RequiredWhen, values)) &&
-				!recordFormHasRequiredValue(field, values[ff.FieldID]) {
-				missingSet[ff.FieldID] = true
-			}
-		}
-	}
-	missing := slices.Sorted(maps.Keys(missingSet))
-	if missing == nil {
-		missing = []string{}
-	}
-	return missing
 }
 
 func resolveTypeChangeBusinessLine(
@@ -1431,7 +938,7 @@ func requireNonAdminTypeChangeSchemaAccess(
 	}
 	provisional := workitembiz.Record{
 		TypeID:          targetKind.ID,
-		RoleAssignments: keptTypeChangeRoles(before, targetFlow.Roles, activeMembers),
+		RoleAssignments: workitemmodel.RetainedTypeChangeRoles(before, targetFlow.Roles, activeMembers),
 	}
 	for _, mapping := range mappings {
 		if _, ok := sourceFields[mapping.SourceFieldID]; !ok {
@@ -1439,14 +946,14 @@ func requireNonAdminTypeChangeSchemaAccess(
 		}
 		dstPolicy, ok := targetPolicies[mapping.TargetFieldID]
 		if !ok {
-			return nil, invalid(typeChangeInvalidFieldMappingCode, "映射的来源字段和目标字段必须存在且可写")
+			return nil, workitemmodel.InvalidTypeChangeFieldMapping()
 		}
 		allowed, err := access.allowsRecordFieldWrite(ctx, provisional, dstPolicy, access.writing)
 		if err != nil {
 			return nil, err
 		}
 		if !allowed {
-			return nil, invalid(typeChangeInvalidFieldMappingCode, "映射的来源字段和目标字段必须存在且可写")
+			return nil, workitemmodel.InvalidTypeChangeFieldMapping()
 		}
 	}
 	for _, fieldID := range slices.Sorted(maps.Keys(callerValues)) {

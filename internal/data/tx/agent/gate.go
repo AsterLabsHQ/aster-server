@@ -6,13 +6,14 @@ import (
 	"database/sql"
 
 	agentbiz "github.com/AsterLabsHQ/aster-server/internal/biz/agent"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 )
 
 // RunCommand is a change that a running agent asks for.
 type RunCommand struct {
-	TenantID string
-	Token    string
-	Tool     string
+	Subject authz.Subject
+	Token   string
+	Tool    string
 	// Lock takes the locks of the changed resources, which come before those of
 	// the run in the lock order. The scope has only the coordinates of the run,
 	// without its tools. A denial is reported after the run was checked.

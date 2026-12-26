@@ -28,6 +28,19 @@ const (
 
 var fieldConfigIdentifier = validate.ConfigIdentifierPattern
 
+// Rejected fields stay private until the caller's read permissions are checked.
+type FieldIssue struct{ IDs []string }
+
+func (issue FieldIssue) Error() string { return "rejected field values" }
+
+func WithFieldIssue(err error, ids ...string) error {
+	domain, ok := errs.As(err)
+	if !ok || len(ids) == 0 {
+		return err
+	}
+	return domain.WithCause(FieldIssue{ids})
+}
+
 func readOnlyFormulaError() error {
 	return errs.Invalid("formula_field_read_only", "计算字段为只读字段，由系统自动计算")
 }

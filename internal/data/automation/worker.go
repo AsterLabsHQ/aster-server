@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	automationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/automation"
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -380,76 +381,34 @@ func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor ac
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT automation_action`); err != nil {
 		return "", err
 	}
-	steps := make([]automationmodel.AutomationRunStep, len(actions))
-	for i, action := range actions {
-		steps[i] = automationmodel.AutomationRunStep{Kind: action.Kind, Status: "skipped"}
-	}
+	outcome := automationbiz.NewRunOutcome(actions, false)
 	currentSource := source
 	execution := automationtx.InstallationExecutionForActor(ctx, actor)
 	sharedProject := execution != nil && execution.SharedProject
-	status, reason := "succeeded", ""
-	var firstCreatedID, firstResultID, firstSkippedReason string
-	anyApplied := false
-	failRun := func(stepIndex int, code string) error {
-		// Roll back every earlier step so no partial mutations or deliveries persist.
-		if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT automation_action`); rollbackErr != nil {
-			return rollbackErr
-		}
-		for j := range steps {
-			steps[j].Status = "skipped"
-			steps[j].ReasonCode = ""
-			steps[j].ResultRecordID = ""
-		}
-		steps[stepIndex].Status = "failed"
-		steps[stepIndex].ReasonCode = code
-		status, reason = "failed", code
-		firstCreatedID, firstResultID = "", ""
-		anyApplied = false
-		return nil
-	}
 	for i, action := range actions {
 		if _, err := tx.ExecContext(ctx, `SAVEPOINT automation_step`); err != nil {
 			return "", err
 		}
 		origin := trigger.notificationNodeOriginFor(rule, action, currentSource)
 		stepResultID, _, err := s.applyAutomationStepAction(ctx, tx, actor, rule, configRevision, currentSource, runID, i, origin, nil, false)
-		if err != nil {
-			code := automationDomainCode(err)
-			if code == "" {
+		code := automationDomainCode(err)
+		if err != nil && code == "" {
+			return "", err
+		}
+		step := outcome.Record(i, stepResultID, code)
+		if step.Status == "failed" {
+			break
+		}
+		if step.Status == "skipped" {
+			if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT automation_step`); err != nil {
 				return "", err
 			}
-			if automationActionSkipped(code) {
-				if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT automation_step`); rollbackErr != nil {
-					return "", rollbackErr
-				}
-				if _, releaseErr := tx.ExecContext(ctx, `RELEASE SAVEPOINT automation_step`); releaseErr != nil {
-					return "", releaseErr
-				}
-				steps[i].Status = "skipped"
-				steps[i].ReasonCode = code
-				if firstSkippedReason == "" {
-					firstSkippedReason = code
-				}
-				continue
-			}
-			if rollbackErr := failRun(i, code); rollbackErr != nil {
-				return "", rollbackErr
-			}
-			break
 		}
 		if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT automation_step`); err != nil {
 			return "", err
 		}
-		steps[i].Status = "succeeded"
-		steps[i].ResultRecordID = stepResultID
-		anyApplied = true
-		if stepResultID != "" {
-			if action.Kind == "create_record" && firstCreatedID == "" {
-				firstCreatedID = stepResultID
-			}
-			if firstResultID == "" {
-				firstResultID = stepResultID
-			}
+		if step.Status == "skipped" {
+			continue
 		}
 		if (automationActionMutatesSource(action.Kind) || action.Kind == "create_record") && i+1 < len(actions) {
 			// Reload under the same lock mode so later steps see the new revision and visibility.
@@ -459,32 +418,29 @@ func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor ac
 				if code == "" {
 					return "", err
 				}
-				if rollbackErr := failRun(i, code); rollbackErr != nil {
-					return "", rollbackErr
-				}
+				outcome.Fail(i, code)
 				break
 			}
 			currentSource = reloaded
 		}
 	}
-	if status == "succeeded" && !anyApplied {
-		status, reason = "skipped", firstSkippedReason
+	if outcome.Status == "failed" {
+		if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT automation_action`); err != nil {
+			return "", err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT automation_action`); err != nil {
 		return "", err
 	}
-	resultID := firstCreatedID
-	if resultID == "" {
-		resultID = firstResultID
-	}
-	stepsJSON, err := json.Marshal(steps)
+	resultID := outcome.ResultRecordID
+	stepsJSON, err := json.Marshal(outcome.Steps)
 	if err != nil {
 		return "", err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE automation_runs SET status = $4, reason_code = NULLIF($5,''), result_record_id = $6, steps = $7::jsonb
-		WHERE (tenant_id, project_id, id) = ($1,$2,$3)`, rule.TenantID, rule.ProjectID, runID, status, reason,
+		WHERE (tenant_id, project_id, id) = ($1,$2,$3)`, rule.TenantID, rule.ProjectID, runID, outcome.Status, outcome.ReasonCode,
 		sql.NullString{String: resultID, Valid: resultID != ""}, string(stepsJSON))
-	return status, err
+	return outcome.Status, err
 }
 
 func (s *Service) loadAutomationRuleExecution(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, lock bool) (context.Context, actor, error) {
@@ -509,14 +465,14 @@ func (s *Service) evaluateAutomationRule(ctx context.Context, tx *sql.Tx, rule a
 			continue
 		}
 		if !source.TransitionSourceMatches(action) {
-			return automationTransitionSourceMismatchCode, nil
+			return automationbiz.TransitionSourceMismatchCode, nil
 		}
 		current, err := automationTransitionEventCurrent(ctx, tx, rule, action, source, eventRecordRevision)
 		if err != nil {
 			return "", err
 		}
 		if !current {
-			return automationTransitionSourceMismatchCode, nil
+			return automationbiz.TransitionSourceMismatchCode, nil
 		}
 		break
 	}

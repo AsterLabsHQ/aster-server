@@ -1,11 +1,15 @@
 package model
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
+)
 
 // AgentRun is the credential of a running agent. The project, the work item
 // and the two members come from the run, never from the request.
 type AgentRun struct {
-	TenantID  string
+	Subject   authz.Subject
 	Token     string
 	RequestID string
 }

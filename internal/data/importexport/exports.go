@@ -22,7 +22,6 @@ import (
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
-	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
 	importexporttx "github.com/AsterLabsHQ/aster-server/internal/data/tx/importexport"
 	"github.com/AsterLabsHQ/aster-server/pkg/jobrunner"
@@ -47,9 +46,14 @@ const (
 	recordExportDownloadedEvent = "work_item.export_downloaded"
 )
 
+// ExportRenderer owns the read snapshot for the whole file.
+type ExportRenderer interface {
+	RenderRecordExport(context.Context, authz.Subject, string, workitemquery.RecordExportInput, workitemquery.ExportProgress) (workitemquery.RecordExportFile, error)
+}
+
 // ExportFiles is the part of the object store that holds export files.
 type ExportFiles interface {
-	filestore.DerivedCleaner
+	DeleteDerived(ctx context.Context, prefix string) error
 	PutDerived(ctx context.Context, key string, body io.Reader, size int64, sha256Hex string) error
 	SignDerived(ctx context.Context, key, contentType string) (filestorebiz.SignedRequest, error)
 }
@@ -59,12 +63,16 @@ type ExportFiles interface {
 type Exports struct {
 	tx            *platformdb.TxManager
 	collaborators importexporttx.ExportCollaborators
+	renderer      ExportRenderer
 	files         ExportFiles
+	derivedPrefix func(tenant, project, id string) string
 	ids           platformid.Generator
 }
 
-func NewExports(tx *platformdb.TxManager, collaborators importexporttx.ExportCollaborators, files ExportFiles) *Exports {
-	return &Exports{tx: tx, collaborators: collaborators, files: files, ids: platformid.Default()}
+func NewExports(tx *platformdb.TxManager, collaborators importexporttx.ExportCollaborators, renderer ExportRenderer,
+	files ExportFiles, derivedPrefix func(tenant, project, id string) string,
+) *Exports {
+	return &Exports{tx: tx, collaborators: collaborators, renderer: renderer, files: files, derivedPrefix: derivedPrefix, ids: platformid.Default()}
 }
 
 func recordExportNotFound() error {
@@ -240,14 +248,15 @@ func (s *Exports) DownloadRecordExport(ctx context.Context, actor importexportbi
 		var (
 			status, format, key, digest string
 			size                        int64
+			exportedRows                int
 			records, fields, hidden     []byte
 			file                        workitemquery.RecordExportFile
 		)
 		err := tx.QueryRowContext(ctx, `SELECT status,format,COALESCE(object_key,''),COALESCE(encode(sha256,'hex'),''),
-				COALESCE(size_bytes,0),COALESCE(to_jsonb(record_ids),'[]'),COALESCE(to_jsonb(checked_fields),'[]'),COALESCE(to_jsonb(hidden_fields),'[]')
+				COALESCE(size_bytes,0),exported_rows,COALESCE(to_jsonb(record_ids),'[]'),COALESCE(to_jsonb(checked_fields),'[]'),COALESCE(to_jsonb(hidden_fields),'[]')
 			FROM record_exports WHERE (tenant_id,project_id,member_id,id)=($1,$2,$3,$4::uuid) AND expires_at>now()`,
 			actor.TenantID(), projectID, actor.MemberID(), exportID).
-			Scan(&status, &format, &key, &digest, &size, &records, &fields, &hidden)
+			Scan(&status, &format, &key, &digest, &size, &exportedRows, &records, &fields, &hidden)
 		if errors.Is(err, sql.ErrNoRows) {
 			return none, recordExportNotFound()
 		}
@@ -264,8 +273,8 @@ func (s *Exports) DownloadRecordExport(ctx context.Context, actor importexportbi
 		if err != nil {
 			return none, err
 		}
-		if !readable {
-			return none, conflict("record_export_outdated", "导出之后你的权限已变化，请重新导出")
+		if !readable || len(file.RecordIDs) != exportedRows {
+			return none, conflict("record_export_outdated", "导出内容已无法全部访问，请重新导出")
 		}
 		if err := s.collaborators.AppendEvent(ctx, tx, actor, projectID, recordExportDownloadedEvent, exportID, map[string]any{
 			"format": format, "rows": len(file.RecordIDs), "sizeBytes": size,
@@ -479,7 +488,7 @@ func (s *Exports) writeRecordExport(ctx context.Context, lease *jobs.Lease, job 
 		return object, err
 	}
 	var reported time.Time
-	object.file, err = s.collaborators.Render(ctx, subject, job.key.ScopeID, input, func(ctx context.Context, written, total int) error {
+	object.file, err = s.renderer.RenderRecordExport(ctx, subject, job.key.ScopeID, input, func(ctx context.Context, written, total int) error {
 		if time.Since(reported) < recordExportProgressPeriod {
 			return nil
 		}
@@ -496,7 +505,7 @@ func (s *Exports) writeRecordExport(ctx context.Context, lease *jobs.Lease, job 
 	digest := sha256.Sum256(object.file.Content)
 	object.digest = hex.EncodeToString(digest[:])
 	object.key = fmt.Sprintf("%sexport/%d/%s/work-items-%s.%s",
-		filestore.DerivedPrefix(job.key.TenantID, job.key.ScopeID, job.key.ID), job.attempts,
+		s.derivedPrefix(job.key.TenantID, job.key.ScopeID, job.key.ID), job.attempts,
 		strings.ReplaceAll(lease.Token, "-", ""), job.createdAt.UTC().Format("20060102-1504"), input.Format)
 	err = s.files.PutDerived(ctx, object.key, bytes.NewReader(object.file.Content), object.size, object.digest)
 	object.file.Content = nil
@@ -525,7 +534,7 @@ func (s *Exports) CleanupExpiredRecordExports(ctx context.Context) (int64, error
 	}
 	var count int64
 	for _, key := range due {
-		if err := s.files.DeleteDerived(ctx, filestore.DerivedPrefix(key.TenantID, key.ScopeID, key.ID)); err != nil {
+		if err := s.files.DeleteDerived(ctx, s.derivedPrefix(key.TenantID, key.ScopeID, key.ID)); err != nil {
 			return count, err
 		}
 		err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {

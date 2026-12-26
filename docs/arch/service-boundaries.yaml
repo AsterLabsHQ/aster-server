@@ -24,6 +24,7 @@ assemblies:
 # 共享装配包按生产导入图列出全部独立 HTTP 入口，至少由两个入口使用。
 shared_assemblies:
   internal/data/assembly/events: [planning, project, workitem]
+  internal/data/assembly/identity/agents: [identity, workitem]
   internal/data/assembly/identity/membership: [identity, insights, planning, project, workitem]
   internal/data/assembly/planning/scheduling: [planning, workitem]
   internal/data/assembly/workitem/pipeline: [planning, project, workitem]

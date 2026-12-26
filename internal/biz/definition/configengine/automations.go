@@ -3,12 +3,14 @@ package configengine
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
@@ -84,16 +86,126 @@ func NormalizeAutomationTemplate(preset *AutomationTemplate, seen map[string]boo
 }
 
 func ValidateAutomationTemplates(templates []AutomationTemplate, types []Type, definition *ProjectDefinition) error {
+	return validateAutomationTemplates(templates, types, definition, nil)
+}
+
+func validateAutomationTemplates(templates []AutomationTemplate, types []Type, definition *ProjectDefinition, add func(error, TemplatePublicationLocation)) error {
 	if err := NormalizeAutomationTemplates(templates); err != nil || len(templates) == 0 {
 		return err
 	}
 	kinds := indexBy(types, func(kind Type) string { return kind.ID })
 	for _, preset := range templates {
-		if err := ValidateAutomationRuleReferences(kinds, definition, preset.Trigger, preset.EffectiveConditionMatch(), preset.Conditions, preset.EffectiveActions()); err != nil {
-			return AutomationTemplateError(preset.ID, err)
+		if err := validateAutomationTemplateReferences(preset, kinds, definition); err != nil {
+			if add == nil {
+				return err
+			}
+			add(err, TemplatePublicationLocation{Section: "automationTemplates", ID: preset.ID, Name: preset.Name})
 		}
 	}
 	return nil
+}
+
+func validateAutomationTemplateReferences(preset AutomationTemplate, kinds map[string]Type, definition *ProjectDefinition) error {
+	if err := ValidateAutomationRuleReferences(kinds, definition, preset.Trigger, preset.EffectiveConditionMatch(), preset.Conditions, preset.EffectiveActions()); err != nil {
+		return AutomationTemplateError(preset.ID, err)
+	}
+	return nil
+}
+
+func CollectProjectAutomationIssues(config ProjectConfig, definition *ProjectDefinition, rules []automationmodel.AutomationRule, add func(error, TemplatePublicationLocation)) {
+	if err := validateAutomationTemplates(config.AutomationTemplates, config.Types, definition, add); err != nil {
+		add(err, TemplatePublicationLocation{Section: "automationTemplates"})
+	}
+	if len(rules) == 0 {
+		return
+	}
+	// Existing rules only block publication when their actions would write unavailable options.
+	fields := make(map[string]map[string]Field, len(config.Types))
+	for _, kind := range config.Types {
+		fields[kind.ID] = indexBy(kind.Fields, func(field Field) string { return field.ID })
+	}
+	for _, rule := range rules {
+		location := TemplatePublicationLocation{Section: "automationRules", ID: rule.ID, Name: rule.Name}
+		for _, action := range rule.EffectiveActions() {
+			target := fields[automationActionTarget(rule.Trigger, action)]
+			if len(target) == 0 {
+				continue
+			}
+			for _, id := range slices.Sorted(maps.Keys(action.Values)) {
+				if field, ok := target[id]; ok {
+					if err := workitemmodel.ValidateFieldValueOptionAvailability(field, nil, action.Values[id]); err != nil {
+						add(err, location)
+					}
+				}
+			}
+		}
+	}
+}
+
+func automationActionTarget(trigger AutomationTrigger, action AutomationAction) string {
+	switch action.Kind {
+	case "set_fields":
+		return trigger.TypeID
+	case "create_record":
+		return action.TypeID
+	default:
+		return ""
+	}
+}
+
+func fieldUnavailableOptions(field Field) map[string]bool {
+	switch field.Kind {
+	case "select", "multi_select":
+		disabled := configmodel.OptionEffectivelyDisabled(field.Options)
+		parents := configmodel.OptionHasChildren(field.Options)
+		if len(disabled) == 0 && len(parents) == 0 {
+			return nil
+		}
+		unavailable := make(map[string]bool, len(disabled)+len(parents))
+		for id := range disabled {
+			unavailable[id] = true
+		}
+		for id := range parents {
+			unavailable[id] = true
+		}
+		return unavailable
+	case workitemmodel.CompoundFieldKind:
+		var unavailable map[string]bool
+		for _, child := range field.Children {
+			if child.Kind != "select" && child.Kind != "multi_select" {
+				continue
+			}
+			for id := range fieldUnavailableOptions(child.AsField()) {
+				if unavailable == nil {
+					unavailable = make(map[string]bool)
+				}
+				unavailable[child.ID+"\x00"+id] = true
+			}
+		}
+		return unavailable
+	default:
+		return nil
+	}
+}
+
+func HasNewlyUnavailableOptions(previous, next ProjectConfig) bool {
+	prevTypes := indexBy(previous.Types, func(kind Type) string { return kind.ID })
+	for _, nextKind := range next.Types {
+		prevFields := indexBy(prevTypes[nextKind.ID].Fields, func(field Field) string { return field.ID })
+		for _, nextField := range nextKind.Fields {
+			nextUnavailable := fieldUnavailableOptions(nextField)
+			if len(nextUnavailable) == 0 {
+				continue
+			}
+			prevUnavailable := fieldUnavailableOptions(prevFields[nextField.ID])
+			for key := range nextUnavailable {
+				if !prevUnavailable[key] {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func AutomationTemplateError(id string, err error) error {
@@ -950,7 +1062,7 @@ func ValidateAutomationRuleReferencesWithWorkflowCheck(kinds map[string]Type, de
 	}
 
 	for _, action := range actions {
-		target := source
+		target := kinds[automationActionTarget(trigger, action)]
 		switch action.Kind {
 		case "set_fields":
 			if action.TypeID != "" || action.Title != "" || len(action.Values) == 0 {
@@ -959,7 +1071,6 @@ func ValidateAutomationRuleReferencesWithWorkflowCheck(kinds map[string]Type, de
 		case AutomationSetDates:
 			continue
 		case "create_record":
-			target = kinds[action.TypeID]
 			if target.ID == "" || target.Visibility == ParticipantsRecordVisibility || len(target.ReadGroupIDs) != 0 {
 				return invalidAutomationDefinition("创建工作项的类型须存在并对项目公开")
 			}

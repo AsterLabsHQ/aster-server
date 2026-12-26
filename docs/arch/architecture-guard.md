@@ -19,6 +19,7 @@ go test -mod=readonly -count=1 ./tools/archguard
 | [internal/service](../../internal/service) | 解析请求、转换主体、调用业务接口、映射响应和错误。禁止引用具体的数据实现。 |
 | [internal/infra/discovery](../../internal/infra/discovery) | 服务注册、订阅、实例过滤与连接回收。仓内只依赖 `conf`，禁止 SQL。Nacos SDK、`k8s.io`、发现凭据、认证选项、注册键和协议后缀仅在该包处理。 |
 | [internal/server](../../internal/server) | 创建 Kratos HTTP 和内部 gRPC 服务并注册路由、中间件和凭据检查。通过接口接收已构造的业务能力，负责生命周期与[工作进程协调](../../internal/server/worker)，不写领域规则或 SQL。 |
+| [pkg/tlsidentity](../../pkg/tlsidentity) | 按 `pkg` 层规则供 `server` 和 `data` 复用，负责[证书热加载与连接跟踪](../services.md#后端证书热加载与换根)。禁止 SQL 和对 `internal` 的反向依赖。gRPC 凭据适配留在 `internal/server`。 |
 | [internal/conf](../../internal/conf) | 从环境变量加载、校验并脱敏各进程的配置。配置样例放在 [configs](../../configs/server.env.example)。 |
 
 各层在本包的 `ProviderSet` 中声明构造函数。[data](../../internal/data/data.go) 提供共享资源，[装配包](../../internal/data/assembly)通过 `wire.Bind` 将仓储实现绑定到业务接口，[biz](../../internal/biz/biz.go) 提供用例，[service](../../internal/service/service.go) 提供调用方适配器，[server](../../internal/server/providers.go) 提供 HTTP 服务。[cmd/server/wire.go](../../cmd/server/wire.go) 通过 `wire.Build` 组装 Kratos 应用。[命令行注入入口](../../cmd/internal/cli/wire.go) 选择进程资源、独立工作进程和运维命令需要的依赖。
@@ -69,7 +70,7 @@ Wire 使用 [Go 模块](../../go.mod)锁定的工具版本。[分层说明](#分
 
 [发现适配器](../../internal/infra/discovery/registry.go)实现 Kratos `registry.Registrar` 和 `registry.Discovery`。应用、网关和 Wire 仅使用通用发现接口、稳定服务名和协议。[包门禁](../../tools/archguard/packages.go)拒绝其他生产包直接导入注册中心 SDK 或其专用适配器。验证命令见[服务说明](../services.md#验证)。
 
-[五域 HTTP 契约](proto-contracts.md)生成的消息在传输适配层与业务对象之间转换，[包门禁](../../tools/archguard/packages.go)将 aster-proto 生产依赖限制在 service 与 server 层，并排除客户端聚合包。[导入检查](../../tools/archguard/proto_test.go)拒绝重复协议代码和生成工具。同步认证的 [Protobuf](https://github.com/AsterLabsHQ/aster-proto/blob/91089d03f74e9bb9eac1ce117d49faec2546c180/business/support/identity/v1/identity.proto) 属于内部传输契约，禁止业务包引入 gRPC。内部契约变更运行 `make check-proto` 和 `make check-arch`。
+[五域 HTTP 契约](proto-contracts.md)生成的消息在传输适配层与业务对象之间转换，[包门禁](../../tools/archguard/packages.go)将 aster-proto 生产依赖限制在 service 与 server 层，并排除客户端聚合包。[导入检查](../../tools/archguard/proto_test.go)拒绝重复协议代码和生成工具。同步认证的 [Protobuf](https://github.com/AsterLabsHQ/aster-proto/blob/baa7a77f1fb3346ad01d82e6db8bf9fe012903c1/business/support/identity/v1/identity.proto) 属于内部传输契约，禁止业务包引入 gRPC。内部契约变更运行 `make check-proto` 和 `make check-arch`。
 
 [api](../../api) 保留 [OpenAPI](../../api/openapi.yaml)、[事件](../../api/events.md)和[权限](../../api/permissions.md)契约。[错误码](../../api/errors.json)从源码生成，列出每个 `code` 的 HTTP 状态和固定文案；状态为空的只出现在预览等回答内部。新增或修改错误后运行 `go run -mod=readonly ./cmd/archmap -errors`。错误码须为常量，否则守卫失败。[文档命令](../../cmd/openapi)仅从 `internal/service/protohttp` 引入注册依赖，避免依赖已有的嵌入文档。按[导出流程](proto-contracts.md#仅导出-openapi-文档)用 `make check-openapi` 复验投影，只有批准后的文档更新才能运行 `make openapi`。
 

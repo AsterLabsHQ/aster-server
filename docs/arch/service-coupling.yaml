@@ -1574,24 +1574,6 @@ foreign_keys:
     to_columns: [tenant_id, id]
     on_delete: no action
     on_update: no action
-  - from_service: workitem
-    from_table: records
-    from_columns: [tenant_id, terminated_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: set null
-    delete_sets: [terminated_by_member_id]
-    on_update: no action
-  - from_service: workitem
-    from_table: records
-    from_columns: [tenant_id, frozen_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: set null
-    delete_sets: [frozen_by_member_id]
-    on_update: no action
 infra_foreign_keys:
   - from_service: notification
     from_table: member_review_issue_notifications
@@ -2067,6 +2049,8 @@ sql_reads:
         - automation_rule_revisions
         - automation_rules
         - automation_runs
+      insights:
+        - metric_status_span_progress
       openplatform:
         - application_installations
         - application_project_grants
@@ -2088,22 +2072,18 @@ sql_reads:
     tables_by_service:
       asset:
         - file_uploads
-      insights:
-        - metric_status_span_progress
       notification:
         - notification_channel_deliveries
       openplatform:
         - event_webhook_deliveries
       per_service_infra:
         - background_job_leases
-        - event_relay_queue
         - job_delivery_scopes
       planning:
         - cross_project_node_start_jobs
       project:
         - invitation_role_jobs
         - project_workflow_upgrade_jobs
-        - projects
         - work_item_type_reuses
       workitem:
         - cross_space_sync_jobs
@@ -2562,7 +2542,6 @@ binary_dependencies:
     automation:
       - internal/data/automation
     identity:
-      - internal/data/assembly/identity
       - internal/data/identity
     insights:
       - internal/data/query/views
@@ -2570,7 +2549,6 @@ binary_dependencies:
     notification:
       - internal/data/notification
     openplatform:
-      - internal/data/openplatform
       - internal/data/webhook
     planning:
       - internal/data/planning
@@ -2585,6 +2563,12 @@ transaction_collaborators:
       owner: automation
       collaborators: [insights, notification, project, workitem]
     - function: NewIdentityRepo
+      owner: identity
+      collaborators: [project]
+    - function: NewWorkerIdentity
+      owner: identity
+      collaborators: [project]
+    - function: withDeactivation
       owner: identity
       collaborators: [project]
     - function: NewViewsRepo
@@ -2666,10 +2650,6 @@ transaction_collaborators:
     - package: internal/data/projectevents
       services: [agent, automation, notification, planning, project, workitem]
   direct_imports:
-    - from_package: internal/data/importexport
-      from_service: workitem
-      to_package: internal/data/filestore
-      to_service: asset
     - from_package: internal/data/importsession
       from_service: workitem
       to_package: internal/data/planning

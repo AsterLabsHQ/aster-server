@@ -114,11 +114,13 @@ func TestDirectPlanTopologyRequiresCompleteAuthorityOnPostgres(t *testing.T) {
 		if current := proof(actor); current != revision {
 			t.Fatalf("private incidence changed the admitted activity proof for installation=%t", actor.IsApplication())
 		}
-		_, err := taskEdit(actor, revision, anotherTask.ID, false)
-		requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
-		_, err = nodeEdit(actor, revision, "intake")
-		requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
-		_, err = crossEdit(actor, revision, anotherEndpoint, nil)
+		if actor.IsApplication() {
+			_, err := taskEdit(actor, revision, anotherTask.ID, false)
+			requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
+			_, err = nodeEdit(actor, revision, "intake")
+			requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
+		}
+		_, err := crossEdit(actor, revision, anotherEndpoint, nil)
 		requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
 		_, err = dateEdit(actor, revision, "finish", 2)
 		requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
@@ -156,7 +158,12 @@ func TestDirectPlanTopologyRequiresCompleteAuthorityOnPostgres(t *testing.T) {
 	if !offsetUpdate.ActivityRevision.Valid() || len(visibleRules.Items) != 1 || visibleRules.Items[0].OffsetWorkdays != 3 {
 		t.Fatalf("exact scoped offset edit failed: %+v / %+v", offsetUpdate, visibleRules)
 	}
-	removed, err := taskEdit(editor, proof(editor), visibleTask.ID, true)
+	// Inside one project, a member who may update the target can also add edges.
+	added, err := taskEdit(editor, proof(editor), anotherTask.ID, false)
+	must(t, err)
+	extended, err := nodeEdit(editor, added.ActivityRevision, "intake")
+	must(t, err)
+	removed, err := taskEdit(editor, extended.ActivityRevision, visibleTask.ID, true)
 	must(t, err)
 	again, err := taskEdit(editor, removed.ActivityRevision, visibleTask.ID, true)
 	must(t, err)

@@ -28,6 +28,12 @@ var LookupSet = wire.NewSet(
 	NewLookupService,
 	wire.Bind(new(definition.SpacePermissionGroupMutations), new(*identity.Service)),
 	wire.Bind(new(identitybiz.TenantLookup), new(*identity.Service)),
+)
+
+// Workflow jobs need member cleanup without sign-in or invitation issuance.
+var WorkerSet = wire.NewSet(
+	NewDeactivationCleanup, NewWorkerIdentity,
+	wire.Bind(new(definition.SpacePermissionGroupMutations), new(*identity.Service)),
 	wire.Bind(new(workflow.Identity), new(*identity.Service)),
 )
 
@@ -61,12 +67,19 @@ func NewOIDCClient(cfg conf.Config) *identity.OIDCClient {
 	return identity.NewOIDCClient(cfg.SingleSignOn.PrivateCIDRs)
 }
 
-func NewIdentityRepo(tx *platformdb.TxManager, cleanup definition.ProjectMemberDeactivationCleanup, roles identity.InvitationRoles, secrets *identity.Secrets, client *identity.OIDCClient) *identity.Service {
-	deactivate := func(ctx context.Context, tx *sql.Tx, subject authz.Subject, requestID, projectID, memberID string) error {
+func withDeactivation(cleanup definition.ProjectMemberDeactivationCleanup) identity.Option {
+	return identity.WithProjectMemberDeactivation(func(ctx context.Context, tx *sql.Tx, subject authz.Subject, requestID, projectID, memberID string) error {
 		return definition.ApplyProjectMemberDeactivation(ctx, tx, cleanup, subject, requestID, projectID, memberID)
-	}
+	})
+}
+
+func NewWorkerIdentity(tx *platformdb.TxManager, cleanup definition.ProjectMemberDeactivationCleanup) *identity.Service {
+	return identity.NewService(tx, withDeactivation(cleanup))
+}
+
+func NewIdentityRepo(tx *platformdb.TxManager, cleanup definition.ProjectMemberDeactivationCleanup, roles identity.InvitationRoles, secrets *identity.Secrets, client *identity.OIDCClient) *identity.Service {
 	return identity.NewService(tx,
-		identity.WithProjectMemberDeactivation(deactivate),
+		withDeactivation(cleanup),
 		identity.WithInvitationRoles(roles),
 		identity.WithSecrets(secrets),
 		identity.WithOIDCClient(client),

@@ -16,6 +16,7 @@ import (
 	queryworkitem "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/workitem"
+	"github.com/AsterLabsHQ/aster-server/pkg/smtpmail"
 )
 
 // NewNotificationService connects the notification domain to transaction-bound
@@ -60,4 +61,12 @@ func NewNotificationRepo(tx *platformdb.TxManager, channels notification.Channel
 
 func NewDeliveryChannels(tx *platformdb.TxManager, channels notification.ChannelConfig) *notification.Service {
 	return NewNotificationService(tx, channels, planning.LoadRegionalHolidayLookupTx, nil)
+}
+
+func NewNotificationMailSender(client *smtpmail.Client) notification.MailSender {
+	// A typed nil would start the notification queue without SMTP.
+	if client == nil {
+		return nil
+	}
+	return client
 }

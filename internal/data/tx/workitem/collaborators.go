@@ -9,6 +9,9 @@ import (
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
+// DetailReader keeps form and value projection in the same snapshot as the query.
+type DetailReader func(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID, recordID string) (workitemmodel.Record, []workitemmodel.RecordFormField, error)
+
 // NotificationIntentReader binds member notification action-token verification
 // to the read-only notification checks in the transaction.
 type NotificationIntentReader struct {

@@ -53,7 +53,7 @@ func TestSplitCalendarAuthorizationOnPostgres(t *testing.T) {
 		ports.MemberTokenIsHuman = data.NewMemberTokenHumanCheck(db)
 		local := cfg
 		local.Role = role
-		srv, cleanup, err := api.NewBackendHTTPServer(local, ports, logger, discovery.Discovery{})
+		srv, cleanup, err := api.NewBackendHTTPServer(local, ports, logger, discovery.Discovery{}, nil)
 		must(t, err)
 		t.Cleanup(cleanup)
 		listener := httptest.NewServer(srv)

@@ -17,7 +17,7 @@ import (
 	"time"
 
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
-	"github.com/AsterLabsHQ/aster-server/internal/conf"
+	"github.com/AsterLabsHQ/aster-server/pkg/smtpmail"
 )
 
 func TestVerificationMailFormatAndHeaderSafety(t *testing.T) {
@@ -264,6 +264,14 @@ func (s *testSMTPServer) serve(conn net.Conn, serverTLS *tls.Config, isTLS, adve
 	}
 }
 
+func newTestSMTPMailer(cfg smtpmail.Config) (*SMTPMailer, error) {
+	client, err := smtpmail.NewClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return NewSMTPMailer(client), nil
+}
+
 func TestSMTPMailerInProcessTLS(t *testing.T) {
 	cert, roots := selfSignedSMTPTestCert(t)
 	serverTLS := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
@@ -272,16 +280,16 @@ func TestSMTPMailerInProcessTLS(t *testing.T) {
 
 	t.Run("STARTTLS", func(t *testing.T) {
 		srv := startTestSMTPServer(t, serverTLS, false, true, "", false)
-		mailer, err := NewSMTPMailer(conf.MailConfig{
+		mailer, err := newTestSMTPMailer(smtpmail.Config{
 			SMTPAddr:     srv.addr,
 			SMTPUser:     "mailer",
-			SMTPPassword: conf.NewSecretString("smtp-pass"),
+			SMTPPassword: "smtp-pass",
 			From:         "no-reply@example.test",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		mailer.tlsConfig = clientTLS
+		mailer.client.TLSConfig = clientTLS
 		if err := mailer.SendVerificationMail(t.Context(), "user@example.test", identitybiz.VerificationPurposeSignIn, "654321"); err != nil {
 			t.Fatal(err)
 		}
@@ -295,17 +303,17 @@ func TestSMTPMailerInProcessTLS(t *testing.T) {
 
 	t.Run("implicit TLS", func(t *testing.T) {
 		srv := startTestSMTPServer(t, serverTLS, true, false, "", false)
-		mailer, err := NewSMTPMailer(conf.MailConfig{
+		mailer, err := newTestSMTPMailer(smtpmail.Config{
 			SMTPAddr:     srv.addr,
 			SMTPUser:     "mailer",
-			SMTPPassword: conf.NewSecretString("smtp-pass"),
+			SMTPPassword: "smtp-pass",
 			From:         "no-reply@example.test",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		mailer.implicitTLS = true
-		mailer.tlsConfig = clientTLS
+		mailer.client.ImplicitTLS = true
+		mailer.client.TLSConfig = clientTLS
 		if err := mailer.SendVerificationMail(t.Context(), "user@example.test", identitybiz.VerificationPurposeResetPassword, "112233"); err != nil {
 			t.Fatal(err)
 		}
@@ -317,16 +325,16 @@ func TestSMTPMailerInProcessTLS(t *testing.T) {
 
 	t.Run("plaintext rejected outside loopback and allowed on loopback", func(t *testing.T) {
 		srv := startTestSMTPServer(t, nil, false, false, "", false)
-		mailer, err := NewSMTPMailer(conf.MailConfig{
+		mailer, err := newTestSMTPMailer(smtpmail.Config{
 			SMTPAddr:     srv.addr,
 			SMTPUser:     "mailer",
-			SMTPPassword: conf.NewSecretString("smtp-pass"),
+			SMTPPassword: "smtp-pass",
 			From:         "no-reply@example.test",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		mailer.allowPlaintext = func(net.Conn) bool { return false }
+		mailer.client.AllowPlaintext = func(net.Conn) bool { return false }
 		if err := mailer.SendVerificationMail(t.Context(), "user@example.test", identitybiz.VerificationPurposeSignIn, "999000"); !errors.Is(err, errSMTPTLSRequired) {
 			t.Fatalf("non-loopback plaintext error = %v, want errSMTPTLSRequired", err)
 		}
@@ -336,7 +344,7 @@ func TestSMTPMailerInProcessTLS(t *testing.T) {
 		}
 
 		loopbackSrv := startTestSMTPServer(t, nil, false, false, "", false)
-		loopbackMailer, err := NewSMTPMailer(conf.MailConfig{
+		loopbackMailer, err := newTestSMTPMailer(smtpmail.Config{
 			SMTPAddr: loopbackSrv.addr,
 			From:     "no-reply@example.test",
 		})
@@ -354,14 +362,14 @@ func TestSMTPMailerInProcessTLS(t *testing.T) {
 
 	t.Run("sanitized error hides recipient and code", func(t *testing.T) {
 		srv := startTestSMTPServer(t, serverTLS, false, true, "550 5.1.1 <secret.target@example.test> rejected", false)
-		mailer, err := NewSMTPMailer(conf.MailConfig{
+		mailer, err := newTestSMTPMailer(smtpmail.Config{
 			SMTPAddr: srv.addr,
 			From:     "no-reply@example.test",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		mailer.tlsConfig = clientTLS
+		mailer.client.TLSConfig = clientTLS
 		err = mailer.SendVerificationMail(t.Context(), "secret.target@example.test", identitybiz.VerificationPurposeSignIn, "778899")
 		if !errors.Is(err, errSMTPDelivery) {
 			t.Fatalf("got %v, want errSMTPDelivery", err)
@@ -373,14 +381,14 @@ func TestSMTPMailerInProcessTLS(t *testing.T) {
 
 	t.Run("timeout", func(t *testing.T) {
 		srv := startTestSMTPServer(t, nil, false, false, "", true)
-		mailer, err := NewSMTPMailer(conf.MailConfig{
+		mailer, err := newTestSMTPMailer(smtpmail.Config{
 			SMTPAddr: srv.addr,
 			From:     "no-reply@example.test",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		mailer.timeout = 50 * time.Millisecond
+		mailer.client.Timeout = 50 * time.Millisecond
 		err = mailer.SendVerificationMail(t.Context(), "user@example.test", identitybiz.VerificationPurposeSignIn, "123456")
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("timeout error = %v, want context.DeadlineExceeded", err)
@@ -450,7 +458,7 @@ func TestInvitationMailFormatAndHeaderSafety(t *testing.T) {
 
 	// Delivery sends invitation mail over SMTP cleanly.
 	srv := startTestSMTPServer(t, nil, false, false, "", false)
-	mailer, err := NewSMTPMailer(conf.MailConfig{SMTPAddr: srv.addr, From: "no-reply@example.test"})
+	mailer, err := newTestSMTPMailer(smtpmail.Config{SMTPAddr: srv.addr, From: "no-reply@example.test"})
 	if err != nil {
 		t.Fatal(err)
 	}
