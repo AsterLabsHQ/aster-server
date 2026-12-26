@@ -12,7 +12,7 @@ import (
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	definitionquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/definition"
-workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 )
 

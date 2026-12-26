@@ -298,10 +298,10 @@
 | [internal/data/workitem/record_access_writes.go:461](../../internal/data/workitem/record_access_writes.go#L461) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
 | [internal/data/workitem/record_access_writes.go:482](../../internal/data/workitem/record_access_writes.go#L482) | `manageProjectConfiguration` | `FOR UPDATE` |
 | [internal/data/workitem/record_automation.go:191](../../internal/data/workitem/record_automation.go#L191) | `automationAssigneeIDs` | `FOR SHARE OF m, u NOWAIT` |
-| [internal/data/workitem/record_batch_job.go:297](../../internal/data/workitem/record_batch_job.go#L297) | `CancelRecordBatch` | `FOR UPDATE` |
-| [internal/data/workitem/record_batch_job.go:374](../../internal/data/workitem/record_batch_job.go#L374) | `claimRecordBatch` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/workitem/record_batch_job.go:445](../../internal/data/workitem/record_batch_job.go#L445) | `runRecordBatch` | `FOR UPDATE` |
-| [internal/data/workitem/record_batch_job.go:651](../../internal/data/workitem/record_batch_job.go#L651) | `CleanupExpiredRecordBatches` | `FOR UPDATE SKIP LOCKED) due` |
+| [internal/data/workitem/record_batch_job.go:310](../../internal/data/workitem/record_batch_job.go#L310) | `CancelRecordBatch` | `FOR UPDATE` |
+| [internal/data/workitem/record_batch_job.go:393](../../internal/data/workitem/record_batch_job.go#L393) | `claimRecordBatch` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/workitem/record_batch_job.go:464](../../internal/data/workitem/record_batch_job.go#L464) | `runRecordBatch` | `FOR UPDATE` |
+| [internal/data/workitem/record_batch_job.go:673](../../internal/data/workitem/record_batch_job.go#L673) | `CleanupExpiredRecordBatches` | `FOR UPDATE SKIP LOCKED) due` |
 | [internal/data/workitem/record_batch_node_action.go:678](../../internal/data/workitem/record_batch_node_action.go#L678) | `readNodeIntentMemberFence` | `FOR SHARE OF s` |
 | [internal/data/workitem/record_batch_node_action.go:702](../../internal/data/workitem/record_batch_node_action.go#L702) | `readNodeIntentMemberFence` | `FOR SHARE OF member,account` |
 | [internal/data/workitem/record_business_line.go:138](../../internal/data/workitem/record_business_line.go#L138) | `readCreateBusinessLineDirectoryRevision` | `FOR SHARE` |
@@ -361,4 +361,4 @@
 | [internal/data/workitem/link_query.go:239](../../internal/data/workitem/link_query.go#L239) | `decodeRecordLinkCursor` |
 | [internal/data/workitem/related_view_read.go:280](../../internal/data/workitem/related_view_read.go#L280) | `decodeDetailRelatedPosition` |
 | [internal/data/workitem/related_view_read.go:620](../../internal/data/workitem/related_view_read.go#L620) | `decodeRelatedViewOperationCursor` |
-| [internal/data/workitem/service.go:383](../../internal/data/workitem/service.go#L383) | `decodeRecordHistoryPosition` |
+| [internal/data/workitem/service.go:388](../../internal/data/workitem/service.go#L388) | `decodeRecordHistoryPosition` |
