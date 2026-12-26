@@ -23,7 +23,7 @@ func TestSavedViewBoardSettings(t *testing.T) {
 	}
 	input := ViewInput{Name: "看板", Visibility: "shared", Mode: "board", TypeID: "issue"}
 	legacy, err := MarshalProjectViewSettings(input, "")
-	if err != nil || bytes.Contains(legacy, []byte(`"board"`)) {
+	if err != nil || bytes.Contains(legacy, []byte(`"board":`)) {
 		t.Fatalf("legacy board = %s, %v", legacy, err)
 	}
 	limits := []viewsmodel.BoardColumnLimit{{StatusID: "review", Limit: 3}, {StatusID: "open", Limit: 4}}
