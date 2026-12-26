@@ -24,6 +24,7 @@ type (
 	RecordBatchList                     = workitemmodel.RecordBatchList
 	RecordBatchRejection                = workitemmodel.RecordBatchRejection
 	RecordBatchRejectionList            = workitemmodel.RecordBatchRejectionList
+	MemberHandoverInput                 = workitemmodel.MemberHandoverInput
 	RecordRankInput                     = workitemmodel.RecordRankInput
 	RecordCapabilities                  = workitemmodel.RecordCapabilities
 	RecordCapabilityItem                = workitemmodel.RecordCapabilityItem

@@ -8,14 +8,17 @@ import (
 	"strings"
 	"testing"
 
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 )
 
 // recordBatchHTTPTestStore keeps the last request of a background batch.
 type recordBatchHTTPTestStore struct {
 	applicationHTTPTestStore
-	input *workitembiz.RecordBatchInput
-	calls []string
+	workitemquery.ProjectReader
+	input    *workitembiz.RecordBatchInput
+	calls    []string
+	handover workitembiz.MemberHandoverInput
 }
 
 func (s *recordBatchHTTPTestStore) CreateRecordBatch(_ context.Context, _ workitembiz.Actor, _ string, input workitembiz.RecordBatchInput) (workitembiz.RecordBatch, error) {
@@ -95,5 +98,49 @@ func TestRecordBatchRoutes(t *testing.T) {
 	}
 	if want := []string{"list project", "get " + httpTestRecordID, "rejections " + httpTestRecordID, "cancel " + httpTestRecordID}; !slices.Equal(data.calls, want) {
 		t.Errorf("calls %v", data.calls)
+	}
+}
+
+func (s *recordBatchHTTPTestStore) PreviewMemberHandover(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.MemberHandoverInput) (workitemquery.MemberHandoverPreview, error) {
+	s.calls = append(s.calls, "preview "+projectID)
+	s.handover = input
+	return workitemquery.MemberHandoverPreview{PreviewHash: batchTransitionHash, Rejections: []workitembiz.RecordBatchRejection{}}, nil
+}
+
+func (s *recordBatchHTTPTestStore) CreateMemberHandover(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.MemberHandoverInput) (workitembiz.RecordBatch, error) {
+	s.calls = append(s.calls, "submit "+projectID)
+	s.handover = input
+	return workitembiz.RecordBatch{ID: httpTestRecordID, Action: "update", Handover: true, Status: "queued", TotalItems: 1}, nil
+}
+
+func TestMemberHandoverRoutes(t *testing.T) {
+	const path = "/open/v1/projects/project/member-handovers"
+	const selection = `"memberId":"zhou","successorId":"chen","typeIds":["story"],"kinds":["roles","nodeOwners"]`
+	const preview = "{" + selection + "}"
+	const create = "{" + selection + `,"previewHash":"` + batchTransitionHash + `"}`
+	data := &recordBatchHTTPTestStore{}
+	app := testServer(t, data)
+	for endpoint, body := range map[string]string{path: create, path + ":preview": preview} {
+		if response := serveBatchTransitionRequest(app, endpoint, oauthTestAccessToken, body); response.Code != http.StatusForbidden {
+			t.Fatalf("application admitted to %s: %d %s", endpoint, response.Code, response.Body)
+		}
+	}
+	member := signedInTestServer(t, data)
+	for _, body := range []string{create, `{"memberId":null}`, "{" + selection + `,"memberId":"other"}`, "{" + selection + `,"items":[]}`} {
+		if response := serveBatchTransitionRequest(member, path+":preview", "", body); response.Code != http.StatusBadRequest {
+			t.Errorf("preview admitted %s: %d %s", body, response.Code, response.Body)
+		}
+	}
+	response := serveBatchTransitionRequest(member, path+":preview", "", preview)
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" ||
+		!strings.Contains(response.Body.String(), batchTransitionHash) || data.handover.MemberID != "zhou" ||
+		data.handover.SuccessorID != "chen" || !slices.Equal(data.handover.Kinds, []string{"roles", "nodeOwners"}) ||
+		!slices.Equal(data.handover.TypeIDs, []string{"story"}) {
+		t.Fatalf("preview %+v: %d %s", data.handover, response.Code, response.Body)
+	}
+	response = serveBatchTransitionRequest(member, path, "", create)
+	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"handover":true`) ||
+		data.handover.PreviewHash != batchTransitionHash || !slices.Equal(data.calls, []string{"preview project", "submit project"}) {
+		t.Fatalf("handover %+v: %d %s", data.calls, response.Code, response.Body)
 	}
 }

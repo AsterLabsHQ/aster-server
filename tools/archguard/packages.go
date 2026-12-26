@@ -139,7 +139,7 @@ var dataPeers = map[string][]string{
 	},
 	"assembly/workitem": {
 		"assembly/events", "db", "filestore", "importexport", "importsession", "notification", "planning", "projectevents",
-		"query/workitem", "review", "tx/crossspace", "tx/importexport", "workitem",
+		"query/workitem", "review", "tx/crossspace", "tx/importexport", "tx/workitem", "workitem",
 	},
 	"assembly/workitem/pipeline": {
 		"assembly/events", "automation", "crossspace", "crossspace/snapshot", "db", "definition", "filestore",

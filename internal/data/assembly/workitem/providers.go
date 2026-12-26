@@ -12,7 +12,7 @@ import (
 )
 
 var ProviderSet = wire.NewSet(
-	QuerySet, NewImportRepo, NewExportRepo, NewReviewRepo,
+	QuerySet, NewHandoverReader, NewImportRepo, NewExportRepo, NewReviewRepo,
 	wire.Bind(new(reviewbiz.Repo), new(*review.Service)),
 	wire.Bind(new(importexportbiz.Repo), new(*importexport.Service)),
 	wire.Bind(new(workflow.ImportExport), new(*importexport.Service)),

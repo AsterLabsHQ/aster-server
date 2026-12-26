@@ -24,7 +24,7 @@ func TestRecordCreationPlanningHooks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			items := NewWorkItemRepo(platformdb.NewTxManager(nil), crossspacetx.Hooks{},
 				workitembiz.NewCreationUsecase(), review.Writer(), workitemtx.NotificationIntentReader{},
-				filesbiz.Limits{}, nil, tc.build, nil)
+				filesbiz.Limits{}, nil, tc.build, nil, NoHandover())
 			hooks := reflect.ValueOf(items).Elem().FieldByName("planningHooks")
 			schedule := hooks.FieldByName("PlanDeliverableAndSchedule")
 			if hooks.FieldByName("InsertTaskOnCreate").FieldByName("InsertTask").IsNil() ||

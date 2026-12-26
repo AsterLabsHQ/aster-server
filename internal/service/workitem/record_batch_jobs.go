@@ -24,6 +24,44 @@ func (h *Handler) CreateRecordBatch(ctx kratoshttp.Context, actor workitembiz.Ac
 	return respondRecordBatch(h, ctx, actor, http.StatusAccepted, result, err)
 }
 
+func (h *Handler) PreviewMemberHandover(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	return h.memberHandover(ctx, actor, false)
+}
+
+func (h *Handler) CreateMemberHandover(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	return h.memberHandover(ctx, actor, true)
+}
+
+func (h *Handler) memberHandover(ctx kratoshttp.Context, actor workitembiz.Actor, create bool) error {
+	ctx.Response().Header().Set("Cache-Control", "no-store")
+	projectID := ctx.Vars().Get("projectId")
+	if !h.hooks.ValidIdentifier(projectID) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "项目标识无效")
+	}
+	if ctx.Request().URL.RawQuery != "" {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "成员交接不接受查询参数")
+	}
+	if create && h.batches == nil || !create && h.projects == nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, errServiceNotConfigured)
+	}
+	fields := []string{"memberId", "successorId", "kinds", "typeIds"}
+	if create {
+		fields = append(fields, "previewHash")
+	}
+	input, ok := readJSON[workitembiz.MemberHandoverInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		return h.hooks.ValidateObjectProperties(raw, fields...)
+	})
+	if !ok {
+		return nil
+	}
+	if create {
+		batch, err := h.batches.CreateMemberHandover(ctx, actor, projectID, input)
+		return respondRecordBatch(h, ctx, actor, http.StatusAccepted, batch, err)
+	}
+	preview, err := h.projects.PreviewMemberHandover(ctx, actor, projectID, input)
+	return respondRecordBatch(h, ctx, actor, http.StatusOK, preview, err)
+}
+
 // RecordBatches handles GET /open/v1/projects/{projectId}/record-batches.
 func (h *Handler) RecordBatches(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	projectID, ok, err := h.recordBatchProject(ctx, actor)

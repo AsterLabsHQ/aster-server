@@ -288,6 +288,10 @@ type stubProjectReader struct {
 	err                   error
 }
 
+func (s *stubProjectReader) PreviewMemberHandover(context.Context, workitembiz.Actor, string, workitembiz.MemberHandoverInput) (workitemquery.MemberHandoverPreview, error) {
+	return workitemquery.MemberHandoverPreview{}, nil
+}
+
 func (s *stubProjectReader) MyWork(_ context.Context, _ workitembiz.Actor, input workitembiz.MyWorkQuery) (workitembiz.MyWorkPage, error) {
 	s.lastMyWorkQuery = input
 	return s.myWorkPage, s.err

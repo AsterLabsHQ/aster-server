@@ -675,6 +675,7 @@ type recordUpdate struct {
 	batch                           bool
 	batchTransitionAttachmentClaims map[string]string
 	roleAssignmentPatchID           string
+	preserveNodeAssignees           bool
 	removedDeliverableLinks         []workitembiz.Link
 	deferRecordAudienceCheck        bool
 	sharedProjectLock               bool
@@ -1155,7 +1156,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 	}
 	var plannedNodeAssignees map[string][]string
-	if before.HasNodeFlow && (len(changedIDs) > 0 || businessLineChanged || roleAppearanceChanged || len(changedRoleIDs) > 0) {
+	if before.HasNodeFlow && !input.preserveNodeAssignees && (len(changedIDs) > 0 || businessLineChanged || roleAppearanceChanged || len(changedRoleIDs) > 0) {
 		var previousLineKey string
 		if businessLineChanged && before.BusinessLineID != "" {
 			previousLineKey, err = readHistoricalRecordBusinessLineRoutingKey(ctx, tx, actor.TenantID(), projectID, before.ID)

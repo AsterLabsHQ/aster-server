@@ -120,6 +120,10 @@ func WithPlanningHooks(hooks workitemtx.PlanningHooks) Option {
 	return func(s *Service) { s.planningHooks = hooks }
 }
 
+func WithHandoverReader(reader workitemtx.HandoverReader) Option {
+	return func(s *Service) { s.handoverReader = reader }
+}
+
 // WithNotificationIntentReader connects member notification action-token
 // verification to the read-only notification checks in the transaction.
 func WithNotificationIntentReader(reader workitemtx.NotificationIntentReader) Option {
@@ -163,6 +167,7 @@ type Service struct {
 	linkCollaborators  workitemtx.LinkCollaborators
 	planningHooks      workitemtx.PlanningHooks
 	notificationIntent workitemtx.NotificationIntentReader
+	handoverReader     workitemtx.HandoverReader
 	notifications      notificationtx.Writer
 	files              filestore.Store
 	fileLimits         filesbiz.Limits

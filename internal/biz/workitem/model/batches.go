@@ -49,6 +49,7 @@ type RecordBatch struct {
 	CreatedAt     time.Time  `json:"createdAt"`
 	FinishedAt    *time.Time `json:"finishedAt,omitempty"`
 	ExpiresAt     time.Time  `json:"expiresAt"`
+	Handover      bool       `json:"handover,omitempty"`
 }
 
 type RecordBatchList struct {
