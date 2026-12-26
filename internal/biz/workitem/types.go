@@ -9,6 +9,9 @@ const (
 	MaxRecordCommentBodyBytes   = workitemmodel.MaxRecordCommentBodyBytes
 	MaxRecordCommentMentions    = workitemmodel.MaxRecordCommentMentions
 	MaxRelatedViewAttachTargets = workitemmodel.MaxRelatedViewAttachTargets
+	MaxRecordPresetsPerProject  = workitemmodel.MaxRecordPresetsPerProject
+	MaxRecordPresetNameRunes    = workitemmodel.MaxRecordPresetNameRunes
+	MaxRecordPresetDescRunes    = workitemmodel.MaxRecordPresetDescRunes
 )
 
 type (
@@ -71,6 +74,10 @@ type (
 	SprintScopeTotals                      = workitemmodel.SprintScopeTotals
 	SprintReportItem                       = workitemmodel.SprintReportItem
 	SprintReport                           = workitemmodel.SprintReport
+	RecordPresetSummary                    = workitemmodel.RecordPresetSummary
+	RecordPreset                           = workitemmodel.RecordPreset
+	RecordPresetListQuery                  = workitemmodel.RecordPresetListQuery
+	RecordPresetPage                       = workitemmodel.RecordPresetPage
 )
 
 var (

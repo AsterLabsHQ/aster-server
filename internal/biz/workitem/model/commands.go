@@ -51,6 +51,7 @@ type CreateWorkItemInput struct {
 	ExpectedCrossSpaceFieldBindingsRevision *int64                             `json:"expectedCrossSpaceFieldBindingsRevision,omitempty"`
 	ExpectedBusinessLineDirectoryRevision   *int64                             `json:"expectedBusinessLineDirectoryRevision,omitempty"`
 	TypeID                                  string                             `json:"typeId"`
+	PresetID                                string                             `json:"presetId,omitempty"`
 	BusinessLineID                          string                             `json:"businessLineId,omitempty"`
 	SkipBusinessLineDefault                 bool                               `json:"skipBusinessLineDefault,omitempty"`
 	Title                                   string                             `json:"title"`

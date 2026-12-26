@@ -89,4 +89,9 @@ type Repo interface {
 	ListProjectSprints(context.Context, Actor, string, ProjectSprintQuery) (ProjectSprintPage, error)
 	GetSprintReport(context.Context, Actor, string, string) (SprintReport, error)
 	MoveSprintItems(context.Context, Actor, string, string, MoveSprintItemsInput) (MoveSprintItemsResult, error)
+	ListRecordPresets(context.Context, Actor, string, RecordPresetListQuery) (RecordPresetPage, error)
+	GetRecordPreset(context.Context, Actor, string, string) (RecordPreset, error)
+	CreateRecordPreset(context.Context, Actor, string, CreateRecordPresetInput) (RecordPreset, error)
+	UpdateRecordPreset(context.Context, Actor, string, string, UpdateRecordPresetInput) (RecordPreset, error)
+	DeleteRecordPreset(context.Context, Actor, string, string, int64) error
 }

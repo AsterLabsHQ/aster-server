@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,7 +47,7 @@ type recordCreationOptions struct {
 }
 
 func (s *Service) normalizeCreateRecordInput(actor workitembiz.Actor, projectID string, input workitembiz.CreateWorkItemInput) (workitembiz.CreateWorkItemInput, error) {
-	if actor.IsApplication() && (input.AssigneeIDs != nil || input.RoleAssignments != nil || input.RoleAppearanceOverrides != nil) {
+	if actor.IsApplication() && (input.AssigneeIDs != nil || input.RoleAssignments != nil || input.RoleAppearanceOverrides != nil || input.PresetID != "") {
 		return workitembiz.CreateWorkItemInput{}, applicationOperationForbidden()
 	}
 	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1 {
@@ -58,11 +59,18 @@ func (s *Service) normalizeCreateRecordInput(actor workitembiz.Actor, projectID 
 	if input.ExpectedCrossSpaceFieldBindingsRevision != nil && *input.ExpectedCrossSpaceFieldBindingsRevision < 0 {
 		return workitembiz.CreateWorkItemInput{}, invalid("invalid_revision", "预期跨空间关联字段绑定修订号须为非负整数")
 	}
-	title, err := workitemmodel.NormalizeTitle(input.Title)
-	if err != nil {
-		return workitembiz.CreateWorkItemInput{}, err
+	if input.PresetID != "" && strings.TrimSpace(input.Title) == "" {
+		if strings.ContainsRune(input.Title, 0) {
+			return workitembiz.CreateWorkItemInput{}, invalid("invalid_title", "标题应为 1 至 200 个字符")
+		}
+		input.Title = ""
+	} else {
+		title, err := workitemmodel.NormalizeTitle(input.Title)
+		if err != nil {
+			return workitembiz.CreateWorkItemInput{}, err
+		}
+		input.Title = title
 	}
-	input.Title = title
 	if input.Values == nil {
 		input.Values = make(map[string]json.RawMessage)
 	}

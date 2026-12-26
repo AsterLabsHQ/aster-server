@@ -51,13 +51,19 @@ type stubService struct {
 	sprintPage        workitembiz.ProjectSprintPage
 	sprintReport      workitembiz.SprintReport
 	moveSprintResult  workitembiz.MoveSprintItemsResult
+	presetPage        workitembiz.RecordPresetPage
+	preset            workitembiz.RecordPreset
 	err               error
 
 	lastProjectID         string
 	lastRecordID          string
 	lastTypeID            string
+	lastPresetID          string
 	lastSprintQuery       workitembiz.ProjectSprintQuery
 	lastMoveSprintInput   workitembiz.MoveSprintItemsInput
+	lastPresetListQuery   workitembiz.RecordPresetListQuery
+	lastCreatePresetInput workitembiz.CreateRecordPresetInput
+	lastUpdatePresetInput workitembiz.UpdateRecordPresetInput
 	lastMyWorkQuery       workitembiz.MyWorkQuery
 	lastPageQuery         workitembiz.RecordPageQuery
 	lastCommentID         string
@@ -452,6 +458,31 @@ func (s *stubService) MoveSprintItems(_ context.Context, _ workitembiz.Actor, pr
 	return s.moveSprintResult, s.err
 }
 
+func (s *stubService) ListRecordPresets(_ context.Context, _ workitembiz.Actor, projectID string, query workitembiz.RecordPresetListQuery) (workitembiz.RecordPresetPage, error) {
+	s.lastProjectID, s.lastPresetListQuery = projectID, query
+	return s.presetPage, s.err
+}
+
+func (s *stubService) GetRecordPreset(_ context.Context, _ workitembiz.Actor, projectID, presetID string) (workitembiz.RecordPreset, error) {
+	s.lastProjectID, s.lastPresetID = projectID, presetID
+	return s.preset, s.err
+}
+
+func (s *stubService) CreateRecordPreset(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.CreateRecordPresetInput) (workitembiz.RecordPreset, error) {
+	s.lastProjectID, s.lastCreatePresetInput = projectID, input
+	return s.preset, s.err
+}
+
+func (s *stubService) UpdateRecordPreset(_ context.Context, _ workitembiz.Actor, projectID, presetID string, input workitembiz.UpdateRecordPresetInput) (workitembiz.RecordPreset, error) {
+	s.lastProjectID, s.lastPresetID, s.lastUpdatePresetInput = projectID, presetID, input
+	return s.preset, s.err
+}
+
+func (s *stubService) DeleteRecordPreset(_ context.Context, _ workitembiz.Actor, projectID, presetID string, revision int64) error {
+	s.lastProjectID, s.lastPresetID, s.lastDeleteRev = projectID, presetID, revision
+	return s.err
+}
+
 type stubCrossSpaceAttach struct {
 	preview crossspacemodel.RelatedViewAttachPreview
 	links   []crossspacemodel.CrossSpaceRecordLink
@@ -593,6 +624,11 @@ func newTestServer(t *testing.T, svc workitembiz.Repo, actor workitembiz.Actor) 
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/sprints", h.ListProjectSprints)
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/sprint-report", h.GetSprintReport)
 	bind(http.MethodPost, "/api/v1/projects/{projectId}/records/{recordId}:move-sprint-items", h.MoveSprintItems)
+	bind(http.MethodGet, "/api/v1/projects/{projectId}/record-presets", h.ListRecordPresets)
+	bind(http.MethodGet, "/api/v1/projects/{projectId}/record-presets/{presetId}", h.GetRecordPreset)
+	bind(http.MethodPost, "/api/v1/projects/{projectId}/record-presets", h.CreateRecordPreset)
+	bind(http.MethodPatch, "/api/v1/projects/{projectId}/record-presets/{presetId}", h.UpdateRecordPreset)
+	bind(http.MethodDelete, "/api/v1/projects/{projectId}/record-presets/{presetId}", h.DeleteRecordPreset)
 	return srv
 }
 

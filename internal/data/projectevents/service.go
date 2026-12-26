@@ -39,6 +39,7 @@ func (AuditWriter) AppendProjectEvent(ctx context.Context, tx *sql.Tx, actor wor
 ) error {
 	switch eventType {
 	case "project.view_created", "project.view_updated", "project.view_deleted", "project.view_restored",
+		"project.record_preset_created", "project.record_preset_updated", "project.record_preset_deleted",
 		"project.metric_chart_created", "project.metric_chart_updated", "project.metric_chart_deleted", "project.metric_chart_restored",
 		"project.metric_board_created", "project.metric_board_updated", "project.metric_board_deleted", "project.metric_board_restored", "project.metric_board_access_updated",
 		"work_item.related_view_settings_updated", "work_item.node_confirmations_revoked",

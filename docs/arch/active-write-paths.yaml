@@ -15,7 +15,7 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
-  desired_sha256: 537cea9d5fcc0ffa358b223e856b81a59746d1d4f6ad5cfaca13315dea8d1fa0
+  desired_sha256: 65b5d9c5dca261ef926c51237d4c42c86d2257765eb2bf33eeb2de91211e4bf4
   sql_sha256: 6a9eb8e3833cec088924d9e80196385a7367d5edd089eb82d18ac49bb817f04c
   removed_tables:
     - name: project_attachments
@@ -156,6 +156,8 @@ active_schema:
       owner: workitem
     - name: sprint_scope_entries
       owner: workitem
+    - name: record_presets
+      owner: workitem
     - name: record_exports
       owner: importexport
     - name: agent_attempts
@@ -282,6 +284,24 @@ active_schema:
       referenced_owner: workitem
       referenced_columns: [tenant_id, project_id, id]
       on_delete: cascade
+      on_update: no action
+    - table: record_presets
+      owner: workitem
+      columns: [tenant_id, project_id, type_id]
+      constraint: record_presets_type_fkey
+      references: entity_types
+      referenced_owner: definition
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: cascade
+      on_update: no action
+    - table: record_presets
+      owner: workitem
+      columns: [tenant_id, created_by_member_id]
+      constraint: record_presets_created_by_fkey
+      references: tenant_members
+      referenced_owner: identity
+      referenced_columns: [tenant_id, id]
+      on_delete: no action
       on_update: no action
     - table: agent_attempts
       owner: agent

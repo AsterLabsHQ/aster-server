@@ -116,6 +116,11 @@ func validateCreateRecordJSON(raw []byte) error {
 			if json.Unmarshal(value, &id) != nil || !validIdentifier(id) {
 				return errors.New("invalid owner node identifier")
 			}
+		case "presetid":
+			var id string
+			if json.Unmarshal(value, &id) != nil || id == "" {
+				return errors.New("invalid preset identifier")
+			}
 		case "businesslineid":
 			var id string
 			if json.Unmarshal(value, &id) != nil || !validIdentifier(id) {

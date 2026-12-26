@@ -58,6 +58,8 @@ type (
 	MoveSprintItemsInput                = workitemmodel.MoveSprintItemsInput
 	MoveSprintItemsSkipped              = workitemmodel.MoveSprintItemsSkipped
 	MoveSprintItemsResult               = workitemmodel.MoveSprintItemsResult
+	CreateRecordPresetInput             = workitemmodel.CreateRecordPresetInput
+	UpdateRecordPresetInput             = workitemmodel.UpdateRecordPresetInput
 )
 
 const (
