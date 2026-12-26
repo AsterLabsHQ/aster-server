@@ -519,7 +519,7 @@ func (s *Service) ImportExportWriteAccessTx(ctx context.Context, tx *sql.Tx, act
 }
 
 func resolveImportExportRecordByCode(ctx context.Context, access recordAccess, code string) (string, error) {
-	prefix, digits, ok := strings.Cut(code, "-")
+	prefix, digits, ok := strings.Cut(strings.ToUpper(strings.TrimSpace(code)), "-")
 	if !ok || prefix == "" || digits == "" {
 		return "", invisibleRecord()
 	}
@@ -556,9 +556,10 @@ func (s *Service) applyImportExportRecordUpdate(ctx context.Context, access reco
 	if recordID == "" {
 		return importexportmodel.UpdateRecordResult{}, invisibleRecord()
 	}
-	// Use a fresh access per row so cached group checks never cross rows during preview.
+	// Keep group checks fresh per row while sharing immutable definition and field-policy caches.
 	rowAccess := recordAccessFromContext(access.tx, importWorkItemScope(access))
 	rowAccess.projectDefinitions = access.projectDefinitions
+	rowAccess.fieldCache = access.fieldCache
 	if err := rowAccess.requireRecordVisibility(ctx, recordID, true); err != nil {
 		return importexportmodel.UpdateRecordResult{}, err
 	}
@@ -572,15 +573,31 @@ func (s *Service) applyImportExportRecordUpdate(ctx context.Context, access reco
 
 	var values map[string]json.RawMessage
 	if len(input.Values) > 0 {
-		values = input.Values
+		definition, err := rowAccess.projectDefinitions.load(ctx, rowAccess.tx, rowAccess.actor.TenantID(), rowAccess.projectID, revision)
+		if err != nil {
+			return importexportmodel.UpdateRecordResult{}, err
+		}
+		kind, err := configuredProjectType(definition, before.TypeID)
+		if err != nil {
+			return importexportmodel.UpdateRecordResult{}, err
+		}
+		values = mergeImportPartialDateRanges(projectTypeFields(definition, kind), before.Values, input.Values)
 	}
 	var schedule *Schedule
 	if input.Schedule != nil {
 		copied := Schedule(*input.Schedule)
-		// The import schedule column carries dates only, so preserve any stored estimate.
-		if before.Schedule != nil && before.Schedule.EstimateMinutes != nil {
-			est := *before.Schedule.EstimateMinutes
-			copied.EstimateMinutes = &est
+		// Preserve omitted schedule parts (start, due, estimate) instead of clearing them.
+		if before.Schedule != nil {
+			if copied.StartDate == "" {
+				copied.StartDate = before.Schedule.StartDate
+			}
+			if copied.DueDate == "" {
+				copied.DueDate = before.Schedule.DueDate
+			}
+			if before.Schedule.EstimateMinutes != nil {
+				est := *before.Schedule.EstimateMinutes
+				copied.EstimateMinutes = &est
+			}
 		}
 		schedule = &copied
 	}
@@ -600,6 +617,23 @@ func (s *Service) applyImportExportRecordUpdate(ctx context.Context, access reco
 		return importexportmodel.UpdateRecordResult{RecordID: before.ID, Changed: false}, nil
 	}
 
+	if dryRun {
+		// Reuse the already-loaded visibility and record snapshot so dry-run does not re-query them.
+		var actions map[string]recordActionAccess
+		if !rowAccess.admin {
+			action, err := rowAccess.loadCurrentRecordActionAccess(ctx, before.ID)
+			if err != nil {
+				return importexportmodel.UpdateRecordResult{}, err
+			}
+			actions = map[string]recordActionAccess{before.ID: action}
+		}
+		rowAccess.checking = &recordBatchState{
+			revisions: map[string]workitembiz.WorkItemRevision{before.ID: ""},
+			records:   map[string]workitembiz.Record{before.ID: before},
+			actions:   actions,
+		}
+	}
+
 	txInput := workitemtx.UpdateRecordTxInput{
 		Revision:    before.Revision,
 		Title:       input.Title,
@@ -612,6 +646,7 @@ func (s *Service) applyImportExportRecordUpdate(ctx context.Context, access reco
 	if err != nil {
 		return importexportmodel.UpdateRecordResult{}, err
 	}
+	update.skipProjection = true
 	after, err := s.updateRecordInTransaction(ctx, rowAccess, revision, before.ID, update, dryRun)
 	if err != nil {
 		if domain, ok := errs.As(err); ok && domain.Code == "field_write_forbidden" && len(values) > 0 {
@@ -627,10 +662,49 @@ func (s *Service) applyImportExportRecordUpdate(ctx context.Context, access reco
 	changed := after.Title != before.Title ||
 		!slices.Equal(before.AssigneeIDs, after.AssigneeIDs) ||
 		!schedulesEqual(before.Schedule, after.Schedule) ||
-		slices.ContainsFunc(slices.Sorted(maps.Keys(values)), func(id string) bool {
-			return !jsonValuesEqual(before.Values[id], after.Values[id])
-		})
+		len(changedRecordFields(before.Values, after.Values)) > 0
 	return importexportmodel.UpdateRecordResult{RecordID: before.ID, Changed: changed}, nil
+}
+
+func mergeImportPartialDateRanges(fields map[string]configmodel.Field, before, submitted map[string]json.RawMessage) map[string]json.RawMessage {
+	var merged map[string]json.RawMessage
+	for id, raw := range submitted {
+		if fields[id].Kind != "date_range" {
+			continue
+		}
+		var next struct {
+			StartDate string `json:"startDate"`
+			EndDate   string `json:"endDate"`
+		}
+		if json.Unmarshal(raw, &next) != nil || (next.StartDate != "" && next.EndDate != "") {
+			continue
+		}
+		var prev struct {
+			StartDate string `json:"startDate"`
+			EndDate   string `json:"endDate"`
+		}
+		if len(before[id]) == 0 || json.Unmarshal(before[id], &prev) != nil {
+			continue
+		}
+		if next.StartDate == "" {
+			next.StartDate = prev.StartDate
+		}
+		if next.EndDate == "" {
+			next.EndDate = prev.EndDate
+		}
+		encoded, err := json.Marshal(next)
+		if err != nil {
+			continue
+		}
+		if merged == nil {
+			merged = maps.Clone(submitted)
+		}
+		merged[id] = encoded
+	}
+	if merged != nil {
+		return merged
+	}
+	return submitted
 }
 
 func forbiddenImportFieldIDs(ctx context.Context, access recordAccess, record workitembiz.Record, values map[string]json.RawMessage) []string {

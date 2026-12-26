@@ -453,3 +453,53 @@ func TestRecordImportCascadingOptionResolution(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordImportUpdateValueParsingAndHashCompatibility(t *testing.T) {
+	fieldRange := Field{
+		ID: "window", Name: "窗口期", Kind: "date_range",
+		ValidateValue: func(json.RawMessage) error { return nil },
+	}
+	// Partial date_range is rejected in create mode and parsed in update mode so existing parts are kept.
+	if _, err := parseImportDateRange(fieldRange, "2026-04-01 ~", false, false); err == nil {
+		t.Fatal("expected partial date_range to fail in create mode")
+	}
+	partial, err := parseImportDateRange(fieldRange, "2026-04-01 ~", false, true)
+	if err != nil || string(partial) != `{"startDate":"2026-04-01","endDate":""}` {
+		t.Fatalf("partial update date_range = %s, %v", partial, err)
+	}
+
+	// Display code normalizes surrounding spaces and case in update mode.
+	schema := recordImportSchemaContext{
+		mode:      importexportbiz.RecordImportModeUpdate,
+		cellRules: testCellRules(),
+		typeID:    "bug",
+		byID:      make(map[string]recordImportTarget),
+		byName:    make(map[string][]recordImportTarget),
+	}
+	schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColCode, Name: "展示编号", Category: "identifier", FieldKind: "identifier", Writable: true})
+	cols := []importexportbiz.RecordImportColumn{{Index: 0, RawHeader: "__code", Target: importexportbiz.ImportColCode, Status: "matched"}}
+	parsed := parseImportRow(schema, cols, newRecordImportMemberDirectory(), 3, []string{"  bug-42  "})
+	if len(parsed.errors) != 0 || parsed.targetDisplayCode != "BUG-42" || parsed.updateInput.DisplayCode != "BUG-42" {
+		t.Fatalf("expected trimmed uppercase code BUG-42, got code=%q errs=%+v", parsed.targetDisplayCode, parsed.errors)
+	}
+
+	// Create-mode preview hash omits update-only fields and differs from update-mode hash.
+	createHash, err := computeRecordImportPreviewHash("t1", "p1", "imp1", importexportbiz.Actor{}, importexportbiz.RecordImportModeCreate, "bug", 1, 1, cols, 1, 1, 0, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyHash, err := computeRecordImportPreviewHash("t1", "p1", "imp1", importexportbiz.Actor{}, "", "bug", 1, 1, cols, 1, 1, 0, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if createHash != legacyHash {
+		t.Fatalf("create-mode preview hash drifted from legacy empty mode: %s vs %s", createHash, legacyHash)
+	}
+	updateHash, err := computeRecordImportPreviewHash("t1", "p1", "imp1", importexportbiz.Actor{}, importexportbiz.RecordImportModeUpdate, "bug", 1, 1, cols, 1, 0, 1, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updateHash == createHash {
+		t.Fatal("update-mode preview hash must differ from create-mode preview hash")
+	}
+}

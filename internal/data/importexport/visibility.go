@@ -170,7 +170,7 @@ func (visibility recordImportOutputVisibility) safeImportErrorDescription(column
 			return ""
 		}
 		message = "标题应为 1 至 200 个字符"
-	case "invalid_field_value", "invalid_field_option", "disabled_field_option", "duplicate_field_option", "invalid_member", "invalid_assignee":
+	case "invalid_field_value", "invalid_field_option", "ambiguous_field_option", "field_option_disabled", "field_option_has_children", "duplicate_field_option", "invalid_member", "invalid_member_reference", "duplicate_member", "invalid_assignee":
 		message = "填写的字段值无效"
 	case "invalid_schedule", "invalid_schedule_date", "invalid_schedule_range", "invalid_estimate_minutes":
 		message = "排期值无效"

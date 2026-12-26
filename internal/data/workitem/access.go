@@ -394,11 +394,6 @@ func newRecordAccess(tx *sql.Tx, actor workitembiz.Actor, projectID string) reco
 	}
 }
 
-func authorizeRecordRead(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string) (recordAccess, error) {
-	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item.read")
-	return access, err
-}
-
 func authorizeRecordResourceRead(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, permissionID string) (recordAccess, int64, error) {
 	scope, err := recordAuthorizationContext(tx, actor, projectID, permissionID)
 	if err != nil {
@@ -764,6 +759,12 @@ func (access recordAccess) loadCreatableRecordType(ctx context.Context, typeID s
 // loadUpdatableRecordType checks that a type exists and is accessible to the
 // caller without requiring creation permission or an enabled type.
 func (access recordAccess) loadUpdatableRecordType(ctx context.Context, typeID string, lockGroups bool) error {
+	if access.actor.IsApplication() {
+		// Update imports inspect existing items, so installations need work_items:read too.
+		if err := appInstallationAccess(ctx, access.tx, access.actor, applicationScopeWorkItemsRead, lockGroups); err != nil {
+			return err
+		}
+	}
 	var visibility string
 	var rawGroups []byte
 	err := access.tx.QueryRowContext(ctx, `SELECT visibility, to_jsonb(read_group_ids) FROM entity_types

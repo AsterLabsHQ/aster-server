@@ -1,6 +1,6 @@
 # HTTP 与内部 RPC 契约
 
-本仓直接导入 [aster-proto](https://github.com/AsterLabsHQ/aster-proto/tree/d95841fe1d064f9cf8bcfaca51c7b7a4db54b1e1) 发布的 Go 包。[go.mod](../../go.mod) 固定公开版本，[go.sum](../../go.sum) 校验内容。服务端不保存协议源文件或生成副本，不调用协议编译器和生成插件。客户端可以通过同一模块的别名使用同一个 Go 类型、字段编号与反射描述符。
+本仓直接导入 [aster-proto](https://github.com/AsterLabsHQ/aster-proto/tree/91089d03f74e9bb9eac1ce117d49faec2546c180) 发布的 Go 包。[go.mod](../../go.mod) 固定公开版本，[go.sum](../../go.sum) 校验内容。服务端不保存协议源文件或生成副本，不调用协议编译器和生成插件。客户端可以通过同一模块的别名使用同一个 Go 类型、字段编号与反射描述符。
 
 | Go 包，相对 `github.com/AsterLabsHQ/aster-proto/` | 在服务端的用途 |
 | --- | --- |
@@ -42,7 +42,7 @@ make openapi OPENAPI_OUT="$docenv/rebuilt.yaml"
 cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 ```
 
-[导出器](../../tools/openapi/render.py)校验模块路径、版本、Go 校验和及缓存完整性，拒绝本地替换。[独立命令](../../cmd/openapi/main.go)通过服务使用的原生 Go 包读取描述符，以管道传给导出器。导出器在内存解析扩展，使用同一模块的 [tools/layout.json](https://github.com/AsterLabsHQ/aster-proto/blob/d95841fe1d064f9cf8bcfaca51c7b7a4db54b1e1/tools/layout.json) 恢复顺序，调用[投影器](https://github.com/AsterLabsHQ/aster-proto/blob/d95841fe1d064f9cf8bcfaca51c7b7a4db54b1e1/tools/projection.py)读取 28 份[补注](https://github.com/AsterLabsHQ/aster-proto/tree/d95841fe1d064f9cf8bcfaca51c7b7a4db54b1e1/annotations)。不读取邻接仓、不创建协议代码或中间描述符文件。`make check-openapi` 只比较字节，缺失或不一致即失败。省略 `OPENAPI_OUT` 的 `make openapi` 可从头写出 `api/openapi.yaml`，不会更新任何批准基线。
+[导出器](../../tools/openapi/render.py)校验模块路径、版本、Go 校验和及缓存完整性，拒绝本地替换。[独立命令](../../cmd/openapi/main.go)通过服务使用的原生 Go 包读取描述符，以管道传给导出器。导出器在内存解析扩展，使用同一模块的 [tools/layout.json](https://github.com/AsterLabsHQ/aster-proto/blob/91089d03f74e9bb9eac1ce117d49faec2546c180/tools/layout.json) 恢复顺序，调用[投影器](https://github.com/AsterLabsHQ/aster-proto/blob/91089d03f74e9bb9eac1ce117d49faec2546c180/tools/projection.py)读取 28 份[补注](https://github.com/AsterLabsHQ/aster-proto/tree/91089d03f74e9bb9eac1ce117d49faec2546c180/annotations)。不读取邻接仓、不创建协议代码或中间描述符文件。`make check-openapi` 只比较字节，缺失或不一致即失败。省略 `OPENAPI_OUT` 的 `make openapi` 可从头写出 `api/openapi.yaml`，不会更新任何批准基线。
 
 原 `aster-server/api` 根包只嵌入 YAML。曾使用域子包的 Go 调用方须按上表切换到公开消息包。原业务 gRPC 桩从未在进程中提供业务 RPC，HTTP 调用地址与权限不变。只有内部身份服务注册 gRPC，仍使用 `/aster.identity.v1.Identity/Authenticate`。
 

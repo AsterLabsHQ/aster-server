@@ -527,9 +527,6 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, store *jobs.Stor
 					if _, relErr := tx.ExecContext(ctx, `RELEASE SAVEPOINT import_row`); relErr != nil {
 						return errors.Join(rowErr, relErr)
 					}
-					if rowErrCol == "" {
-						rowErrCol = mapUpdateErrorColumn(rowErr, idCol.Target)
-					}
 					outcomes = append(outcomes, importRowOutcome{
 						RowNumber:       item.rowNumber,
 						ExecutionStatus: "failed",
@@ -867,15 +864,18 @@ func firstPreviewRowError(errs []importexportbiz.RecordImportRowError) (code, co
 }
 
 func (s *Service) appendRecordImportCompletedEvent(ctx context.Context, tx *sql.Tx, actor importexportbiz.Actor, projectID string, session importexportbiz.RecordImportSession) error {
-	mode := session.Mode
-	if mode == "" {
-		mode = importexportbiz.RecordImportModeCreate
+	completion := importexportmodel.Completion{
+		ImportID: session.ID, TypeID: session.TypeID, Status: session.Status, TotalRows: session.TotalRows,
+		CreatedRows: session.CreatedRows, FailedRows: session.FailedRows, SkippedRows: session.SkippedRows,
 	}
-	return s.collaborators.Execution.AppendCompleted(ctx, tx, actor, projectID, importexportmodel.Completion{
-		ImportID: session.ID, Mode: mode, TypeID: session.TypeID, Status: session.Status, TotalRows: session.TotalRows,
-		CreatedRows: session.CreatedRows, UpdatedRows: session.UpdatedRows, UnchangedRows: session.UnchangedRows,
-		FailedRows: session.FailedRows, SkippedRows: session.SkippedRows,
-	})
+	// Keep create-mode completion events byte-for-byte identical to the 7-field legacy payload.
+	if session.Mode == importexportbiz.RecordImportModeUpdate {
+		updated, unchanged := session.UpdatedRows, session.UnchangedRows
+		completion.Mode = session.Mode
+		completion.UpdatedRows = &updated
+		completion.UnchangedRows = &unchanged
+	}
+	return s.collaborators.Execution.AppendCompleted(ctx, tx, actor, projectID, completion)
 }
 
 func (s *Service) handleRecordImportBatchError(ctx context.Context, store *jobs.Store, lease *jobs.Lease,
