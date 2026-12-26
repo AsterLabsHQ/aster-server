@@ -23,11 +23,11 @@ func TestServiceGrants(t *testing.T) {
 		"items": "item", "audit": "item", "members": "identity", "groups": "identity", "users": "identity", "tenants": "identity",
 		"events": PerServiceInfra, "outbox": PerServiceInfra, "leases": PerServiceInfra,
 	}
-	direct := RuntimeSQL{Reads: []string{"active"}, Locks: []string{"users"}, Writes: []SQLWrite{{Operation: "update", Table: "outbox"}}}
+	direct := RuntimeSQL{Reads: []string{"active"}, Locks: []string{"users", "leases"}, Writes: []SQLWrite{{Operation: "update", Table: "outbox"}}}
 	got, _, err := serviceGrants(inventory, owners, "item", direct)
 	want := map[string]string{
 		"runtime_schema_status": "s", "items": "siud", "audit": "si", "active": "s", "members": "s", "groups": "s", "users": "sl",
-		"events": "i", "outbox": "su", "check_group(text[], timestamp with time zone)": "x",
+		"events": "i", "outbox": "su", "leases": "sul", "check_group(text[], timestamp with time zone)": "x",
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, %v; want %v", got, err, want)
