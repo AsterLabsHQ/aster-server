@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 306 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 308 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -32,8 +32,8 @@
 | [internal/data/agent/service.go:77](../../internal/data/agent/service.go#L77) | `requireAdmin` | `FOR SHARE` |
 | [internal/data/agent/service.go:85](../../internal/data/agent/service.go#L85) | `requireAdmin` | `FOR SHARE` |
 | [internal/data/agent/service.go:139](../../internal/data/agent/service.go#L139) | `write` | `pg_advisory_xact_lock($1)` |
-| [internal/data/authzread/installation_project_editor.go:30](../../internal/data/authzread/installation_project_editor.go#L30) | `ReadApplicationProjectEditorGrant` | `FOR SHARE OF i` |
-| [internal/data/authzread/installation_project_editor.go:42](../../internal/data/authzread/installation_project_editor.go#L42) | `ReadApplicationProjectEditorGrant` | `FOR SHARE` |
+| [internal/data/authzread/installation_project_editor.go:32](../../internal/data/authzread/installation_project_editor.go#L32) | `ReadApplicationProjectEditorGrant` | `FOR SHARE OF i` |
+| [internal/data/authzread/installation_project_editor.go:45](../../internal/data/authzread/installation_project_editor.go#L45) | `ReadApplicationProjectEditorGrant` | `FOR SHARE` |
 | [internal/data/authzread/project_access.go:65](../../internal/data/authzread/project_access.go#L65) | `ShareMemberIdentities` | `FOR SHARE` |
 | [internal/data/authzread/project_access.go:72](../../internal/data/authzread/project_access.go#L72) | `ShareMemberIdentities` | `FOR SHARE OF account` |
 | [internal/data/authzread/project_access.go:227](../../internal/data/authzread/project_access.go#L227) | `MatchesPermissionGroup` | `FOR SHARE OF g` |
@@ -192,6 +192,7 @@
 | [internal/data/openplatform/application_authorization.go:62](../../internal/data/openplatform/application_authorization.go#L62) | `lockTenantAdmin` | `FOR SHARE OF account` |
 | [internal/data/openplatform/application_authorization.go:67](../../internal/data/openplatform/application_authorization.go#L67) | `lockTenantAdmin` | `FOR SHARE` |
 | [internal/data/openplatform/application_credentials.go:74](../../internal/data/openplatform/application_credentials.go#L74) | `IssueApplicationToken` | `FOR UPDATE` |
+| [internal/data/openplatform/application_grants.go:60](../../internal/data/openplatform/application_grants.go#L60) | `PutApplicationProjectGrant` | `FOR UPDATE` |
 | [internal/data/openplatform/application_management.go:220](../../internal/data/openplatform/application_management.go#L220) | `findApplicationInstallation` | `FOR UPDATE OF i` |
 | [internal/data/openplatform/event_subscriptions.go:72](../../internal/data/openplatform/event_subscriptions.go#L72) | `loadEventSubscription` | `FOR UPDATE OF s` |
 | [internal/data/openplatform/event_subscriptions.go:104](../../internal/data/openplatform/event_subscriptions.go#L104) | `lockEventInstallation` | `FOR UPDATE` |
@@ -296,6 +297,7 @@
 | [internal/data/workitem/record_access_writes.go:381](../../internal/data/workitem/record_access_writes.go#L381) | `lockTenantAdminSubject` | `FOR SHARE` |
 | [internal/data/workitem/record_access_writes.go:461](../../internal/data/workitem/record_access_writes.go#L461) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
 | [internal/data/workitem/record_access_writes.go:482](../../internal/data/workitem/record_access_writes.go#L482) | `manageProjectConfiguration` | `FOR UPDATE` |
+| [internal/data/workitem/record_automation.go:191](../../internal/data/workitem/record_automation.go#L191) | `automationAssigneeIDs` | `FOR SHARE OF m, u NOWAIT` |
 | [internal/data/workitem/record_batch_job.go:297](../../internal/data/workitem/record_batch_job.go#L297) | `CancelRecordBatch` | `FOR UPDATE` |
 | [internal/data/workitem/record_batch_job.go:374](../../internal/data/workitem/record_batch_job.go#L374) | `claimRecordBatch` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/workitem/record_batch_job.go:445](../../internal/data/workitem/record_batch_job.go#L445) | `runRecordBatch` | `FOR UPDATE` |

@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"21cbd942897f7d7737ffabc44db825bfa5b556d1155577bcfdeefd0c8ffcaca8","aster_insights_runtime":"26e02a6084a1c8a3e7641f6b81270b4158e893970d7581364f268dd03f80d2e4","aster_planning_runtime":"eb24e3454f9edcc96e84afa6eb986e33893d8ee5c9d9eb1b9c2353ccad240260","aster_project_runtime":"21360462a6fda04d86a97e1cea4a78ff7f833ea9273d545641452672121cf2dd","aster_workitem_runtime":"7d8b7e1e77db3520d747586827626272d5c56d47a26402b735f34242f9befab9"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"8318d6d85fcf38daa71ae8e3093680aeff08719027b595bf7178987aa0828b99","aster_insights_runtime":"26e02a6084a1c8a3e7641f6b81270b4158e893970d7581364f268dd03f80d2e4","aster_planning_runtime":"eb24e3454f9edcc96e84afa6eb986e33893d8ee5c9d9eb1b9c2353ccad240260","aster_project_runtime":"21360462a6fda04d86a97e1cea4a78ff7f833ea9273d545641452672121cf2dd","aster_workitem_runtime":"7d8b7e1e77db3520d747586827626272d5c56d47a26402b735f34242f9befab9"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -25,7 +25,7 @@ FROM (VALUES
     ('aster_identity_runtime', 'application_access_tokens', 'openplatform', 'sid', 'B2-H', NULL),
     ('aster_identity_runtime', 'application_installations', 'openplatform', 'siul', 'B2-H B2-L1', NULL),
     ('aster_identity_runtime', 'application_management_audit', 'openplatform', 'i', 'B2-H', NULL),
-    ('aster_identity_runtime', 'application_project_grants', 'openplatform', 'siud', 'B2-H', NULL),
+    ('aster_identity_runtime', 'application_project_grants', 'openplatform', 'siudl', 'B2-H B2-L1', NULL),
     ('aster_identity_runtime', 'applications', 'openplatform', 'si', 'B2-H', NULL),
     ('aster_identity_runtime', 'audit_events', 'per_service_infra', 'i', '', NULL),
     ('aster_identity_runtime', 'automation_active_node_dwell_opened_at(jsonb)', '', 'x', '', NULL),
