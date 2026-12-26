@@ -439,6 +439,8 @@ PUT	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/as
 POST	/open/v1/projects/{projectId}/records/{recordId}:copy	copyRecord	workitem	true	false	6	[]	05eac68aa9691f32b2a593702a149dd7ba5b66fae31c998b9dae3ac607061ad9
 POST	/open/v1/projects/{projectId}/records/{recordId}:preview-type-change	previewRecordTypeChange	workitem	true	false	6	[]	9cb9c084d776295a3c3b57f01625e76593bbb34bae4a941e43f1d1ecb0366e48
 POST	/open/v1/projects/{projectId}/records/{recordId}:change-type	changeRecordType	workitem	true	false	6	[]	eec052d4386eb2b1a3392a26ade479aedcbf45f77d418b4674566d7576fbfab3
+POST	/open/v1/projects/{projectId}/records/{recordId}:preview-move	previewRecordMove	workitem	true	false	6	[]	c75b8c2b155b89c8abc6475cace2a6f20f9b41bfe9cc28b97f42a9d784047f60
+POST	/open/v1/projects/{projectId}/records/{recordId}:move	moveRecord	workitem	true	false	6	[]	c37ea71dd63c761f847bd8a18e9585ef8d2603db263012fab9d86c795e67f496
 POST	/open/v1/projects/{projectId}/records/{recordId}:terminate	terminateRecord	workitem	true	false	6	[]	5f0e4b0174ae66111e32de3139253e36bb8b717be02a448668730b52466d1228
 POST	/open/v1/projects/{projectId}/records/{recordId}:resume	resumeRecord	workitem	true	false	6	[]	298e4a19f8ebb156a1932e83887218e44de38713b9f4da8564746cefb4ca0c47
 POST	/open/v1/projects/{projectId}/records/{recordId}:freeze	freezeRecord	workitem	true	false	6	[]	7334c27ff5b5395a3dcbd908a7efc110993af023e6862c2b5ab6bff8ca4ea01e

@@ -29,7 +29,7 @@ var grantReleases = map[string]int64{
 	"aster_identity_runtime": 8,
 	"aster_insights_runtime": 3,
 	"aster_planning_runtime": 5,
-	"aster_project_runtime":  6,
+	"aster_project_runtime":  7,
 	"aster_runtime":          11,
 	"aster_workitem_runtime": 6,
 }

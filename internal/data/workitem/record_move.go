@@ -758,9 +758,9 @@ func (s *Service) copyRecordCommentsForMoveTx(ctx context.Context, tx *sql.Tx, t
 				JOIN tenant_members member ON (member.tenant_id, member.id) = (membership.tenant_id, membership.member_id)
 				LEFT JOIN users account ON account.id = member.user_id
 				WHERE (item.tenant_id, item.project_id, item.id) = ($1, $2, $3::uuid)
+				  AND `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("member.id"), authzsql.Ref("membership.role='admin'"), authzsql.NotDeleted)+`
 				  AND membership.member_id = ANY($5::text[])
 				  AND member.status = 'active' AND (member.user_id IS NULL OR account.status = 'active')
-				  AND `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("member.id"), authzsql.Ref("membership.role='admin'"), authzsql.NotDeleted)+`
 				ON CONFLICT (tenant_id, project_id, record_id, comment_id, member_id) DO NOTHING`,
 				tenantID, targetProjectID, targetRecordID, newID, item.MentionMemberIDs, item.CreatedAt); err != nil {
 				return err

@@ -2,22 +2,22 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: 2a0b87068e84ec29b5768aec749f9bad9070fc692e14df11bb2a9802a569eeeb
+sql_sha256: d6a54b5540f9684cd11c16cd4f12224f24e53374a0cd2d9c104ddf93b9109dc3
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
-  application_tables: 221
+  application_tables: 222
   functions: 62
   triggers: 44
   trigger_tiers:
     A: 20
     B: 24
     C: 0
-  foreign_keys: 439
+  foreign_keys: 441
   cross_domain_foreign_keys: 222
-  foreign_keys_with_mutating_action: 108
+  foreign_keys_with_mutating_action: 110
 tables:
   - name: account_contacts
     owner: identity
@@ -451,6 +451,9 @@ tables:
   - name: record_links
     owner: workitem
     source: internal/data/schema/migrations/0001_baseline.sql:2918
+  - name: record_moves
+    owner: workitem
+    source: internal/data/schema/migrations/0030_record_moves.sql:5
   - name: record_node_assignees
     owner: workitem
     source: internal/data/schema/migrations/0001_baseline.sql:3033
@@ -3404,6 +3407,41 @@ foreign_keys:
     on_delete: cascade
     on_update: no action
     source: internal/data/schema/migrations/0026_sprints.sql:26
+  - table: record_moves
+    owner: workitem
+    columns:
+      - tenant_id
+      - source_project_id
+      - source_record_id
+    constraint: record_moves_source_record_fkey
+    references: records
+    referenced_owner: workitem
+    referenced_columns:
+      - tenant_id
+      - project_id
+      - id
+    on_delete: cascade
+    on_update: no action
+    source: internal/data/schema/migrations/0030_record_moves.sql:18
+  - table: record_moves
+    owner: workitem
+    columns:
+      - tenant_id
+      - target_project_id
+      - target_record_id
+    constraint: record_moves_target_record_fkey
+    references: records
+    referenced_owner: workitem
+    referenced_columns:
+      - tenant_id
+      - project_id
+      - id
+    on_delete: set null
+    on_update: no action
+    delete_sets:
+      - target_project_id
+      - target_record_id
+    source: internal/data/schema/migrations/0030_record_moves.sql:20
   - table: record_node_review_stamps
     owner: review
     columns:
