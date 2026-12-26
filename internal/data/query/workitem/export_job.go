@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -23,10 +25,23 @@ func AuthorizeRecordExportsTx(ctx context.Context, tx *sql.Tx, subject authz.Sub
 	return err
 }
 
-// CheckRecordExportTx normalizes the request of a background export and tests
-// it against the current configuration, so that a wrong request fails at once.
-func CheckRecordExportTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, input *workitemquery.RecordExportInput) error {
+// Linked items have no saved access proof for the download check.
+func linkedExportColumn(id string) bool {
+	return id == workitemquery.ColParent || strings.HasPrefix(id, workitemquery.RelationColPrefix) ||
+		strings.HasPrefix(id, workitemquery.RelationReversePrefix) || strings.HasPrefix(id, workitemquery.CrossSpaceColPrefix)
+}
+
+func normalizeBackgroundExport(input *workitemquery.RecordExportInput) (workitemquery.RecordQueryInput, error) {
 	query, _, err := normalizeRecordExport(input)
+	if err == nil && slices.ContainsFunc(input.Columns, linkedExportColumn) {
+		return workitemquery.RecordQueryInput{}, errs.Invalid("invalid_record_export", "后台导出不支持父工作项和关联工作项列，请移除这些列或直接导出")
+	}
+	return query, err
+}
+
+// CheckRecordExportTx rejects invalid requests before they enter the queue.
+func CheckRecordExportTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, input *workitemquery.RecordExportInput) error {
+	query, err := normalizeBackgroundExport(input)
 	if err != nil {
 		return err
 	}
@@ -44,7 +59,7 @@ func (s *Service) RenderRecordExport(ctx context.Context, subject authz.Subject,
 	if s == nil || s.tx == nil {
 		return workitemquery.RecordExportFile{}, platformdb.ErrNilDB
 	}
-	query, _, err := normalizeRecordExport(&input)
+	query, err := normalizeBackgroundExport(&input)
 	if err != nil {
 		return workitemquery.RecordExportFile{}, err
 	}
@@ -128,32 +143,31 @@ func (access readAccess) hiddenExportFields(ctx context.Context, recordIDs, fiel
 	return platformdb.ScanRows(rows, scanString)
 }
 
-// RecordExportReadableTx reports whether the member can still read the work
-// items and fields of a file, including the fields behind its formulas. Work
-// items that were archived, deleted or moved to another project since then do
-// not count. The IDs of linked items and totals over other items are not
-// checked again; they stay as the member saw them when the file was written.
+// RecordExportReadableTx requires a current match for every saved row, even for admins.
 func RecordExportReadableTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, projectID string, file workitemquery.RecordExportFile) (bool, error) {
 	access, _, err := authorizeProjectRead(ctx, tx, workitemquery.Caller{Subject: subject}, projectID)
 	if err != nil {
 		return false, err
 	}
-	if access.admin || len(file.RecordIDs) == 0 {
+	if len(file.Fields) == 0 || len(file.RecordIDs) != len(file.HiddenFields) || slices.ContainsFunc(file.Fields, linkedExportColumn) {
+		return false, nil
+	}
+	if len(file.RecordIDs) == 0 {
 		return true, nil
 	}
 	visible := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)
 	exportGrant := authzsql.ExportAllowed(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Param(8), authzsql.Param(9))
 	fieldRead := authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(3), authzsql.Param(4))
-	var lost bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM unnest($5::uuid[], $6::text[]) AS item(id, hidden)
+	var readable bool
+	err = tx.QueryRowContext(ctx, `SELECT count(*) = cardinality($5::uuid[])
+		FROM unnest($5::uuid[], $6::text[]) AS item(id, hidden)
 		JOIN records r ON (r.tenant_id, r.project_id, r.id) = ($1, $2, item.id)
-		WHERE r.deleted_at IS NULL AND r.archived_at IS NULL AND NOT (`+visible+` AND `+exportGrant+` AND NOT EXISTS (
+		WHERE `+visible+` AND `+exportGrant+` AND NOT EXISTS (
 			SELECT 1 FROM field_defs field
 			WHERE (field.tenant_id, field.project_id, field.type_id) = (r.tenant_id, r.project_id, r.type_id)
 				AND field.id = ANY($7::text[]) AND NOT `+fieldRead+`
-				AND field.id <> ALL (string_to_array(item.hidden, ',')))))`,
+				AND field.id <> ALL (string_to_array(item.hidden, ',')))`,
 		access.tenantID(), access.projectID, access.memberID(), access.admin, file.RecordIDs, file.HiddenFields, file.Fields,
-		access.isApplication(), access.projectEditor).Scan(&lost)
-	return !lost, err
+		access.isApplication(), access.projectEditor).Scan(&readable)
+	return readable, err
 }

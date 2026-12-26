@@ -219,39 +219,26 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 		result.Steps = fillPreviewSteps("skipped", result.ReasonCode)
 		return result, tx.Commit()
 	}
-	result.Steps = make([]automationmodel.AutomationPreviewStep, len(actions))
+	result.Steps = fillPreviewSteps("skipped", "")
 	overlay := &automationtx.PreviewSourceOverlay{Values: map[string]json.RawMessage{}}
-	overallStatus, overallReason, firstSkippedReason := "would_apply", "", ""
-	anyApplied := false
+	outcome := automationbiz.NewRunOutcome(actions, true)
 	for i, action := range actions {
 		stepOrigin := previewTrigger.notificationNodeOriginFor(rule, action, source)
 		_, resolution, err := s.applyAutomationStepAction(ctx, tx, origin, rule, configRevision, source, "", i, stepOrigin, overlay, true)
-		step := automationmodel.AutomationPreviewStep{Kind: action.Kind, RecipientResolution: resolution}
-		if err != nil {
-			code := previewDomainCode(err)
-			if code == "" {
-				return automationbiz.AutomationPreview{}, err
-			}
-			step.ReasonCode = code
-			if automationActionSkipped(code) {
-				step.Status = "skipped"
-				result.Steps[i] = step
-				if firstSkippedReason == "" {
-					firstSkippedReason = code
-				}
-				continue
-			}
-			step.Status = "failed"
-			result.Steps[i] = step
-			for j := i + 1; j < len(actions); j++ {
-				result.Steps[j] = automationmodel.AutomationPreviewStep{Kind: actions[j].Kind, Status: "skipped"}
-			}
-			overallStatus, overallReason = "failed", code
+		code := previewDomainCode(err)
+		if err != nil && code == "" {
+			return automationbiz.AutomationPreview{}, err
+		}
+		step := outcome.Record(i, "", code)
+		result.Steps[i] = automationmodel.AutomationPreviewStep{
+			Kind: step.Kind, Status: step.Status, ReasonCode: step.ReasonCode, RecipientResolution: resolution,
+		}
+		if step.Status == "failed" {
 			break
 		}
-		step.Status = "would_apply"
-		result.Steps[i] = step
-		anyApplied = true
+		if step.Status == "skipped" {
+			continue
+		}
 		switch action.Kind {
 		case "set_fields":
 			maps.Copy(overlay.Values, action.Values)
@@ -271,10 +258,7 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 			}
 		}
 	}
-	if overallStatus == "would_apply" && !anyApplied {
-		overallStatus, overallReason = "skipped", firstSkippedReason
-	}
-	result.Status, result.ReasonCode = overallStatus, overallReason
+	result.Status, result.ReasonCode = outcome.Status, outcome.ReasonCode
 	if len(result.Steps) > 0 {
 		result.RecipientResolution = result.Steps[0].RecipientResolution
 	}

@@ -891,15 +891,8 @@ func findRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID s
 	return lookupRecord(ctx, tx, tenantID, projectID, recordID, false)
 }
 
-// requireRecordMutable blocks plan mutations on terminated or frozen items; terminated wins when both hold.
 func requireRecordMutable(record workitemmodel.Record) error {
-	if record.Termination != nil {
-		return conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
-	}
-	if record.Freeze != nil {
-		return conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
-	}
-	return nil
+	return workitemmodel.RequireRecordMutable(record.Termination != nil, record.Freeze != nil)
 }
 
 func (action recordActionAccess) requireUpdate(ctx context.Context, access planAccess, record workitemmodel.Record, lockGroups bool) error {

@@ -604,11 +604,12 @@ func TestRecordChangesOnPostgres(t *testing.T) {
 	requireDomainError(t, err, http.StatusConflict, "project_unpublished")
 
 	start := want("no cursor", editor, "", "").Cursor
+	adminStart := want("no cursor", admin, "", "").Cursor
 	bug := create("bug", "a")
 	second := create("bug", "b")
 	hidden := create("requirement", "f")
 	created := want("creation", editor, start, "ab")
-	want("creation", admin, start, "abf")
+	want("creation", admin, adminStart, "abf")
 	if again := want("nothing new", editor, created.Cursor, ""); again.Cursor != created.Cursor {
 		t.Error("the cursor moved without a change")
 	}
@@ -628,10 +629,11 @@ func TestRecordChangesOnPostgres(t *testing.T) {
 	}
 	want("both changes", editor, start, "ba")
 
+	adminBeforeComment := want("before comment", admin, "", "").Cursor
 	_, err = world.WorkItems.CreateRecordComment(ctx, workItemActorForAPITest(t, admin), project, hidden.ID, workitemmodel.CreateRecordCommentInput{Body: "内部"}, "")
 	must(t, err)
 	unseen := want("hidden item", editor, updated.Cursor, "")
-	want("hidden item", admin, updated.Cursor, "f")
+	want("hidden item", admin, adminBeforeComment, "f")
 
 	watched := []string{second.ID, hidden.ID, bug.ID}
 	if _, page := changes(editor, unseen.Cursor, watched...); !slices.Equal(page.UnavailableIDs, []string{hidden.ID}) {
@@ -648,7 +650,7 @@ func TestRecordChangesOnPostgres(t *testing.T) {
 	}
 
 	// Many events about one item fill a page, and one item takes one place.
-	flood := func(count int) {
+	flood := func(id string, count int) {
 		t.Helper()
 		_, err := db.ExecContext(ctx, `WITH stream AS (
 			UPDATE event_relay_streams SET last_sequence = last_sequence + $4
@@ -660,10 +662,10 @@ func TestRecordChangesOnPostgres(t *testing.T) {
 		)
 		INSERT INTO event_relay_queue (tenant_id, scope_kind, scope_id, stream_sequence, event_id, event_type, schema_version, occurred_at)
 		SELECT $1, 'project', $2, stream.base + row_number() OVER (), events.id, events.event_type, 1, events.occurred_at FROM events CROSS JOIN stream`,
-			admin.TenantID, project, second.ID, count, admin.MemberID)
+			admin.TenantID, project, id, count, admin.MemberID)
 		must(t, err)
 	}
-	flood(1001)
+	flood(second.ID, 1001)
 	got, first := changes(editor, archived.Cursor)
 	if got != "b" || !first.HasMore {
 		t.Errorf("the first page is %q of %+v", got, first)
@@ -671,17 +673,25 @@ func TestRecordChangesOnPostgres(t *testing.T) {
 	if rest := want("rest", editor, first.Cursor, "b"); rest.Cursor == first.Cursor {
 		t.Error("the last page kept the cursor")
 	}
-	latest := want("flood", editor, "", "").Cursor
+	beforeHidden := want("flood", editor, "", "").Cursor
+	flood(hidden.ID, 1001)
+	hiddenPage := want("hidden lookahead", editor, beforeHidden, "")
+	flood(second.ID, 1)
+	latest := want("after hidden page", editor, hiddenPage.Cursor, "b").Cursor
 	want("current", editor, latest, "")
 
-	flood(20_000)
+	flood(second.ID, 20_000)
 	want20k, _ := changes(editor, latest)
 	if want20k != "b" {
 		t.Errorf("a cursor at the limit returned %q", want20k)
 	}
-	raw := func(sequence int, event string) string {
-		return base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"p":%q,"s":%d,"e":%q}`, project, sequence, event))
-	}
+	legacy := base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"p":%q,"s":3,"e":"event"}`, project))
+	// A restore can change the event at a previously issued position.
+	_, err = db.ExecContext(ctx, `UPDATE event_relay_queue SET event_id=gen_random_uuid()::text
+		WHERE (tenant_id,scope_kind,scope_id)=($1,'project',$2) AND stream_sequence=(
+			SELECT last_sequence-20000 FROM event_relay_streams WHERE (tenant_id,scope_kind,scope_id)=($1,'project',$2))`,
+		admin.TenantID, project)
+	must(t, err)
 	for name, test := range map[string]struct {
 		project, cursor string
 		status          int
@@ -689,10 +699,10 @@ func TestRecordChangesOnPostgres(t *testing.T) {
 		ids             []string
 	}{
 		"far behind":       {project, first.Cursor, http.StatusGone, "record_change_cursor_expired", nil},
-		"unknown event":    {project, raw(21_000, "another"), http.StatusGone, "record_change_cursor_expired", nil},
-		"future":           {project, raw(1_000_000, "another"), http.StatusGone, "record_change_cursor_expired", nil},
+		"unknown event":    {project, latest, http.StatusGone, "record_change_cursor_expired", nil},
+		"other reader":     {project, adminStart, http.StatusBadRequest, "invalid_cursor", nil},
 		"other project":    {other, latest, http.StatusBadRequest, "invalid_cursor", nil},
-		"no event":         {project, raw(3, ""), http.StatusBadRequest, "invalid_cursor", nil},
+		"old cursor":       {project, legacy, http.StatusBadRequest, "invalid_cursor", nil},
 		"not a cursor":     {project, "next", http.StatusBadRequest, "invalid_cursor", nil},
 		"unknown project":  {"missing", "", http.StatusNotFound, "project_not_found", nil},
 		"not an item":      {project, "", http.StatusBadRequest, "invalid_record_changes", []string{"b"}},

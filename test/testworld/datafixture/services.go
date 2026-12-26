@@ -56,6 +56,13 @@ func NewImportExportService(tx *platformdb.TxManager, workItems *workitemdata.Se
 	return workitemproviders.NewImportRepo(tx, workItems, NewPlanningService(tx, nil), hooks)
 }
 
-func NewExportService(tx *platformdb.TxManager, store filestore.Store) *importexport.Exports {
+func NewExportService(tx *platformdb.TxManager, files importexport.ExportFiles) *importexport.Exports {
+	var store filestore.Store
+	if files != nil {
+		store = struct {
+			filestore.Store
+			importexport.ExportFiles
+		}{ExportFiles: files}
+	}
 	return workitemproviders.NewExportRepo(tx, queryworkitem.NewService(tx), store)
 }

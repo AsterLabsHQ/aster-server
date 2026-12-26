@@ -3,6 +3,7 @@
 -- triggers, allow follower notifications for the new lifecycle events, and skip
 -- terminated/frozen targets when enqueueing cross-project node starts.
 
+-- Keep lifecycle attribution after a member leaves the tenant.
 ALTER TABLE records
     ADD COLUMN terminated_at timestamp with time zone,
     ADD COLUMN terminated_by_member_id text,
@@ -27,20 +28,14 @@ ALTER TABLE records
     ) NOT VALID,
     ADD CONSTRAINT records_freeze_note_length CHECK (
         freeze_note IS NULL OR length(freeze_note) <= 1000
-    ) NOT VALID,
-    ADD CONSTRAINT records_terminated_by_member_fk FOREIGN KEY (tenant_id, terminated_by_member_id)
-        REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (terminated_by_member_id) NOT VALID,
-    ADD CONSTRAINT records_frozen_by_member_fk FOREIGN KEY (tenant_id, frozen_by_member_id)
-        REFERENCES tenant_members(tenant_id, id) ON DELETE SET NULL (frozen_by_member_id) NOT VALID;
+    ) NOT VALID;
 
 ALTER TABLE records
     VALIDATE CONSTRAINT records_termination_requires_time,
     VALIDATE CONSTRAINT records_termination_reason_id_check,
     VALIDATE CONSTRAINT records_termination_note_length,
     VALIDATE CONSTRAINT records_freeze_requires_time,
-    VALIDATE CONSTRAINT records_freeze_note_length,
-    VALIDATE CONSTRAINT records_terminated_by_member_fk,
-    VALIDATE CONSTRAINT records_frozen_by_member_fk;
+    VALIDATE CONSTRAINT records_freeze_note_length;
 
 CREATE OR REPLACE TRIGGER records_advance_node_lifecycle_stamp
     BEFORE UPDATE OF archived_at, deleted_at, terminated_at, frozen_at ON records
