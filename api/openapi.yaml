@@ -34898,8 +34898,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Id'
-          description: Quick filters of the view to switch on. An item has to match all of them. An unknown ID, or one
-            that the caller cannot read, returns 400 view_quick_filter_not_found.
+          description: Quick filters of the view to switch on. An item has to match all of them. An unknown ID returns
+            400 view_quick_filter_not_found.
           maxItems: 10
           uniqueItems: true
       dependentRequired:
@@ -48649,7 +48649,7 @@ components:
           items:
             $ref: '#/components/schemas/Id'
           description: Quick filters of the view in viewId to switch on. An item has to match all of them. An unknown
-            ID, or one that the caller cannot read, returns 400 view_quick_filter_not_found.
+            ID returns 400 view_quick_filter_not_found.
           maxItems: 10
           uniqueItems: true
       description: 'Formula predicates and formulaSort require a single effective type, which
