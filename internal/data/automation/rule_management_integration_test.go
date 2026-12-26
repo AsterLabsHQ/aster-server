@@ -64,12 +64,12 @@ func TestRuleManagementTransactionOnPostgres(t *testing.T) {
 			}
 			return 1, nil
 		},
-		LockExecutorGrant: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, installationID string, revision int64) (int64, error) {
+		LockExecutorGrant: func(ctx context.Context, tx *sql.Tx, tenantID, projectID, installationID string, revision int64) (int64, int64, error) {
 			var id int64
 			err := tx.QueryRowContext(ctx, `SELECT authorization_id FROM application_project_grants
                 WHERE (tenant_id,project_id,installation_id)=($1,$2,$3) AND ($4=0 OR authorization_id=$4) FOR SHARE`,
 				tenantID, projectID, installationID, revision).Scan(&id)
-			return id, err
+			return id, 0, err
 		},
 		ValidateDefinition: func(context.Context, *sql.Tx, string, string, int64, automationmodel.AutomationTrigger, string, []automationmodel.AutomationCondition, []automationmodel.AutomationAction) error {
 			return nil

@@ -8,7 +8,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## identity
 
-本服务 38 张，跨服务只读 22 张，例外 32 张（写入 29 张，锁定读取 11 张）。
+本服务 38 张，跨服务只读 22 张，例外 32 张（写入 29 张，锁定读取 12 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -26,7 +26,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `application_access_tokens` | openplatform | SID | B2-H | `data/openplatform.Service.IssueApplicationToken`、`data/openplatform.deleteApplicationTokens` |
 | `application_installations` | openplatform | SIUL | B2-H B2-L1 | `data/openplatform.Service.InstallApplication`、`data/openplatform.Service.IssueApplicationToken`、`data/openplatform.Service.RotateApplicationSecret`、`data/openplatform.Service.UninstallApplication`、`data/openplatform.findApplicationInstallation`、`data/openplatform.lockEventInstallation`、`data/openplatform.requireEventInstallationScope` |
 | `application_management_audit` | openplatform | I | B2-H | `data/openplatform.appendApplicationManagementAudit` |
-| `application_project_grants` | openplatform | SIUD | B2-H | `data/openplatform.Service.RemoveApplicationProjectGrant`、`data/openplatform.Service.SetApplicationProjectGrant`、`data/openplatform.Service.UninstallApplication` |
+| `application_project_grants` | openplatform | SIUDL | B2-H B2-L1 | `data/openplatform.Service.PutApplicationProjectGrant`、`data/openplatform.Service.RemoveApplicationProjectGrant`、`data/openplatform.Service.UninstallApplication` |
 | `applications` | openplatform | SI | B2-H | `data/openplatform.Service.CreateApplication` |
 | `cross_project_node_start_jobs` | planning | I | C1/C3/D5 | `SQL enqueue_cross_project_node_start_jobs` |
 | `event_subscriptions` | openplatform | SIUL | B2-H B2-L1 | `data/openplatform.Service.ActivateVerifiedWebhook`、`data/openplatform.Service.CreateEventSubscription`、`data/openplatform.Service.DeleteEventSubscription`、`data/openplatform.loadEventSubscription`、`data/openplatform.revokeEventSubscriptionsForGrant` |
@@ -118,10 +118,10 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `space_business_line_directories` | project | SL | B2-L3 | `data/workitem.readCreateBusinessLineDirectoryRevision`、`data/workitem.resolveBusinessLineNodeGrant`、`data/workitem.resolveRecordBusinessLine` |
 | `sprint_scope_entries` | workitem | SIUD | C3 | `data/workitem.addActiveSprintScopeItemTx`、`data/workitem.closeActiveSprintScopeItemTx`、`data/workitem.completeSprintScopeTx`、`data/workitem.reopenSprintScopeTx`、`data/workitem.startSprintScopeTx`、`data/workitem.syncSprintScopeOnStatusChangeTx` |
 | `tenant_admins` | identity | SL | B2-L1 | `data/planning.authorizeMemberWorkTimeTx`、`data/planning.lockTenantAdminSubject` |
-| `tenant_members` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities` |
+| `tenant_members` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities`、`data/workitem.automationAssigneeIDs` |
 | `tenant_permission_groups` | identity | SL | B2-L1 | `data/agent.runTarget.lockRecord`、`data/authzread.MatchesPermissionGroup`、`data/planning.planAccess.lockRecordVisibilityGroups`、`data/workitem.recordAccess.lockRecordVisibilityGroups` |
 | `tenants` | identity | SL | B2-L1 | `data/agent.runTarget.lockMembers`、`data/planning.lockTenantDirectoryTx`、`data/workitem.lockTenantDirectory` |
-| `users` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities`、`data/identity.lockUserAccount` |
+| `users` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities`、`data/identity.lockUserAccount`、`data/workitem.automationAssigneeIDs` |
 
 ## project
 
@@ -198,12 +198,12 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `sprint_scope_entries` | workitem | SIUD | C2 | `data/workitem.addActiveSprintScopeItemTx`、`data/workitem.closeActiveSprintScopeItemTx`、`data/workitem.completeSprintScopeTx`、`data/workitem.reopenSprintScopeTx`、`data/workitem.startSprintScopeTx`、`data/workitem.syncSprintScopeOnStatusChangeTx` |
 | `tasks` | planning | SI | C3 | `data/planning.Service.WorkItemPlanningHooks` |
 | `tenant_admins` | identity | SL | B2-L1 | `data/planning.lockTenantAdminSubject`、`data/workitem.lockTenantAdminSubject` |
-| `tenant_members` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities` |
+| `tenant_members` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities`、`data/workitem.automationAssigneeIDs` |
 | `tenant_permission_group_departments` | identity | SID | C8 | `data/identity.updatePermissionGroupDepartments` |
 | `tenant_permission_group_members` | identity | SID | C8 | `data/identity.updatePermissionGroupMembers` |
 | `tenant_permission_groups` | identity | SIUL | C8 B2-L1 | `data/agent.runTarget.lockRecord`、`data/authzread.MatchesPermissionGroup`、`data/definition.authorizeProjectTemplateUse`、`data/definition.loadSpacePermissionGroup`、`data/definition.lockSpaceUserGroups`、`data/definition.projectCreationPlan.previewGroups`、`data/identity.createPermissionGroup`、`data/identity.replacePermissionGroup`、`data/notification.lockMemberNotificationWrite`、`data/planning.planAccess.lockRecordVisibilityGroups`、`data/workitem.recordAccess.lockRecordVisibilityGroups` |
 | `tenants` | identity | SL | B2-L1 | `data/agent.runTarget.lockMembers`、`data/definition.lockTenantDirectory`、`data/identity.lockTenantDirectory`、`data/planning.lockTenantDirectoryTx`、`data/workitem.lockTenantDirectory` |
-| `users` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities`、`data/workitem.lockTenantAdminSubject` |
+| `users` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities`、`data/workitem.automationAssigneeIDs`、`data/workitem.lockTenantAdminSubject` |
 
 ## workitem
 
@@ -259,7 +259,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `task_template_applications` | planning | SI | C3 | `data/planning.applyTaskTemplateInTransaction` |
 | `tasks` | planning | SI | C3 | `data/planning.Service.WorkItemPlanningHooks` |
 | `tenant_admins` | identity | SL | B2-L1 | `data/planning.lockTenantAdminSubject`、`data/workitem.lockTenantAdminSubject` |
-| `tenant_members` | identity | SL | B2-L1 | `data/agent.lockAgentMember`、`data/authzread.ShareMemberIdentities`、`data/workitem.recordAccess.readNodeIntentMemberFence` |
+| `tenant_members` | identity | SL | B2-L1 | `data/agent.lockAgentMember`、`data/authzread.ShareMemberIdentities`、`data/workitem.automationAssigneeIDs`、`data/workitem.recordAccess.readNodeIntentMemberFence` |
 | `tenant_permission_groups` | identity | SL | B2-L1 | `data/agent.runTarget.lockRecord`、`data/authzread.MatchesPermissionGroup`、`data/planning.planAccess.lockRecordVisibilityGroups`、`data/workitem.recordAccess.lockRecordVisibilityGroups` |
 | `tenants` | identity | SL | B2-L1 | `data/agent.runTarget.lockMembers`、`data/definition.lockTenantDirectory`、`data/planning.lockTenantDirectoryTx`、`data/workitem.lockTenantDirectory` |
-| `users` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities`、`data/workitem.lockTenantAdminSubject`、`data/workitem.recordAccess.readNodeIntentMemberFence` |
+| `users` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities`、`data/workitem.automationAssigneeIDs`、`data/workitem.lockTenantAdminSubject`、`data/workitem.recordAccess.readNodeIntentMemberFence` |

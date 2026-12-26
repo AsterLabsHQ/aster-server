@@ -11,6 +11,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 )
 
 const (
@@ -19,6 +20,8 @@ const (
 	MaxAutomationConditionListItems     = 50
 	MaxAutomationConditionTextRunes     = 1000
 	MaxAutomationConditionListItemRunes = 128
+
+	AutomationSetAssignees = "set_assignees"
 
 	ConditionMatchAll = "all"
 	ConditionMatchAny = "any"
@@ -144,6 +147,46 @@ type AutomationAction struct {
 	ChannelID            string                                  `json:"channelId,omitempty"`
 	Charts               []notificationmodel.MetricChartRef      `json:"charts,omitempty"`
 	MemberIDs            []string                                `json:"memberIds,omitempty"`
+	Assignees            *AutomationAssignees                    `json:"assignees,omitempty"`
+}
+
+type AutomationAssignees struct {
+	Kind             string   `json:"kind"`
+	MemberIDs        []string `json:"memberIds,omitempty"`
+	RoleID           string   `json:"roleId,omitempty"`
+	Mode             string   `json:"mode"`
+	OnlyIfUnassigned bool     `json:"onlyIfUnassigned,omitempty"`
+}
+
+func (action AutomationAction) ValidateAssignees() error {
+	target := action.Assignees
+	if action.Kind != AutomationSetAssignees || target == nil {
+		return errs.Invalid("invalid_automation_definition", "指派负责人须指定指派对象")
+	}
+	// Reject unrelated inputs even when the command bypasses HTTP validation.
+	action.Kind, action.Assignees = "", nil
+	if !action.IsZero() {
+		return errs.Invalid("invalid_automation_definition", "指派负责人只能配置指派对象和指派方式")
+	}
+	if target.Mode != "replace" && target.Mode != "add" {
+		return errs.Invalid("invalid_automation_definition", "指派方式须为替换或追加")
+	}
+	switch target.Kind {
+	case "members":
+		if target.RoleID == "" && len(target.MemberIDs) > 0 && validate.ValidDefinitionIDs(target.MemberIDs, 10) {
+			return nil
+		}
+		return errs.Invalid("invalid_automation_definition", "指定负责人须填写 1 至 10 个不同的项目成员标识")
+	case "creator":
+		if target.MemberIDs == nil && target.RoleID == "" {
+			return nil
+		}
+	case "role":
+		if target.MemberIDs == nil && ValidIdentifier(target.RoleID) {
+			return nil
+		}
+	}
+	return errs.Invalid("invalid_automation_definition", "请选择指定成员、工作项创建人或一个工作项角色")
 }
 
 func (action AutomationAction) IsZero() bool {
@@ -151,7 +194,7 @@ func (action AutomationAction) IsZero() bool {
 		action.StartDate == nil && action.DueDate == nil &&
 		action.WorkflowID == "" && action.FromStatusID == "" && action.ToStatusID == "" &&
 		action.Recipients == nil && action.NotificationTemplate == nil && action.ChannelID == "" &&
-		action.Charts == nil && action.MemberIDs == nil
+		action.Charts == nil && action.MemberIDs == nil && action.Assignees == nil
 }
 
 func (action AutomationAction) Clone() AutomationAction {
@@ -182,6 +225,11 @@ func (action AutomationAction) Clone() AutomationAction {
 	}
 	copied.Charts = slices.Clone(action.Charts)
 	copied.MemberIDs = slices.Clone(action.MemberIDs)
+	if action.Assignees != nil {
+		target := *action.Assignees
+		target.MemberIDs = slices.Clone(target.MemberIDs)
+		copied.Assignees = &target
+	}
 	return copied
 }
 

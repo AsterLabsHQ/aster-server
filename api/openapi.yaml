@@ -1394,7 +1394,10 @@ paths:
       tags:
       - Applications
       summary: Set the installation's role in a project that the tenant administrator also administers
-      description: Rechecks the caller's current tenant and direct project authority under the write locks.
+      description: Rechecks the caller's current tenant and direct project authority under the write locks. Only an editor
+        may receive automationAssign. It defaults to false on a new grant and is cleared on downgrade. Omitting it on
+        an existing editor grant preserves the current setting. After revocation and regrant, publish a new revision
+        of each rule using set_assignees. This permission does not allow direct application changes to assignees.
       requestBody:
         required: true
         content:
@@ -1406,7 +1409,21 @@ paths:
               properties:
                 role:
                   $ref: '#/components/schemas/ApplicationProjectRole'
+                automationAssign:
+                  type: boolean
+                  description: Allow set_assignees in project automation rules. Only an editor can receive this permission.
+                    Omission preserves it on an existing editor grant. New grants and viewer grants disable it.
               additionalProperties: false
+              if:
+                required:
+                - automationAssign
+                properties:
+                  automationAssign:
+                    const: true
+              then:
+                properties:
+                  role:
+                    const: editor
       responses:
         '200':
           description: Updated installation project grant
@@ -11020,7 +11037,8 @@ paths:
       summary: List installations currently eligible to execute project automation
       responses:
         '200':
-          description: Active installations with the required scopes and project grant.
+          description: Active installations with the required scopes and project grant. For set_assignees select one
+            with automationAssign enabled.
           content:
             application/json:
               schema:
@@ -11040,6 +11058,9 @@ paths:
                           $ref: '#/components/schemas/Id'
                         name:
                           type: string
+                        automationAssign:
+                          type: boolean
+                          description: Whether this installation can execute set_assignees on this project.
         default:
           $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/automation-templates/{presetId}:activate:
@@ -11114,6 +11135,7 @@ paths:
       tags:
       - Automation
       summary: Read the current automation rule revision
+      description: The ordered actions include the target and mode for each set_assignees step.
       responses:
         '200':
           $ref: '#/components/responses/AutomationRuleResult'
@@ -11129,6 +11151,11 @@ paths:
         Scheduled triggers use the configured calendar date or elapsed time in a status or node.
 
         The installation must hold a current editor grant and approved events and work item scopes.
+
+        Rules with set_assignees also require automationAssign on the project grant. Select one to ten distinct human
+        members of this project, the work item''s creator, or one role on the item. At execution the rule rechecks the
+        publisher''s authority and the grant, then excludes ineligible candidates. If no eligible candidates remain,
+        the step fails and the work item keeps its previous assignees.
 
         A channel message requires an enabled channel in this project''s space.
 
@@ -11151,7 +11178,7 @@ paths:
         '200':
           $ref: '#/components/responses/AutomationRuleResult'
         '400':
-          description: Invalid rule settings or an unavailable digest recipient or channel.
+          description: Invalid rule settings or an unavailable assignee, digest recipient or channel.
           content:
             application/json:
               schema:
@@ -11270,6 +11297,10 @@ paths:
 
         rule revision was enabled. A channel trial checks whether the destination is available.
 
+        Each set_assignees step reports the projected assignment and excluded count. Later steps, including notifications,
+        see that projection. automation_already_assigned and automation_assignees_unchanged skip just that step. automation_no_eligible_assignees
+        and automation_assignment_forbidden fail the rule.
+
         Use the collection-preview operation for collection rules.
 
         For a recurring metric digest, send an empty object or only expectedRevision. The trial checks the schedule and
@@ -11302,7 +11333,8 @@ paths:
       tags:
       - Automation
       summary: List scoped execution receipts across rule revisions
-      description: Includes historical receipts for deleted rules.
+      description: Includes historical receipts for deleted rules. For set_assignees the step reports counts or its reason
+        code. A later failure rolls back the assignment and its notifications.
       responses:
         '200':
           description: Execution receipts in descending trigger order, with current external delivery results when applicable.
@@ -11339,6 +11371,8 @@ paths:
         while retaining the matches. For notification actions, each sample
 
         indicates whether it has eligible work item assignees.
+
+        If the rule includes set_assignees, steps shows the ordered trial for each sample.
 
         '
       parameters:
@@ -31203,6 +31237,10 @@ components:
           $ref: '#/components/schemas/Id'
         role:
           $ref: '#/components/schemas/ApplicationProjectRole'
+        automationAssign:
+          type: boolean
+          description: Whether project rules can use this installation for set_assignees. Direct application writes cannot
+            change assignees.
     ApplicationAccessToken:
       type: object
       required:
@@ -42319,6 +42357,7 @@ components:
           - send_channel_message
           - send_metric_digest
           - set_dates
+          - set_assignees
         typeId:
           $ref: '#/components/schemas/Id'
           description: Work item type for create_record.
@@ -42390,6 +42429,10 @@ components:
           description: Planned due date for set_dates. An ISO date, or today with up to 999 days added or subtracted,
             such as today+3. today is the day of the run in the time zone of the space. An empty string clears the date,
             and an absent one stays unchanged.
+        assignees:
+          $ref: '#/components/schemas/AutomationAssignees'
+          description: Required only for set_assignees. Changes the triggering work item's assignees, leaving its roles
+            and node assignments alone.
       additionalProperties: false
       allOf:
       - if:
@@ -42533,6 +42576,74 @@ components:
           properties:
             startDate: false
             dueDate: false
+      - if:
+          properties:
+            kind:
+              const: set_assignees
+        then:
+          required:
+          - assignees
+          properties:
+            typeId: false
+            title: false
+            values: false
+        else:
+          properties:
+            assignees: false
+    AutomationAssignees:
+      type: object
+      required:
+      - kind
+      - mode
+      properties:
+        kind:
+          enum:
+          - members
+          - creator
+          - role
+          description: Select named project members, the item's creator or the current members of one role on the item.
+        memberIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: For members only. Choose entries with kind human and disabled false from listProjectMembers.
+          minItems: 1
+          maxItems: 10
+          uniqueItems: true
+        roleId:
+          $ref: '#/components/schemas/Id'
+          description: Role of the triggering work item type, for role only.
+        mode:
+          enum:
+          - replace
+          - add
+          description: Replace the current assignees or add to them without duplicates.
+        onlyIfUnassigned:
+          type: boolean
+          description: Skip this step if the item has any assignees when the step starts.
+          default: false
+      additionalProperties: false
+      allOf:
+      - if:
+          properties:
+            kind:
+              const: members
+        then:
+          required:
+          - memberIds
+        else:
+          properties:
+            memberIds: false
+      - if:
+          properties:
+            kind:
+              const: role
+        then:
+          required:
+          - roleId
+        else:
+          properties:
+            roleId: false
     NotificationTemplate:
       type: object
       required:
@@ -42853,6 +42964,7 @@ components:
           - send_channel_message
           - send_metric_digest
           - set_dates
+          - set_assignees
         status:
           enum:
           - would_apply
@@ -42864,6 +42976,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AutomationNotificationRecipientResolution'
+        assigneeResult:
+          $ref: '#/components/schemas/AutomationAssigneeResult'
     AutomationPreview:
       type: object
       required:
@@ -42920,6 +43034,7 @@ components:
           - send_channel_message
           - send_metric_digest
           - set_dates
+          - set_assignees
         status:
           enum:
           - would_apply
@@ -42994,11 +43109,22 @@ components:
             - scheduledFor
           - required:
             - eventId
-            properties:
-              actionKind:
-                enum:
-                - send_notification
-                - send_channel_message
+            anyOf:
+            - properties:
+                actionKind:
+                  enum:
+                  - send_notification
+                  - send_channel_message
+            - required:
+              - steps
+              properties:
+                steps:
+                  contains:
+                    required:
+                    - kind
+                    properties:
+                      kind:
+                        const: send_notification
     AutomationNotificationRecipientResolution:
       type: object
       required:
@@ -43030,6 +43156,27 @@ components:
                 - not_project_member
                 - work_item_not_readable
                 - node_editor_required
+    AutomationAssigneeResult:
+      type: object
+      required:
+      - assignedCount
+      - excludedCount
+      properties:
+        assignedCount:
+          type: integer
+          description: Total assignees after a successful or skipped step. Zero on failure, which leaves the previous
+            assignment intact.
+          minimum: 0
+        excludedCount:
+          type: integer
+          description: Number of candidates excluded as ineligible.
+          minimum: 0
+        memberIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Resulting assignees for a successful or skipped preview. Execution receipts omit member IDs.
+          uniqueItems: true
     AutomationRunStep:
       type: object
       required:
@@ -43045,6 +43192,7 @@ components:
           - send_channel_message
           - send_metric_digest
           - set_dates
+          - set_assignees
         status:
           enum:
           - succeeded
@@ -43056,6 +43204,10 @@ components:
           $ref: '#/components/schemas/WorkItemId'
         channelDelivery:
           $ref: '#/components/schemas/NotificationChannelDeliveryReceipt'
+        assigneeResult:
+          $ref: '#/components/schemas/AutomationAssigneeResult'
+          properties:
+            memberIds: false
     AutomationRun:
       type: object
       required:
@@ -43308,6 +43460,13 @@ components:
           type: string
           description: Reason for skipping the notification action.
           const: automation_notification_no_recipients
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/AutomationPreviewStep'
+          description: Ordered results for a collection rule that assigns work items.
+          minItems: 1
+          maxItems: 10
       if:
         required:
         - reasonCode

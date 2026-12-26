@@ -12,8 +12,9 @@ type ProjectAutomationTemplateCatalog struct {
 }
 
 type ProjectAutomationExecutor struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	AutomationAssign bool   `json:"automationAssign"`
 }
 
 type ActivateProjectAutomationTemplateInput struct {

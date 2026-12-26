@@ -219,24 +219,36 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 		result.Steps = fillPreviewSteps("skipped", result.ReasonCode)
 		return result, tx.Commit()
 	}
-	result.Steps = fillPreviewSteps("skipped", "")
+	if err := s.previewAutomationSteps(ctx, tx, origin, rule, configRevision, source, previewTrigger, &result); err != nil {
+		return automationbiz.AutomationPreview{}, err
+	}
+	return result, tx.Commit()
+}
+
+func (s *Service) previewAutomationSteps(ctx context.Context, tx *sql.Tx, origin actor, rule automationRuleRevision,
+	configRevision int64, source automationWorkItem, trigger automationRunTrigger, result *automationbiz.AutomationPreview,
+) error {
+	actions := rule.EffectiveActions()
+	result.Steps = make([]automationmodel.AutomationPreviewStep, len(actions))
 	overlay := &automationtx.PreviewSourceOverlay{Values: map[string]json.RawMessage{}}
 	outcome := automationbiz.NewRunOutcome(actions, true)
 	for i, action := range actions {
-		stepOrigin := previewTrigger.notificationNodeOriginFor(rule, action, source)
-		_, resolution, err := s.applyAutomationStepAction(ctx, tx, origin, rule, configRevision, source, "", i, stepOrigin, overlay, true)
+		if outcome.Status == "failed" {
+			result.Steps[i] = automationmodel.AutomationPreviewStep{Kind: action.Kind, Status: "skipped"}
+			continue
+		}
+		stepOrigin := trigger.notificationNodeOriginFor(rule, action, source)
+		applied, err := s.applyAutomationStepAction(ctx, tx, origin, rule, configRevision, source, "", i, stepOrigin, overlay, true)
 		code := previewDomainCode(err)
 		if err != nil && code == "" {
-			return automationbiz.AutomationPreview{}, err
+			return err
 		}
 		step := outcome.Record(i, "", code)
 		result.Steps[i] = automationmodel.AutomationPreviewStep{
-			Kind: step.Kind, Status: step.Status, ReasonCode: step.ReasonCode, RecipientResolution: resolution,
+			Kind: step.Kind, Status: step.Status, ReasonCode: step.ReasonCode,
+			RecipientResolution: applied.recipients, AssigneeResult: applied.assignees,
 		}
-		if step.Status == "failed" {
-			break
-		}
-		if step.Status == "skipped" {
+		if step.Status != "would_apply" {
 			continue
 		}
 		switch action.Kind {
@@ -244,9 +256,11 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 			maps.Copy(overlay.Values, action.Values)
 		case automationTransitionStatus:
 			overlay.Status = action.ToStatusID
+		case automationmodel.AutomationSetAssignees:
+			overlay.AssigneeIDs = applied.assignees.MemberIDs
 		case automationSetDates:
 			if action, err = resolveAutomationDates(ctx, tx, rule, action); err != nil {
-				return automationbiz.AutomationPreview{}, err
+				return err
 			}
 			if action.StartDate != nil {
 				value := *action.StartDate
@@ -262,7 +276,7 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 	if len(result.Steps) > 0 {
 		result.RecipientResolution = result.Steps[0].RecipientResolution
 	}
-	return result, tx.Commit()
+	return nil
 }
 
 func loadAutomationPreviewEvent(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, eventID string) (eventmodel.SubscriptionEvent, error) {

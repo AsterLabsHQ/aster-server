@@ -87,17 +87,12 @@ func (h *Handler) applicationProjectGrants(ctx kratoshttp.Context, actor openpla
 }
 
 func (h *Handler) setApplicationProjectGrant(ctx kratoshttp.Context, actor openplatformbiz.EventActor, requestID string) error {
-	input, ok := readJSON[struct {
-		Role string `json:"role"`
-	}](h, ctx)
+	input, ok := readJSON[openplatformbiz.SetApplicationProjectGrantInput](h, ctx)
 	if !ok {
 		return nil
 	}
-	if input.Role != "viewer" && input.Role != "editor" {
-		return h.writeError(ctx, http.StatusBadRequest, "invalid_application_project_role", "select viewer or editor")
-	}
 	vars := ctx.Vars()
-	grant, err := h.service.SetApplicationProjectGrant(ctx, actor.Subject, requestID, vars.Get("installationId"), vars.Get("projectId"), input.Role)
+	grant, err := h.service.PutApplicationProjectGrant(ctx, actor.Subject, requestID, vars.Get("installationId"), vars.Get("projectId"), input)
 	if err != nil {
 		return h.handleError(ctx, requestID, err)
 	}

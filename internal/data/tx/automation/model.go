@@ -10,6 +10,8 @@ type AutomationRuleRevision struct {
 	automationmodel.AutomationRule
 	TenantID              string
 	AuthorizationID       int64
+	AssignmentGeneration  int64
+	PublisherID           string
 	StartPosition         int64
 	RecurrenceGeneration  sql.NullInt64 `json:"-"`
 	RecurrenceStartedAt   sql.NullTime  `json:"-"`

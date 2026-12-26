@@ -23,7 +23,7 @@ const (
 const automationRuleColumns = `r.tenant_id, r.project_id, r.rule_id, r.revision, r.name, r.installation_id,
 	r.authorization_id, r.enabled, r.trigger, r.conditions, r.condition_match, r.action, r.actions, r.start_position, r.created_at,
 	r.recurrence_generation, r.recurrence_started_at, r.recurrence_active_since, r.collection_generation, r.collection_active_since,
-	r.schedule_generation, r.schedule_active_since`
+	r.schedule_generation, r.schedule_active_since, r.created_by_member_id, r.assignment_generation`
 
 const automationCurrentRuleFrom = ` FROM automation_rules h JOIN automation_rule_revisions r
 	ON (r.tenant_id, r.project_id, r.rule_id, r.revision) = (h.tenant_id, h.project_id, h.id, h.current_revision)
@@ -39,7 +39,7 @@ func scanAutomationRuleWithPrefix(row scanner, prefix ...any) (automationRuleRev
 	if err := row.Scan(append(prefix, &rule.TenantID, &rule.ProjectID, &rule.ID, &rule.Revision, &rule.Name, &rule.InstallationID,
 		&rule.AuthorizationID, &rule.Enabled, &trigger, &conditions, &rule.ConditionMatch, &action, &actions, &rule.StartPosition, &rule.UpdatedAt,
 		&rule.RecurrenceGeneration, &rule.RecurrenceStartedAt, &rule.RecurrenceActiveSince, &rule.CollectionGeneration, &rule.CollectionActiveSince,
-		&rule.ScheduleGeneration, &rule.ScheduleActiveSince)...); err != nil {
+		&rule.ScheduleGeneration, &rule.ScheduleActiveSince, &rule.PublisherID, &rule.AssignmentGeneration)...); err != nil {
 		return automationRuleRevision{}, err
 	}
 	if err := json.Unmarshal(trigger, &rule.Trigger); err != nil {
@@ -202,7 +202,7 @@ func (s *Service) appendAutomationRuleConfigurationEvent(ctx context.Context, tx
 
 func (s *Service) saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, actor actor, projectID string, configRevision int64,
 	ruleID string, previous int64, input automationbiz.AutomationRuleInput) (automationbiz.AutomationRule, error) {
-	authorizationID, err := s.collaborators.LockExecutorGrant(ctx, tx, actor.TenantID, projectID, input.InstallationID, 0)
+	authorizationID, assignmentGeneration, err := s.collaborators.LockExecutorGrant(ctx, tx, actor.TenantID, projectID, input.InstallationID, 0)
 	if err != nil {
 		return automationbiz.AutomationRule{}, err
 	}
@@ -233,6 +233,20 @@ func (s *Service) saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, ac
 	}
 	if err := s.collaborators.ValidateDefinition(ctx, tx, actor.TenantID, projectID, configRevision, input.Trigger, conditionMatch, input.Conditions, actions); err != nil {
 		return automationbiz.AutomationRule{}, err
+	}
+	if automationmodel.RequiresAssignment(actions) {
+		if assignmentGeneration <= 0 {
+			return automationbiz.AutomationRule{}, automationmodel.AssignmentForbidden()
+		}
+		for _, action := range actions {
+			if action.Kind == automationmodel.AutomationSetAssignees && action.Assignees.Kind == "members" {
+				if err := s.collaborators.RequireAssignees(ctx, tx, actor.TenantID, projectID, action.Assignees.MemberIDs); err != nil {
+					return automationbiz.AutomationRule{}, err
+				}
+			}
+		}
+	} else {
+		assignmentGeneration = 0
 	}
 	if len(actions) == 1 && actions[0].Kind == automationSendMetricDigest {
 		if err := s.collaborators.AuthorizeMetricDigest(ctx, tx, actor, projectID, actions[0]); err != nil {
@@ -271,6 +285,7 @@ func (s *Service) saveAutomationRuleRevision(ctx context.Context, tx *sql.Tx, ac
 		input.Conditions = []AutomationCondition{}
 	}
 	rule := automationRuleRevision{TenantID: actor.TenantID, AuthorizationID: authorizationID,
+		AssignmentGeneration: assignmentGeneration, PublisherID: actor.MemberID,
 		AutomationRule: automationbiz.AutomationRule{ID: ruleID, ProjectID: projectID, Revision: previous + 1, Name: input.Name,
 			InstallationID: input.InstallationID, Enabled: input.Enabled, Trigger: input.Trigger,
 			ConditionMatch: conditionMatch, Conditions: input.Conditions, Actions: actions}}
@@ -432,7 +447,7 @@ func automationRuleRequiresLegacySentinel(rule automationRuleRevision) bool {
 	if len(actions) != 1 || rule.EffectiveConditionMatch() != automationmodel.ConditionMatchAll {
 		return true
 	}
-	if actions[0].Kind == automationSetDates {
+	if actions[0].Kind == automationSetDates || actions[0].Kind == automationmodel.AutomationSetAssignees {
 		return true
 	}
 	if slices.ContainsFunc(rule.Conditions, automationConditionRequiresNewWorker) {
@@ -463,8 +478,7 @@ func persistAutomationRule(ctx context.Context, tx *sql.Tx, memberID string, rul
 	if err != nil {
 		return err
 	}
-	// Rules using multi-step actions, conditionMatch "any", new operators/properties,
-	// or set_dates store a sentinel in legacy "action" so older workers reject them cleanly.
+	// Older workers must reject actions they cannot interpret.
 	var actionJSON []byte
 	if !automationRuleRequiresLegacySentinel(*rule) {
 		actionJSON, err = json.Marshal(actions[0])
@@ -483,12 +497,12 @@ func persistAutomationRule(ctx context.Context, tx *sql.Tx, memberID string, rul
 	err = tx.QueryRowContext(ctx, `INSERT INTO automation_rule_revisions
 		(tenant_id, project_id, rule_id, revision, name, installation_id, authorization_id, enabled, trigger, conditions, condition_match, action, actions, start_position,
 		 created_by_member_id, recurrence_generation, recurrence_started_at, recurrence_active_since, collection_generation, collection_active_since,
-		 schedule_generation, schedule_active_since)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING created_at`,
+		 schedule_generation, schedule_active_since, assignment_generation)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23) RETURNING created_at`,
 		rule.TenantID, rule.ProjectID, rule.ID, rule.Revision, rule.Name, rule.InstallationID, rule.AuthorizationID, rule.Enabled,
 		string(trigger), string(conditions), conditionMatch, string(actionJSON), string(actionsJSON), rule.StartPosition, memberID,
 		rule.RecurrenceGeneration, rule.RecurrenceStartedAt, rule.RecurrenceActiveSince,
-		rule.CollectionGeneration, rule.CollectionActiveSince, rule.ScheduleGeneration, rule.ScheduleActiveSince).Scan(&rule.UpdatedAt)
+		rule.CollectionGeneration, rule.CollectionActiveSince, rule.ScheduleGeneration, rule.ScheduleActiveSince, rule.AssignmentGeneration).Scan(&rule.UpdatedAt)
 	if err != nil {
 		return err
 	}

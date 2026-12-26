@@ -19,10 +19,11 @@ const EventOriginSQL = outbox.EventOriginSQL
 
 // PreviewSourceOverlay carries source-item changes projected by earlier dry-run steps.
 type PreviewSourceOverlay struct {
-	Status    string
-	Values    map[string]json.RawMessage
-	StartDate *string
-	DueDate   *string
+	Status      string
+	Values      map[string]json.RawMessage
+	StartDate   *string
+	DueDate     *string
+	AssigneeIDs []string
 }
 
 type WorkItemMutationInput struct {
@@ -33,6 +34,7 @@ type WorkItemMutationInput struct {
 	Action         automationmodel.AutomationAction
 	DryRun         bool
 	PreviewOverlay *PreviewSourceOverlay
+	AssigneeResult *automationmodel.AutomationAssigneeResult
 	Notifications  notificationtx.Writer
 }
 
@@ -48,6 +50,7 @@ type WorkerCollaborators struct {
 	ExpandConditionOptions                                                        func(context.Context, *sql.Tx, string, string, string, []automationmodel.AutomationCondition) ([]automationmodel.AutomationCondition, error)
 	ValidateMetricDigest                                                          func(automationmodel.AutomationTrigger, []automationmodel.AutomationCondition, automationmodel.AutomationAction) error
 	TransitionWorkItem, UpdateWorkItemFields, UpdateWorkItemDates, CreateWorkItem WorkItemMutation
+	AssignWorkItem                                                                WorkItemMutation
 	LoadNotificationRecipients                                                    func(context.Context, *sql.Tx, WorkItemMutationInput, automationmodel.NotificationNodeOrigin) (automationmodel.NotificationRecipients, error)
 	LoadNotificationChannel                                                       func(context.Context, *sql.Tx, WorkItemMutationInput) (notificationmodel.ChannelDelivery, error)
 	MetricDigestChannel                                                           func(context.Context, *sql.Tx, string, string, string) (notificationmodel.ChannelDelivery, error)
@@ -95,6 +98,11 @@ func PrepareStepExecution(ctx context.Context, tx *sql.Tx, actor automationmodel
 	if stepIndex >= len(actions) {
 		return nil, automationmodel.AuthorityUnavailable()
 	}
+	assign := actions[stepIndex].Kind == automationmodel.AutomationSetAssignees
+	if assign && (execution.SharedProject || execution.PublisherID == "" || execution.PublisherID != rule.PublisherID ||
+		!automationmodel.AssignmentAuthorized(rule.AssignmentGeneration, execution.AssignmentGeneration)) {
+		return nil, automationmodel.AssignmentForbidden()
+	}
 	if !dryRun {
 		if execution.UsedRuns[runID] || execution.UsedSteps[runID][stepIndex] || verifyReceipt == nil {
 			return nil, automationmodel.AuthorityUnavailable()
@@ -116,7 +124,15 @@ func PrepareStepExecution(ctx context.Context, tx *sql.Tx, actor automationmodel
 			execution.UsedRuns[runID] = true
 		}
 	}
-	return &ActionExecution{
+	command := &ActionExecution{
 		Execution: execution, SourceID: source.ID, SourceRevision: source.Revision, RunID: runID, StepIndex: stepIndex, DryRun: dryRun, Action: actions[stepIndex],
-	}, nil
+	}
+	if assign {
+		pinned := *command
+		authority := *execution
+		pinned.Execution = &authority
+		pinned.Action = command.Action.Clone()
+		command.assignment = &pinned
+	}
+	return command, nil
 }
