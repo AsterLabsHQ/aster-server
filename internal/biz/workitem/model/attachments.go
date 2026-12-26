@@ -31,6 +31,17 @@ func AttachmentContentType(fileName string) string {
 	return "application/octet-stream"
 }
 
+// AttachmentPreviewType returns the content type of a file that a browser can
+// show safely. SVG and HTML can run scripts, so they are only downloaded.
+func AttachmentPreviewType(fileName string) (string, bool) {
+	name := AttachmentContentType(fileName)
+	switch name {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/bmp", "application/pdf":
+		return name, true
+	}
+	return "", false
+}
+
 // The media type table of the operating system differs between machines.
 var attachmentContentTypes = map[string]string{
 	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",

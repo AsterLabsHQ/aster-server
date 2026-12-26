@@ -54,4 +54,7 @@ func assertAttachmentTestDownload(t *testing.T, world *projectfixture.World, act
 	if metadata != file || !bytes.Equal(body, content) {
 		t.Fatalf("download bytes or metadata changed: metadata %+v, length %d, upload %+v, length %d", metadata, len(body), file, len(content))
 	}
+	if _, ok := workitemmodel.AttachmentPreviewType(file.FileName); ok != (result.Preview != nil) || ok && !bytes.Equal(attachmentfixture.Download(t, *result.Preview), content) {
+		t.Fatalf("wrong preview of %s: %+v", file.FileName, result.Preview)
+	}
 }

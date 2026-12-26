@@ -61,6 +61,10 @@ func (b *bucket) PresignDownload(context.Context, string) (filestorebiz.SignedRe
 	panic("unreachable")
 }
 
+func (b *bucket) PresignPreview(context.Context, string, string) (filestorebiz.SignedRequest, error) {
+	panic("unreachable")
+}
+
 func (b *bucket) ListParts(context.Context, string, string) ([]filestorebiz.Part, error) {
 	if b.beforeList != nil {
 		b.beforeList()

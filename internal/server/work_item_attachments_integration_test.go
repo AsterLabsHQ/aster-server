@@ -92,7 +92,7 @@ func TestAttachmentClaimAtomicityOnPostgres(t *testing.T) {
 	firstBody := []byte("项目素材\r\n\x00\xff附件内容")
 	secondBody := []byte("另一份材料\n")
 	first := uploadAPITestAttachment(t, db, store, repo, admin, project.ID, "镜头 甲.bin", firstBody)
-	second := uploadAPITestAttachment(t, db, store, repo, admin, project.ID, "镜头乙.bin", secondBody)
+	second := uploadAPITestAttachment(t, db, store, repo, admin, project.ID, "镜头乙.png", secondBody)
 	editorFile := uploadAPITestAttachment(t, db, store, repo, editor, project.ID, "成员拥有的文件.txt", []byte("成员文件"))
 	wrongProject := uploadAPITestAttachment(t, db, store, repo, admin, other.ID, "属于另一项目.txt", []byte("同租户"))
 	wrongTenant := uploadAPITestAttachment(t, db, store, repo, foreign, foreignProject.ID, "属于另一租户.txt", []byte("异租户"))

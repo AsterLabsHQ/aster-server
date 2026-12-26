@@ -306,6 +306,13 @@ func (store *S3) PresignDownload(ctx context.Context, key string) (filestorebiz.
 	return store.signGet(ctx, key, binaryContentType, attachmentDisposition)
 }
 
+func (store *S3) PresignPreview(ctx context.Context, key, contentType string) (filestorebiz.SignedRequest, error) {
+	if err := validateKey(key); err != nil {
+		return filestorebiz.SignedRequest{}, err
+	}
+	return store.signGet(ctx, key, contentType, "inline")
+}
+
 func (store *S3) signGet(ctx context.Context, key, mime, disposition string) (filestorebiz.SignedRequest, error) {
 	request, err := store.presign.PresignGetObject(ctx, &s3.GetObjectInput{
 		Bucket:                     aws.String(store.bucket),
