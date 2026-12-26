@@ -9,11 +9,11 @@ import (
 )
 
 func TestSearchDocumentNormalizationAndPinyin(t *testing.T) {
-	got, err := searchDocumentContent("# 接口**评审**\n\nＡＰＩ　[链接](https://example.com/hidden)\n\n> `示例`", true)
+	got, err := searchDocumentContent("", "# 接口**评审**\n\nＡＰＩ　[链接](https://example.com/hidden)\n\n> `示例`", true)
 	if err != nil || got != "接口评审 api 链接 示例" {
 		t.Fatalf("normalized Markdown = %q, err = %v", got, err)
 	}
-	got, err = searchDocumentContent(strings.Repeat("字", maxSearchDocumentRunes+1), false)
+	got, err = searchDocumentContent("", strings.Repeat("字", maxSearchDocumentRunes+1), false)
 	if err != nil || utf8.RuneCountInString(got) != maxSearchDocumentRunes || !utf8.ValidString(got) {
 		t.Fatalf("invalid capped content, %d bytes, err = %v", len(got), err)
 	}

@@ -5,13 +5,17 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	searchmodel "github.com/AsterLabsHQ/aster-server/internal/biz/search/model"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/searchtext"
 )
 
 const (
 	recordSearchTextFieldKinds = "('text','rich_text')"
+	recordSearchFieldKinds     = "('text','rich_text','attachment')"
+	attachmentFieldKind        = "attachment"
 	searchDocumentBatchSize    = 256
 )
 
@@ -25,7 +29,7 @@ func recordSearchKey(tenantID, projectID, recordID, fragmentKind, fragmentID str
 type recordTextField struct{ typeID, id string }
 
 // The same field ID can have different bindings across work-item types.
-func loadRecordTextFields(ctx context.Context, tx *sql.Tx, tenantID, projectID string, changes []searchmodel.RecordTextInput) (map[recordTextField]bool, error) {
+func loadRecordTextFields(ctx context.Context, tx *sql.Tx, tenantID, projectID string, changes []searchmodel.RecordTextInput) (map[recordTextField]string, error) {
 	var typeIDs, ids []string
 	seen := make(map[recordTextField]bool)
 	for _, change := range changes {
@@ -40,28 +44,65 @@ func loadRecordTextFields(ctx context.Context, tx *sql.Tx, tenantID, projectID s
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT type_id,id,kind='rich_text' FROM field_defs
+	rows, err := tx.QueryContext(ctx, `SELECT type_id,id,kind FROM field_defs
 		WHERE (tenant_id,project_id)=($1,$2) AND (type_id,id) IN (SELECT * FROM unnest($3::text[],$4::text[]))
-		AND kind IN `+recordSearchTextFieldKinds, tenantID, projectID, typeIDs, ids)
+		AND kind IN `+recordSearchFieldKinds, tenantID, projectID, typeIDs, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	rich := make(map[recordTextField]bool, len(ids))
+	kinds := make(map[recordTextField]string, len(ids))
 	for rows.Next() {
 		var field recordTextField
-		var isRich bool
-		if err := rows.Scan(&field.typeID, &field.id, &isRich); err != nil {
+		var kind string
+		if err := rows.Scan(&field.typeID, &field.id, &kind); err != nil {
 			return nil, err
 		}
-		rich[field] = isRich
+		kinds[field] = kind
 	}
-	return rich, rows.Err()
+	return kinds, rows.Err()
+}
+
+func loadRecordFileNames(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
+	changes []searchmodel.RecordTextInput, kinds map[recordTextField]string,
+) (map[string]string, error) {
+	var ids []string
+	for _, change := range changes {
+		for _, id := range change.FieldIDs {
+			raw, present := change.Values[id]
+			if !present || kinds[recordTextField{change.TypeID, id}] != attachmentFieldKind {
+				continue
+			}
+			var files []string
+			if err := json.Unmarshal(raw, &files); err != nil {
+				return nil, err
+			}
+			ids = append(ids, files...)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id::text,original_name FROM file_uploads
+		WHERE (tenant_id,project_id)=($1,$2) AND id=ANY($3::uuid[])`, tenantID, projectID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names := make(map[string]string, len(ids))
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		names[id] = name
+	}
+	return names, rows.Err()
 }
 
 // Preserve the single-write order without sorting the caller's history fields.
 func appendRecordTextDocuments(documents []searchDocumentWrite, tenantID, projectID string,
-	change searchmodel.RecordTextInput, rich map[recordTextField]bool,
+	change searchmodel.RecordTextInput, kinds map[recordTextField]string, fileNames map[string]string,
 ) ([]searchDocumentWrite, error) {
 	if change.TitleChanged {
 		documents = append(documents, searchDocumentWrite{
@@ -71,16 +112,25 @@ func appendRecordTextDocuments(documents []searchDocumentWrite, tenantID, projec
 	ids := slices.Clone(change.FieldIDs)
 	slices.Sort(ids)
 	for _, id := range slices.Compact(ids) {
-		isRich, indexed := rich[recordTextField{change.TypeID, id}]
+		kind, indexed := kinds[recordTextField{change.TypeID, id}]
 		if !indexed {
 			continue
 		}
-		document := searchDocumentWrite{key: recordSearchKey(tenantID, projectID, change.ID, "description", id), rich: isRich}
+		document := searchDocumentWrite{key: recordSearchKey(tenantID, projectID, change.ID, "description", id), rich: kind == "rich_text"}
 		// Empty or cleared values are represented by an absent fragment.
 		if raw, present := change.Values[id]; present {
-			if err := json.Unmarshal(raw, &document.raw); err != nil {
+			var files []string
+			target := any(&document.raw)
+			if kind == attachmentFieldKind {
+				target = &files
+			}
+			if err := json.Unmarshal(raw, target); err != nil {
 				return nil, err
 			}
+			for i, file := range files {
+				files[i] = fileNames[file]
+			}
+			document.fileNames = strings.Join(files, "\n")
 		}
 		documents = append(documents, document)
 	}
@@ -89,13 +139,17 @@ func appendRecordTextDocuments(documents []searchDocumentWrite, tenantID, projec
 
 // Search queries apply permissions and lifecycle filters to the source row.
 func syncRecordSearchTexts(ctx context.Context, tx *sql.Tx, tenantID, projectID string, changes []searchmodel.RecordTextInput) error {
-	rich, err := loadRecordTextFields(ctx, tx, tenantID, projectID, changes)
+	kinds, err := loadRecordTextFields(ctx, tx, tenantID, projectID, changes)
+	if err != nil {
+		return err
+	}
+	fileNames, err := loadRecordFileNames(ctx, tx, tenantID, projectID, changes, kinds)
 	if err != nil {
 		return err
 	}
 	var documents []searchDocumentWrite
 	for _, change := range changes {
-		documents, err = appendRecordTextDocuments(documents, tenantID, projectID, change, rich)
+		documents, err = appendRecordTextDocuments(documents, tenantID, projectID, change, kinds, fileNames)
 		if err != nil {
 			return err
 		}
@@ -113,7 +167,9 @@ func syncRecordCommentSearchDocument(ctx context.Context, tx *sql.Tx, tenantID, 
 	comment searchmodel.RecordCommentInput,
 ) error {
 	key := recordSearchKey(tenantID, projectID, comment.RecordID, "comment", comment.CommentID)
-	return upsertSearchDocument(ctx, tx, key, comment.Body, comment.Body != "")
+	return upsertSearchDocuments(ctx, tx, []searchDocumentWrite{{
+		key: key, raw: comment.Body, rich: comment.Body != "", fileNames: strings.Join(comment.FileNames, "\n"),
+	}})
 }
 
 func removeRecordSearchDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
@@ -137,15 +193,15 @@ func syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, p
 	var after searchDocumentKey
 	for {
 		rows, err := tx.QueryContext(ctx, `WITH selected AS MATERIALIZED (
-			SELECT r.id,r.type_id,r.title,r.attributes FROM records r
+			SELECT r.tenant_id,r.project_id,r.id,r.type_id,r.title,r.attributes FROM records r
 			WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[]) AND r.deleted_at IS NULL
-		), string_values AS MATERIALIZED (
+		), indexed_values AS MATERIALIZED (
 			SELECT r.id AS record_id,r.type_id,attribute.field_id
 			FROM selected r CROSS JOIN LATERAL jsonb_each(r.attributes) AS attribute(field_id,value)
-			WHERE jsonb_typeof(attribute.value)='string'
+			WHERE jsonb_typeof(attribute.value) IN ('string','array')
 		), fields AS MATERIALIZED (
 			SELECT candidate.type_id,candidate.field_id,COALESCE(current_field.kind,retained.kind) AS kind
-			FROM (SELECT DISTINCT value.type_id,value.field_id FROM string_values value) candidate
+			FROM (SELECT DISTINCT value.type_id,value.field_id FROM indexed_values value) candidate
 			LEFT JOIN field_defs current_field
 				ON (current_field.tenant_id,current_field.project_id,current_field.type_id,current_field.id)
 				=($1,$2,candidate.type_id,candidate.field_id)
@@ -160,19 +216,25 @@ func syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, p
 					AND historical_type.item->>'id'=candidate.type_id AND historical_field.item->>'id'=candidate.field_id
 				ORDER BY config.revision DESC LIMIT 1
 			) retained ON true
-		), fragments(record_id,kind,id,raw,rich) AS (
-			SELECT r.id,'title'::text,''::text,r.title,false FROM selected r
+		), fragments(record_id,kind,id,raw,rich,file_names) AS (
+			SELECT r.id,'title'::text,''::text,r.title,false,'' FROM selected r
 			UNION ALL
-			SELECT r.id,'description',value.field_id,r.attributes->>value.field_id,field.kind='rich_text'
-			FROM string_values value JOIN fields field USING (type_id,field_id)
+			SELECT r.id,'description',value.field_id,r.attributes->>value.field_id,field.kind='rich_text',''
+			FROM indexed_values value JOIN fields field USING (type_id,field_id)
 			JOIN selected r ON r.id=value.record_id
-			WHERE field.kind IN `+recordSearchTextFieldKinds+`
+			WHERE field.kind IN `+recordSearchTextFieldKinds+` AND jsonb_typeof(r.attributes->value.field_id)='string'
 			UNION ALL
-			SELECT r.id,'comment',comment.id::text,comment.body,true FROM selected r
+			SELECT r.id,'description',value.field_id,'',false,`+searchtext.FieldFileNames+`
+			FROM indexed_values value JOIN fields field USING (type_id,field_id)
+			JOIN selected r ON r.id=value.record_id
+			CROSS JOIN LATERAL (SELECT r.attributes->value.field_id AS value) attachment
+			WHERE field.kind='attachment' AND jsonb_typeof(attachment.value)='array'
+			UNION ALL
+			SELECT r.id,'comment',comment.id::text,comment.body,true,`+searchtext.CommentFileNames+` FROM selected r
 			JOIN record_comments comment ON (comment.tenant_id,comment.project_id,comment.record_id)=($1,$2,r.id)
 			WHERE comment.deleted_at IS NULL
 		)
-		SELECT fragment.record_id,fragment.kind,fragment.id,fragment.raw,fragment.rich FROM fragments fragment
+		SELECT fragment.record_id,fragment.kind,fragment.id,fragment.raw,fragment.rich,COALESCE(fragment.file_names,'') FROM fragments fragment
 		WHERE ($4='' OR (fragment.record_id,fragment.kind COLLATE "C",fragment.id COLLATE "C")>
 			(NULLIF($4,'')::uuid,$5::text COLLATE "C",$6::text COLLATE "C"))
 		ORDER BY fragment.record_id,fragment.kind COLLATE "C",fragment.id COLLATE "C" LIMIT $7`,
@@ -182,7 +244,7 @@ func syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, p
 		}
 		documents, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (searchDocumentWrite, error) {
 			document := searchDocumentWrite{key: recordSearchKey(tenantID, projectID, "", "", "")}
-			err := row.Scan(&document.key.objectID, &document.key.fragmentKind, &document.key.fragmentID, &document.raw, &document.rich)
+			err := row.Scan(&document.key.objectID, &document.key.fragmentKind, &document.key.fragmentID, &document.raw, &document.rich, &document.fileNames)
 			return document, err
 		})
 		if err != nil {

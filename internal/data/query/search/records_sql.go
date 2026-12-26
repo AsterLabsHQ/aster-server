@@ -9,10 +9,12 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	searchquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/search"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
+	"github.com/AsterLabsHQ/aster-server/internal/data/searchtext"
 )
 
 const (
-	recordSearchTextFieldKinds = "('text','rich_text')"
+	sqlSearchableField = `(field.kind IN ('text','rich_text') AND jsonb_typeof(r.attributes->field.id)='string'
+		OR field.kind='attachment' AND jsonb_typeof(r.attributes->field.id)='array')`
 
 	sqlSearchPageOrder   = `score DESC,visible_updated_at DESC,object_kind COLLATE "C" DESC,project_id COLLATE "C" DESC,object_id COLLATE "C" DESC`
 	sqlSearchPageColumns = `project_id,object_kind,object_id`
@@ -612,7 +614,7 @@ const (
 	sqlSearchTitleMultiMatPrefix    = ` SELECT (SELECT count(*)::int FROM (SELECT 1 FROM tier_visible LIMIT $21::int) visible_total),` + sqlSearchTitleMultiBody
 
 	sqlSearchTitleMultiMemberDescMid = `$26 ESCAPE '!'
-					AND field.kind IN ` + recordSearchTextFieldKinds + ` AND jsonb_typeof(r.attributes->field.id)='string' AND `
+					AND ` + sqlSearchableField + ` AND `
 
 	sqlSearchTitleMultiMemberCommentSuffix = `
 			)) AS description_matched,
@@ -632,7 +634,7 @@ const (
 	) detail ON true`
 
 	sqlSearchTitleMultiAppDescMid = `$25 ESCAPE '!'
-					AND field.kind IN ` + recordSearchTextFieldKinds + ` AND jsonb_typeof(r.attributes->field.id)='string' AND `
+					AND ` + sqlSearchableField + ` AND `
 
 	sqlSearchTitleMultiAppSuffix = `
 			)) AS description_matched,
@@ -768,7 +770,7 @@ const (
 	sqlSearchBodyDescMid = `)) AND (($25::boolean AND hit.fragment_kind='description' AND EXISTS (
 			SELECT 1 FROM field_defs field
 			WHERE (field.tenant_id,field.project_id,field.type_id,field.id)=(r.tenant_id,r.project_id,r.type_id,hit.fragment_id)
-				AND field.kind IN ` + recordSearchTextFieldKinds + ` AND jsonb_typeof(r.attributes->field.id)='string' AND `
+				AND ` + sqlSearchableField + ` AND `
 
 	sqlSearchBodyMemberCommentMid = `)) OR ($26::boolean AND hit.fragment_kind='comment' AND EXISTS (
 			SELECT 1 FROM record_comments comment
@@ -856,7 +858,7 @@ const (
 			'kind',page.object_kind,'id',page.object_id,'projectId',page.project_id,'spaceId',page.space_id,
 			'ownerKind','','ownerId','','title',detail.title,'typeId',detail.type_id,'status',detail.status,
 			'statusCategory',detail.status_category,'archived',detail.archived,'createdAt',detail.created_at,
-			'updatedAt',page.visible_updated_at,'score',page.score,'direct',page.direct,'displayCode',detail.display_code,'source',source.text,'rich',source.rich,
+			'updatedAt',page.visible_updated_at,'score',page.score,'direct',page.direct,'displayCode',detail.display_code,'source',source.text,'rich',source.rich,'fileNames',source.file_names,
 			'titleMatched',false,'descriptionMatched',page.description_matched,'commentMatched',page.comment_matched
 		) ORDER BY page.score DESC,page.visible_updated_at DESC,page.object_kind COLLATE "C" DESC,
 			page.project_id COLLATE "C" DESC,page.object_id COLLATE "C" DESC),'[]'::jsonb)
@@ -878,12 +880,14 @@ const (
 		LIMIT 1
 	) detail ON true
 	JOIN LATERAL (
-		SELECT r.attributes->>field.id AS text,field.kind='rich_text' AS rich
+		SELECT CASE WHEN field.kind<>'attachment' THEN r.attributes->>field.id ELSE '' END AS text,field.kind='rich_text' AS rich,
+			COALESCE(` + searchtext.FieldFileNames + `,'') AS file_names
 		FROM records r JOIN field_defs field ON (field.tenant_id,field.project_id,field.type_id,field.id)
 			=(r.tenant_id,r.project_id,r.type_id,page.fragment_id)
+		CROSS JOIN LATERAL (SELECT CASE WHEN field.kind='attachment' THEN r.attributes->field.id END AS value) attachment
 		WHERE page.fragment_kind='description' AND (r.tenant_id,r.project_id,r.id)=($1,page.project_id,page.record_id)
 		UNION ALL
-		SELECT comment.body,true FROM record_comments comment
+		SELECT comment.body,true,COALESCE(` + searchtext.CommentFileNames + `,'') FROM record_comments comment
 		WHERE page.fragment_kind='comment' AND (comment.tenant_id,comment.project_id,comment.record_id)=($1,page.project_id,page.record_id)
 			AND comment.id=CASE WHEN pg_input_is_valid(page.fragment_id,'uuid') THEN page.fragment_id::uuid END
 	) source ON true`
@@ -1123,7 +1127,7 @@ const (
 	sqlCountBodyDescMid = `)) AND (($18::boolean AND hit.fragment_kind='description' AND EXISTS (
 			SELECT 1 FROM field_defs field
 			WHERE (field.tenant_id,field.project_id,field.type_id,field.id)=(r.tenant_id,r.project_id,r.type_id,hit.fragment_id)
-				AND field.kind IN ` + recordSearchTextFieldKinds + ` AND jsonb_typeof(r.attributes->field.id)='string' AND `
+				AND ` + sqlSearchableField + ` AND `
 
 	sqlCountBodyMemberCommentMid = `)) OR ($19::boolean AND hit.fragment_kind='comment' AND EXISTS (
 			SELECT 1 FROM record_comments comment

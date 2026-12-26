@@ -21,6 +21,8 @@ type searchDocumentWrite struct {
 	key  searchDocumentKey
 	raw  string
 	rich bool
+	// One name per line, before the text so that a long comment cannot cut it off.
+	fileNames string
 }
 
 type documentWriter struct{}
@@ -76,7 +78,7 @@ func upsertSearchDocuments(ctx context.Context, tx *sql.Tx, documents []searchDo
 		columns[index] = make([]string, 0, len(documents))
 	}
 	for _, document := range documents {
-		content, err := searchDocumentContent(document.raw, document.rich)
+		content, err := searchDocumentContent(document.fileNames, document.raw, document.rich)
 		if err != nil {
 			return err
 		}
@@ -111,12 +113,12 @@ func upsertSearchDocuments(ctx context.Context, tx *sql.Tx, documents []searchDo
 	return err
 }
 
-func searchDocumentContent(raw string, rich bool) (string, error) {
+func searchDocumentContent(fileNames, raw string, rich bool) (string, error) {
 	readable, err := searchtext.Readable(raw, rich)
 	if err != nil {
 		return "", err
 	}
-	content := searchtext.Normalize(readable)
+	content := searchtext.Normalize(fileNames + "\n" + readable)
 	count := 0
 	for index := range content {
 		if count == maxSearchDocumentRunes {

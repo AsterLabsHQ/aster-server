@@ -8999,32 +8999,32 @@ initialization_rebuild_and_dynamic_go_paths:
     operation: delete
     tables:
       - search_documents
-    source: internal/data/search/documents.go:98
+    source: internal/data/search/documents.go:100
   - kind: maintenance
     entry: search-reindex
     function: upsertSearchDocuments
     operation: delete
     tables:
       - search_documents
-    source: internal/data/search/documents.go:98
+    source: internal/data/search/documents.go:100
   - kind: maintenance
     entry: seed-demo
     function: upsertSearchDocuments
     operation: insert
     tables:
       - search_documents
-    source: internal/data/search/documents.go:104
+    source: internal/data/search/documents.go:106
   - kind: maintenance
     entry: search-reindex
     function: upsertSearchDocuments
     operation: insert
     tables:
       - search_documents
-    source: internal/data/search/documents.go:104
+    source: internal/data/search/documents.go:106
   - kind: maintenance
     entry: search-reindex
     function: removeRecordSearchDocuments
     operation: delete
     tables:
       - search_documents
-    source: internal/data/search/record_documents.go:120
+    source: internal/data/search/record_documents.go:176
