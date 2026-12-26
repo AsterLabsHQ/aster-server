@@ -7,6 +7,8 @@ const (
 	RecordImportFormatCSV       = "csv"
 	RecordImportFormatXLSX      = "xlsx"
 	RecordImportSourceOnes      = "ones"
+	RecordImportModeCreate      = "create"
+	RecordImportModeUpdate      = "update"
 	RecordImportContentTypeCSV  = "text/csv; charset=utf-8"
 	RecordImportContentTypeXLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -16,6 +18,7 @@ const (
 	ImportColSchedule           = "__schedule"
 	ImportColError              = "__import_error"
 	ImportColID                 = "__id"
+	ImportColCode               = "__code"
 	ImportColType               = "__type"
 	ImportColStatus             = "__status"
 	ImportRelationPrefix        = "__relation."

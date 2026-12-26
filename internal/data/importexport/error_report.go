@@ -66,14 +66,15 @@ func (s *Service) RecordImportErrors(ctx context.Context, actor importexportbiz.
 			rowIndex      int
 			rawCells      []string
 			previewErrors []importexportbiz.RecordImportRowError
-			execStatus    string
+			targetID      string
+			inputErrors   []importexportbiz.RecordImportRowError
 			errorCode     string
 			errorColumn   string
 			errorMessage  string
 		}
 
 		fetchBatch := func(afterRowIndex int) ([]errorReportRow, error) {
-			rows, err := tx.QueryContext(ctx, `SELECT row_index, raw_cells, preview_errors, execution_status,
+			rows, err := tx.QueryContext(ctx, `SELECT row_index, raw_cells, preview_errors, COALESCE(preview_target_id::text, ''),
 				COALESCE(error_code, ''), COALESCE(error_column, ''), COALESCE(error_message, '')
 			FROM record_import_rows
 			WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid
@@ -84,23 +85,70 @@ func (s *Service) RecordImportErrors(ctx context.Context, actor importexportbiz.
 			if err != nil {
 				return nil, err
 			}
-			return platformdb.ScanRows(rows, func(sc scanner) (errorReportRow, error) {
+			batch, err := platformdb.ScanRows(rows, func(sc scanner) (errorReportRow, error) {
 				var item errorReportRow
 				var rawCellsJSON, previewErrsJSON []byte
 				if err := sc.Scan(&item.rowIndex, &rawCellsJSON, &previewErrsJSON,
-					&item.execStatus, &item.errorCode, &item.errorColumn, &item.errorMessage); err != nil {
+					&item.targetID, &item.errorCode, &item.errorColumn, &item.errorMessage); err != nil {
 					return errorReportRow{}, err
 				}
 				if err := json.Unmarshal(rawCellsJSON, &item.rawCells); err != nil {
 					return errorReportRow{}, err
 				}
 				if len(previewErrsJSON) > 0 {
-					if err := json.Unmarshal(previewErrsJSON, &item.previewErrors); err != nil {
+					var issues []storedPreviewError
+					if err := json.Unmarshal(previewErrsJSON, &issues); err != nil {
 						return errorReportRow{}, err
+					}
+					for _, issue := range issues {
+						if issue.InputOnly {
+							item.inputErrors = append(item.inputErrors, issue.RecordImportRowError)
+						}
+						item.previewErrors = append(item.previewErrors, issue.RecordImportRowError)
 					}
 				}
 				return item, nil
 			})
+			if err != nil || session.Mode != importexportbiz.RecordImportModeUpdate {
+				return batch, err
+			}
+
+			// Reauthorize the original targets even if display codes have changed hands.
+			var targets []UpdateRecordInput
+			for _, item := range batch {
+				if item.targetID != "" && item.errorCode != "import_canceled" {
+					targets = append(targets, UpdateRecordInput{RecordID: item.targetID})
+				}
+			}
+			if len(targets) == 0 {
+				return batch, nil
+			}
+			visible, err := access.LoadUpdateBatch(ctx, targets, nil)
+			if err != nil {
+				return nil, err
+			}
+			idCol, _ := findUpdateIdentifierColumn(row.session.Columns)
+			for i := range batch {
+				item := &batch[i]
+				if item.targetID == "" || item.errorCode == "import_canceled" {
+					continue
+				}
+				if _, ok := visible.Records[item.targetID]; ok {
+					continue
+				}
+				unknown := invisibleRecord()
+				if useExecutionErrors {
+					// Execution reports only the first failure, with parsing errors first.
+					if len(item.inputErrors) == 0 {
+						item.errorColumn, item.errorCode, item.errorMessage = idCol.Target, unknown.Code, unknown.Message
+					}
+					continue
+				}
+				item.previewErrors = append(item.inputErrors, importexportbiz.RecordImportRowError{
+					Column: idCol.Target, Code: unknown.Code, Message: unknown.Message,
+				})
+			}
+			return batch, nil
 		}
 
 		filename := "import-errors-" + row.session.ID + "." + normalizedFormat

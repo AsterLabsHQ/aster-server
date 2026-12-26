@@ -19,11 +19,14 @@ type ApplicationAuthorization struct {
 }
 
 type Completion struct {
-	ImportID    string `json:"importId"`
-	TypeID      string `json:"typeId"`
-	Status      string `json:"status"`
-	TotalRows   int    `json:"totalRows"`
-	CreatedRows int    `json:"createdRows"`
-	FailedRows  int    `json:"failedRows"`
-	SkippedRows int    `json:"skippedRows"`
+	ImportID      string `json:"importId"`
+	Mode          string `json:"mode,omitempty"`
+	TypeID        string `json:"typeId"`
+	Status        string `json:"status"`
+	TotalRows     int    `json:"totalRows"`
+	CreatedRows   int    `json:"createdRows"`
+	UpdatedRows   *int   `json:"updatedRows,omitempty"`
+	UnchangedRows *int   `json:"unchangedRows,omitempty"`
+	FailedRows    int    `json:"failedRows"`
+	SkippedRows   int    `json:"skippedRows"`
 }

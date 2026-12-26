@@ -10,12 +10,12 @@ import (
 // An audit payload can contain fields that history must never expose.
 var recordHistoryFields = map[string][]string{
 	"work_item.created":                               {"typeId", "ownerId", "workflowId", "businessLineId", "displayCode", "origin", "importId"},
-	"work_item.updated":                               {"titleChanged", "fieldIds"},
+	"work_item.updated":                               {"titleChanged", "fieldIds", "origin", "importId"},
 	"work_item.status_changed":                        {"previousStatus", "status"},
 	"work_item.workflow_migrated":                     {"previousWorkflowId", "workflowId", "previousStatus", "status", "previousProjectRevision", "projectRevision", "previousSpaceReleaseRevision", "spaceReleaseRevision", "previousDefinitionSource", "definitionTemplateRevision"},
 	eventmodel.RecordTypeChangedEvent:                 {"previousTypeId", "typeId", "previousStatus", "status", "statusCategory", "previousWorkflowId", "workflowId", "fieldIds", "droppedFieldIds"},
-	"work_item.schedule_changed":                      {"previousSchedule", "schedule"},
-	"work_item.assignees_changed":                     {"previousAssigneeIds", "assigneeIds"},
+	"work_item.schedule_changed":                      {"previousSchedule", "schedule", "origin", "importId"},
+	"work_item.assignees_changed":                     {"previousAssigneeIds", "assigneeIds", "origin", "importId"},
 	"task.assignees_changed":                          {"previousAssigneeIds", "assigneeIds"},
 	eventmodel.RecordBusinessLineChangedEvent:         {"previousBusinessLineId", "businessLineId"},
 	eventmodel.RecordRolesChangedEvent:                {"roleIds"},

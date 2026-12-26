@@ -23,6 +23,19 @@ import (
 // ConfigIdentifierPattern matches canonical configuration and resource identifiers.
 var ConfigIdentifierPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
+// RecordDisplayCodePattern also describes the published event field.
+var RecordDisplayCodePattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{0,11}-[1-9][0-9]{0,18}$`)
+
+// ParseRecordDisplayCode bounds the numeric suffix to the database column.
+func ParseRecordDisplayCode(code string) (prefix string, number int64, ok bool) {
+	if !RecordDisplayCodePattern.MatchString(code) {
+		return "", 0, false
+	}
+	prefix, digits, _ := strings.Cut(code, "-")
+	number, err := strconv.ParseInt(digits, 10, 64)
+	return prefix, number, err == nil
+}
+
 // ConfigIdentifier reports whether id matches the canonical configuration identifier format.
 func ConfigIdentifier(id string) bool {
 	return ConfigIdentifierPattern.MatchString(id)

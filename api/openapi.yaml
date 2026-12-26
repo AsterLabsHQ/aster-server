@@ -17366,9 +17366,12 @@ paths:
       tags:
       - Records
       summary: Upload a CSV or XLSX file to create a work item batch import session
-      description: Streams and parses a UTF-8 CSV or XLSX file (up to 10 MB, 5000 data rows, 200 columns) into row records
+      description: 'Streams and parses a UTF-8 CSV or XLSX file (up to 10 MB, 5000 data rows, 200 columns) into row records
         for the specified creatable work item type without retaining the raw uploaded file. Matches headers by readable
-        field ID (optional 2-row template header) or unique readable field name. Sessions expire after 7 days.
+        field ID (optional 2-row template header) or unique readable field name. Sessions expire after 7 days. With mode
+        update, the rows change existing items instead: map exactly one of the columns __id and __code. missing_identifier_column
+        and conflicting_identifier_mapping report a wrong mapping, duplicate_import_record a second row for the same
+        item. The status of an item is not changed by an import.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -17401,6 +17404,17 @@ paths:
                 file:
                   type: string
                   format: binary
+                mode:
+                  type: string
+                  enum:
+                  - create
+                  - update
+                  description: 'create makes a new work item of every row. update changes existing items: each row names
+                    one by the column __id or __code, and an empty cell keeps the value. It needs the update and the
+                    batch update rights, and an application also the scope work_items:read. A row whose item changed
+                    after the preview fails with import_row_changed. A custom field with the ID __code wins over the
+                    display code; use __id then. create refuses __id and __code. Fixed for the session.'
+                  default: create
       responses:
         '201':
           description: Created import session with column recognition and mapping state.
@@ -30903,6 +30917,20 @@ components:
                 createdRows:
                   type: integer
                   minimum: 0
+                mode:
+                  type: string
+                  enum:
+                  - create
+                  - update
+                  description: Missing means create.
+                updatedRows:
+                  type: integer
+                  minimum: 0
+                  description: Present for mode update.
+                unchangedRows:
+                  type: integer
+                  minimum: 0
+                  description: Present for mode update.
                 failedRows:
                   type: integer
                   minimum: 0
@@ -39380,6 +39408,14 @@ components:
           minimum: 0
         skippedRows:
           type: integer
+          minimum: 0
+        updatedRows:
+          type: integer
+          description: Present for an import that updates items.
+          minimum: 0
+        unchangedRows:
+          type: integer
+          description: Present for an import that updates items.
           minimum: 0
       additionalProperties: false
     NotificationMetricDigest:
@@ -48455,9 +48491,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Id'
-          description: Columns in export order. Built-in columns include __id, __title, __type, __status, __parent, __assignees
-            and __schedule. Relation columns use __relation.<relationId> or __relation_reverse.<relationId>. Other columns
-            are custom field IDs. Omit columns for __title only.
+          description: Columns in export order. Built-in columns include __id, __code (display code), __title, __type,
+            __status, __parent, __assignees and __schedule. Relation columns use __relation.<relationId> or __relation_reverse.<relationId>.
+            Other columns are custom field IDs. Omit columns for __title only. A file for mode update needs __id or __code.
           minItems: 1
           maxItems: 84
           uniqueItems: true
@@ -48470,8 +48506,9 @@ components:
           default: csv
         importable:
           type: boolean
-          description: When true, writes row 1 as field IDs, row 2 as display names, and formats multi-values, schedules
-            and date ranges so the exported file can be re-imported directly as new work items.
+          description: 'When true, writes row 1 as field IDs, row 2 as display names, and formats multi-values, schedules
+            and date ranges so the exported file can be imported again: as new work items, or with mode update as changes
+            of the same items when it has the column __id or __code.'
           default: false
       additionalProperties: false
       not:
@@ -50802,6 +50839,9 @@ components:
       - createdAt
       - updatedAt
       - expiresAt
+      - mode
+      - updatedRows
+      - unchangedRows
       properties:
         id:
           $ref: '#/components/schemas/WorkItemId'
@@ -50903,6 +50943,20 @@ components:
         expiresAt:
           type: string
           format: date-time
+        mode:
+          type: string
+          enum:
+          - create
+          - update
+        updatedRows:
+          type: integer
+          minimum: 0
+          maximum: 5000
+        unchangedRows:
+          type: integer
+          description: Rows of an update whose values the item had already.
+          minimum: 0
+          maximum: 5000
       additionalProperties: false
     RecordImportPreviewResult:
       type: object
@@ -50916,6 +50970,8 @@ components:
       - columns
       - columnErrors
       - rowErrors
+      - updatableRows
+      - unchangedRows
       properties:
         importId:
           $ref: '#/components/schemas/WorkItemId'
@@ -50949,6 +51005,16 @@ components:
             $ref: '#/components/schemas/RecordImportRowError'
         previewHash:
           type: string
+        updatableRows:
+          type: integer
+          description: Rows that change an existing item.
+          minimum: 0
+          maximum: 5000
+        unchangedRows:
+          type: integer
+          description: Rows of an update that change nothing.
+          minimum: 0
+          maximum: 5000
       additionalProperties: false
     ApplyRecordImportInput:
       type: object

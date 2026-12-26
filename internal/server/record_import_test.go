@@ -315,12 +315,42 @@ func TestRecordImportSessionRoutes(t *testing.T) {
 		t.Fatalf("upload (typeId first) failed: %d body=%s store=%+v", res.Code, res.Body, data)
 	}
 
-	// 2. POST upload with file BEFORE typeId (multipart order independence)
-	req = buildMultipartImportRequest(t, true, "task", "tasks.csv", csvBody, map[string]string{"format": "csv"})
+	// 2. POST upload with file BEFORE typeId (multipart order independence) and mode=update
+	req = buildMultipartImportRequest(t, true, "task", "tasks.csv", csvBody, map[string]string{"format": "csv", "mode": "update"})
 	res = httptest.NewRecorder()
 	server.ServeHTTP(res, req)
-	if res.Code != http.StatusCreated || data.createdInput.TypeID != "task" || data.createdInput.FileFormat != "csv" {
-		t.Fatalf("upload (file first) failed: %d body=%s", res.Code, res.Body)
+	if res.Code != http.StatusCreated || data.createdInput.TypeID != "task" || data.createdInput.FileFormat != "csv" || data.createdInput.Mode != "update" {
+		t.Fatalf("upload (file first, mode=update) failed: %d body=%s input=%+v", res.Code, res.Body, data.createdInput)
+	}
+
+	// Duplicate mode multipart field rejected with 400.
+	var dupModeBuf bytes.Buffer
+	dupMW := multipart.NewWriter(&dupModeBuf)
+	if err := dupMW.WriteField("typeId", "bug"); err != nil {
+		t.Fatal(err)
+	}
+	if err := dupMW.WriteField("mode", "create"); err != nil {
+		t.Fatal(err)
+	}
+	if err := dupMW.WriteField("mode", "update"); err != nil {
+		t.Fatal(err)
+	}
+	fw, err := dupMW.CreateFormFile("file", "dup.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(csvBody); err != nil {
+		t.Fatal(err)
+	}
+	if err := dupMW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dupReq := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/record-imports", &dupModeBuf)
+	dupReq.Header.Set("Content-Type", dupMW.FormDataContentType())
+	res = httptest.NewRecorder()
+	server.ServeHTTP(res, dupReq)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for duplicate mode field, got %d %s", res.Code, res.Body)
 	}
 
 	// 3. POST upload validation errors: non-multipart 415, missing typeId 400, missing file 400, unknown field 400
