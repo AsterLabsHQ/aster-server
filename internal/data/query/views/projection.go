@@ -533,6 +533,9 @@ func (projection viewSettingsProjection) metadata(ctx context.Context, view *vie
 			if slices.ContainsFunc(schedule.Calendar.FieldIDs(), func(id string) bool { return !fields[id] }) {
 				schedule.Calendar = nil
 			}
+			if id := schedule.ColorBy.Field(); id != "" && !fields[id] {
+				schedule.ColorBy = nil
+			}
 			view.Schedule = &schedule
 		}
 	}
@@ -723,6 +726,9 @@ func projectSavedViewFieldSettings(input viewsquery.ViewInput, fields, readableT
 	input.FieldSorts = readableFieldSorts(input.FieldSorts, fields)
 	if input.GroupFieldID != "" && !fields[input.GroupFieldID] {
 		input.GroupFieldID = ""
+	}
+	if id := input.GroupBy.Field(); id != "" && !fields[id] {
+		input.GroupBy = nil
 	}
 	if input.Columns != nil {
 		columns := slices.DeleteFunc(slices.Clone(*input.Columns), func(id string) bool {
@@ -997,6 +1003,9 @@ func normalizeProjectViewScheduleSettings(settings *viewsquery.ProjectViewSchedu
 		calendar.EndFieldID == calendar.StartFieldID || calendar.EndFieldID != "" && !configIdentifier.MatchString(calendar.EndFieldID)) {
 		return nil, invalidViewCalendar()
 	}
+	if err := configengine.CheckScheduleAppearance(settings.Zoom, settings.ColorBy); err != nil {
+		return nil, err
+	}
 	result := *settings
 	var err error
 	result.Columns, err = normalizeProjectViewColumns(settings.Columns)
@@ -1112,6 +1121,10 @@ func (catalog viewCatalog) validateSaved(view viewsquery.SavedView) error {
 	if input.GroupFieldID != "" && fields[input.GroupFieldID].Kind != "select" {
 		return errs.Invalid("unknown_view_group", "视图分组须使用根类型的单选字段")
 	}
+	group := fields[input.GroupBy.Field()]
+	if err := configengine.ValidateViewGroupBy(input.GroupBy, group.Kind, group.Formula != nil); err != nil {
+		return err
+	}
 	if input.Board != nil {
 		field := fields[input.Board.SwimlaneFieldID()]
 		options := make(map[string]string)
@@ -1120,7 +1133,7 @@ func (catalog viewCatalog) validateSaved(view viewsquery.SavedView) error {
 				options[option.ID] = option.ParentID
 			}
 		}
-		settings := configengine.ViewInput{Mode: input.Mode, TypeID: input.TypeID, GroupFieldID: input.GroupFieldID, Board: input.Board}
+		settings := configengine.ViewInput{Mode: input.Mode, TypeID: input.TypeID, GroupFieldID: input.GroupFieldID, GroupBy: input.GroupBy, Board: input.Board}
 		if err := catalog.boardCatalog().ValidateBoard(settings, configengine.RecordFilterField{Kind: field.Kind, Formula: field.Formula != nil, OptionParents: options}); err != nil {
 			return err
 		}
@@ -1166,6 +1179,10 @@ func (catalog viewCatalog) validateSchedule(settings *viewsquery.ProjectViewSche
 			calendar.EndFieldID != "" && rootFields[calendar.EndFieldID].Kind != "date" {
 			return invalidViewCalendar()
 		}
+	}
+	color := rootFields[settings.ColorBy.Field()]
+	if err := configengine.ValidateScheduleColor(settings.ColorBy, color.Kind, color.Formula != nil); err != nil {
+		return err
 	}
 	for _, id := range settings.Assignees() {
 		if !catalog.members[id] {
@@ -1343,6 +1360,9 @@ func projectViewExplicitCriteria(input viewsquery.ViewInput) []string {
 	ids = append(ids, configengine.RecordFieldSortFields(input.FieldSorts)...)
 	if input.GroupFieldID != "" {
 		ids = append(ids, input.GroupFieldID)
+	}
+	if id := input.GroupBy.Field(); id != "" {
+		ids = append(ids, id)
 	}
 	if id := input.Board.SwimlaneFieldID(); id != "" {
 		ids = append(ids, id)

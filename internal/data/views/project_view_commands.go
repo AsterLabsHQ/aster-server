@@ -148,7 +148,7 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, viewsmodel.A
 				input.BusinessLineFilter, input.Descending = item.BusinessLineFilter, item.Descending
 				if fullCriteria {
 					input.Filter, input.QuickFilters, input.FormulaSort, input.GroupFieldID = item.Filter, item.QuickFilters, item.FormulaSort, item.GroupFieldID
-					input.FieldSorts = item.FieldSorts
+					input.FieldSorts, input.GroupBy = item.FieldSorts, configengine.KeptViewGroupBy(item.ViewInput, input.Mode)
 				}
 			}
 			candidate.TreeBinding, err = projection.prepareTreeViewUpdate(ctx, item, visible, &input, edit.ReplaceCriteria)
@@ -163,7 +163,7 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, viewsmodel.A
 				return viewsmodel.ProjectViewUpdatePlan{}, err
 			}
 			validation := input
-			if item.Mode == input.Mode && item.TypeID == input.TypeID && item.GroupFieldID == input.GroupFieldID &&
+			if item.Mode == input.Mode && item.TypeID == input.TypeID && item.GroupFieldID == input.GroupFieldID && reflect.DeepEqual(item.GroupBy, input.GroupBy) &&
 				item.CriteriaAudience == input.CriteriaAudience && reflect.DeepEqual(input.Board, item.Board) {
 				// An unchanged stale limit must not prevent a rename.
 				validation.Board = nil
@@ -182,7 +182,7 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, viewsmodel.A
 					return viewsmodel.ProjectViewUpdatePlan{}, err
 				}
 				validation.Filter, validation.QuickFilters, validation.FormulaSort, validation.GroupFieldID = nil, nil, nil, ""
-				validation.FieldSorts = nil
+				validation.FieldSorts, validation.GroupBy = nil, nil
 				validation.Board = nil
 				validation.Schedule = submittedSchedule
 				if validation.Tree != nil {
@@ -320,6 +320,9 @@ func (projection projectViewSettingsProjection) metadata(ctx context.Context, vi
 			}
 			if slices.ContainsFunc(schedule.Calendar.FieldIDs(), func(id string) bool { return !fields[id] }) {
 				schedule.Calendar = nil
+			}
+			if id := schedule.ColorBy.Field(); id != "" && !fields[id] {
+				schedule.ColorBy = nil
 			}
 			view.Schedule = &schedule
 		}
@@ -551,6 +554,9 @@ func projectSavedViewFieldSettings(input ViewInput, fields, readableTypes, reada
 	if input.GroupFieldID != "" && !fields[input.GroupFieldID] {
 		input.GroupFieldID = ""
 	}
+	if id := input.GroupBy.Field(); id != "" && !fields[id] {
+		input.GroupBy = nil
+	}
 	if input.Columns != nil {
 		columns := slices.DeleteFunc(slices.Clone(*input.Columns), func(id string) bool {
 			return !configengine.ProjectViewSystemColumn(id) && !fields[id]
@@ -601,7 +607,7 @@ func (projection projectViewSettingsProjection) validateSubmittedFields(ctx cont
 	if (input.Filter != nil && savedViewFilterHasUnreadableTarget(*input.Filter, fields, readableTypes, readableSprints)) ||
 		!reflect.DeepEqual(input.Board, board) ||
 		savedViewQuickFiltersHaveUnreadableTarget(input.QuickFilters, fields, readableTypes, readableSprints) ||
-		input.FormulaSort != projected.FormulaSort || input.GroupFieldID != projected.GroupFieldID ||
+		input.FormulaSort != projected.FormulaSort || input.GroupFieldID != projected.GroupFieldID || input.GroupBy != projected.GroupBy ||
 		len(input.FieldSorts) != len(projected.FieldSorts) ||
 		(input.Columns != nil && slices.ContainsFunc(*input.Columns, func(id string) bool {
 			return !configengine.ProjectViewSystemColumn(id) && !fields[id]
@@ -745,11 +751,12 @@ func mergeScopedProjectViewSettings(stored, visible, input ViewInput, fields, re
 		(len(input.QuickFilters) != 0 && !reflect.DeepEqual(configengine.ProjectSavedViewQuickFilters(input.QuickFilters, fields, readableTypes, readableSprints), visible.QuickFilters)) ||
 		(input.FormulaSort != nil && !reflect.DeepEqual(input.FormulaSort, visible.FormulaSort)) ||
 		(len(input.FieldSorts) != 0 && !slices.Equal(input.FieldSorts, visible.FieldSorts)) ||
-		(input.GroupFieldID != "" && input.GroupFieldID != visible.GroupFieldID) {
+		(input.GroupFieldID != "" && input.GroupFieldID != visible.GroupFieldID) ||
+		(input.GroupBy != nil && !reflect.DeepEqual(input.GroupBy, visible.GroupBy)) {
 		return ViewInput{}, projectViewCriteriaForbidden()
 	}
 	input.Filter, input.QuickFilters, input.FormulaSort, input.GroupFieldID = stored.Filter, stored.QuickFilters, stored.FormulaSort, stored.GroupFieldID
-	input.FieldSorts = stored.FieldSorts
+	input.FieldSorts, input.GroupBy = stored.FieldSorts, configengine.KeptViewGroupBy(stored, input.Mode)
 	var err error
 	input.Columns, err = mergeScopedProjectViewColumns(stored.Columns, visible.Columns, input.Columns, fields)
 	return input, err
@@ -795,8 +802,11 @@ func (projection projectViewSettingsProjection) validateSubmittedScheduleColumns
 	if err != nil {
 		return err
 	}
-	calendar := submitted.Calendar.FieldIDs()
-	if viewScheduleColumnsUnreadable(submitted.Columns, fields) || viewScheduleColumnsUnreadable(&calendar, fields) {
+	display := submitted.Calendar.FieldIDs()
+	if id := submitted.ColorBy.Field(); id != "" {
+		display = append(display, id)
+	}
+	if viewScheduleColumnsUnreadable(submitted.Columns, fields) || viewScheduleColumnsUnreadable(&display, fields) {
 		return projectViewCriteriaForbidden()
 	}
 	if len(submitted.Levels) == 0 {
@@ -848,6 +858,15 @@ func (projection projectViewSettingsProjection) prepareScheduleUpdate(ctx contex
 			return projectViewCriteriaForbidden()
 		}
 		merged.Calendar = input.Schedule.Calendar
+	}
+	if input.Schedule.Zoom != "" {
+		merged.Zoom = input.Schedule.Zoom
+	}
+	if input.Schedule.ColorBy != nil {
+		if stored.Schedule.ColorBy != nil && visible.Schedule.ColorBy == nil {
+			return projectViewCriteriaForbidden()
+		}
+		merged.ColorBy = input.Schedule.ColorBy
 	}
 	var err error
 	if input.Schedule.Columns != nil {

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"unicode/utf8"
+
+	viewsapi "github.com/AsterLabsHQ/aster-server/internal/service/views"
 )
 
 func validateProjectViewScheduleSettingsJSON(raw json.RawMessage, template bool) error {
@@ -32,6 +34,14 @@ func validateProjectViewScheduleSettingsJSON(raw json.RawMessage, template bool)
 			}
 		case "calendar":
 			return validateScheduleViewCalendarJSON(value)
+		case "zoom":
+			switch string(value) {
+			case `"day"`, `"week"`, `"month"`, `"quarter"`, `"year"`:
+			default:
+				return errors.New("schedule zoom must be day, week, month, quarter or year")
+			}
+		case "colorBy":
+			return viewsapi.ValidateViewGroupByJSON(validateObjectProperties, validIdentifier, value)
 		default:
 			return errors.New("unknown schedule settings property")
 		}

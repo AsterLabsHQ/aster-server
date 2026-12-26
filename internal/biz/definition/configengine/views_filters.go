@@ -901,6 +901,9 @@ func ProjectViewExplicitCriteria(input ViewInput) []string {
 	if input.GroupFieldID != "" {
 		ids = append(ids, input.GroupFieldID)
 	}
+	if id := input.GroupBy.Field(); id != "" {
+		ids = append(ids, id)
+	}
 	if id := input.Board.SwimlaneFieldID(); id != "" {
 		ids = append(ids, id)
 	}
@@ -950,6 +953,9 @@ func NormalizeProjectViewScheduleSettings(settings *ProjectViewScheduleSettings,
 		calendar.EndFieldID == calendar.StartFieldID || calendar.EndFieldID != "" && !configIdentifier.MatchString(calendar.EndFieldID)) {
 		return nil, invalidViewCalendar()
 	}
+	if err := CheckScheduleAppearance(settings.Zoom, settings.ColorBy); err != nil {
+		return nil, err
+	}
 	result := *settings
 	var err error
 	result.Columns, err = NormalizeProjectViewColumns(settings.Columns)
@@ -994,6 +1000,70 @@ func normalizeProjectViewScheduleNodeFilter(filter *ProjectViewScheduleNodeFilte
 	return &result, nil
 }
 
+// CheckScheduleAppearance checks the time scale and the choice of colors. The
+// project resolves the field.
+func CheckScheduleAppearance(zoom string, colorBy *viewsmodel.ViewGroupBy) error {
+	switch zoom {
+	case "", "day", "week", "month", "quarter", "year":
+	default:
+		return invalid("invalid_view_schedule", "时间刻度须为 day、week、month、quarter 或 year")
+	}
+	if colorBy != nil && !validViewGroupBy(*colorBy) {
+		return invalidViewColor()
+	}
+	return nil
+}
+
+// ValidateScheduleColor takes the kind of the field that colorBy names.
+func ValidateScheduleColor(colorBy *viewsmodel.ViewGroupBy, kind string, formula bool) error {
+	if colorBy.Field() != "" && (kind != "select" || formula) {
+		return invalidViewColor()
+	}
+	return nil
+}
+
+func invalidViewColor() error {
+	return invalid("invalid_view_schedule_color", "颜色须按状态、类型、负责人或所选工作项类型的单选字段区分")
+}
+
+func validViewGroupBy(by viewsmodel.ViewGroupBy) bool {
+	return by.Valid() && (by.FieldID == "" || configIdentifier.MatchString(by.FieldID))
+}
+
+func normalizeViewGroupBy(input *ViewInput) error {
+	if input.GroupBy == nil {
+		return nil
+	}
+	if !viewModeGroups(input.Mode) || input.GroupFieldID != "" || !validViewGroupBy(*input.GroupBy) || input.GroupBy.FieldID != "" && input.TypeID == "" {
+		return invalid("invalid_view_grouping", "列表和看板可按状态、类型、负责人或所选工作项类型的一个字段分组，且不能同时设置两种分组")
+	}
+	return nil
+}
+
+func viewModeGroups(mode string) bool { return mode == "list" || mode == "board" }
+
+// KeptViewGroupBy returns the saved grouping for an edit that may not replace it.
+func KeptViewGroupBy(stored ViewInput, mode string) *viewsmodel.ViewGroupBy {
+	if !viewModeGroups(mode) {
+		return nil
+	}
+	return stored.GroupBy
+}
+
+// ValidateViewGroupBy takes the kind of the field that groupBy names.
+func ValidateViewGroupBy(by *viewsmodel.ViewGroupBy, kind string, formula bool) error {
+	if by.Field() == "" {
+		return nil
+	}
+	switch kind {
+	case "select", "multi_select", "member", "multi_member", "boolean", "tags":
+		if !formula {
+			return nil
+		}
+	}
+	return invalid("unknown_view_group", "分组字段须属于所选工作项类型，并且是选项、成员、标签或布尔字段")
+}
+
 func invalidViewCalendar() error {
 	return invalid("invalid_view_schedule_calendar", "日历须使用所选工作项类型的一个日期区间字段，或一至两个日期字段")
 }
@@ -1018,6 +1088,7 @@ func RewriteProjectViewScheduleSettings(settings *ProjectViewScheduleSettings, r
 		}
 		result.Calendar = &calendar
 	}
+	result.ColorBy = RewriteViewGroupBy(result.ColorBy, rewrite)
 	result.Levels = slices.Clone(result.Levels)
 	for i := range result.Levels {
 		result.Levels[i].Columns = RewriteProjectViewColumns(result.Levels[i].Columns, rewrite)
@@ -1034,6 +1105,17 @@ func RewriteProjectViewScheduleSettings(settings *ProjectViewScheduleSettings, r
 			filter.ScheduleRequired = &value
 		}
 		result.NodeFilter = &filter
+	}
+	return &result
+}
+
+func RewriteViewGroupBy(by *viewsmodel.ViewGroupBy, rewrite func(kind, id string) string) *viewsmodel.ViewGroupBy {
+	if by == nil {
+		return nil
+	}
+	result := *by
+	if rewrite != nil && result.FieldID != "" {
+		result.FieldID = rewrite(ProjectDefinitionField, result.FieldID)
 	}
 	return &result
 }
@@ -1102,6 +1184,9 @@ func NormalizeView(input *ViewInput) error {
 	if input.GroupFieldID != "" && ((input.Mode != "board" && input.Mode != ProjectViewModeTree) || input.TypeID == "") {
 		return invalid("invalid_view_grouping", "看板和树形视图须先选择工作项类型才能分组")
 	}
+	if err := normalizeViewGroupBy(input); err != nil {
+		return err
+	}
 	if err := normalizeBoardSettings(input); err != nil {
 		return err
 	}
@@ -1137,7 +1222,7 @@ func normalizeBoardSettings(input *ViewInput) error {
 		input.Board = nil
 		return nil
 	}
-	if input.Mode != "board" || input.GroupFieldID != "" {
+	if !statusBoard(*input) {
 		return invalid("invalid_view_board", "泳道和在制品上限仅适用于按状态分列的看板")
 	}
 	if by := board.SwimlaneBy; by != nil && (!by.Valid() || by.FieldID != "" && (input.TypeID == "" || !configIdentifier.MatchString(by.FieldID))) {
@@ -1161,10 +1246,14 @@ func normalizeBoardSettings(input *ViewInput) error {
 	return nil
 }
 
+func statusBoard(input ViewInput) bool {
+	return input.Mode == "board" && input.GroupFieldID == "" && (input.GroupBy == nil || input.GroupBy.Property == "status")
+}
+
 // Older clients omit the board, so it goes when the edit leaves the board that it describes.
 // Scoped editors may only echo their projection.
 func ResolveBoardEdit(stored, visible SavedView, edit viewsmodel.ProjectViewEditInput, fullCriteria bool) (*viewsmodel.ProjectBoardViewSettings, error) {
-	kept := edit.Mode == "board" && edit.GroupFieldID == "" && edit.TypeID == stored.TypeID
+	kept := statusBoard(edit.ViewInput) && edit.TypeID == stored.TypeID
 	if !edit.BoardSpecified && (kept || stored.Board == nil) {
 		return stored.Board, nil
 	}
@@ -1615,6 +1704,10 @@ func (catalog ViewCatalog) validateView(input ViewInput, treeBinding *string) er
 	if input.GroupFieldID != "" && fields[input.GroupFieldID].Kind != "select" {
 		return invalid("unknown_view_group", "视图分组须使用根类型的单选字段")
 	}
+	group := fields[input.GroupBy.Field()]
+	if err := ValidateViewGroupBy(input.GroupBy, group.Kind, group.Formula != nil); err != nil {
+		return err
+	}
 	if input.Board != nil {
 		field := fields[input.Board.SwimlaneFieldID()]
 		if err := catalog.ValidateBoard(input, RecordFilterField{Kind: field.Kind, Formula: field.Formula != nil, OptionParents: configmodel.OptionParentMap(field.Options)}); err != nil {
@@ -1751,6 +1844,10 @@ func (catalog ViewCatalog) ValidateSchedule(settings *ProjectViewScheduleSetting
 			calendar.EndFieldID != "" && rootFields[calendar.EndFieldID].Kind != "date" {
 			return invalidViewCalendar()
 		}
+	}
+	color := rootFields[settings.ColorBy.Field()]
+	if err := ValidateScheduleColor(settings.ColorBy, color.Kind, color.Formula != nil); err != nil {
+		return err
 	}
 	for _, id := range settings.Assignees() {
 		if !catalog.Members[id] {
