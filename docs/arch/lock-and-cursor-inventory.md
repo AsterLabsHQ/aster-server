@@ -351,7 +351,7 @@
 | [internal/data/query/workitem/presets.go:57](../../internal/data/query/workitem/presets.go#L57) | `encodeRecordPresetCursor` |
 | [internal/data/query/workitem/query_sql.go:294](../../internal/data/query/workitem/query_sql.go#L294) | `encodeRecordQueryCursor` |
 | [internal/data/query/workitem/query_sql.go:313](../../internal/data/query/workitem/query_sql.go#L313) | `decodeRecordQueryCursor` |
-| [internal/data/query/workitem/sprints.go:81](../../internal/data/query/workitem/sprints.go#L81) | `encodeSprintListCursor` |
+| [internal/data/query/workitem/sprints.go:82](../../internal/data/query/workitem/sprints.go#L82) | `encodeSprintListCursor` |
 | [internal/data/review/issues.go:327](../../internal/data/review/issues.go#L327) | `decodeReviewIssueCursor` |
 | [internal/data/workitem/link_filter.go:142](../../internal/data/workitem/link_filter.go#L142) | `encodeRecordCandidateCursor` |
 | [internal/data/workitem/link_filter.go:151](../../internal/data/workitem/link_filter.go#L151) | `decodeRecordCandidateCursor` |

@@ -1,6 +1,10 @@
 package workitem
 
-import workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+import (
+	"time"
+
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+)
 
 const (
 	SprintStatePlanned   = "planned"
@@ -11,6 +15,7 @@ const (
 // SprintScopeEntry separates live values from the estimates at entry and completion.
 type SprintScopeEntry struct {
 	Item                 SprintReportItem
+	AddedAt              time.Time
 	Initial              bool
 	EntryEstimateMinutes *int
 	FinalCategory        *string
@@ -43,6 +48,11 @@ func (report *SprintReport) AddRecordedItems(entries []SprintScopeEntry) {
 		first, last := entries[i], entries[j-1]
 		i = j
 
+		// Older sprints can lack a start event. A visible stay proves they had started.
+		if !first.AddedAt.IsZero() && (report.Sprint.StartedAt == nil || first.AddedAt.Before(*report.Sprint.StartedAt)) {
+			at := first.AddedAt.UTC()
+			report.Sprint.StartedAt = &at
+		}
 		item := last.Item
 		var entryEstimate int64
 		if first.Initial {
