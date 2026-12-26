@@ -244,7 +244,7 @@ func TestTemplateSimulationReplaysReviewConclusions(t *testing.T) {
 		RoleAssignments: map[string][]string{"reviewer": {"ana", "ben"}}}
 	state := newRecordNodeState(*flow.NodeFlow)
 	step := func(member, conclusion string) error {
-		return templateSimulationNodeStep(&record, flow, nil, &state,
+		return templateSimulationNodeStep(&record, flow, nil, nil, &state,
 			TemplateSimulationStep{Action: "confirm", ActorID: member, NodeID: "review", ConclusionID: conclusion}, nil, templateSimulationDeliverables{})
 	}
 	assertNodeAssigneeModeError(t, step("ana", ""), "node_conclusion_required")

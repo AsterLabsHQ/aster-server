@@ -51,3 +51,30 @@ func TestNormalizeProjectFormConditions(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateFormRuntimeVisibilityRequiredBinding(t *testing.T) {
+	kind := ProjectWorkItemType{
+		ID: "task", CreateFormID: "create",
+		FieldBindings: []ProjectFieldBinding{{FieldID: "flag"}, {FieldID: "notes", Required: true}},
+	}
+	config := ProjectDefinition{
+		Fields: []ProjectField{{ID: "flag", Kind: "boolean"}, {ID: "notes", Kind: "text"}},
+		Types:  []ProjectWorkItemType{kind},
+		Forms: []ProjectForm{{
+			ID: "create", TypeID: "task", Context: "create",
+			Fields: []ProjectFormField{{
+				FieldID:     "notes",
+				VisibleWhen: &ProjectFormCondition{FieldID: "flag", Equals: json.RawMessage("true")},
+			}},
+		}},
+	}
+	if err := validateCreateFormFieldsWithInputs(config, kind, map[string]json.RawMessage{}, nil); err != nil {
+		t.Fatalf("static hidden binding failed: %v", err)
+	}
+	if err := validateCreateFormFieldsWithInputs(config, kind, map[string]json.RawMessage{}, []string{"flag"}); !errs.HasCode(err, "create_form_required_field") {
+		t.Fatalf("runtime-revealed binding error = %v, want create_form_required_field", err)
+	}
+	if err := validateCreateFormFieldsWithInputs(config, kind, map[string]json.RawMessage{}, []string{"flag", "notes"}); err != nil {
+		t.Fatalf("provided runtime input failed: %v", err)
+	}
+}

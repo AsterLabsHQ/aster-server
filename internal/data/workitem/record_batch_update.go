@@ -267,17 +267,18 @@ func (s *Service) previewRecordBatchUpdate(ctx context.Context, actor workitembi
 				preview.CanApply = false
 				// Other rejections concern the item as a whole, such as its
 				// visibility, its revision, or the permission to change it.
-				if domain.Code == "form_field_hidden" || domain.Code == "form_field_read_only" {
-					// Only the full row can decide a condition. Field details already respect read access.
-					details, _ := domain.Details.(map[string]any)
-					ids, _ := details["fieldIds"].([]string)
-					for _, id := range ids {
-						item.FieldErrors = append(item.FieldErrors, workitembiz.RecordBatchFieldError{FieldID: id, Code: domain.Code, Message: domain.Message})
-					}
-				} else if domain.Status == http.StatusBadRequest || domain.Code == "field_write_forbidden" {
+				if domain.Status == http.StatusBadRequest || domain.Code == "field_write_forbidden" {
 					item.FieldErrors, err = access.recordBatchFieldErrors(ctx, revision, row)
 					if err != nil {
 						return err
+					}
+					if len(item.FieldErrors) == 0 && (domain.Code == "form_field_hidden" || domain.Code == "form_field_read_only") {
+						// Batch transitions carry fields in TransitionValues instead of row.changes.Values.
+						details, _ := domain.Details.(map[string]any)
+						ids, _ := details["fieldIds"].([]string)
+						for _, id := range ids {
+							item.FieldErrors = append(item.FieldErrors, workitembiz.RecordBatchFieldError{FieldID: id, Code: domain.Code, Message: domain.Message})
+						}
 					}
 				}
 			} else {
@@ -383,21 +384,45 @@ func (access recordAccess) recordBatchFieldErrors(ctx context.Context, configRev
 		return nil, err
 	}
 	fields := projectTypeFields(definition, kind)
+	var detailFields map[string]configmodel.ProjectFormField
+	var merged map[string]json.RawMessage
+	if hasDetailFieldConditions(definition, kind.ID) {
+		formID, err := readFullRecordDetailFormID(ctx, access.tx, tenantID, access.projectID, kind, access.memberID(), record)
+		if err != nil {
+			return nil, err
+		}
+		if detail := definitionRecordForm(definition, formID); workitemmodel.HasRecordFormEditRules(detail) {
+			detailFields = indexBy(detail.Fields, func(field configmodel.ProjectFormField) string { return field.FieldID })
+			merged = workitemmodel.RecordFormEditValues(fields, nil, record.Values, row.changes.Values, nil)
+			for id := range workitemmodel.HiddenRecordFormFields(detail, merged) {
+				field := fields[id]
+				field.Required = false
+				fields[id] = field
+			}
+		}
+	}
 	// One query answers for all cells. The access keeps the policies that it read.
 	if _, err := access.fieldPoliciesFor(ctx, record.TypeID, mapKeys(row.changes.Values)); err != nil {
 		return nil, err
 	}
 	for _, id := range slices.Sorted(maps.Keys(row.changes.Values)) {
-		if err := report(id, "", access.checkRecordBatchField(ctx, record, fields, id, row.changes.Values[id])); err != nil {
+		if err := report(id, "", access.checkRecordBatchField(ctx, record, fields, detailFields, merged, id, row.changes.Values[id])); err != nil {
 			return nil, err
 		}
 	}
 	return result, nil
 }
 
-func (access recordAccess) checkRecordBatchField(ctx context.Context, record workitembiz.Record, fields map[string]configmodel.Field, id string, value json.RawMessage) error {
+func (access recordAccess) checkRecordBatchField(ctx context.Context, record workitembiz.Record, fields map[string]configmodel.Field,
+	detailFields map[string]configmodel.ProjectFormField, merged map[string]json.RawMessage, id string, value json.RawMessage,
+) error {
 	if err := access.checkFieldWrites(ctx, record, map[string]json.RawMessage{id: value}); err != nil {
 		return err
+	}
+	if formField, ok := detailFields[id]; ok {
+		if err := workitemmodel.ValidateRecordFormFieldWrite(formField, record.Values[id], value, merged); err != nil {
+			return err
+		}
 	}
 	field, exists := fields[id]
 	if !exists {

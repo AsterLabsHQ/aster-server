@@ -187,9 +187,13 @@ func requireAutomationStatusTransition(ctx context.Context, access recordAccess,
 	return nil
 }
 
-func requireAutomationTransitionForm(ctx context.Context, access recordAccess, form *configmodel.RecordTransitionForm, before workitembiz.Record) error {
+func requireAutomationTransitionForm(ctx context.Context, access recordAccess, configRevision int64, form *configmodel.RecordTransitionForm, before workitembiz.Record) error {
 	if form == nil {
 		return nil
+	}
+	form, err := access.visibleTransitionForm(ctx, configRevision, before, form)
+	if err != nil {
+		return err
 	}
 	// Earlier steps or existing public values may satisfy required transition fields,
 	// but the installation must never rely on values it is not allowed to read.

@@ -314,21 +314,27 @@ func (input CreateWorkItemInput) RequireResolvedPreset() error {
 }
 
 func (preset RecordPreset) ApplyTo(input CreateWorkItemInput, cfg RecordCopyContext) (CreateWorkItemInput, error) {
+	applied, _, err := preset.ApplyToWithInitial(input, cfg)
+	return applied, err
+}
+
+func (preset RecordPreset) ApplyToWithInitial(input CreateWorkItemInput, cfg RecordCopyContext) (CreateWorkItemInput, map[string]json.RawMessage, error) {
 	if preset.TypeID != input.TypeID {
-		return CreateWorkItemInput{}, errs.Invalid("record_preset_type_mismatch", "所选预设不属于当前工作项类型")
+		return CreateWorkItemInput{}, nil, errs.Invalid("record_preset_type_mismatch", "所选预设不属于当前工作项类型")
 	}
 	if input.Title == "" {
 		input.Title = preset.Title
 	}
 	title, err := NormalizeTitle(input.Title)
 	if err != nil {
-		return CreateWorkItemInput{}, err
+		return CreateWorkItemInput{}, nil, err
 	}
 	// Explicit nulls must also suppress the type defaults applied later.
 	values, _ := cfg.copyFields(preset.Values, true)
+	initial := maps.Clone(values)
 	maps.Copy(values, input.Values)
 	input.Values = values
 	input.Title = title
 	input.PresetID = ""
-	return input, nil
+	return input, initial, nil
 }

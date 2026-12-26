@@ -24,7 +24,7 @@ func TestTemplateSimulationUsesIndependentNodeAssignees(t *testing.T) {
 	record := Record{Revision: 1, Status: flow.InitialStatusID, RoleAssignments: roles}
 	state := newRecordNodeState(*flow.NodeFlow)
 	confirm := func(node, member string) error {
-		return templateSimulationNodeStep(&record, flow, nil, &state,
+		return templateSimulationNodeStep(&record, flow, nil, nil, &state,
 			TemplateSimulationStep{Action: "confirm", ActorID: member, NodeID: node}, assignments[node], templateSimulationDeliverables{})
 	}
 	assertNodeAssigneeModeError(t, confirm("intake", "alice"), "node_assignee_required")
@@ -64,7 +64,7 @@ func TestTemplateSimulationReplaysNodeConfirmationAndReturn(t *testing.T) {
 	fields := map[string]Field{choice.ID: choice}
 	apply := func(step TemplateSimulationStep) {
 		t.Helper()
-		if err := templateSimulationNodeStep(&record, flow, fields, &state, step, nil, templateSimulationDeliverables{}); err != nil {
+		if err := templateSimulationNodeStep(&record, flow, fields, nil, &state, step, nil, templateSimulationDeliverables{}); err != nil {
 			t.Fatalf("%+v: %v", step, err)
 		}
 	}
@@ -75,7 +75,7 @@ func TestTemplateSimulationReplaysNodeConfirmationAndReturn(t *testing.T) {
 			t.Fatal(err)
 		}
 		var issue *Error
-		if err := templateSimulationNodeStep(&record, flow, fields, &state, step, nil, templateSimulationDeliverables{}); !errors.As(err, &issue) || issue.Code != code {
+		if err := templateSimulationNodeStep(&record, flow, fields, nil, &state, step, nil, templateSimulationDeliverables{}); !errors.As(err, &issue) || issue.Code != code {
 			t.Fatalf("%+v: got %v, want %s", step, err, code)
 		}
 		after, err := json.Marshal([]any{record, state})
@@ -145,7 +145,7 @@ func TestTemplateSimulationUsesSubmissionOnlyValuesForBranch(t *testing.T) {
 	record := Record{Revision: 1, Status: flow.InitialStatusID, Values: map[string]json.RawMessage{field.ID: json.RawMessage("true")},
 		RoleAssignments: map[string][]string{"reviewer": {"sample"}}}
 	state := newRecordNodeState(*flow.NodeFlow)
-	err := templateSimulationNodeStep(&record, flow, map[string]Field{field.ID: field}, &state, TemplateSimulationStep{
+	err := templateSimulationNodeStep(&record, flow, map[string]Field{field.ID: field}, nil, &state, TemplateSimulationStep{
 		Action: "confirm", ActorID: "sample", NodeID: "review", Values: map[string]json.RawMessage{field.ID: json.RawMessage("null")},
 	}, nil, templateSimulationDeliverables{})
 	if err != nil {
@@ -174,7 +174,7 @@ func TestTemplateSimulationHonorsAuthoredNodeDependencies(t *testing.T) {
 	record := Record{Revision: 1, Status: flow.InitialStatusID, RoleAssignments: map[string][]string{"role": {"member"}}}
 	state := newRecordNodeState(*flow.NodeFlow)
 	confirm := func(node string) error {
-		return templateSimulationNodeStep(&record, flow, nil, &state, TemplateSimulationStep{Action: "confirm", ActorID: "member", NodeID: node}, nil, templateSimulationDeliverables{})
+		return templateSimulationNodeStep(&record, flow, nil, nil, &state, TemplateSimulationStep{Action: "confirm", ActorID: "member", NodeID: node}, nil, templateSimulationDeliverables{})
 	}
 	check := func(node, expected string) {
 		t.Helper()
@@ -217,9 +217,55 @@ func TestAutomaticNodeRejectsManualSimulation(t *testing.T) {
 		Roles: []ProjectRoleDefinition{{ID: "qa", Key: "qa"}},
 	}
 	opened := recordNodeState{Attempts: []RecordNodeAttempt{{NodeID: "start", Attempt: 1, State: nodeActive}}}
-	err := templateSimulationNodeStep(&Record{}, automatic, nil, &opened, TemplateSimulationStep{NodeID: "start", Action: "confirm"}, nil, templateSimulationDeliverables{})
+	err := templateSimulationNodeStep(&Record{}, automatic, nil, nil, &opened, TemplateSimulationStep{NodeID: "start", Action: "confirm"}, nil, templateSimulationDeliverables{})
 	var issue *Error
 	if !errors.As(err, &issue) || issue.Code != "node_automatic_completion_required" {
 		t.Fatalf("got err %v, want node_automatic_completion_required", err)
+	}
+}
+
+func TestTemplateSimulationDetailFormConditions(t *testing.T) {
+	flag := Field{ID: "flag", Kind: "boolean"}
+	note := Field{ID: "note", Kind: "text", Required: true}
+	fields := map[string]Field{flag.ID: flag, note.ID: note}
+	detail := &ProjectForm{
+		ID: "detail", Context: "detail",
+		Fields: []ProjectFormField{{
+			FieldID:      note.ID,
+			VisibleWhen:  &ProjectFormCondition{FieldID: flag.ID, Equals: json.RawMessage("true")},
+			ReadOnlyWhen: &ProjectFormCondition{FieldID: flag.ID, Equals: json.RawMessage("true")},
+		}},
+	}
+	flow := recordFlowSnapshot{
+		InitialStatusID: "todo",
+		Forms:           map[string]*RecordTransitionForm{"review": {ID: "review", Fields: []Field{flag, note}}},
+		NodeFlow: &ProjectNodeFlow{
+			StartNodeID: "review", InProgressStatusID: "doing", CompletedStatusID: "done",
+			Nodes: []ProjectWorkflowNode{{ID: "review", Completion: "any", RoleIDs: []string{"lead"}, FormID: "review"}},
+		},
+	}
+	record := Record{
+		Revision: 1, Status: "todo",
+		Values:          map[string]json.RawMessage{flag.ID: json.RawMessage("false")},
+		RoleAssignments: map[string][]string{"lead": {"alice"}},
+	}
+	state := newRecordNodeState(*flow.NodeFlow)
+	// Trying to write a locked field while revealing it must fail.
+	err := templateSimulationNodeStep(&record, flow, fields, detail, &state, TemplateSimulationStep{
+		Action: "confirm", ActorID: "alice", NodeID: "review",
+		Values: map[string]json.RawMessage{flag.ID: json.RawMessage("true"), note.ID: json.RawMessage(`"blocked"`)},
+	}, nil, templateSimulationDeliverables{})
+	var issue *Error
+	if !errors.As(err, &issue) || issue.Code != "form_field_read_only" {
+		t.Fatalf("locked node form write = %v, want form_field_read_only", err)
+	}
+	// A hidden required node form field may be omitted.
+	if err := templateSimulationNodeStep(&record, flow, fields, detail, &state, TemplateSimulationStep{
+		Action: "confirm", ActorID: "alice", NodeID: "review",
+	}, nil, templateSimulationDeliverables{}); err != nil {
+		t.Fatalf("hidden required node field blocked completion: %v", err)
+	}
+	if record.Status != "done" {
+		t.Fatalf("status = %s, want done", record.Status)
 	}
 }

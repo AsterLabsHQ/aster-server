@@ -182,7 +182,8 @@ func (s *Service) createRecordCommand(ctx context.Context, actor workitembiz.Act
 					return workitembiz.CreateWorkItemInput{}, err
 				}
 				access.projectDefinitions = recordProjectDefinitions{revision: definition}
-				return access.applyRecordPreset(ctx, revision, input)
+				applied, _, err := access.applyRecordPreset(ctx, revision, input)
+				return applied, err
 			}
 		}
 		dateRules = s.planningHooks.RecordPendingDateRuleOnCreate.Plan(ctx, actor, projectID, input, key, resolve)
@@ -1042,7 +1043,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			return workitembiz.Record{}, err
 		}
 		if actor.IsApplication() {
-			if err := requireAutomationTransitionForm(ctx, access, form, before); err != nil {
+			if err := requireAutomationTransitionForm(ctx, access, configRevision, form, before); err != nil {
 				return workitembiz.Record{}, err
 			}
 		}

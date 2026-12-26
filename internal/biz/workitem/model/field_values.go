@@ -143,11 +143,26 @@ func HiddenRecordFormFields(form *configmodel.ProjectForm, values map[string]jso
 	return hidden
 }
 
+// ValidateRecordFormFieldWrite checks one submitted cell against the merged row state.
+func ValidateRecordFormFieldWrite(field configmodel.ProjectFormField, before, raw json.RawMessage, values map[string]json.RawMessage) error {
+	if RecordFormFieldWritable(field, values) {
+		return nil
+	}
+	if validate.JSONValuesEqual(before, raw) || (len(before) == 0 && RecordValueCleared(raw)) {
+		return nil
+	}
+	if !RecordFormFieldVisible(field, values) {
+		return WithFieldIssue(errs.Invalid("form_field_hidden", "当前表单条件下该字段已隐藏，不能修改"), field.FieldID)
+	}
+	return WithFieldIssue(errs.Invalid("form_field_read_only", "当前表单条件下该字段为只读，不能修改"), field.FieldID)
+}
+
 // Full-form clients can echo an unchanged value even when the edit hides it.
 func ValidateRecordFormWrites(form *configmodel.ProjectForm, before, values, submitted map[string]json.RawMessage) error {
 	if form == nil || len(submitted) == 0 {
 		return nil
 	}
+	var hidden, readOnly []string
 	for _, field := range form.Fields {
 		id := field.FieldID
 		raw, sent := submitted[id]
@@ -158,9 +173,16 @@ func ValidateRecordFormWrites(form *configmodel.ProjectForm, before, values, sub
 			continue
 		}
 		if !RecordFormFieldVisible(field, values) {
-			return WithFieldIssue(errs.Invalid("form_field_hidden", "当前表单条件下该字段已隐藏，不能修改"), id)
+			hidden = append(hidden, id)
+		} else {
+			readOnly = append(readOnly, id)
 		}
-		return WithFieldIssue(errs.Invalid("form_field_read_only", "当前表单条件下该字段为只读，不能修改"), id)
+	}
+	if len(hidden) > 0 {
+		return WithFieldIssue(errs.Invalid("form_field_hidden", "当前表单条件下该字段已隐藏，不能修改"), hidden...)
+	}
+	if len(readOnly) > 0 {
+		return WithFieldIssue(errs.Invalid("form_field_read_only", "当前表单条件下该字段为只读，不能修改"), readOnly...)
 	}
 	return nil
 }

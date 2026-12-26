@@ -317,3 +317,46 @@ func TestRecordPresetReplacementAndLimits(t *testing.T) {
 		t.Fatalf("oversized preset = %v", err)
 	}
 }
+
+func TestRecordPresetApplyInitialValuesForFormConditions(t *testing.T) {
+	kind := configmodel.ProjectWorkItemType{
+		ID: "story", CreateFormID: "create",
+		FieldBindings: []configmodel.ProjectFieldBinding{
+			{FieldID: "flag", DefaultValue: json.RawMessage("false")},
+			{FieldID: "notes"},
+		},
+	}
+	def := configmodel.ProjectDefinition{
+		Fields: []configmodel.ProjectField{{ID: "flag", Kind: "boolean"}, {ID: "notes", Kind: "text"}},
+		Types:  []configmodel.ProjectWorkItemType{kind},
+		Forms: []configmodel.ProjectForm{{
+			ID: "create", TypeID: "story", Context: "create",
+			Fields: []configmodel.ProjectFormField{{
+				FieldID:     "notes",
+				VisibleWhen: &configmodel.ProjectFormCondition{FieldID: "flag", Equals: json.RawMessage("true")},
+			}},
+		}},
+	}
+	preset := RecordPreset{
+		TypeID: "story", Title: "From Preset",
+		Values: map[string]json.RawMessage{"notes": json.RawMessage(`"saved"`)},
+	}
+	cfg := RecordCopyContext{Kind: kind, Definition: def, Admin: true}
+	applied, initial, err := preset.ApplyToWithInitial(CreateWorkItemInput{TypeID: "story"}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := RecordCreationValues(applied.Values, initial, def, kind)
+	if err != nil || string(got["notes"]) != `"saved"` {
+		t.Fatalf("untouched hidden preset value = %v, %v", got, err)
+	}
+	override, initial, err := preset.ApplyToWithInitial(CreateWorkItemInput{
+		TypeID: "story", Values: map[string]json.RawMessage{"notes": json.RawMessage(`"changed"`)},
+	}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RecordCreationValues(override.Values, initial, def, kind); !errs.HasCode(err, "form_field_hidden") {
+		t.Fatalf("explicit override of hidden preset value = %v, want form_field_hidden", err)
+	}
+}

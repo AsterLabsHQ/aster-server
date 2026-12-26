@@ -365,18 +365,18 @@ func (s *Service) DeleteRecordPreset(ctx context.Context, actor workitembiz.Acto
 	})
 }
 
-func (access recordAccess) applyRecordPreset(ctx context.Context, revision int64, input workitembiz.CreateWorkItemInput) (workitembiz.CreateWorkItemInput, error) {
+func (access recordAccess) applyRecordPreset(ctx context.Context, revision int64, input workitembiz.CreateWorkItemInput) (workitembiz.CreateWorkItemInput, map[string]json.RawMessage, error) {
 	if _, err := recordAuthorizationContext(access.tx, access.actor, access.projectID, "work_item_preset.read"); err != nil {
-		return workitembiz.CreateWorkItemInput{}, err
+		return workitembiz.CreateWorkItemInput{}, nil, err
 	}
 	preset, _, err := access.loadRecordPreset(ctx, input.PresetID, invalid("record_preset_not_found", "工作项预设不存在或无法访问"))
 	if err != nil {
-		return workitembiz.CreateWorkItemInput{}, err
+		return workitembiz.CreateWorkItemInput{}, nil, err
 	}
 	probe := workitembiz.Record{TypeID: preset.TypeID, Values: preset.Values}
 	cfg, err := access.presetCopyContext(ctx, revision, probe)
 	if err != nil {
-		return workitembiz.CreateWorkItemInput{}, err
+		return workitembiz.CreateWorkItemInput{}, nil, err
 	}
-	return preset.ApplyTo(input, cfg)
+	return preset.ApplyToWithInitial(input, cfg)
 }

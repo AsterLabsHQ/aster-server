@@ -66,6 +66,13 @@ func TestRecordFormConditionsOnPostgres(t *testing.T) {
 	if string(item.Values["priority"]) != string(urgent) || item.Values["evidence"] != nil {
 		t.Fatalf("hidden required field with a default controller: %s", item.Values)
 	}
+	other := workitemmodel.Actor{Subject: editor}
+	// While evidence is empty and hidden, a non-QA editor can transition without filling it.
+	targets, err := world.WorkItems.RecordTransitionTargets(ctx, other, project.ID, []string{item.ID})
+	mustWI(t, err)
+	if len(targets.Items) != 1 || len(targets.Items[0].Targets) != 1 || !targets.Items[0].Targets[0].Allowed || targets.Items[0].Targets[0].RequiresForm {
+		t.Fatalf("transition target ignored hidden required field: %+v", targets)
+	}
 	update := func(input workitemmodel.UpdateWorkItemInput) error {
 		input.Revision, input.ExpectedConfigRevision = item.WorkItemRevision, &config.Revision
 		next, err := world.WorkItems.UpdateWorkItem(ctx, actor, project.ID, item.ID, input)
@@ -100,7 +107,6 @@ func TestRecordFormConditionsOnPostgres(t *testing.T) {
 	if current.Status != "open" || current.WorkItemRevision != item.WorkItemRevision || string(current.Values["evidence"]) != string(original) {
 		t.Fatalf("rejected edits changed the record or hid its stored value: %+v", current)
 	}
-	other := workitemmodel.Actor{Subject: editor}
 	restricted, err := world.WorkItems.Record(ctx, other, project.ID, item.ID)
 	mustWI(t, err)
 	if restricted.Values["evidence"] != nil {
@@ -111,6 +117,37 @@ func TestRecordFormConditionsOnPostgres(t *testing.T) {
 		Revision: restricted.WorkItemRevision, Values: map[string]json.RawMessage{"evidence": original},
 	})
 	requireWIErr(t, err, http.StatusForbidden, "field_write_forbidden")
+	// Batch preview reports both a locked field and an invalid title on the same row.
+	emptyTitle := ""
+	multiPreview, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, actor, project.ID, workitemmodel.RecordBatchUpdateInput{
+		ExpectedConfigRevision: config.Revision,
+		Items: []workitemmodel.RecordBatchUpdateItem{{
+			ID: item.ID, Revision: item.WorkItemRevision, Title: &emptyTitle,
+			Values: map[string]json.RawMessage{"priority": normal, "locked": locked, "evidence": changed},
+		}},
+	})
+	mustWI(t, err)
+	if multiPreview.CanApply || len(multiPreview.Items) != 1 || len(multiPreview.Items[0].FieldErrors) != 2 {
+		t.Fatalf("batch preview missed combined field errors: %+v", multiPreview)
+	}
+	// Preset values carried into a hidden field stay allowed unless overridden.
+	preset, err := world.WorkItems.CreateRecordPreset(ctx, actor, project.ID, workitemmodel.CreateRecordPresetInput{
+		TypeID: "bug", Name: "隐藏预设", Title: "来自预设",
+		Values: map[string]json.RawMessage{"evidence": original},
+	})
+	mustWI(t, err)
+	fromPreset, err := world.WorkItems.CreateWorkItem(ctx, actor, project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "bug", PresetID: preset.ID, ExpectedConfigRevision: &config.Revision,
+	}, "form-preset-ok")
+	mustWI(t, err)
+	if string(fromPreset.Values["evidence"]) != string(original) {
+		t.Fatalf("preset hidden value lost: %s", fromPreset.Values)
+	}
+	_, err = world.WorkItems.CreateWorkItem(ctx, actor, project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "bug", PresetID: preset.ID, ExpectedConfigRevision: &config.Revision,
+		Values: map[string]json.RawMessage{"evidence": changed},
+	}, "form-preset-override")
+	requireWIErr(t, err, http.StatusBadRequest, "form_field_hidden")
 	mustWI(t, edit(map[string]json.RawMessage{"priority": normal, "locked": json.RawMessage("false")}))
 	if string(item.Values["evidence"]) != string(original) {
 		t.Fatalf("reappearing field lost its value: %s", item.Values)

@@ -374,7 +374,7 @@ func projectFormConditionSlots(field *ProjectFormField) [3]**ProjectFormConditio
 }
 
 func projectFormConditionCycle(fields []ProjectFormField) string {
-	// Only the current form's fields can continue a chain, at most 80.
+	// A required field that waits for another one blocks nobody, so only rules that close a field count.
 	pending := indexBy(fields, func(field ProjectFormField) string { return field.FieldID })
 	visiting := make(map[string]bool, len(fields))
 	var visit func(string) string
@@ -388,11 +388,11 @@ func projectFormConditionCycle(fields []ProjectFormField) string {
 		}
 		delete(pending, id)
 		visiting[id] = true
-		for _, slot := range projectFormConditionSlots(&field) {
-			if *slot == nil {
+		for _, condition := range []*ProjectFormCondition{field.VisibleWhen, field.ReadOnlyWhen} {
+			if condition == nil {
 				continue
 			}
-			if cycle := visit((*slot).FieldID); cycle != "" {
+			if cycle := visit(condition.FieldID); cycle != "" {
 				return cycle
 			}
 		}
@@ -566,7 +566,8 @@ func validateCreateFormFieldsWithInputs(config ProjectDefinition, kind ProjectWo
 		if !workitemmodel.RecordFormFieldVisible(field, values) && !slices.Contains(runtimeInputs, field.VisibleWhen.FieldID) {
 			continue
 		}
-		canBecomeRequired := field.RequiredWhen != nil && slices.Contains(runtimeInputs, field.RequiredWhen.FieldID)
+		canBecomeRequired := (field.RequiredWhen != nil && slices.Contains(runtimeInputs, field.RequiredWhen.FieldID)) ||
+			(field.VisibleWhen != nil && fields[field.FieldID].Required && slices.Contains(runtimeInputs, field.VisibleWhen.FieldID))
 		if (field.Required || canBecomeRequired || workitemmodel.ProjectFormConditionMatches(field.RequiredWhen, values)) &&
 			!slices.Contains(runtimeInputs, field.FieldID) && !workitemmodel.RecordFormHasRequiredValue(fields[field.FieldID], values[field.FieldID]) {
 			return invalid("create_form_required_field", "请填写创建表单的必填字段")

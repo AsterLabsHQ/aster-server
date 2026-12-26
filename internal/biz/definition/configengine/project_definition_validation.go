@@ -361,7 +361,7 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 				}
 				continue
 			}
-			if fields[field.FieldID].Kind == formulaFieldKind && (form.Context != "detail" || field.Required || field.RequiredWhen != nil) {
+			if fields[field.FieldID].Kind == formulaFieldKind && (form.Context != "detail" || field.Required || field.RequiredWhen != nil || field.ReadOnlyWhen != nil) {
 				if visit(invalid("invalid_formula_form", "公式字段只能作为详情表单的只读字段"), fieldLocation) {
 					return
 				}

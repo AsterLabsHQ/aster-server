@@ -12,6 +12,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
@@ -196,7 +197,11 @@ func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recor
 		}
 		if target.Code == "transition_required_field" {
 			target.RequiresForm = true
-			target.Code, target.Message, err = rejectionReason(access.checkMissingFormFields(ctx, record, form))
+			visibleForm, err := access.visibleTransitionForm(ctx, configRevision, record, form)
+			if err != nil {
+				return err
+			}
+			target.Code, target.Message, err = rejectionReason(access.checkMissingFormFields(ctx, record, visibleForm))
 			if err != nil {
 				return err
 			}
@@ -205,6 +210,29 @@ func (s *Service) checkRecordTransitionTargets(ctx context.Context, access recor
 		item.Targets = append(item.Targets, target)
 	}
 	return nil
+}
+
+func (access recordAccess) visibleTransitionForm(ctx context.Context, revision int64, record workitembiz.Record, form *configmodel.RecordTransitionForm) (*configmodel.RecordTransitionForm, error) {
+	if form == nil || revision <= 0 {
+		return form, nil
+	}
+	definition, err := access.projectDefinitions.load(ctx, access.tx, access.actor.TenantID(), access.projectID, revision)
+	if err != nil {
+		return nil, err
+	}
+	kind, err := configuredProjectType(definition, record.TypeID)
+	if err != nil {
+		return nil, err
+	}
+	if !hasDetailFieldConditions(definition, kind.ID) {
+		return form, nil
+	}
+	formID, err := readFullRecordDetailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
+	if err != nil {
+		return nil, err
+	}
+	detail := definitionRecordForm(definition, formID)
+	return workitemmodel.VisibleTransitionRequirements(form, workitemmodel.HiddenRecordFormFields(detail, record.Values)), nil
 }
 
 // checkMissingFormFields tells whether the caller may fill in the required

@@ -114,6 +114,21 @@ func TestRecordDetailFormConditions(t *testing.T) {
 	if err := ValidateDetailFormEdit(form, fields, reveal, reveal, values{"show": on}, nil); err != nil {
 		t.Fatalf("unchanged controller: %v", err)
 	}
+	multi := &configmodel.ProjectForm{Fields: []configmodel.ProjectFormField{
+		{FieldID: "a", VisibleWhen: flag},
+		{FieldID: "b", VisibleWhen: flag},
+		{FieldID: "c", ReadOnlyWhen: lock},
+	}}
+	err := ValidateRecordFormWrites(multi, values{}, values{"show": off, "done": off}, values{
+		"a": json.RawMessage(`"x"`), "b": json.RawMessage(`"y"`), "c": json.RawMessage(`"z"`),
+	})
+	var issue FieldIssue
+	if !errs.HasCode(err, "form_field_hidden") || !errors.As(err, &issue) || len(issue.IDs) != 2 || issue.IDs[0] != "a" || issue.IDs[1] != "b" {
+		t.Fatalf("multi hidden field issue = %v, %+v", err, issue)
+	}
+	if err := ValidateRecordFormFieldWrite(multi.Fields[2], nil, json.RawMessage(`"z"`), values{"done": off}); !errs.HasCode(err, "form_field_read_only") {
+		t.Fatalf("single locked cell = %v", err)
+	}
 }
 
 func TestApplyRecordBindingDefaults(t *testing.T) {
