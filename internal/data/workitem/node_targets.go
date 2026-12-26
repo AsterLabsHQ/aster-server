@@ -140,12 +140,12 @@ func (s *Service) checkRecordNodeConclusionStart(ctx context.Context, access rec
 	confirmed, complete := workitemmodel.RecordNodeConfirmation(admission.state.Attempts[admission.index],
 		access.actor.MemberID(), node.Completion, admission.eligible)
 	switch {
+	case !workitemmodel.RecordNodeNeedsConfirmation(confirmed, complete):
+		return conflict("node_already_confirmed", "当前成员已确认本轮节点")
 	case complete && node.Conclusion.RequirePass:
 		return nil
 	case complete:
 		return s.checkRecordNodeCompletion(ctx, access, admission)
-	case confirmed:
-		return conflict("node_already_confirmed", "当前成员已确认本轮节点")
 	default:
 		return countersignaturesMissing()
 	}

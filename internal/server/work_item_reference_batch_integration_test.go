@@ -95,7 +95,7 @@ func TestWorkItemReferenceListsBatchVisibilityOnPostgres(t *testing.T) {
 	}
 	t.Run("my work", func(t *testing.T) {
 		assertPage(t, func() ([]workitemmodel.Record, error) {
-			result, err := world.WorkItems.MyWork(ctx, actor, workitembiz.MyWorkQuery{Limit: 100})
+			result, err := world.WorkItemProjects.MyWork(ctx, actor, workitembiz.MyWorkQuery{Limit: 100})
 			records := make([]workitemmodel.Record, 0, len(result.Items))
 			for _, item := range result.Items {
 				records = append(records, item.Record)

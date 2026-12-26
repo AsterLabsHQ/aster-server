@@ -132,7 +132,7 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	if !slices.Equal(current.ConfirmedMemberIDs, []string{member.MemberID}) {
 		t.Fatalf("expected the member's active confirmation: %+v", current)
 	}
-	work, err := repo.WorkItems.MyWork(ctx, workItemActor(member), workitemmodel.MyWorkQuery{})
+	work, err := repo.WorkItemProjects.MyWork(ctx, workItemActor(member), workitemmodel.MyWorkQuery{})
 	must(t, err)
 	if len(work.Items) != 1 || work.Items[0].Record.ID != item.ID {
 		t.Fatalf("expected the member's pending assignment before deactivation: %+v", work.Items)
@@ -203,7 +203,7 @@ func TestTenantDirectoryDeactivationPreservesProjectHistoryOnPostgres(t *testing
 	must(t, err)
 	spaces, err := repo.Definition.Spaces(ctx, definitionActorForTest(member))
 	must(t, err)
-	work, err = repo.WorkItems.MyWork(ctx, workItemActor(member), workitemmodel.MyWorkQuery{})
+	work, err = repo.WorkItemProjects.MyWork(ctx, workItemActor(member), workitemmodel.MyWorkQuery{})
 	must(t, err)
 	if len(projects)+len(spaces)+len(work.Items) != 0 {
 		t.Fatal("disabled member still receives project, space or assignment listings")

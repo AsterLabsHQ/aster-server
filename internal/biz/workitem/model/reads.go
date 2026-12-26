@@ -123,6 +123,11 @@ type MyWorkQuery struct {
 	// ByDueDate orders by the due date instead of the project.
 	ByDueDate        bool
 	IncludeCompleted bool
+	HandlingStates   []string
+	ProjectIDs       []string
+	TypeIDs          []string
+	DueDateFrom      string
+	DueDateTo        string
 }
 
 // MyWorkItem represents one assigned work item in the caller's MyWork feed.
@@ -141,15 +146,31 @@ type MyWorkItem struct {
 const (
 	MyWorkReasonAssignee = "assignee"
 	MyWorkReasonNode     = "node"
+
+	MyWorkWaitingForMe     = "waiting_for_me"
+	MyWorkWaitingForOthers = "waiting_for_others"
+	MyWorkPendingExecution = "pending_execution"
+	MyWorkFrozen           = "frozen"
+	MyWorkInProgress       = "in_progress"
 )
 
 // MyWorkReason tells why an item waits for the caller. A node without its own
 // due date has the due date of the item.
 type MyWorkReason struct {
-	Kind     string `json:"kind"`
-	NodeID   string `json:"nodeId,omitempty"`
-	NodeName string `json:"nodeName,omitempty"`
-	DueDate  string `json:"dueDate,omitempty"`
+	Kind          string `json:"kind"`
+	NodeID        string `json:"nodeId,omitempty"`
+	NodeName      string `json:"nodeName,omitempty"`
+	DueDate       string `json:"dueDate,omitempty"`
+	HandlingState string `json:"handlingState"`
+}
+
+// One item can contribute to several tabs, once per tab.
+type MyWorkSummary struct {
+	WaitingForMe     int `json:"waitingForMe"`
+	WaitingForOthers int `json:"waitingForOthers"`
+	PendingExecution int `json:"pendingExecution"`
+	Frozen           int `json:"frozen"`
+	InProgress       int `json:"inProgress"`
 }
 
 // MyWorkDueDate counts the items of one due date, or those without one.
@@ -164,6 +185,7 @@ type MyWorkPage struct {
 	// DueDates covers all pages. Only the first page in the order of due dates has it.
 	DueDates   []MyWorkDueDate `json:"dueDates,omitempty"`
 	NextCursor string          `json:"nextCursor,omitempty"`
+	Summary    *MyWorkSummary  `json:"summary,omitempty"`
 }
 
 // ProjectRecordSchema represents the caller-visible work-item schema for a project.

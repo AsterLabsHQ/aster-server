@@ -77,7 +77,7 @@ func verifyBenchTreeViews(ctx context.Context, views *queryviews.Service, schedu
 	shape := m.treeShape()
 	for _, identity := range m.identities() {
 		for _, scenario := range scenarios {
-			if _, _, err := scenario.execute(ctx, nil, nil, nil, views, schedule, nil, nil, nil, nil, "", identity); err != nil {
+			if _, _, err := scenario.execute(ctx, nil, nil, nil, nil, views, schedule, nil, nil, nil, nil, "", identity); err != nil {
 				return fmt.Errorf("verify %s as %s: %w", scenario.name, identity.name, err)
 			}
 		}

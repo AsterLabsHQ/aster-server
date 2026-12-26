@@ -72,7 +72,7 @@ func TestRecordNodeAssigneesOnPostgres(t *testing.T) {
 	}
 	myWorkContains := func(actor testworld.Actor) bool {
 		t.Helper()
-		page, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, actor), workitemmodel.MyWorkQuery{})
+		page, err := world.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, actor), workitemmodel.MyWorkQuery{})
 		must(t, err)
 		return slices.ContainsFunc(page.Items, func(work workitemmodel.MyWorkItem) bool {
 			return work.Record.ID == item.ID && work.Project.ID == project.ID

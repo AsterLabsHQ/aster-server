@@ -84,7 +84,7 @@ func TestRecordPresetReadAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader := NewProjectReader(nil, nil, nil, nil)
+	reader := NewProjectReader(nil, nil, nil, nil, nil)
 	for _, subject := range []authz.Subject{app, delegated, run} {
 		actor := workitemmodel.Actor{Subject: subject}
 		_, err = reader.ListRecordPresets(t.Context(), actor, "project", workitemquery.RecordPresetListQuery{Limit: -1})
