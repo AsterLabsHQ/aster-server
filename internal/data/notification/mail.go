@@ -211,7 +211,7 @@ WHERE (pref.tenant_id, pref.member_id) = ($1, $2)`
 const notificationMailPreferenceFilterSQL = ` AND notification.read_at IS NULL
 	AND NOT (notification.kind = ANY($4::text[]))
 	AND (notification_project.id IS NULL
-		OR notification.kind IN ('comment_mention', 'space_access_review', 'agent_question')
+		OR notification.kind IN ('comment_mention', 'comment_reply', 'space_access_review', 'agent_question')
 		OR NOT (notification_project.id = ANY($5::text[])))
 	AND (cardinality($6::text[]) = 0 OR notification.kind = ANY($6::text[]))`
 

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -328,4 +329,263 @@ func TestRecordCommentsOnPostgres(t *testing.T) {
 	if len(wantRevisions) != 0 {
 		t.Fatalf("comment history omitted lifecycle entries: %v", wantRevisions)
 	}
+}
+
+func TestRecordCommentThreadsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	items := world.WorkItems
+	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	admin := workItemActorForAPITest(t, owner)
+	editor := workItemActorForAPITest(t, testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"})
+	viewer := workItemActorForAPITest(t, testworld.Actor{TenantID: owner.TenantID, MemberID: "fang"})
+	project, err := createAPITestProjectInOwnSpace(t, world, owner, configmodel.CreateProjectInput{Name: "评论与回复", TemplateID: "content"})
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, editor.MemberID(), "editor")
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, viewer.MemberID(), "viewer")
+	must(t, err)
+	newRecord := func(t *testing.T) string {
+		t.Helper()
+		item, err := items.CreateRecord(ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "shot", Title: "镜头讨论"}, "")
+		must(t, err)
+		return item.ID
+	}
+	newRoot := func(t *testing.T, id string) workitemmodel.RecordComment {
+		t.Helper()
+		root, err := items.CreateRecordComment(ctx, admin, project.ID, id, workitemmodel.CreateRecordCommentInput{
+			Body: "第一版", MentionMemberIDs: []string{editor.MemberID()},
+		}, "")
+		must(t, err)
+		if root.ReplyCount == nil || *root.ReplyCount != 0 || root.Files == nil || root.Reactions == nil {
+			t.Fatalf("new root lacks empty collections or reply count: %+v", root)
+		}
+		return root
+	}
+
+	t.Run("thread scope, cursors and deletion", func(t *testing.T) {
+		id := newRecord(t)
+		root := newRoot(t, id)
+		other := newRoot(t, newRecord(t))
+		reply := func(parent, body, key string) (workitemmodel.RecordComment, error) {
+			return items.CreateRecordComment(ctx, editor, project.ID, id, workitemmodel.CreateRecordCommentInput{
+				Body: body, ParentCommentID: parent,
+			}, key)
+		}
+		first, err := reply(root.ID, "第一条回复", "reply-once")
+		must(t, err)
+		if first.ParentCommentID != root.ID || first.ReplyCount != nil {
+			t.Fatalf("wrong reply shape: %+v", first)
+		}
+		second, err := reply(root.ID, "第二条回复", "")
+		must(t, err)
+		another := newRoot(t, id)
+		retry, err := reply(root.ID, first.Body, "reply-once")
+		must(t, err)
+		if retry.ID != first.ID || retry.ParentCommentID != root.ID {
+			t.Fatalf("reply replay changed thread: %+v", retry)
+		}
+		_, err = reply(another.ID, first.Body, "reply-once")
+		requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
+		for _, parent := range []string{first.ID, other.ID, "invalid"} {
+			_, err = reply(parent, "不能回复", "")
+			requireDomainError(t, err, http.StatusBadRequest, "invalid_comment_parent")
+		}
+		_, err = items.SetRecordCommentReaction(ctx, editor, project.ID, id, root.ID, "eyes", true)
+		must(t, err)
+		list := func(query workitemmodel.RecordCommentQuery, want ...string) workitemmodel.RecordCommentPage {
+			t.Helper()
+			page, err := items.QueryRecordComments(ctx, viewer, project.ID, id, query)
+			must(t, err)
+			if page.Items == nil || len(page.Items) != len(want) {
+				t.Fatalf("query %+v returned %+v, want %v", query, page, want)
+			}
+			for i, comment := range page.Items {
+				if comment.ID != want[i] {
+					t.Fatalf("query %+v returned unexpected order: %+v", query, page)
+				}
+			}
+			return page
+		}
+		flat := list(workitemmodel.RecordCommentQuery{}, another.ID, second.ID, first.ID, root.ID)
+		last := flat.Items[3]
+		if last.ReplyCount == nil || *last.ReplyCount != 2 || len(last.Reactions) != 1 || last.Reactions[0].ReactedByMe {
+			t.Fatalf("wrong root or caller projection: %+v", last)
+		}
+		roots := workitemmodel.RecordCommentQuery{TopLevel: true}
+		replies := workitemmodel.RecordCommentQuery{ParentID: root.ID}
+		for _, pair := range []struct {
+			query         workitemmodel.RecordCommentQuery
+			first, second string
+		}{{roots, another.ID, root.ID}, {replies, first.ID, second.ID}} {
+			q := pair.query
+			q.Limit = 1
+			q.Cursor = list(q, pair.first).NextCursor
+			if q.Cursor == "" || list(q, pair.second).NextCursor != "" {
+				t.Fatalf("broken continuation for %+v", q)
+			}
+			for _, wrong := range []workitemmodel.RecordCommentQuery{{}, {ParentID: another.ID}} {
+				wrong.Cursor = q.Cursor
+				_, err = items.QueryRecordComments(ctx, viewer, project.ID, id, wrong)
+				requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+			}
+		}
+		_, err = items.QueryRecordComments(ctx, viewer, project.ID, id, workitemmodel.RecordCommentQuery{TopLevel: true, ParentID: root.ID})
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_comment_parent")
+		must(t, items.DeleteRecordComment(ctx, admin, project.ID, id, root.ID, root.Revision))
+		placeholder := list(roots, another.ID, root.ID).Items[1]
+		if !placeholder.Deleted || placeholder.AuthorMemberID != "" || placeholder.Body != "" ||
+			placeholder.ReplyCount == nil || *placeholder.ReplyCount != 2 || len(placeholder.MentionMemberIDs) != 0 ||
+			len(placeholder.Reactions) != 0 || len(placeholder.Files) != 0 {
+			t.Fatalf("deleted root leaked content or lost count: %+v", placeholder)
+		}
+		list(replies, first.ID, second.ID)
+		_, err = reply(root.ID, "已删除", "")
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_comment_parent")
+		_, err = items.SetRecordCommentReaction(ctx, editor, project.ID, id, root.ID, "eyes", true)
+		requireDomainError(t, err, http.StatusNotFound, "record_comment_not_found")
+		must(t, items.DeleteRecordComment(ctx, editor, project.ID, id, first.ID, first.Revision))
+		list(replies, second.ID)
+		placeholder = list(workitemmodel.RecordCommentQuery{}, another.ID, second.ID, root.ID).Items[2]
+		if !placeholder.Deleted || placeholder.ReplyCount == nil || *placeholder.ReplyCount != 1 {
+			t.Fatalf("deleted reply was counted: %+v", placeholder)
+		}
+		must(t, items.DeleteRecordComment(ctx, editor, project.ID, id, second.ID, second.Revision))
+		list(roots, another.ID)
+		list(workitemmodel.RecordCommentQuery{}, another.ID)
+		list(replies)
+	})
+
+	t.Run("reactions and isolation", func(t *testing.T) {
+		id := newRecord(t)
+		root := newRoot(t, id)
+		react := func(actor workitemmodel.Actor, key string, add bool) ([]workitemmodel.RecordCommentReaction, error) {
+			return items.SetRecordCommentReaction(ctx, actor, project.ID, id, root.ID, key, add)
+		}
+		foreign := workItemActorForAPITest(t, otherTenantAdmin(t, db))
+		_, err := items.QueryRecordComments(ctx, foreign, project.ID, id, workitemmodel.RecordCommentQuery{ParentID: root.ID})
+		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+		_, err = items.CreateRecordComment(ctx, foreign, project.ID, id, workitemmodel.CreateRecordCommentInput{Body: "越权", ParentCommentID: root.ID}, "")
+		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+		_, err = react(foreign, "heart", true)
+		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+		_, err = react(viewer, "heart", true)
+		requireDomainError(t, err, http.StatusForbidden, "project_read_only")
+		app := workItemActorForAPITest(t, testworld.Actor{TenantID: owner.TenantID, AppID: "app", InstallationID: "install"})
+		_, err = react(app, "heart", true)
+		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
+		_, err = react(admin, "unknown", true)
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_comment_reaction")
+		notifications := func() int {
+			t.Helper()
+			var count int
+			must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM member_notifications WHERE tenant_id=$1`, owner.TenantID).Scan(&count))
+			return count
+		}
+		before, notices := actionPolicyCounts(t, db, owner.TenantID, project.ID), notifications()
+		start, done := make(chan struct{}), make(chan error, 2)
+		for _, actor := range []workitemmodel.Actor{admin, editor} {
+			go func() {
+				<-start
+				_, err := react(actor, "heart", true)
+				done <- err
+			}()
+		}
+		close(start)
+		firstErr, secondErr := <-done, <-done
+		must(t, firstErr)
+		must(t, secondErr)
+		for range 2 {
+			reactions, err := react(editor, "heart", true)
+			must(t, err)
+			if len(reactions) != 1 || reactions[0].Key != "heart" || reactions[0].Count != 2 || !reactions[0].ReactedByMe ||
+				len(reactions[0].MemberIDs) != 2 || !slices.Contains(reactions[0].MemberIDs, admin.MemberID()) || !slices.Contains(reactions[0].MemberIDs, editor.MemberID()) {
+				t.Fatalf("duplicate or missing concurrent reactions: %+v", reactions)
+			}
+		}
+		reactions, err := react(editor, "rocket", true)
+		must(t, err)
+		if len(reactions) != 2 {
+			t.Fatalf("a second key replaced the first: %+v", reactions)
+		}
+		for range 2 {
+			reactions, err = react(editor, "rocket", false)
+			must(t, err)
+			if len(reactions) != 1 || reactions[0].Key != "heart" || reactions[0].Count != 2 {
+				t.Fatalf("removing a different key affected heart: %+v", reactions)
+			}
+		}
+		reactions, err = react(editor, "heart", false)
+		must(t, err)
+		if len(reactions) != 1 || reactions[0].Count != 1 || reactions[0].ReactedByMe || !slices.Equal(reactions[0].MemberIDs, []string{admin.MemberID()}) {
+			t.Fatalf("removing one reaction changed another member's reaction: %+v", reactions)
+		}
+		current, err := items.RecordComment(ctx, viewer, project.ID, id, root.ID)
+		must(t, err)
+		if current.Revision != root.Revision || !current.UpdatedAt.Equal(root.UpdatedAt) || len(current.Reactions) != 1 ||
+			current.Reactions[0].ReactedByMe || actionPolicyCounts(t, db, owner.TenantID, project.ID) != before || notifications() != notices {
+			t.Fatalf("reaction leaked caller state or caused side effects: %+v", current)
+		}
+	})
+
+	t.Run("the caller can fall outside the member preview", func(t *testing.T) {
+		id := newRecord(t)
+		root := newRoot(t, id)
+		_, err := db.ExecContext(ctx, `WITH accounts AS (
+			INSERT INTO users (id,name)
+			SELECT ('019be122-11f4-7473-8fcd-' || lpad(n::text,12,'0'))::uuid,'reactor-' || lpad(n::text,2,'0')
+			FROM generate_series(1,20) n RETURNING id,name
+		), members AS (
+			INSERT INTO tenant_members (tenant_id,id,user_id)
+			SELECT $1,name,id FROM accounts RETURNING tenant_id,id
+		), editors AS (
+			INSERT INTO project_members (tenant_id,project_id,member_id,role)
+			SELECT tenant_id,$2,id,'editor' FROM members RETURNING tenant_id,project_id,member_id
+		)
+		INSERT INTO record_comment_reactions (tenant_id,project_id,record_id,comment_id,member_id,reaction_key)
+		SELECT tenant_id,project_id,$3,$4,member_id,'thumbs_up' FROM editors`, owner.TenantID, project.ID, id, root.ID)
+		must(t, err)
+		counts, err := items.SetRecordCommentReaction(ctx, editor, project.ID, id, root.ID, "thumbs_up", true)
+		must(t, err)
+		if len(counts) != 1 || counts[0].Count != 21 || !counts[0].ReactedByMe || len(counts[0].MemberIDs) != 20 ||
+			counts[0].MemberIDs[0] != "reactor-01" || counts[0].MemberIDs[19] != "reactor-20" || slices.Contains(counts[0].MemberIDs, editor.MemberID()) {
+			t.Fatalf("incomplete count or unstable preview: %+v", counts)
+		}
+	})
+
+	t.Run("comment lifecycle", func(t *testing.T) {
+		id := newRecord(t)
+		root := newRoot(t, id)
+		revision := func() workitemmodel.WorkItemRevision {
+			return currentWorkItemRevision(t, world, owner, project.ID, id)
+		}
+		input := workitemmodel.CreateRecordCommentInput{Body: "讨论继续", ParentCommentID: root.ID}
+		discuss := func() {
+			t.Helper()
+			comment, err := items.CreateRecordComment(ctx, editor, project.ID, id, input, "")
+			must(t, err)
+			_, err = items.SetRecordCommentReaction(ctx, admin, project.ID, id, comment.ID, "celebrate", true)
+			must(t, err)
+		}
+		_, err := items.FreezeRecord(ctx, admin, project.ID, id, workitemmodel.FreezeRecordInput{Revision: revision()})
+		must(t, err)
+		discuss()
+		_, err = items.TerminateRecord(ctx, admin, project.ID, id, workitemmodel.TerminateRecordInput{Revision: revision()})
+		must(t, err)
+		_, err = items.UnfreezeRecord(ctx, admin, project.ID, id, workitemmodel.UnfreezeRecordInput{Revision: revision()})
+		must(t, err)
+		discuss()
+		_, err = items.SetRecordArchived(ctx, admin, project.ID, id, revision(), true)
+		must(t, err)
+		_, err = items.CreateRecordComment(ctx, editor, project.ID, id, input, "")
+		requireDomainError(t, err, http.StatusConflict, "record_archived")
+		_, err = items.SetRecordCommentReaction(ctx, admin, project.ID, id, root.ID, "heart", true)
+		requireDomainError(t, err, http.StatusConflict, "record_archived")
+		page, err := items.QueryRecordComments(ctx, viewer, project.ID, id, workitemmodel.RecordCommentQuery{ParentID: root.ID})
+		must(t, err)
+		if len(page.Items) != 2 || len(page.Items[0].Reactions) != 1 || len(page.Items[1].Reactions) != 1 {
+			t.Fatalf("archived discussion lost replies or reactions: %+v", page)
+		}
+	})
 }

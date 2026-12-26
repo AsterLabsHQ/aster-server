@@ -98,7 +98,7 @@ type stubService struct {
 	lastHistoryQueryInput workitembiz.RecordHistoryQueryInput
 }
 
-func (s *stubService) RecordComments(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.RecordPageQuery) (workitembiz.RecordCommentPage, error) {
+func (s *stubService) QueryRecordComments(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.RecordCommentQuery) (workitembiz.RecordCommentPage, error) {
 	s.lastProjectID, s.lastRecordID = projectID, recordID
 	return s.commentsPage, s.err
 }

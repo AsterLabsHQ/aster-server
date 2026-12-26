@@ -67,6 +67,10 @@ func retireRecordAttachmentBinding(ctx context.Context, tx *sql.Tx, tenant, proj
 		WHERE (tenant_id,project_id,record_id,field_id,file_id)=($1,$2,$3,$4,$5)`, tenant, project, record, field, id); err != nil {
 		return err
 	}
+	return retireAttachment(ctx, tx, tenant, project, id)
+}
+
+func retireAttachment(ctx context.Context, tx *sql.Tx, tenant, project, id string) error {
 	if err := media.RetireTx(ctx, tx, media.File{Tenant: tenant, Project: project, ID: id}); err != nil {
 		return err
 	}
@@ -253,8 +257,7 @@ func unavailableAttachmentStorage(cause error) error {
 	return errs.New(http.StatusServiceUnavailable, "attachment_storage_unavailable", "附件存储暂不可用").WithCause(cause)
 }
 
-// DownloadWorkItemAttachment issues a short-lived URL only for a visible mount
-// still present in the actual, readable field of an active record.
+// Comment files follow comment visibility even on archived items.
 func (s *Service) DownloadWorkItemAttachment(ctx context.Context, actor workitembiz.Actor, projectID, recordID, attachmentID string) (workitembiz.WorkItemAttachmentDownload, error) {
 	if !workitembiz.ValidWorkItemID(recordID) || !platformid.IsValidUUIDv7(attachmentID) {
 		return workitembiz.WorkItemAttachmentDownload{}, invalid("invalid_identifier", "工作项或附件标识无效")
@@ -278,8 +281,17 @@ func (s *Service) DownloadWorkItemAttachment(ctx context.Context, actor workitem
 			WHERE (b.tenant_id,b.project_id,b.file_id,b.record_id)=($1,$2,$5,$6)
 				AND u.state='committed' AND field.kind='attachment'
 				AND jsonb_typeof(r.attributes->field.id)='array' AND (r.attributes->field.id) ? b.file_id::text
-				AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+` AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(3), authzsql.Param(4)),
-			actor.TenantID(), projectID, access.memberID(), access.admin, attachmentID, recordID).
+				AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+` AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(3), authzsql.Param(4))+`
+			UNION ALL
+			SELECT u.id, u.original_name, u.size_bytes, encode(u.sha256,'hex'), u.object_key
+			FROM record_comment_files b
+			JOIN file_uploads u ON (u.tenant_id,u.project_id,u.id)=(b.tenant_id,b.project_id,b.file_id)
+			JOIN record_comments c ON (c.tenant_id,c.project_id,c.record_id,c.id)=(b.tenant_id,b.project_id,b.record_id,b.comment_id)
+			JOIN records r ON (r.tenant_id,r.project_id,r.id)=(b.tenant_id,b.project_id,b.record_id)
+			WHERE $7::boolean AND (b.tenant_id,b.project_id,b.file_id,b.record_id)=($1,$2,$5,$6)
+				AND u.state='committed' AND c.deleted_at IS NULL
+				AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted),
+			actor.TenantID(), projectID, access.memberID(), access.admin, attachmentID, recordID, !actor.IsApplication()).
 			Scan(&metadata.ID, &metadata.FileName, &metadata.SizeBytes, &metadata.SHA256, &key)
 		if errors.Is(err, sql.ErrNoRows) {
 			return missing("attachment_not_found", "附件不存在或无法访问")

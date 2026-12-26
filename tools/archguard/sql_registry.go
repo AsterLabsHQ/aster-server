@@ -209,6 +209,11 @@ func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchema
 		slices.ContainsFunc(schema.RemovedForeignKeys, func(k archmap.SQLForeignKey) bool { return retained(k.Owner) }) {
 		return errors.New("only platform and work-item storage may be retired")
 	}
+	for _, table := range schema.AddedTables {
+		if table.Owner == "workitem" && !archmap.IsAddedWorkItemTable(table.Name) {
+			return fmt.Errorf("unregistered work-item table %s", table.Name)
+		}
+	}
 	allowed := func(owner, table string) bool {
 		return owner == "platform" || owner == "workitem" || owner == "agent" && archmap.IsActiveAgentTable(table) ||
 			owner == "views" && slices.Contains([]string{"metric_work_item_status_spans", "metric_status_span_progress"}, table) ||

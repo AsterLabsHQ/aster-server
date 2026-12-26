@@ -1,5 +1,6 @@
 // Package workitem implements the workitem bounded context, owning
-// record_comments, record_comment_mentions, record_followers,
+// record_comments, record_comment_mentions, record_comment_files,
+// record_comment_reactions, record_followers,
 // record_file_bindings, project_role_default_binding_members,
 // project_role_default_binding_revisions, record_links, and idempotency_keys.
 package workitem

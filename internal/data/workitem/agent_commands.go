@@ -136,7 +136,8 @@ func (s *Service) CommentAsAgent(ctx context.Context, run workitembiz.AgentRun, 
 		receipt := newIdempotencyReceiptScope(p.agent, p.projectID, createRecordCommentOperation, "run-"+p.runID+"-"+hex.EncodeToString(key[:]))
 		receipt.recordID = p.recordID
 		var created bool
-		result, created, err = s.insertRecordComment(ctx, access, p.recordID, body, nil, receipt, sha256.Sum256([]byte(p.recordID+"\x00"+body)))
+		input := workitembiz.CreateRecordCommentInput{Body: body}
+		result, created, err = s.insertRecordComment(ctx, access, p.recordID, input, receipt, sha256.Sum256([]byte(p.recordID+"\x00"+body)))
 		if err != nil || !created {
 			return nil, err
 		}

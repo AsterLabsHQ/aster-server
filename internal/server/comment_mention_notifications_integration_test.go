@@ -92,3 +92,112 @@ func TestCommentMentionNotificationUsesCurrentArchiveAndProjectScope(t *testing.
 	_, err = notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, recipient), before.ID, before.MergeCount)
 	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
 }
+
+func TestCommentReplyNotificationsUseOneReceiptAndLiveAccess(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	peer := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
+	departing := testworld.Actor{TenantID: owner.TenantID, MemberID: "chen"}
+	author := testworld.Actor{TenantID: owner.TenantID, MemberID: "lin"}
+	observer := testworld.Actor{TenantID: owner.TenantID, MemberID: "fang"}
+	project, err := createAPITestProjectInOwnSpace(t, world, owner, configmodel.CreateProjectInput{
+		Name: "评论回复通知", TemplateID: "software",
+	})
+	must(t, err)
+	for _, actor := range []testworld.Actor{peer, departing, author, observer} {
+		_, err := world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, actor.MemberID, "editor")
+		must(t, err)
+	}
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "requirement", Title: "评论通知测试",
+	}, "")
+	must(t, err)
+	post := func(actor testworld.Actor, parent, key string, mentions ...string) workitemfixture.RecordComment {
+		t.Helper()
+		comment, err := world.WorkItems.CreateRecordComment(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID,
+			workitemfixture.CreateRecordCommentInput{Body: "讨论内容" + key, ParentCommentID: parent, MentionMemberIDs: mentions}, key)
+		must(t, err)
+		return comment
+	}
+	root := post(owner, "", "root")
+	post(peer, root.ID, "first")
+	post(peer, root.ID, "second")
+	post(departing, root.ID, "third")
+	post(observer, "", "other-thread")
+	for _, actor := range []testworld.Actor{owner, peer, author, observer} {
+		must(t, world.WorkItems.SetRecordFollower(ctx, workItemActorForAPITest(t, actor), project.ID, item.ID, "", true))
+	}
+	_, err = world.Notifications.UpdateMemberNotificationPreferences(ctx, identityTestSubject(t, peer), notificationfixture.UpdatePreferencesInput{
+		MutedKinds: []string{"followed_work_item"}, MutedProjectIDs: []string{project.ID},
+	})
+	must(t, err)
+	reply := post(author, root.ID, "reply", owner.MemberID)
+	if retry := post(author, root.ID, "reply", owner.MemberID); retry.ID != reply.ID {
+		t.Fatal("replaying a reply created another comment")
+	}
+	notice := func(actor testworld.Actor, commentID, kind string) notificationfixture.MemberNotification {
+		t.Helper()
+		page, err := world.Notifications.MemberNotifications(ctx, identityTestSubject(t, actor), notificationfixture.MemberNotificationQuery{ProjectID: project.ID})
+		must(t, err)
+		var found notificationfixture.MemberNotification
+		for _, n := range page.Items {
+			if n.Content == nil || n.Content.Link == nil || n.Content.Link.CommentID != commentID {
+				continue
+			}
+			if found.ID != "" || kind == "" || n.Kind != kind || n.RecordID != item.ID || n.MergeCount != 1 ||
+				n.TriggerActor == nil || n.TriggerActor.ID != author.MemberID || n.Actionable || strings.Contains(n.Content.Title, reply.Body) {
+				t.Fatalf("unexpected notice for %s, want one %q for comment %s: %+v", actor.MemberID, kind, commentID, page)
+			}
+			if kind == "comment_reply" && n.EventType != "work_item.comment_created" {
+				t.Fatalf("wrong reply source: %+v", n)
+			}
+			found = n
+		}
+		if kind != "" && found.ID == "" {
+			t.Fatalf("missing %s notice for %s: %+v", kind, actor.MemberID, page)
+		}
+		return found
+	}
+	notice(owner, reply.ID, "comment_mention")
+	notice(author, reply.ID, "")
+	notice(observer, reply.ID, "followed_work_item")
+	earlier := notice(peer, reply.ID, "comment_reply")
+	revoked := notice(departing, reply.ID, "comment_reply")
+	marked, err := world.Notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, peer), earlier.ID, earlier.MergeCount)
+	must(t, err)
+	if marked.ReadAt == nil || marked.Kind != "comment_reply" {
+		t.Fatalf("failed to acknowledge a reply: %+v", marked)
+	}
+
+	// Later mentions must not redeliver the same reply.
+	_, err = world.WorkItems.UpdateRecordComment(ctx, workItemActorForAPITest(t, author), project.ID, item.ID, reply.ID,
+		workitemfixture.UpdateRecordCommentInput{Body: reply.Body, Revision: reply.Revision,
+			MentionMemberIDs: []string{owner.MemberID, peer.MemberID, observer.MemberID}})
+	must(t, err)
+	notice(peer, reply.ID, "comment_reply")
+	notice(observer, reply.ID, "followed_work_item")
+
+	must(t, world.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, departing.MemberID))
+	notice(departing, reply.ID, "")
+	_, err = world.Notifications.MarkMemberNotificationRead(ctx, identityTestSubject(t, departing), revoked.ID, revoked.MergeCount)
+	requireDomainError(t, err, http.StatusNotFound, "member_notification_not_found")
+	next := post(author, root.ID, "next")
+	notice(owner, next.ID, "comment_reply")
+	notice(peer, next.ID, "comment_reply")
+	count, err := world.Notifications.CountUnreadMemberNotifications(ctx, identityTestSubject(t, departing), project.ID, "comment_reply")
+	must(t, err)
+	if count != 0 {
+		t.Fatalf("revoked member still has %d visible reply notices", count)
+	}
+	var stored bool
+	must(t, db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM member_follower_notifications
+		WHERE (tenant_id,project_id,record_id,comment_id,recipient_member_id)=($1,$2,$3,$4,$5))`,
+		owner.TenantID, project.ID, item.ID, next.ID, departing.MemberID).Scan(&stored))
+	if stored {
+		t.Fatal("sent a new reply notice to a former project member")
+	}
+	must(t, world.WorkItems.DeleteRecordComment(ctx, workItemActorForAPITest(t, author), project.ID, item.ID, next.ID, next.Revision))
+	notice(peer, next.ID, "")
+}

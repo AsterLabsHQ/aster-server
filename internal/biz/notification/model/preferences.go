@@ -59,5 +59,5 @@ type UpdateMemberNotificationPreferencesInput struct {
 // wait for this member, so a muted project does not stop them either.
 func MutableNotificationKind(kind string) bool {
 	return slices.Contains(MemberNotificationKinds(), kind) &&
-		kind != "comment_mention" && kind != "space_access_review" && kind != AgentQuestionKind
+		kind != "comment_mention" && kind != CommentReplyKind && kind != "space_access_review" && kind != AgentQuestionKind
 }

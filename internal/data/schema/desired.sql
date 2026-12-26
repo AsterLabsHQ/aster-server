@@ -175,7 +175,9 @@ WITH shared_v1(object_name, permissions) AS (
         ('tenant_emergency_accounts', 'siud', 9),
         ('sprint_scope_entries', 'siud', 10),
         ('record_moves', 'siud', 11),
-        ('record_presets', 'siud', 12)
+        ('record_presets', 'siud', 12),
+        ('record_comment_files', 'siud', 13),
+        ('record_comment_reactions', 'siud', 13)
 ), shared_roles(role_name) AS (
     SELECT 'aster_runtime'::text
     UNION ALL

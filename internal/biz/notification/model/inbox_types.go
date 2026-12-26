@@ -94,6 +94,7 @@ type NodeActionCandidate struct {
 }
 
 const (
+	CommentReplyKind         = "comment_reply"
 	NodeConsentRevokedKind   = "node_consent_revoked"
 	AgentQuestionKind        = "agent_question"
 	AgentCompletedKind       = "agent_completed"
@@ -105,7 +106,7 @@ const (
 
 // MemberNotificationKinds lists every kind that the inbox can return.
 func MemberNotificationKinds() []string {
-	return []string{"space_access_review", "space_access_result", "automation_work_item", "followed_work_item", "comment_mention",
+	return []string{"space_access_review", "space_access_result", "automation_work_item", "followed_work_item", "comment_mention", CommentReplyKind,
 		"metric_digest", "review_issue", "record_import_completed", NodeConsentRevokedKind, AgentQuestionKind, AgentCompletedKind, AgentFailedKind,
 		WorkItemAssignedKind, WorkItemNodeAssignedKind, WorkItemDueKind}
 }

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
@@ -53,16 +52,6 @@ type moveRecordReceipt struct {
 	createRecordReceipt
 }
 
-type recordMoveComment struct {
-	ID               string
-	Body             string
-	AuthorMemberID   string
-	Revision         int64
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	MentionMemberIDs []string
-}
-
 type recordMovePlan struct {
 	preview               workitembiz.RecordMovePreview
 	blockedErr            error
@@ -80,7 +69,7 @@ type recordMovePlan struct {
 	targetRoleAssignments map[string][]string
 	createInput           workitembiz.CreateWorkItemInput
 	followers             []string
-	comments              []recordMoveComment
+	comments              []workitembiz.RecordComment
 	includeComments       bool
 }
 
@@ -586,7 +575,7 @@ func (s *Service) planRecordMove(ctx context.Context, sourceAccess, targetAccess
 	}
 	// File bindings are unique per (tenant_id, project_id, file_id), so no
 	// attachment file can be rebound across projects.
-	staysBehind.FileCount = countAttachmentFilesInValues(visibleSourceFields, visibleSourceValues)
+	staysBehind.FileCount += countAttachmentFilesInValues(visibleSourceFields, visibleSourceValues)
 
 	if targetMissing || targetDisabled {
 		plan.preview.StaysBehind = staysBehind
@@ -1191,7 +1180,7 @@ func loadRecordFollowersForMoveTx(ctx context.Context, tx *sql.Tx, tenantID, pro
 
 func loadTargetActiveMembersForMove(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID string,
 	sourceFields map[string]configmodel.Field, sourceValues map[string]json.RawMessage,
-	before workitembiz.Record, followers []string, comments []recordMoveComment,
+	before workitembiz.Record, followers []string, comments []workitembiz.RecordComment,
 ) (map[string]bool, error) {
 	candidates := make(map[string]struct{})
 	for _, id := range before.AssigneeIDs {
@@ -1301,14 +1290,17 @@ func loadRecordMoveStaysBehindTx(ctx context.Context, access recordAccess, actio
 
 	if err := tx.QueryRowContext(ctx, `SELECT
 		EXISTS (SELECT 1 FROM record_plan_revisions WHERE (tenant_id, project_id, record_id) = ($1, $2, $3::uuid))
-		OR EXISTS (SELECT 1 FROM record_plan_drafts WHERE (tenant_id, project_id, record_id) = ($1, $2, $3::uuid))`,
-		tenantID, projectID, recordID).Scan(&out.HasPlan); err != nil {
+		OR EXISTS (SELECT 1 FROM record_plan_drafts WHERE (tenant_id, project_id, record_id) = ($1, $2, $3::uuid)),
+		(SELECT count(*) FROM record_comment_files f JOIN record_comments c
+			ON (c.tenant_id,c.project_id,c.record_id,c.id)=(f.tenant_id,f.project_id,f.record_id,f.comment_id)
+			WHERE (f.tenant_id,f.project_id,f.record_id)=($1,$2,$3::uuid) AND c.deleted_at IS NULL)`,
+		tenantID, projectID, recordID).Scan(&out.HasPlan, &out.FileCount); err != nil {
 		return out, err
 	}
 	return out, nil
 }
 
-func loadRecordMoveCommentsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) ([]recordMoveComment, int, error) {
+func loadRecordMoveCommentsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) ([]workitembiz.RecordComment, int, error) {
 	var total int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM record_comments
 		WHERE (tenant_id, project_id, record_id) = ($1, $2, $3::uuid) AND deleted_at IS NULL`,
@@ -1318,37 +1310,55 @@ func loadRecordMoveCommentsTx(ctx context.Context, tx *sql.Tx, tenantID, project
 	if total == 0 {
 		return nil, 0, nil
 	}
-	omitted := 0
-	if total > workitembiz.MaxMoveComments {
-		omitted = total - workitembiz.MaxMoveComments
-	}
-	// Take the newest MaxMoveComments and return them in chronological order so
-	// anything over the cap drops the oldest comments first.
-	rows, err := tx.QueryContext(ctx, `SELECT c.id::text, c.body, COALESCE(c.author_member_id, ''), c.revision, c.created_at, c.updated_at, COALESCE((
-		SELECT jsonb_agg(mention.member_id ORDER BY mention.member_id COLLATE "C")
-		FROM record_comment_mentions mention
-		WHERE (mention.tenant_id, mention.project_id, mention.record_id, mention.comment_id) =
-			(c.tenant_id, c.project_id, c.record_id, c.id)
-			AND mention.removed_at IS NULL
-	), '[]'::jsonb)
-	FROM (
-		SELECT id, tenant_id, project_id, record_id, body, author_member_id, revision, created_at, updated_at
+	// A recent reply may need a deleted root or one beyond the move limit.
+	rows, err := tx.QueryContext(ctx, `WITH newest AS (
+		SELECT id, parent_comment_id
 		FROM record_comments
 		WHERE (tenant_id, project_id, record_id) = ($1, $2, $3::uuid) AND deleted_at IS NULL
 		ORDER BY created_at DESC, id DESC
 		LIMIT $4
-	) c
-	ORDER BY c.created_at ASC, c.id ASC`, tenantID, projectID, recordID, workitembiz.MaxMoveComments)
-	items, err := scanRows(rows, err, func(row scanner) (recordMoveComment, error) {
-		var item recordMoveComment
-		var mentions []byte
-		if err := row.Scan(&item.ID, &item.Body, &item.AuthorMemberID, &item.Revision, &item.CreatedAt, &item.UpdatedAt, &mentions); err != nil {
-			return item, err
+	)
+	SELECT `+recordCommentReadColumns+` FROM record_comments
+	WHERE (tenant_id,project_id,record_id)=($1,$2,$3::uuid)
+		AND id IN (SELECT id FROM newest UNION SELECT parent_comment_id FROM newest WHERE parent_comment_id IS NOT NULL)
+	ORDER BY created_at DESC,record_comments.id DESC`, tenantID, projectID, recordID, workitembiz.MaxMoveComments)
+	items, err := scanRows(rows, err, scanRecordComment)
+	if err != nil {
+		return nil, 0, err
+	}
+	// Reserve the root before accepting a reply, even at the cap.
+	selected := make(map[string]bool, len(items))
+	for _, item := range items {
+		if len(selected) == workitembiz.MaxMoveComments {
+			break
 		}
-		item.CreatedAt, item.UpdatedAt = item.CreatedAt.UTC(), item.UpdatedAt.UTC()
-		return item, json.Unmarshal(mentions, &item.MentionMemberIDs)
-	})
-	return items, omitted, err
+		if item.Deleted {
+			continue
+		}
+		if parent := item.ParentCommentID; parent != "" && !selected[parent] {
+			if len(selected)+2 > workitembiz.MaxMoveComments {
+				continue
+			}
+			selected[parent] = true
+		}
+		selected[item.ID] = true
+	}
+	omitted := total
+	comments := make([]workitembiz.RecordComment, 0, len(selected))
+	// Insert roots first so the FK holds even with equal timestamps.
+	slices.Reverse(items)
+	for _, reply := range []bool{false, true} {
+		for _, item := range items {
+			if !selected[item.ID] || (item.ParentCommentID != "") != reply {
+				continue
+			}
+			if !item.Deleted {
+				omitted--
+			}
+			comments = append(comments, item)
+		}
+	}
+	return comments, omitted, nil
 }
 
 func copyRecordFollowersForMoveTx(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID, targetRecordID string, followers []string) error {
@@ -1368,17 +1378,25 @@ func copyRecordFollowersForMoveTx(ctx context.Context, tx *sql.Tx, tenantID, tar
 	return nil
 }
 
-func (s *Service) copyRecordCommentsForMoveTx(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID, targetRecordID string, comments []recordMoveComment) error {
+func (s *Service) copyRecordCommentsForMoveTx(ctx context.Context, tx *sql.Tx, tenantID, targetProjectID, targetRecordID string, comments []workitembiz.RecordComment) error {
+	targetIDs := make(map[string]string, len(comments))
 	for _, item := range comments {
 		newID, err := newSystemID()
 		if err != nil {
 			return err
 		}
+		targetIDs[item.ID] = newID
+		// Deleted roots need a nonempty storage value without copying the original text.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO record_comments
-			(id, tenant_id, project_id, record_id, author_member_id, body, revision, created_at, updated_at)
-			VALUES ($1::uuid, $2, $3, $4::uuid, NULLIF($5, ''), $6, 1, $7, $8)`,
-			newID, tenantID, targetProjectID, targetRecordID, item.AuthorMemberID, item.Body, item.CreatedAt, item.UpdatedAt); err != nil {
+			(id, tenant_id, project_id, record_id, author_member_id, body, revision, created_at, updated_at, parent_comment_id, deleted_at)
+			VALUES ($1::uuid, $2, $3, $4::uuid, NULLIF($5, ''), CASE WHEN $10 THEN '-' ELSE $6 END, 1, $7, $8,
+				NULLIF($9,'')::uuid, CASE WHEN $10 THEN $8::timestamptz END)`,
+			newID, tenantID, targetProjectID, targetRecordID, item.AuthorMemberID, item.Body, item.CreatedAt, item.UpdatedAt,
+			targetIDs[item.ParentCommentID], item.Deleted); err != nil {
 			return err
+		}
+		if item.Deleted {
+			continue
 		}
 		if len(item.MentionMemberIDs) > 0 {
 			// Retain only mentions of active target members who can read the new item.
@@ -1398,17 +1416,8 @@ func (s *Service) copyRecordCommentsForMoveTx(ctx context.Context, tx *sql.Tx, t
 				return err
 			}
 		}
-		copied := workitembiz.RecordComment{
-			ID:               newID,
-			RecordID:         targetRecordID,
-			Body:             item.Body,
-			AuthorMemberID:   item.AuthorMemberID,
-			MentionMemberIDs: item.MentionMemberIDs,
-			Revision:         1,
-			CreatedAt:        item.CreatedAt,
-			UpdatedAt:        item.UpdatedAt,
-		}
-		if err := s.syncRecordCommentSearchDocument(ctx, tx, tenantID, targetProjectID, copied); err != nil {
+		item.ID, item.RecordID, item.ParentCommentID, item.Revision = newID, targetRecordID, targetIDs[item.ParentCommentID], 1
+		if err := s.syncRecordCommentSearchDocument(ctx, tx, tenantID, targetProjectID, item); err != nil {
 			return err
 		}
 	}
@@ -1418,6 +1427,8 @@ func (s *Service) copyRecordCommentsForMoveTx(ctx context.Context, tx *sql.Tx, t
 func computeRecordMovePreviewHash(sourceAccess, targetAccess recordAccess, plan recordMovePlan, input workitembiz.RecordMoveInput) (string, error) {
 	type commentDigestItem struct {
 		ID               string   `json:"id"`
+		ParentCommentID  string   `json:"parentCommentId,omitempty"`
+		Deleted          bool     `json:"deleted,omitempty"`
 		AuthorMemberID   string   `json:"authorMemberId,omitempty"`
 		Revision         int64    `json:"revision"`
 		MentionMemberIDs []string `json:"mentionMemberIds,omitempty"`
@@ -1426,6 +1437,8 @@ func computeRecordMovePreviewHash(sourceAccess, targetAccess recordAccess, plan 
 	for _, c := range plan.comments {
 		commentDigest = append(commentDigest, commentDigestItem{
 			ID:               c.ID,
+			ParentCommentID:  c.ParentCommentID,
+			Deleted:          c.Deleted,
 			AuthorMemberID:   c.AuthorMemberID,
 			Revision:         c.Revision,
 			MentionMemberIDs: c.MentionMemberIDs,

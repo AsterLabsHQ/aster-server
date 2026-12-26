@@ -9,10 +9,12 @@ import (
 // Repo defines the work item operations.
 type Repo interface {
 	RecordComments(context.Context, Actor, string, string, RecordPageQuery) (RecordCommentPage, error)
+	QueryRecordComments(context.Context, Actor, string, string, RecordCommentQuery) (RecordCommentPage, error)
 	RecordComment(context.Context, Actor, string, string, string) (RecordComment, error)
 	CreateRecordComment(context.Context, Actor, string, string, CreateRecordCommentInput, string) (RecordComment, error)
 	UpdateRecordComment(context.Context, Actor, string, string, string, UpdateRecordCommentInput) (RecordComment, error)
 	DeleteRecordComment(context.Context, Actor, string, string, string, int64) error
+	SetRecordCommentReaction(context.Context, Actor, string, string, string, string, bool) ([]RecordCommentReaction, error)
 	CommentAsAgent(ctx context.Context, run AgentRun, body, idempotencyKey string) (RecordComment, error)
 	UpdateAsAgent(ctx context.Context, run AgentRun, input AgentUpdateInput) (WorkItemRevision, error)
 	RecordFollowers(context.Context, Actor, string, string, RecordPageQuery) (RecordFollowerPage, error)
