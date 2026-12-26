@@ -72,12 +72,29 @@ func (h *Handler) GetSprintReport(ctx kratoshttp.Context, actor workitembiz.Acto
 	vars := ctx.Vars()
 	projectID, recordID := vars.Get("projectId"), vars.Get("recordId")
 	if !h.hooks.ValidIdentifier(projectID) || !workitembiz.ValidWorkItemID(recordID) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or record identifier")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "项目或工作项标识无效")
+	}
+	values, err := routeauth.Query(ctx)
+	if err != nil {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "请提供有效的查询参数")
+	}
+	var query workitemquery.SprintReportQuery
+	for key, entries := range values {
+		if key != "includeDailyTrend" || len(entries) != 1 {
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "迭代报告仅支持提供一次 includeDailyTrend 参数")
+		}
+		switch entries[0] {
+		case "true":
+			query.IncludeDailyTrend = true
+		case "false":
+		default:
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "includeDailyTrend 须为 true 或 false")
+		}
 	}
 	if h.projects == nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, errServiceNotConfigured)
 	}
-	report, err := h.projects.GetSprintReport(ctx, actor, projectID, recordID)
+	report, err := h.projects.GetSprintReport(ctx, actor, projectID, recordID, query)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}

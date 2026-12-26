@@ -17,8 +17,9 @@
 | 评审要素、评审问题、门禁 | 要素是本轮评审所需的交付和结论；问题是有自身状态和工作项类型的子工作项；门禁是节点完成前检查的条件。完成要素、要素通过和阻断问题关闭分别判断。 [完成要求](../../internal/data/workitem/record_node_runtime.go#L858) · [问题闭合](../../internal/data/review/gates.go#L20) |
 | 终止与冻结 | 终止表示工作项不再继续，但保留在列表和统计中，可以恢复。冻结表示暂时禁止修改。两者都不改变流程状态，也不同于归档和删除。`records.terminated_at` 与 `frozen_at` 记录当前事实。 [生命周期](../../internal/data/workitem/record_lifecycle.go) |
 | 迭代（Sprint） | 在项目定义中标记了 `sprint` 的工作项类型。迭代本身是工作项，成员工作项通过指定的关联加入。开始时记录范围，完成时冻结范围。 [范围维护](../../internal/data/workitem/sprint_scope.go) · [迭代报告](../../internal/data/query/workitem/sprints.go) |
+| 迭代燃尽（Sprint Burndown） | 承诺数取开迭时可见的工作项数。按空间自然日统计，每次移入、移出分别计数，初始范围不计为移入。日末剩余数等于范围内件数减去已完成和已终止件数。当天取当前分类，结迭日取冻结分类。历史缺失时保留范围和进出数，省略无法确定的分类计数。 [逐日统计](../../internal/biz/query/workitem/burndown.go) |
 | 手动顺序（Rank） | 工作项在项目列表中的人工排序键，由移动命令写入，不改变工作项修订。 [顺序](../../internal/data/workitem/record_rank.go) |
-| 状态时段（Status Span） | 工作项处于一个状态的起止时间，由任务从审计事件推导，供累积流图和周期统计使用，不作为流程事实。 [时段](../../internal/data/views/status_spans.go) |
+| 状态时段（Status Span） | 工作项处于一个状态的起止时间，由任务从审计事件推导，供累积流图、周期统计和迭代燃尽使用，不作为流程事实。终止时关闭时段，恢复时另起时段。 [时段](../../internal/data/views/status_spans.go) |
 | 登录服务与登录策略 | 登录服务（Identity Connection）是组织接入的外部身份提供方。登录策略决定组织是否强制使用它。外部身份绑定到已有账号，不替代租户成员。 [组织登录](../../internal/data/identity/connection_sign_in.go) |
 | 发生时快照、投递时复核 | 领域事务追加的客户安全载荷封顶事件可披露事实；补拉、Webhook 投递再以当前授权、作用域与投影约束实际受众。发生时未允许的细节不会因日后权限增加而补出。内部 `audit_events.details/private_changes` 支持内部调查和权限内历史投影。 [快照生成](../../internal/data/outbox/outbox.go#L49) · [补拉投影](../../internal/data/openplatform/event_subscription_feed.go) |
 | 事件 ID、命令收据、消费水位、查询游标 | 事件 ID 是去重键。命令收据表示特定动作的已处理结果，含原命令作用域、原因或版本。消费水位推进已处理事件范围，查询游标保存结果排序锚点。项目出箱位置、relay 序号、Kafka offset 和页面坐标使用不同顺序约束。 [顺序与恢复](lock-and-cursor-map.md#水位排序锚点及恢复语义) |

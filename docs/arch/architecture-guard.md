@@ -159,6 +159,8 @@ make check-arch
 
 ## 服务数据库授权
 
+共享库内，[迭代报告](../../internal/data/query/workitem/burndown.go)允许 `aster_workitem_runtime` 对 `insights` 的 `metric_work_item_status_spans` 和 `metric_status_span_progress` 执行普通 `SELECT`。仅在请求日趋势时读取，按租户、项目和已授权的工作项限定时段与待处理事件。这样可以复用[流程效率](../../internal/data/query/metrics/flow.go)的回填和水位，在同一只读快照内核对范围和状态。由 `archmap` 根据 SQL 生成读取清单，先部署授权再启用查询。分库时改用 `insights` 按可见工作项批量提供时段和水位，撤销这两项授权。
+
 同一 PostgreSQL 17 数据库、同一业务 schema 内，每个已部署入口使用 `aster_<服务名>_runtime`。[授权清单](../../internal/data/schema/service_grants.sql)是可执行的视图定义，供迁移、[授权脚本](../../deploy/postgres/provision-runtime.sql)和[启动自检](../../internal/data/schema/runtime_status.sql)共用。[逐表例外](service-db-exceptions.md)按账号列出写入和锁定读取，并分别统计。两份文件由上面的 `archmap` 命令一次生成，禁止手改。
 
 [入口扫描](../../tools/archguard/service_runtime.go)复用 `binary_dependencies` 的生产包图、Linux 构建目标和写归属检查的 SQL 执行点。共享包还含其他入口和 CLI 的方法。扫描从各入口的 `main` 和初始化函数沿 Go SSA 追踪直接调用、函数值、闭包、已注入接口和方法调用，包含授权谓词及实际使用的基础设施。生成结果是静态上界。已绑定但未调用的回调、同名同签名接口的其他实现、可达函数内不可达的闭包和条件分支可能多计，反射调用或将 `any` 重新断言为新接口需要另行核查。装配变化后须复核清单差异。

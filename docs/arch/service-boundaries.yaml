@@ -208,6 +208,8 @@ db_exception_tasks:
       tenant_permission_groups: C8
     locks: {agent: B2-L1, asset: B2-L2, identity: B2-L1, notification: B2-L1, openplatform: B2-L1, workitem: B2-L3}
   workitem:
+    # Sprint reports need only SELECT on metric_work_item_status_spans and metric_status_span_progress.
+    # These reads are inferred from SQL and require no write or lock exception.
     writes: {agent: C6, asset: C4, automation: C5, insights: C5, notification: C6, planning: C3, project: C2}
     write_tables:
       cross_project_node_start_jobs: C3/D5

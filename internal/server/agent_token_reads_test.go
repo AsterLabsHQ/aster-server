@@ -40,6 +40,7 @@ func TestAgentTokenRead(t *testing.T) {
 		{http.MethodGet, "/open/v1/me", true},
 		{http.MethodGet, record, true},
 		{http.MethodGet, record + "/comments", true},
+		{http.MethodGet, record + "/sprint-report", false},
 		{http.MethodGet, "/open/v1/subscriptions/{subscriptionId}/events", true},
 		{http.MethodGet, "/open/v1/subscriptions/{subscriptionId}/checkpoint", true},
 		{http.MethodPost, "/open/v1/search", true},
