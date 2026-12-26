@@ -2,10 +2,12 @@ package planning_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
+	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
@@ -188,6 +190,27 @@ func TestMyWorkTimeOnPostgres(t *testing.T) {
 	if updated.CalendarRevision != calendar.Revision || updated.TotalStandardMinutes != 2700 || updated.StandardDailyMinutes != 540 ||
 		updated.SaturationPercent == nil || *updated.SaturationPercent != "10" {
 		t.Fatalf("new calendar revision did not affect the overview: %+v", updated)
+	}
+	if updated.TotalAvailableMinutes != 2700 || updated.AvailableSaturationPercent == nil || *updated.AvailableSaturationPercent != "10" {
+		t.Fatalf("a member without personal time does not follow the calendar: %+v", updated)
+	}
+	partTime := 300
+	_, err = repo.Planning.ReplaceMemberWorkTime(ctx, testSubject(admin), author.MemberID, planningbiz.ReplaceMemberWorkTimeInput{
+		DailyMinutes: &partTime, Absences: []planningbiz.MemberWorkTimeAbsence{
+			{StartDate: monday, EndDate: monday, Minutes: 150}, {StartDate: "2026-12-08", EndDate: "2026-12-08", Minutes: 0},
+		},
+	})
+	must(t, err)
+	personal := overview(author, input)
+	if personal.TotalStandardMinutes != 2700 || *personal.SaturationPercent != "10" ||
+		personal.TotalAvailableMinutes != 1050 || personal.AvailableSaturationPercent == nil || !strings.HasPrefix(*personal.AvailableSaturationPercent, "25.714") {
+		t.Fatalf("personal capacity did not apply next to the standard: %+v", personal)
+	}
+	if day := personal.Days[0]; day.StandardMinutes != 540 || day.AvailableMinutes != 150 || day.AvailableSaturationPercent == nil || *day.AvailableSaturationPercent != "80" {
+		t.Fatalf("half-day absence was ignored: %+v", day)
+	}
+	if day := personal.Days[1]; day.StandardMinutes != 540 || day.AvailableMinutes != 0 || day.AvailableSaturationPercent != nil || day.SaturationPercent == nil {
+		t.Fatalf("a full absence still had capacity: %+v", day)
 	}
 	_, err = repo.Planning.UpdateTenantWorkCalendar(ctx, testSubject(admin), admin.RequestID, olderClient)
 	requireDomainError(t, err, http.StatusConflict, "stale_work_calendar_revision")
