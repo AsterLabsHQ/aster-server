@@ -4,10 +4,15 @@ import (
 	"context"
 
 	identitymodel "github.com/AsterLabsHQ/aster-server/internal/biz/identity/model"
+	definitionquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/definition"
 )
 
 // Repo defines the definition operations.
 type Repo interface {
+	definitionquery.ProjectAccessReader
+	SubmitProjectAccessRequest(ctx context.Context, actor Actor, projectID, idempotencyKey string, input SubmitProjectAccessRequestInput) (ProjectAccessRequest, error)
+	DecideProjectAccessRequest(ctx context.Context, actor Actor, projectID, requestID string, input DecideProjectAccessRequestInput) (ProjectAccessRequest, error)
+	WithdrawProjectAccessRequest(ctx context.Context, actor Actor, projectID, requestID string, input WithdrawProjectAccessRequestInput) (ProjectAccessRequest, error)
 	ApplyTemplateUpgrade(ctx context.Context, actor Actor, templateID string, input ApplyProjectTemplateUpgradeInput) (ProjectTemplateUpgradeResult, error)
 	ApproveWorkItemTypeReuse(ctx context.Context, actor Actor, projectID, id string) (WorkItemTypeReuse, error)
 	CompareProjectDefinitionReleases(ctx context.Context, actor Actor, projectID string, fromRevision, toRevision int64) (ProjectDefinitionReleaseComparison, error)

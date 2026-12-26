@@ -221,6 +221,10 @@ active_schema:
           write_tables:
             - records
   added_tables:
+    - name: project_access_requests
+      owner: definition
+    - name: member_project_access_notifications
+      owner: notification
     - name: runtime_active_grants
       owner: platform
     - name: file_quotas
@@ -292,6 +296,24 @@ active_schema:
     - name: job_delivery_scopes
       owner: platform
   added_foreign_keys:
+    - table: project_access_requests
+      owner: definition
+      columns: [tenant_id, project_id]
+      constraint: project_access_requests_project_fkey
+      references: projects
+      referenced_owner: definition
+      referenced_columns: [tenant_id, id]
+      on_delete: cascade
+      on_update: no action
+    - table: member_project_access_notifications
+      owner: notification
+      columns: [tenant_id, notification_id, recipient_member_id, kind]
+      constraint: member_project_access_notifications_header_fkey
+      references: member_notifications
+      referenced_owner: notification
+      referenced_columns: [tenant_id, id, recipient_member_id, kind]
+      on_delete: cascade
+      on_update: no action
     - table: file_quotas
       owner: platform
       columns: [tenant_id, project_id]

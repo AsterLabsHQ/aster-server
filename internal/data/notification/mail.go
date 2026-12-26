@@ -803,6 +803,23 @@ func notificationMailTitle(item notificationbiz.MemberNotification) string {
 		default:
 			return "你的空间加入申请状态已更新"
 		}
+	case "project_access_review":
+		if !item.Actionable {
+			return "项目访问申请状态已更新"
+		}
+		if item.TriggerActor != nil && strings.TrimSpace(item.TriggerActor.Name) != "" {
+			return item.TriggerActor.Name + " 申请访问项目"
+		}
+		return "新的项目访问申请等待审批"
+	case "project_access_result":
+		switch item.Status {
+		case "approved":
+			return "你的项目访问申请已通过"
+		case "rejected":
+			return "你的项目访问申请未通过"
+		default:
+			return "你的项目访问申请已关闭"
+		}
 	default:
 		return "新的未读通知"
 	}
