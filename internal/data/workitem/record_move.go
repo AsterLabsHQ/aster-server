@@ -64,22 +64,24 @@ type recordMoveComment struct {
 }
 
 type recordMovePlan struct {
-	preview             workitembiz.RecordMovePreview
-	blockedErr          error
-	collapsedStateBlock bool
-	sourceConfigRev     int64
-	targetConfigRev     int64
-	sourceSpaceID       string
-	targetSpaceID       string
-	before              workitembiz.Record
-	targetKind          configmodel.ProjectWorkItemType
-	targetWorkflowID    string
-	targetStatusID      string
-	createInput         workitembiz.CreateWorkItemInput
-	followers           []string
-	comments            []recordMoveComment
-	includeComments     bool
-	visibleSourceValues map[string]json.RawMessage
+	preview               workitembiz.RecordMovePreview
+	blockedErr            error
+	collapsedStateBlock   bool
+	sourceConfigRev       int64
+	targetConfigRev       int64
+	sourceSpaceID         string
+	targetSpaceID         string
+	sourceWorkItemRev     workitembiz.WorkItemRevision
+	before                workitembiz.Record
+	targetKind            configmodel.ProjectWorkItemType
+	targetWorkflowID      string
+	targetStatusID        string
+	targetBusinessLineID  string
+	targetRoleAssignments map[string][]string
+	createInput           workitembiz.CreateWorkItemInput
+	followers             []string
+	comments              []recordMoveComment
+	includeComments       bool
 }
 
 func newRecordMovePlan(sourceRev, targetRev int64, includeComments bool) recordMovePlan {
@@ -353,14 +355,12 @@ func (s *Service) MoveRecord(ctx context.Context, actor workitembiz.Actor, proje
 		if err != nil {
 			return err
 		}
-		projected.MovedFrom, projected.MovedTo, err = loadRecordMoveReferencesTx(ctx, tx, actor, input.TargetProjectID, projected.ID)
+		projected.WorkItemRevision, err = targetAccess.workItemRevision(ctx, projected.ID, authzsql.NotDeleted)
 		if err != nil {
 			return err
 		}
-		projected.WorkItemRevision, err = targetAccess.workItemRevision(ctx, projected.ID, authzsql.Active)
-		if err != nil {
-			return err
-		}
+		// Persist the receipt before attaching counterpart pointers so replays
+		// always re-check live readability of the source item.
 		if scope.key != "" {
 			receipt := moveRecordReceipt{
 				TargetProjectID: input.TargetProjectID,
@@ -372,6 +372,10 @@ func (s *Service) MoveRecord(ctx context.Context, actor workitembiz.Actor, proje
 			if err := saveIdempotencyReceipt(ctx, tx, scope, digest, receipt); err != nil {
 				return err
 			}
+		}
+		projected.MovedFrom, projected.MovedTo, err = loadRecordMoveReferencesTx(ctx, tx, actor, input.TargetProjectID, projected.ID)
+		if err != nil {
+			return err
 		}
 		result = projected
 		return nil
@@ -554,7 +558,14 @@ func (s *Service) planRecordMove(ctx context.Context, sourceAccess, targetAccess
 		plan.block(moveTargetTypeDisabledCode, "目标工作项类型已停用，无法移动到此类型")
 	}
 
-	staysBehind, err := loadRecordMoveStaysBehindTx(ctx, sourceAccess.tx, sourceAccess.actor.TenantID(), sourceAccess.projectID, before.ID)
+	if !isDeleted {
+		plan.sourceWorkItemRev, err = sourceAccess.workItemRevision(ctx, before.ID, authzsql.NotDeleted)
+		if err != nil {
+			return plan, err
+		}
+	}
+
+	staysBehind, err := loadRecordMoveStaysBehindTx(ctx, sourceAccess, action, before)
 	if err != nil {
 		return plan, err
 	}
@@ -573,10 +584,11 @@ func (s *Service) planRecordMove(ctx context.Context, sourceAccess, targetAccess
 	if err != nil {
 		return plan, err
 	}
-	plan.visibleSourceValues = visibleSourceValues
+	// File bindings are unique per (tenant_id, project_id, file_id), so no
+	// attachment file can be rebound across projects.
+	staysBehind.FileCount = countAttachmentFilesInValues(visibleSourceFields, visibleSourceValues)
 
 	if targetMissing || targetDisabled {
-		staysBehind.FileCount = countAttachmentFilesInValues(visibleSourceFields, visibleSourceValues)
 		plan.preview.StaysBehind = staysBehind
 		plan.preview.CanMove = len(plan.preview.Blockers) == 0
 		plan.preview.PreviewHash, err = computeRecordMovePreviewHash(sourceAccess, targetAccess, plan, input)
@@ -643,16 +655,13 @@ func (s *Service) planRecordMove(ctx context.Context, sourceAccess, targetAccess
 
 	droppedMemberSet := make(map[string]bool)
 	droppedOptionList := []workitemmodel.RecordMoveDroppedOption{}
-	droppedFileSet := make(map[string]bool)
 
 	mappedValues, mappedPreviews, droppedFieldIDs := planMoveFieldValues(
 		visibleSourceKind, visibleSourceFields, mappableTargetFields,
 		visibleSourceValues, fieldTargets, optionOverrides, targetActiveMembers,
 		func(opt workitemmodel.RecordMoveDroppedOption) { droppedOptionList = append(droppedOptionList, opt) },
 		func(memberID string) { droppedMemberSet[memberID] = true },
-		func(fileID string) { droppedFileSet[fileID] = true },
 	)
-	staysBehind.FileCount = len(droppedFileSet)
 	plan.preview.StaysBehind = staysBehind
 	plan.preview.MappedFields = mappedPreviews
 	plan.preview.DroppedFieldIDs = droppedFieldIDs
@@ -668,10 +677,29 @@ func (s *Service) planRecordMove(ctx context.Context, sourceAccess, targetAccess
 		}
 	}
 
-	missingFieldIDs := collectTypeChangeMissingRequiredFields(targetDef, targetKind, allTargetFields, effectiveValues)
-	plan.preview.MissingFieldIDs = missingFieldIDs
-	if len(missingFieldIDs) > 0 {
-		plan.block(moveMissingRequiredFieldsCode, "目标类型还有必填字段未填写")
+	allMissingFieldIDs := collectTypeChangeMissingRequiredFields(targetDef, targetKind, allTargetFields, effectiveValues)
+	if targetAccess.admin {
+		plan.preview.MissingFieldIDs = allMissingFieldIDs
+		if len(allMissingFieldIDs) > 0 {
+			plan.block(moveMissingRequiredFieldsCode, "目标类型还有必填字段未填写")
+		}
+	} else {
+		visibleMissing := make([]string, 0, len(allMissingFieldIDs))
+		hasHiddenMissing := false
+		for _, fieldID := range allMissingFieldIDs {
+			if readableTargetFields[fieldID] {
+				visibleMissing = append(visibleMissing, fieldID)
+			} else {
+				hasHiddenMissing = true
+			}
+		}
+		plan.preview.MissingFieldIDs = visibleMissing
+		if len(visibleMissing) > 0 {
+			plan.block(moveMissingRequiredFieldsCode, "目标类型还有必填字段未填写")
+		}
+		if hasHiddenMissing {
+			plan.blockState(false, moveMissingRequiredFieldsCode, "目标类型还有必填字段未填写")
+		}
 	}
 
 	// Carry business line only when both projects belong to the same space.
@@ -694,12 +722,14 @@ func (s *Service) planRecordMove(ctx context.Context, sourceAccess, targetAccess
 	blSelection, blErr := resolveProjectCreateBusinessLine(ctx, targetAccess.tx, targetAccess.actor.TenantID(), targetAccess.projectID,
 		targetKind.BusinessLineForm, effectiveValues, createBusinessLineChoice{lineID: carriedBusinessLineID}, false)
 	if blErr != nil {
-		if errs.HasCode(blErr, "business_line_required") || errs.HasCode(blErr, "invalid_business_line") {
-			plan.block(moveBusinessLineRequiredCode, "目标工作项类型要求指定业务线")
+		var domain *errs.Error
+		if errors.As(blErr, &domain) {
+			plan.block(moveBusinessLineRequiredCode, domain.Message)
 		} else {
 			return plan, blErr
 		}
 	}
+	plan.targetBusinessLineID = blSelection.id
 
 	assignees := make([]string, 0, len(before.AssigneeIDs))
 	for _, memberID := range before.AssigneeIDs {
@@ -753,6 +783,7 @@ func (s *Service) planRecordMove(ctx context.Context, sourceAccess, targetAccess
 	if err := targetAccess.applyRecordRoleDefaults(ctx, targetKind, roleAssignments, &probe, blSelection.routingKey, blSelection.ancestorRoutingKeys...); err != nil {
 		return plan, err
 	}
+	plan.targetRoleAssignments = probe.RoleAssignments
 	if err := validateCreateFormRoles(targetDef, targetKind, probe.RoleAssignments, probe.InactiveRoleIDs()...); err != nil {
 		var domain *errs.Error
 		if errors.As(err, &domain) {
@@ -762,7 +793,7 @@ func (s *Service) planRecordMove(ctx context.Context, sourceAccess, targetAccess
 		}
 	}
 	if !targetAccess.admin {
-		if err := targetAccess.checkProspectiveRecordAudience(ctx, probe); err != nil {
+		if err := targetAccess.checkProspectiveNewRecordAudience(ctx, probe); err != nil {
 			var domain *errs.Error
 			if errors.As(err, &domain) {
 				plan.block(moveTargetAudienceForbiddenCode, "目标项目中的新工作项对当前成员不可见")
@@ -857,7 +888,7 @@ func filterReadableSourceFieldsForMove(ctx context.Context, sourceAccess recordA
 		}
 	}
 	filteredKind := sourceKind
-	filteredKind.FieldBindings = make([]configmodel.TypeFieldBinding, 0, len(sourceKind.FieldBindings))
+	filteredKind.FieldBindings = make([]configmodel.ProjectFieldBinding, 0, len(sourceKind.FieldBindings))
 	for _, b := range sourceKind.FieldBindings {
 		if readable[b.FieldID] {
 			filteredKind.FieldBindings = append(filteredKind.FieldBindings, b)
@@ -958,7 +989,6 @@ func planMoveFieldValues(
 	targetActiveMembers map[string]bool,
 	onDroppedOption func(workitemmodel.RecordMoveDroppedOption),
 	onDroppedMember func(string),
-	onDroppedFile func(string),
 ) (map[string]json.RawMessage, []workitemmodel.RecordTypeChangeFieldMappingPreview, []string) {
 	mappedValues := make(map[string]json.RawMessage)
 	mappedPreviews := make([]workitemmodel.RecordTypeChangeFieldMappingPreview, 0, len(sourceKind.FieldBindings))
@@ -984,23 +1014,8 @@ func planMoveFieldValues(
 		raw := sourceValues[srcID]
 		hasValue := len(raw) > 0 && !recordValueCleared(raw)
 
-		// File bindings are unique per (tenant_id, project_id, file_id), so
-		// attachments cannot be rebound to a second item in another project.
 		if hasSrcField && srcField.Kind == attachmentFieldKind {
-			if hasValue {
-				if ids, err := parseAttachmentFieldIDs(raw); err == nil {
-					for _, fileID := range ids {
-						onDroppedFile(fileID)
-					}
-					if len(ids) > 0 {
-						droppedSet[srcID] = true
-					}
-				} else {
-					droppedSet[srcID] = true
-				}
-			} else {
-				droppedSet[srcID] = true
-			}
+			droppedSet[srcID] = true
 			continue
 		}
 
@@ -1030,7 +1045,6 @@ func planMoveFieldValues(
 				})
 			},
 			onDroppedMember: onDroppedMember,
-			onDroppedFile:   onDroppedFile,
 		})
 		if keep {
 			mappedValues[dstID] = converted
@@ -1201,48 +1215,90 @@ func loadTargetActiveMembersForMove(ctx context.Context, tx *sql.Tx, tenantID, t
 			collectNewFieldMembers(candidates, field, nil, raw)
 		}
 	}
-	if len(candidates) == 0 {
-		return map[string]bool{}, nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT pm.member_id FROM project_members pm
-		JOIN tenant_members m ON (m.tenant_id, m.id) = (pm.tenant_id, pm.member_id)
-		WHERE (pm.tenant_id, pm.project_id) = ($1, $2) AND pm.member_id = ANY($3::text[])
-		AND m.disabled_at IS NULL`, tenantID, targetProjectID, slices.Collect(maps.Keys(candidates)))
-	ids, err := scanRows(rows, err, func(row scanner) (string, error) {
-		var id string
-		return id, row.Scan(&id)
-	})
-	if err != nil {
-		return nil, err
-	}
-	active := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		active[id] = true
-	}
-	return active, nil
+	return loadActiveProjectMemberSet(ctx, tx, tenantID, targetProjectID, candidates)
 }
 
-func loadRecordMoveStaysBehindTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitemmodel.RecordMoveStaysBehind, error) {
+// loadRecordMoveStaysBehindTx counts only links and work-time entries that the
+// caller is authorized to read so hidden peers or team time never leak.
+func loadRecordMoveStaysBehindTx(ctx context.Context, access recordAccess, action recordActionAccess, before workitembiz.Record) (workitemmodel.RecordMoveStaysBehind, error) {
 	var out workitemmodel.RecordMoveStaysBehind
+	tx, tenantID, projectID, recordID := access.tx, access.actor.TenantID(), access.projectID, before.ID
+	memberID := access.memberID()
+
 	var localLinks, crossLinks int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM record_links
-		WHERE (tenant_id, project_id) = ($1, $2) AND (source_id = $3::uuid OR target_id = $3::uuid)`,
-		tenantID, projectID, recordID).Scan(&localLinks); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM record_links l
+		JOIN records peer ON (peer.tenant_id, peer.project_id, peer.id) =
+			(l.tenant_id, l.project_id, CASE WHEN l.source_id = $3::uuid THEN l.target_id ELSE l.source_id END)
+		WHERE (l.tenant_id, l.project_id) = ($1, $2)
+		  AND (l.source_id = $3::uuid OR l.target_id = $3::uuid)
+		  AND `+authzsql.RowVisible(authzsql.Table("peer"), authzsql.Param(4), authzsql.Param(5), authzsql.NotDeleted)+`
+		  AND ($5::boolean OR NOT EXISTS (
+			SELECT 1 FROM relation_defs rd
+			WHERE (rd.tenant_id, rd.project_id, rd.id) = (l.tenant_id, l.project_id, l.relation_id)
+			  AND rd.target_field_id IS NOT NULL
+			  AND NOT EXISTS (
+				SELECT 1 FROM field_defs sel
+				JOIN records tgt ON (tgt.tenant_id, tgt.project_id, tgt.id) = (l.tenant_id, l.project_id, l.target_id)
+				WHERE (sel.tenant_id, sel.project_id, sel.type_id, sel.id) =
+					(tgt.tenant_id, tgt.project_id, tgt.type_id, rd.target_field_id)
+				  AND `+authzsql.FieldReadable(authzsql.Table("tgt"), authzsql.Table("sel"), authzsql.Param(4), authzsql.Param(5))+`
+			  )
+		  ))`,
+		tenantID, projectID, recordID, memberID, access.admin).Scan(&localLinks); err != nil {
 		return out, err
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM cross_space_record_links
-		WHERE tenant_id = $1 AND (
-			(source_project_id = $2 AND source_record_id = $3::uuid) OR
-			(target_project_id = $2 AND target_record_id = $3::uuid)
-		)`, tenantID, projectID, recordID).Scan(&crossLinks); err != nil {
+	if err := tx.QueryRowContext(ctx, `WITH `+authzsql.AccessibleProjectsMemberCTE+`
+		SELECT count(*) FROM cross_space_record_links l
+		JOIN cross_space_relations def ON (def.tenant_id, def.id) = (l.tenant_id, l.relation_id)
+		CROSS JOIN LATERAL (SELECT l.source_project_id = $3 AND l.source_record_id = $4::uuid AS outbound) dir
+		JOIN accessible_projects peer_project ON peer_project.id = CASE WHEN dir.outbound THEN l.target_project_id ELSE l.source_project_id END
+		JOIN records peer ON (peer.tenant_id, peer.project_id, peer.id) =
+			(l.tenant_id, peer_project.id, CASE WHEN dir.outbound THEN l.target_record_id ELSE l.source_record_id END)
+		WHERE l.tenant_id = $1 AND def.state = 'active'
+		  AND ((l.source_project_id, l.source_record_id) = ($3, $4::uuid) OR (l.target_project_id, l.target_record_id) = ($3, $4::uuid))
+		  AND `+authzsql.RowVisible(authzsql.Table("peer"), authzsql.Param(2), authzsql.Ref("peer_project.admin"), authzsql.Active),
+		tenantID, memberID, projectID, recordID).Scan(&crossLinks); err != nil {
 		return out, err
 	}
 	out.RelationCount = localLinks + crossLinks
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM work_time_entries
-		WHERE (tenant_id, project_id, record_id) = ($1, $2, $3::uuid) AND voided_at IS NULL`,
-		tenantID, projectID, recordID).Scan(&out.WorkTimeEntryCount); err != nil {
-		return out, err
+
+	canReadTeamWorkTime := false
+	if action.policy.TeamWorkTime != nil {
+		var err error
+		canReadTeamWorkTime, err = action.allowsAction(ctx, access, before, action.policy.TeamWorkTime, access.writing, true)
+		if err != nil {
+			return out, err
+		}
 	}
+	switch {
+	case canReadTeamWorkTime && access.admin:
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM work_time_entries
+			WHERE (tenant_id, project_id, record_id) = ($1, $2, $3::uuid) AND voided_at IS NULL`,
+			tenantID, projectID, recordID).Scan(&out.WorkTimeEntryCount); err != nil {
+			return out, err
+		}
+	case canReadTeamWorkTime:
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM work_time_entries e
+			WHERE (e.tenant_id, e.project_id, e.record_id) = ($1, $2, $3::uuid) AND e.voided_at IS NULL
+			  AND (e.member_id = $4 OR e.node_id = '' OR COALESCE((
+				SELECT NOT COALESCE((node.def->>'restricted')::boolean, false)
+				FROM project_record_flows f
+				CROSS JOIN LATERAL jsonb_array_elements(f.snapshot #> '{nodeFlow,nodes}') node(def)
+				WHERE (f.tenant_id, f.project_id, f.config_revision, f.type_id, f.flow_key) =
+					(e.tenant_id, e.project_id, e.workflow_config_revision, e.workflow_type_id, e.workflow_id)
+				  AND node.def->>'id' = e.node_id LIMIT 1
+			  ), false))`,
+			tenantID, projectID, recordID, memberID).Scan(&out.WorkTimeEntryCount); err != nil {
+			return out, err
+		}
+	default:
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM work_time_entries
+			WHERE (tenant_id, project_id, record_id, member_id) = ($1, $2, $3::uuid, $4) AND voided_at IS NULL`,
+			tenantID, projectID, recordID, memberID).Scan(&out.WorkTimeEntryCount); err != nil {
+			return out, err
+		}
+	}
+
 	if err := tx.QueryRowContext(ctx, `SELECT
 		EXISTS (SELECT 1 FROM record_plan_revisions WHERE (tenant_id, project_id, record_id) = ($1, $2, $3::uuid))
 		OR EXISTS (SELECT 1 FROM record_plan_drafts WHERE (tenant_id, project_id, record_id) = ($1, $2, $3::uuid))`,
@@ -1325,9 +1381,18 @@ func (s *Service) copyRecordCommentsForMoveTx(ctx context.Context, tx *sql.Tx, t
 			return err
 		}
 		if len(item.MentionMemberIDs) > 0 {
+			// Retain only mentions of active target members who can read the new item.
 			if _, err := tx.ExecContext(ctx, `INSERT INTO record_comment_mentions
 				(tenant_id, project_id, record_id, comment_id, member_id, first_mentioned_at, first_mentioned_revision)
-				SELECT $1, $2, $3::uuid, $4::uuid, member_id, $6, 1 FROM unnest($5::text[]) AS input(member_id)
+				SELECT $1, $2, $3::uuid, $4::uuid, member.id, $6, 1
+				FROM records item
+				JOIN project_members membership ON (membership.tenant_id, membership.project_id) = (item.tenant_id, item.project_id)
+				JOIN tenant_members member ON (member.tenant_id, member.id) = (membership.tenant_id, membership.member_id)
+				LEFT JOIN users account ON account.id = member.user_id
+				WHERE (item.tenant_id, item.project_id, item.id) = ($1, $2, $3::uuid)
+				  AND membership.member_id = ANY($5::text[])
+				  AND member.status = 'active' AND (member.user_id IS NULL OR account.status = 'active')
+				  AND `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("member.id"), authzsql.Ref("membership.role='admin'"), authzsql.NotDeleted)+`
 				ON CONFLICT (tenant_id, project_id, record_id, comment_id, member_id) DO NOTHING`,
 				tenantID, targetProjectID, targetRecordID, newID, item.MentionMemberIDs, item.CreatedAt); err != nil {
 				return err
@@ -1353,6 +1418,7 @@ func (s *Service) copyRecordCommentsForMoveTx(ctx context.Context, tx *sql.Tx, t
 func computeRecordMovePreviewHash(sourceAccess, targetAccess recordAccess, plan recordMovePlan, input workitembiz.RecordMoveInput) (string, error) {
 	type commentDigestItem struct {
 		ID               string   `json:"id"`
+		AuthorMemberID   string   `json:"authorMemberId,omitempty"`
 		Revision         int64    `json:"revision"`
 		MentionMemberIDs []string `json:"mentionMemberIds,omitempty"`
 	}
@@ -1360,80 +1426,79 @@ func computeRecordMovePreviewHash(sourceAccess, targetAccess recordAccess, plan 
 	for _, c := range plan.comments {
 		commentDigest = append(commentDigest, commentDigestItem{
 			ID:               c.ID,
+			AuthorMemberID:   c.AuthorMemberID,
 			Revision:         c.Revision,
 			MentionMemberIDs: c.MentionMemberIDs,
 		})
 	}
 	payload := struct {
-		Version          string                                              `json:"version"`
-		TenantID         string                                              `json:"tenantId"`
-		MemberID         string                                              `json:"memberId"`
-		SourceAdmin      bool                                                `json:"sourceAdmin"`
-		TargetAdmin      bool                                                `json:"targetAdmin"`
-		SourceProjectID  string                                              `json:"sourceProjectId"`
-		SourceConfigRev  int64                                               `json:"sourceConfigRev"`
-		SourceSpaceID    string                                              `json:"sourceSpaceId"`
-		SourceRecordID   string                                              `json:"sourceRecordId"`
-		SourceRevision   int64                                               `json:"sourceRevision"`
-		SourceTypeID     string                                              `json:"sourceTypeId"`
-		SourceStatus     string                                              `json:"sourceStatus"`
-		SourceTitle      string                                              `json:"sourceTitle"`
-		SourceSchedule   *workitemmodel.Schedule                             `json:"sourceSchedule,omitempty"`
-		SourceValues     map[string]json.RawMessage                          `json:"sourceValues,omitempty"`
-		TargetProjectID  string                                              `json:"targetProjectId"`
-		TargetConfigRev  int64                                               `json:"targetConfigRev"`
-		TargetSpaceID    string                                              `json:"targetSpaceId"`
-		TargetType       *workitemmodel.RecordMoveTargetType                 `json:"targetType,omitempty"`
-		TargetWorkflowID string                                              `json:"targetWorkflowId,omitempty"`
-		TargetStatusID   string                                              `json:"targetStatusId,omitempty"`
-		FieldMapping     []workitemmodel.RecordTypeChangeFieldMapping        `json:"fieldMapping,omitempty"`
-		OptionMapping    []workitemmodel.RecordMoveOptionMapping             `json:"optionMapping,omitempty"`
-		IncludeComments  bool                                                `json:"includeComments"`
-		CreateInput      workitembiz.CreateWorkItemInput                     `json:"createInput"`
-		Followers        []string                                            `json:"followers,omitempty"`
-		Comments         []commentDigestItem                                 `json:"comments,omitempty"`
-		MappedFields     []workitemmodel.RecordTypeChangeFieldMappingPreview `json:"mappedFields"`
-		DroppedFieldIDs  []string                                            `json:"droppedFieldIds"`
-		DroppedOptions   []workitemmodel.RecordMoveDroppedOption             `json:"droppedOptions"`
-		MissingFieldIDs  []string                                            `json:"missingFieldIds"`
-		DroppedMemberIDs []string                                            `json:"droppedMemberIds"`
-		StaysBehind      workitemmodel.RecordMoveStaysBehind                 `json:"staysBehind"`
-		Blockers         []configmodel.ConfigurationIssue                    `json:"blockers"`
+		Version                string                                              `json:"version"`
+		TenantID               string                                              `json:"tenantId"`
+		MemberID               string                                              `json:"memberId"`
+		SourceAdmin            bool                                                `json:"sourceAdmin"`
+		TargetAdmin            bool                                                `json:"targetAdmin"`
+		SourceProjectID        string                                              `json:"sourceProjectId"`
+		SourceConfigRev        int64                                               `json:"sourceConfigRev"`
+		SourceSpaceID          string                                              `json:"sourceSpaceId"`
+		SourceRecordID         string                                              `json:"sourceRecordId"`
+		SourceWorkItemRevision workitembiz.WorkItemRevision                        `json:"sourceWorkItemRevision,omitempty"`
+		SourceTypeID           string                                              `json:"sourceTypeId"`
+		SourceStatus           string                                              `json:"sourceStatus"`
+		TargetProjectID        string                                              `json:"targetProjectId"`
+		TargetConfigRev        int64                                               `json:"targetConfigRev"`
+		TargetSpaceID          string                                              `json:"targetSpaceId"`
+		TargetType             *workitemmodel.RecordMoveTargetType                 `json:"targetType,omitempty"`
+		TargetWorkflowID       string                                              `json:"targetWorkflowId,omitempty"`
+		TargetStatusID         string                                              `json:"targetStatusId,omitempty"`
+		TargetBusinessLineID   string                                              `json:"targetBusinessLineId,omitempty"`
+		TargetRoleAssignments  map[string][]string                                 `json:"targetRoleAssignments,omitempty"`
+		FieldMapping           []workitemmodel.RecordTypeChangeFieldMapping        `json:"fieldMapping,omitempty"`
+		OptionMapping          []workitemmodel.RecordMoveOptionMapping             `json:"optionMapping,omitempty"`
+		IncludeComments        bool                                                `json:"includeComments"`
+		CreateInput            workitembiz.CreateWorkItemInput                     `json:"createInput"`
+		Followers              []string                                            `json:"followers,omitempty"`
+		Comments               []commentDigestItem                                 `json:"comments,omitempty"`
+		MappedFields           []workitemmodel.RecordTypeChangeFieldMappingPreview `json:"mappedFields"`
+		DroppedFieldIDs        []string                                            `json:"droppedFieldIds"`
+		DroppedOptions         []workitemmodel.RecordMoveDroppedOption             `json:"droppedOptions"`
+		MissingFieldIDs        []string                                            `json:"missingFieldIds"`
+		DroppedMemberIDs       []string                                            `json:"droppedMemberIds"`
+		StaysBehind            workitemmodel.RecordMoveStaysBehind                 `json:"staysBehind"`
+		Blockers               []configmodel.ConfigurationIssue                    `json:"blockers"`
 	}{
-		Version:          "record-move-v1",
-		TenantID:         sourceAccess.actor.TenantID(),
-		MemberID:         sourceAccess.memberID(),
-		SourceAdmin:      sourceAccess.admin,
-		TargetAdmin:      targetAccess.admin,
-		SourceProjectID:  sourceAccess.projectID,
-		SourceConfigRev:  plan.sourceConfigRev,
-		SourceSpaceID:    plan.sourceSpaceID,
-		SourceRecordID:   plan.before.ID,
-		SourceRevision:   plan.before.Revision,
-		SourceTypeID:     plan.before.TypeID,
-		SourceStatus:     plan.before.Status,
-		SourceTitle:      plan.before.Title,
-		SourceSchedule:   plan.before.Schedule,
-		SourceValues:     plan.visibleSourceValues,
-		TargetProjectID:  targetAccess.projectID,
-		TargetConfigRev:  plan.targetConfigRev,
-		TargetSpaceID:    plan.targetSpaceID,
-		TargetType:       plan.preview.TargetType,
-		TargetWorkflowID: plan.targetWorkflowID,
-		TargetStatusID:   plan.targetStatusID,
-		FieldMapping:     input.FieldMapping,
-		OptionMapping:    input.OptionMapping,
-		IncludeComments:  plan.includeComments,
-		CreateInput:      plan.createInput,
-		Followers:        plan.followers,
-		Comments:         commentDigest,
-		MappedFields:     plan.preview.MappedFields,
-		DroppedFieldIDs:  plan.preview.DroppedFieldIDs,
-		DroppedOptions:   plan.preview.DroppedOptions,
-		MissingFieldIDs:  plan.preview.MissingFieldIDs,
-		DroppedMemberIDs: plan.preview.DroppedMemberIDs,
-		StaysBehind:      plan.preview.StaysBehind,
-		Blockers:         plan.preview.Blockers,
+		Version:                "record-move-v1",
+		TenantID:               sourceAccess.actor.TenantID(),
+		MemberID:               sourceAccess.memberID(),
+		SourceAdmin:            sourceAccess.admin,
+		TargetAdmin:            targetAccess.admin,
+		SourceProjectID:        sourceAccess.projectID,
+		SourceConfigRev:        plan.sourceConfigRev,
+		SourceSpaceID:          plan.sourceSpaceID,
+		SourceRecordID:         plan.before.ID,
+		SourceWorkItemRevision: plan.sourceWorkItemRev,
+		SourceTypeID:           plan.before.TypeID,
+		SourceStatus:           plan.before.Status,
+		TargetProjectID:        targetAccess.projectID,
+		TargetConfigRev:        plan.targetConfigRev,
+		TargetSpaceID:          plan.targetSpaceID,
+		TargetType:             plan.preview.TargetType,
+		TargetWorkflowID:       plan.targetWorkflowID,
+		TargetStatusID:         plan.targetStatusID,
+		TargetBusinessLineID:   plan.targetBusinessLineID,
+		TargetRoleAssignments:  plan.targetRoleAssignments,
+		FieldMapping:           input.FieldMapping,
+		OptionMapping:          input.OptionMapping,
+		IncludeComments:        plan.includeComments,
+		CreateInput:            plan.createInput,
+		Followers:              plan.followers,
+		Comments:               commentDigest,
+		MappedFields:           plan.preview.MappedFields,
+		DroppedFieldIDs:        plan.preview.DroppedFieldIDs,
+		DroppedOptions:         plan.preview.DroppedOptions,
+		MissingFieldIDs:        plan.preview.MissingFieldIDs,
+		DroppedMemberIDs:       plan.preview.DroppedMemberIDs,
+		StaysBehind:            plan.preview.StaysBehind,
+		Blockers:               plan.preview.Blockers,
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -1453,13 +1518,13 @@ func isRecordMovedSourceTx(ctx context.Context, tx *sql.Tx, tenantID, projectID,
 
 func loadRecordMoveReferencesTx(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, recordID string) (movedFrom, movedTo *workitemmodel.RecordMoveReference, err error) {
 	var targetProjectID, targetRecordID string
-	err = tx.QueryRowContext(ctx, `SELECT target_project_id, target_record_id::text
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(target_project_id, ''), COALESCE(target_record_id::text, '')
 		FROM record_moves WHERE (tenant_id, source_project_id, source_record_id) = ($1, $2, $3::uuid)`,
 		actor.TenantID(), projectID, recordID).Scan(&targetProjectID, &targetRecordID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, err
 	}
-	if err == nil {
+	if err == nil && targetProjectID != "" && targetRecordID != "" {
 		movedTo, err = loadReadableMoveCounterpartTx(ctx, tx, actor, targetProjectID, targetRecordID)
 		if err != nil {
 			return nil, nil, err
@@ -1491,7 +1556,7 @@ func loadReadableMoveCounterpartTx(ctx context.Context, tx *sql.Tx, actor workit
 		}
 		return nil, err
 	}
-	if err := peerAccess.requireVisible(ctx, peerRecordID); err != nil {
+	if err := peerAccess.requireRecordVisibility(ctx, peerRecordID, actor.IsApplication()); err != nil {
 		var domain *errs.Error
 		if errors.As(err, &domain) {
 			return nil, nil
@@ -1502,8 +1567,9 @@ func loadReadableMoveCounterpartTx(ctx context.Context, tx *sql.Tx, actor workit
 	ref.ProjectID = peerProjectID
 	ref.RecordID = peerRecordID
 	err = tx.QueryRowContext(ctx, `SELECT r.title, `+recordDisplayCodeSQL+`
-		FROM records r WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3::uuid)`,
-		actor.TenantID(), peerProjectID, peerRecordID).Scan(&ref.Title, &ref.DisplayCode)
+		FROM records r WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3::uuid)
+		AND r.deleted_at IS NULL AND (NOT $4::boolean OR r.archived_at IS NULL)`,
+		actor.TenantID(), peerProjectID, peerRecordID, actor.IsApplication()).Scan(&ref.Title, &ref.DisplayCode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

@@ -127,6 +127,7 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		},
 	}
 
+	one := 1
 	sourceDef := configmodel.ProjectDefinition{
 		Fields: []configmodel.ProjectField{
 			{ID: "src_summary", Key: "summary", Name: "摘要", Kind: "text"},
@@ -187,7 +188,7 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 			},
 		},
 		Relations: []configmodel.Relation{
-			{ID: "sprint_story", Name: "包含需求", ReverseName: "所属迭代", SourceTypeID: "src_sprint", TargetTypeID: "src_story"},
+			{ID: "sprint_story", Name: "包含需求", ReverseName: "所属迭代", SourceTypeID: "src_sprint", TargetTypeID: "src_story", TargetMax: &one},
 			{ID: "story_link", Name: "关联", ReverseName: "被关联", SourceTypeID: "src_story", TargetTypeID: "src_story"},
 		},
 		Workflows: []configmodel.ProjectWorkflow{sourceFlow},
@@ -254,6 +255,15 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 				DefaultWorkflowID: "dst-flow",
 				FieldBindings:     []configmodel.ProjectFieldBinding{{FieldID: "dst_summary"}},
 			},
+			{
+				ID: "dst_hidden_req", Key: "hidden_req", Name: "含隐藏必填字段",
+				WorkflowIDs:       []string{"dst-flow"},
+				DefaultWorkflowID: "dst-flow",
+				FieldBindings: []configmodel.ProjectFieldBinding{
+					{FieldID: "dst_summary"},
+					{FieldID: "dst_secret", Required: true, ReadGroupIDs: []string{adminGroup.ID}, WriteGroupIDs: []string{adminGroup.ID}},
+				},
+			},
 		},
 		Workflows: []configmodel.ProjectWorkflow{targetFlow},
 	}
@@ -262,7 +272,7 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		{ID: "src-seq", Prefix: "SRC", TypeIDs: []string{"src_story", "src_task", "src_sprint"}},
 	})
 	targetProject := createMoveProject(t, world, owner, space.ID, "目标项目", targetDef, []configmodel.RecordNumberSeries{
-		{ID: "dst-seq", Prefix: "DST", TypeIDs: []string{"dst_story", "dst_strict", "dst_admin_only"}},
+		{ID: "dst-seq", Prefix: "DST", TypeIDs: []string{"dst_story", "dst_strict", "dst_admin_only", "dst_hidden_req"}},
 	})
 
 	// Membership setup:
@@ -339,7 +349,7 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	personalMust(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO work_time_entries (tenant_id, project_id, record_id, id, member_id, work_date, minutes)
 		VALUES ($1, $2, $3::uuid, $4::uuid, $5, '2026-04-02', 90)`,
-		owner.TenantID(), sourceProject.ID, orig.ID, uuid.NewString(), owner.MemberID())
+		owner.TenantID(), sourceProject.ID, orig.ID, uuid.Must(uuid.NewV7()).String(), owner.MemberID())
 	personalMust(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO record_plan_drafts (tenant_id, project_id, record_id, revision)
 		VALUES ($1, $2, $3::uuid, 1)`, owner.TenantID(), sourceProject.ID, orig.ID)
@@ -566,6 +576,26 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		slices.ContainsFunc(zhouPreview.MappedFields, func(m workitemmodel.RecordTypeChangeFieldMappingPreview) bool { return m.SourceFieldID == "src_secret" }) {
 		t.Fatalf("hidden field leaked in preview for restricted member: %+v", zhouPreview)
 	}
+	// Editing a hidden field must not alter a restricted member's preview proof.
+	_, err = world.WorkItems.UpdateWorkItem(ctx, moveWIActor(owner), sourceProject.ID, secretItem.ID, workitembiz.UpdateWorkItemInput{
+		Revision: secretItem.WorkItemRevision,
+		Values:   map[string]json.RawMessage{"src_secret": json.RawMessage(`"更新后的机密"`)},
+	})
+	personalMust(t, err)
+	zhouPreviewAfterHiddenEdit, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(zhou), sourceProject.ID, secretItem.ID, moveInput)
+	personalMust(t, err)
+	if zhouPreviewAfterHiddenEdit.PreviewHash != zhouPreview.PreviewHash {
+		t.Fatalf("hidden field edit altered restricted previewHash: %q vs %q", zhouPreviewAfterHiddenEdit.PreviewHash, zhouPreview.PreviewHash)
+	}
+	// Target hidden required field must not disclose its ID to a non-admin caller.
+	hiddenReqPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(zhou), sourceProject.ID, secretItem.ID, workitembiz.RecordMoveInput{
+		TargetProjectID: targetProject.ID, TypeID: "dst_hidden_req",
+	})
+	personalMust(t, err)
+	if hiddenReqPreview.CanMove || len(hiddenReqPreview.MissingFieldIDs) != 0 ||
+		!slices.Contains(moveBlockerCodes(hiddenReqPreview.Blockers), "record_move_blocked") {
+		t.Fatalf("hidden required target field leaked to non-admin: %+v", hiddenReqPreview)
+	}
 	zhouLoaded, err := world.WorkItems.Record(ctx, moveWIActor(zhou), sourceProject.ID, secretItem.ID)
 	personalMust(t, err)
 	zhouMoved, err := world.WorkItems.MoveRecord(ctx, moveWIActor(zhou), sourceProject.ID, secretItem.ID, moveInput, zhouLoaded.WorkItemRevision, zhouPreview.PreviewHash, "")
@@ -762,5 +792,70 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		owner.TenantID(), sourceProject.ID, raceItem.ID).Scan(&moveRowCount))
 	if moveRowCount != 1 {
 		t.Fatalf("expected 1 record_moves row after concurrent moves, got %d", moveRowCount)
+	}
+
+	// 12. Chain move (src -> dst -> src), target purge tombstoning, and opposite-direction concurrency.
+	backInput := workitembiz.RecordMoveInput{TargetProjectID: sourceProject.ID}
+	chainPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), targetProject.ID, moved.ID, backInput)
+	personalMust(t, err)
+	if !chainPreview.CanMove {
+		t.Fatalf("expected chain move viable, got %+v", chainPreview)
+	}
+	movedAgain, err := world.WorkItems.MoveRecord(ctx, moveWIActor(owner), targetProject.ID, moved.ID, backInput, movedAfterOwner.WorkItemRevision, chainPreview.PreviewHash, "")
+	personalMust(t, err)
+	midItem, err := world.WorkItems.Record(ctx, moveWIActor(owner), targetProject.ID, moved.ID)
+	personalMust(t, err)
+	if midItem.MovedFrom == nil || midItem.MovedFrom.RecordID != orig.ID ||
+		midItem.MovedTo == nil || midItem.MovedTo.RecordID != movedAgain.ID {
+		t.Fatalf("expected middle item to carry both movedFrom and movedTo, got from=%+v to=%+v", midItem.MovedFrom, midItem.MovedTo)
+	}
+	// Permanently deleting the target leaves the move tombstone so resume stays refused.
+	_, err = db.ExecContext(ctx, `DELETE FROM records WHERE (tenant_id, project_id, id) = ($1, $2, $3::uuid)`,
+		owner.TenantID(), sourceProject.ID, movedAgain.ID)
+	personalMust(t, err)
+	midAfterPurge, err := world.WorkItems.Record(ctx, moveWIActor(owner), targetProject.ID, moved.ID)
+	personalMust(t, err)
+	if midAfterPurge.MovedTo != nil {
+		t.Fatalf("expected movedTo absent after target purge, got %+v", midAfterPurge.MovedTo)
+	}
+	_, err = world.WorkItems.ResumeRecord(ctx, moveWIActor(owner), targetProject.ID, moved.ID, workitembiz.ResumeRecordInput{
+		Revision: midAfterPurge.WorkItemRevision,
+	})
+	requireMoveDomainErr(t, err, http.StatusConflict, "record_was_moved")
+
+	// Opposite-direction concurrent moves (A->B while B->A) must both succeed without deadlock.
+	oppA, err := world.WorkItems.CreateWorkItem(ctx, moveWIActor(owner), sourceProject.ID, workitembiz.CreateWorkItemInput{
+		TypeID: "src_story", Title: "双向并发 A",
+	}, "")
+	personalMust(t, err)
+	oppB, err := world.WorkItems.CreateWorkItem(ctx, moveWIActor(owner), targetProject.ID, workitembiz.CreateWorkItemInput{
+		TypeID: "dst_story", Title: "双向并发 B",
+	}, "")
+	personalMust(t, err)
+	prevAB, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), sourceProject.ID, oppA.ID, moveInput)
+	personalMust(t, err)
+	prevBA, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), targetProject.ID, oppB.ID, backInput)
+	personalMust(t, err)
+	var oppWG sync.WaitGroup
+	oppErrs := make(chan error, 2)
+	oppStart := make(chan struct{})
+	oppWG.Add(2)
+	go func() {
+		defer oppWG.Done()
+		<-oppStart
+		_, e := world.WorkItems.MoveRecord(ctx, moveWIActor(owner), sourceProject.ID, oppA.ID, moveInput, oppA.WorkItemRevision, prevAB.PreviewHash, "")
+		oppErrs <- e
+	}()
+	go func() {
+		defer oppWG.Done()
+		<-oppStart
+		_, e := world.WorkItems.MoveRecord(ctx, moveWIActor(owner), targetProject.ID, oppB.ID, backInput, oppB.WorkItemRevision, prevBA.PreviewHash, "")
+		oppErrs <- e
+	}()
+	close(oppStart)
+	oppWG.Wait()
+	close(oppErrs)
+	for e := range oppErrs {
+		personalMust(t, e)
 	}
 }

@@ -899,7 +899,6 @@ type fieldValueConversionOptions struct {
 	dropAttachments bool
 	onDroppedOption func(sourceOptionID, label string)
 	onDroppedMember func(memberID string)
-	onDroppedFile   func(fileID string)
 }
 
 func optionLabelByID(options []configmodel.Option, id string) string {
@@ -1018,11 +1017,6 @@ func convertFieldValueWithOptions(srcField, dstField configmodel.Field, raw json
 			return nil, false, err != nil
 		}
 		if opts.dropAttachments {
-			if opts.onDroppedFile != nil {
-				for _, fileID := range ids {
-					opts.onDroppedFile(fileID)
-				}
-			}
 			return nil, false, true
 		}
 		return raw, true, false
@@ -1048,7 +1042,6 @@ func convertFieldValueWithOptions(srcField, dstField configmodel.Field, raw json
 		childOpts := fieldValueConversionOptions{
 			dropAttachments: opts.dropAttachments,
 			onDroppedMember: opts.onDroppedMember,
-			onDroppedFile:   opts.onDroppedFile,
 		}
 		dropped := false
 		out := make([]map[string]json.RawMessage, 0, len(rows))
