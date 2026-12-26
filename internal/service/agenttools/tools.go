@@ -247,7 +247,7 @@ func (h *Handler) myWork(ctx context.Context, actor workitembiz.Actor, in pageIn
 	if err != nil {
 		return searchOutput{}, err
 	}
-	page, err := h.items.MyWork(ctx, actor, workitembiz.MyWorkQuery{Limit: limit, Cursor: in.Cursor, ByDueDate: true})
+	page, err := h.projects.MyWork(ctx, actor, workitembiz.MyWorkQuery{Limit: limit, Cursor: in.Cursor, ByDueDate: true})
 	if err != nil {
 		return searchOutput{}, err
 	}

@@ -38,7 +38,6 @@ type stubService struct {
 	createOptions     workitembiz.RecordLinkViewCreateOptions
 	attachPreview     workitembiz.RelatedViewAttachPreview
 	relatedPage       workitembiz.RecordRelatedViewPage
-	myWorkPage        workitembiz.MyWorkPage
 	workspace         workitembiz.Workspace
 	record            workitembiz.Record
 	copyResult        workitembiz.CopyWorkItemResult
@@ -60,7 +59,6 @@ type stubService struct {
 	lastMoveSprintInput   workitembiz.MoveSprintItemsInput
 	lastCreatePresetInput workitembiz.CreateRecordPresetInput
 	lastUpdatePresetInput workitembiz.UpdateRecordPresetInput
-	lastMyWorkQuery       workitembiz.MyWorkQuery
 	lastPageQuery         workitembiz.RecordPageQuery
 	lastCommentID         string
 	lastReactionKey       string
@@ -233,11 +231,6 @@ func (s *stubService) QueryRecordRelatedView(_ context.Context, _ workitembiz.Ac
 	return s.relatedPage, s.err
 }
 
-func (s *stubService) MyWork(_ context.Context, _ workitembiz.Actor, input workitembiz.MyWorkQuery) (workitembiz.MyWorkPage, error) {
-	s.lastMyWorkQuery = input
-	return s.myWorkPage, s.err
-}
-
 func (s *stubService) Workspace(_ context.Context, _ workitembiz.Actor, projectID string) (workitembiz.Workspace, error) {
 	s.lastProjectID = projectID
 	return s.workspace, s.err
@@ -279,6 +272,8 @@ func (s *stubService) RecordHistory(_ context.Context, _ workitembiz.Actor, proj
 }
 
 type stubProjectReader struct {
+	myWorkPage            workitembiz.MyWorkPage
+	lastMyWorkQuery       workitembiz.MyWorkQuery
 	presetPage            workitemquery.RecordPresetPage
 	preset                workitembiz.RecordPreset
 	lastPresetID          string
@@ -291,6 +286,11 @@ type stubProjectReader struct {
 	lastSprintQuery       workitemquery.ProjectSprintQuery
 	lastHistoryQueryInput workitemquery.RecordHistoryQueryInput
 	err                   error
+}
+
+func (s *stubProjectReader) MyWork(_ context.Context, _ workitembiz.Actor, input workitembiz.MyWorkQuery) (workitembiz.MyWorkPage, error) {
+	s.lastMyWorkQuery = input
+	return s.myWorkPage, s.err
 }
 
 func (s *stubProjectReader) ListProjectSprints(_ context.Context, _ workitembiz.Actor, projectID string, input workitemquery.ProjectSprintQuery) (workitemquery.ProjectSprintPage, error) {
@@ -629,6 +629,7 @@ func newTestServer(t *testing.T, svc workitembiz.Repo, projects workitemquery.Pr
 			return fn(ctx, actor)
 		})
 	}
+	bind(http.MethodGet, "/open/v1/my-work", h.MyWork)
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/comments", h.RecordComments)
 	bind(http.MethodPost, "/api/v1/projects/{projectId}/records/{recordId}/comments", h.CreateRecordComment)
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", h.RecordComment)
@@ -867,7 +868,6 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		readSrv := kratoshttp.NewServer()
 		h := NewHandler(readStub, nil, nil, nil, nil, testHooks())
 		r := readSrv.Route("/")
-		r.Handle(http.MethodGet, "/open/v1/my-work", func(ctx kratoshttp.Context) error { return h.MyWork(ctx, actor) })
 		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/workspace", func(ctx kratoshttp.Context) error { return h.Workspace(ctx, actor) })
 		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/records/archived", func(ctx kratoshttp.Context) error { return h.ArchivedRecords(ctx, actor) })
 		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}", func(ctx kratoshttp.Context) error { return h.Record(ctx, actor) })
@@ -878,16 +878,6 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/records/{recordId}/history", func(ctx kratoshttp.Context) error { return h.RecordHistory(ctx, actor) })
 
 		rec := httptest.NewRecorder()
-		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/my-work?limit=15&cursor=c1", nil))
-		if rec.Code != http.StatusOK || readStub.lastMyWorkQuery.Limit != 15 || readStub.lastMyWorkQuery.Cursor != "c1" || !strings.Contains(rec.Body.String(), `"items":[]`) {
-			t.Fatalf("my-work got %d %s", rec.Code, rec.Body.String())
-		}
-		rec = httptest.NewRecorder()
-		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/my-work?limit=0", nil))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("my-work bad limit got %d", rec.Code)
-		}
-		rec = httptest.NewRecorder()
 		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/projects/p1/workspace", nil))
 		if rec.Code != http.StatusOK || readStub.lastProjectID != "p1" || !strings.Contains(rec.Body.String(), `"role":"editor"`) {
 			t.Fatalf("workspace got %d %s", rec.Code, rec.Body.String())

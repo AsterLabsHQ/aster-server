@@ -18200,8 +18200,11 @@ paths:
     get:
       operationId: listMyWork
       summary: List work items assigned to the caller across accessible projects
-      description: Includes ordinary work item assignments and records where the caller owns an active node in the current
-        pinned workflow. Work item visibility still applies and each work item appears once.
+      description: Includes ordinary assignments and active nodes the caller handles in the pinned workflow. Each visible
+        work item appears once with its matching reasons. State and date filters apply to the same reason. The earliest
+        matching due date determines the item's date, its position in due date order and its bucket in dueDates. The
+        first page includes summary counts for all states before applying handlingStates. Repeat a list parameter for
+        each value. Use a cursor only for the same member, tenant, filters and sort order.
       parameters:
       - name: limit
         in: query
@@ -18231,6 +18234,60 @@ paths:
           type: boolean
           default: false
         description: Include work items whose status has the category done.
+      - name: handlingStates
+        in: query
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - waiting_for_me
+            - waiting_for_others
+            - pending_execution
+            - frozen
+            - in_progress
+          minItems: 1
+          maxItems: 5
+          uniqueItems: true
+        explode: true
+        description: Keep reasons in any of these states.
+        style: form
+      - name: projectIds
+        in: query
+        schema:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+        explode: true
+        description: Only work items in these accessible projects.
+        style: form
+      - name: dueDateFrom
+        in: query
+        schema:
+          type: string
+          format: date
+        description: Keep reasons due on or after this date. Excludes undated reasons.
+      - name: dueDateTo
+        in: query
+        schema:
+          type: string
+          format: date
+        description: Keep reasons due on or before this date. Excludes undated reasons.
+      - name: typeIds
+        in: query
+        schema:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+        explode: true
+        description: Only work items of these types in each project.
+        style: form
       responses:
         '200':
           description: A page of assigned work items
@@ -47160,6 +47217,18 @@ components:
                       description: Planned due date of the node or of the work item. A node without its own date has
                         the date of the work item. Absent when neither has one.
                       format: date
+                    handlingState:
+                      type: string
+                      enum:
+                      - waiting_for_me
+                      - waiting_for_others
+                      - pending_execution
+                      - frozen
+                      - in_progress
+                      description: waiting_for_me means the node needs the caller's confirmation. waiting_for_others
+                        means the caller's submission awaits other confirmations. pending_execution means the caller's
+                        submission awaits execution. frozen takes precedence for all reasons. in_progress denotes an
+                        ordinary assignment. Node commands still check permissions and prerequisites.
                   additionalProperties: false
                 description: Why the work item waits for the caller.
                 minItems: 1
@@ -47182,6 +47251,33 @@ components:
             additionalProperties: false
           description: Number of work items for each due date on all pages, the earliest date first and items without
             a date last. Present on the first page when sort is dueDate, unless there are no items.
+        summary:
+          type: object
+          required:
+          - waitingForMe
+          - waitingForOthers
+          - pendingExecution
+          - frozen
+          - inProgress
+          properties:
+            waitingForMe:
+              type: integer
+              minimum: 0
+            waitingForOthers:
+              type: integer
+              minimum: 0
+            pendingExecution:
+              type: integer
+              minimum: 0
+            frozen:
+              type: integer
+              minimum: 0
+            inProgress:
+              type: integer
+              minimum: 0
+          additionalProperties: false
+          description: First page only, in either order. Counts distinct work items per state across all pages using
+            every filter except handlingStates. An item with different reasons can count in multiple states.
     ProjectRecordSchema:
       type: object
       required:

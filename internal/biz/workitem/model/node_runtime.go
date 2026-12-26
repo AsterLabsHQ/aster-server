@@ -63,7 +63,8 @@ const (
 	NodeConclusionSourceOverride     = "override"
 	MaxNodeConclusionComment         = 1000
 
-	RecordNodeWorkTimeRequiredCode = "node_work_time_required"
+	RecordNodeWorkTimeRequiredCode  = "node_work_time_required"
+	RecordNodeCountersignaturesCode = "node_intent_waiting_for_countersignatures"
 )
 
 const (
@@ -769,6 +770,12 @@ func CheckRecordNodeConclusion(node configmodel.ProjectWorkflowNode, attempt con
 	return conclusion, false, nil
 }
 
+// ActiveManualRecordNode excludes superseded rounds from member actions.
+func ActiveManualRecordNode(attempt configmodel.RecordNodeAttempt, completion string) bool {
+	return attempt.State == NodeActive && attempt.InvalidatedAt == nil &&
+		!attempt.ArchivedByWorkflowMigration && completion != AutomaticNodeCompletion
+}
+
 // RecordNodeConfirmation evaluates whether memberID's vote completes attempt.
 func RecordNodeConfirmation(attempt configmodel.RecordNodeAttempt, memberID, completion string, eligible map[string]bool) (alreadyConfirmed, complete bool) {
 	confirmed := attempt.ConfirmedMembers()
@@ -785,6 +792,65 @@ func RecordNodeConfirmation(attempt configmodel.RecordNodeAttempt, memberID, com
 	return alreadyConfirmed, completion == "any" || confirmedCount == len(eligible)
 }
 
+// RecordNodeNeedsConfirmation allows revising a blocked conclusion after all votes are in.
+func RecordNodeNeedsConfirmation(alreadyConfirmed, votesComplete bool) bool {
+	return !alreadyConfirmed || votesComplete
+}
+
+// RecordNodeWaitsForMember keeps an existing vote when a required role becomes vacant.
+func RecordNodeWaitsForMember(attempt configmodel.RecordNodeAttempt, node configmodel.ProjectWorkflowNode, memberID string,
+	eligible map[string]bool, roles map[string][]string,
+) bool {
+	if !eligible[memberID] || !ActiveManualRecordNode(attempt, node.Completion) {
+		return false
+	}
+	confirmed, complete := RecordNodeConfirmation(attempt, memberID, node.Completion, eligible)
+	if confirmed && node.Completion == "all" && !RecordNodeAssigneesReady(node, roles, eligible) {
+		return false
+	}
+	return RecordNodeNeedsConfirmation(confirmed, complete)
+}
+
+// RecordNodeSubmissionOutcome hides withdrawals and internal failure codes.
+func RecordNodeSubmissionOutcome(state, diagnostic string) (public, code string) {
+	switch {
+	case state == "" || diagnostic == "withdrawn":
+		return "", ""
+	case state == "applied":
+		return "applied", ""
+	case state == "pending" && diagnostic == "intent_technical_failure":
+		return "pending", ""
+	case state == "pending":
+		return "pending", diagnostic
+	case state == "blocked" || diagnostic == "":
+		return "rejected", "node_submission_failed"
+	default:
+		return "rejected", diagnostic
+	}
+}
+
+// RecordNodeHandlingState accounts for private countersignatures before they reach the vote ledger.
+func RecordNodeHandlingState(attempt configmodel.RecordNodeAttempt, node configmodel.ProjectWorkflowNode, memberID string,
+	eligible map[string]bool, roles map[string][]string, frozen bool, intentState, diagnostic string,
+) string {
+	if !eligible[memberID] || !ActiveManualRecordNode(attempt, node.Completion) {
+		return ""
+	}
+	if frozen {
+		return MyWorkFrozen
+	}
+	if state, code := RecordNodeSubmissionOutcome(intentState, diagnostic); state == "pending" {
+		if node.Completion == "all" && code == RecordNodeCountersignaturesCode {
+			return MyWorkWaitingForOthers
+		}
+		return MyWorkPendingExecution
+	}
+	if !RecordNodeWaitsForMember(attempt, node, memberID, eligible, roles) {
+		return MyWorkWaitingForOthers
+	}
+	return MyWorkWaitingForMe
+}
+
 // CheckRecordNodeConfirmation decides whether a vote completes node including conclusion rules.
 func CheckRecordNodeConfirmation(attempt configmodel.RecordNodeAttempt, node configmodel.ProjectWorkflowNode, memberID string, eligible map[string]bool,
 	input RecordNodeActionInput, overriding bool, now time.Time, evidence RecordNodeConclusionEvidence,
@@ -792,7 +858,7 @@ func CheckRecordNodeConfirmation(attempt configmodel.RecordNodeAttempt, node con
 	votesComplete := true
 	if !overriding {
 		alreadyConfirmed, votesComplete = RecordNodeConfirmation(attempt, memberID, node.Completion, eligible)
-		if alreadyConfirmed && !votesComplete {
+		if !RecordNodeNeedsConfirmation(alreadyConfirmed, votesComplete) {
 			return false, false, nil, errs.Conflict("node_already_confirmed", "当前成员已确认本轮节点")
 		}
 	}

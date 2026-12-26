@@ -140,7 +140,7 @@ func TestScopedRecordReadsAndHistoricalFormsOnPostgres(t *testing.T) {
 	if result.Values["evidence"] != nil || retry.Values["evidence"] != nil || retry.ID != public.ID || retry.Revision != 1 {
 		t.Fatalf("field projection or creation receipt diverged: record=%#v retry=%#v", result, retry)
 	}
-	items, err := repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, editor), workitemmodel.MyWorkQuery{Limit: 100})
+	items, err := repo.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, editor), workitemmodel.MyWorkQuery{Limit: 100})
 	must(t, err)
 	if !slices.ContainsFunc(items.Items, func(item workitemmodel.MyWorkItem) bool {
 		return item.Record.ID == public.ID && item.Record.Values["evidence"] == nil

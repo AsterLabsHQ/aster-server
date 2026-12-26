@@ -174,6 +174,7 @@ type readScenarioDef struct {
 	run               func(ctx context.Context, httpClient *http.Client, baseURL string, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 	runWorkItem       func(ctx context.Context, workItem *queryworkitem.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 	runWorkItemDomain func(ctx context.Context, workItem *workitemdata.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
+	runProject        func(ctx context.Context, projects workitemquery.ProjectReader, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 	runPlanning       func(ctx context.Context, planningSvc *planningdata.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 	runViews          func(ctx context.Context, views *queryviews.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 	runSchedule       func(ctx context.Context, schedule *queryschedule.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
@@ -182,12 +183,15 @@ type readScenarioDef struct {
 	runNotifications  func(ctx context.Context, notifications *notification.Service, id benchIdentity) (sampleLatencies []time.Duration, rowCount int, err error)
 }
 
-func (sc readScenarioDef) execute(ctx context.Context, workItem *queryworkitem.Service, workItemDomain *workitemdata.Service, planningSvc *planningdata.Service, views *queryviews.Service, schedule *queryschedule.Service, panorama *querypanorama.Service, metricsSvc *querymetrics.Service, notifications *notification.Service, httpClient *http.Client, baseURL string, id benchIdentity) ([]time.Duration, int, error) {
+func (sc readScenarioDef) execute(ctx context.Context, workItem *queryworkitem.Service, workItemDomain *workitemdata.Service, projects workitemquery.ProjectReader, planningSvc *planningdata.Service, views *queryviews.Service, schedule *queryschedule.Service, panorama *querypanorama.Service, metricsSvc *querymetrics.Service, notifications *notification.Service, httpClient *http.Client, baseURL string, id benchIdentity) ([]time.Duration, int, error) {
 	if sc.runWorkItem != nil {
 		return sc.runWorkItem(ctx, workItem, id)
 	}
 	if sc.runWorkItemDomain != nil {
 		return sc.runWorkItemDomain(ctx, workItemDomain, id)
+	}
+	if sc.runProject != nil {
+		return sc.runProject(ctx, projects, id)
 	}
 	if sc.runPlanning != nil {
 		return sc.runPlanning(ctx, planningSvc, id)
@@ -291,6 +295,7 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 	metricsSvc := querymetrics.NewService(tx)
 	workItemSvc := queryworkitem.NewService(tx)
 	workItemDomainSvc := benchmarkWorkItems(tx, hooks)
+	projects := workitemproviders.NewProjectReader(tx)
 	planningSvc := benchmarkPlanning(tx, nil)
 	planningSvc.BindWorkItemWriter(workItemDomainSvc.Writer())
 	notifications := newBenchNotificationService(db)
@@ -343,7 +348,7 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 			Panorama:           panoramaSvc,
 			Metrics:            metricsSvc,
 			WorkItemQuery:      workItemSvc,
-			WorkItemProjects:   workitemproviders.NewProjectReader(tx),
+			WorkItemProjects:   projects,
 			WorkItem:           workItemDomainSvc,
 			WorkItemBatches:    workItemDomainSvc,
 			WorkItemPresets:    workItemDomainSvc,
@@ -367,6 +372,7 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 		tracedDB             *sql.DB
 		tracedWorkItem       *queryworkitem.Service
 		tracedWorkItemDomain *workitemdata.Service
+		tracedProjects       workitemquery.ProjectReader
 		tracedPlanning       *planningdata.Service
 		tracedViews          *queryviews.Service
 		tracedSchedule       *queryschedule.Service
@@ -383,6 +389,7 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 			tracedTx := platformdb.NewTxManager(tracedDB)
 			tracedWorkItem = queryworkitem.NewService(tracedTx)
 			tracedWorkItemDomain = benchmarkWorkItems(tracedTx, benchmarkCrossSpace(tracedDB).Hooks())
+			tracedProjects = workitemproviders.NewProjectReader(tracedTx)
 			tracedPlanning = benchmarkPlanning(tracedTx, nil)
 			tracedPlanning.BindWorkItemWriter(tracedWorkItemDomain.Writer())
 			tracedViews = queryviews.NewService(tracedTx)
@@ -407,7 +414,7 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 				// Confirm member-only endpoint actually rejects app principal as expected.
 				note := "member-only endpoint (N/A for app)"
 				if sc.transport == "store" {
-					if _, _, err := sc.execute(ctx, workItemSvc, workItemDomainSvc, planningSvc, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id); err == nil {
+					if _, _, err := sc.execute(ctx, workItemSvc, workItemDomainSvc, projects, planningSvc, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id); err == nil {
 						note = "UNEXPECTED: app principal was allowed on member-only endpoint"
 					}
 				}
@@ -420,12 +427,12 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 				continue
 			}
 
-			res := executeScenarioIdentity(ctx, sc, workItemSvc, workItemDomainSvc, planningSvc, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id, opts)
+			res := executeScenarioIdentity(ctx, sc, workItemSvc, workItemDomainSvc, projects, planningSvc, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id, opts)
 
 			// Trace out of band so collecting SQL and executing EXPLAIN do not affect the measured latency.
 			if opts.ExplainSlow && sc.transport == "store" && (!res.Passed || sc.explainHierarchy) && res.Errors == 0 && tracer != nil {
 				tracer.reset(true)
-				_, _, traceErr := sc.execute(ctx, tracedWorkItem, tracedWorkItemDomain, tracedPlanning, tracedViews, tracedSchedule, tracedPanorama, tracedMetrics, tracedNotifications, nil, "", id)
+				_, _, traceErr := sc.execute(ctx, tracedWorkItem, tracedWorkItemDomain, tracedProjects, tracedPlanning, tracedViews, tracedSchedule, tracedPanorama, tracedMetrics, tracedNotifications, nil, "", id)
 				captured := tracer.snapshot()
 				tracer.reset(false)
 				if traceErr == nil {
@@ -457,10 +464,10 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 	}, nil
 }
 
-func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, workItemSvc *queryworkitem.Service, workItemDomainSvc *workitemdata.Service, planningSvc *planningdata.Service, viewsSvc *queryviews.Service, scheduleSvc *queryschedule.Service, panoramaSvc *querypanorama.Service, metricsSvc *querymetrics.Service, notifications *notification.Service, httpClient *http.Client, baseURL string, id benchIdentity, opts ReadBenchOptions) IdentityResult {
+func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, workItemSvc *queryworkitem.Service, workItemDomainSvc *workitemdata.Service, projects workitemquery.ProjectReader, planningSvc *planningdata.Service, viewsSvc *queryviews.Service, scheduleSvc *queryschedule.Service, panoramaSvc *querypanorama.Service, metricsSvc *querymetrics.Service, notifications *notification.Service, httpClient *http.Client, baseURL string, id benchIdentity, opts ReadBenchOptions) IdentityResult {
 	// 1 warm-up call to prime caches / prepared statements (bounded to 60s).
 	warmCtx, warmCancel := context.WithTimeout(ctx, 60*time.Second)
-	_, _, warmErr := sc.execute(warmCtx, workItemSvc, workItemDomainSvc, planningSvc, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id)
+	_, _, warmErr := sc.execute(warmCtx, workItemSvc, workItemDomainSvc, projects, planningSvc, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id)
 	warmCancel()
 	if warmErr != nil {
 		return IdentityResult{
@@ -484,7 +491,7 @@ func executeScenarioIdentity(ctx context.Context, sc readScenarioDef, workItemSv
 			break
 		}
 		iterCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		samples, rows, err := sc.execute(iterCtx, workItemSvc, workItemDomainSvc, planningSvc, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id)
+		samples, rows, err := sc.execute(iterCtx, workItemSvc, workItemDomainSvc, projects, planningSvc, viewsSvc, scheduleSvc, panoramaSvc, metricsSvc, notifications, httpClient, baseURL, id)
 		cancel()
 		iters++
 		if err != nil {
@@ -760,9 +767,9 @@ func buildReadScenarios(m Manifest, p10Query workitemquery.RecordQueryInput, p10
 			name:        "my_work",
 			label:       "我的工作",
 			transport:   "store",
-			targetP95Ms: 300,
+			targetP95Ms: 200,
 			memberOnly:  true,
-			runWorkItemDomain: func(ctx context.Context, workItem *workitemdata.Service, id benchIdentity) ([]time.Duration, int, error) {
+			runProject: func(ctx context.Context, workItem workitemquery.ProjectReader, id benchIdentity) ([]time.Duration, int, error) {
 				actor := id.actor
 				t0 := time.Now()
 				page, err := workItem.MyWork(ctx, actor, workitembiz.MyWorkQuery{Limit: 50})

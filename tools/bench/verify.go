@@ -13,6 +13,7 @@ import (
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	querymetrics "github.com/AsterLabsHQ/aster-server/internal/data/query/metrics"
 	querypanorama "github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
@@ -229,7 +230,8 @@ func verifyTenant(ctx context.Context, db *sql.DB, m Manifest) error {
 
 	// 7. MyWork, MemberNotifications, CountUnreadMemberNotifications
 	restrictedWorkItemActor := workitembiz.Actor{Subject: restrictedSubject, RequestID: m.RestrictedMember.RequestID}
-	myWork, err := workItems.MyWork(ctx, restrictedWorkItemActor, workitembiz.MyWorkQuery{Limit: 20})
+	projects := workitemproviders.NewProjectReader(txMgr)
+	myWork, err := projects.MyWork(ctx, restrictedWorkItemActor, workitembiz.MyWorkQuery{Limit: 20})
 	if err != nil {
 		return fmt.Errorf("verify my work: %w", err)
 	}
@@ -254,7 +256,7 @@ func verifyTenant(ctx context.Context, db *sql.DB, m Manifest) error {
 
 	// Verify app is properly rejected from member-only endpoints
 	appWorkItemActor := m.App
-	if _, err := workItems.MyWork(ctx, appWorkItemActor, workitembiz.MyWorkQuery{Limit: 10}); err == nil {
+	if _, err := projects.MyWork(ctx, appWorkItemActor, workitembiz.MyWorkQuery{Limit: 10}); err == nil {
 		return errors.New("expected app principal to be rejected from MyWork")
 	}
 	applicationSubject := m.App.Subject

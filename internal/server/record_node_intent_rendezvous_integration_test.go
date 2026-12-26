@@ -373,6 +373,13 @@ func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testi
 			if view.SubmissionProfile != "direct_project_administrator" || active.CanSubmit || active.SubmissionRevision.Valid() {
 				t.Fatalf("declared durable profile and issued capability disagree: %+v", view)
 			}
+			work, err := world.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{
+				ByDueDate: true, ProjectIDs: []string{project.ID},
+			})
+			must(t, err)
+			if len(work.Items) != 0 || len(work.DueDates) != 0 || work.Summary == nil || *work.Summary != (workitemmodel.MyWorkSummary{}) {
+				t.Fatalf("a node limited to direct administrators reached an editor's queue: %+v", work)
+			}
 			input := workitemmodel.RecordNodeActionInput{Revision: workitemmodel.RecordNodeRevision("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"),
 				Attempt: active.Attempt, Action: "confirm"}
 			_, err = world.WorkItems.EnqueueRecordNodeIntent(ctx, workItemActorForAPITest(t, member), project.ID, record.ID, "intake", "safe-admission", input)
@@ -395,6 +402,11 @@ func TestRecordNodeIntentUnfencedRecursiveAudiencesFailClosedOnPostgres(t *testi
 			current := requireNodeState(t, view, "intake", "active")
 			if view.SubmissionProfile != "direct_project_administrator" || !current.CanSubmit || !current.SubmissionRevision.Valid() {
 				t.Fatal("the direct project administrator did not retain ordinary authority")
+			}
+			work, err = world.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, admin), workitemmodel.MyWorkQuery{ProjectIDs: []string{project.ID}})
+			must(t, err)
+			if len(work.Items) != 1 || work.Items[0].Record.ID != privileged.ID || work.Summary == nil || work.Summary.WaitingForMe != 1 {
+				t.Fatalf("direct administrator lost their own confirmation: %+v", work)
 			}
 			input.Revision, input.Attempt = current.SubmissionRevision, current.Attempt
 			_, err = world.WorkItems.EnqueueRecordNodeIntent(ctx, workItemActorForAPITest(t, admin), project.ID, privileged.ID, "intake", "complete-authority", input)

@@ -50,7 +50,7 @@ var pendingNodeIntentCodes = map[string]bool{
 	"node_work_time_required":                          true,
 	"transition_required_field":                        true,
 	"node_intent_waiting_for_conclusion":               true,
-	"node_intent_waiting_for_countersignatures":        true,
+	workitemmodel.RecordNodeCountersignaturesCode:      true,
 	"node_values_requires_completion":                  true,
 	"node_role_unassigned":                             true,
 	"node_assignee_unassigned":                         true,
@@ -606,7 +606,7 @@ func (s *Service) applyClaimedNodeIntent(ctx context.Context, access recordAcces
 				return "", "", err
 			}
 		}
-		return "pending", "node_intent_waiting_for_countersignatures", nil
+		return "pending", workitemmodel.RecordNodeCountersignaturesCode, nil
 	}
 	if errors.As(runErr, &problem) && nodeIntentDomainError(problem) {
 		if pendingNodeIntentCodes[problem.Code] {
@@ -769,7 +769,7 @@ func writeRevokedConsentNotices(ctx context.Context, tx *sql.Tx, writer notifica
 }
 
 func countersignaturesMissing() error {
-	return conflict("node_intent_waiting_for_countersignatures", "节点会签尚未满足")
+	return conflict(workitemmodel.RecordNodeCountersignaturesCode, "节点会签尚未满足")
 }
 
 func gatherNodeIntentConsents(ctx context.Context, primary admittedNodeIntent, item nodeIntentItem) ([]admittedNodeIntent, error) {
@@ -900,7 +900,7 @@ func nodeIntentDomainError(err error) bool {
 func persistNodeIntentOutcome(ctx context.Context, tx *sql.Tx, job nodeIntentJob, state, diagnostic string, technical bool) error {
 	failures := 0
 	delay := 30
-	if job.durableConsent && diagnostic == "node_intent_waiting_for_countersignatures" {
+	if job.durableConsent && diagnostic == workitemmodel.RecordNodeCountersignaturesCode {
 		// New submissions check their peers immediately. Revisit a waiting
 		// signature only to catch changes outside direct invalidation hooks.
 		delay = 300
@@ -924,21 +924,8 @@ func clearNodeIntentPayload(ctx context.Context, tx *sql.Tx, claim nodeIntentCla
 	return recordNodeIntentWriter{}.ClearNodeIntentPayloadTx(ctx, tx, claim.tenantID, claim.projectID, claim.id)
 }
 
-// nodeSubmissionOutcome is what the member who submitted an action may see. The
-// stored code of a technical failure is for operators.
 func nodeSubmissionOutcome(state, diagnostic string) (public, code string) {
-	switch {
-	case state == "applied":
-		return "applied", ""
-	case state == "pending" && diagnostic == "intent_technical_failure":
-		return "pending", ""
-	case state == "pending":
-		return "pending", diagnostic
-	case state == "blocked" || diagnostic == "":
-		return "rejected", "node_submission_failed"
-	default:
-		return "rejected", diagnostic
-	}
+	return workitemmodel.RecordNodeSubmissionOutcome(state, diagnostic)
 }
 
 type nodeSubmissionRow struct {
@@ -992,11 +979,10 @@ func projectRecordNodeLatestSubmissions(ctx context.Context, access recordAccess
 		return err
 	}
 	for _, item := range items {
-		// The member knows about their own withdrawal.
-		if item.diagnostic == "withdrawn" {
+		state, code := nodeSubmissionOutcome(item.state, item.diagnostic)
+		if state == "" {
 			continue
 		}
-		state, code := nodeSubmissionOutcome(item.state, item.diagnostic)
 		result.Nodes[positions[item.nodeID]].Submission = &configmodel.RecordNodeSubmission{
 			ReceiptID: item.receiptID, Action: item.action, State: state, Code: code, SubmittedAt: item.submittedAt.UTC(),
 		}

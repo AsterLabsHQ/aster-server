@@ -4,16 +4,18 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 )
 
 type collaborationTestStore struct {
 	definitionTestService
-	workitembiz.Repo
+	workitemquery.ProjectReader
 	actor     workitembiz.Actor
 	defActor  definitionbiz.Actor
 	workQuery workitembiz.MyWorkQuery
@@ -52,7 +54,7 @@ func TestMyWorkQueryAndPrincipal(t *testing.T) {
 	server.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/open/v1/my-work?limit=15&cursor=abc&sort=dueDate&includeCompleted=true&memberId=somebody-else", nil))
 	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"items":[]}` ||
 		data.actor.MemberID() != "member" || data.actor.TenantID() != "tenant" ||
-		data.workQuery != (workitembiz.MyWorkQuery{Limit: 15, Cursor: "abc", ByDueDate: true, IncludeCompleted: true}) {
+		!reflect.DeepEqual(data.workQuery, workitembiz.MyWorkQuery{Limit: 15, Cursor: "abc", ByDueDate: true, IncludeCompleted: true}) {
 		t.Fatalf("unexpected my work response or store call: %d %s, %+v", res.Code, res.Body, data)
 	}
 }

@@ -447,7 +447,7 @@ func (access recordAccess) loadRecordNodeActionAdmission(ctx context.Context, re
 	if exists && state.Attempts[index].Attempt != input.Attempt {
 		return nil, conflict("node_attempt_conflict", "节点已进入别的处理轮次，请刷新后重试")
 	}
-	if !exists || state.Attempts[index].State != nodeActive {
+	if !exists || !workitemmodel.ActiveManualRecordNode(state.Attempts[index], node.Completion) {
 		return nil, conflict("node_not_active", "只有进行中的节点可执行此操作")
 	}
 	return &recordNodeActionAdmission{
@@ -788,10 +788,8 @@ func (access recordAccess) nodeSubmissionProfile(ctx context.Context, typeID str
 	var hasExternalAuthority bool
 	err := access.tx.QueryRowContext(ctx, `SELECT EXISTS (
             SELECT 1 FROM entity_types kind
-            CROSS JOIN LATERAL jsonb_array_elements(kind.visibility_rules) rules(rule)
             WHERE (kind.tenant_id,kind.project_id,kind.id)=($1,$2,$3)
-                AND (jsonb_array_length(COALESCE(rules.rule->'managersOf','[]'::jsonb))>0
-                    OR jsonb_array_length(COALESCE(rules.rule->'relatedParticipants','[]'::jsonb))>0))`,
+                AND `+workitemtx.NodeRequiresAdministratorSQL+`)`,
 		access.actor.TenantID(), access.projectID, typeID).Scan(&hasExternalAuthority)
 	if err != nil {
 		return "", err

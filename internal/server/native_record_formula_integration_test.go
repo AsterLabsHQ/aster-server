@@ -177,7 +177,7 @@ func TestRecordFormulaProjectionOnPostgres(t *testing.T) {
 	if slices.ContainsFunc(workspace.Types[0].Fields, func(field configmodel.Field) bool { return field.Formula != nil }) {
 		t.Fatalf("nonadmin workspace exposed formula expressions: %+v", workspace)
 	}
-	assigned, err := repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, lead), workitemmodel.MyWorkQuery{Limit: 100})
+	assigned, err := repo.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, lead), workitemmodel.MyWorkQuery{Limit: 100})
 	must(t, err)
 	if !slices.ContainsFunc(assigned.Items, func(job workitemmodel.MyWorkItem) bool {
 		return job.Record.ID == item.ID && string(job.Record.Values["chain"]) == `"-4503599627370486.555"`

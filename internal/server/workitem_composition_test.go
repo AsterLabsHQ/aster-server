@@ -31,6 +31,7 @@ import (
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/agent"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/nodecomplete"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
@@ -1104,30 +1105,37 @@ func TestMyWorkByDueDateOnPostgres(t *testing.T) {
 	closed := "closed"
 	_, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, plain, done.ID, workitemtx.UpdateRecordTxInput{Revision: done.Revision, Status: &closed})
 	must(t, err)
-	create(nodes, "delivery", "两个原因", "2031-01-02", true, true)
+	both := create(nodes, "delivery", "两个原因", "2031-01-02", true, true)
 	node := create(nodes, "delivery", "节点有日期", "2031-01-10", false, true)
-	_, err = world.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), nodes, node.ID, planningmodel.UpdateRecordPlanInput{
-		RecordRevision:   automationPlanRootRevision(t, world, admin, nodes, node.ID),
-		SettingsRevision: automationPlanSettingsRevision(t, world, admin, nodes, node.ID),
-		RecordPlanSettings: planningmodel.RecordPlanSettings{NodeSchedules: []planningmodel.RecordPlanNodeSchedule{
-			{NodeID: "intake", Schedule: planningmodel.Schedule{DueDate: "2031-01-04"}}, {NodeID: "ship", Schedule: planningmodel.Schedule{DueDate: "2031-01-01"}},
-		}},
-	})
-	must(t, err)
+	schedule := func(recordID, intakeDue string) {
+		t.Helper()
+		_, err := world.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), nodes, recordID, planningmodel.UpdateRecordPlanInput{
+			RecordRevision:   automationPlanRootRevision(t, world, admin, nodes, recordID),
+			SettingsRevision: automationPlanSettingsRevision(t, world, admin, nodes, recordID),
+			RecordPlanSettings: planningmodel.RecordPlanSettings{NodeSchedules: []planningmodel.RecordPlanNodeSchedule{
+				{NodeID: "intake", Schedule: planningmodel.Schedule{DueDate: intakeDue}}, {NodeID: "ship", Schedule: planningmodel.Schedule{DueDate: "2031-01-01"}},
+			}},
+		})
+		must(t, err)
+	}
+	schedule(node.ID, "2031-01-04")
 
 	type row struct{ title, due, status, category string }
-	read := func(query workitemmodel.MyWorkQuery) ([]row, []workitemmodel.MyWorkDueDate, map[string][]workitemmodel.MyWorkReason) {
+	read := func(query workitemmodel.MyWorkQuery, summary workitemmodel.MyWorkSummary) ([]row, []workitemmodel.MyWorkDueDate, map[string][]workitemmodel.MyWorkReason) {
 		t.Helper()
 		var rows []row
 		var dates []workitemmodel.MyWorkDueDate
 		reasons := map[string][]workitemmodel.MyWorkReason{}
 		for query.Limit = 2; ; {
-			page, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), query)
+			page, err := world.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, member), query)
 			must(t, err)
 			if query.Cursor == "" {
 				dates = page.DueDates
-			} else if page.DueDates != nil {
-				t.Fatalf("a later page repeats the dates: %+v", page.DueDates)
+				if page.Summary == nil || *page.Summary != summary {
+					t.Fatalf("summary = %+v, want %+v", page.Summary, summary)
+				}
+			} else if page.DueDates != nil || page.Summary != nil {
+				t.Fatalf("a later page repeats counts: %+v %+v", page.DueDates, page.Summary)
 			}
 			for _, item := range page.Items {
 				rows = append(rows, row{item.Record.Title, item.DueDate, item.StatusName, item.StatusCategory})
@@ -1142,14 +1150,14 @@ func TestMyWorkByDueDateOnPostgres(t *testing.T) {
 			query.Cursor = page.NextCursor
 		}
 	}
-	rows, dates, reasons := read(workitemmodel.MyWorkQuery{ByDueDate: true, IncludeCompleted: true})
+	rows, dates, reasons := read(workitemmodel.MyWorkQuery{ByDueDate: true, IncludeCompleted: true}, workitemmodel.MyWorkSummary{InProgress: 5, WaitingForMe: 2})
 	byTitle := map[string]row{}
 	var titles []string
 	for _, item := range rows {
 		byTitle[item.title] = item
 		titles = append(titles, item.title)
 	}
-	if titles[3] == "五号乙" {
+	if len(titles) >= 5 && titles[3] == "五号乙" {
 		titles[3], titles[4] = titles[4], titles[3]
 	}
 	if want := []string{"两个原因", "已完成", "节点有日期", "五号甲", "五号乙", "没有日期"}; !reflect.DeepEqual(titles, want) {
@@ -1163,10 +1171,10 @@ func TestMyWorkByDueDateOnPostgres(t *testing.T) {
 		t.Fatalf("completed item = %+v", done)
 	}
 	assignee := func(due string) workitemmodel.MyWorkReason {
-		return workitemmodel.MyWorkReason{Kind: workitemmodel.MyWorkReasonAssignee, DueDate: due}
+		return workitemmodel.MyWorkReason{Kind: workitemmodel.MyWorkReasonAssignee, HandlingState: workitemmodel.MyWorkInProgress, DueDate: due}
 	}
 	intake := func(due string) workitemmodel.MyWorkReason {
-		return workitemmodel.MyWorkReason{Kind: workitemmodel.MyWorkReasonNode, NodeID: "intake", NodeName: "受理", DueDate: due}
+		return workitemmodel.MyWorkReason{Kind: workitemmodel.MyWorkReasonNode, HandlingState: workitemmodel.MyWorkWaitingForMe, NodeID: "intake", NodeName: "受理", DueDate: due}
 	}
 	for title, want := range map[string][]workitemmodel.MyWorkReason{
 		"两个原因": {assignee("2031-01-02"), intake("2031-01-02")}, "节点有日期": {intake("2031-01-04")}, "没有日期": {assignee("")},
@@ -1176,22 +1184,191 @@ func TestMyWorkByDueDateOnPostgres(t *testing.T) {
 		}
 	}
 
-	open, dates, _ := read(workitemmodel.MyWorkQuery{ByDueDate: true})
+	openSummary := workitemmodel.MyWorkSummary{InProgress: 4, WaitingForMe: 2}
+	open, dates, _ := read(workitemmodel.MyWorkQuery{ByDueDate: true}, openSummary)
 	if len(open) != 5 || len(dates) != 4 {
 		t.Fatalf("completed work is not left out: %+v %+v", open, dates)
 	}
-	byProject, dates, _ := read(workitemmodel.MyWorkQuery{})
+	byProject, dates, _ := read(workitemmodel.MyWorkQuery{}, openSummary)
 	if len(byProject) != 5 || dates != nil {
 		t.Fatalf("project order = %+v %+v", byProject, dates)
 	}
 
-	first, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{Limit: 1})
+	schedule(both.ID, "2031-01-06")
+	waiting := workitemmodel.MyWorkQuery{ByDueDate: true, HandlingStates: []string{workitemmodel.MyWorkWaitingForMe}}
+	rows, dates, reasons = read(waiting, openSummary)
+	if len(rows) != 2 || rows[0].title != "节点有日期" || rows[1].title != "两个原因" || rows[1].due != "2031-01-06" ||
+		!slices.Equal(reasons["两个原因"], []workitemmodel.MyWorkReason{intake("2031-01-06")}) ||
+		!slices.Equal(dates, []workitemmodel.MyWorkDueDate{{DueDate: "2031-01-04", Count: 1}, {DueDate: "2031-01-06", Count: 1}}) {
+		t.Fatalf("matching node dates = %+v, reasons = %+v, counts = %+v", rows, reasons, dates)
+	}
+	rows, dates, reasons = read(workitemmodel.MyWorkQuery{ByDueDate: true, DueDateFrom: "2031-01-06", DueDateTo: "2031-01-06"},
+		workitemmodel.MyWorkSummary{WaitingForMe: 1})
+	if len(rows) != 1 || rows[0].title != "两个原因" || !slices.Equal(reasons["两个原因"], []workitemmodel.MyWorkReason{intake("2031-01-06")}) ||
+		!slices.Equal(dates, []workitemmodel.MyWorkDueDate{{DueDate: "2031-01-06", Count: 1}}) {
+		t.Fatalf("date range = %+v, reasons = %+v, counts = %+v", rows, reasons, dates)
+	}
+	rows, dates, _ = read(workitemmodel.MyWorkQuery{ByDueDate: true, ProjectIDs: []string{plain}, DueDateFrom: "2031-01-05"},
+		workitemmodel.MyWorkSummary{InProgress: 2})
+	if len(rows) != 2 || !slices.Equal(dates, []workitemmodel.MyWorkDueDate{{DueDate: "2031-01-05", Count: 2}}) {
+		t.Fatalf("project filter = %+v, counts = %+v", rows, dates)
+	}
+	rows, dates, _ = read(workitemmodel.MyWorkQuery{ByDueDate: true, ProjectIDs: []string{plain}, TypeIDs: []string{"delivery"}}, workitemmodel.MyWorkSummary{})
+	if len(rows) != 0 || len(dates) != 0 {
+		t.Fatalf("type outside the selected project: %+v, counts = %+v", rows, dates)
+	}
+
+	first, err := world.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{Limit: 1})
 	must(t, err)
-	_, err = world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{ByDueDate: true, Cursor: first.NextCursor})
+	for _, changed := range []workitemmodel.MyWorkQuery{
+		{ByDueDate: true}, {IncludeCompleted: true}, {ProjectIDs: []string{plain}}, {TypeIDs: []string{"delivery"}},
+		{DueDateFrom: "2031-01-01"}, {DueDateTo: "2031-01-31"}, {HandlingStates: waiting.HandlingStates},
+	} {
+		changed.Cursor = first.NextCursor
+		_, err = world.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, member), changed)
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+	}
+	_, err = world.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, admin), workitemmodel.MyWorkQuery{Cursor: first.NextCursor})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	yearZero := base64.RawURLEncoding.EncodeToString([]byte(`["0000-01-01","` + first.Items[0].Project.ID + `","` + first.Items[0].Record.ID + `"]`))
-	_, err = world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{ByDueDate: true, Cursor: yearZero})
+	_, err = world.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{ByDueDate: true, Cursor: yearZero})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+
+	restricted := projectfixture.NodeFlowDefinition()
+	restricted.Types[0].ActionPolicy = &configmodel.WorkItemActionPolicy{Transition: &configmodel.WorkItemActionRule{RoleIDs: []string{"qa"}}}
+	guarded := newProject("节点需要验证人权限", restricted)
+	create(guarded, "delivery", "仅负责事项", "2031-01-10", true, true)
+	create(guarded, "delivery", "无节点权限", "2031-01-11", false, true)
+	rows, dates, reasons = read(workitemmodel.MyWorkQuery{ByDueDate: true, ProjectIDs: []string{guarded}},
+		workitemmodel.MyWorkSummary{InProgress: 1})
+	if len(rows) != 1 || !slices.Equal(reasons["仅负责事项"], []workitemmodel.MyWorkReason{assignee("2031-01-10")}) ||
+		!slices.Equal(dates, []workitemmodel.MyWorkDueDate{{DueDate: "2031-01-10", Count: 1}}) {
+		t.Fatalf("transition rules changed plain work or exposed a node: %+v %+v", reasons, dates)
+	}
+}
+
+func TestMyWorkNodeHandlingOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	first := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	second := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	project := newSearchAcceptanceProject(t, world, admin, "并行节点待办", projectfixture.NodeFlowDefinition())
+	setRole := func(member testworld.Actor, role string) {
+		t.Helper()
+		_, err := world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, role)
+		must(t, err)
+	}
+	setRole(first, "editor")
+	setRole(second, "editor")
+	item, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "delivery", Title: "实施与会签",
+		RoleAssignments: map[string][]string{"lead": {admin.MemberID}, "developer": {first.MemberID}, "qa": {first.MemberID, second.MemberID}},
+	}, "")
+	must(t, err)
+	act := func(member testworld.Actor, nodeID string, input workitemmodel.RecordNodeActionInput) {
+		t.Helper()
+		input.Revision = batchNodeActionFixtureRevision(t, world, member, project.ID, item.ID, nodeID)
+		_, err := world.Nodes.ActOnRecordNode(ctx, workItemActorForAPITest(t, member), project.ID, item.ID, nodeID, input)
+		must(t, err)
+	}
+	openBranches := func(attempt int) {
+		t.Helper()
+		act(admin, "intake", workitemmodel.RecordNodeActionInput{Attempt: attempt, Action: "confirm", Values: map[string]json.RawMessage{"extended": json.RawMessage("true")}})
+	}
+	actor := workItemActorForAPITest(t, first)
+	submit := func(key string) workitemmodel.RecordNodeIntentReceipt {
+		t.Helper()
+		flow, err := world.WorkItems.RecordNodeSubmissionFlow(ctx, actor, project.ID, item.ID)
+		must(t, err)
+		node := requireNodeState(t, flow, "verify", "active")
+		receipt, err := world.WorkItems.EnqueueRecordNodeIntent(ctx, actor, project.ID, item.ID, "verify", key,
+			workitemmodel.RecordNodeActionInput{Revision: node.SubmissionRevision, Attempt: node.Attempt, Action: "confirm"})
+		must(t, err)
+		return receipt
+	}
+	check := func(member testworld.Actor, build, verify string, want workitemmodel.MyWorkSummary) {
+		t.Helper()
+		page, err := world.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{
+			ProjectIDs: []string{project.ID}, ByDueDate: true,
+		})
+		must(t, err)
+		if page.Summary == nil || *page.Summary != want {
+			t.Fatalf("%s summary = %+v, want %+v", member.MemberID, page.Summary, want)
+		}
+		if build == "" && verify == "" {
+			if len(page.Items) != 0 || len(page.DueDates) != 0 {
+				t.Fatalf("lost node access still contributes to work: %+v", page)
+			}
+			return
+		}
+		if len(page.Items) != 1 || page.Items[0].Record.ID != item.ID || !slices.Equal(page.DueDates, []workitemmodel.MyWorkDueDate{{Count: 1}}) {
+			t.Fatalf("expected one undated item: %+v", page)
+		}
+		reasons := page.Items[0].Reasons
+		if build != "" {
+			if len(reasons) != 2 || reasons[0].NodeID != "build" || reasons[0].HandlingState != build {
+				t.Fatalf("build should be %s: %+v", build, reasons)
+			}
+			reasons = reasons[1:]
+		}
+		if len(reasons) != 1 || reasons[0].NodeID != "verify" || reasons[0].HandlingState != verify {
+			t.Fatalf("verify should be %s: %+v", verify, reasons)
+		}
+	}
+
+	const mine, others = workitemmodel.MyWorkWaitingForMe, workitemmodel.MyWorkWaitingForOthers
+	one := workitemmodel.MyWorkSummary{WaitingForMe: 1}
+	both := workitemmodel.MyWorkSummary{WaitingForMe: 1, WaitingForOthers: 1}
+	openBranches(1)
+	check(first, mine, mine, one)
+	pending := submit("my-work-first")
+	check(first, mine, workitemmodel.MyWorkPendingExecution, workitemmodel.MyWorkSummary{WaitingForMe: 1, PendingExecution: 1})
+	check(second, "", mine, one)
+	worker := nodecomplete.New(platformdb.NewTxManager(db), world.WorkItems)
+	processed, err := worker.RunNextRecordNodeIntent(ctx)
+	must(t, err)
+	if !processed {
+		t.Fatal("worker missed the submitted vote")
+	}
+	check(first, mine, others, both)
+	check(second, "", mine, one)
+	_, err = world.WorkItems.WithdrawRecordNodeIntent(ctx, actor, project.ID, pending.ID)
+	must(t, err)
+	check(first, mine, mine, one)
+	submit("my-work-revoked")
+	setRole(first, "viewer")
+	check(first, "", "", workitemmodel.MyWorkSummary{})
+	setRole(first, "editor")
+	flow, err := world.WorkItems.RecordNodeSubmissionFlow(ctx, actor, project.ID, item.ID)
+	must(t, err)
+	if sub := requireNodeState(t, flow, "verify", "active").Submission; sub == nil || sub.State != "rejected" {
+		t.Fatalf("expected a rejected vote after regrant: %+v", sub)
+	}
+	check(first, mine, mine, one)
+
+	act(first, "verify", workitemmodel.RecordNodeActionInput{Attempt: 1, Action: "confirm"})
+	check(first, mine, others, both)
+	flow, err = world.WorkItems.RecordNodeSubmissionFlow(ctx, actor, project.ID, item.ID)
+	must(t, err)
+	if requireNodeState(t, flow, "verify", "active").CanSubmit || !requireNodeState(t, flow, "build", "active").CanSubmit {
+		t.Fatal("detail and queue disagree about the caller's outstanding confirmations")
+	}
+	adminActor := workItemActorForAPITest(t, admin)
+	frozen, err := world.WorkItems.FreezeRecord(ctx, adminActor, project.ID, item.ID, workitemmodel.FreezeRecordInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, item.ID),
+	})
+	must(t, err)
+	check(first, workitemmodel.MyWorkFrozen, workitemmodel.MyWorkFrozen, workitemmodel.MyWorkSummary{Frozen: 1})
+	_, err = world.WorkItems.UnfreezeRecord(ctx, adminActor, project.ID, item.ID, workitemmodel.UnfreezeRecordInput{Revision: frozen.WorkItemRevision})
+	must(t, err)
+	check(first, mine, others, both)
+	act(first, "build", workitemmodel.RecordNodeActionInput{Attempt: 1, Action: "confirm"})
+	act(second, "verify", workitemmodel.RecordNodeActionInput{Attempt: 1, Action: "confirm", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"通过"`)}})
+	act(admin, "ship", workitemmodel.RecordNodeActionInput{Attempt: 1, Action: "return", TargetNodeID: "intake", Reason: "再次检查"})
+	openBranches(2)
+	check(first, mine, mine, one)
 }
 
 type credentialTransport struct {

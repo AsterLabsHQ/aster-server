@@ -11,7 +11,7 @@ import (
 
 func TestToolErrorsHideInternalFailures(t *testing.T) {
 	var logged error
-	h := NewHandler(nil, nil, nil, nil, func(_ context.Context, _, requestID string, err error) {
+	h := NewHandler(nil, nil, nil, nil, nil, func(_ context.Context, _, requestID string, err error) {
 		if requestID != "request" {
 			t.Errorf("request ID %q", requestID)
 		}
