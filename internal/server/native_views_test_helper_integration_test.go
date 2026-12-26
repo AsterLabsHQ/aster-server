@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
@@ -70,7 +71,7 @@ func newTestViewsReader(t *testing.T, db *sql.DB, repo *projectfixture.World) te
 }
 
 func (r testViewsReader) do(ctx context.Context, actor testworld.Actor, method, path string, body any) (*httptest.ResponseRecorder, error) {
-	srv := kratoshttp.NewServer()
+	srv := kratoshttp.NewServer(kratoshttp.Timeout(10 * time.Second))
 	if err := api.Register(srv, tenantHTTPConfig(r.db, api.Config{
 		PlainHTTP:    true,
 		Identity:     testViewsIdentity{Service: r.repo.Identity, actor: actor},
