@@ -449,14 +449,31 @@ func (s *Service) previewUpdateRecordImportTx(ctx context.Context, tx *sql.Tx, a
 			if hasIDCol && !parsed.erroredColumns[idCol.Target] {
 				var resolvedID string
 				if idCol.Target == importexportbiz.ImportColID {
-					_, visible, err := checker.loadVisibleLocalRecord(ctx, parsed.targetRecordID)
-					if err != nil {
-						return importexportbiz.RecordImportPreviewResult{}, err
-					}
-					if !visible {
-						parsed.addError(importexportbiz.ImportColID, "record_not_found", "工作项不存在或无法访问")
+					if len(parsed.errors) == 0 {
+						res, err := access.PrepareUpdate(ctx, revision, parsed.updateInput)
+						if err != nil {
+							var domain *Error
+							if !errors.As(err, &domain) || domain.Status < 400 || domain.Status >= 500 {
+								return importexportbiz.RecordImportPreviewResult{}, err
+							}
+							if domain.Code != "record_not_found" {
+								resolvedID = parsed.targetRecordID
+							}
+							parsed.addErr(mapUpdateErrorColumn(err, idCol.Target), err)
+						} else {
+							resolvedID = res.RecordID
+							rowChanged[item.rowNumber] = res.Changed
+						}
 					} else {
-						resolvedID = parsed.targetRecordID
+						_, visible, err := checker.loadVisibleLocalRecord(ctx, parsed.targetRecordID)
+						if err != nil {
+							return importexportbiz.RecordImportPreviewResult{}, err
+						}
+						if !visible {
+							parsed.addError(importexportbiz.ImportColID, "record_not_found", "工作项不存在或无法访问")
+						} else {
+							resolvedID = parsed.targetRecordID
+						}
 					}
 				} else {
 					id, visible, err := checker.resolveVisibleRecordByCode(ctx, parsed.targetDisplayCode)
@@ -467,23 +484,26 @@ func (s *Service) previewUpdateRecordImportTx(ctx context.Context, tx *sql.Tx, a
 						parsed.addError(importexportbiz.ImportColCode, "record_not_found", "工作项不存在或无法访问")
 					} else {
 						resolvedID = id
+						parsed.updateInput.RecordID = resolvedID
+						if len(parsed.errors) == 0 {
+							res, err := access.PrepareUpdate(ctx, revision, parsed.updateInput)
+							if err != nil {
+								var domain *Error
+								if !errors.As(err, &domain) || domain.Status < 400 || domain.Status >= 500 {
+									return importexportbiz.RecordImportPreviewResult{}, err
+								}
+								if domain.Code == "record_not_found" {
+									resolvedID = ""
+								}
+								parsed.addErr(mapUpdateErrorColumn(err, idCol.Target), err)
+							} else {
+								rowChanged[item.rowNumber] = res.Changed
+							}
+						}
 					}
 				}
 				if resolvedID != "" {
 					seenTargetRows[resolvedID] = append(seenTargetRows[resolvedID], item.rowNumber)
-					parsed.updateInput.RecordID = resolvedID
-					if len(parsed.errors) == 0 {
-						res, err := access.PrepareUpdate(ctx, revision, parsed.updateInput)
-						if err != nil {
-							var domain *Error
-							if !errors.As(err, &domain) || domain.Status < 400 || domain.Status >= 500 {
-								return importexportbiz.RecordImportPreviewResult{}, err
-							}
-							parsed.addErr(mapUpdateErrorColumn(err, idCol.Target), err)
-						} else {
-							rowChanged[item.rowNumber] = res.Changed
-						}
-					}
 				}
 			}
 			if len(parsed.errors) > 0 {

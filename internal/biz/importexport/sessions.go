@@ -36,7 +36,7 @@ type RecordImportSession struct {
 	ID                     string               `json:"id"`
 	ProjectID              string               `json:"projectId"`
 	TypeID                 string               `json:"typeId"`
-	Mode                   string               `json:"mode"`
+	Mode                   string               `json:"mode,omitempty"`
 	SourceFormat           string               `json:"sourceFormat"`
 	FileFormat             string               `json:"fileFormat"`
 	Date1904               bool                 `json:"-"`
@@ -50,8 +50,8 @@ type RecordImportSession struct {
 	ValidRows              int                  `json:"validRows"`
 	ErrorRows              int                  `json:"errorRows"`
 	CreatedRows            int                  `json:"createdRows"`
-	UpdatedRows            int                  `json:"updatedRows"`
-	UnchangedRows          int                  `json:"unchangedRows"`
+	UpdatedRows            int                  `json:"updatedRows,omitempty"`
+	UnchangedRows          int                  `json:"unchangedRows,omitempty"`
 	FailedRows             int                  `json:"failedRows"`
 	SkippedRows            int                  `json:"skippedRows"`
 	PreviewHash            string               `json:"previewHash,omitempty"`
@@ -74,8 +74,8 @@ type RecordImportPreviewResult struct {
 	MappingRevision int64                  `json:"mappingRevision"`
 	TotalRows       int                    `json:"totalRows"`
 	CreatableRows   int                    `json:"creatableRows"`
-	UpdatableRows   int                    `json:"updatableRows"`
-	UnchangedRows   int                    `json:"unchangedRows"`
+	UpdatableRows   int                    `json:"updatableRows,omitempty"`
+	UnchangedRows   int                    `json:"unchangedRows,omitempty"`
 	ErrorRows       int                    `json:"errorRows"`
 	Columns         []RecordImportColumn   `json:"columns"`
 	ColumnErrors    []RecordImportColumn   `json:"columnErrors"`

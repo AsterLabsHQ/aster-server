@@ -89,7 +89,6 @@ type parsedImportRow struct {
 	rowNumber         int
 	input             CreateRecordInput
 	updateInput       UpdateRecordInput
-	identifierColumn  string
 	targetRecordID    string
 	targetDisplayCode string
 	parentRecordID    string
@@ -184,16 +183,22 @@ func validateImportFieldValue(field Field, encoded json.RawMessage, forUpdate bo
 
 func parseImportDateRange(field Field, raw string, date1904, forUpdate bool) (json.RawMessage, error) {
 	left, right, ok := parseImportRange(raw)
-	if !ok || left == "" || right == "" {
+	if !ok || (left == "" && right == "") || (!forUpdate && (left == "" || right == "")) {
 		return nil, invalid("invalid_field_value", "日期范围格式应为「开始日期 ~ 结束日期」")
 	}
-	startDate, err := parseImportDate(left, date1904)
-	if err != nil {
-		return nil, invalid("invalid_field_value", "日期范围的开始日期格式无效")
+	var startDate, endDate string
+	var err error
+	if left != "" {
+		startDate, err = parseImportDate(left, date1904)
+		if err != nil {
+			return nil, invalid("invalid_field_value", "日期范围的开始日期格式无效")
+		}
 	}
-	endDate, err := parseImportDate(right, date1904)
-	if err != nil {
-		return nil, invalid("invalid_field_value", "日期范围的结束日期格式无效")
+	if right != "" {
+		endDate, err = parseImportDate(right, date1904)
+		if err != nil {
+			return nil, invalid("invalid_field_value", "日期范围的结束日期格式无效")
+		}
 	}
 	encoded, err := json.Marshal(struct {
 		StartDate string `json:"startDate"`
@@ -202,8 +207,10 @@ func parseImportDateRange(field Field, raw string, date1904, forUpdate bool) (js
 	if err != nil {
 		return nil, err
 	}
-	if err := validateImportFieldValue(field, encoded, forUpdate); err != nil {
-		return nil, err
+	if startDate != "" && endDate != "" {
+		if err := field.ValidateValue(encoded); err != nil {
+			return nil, err
+		}
 	}
 	return encoded, nil
 }
@@ -238,7 +245,7 @@ func canonicalizeImportDecimal(trimmed string) (string, bool) {
 	return b.String(), true
 }
 
-func parseImportDecimal(field Field, raw string, forUpdate bool) (json.RawMessage, error) {
+func parseImportDecimal(field Field, raw string) (json.RawMessage, error) {
 	trimmed := strings.TrimSpace(raw)
 	if field.Kind == "percentage" && strings.HasSuffix(trimmed, "%") {
 		trimmed = strings.TrimSpace(strings.TrimSuffix(trimmed, "%"))
@@ -251,7 +258,7 @@ func parseImportDecimal(field Field, raw string, forUpdate bool) (json.RawMessag
 		return nil, invalid("invalid_field_value", "数字字段需要有效的数字")
 	}
 	encoded := json.RawMessage(canonical)
-	if err := validateImportFieldValue(field, encoded, forUpdate); err != nil {
+	if err := field.ValidateValue(encoded); err != nil {
 		return nil, err
 	}
 	return encoded, nil
@@ -405,7 +412,7 @@ func parseImportFieldCell(field Field, members recordImportMemberDirectory, raw 
 			return nil, invalid("invalid_field_value", "链接字段值无效")
 		}
 	case "number", "percentage":
-		return parseImportDecimal(field, raw, forUpdate)
+		return parseImportDecimal(field, raw)
 	case "boolean":
 		encoded, err = parseImportBoolean(raw)
 		if err != nil {
@@ -531,7 +538,6 @@ func parseImportRow(schema recordImportSchemaContext, columns []importexportbiz.
 			raw = rawCells[col.Index]
 		}
 		if target.Category == "identifier" {
-			parsed.identifierColumn = target.ID
 			trimmed := strings.TrimSpace(raw)
 			if trimmed == "" {
 				if target.ID == importexportbiz.ImportColID {
@@ -550,11 +556,12 @@ func parseImportRow(schema recordImportSchemaContext, columns []importexportbiz.
 					parsed.updateInput.RecordID = trimmed
 				}
 			case importexportbiz.ImportColCode:
-				if !importDisplayCodePattern.MatchString(trimmed) {
+				code := strings.ToUpper(trimmed)
+				if !importDisplayCodePattern.MatchString(code) {
 					parsed.addError(importexportbiz.ImportColCode, "invalid_record_identifier", "展示编号须为大写前缀加正整数，例如 REQ-1042")
 				} else {
-					parsed.targetDisplayCode = trimmed
-					parsed.updateInput.DisplayCode = trimmed
+					parsed.targetDisplayCode = code
+					parsed.updateInput.DisplayCode = code
 				}
 			}
 			continue

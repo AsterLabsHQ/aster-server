@@ -764,6 +764,12 @@ func (access recordAccess) loadCreatableRecordType(ctx context.Context, typeID s
 // loadUpdatableRecordType checks that a type exists and is accessible to the
 // caller without requiring creation permission or an enabled type.
 func (access recordAccess) loadUpdatableRecordType(ctx context.Context, typeID string, lockGroups bool) error {
+	if access.actor.IsApplication() {
+		// Update imports inspect existing items, so installations need work_items:read too.
+		if err := appInstallationAccess(ctx, access.tx, access.actor, applicationScopeWorkItemsRead, lockGroups); err != nil {
+			return err
+		}
+	}
 	var visibility string
 	var rawGroups []byte
 	err := access.tx.QueryRowContext(ctx, `SELECT visibility, to_jsonb(read_group_ids) FROM entity_types

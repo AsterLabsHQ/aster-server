@@ -660,6 +660,7 @@ type recordUpdate struct {
 	removedDeliverableLinks         []workitembiz.Link
 	deferRecordAudienceCheck        bool
 	sharedProjectLock               bool
+	skipProjection                  bool
 	previewOverlay                  *automationtx.PreviewSourceOverlay
 }
 
@@ -819,7 +820,7 @@ func crossSpaceStatusWriteMatches(write *workitemtx.CrossSpaceStatusWriteInput, 
 		!dryRun && !input.batch && !input.scheduleProvided && !input.deferRecordAudienceCheck &&
 		input.Title == nil && input.Values == nil && input.TransitionValues == nil && input.BusinessLineID == nil &&
 		input.Schedule == nil && input.AssigneeIDs == nil && input.RoleAssignments == nil && input.RoleAppearanceOverrides == nil &&
-		input.roleAssignmentPatchID == "" && input.ImportID == "" && len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
+		input.roleAssignmentPatchID == "" && input.ImportID == "" && !input.skipProjection && len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
 }
 
 func crossSpaceStatusAuditFor(write *workitemtx.CrossSpaceStatusWriteInput, toStatusCategory string, archivedAt *time.Time, archiveOnEnter bool, cause automationmodel.Cause) *workitemtx.CrossSpaceStatusAudit {
@@ -1157,10 +1158,13 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			}
 			return result, nil
 		}
+		if input.skipProjection {
+			return result, nil
+		}
 		return access.projectRecord(ctx, result)
 	}
 	if !statusChanged && !assigneesChanged && !fieldsChanged && !scheduleChanged && !businessLineChanged && !roleAppearanceChanged && len(changedRoleIDs) == 0 {
-		if input.batch {
+		if input.batch || input.skipProjection {
 			return result, nil
 		}
 		return access.projectRecord(ctx, result)
@@ -1337,7 +1341,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			}
 		}
 	}
-	if input.batch {
+	if input.batch || input.skipProjection {
 		return result, nil
 	}
 	return access.projectRecord(ctx, result)
