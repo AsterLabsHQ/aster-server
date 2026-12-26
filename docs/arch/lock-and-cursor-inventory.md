@@ -212,7 +212,7 @@
 | [internal/data/planning/plan_access.go:480](../../internal/data/planning/plan_access.go#L480) | `lockTenantAdminSubject` | `FOR SHARE` |
 | [internal/data/planning/plan_access.go:636](../../internal/data/planning/plan_access.go#L636) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
 | [internal/data/planning/planning_teams.go:192](../../internal/data/planning/planning_teams.go#L192) | `loadPlanningTeamTx` | `FOR UPDATE` |
-| [internal/data/planning/record_plan_activity_dependencies.go:370](../../internal/data/planning/record_plan_activity_dependencies.go#L370) | `planDependencyCycleAcrossProjects` | `pg_advisory_xact_lock(20261126, hashtext($1))` |
+| [internal/data/planning/record_plan_activity_dependencies.go:370](../../internal/data/planning/record_plan_activity_dependencies.go#L370) | `lockPlanDependencyGraph` | `pg_advisory_xact_lock(20261126, hashtext($1))` |
 | [internal/data/planning/record_plan_baselines.go:74](../../internal/data/planning/record_plan_baselines.go#L74) | `lockRecordMutableForBaseline` | `FOR SHARE` |
 | [internal/data/planning/record_plan_baselines.go:214](../../internal/data/planning/record_plan_baselines.go#L214) | `createRecordPlanBaselineInTx` | `FOR UPDATE` |
 | [internal/data/planning/record_plan_baselines.go:642](../../internal/data/planning/record_plan_baselines.go#L642) | `UpdateRecordPlanBaseline` | `FOR UPDATE` |
