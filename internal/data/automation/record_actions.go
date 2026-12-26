@@ -19,16 +19,23 @@ const (
 )
 
 func automationActionMutatesSource(kind string) bool {
-	return kind == "set_fields" || kind == automationTransitionStatus || kind == automationSetDates
+	return kind == "set_fields" || kind == automationTransitionStatus || kind == automationSetDates || kind == automationmodel.AutomationSetAssignees
+}
+
+type automationStepResult struct {
+	recordID   string
+	recipients []automationmodel.AutomationNotificationRecipientResolution
+	assignees  *automationmodel.AutomationAssigneeResult
 }
 
 func (s *Service) applyAutomationStepAction(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
 	source automationWorkItem, runID string, stepIndex int, origin automationmodel.NotificationNodeOrigin,
 	previewOverlay *automationtx.PreviewSourceOverlay, dryRun bool,
-) (string, []automationmodel.AutomationNotificationRecipientResolution, error) {
+) (automationStepResult, error) {
+	var result automationStepResult
 	ctx, command, err := bindAutomationStepAction(ctx, tx, actor, rule, configRevision, source, runID, stepIndex, dryRun)
 	if err != nil {
-		return "", nil, err
+		return result, err
 	}
 	if runID != "" {
 		actor.RequestID = runID
@@ -40,31 +47,34 @@ func (s *Service) applyAutomationStepAction(ctx context.Context, tx *sql.Tx, act
 	worker := s.collaborators.Worker
 	switch command.Action.Kind {
 	case automationTransitionStatus:
-		resultID, err := worker.TransitionWorkItem(ctx, tx, input)
-		return resultID, nil, err
+		result.recordID, err = worker.TransitionWorkItem(ctx, tx, input)
 	case "set_fields":
 		if len(command.Action.Values) == 0 {
-			return "", nil, invalidAutomationDefinition("设置字段须填写目标字段及值")
+			return result, invalidAutomationDefinition("设置字段须填写目标字段及值")
 		}
-		resultID, err := worker.UpdateWorkItemFields(ctx, tx, input)
-		return resultID, nil, err
+		result.recordID, err = worker.UpdateWorkItemFields(ctx, tx, input)
 	case automationSetDates:
 		if command.Action.StartDate == nil && command.Action.DueDate == nil {
-			return "", nil, invalidAutomationDefinition("设置排期日期须填写开始日期或截止日期")
+			return result, invalidAutomationDefinition("设置排期日期须填写开始日期或截止日期")
 		}
-		resultID, err := worker.UpdateWorkItemDates(ctx, tx, input)
-		return resultID, nil, err
+		result.recordID, err = worker.UpdateWorkItemDates(ctx, tx, input)
+	case automationmodel.AutomationSetAssignees:
+		input.AssigneeResult = &automationmodel.AutomationAssigneeResult{}
+		result.recordID, err = worker.AssignWorkItem(ctx, tx, input)
+		switch automationDomainCode(err) {
+		case "", "automation_already_assigned", "automation_assignees_unchanged", "automation_no_eligible_assignees":
+			result.assignees = input.AssigneeResult
+		}
 	case "create_record":
-		resultID, err := worker.CreateWorkItem(ctx, tx, input)
-		return resultID, nil, err
+		result.recordID, err = worker.CreateWorkItem(ctx, tx, input)
 	case automationSendNotification:
-		resolution, err := s.applyAutomationNotification(ctx, tx, source, runID, input, origin)
-		return "", resolution, err
+		result.recipients, err = s.applyAutomationNotification(ctx, tx, source, runID, input, origin)
 	case automationSendChannelMessage:
-		return "", nil, s.enqueueAutomationChannelDelivery(ctx, tx, runID, input)
+		err = s.enqueueAutomationChannelDelivery(ctx, tx, runID, input)
 	default:
-		return "", nil, invalidAutomationDefinition("请选择可用的自动化动作")
+		return result, invalidAutomationDefinition("请选择可用的自动化动作")
 	}
+	return result, err
 }
 
 func bindAutomationStepAction(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,

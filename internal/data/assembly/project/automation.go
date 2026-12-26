@@ -51,6 +51,7 @@ func NewAutomationRepo(db *sql.DB, crossSpaceHooks crossspacetx.Hooks, workItems
 		LoadProjectTemplates:   definition.LoadAutomationTemplatesTx,
 		ListExecutors:          automation.ListAutomationExecutorsTx,
 		LockExecutorGrant:      automation.LockAutomationExecutorGrantTx,
+		RequireAssignees:       workitem.RequireAutomationAssigneesTx,
 		LockExistingRuleGrant:  automation.LockAutomationRuleGrantTx,
 		ValidateDefinition:     definition.ValidateAutomationDefinitionTx,
 		AuthorizeMetricDigest:  authorizeAutomationMetricDigest,
@@ -106,6 +107,7 @@ func NewAutomationRepo(db *sql.DB, crossSpaceHooks crossspacetx.Hooks, workItems
 		TransitionWorkItem:   mode.action(withWriters, workItems.TransitionAutomationWorkItemTx),
 		UpdateWorkItemFields: mode.action(withWriters, workItems.UpdateAutomationWorkItemFieldsTx),
 		UpdateWorkItemDates:  mode.action(withWriters, workItems.UpdateAutomationWorkItemDatesTx),
+		AssignWorkItem:       mode.action(withWriters, workItems.AssignAutomationWorkItemTx),
 		CreateWorkItem:       mode.action(withWriters, workItems.CreateAutomationWorkItemTx),
 	}
 	if mode == AutomationHTTP {

@@ -5,7 +5,24 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+
+	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 )
+
+func TestRewriteImportedAutomationAssigneeRole(t *testing.T) {
+	source := AutomationAction{Kind: AutomationSetAssignees, Assignees: &automationmodel.AutomationAssignees{
+		Kind: "role", RoleID: "qa", Mode: "replace",
+	}}
+	got := rewriteImportedAutomationAction(source, func(kind, id string) string {
+		if kind == projectDefinitionRole && id == "qa" {
+			return "local-qa"
+		}
+		return id
+	})
+	if got.Assignees.RoleID != "local-qa" || source.Assignees.RoleID != "qa" {
+		t.Fatalf("imported role = %q, original = %q", got.Assignees.RoleID, source.Assignees.RoleID)
+	}
+}
 
 func TestPlanProjectTemplateImportRewritesProjectPartReferences(t *testing.T) {
 	source := projectTemplateImportPlanFixture(t)

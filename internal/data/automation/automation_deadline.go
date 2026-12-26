@@ -47,6 +47,7 @@ const automationScheduledGrantedRulesSQL = `
 		AND h.deleted_at IS NULL
 	JOIN application_project_grants g ON (g.tenant_id, g.project_id, g.installation_id, g.authorization_id) =
 		(r.tenant_id, r.project_id, r.installation_id, r.authorization_id) AND g.role = 'editor'
+		AND (r.assignment_generation = 0 OR (g.automation_assign AND g.assignment_generation = r.assignment_generation))
 	JOIN application_installations i ON (i.tenant_id, i.id) = (g.tenant_id, g.installation_id)
 		AND i.revoked_at IS NULL AND $2::text[] <@ i.authorized_scopes
 `

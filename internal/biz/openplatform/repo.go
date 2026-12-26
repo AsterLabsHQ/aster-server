@@ -15,7 +15,7 @@ type Repo interface {
 	RotateApplicationSecret(context.Context, authz.Subject, string, string) (ApplicationInstallationCredential, error)
 	UninstallApplication(context.Context, authz.Subject, string, string) error
 	ApplicationProjectGrants(context.Context, authz.Subject, string) ([]ApplicationProjectGrant, error)
-	SetApplicationProjectGrant(context.Context, authz.Subject, string, string, string, string) (ApplicationProjectGrant, error)
+	PutApplicationProjectGrant(context.Context, authz.Subject, string, string, string, SetApplicationProjectGrantInput) (ApplicationProjectGrant, error)
 	RemoveApplicationProjectGrant(context.Context, authz.Subject, string, string, string) error
 	ApplicationIdentity(context.Context, authz.InstallationBearer) (ApplicationIdentity, error)
 	IssueApplicationToken(context.Context, string, string, string, []string) (ApplicationAccessToken, error)

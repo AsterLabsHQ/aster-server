@@ -11,6 +11,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
+	automationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/automation"
 )
 
 const automationCollectionChunkSize = 50
@@ -180,6 +181,12 @@ func (s *Service) advanceAutomationCollection(ctx context.Context, tx *sql.Tx, c
 			return cancelAutomationCollection(ctx, tx, current, candidate.batchID)
 		}
 		return false, err
+	}
+	if pinned.AssignmentGeneration > 0 {
+		execution := automationtx.InstallationExecutionForActor(ctx, actor)
+		if execution == nil || execution.AssignmentGeneration != pinned.AssignmentGeneration {
+			return cancelAutomationCollection(ctx, tx, current, candidate.batchID)
+		}
 	}
 	// Validate current field policy before reading attributes for matching.
 	if err := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, pinned.TenantID, pinned.ProjectID, configRevision,

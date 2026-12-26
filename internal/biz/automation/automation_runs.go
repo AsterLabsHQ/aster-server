@@ -43,7 +43,8 @@ func (run *RunOutcome) Record(index int, resultID, code string) automationmodel.
 		if resultID != "" && (run.ResultRecordID == "" || !run.created && step.Kind == "create_record") {
 			run.ResultRecordID, run.created = resultID, step.Kind == "create_record"
 		}
-	case TransitionSourceMismatchCode, NotificationNoRecipientsCode, "automation_notification_source_node_mismatch":
+	case TransitionSourceMismatchCode, NotificationNoRecipientsCode, "automation_notification_source_node_mismatch",
+		"automation_already_assigned", "automation_assignees_unchanged":
 		step.ReasonCode = code
 		if run.Status == "skipped" && run.ReasonCode == "" {
 			run.ReasonCode = code

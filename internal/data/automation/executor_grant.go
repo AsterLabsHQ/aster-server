@@ -44,9 +44,9 @@ func ListAutomationExecutorsTx(ctx context.Context, tx *sql.Tx, tenantID, projec
 	return executors, nil
 }
 
-func LockAutomationExecutorGrantTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, installationID string, authorizationID int64) (int64, error) {
+func LockAutomationExecutorGrantTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, installationID string, authorizationID int64) (int64, int64, error) {
 	grant, err := readExecutorGrant(ctx, tx, tenantID, projectID, installationID, authorizationID, true)
-	return grant.AuthorizationID, err
+	return grant.AuthorizationID, grant.AssignmentGeneration, err
 }
 
 func readRuleGrant(ctx context.Context, tx *sql.Tx, rule automationtx.AutomationRuleRevision, lock bool) (authzread.ApplicationProjectEditorGrant, error) {
@@ -57,7 +57,10 @@ func readRuleGrant(ctx context.Context, tx *sql.Tx, rule automationtx.Automation
 }
 
 func LockAutomationRuleGrantTx(ctx context.Context, tx *sql.Tx, rule automationtx.AutomationRuleRevision) error {
-	_, err := readRuleGrant(ctx, tx, rule, true)
+	grant, err := readRuleGrant(ctx, tx, rule, true)
+	if err == nil && rule.AssignmentGeneration > 0 && rule.AssignmentGeneration != grant.AssignmentGeneration {
+		return automationmodel.AuthorityUnavailable()
+	}
 	return err
 }
 
@@ -92,6 +95,26 @@ func LoadAutomationRuleExecutionTx(ctx context.Context, tx *sql.Tx, rule automat
 		Tx: tx, Subject: subject, ProjectID: rule.ProjectID, ProjectRevision: grant.ProjectRevision,
 		AuthorizationID: grant.AuthorizationID, InstallationLocked: lock, RuleID: rule.ID,
 		RuleRevision: rule.Revision, SourceTypeID: rule.Trigger.TypeID, ActionJSON: actionJSON, ActionsJSON: actionsJSON,
+	}
+	// Keep the ordinary installation usable so a denied assignment gets its own receipt.
+	if automationmodel.AssignmentAuthorized(rule.AssignmentGeneration, grant.AssignmentGeneration) {
+		publisher, err := authz.NewMemberSubject(rule.TenantID, rule.PublisherID)
+		if err != nil {
+			return ctx, automationmodel.Actor{}, automationmodel.AuthorityUnavailable()
+		}
+		_, err = authzread.RequireConfigAdmin(ctx, tx, publisher, rule.ProjectID, false)
+		if err != nil && automationDomainCode(err) == "" {
+			return ctx, automationmodel.Actor{}, err
+		}
+		if err == nil {
+			human, err := authzread.IsHumanMemberTx(ctx, tx, publisher)
+			if err != nil {
+				return ctx, automationmodel.Actor{}, err
+			}
+			if human {
+				execution.AssignmentGeneration, execution.PublisherID = grant.AssignmentGeneration, rule.PublisherID
+			}
+		}
 	}
 	return automationtx.WithInstallationExecution(ctx, execution), actor, nil
 }

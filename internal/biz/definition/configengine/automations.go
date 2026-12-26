@@ -45,6 +45,7 @@ const (
 	AutomationCollectionMonth          = "month"
 	AutomationTransitionStatus         = "transition_status"
 	AutomationSetDates                 = "set_dates"
+	AutomationSetAssignees             = automationmodel.AutomationSetAssignees
 	AutomationSendNotification         = "send_notification"
 	AutomationSendChannelMessage       = "send_channel_message"
 	AutomationSendMetricDigest         = "send_metric_digest"
@@ -276,7 +277,7 @@ func ValidateMetricDigestAutomation(trigger AutomationTrigger, conditions []Auto
 	if len(action.Charts) == 0 || len(action.Charts) > MaxMetricDigestCharts || action.TypeID != "" || action.Title != "" ||
 		action.Values != nil || action.StartDate != nil || action.DueDate != nil ||
 		action.WorkflowID != "" || action.FromStatusID != "" || action.ToStatusID != "" ||
-		action.Recipients != nil || action.NotificationTemplate != nil {
+		action.Recipients != nil || action.NotificationTemplate != nil || action.Assignees != nil {
 		return invalidAutomationDefinition("度量摘要须选择 1 至 10 张已保存图表和一个发送目标")
 	}
 	charts := make(map[string]bool, len(action.Charts))
@@ -755,6 +756,12 @@ func automationDatesReversed(start, due string) bool {
 }
 
 func validateAutomationActionShape(trigger AutomationTrigger, action AutomationAction, expectedStatusID string, seenTransition bool, transitionWorkflowID string) error {
+	if action.Kind == AutomationSetAssignees {
+		return action.ValidateAssignees()
+	}
+	if action.Assignees != nil {
+		return invalidAutomationDefinition("仅指派负责人动作可设置指派对象")
+	}
 	switch action.Kind {
 	case AutomationSendNotification:
 		if action.ChannelID != "" || action.StartDate != nil || action.DueDate != nil {
@@ -1070,6 +1077,17 @@ func ValidateAutomationRuleReferencesWithWorkflowCheck(kinds map[string]Type, de
 			}
 		case AutomationSetDates:
 			continue
+		case AutomationSetAssignees:
+			if action.Assignees.Kind == "role" {
+				if definition == nil {
+					return invalidAutomationDefinition("指派负责人须引用触发工作项类型的角色")
+				}
+				kind, err := workitemmodel.ConfiguredProjectType(*definition, source.ID)
+				if err != nil || !slices.Contains(kind.RoleIDs, action.Assignees.RoleID) {
+					return invalidAutomationDefinition("指派负责人须引用触发工作项类型的角色")
+				}
+			}
+			continue
 		case "create_record":
 			if target.ID == "" || target.Visibility == ParticipantsRecordVisibility || len(target.ReadGroupIDs) != 0 {
 				return invalidAutomationDefinition("创建工作项的类型须存在并对项目公开")
@@ -1098,7 +1116,7 @@ func ValidateAutomationRuleReferencesWithWorkflowCheck(kinds map[string]Type, de
 		case AutomationTransitionStatus:
 			continue
 		default:
-			return invalidAutomationDefinition("请选择设置字段、设置排期日期、创建工作项、状态流转或通知动作")
+			return invalidAutomationDefinition("请选择设置字段、设置排期日期、指派负责人、创建工作项、状态流转或通知动作")
 		}
 		targetFields := indexBy(target.Fields, func(field Field) string { return field.ID })
 		for id, value := range action.Values {
@@ -1508,6 +1526,7 @@ func AutomationActionsNeedDefinition(actions []AutomationAction, executing bool)
 	return slices.ContainsFunc(actions, func(action AutomationAction) bool {
 		return action.Kind == "create_record" ||
 			(!executing && action.Kind == AutomationTransitionStatus) ||
+			(action.Kind == AutomationSetAssignees && action.Assignees != nil && action.Assignees.Kind == "role") ||
 			(action.Kind == AutomationSendNotification && action.IncludesRecipient(AutomationNotificationRoles))
 	})
 }
