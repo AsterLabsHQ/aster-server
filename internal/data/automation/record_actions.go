@@ -6,17 +6,16 @@ import (
 	"encoding/json"
 	"time"
 
+	automationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/automation"
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
 	automationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/automation"
 )
 
 const (
-	automationTransitionStatus             = "transition_status"
-	automationSetDates                     = "set_dates"
-	automationSendNotification             = "send_notification"
-	automationTransitionSourceMismatchCode = "transition_source_mismatch"
-	automationNotificationNoRecipientsCode = "automation_notification_no_recipients"
+	automationTransitionStatus = "transition_status"
+	automationSetDates         = "set_dates"
+	automationSendNotification = "send_notification"
 )
 
 func automationActionMutatesSource(kind string) bool {
@@ -112,7 +111,7 @@ func (s *Service) applyAutomationNotification(ctx context.Context, tx *sql.Tx, s
 		return nil, err
 	}
 	if len(recipients.Members) == 0 {
-		return recipients.Resolution, conflict(automationNotificationNoRecipientsCode, "当前工作项没有可接收通知的成员")
+		return recipients.Resolution, conflict(automationbiz.NotificationNoRecipientsCode, "当前工作项没有可接收通知的成员")
 	}
 	if input.DryRun {
 		return recipients.Resolution, nil
@@ -148,9 +147,4 @@ func (s *Service) enqueueAutomationChannelDelivery(ctx context.Context, tx *sql.
 		return errMissingNotificationWriter
 	}
 	return s.notificationWriter.EnqueueChannelDelivery(ctx, tx, delivery)
-}
-
-func automationActionSkipped(reason string) bool {
-	return reason == automationTransitionSourceMismatchCode || reason == automationNotificationNoRecipientsCode ||
-		reason == "automation_notification_source_node_mismatch"
 }

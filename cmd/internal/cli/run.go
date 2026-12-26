@@ -170,10 +170,7 @@ func (r *Runner) execute(processContext context.Context, cmd invocation, cfg con
 		}
 		return worker.RunQueues(processContext, cfg.Worker, fileClient.Queues(db)...)
 	case "run-workflow-jobs":
-		start, err := wireWorkflowJobs(cfg, resources, fileClient.Store)
-		if err != nil {
-			return err
-		}
+		start := wireWorkflowJobs(cfg, resources, fileClient.Store)
 		stop := start(processContext)
 		<-processContext.Done()
 		return stop()

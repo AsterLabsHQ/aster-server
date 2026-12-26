@@ -1214,7 +1214,7 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 		t.Fatalf("bug1 after by-code update: title=%q rev=%d", gotBug1.Title, gotBug1.Revision)
 	}
 
-	// 3. Mode "create" unchanged: exported file containing __id and __code auto-ignores both and creates new items.
+	// Creation requires explicit consent to ignore identifiers.
 	createSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: "create-from-export.csv",
@@ -1222,10 +1222,19 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	if createSess.Mode != importexportbiz.RecordImportModeCreate ||
-		!createSess.Columns[0].Ignored || !createSess.Columns[1].Ignored {
-		t.Fatalf("create mode must default to create and auto-ignore __id/__code: %+v", createSess)
+		createSess.Columns[0].ErrorCode != "read_only_field" || createSess.Columns[1].ErrorCode != "read_only_field" {
+		t.Fatalf("create mode must reject read-only identifiers: %+v", createSess)
 	}
 	createPrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, createSess.ID)
+	must(t, err)
+	if createPrev.PreviewHash != "" || len(createPrev.ColumnErrors) != 2 || createPrev.CreatableRows != 0 {
+		t.Fatalf("read-only identifiers allowed creation: %+v", createPrev)
+	}
+	_, err = importer.UpdateRecordImportMapping(ctx, importExportActorForTest(t, admin), project.ID, createSess.ID, importexportbiz.UpdateRecordImportMappingInput{
+		Columns: []importexportbiz.RecordImportColumnMappingInput{{Index: 0, Ignored: true}, {Index: 1, Ignored: true}},
+	})
+	must(t, err)
+	createPrev, err = importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, createSess.ID)
 	must(t, err)
 	if createPrev.CreatableRows != 2 || createPrev.UpdatableRows != 0 || createPrev.UnchangedRows != 0 || createPrev.ErrorRows != 0 {
 		t.Fatalf("unexpected create preview from exported file: %+v", createPrev)

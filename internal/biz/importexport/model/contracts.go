@@ -131,6 +131,15 @@ type UpdateRecordInput struct {
 type UpdateRecordResult struct {
 	RecordID string
 	Changed  bool
+	Digest   string
+}
+
+// UpdateBatch binds visible targets and their commands to one transaction.
+type UpdateBatch struct {
+	Records       map[string]Record
+	Codes         map[string]string
+	PrepareUpdate func(context.Context, int64, UpdateRecordInput) (UpdateRecordResult, error)
+	UpdateRecord  func(context.Context, int64, string, UpdateRecordInput) (UpdateRecordResult, error)
 }
 
 type Member struct {
@@ -139,9 +148,12 @@ type Member struct {
 }
 
 type Record struct {
-	ID     string
-	TypeID string
-	Values map[string]json.RawMessage
+	ID          string
+	TypeID      string
+	Title       string
+	Values      map[string]json.RawMessage
+	AssigneeIDs []string
+	Schedule    *Schedule
 }
 
 type CrossSpacePeer struct {
@@ -175,6 +187,7 @@ type CrossSpaceEndpoint struct {
 type ProjectAccess struct {
 	Admin                     bool
 	CheckCreatable            func(context.Context, string) error
+	CheckReadScope            func(context.Context) error
 	CheckTypeAccessible       func(context.Context, string) error
 	Definition                func(context.Context, int64, string) (Definition, error)
 	AllowsField               func(context.Context, string, Field, bool) (bool, error)
@@ -182,11 +195,10 @@ type ProjectAccess struct {
 	CanReadFilterField        func(context.Context, Relation) (bool, error)
 	CrossSpacePeers           func(context.Context, string) (map[string]CrossSpacePeer, error)
 	VisibleRecord             func(context.Context, string) (Record, error)
-	ResolveRecordByCode       func(context.Context, string) (string, error)
+	LoadUpdateBatch           func(context.Context, []UpdateRecordInput, map[string]bool) (UpdateBatch, error)
 	CrossSpaceEndpoint        func(context.Context, string) (CrossSpaceEndpoint, error)
 	MissingRequiredFormFields func(context.Context, int64, string, map[string]json.RawMessage) ([]string, error)
 	PrepareCreation           func(context.Context, int64, CreateRecordInput) (Record, error)
-	PrepareUpdate             func(context.Context, int64, UpdateRecordInput) (UpdateRecordResult, error)
 	CheckProspectiveAudience  func(context.Context, Record) error
 }
 

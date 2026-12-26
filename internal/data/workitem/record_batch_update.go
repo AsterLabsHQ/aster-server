@@ -57,12 +57,12 @@ type recordBatchRow struct {
 	Schedule    *Schedule
 }
 
-// recordBatchState holds what the check of every row reads. Nothing is written
-// between loading it and checking the last row. The writes read each row again.
+// Import chunks use each locked target at most once. Other batch writes reload it.
 type recordBatchState struct {
-	records   map[string]workitembiz.Record
-	actions   map[string]recordActionAccess
-	revisions map[string]workitembiz.WorkItemRevision
+	records       map[string]workitembiz.Record
+	actions       map[string]recordActionAccess
+	revisions     map[string]workitembiz.WorkItemRevision
+	importMembers map[string]bool
 }
 
 func (access recordAccess) forBatchCheck(ctx context.Context, recordIDs []string) (recordAccess, error) {
@@ -289,7 +289,10 @@ func (s *Service) previewRecordBatchUpdate(ctx context.Context, actor workitembi
 // checkRecordBatchRow dry-runs one item against the state before the batch.
 func (s *Service) checkRecordBatchRow(ctx context.Context, access recordAccess, configRevision int64, row recordBatchUpdateEntry, attachmentClaims map[string]string) (workitembiz.Record, error) {
 	if row.rejected != nil {
-		if err := access.requireBatchUpdate(ctx, row); err != nil {
+		if err := access.requireBatchUpdateAccess(ctx, row.id); err != nil {
+			return workitembiz.Record{}, err
+		}
+		if err := access.requireWorkItemRevision(ctx, row.id, row.update.workItemRevision); err != nil {
 			return workitembiz.Record{}, err
 		}
 		return workitembiz.Record{}, row.rejected
@@ -299,17 +302,16 @@ func (s *Service) checkRecordBatchRow(ctx context.Context, access recordAccess, 
 	return s.updateRecordInTransaction(ctx, access, configRevision, row.id, update, true)
 }
 
-// requireBatchUpdate checks what concerns the item as a whole. Without it, an item
-// with invalid input would explain its cells to a caller who may not change it.
-func (access recordAccess) requireBatchUpdate(ctx context.Context, row recordBatchUpdateEntry) error {
-	if err := access.requireVisible(ctx, row.id); err != nil {
+// Invalid or empty rows require the same access as a real edit.
+func (access recordAccess) requireBatchUpdateAccess(ctx context.Context, id string) error {
+	if err := access.requireVisible(ctx, id); err != nil {
 		return err
 	}
-	record, err := access.fullRecord(ctx, row.id)
+	record, err := access.fullRecord(ctx, id)
 	if err != nil {
 		return err
 	}
-	action, err := access.loadRecordActionAccess(ctx, row.id)
+	action, err := access.loadRecordActionAccess(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -318,10 +320,7 @@ func (access recordAccess) requireBatchUpdate(ctx context.Context, row recordBat
 			return err
 		}
 	}
-	if err := requireRecordMutable(record); err != nil {
-		return err
-	}
-	return access.requireWorkItemRevision(ctx, row.id, row.update.workItemRevision)
+	return requireRecordMutable(record)
 }
 
 // recordBatchFieldErrors names the changes of a rejected item that fail on their

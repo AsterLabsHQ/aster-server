@@ -16,7 +16,7 @@ baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
   desired_sha256: 8af22a787f258680aae9cd96b2831f895845499b448e7f5bc989826b5802f16b
-  sql_sha256: 0758fa62048190dbe222a4d12e51fb3c1887df4074df4f0404393254cc3d089c
+  sql_sha256: d6a54b5540f9684cd11c16cd4f12224f24e53374a0cd2d9c104ddf93b9109dc3
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -58,6 +58,32 @@ active_schema:
       on_delete: no action
       on_update: no action
   replaced_functions:
+    - before:
+          name: project_customer_record_import_event
+          signature: project_customer_record_import_event(scope_tenant text , scope_project text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: c61deb7a0ffa80d928f0bf8600b660b933b6d1497e29c42e2d0f30859a0fed13
+          reads:
+            - entity_types
+            - record_import_sessions
+          calls:
+            - parse_work_item_uuid
+            - project_public_record_type_allows
+      after:
+          name: project_customer_record_import_event
+          signature: project_customer_record_import_event(scope_tenant text , scope_project text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: 915e71623f0c8abe7d5212676171ea00c422c8bf23625cc90ee4e54aca06fd67
+          reads:
+            - entity_types
+            - record_import_sessions
+          calls:
+            - parse_work_item_uuid
+            - project_public_record_type_allows
     - before:
           name: enqueue_cross_project_node_start_jobs
           signature: enqueue_cross_project_node_start_jobs(source_tenant text , source_project text , source_record uuid , source_node text)
@@ -137,6 +163,63 @@ active_schema:
           source: ""
           language: sql
           definition_sha256: c2e3ec8802bd64f16721002eb6960e2d3414348413f4db91f357c1c7a19b306f
+  replaced_triggers:
+    - before:
+          name: records_advance_node_lifecycle_stamp
+          table: records
+          owner: workitem
+          function: advance_record_node_lifecycle_stamp
+          function_owner: workitem
+          tier: B
+          source: ""
+          definition_sha256: 1fcf91f4c2ea591475339556c63ca606d2accbd03d4046e7b5db9e75b9d67035
+          events: before update of archived_at , deleted_at
+          scope: row
+          mutates_new_row: true
+          write_tables:
+            - records
+      after:
+          name: records_advance_node_lifecycle_stamp
+          table: records
+          owner: workitem
+          function: advance_record_node_lifecycle_stamp
+          function_owner: workitem
+          tier: B
+          source: ""
+          definition_sha256: d6a0f2ba9828523cc699fa5f852d00ce5c7b1d12a2bb2eb415523762b44efb56
+          events: before update of archived_at , deleted_at , terminated_at , frozen_at
+          scope: row
+          mutates_new_row: true
+          write_tables:
+            - records
+    - before:
+          name: records_touch_header_clock
+          table: records
+          owner: workitem
+          function: touch_record_header_clock
+          function_owner: workitem
+          tier: B
+          source: ""
+          definition_sha256: 1de72f6b4f131f5aee9be6d8209a5e15ee040a759ab58f07d007802e43f5993e
+          events: before update of title , type_id , status , flow_key , archived_at , deleted_at , business_line_id , business_line_space_id , planned_start_date , planned_due_date , estimate_minutes , number_series_id , record_number
+          scope: row
+          mutates_new_row: true
+          write_tables:
+            - records
+      after:
+          name: records_touch_header_clock
+          table: records
+          owner: workitem
+          function: touch_record_header_clock
+          function_owner: workitem
+          tier: B
+          source: ""
+          definition_sha256: ff729eb6fbabfd1a53abb8dfd748333c424ac843fe2582790a614234f406fd50
+          events: before update of title , type_id , status , flow_key , archived_at , deleted_at , terminated_at , terminated_by_member_id , termination_reason_id , termination_note , frozen_at , frozen_by_member_id , freeze_note , business_line_id , business_line_space_id , planned_start_date , planned_due_date , estimate_minutes , number_series_id , record_number
+          scope: row
+          mutates_new_row: true
+          write_tables:
+            - records
   added_tables:
     - name: runtime_active_grants
       owner: platform
@@ -513,26 +596,6 @@ active_schema:
       referenced_columns: [id]
       on_delete: cascade
       on_update: no action
-    - table: records
-      owner: workitem
-      columns: [tenant_id, terminated_by_member_id]
-      constraint: records_terminated_by_member_fk
-      references: tenant_members
-      referenced_owner: identity
-      referenced_columns: [tenant_id, id]
-      on_delete: set null
-      on_update: no action
-      delete_sets: [terminated_by_member_id]
-    - table: records
-      owner: workitem
-      columns: [tenant_id, frozen_by_member_id]
-      constraint: records_frozen_by_member_fk
-      references: tenant_members
-      referenced_owner: identity
-      referenced_columns: [tenant_id, id]
-      on_delete: set null
-      on_update: no action
-      delete_sets: [frozen_by_member_id]
   foreign_key_delete_actions:
     - table: record_node_assignees
       constraint: record_node_assignees_tenant_id_project_id_member_id_fkey

@@ -12,7 +12,6 @@ func TestImportableExportCellFormat(t *testing.T) {
 	row := recordQueryRow{
 		RecordQueryItem: workitemquery.RecordQueryItem{
 			ID:          "rec-1",
-			DisplayCode: "TASK-1",
 			Title:       "=SUM(A1)",
 			TypeID:      "task",
 			Status:      "open",
@@ -34,9 +33,6 @@ func TestImportableExportCellFormat(t *testing.T) {
 	if got := formatImportableExportCell(row, meta, fieldDef{}, false, workitemquery.ColCode, false); got != "TASK-9" {
 		t.Fatalf("importable code cell with meta = %q, want TASK-9", got)
 	}
-	if got := formatImportableExportCell(row, recordExportMetadata{}, fieldDef{}, false, workitemquery.ColCode, false); got != "TASK-1" {
-		t.Fatalf("importable code cell fallback = %q, want TASK-1", got)
-	}
 	if got := formatImportableExportCell(row, meta, fieldDef{}, false, workitemquery.ColTitle, true); got != "'=SUM(A1)" {
 		t.Fatalf("title cell = %q", got)
 	}
@@ -50,12 +46,11 @@ func TestImportableExportCellFormat(t *testing.T) {
 		t.Fatalf("relation cell = %q", got)
 	}
 
-	// Omitted columns on importable export include __id and __code for update round-trips.
 	imp := workitemquery.RecordExportInput{Importable: true}
 	if _, _, err := normalizeRecordExport(&imp); err != nil {
 		t.Fatalf("normalizeRecordExport importable: %v", err)
 	}
-	if len(imp.Columns) != 3 || imp.Columns[0] != workitemquery.ColID || imp.Columns[1] != workitemquery.ColCode || imp.Columns[2] != workitemquery.ColTitle {
+	if len(imp.Columns) != 1 || imp.Columns[0] != workitemquery.ColTitle {
 		t.Fatalf("unexpected default importable columns: %v", imp.Columns)
 	}
 	plain := workitemquery.RecordExportInput{}

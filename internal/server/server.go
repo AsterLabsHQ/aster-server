@@ -58,6 +58,7 @@ type Config struct {
 	TenantLookup       TenantLookup
 	MemberTokenIsHuman func(context.Context, authz.Subject) (bool, error)
 	Agents             agentbiz.Repo
+	AgentTools         agentbiz.ToolRepo
 
 	Identity     identitybiz.Repo
 	Definition   definitionbiz.Repo
@@ -110,7 +111,8 @@ type Config struct {
 	Metrics metricsquery.Reader
 	// WorkItemQuery serves the read-only work-item list, query, cross-project
 	// query, and export routes defined by internal/biz/query/workitem.
-	WorkItemQuery workitemquery.Reader
+	WorkItemQuery  workitemquery.Reader
+	DelegatedQuery workitemquery.DelegatedReader
 	// WorkItem serves the work-item collaboration (comments, followers),
 	// project attachments, project role default bindings, record links, and
 	// local related view routes defined by internal/biz/workitem.
@@ -119,6 +121,7 @@ type Config struct {
 
 type service struct {
 	remoteIdentity     *identityClient
+	callers            *callerPolicy
 	healthCheck        func(context.Context) error
 	holidayCalendars   planningbiz.HolidayCalendarRepo
 	workCalendars      planningbiz.WorkCalendarRepo
@@ -142,12 +145,14 @@ type service struct {
 	panorama           panoramaquery.Reader
 	metrics            metricsquery.Reader
 	workItemQuery      workitemquery.Reader
+	delegatedQuery     workitemquery.DelegatedReader
 	workItem           workitembiz.Repo
 	secureCookies      bool
 	addresses          conf.TenantAddresses
 	tenantLookup       TenantLookup
 	memberTokenIsHuman func(context.Context, authz.Subject) (bool, error)
 	agents             agentbiz.Repo
+	agentTools         agentbiz.ToolRepo
 
 	identity        identitybiz.Repo
 	importExport    importexportbiz.Repo
@@ -166,15 +171,16 @@ type service struct {
 
 // Register attaches the HTTP contract to a Kratos server.
 func Register(server *kratoshttp.Server, cfg Config) error {
-	return registerHTTP(server, cfg, conf.RoleServe, nil)
+	return registerHTTP(server, cfg, conf.RoleServe, nil, nil)
 }
 
-func registerHTTP(server *kratoshttp.Server, cfg Config, role conf.Role, remote *identityClient) error {
+func registerHTTP(server *kratoshttp.Server, cfg Config, role conf.Role, remote *identityClient, callers *callerPolicy) error {
 	if len(cfg.WebhookSigningKey) != 0 && len(cfg.WebhookSigningKey) != 32 {
 		return errors.New("api webhook signing key must contain 32 bytes")
 	}
 	svc := service{
 		remoteIdentity:     remote,
+		callers:            callers,
 		healthCheck:        cfg.HealthCheck,
 		holidayCalendars:   cfg.HolidayCalendars,
 		workCalendars:      cfg.WorkCalendars,
@@ -198,12 +204,14 @@ func registerHTTP(server *kratoshttp.Server, cfg Config, role conf.Role, remote 
 		panorama:           cfg.Panorama,
 		metrics:            cfg.Metrics,
 		workItemQuery:      cfg.WorkItemQuery,
+		delegatedQuery:     cfg.DelegatedQuery,
 		workItem:           cfg.WorkItem,
 		secureCookies:      !cfg.PlainHTTP,
 		addresses:          cfg.TenantAddresses,
 		tenantLookup:       cfg.TenantLookup,
 		memberTokenIsHuman: cfg.MemberTokenIsHuman,
 		agents:             cfg.Agents,
+		agentTools:         cfg.AgentTools,
 
 		identity:        cfg.Identity,
 		importExport:    cfg.ImportExport,
@@ -241,9 +249,13 @@ func httpEndpoints(svc service) ([]protohttp.Endpoint, error) {
 		if !binding.owner.Backend() {
 			return nil, errors.New("missing HTTP route owner")
 		}
+		action := restrictRunBearer(binding)
+		if svc.callers != nil {
+			action = svc.callers.route(binding.entry, action)
+		}
 		policies = append(policies, protohttp.Policy{
 			Method: binding.entry.Method, Path: binding.entry.Path, Owner: string(binding.owner),
-			Action: restrictRunBearer(binding),
+			Action: action,
 		})
 	}
 	return protohttp.Bind(policies)

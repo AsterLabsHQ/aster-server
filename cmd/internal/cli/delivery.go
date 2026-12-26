@@ -4,45 +4,13 @@ import (
 	"context"
 
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
-	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
 	"github.com/AsterLabsHQ/aster-server/pkg/jobrunner"
-	"github.com/AsterLabsHQ/aster-server/pkg/smtpmail"
 )
-
-// NewIdentityMailService supplies the sealed-message store for deliver-events.
-func NewIdentityMailService(cfg conf.Config, tx *platformdb.TxManager) (*identity.Service, error) {
-	secrets, err := identity.NewSecrets(cfg.SingleSignOn.Key.Bytes())
-	if err != nil {
-		return nil, err
-	}
-	return identity.NewService(tx, identity.WithSecrets(secrets)), nil
-}
-
-// NewIdentityMailSender returns nil when SMTP is unconfigured so the queue stays idle.
-func NewIdentityMailSender(cfg conf.Config) (identity.MailSender, error) {
-	if !cfg.Mail.Configured() {
-		return nil, nil
-	}
-	return identity.NewSMTPMailer(cfg.Mail)
-}
-
-// NewNotificationMailSender returns nil when SMTP is unconfigured so the notification mail job is not started.
-func NewNotificationMailSender(cfg conf.Config) (notification.MailSender, error) {
-	if !cfg.Mail.Configured() {
-		return nil, nil
-	}
-	return smtpmail.NewClient(smtpmail.Config{
-		SMTPAddr:     cfg.Mail.SMTPAddr,
-		SMTPUser:     cfg.Mail.SMTPUser,
-		SMTPPassword: cfg.Mail.SMTPPassword.Value(),
-		From:         cfg.Mail.From,
-	})
-}
 
 // NewDeliveryQueues constructs the senders without starting any polling.
 func NewDeliveryQueues(

@@ -12,7 +12,7 @@ import (
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
-	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 )
 
 const myWorkAssignedRecordsSQL = `WITH potential_node_work AS MATERIALIZED (
@@ -105,7 +105,7 @@ func (s *Service) MyWork(ctx context.Context, actor workitembiz.Actor, input wor
 	err = s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
 		visible := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(2), authzsql.Ref("member.role = 'admin'"), authzsql.NotDeleted)
 		rows, err := tx.QueryContext(ctx, myWorkAssignedRecordsSQL+`SELECT `+projectRowColumns+`, kind.name,
-			COALESCE(status.name, ''), COALESCE(status.category, ''), `+platformdb.RecordStatusColorSQL+`,
+			COALESCE(status.name, ''), COALESCE(status.category, ''), `+statussql.Color+`,
 			COALESCE(to_char(work.due_date, 'YYYY-MM-DD'), ''), work.as_assignee, work.nodes, `+
 			recordColumns+recordFrom+myWorkVisibleSQL+visible+myWorkPageSQL,
 			actor.TenantID(), actor.MemberID(), input.IncludeCompleted, input.ByDueDate,

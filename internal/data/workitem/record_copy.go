@@ -49,28 +49,6 @@ type copyRecordReceipt struct {
 	DroppedFields []copyRecordDroppedRef `json:"droppedFields,omitempty"`
 }
 
-type recordCopyFieldAccess struct {
-	readable bool
-	writable bool
-}
-
-type recordCopyContext struct {
-	definition          configmodel.ProjectDefinition
-	kind                configmodel.ProjectWorkItemType
-	admin               bool
-	fieldAccess         map[string]recordCopyFieldAccess
-	activeMembers       map[string]bool
-	businessLineActive  bool
-	businessLineRouting string
-	ownerID             string
-	titleOverride       *string
-}
-
-type recordCopyPlan struct {
-	input           workitembiz.CreateWorkItemInput
-	droppedFieldIDs []string
-}
-
 type copiedSubtaskEntry struct {
 	id      string
 	ownerID string
@@ -225,7 +203,7 @@ func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, p
 		if err != nil {
 			return err
 		}
-		activeLines, err := loadActiveBusinessLinesForCopy(ctx, tx, actor.TenantID(), projectID, allSources)
+		activeLines, err := loadActiveBusinessLinesForCopy(ctx, tx, actor.TenantID(), projectID, allSources, true)
 		if err != nil {
 			return err
 		}
@@ -234,20 +212,18 @@ func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, p
 		if err != nil {
 			return err
 		}
-		rootLineRouting, rootLineActive := activeLines[source.BusinessLineID]
-		rootPlan := planRecordCopy(source, recordCopyContext{
-			definition:          definition,
-			kind:                rootKind,
-			admin:               access.admin,
-			fieldAccess:         rootFieldAccess,
-			activeMembers:       activeMembers,
-			businessLineActive:  rootLineActive,
-			businessLineRouting: effectiveCopyBusinessLineRouting(rootKind, source.BusinessLineID, rootLineActive, rootLineRouting),
-			ownerID:             ownerID,
-			titleOverride:       titleOverride,
+		rootPlan := workitemmodel.PlanRecordCopy(source, workitemmodel.RecordCopyContext{
+			Definition:          definition,
+			Kind:                rootKind,
+			Admin:               access.admin,
+			FieldAccess:         rootFieldAccess,
+			ActiveMembers:       activeMembers,
+			ActiveBusinessLines: activeLines,
+			OwnerID:             ownerID,
+			TitleOverride:       titleOverride,
 		})
 		if allowShared {
-			if ownerID != "" || len(rootPlan.input.RoleAssignments) > 0 {
+			if ownerID != "" || len(rootPlan.Input.RoleAssignments) > 0 {
 				return workitembiz.ErrRecordCreationNeedsExclusiveProject
 			}
 			share, err := canShareRecordCreationProjectTx(ctx, tx, actor.TenantID(), projectID, revision, source.TypeID, true)
@@ -259,7 +235,7 @@ func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, p
 			}
 		}
 
-		normalizedRoot, err := s.normalizeCreateRecordInput(actor, projectID, rootPlan.input)
+		normalizedRoot, err := s.normalizeCreateRecordInput(actor, projectID, rootPlan.Input)
 		if err != nil {
 			return err
 		}
@@ -268,8 +244,8 @@ func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, p
 			return err
 		}
 
-		droppedRefs := make([]copyRecordDroppedRef, 0, len(rootPlan.droppedFieldIDs))
-		for _, fid := range rootPlan.droppedFieldIDs {
+		droppedRefs := make([]copyRecordDroppedRef, 0, len(rootPlan.DroppedFieldIDs))
+		for _, fid := range rootPlan.DroppedFieldIDs {
 			droppedRefs = append(droppedRefs, copyRecordDroppedRef{RecordID: createdRoot.ID, FieldID: fid})
 		}
 
@@ -285,18 +261,16 @@ func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, p
 				if err != nil {
 					return err
 				}
-				subLineRouting, subLineActive := activeLines[sub.record.BusinessLineID]
-				subPlan := planRecordCopy(sub.record, recordCopyContext{
-					definition:          definition,
-					kind:                subKind,
-					admin:               access.admin,
-					fieldAccess:         subFieldAccess,
-					activeMembers:       activeMembers,
-					businessLineActive:  subLineActive,
-					businessLineRouting: effectiveCopyBusinessLineRouting(subKind, sub.record.BusinessLineID, subLineActive, subLineRouting),
-					ownerID:             copiedIDs[sub.ownerID],
+				subPlan := workitemmodel.PlanRecordCopy(sub.record, workitemmodel.RecordCopyContext{
+					Definition:          definition,
+					Kind:                subKind,
+					Admin:               access.admin,
+					FieldAccess:         subFieldAccess,
+					ActiveMembers:       activeMembers,
+					ActiveBusinessLines: activeLines,
+					OwnerID:             copiedIDs[sub.ownerID],
 				})
-				normalizedSub, err := s.normalizeCreateRecordInput(actor, projectID, subPlan.input)
+				normalizedSub, err := s.normalizeCreateRecordInput(actor, projectID, subPlan.Input)
 				if err != nil {
 					return err
 				}
@@ -305,7 +279,7 @@ func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, p
 					return err
 				}
 				copiedIDs[sub.id] = createdSub.ID
-				for _, fid := range subPlan.droppedFieldIDs {
+				for _, fid := range subPlan.DroppedFieldIDs {
 					droppedRefs = append(droppedRefs, copyRecordDroppedRef{RecordID: createdSub.ID, FieldID: fid})
 				}
 			}
@@ -553,7 +527,7 @@ func (access recordAccess) projectCopyReplayDroppedFields(ctx context.Context, r
 	return slices.Compact(visible), nil
 }
 
-func (access recordAccess) loadCopyFieldAccess(ctx context.Context, source workitembiz.Record, kind configmodel.ProjectWorkItemType) (map[string]recordCopyFieldAccess, error) {
+func (access recordAccess) loadCopyFieldAccess(ctx context.Context, source workitembiz.Record, kind configmodel.ProjectWorkItemType) (map[string]workitemmodel.CopyFieldAccess, error) {
 	if access.admin || len(source.Values) == 0 {
 		return nil, nil
 	}
@@ -568,7 +542,7 @@ func (access recordAccess) loadCopyFieldAccess(ctx context.Context, source worki
 	// Non-admin callers cannot pass RoleAssignments at creation, so create-time
 	// field write checks run against an empty role roster.
 	createProbe := workitembiz.Record{TypeID: source.TypeID}
-	result := make(map[string]recordCopyFieldAccess, len(source.Values))
+	result := make(map[string]workitemmodel.CopyFieldAccess, len(source.Values))
 	for id := range source.Values {
 		policy, exists := policies[id]
 		if !exists {
@@ -588,7 +562,7 @@ func (access recordAccess) loadCopyFieldAccess(ctx context.Context, source worki
 				return nil, err
 			}
 		}
-		result[id] = recordCopyFieldAccess{readable: true, writable: writable}
+		result[id] = workitemmodel.CopyFieldAccess{Readable: true, Writable: writable}
 	}
 	return result, nil
 }
@@ -642,7 +616,7 @@ func loadActiveProjectMemberSet(ctx context.Context, tx *sql.Tx, tenantID, proje
 }
 
 func loadActiveBusinessLinesForCopy(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
-	records []workitembiz.Record,
+	records []workitembiz.Record, write bool,
 ) (map[string]string, error) {
 	seen := make(map[string]struct{})
 	for _, rec := range records {
@@ -658,7 +632,7 @@ func loadActiveBusinessLinesForCopy(ctx context.Context, tx *sql.Tx, tenantID, p
 		tenantID, projectID).Scan(&spaceID); err != nil {
 		return nil, err
 	}
-	dirRev, err := readCreateBusinessLineDirectoryRevision(ctx, tx, tenantID, spaceID, true)
+	dirRev, err := readCreateBusinessLineDirectoryRevision(ctx, tx, tenantID, spaceID, write)
 	if err != nil || dirRev == 0 {
 		return map[string]string{}, err
 	}
@@ -676,19 +650,6 @@ func loadActiveBusinessLinesForCopy(ctx context.Context, tx *sql.Tx, tenantID, p
 	return active, nil
 }
 
-func effectiveCopyBusinessLineRouting(kind configmodel.ProjectWorkItemType, sourceLineID string, active bool, routing string) string {
-	if kind.BusinessLineForm != nil && kind.BusinessLineForm.CreateMode == projectBusinessLineCreateHidden {
-		return kind.BusinessLineForm.DefaultRoutingKey
-	}
-	if sourceLineID != "" && active {
-		return routing
-	}
-	if kind.BusinessLineForm != nil {
-		return kind.BusinessLineForm.DefaultRoutingKey
-	}
-	return ""
-}
-
 func uniqueDroppedFieldIDs(refs []copyRecordDroppedRef) []string {
 	ids := make([]string, len(refs))
 	for i, ref := range refs {
@@ -696,279 +657,4 @@ func uniqueDroppedFieldIDs(refs []copyRecordDroppedRef) []string {
 	}
 	slices.Sort(ids)
 	return slices.Compact(ids)
-}
-
-// planRecordCopy builds the CreateWorkItemInput for one copied record and lists
-// caller-readable field IDs whose values were dropped or could not be copied.
-func planRecordCopy(source workitembiz.Record, cfg recordCopyContext) recordCopyPlan {
-	title := source.Title
-	if cfg.titleOverride != nil {
-		title = *cfg.titleOverride
-	}
-	input := workitembiz.CreateWorkItemInput{
-		TypeID:       source.TypeID,
-		Title:        title,
-		OwnerID:      cfg.ownerID,
-		TaskTemplate: &workitemmodel.CreateRecordTaskTemplateInput{Skip: true},
-	}
-	if source.Schedule != nil {
-		copied := *source.Schedule
-		if source.Schedule.EstimateMinutes != nil {
-			minutes := *source.Schedule.EstimateMinutes
-			copied.EstimateMinutes = &minutes
-		}
-		input.Schedule = &copied
-	}
-	for _, memberID := range source.AssigneeIDs {
-		if cfg.activeMembers[memberID] {
-			input.AssigneeIDs = append(input.AssigneeIDs, memberID)
-		}
-	}
-	if source.BusinessLineID != "" && cfg.businessLineActive &&
-		(cfg.kind.BusinessLineForm == nil || cfg.kind.BusinessLineForm.CreateMode != projectBusinessLineCreateHidden) {
-		input.BusinessLineID = source.BusinessLineID
-	}
-	if len(cfg.kind.WorkflowSelectionRules) == 0 && source.WorkflowID != "" && slices.Contains(cfg.kind.WorkflowIDs, source.WorkflowID) {
-		input.WorkflowID = source.WorkflowID
-	}
-
-	currentFields := projectTypeFields(cfg.definition, cfg.kind)
-	values := make(map[string]json.RawMessage)
-	var dropped []string
-
-	for _, fieldID := range slices.Sorted(maps.Keys(source.Values)) {
-		raw := source.Values[fieldID]
-		if len(raw) == 0 || recordValueCleared(raw) {
-			continue
-		}
-		access := cfg.fieldAccess[fieldID]
-		if !cfg.admin && !access.readable {
-			continue
-		}
-		field, bound := currentFields[fieldID]
-		if !bound {
-			dropped = append(dropped, fieldID)
-			continue
-		}
-		if field.Kind == formulaFieldKind {
-			continue
-		}
-		if !cfg.admin && !access.writable {
-			continue
-		}
-		if field.Kind == attachmentFieldKind {
-			// File bindings are unique per file_id in the project, so attachments
-			// cannot be shared across two work items without copying bytes.
-			if ids, err := parseAttachmentFieldIDs(raw); err != nil || len(ids) > 0 {
-				dropped = append(dropped, fieldID)
-			}
-			continue
-		}
-		sanitized, keep, wasDropped := sanitizeCopyFieldValue(field, raw, cfg.activeMembers)
-		if keep {
-			values[fieldID] = sanitized
-		}
-		if wasDropped {
-			dropped = append(dropped, fieldID)
-		}
-	}
-	if len(values) > 0 {
-		input.Values = values
-	}
-
-	// Only project administrators can pass explicit RoleAssignments at creation.
-	if cfg.admin && len(source.RoleAssignments) > 0 {
-		effectiveValues := maps.Clone(values)
-		if effectiveValues == nil {
-			effectiveValues = make(map[string]json.RawMessage)
-		}
-		for _, binding := range cfg.kind.FieldBindings {
-			if _, ok := effectiveValues[binding.FieldID]; !ok && binding.DefaultValue != nil {
-				effectiveValues[binding.FieldID] = binding.DefaultValue
-			}
-		}
-		roleDefs := indexBy(projectWorkflowRoleDefinitions(cfg.definition, cfg.kind), func(r configmodel.ProjectRoleDefinition) string { return r.ID })
-		roleAssignments := make(map[string][]string)
-		var roleOverrides map[string]bool
-		for _, roleID := range cfg.kind.RoleIDs {
-			srcMembers := source.RoleAssignments[roleID]
-			if len(srcMembers) == 0 {
-				continue
-			}
-			var active []string
-			for _, m := range srcMembers {
-				if cfg.activeMembers[m] {
-					active = append(active, m)
-				}
-			}
-			if len(active) == 0 {
-				continue
-			}
-			if roleDef := roleDefs[roleID]; !roleDef.Multiple && len(active) > 1 {
-				active = active[:1]
-			}
-			policy := cfg.kind.RoleAppearancePolicies[roleID]
-			if !roleAppearsByDefault(policy, cfg.businessLineRouting, effectiveValues) {
-				if !canOverrideRecordRoleAppearance(policy) {
-					continue
-				}
-				if roleOverrides == nil {
-					roleOverrides = make(map[string]bool)
-				}
-				roleOverrides[roleID] = true
-			}
-			roleAssignments[roleID] = active
-		}
-		if len(roleAssignments) > 0 {
-			input.RoleAssignments = roleAssignments
-		}
-		if len(roleOverrides) > 0 {
-			input.RoleAppearanceOverrides = roleOverrides
-		}
-	}
-
-	return recordCopyPlan{input: input, droppedFieldIDs: dropped}
-}
-
-func selectableCopyOptions(options []configmodel.Option) map[string]bool {
-	disabled := configmodel.OptionEffectivelyDisabled(options)
-	parents := configmodel.OptionHasChildren(options)
-	selectable := make(map[string]bool, len(options))
-	for _, opt := range options {
-		if !disabled[opt.ID] && !parents[opt.ID] {
-			selectable[opt.ID] = true
-		}
-	}
-	return selectable
-}
-
-func sanitizeCopyFieldValue(field configmodel.Field, raw json.RawMessage, activeMembers map[string]bool) (json.RawMessage, bool, bool) {
-	switch field.Kind {
-	case "select":
-		var id string
-		if json.Unmarshal(raw, &id) != nil {
-			return nil, false, true
-		}
-		if selectableCopyOptions(field.Options)[id] {
-			return raw, true, false
-		}
-		return nil, false, true
-
-	case "multi_select":
-		ids, err := parseFieldIDList(raw)
-		if err != nil {
-			return nil, false, true
-		}
-		if len(ids) == 0 {
-			return nil, false, false
-		}
-		selectable := selectableCopyOptions(field.Options)
-		valid := make([]string, 0, len(ids))
-		for _, id := range ids {
-			if selectable[id] {
-				valid = append(valid, id)
-			}
-		}
-		if len(valid) == len(ids) {
-			return raw, true, false
-		}
-		if len(valid) == 0 {
-			return nil, false, true
-		}
-		encoded, _ := json.Marshal(valid)
-		return encoded, true, true
-
-	case "member":
-		var id string
-		if json.Unmarshal(raw, &id) != nil || !workitembiz.ConfigIdentifier.MatchString(id) || !activeMembers[id] {
-			return nil, false, true
-		}
-		return raw, true, false
-
-	case "multi_member":
-		ids, err := parseFieldIDList(raw)
-		if err != nil {
-			return nil, false, true
-		}
-		if len(ids) == 0 {
-			return nil, false, false
-		}
-		valid := make([]string, 0, len(ids))
-		for _, id := range ids {
-			if activeMembers[id] {
-				valid = append(valid, id)
-			}
-		}
-		if len(valid) == len(ids) {
-			return raw, true, false
-		}
-		if len(valid) == 0 {
-			return nil, false, true
-		}
-		encoded, _ := json.Marshal(valid)
-		return encoded, true, true
-
-	case compoundFieldKind:
-		rows, err := parseCompoundFieldRows(raw)
-		if err != nil {
-			return nil, false, true
-		}
-		if len(rows) == 0 {
-			return nil, false, false
-		}
-		children := indexBy(field.Children, func(c configmodel.CompoundFieldChild) string { return c.ID })
-		dropped := false
-		out := make([]map[string]json.RawMessage, 0, len(rows))
-		for _, row := range rows {
-			nextRow := make(map[string]json.RawMessage, len(row))
-			for _, childID := range slices.Sorted(maps.Keys(row)) {
-				child, exists := children[childID]
-				if !exists {
-					dropped = true
-					continue
-				}
-				cell, keepCell, cellDropped := sanitizeCopyFieldValue(child.AsField(), row[childID], activeMembers)
-				if cellDropped {
-					dropped = true
-				}
-				if keepCell {
-					nextRow[childID] = cell
-				}
-			}
-			rowValid := len(nextRow) > 0
-			for _, child := range field.Children {
-				if child.Required && nextRow[child.ID] == nil {
-					rowValid = false
-					break
-				}
-			}
-			if !rowValid {
-				dropped = true
-				continue
-			}
-			out = append(out, nextRow)
-		}
-		if len(out) == 0 {
-			return nil, false, true
-		}
-		if !dropped {
-			return raw, true, false
-		}
-		encoded, _ := json.Marshal(out)
-		return encoded, true, true
-
-	case attachmentFieldKind:
-		return nil, false, true
-
-	default:
-		relaxed := field
-		relaxed.Required = false
-		if validateSnapshotFieldValue(relaxed, raw) != nil {
-			return nil, false, true
-		}
-		if field.Required && validateSnapshotFieldValue(field, raw) != nil {
-			return nil, false, false
-		}
-		return raw, true, false
-	}
 }

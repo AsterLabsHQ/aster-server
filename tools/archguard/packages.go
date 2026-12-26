@@ -100,7 +100,7 @@ var bizPeers = map[string][]string{
 	"query/schedule":          {"errs", "query/views", "validate"},
 	"query/search":            {"authz"},
 	"query/views":             {"authz", "views/model"},
-	"query/workitem":          {"authz", "query/views", "validate"},
+	"query/workitem":          {"agent", "authz", "query/views", "validate", "workitem/model"},
 	"review":                  {"review/model"},
 	"review/model":            {"authz", "notification/model"},
 	"search":                  {"authz", "errs", "id", "validate"},
@@ -117,7 +117,8 @@ var dataPeers = map[string][]string{
 		"crossspace", "crossspace/snapshot", "db", "definition", "projectevents", "review", "tx/crossspace",
 		"tx/workitem", "workitem",
 	},
-	"assembly/identity": {"agent", "db", "notification", "openplatform", "tx/agent", "webhook"},
+	"assembly/identity":        {"assembly/identity/agents", "assembly/identity/membership", "db", "identity", "openplatform", "webhook"},
+	"assembly/identity/agents": {"agent", "db", "notification", "tx/agent"},
 	"assembly/identity/membership": {
 		"db", "definition", "identity", "notification", "planning", "projectevents", "tx/notification", "workitem",
 	},
@@ -153,25 +154,26 @@ var dataPeers = map[string][]string{
 	"definition":     {"authzread", "authzsql", "db", "jobs", "outbox", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/notification", "tx/planning", "tx/search", "tx/views"},
 	"files":          {"filestore", "jobs"},
 	"identity":       {"db"},
-	"importexport":   {"db", "filestore", "jobs", "tx/importexport", "tx/notification"},
+	"importexport":   {"db", "jobs", "tx/importexport", "tx/notification"},
 	"importsession":  {"db", "importexport", "planning", "tx/importexport", "tx/notification", "tx/workitem", "workitem"},
 	"media":          {"files", "jobs"},
 	"nodecomplete":   {"db", "jobs", "workitem"},
 	"notification":   {"authzsql", "db", "jobs", "tx/notification", "webhook"},
 	"openplatform":   {"authzread", "db", "jobs", "outbox", "webhook"},
 	"outbox":         {"db", "eventbus"},
-	"planning":       {"authzread", "authzsql", "db", "jobs", "tx/automation", "tx/importexport", "tx/planning", "tx/workitem"},
+	"planning":       {"authzread", "authzsql", "db", "jobs", "statussql", "tx/automation", "tx/importexport", "tx/planning", "tx/workitem"},
 	"projectevents":  {"agent", "importexport", "outbox", "tx/automation", "tx/crossspace", "tx/definition", "tx/notification", "tx/planning", "tx/workitem", "workitem"},
 	"query/metrics":  {"query/panorama", "query/views", "tx/notification", "tx/views"},
-	"query/panorama": {"planning", "tx/views"},
+	"query/panorama": {"planning", "statussql", "tx/views"},
 	"query/schedule": {"planning", "query/views"},
-	"query/workitem": {"query/views"},
+	"query/views":    {"statussql"},
+	"query/workitem": {"query/views", "statussql", "tx/workitem"},
 	"review":         {"authzsql", "db", "tx/review"},
 	"search":         {"authzsql", "db", "searchtext", "tx/search"},
 	"tx/automation":  {"outbox", "tx/notification"},
 	"tx/views":       {"tx/definition"},
 	"views":          {"authzread", "authzsql", "db", "jobs", "tx/views"},
-	"workitem":       {"authzread", "authzsql", "db", "files", "filestore", "filtersql", "jobs", "media", "tx/agent", "tx/automation", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification", "tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem"},
+	"workitem":       {"authzread", "authzsql", "db", "files", "filestore", "filtersql", "jobs", "media", "statussql", "tx/agent", "tx/automation", "tx/configmodel", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification", "tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem"},
 	"query/backlog":  {"automation", "query/backlog/queues"},
 }
 
@@ -373,7 +375,7 @@ func classifyPackage(path string) (packagePolicy, bool) {
 			policy.sql = SQLReadOnly
 		case "outbox":
 			policy.sql, policy.owner = SQLOwned, "eventkit"
-		case "assembly", "tx", "authzsql", "eventbus", "filtersql", "searchtext", "kafkaevents", "webhook", "importsession", "nodecomplete", "projectevents":
+		case "assembly", "tx", "authzsql", "eventbus", "filtersql", "searchtext", "statussql", "kafkaevents", "webhook", "importsession", "nodecomplete", "projectevents":
 			policy.sql = SQLForbidden
 		case "agent", "automation", "crossspace", "definition", "identity", "importexport", "notification", "openplatform", "planning", "review", "search", "views", "workitem":
 			policy.sql, policy.owner = SQLOwned, name

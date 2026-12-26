@@ -11,13 +11,19 @@ import (
 
 type recordImportOutputVisibility struct {
 	admin   bool
+	update  bool
 	targets map[string]recordImportTarget
 }
 
 // Project a historical session using the current catalog. Ownership of the
 // upload permits seeing its cells and header text, not its old catalog grants.
 func (s *Service) projectRecordImportSession(ctx context.Context, actor importexportbiz.Actor, access recordAccess, revision int64, session importexportbiz.RecordImportSession) (importexportbiz.RecordImportSession, recordImportOutputVisibility, error) {
-	visibility := recordImportOutputVisibility{admin: access.Admin}
+	visibility := recordImportOutputVisibility{admin: access.Admin, update: session.Mode == importexportbiz.RecordImportModeUpdate}
+	if actor.IsApplication() && visibility.update {
+		if err := access.CheckReadScope(ctx); err != nil {
+			return importexportbiz.RecordImportSession{}, visibility, err
+		}
+	}
 	var schema recordImportSchemaContext
 	if revision > 0 {
 		definition, err := access.Definition(ctx, revision, session.TypeID)
@@ -129,6 +135,12 @@ func (visibility recordImportOutputVisibility) formatImportErrorDescription(
 func (visibility recordImportOutputVisibility) safeImportErrorDescription(column, code string) string {
 	if code == "import_canceled" {
 		return "导入任务已取消"
+	}
+	if code == "import_row_changed" {
+		return importRowChanged().Message
+	}
+	if visibility.update && code == "record_not_found" && visibility.targets[column].Category == "" {
+		return invisibleRecord().Message
 	}
 	if code == "record_visibility_rule_forbidden" && column == "" {
 		return "此操作会使工作项超出当前身份的可见范围"

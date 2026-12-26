@@ -473,6 +473,8 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 				destinations, nameIndex = &functions, 4
 			case sqlIs(statement, 0, "create", "trigger"):
 				destinations = &triggers
+			case sqlIs(statement, 0, "create", "or", "replace", "trigger"):
+				destinations, nameIndex = &triggers, 4
 			case sqlIs(statement, 0, "create", "constraint", "trigger"):
 				destinations, nameIndex = &triggers, 3
 			case sqlIs(statement, 0, "alter", "table"):
@@ -586,10 +588,6 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 	}
 	knownTriggers := make(map[string]bool)
 	for _, definition := range triggers {
-		if knownTriggers[definition.name] {
-			return SQLInventory{}, fmt.Errorf("ambiguous trigger name %s", definition.name)
-		}
-		knownTriggers[definition.name] = true
 		trigger, err := inspectSQLTrigger(definition, tableOwners, routineOwners, tiers, allWrites, newRowWrites)
 		if err != nil {
 			return SQLInventory{}, err
@@ -597,6 +595,18 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		if service {
 			trigger.whenCalls = triggerWhenCalls(definition.tokens, knownRoutines)
 		}
+		if knownTriggers[trigger.Name] {
+			// Tier policy uses the name alone, but replacements are local to a table.
+			index := slices.IndexFunc(inventory.Triggers, func(previous SQLTrigger) bool {
+				return previous.Table == trigger.Table && previous.Name == trigger.Name
+			})
+			if index < 0 || !sqlIs(definition.tokens, 0, "create", "or", "replace", "trigger") {
+				return SQLInventory{}, fmt.Errorf("ambiguous trigger name %s", trigger.Name)
+			}
+			inventory.Triggers[index] = trigger
+			continue
+		}
+		knownTriggers[trigger.Name] = true
 		inventory.Triggers = append(inventory.Triggers, trigger)
 		inventory.Counts.TriggerTier[trigger.Tier]++
 	}

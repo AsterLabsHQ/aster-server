@@ -79,13 +79,7 @@ func lockRecordMutableForBaseline(ctx context.Context, tx *sql.Tx, tenantID, pro
 	if err != nil {
 		return err
 	}
-	if terminatedAt.Valid {
-		return conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
-	}
-	if frozenAt.Valid {
-		return conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
-	}
-	return nil
+	return workitemmodel.RequireRecordMutable(terminatedAt.Valid, frozenAt.Valid)
 }
 
 func loadRecordPlanBaselinePolicy(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64, typeID string) (*configmodel.ProjectWorkItemBaselinePolicy, error) {
@@ -220,11 +214,8 @@ func createRecordPlanBaselineInTx(ctx context.Context, access planAccess, config
 		return planningbiz.RecordPlanBaselineSummary{}, err
 	}
 	// Check lifecycle state after the row lock so concurrent termination or freeze cannot slip past.
-	if terminatedAt.Valid {
-		return planningbiz.RecordPlanBaselineSummary{}, conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
-	}
-	if frozenAt.Valid {
-		return planningbiz.RecordPlanBaselineSummary{}, conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
+	if err := workitemmodel.RequireRecordMutable(terminatedAt.Valid, frozenAt.Valid); err != nil {
+		return planningbiz.RecordPlanBaselineSummary{}, err
 	}
 	root.Revision = lockedRev
 

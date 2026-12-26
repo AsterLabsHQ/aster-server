@@ -10,6 +10,20 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 )
 
+func TestApplyRecordBindingDefaults(t *testing.T) {
+	kind := configmodel.ProjectWorkItemType{FieldBindings: []configmodel.ProjectFieldBinding{
+		{FieldID: "mapped", DefaultValue: json.RawMessage(`"default"`)},
+		{FieldID: "cleared", DefaultValue: json.RawMessage(`"default"`)},
+		{FieldID: "empty", DefaultValue: json.RawMessage(`null`)},
+		{FieldID: "missing", DefaultValue: json.RawMessage(`false`)},
+	}}
+	result := map[string]json.RawMessage{"mapped": json.RawMessage(`"value"`)}
+	ApplyRecordBindingDefaults(result, map[string]json.RawMessage{"cleared": json.RawMessage(`null`)}, kind)
+	if len(result) != 2 || string(result["mapped"]) != `"value"` || string(result["missing"]) != "false" {
+		t.Fatalf("unexpected defaults: %s", result)
+	}
+}
+
 func TestOptionDisabledAndParentValidationInFieldValues(t *testing.T) {
 	options := []configmodel.Option{
 		{ID: "root", Label: "根"},

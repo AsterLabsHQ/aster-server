@@ -551,7 +551,7 @@ type RecordTypeChangeDroppedLink struct {
 
 // RecordTypeChangePreview is the dry-run result of changing one work item's type.
 type RecordTypeChangePreview struct {
-	PreviewHash        string                                `json:"previewHash"`
+	PreviewHash        string                                `json:"previewHash,omitempty"`
 	Action             string                                `json:"action"`
 	TargetWorkflowID   string                                `json:"targetWorkflowId"`
 	TargetStatusID     string                                `json:"targetStatusId"`
@@ -608,7 +608,7 @@ type RecordMoveStaysBehind struct {
 
 // RecordMovePreview is the dry-run result of moving one work item to another project.
 type RecordMovePreview struct {
-	PreviewHash      string                                `json:"previewHash"`
+	PreviewHash      string                                `json:"previewHash,omitempty"`
 	CanMove          bool                                  `json:"canMove"`
 	TargetType       *RecordMoveTargetType                 `json:"targetType,omitempty"`
 	MappedFields     []RecordTypeChangeFieldMappingPreview `json:"mappedFields"`

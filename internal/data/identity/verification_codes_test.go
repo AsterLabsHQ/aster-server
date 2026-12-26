@@ -43,9 +43,13 @@ type captureMailSender struct {
 	invitations []sentInvitationMail
 	emergencies []sentEmergencyAccessMail
 	err         error
+	beforeSend  func()
 }
 
 func (c *captureMailSender) SendVerificationMail(_ context.Context, target, purpose, code string) error {
+	if c.beforeSend != nil {
+		c.beforeSend()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
@@ -145,6 +149,50 @@ func messageCount(t *testing.T, ctx context.Context, db *sql.DB) int {
 	var n int
 	mustIdentity(t, db.QueryRowContext(ctx, `SELECT count(*) FROM identity_messages`).Scan(&n))
 	return n
+}
+
+func TestIdentityMailExpiredLeaseOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openIdentityTestDB(t, ctx)
+	svc := identity.NewService(platformdb.NewTxManager(db), identity.WithSecrets(newTestSecrets(t)))
+	const email = "expired-lease@example.test"
+	user := seedPersonalTestAccount(t, ctx, db, "Lease", "")
+	mustIdentity(t, svc.SetAccountContact(ctx, user, "email", email))
+	_, err := svc.RequestVerificationCode(ctx, "", identitybiz.RequestVerificationCodeInput{
+		Purpose: identitybiz.VerificationPurposeSignIn, Kind: "email", Target: email,
+	})
+	mustIdentity(t, err)
+
+	sendErr := errors.New("temporary smtp failure")
+	for _, test := range []struct {
+		name      string
+		err       error
+		lastRetry bool
+	}{
+		{"sent", nil, false},
+		{"retry", sendErr, false},
+		{"retry past deadline", sendErr, true},
+	} {
+		var token string
+		sender := &captureMailSender{err: test.err, beforeSend: func() {
+			// Expire the claim without replacing its token during SMTP.
+			mustIdentity(t, db.QueryRowContext(ctx, `UPDATE identity_messages
+				SET leased_until=clock_timestamp()-interval '1 second',
+					expires_at=CASE WHEN $2 THEN statement_timestamp()+interval '1 second' ELSE expires_at END
+				WHERE target=$1 AND leased_until>clock_timestamp() RETURNING lease_token::text`,
+				email, test.lastRetry).Scan(&token))
+		}}
+		worked, err := svc.DeliverNextIdentityMail(ctx, sender)
+		if !worked || !errors.Is(err, test.err) {
+			t.Fatalf("%s: worked=%t err=%v", test.name, worked, err)
+		}
+		var untouched bool
+		mustIdentity(t, db.QueryRowContext(ctx, `SELECT lease_token=$2::uuid AND leased_until<=clock_timestamp()
+			AND next_attempt_at=created_at FROM identity_messages WHERE target=$1`, email, token).Scan(&untouched))
+		if !untouched {
+			t.Fatalf("%s: expired lease settled", test.name)
+		}
+	}
 }
 
 func TestVerificationCodeSignInAndResetOnPostgres(t *testing.T) {

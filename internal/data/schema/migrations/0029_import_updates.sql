@@ -23,6 +23,8 @@ ALTER TABLE record_import_sessions
     VALIDATE CONSTRAINT record_import_sessions_counts_check;
 
 ALTER TABLE record_import_rows
+    ADD COLUMN preview_target_id uuid,
+    ADD COLUMN preview_digest text,
     DROP CONSTRAINT IF EXISTS record_import_rows_status_check,
     ADD CONSTRAINT record_import_rows_status_check CHECK (
         execution_status IN ('pending', 'created', 'updated', 'unchanged', 'failed', 'skipped')

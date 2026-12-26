@@ -1,10 +1,9 @@
-package db
+// Package statussql shares the status projection across work item readers.
+package statussql
 
-// RecordStatusColorSQL is the color of the status of the work item r, or an
-// empty text. The published workflow decides, so that a new color appears on
-// all items at once. The version that the item uses fills in for a status or a
-// workflow that is no longer published.
-const RecordStatusColorSQL = `COALESCE((
+// Color prefers the published color for r so edits reach existing items.
+// The pinned workflow covers statuses that are no longer published.
+const Color = `COALESCE((
 	SELECT published.status_colors->>r.status FROM project_record_flows published
 	WHERE (published.tenant_id, published.project_id, published.type_id, published.flow_key) = (r.tenant_id, r.project_id, r.type_id, r.flow_key)
 		AND published.config_revision = (SELECT definition.revision FROM project_config_revisions definition

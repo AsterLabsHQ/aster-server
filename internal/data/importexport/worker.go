@@ -24,6 +24,9 @@ type queuedImportRow struct {
 	rowNumber        int
 	rowIndex         int
 	rawCells         []string
+	current          *Record
+	previewTargetID  string
+	previewDigest    string
 	previewValid     sql.NullBool
 	previewErrors    []importexportbiz.RecordImportRowError
 	parentRowNumber  sql.NullInt32
@@ -75,6 +78,7 @@ func (row recordImportSessionRow) queuedAuthorization() importexporttx.QueuedAut
 
 func loadReadyImportRows(ctx context.Context, tx *sql.Tx, tenantID, projectID, importID string, limit int, forUpdate bool) ([]queuedImportRow, error) {
 	const query = `SELECT r.row_number, r.row_index, r.raw_cells, r.preview_valid, r.preview_errors,
+			COALESCE(r.preview_target_id::text, ''), COALESCE(r.preview_digest, ''),
 			r.parent_row_number, COALESCE(p.execution_status, ''), COALESCE(p.created_record_id::text, '')
 		FROM record_import_rows r
 		LEFT JOIN record_import_rows p
@@ -100,6 +104,7 @@ func loadReadyImportRows(ctx context.Context, tx *sql.Tx, tenantID, projectID, i
 		var rawCellsJSON, previewErrsJSON []byte
 		if err := s.Scan(
 			&item.rowNumber, &item.rowIndex, &rawCellsJSON, &item.previewValid, &previewErrsJSON,
+			&item.previewTargetID, &item.previewDigest,
 			&item.parentRowNumber, &item.parentExecStatus, &item.parentRecordID,
 		); err != nil {
 			return queuedImportRow{}, err
@@ -382,6 +387,9 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, store *jobs.Stor
 		if err := execution.RequireApplicationExecutionSession(ctx, importID); err != nil {
 			return err
 		}
+		if isUpdate && (lockedRow.applyConfigRevision == nil || *lockedRow.applyConfigRevision != configRevision) {
+			return importRowChanged()
+		}
 		if !isUpdate && dateRulePlans == nil {
 			hasDateRules, err := execution.HasDateRuleDefaults(ctx, tx, actor, projectID)
 			if err != nil || hasDateRules {
@@ -431,6 +439,7 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, store *jobs.Stor
 			return err
 		}
 		schema.date1904 = lockedRow.session.Date1904
+		schema.csv = lockedRow.session.FileFormat == importexportbiz.RecordImportFormatCSV
 		columns := source.EvaluateMappings(schema, lockedRow.session.Columns)
 		if !recordImportMappingsWritable(lockedRow.session.Mode, columns) {
 			return conflict("record_import_mapping_unavailable", "导入列映射已不可用，请重新预览后再提交")
@@ -465,6 +474,13 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, store *jobs.Stor
 			return err
 		}
 
+		var targets importexportmodel.UpdateBatch
+		if isUpdate && len(batch) > 0 {
+			targets, err = loadImportUpdateBatch(ctx, access.ProjectAccess, idCol, members, batch)
+			if err != nil {
+				return err
+			}
+		}
 		outcomes := make([]importRowOutcome, 0, len(batch))
 		var createdDelta, updatedDelta, unchangedDelta, failedDelta, skippedDelta int
 
@@ -507,92 +523,56 @@ func (s *Service) executeRecordImportBatch(ctx context.Context, store *jobs.Stor
 				continue
 			}
 
-			// Case 3: Execute row via shared CreateRecord or UpdateRecord pipeline under a savepoint.
-			if _, err := tx.ExecContext(ctx, `SAVEPOINT import_row`); err != nil {
-				return err
-			}
-			if isUpdate {
-				changed, rowErrCol, rowErr := executeSingleUpdateImportRow(
-					ctx, access, importID, configRevision,
-					source, schema, columns, members, idCol.Target, item,
-				)
-				if rowErr != nil {
-					var domain *Error
-					if !errors.As(rowErr, &domain) || domain.Status < 400 || domain.Status >= 500 {
-						return rowErr
+			outcome := importRowOutcome{RowNumber: item.rowNumber}
+			err := platformdb.WithSavepoint(ctx, tx, func() error {
+				var rowErr error
+				if isUpdate {
+					var changed bool
+					changed, outcome.ErrorColumn, rowErr = executeSingleUpdateImportRow(
+						ctx, targets, importID, configRevision, source, schema, columns, members, idCol.Target, item,
+					)
+					outcome.ExecutionStatus = "unchanged"
+					if changed {
+						outcome.ExecutionStatus = "updated"
 					}
-					if _, rbErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT import_row`); rbErr != nil {
-						return errors.Join(rowErr, rbErr)
-					}
-					if _, relErr := tx.ExecContext(ctx, `RELEASE SAVEPOINT import_row`); relErr != nil {
-						return errors.Join(rowErr, relErr)
-					}
-					outcomes = append(outcomes, importRowOutcome{
-						RowNumber:       item.rowNumber,
-						ExecutionStatus: "failed",
-						ErrorCode:       domain.Code,
-						ErrorColumn:     rowErrCol,
-						ErrorMessage:    domain.Message,
-					})
-					failedDelta++
-					continue
-				}
-				if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT import_row`); err != nil {
-					return err
-				}
-				if changed {
-					outcomes = append(outcomes, importRowOutcome{
-						RowNumber:       item.rowNumber,
-						ExecutionStatus: "updated",
-					})
-					updatedDelta++
 				} else {
-					outcomes = append(outcomes, importRowOutcome{
-						RowNumber:       item.rowNumber,
-						ExecutionStatus: "unchanged",
-					})
-					unchangedDelta++
+					outcome.CreatedRecordID, outcome.ErrorColumn, rowErr = executeSingleImportRow(
+						ctx, access, importID, configRevision, source, schema, columns, members, selfHierarchyRel,
+						item, datePlan, lockedProjects,
+					)
+					outcome.ExecutionStatus = "created"
 				}
-				continue
-			}
-			recordID, rowErrCol, rowErr := executeSingleImportRow(
-				ctx, access, importID, configRevision,
-				source, schema, columns, members, selfHierarchyRel,
-				item, datePlan, lockedProjects,
-			)
-			if rowErr != nil {
+				if rowErr == nil {
+					return nil
+				}
 				var domain *Error
 				if !errors.As(rowErr, &domain) || domain.Status < 400 || domain.Status >= 500 {
 					return rowErr
 				}
-				if _, rbErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT import_row`); rbErr != nil {
-					return errors.Join(rowErr, rbErr)
+				outcome.ExecutionStatus = "failed"
+				if domain.Code == "import_row_changed" {
+					outcome.ExecutionStatus = "skipped"
 				}
-				if _, relErr := tx.ExecContext(ctx, `RELEASE SAVEPOINT import_row`); relErr != nil {
-					return errors.Join(rowErr, relErr)
-				}
-				if rowErrCol == "" {
-					rowErrCol = mapPrepareErrorColumn(rowErr)
-				}
-				outcomes = append(outcomes, importRowOutcome{
-					RowNumber:       item.rowNumber,
-					ExecutionStatus: "failed",
-					ErrorCode:       domain.Code,
-					ErrorColumn:     rowErrCol,
-					ErrorMessage:    domain.Message,
-				})
-				failedDelta++
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT import_row`); err != nil {
+				outcome.ErrorCode, outcome.ErrorMessage = domain.Code, domain.Message
+				// Only savepoint failures should escape to batch settlement.
+				return platformdb.ErrRollbackSavepoint
+			})
+			if err != nil {
 				return err
 			}
-			outcomes = append(outcomes, importRowOutcome{
-				RowNumber:       item.rowNumber,
-				ExecutionStatus: "created",
-				CreatedRecordID: recordID,
-			})
-			createdDelta++
+			outcomes = append(outcomes, outcome)
+			switch outcome.ExecutionStatus {
+			case "updated":
+				updatedDelta++
+			case "unchanged":
+				unchangedDelta++
+			case "created":
+				createdDelta++
+			case "skipped":
+				skippedDelta++
+			case "failed":
+				failedDelta++
+			}
 		}
 
 		if len(batch) != 0 && len(outcomes) == 0 {
@@ -839,17 +819,39 @@ func executeSingleImportRow(ctx context.Context, access importexportmodel.WriteP
 	return recordID, "", nil
 }
 
-func executeSingleUpdateImportRow(ctx context.Context, access importexportmodel.WriteProjectAccess,
+func importRowChanged() *Error {
+	return conflict("import_row_changed", "工作项或导入内容已变化，请重新预览后再执行导入")
+}
+
+func executeSingleUpdateImportRow(ctx context.Context, targets importexportmodel.UpdateBatch,
 	importID string, configRevision int64,
 	source recordImportSource, schema recordImportSchemaContext, columns []importexportbiz.RecordImportColumn, members recordImportMemberDirectory,
 	idCol string, item queuedImportRow,
 ) (bool, string, error) {
+	if item.current == nil {
+		return false, idCol, invisibleRecord()
+	}
+	if !item.previewValid.Valid || item.previewDigest == "" || item.current.ID != item.previewTargetID {
+		return false, idCol, importRowChanged()
+	}
+	schema.current = item.current
 	parsed := source.ParseRow(schema, columns, members, item.rowNumber, item.rawCells)
 	if len(parsed.errors) > 0 {
-		first := parsed.errors[0]
-		return false, first.Column, &Error{Code: first.Code, Message: first.Message, Status: 400}
+		// A previously valid login or option may no longer resolve.
+		return false, parsed.errors[0].Column, importRowChanged()
 	}
-	res, err := access.UpdateRecord(ctx, configRevision, importID, parsed.updateInput)
+	parsed.updateInput.RecordID = item.current.ID
+	prepared, err := targets.PrepareUpdate(ctx, configRevision, parsed.updateInput)
+	if err != nil {
+		return false, mapUpdateErrorColumn(err, idCol), err
+	}
+	if prepared.Digest != item.previewDigest || prepared.RecordID != item.previewTargetID {
+		return false, idCol, importRowChanged()
+	}
+	if !prepared.Changed {
+		return false, "", nil
+	}
+	res, err := targets.UpdateRecord(ctx, configRevision, importID, parsed.updateInput)
 	if err != nil {
 		return false, mapUpdateErrorColumn(err, idCol), err
 	}

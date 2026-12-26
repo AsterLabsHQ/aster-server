@@ -37,7 +37,16 @@ func recordImportNotificationContent(projectID, importID, mode, status, fileName
 		{Label: "失败", Value: strconv.Itoa(failedRows)},
 		{Label: "跳过", Value: strconv.Itoa(skippedRows)},
 	}
+	result := &notificationbiz.NotificationImportResult{
+		FileName:    fileName,
+		TotalRows:   totalRows,
+		CreatedRows: createdRows,
+		FailedRows:  failedRows,
+		SkippedRows: skippedRows,
+	}
 	if mode == "update" {
+		result.UpdatedRows = &updatedRows
+		result.UnchangedRows = &unchangedRows
 		fields = []NotificationContentField{
 			{Label: "总行数", Value: strconv.Itoa(totalRows)},
 			{Label: "已更新", Value: strconv.Itoa(updatedRows)},
@@ -47,17 +56,9 @@ func recordImportNotificationContent(projectID, importID, mode, status, fileName
 		}
 	}
 	content := &notificationbiz.NotificationContent{
-		Title:  title,
-		Fields: fields,
-		ImportResult: &notificationbiz.NotificationImportResult{
-			FileName:      fileName,
-			TotalRows:     totalRows,
-			CreatedRows:   createdRows,
-			UpdatedRows:   updatedRows,
-			UnchangedRows: unchangedRows,
-			FailedRows:    failedRows,
-			SkippedRows:   skippedRows,
-		},
+		Title:        title,
+		Fields:       fields,
+		ImportResult: result,
 	}
 	if fileName != "" {
 		content.Paragraphs = []string{fileName}

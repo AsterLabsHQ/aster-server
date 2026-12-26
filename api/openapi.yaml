@@ -20,7 +20,9 @@ info:
 
     not determine whether an operation is read-only.
 
-    For cookie-authenticated mutations, send X-CSRF-Token from GET /open/v1/auth/session.
+    For mutations using a session cookie, send X-CSRF-Token from GET /open/v1/auth/session
+
+    for member sessions or GET /open/v1/account/session for account sessions.
 
     Application operations also require the current installation, a token scope, and
 
@@ -2235,8 +2237,11 @@ paths:
       - Member Identity
       summary: Issue a personal or agent member access token
       description: An active human member issues their own personal token. An active tenant administrator issues read-only
-        tokens for active agent memberships. 400 token_expiry_required and 400 token_expiry_too_long follow from tokenMaxDays
-        in the sign-in policy.
+        tokens for active agent memberships. A lifetime outside 1 to 366 days returns 400 invalid_member_access_token_expiry.
+        When the sign-in policy sets tokenMaxDays, omitting expiresInDays returns 400 token_expiry_required and exceeding
+        the policy limit returns 400 token_expiry_too_long. The current limit applies to all member tokens from their
+        creation time, including existing tokens without an expiration date. The gateway returns 401 unauthenticated
+        for a token that has reached this limit or its own expiration.
       security:
       - memberSessionCookie: []
       requestBody:
@@ -2254,7 +2259,8 @@ paths:
                   maxLength: 80
                 expiresInDays:
                   type: integer
-                  description: Omit to issue a token without an expiration date.
+                  description: When the sign-in policy sets tokenMaxDays, supply a lifetime no greater than that limit.
+                    Otherwise, omit to issue a token without an expiration date.
                   minimum: 1
                   maximum: 366
               additionalProperties: false
@@ -2907,12 +2913,15 @@ paths:
   /open/v1/account/password:
     put:
       operationId: changeAccountPassword
-      summary: Change a personal account password with recent authentication
+      summary: Change a personal account password with the current password
       security:
       - accountSessionCookie: []
-      description: 400 invalid_password means that the new password does not have 10 to 256 characters. A wrong current
-        password returns 403 invalid_current_password, and 429 login_temporarily_locked after repeated failures. 403
-        recent_authentication_required means that the last password sign-in is more than 15 minutes ago.
+      description: 'Supply the current password with any active account session. The password check takes the place of
+        a recent sign-in. A successful change revokes the old account and member sessions and issues a new account session.
+
+        The server returns 400 invalid_password if the new password has fewer than 10 characters or exceeds 256 UTF-8
+        bytes. A wrong current password returns 403 invalid_current_password, and 429 login_temporarily_locked after
+        repeated failures.'
       requestBody:
         required: true
         content:
@@ -2925,6 +2934,8 @@ paths:
               properties:
                 currentPassword:
                   type: string
+                  description: The account's current password, at most 256 bytes in UTF-8. It is the proof for the change,
+                    so the session may be old.
                   format: password
                   writeOnly: true
                 newPassword:
@@ -2985,9 +2996,9 @@ paths:
       operationId: completeAccountPasswordSetup
       summary: Consume operator-issued setup and revoke older account and member sessions
       security: []
-      description: 404 invalid_password_setup means that the invitation is unknown, used, replaced or expired. 400 invalid_password
-        means that the password does not have 10 to 256 characters. Too many attempts return 429 rate_limit_exceeded
-        or auth_busy.
+      description: 404 invalid_password_setup means that the invitation is unknown, used, replaced or expired. The server
+        returns 400 invalid_password if the password has fewer than 10 characters or exceeds 256 UTF-8 bytes. Too many
+        attempts return 429 rate_limit_exceeded or auth_busy.
       requestBody:
         required: true
         content:
@@ -3046,8 +3057,7 @@ paths:
                   - emergency
                 kind:
                   type: string
-                  enum:
-                  - email
+                  const: email
                 target:
                   type: string
                   minLength: 3
@@ -3085,7 +3095,8 @@ paths:
       summary: Sign in to the account center with a verification code
       description: Single-address deployments may also establish a member session. 401 invalid_verification_code covers
         a wrong, used and expired code, five wrong attempts, and another browser.
-      security: []
+      security:
+      - verificationBrowserCookie: []
       requestBody:
         required: true
         content:
@@ -3118,11 +3129,13 @@ paths:
     post:
       operationId: registerAccount
       summary: Create a personal account
-      description: The code comes from a request with the purpose register. 401 invalid_verification_code covers a wrong,
-        used and expired code, five wrong attempts, and another browser. 409 contact_taken means that an account already
-        has the address. 403 registration_closed means that registration is closed and no open invitation exists for
-        the address.
-      security: []
+      description: The code comes from a request with the purpose register. The password is optional. If provided, it
+        must have at least 10 characters and fit in 256 UTF-8 bytes. A violation returns 400 invalid_password. 401 invalid_verification_code
+        covers a wrong, used and expired code, five wrong attempts, and another browser. 409 contact_taken means that
+        an account already has the address. 403 registration_closed means that registration is closed and no open invitation
+        exists for the address.
+      security:
+      - verificationBrowserCookie: []
       requestBody:
         required: true
         content:
@@ -3146,10 +3159,8 @@ paths:
                   minLength: 1
                   maxLength: 120
                 password:
-                  type: string
-                  description: 10 to 256 characters. Without a password the person signs in with codes.
-                  minLength: 10
-                  maxLength: 256
+                  $ref: '#/components/schemas/NewMemberPassword'
+                  description: Omit to sign in with verification codes.
               additionalProperties: false
       responses:
         '204':
@@ -3172,8 +3183,10 @@ paths:
       summary: Set a new account password with a verification code
       description: Ends the older account and member sessions, and opens a new account session. It also sets the first
         password of an account. 401 invalid_verification_code covers a wrong, used and expired code, five wrong attempts,
-        and another browser. 400 invalid_password means that the password does not have 10 to 256 characters.
-      security: []
+        and another browser. The server returns 400 invalid_password if the new password has fewer than 10 characters
+        or exceeds 256 UTF-8 bytes.
+      security:
+      - verificationBrowserCookie: []
       requestBody:
         required: true
         content:
@@ -3192,11 +3205,7 @@ paths:
                   type: string
                   pattern: ^[0-9]{6}$
                 newPassword:
-                  type: string
-                  format: password
-                  writeOnly: true
-                  minLength: 10
-                  maxLength: 256
+                  $ref: '#/components/schemas/NewMemberPassword'
               additionalProperties: false
       responses:
         '204':
@@ -3733,9 +3742,9 @@ paths:
       summary: Use an invitation to set the password and sign in
       description: 'A successful request consumes the invitation and revokes earlier browser sessions for the account.
 
-        404 invalid_password_setup means that the invitation is unknown, used, replaced or expired. 400 invalid_password
-        means that the password does not have 10 to 256 characters. Too many attempts return 429 rate_limit_exceeded
-        or auth_busy.'
+        404 invalid_password_setup means that the invitation is unknown, used, replaced or expired. The server returns
+        400 invalid_password if the password has fewer than 10 characters or exceeds 256 UTF-8 bytes. Too many attempts
+        return 429 rate_limit_exceeded or auth_busy.'
       security: []
       requestBody:
         required: true
@@ -3807,13 +3816,12 @@ paths:
       tags:
       - Member Identity
       summary: Change the signed-in account's local password
-      description: 'Supply the current password. A successful change revokes the account''s other browser sessions and
-        retains the current session.
+      description: 'Supply the current password with an active member session. The password check takes the place of
+        a recent sign-in. A successful change revokes the old account and member sessions and issues a new member session.
 
-        400 invalid_password means that the new password does not have 10 to 256 characters. A wrong current password
-        returns 403 invalid_current_password, and 429 login_temporarily_locked after repeated failures. 403 recent_authentication_required
-        means that the last password sign-in is more than 15 minutes ago. 403 account_password_required means that the
-        person changes this password in the account center.'
+        The server returns 400 invalid_password if the new password has fewer than 10 characters or exceeds 256 UTF-8
+        bytes. A wrong current password returns 403 invalid_current_password, and 429 login_temporarily_locked after
+        repeated failures. Personal accounts must change their password in the account center or receive 403 account_password_required.'
       security:
       - memberSessionCookie: []
       requestBody:
@@ -4535,7 +4543,7 @@ paths:
                 emergencyMemberIds:
                   type: array
                   items:
-                    type: string
+                    $ref: '#/components/schemas/Id'
                   maxItems: 100
                   uniqueItems: true
                 tokenMaxDays:
@@ -8928,7 +8936,7 @@ paths:
       - name: memberId
         in: path
         schema:
-          type: string
+          $ref: '#/components/schemas/Id'
         required: true
       responses:
         '200':
@@ -8977,7 +8985,7 @@ paths:
       - name: memberId
         in: path
         schema:
-          type: string
+          $ref: '#/components/schemas/Id'
         required: true
       responses:
         '200':
@@ -15451,11 +15459,12 @@ paths:
       tags:
       - Records
       summary: Call work item tools over the Model Context Protocol
-      description: 'A stateless Model Context Protocol endpoint, so that the assistant of a person can work with their
-        items. Every tool has exactly the permissions of the member whose token is sent, and checks them on each call.
-        tools/list returns the tools: read and search work items, list my work, add a comment, and change the title and
-        field values. Send application/json and accept application/json and text/event-stream. A notification is answered
-        with 202 and no body. Browser sessions and tokens of agent members are not accepted.
+      description: 'This stateless Model Context Protocol endpoint checks the member''s permissions on every call. Use
+        tools/list to discover tools for reading and searching work items, listing your work, adding comments and changing
+        titles and field values. Browser sessions and tokens of agent members are not accepted.
+
+        Send one JSON-RPC request with an id as application/json. Include both application/json and text/event-stream
+        in Accept. The typed operation returns a JSON answer. Use an MCP client for notifications without an id.
 
         '
       security:
@@ -15468,11 +15477,13 @@ paths:
               $ref: '#/components/schemas/AgentToolRequest'
       responses:
         '200':
-          description: The answer to the message.
+          description: The JSON-RPC answer to a request with an id.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AgentToolResponse'
+        '202':
+          description: The MCP transport accepted a notification without an id. There is no response body.
         default:
           $ref: '#/components/responses/Error'
   /open/v1/agent-runtime/v1/mcp:
@@ -15482,10 +15493,13 @@ paths:
       - Agent Runs
       summary: Call work item tools as a running agent
       description: 'A stateless Model Context Protocol endpoint for the attempt that holds the current run credential.
-        The tools are those that the agent configuration allows; an answer to a mention cannot change the item. The project
+        The agent configuration determines the available tools. An answer to a mention cannot change the item. The project
         and the item come from the run. A tool reads only what both the agent and the triggering member can read, and
         writes only what both may write. The lease and the permissions are checked again in the transaction of each change.
-        ask_human ends the attempt: stop the process and report exit.
+        After ask_human ends the attempt, stop the process and report exit.
+
+        Send one JSON-RPC request with an id as application/json. Include both application/json and text/event-stream
+        in Accept. The typed operation returns a JSON answer. Use an MCP client for notifications without an id.
 
         '
       security:
@@ -15498,11 +15512,13 @@ paths:
               $ref: '#/components/schemas/AgentToolRequest'
       responses:
         '200':
-          description: The answer to the message.
+          description: The JSON-RPC answer to a request with an id.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AgentToolResponse'
+        '202':
+          description: The MCP transport accepted a notification without an id. There is no response body.
         '401':
           $ref: '#/components/responses/Unauthorized'
         default:
@@ -17394,7 +17410,10 @@ paths:
                   - create
                   - update
                   description: 'create makes a new work item of every row. update changes existing items: each row names
-                    one by the column __id or __code, and an empty cell keeps the value. Fixed for the session.'
+                    one by the column __id or __code, and an empty cell keeps the value. It needs the update and the
+                    batch update rights, and an application also the scope work_items:read. A row whose item changed
+                    after the preview fails with import_row_changed. A custom field with the ID __code wins over the
+                    display code; use __id then. create refuses __id and __code. Fixed for the session.'
                   default: create
       responses:
         '201':
@@ -18539,13 +18558,15 @@ paths:
       tags:
       - Records
       summary: Export work items to a file in the background
-      description: 'Takes the same body as the direct export and answers at once with a queued export. The file is written
-        later from one read snapshot of the project, with the member''s permissions at that moment: work item visibility,
-        export grants and field read permissions apply. Up to 50000 work items and 50 MiB; a larger result ends the export
-        as failed with record_export_limit. The number of work items that a formula filter can read stays the same as
-        in a query. A member can have up to 3 exports of a project that are queued or running; one more returns 409 record_export_busy.
-        An export and its file are deleted after 24 hours. The service must have file storage, else 503 file_storage_unavailable.
-        Members only: applications use the direct export. When using a member session cookie, send its CSRF header.'
+      description: Takes the same body as the direct export and returns a queued export immediately. The service writes
+        the file from one project snapshot using the member's work item visibility, export grants and field read permissions
+        at that time. It checks those permissions again before issuing a download link. If the member can no longer read
+        every exported work item and field, the download request returns 409 record_export_outdated. The limit is 50000
+        work items and 50 MiB. Larger exports fail with record_export_limit. Formula filters have the same work item
+        limit as in a query. A member can have up to 3 queued or running exports per project. Another request returns
+        409 record_export_busy. The service deletes the export and its file after 24 hours. Without file storage it returns
+        503 file_storage_unavailable. Only members can use background exports. Applications use the direct export. When
+        using a member session cookie, send its CSRF header.
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -18649,11 +18670,11 @@ paths:
       tags:
       - Records
       summary: Get a download address for a finished export
-      description: 'Returns a short-lived signed address of the file. The permissions are checked again before: if the
-        member lost access to one of the exported work items or fields after the file was written, the call returns 409
-        record_export_outdated and a new export is needed. Without access to the project it returns 404. An archived
-        or deleted work item does not make the file outdated. An export that is not ready returns 409 record_export_not_ready.
-        Each call is written to the audit log. When using a member session cookie, send its CSRF header.'
+      description: Returns a short-lived signed download link only if the member still has the required export grants
+        and can read every exported work item and field, including the fields used by formulas. If any of these checks
+        fails, the call returns 409 record_export_outdated. Request a new export. Without access to the project the call
+        returns 404. An export that is not ready returns 409 record_export_not_ready. The service records each successful
+        download request in the audit log. When using a member session cookie, send its CSRF header.
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -21416,6 +21437,12 @@ components:
       in: cookie
       name: __Host-ones_sign_in
       description: Browser binding for one organization sign-in transaction.
+    verificationBrowserCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-ones_verify
+      description: Browser binding set by requestVerificationCode. Send it with the challenge ID and code from the same
+        browser. Plain-HTTP loopback development uses ones_verify.
     applicationClientSecret:
       type: http
       scheme: basic
@@ -26624,13 +26651,13 @@ components:
             $ref: '#/components/schemas/Id'
           granularity:
             type: string
-            description: Groups dates by period. The key of a bucket is its first day, and weeks start on Monday. Only
-              for dates.
             enum:
             - day
             - week
             - month
             - quarter
+            description: Groups dates by period. The key of a bucket is its first day, and weeks start on Monday. Only
+              for dates.
         additionalProperties: false
       - type: object
         required:
@@ -26641,22 +26668,22 @@ components:
             const: property
           property:
             type: string
-            description: A built-in date of work items. Points in time use the time zone of the space that holds the
-              view or board.
             enum:
             - created_at
             - updated_at
             - start_date
             - due_date
+            description: A built-in date of work items. Points in time use the time zone of the space that holds the
+              view or board.
           granularity:
             type: string
-            description: Groups dates by period. The key of a bucket is its first day, and weeks start on Monday. The
-              default is day.
             enum:
             - day
             - week
             - month
             - quarter
+            description: Groups dates by period. The key of a bucket is its first day, and weeks start on Monday. The
+              default is day.
         additionalProperties: false
       description: Optional grouping by source project, by one readable column of the selected object kind, or by a built-in
         date of work items. Periods without items have no bucket.
@@ -30890,6 +30917,20 @@ components:
                 createdRows:
                   type: integer
                   minimum: 0
+                mode:
+                  type: string
+                  enum:
+                  - create
+                  - update
+                  description: Missing means create.
+                updatedRows:
+                  type: integer
+                  minimum: 0
+                  description: Present for mode update.
+                unchangedRows:
+                  type: integer
+                  minimum: 0
+                  description: Present for mode update.
                 failedRows:
                   type: integer
                   minimum: 0
@@ -31107,10 +31148,10 @@ components:
           description: Whether members can sign in with a password. Owners always can, unless ssoRequired is true.
         joinMode:
           type: string
-          description: sso creates a member for a person who is new to the organization. invite_only refuses them.
           enum:
           - invite_only
           - sso
+          description: sso creates a member for a person who is new to the organization. invite_only refuses them.
         sessionHours:
           type: integer
           description: The hours after which a member has to sign in again. A change applies to open sessions at their
@@ -31128,7 +31169,7 @@ components:
         emergencyMemberIds:
           type: array
           items:
-            type: string
+            $ref: '#/components/schemas/Id'
           description: Owners with a personal account who can still enter with their password and an e-mail code.
           maxItems: 100
           uniqueItems: true
@@ -31136,7 +31177,9 @@ components:
           type:
           - integer
           - 'null'
-          description: Longest life of a personal access token in days, also for present tokens. null means no limit.
+          description: Maximum age in days of personal and agent access tokens, measured from creation. The current limit
+            applies at each use, including to existing tokens with no expiration date. null removes this limit. A token's
+            own expiration still applies.
           minimum: 1
           maximum: 365
     ConnectionStart:
@@ -31197,12 +31240,12 @@ components:
           $ref: '#/components/schemas/Id'
         role:
           type: string
-          description: admin or member in a space; admin, editor or viewer in a project.
           enum:
           - admin
           - member
           - editor
           - viewer
+          description: Spaces allow admin or member. Projects allow admin, editor or viewer.
       additionalProperties: false
       oneOf:
       - required:
@@ -32101,6 +32144,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RecordQueryFieldSort'
+        quickFilters:
+          type: array
+          items:
+            $ref: '#/components/schemas/ViewQuickFilter'
+          description: Named filters available to this reader. Conditions on unreadable fields, types or sprints are
+            removed. Filters with no remaining conditions are omitted. Pass the IDs of the selected filters in quickFilterIds.
+          maxItems: 10
       dependentRequired:
         filter:
         - typeId
@@ -39661,7 +39711,7 @@ components:
         mutedProjectIds:
           type: array
           items:
-            type: string
+            $ref: '#/components/schemas/Id'
           maxItems: 200
           uniqueItems: true
         email:
@@ -39686,7 +39736,7 @@ components:
         mutedProjectIds:
           type: array
           items:
-            type: string
+            $ref: '#/components/schemas/Id'
           maxItems: 200
           uniqueItems: true
         email:
@@ -40460,146 +40510,6 @@ components:
           minLength: 1
           maxLength: 512
       additionalProperties: false
-    SpaceAuditDetails:
-      type: object
-      properties:
-        before:
-          $ref: '#/components/schemas/SpaceAuditSnapshot'
-          description: space.settings_updated, space.user_group_updated, space.system_department_grants_updated and space.access_policy_updated.
-        after:
-          $ref: '#/components/schemas/SpaceAuditSnapshot'
-          description: Like before, and also space.user_group_created.
-        changedFields:
-          type: array
-          items:
-            type: string
-          description: 'space.settings_updated: name, iconKey, baseTimeZone or showLateNodes.'
-        memberId:
-          $ref: '#/components/schemas/Id'
-          description: space.membership_updated.
-        action:
-          type: string
-          enum:
-          - added
-          - removed
-          - role_changed
-          description: space.membership_updated.
-        role:
-          type: string
-          enum:
-          - admin
-          - member
-          description: space.membership_updated. Missing when the member was removed.
-        previousRole:
-          type: string
-          enum:
-          - admin
-          - member
-          description: space.membership_updated. Missing when the member was added.
-        status:
-          type: string
-          enum:
-          - pending
-          - superseded
-          - approved
-          - rejected
-          description: space.access_request_submitted, space.access_request_superseded and space.access_request_decided.
-        spaceId:
-          $ref: '#/components/schemas/Id'
-          description: space.deleted and space.restored.
-        projectId:
-          $ref: '#/components/schemas/Id'
-          description: space.project_deleted and space.project_restored.
-        templateId:
-          $ref: '#/components/schemas/Id'
-          description: Events of project templates.
-        templateRevision:
-          type: integer
-          description: space.project_template_published.
-        draftRevision:
-          type: integer
-          description: space.project_template_draft_derived, space.project_template_published and space.project_template_components_imported.
-        lifecycleRevision:
-          type: integer
-          description: Events that delete or restore something with a recycle bin of its own.
-        viewId:
-          $ref: '#/components/schemas/Id'
-          description: Events of panorama views.
-        boardId:
-          $ref: '#/components/schemas/Id'
-          description: Events of metric boards.
-        chartId:
-          $ref: '#/components/schemas/Id'
-          description: Events of metric charts.
-        ownerKind:
-          type: string
-          enum:
-          - panorama_view
-          - metric_board
-          description: 'Events of metric charts: where the chart is.'
-        ownerId:
-          $ref: '#/components/schemas/Id'
-          description: The view or board of ownerKind.
-        revision:
-          type: integer
-          description: The revision after the event.
-        enabled:
-          type: boolean
-          description: Events of notification channels.
-      description: What the event of this type recorded. Older and unknown events can have no properties. Later versions
-        can add some.
-    SpaceAuditSnapshot:
-      type: object
-      properties:
-        id:
-          $ref: '#/components/schemas/Id'
-          description: User group.
-        spaceId:
-          $ref: '#/components/schemas/Id'
-          description: Settings and user group.
-        name:
-          type: string
-          description: Settings and user group.
-        iconKey:
-          type: string
-          description: Settings. Empty for the default icon.
-        baseTimeZone:
-          type: string
-          description: Settings.
-        showLateNodes:
-          type: boolean
-          description: Settings.
-        active:
-          type: boolean
-          description: User group.
-        revision:
-          type: integer
-        memberIds:
-          type: array
-          items:
-            type: string
-          description: User group.
-        departmentIds:
-          type: array
-          items:
-            type: string
-          description: User group.
-        adminDepartmentIds:
-          type: array
-          items:
-            type: string
-          description: Department grants.
-        memberDepartmentIds:
-          type: array
-          items:
-            type: string
-          description: Department grants.
-        approverMemberIds:
-          type: array
-          items:
-            type: string
-          description: Access policy.
-      description: The settings, user group, department grants or access policy, with the properties of that resource.
     SpaceAuditDetail:
       allOf:
       - $ref: '#/components/schemas/SpaceAuditEntry'
@@ -40608,7 +40518,18 @@ components:
         - details
         properties:
           details:
-            $ref: '#/components/schemas/SpaceAuditDetails'
+            type: object
+            description: Approved metadata varies by event. Older or unknown events may return an empty object. Settings
+              changes list changedFields. The before and after snapshots can include revision and settings (spaceId,
+              name, iconKey, baseTimeZone, showLateNodes), user group fields (id, spaceId, name, active, memberIds, departmentIds),
+              department grants (adminDepartmentIds, memberDepartmentIds) or access policy (approverMemberIds). Grants
+              and policy changes also report revision. Membership changes report memberId, action, previousRole and role
+              when applicable. Access requests report status. Template events can include templateId, draftRevision and
+              templateRevision. Deletion and restoration of a space, project or template report lifecycleRevision and
+              the corresponding spaceId, projectId or templateId. Panorama views, metric boards and charts report revision
+              with viewId, boardId or chartId. Charts also identify ownerKind and ownerId. Notification channels report
+              enabled.
+            additionalProperties: true
       unevaluatedProperties: false
     ProjectConfigurationAuditActor:
       type: object
@@ -41191,88 +41112,86 @@ components:
       enum:
       - all
       - any
-    AutomationCondition:
-      type: object
-      properties:
-        fieldId:
-          $ref: '#/components/schemas/Id'
-        property:
-          type: string
-          enum:
-          - status
-          - assignee
-          - type
-          - due_date
-          description: A built-in property in place of fieldId. Values are status IDs, member IDs, type IDs and a calendar
-            date. assignee supports any_of, none_of, is_empty and is_set.
-        operator:
-          type: string
-          enum:
-          - eq
-          - ne
-          - gt
-          - lt
-          - contains
-          - any_of
-          - none_of
-          - is_empty
-          - is_set
-          description: Named as in RecordQueryFilter. gt and lt compare numbers, percentages and calendar dates. contains
-            searches a text without regard to case. any_of and none_of take a list of IDs. Missing values match neither
-            eq nor ne, and they match none_of.
-          default: eq
-        equals:
-          type:
-          - boolean
-          - number
-          - string
-          description: The value for eq. Responses always use it for eq.
-        value:
-          oneOf:
-          - type: string
-            maxLength: 1000
-          - type: boolean
-          - type: number
-          - type: array
-            items:
-              type: string
-              minLength: 1
-              maxLength: 128
-            minItems: 1
-            maxItems: 50
-          description: The value for the other operators. Accepted for eq as well.
-      additionalProperties: false
-      oneOf:
-      - required:
-        - fieldId
-      - required:
-        - property
-      not:
-        required:
-        - equals
-        - value
-      if:
-        required:
-        - operator
-        properties:
-          operator:
-            enum:
-            - is_empty
-            - is_set
-      then:
-        properties:
-          equals: false
-          value: false
-      else:
-        anyOf:
-        - required:
-          - equals
-        - required:
-          - value
     AutomationConditions:
       type: array
       items:
-        $ref: '#/components/schemas/AutomationCondition'
+        type: object
+        properties:
+          fieldId:
+            $ref: '#/components/schemas/Id'
+          equals:
+            type:
+            - boolean
+            - number
+            - string
+            description: The value for eq. Responses always use it for eq.
+          operator:
+            type: string
+            enum:
+            - eq
+            - ne
+            - gt
+            - lt
+            - contains
+            - any_of
+            - none_of
+            - is_empty
+            - is_set
+            description: Named as in RecordQueryFilter. gt and lt compare numbers, percentages and calendar dates. contains
+              searches a text without regard to case. any_of and none_of take a list of IDs or, for tags, up to 20 tag
+              labels. Missing values match neither eq nor ne, and they match none_of.
+            default: eq
+          property:
+            type: string
+            enum:
+            - status
+            - assignee
+            - type
+            - due_date
+            description: A built-in property in place of fieldId. Values are status IDs, member IDs, type IDs and a calendar
+              date. assignee supports any_of, none_of, is_empty and is_set.
+          value:
+            oneOf:
+            - type: string
+              maxLength: 1000
+            - type: boolean
+            - type: number
+            - type: array
+              items:
+                type: string
+                minLength: 1
+                maxLength: 128
+              minItems: 1
+              maxItems: 50
+            description: The value for the other operators. Accepted for eq as well.
+        additionalProperties: false
+        oneOf:
+        - required:
+          - fieldId
+        - required:
+          - property
+        not:
+          required:
+          - equals
+          - value
+        if:
+          required:
+          - operator
+          properties:
+            operator:
+              enum:
+              - is_empty
+              - is_set
+        then:
+          properties:
+            equals: false
+            value: false
+        else:
+          anyOf:
+          - required:
+            - equals
+          - required:
+            - value
       maxItems: 20
       description: Compared with the work item values at execution time. All conditions must match unless conditionMatch
         is any.
@@ -47797,17 +47716,43 @@ components:
           type: string
           pattern: ^[0-9a-f]{64}$
       additionalProperties: false
-      anyOf:
-      - required:
-        - values
-      - required:
-        - assigneeIds
-      - required:
-        - schedule
-      - properties:
+      if:
+        anyOf:
+        - required:
+          - values
+          properties:
+            values:
+              minProperties: 1
+        - required:
+          - assigneeIds
+        - required:
+          - schedule
+      then:
+        properties:
           items:
             items:
-              minProperties: 3
+              properties:
+                title: false
+                values:
+                  maxProperties: 0
+                assigneeIds: false
+                schedule: false
+      else:
+        properties:
+          items:
+            items:
+              anyOf:
+              - required:
+                - title
+              - required:
+                - values
+                properties:
+                  values:
+                    minProperties: 1
+              - required:
+                - assigneeIds
+              - required:
+                - schedule
     RecordBatchUpdateItem:
       type: object
       required:
@@ -47827,7 +47772,6 @@ components:
             $ref: '#/components/schemas/NullableFieldValue'
           description: Field assignments of this item. A null field value clears an optional field. Attachment updates
             can only clear existing attachments.
-          minProperties: 1
           maxProperties: 80
           propertyNames:
             $ref: '#/components/schemas/Id'
@@ -48081,7 +48025,7 @@ components:
         writableFieldIds:
           type: array
           items:
-            type: string
+            $ref: '#/components/schemas/Id'
           description: Custom fields that the caller may change on this item, in the order of its type. Empty when update
             is not listed.
     RecordTransitionTargetsInput:
@@ -48549,8 +48493,7 @@ components:
             $ref: '#/components/schemas/Id'
           description: Columns in export order. Built-in columns include __id, __code (display code), __title, __type,
             __status, __parent, __assignees and __schedule. Relation columns use __relation.<relationId> or __relation_reverse.<relationId>.
-            Other columns are custom field IDs. Omit columns for __title only, or for __id, __code and __title in an
-            importable file.
+            Other columns are custom field IDs. Omit columns for __title only. A file for mode update needs __id or __code.
           minItems: 1
           maxItems: 84
           uniqueItems: true
@@ -48565,7 +48508,7 @@ components:
           type: boolean
           description: 'When true, writes row 1 as field IDs, row 2 as display names, and formats multi-values, schedules
             and date ranges so the exported file can be imported again: as new work items, or with mode update as changes
-            of the same items.'
+            of the same items when it has the column __id or __code.'
           default: false
       additionalProperties: false
       not:
@@ -48762,19 +48705,9 @@ components:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/RecordSelectionItem'
+            $ref: '#/components/schemas/WorkItemBatchItem'
           description: The selected items in query order.
           maxItems: 5000
-    RecordSelectionItem:
-      type: object
-      required:
-      - id
-      - revision
-      properties:
-        id:
-          $ref: '#/components/schemas/WorkItemId'
-        revision:
-          $ref: '#/components/schemas/WorkItemRevision'
     RecordChangeInput:
       type: object
       properties:
@@ -48812,7 +48745,7 @@ components:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/RecordSelectionItem'
+            $ref: '#/components/schemas/WorkItemBatchItem'
           description: The active items that the caller can read and that changed, each once, in the order of the last
             change. An unchanged revision means that something other than the fields, status or people changed, such
             as a comment, a link or the plan.
@@ -51260,7 +51193,6 @@ components:
     RecordTypeChangePreview:
       type: object
       required:
-      - previewHash
       - action
       - targetWorkflowId
       - targetStatusId
@@ -51273,7 +51205,8 @@ components:
       properties:
         previewHash:
           type: string
-          description: Empty when the change is blocked.
+          description: Required to commit the change. Absent when the change is blocked.
+          pattern: ^[0-9a-f]{64}$
         action:
           type: string
           enum:
@@ -51299,7 +51232,7 @@ components:
         missingFieldIds:
           type: array
           items:
-            type: string
+            $ref: '#/components/schemas/Id'
           description: Required fields of the target type without a value.
         droppedLinks:
           type: array
@@ -51311,6 +51244,17 @@ components:
           items:
             $ref: '#/components/schemas/ConfigurationIssue'
           description: Why the change is blocked.
+      if:
+        properties:
+          action:
+            const: change
+      then:
+        required:
+        - previewHash
+      else:
+        not:
+          required:
+          - previewHash
     RecordTerminationInput:
       type: object
       required:

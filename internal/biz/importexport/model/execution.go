@@ -5,7 +5,6 @@ import "context"
 type WriteProjectAccess struct {
 	ProjectAccess
 	CreateRecord func(ctx context.Context, revision int64, importID string, input CreateRecordInput, plan DateRulePlan, lockedProjects map[string]bool) (string, error)
-	UpdateRecord func(ctx context.Context, revision int64, importID string, input UpdateRecordInput) (UpdateRecordResult, error)
 }
 
 type DateRulePlan interface {

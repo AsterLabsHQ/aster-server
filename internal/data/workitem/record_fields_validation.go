@@ -400,11 +400,9 @@ func recordDefaultsWithInputs(values map[string]json.RawMessage, config configmo
 			result[id] = value
 		}
 	}
+	workitemmodel.ApplyRecordBindingDefaults(result, values, kind)
 	var missing []string
 	for _, binding := range kind.FieldBindings {
-		if _, provided := values[binding.FieldID]; !provided && binding.DefaultValue != nil {
-			result[binding.FieldID] = binding.DefaultValue
-		}
 		if binding.Required && result[binding.FieldID] == nil && !slices.Contains(runtimeInputs, binding.FieldID) {
 			missing = append(missing, binding.FieldID)
 		}
@@ -648,7 +646,13 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := validateNewFieldMembers(ctx, tx, tenantID, projectID, members); err != nil {
+	if input.importMembers != nil {
+		for id := range members {
+			if !input.importMembers[id] {
+				return nil, nil, invalid("invalid_member_reference", "人员字段新引用的人员必须是当前项目的有效成员")
+			}
+		}
+	} else if err := validateNewFieldMembers(ctx, tx, tenantID, projectID, members); err != nil {
 		return nil, nil, err
 	}
 	if input.Values != nil && currentFields == nil {

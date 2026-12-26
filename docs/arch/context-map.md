@@ -4,17 +4,17 @@
 
 | 上下文 | 独占的业务事实 | 给其他上下文的契约 |
 |---|---|---|
-| `identity` | 个人和托管账号、租户成员与所有者、组织目录、权限组、账号与成员会话 | 提供成员主体与实时目录事实。平台写入口验证独立账号会话，组织业务入口验证目标 Host 与租户一致。 [主体](../../internal/biz/authz/subject.go) · [目录](../../internal/data/identity/tenant_directory.go) |
+| `identity` | 个人和托管账号、租户成员与所有者、组织目录、权限组、账号与成员会话、组织登录服务与登录策略、验证码、组织邀请 | 提供成员主体与实时目录事实。平台写入口验证独立账号会话，组织业务入口验证目标 Host 与租户一致。 [主体](../../internal/biz/authz/subject.go) · [目录](../../internal/data/identity/tenant_directory.go) · [组织登录](../../internal/data/identity/connection_sign_in.go) · [邀请](../../internal/data/identity/invitations.go) |
 | `definition` | 空间/项目、发布配置和模板生命周期、类型及不可变流程快照 | 向工作项提供发布版本、类型和固定工作流，向所有查询提供范围和可用配置坐标。 [空间治理](../../internal/data/definition/spaces.go) · [项目定义](../../internal/data/definition/project_definition.go) |
-| `workitem` | 工作项、任务、普通关联、角色与指派、节点执行台账、附件绑定、工作项生命周期 | 给计划/评审提供窄工作项与节点命令，公开按主体投影的节点和工作项数据。 [创建用例](../../internal/biz/workitem/record_creation_usecase.go) · [写路径](../../internal/data/workitem/records.go) · [节点](../../internal/data/workitem/record_node_runtime.go) |
-| `planning` | 排期、依赖、草稿/发布、基线、区域节假日、计划团队和生成交付物关系 | 提供可用时段、节点计划门禁和图依赖事实。变更工作项或节点运行态经用例协调。 [发布用例](../../internal/biz/planning/scheduling_usecase.go) · [排期](../../internal/data/planning/record_plan_schedule.go) · [交付物](../../internal/data/planning/record_plan_deliverable_generation.go) |
+| `workitem` | 工作项、任务、普通关联、角色与指派、节点执行台账、附件绑定、工作项生命周期（含终止与冻结）、手动顺序、迭代范围、后台批量修改 | 给计划/评审提供窄工作项与节点命令，公开按主体投影的节点和工作项数据。 [创建用例](../../internal/biz/workitem/record_creation_usecase.go) · [写路径](../../internal/data/workitem/records.go) · [节点](../../internal/data/workitem/record_node_runtime.go) · [迭代](../../internal/data/workitem/sprints.go) · [后台批量](../../internal/data/workitem/record_batch_job.go) |
+| `planning` | 排期、依赖、草稿/发布、基线、区域节假日、成员工时与请假、计划团队和生成交付物关系 | 提供可用时段、节点计划门禁和图依赖事实。变更工作项或节点运行态经用例协调。 [发布用例](../../internal/biz/planning/scheduling_usecase.go) · [排期](../../internal/data/planning/record_plan_schedule.go) · [交付物](../../internal/data/planning/record_plan_deliverable_generation.go) |
 | `review` | 评审要素与问题关系、轮次结论、问题闭合门禁 | 提供可阻断节点完成的计划与评审事实。新问题的工作项和评审绑定在同一用例事务。 [评审用例](../../internal/biz/review/usecase.go) · [问题写入](../../internal/data/review/issues.go) · [问题门禁](../../internal/data/review/gates.go) |
 | `crossspace` | 空间关系、双端方向授权、字段/流转/节点同步规则、同步任务和收据 | 以双端授权与当前版本证明调用目标域命令。收据可供当前端授权查看。 成员或安装凭据经 HTTP 授权后进入域服务。 [HTTP 适配器](../../internal/service/crossspace/handler.go) · [事务协作者](../../internal/data/assembly/workitem/pipeline/crossspace.go) · [同步领取](../../internal/data/crossspace/worker.go#L32) |
 | `automation` | 规则版本、触发器、运行记录、消费水位与定时事件 | 规则执行发布者和应用安装需有当前业务权限。经用例触发工作项、通知等动作。 [事件 worker](../../internal/data/automation/worker.go) |
-| `notification` | 成员收件、未读归并、标读、渠道配置和渠道发件 | 接收域事件作为来源并生成按受众呈现的内容。标读与是否可读都使用当前作用域权限。 [收件事实](../../internal/data/notification/member_notifications.go) · [归并](../../internal/data/notification/member_notification_merge.go) |
+| `notification` | 成员收件、未读归并、标读、个人通知设置、到期提醒、渠道配置、渠道和邮件发件 | 接收域事件作为来源并生成按受众呈现的内容。标读与是否可读都使用当前作用域权限。 [收件事实](../../internal/data/notification/member_notifications.go) · [归并](../../internal/data/notification/member_notification_merge.go) |
 | `openplatform` | 应用、安装、项目授权、订阅、Webhook 投递与管理审计 | 项目业务授权仍走域的权限点。订阅和投递按授权代际与当前可披露事实裁剪。 [安装授权](../../internal/data/openplatform/application_grants.go) · [订阅](../../internal/data/openplatform/event_subscriptions.go) |
-| `importexport` | 导入配置与会话、行映射/错误、运行态批次与回执 | 调用共享工作项创建用例，支持逐行保存点与成员或安装的范围证明。 [导入执行](../../internal/data/importexport/worker.go) |
-| `search` / `views` | 搜索文档和最近访问；视图配置、度量/全景等投影定义 | 搜索和分析按只读查询层组织，行/字段权限、受众与排序在查询前收拢。视图/索引的业务维护由本域写路径承担。 [搜索](../../internal/data/query/search/service.go) · [全景](../../internal/data/query/panorama/service.go) |
+| `importexport` | 导入配置与会话、行映射/错误、运行态批次与回执、后台导出 | 调用共享工作项创建用例，支持逐行保存点与成员或安装的范围证明。 [导入执行](../../internal/data/importexport/worker.go) · [导出](../../internal/data/importexport/exports.go) |
+| `search` / `views` | 搜索文档和最近访问；视图配置（含快捷筛选）、度量/全景等投影定义、工作项状态时段 | 搜索和分析按只读查询层组织，行/字段权限、受众与排序在查询前收拢。视图/索引的业务维护由本域写路径承担。 [搜索](../../internal/data/query/search/service.go) · [全景](../../internal/data/query/panorama/service.go) |
 | `event` / `outbox` / 技术设施 | 事务发件、审计信封、relay 和技术投影；迁移及平台基础能力 | `authz` 与事件协议为共享内核。业务域经项目事件用例协调事务内的生产回调，事务与公共规则由下层提供。 [发件入口](../../internal/data/outbox/outbox.go#L49) · [中继](../../internal/data/outbox/relay.go) |
 
 ## 三条交互通道

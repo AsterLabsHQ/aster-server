@@ -4,10 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -76,8 +73,6 @@ const (
 )
 
 var configIdentifier = validate.ConfigIdentifierPattern
-
-var recordDisplayCode = regexp.MustCompile(`^[A-Z][A-Z0-9]{0,11}-[1-9][0-9]{0,18}$`)
 
 func validRoleIDs(roles []string) bool {
 	if len(roles) > 80 {
@@ -149,6 +144,9 @@ var subscriptionEventTypes = map[string]struct {
 }
 
 var crossSpaceLinkEventFields = []string{"relationId", "sourceProjectId", "sourceRecordId", "targetProjectId", "targetRecordId"}
+
+// Create imports still send the original seven fields.
+var requiredImportEventFields = []string{"importId", "typeId", "status", "totalRows", "createdRows", "failedRows", "skippedRows"}
 
 type eventFieldKind string
 
@@ -224,10 +222,10 @@ var subscriptionEventFieldSpecs = map[string]struct {
 	"baselineId":             {eventIdentifier, `"019b76da-a801-7a87-858d-5ed207400010"`},
 	"origin":                 {eventIdentifier, `"import"`},
 	"importId":               {eventWorkItemID, `"019b76b1-5d7d-703e-8113-4eba4b56b34e"`},
-	"mode":                   {eventIdentifier, `"create"`},
+	"mode":                   {eventIdentifier, `"update"`},
 	"totalRows":              {eventNonNegativeInteger, `100`},
-	"createdRows":            {eventNonNegativeInteger, `98`},
-	"updatedRows":            {eventNonNegativeInteger, `10`},
+	"createdRows":            {eventNonNegativeInteger, `0`},
+	"updatedRows":            {eventNonNegativeInteger, `93`},
 	"unchangedRows":          {eventNonNegativeInteger, `5`},
 	"failedRows":             {eventNonNegativeInteger, `2`},
 	"skippedRows":            {eventNonNegativeInteger, `0`},
@@ -248,8 +246,9 @@ func EventCatalog() []EventType {
 		if configRevisionField := projectConfigEventRevisionField(eventType); configRevisionField != "" {
 			dataSchema["required"] = []string{configRevisionField}
 		} else if eventType == RecordImportCompletedEvent {
-			// Keep mode, updatedRows and unchangedRows optional so adding them is non-breaking.
-			dataSchema["required"] = []string{"importId", "typeId", "status", "totalRows", "createdRows", "failedRows", "skippedRows"}
+			dataSchema["required"] = slices.Clone(requiredImportEventFields)
+			properties["mode"] = map[string]any{"type": "string", "enum": []string{"create", "update"}}
+			example["status"] = json.RawMessage(`"partially_succeeded"`)
 		} else if isRecordLinkEvent(eventType) || IsCrossSpaceLinkEvent(eventType) ||
 			IsRecordRecycleEvent(eventType) || IsRecordReviewElementEvent(eventType) ||
 			eventType == RecordReviewIssueRaisedEvent ||
@@ -320,7 +319,7 @@ func subscriptionEventFieldSchema(kind eventFieldKind) map[string]any {
 	case eventTimestamp:
 		return map[string]any{"type": "string", "format": "date-time"}
 	case eventDisplayCode:
-		return map[string]any{"type": "string", "pattern": recordDisplayCode.String(), "maxLength": 32}
+		return map[string]any{"type": "string", "pattern": validate.RecordDisplayCodePattern.String(), "maxLength": 32}
 	case eventIdentifiers:
 		return map[string]any{"type": "array", "items": subscriptionEventFieldSchema(eventIdentifier)}
 	case eventAttempts:
@@ -450,8 +449,7 @@ func ProjectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 	}
 	if event.Type == RecordImportCompletedEvent {
 		var importID, status, mode string
-		required := []string{"importId", "typeId", "status", "totalRows", "createdRows", "failedRows", "skippedRows"}
-		for _, field := range required {
+		for _, field := range requiredImportEventFields {
 			if _, ok := public[field]; !ok {
 				return SubscriptionEvent{}, errors.New("invalid record import event data")
 			}
@@ -510,7 +508,7 @@ func ProjectScopedSubscriptionEvent(payload []byte, tenantID, projectID, id, eve
 	return event, nil
 }
 
-// ProjectCustomerSubscriptionEvent strips internal record chronology after outbox scope validation.
+// ProjectCustomerSubscriptionEvent keeps internal record metadata out of customer feeds.
 func ProjectCustomerSubscriptionEvent(payload []byte, tenantID, projectID, id, eventType string) (SubscriptionEvent, error) {
 	event, err := ProjectScopedSubscriptionEvent(payload, tenantID, projectID, id, eventType)
 	if err != nil {
@@ -518,6 +516,13 @@ func ProjectCustomerSubscriptionEvent(payload []byte, tenantID, projectID, id, e
 	}
 	if event.Resource.Type == "work_item" {
 		event.Resource.Revision = 0
+	}
+	// Only imports expose their creation origin in the subscription contract.
+	if event.Type == "work_item.created" {
+		var origin string
+		if json.Unmarshal(event.Data["origin"], &origin) == nil && origin == "move" {
+			delete(event.Data, "origin")
+		}
 	}
 	return event, nil
 }
@@ -553,12 +558,8 @@ func projectSubscriptionEventField(kind eventFieldKind, raw json.RawMessage) (js
 		if err := json.Unmarshal(raw, &value); err != nil {
 			return nil, false
 		}
-		if !recordDisplayCode.MatchString(value) {
-			return nil, false
-		}
-		_, digits, _ := strings.Cut(value, "-")
-		_, err := strconv.ParseInt(digits, 10, 64)
-		return raw, err == nil
+		_, _, ok := validate.ParseRecordDisplayCode(value)
+		return raw, ok
 	case eventIdentifiers:
 		var identifiers []string
 		if json.Unmarshal(raw, &identifiers) != nil || identifiers == nil {

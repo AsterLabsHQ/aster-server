@@ -1,6 +1,8 @@
 package workitem_test
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -162,6 +164,10 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		Types: []configmodel.ProjectWorkItemType{
 			{
 				ID: "src_story", Key: "story", Name: "需求",
+				ActionPolicy: &configmodel.WorkItemActionPolicy{
+					Archive: &configmodel.WorkItemActionRule{ProjectEditors: true},
+					Update:  &configmodel.WorkItemActionRule{Assignees: true},
+				},
 				RoleIDs:           []string{"src_dev", "src_qa"},
 				WorkflowIDs:       []string{"src-flow"},
 				DefaultWorkflowID: "src-flow",
@@ -256,6 +262,11 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 				FieldBindings:     []configmodel.ProjectFieldBinding{{FieldID: "dst_summary"}},
 			},
 			{
+				ID: "dst_private", Key: "private", Name: "受限需求",
+				ReadGroupIDs: []string{adminGroup.ID},
+				WorkflowIDs:  []string{"dst-flow"}, DefaultWorkflowID: "dst-flow",
+			},
+			{
 				ID: "dst_hidden_req", Key: "hidden_req", Name: "含隐藏必填字段",
 				WorkflowIDs:       []string{"dst-flow"},
 				DefaultWorkflowID: "dst-flow",
@@ -272,7 +283,7 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		{ID: "src-seq", Prefix: "SRC", TypeIDs: []string{"src_story", "src_task", "src_sprint"}},
 	})
 	targetProject := createMoveProject(t, world, owner, space.ID, "目标项目", targetDef, []configmodel.RecordNumberSeries{
-		{ID: "dst-seq", Prefix: "DST", TypeIDs: []string{"dst_story", "dst_strict", "dst_admin_only", "dst_hidden_req"}},
+		{ID: "dst-seq", Prefix: "DST", TypeIDs: []string{"dst_story", "dst_strict", "dst_admin_only", "dst_hidden_req", "dst_private"}},
 	})
 
 	// Membership setup:
@@ -386,10 +397,38 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		!preview.StaysBehind.HasPlan || preview.StaysBehind.FileCount != 1 || preview.StaysBehind.OmittedCommentCount != 0 {
 		t.Fatalf("unexpected staysBehind: %+v", preview.StaysBehind)
 	}
+	editorPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(zhou), sourceProject.ID, orig.ID, moveInput)
+	personalMust(t, err)
+	if editorPreview.StaysBehind.HasPlan {
+		t.Fatal("draft without visible edits leaked to an assigned editor")
+	}
 
-	// Execute move with Idempotency-Key.
 	origLoaded, err := world.WorkItems.Record(ctx, moveWIActor(owner), sourceProject.ID, orig.ID)
 	personalMust(t, err)
+	// Fail after the target, its copied data and the source termination have been written.
+	eventFailure := errors.New("termination event rejected")
+	failing := projectfixture.New(db, workitemdata.WithFileStore(store), workitemdata.WithProjectEvents(
+		workitemdata.ProjectEventWriterFunc(func(_ context.Context, _ *sql.Tx, _ workitemmodel.Actor, projectID, eventType string, _ workitemmodel.ProjectEventResource, _ any) error {
+			if projectID == sourceProject.ID && eventType == "work_item.terminated" {
+				return eventFailure
+			}
+			return nil
+		})))
+	_, err = failing.WorkItems.MoveRecord(ctx, moveWIActor(owner), sourceProject.ID, orig.ID, moveInput, origLoaded.WorkItemRevision, preview.PreviewHash, "move-idem-1")
+	if !errors.Is(err, eventFailure) {
+		t.Fatalf("move did not reach the failing termination event: %v", err)
+	}
+	var residue bool
+	personalMust(t, db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records WHERE tenant_id=$1 AND project_id=$2)
+		OR EXISTS (SELECT 1 FROM record_moves WHERE tenant_id=$1 AND source_project_id=$3 AND source_record_id=$4::uuid)`,
+		owner.TenantID(), targetProject.ID, sourceProject.ID, orig.ID).Scan(&residue))
+	afterRollback, err := world.WorkItems.Record(ctx, moveWIActor(owner), sourceProject.ID, orig.ID)
+	personalMust(t, err)
+	if residue || afterRollback.Termination != nil || afterRollback.WorkItemRevision != origLoaded.WorkItemRevision {
+		t.Fatalf("failed move left a target, attribution or changed source: %+v", afterRollback)
+	}
+
+	// The same proof and key must still allocate the first target number.
 	moved, err := world.WorkItems.MoveRecord(ctx, moveWIActor(owner), sourceProject.ID, orig.ID, moveInput, origLoaded.WorkItemRevision, preview.PreviewHash, "move-idem-1")
 	personalMust(t, err)
 	if moved.TypeID != "dst_story" || moved.Status != "triage" || moved.Title != orig.Title || moved.DisplayCode != "DST-1" || orig.DisplayCode != "SRC-2" {
@@ -427,15 +466,16 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	// RecordComments returns reverse chronological order: c2 then c1.
 	if movedComments.Items[0].Body != c2.Body || movedComments.Items[0].AuthorMemberID != zhou.MemberID() ||
 		movedComments.Items[1].Body != c1.Body || movedComments.Items[1].AuthorMemberID != owner.MemberID() ||
+		!movedComments.Items[0].CreatedAt.Equal(c2.CreatedAt) || !movedComments.Items[1].UpdatedAt.Equal(c1.UpdatedAt) ||
 		!slices.Equal(movedComments.Items[1].MentionMemberIDs, []string{zhou.MemberID()}) {
 		t.Fatalf("unexpected copied comments: %+v", movedComments.Items)
 	}
 	var targetCommentEvents int
 	personalMust(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox
-		WHERE tenant_id = $1 AND project_id = $2 AND event_type IN ('work_item.comment_created','work_item.comment_mentioned')`,
+		WHERE tenant_id = $1 AND project_id = $2 AND event_type IN ('work_item.comment_created','work_item.comment_mentioned','work_item.followed')`,
 		owner.TenantID(), targetProject.ID).Scan(&targetCommentEvents))
 	if targetCommentEvents != 0 {
-		t.Fatalf("expected 0 comment events on target, got %d", targetCommentEvents)
+		t.Fatalf("expected 0 comment or follower events on target, got %d", targetCommentEvents)
 	}
 
 	// Follower copied silently for zhou (member of target), omitted for chen.
@@ -463,6 +503,14 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	personalMust(t, err)
 	if replayed.ID != moved.ID || replayed.WorkItemRevision != moved.WorkItemRevision {
 		t.Fatalf("idempotency replay mismatch: got %+v want id=%s rev=%s", replayed, moved.ID, moved.WorkItemRevision)
+	}
+	var creations, terminations int
+	personalMust(t, db.QueryRowContext(ctx, `SELECT
+		count(*) FILTER (WHERE project_id=$2 AND resource_id=$3 AND event_type='work_item.created' AND details->>'origin'='move'),
+		count(*) FILTER (WHERE project_id=$4 AND resource_id=$5 AND event_type='work_item.terminated' AND details->>'reasonId'='moved')
+		FROM audit_events WHERE tenant_id=$1`, owner.TenantID(), targetProject.ID, moved.ID, sourceProject.ID, orig.ID).Scan(&creations, &terminations))
+	if creations != 1 || terminations != 1 {
+		t.Fatalf("move and replay produced %d creations and %d terminations", creations, terminations)
 	}
 	noComments := false
 	_, err = world.WorkItems.MoveRecord(ctx, moveWIActor(owner), sourceProject.ID, orig.ID, workitembiz.RecordMoveInput{
@@ -521,8 +569,11 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		},
 	}, "")
 	personalMust(t, err)
+	_, err = world.WorkItems.CreateRecordComment(ctx, moveWIActor(owner), sourceProject.ID, explicitItem.ID, workitembiz.CreateRecordCommentInput{Body: "仅留在原项目"}, "")
+	personalMust(t, err)
 	explicitInput := workitembiz.RecordMoveInput{
 		TargetProjectID: targetProject.ID,
+		IncludeComments: &noComments,
 		FieldMapping: []workitemmodel.RecordTypeChangeFieldMapping{
 			{SourceFieldID: "src_custom", TargetFieldID: "dst_custom"},
 		},
@@ -540,6 +591,11 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	if string(explicitMoved.Values["dst_custom"]) != `"显式自定义值"` || string(explicitMoved.Values["dst_priority"]) != `"dst_med"` {
 		t.Fatalf("explicit mapping values mismatch: %+v", explicitMoved.Values)
 	}
+	omitted, err := world.WorkItems.RecordComments(ctx, moveWIActor(owner), targetProject.ID, explicitMoved.ID, workitembiz.RecordPageQuery{Limit: 10})
+	personalMust(t, err)
+	if len(omitted.Items) != 0 {
+		t.Fatalf("comments copied despite opt-out: %+v", omitted.Items)
+	}
 
 	// 6. Missing required target field blocks preview and move.
 	reqItem, err := world.WorkItems.CreateWorkItem(ctx, moveWIActor(owner), sourceProject.ID, workitembiz.CreateWorkItemInput{
@@ -549,12 +605,36 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	missingInput := workitembiz.RecordMoveInput{TargetProjectID: targetProject.ID, TypeID: "dst_strict"}
 	missingPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), sourceProject.ID, reqItem.ID, missingInput)
 	personalMust(t, err)
-	if missingPreview.CanMove || !slices.Equal(missingPreview.MissingFieldIDs, []string{"dst_required"}) ||
+	if missingPreview.CanMove || missingPreview.PreviewHash != "" || !slices.Equal(missingPreview.MissingFieldIDs, []string{"dst_required"}) ||
 		!slices.Contains(moveBlockerCodes(missingPreview.Blockers), "record_move_missing_required_fields") {
 		t.Fatalf("expected missing required field blocker, got %+v", missingPreview)
 	}
 	_, err = world.WorkItems.MoveRecord(ctx, moveWIActor(owner), sourceProject.ID, reqItem.ID, missingInput, reqItem.WorkItemRevision, missingPreview.PreviewHash, "")
-	requireMoveDomainErr(t, err, http.StatusConflict, "record_move_missing_required_fields")
+	requireMoveDomainErr(t, err, http.StatusBadRequest, "invalid_record_move_preview")
+
+	// Archive authority alone does not expose a private draft or another member's time.
+	_, err = db.ExecContext(ctx, `INSERT INTO record_plan_drafts (tenant_id, project_id, record_id, revision)
+		VALUES ($1, $2, $3::uuid, 1)`, owner.TenantID(), sourceProject.ID, reqItem.ID)
+	personalMust(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO work_time_entries (tenant_id, project_id, record_id, id, member_id, work_date, minutes)
+		VALUES ($1, $2, $3::uuid, $4::uuid, $5, '2026-04-04', 30)`,
+		owner.TenantID(), sourceProject.ID, reqItem.ID, uuid.Must(uuid.NewV7()).String(), owner.MemberID())
+	personalMust(t, err)
+	restricted, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(zhou), sourceProject.ID, reqItem.ID, moveInput)
+	personalMust(t, err)
+	if !restricted.CanMove || restricted.StaysBehind.HasPlan || restricted.StaysBehind.WorkTimeEntryCount != 0 {
+		t.Fatalf("private draft or time exposed: %+v", restricted)
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO record_plan_revisions
+		(tenant_id, project_id, record_id, revision, record_revision, node_schedules, milestones)
+		VALUES ($1, $2, $3::uuid, 1, 1, '[]', '[{"id":"release","title":"发布","date":"2026-04-10"}]')`,
+		owner.TenantID(), sourceProject.ID, reqItem.ID)
+	personalMust(t, err)
+	published, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(zhou), sourceProject.ID, reqItem.ID, moveInput)
+	personalMust(t, err)
+	if !published.StaysBehind.HasPlan || published.PreviewHash == restricted.PreviewHash {
+		t.Fatalf("visible milestone missing from preview: %+v", published)
+	}
 
 	// 7. Restricted member with a hidden source field: hidden field leaves no hint and is not copied.
 	secretItem, err := world.WorkItems.CreateWorkItem(ctx, moveWIActor(owner), sourceProject.ID, workitembiz.CreateWorkItemInput{
@@ -570,6 +650,7 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		FieldMapping:    []workitemmodel.RecordTypeChangeFieldMapping{{SourceFieldID: "src_secret", TargetFieldID: "dst_secret"}},
 	})
 	requireMoveDomainErr(t, err, http.StatusBadRequest, "invalid_move_field_mapping")
+	personalMust(t, world.WorkItems.SetRecordFollower(ctx, moveWIActor(owner), sourceProject.ID, secretItem.ID, owner.MemberID(), true))
 	zhouPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(zhou), sourceProject.ID, secretItem.ID, moveInput)
 	personalMust(t, err)
 	if !zhouPreview.CanMove || slices.Contains(zhouPreview.DroppedFieldIDs, "src_secret") ||
@@ -592,21 +673,48 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		TargetProjectID: targetProject.ID, TypeID: "dst_hidden_req",
 	})
 	personalMust(t, err)
-	if hiddenReqPreview.CanMove || len(hiddenReqPreview.MissingFieldIDs) != 0 ||
+	if hiddenReqPreview.CanMove || hiddenReqPreview.PreviewHash != "" || len(hiddenReqPreview.MissingFieldIDs) != 0 ||
 		!slices.Contains(moveBlockerCodes(hiddenReqPreview.Blockers), "record_move_blocked") {
 		t.Fatalf("hidden required target field leaked to non-admin: %+v", hiddenReqPreview)
 	}
 	zhouLoaded, err := world.WorkItems.Record(ctx, moveWIActor(zhou), sourceProject.ID, secretItem.ID)
 	personalMust(t, err)
-	zhouMoved, err := world.WorkItems.MoveRecord(ctx, moveWIActor(zhou), sourceProject.ID, secretItem.ID, moveInput, zhouLoaded.WorkItemRevision, zhouPreview.PreviewHash, "")
+	zhouMoved, err := world.WorkItems.MoveRecord(ctx, moveWIActor(zhou), sourceProject.ID, secretItem.ID, moveInput, zhouLoaded.WorkItemRevision, zhouPreview.PreviewHash, "zhou-move")
 	personalMust(t, err)
 	zhouMovedAdmin, err := world.WorkItems.Record(ctx, moveWIActor(owner), targetProject.ID, zhouMoved.ID)
 	personalMust(t, err)
 	if zhouMovedAdmin.Values["dst_secret"] != nil || string(zhouMovedAdmin.Values["dst_summary"]) != `"公开摘要"` {
 		t.Fatalf("hidden field should not be copied by restricted member, got %+v", zhouMovedAdmin.Values)
 	}
+	var mover string
+	personalMust(t, db.QueryRowContext(ctx, `SELECT moved_by_member_id FROM record_moves
+		WHERE (tenant_id, source_project_id, source_record_id) = ($1, $2, $3::uuid)`,
+		owner.TenantID(), sourceProject.ID, secretItem.ID).Scan(&mover))
+	if mover != zhou.MemberID() {
+		t.Fatalf("attributed the move to %q", mover)
+	}
 
-	// 8. No right in target project: non-member -> 404 project_not_found, viewer -> 403 project_read_only, restricted type -> 403.
+	followers, err := world.WorkItems.RecordFollowers(ctx, moveWIActor(owner), targetProject.ID, zhouMoved.ID, workitembiz.RecordPageQuery{Limit: 10})
+	personalMust(t, err)
+	if len(followers.Items) != 0 {
+		t.Fatalf("editor subscribed another member: %+v", followers.Items)
+	}
+
+	// A receipt must never bypass a later loss of write access.
+	for _, projectID := range []string{sourceProject.ID, targetProject.ID} {
+		_, err = world.Definition.SetProjectMember(ctx, moveDefActor(owner), projectID, zhou.MemberID(), "viewer")
+		personalMust(t, err)
+		_, err = world.WorkItems.MoveRecord(ctx, moveWIActor(zhou), sourceProject.ID, secretItem.ID, moveInput, zhouLoaded.WorkItemRevision, zhouPreview.PreviewHash, "zhou-move")
+		requireMoveDomainErr(t, err, http.StatusForbidden, "project_read_only")
+		_, err = world.Definition.SetProjectMember(ctx, moveDefActor(owner), projectID, zhou.MemberID(), "editor")
+		personalMust(t, err)
+	}
+
+	// Both projects and the target type require separate checks.
+	_, err = world.WorkItems.PreviewRecordMove(ctx, moveWIActor(lin), sourceProject.ID, reqItem.ID, moveInput)
+	requireMoveDomainErr(t, err, http.StatusNotFound, "project_not_found")
+	_, err = world.WorkItems.PreviewRecordMove(ctx, moveWIActor(fang), targetProject.ID, moved.ID, workitembiz.RecordMoveInput{TargetProjectID: sourceProject.ID})
+	requireMoveDomainErr(t, err, http.StatusForbidden, "project_read_only")
 	_, err = world.WorkItems.PreviewRecordMove(ctx, moveWIActor(chen), sourceProject.ID, reqItem.ID, moveInput)
 	requireMoveDomainErr(t, err, http.StatusNotFound, "project_not_found")
 	_, err = world.WorkItems.PreviewRecordMove(ctx, moveWIActor(chen), sourceProject.ID, reqItem.ID, workitembiz.RecordMoveInput{TargetProjectID: "unknown-project"})
@@ -616,6 +724,11 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	_, err = world.WorkItems.PreviewRecordMove(ctx, moveWIActor(zhou), sourceProject.ID, reqItem.ID, workitembiz.RecordMoveInput{
 		TargetProjectID: targetProject.ID, TypeID: "dst_admin_only",
 	})
+	requireMoveDomainErr(t, err, http.StatusForbidden, "record_action_forbidden")
+
+	_, err = world.WorkItems.MoveRecord(ctx, moveWIActor(zhou), sourceProject.ID, reqItem.ID, workitembiz.RecordMoveInput{
+		TargetProjectID: targetProject.ID, TypeID: "dst_admin_only",
+	}, reqItem.WorkItemRevision, preview.PreviewHash, "")
 	requireMoveDomainErr(t, err, http.StatusForbidden, "record_action_forbidden")
 
 	// 9. Stale preview proof returns 409 stale_record_move_preview.
@@ -634,6 +747,23 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	_, err = world.WorkItems.MoveRecord(ctx, moveWIActor(owner), sourceProject.ID, staleItem.ID, moveInput, staleItemAfter.WorkItemRevision, stalePreview.PreviewHash, "")
 	requireMoveDomainErr(t, err, http.StatusConflict, "stale_record_move_preview")
 
+	// Membership in both projects does not make a restricted target readable.
+	privateInput := workitembiz.RecordMoveInput{TargetProjectID: targetProject.ID, TypeID: "dst_private"}
+	concealed, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(zhou), sourceProject.ID, staleItem.ID, privateInput)
+	personalMust(t, err)
+	if concealed.TargetType != nil || concealed.PreviewHash != "" || !slices.Contains(moveBlockerCodes(concealed.Blockers), "record_move_target_type_missing") {
+		t.Fatalf("restricted target disclosed: %+v", concealed)
+	}
+	privatePreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), sourceProject.ID, staleItem.ID, privateInput)
+	personalMust(t, err)
+	_, err = world.WorkItems.MoveRecord(ctx, moveWIActor(owner), sourceProject.ID, staleItem.ID, privateInput, staleItemAfter.WorkItemRevision, privatePreview.PreviewHash, "")
+	personalMust(t, err)
+	restrictedSource, err := world.WorkItems.Record(ctx, moveWIActor(zhou), sourceProject.ID, staleItem.ID)
+	personalMust(t, err)
+	if restrictedSource.MovedTo != nil {
+		t.Fatalf("restricted target reference disclosed: %+v", restrictedSource.MovedTo)
+	}
+
 	// 10. Each blocker: subtask, active subtasks (admin vs non-admin collapse),
 	// terminated, frozen, archived, deleted, active sprint, already completed.
 	parentItem, err := world.WorkItems.CreateWorkItem(ctx, moveWIActor(owner), sourceProject.ID, workitembiz.CreateWorkItemInput{
@@ -645,6 +775,8 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	}, "")
 	personalMust(t, err)
 
+	_, err = world.WorkItems.PreviewRecordMove(ctx, moveWIActor(zhou), sourceProject.ID, subtaskItem.ID, moveInput)
+	requireMoveDomainErr(t, err, http.StatusForbidden, "record_action_forbidden")
 	subtaskPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), sourceProject.ID, subtaskItem.ID, workitembiz.RecordMoveInput{
 		TargetProjectID: targetProject.ID, TypeID: "dst_story",
 	})
@@ -667,7 +799,7 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	// Terminated (orig is already terminated).
 	termPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), sourceProject.ID, orig.ID, moveInput)
 	personalMust(t, err)
-	if !slices.Contains(moveBlockerCodes(termPreview.Blockers), "record_move_terminated") {
+	if termPreview.PreviewHash != "" || !slices.Contains(moveBlockerCodes(termPreview.Blockers), "record_move_terminated") {
 		t.Fatalf("expected record_move_terminated, got %+v", termPreview.Blockers)
 	}
 
@@ -676,15 +808,20 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		TypeID: "src_story", Title: "冻结事项",
 	}, "")
 	personalMust(t, err)
+	beforeFreeze, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), sourceProject.ID, frozenItem.ID, moveInput)
+	personalMust(t, err)
 	_, err = world.WorkItems.FreezeRecord(ctx, moveWIActor(owner), sourceProject.ID, frozenItem.ID, workitembiz.FreezeRecordInput{
 		Revision: frozenItem.WorkItemRevision,
 	})
 	personalMust(t, err)
 	frozenPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), sourceProject.ID, frozenItem.ID, moveInput)
 	personalMust(t, err)
-	if !slices.Contains(moveBlockerCodes(frozenPreview.Blockers), "record_move_frozen") {
+	if frozenPreview.PreviewHash != "" || !slices.Contains(moveBlockerCodes(frozenPreview.Blockers), "record_move_frozen") {
 		t.Fatalf("expected record_move_frozen, got %+v", frozenPreview.Blockers)
 	}
+
+	_, err = world.WorkItems.MoveRecord(ctx, moveWIActor(owner), sourceProject.ID, frozenItem.ID, moveInput, frozenItem.WorkItemRevision, beforeFreeze.PreviewHash, "")
+	requireMoveDomainErr(t, err, http.StatusConflict, "stale_record_move_preview")
 
 	// Archived.
 	archivedItem, err := world.WorkItems.CreateWorkItem(ctx, moveWIActor(owner), sourceProject.ID, workitembiz.CreateWorkItemInput{
@@ -704,12 +841,16 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		TypeID: "src_story", Title: "已删除事项",
 	}, "")
 	personalMust(t, err)
+	beforeDelete, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), sourceProject.ID, deletedItem.ID, moveInput)
+	personalMust(t, err)
 	personalMust(t, world.WorkItems.DeleteRecord(ctx, moveWIActor(owner), sourceProject.ID, deletedItem.ID, deletedItem.WorkItemRevision))
 	deletedPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), sourceProject.ID, deletedItem.ID, moveInput)
 	personalMust(t, err)
 	if !slices.Contains(moveBlockerCodes(deletedPreview.Blockers), "record_move_deleted") {
 		t.Fatalf("expected record_move_deleted, got %+v", deletedPreview.Blockers)
 	}
+	_, err = world.WorkItems.MoveRecord(ctx, moveWIActor(owner), sourceProject.ID, deletedItem.ID, moveInput, deletedItem.WorkItemRevision, beforeDelete.PreviewHash, "")
+	requireMoveDomainErr(t, err, http.StatusConflict, "stale_record_move_preview")
 
 	// Already completed (blocks termination too).
 	doneItem, err := world.WorkItems.CreateWorkItem(ctx, moveWIActor(owner), sourceProject.ID, workitembiz.CreateWorkItemInput{
@@ -796,16 +937,16 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 
 	// 12. Chain move (src -> dst -> src), target purge tombstoning, and opposite-direction concurrency.
 	backInput := workitembiz.RecordMoveInput{TargetProjectID: sourceProject.ID}
-	chainPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), targetProject.ID, moved.ID, backInput)
+	chainPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), targetProject.ID, explicitMoved.ID, backInput)
 	personalMust(t, err)
 	if !chainPreview.CanMove {
 		t.Fatalf("expected chain move viable, got %+v", chainPreview)
 	}
-	movedAgain, err := world.WorkItems.MoveRecord(ctx, moveWIActor(owner), targetProject.ID, moved.ID, backInput, movedAfterOwner.WorkItemRevision, chainPreview.PreviewHash, "")
+	movedAgain, err := world.WorkItems.MoveRecord(ctx, moveWIActor(owner), targetProject.ID, explicitMoved.ID, backInput, explicitMoved.WorkItemRevision, chainPreview.PreviewHash, "")
 	personalMust(t, err)
-	midItem, err := world.WorkItems.Record(ctx, moveWIActor(owner), targetProject.ID, moved.ID)
+	midItem, err := world.WorkItems.Record(ctx, moveWIActor(owner), targetProject.ID, explicitMoved.ID)
 	personalMust(t, err)
-	if midItem.MovedFrom == nil || midItem.MovedFrom.RecordID != orig.ID ||
+	if midItem.MovedFrom == nil || midItem.MovedFrom.RecordID != explicitItem.ID ||
 		midItem.MovedTo == nil || midItem.MovedTo.RecordID != movedAgain.ID {
 		t.Fatalf("expected middle item to carry both movedFrom and movedTo, got from=%+v to=%+v", midItem.MovedFrom, midItem.MovedTo)
 	}
@@ -813,12 +954,12 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	_, err = db.ExecContext(ctx, `DELETE FROM records WHERE (tenant_id, project_id, id) = ($1, $2, $3::uuid)`,
 		owner.TenantID(), sourceProject.ID, movedAgain.ID)
 	personalMust(t, err)
-	midAfterPurge, err := world.WorkItems.Record(ctx, moveWIActor(owner), targetProject.ID, moved.ID)
+	midAfterPurge, err := world.WorkItems.Record(ctx, moveWIActor(owner), targetProject.ID, explicitMoved.ID)
 	personalMust(t, err)
 	if midAfterPurge.MovedTo != nil {
 		t.Fatalf("expected movedTo absent after target purge, got %+v", midAfterPurge.MovedTo)
 	}
-	_, err = world.WorkItems.ResumeRecord(ctx, moveWIActor(owner), targetProject.ID, moved.ID, workitembiz.ResumeRecordInput{
+	_, err = world.WorkItems.ResumeRecord(ctx, moveWIActor(owner), targetProject.ID, explicitMoved.ID, workitembiz.ResumeRecordInput{
 		Revision: midAfterPurge.WorkItemRevision,
 	})
 	requireMoveDomainErr(t, err, http.StatusConflict, "record_was_moved")

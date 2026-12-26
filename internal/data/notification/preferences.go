@@ -25,7 +25,7 @@ func (s *Service) MemberNotificationPreferences(ctx context.Context, actor authz
 		Email:           notificationmodel.DefaultEmailNotificationPreferences(),
 	}
 	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
-		authorization, err := s.collaborators.Inbox.Authorize(ctx, tx, actor, memberNotificationReadPermission)
+		authorization, err := s.collaborators.Inbox.Authorize(ctx, tx, actor, preferencesReadPermission)
 		if err != nil {
 			return err
 		}
@@ -67,7 +67,7 @@ func (s *Service) UpdateMemberNotificationPreferences(ctx context.Context, actor
 		return notificationbiz.MemberNotificationPreferences{}, err
 	}
 	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		authorization, err := s.collaborators.Inbox.Authorize(ctx, tx, actor, memberNotificationAckPermission)
+		authorization, err := s.collaborators.Inbox.Authorize(ctx, tx, actor, preferencesUpdatePermission)
 		if err != nil {
 			return err
 		}
@@ -204,13 +204,13 @@ func (s *Service) UpdateMemberNotificationPreferences(ctx context.Context, actor
 				email_mode=$5, email_kinds=$6::text[], email_time_zone=$7, email_daily_hour=$8,
 				email_since_at=$9, email_daily_next_at=$10,
 				email_daily_attempts=CASE WHEN $11 THEN 0 ELSE email_daily_attempts END,
-				email_daily_lease_token=CASE WHEN email_daily_lease_expires_at <= $12::timestamptz THEN NULL ELSE email_daily_lease_token END,
-				email_daily_lease_expires_at=CASE WHEN email_daily_lease_expires_at <= $12::timestamptz THEN NULL ELSE email_daily_lease_expires_at END,
+				email_daily_lease_token=CASE WHEN email_daily_lease_expires_at <= statement_timestamp() THEN NULL ELSE email_daily_lease_token END,
+				email_daily_lease_expires_at=CASE WHEN email_daily_lease_expires_at <= statement_timestamp() THEN NULL ELSE email_daily_lease_expires_at END,
 				revision=revision+1, updated_at=clock_timestamp()
-			WHERE (tenant_id, member_id, revision) = ($1, $2, $13)
+			WHERE (tenant_id, member_id, revision) = ($1, $2, $12)
 			RETURNING revision`,
 			tenantID, memberID, result.MutedKinds, result.MutedProjectIDs,
-			emailUpdate.mode, emailUpdate.kinds, timeZone, dailyHour, sinceAt, nextDaily, resetAttempts, now, input.ExpectedRevision).
+			emailUpdate.mode, emailUpdate.kinds, timeZone, dailyHour, sinceAt, nextDaily, resetAttempts, input.ExpectedRevision).
 			Scan(&result.Revision)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errs.Conflict("stale_notification_preferences", "通知偏好已更新，请刷新后重试")

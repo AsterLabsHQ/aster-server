@@ -13,8 +13,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
 )
 
-// Ask is the only delegated operation. Reauthenticate inside the writing
-// transaction even when the HTTP layer just resolved the same secret.
+// Ask rechecks the credential because the attempt may have ended after authentication.
 func (s *Service) Ask(ctx context.Context, subject authz.Subject, token, key, projectID, runID string, in agentbiz.AskInput) (agentbiz.ActionResult, error) {
 	if subject.Kind() != authz.AgentDelegated || subject.ProjectID() != projectID || subject.RunID() != runID {
 		return agentbiz.ActionResult{}, runNotFound()

@@ -146,16 +146,12 @@ func (h *Handler) memberTools(ctx context.Context, actor workitembiz.Actor) *mcp
 
 func (h *Handler) runTools(ctx context.Context, scope agentbiz.RunScope, token, requestID string) (*mcp.Server, error) {
 	subject := scope.Subject
-	agent, err := memberActor(subject.TenantID(), subject.MemberID(), requestID)
-	if err != nil {
-		return nil, err
+	if subject.Kind() != authz.AgentDelegated {
+		return nil, authz.ErrInvalidSubject
 	}
-	human, err := memberActor(subject.TenantID(), subject.RepresentedMemberID(), requestID)
-	if err != nil {
-		return nil, err
-	}
+	caller := workitemquery.DelegatedCaller{RunScope: scope}
 	project := subject.ProjectID()
-	run := workitembiz.AgentRun{TenantID: subject.TenantID(), Token: token, RequestID: requestID}
+	run := workitembiz.AgentRun{Subject: subject, Token: token, RequestID: requestID}
 	server := h.newServer()
 	if scope.Allows(agentbiz.ToolReadRecord) {
 		addTool(ctx, h, server, requestID, readTool, func(ctx context.Context, in runReadInput) (any, error) {
@@ -165,24 +161,26 @@ func (h *Handler) runTools(ctx context.Context, scope agentbiz.RunScope, token, 
 			if err := (target{project, in.RecordID}).check(); err != nil {
 				return nil, err
 			}
-			mine, err := h.readRecord(ctx, agent, project, in.RecordID)
+			detail, err := h.delegated.RecordAsAgent(ctx, caller, in.RecordID, recordComments)
 			if err != nil {
 				return nil, err
 			}
-			theirs, err := h.readRecord(ctx, human, project, in.RecordID)
-			if err != nil {
-				return nil, err
-			}
-			return mine.sharedWith(theirs), nil
+			return recordOutput(project, detail.Item, detail.Fields, detail.Comments, detail.MoreComments), nil
 		})
 	}
 	if scope.Allows(agentbiz.ToolSearchRecords) {
 		addTool(ctx, h, server, requestID, searchTool, func(ctx context.Context, in searchInput) (any, error) {
-			page, err := h.search(ctx, agent, project, in)
+			limit, err := in.limit()
 			if err != nil {
 				return nil, err
 			}
-			return h.visibleTo(ctx, human, project, page)
+			page, err := h.delegated.SearchAsAgent(ctx, caller, workitemquery.DelegatedSearch{
+				Search: in.Search, DisplayCode: in.DisplayCode, Limit: limit, Cursor: in.Cursor,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return searchPage(project, page), nil
 		})
 	}
 	if scope.Allows(agentbiz.ToolAddComment) {
@@ -208,11 +206,6 @@ func (h *Handler) runTools(ctx context.Context, scope agentbiz.RunScope, token, 
 	return server, nil
 }
 
-func memberActor(tenantID, memberID, requestID string) (workitembiz.Actor, error) {
-	subject, err := authz.NewMemberSubject(tenantID, memberID)
-	return workitembiz.Actor{Subject: subject, RequestID: requestID}, err
-}
-
 // A model cannot be trusted to keep a key for a retry. Within one run the same
 // text is the same command.
 func contentKey(text string) string {
@@ -235,6 +228,10 @@ func (h *Handler) search(ctx context.Context, actor workitembiz.Actor, projectID
 	if err != nil {
 		return searchOutput{}, err
 	}
+	return searchPage(projectID, page), nil
+}
+
+func searchPage(projectID string, page workitemquery.RecordQueryPage) searchOutput {
 	out := searchOutput{Items: make([]foundRecord, 0, len(page.Items)), NextCursor: page.NextCursor}
 	for _, item := range page.Items {
 		out.Items = append(out.Items, foundRecord{
@@ -242,34 +239,7 @@ func (h *Handler) search(ctx context.Context, actor workitembiz.Actor, projectID
 			Status: status{item.Status, item.StatusName, item.StatusCategory}, AssigneeIDs: item.AssigneeIDs,
 		})
 	}
-	return out, nil
-}
-
-// visibleTo removes what the other member cannot see. A page can become
-// shorter than the limit.
-func (h *Handler) visibleTo(ctx context.Context, actor workitembiz.Actor, projectID string, page searchOutput) (searchOutput, error) {
-	if len(page.Items) == 0 {
-		return page, nil
-	}
-	ids := make([]string, 0, len(page.Items))
-	for _, item := range page.Items {
-		ids = append(ids, item.ID)
-	}
-	allowed, err := h.items.RecordCapabilities(ctx, actor, projectID, ids)
-	if err != nil {
-		return searchOutput{}, err
-	}
-	visible := make(map[string]bool, len(ids))
-	for _, item := range allowed.Items {
-		visible[item.ID] = item.Code == ""
-	}
-	kept := searchOutput{Items: make([]foundRecord, 0, len(page.Items)), NextCursor: page.NextCursor}
-	for _, item := range page.Items {
-		if visible[item.ID] {
-			kept.Items = append(kept.Items, item)
-		}
-	}
-	return kept, nil
+	return out
 }
 
 func (h *Handler) myWork(ctx context.Context, actor workitembiz.Actor, in pageInput) (searchOutput, error) {

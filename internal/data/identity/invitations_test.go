@@ -110,11 +110,27 @@ func TestMemberInvitationsLifecycleOnPostgres(t *testing.T) {
 	})
 	requireIdentityError(t, err, http.StatusForbidden, "tenant_admin_required")
 
-	// Role the inviter may not give fails atomically without creating invitations or messages.
+	// Identity validates targets before consulting the role authority.
 	denyRole = true
+	for _, test := range []struct {
+		grants []identitybiz.InvitationRoleGrant
+		code   string
+	}{
+		{[]identitybiz.InvitationRoleGrant{{SpaceID: "a", ProjectID: "b", Role: "reviewer"}}, "invalid_invitation_role_grant"},
+		{[]identitybiz.InvitationRoleGrant{{SpaceID: "a", Role: "  "}}, "invalid_invitation_role_grant"},
+		{[]identitybiz.InvitationRoleGrant{{ProjectID: "b"}}, "invalid_invitation_role_grant"},
+		{[]identitybiz.InvitationRoleGrant{{ProjectID: "bad id", Role: "reviewer"}}, "invalid_invitation_role_grant"},
+		{[]identitybiz.InvitationRoleGrant{{SpaceID: "a", Role: "reviewer"}, {SpaceID: " a ", Role: "viewer"}}, "invalid_invitation_role_grants"},
+	} {
+		_, err = svc.CreateTenantInvitations(ctx, owner, "req-invalid-target", accountOrigin, identitybiz.CreateTenantInvitationsInput{
+			Targets: []string{"alice@example.test"}, RoleGrants: test.grants,
+		})
+		requireIdentityError(t, err, http.StatusBadRequest, test.code)
+	}
+	// Only the collaborator decides which roles the inviter can grant.
 	_, err = svc.CreateTenantInvitations(ctx, owner, "req-deny-role", accountOrigin, identitybiz.CreateTenantInvitationsInput{
 		Targets:    []string{"alice@example.test"},
-		RoleGrants: []identitybiz.InvitationRoleGrant{{ProjectID: "proj-1", Role: "editor"}},
+		RoleGrants: []identitybiz.InvitationRoleGrant{{ProjectID: "proj-1", Role: "reviewer"}},
 	})
 	requireIdentityError(t, err, http.StatusForbidden, "project_admin_required")
 	if messageCount(t, ctx, db) != 0 {
@@ -125,10 +141,11 @@ func TestMemberInvitationsLifecycleOnPostgres(t *testing.T) {
 	// Create, deliver mail, and inspect anonymously without sign-in.
 	created, err := svc.CreateTenantInvitations(ctx, owner, "req-create", accountOrigin, identitybiz.CreateTenantInvitationsInput{
 		Targets:    []string{"Alice@Example.Test", "bob@example.test", "carol@example.test"},
-		RoleGrants: []identitybiz.InvitationRoleGrant{{SpaceID: "space-1", Role: "member"}},
+		RoleGrants: []identitybiz.InvitationRoleGrant{{SpaceID: "space-1", Role: " reviewer "}},
 	})
 	mustIdentity(t, err)
 	if len(created) != 3 || created[0].Target != "alice@example.test" || created[0].Status != identitybiz.InvitationStatusPending ||
+		len(created[0].RoleGrants) != 1 || created[0].RoleGrants[0].Role != "reviewer" ||
 		created[0].InvitedBy.ID != owner.MemberID() || created[0].InvitedBy.Name != "组织所有者" {
 		t.Fatalf("unexpected created invitations: %+v", created)
 	}

@@ -7,13 +7,13 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 )
 
-// AuthorizeMemberNotificationTx checks current membership and serializes
-// acknowledgment against directory changes in the notification transaction.
+// Notification writes must serialize with directory changes.
 func AuthorizeMemberNotificationTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, permissionID string) (authz.Context[sql.Tx], error) {
 	if subject.Kind() != authz.Member {
 		return authz.Context[sql.Tx]{}, applicationOperationForbidden()
 	}
-	if permissionID == "member_notification.acknowledge" {
+	switch permissionID {
+	case "member_notification.acknowledge", "member_notification_preferences.update":
 		if err := lockTenantDirectory(ctx, tx, subject.TenantID(), false); err != nil {
 			return authz.Context[sql.Tx]{}, err
 		}
