@@ -346,6 +346,7 @@ func runTenantReads(ctx context.Context, db *sql.DB, dsn string, manifest Manife
 			WorkItemProjects:   workitemproviders.NewProjectReader(tx),
 			WorkItem:           workItemDomainSvc,
 			WorkItemBatches:    workItemDomainSvc,
+			WorkItemPresets:    workItemDomainSvc,
 			WorkItemSelection:  workItemDomainSvc,
 			AgentWorkItems:     workItemDomainSvc,
 			Notifications:      notifications,

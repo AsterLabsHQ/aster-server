@@ -50,42 +50,46 @@ type stubService struct {
 	archivedPage      workitembiz.ArchivedRecordPage
 	historyPage       workitembiz.RecordHistoryPage
 	moveSprintResult  workitembiz.MoveSprintItemsResult
+	preset            workitembiz.RecordPreset
 	err               error
 
-	lastProjectID       string
-	lastRecordID        string
-	lastTypeID          string
-	lastMoveSprintInput workitembiz.MoveSprintItemsInput
-	lastMyWorkQuery     workitembiz.MyWorkQuery
-	lastPageQuery       workitembiz.RecordPageQuery
-	lastCommentID       string
-	lastMemberID        string
-	lastFollowing       bool
-	lastIdempotency     string
-	lastDeleteRev       int64
-	lastDownloadID      string
-	lastReplaceInput    workitembiz.ReplaceProjectRoleDefaultBindingsInput
-	lastLinkQuery       workitembiz.RecordLinkQueryInput
-	lastLink            workitembiz.Link
-	lastTerminateInput  workitembiz.TerminateRecordInput
-	lastResumeInput     workitembiz.ResumeRecordInput
-	lastFreezeInput     workitembiz.FreezeRecordInput
-	lastUnfreezeInput   workitembiz.UnfreezeRecordInput
-	lastReplaceRel      string
-	lastReplaceLink     workitembiz.ReplaceLinkInput
-	lastCandQuery       workitembiz.RecordLinkCandidateQuery
-	lastViewID          string
-	lastSourceID        string
-	lastAttachGuard     workitembiz.RecordLinkViewAttachGuard
-	lastAttachIDs       []string
-	lastPreviewHash     string
-	lastViewLinkInput   workitembiz.CreateRecordLinkFromViewInput
-	lastRelatedQuery    workitembiz.RecordRelatedViewQuery
-	lastCopyInput       workitembiz.CopyWorkItemInput
-	lastTypeChangeInput workitembiz.RecordTypeChangeInput
-	lastMoveInput       workitembiz.RecordMoveInput
-	lastMoveRevision    workitembiz.WorkItemRevision
-	lastFieldGroupInput workitembiz.UpdateRecordFieldGroupInput
+	lastProjectID         string
+	lastRecordID          string
+	lastTypeID            string
+	lastPresetID          string
+	lastMoveSprintInput   workitembiz.MoveSprintItemsInput
+	lastCreatePresetInput workitembiz.CreateRecordPresetInput
+	lastUpdatePresetInput workitembiz.UpdateRecordPresetInput
+	lastMyWorkQuery       workitembiz.MyWorkQuery
+	lastPageQuery         workitembiz.RecordPageQuery
+	lastCommentID         string
+	lastMemberID          string
+	lastFollowing         bool
+	lastIdempotency       string
+	lastDeleteRev         int64
+	lastDownloadID        string
+	lastReplaceInput      workitembiz.ReplaceProjectRoleDefaultBindingsInput
+	lastLinkQuery         workitembiz.RecordLinkQueryInput
+	lastLink              workitembiz.Link
+	lastTerminateInput    workitembiz.TerminateRecordInput
+	lastResumeInput       workitembiz.ResumeRecordInput
+	lastFreezeInput       workitembiz.FreezeRecordInput
+	lastUnfreezeInput     workitembiz.UnfreezeRecordInput
+	lastReplaceRel        string
+	lastReplaceLink       workitembiz.ReplaceLinkInput
+	lastCandQuery         workitembiz.RecordLinkCandidateQuery
+	lastViewID            string
+	lastSourceID          string
+	lastAttachGuard       workitembiz.RecordLinkViewAttachGuard
+	lastAttachIDs         []string
+	lastPreviewHash       string
+	lastViewLinkInput     workitembiz.CreateRecordLinkFromViewInput
+	lastRelatedQuery      workitembiz.RecordRelatedViewQuery
+	lastCopyInput         workitembiz.CopyWorkItemInput
+	lastTypeChangeInput   workitembiz.RecordTypeChangeInput
+	lastMoveInput         workitembiz.RecordMoveInput
+	lastMoveRevision      workitembiz.WorkItemRevision
+	lastFieldGroupInput   workitembiz.UpdateRecordFieldGroupInput
 }
 
 func (s *stubService) RecordComments(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.RecordPageQuery) (workitembiz.RecordCommentPage, error) {
@@ -267,6 +271,10 @@ func (s *stubService) RecordHistory(_ context.Context, _ workitembiz.Actor, proj
 }
 
 type stubProjectReader struct {
+	presetPage            workitemquery.RecordPresetPage
+	preset                workitembiz.RecordPreset
+	lastPresetID          string
+	lastPresetListQuery   workitemquery.RecordPresetListQuery
 	historyQueryPage      workitemquery.RecordHistoryQueryPage
 	sprintPage            workitemquery.ProjectSprintPage
 	sprintReport          workitemquery.SprintReport
@@ -472,6 +480,31 @@ func (s *stubService) MoveSprintItems(_ context.Context, _ workitembiz.Actor, pr
 	return s.moveSprintResult, s.err
 }
 
+func (s *stubProjectReader) ListRecordPresets(_ context.Context, _ workitembiz.Actor, projectID string, query workitemquery.RecordPresetListQuery) (workitemquery.RecordPresetPage, error) {
+	s.lastProjectID, s.lastPresetListQuery = projectID, query
+	return s.presetPage, s.err
+}
+
+func (s *stubProjectReader) GetRecordPreset(_ context.Context, _ workitembiz.Actor, projectID, presetID string) (workitembiz.RecordPreset, error) {
+	s.lastProjectID, s.lastPresetID = projectID, presetID
+	return s.preset, s.err
+}
+
+func (s *stubService) CreateRecordPreset(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.CreateRecordPresetInput) (workitembiz.RecordPreset, error) {
+	s.lastProjectID, s.lastCreatePresetInput = projectID, input
+	return s.preset, s.err
+}
+
+func (s *stubService) UpdateRecordPreset(_ context.Context, _ workitembiz.Actor, projectID, presetID string, input workitembiz.UpdateRecordPresetInput) (workitembiz.RecordPreset, error) {
+	s.lastProjectID, s.lastPresetID, s.lastUpdatePresetInput = projectID, presetID, input
+	return s.preset, s.err
+}
+
+func (s *stubService) DeleteRecordPreset(_ context.Context, _ workitembiz.Actor, projectID, presetID string, revision int64) error {
+	s.lastProjectID, s.lastPresetID, s.lastDeleteRev = projectID, presetID, revision
+	return s.err
+}
+
 type stubCrossSpaceAttach struct {
 	preview crossspacemodel.RelatedViewAttachPreview
 	links   []crossspacemodel.CrossSpaceRecordLink
@@ -581,7 +614,8 @@ func newTestServer(t *testing.T, svc workitembiz.Repo, projects workitemquery.Pr
 	t.Helper()
 	srv := kratoshttp.NewServer()
 	root := srv.Route("/")
-	h := NewHandler(svc, nil, nil, projects, testHooks())
+	presets, _ := svc.(workitembiz.PresetRepo)
+	h := NewHandler(svc, nil, presets, nil, projects, testObjectMemberHooks())
 	bind := func(method, path string, fn func(kratoshttp.Context, workitembiz.Actor) error) {
 		root.Handle(method, path, func(ctx kratoshttp.Context) error {
 			return fn(ctx, actor)
@@ -613,6 +647,11 @@ func newTestServer(t *testing.T, svc workitembiz.Repo, projects workitemquery.Pr
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/sprints", h.ListProjectSprints)
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/sprint-report", h.GetSprintReport)
 	bind(http.MethodPost, "/api/v1/projects/{projectId}/records/{recordId}:move-sprint-items", h.MoveSprintItems)
+	bind(http.MethodGet, "/api/v1/projects/{projectId}/record-presets", h.ListRecordPresets)
+	bind(http.MethodGet, "/api/v1/projects/{projectId}/record-presets/{presetId}", h.GetRecordPreset)
+	bind(http.MethodPost, "/api/v1/projects/{projectId}/record-presets", h.CreateRecordPreset)
+	bind(http.MethodPatch, "/api/v1/projects/{projectId}/record-presets/{presetId}", h.UpdateRecordPreset)
+	bind(http.MethodDelete, "/api/v1/projects/{projectId}/record-presets/{presetId}", h.DeleteRecordPreset)
 	return srv
 }
 
@@ -791,7 +830,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		hooks := testHooks()
 		hooks.CrossSpaceAttach = cs
 		csSrv := kratoshttp.NewServer()
-		h := NewHandler(stub, nil, nil, nil, hooks)
+		h := NewHandler(stub, nil, nil, nil, nil, hooks)
 		csSrv.Route("/").Handle(http.MethodPost, "/api/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:attach", func(ctx kratoshttp.Context) error {
 			return h.AttachRecordRelatedViewItems(ctx, actor)
 		})
@@ -816,7 +855,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 			archivedPage: workitembiz.ArchivedRecordPage{Items: []workitembiz.Record{{ID: recID, Title: "Old", WorkItemRevision: rev}}, NextCursor: "next"},
 		}
 		readSrv := kratoshttp.NewServer()
-		h := NewHandler(readStub, nil, nil, nil, testHooks())
+		h := NewHandler(readStub, nil, nil, nil, nil, testHooks())
 		r := readSrv.Route("/")
 		r.Handle(http.MethodGet, "/open/v1/my-work", func(ctx kratoshttp.Context) error { return h.MyWork(ctx, actor) })
 		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/workspace", func(ctx kratoshttp.Context) error { return h.Workspace(ctx, actor) })
@@ -891,7 +930,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 				WorkItemSnapshot: workitembiz.WorkItemSnapshot{Record: workitembiz.Record{ID: recID, Title: "Copied Item"}, Revision: rev}},
 		}
 		wSrv := kratoshttp.NewServer()
-		h := NewHandler(wStub, nil, wStub, nil, testHooks())
+		h := NewHandler(wStub, nil, nil, wStub, nil, testHooks())
 		r := wSrv.Route("/")
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records", func(ctx kratoshttp.Context) error { return h.CreateWorkItem(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:copy", func(ctx kratoshttp.Context) error { return h.CopyWorkItem(ctx, actor) })
@@ -1105,7 +1144,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 			return nil
 		}
 		strictSrv := kratoshttp.NewServer()
-		h := NewHandler(&stubService{}, nil, nil, nil, hooks)
+		h := NewHandler(&stubService{}, nil, nil, nil, nil, hooks)
 		r := strictSrv.Route("/")
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:terminate", func(ctx kratoshttp.Context) error { return h.TerminateRecord(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:resume", func(ctx kratoshttp.Context) error { return h.ResumeRecord(ctx, actor) })
@@ -1153,7 +1192,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 			return nil
 		}
 		strictSrv := kratoshttp.NewServer()
-		h := NewHandler(&stubService{}, nil, nil, nil, hooks)
+		h := NewHandler(&stubService{}, nil, nil, nil, nil, hooks)
 		strictSrv.Route("/").Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:copy", func(ctx kratoshttp.Context) error {
 			return h.CopyWorkItem(ctx, actor)
 		})

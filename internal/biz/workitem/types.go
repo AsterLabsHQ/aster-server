@@ -63,6 +63,7 @@ type (
 	ArchivedRecordPage                     = workitemmodel.ArchivedRecordPage
 	RecordHistoryEntry                     = workitemmodel.RecordHistoryEntry
 	RecordHistoryPage                      = workitemmodel.RecordHistoryPage
+	RecordPreset                           = workitemmodel.RecordPreset
 )
 
 var (

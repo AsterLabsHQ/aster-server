@@ -91,12 +91,22 @@ func PlanRecordCopy(source Record, cfg RecordCopyContext) RecordCopyPlan {
 		input.WorkflowID = source.WorkflowID
 	}
 
+	values, dropped := cfg.copyFields(source.Values, false)
+	if len(values) > 0 {
+		input.Values = values
+	}
+	cfg.copyRoles(&input, source.RoleAssignments, routing)
+	return RecordCopyPlan{Input: input, DroppedFieldIDs: dropped}
+}
+
+// Saved values age under the same constraints as a record copied today.
+func (cfg RecordCopyContext) copyFields(source map[string]json.RawMessage, keepEmpty bool) (map[string]json.RawMessage, []string) {
 	currentFields := ProjectTypeFields(cfg.Definition, cfg.Kind)
 	values := make(map[string]json.RawMessage)
 	var dropped []string
 
-	for _, fieldID := range slices.Sorted(maps.Keys(source.Values)) {
-		raw := source.Values[fieldID]
+	for _, fieldID := range slices.Sorted(maps.Keys(source)) {
+		raw := source[fieldID]
 		if len(raw) == 0 || RecordValueCleared(raw) {
 			continue
 		}
@@ -125,17 +135,15 @@ func PlanRecordCopy(source Record, cfg RecordCopyContext) RecordCopyPlan {
 		sanitized, keep, wasDropped := sanitizeCopyFieldValue(field, raw, cfg.ActiveMembers)
 		if keep {
 			values[fieldID] = sanitized
+		} else if keepEmpty && !wasDropped && !field.Required {
+			// An explicitly saved empty list takes precedence over a binding default.
+			values[fieldID] = raw
 		}
 		if wasDropped {
 			dropped = append(dropped, fieldID)
 		}
 	}
-	if len(values) > 0 {
-		input.Values = values
-	}
-
-	cfg.copyRoles(&input, source.RoleAssignments, routing)
-	return RecordCopyPlan{Input: input, DroppedFieldIDs: dropped}
+	return values, dropped
 }
 
 func copyValuesWithDefaults(values map[string]json.RawMessage, kind configmodel.ProjectWorkItemType) map[string]json.RawMessage {

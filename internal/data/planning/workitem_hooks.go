@@ -82,9 +82,9 @@ func (s *Service) RecordCreationPlanningHooks() workitemtx.PlanningHooks {
 		return planningtx.WithWriter(ctx, s.Writer())
 	}
 	hooks.RecordPendingDateRuleOnCreate = workitemtx.PendingDateRuleOnCreateHooks{
-		Plan: func(ctx context.Context, actor workitemmodel.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string) workitemmodel.DateRulePlan {
+		Plan: func(ctx context.Context, actor workitemmodel.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string, resolve workitemtx.ResolvePreset) workitemmodel.DateRulePlan {
 			ctx = bindCtx(ctx)
-			return s.planCreateRecordDateRules(ctx, planningActorFromWorkItem(actor), projectID, input, key)
+			return s.planCreateRecordDateRules(ctx, planningActorFromWorkItem(actor), projectID, input, key, resolve)
 		},
 		Apply: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, record workitemmodel.Record, nodeFlow *configmodel.ProjectNodeFlow, plan workitemmodel.DateRulePlan, peersLocked bool) (workitemmodel.Record, error) {
 			ctx = bindCtx(ctx)

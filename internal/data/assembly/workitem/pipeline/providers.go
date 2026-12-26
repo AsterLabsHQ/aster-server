@@ -42,6 +42,7 @@ var ProviderSet = wire.NewSet(
 	CrossSpaceSet, NewNotificationIntentReader, NewWorkItemRepo, FullPlanningHooks, review.Writer,
 	wire.Bind(new(workitembiz.Repo), new(*workitem.Service)),
 	wire.Bind(new(workitembiz.BatchRepo), new(*workitem.Service)),
+	wire.Bind(new(workitembiz.PresetRepo), new(*workitem.Service)),
 	wire.Bind(new(workitembiz.SelectionReader), new(*workitem.Service)),
 	wire.Bind(new(workitembiz.AgentToolRepo), new(*workitem.Service)),
 	wire.Bind(new(workflow.Batches), new(*workitem.Service)),

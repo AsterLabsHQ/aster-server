@@ -28,7 +28,9 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 [成员仓储](../../internal/data/assembly/identity/membership/membership.go)按入口选择。身份服务、`ones serve` 和独立工作进程保留租户成员停用回调。分析、计划、工作项、项目和 CLI 的 `wireIdentity` 使用轻量实例。租户停用只撤销投票、会签并清理角色默认绑定，单独发送会签撤销通知。[项目成员移除](../../internal/data/assembly/project/member_cleanup.go)还要清理指派、角色和节点执行人，保留 agent 运行通知、关注通知和跨空间同步。
 
-撤销节点确认、共享视图、指标和关联视图设置的项目事件只写审计与发件箱。它们均不匹配 [agent 事件](../../internal/biz/projectevents/agent.go)、[关注通知](../../internal/data/workitem/follower_notifications.go)、[提及和评审通知](../../internal/data/workitem/event_notifications.go)、[导入通知](../../internal/data/importexport/event_notifications.go)或[跨空间事件](../../internal/data/crossspace/event_hooks.go)的消费条件。新增事件时应核对这些条件，再选择发布路径。
+撤销节点确认、工作项预设、共享视图、指标和关联视图设置的项目事件只写审计与发件箱。它们均不匹配 [agent 事件](../../internal/biz/projectevents/agent.go)、[关注通知](../../internal/data/workitem/follower_notifications.go)、[提及和评审通知](../../internal/data/workitem/event_notifications.go)、[导入通知](../../internal/data/importexport/event_notifications.go)或[跨空间事件](../../internal/data/crossspace/event_hooks.go)的消费条件。新增事件时应核对这些条件，再选择发布路径。
+
+工作项预设由工作项域维护，成员离开后仍保留预设及创建者标识。配置发布移除类型时，[项目服务](../../internal/data/definition/config_persistence.go)在项目锁内调用[工作项清理命令](../../internal/data/workitem/record_writers_definition.go)，防止复用类型 ID 时恢复旧预设。清理与发布同事务回滚，项目账号对 `record_presets` 的读取和删除按 [C2](service-boundaries.yaml) 登记。分库时改用带版本的类型移除事件，撤销跨服务授权。启用预设前应先升级所有配置发布入口。
 
 计划使用[跨空间事件生产钩子](../../internal/data/assembly/events/crossspace.go)，保留评审门禁、授权快照及同步入队。项目发布配置时另需字段绑定和流程迁移。计划草稿移除节点执行人仍由工作项撤销会签并清除载荷（L1 §5 C3）。计划交付物和项目样本没有跨空间字段值或关联视图输入。初始链接和消费任务仅在工作项、工作进程和 `ones serve` 的[完整装配](../../internal/data/assembly/workitem/pipeline)中提供。计划与工作项共用[排期仓储](../../internal/data/assembly/planning/scheduling)。
 
@@ -70,7 +72,7 @@ Wire 使用 [Go 模块](../../go.mod)锁定的工具版本。[分层说明](#分
 
 [发现适配器](../../internal/infra/discovery/registry.go)实现 Kratos `registry.Registrar` 和 `registry.Discovery`。应用、网关和 Wire 仅使用通用发现接口、稳定服务名和协议。[包门禁](../../tools/archguard/packages.go)拒绝其他生产包直接导入注册中心 SDK 或其专用适配器。验证命令见[服务说明](../services.md#验证)。
 
-[五域 HTTP 契约](proto-contracts.md)生成的消息在传输适配层与业务对象之间转换，[包门禁](../../tools/archguard/packages.go)将 aster-proto 生产依赖限制在 service 与 server 层，并排除客户端聚合包。[导入检查](../../tools/archguard/proto_test.go)拒绝重复协议代码和生成工具。同步认证的 [Protobuf](https://github.com/AsterLabsHQ/aster-proto/blob/55c30b36018f8de49f8765ce304a6c85a2a104ae/business/support/identity/v1/identity.proto) 属于内部传输契约，禁止业务包引入 gRPC。内部契约变更运行 `make check-proto` 和 `make check-arch`。
+[五域 HTTP 契约](proto-contracts.md)生成的消息在传输适配层与业务对象之间转换，[包门禁](../../tools/archguard/packages.go)将 aster-proto 生产依赖限制在 service 与 server 层，并排除客户端聚合包。[导入检查](../../tools/archguard/proto_test.go)拒绝重复协议代码和生成工具。同步认证的 [Protobuf](https://github.com/AsterLabsHQ/aster-proto/blob/cf8d8a9b04bb35b9d8d32a5d3dcb828013ca8499/business/support/identity/v1/identity.proto) 属于内部传输契约，禁止业务包引入 gRPC。内部契约变更运行 `make check-proto` 和 `make check-arch`。
 
 [api](../../api) 保留 [OpenAPI](../../api/openapi.yaml)、[事件](../../api/events.md)和[权限](../../api/permissions.md)契约。[错误码](../../api/errors.json)从源码生成，列出每个 `code` 的 HTTP 状态和固定文案；状态为空的只出现在预览等回答内部。新增或修改错误后运行 `go run -mod=readonly ./cmd/archmap -errors`。错误码须为常量，否则守卫失败。[文档命令](../../cmd/openapi)仅从 `internal/service/protohttp` 引入注册依赖，避免依赖已有的嵌入文档。按[导出流程](proto-contracts.md#仅导出-openapi-文档)用 `make check-openapi` 复验投影，只有批准后的文档更新才能运行 `make openapi`。
 

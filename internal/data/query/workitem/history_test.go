@@ -42,7 +42,7 @@ func TestQueryRecordHistoryBeforeRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader := queryworkitem.NewProjectReader(nil, nil, nil)
+	reader := queryworkitem.NewProjectReader(nil, nil, nil, nil)
 	query := func(subject authz.Subject, input workitemquery.RecordHistoryQueryInput) error {
 		_, err := reader.QueryRecordHistory(t.Context(), workitemmodel.Actor{Subject: subject}, "project", input)
 		return err

@@ -51,6 +51,9 @@
 | `project.created` | 从空白定义或复制模板发布版本创建项目 | `spaceId`、`templateId`。自定义模板记录实际复制的 `templateRevision`。显式选择部分模板内容时记录 `templateParts`，生成示例时记录 `includeSampleData: true`，替换权限组时记录 `permissionGroupMappingCount`。 |
 | `project.settings_updated` | 项目或空间管理员修改项目名称 | `changedFields`。资源为 `project_settings`，供内部审计及 outbox 使用，变更前后的值保存在项目配置审计 |
 | `project.config_published` | 发布包含工作项类型、模块、关系或工作流的项目配置修订 | `revision` |
+| `project.record_preset_created` | 创建工作项预设 | `presetId`、`typeId`、`name`，仅供内部审计及 outbox 使用 |
+| `project.record_preset_updated` | 预设内容实际发生变化 | `presetId`、`typeId`、`name`，仅供内部审计及 outbox 使用 |
+| `project.record_preset_deleted` | 成员删除工作项预设 | `presetId`、`typeId`、`name`，仅供内部审计及 outbox 使用 |
 | `project.role_default_bindings_updated` | 项目管理员保存变化后的默认人员映射 | `revision`、`bindingKeys`。供内部 outbox 使用 |
 | `project.cross_space_field_bindings_updated` | 项目管理员更新跨空间字段映射或候选范围，或采用新定义时清理已移除字段的映射 | `revision`。供内部 outbox 使用 |
 | `project.cross_project_date_rule_bindings_updated` | 项目管理员改动跨项目日期规则默认绑定 | `revision`、`bindingCount`，供内部 outbox 使用 |
@@ -91,6 +94,8 @@
 节点轮次由工作项 ID、节点 ID 和轮次号定位。会签达到完成条件并通过复核后，生效的确认按提交人分别写入审计和 outbox。最后一票可在同一次修订中产生节点完成、后继节点到达和工作项状态变化。退回后的新轮次产生独立到达事件。工作项历史按项目成员访问权限提供退回原因与表单变更，outbox 提供流程、轮次和变更标识。
 
 工作项流程和节点事件使用其固定流程。项目配置发布通过 `project.config_published` 告知客户当前 `revision`。
+
+预设变更不产生工作项通知。发布项目配置时移除类型会同时清理对应预设，沿用配置发布事件。使用预设创建工作项仍按普通创建流程发件。
 
 共享视图事件通过资源修订号追踪变更，事件仅包含视图 ID。个人视图的内容和变更只供本人使用。套用任务模板时，每条任务产生自己的 `work_item.created` 事件，批次事件、依赖和任务在同一事务写入，等价重试沿用原批次。
 

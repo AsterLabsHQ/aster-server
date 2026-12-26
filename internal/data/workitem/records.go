@@ -59,7 +59,7 @@ func (s *Service) normalizeCreateRecordInput(actor workitembiz.Actor, projectID 
 	if input.ExpectedCrossSpaceFieldBindingsRevision != nil && *input.ExpectedCrossSpaceFieldBindingsRevision < 0 {
 		return workitembiz.CreateWorkItemInput{}, invalid("invalid_revision", "预期跨空间关联字段绑定修订号须为非负整数")
 	}
-	title, err := workitemmodel.NormalizeTitle(input.Title)
+	title, err := input.CreationTitle(actor)
 	if err != nil {
 		return workitembiz.CreateWorkItemInput{}, err
 	}
@@ -173,7 +173,18 @@ func (s *Service) createRecordCommand(ctx context.Context, actor workitembiz.Act
 	var dateRules workitemmodel.DateRulePlan
 	var dateRuleProjects []string
 	if s.planningHooks.RecordPendingDateRuleOnCreate.Plan != nil {
-		dateRules = s.planningHooks.RecordPendingDateRuleOnCreate.Plan(ctx, actor, projectID, input, key)
+		var resolve workitemtx.ResolvePreset
+		if input.PresetID != "" {
+			resolve = func(ctx context.Context, tx *sql.Tx, revision int64, definition configmodel.ProjectDefinition) (workitembiz.CreateWorkItemInput, error) {
+				access, err := loadRecordAccess(ctx, tx, actor, projectID)
+				if err != nil {
+					return workitembiz.CreateWorkItemInput{}, err
+				}
+				access.projectDefinitions = recordProjectDefinitions{revision: definition}
+				return access.applyRecordPreset(ctx, revision, input)
+			}
+		}
+		dateRules = s.planningHooks.RecordPendingDateRuleOnCreate.Plan(ctx, actor, projectID, input, key, resolve)
 		if dateRules != nil {
 			dateRuleProjects = dateRules.ProjectIDs()
 		}
@@ -289,6 +300,9 @@ func staleWorkflowSelection() error {
 func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess, actor workitembiz.Actor, projectID string, configRevision int64,
 	input workitembiz.CreateWorkItemInput, opts recordCreationOptions, write bool,
 ) (recordCreation, error) {
+	if err := input.RequireResolvedPreset(); err != nil {
+		return recordCreation{}, err
+	}
 	isTask, workflowJSON, err := access.loadCreatableRecordTypeWithWorkflow(ctx, input.TypeID, write)
 	if err != nil {
 		return recordCreation{}, err
@@ -383,7 +397,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 		return recordCreation{}, err
 	}
 	result.BusinessLineID, creation.businessLineSpaceID = selection.id, selection.spaceID
-	workflowID := selectRecordCreationWorkflowForBusinessLine(kind, input.WorkflowID, result.Values, selection.routingKey)
+	workflowID := workitemmodel.SelectRecordCreationWorkflowForBusinessLine(kind, input.WorkflowID, result.Values, selection.routingKey)
 	if input.ExpectedWorkflowID != nil && workflowID != *input.ExpectedWorkflowID {
 		return recordCreation{}, staleWorkflowSelection()
 	}

@@ -139,6 +139,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 		DelegatedQuery:     delegatedReader,
 		WorkItem:           workitemService,
 		WorkItemBatches:    workitemService,
+		WorkItemPresets:    workitemService,
 		WorkItemSelection:  workitemService,
 		AgentWorkItems:     workitemService,
 	}

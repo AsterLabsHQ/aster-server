@@ -385,6 +385,7 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		tableOwners["record_batches"] = "workitem"
 		tableOwners["sprint_scope_entries"] = "workitem"
 		tableOwners["record_moves"] = "workitem"
+		tableOwners["record_presets"] = "workitem"
 		tableOwners["metric_work_item_status_spans"] = "views"
 		tableOwners["metric_status_span_progress"] = "views"
 		tableOwners["invitation_role_jobs"] = "definition"

@@ -543,7 +543,7 @@ func (access recordAccess) loadCopyFieldAccess(ctx context.Context, source worki
 	// field write checks run against an empty role roster.
 	createProbe := workitembiz.Record{TypeID: source.TypeID}
 	result := make(map[string]workitemmodel.CopyFieldAccess, len(source.Values))
-	for id := range source.Values {
+	for _, id := range slices.Sorted(maps.Keys(source.Values)) {
 		policy, exists := policies[id]
 		if !exists {
 			continue

@@ -30,11 +30,13 @@ func (access recordAccess) checkFieldWrites(ctx context.Context, record workitem
 	if access.admin || len(values) == 0 {
 		return nil
 	}
-	fields, err := access.fieldPoliciesFor(ctx, record.TypeID, mapKeys(values))
+	ids := mapKeys(values)
+	slices.Sort(ids)
+	fields, err := access.fieldPoliciesFor(ctx, record.TypeID, ids)
 	if err != nil {
 		return err
 	}
-	for id := range values {
+	for _, id := range ids {
 		// Ordinary shape validation still rejects IDs outside the applicable definitions.
 		field, exists := fields[id]
 		if !exists {

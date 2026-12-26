@@ -35,6 +35,9 @@ func memberTestHandler(t *testing.T, world *projectfixture.World, actor testworl
 	if config.WorkItemBatches == nil {
 		config.WorkItemBatches = world.WorkItems
 	}
+	if config.WorkItemPresets == nil {
+		config.WorkItemPresets = world.WorkItems
+	}
 	if config.WorkItemSelection == nil {
 		config.WorkItemSelection = world.WorkItems
 	}

@@ -80,6 +80,13 @@ type Repo interface {
 	MoveSprintItems(context.Context, Actor, string, string, MoveSprintItemsInput) (MoveSprintItemsResult, error)
 }
 
+// PresetRepo keeps saved form changes independent of work-item mutations.
+type PresetRepo interface {
+	CreateRecordPreset(context.Context, Actor, string, CreateRecordPresetInput) (RecordPreset, error)
+	UpdateRecordPreset(context.Context, Actor, string, string, UpdateRecordPresetInput) (RecordPreset, error)
+	DeleteRecordPreset(context.Context, Actor, string, string, int64) error
+}
+
 // BatchRepo keeps background jobs separate from synchronous previews and updates.
 type BatchRepo interface {
 	CreateRecordBatch(context.Context, Actor, string, RecordBatchInput) (RecordBatch, error)

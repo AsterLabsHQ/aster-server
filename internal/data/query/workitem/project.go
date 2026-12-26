@@ -11,8 +11,11 @@ type projectReader struct {
 	tx      *platformdb.TxManager
 	sprints workitemtx.SprintAccessReader
 	history workitemtx.HistoryAccessReader
+	presets workitemtx.PresetAccessReader
 }
 
-func NewProjectReader(tx *platformdb.TxManager, sprints workitemtx.SprintAccessReader, history workitemtx.HistoryAccessReader) workitemquery.ProjectReader {
-	return &projectReader{tx: tx, sprints: sprints, history: history}
+func NewProjectReader(tx *platformdb.TxManager, sprints workitemtx.SprintAccessReader,
+	history workitemtx.HistoryAccessReader, presets workitemtx.PresetAccessReader,
+) workitemquery.ProjectReader {
+	return &projectReader{tx: tx, sprints: sprints, history: history, presets: presets}
 }

@@ -5,6 +5,19 @@ import (
 	"testing"
 )
 
+func TestCreateWorkItemPresetTitleOmission(t *testing.T) {
+	for _, test := range []struct{ preset, title, want string }{
+		{"", "Task", `{"typeId":"task","title":"Task"}`},
+		{"preset", "", `{"typeId":"task","presetId":"preset"}`},
+		{"preset", "Override", `{"typeId":"task","presetId":"preset","title":"Override"}`},
+	} {
+		raw, err := json.Marshal(CreateWorkItemInput{TypeID: "task", PresetID: test.preset, Title: test.title})
+		if err != nil || string(raw) != test.want {
+			t.Errorf("creation payload = %s, %v, want %s", raw, err, test.want)
+		}
+	}
+}
+
 func TestRecordTypeChangePreviewHash(t *testing.T) {
 	assertRecordPreviewHash(t, RecordTypeChangePreview{Action: "blocked"}, false)
 	assertRecordPreviewHash(t, RecordTypeChangePreview{Action: "change", PreviewHash: "expected"}, true)
