@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"8318d6d85fcf38daa71ae8e3093680aeff08719027b595bf7178987aa0828b99","aster_insights_runtime":"1e41dad6c9ff519047079413c527d3638ceba3301cdbebd79c66b15cae239a20","aster_planning_runtime":"eb24e3454f9edcc96e84afa6eb986e33893d8ee5c9d9eb1b9c2353ccad240260","aster_project_runtime":"21360462a6fda04d86a97e1cea4a78ff7f833ea9273d545641452672121cf2dd","aster_workitem_runtime":"7d8b7e1e77db3520d747586827626272d5c56d47a26402b735f34242f9befab9"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"8318d6d85fcf38daa71ae8e3093680aeff08719027b595bf7178987aa0828b99","aster_insights_runtime":"1e41dad6c9ff519047079413c527d3638ceba3301cdbebd79c66b15cae239a20","aster_planning_runtime":"eb24e3454f9edcc96e84afa6eb986e33893d8ee5c9d9eb1b9c2353ccad240260","aster_project_runtime":"21360462a6fda04d86a97e1cea4a78ff7f833ea9273d545641452672121cf2dd","aster_workitem_runtime":"838ef5a6b2a348a94ba5d2357db8fca1a9e12acca9ae9741039007ff76b8aab2"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -737,6 +737,7 @@ FROM (VALUES
     ('aster_workitem_runtime', 'record_comment_mentions', 'workitem', 'siud', '', NULL),
     ('aster_workitem_runtime', 'record_comment_reactions', 'workitem', 'siud', '', NULL),
     ('aster_workitem_runtime', 'record_comments', 'workitem', 'siud', '', NULL),
+    ('aster_workitem_runtime', 'record_development_links', 'workitem', 'siudl', '', NULL),
     ('aster_workitem_runtime', 'record_exports', 'workitem', 'siudl', '', NULL),
     ('aster_workitem_runtime', 'record_field_clocks', 'workitem', 'siud', '', NULL),
     ('aster_workitem_runtime', 'record_file_bindings', 'workitem', 'siud', '', NULL),

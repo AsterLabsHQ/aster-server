@@ -95,8 +95,9 @@ func (s *Service) ReportDevelopmentLink(ctx context.Context, actor workitembiz.A
 			candidates = append(candidates, id)
 		}
 		slices.Sort(candidates)
+		candidates = slices.Compact(candidates)
 		outcome := make(map[string]string, len(candidates))
-		for _, id := range slices.Compact(candidates) {
+		for _, id := range candidates {
 			outcome[id] = ""
 			if err := access.lockDevelopmentLinkRecord(ctx, id); errs.HasCode(err, "record_not_found") {
 				outcome[id] = "record_not_found"
@@ -108,7 +109,7 @@ func (s *Service) ReportDevelopmentLink(ctx context.Context, actor workitembiz.A
 		if err != nil {
 			return err
 		}
-		for _, id := range slices.Compact(candidates) {
+		for _, id := range candidates {
 			if _, exists := links[id]; exists || outcome[id] != "" {
 				continue
 			}

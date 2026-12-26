@@ -34,6 +34,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | configuration_audit | read_space | space | member | — | Current effective space administrator | current or retained history | concealed | — |
 | deliverable | publish | node_attempt | member, installation | work_items:write | Node, target and field or relation publication policy | current active attempt | forbidden | — |
 | deliverable | read | node_attempt | member, installation | work_items:read | Current readable work item and deliverable endpoints, plus conclusion policy | current or retained | omitted | — |
+| development_link | read | work_item | member, installation | work_items:read | Current readable work item | retained | concealed | — |
+| development_link | write | work_item | member, installation | work_items:write | Project write access or an editor grant, and each readable active work item | active | concealed | — |
 | event_feed | read | event_subscription | member, installation | events:read | Tenant and direct project administrator or current installation grant. Project the authorized event audience and both link endpoints | retention and grant generation | omitted | — |
 | event_subscription | manage | project | member, installation | events:manage | Both tenant and direct project administrator roles, or the owning installation with a current grant | active grant generation | concealed | — |
 | file_upload | create | project | member, installation | work_items:write | Current project write access and configured file and project limits | fixed expiry at creation (default 24 hours, maximum 7 days) | forbidden | Recheck project access on each single or batch item replay |
@@ -358,6 +360,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/projects/{projectId}/definition-releases/{definitionRevision}/workflow-upgrade` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/projects/{projectId}/definition-releases/{definitionRevision}:restore-draft` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/definition-releases:compare` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/development-links:report` | installation | member-session, member-token, installation-token | work_items:write |
 | POST | `/open/v1/projects/{projectId}/file-uploads` | installation | member-session, member-token, installation-token | work_items:write |
 | DELETE | `/open/v1/projects/{projectId}/file-uploads/{uploadId}` | installation | member-session, member-token, installation-token | work_items:write |
 | GET | `/open/v1/projects/{projectId}/file-uploads/{uploadId}` | installation | member-session, member-token, installation-token | work_items:write |
@@ -446,6 +449,8 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/projects/{projectId}/records/{recordId}/cross-space-links/{linkId}` | installation | member-session, member-token, installation-token | work_items:write |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/cross-space-related-view-create-options` | installation | member-session, member-token (human or agent), installation-token | work_items:read + work_items:write |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/detail-form` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/development-links` | installation | member-session, member-token, installation-token | work_items:read |
+| DELETE | `/open/v1/projects/{projectId}/records/{recordId}/development-links/{linkId}` | installation | member-session, member-token, installation-token | work_items:write |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/followers` | member-only | member-session, member-token (human or agent) | — |
 | DELETE | `/open/v1/projects/{projectId}/records/{recordId}/followers/{memberId}` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/projects/{projectId}/records/{recordId}/followers/{memberId}` | member-only | member-session, member-token | — |

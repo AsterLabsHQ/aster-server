@@ -26,13 +26,16 @@ func TestDevelopmentLinksOnPostgres(t *testing.T) {
 		_, err := world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, member.id, member.role)
 		must(t, err)
 	}
+	_, err = editAPITestProjectDefinition(t, world, owner, project.ID, func(definition *configmodel.ProjectDefinition) {
+		for i := range definition.Types {
+			if definition.Types[i].ID == "bug" {
+				definition.Types[i].Visibility = "participants"
+			}
+		}
+	})
+	must(t, err)
 	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
 	must(t, err)
-	for i := range config.Types {
-		if config.Types[i].ID == "bug" {
-			config.Types[i].Visibility = "participants"
-		}
-	}
 	config.RecordNumberSeries = []configmodel.RecordNumberSeries{{ID: "delivery", Prefix: "REQ", TypeIDs: []string{"requirement", "bug"}}}
 	_, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, owner), project.ID, projectContent(config))
 	must(t, err)

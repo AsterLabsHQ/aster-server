@@ -13,7 +13,7 @@ CREATE TABLE record_development_links (
     updated_at timestamptz NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (tenant_id, project_id, record_id, id),
     CONSTRAINT record_development_links_url_key UNIQUE (tenant_id, project_id, url, record_id),
-    CONSTRAINT record_development_links_state_check CHECK ((kind = 'pull_request') = (state IS NOT NULL)),
+    CONSTRAINT record_development_links_state_required_check CHECK ((kind = 'pull_request') = (state IS NOT NULL)),
     CONSTRAINT record_development_links_record_fkey FOREIGN KEY (tenant_id, project_id, record_id)
         REFERENCES records (tenant_id, project_id, id) ON DELETE CASCADE
 );
