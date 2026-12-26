@@ -149,19 +149,19 @@
 | [internal/data/identity/verification_codes.go:773](../../internal/data/identity/verification_codes.go#L773) | `DeliverNextIdentityMail` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/importexport/application_execution.go:52](../../internal/data/importexport/application_execution.go#L52) | `loadImportInstallationProof` | `FOR UPDATE` |
 | [internal/data/importexport/application_execution.go:169](../../internal/data/importexport/application_execution.go#L169) | `LockBatchErrorProjectScopeTx` | `FOR UPDATE` |
-| [internal/data/importexport/execution.go:196](../../internal/data/importexport/execution.go#L196) | `lockRecordImportAdmission` | `pg_advisory_xact_lock(hashtext('record_import:' \|\| $1))` |
-| [internal/data/importexport/execution.go:203](../../internal/data/importexport/execution.go#L203) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
-| [internal/data/importexport/execution.go:210](../../internal/data/importexport/execution.go#L210) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
+| [internal/data/importexport/execution.go:199](../../internal/data/importexport/execution.go#L199) | `lockRecordImportAdmission` | `pg_advisory_xact_lock(hashtext('record_import:' \|\| $1))` |
+| [internal/data/importexport/execution.go:206](../../internal/data/importexport/execution.go#L206) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
+| [internal/data/importexport/execution.go:213](../../internal/data/importexport/execution.go#L213) | `checkIncompleteRecordImportLimit` | `pg_advisory_xact_lock(hashtextextended(` |
 | [internal/data/importexport/exports.go:210](../../internal/data/importexport/exports.go#L210) | `CancelRecordExport` | `FOR UPDATE` |
 | [internal/data/importexport/exports.go:355](../../internal/data/importexport/exports.go#L355) | `claimRecordExport` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/importexport/exports.go:413](../../internal/data/importexport/exports.go#L413) | `runRecordExport` | `FOR UPDATE` |
-| [internal/data/importexport/sessions.go:219](../../internal/data/importexport/sessions.go#L219) | `loadRecordImportSessionRow` | `FOR UPDATE` |
+| [internal/data/importexport/sessions.go:222](../../internal/data/importexport/sessions.go#L222) | `loadRecordImportSessionRow` | `FOR UPDATE` |
 | [internal/data/importexport/worker.go:91](../../internal/data/importexport/worker.go#L91) | `loadReadyImportRows` | `FOR UPDATE OF r` |
 | [internal/data/importexport/worker.go:213](../../internal/data/importexport/worker.go#L213) | `claimRecordImport` | `FOR UPDATE OF s SKIP LOCKED` |
-| [internal/data/importexport/worker.go:725](../../internal/data/importexport/worker.go#L725) | `lockRecordImportSessionSkipLocked` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/importexport/worker.go:947](../../internal/data/importexport/worker.go#L947) | `lockRecordImportMaintenanceProject` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/importexport/worker.go:980](../../internal/data/importexport/worker.go#L980) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/importexport/worker.go:1018](../../internal/data/importexport/worker.go#L1018) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/worker.go:783](../../internal/data/importexport/worker.go#L783) | `lockRecordImportSessionSkipLocked` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/worker.go:1030](../../internal/data/importexport/worker.go#L1030) | `lockRecordImportMaintenanceProject` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/worker.go:1063](../../internal/data/importexport/worker.go#L1063) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
+| [internal/data/importexport/worker.go:1101](../../internal/data/importexport/worker.go#L1101) | `CleanupExpiredRecordImports` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/jobs/delivery.go:26](../../internal/data/jobs/delivery.go#L26) | `TryLockDeliveryTenantTx` | `pg_try_advisory_xact_lock(hashtextextended(` |
 | [internal/data/jobs/store.go:172](../../internal/data/jobs/store.go#L172) | `lockedLease` | `FOR UPDATE` |
 | [internal/data/media/query.go:53](../../internal/data/media/query.go#L53) | `read` | `FOR SHARE` |
@@ -175,10 +175,10 @@
 | [internal/data/notification/mail.go:583](../../internal/data/notification/mail.go#L583) | `settleDailyMailTx` | `FOR UPDATE` |
 | [internal/data/notification/member_notification_actions.go:104](../../internal/data/notification/member_notification_actions.go#L104) | `NotificationActionSeedTx` | `FOR SHARE OF notification` |
 | [internal/data/notification/member_notification_merge.go:48](../../internal/data/notification/member_notification_merge.go#L48) | `LockMemberNotificationRecipientsTx` | `pg_advisory_xact_lock(high, low) FROM keys ORDER BY high, low` |
-| [internal/data/notification/member_notifications.go:380](../../internal/data/notification/member_notifications.go#L380) | `lockMemberNotificationWrite` | `FOR SHARE OF project` |
-| [internal/data/notification/member_notifications.go:393](../../internal/data/notification/member_notifications.go#L393) | `lockMemberNotificationWrite` | `FOR SHARE OF space` |
-| [internal/data/notification/member_notifications.go:413](../../internal/data/notification/member_notifications.go#L413) | `lockMemberNotificationWrite` | `FOR SHARE OF g` |
-| [internal/data/notification/member_notifications.go:444](../../internal/data/notification/member_notifications.go#L444) | `markVisibleMemberNotificationsRead` | `FOR UPDATE OF notification` |
+| [internal/data/notification/member_notifications.go:383](../../internal/data/notification/member_notifications.go#L383) | `lockMemberNotificationWrite` | `FOR SHARE OF project` |
+| [internal/data/notification/member_notifications.go:396](../../internal/data/notification/member_notifications.go#L396) | `lockMemberNotificationWrite` | `FOR SHARE OF space` |
+| [internal/data/notification/member_notifications.go:416](../../internal/data/notification/member_notifications.go#L416) | `lockMemberNotificationWrite` | `FOR SHARE OF g` |
+| [internal/data/notification/member_notifications.go:447](../../internal/data/notification/member_notifications.go#L447) | `markVisibleMemberNotificationsRead` | `FOR UPDATE OF notification` |
 | [internal/data/notification/notification_channel_delivery.go:151](../../internal/data/notification/notification_channel_delivery.go#L151) | `claimNotificationChannelDeliveryTx` | `FOR UPDATE OF d SKIP LOCKED` |
 | [internal/data/notification/notification_channel_delivery.go:212](../../internal/data/notification/notification_channel_delivery.go#L212) | `lockNotificationDeliveryChannel` | `FOR SHARE` |
 | [internal/data/notification/notification_channel_delivery.go:294](../../internal/data/notification/notification_channel_delivery.go#L294) | `prepareNotificationChannelDeliveryOnce` | `FOR SHARE` |
@@ -319,7 +319,7 @@
 | [internal/data/definition/space_access_request_query.go:104](../../internal/data/definition/space_access_request_query.go#L104) | `decodeSpaceAccessRequestPosition` |
 | [internal/data/definition/space_audit.go:105](../../internal/data/definition/space_audit.go#L105) | `decodeSpaceAuditPosition` |
 | [internal/data/identity/invitations.go:109](../../internal/data/identity/invitations.go#L109) | `decodeTenantInvitationCursor` |
-| [internal/data/notification/member_notifications.go:465](../../internal/data/notification/member_notifications.go#L465) | `decodeMemberNotificationPosition` |
+| [internal/data/notification/member_notifications.go:468](../../internal/data/notification/member_notifications.go#L468) | `decodeMemberNotificationPosition` |
 | [internal/data/openplatform/event_subscription_cursor.go:89](../../internal/data/openplatform/event_subscription_cursor.go#L89) | `encodeEventCursor` |
 | [internal/data/openplatform/event_subscription_cursor.go:138](../../internal/data/openplatform/event_subscription_cursor.go#L138) | `decodeEventCursor` |
 | [internal/data/planning/cross_project_plan_dependency_query.go:99](../../internal/data/planning/cross_project_plan_dependency_query.go#L99) | `encodeCrossProjectPlanDependencyPosition` |
