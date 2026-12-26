@@ -406,15 +406,15 @@ func (s *Service) UpdateRecordComment(ctx context.Context, actor workitembiz.Act
 			if err != nil {
 				return err
 			}
-			if edit.BodyChanged {
-				if err := s.syncRecordCommentSearchDocument(ctx, access.tx, actor.TenantID(), projectID, result); err != nil {
-					return err
-				}
-			}
 			result.MentionMemberIDs = edit.Mentions
 			result.ReplyCount, result.Reactions, result.Files = current.ReplyCount, current.Reactions, current.Files
 			if edit.Files.IDs != nil {
 				if err := access.refreshCommentFiles(ctx, &result); err != nil {
+					return err
+				}
+			}
+			if edit.BodyChanged || edit.Files.IDs != nil {
+				if err := s.syncRecordCommentSearchDocument(ctx, access.tx, actor.TenantID(), projectID, result); err != nil {
 					return err
 				}
 			}

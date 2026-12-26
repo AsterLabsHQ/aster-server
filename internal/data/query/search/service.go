@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -258,6 +259,7 @@ type searchPageRow struct {
 	// is Markdown when Rich is set. Without it, the title matched.
 	Source             *string
 	Rich               bool
+	FileNames          string
 	Direct             bool
 	TitleMatched       bool
 	DescriptionMatched bool
@@ -409,6 +411,9 @@ func searchCategoryGroup(ctx context.Context, access globalSearchAccess, input s
 		readable, err := searchtext.Readable(source, row.Rich)
 		if err != nil {
 			return group, err
+		}
+		if row.FileNames != "" {
+			readable = strings.TrimPrefix(readable+"\n"+row.FileNames, "\n")
 		}
 		item.Snippet = renderSearchSnippet(readable, input.Query, row.Direct)
 		item.APIPath = item.ResourceAPIPath(application)

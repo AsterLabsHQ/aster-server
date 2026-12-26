@@ -325,10 +325,15 @@ func (s *Service) syncRecordCommentSearchDocument(ctx context.Context, tx *sql.T
 	if s.searchWriter == nil {
 		return nil
 	}
+	names := make([]string, len(comment.Files))
+	for i, file := range comment.Files {
+		names[i] = file.Name
+	}
 	return s.searchWriter.SyncRecordComment(ctx, tx, tenantID, projectID, searchmodel.RecordCommentInput{
 		RecordID:  comment.RecordID,
 		CommentID: comment.ID,
 		Body:      comment.Body,
+		FileNames: names,
 	})
 }
 
