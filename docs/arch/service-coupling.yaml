@@ -2280,6 +2280,8 @@ sql_reads:
         - tenant_members
         - users
       insights:
+        - metric_status_span_progress
+        - metric_work_item_status_spans
         - project_view_records
       openplatform:
         - application_access_tokens
@@ -2376,6 +2378,7 @@ sql_reads:
         - agent_runs
         - agents
       asset:
+        - file_objects
         - file_uploads
       automation:
         - automation_record_node_dates

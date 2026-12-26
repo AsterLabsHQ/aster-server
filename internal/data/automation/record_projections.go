@@ -12,26 +12,30 @@ type dateProjectionWriter struct{}
 // Writer exposes the automation date projection commands.
 func Writer() automationtx.Writer { return dateProjectionWriter{} }
 
-// RefreshRecordDatesTx replaces the date-field projection after a work-item
-// mutation. The mutation already holds the work-item row lock.
-func (writer dateProjectionWriter) RefreshRecordDatesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) error {
+// The caller holds the record locks until both projection writes commit.
+func (writer dateProjectionWriter) RefreshRecordDatesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs ...string) error {
+	if len(recordIDs) == 0 {
+		return nil
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM automation_record_date_values
-		WHERE (tenant_id, project_id, record_id) = ($1, $2, $3)`, tenantID, projectID, recordID); err != nil {
+		WHERE (tenant_id, project_id) = ($1, $2) AND record_id = ANY($3::uuid[])`, tenantID, projectID, recordIDs); err != nil {
 		return err
 	}
-	return writer.InsertRecordDatesTx(ctx, tx, tenantID, projectID, recordID)
+	return writer.InsertRecordDatesTx(ctx, tx, tenantID, projectID, recordIDs...)
 }
 
-// InsertRecordDatesTx builds the initial projection for a newly inserted item.
-func (dateProjectionWriter) InsertRecordDatesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) error {
+func (dateProjectionWriter) InsertRecordDatesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs ...string) error {
+	if len(recordIDs) == 0 {
+		return nil
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO automation_record_date_values
 		(tenant_id, project_id, type_id, record_id, field_id, value_date)
 		SELECT r.tenant_id, r.project_id, r.type_id, r.id, dates.field_id, dates.value_date
 		FROM records r CROSS JOIN LATERAL automation_extract_iso_date_attributes(r.attributes) dates
-		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)
+		WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.id = ANY($3::uuid[])
 		  AND r.archived_at IS NULL AND r.deleted_at IS NULL AND r.terminated_at IS NULL AND r.frozen_at IS NULL
-		  AND r.attributes <> '{}'::jsonb`,
-		tenantID, projectID, recordID)
+		  AND r.attributes <> '{}'::jsonb
+		ORDER BY r.id`, tenantID, projectID, recordIDs)
 	return err
 }
 

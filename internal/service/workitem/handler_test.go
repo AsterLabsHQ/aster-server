@@ -284,6 +284,7 @@ type stubProjectReader struct {
 	lastProjectID         string
 	lastRecordID          string
 	lastSprintQuery       workitemquery.ProjectSprintQuery
+	lastSprintReportQuery workitemquery.SprintReportQuery
 	lastHistoryQueryInput workitemquery.RecordHistoryQueryInput
 	err                   error
 }
@@ -298,8 +299,8 @@ func (s *stubProjectReader) ListProjectSprints(_ context.Context, _ workitembiz.
 	return s.sprintPage, s.err
 }
 
-func (s *stubProjectReader) GetSprintReport(_ context.Context, _ workitembiz.Actor, projectID, recordID string) (workitemquery.SprintReport, error) {
-	s.lastProjectID, s.lastRecordID = projectID, recordID
+func (s *stubProjectReader) GetSprintReport(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitemquery.SprintReportQuery) (workitemquery.SprintReport, error) {
+	s.lastProjectID, s.lastRecordID, s.lastSprintReportQuery = projectID, recordID, input
 	return s.sprintReport, s.err
 }
 
