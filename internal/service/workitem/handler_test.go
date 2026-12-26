@@ -467,15 +467,6 @@ func (s *stubService) MoveRecord(_ context.Context, _ workitembiz.Actor, project
 	return s.record, s.err
 }
 
-func (s *stubService) ListProjectSprints(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.ProjectSprintQuery) (workitembiz.ProjectSprintPage, error) {
-	return s.sprintPage, s.err
-}
-
-func (s *stubService) GetSprintReport(_ context.Context, _ workitembiz.Actor, projectID, recordID string) (workitembiz.SprintReport, error) {
-	s.lastProjectID, s.lastRecordID = projectID, recordID
-	return s.sprintReport, s.err
-}
-
 func (s *stubService) MoveSprintItems(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.MoveSprintItemsInput) (workitembiz.MoveSprintItemsResult, error) {
 	s.lastProjectID, s.lastRecordID, s.lastMoveSprintInput = projectID, recordID, input
 	return s.moveSprintResult, s.err

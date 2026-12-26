@@ -60,7 +60,9 @@ cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 
 ## 迁移覆盖与例外
 
-[授权路由](../../internal/server/authorization_http_routes.go)覆盖 416 条路径、526 个操作。跨项目移动的 `previewRecordMove` 和 `moveRecord` 都只经业务网关，要求成员身份。更新[契约基线](../../tools/protogen/baseline.tsv)时须同时核对两条路由和[组件锁](../../tools/protogen/components.sha256)。阻塞的移动预览省略 `previewHash`，执行移动时必须提交该字段。[结构测试](../../internal/service/protohttp/corpus_test.go)从发布的 schema 构造不同变体的负载，逐个核对消息字段和 JSON 往返结果。这些结构样本不替代需要有效授权与实际数据的业务测试。以下两个网关列都计入 108 个共享操作，包含健康检查。两个网关都不转发的 13 个专用操作中，身份服务负责 12 个智能体运行时、执行和提问操作，工作项服务负责运行中的智能体调用工具（`callAgentRunTools`）。成员调用工具（`callMemberTools`）只经业务网关，须用成员令牌。
+[基线](../../tools/protogen/baseline.tsv)含 414 条路径、524 个操作和 970 个 schema。其中 963 个数据模型有具体生成消息，7 个命名的条件约束只参与校验。[结构测试](../../internal/service/protohttp/corpus_test.go)从发布的 schema 构造不同变体的负载，逐个核对消息字段和 JSON 往返结果。这些结构样本不替代需要有效授权与实际数据的业务测试。以下两个网关列都计入 108 个共享操作，包含健康检查。两个网关都不转发的 13 个专用操作中，身份服务负责 12 个智能体运行时、执行和提问操作，工作项服务负责运行中的智能体调用工具（`callAgentRunTools`）。成员调用工具（`callMemberTools`）只经业务网关，须用成员令牌。
+
+跨项目移动的 `previewRecordMove` 和 `moveRecord` 只经业务网关，要求成员身份。被阻塞的移动预览不含 `previewHash`，执行移动需要它。
 
 | 领域 | 操作 | 常规 | 特殊 | 业务网关 | 开放网关 |
 | --- | ---: | ---: | ---: | ---: | ---: |
