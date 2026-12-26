@@ -69,15 +69,19 @@ type recordBatchState struct {
 }
 
 func (access recordAccess) forBatchCheck(ctx context.Context, recordIDs []string) (recordAccess, error) {
+	return access.forBatchRead(ctx, recordIDs, authzsql.Active)
+}
+
+func (access recordAccess) forBatchRead(ctx context.Context, recordIDs []string, lifecycle authzsql.Lifecycle) (recordAccess, error) {
 	ids := slices.DeleteFunc(slices.Clone(recordIDs), func(id string) bool { return !workitembiz.ValidWorkItemID(id) })
-	revisions, err := access.loadWorkItemRevisions(ctx, ids, authzsql.Active)
+	revisions, err := access.loadWorkItemRevisions(ctx, ids, lifecycle)
 	if err != nil {
 		return recordAccess{}, err
 	}
 	state := &recordBatchState{revisions: revisions, records: make(map[string]workitembiz.Record, len(ids)),
 		actions: make(map[string]recordActionAccess, len(ids))}
 	rows, err := access.tx.QueryContext(ctx, recordQuery+` WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = ANY($3::uuid[]) AND `+
-		authzsql.RecordLifecycle(authzsql.Table("r"), authzsql.Active), access.actor.TenantID(), access.projectID, ids)
+		authzsql.RecordLifecycle(authzsql.Table("r"), lifecycle), access.actor.TenantID(), access.projectID, ids)
 	records, err := scanRows(rows, err, scanFullRecord)
 	if err != nil {
 		return recordAccess{}, err

@@ -61,5 +61,5 @@ func ProjectMuteExemptKinds() []string {
 }
 
 func MutableNotificationKind(kind string) bool {
-	return ValidMemberNotificationKind(kind) && !slices.Contains(ProjectMuteExemptKinds(), kind)
+	return ValidMemberNotificationKind(kind) && (kind == CommentReplyKind || !slices.Contains(ProjectMuteExemptKinds(), kind))
 }

@@ -124,6 +124,21 @@ func TestRecordArchiveOnPostgres(t *testing.T) {
 	if len(page.Items) != 1 || page.Items[0].ID != asset.ID || page.NextCursor != "" {
 		t.Fatalf("wrong archive second page: %+v", page)
 	}
+	for _, reader := range []testworld.Actor{viewer, editor, actor} {
+		detail, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, reader), project.ID, asset.ID)
+		must(t, err)
+		if detail.ArchivedAt == nil || detail.Title != asset.Title || detail.WorkItemRevision != lifecycleFixtureRevision(t, world, reader, project.ID, asset.ID) {
+			t.Fatalf("%s got a wrong archived item: %+v", reader.MemberID, detail)
+		}
+		capabilities, err := world.WorkItems.RecordCapabilities(ctx, workItemActorForAPITest(t, reader), project.ID, []string{asset.ID, other.ID})
+		must(t, err)
+		archived, active := capabilities.Items[0], capabilities.Items[1]
+		want := map[testworld.Actor][]string{actor: {"unarchive", "delete"}, editor: {"unarchive"}}[reader]
+		if archived.Code != "" || !slices.Equal(archived.Actions, want) || len(archived.WritableFieldIDs) != 0 ||
+			active.Code != "" || slices.Contains(active.Actions, "unarchive") {
+			t.Fatalf("%s got wrong actions for an archived and an active item: %+v", reader.MemberID, capabilities.Items)
+		}
+	}
 	_, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.RecordPageQuery{Cursor: "garbage"})
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
 	_, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, actor), project.ID, workitemmodel.RecordPageQuery{Limit: 101})

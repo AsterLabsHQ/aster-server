@@ -321,6 +321,11 @@ func TestStatusColorsOnPostgres(t *testing.T) {
 			if item.StatusColor != want[item.ID] || item.StatusName == "" || item.HasNewWorkflowVersion == nil || *item.HasNewWorkflowVersion != outdated {
 				t.Errorf("%s: the row has the status %q %q, want %q, new version %t", name, item.StatusName, item.StatusColor, want[item.ID], *item.HasNewWorkflowVersion)
 			}
+			detail, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID)
+			must(t, err)
+			if detail.StatusColor != want[item.ID] {
+				t.Errorf("%s: the detail has the color %q, want %q", name, detail.StatusColor, want[item.ID])
+			}
 			plan, err := world.Planning.RecordPlan(ctx, planningActorForAPITest(t, owner), project.ID, item.ID)
 			must(t, err)
 			if plan.Rows[0].StatusColor != want[item.ID] {

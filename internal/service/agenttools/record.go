@@ -69,6 +69,7 @@ type record struct {
 	TypeID      string                       `json:"typeId"`
 	Status      status                       `json:"status"`
 	Revision    workitembiz.WorkItemRevision `json:"revision"`
+	Archived    bool                         `json:"archived,omitempty"`
 	AssigneeIDs []string                     `json:"assigneeIds,omitempty"`
 	Schedule    *workitemmodel.Schedule      `json:"schedule,omitempty"`
 	Fields      []field                      `json:"fields"`
@@ -99,7 +100,7 @@ func (h *Handler) readRecord(ctx context.Context, actor workitembiz.Actor, proje
 func recordOutput(projectID string, item workitemmodel.Record, fields []workitemmodel.RecordFormField, comments []workitemmodel.RecordComment, more bool) record {
 	out := record{
 		ProjectID: projectID, ID: item.ID, DisplayCode: item.DisplayCode, Title: item.Title, TypeID: item.TypeID,
-		Status: status{ID: item.Status}, Revision: item.WorkItemRevision, AssigneeIDs: item.AssigneeIDs, Schedule: item.Schedule,
+		Status: status{ID: item.Status}, Revision: item.WorkItemRevision, Archived: item.ArchivedAt != nil, AssigneeIDs: item.AssigneeIDs, Schedule: item.Schedule,
 		Fields: make([]field, 0, len(fields)), Comments: make([]comment, 0, len(comments)), MoreComments: more,
 	}
 	if item.Workflow != nil {

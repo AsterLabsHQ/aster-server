@@ -7,6 +7,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
 const maxRecordCapabilityItems = 100
@@ -35,7 +36,7 @@ func (s *Service) RecordCapabilities(ctx context.Context, actor workitembiz.Acto
 			return err
 		}
 		access.projectDefinitions = make(recordProjectDefinitions)
-		access, err = access.forBatchCheck(ctx, recordIDs)
+		access, err = access.forBatchRead(ctx, recordIDs, authzsql.NotDeleted)
 		if err != nil {
 			return err
 		}
@@ -79,6 +80,10 @@ func (check recordCapabilityCheck) load(ctx context.Context, item *workitembiz.R
 	item.Actions, err = action.lifecycleActions(ctx, access, record)
 	if err != nil {
 		return err
+	}
+	// An archived item can only be restored or deleted.
+	if record.ArchivedAt != nil {
+		return nil
 	}
 	mutable := record.Termination == nil && record.Freeze == nil
 	canEdit := check.canEdit && mutable

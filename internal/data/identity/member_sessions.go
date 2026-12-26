@@ -143,6 +143,8 @@ func issueMemberSession(ctx context.Context, tx *sql.Tx, tenantID, memberID stri
 const resolvedMemberSessionSQL = `SELECT m.tenant_id,m.id,COALESCE(m.name,u.nickname,u.name),
 	COALESCE(l.login,` + accountContactLoginSQL + `,''),m.user_id,
 	EXISTS (SELECT 1 FROM tenant_admins a WHERE (a.tenant_id,a.member_id) = (m.tenant_id,m.id)),
+	u.managed_by_tenant_id IS NOT DISTINCT FROM m.tenant_id AND EXISTS (SELECT 1 FROM account_passwords p
+		WHERE p.user_id=u.id AND p.password_hash IS NOT NULL),
 	s.authenticated_at,s.expires_at,
 	CASE WHEN s.method='emergency' THEN s.expires_at ELSE s.authenticated_at+` + memberSessionLimitSQL + ` END
 	FROM member_sessions s
@@ -155,7 +157,7 @@ const resolvedMemberSessionSQL = `SELECT m.tenant_id,m.id,COALESCE(m.name,u.nick
 func scanMemberSession(row *sql.Row) (identitybiz.MemberSession, error) {
 	var session identitybiz.MemberSession
 	err := row.Scan(&session.TenantID, &session.MemberID, &session.Name, &session.Login, &session.UserID,
-		&session.TenantAdmin, &session.AuthenticatedAt, &session.ExpiresAt, &session.RenewableUntil)
+		&session.TenantAdmin, &session.CanChangePassword, &session.AuthenticatedAt, &session.ExpiresAt, &session.RenewableUntil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return identitybiz.MemberSession{}, invalidMemberSession()
 	}

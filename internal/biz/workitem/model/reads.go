@@ -59,6 +59,7 @@ type Record struct {
 	DisplayCode             string                              `json:"displayCode,omitempty"`
 	TypeID                  string                              `json:"typeId"`
 	SprintID                string                              `json:"sprintId,omitempty"`
+	StatusColor             string                              `json:"statusColor,omitempty"`
 	BusinessLineID          string                              `json:"businessLineId,omitempty"`
 	Title                   string                              `json:"title"`
 	Status                  string                              `json:"status"`
