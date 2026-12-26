@@ -561,9 +561,8 @@ func (s *Service) SetRecordNodeAssignees(ctx context.Context, actor workitembiz.
 		}
 		before := sets[nodeID]
 		changed := !slices.Equal(before, members)
-		if changed && !node.Milestone && s.planningHooks.PlanDeliverableAndSchedule.RequireRecordPlanLivePublication != nil {
-			if err := s.planningHooks.PlanDeliverableAndSchedule.RequireRecordPlanLivePublication(
-				ctx, tx, actor, projectID, access.admin, access.projectEditor, access.writing, record, &flow); err != nil {
+		if changed {
+			if err := s.requireNodeAssigneePublication(ctx, access, record, flow, node); err != nil {
 				return err
 			}
 		}
@@ -586,6 +585,14 @@ func (s *Service) SetRecordNodeAssignees(ctx context.Context, actor workitembiz.
 		return projectRecordNodeLatestSubmissions(ctx, access, record.ID, &result)
 	})
 	return result, err
+}
+
+func (s *Service) requireNodeAssigneePublication(ctx context.Context, access recordAccess, record workitembiz.Record, flow recordFlowSnapshot, node configmodel.ProjectWorkflowNode) error {
+	require := s.planningHooks.PlanDeliverableAndSchedule.RequireRecordPlanLivePublication
+	if node.Milestone || require == nil {
+		return nil
+	}
+	return require(ctx, access.tx, access.actor, access.projectID, access.admin, access.projectEditor, access.writing, record, &flow)
 }
 
 func validateRecordNodeAssigneeMembers(ctx context.Context, access recordAccess, record workitembiz.Record, node configmodel.ProjectWorkflowNode, members []string) error {

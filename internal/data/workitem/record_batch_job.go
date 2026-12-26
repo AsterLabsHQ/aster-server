@@ -31,12 +31,12 @@ const (
 )
 
 const recordBatchColumns = `b.id::text,b.action,b.status,cardinality(b.item_ids),b.tried_items-jsonb_array_length(b.rejections),
-	jsonb_array_length(b.rejections),COALESCE(b.error_code,''),COALESCE(b.error_message,''),b.created_at,b.finished_at,b.expires_at`
+	jsonb_array_length(b.rejections),COALESCE(b.error_code,''),COALESCE(b.error_message,''),b.created_at,b.finished_at,b.expires_at,b.changes ? 'handover'`
 
 func scanRecordBatch(row scanner) (workitembiz.RecordBatch, error) {
 	var batch workitembiz.RecordBatch
 	err := row.Scan(&batch.ID, &batch.Action, &batch.Status, &batch.TotalItems, &batch.ChangedItems, &batch.RejectedItems,
-		&batch.ErrorCode, &batch.ErrorMessage, &batch.CreatedAt, &batch.FinishedAt, &batch.ExpiresAt)
+		&batch.ErrorCode, &batch.ErrorMessage, &batch.CreatedAt, &batch.FinishedAt, &batch.ExpiresAt, &batch.Handover)
 	if errors.Is(err, sql.ErrNoRows) {
 		return workitembiz.RecordBatch{}, missing("record_batch_not_found", "批量任务不存在或已过期")
 	}
@@ -123,10 +123,6 @@ func (s *Service) CreateRecordBatch(ctx context.Context, actor workitembiz.Actor
 	if err != nil {
 		return batch, invalid("invalid_fields", "字段值不是有效的 JSON")
 	}
-	id, err := platformid.NewString()
-	if err != nil {
-		return batch, err
-	}
 	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 		var revision int64
 		if input.Action == workitembiz.RecordBatchDelete {
@@ -146,33 +142,43 @@ func (s *Service) CreateRecordBatch(ctx context.Context, actor workitembiz.Actor
 				return err
 			}
 		}
-		ids, revisions := make([]string, len(items)), make([]string, len(items))
-		for i, item := range items {
-			ids[i], revisions[i] = item.ID, string(item.Revision)
-		}
-		scope := []any{actor.TenantID(), projectID, actor.MemberID()}
-		rows, err := tx.QueryContext(ctx, `INSERT INTO record_batches AS b
-				(tenant_id,project_id,member_id,id,action,changes,item_ids,item_revisions,expires_at)
-			SELECT $1,$2,$3,$4::uuid,$5,$6::jsonb,$7::uuid[],$8::text[],now()+$9::bigint*interval '1 microsecond'
-			WHERE (SELECT count(*) FROM record_batches active
-				WHERE (active.tenant_id,active.project_id,active.member_id)=($1,$2,$3)
-				AND active.status IN ('queued','running') AND active.expires_at>now())<$10
-			RETURNING `+recordBatchColumns,
-			append(scope, id, input.Action, string(changes), ids, revisions, recordBatchTTL.Microseconds(), maxActiveRecordBatches)...)
-		created, err := scanRows(rows, err, scanRecordBatch)
-		if err != nil {
-			return err
-		}
-		if len(created) == 0 {
-			return conflict("record_batch_busy", "同一项目中最多同时进行 3 个批量任务，请等待其中一个完成")
-		}
-		batch = created[0]
-		return nil
+		batch, err = queueRecordBatch(ctx, tx, actor, projectID, input.Action, changes, items)
+		return err
 	})
 	if err != nil {
 		return workitembiz.RecordBatch{}, err
 	}
 	return batch, nil
+}
+
+func queueRecordBatch(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, action string,
+	changes []byte, items []WorkItemBatchItem,
+) (workitembiz.RecordBatch, error) {
+	id, err := platformid.NewString()
+	if err != nil {
+		return workitembiz.RecordBatch{}, err
+	}
+	ids, revisions := make([]string, len(items)), make([]string, len(items))
+	for i, item := range items {
+		ids[i], revisions[i] = item.ID, string(item.Revision)
+	}
+	scope := []any{actor.TenantID(), projectID, actor.MemberID()}
+	rows, err := tx.QueryContext(ctx, `INSERT INTO record_batches AS b
+			(tenant_id,project_id,member_id,id,action,changes,item_ids,item_revisions,expires_at)
+		SELECT $1,$2,$3,$4::uuid,$5,$6::jsonb,$7::uuid[],$8::text[],now()+$9::bigint*interval '1 microsecond'
+		WHERE (SELECT count(*) FROM record_batches active
+			WHERE (active.tenant_id,active.project_id,active.member_id)=($1,$2,$3)
+			AND active.status IN ('queued','running') AND active.expires_at>now())<$10
+		RETURNING `+recordBatchColumns,
+		append(scope, id, action, string(changes), ids, revisions, recordBatchTTL.Microseconds(), maxActiveRecordBatches)...)
+	created, err := scanRows(rows, err, scanRecordBatch)
+	if err != nil {
+		return workitembiz.RecordBatch{}, err
+	}
+	if len(created) == 0 {
+		return workitembiz.RecordBatch{}, conflict("record_batch_busy", "同一项目中最多同时进行 3 个批量任务，请等待其中一个完成")
+	}
+	return created[0], nil
 }
 
 // orderRecordBatchRemoval puts subtasks before their owner and successors
@@ -269,18 +275,25 @@ func (s *Service) RecordBatchRejections(ctx context.Context, actor workitembiz.A
 			return err
 		}
 		var rejections []byte
-		err := tx.QueryRowContext(ctx, `SELECT rejections FROM record_batches
+		var handover bool
+		err := tx.QueryRowContext(ctx, `SELECT rejections,changes ? 'handover' FROM record_batches
 			WHERE (tenant_id,project_id,member_id,id)=($1,$2,$3,$4::uuid) AND expires_at>now()`,
-			actor.TenantID(), projectID, actor.MemberID(), batchID).Scan(&rejections)
+			actor.TenantID(), projectID, actor.MemberID(), batchID).Scan(&rejections, &handover)
 		if errors.Is(err, sql.ErrNoRows) {
 			return missing("record_batch_not_found", "批量任务不存在或已过期")
 		}
 		if err != nil {
 			return err
 		}
-		return json.Unmarshal(rejections, &result.Items)
+		if err := json.Unmarshal(rejections, &result.Items); err != nil || !handover {
+			return err
+		}
+		return filterHandoverRejections(ctx, tx, actor, projectID, &result)
 	})
-	return result, err
+	if err != nil {
+		return workitembiz.RecordBatchRejectionList{}, err
+	}
+	return result, nil
 }
 
 // CancelRecordBatch stops an unfinished batch. A group that is being changed
@@ -308,12 +321,18 @@ func (s *Service) CancelRecordBatch(ctx context.Context, actor workitembiz.Actor
 	return batch, err
 }
 
+// Only the handover command can supply this stored selection.
+type recordBatchChanges struct {
+	workitembiz.RecordBatchChanges
+	Handover *workitembiz.MemberHandoverInput `json:"handover,omitempty"`
+}
+
 type recordBatchJob struct {
 	project  string
 	id       string
 	actor    workitembiz.Actor
 	action   string
-	changes  workitembiz.RecordBatchChanges
+	changes  recordBatchChanges
 	items    []WorkItemBatchItem
 	tried    int
 	attempts int
@@ -561,6 +580,9 @@ func (s *Service) changeRecordBatchGroup(ctx context.Context, job *recordBatchJo
 	settle func(*sql.Tx, []workitembiz.RecordBatchRejection) error,
 ) error {
 	projectID := job.project
+	if job.changes.Handover != nil {
+		return s.changeHandoverGroup(ctx, job, items, settle)
+	}
 	if job.action == workitembiz.RecordBatchArchive || job.action == workitembiz.RecordBatchDelete {
 		return s.writeRecordBatchLifecycle(ctx, job.actor, projectID, job.action, func(access recordAccess, revision int64) error {
 			rejections, err := s.removeRecordBatchGroup(ctx, access, revision, job.action, items)
@@ -576,7 +598,7 @@ func (s *Service) changeRecordBatchGroup(ctx context.Context, job *recordBatchJo
 		if err != nil {
 			return err
 		}
-		plan, err := prepareRecordBatchGroup(job.actor, projectID, revision, job.action, job.changes, items)
+		plan, err := prepareRecordBatchGroup(job.actor, projectID, revision, job.action, job.changes.RecordBatchChanges, items)
 		if err != nil {
 			return err
 		}

@@ -45,8 +45,10 @@ type RecordImportWrite struct {
 type SpaceAccessNotificationKind string
 
 const (
-	SpaceAccessReviewNotification SpaceAccessNotificationKind = "space_access_review"
-	SpaceAccessResultNotification SpaceAccessNotificationKind = "space_access_result"
+	SpaceAccessReviewNotification   SpaceAccessNotificationKind = "space_access_review"
+	SpaceAccessResultNotification   SpaceAccessNotificationKind = "space_access_result"
+	ProjectAccessReviewNotification SpaceAccessNotificationKind = "project_access_review"
+	ProjectAccessResultNotification SpaceAccessNotificationKind = "project_access_result"
 )
 
 type SpaceAccessNotificationWrite struct {
@@ -54,6 +56,9 @@ type SpaceAccessNotificationWrite struct {
 	Kind                         SpaceAccessNotificationKind
 	Recipients                   []string
 	OccurredAt                   time.Time
+	// Project notices retain their own status so the inbox never reads project requests.
+	ProjectID, ApplicantMemberID, Status string
+	ProjectIDs                           []string
 }
 
 type AutomationInboxWrite struct {

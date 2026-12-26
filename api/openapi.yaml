@@ -1394,7 +1394,10 @@ paths:
       tags:
       - Applications
       summary: Set the installation's role in a project that the tenant administrator also administers
-      description: Rechecks the caller's current tenant and direct project authority under the write locks.
+      description: Rechecks the caller's current tenant and direct project authority under the write locks. Only an editor
+        may receive automationAssign. It defaults to false on a new grant and is cleared on downgrade. Omitting it on
+        an existing editor grant preserves the current setting. After revocation and regrant, publish a new revision
+        of each rule using set_assignees. This permission does not allow direct application changes to assignees.
       requestBody:
         required: true
         content:
@@ -1406,7 +1409,21 @@ paths:
               properties:
                 role:
                   $ref: '#/components/schemas/ApplicationProjectRole'
+                automationAssign:
+                  type: boolean
+                  description: Allow set_assignees in project automation rules. Only an editor can receive this permission.
+                    Omission preserves it on an existing editor grant. New grants and viewer grants disable it.
               additionalProperties: false
+              if:
+                required:
+                - automationAssign
+                properties:
+                  automationAssign:
+                    const: true
+              then:
+                properties:
+                  role:
+                    const: editor
       responses:
         '200':
           description: Updated installation project grant
@@ -11020,7 +11037,8 @@ paths:
       summary: List installations currently eligible to execute project automation
       responses:
         '200':
-          description: Active installations with the required scopes and project grant.
+          description: Active installations with the required scopes and project grant. For set_assignees select one
+            with automationAssign enabled.
           content:
             application/json:
               schema:
@@ -11040,6 +11058,9 @@ paths:
                           $ref: '#/components/schemas/Id'
                         name:
                           type: string
+                        automationAssign:
+                          type: boolean
+                          description: Whether this installation can execute set_assignees on this project.
         default:
           $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/automation-templates/{presetId}:activate:
@@ -11114,6 +11135,7 @@ paths:
       tags:
       - Automation
       summary: Read the current automation rule revision
+      description: The ordered actions include the target and mode for each set_assignees step.
       responses:
         '200':
           $ref: '#/components/responses/AutomationRuleResult'
@@ -11129,6 +11151,11 @@ paths:
         Scheduled triggers use the configured calendar date or elapsed time in a status or node.
 
         The installation must hold a current editor grant and approved events and work item scopes.
+
+        Rules with set_assignees also require automationAssign on the project grant. Select one to ten distinct human
+        members of this project, the work item''s creator, or one role on the item. At execution the rule rechecks the
+        publisher''s authority and the grant, then excludes ineligible candidates. If no eligible candidates remain,
+        the step fails and the work item keeps its previous assignees.
 
         A channel message requires an enabled channel in this project''s space.
 
@@ -11151,7 +11178,7 @@ paths:
         '200':
           $ref: '#/components/responses/AutomationRuleResult'
         '400':
-          description: Invalid rule settings or an unavailable digest recipient or channel.
+          description: Invalid rule settings or an unavailable assignee, digest recipient or channel.
           content:
             application/json:
               schema:
@@ -11270,6 +11297,10 @@ paths:
 
         rule revision was enabled. A channel trial checks whether the destination is available.
 
+        Each set_assignees step reports the projected assignment and excluded count. Later steps, including notifications,
+        see that projection. automation_already_assigned and automation_assignees_unchanged skip just that step. automation_no_eligible_assignees
+        and automation_assignment_forbidden fail the rule.
+
         Use the collection-preview operation for collection rules.
 
         For a recurring metric digest, send an empty object or only expectedRevision. The trial checks the schedule and
@@ -11302,7 +11333,8 @@ paths:
       tags:
       - Automation
       summary: List scoped execution receipts across rule revisions
-      description: Includes historical receipts for deleted rules.
+      description: Includes historical receipts for deleted rules. For set_assignees the step reports counts or its reason
+        code. A later failure rolls back the assignment and its notifications.
       responses:
         '200':
           description: Execution receipts in descending trigger order, with current external delivery results when applicable.
@@ -11339,6 +11371,8 @@ paths:
         while retaining the matches. For notification actions, each sample
 
         indicates whether it has eligible work item assignees.
+
+        If the rule includes set_assignees, steps shows the ordered trial for each sample.
 
         '
       parameters:
@@ -12236,11 +12270,14 @@ paths:
       tags:
       - Member Identity
       summary: List the current member's inbox notifications
-      description: 'Requires an active member identity in the current tenant. Includes space
+      description: 'Requires an active member identity in the current tenant. Includes space and project
 
-        access review and decision notices, automated work item reminders,
+        access review and result notices, automated work item reminders,
 
         changes to followed work items, comment mentions, replies and scheduled metric digests under current access permissions.
+
+        An applicant can read project_access_result after a rejection. Only current project or home-space administrators
+        can read project_access_review.
 
         A new reply can notify the authors of the live root and live replies in that thread, excluding the sender.
 
@@ -12355,8 +12392,8 @@ paths:
       tags:
       - Member Identity
       summary: Replace the current member's notification preferences
-      description: 'Mutes apply to future inbox notifications and mail. Comment mentions and replies, space access reviews
-        and agent questions bypass project mutes. Including any of these in mutedKinds returns 400 invalid_notification_preferences.
+      description: 'Mutes apply to future inbox notifications and mail. Comment mentions and replies, space and project
+        access reviews and agent questions bypass project mutes. Including any of these in mutedKinds returns 400 invalid_notification_preferences.
         A revision mismatch returns 409 stale_notification_preferences.
 
         Email defaults to off. With email enabled, an empty email.kinds includes every eligible kind. To receive replies
@@ -12955,8 +12992,10 @@ paths:
       operationId: updateProjectSettings
       tags:
       - Projects
-      summary: Rename a project
-      description: Requires an administrator of the project or of its space. A name that changed meanwhile gives a conflict.
+      summary: Update project settings
+      description: A project or home-space administrator can rename the project or change whether it accepts new access
+        requests. Omit accessRequestsEnabled to preserve the current setting. Disabling requests leaves pending requests
+        open. A name that changed meanwhile gives a conflict.
       requestBody:
         required: true
         content:
@@ -12979,6 +13018,249 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
         '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/access-requests:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listProjectAccessRequests
+      tags:
+      - Projects
+      summary: List the caller's requests or the project's review queue
+      description: The mine view returns the caller's requests. The review view lists other applicants' requests for
+        current project or home-space administrators and defaults to pending requests.
+      parameters:
+      - $ref: '#/components/parameters/RecordPageLimit'
+      - name: view
+        in: query
+        schema:
+          type: string
+          enum:
+          - mine
+          - review
+          default: mine
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/ProjectAccessRequestStatus'
+        description: Defaults to all statuses in mine and pending in review.
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+        description: Opaque nextCursor for the same project, viewer and filters.
+      responses:
+        '200':
+          description: A page of visible project access requests.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAccessRequestPage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: submitProjectAccessRequest
+      tags:
+      - Projects
+      summary: Request access to a project
+      description: An active member of the home space without project access can request the viewer or editor role. Only
+        one request per applicant and project may be pending. Reuse the same Idempotency-Key and content to retrieve
+        the same request. Different content with that key returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitProjectAccessRequest'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        schema:
+          $ref: '#/components/schemas/Id'
+        required: true
+      responses:
+        '201':
+          description: The submitted request or the current state of the same request on retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAccessRequest'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/access-availability:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: getProjectAccessAvailability
+      tags:
+      - Projects
+      summary: Check whether the caller can request project access
+      description: Returns only the project name and the caller's access and request state. Home-space members can use
+        this link when the project accepts requests and has an eligible reviewer, or when they already have a request
+        on file. Project members and home-space administrators retain access. A hidden project and an unknown project
+        both return 404.
+      responses:
+        '200':
+          description: The project name and the caller's options.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAccessAvailability'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/access-requests/{requestId}:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - name: requestId
+      in: path
+      schema:
+        $ref: '#/components/schemas/Id'
+      required: true
+    get:
+      operationId: getProjectAccessRequest
+      tags:
+      - Projects
+      summary: Read one project access request
+      description: The applicant can read the outcome, including a rejection. Current project and home-space administrators
+        can review requests. The applicant's response omits reviewer identity.
+      responses:
+        '200':
+          description: The requested access record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAccessRequest'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/access-requests/{requestId}:decide:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - name: requestId
+      in: path
+      schema:
+        $ref: '#/components/schemas/Id'
+      required: true
+    post:
+      operationId: decideProjectAccessRequest
+      tags:
+      - Projects
+      summary: Approve or reject a project access request
+      description: A current project or home-space administrator can decide another member's pending request. Approval
+        grants the requested role or the specified viewer or editor role and preserves higher access. Rejection takes
+        no role. The same reviewer can retry the same decision and role with the original revision. A revision conflict
+        returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecideProjectAccessRequest'
+      responses:
+        '200':
+          description: The request with its saved decision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAccessRequest'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/access-requests/{requestId}:withdraw:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - name: requestId
+      in: path
+      schema:
+        $ref: '#/components/schemas/Id'
+      required: true
+    post:
+      operationId: withdrawProjectAccessRequest
+      tags:
+      - Projects
+      summary: Withdraw a project access request
+      description: Only the applicant can withdraw a pending request. Retrying with the original revision returns the
+        withdrawn request. A revision conflict returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WithdrawProjectAccessRequest'
+      responses:
+        '200':
+          description: The withdrawn request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAccessRequest'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
@@ -19016,6 +19298,68 @@ paths:
                 $ref: '#/components/schemas/RecordBatch'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/member-handovers:preview:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: previewMemberHandover
+      tags:
+      - Records
+      summary: Preview a project member's work handover
+      description: A project administrator can preview open work for one member and one successor without changing assignments.
+        Choose the assignment kinds and work item types to include. Frozen, terminated and archived items and assignments
+        the successor cannot hold are blocked. Items hidden from the caller are counted without identifying them. When
+        using a member session cookie, send its CSRF header.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberHandoverInput'
+      responses:
+        '200':
+          description: Counts, visible blockers and a hash for the handover request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberHandoverPreview'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/member-handovers:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: createMemberHandover
+      tags:
+      - Records
+      summary: Queue a project member's work handover
+      description: A project administrator submits the same selection and successor with the preview hash. The batch
+        covers the first 5000 eligible items. Preview again after completion to hand over any remaining work. Each group
+        rechecks permissions and assignments. Use getRecordBatch, listRecordBatchRejections and cancelRecordBatch to
+        follow or stop the batch. Hidden rejections contribute only to the count. History, comments, work time and finished
+        nodes stay with the original member. Project membership and permissions are unchanged. When using a member session
+        cookie, send its CSRF header.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberHandoverInput'
+      responses:
+        '202':
+          description: The handover batch owned by the caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordBatch'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -20395,11 +20739,19 @@ paths:
       tags:
       - Records
       summary: Read the report of a sprint
-      description: 'Compares what the sprint started with and what came of it. The scope is recorded from the start:
-        items that come or leave later appear as added or removed, and completion keeps the result, so that later changes
-        of the items do not alter it. Returning a sprint to the planned state discards the record. 409 record_is_not_sprint
-        means that the type of the item is not a sprint type. Items that the caller cannot read are left out without
-        a hint.'
+      description: Compares the initial scope with later additions, removals and the result at completion. Returning
+        a sprint to the planned state discards the record. All counts exclude items the caller cannot read, even beyond
+        the detail limit. Set includeDailyTrend to true for dailyTrend, timeZone, currentThrough and historyComplete.
+        Each day shows the closing counts in the space's time zone. The last day uses the current state of an active
+        sprint or the frozen result at completion. When the status breakdown for a day is unknown, done, terminated and
+        remaining are omitted together. 409 record_is_not_sprint means that the type of the item is not a sprint type.
+      parameters:
+      - name: includeDailyTrend
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: Include daily item counts and the coverage of the status history.
       responses:
         '200':
           description: The report.
@@ -22376,6 +22728,8 @@ components:
         - work_item_node_assigned
         - work_item_due
         - comment_reply
+        - project_access_review
+        - project_access_result
       description: Scope notifications to one kind.
     ProjectTemplateId:
       name: templateId
@@ -29363,6 +29717,24 @@ components:
         filter:
           $ref: '#/components/schemas/RecordQueryFilter'
       additionalProperties: false
+    BoardSwimlaneBy:
+      type: object
+      properties:
+        fieldId:
+          $ref: '#/components/schemas/Id'
+          description: A single-select field with flat options on one effective work item type. Formula fields are excluded.
+        property:
+          type: string
+          enum:
+          - assignee
+          description: An item with several assignees appears in each assignee's lane.
+      description: Group a board by assignee or by one field. Items without a value have their own lane.
+      additionalProperties: false
+      oneOf:
+      - required:
+        - fieldId
+      - required:
+        - property
     RuntimeUUID:
       type: string
       format: uuid
@@ -30927,6 +31299,10 @@ components:
           $ref: '#/components/schemas/Id'
         role:
           $ref: '#/components/schemas/ApplicationProjectRole'
+        automationAssign:
+          type: boolean
+          description: Whether project rules can use this installation for set_assignees. Direct application writes cannot
+            change assignees.
     ApplicationAccessToken:
       type: object
       required:
@@ -32394,6 +32770,12 @@ components:
           description: Named filters that readers of the view switch on and off. A filter on fields that the caller cannot
             read is left out.
           maxItems: 10
+        board:
+          $ref: '#/components/schemas/ProjectBoardViewSettings'
+          description: Omission on update preserves the saved settings, even with replaceCriteria. Supply the complete
+            object to replace them or {} to clear them. Changing a shared board requires a direct project administrator.
+            Set replaceCriteria to true for an administrator-only audience or when editing your own private board as
+            a non-administrator.
       dependentRequired:
         filter:
         - typeId
@@ -32456,6 +32838,38 @@ components:
             tree:
               required:
               - rootSort
+    ProjectBoardViewSettings:
+      type: object
+      properties:
+        swimlaneBy:
+          $ref: '#/components/schemas/BoardSwimlaneBy'
+          description: Omit for a board without lanes. A field lane requires typeId on the view.
+        columnLimits:
+          type: array
+          items:
+            $ref: '#/components/schemas/BoardColumnLimit'
+          description: At most one limit per status ID, including empty columns. Omit a status for no limit. Removal
+            from the published workflow keeps the saved limit. A workflow still used by an active item can supply the
+            status. Unresolved settings can make the view stale.
+          maxItems: 1000
+          uniqueItems: true
+      description: Settings for mode board with workflow status columns. A board with groupFieldId cannot use these settings.
+      additionalProperties: false
+    BoardColumnLimit:
+      type: object
+      required:
+      - statusId
+      - limit
+      properties:
+        statusId:
+          $ref: '#/components/schemas/Id'
+          description: Workflow status ID used as the column key by groupRecords.
+        limit:
+          type: integer
+          description: Warn when the visible item count exceeds this value. A warning never blocks a transition.
+          minimum: 1
+          maximum: 2147483647
+      additionalProperties: false
     ViewRecycleBinPage:
       type: object
       required:
@@ -32679,6 +33093,11 @@ components:
           description: Named filters available to this reader. Conditions on unreadable fields, types or sprints are
             removed. Filters with no remaining conditions are omitted. Pass the IDs of the selected filters in quickFilterIds.
           maxItems: 10
+        board:
+          $ref: '#/components/schemas/ProjectBoardViewSettings'
+          description: A lane based on an unreadable field is omitted. For an all-types board, non-administrators only
+            see limits for statuses in their visible workflows. Pass board.swimlaneBy to groupRecords to request the
+            lanes and query.viewId to get the column warnings.
       dependentRequired:
         filter:
         - typeId
@@ -39130,11 +39549,14 @@ components:
       - $ref: '#/components/schemas/MemberWorkItemNodeAssignedNotification'
       - $ref: '#/components/schemas/MemberWorkItemDueNotification'
       - $ref: '#/components/schemas/MemberCommentReplyNotification'
+      - $ref: '#/components/schemas/MemberProjectAccessNotification'
       discriminator:
         propertyName: kind
         mapping:
           space_access_review: '#/components/schemas/MemberSpaceAccessNotification'
           space_access_result: '#/components/schemas/MemberSpaceAccessNotification'
+          project_access_review: '#/components/schemas/MemberProjectAccessNotification'
+          project_access_result: '#/components/schemas/MemberProjectAccessNotification'
           automation_work_item: '#/components/schemas/MemberAutomationWorkItemNotification'
           followed_work_item: '#/components/schemas/MemberFollowedWorkItemNotification'
           comment_mention: '#/components/schemas/MemberCommentMentionNotification'
@@ -39189,6 +39611,51 @@ components:
           minimum: 1
         triggerActor:
           $ref: '#/components/schemas/MemberNotificationActor'
+        readAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+    MemberProjectAccessNotification:
+      type: object
+      required:
+      - id
+      - kind
+      - projectId
+      - requestId
+      - status
+      - actionable
+      - createdAt
+      - latestAt
+      - mergeCount
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+          enum:
+          - project_access_review
+          - project_access_result
+        projectId:
+          $ref: '#/components/schemas/Id'
+        requestId:
+          $ref: '#/components/schemas/Id'
+        status:
+          $ref: '#/components/schemas/ProjectAccessRequestStatus'
+        actionable:
+          type: boolean
+          description: Whether the caller may still decide the pending request.
+        createdAt:
+          type: string
+          format: date-time
+        latestAt:
+          type: string
+          format: date-time
+        mergeCount:
+          type: integer
+          const: 1
+        triggerActor:
+          $ref: '#/components/schemas/MemberNotificationActor'
+          description: The applicant, visible only on review notifications.
         readAt:
           type: string
           format: date-time
@@ -40202,6 +40669,7 @@ components:
       - work_item_assigned
       - work_item_node_assigned
       - work_item_due
+      - project_access_result
     EmailNotificationKind:
       type: string
       enum:
@@ -40221,6 +40689,8 @@ components:
       - work_item_node_assigned
       - work_item_due
       - comment_reply
+      - project_access_review
+      - project_access_result
     EmailNotificationPreferences:
       type: object
       required:
@@ -40664,6 +41134,141 @@ components:
           - approve
           - reject
       additionalProperties: false
+    ProjectAccessRequestStatus:
+      type: string
+      enum:
+      - pending
+      - approved
+      - rejected
+      - withdrawn
+      - closed
+      description: A pending request closes without a decision if the applicant joins another way or the project becomes
+        inactive.
+    ProjectAccessRequestRole:
+      type: string
+      enum:
+      - viewer
+      - editor
+    ProjectAccessRequest:
+      type: object
+      required:
+      - id
+      - applicantMemberId
+      - applicantName
+      - requestedRole
+      - reason
+      - status
+      - revision
+      - createdAt
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        applicantMemberId:
+          $ref: '#/components/schemas/Id'
+        applicantName:
+          type: string
+        requestedRole:
+          $ref: '#/components/schemas/ProjectAccessRequestRole'
+        reason:
+          type: string
+          maxLength: 500
+        status:
+          $ref: '#/components/schemas/ProjectAccessRequestStatus'
+        revision:
+          $ref: '#/components/schemas/Revision'
+        createdAt:
+          type: string
+          format: date-time
+        grantedRole:
+          $ref: '#/components/schemas/ProjectAccessRequestRole'
+          description: Role chosen on approval.
+        decidedByMemberId:
+          $ref: '#/components/schemas/Id'
+          description: Visible only to reviewers.
+        decidedByName:
+          type: string
+          description: Visible only to reviewers.
+        decidedAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+    ProjectAccessAvailability:
+      type: object
+      required:
+      - projectName
+      - member
+      - canRequest
+      properties:
+        projectName:
+          type: string
+        member:
+          type: boolean
+          description: Whether the caller already has project access.
+        canRequest:
+          type: boolean
+          description: Whether the caller can submit a new request now.
+        pendingRequestId:
+          $ref: '#/components/schemas/Id'
+          description: The caller's pending request.
+      additionalProperties: false
+    ProjectAccessRequestPage:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectAccessRequest'
+          maxItems: 100
+        nextCursor:
+          type: string
+          minLength: 1
+          maxLength: 512
+      additionalProperties: false
+    SubmitProjectAccessRequest:
+      type: object
+      required:
+      - requestedRole
+      properties:
+        requestedRole:
+          $ref: '#/components/schemas/ProjectAccessRequestRole'
+        reason:
+          type: string
+          description: Up to 500 characters after trimming leading and trailing whitespace.
+      additionalProperties: false
+    DecideProjectAccessRequest:
+      type: object
+      required:
+      - decision
+      - expectedRevision
+      properties:
+        decision:
+          type: string
+          enum:
+          - approve
+          - reject
+        expectedRevision:
+          $ref: '#/components/schemas/Revision'
+        grantedRole:
+          $ref: '#/components/schemas/ProjectAccessRequestRole'
+          description: Only on approval. Defaults to the requested role.
+      additionalProperties: false
+      if:
+        properties:
+          decision:
+            const: reject
+      then:
+        properties:
+          grantedRole: false
+    WithdrawProjectAccessRequest:
+      type: object
+      required:
+      - expectedRevision
+      properties:
+        expectedRevision:
+          $ref: '#/components/schemas/Revision'
+      additionalProperties: false
     SpaceDepartmentGrants:
       type: object
       required:
@@ -40864,6 +41469,7 @@ components:
       required:
       - projectId
       - name
+      - accessRequestsEnabled
       properties:
         projectId:
           $ref: '#/components/schemas/Id'
@@ -40871,6 +41477,9 @@ components:
           type: string
           minLength: 1
           maxLength: 120
+        accessRequestsEnabled:
+          type: boolean
+          description: Whether eligible members of the home space can request project access.
     UpdateProjectSettings:
       type: object
       required:
@@ -40886,6 +41495,9 @@ components:
           description: The name that the caller has read.
           minLength: 1
           maxLength: 120
+        accessRequestsEnabled:
+          type: boolean
+          description: Omit to keep the current access request setting.
       additionalProperties: false
     BusinessLineDirectory:
       type: object
@@ -41807,6 +42419,7 @@ components:
           - send_channel_message
           - send_metric_digest
           - set_dates
+          - set_assignees
         typeId:
           $ref: '#/components/schemas/Id'
           description: Work item type for create_record.
@@ -41878,6 +42491,10 @@ components:
           description: Planned due date for set_dates. An ISO date, or today with up to 999 days added or subtracted,
             such as today+3. today is the day of the run in the time zone of the space. An empty string clears the date,
             and an absent one stays unchanged.
+        assignees:
+          $ref: '#/components/schemas/AutomationAssignees'
+          description: Required only for set_assignees. Changes the triggering work item's assignees, leaving its roles
+            and node assignments alone.
       additionalProperties: false
       allOf:
       - if:
@@ -42021,6 +42638,74 @@ components:
           properties:
             startDate: false
             dueDate: false
+      - if:
+          properties:
+            kind:
+              const: set_assignees
+        then:
+          required:
+          - assignees
+          properties:
+            typeId: false
+            title: false
+            values: false
+        else:
+          properties:
+            assignees: false
+    AutomationAssignees:
+      type: object
+      required:
+      - kind
+      - mode
+      properties:
+        kind:
+          enum:
+          - members
+          - creator
+          - role
+          description: Select named project members, the item's creator or the current members of one role on the item.
+        memberIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: For members only. Choose entries with kind human and disabled false from listProjectMembers.
+          minItems: 1
+          maxItems: 10
+          uniqueItems: true
+        roleId:
+          $ref: '#/components/schemas/Id'
+          description: Role of the triggering work item type, for role only.
+        mode:
+          enum:
+          - replace
+          - add
+          description: Replace the current assignees or add to them without duplicates.
+        onlyIfUnassigned:
+          type: boolean
+          description: Skip this step if the item has any assignees when the step starts.
+          default: false
+      additionalProperties: false
+      allOf:
+      - if:
+          properties:
+            kind:
+              const: members
+        then:
+          required:
+          - memberIds
+        else:
+          properties:
+            memberIds: false
+      - if:
+          properties:
+            kind:
+              const: role
+        then:
+          required:
+          - roleId
+        else:
+          properties:
+            roleId: false
     NotificationTemplate:
       type: object
       required:
@@ -42341,6 +43026,7 @@ components:
           - send_channel_message
           - send_metric_digest
           - set_dates
+          - set_assignees
         status:
           enum:
           - would_apply
@@ -42352,6 +43038,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AutomationNotificationRecipientResolution'
+        assigneeResult:
+          $ref: '#/components/schemas/AutomationAssigneeResult'
     AutomationPreview:
       type: object
       required:
@@ -42408,6 +43096,7 @@ components:
           - send_channel_message
           - send_metric_digest
           - set_dates
+          - set_assignees
         status:
           enum:
           - would_apply
@@ -42482,11 +43171,22 @@ components:
             - scheduledFor
           - required:
             - eventId
-            properties:
-              actionKind:
-                enum:
-                - send_notification
-                - send_channel_message
+            anyOf:
+            - properties:
+                actionKind:
+                  enum:
+                  - send_notification
+                  - send_channel_message
+            - required:
+              - steps
+              properties:
+                steps:
+                  contains:
+                    required:
+                    - kind
+                    properties:
+                      kind:
+                        const: send_notification
     AutomationNotificationRecipientResolution:
       type: object
       required:
@@ -42518,6 +43218,27 @@ components:
                 - not_project_member
                 - work_item_not_readable
                 - node_editor_required
+    AutomationAssigneeResult:
+      type: object
+      required:
+      - assignedCount
+      - excludedCount
+      properties:
+        assignedCount:
+          type: integer
+          description: Total assignees after a successful or skipped step. Zero on failure, which leaves the previous
+            assignment intact.
+          minimum: 0
+        excludedCount:
+          type: integer
+          description: Number of candidates excluded as ineligible.
+          minimum: 0
+        memberIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Resulting assignees for a successful or skipped preview. Execution receipts omit member IDs.
+          uniqueItems: true
     AutomationRunStep:
       type: object
       required:
@@ -42533,6 +43254,7 @@ components:
           - send_channel_message
           - send_metric_digest
           - set_dates
+          - set_assignees
         status:
           enum:
           - succeeded
@@ -42544,6 +43266,10 @@ components:
           $ref: '#/components/schemas/WorkItemId'
         channelDelivery:
           $ref: '#/components/schemas/NotificationChannelDeliveryReceipt'
+        assigneeResult:
+          $ref: '#/components/schemas/AutomationAssigneeResult'
+          properties:
+            memberIds: false
     AutomationRun:
       type: object
       required:
@@ -42796,6 +43522,13 @@ components:
           type: string
           description: Reason for skipping the notification action.
           const: automation_notification_no_recipients
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/AutomationPreviewStep'
+          description: Ordered results for a collection rule that assigns work items.
+          minItems: 1
+          maxItems: 10
       if:
         required:
         - reasonCode
@@ -49504,6 +50237,9 @@ components:
           description: The batch and its rejections are forgotten after this time, 24 hours after it was created. The
             changes stay.
           format: date-time
+        handover:
+          type: boolean
+          description: True for a member handover. Its action is update.
       description: A change of many work items that runs in the background. It belongs to the member who created it;
         nobody else can see it.
       additionalProperties: false
@@ -49545,6 +50281,97 @@ components:
             $ref: '#/components/schemas/RecordBatchRejection'
           description: In the order in which the groups of items were tried.
           maxItems: 5000
+      additionalProperties: false
+    MemberHandoverInput:
+      type: object
+      required:
+      - memberId
+      - successorId
+      properties:
+        memberId:
+          $ref: '#/components/schemas/Id'
+          description: The project member handing over work. The member may already be disabled.
+        successorId:
+          $ref: '#/components/schemas/Id'
+          description: A different, active project member. Neither member may be an agent.
+        kinds:
+          type: array
+          items:
+            type: string
+            enum:
+            - assignee
+            - roles
+            - nodeOwners
+          description: Omit to include all three kinds of assignment.
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+        typeIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Omit to include all work item types.
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+        previewHash:
+          type: string
+          description: Omit for preview. To queue a handover, supply the hash from the preview of the same selection
+            and successor.
+          pattern: ^[0-9a-f]{64}$
+      additionalProperties: false
+    MemberHandoverPreview:
+      type: object
+      required:
+      - assigneeItems
+      - roleItems
+      - nodeOwnerItems
+      - soleActiveNodeItems
+      - hiddenItems
+      - blockedItems
+      - eligibleItems
+      - rejections
+      - previewHash
+      properties:
+        assigneeItems:
+          type: integer
+          description: Open items assigned to the member.
+          minimum: 0
+        roleItems:
+          type: integer
+          description: Open items where the member holds a role.
+          minimum: 0
+        nodeOwnerItems:
+          type: integer
+          description: Open items with the member selected for an unfinished node.
+          minimum: 0
+        soleActiveNodeItems:
+          type: integer
+          description: Open items where an active node has no other eligible owner.
+          minimum: 0
+        hiddenItems:
+          type: integer
+          description: Matching items the caller cannot see.
+          minimum: 0
+        blockedItems:
+          type: integer
+          description: All matching visible items that cannot be handed over automatically.
+          minimum: 0
+        eligibleItems:
+          type: integer
+          description: Matching visible items eligible for handover before the batch limit.
+          minimum: 0
+        rejections:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordBatchRejection'
+          description: Reasons for the first 5000 blocked visible items.
+          maxItems: 5000
+        previewHash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+      description: Each count measures distinct work items. One visible item can match several kinds. Hidden items contribute
+        only to hiddenItems.
       additionalProperties: false
     RecordExport:
       type: object
@@ -49653,7 +50480,20 @@ components:
           description: Return only the first groups. hasMore tells whether there are others.
           minimum: 1
           maximum: 1000
+        swimlaneBy:
+          $ref: '#/components/schemas/BoardSwimlaneBy'
+          description: Use with groupBy.property set to status. Pass the view's board.swimlaneBy or choose a lane dimension
+            for this query. Omit for one-dimensional grouping even when the view has lanes.
       additionalProperties: false
+      dependentSchemas:
+        swimlaneBy:
+          properties:
+            groupBy:
+              required:
+              - property
+              properties:
+                property:
+                  const: status
     RecordGroupBy:
       type: object
       properties:
@@ -49704,6 +50544,35 @@ components:
         hasMore:
           type: boolean
           description: True when the limit left out groups. Omitted otherwise.
+        swimlanes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordGroup'
+          description: Nonempty lanes in member name or field option order. The lane without a value has no key and comes
+            last.
+          maxItems: 1000
+        cells:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordGroupCell'
+          description: Nonempty intersections in column order, then lane order. When hasMore is absent, omitted cells
+            count as zero.
+          maxItems: 1000
+        columnLimits:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordColumnLimit'
+          description: When grouping by status with query.viewId, every visible limit on that board, including empty
+            columns, regardless of limit or swimlaneBy. Counts use the caller's visible items after the saved criteria,
+            selected quickFilterIds and query filters. Members can see different counts and warnings.
+          maxItems: 1000
+      description: 'With swimlaneBy, groups are status columns. Each column and each lane counts distinct items across
+        the whole query. Items with unreadable lane values count towards total, their column and unreadable. They have
+        no lane or cell.
+
+        Without a limit, the server returns too_many_record_groups if columns, lanes or nonempty cells exceed 1000. With
+        limit N, the response includes the first N columns, the first N lanes and up to N nonempty cells at their intersections.
+        hasMore signals any truncation. Counts and warnings always use the full matching set.'
     RecordGroup:
       type: object
       required:
@@ -49741,6 +50610,46 @@ components:
           - brown
           description: Named color of the status in the published version of that workflow. Absent when no color was
             chosen.
+    RecordGroupCell:
+      type: object
+      required:
+      - statusId
+      - count
+      properties:
+        statusId:
+          $ref: '#/components/schemas/Id'
+        laneKey:
+          $ref: '#/components/schemas/Id'
+          description: Member or option ID. Absent for the lane without a value.
+        count:
+          type: integer
+          minimum: 1
+      description: Read a cell with queryRecords using the same query, statusIds containing only this status and an offset
+        starting at 0. For assignees, use assigneeId or unassigned=true. To retain an existing assigneeId, add a filter
+        on property assignee with operator any_of and the lane ID in a one-element array. For a field, filter on fieldId
+        with operator eq and the option ID as value, or is_empty without a value. Combine extra conditions with existing
+        filters using all.
+    RecordColumnLimit:
+      type: object
+      required:
+      - statusId
+      - limit
+      - count
+      - overLimit
+      properties:
+        statusId:
+          $ref: '#/components/schemas/Id'
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        count:
+          type: integer
+          description: Distinct visible items in the column, counting each item once across all lanes.
+          minimum: 0
+        overLimit:
+          type: boolean
+          description: True only when count exceeds limit. Transitions remain available.
     CrossProjectRecordQueryInput:
       type: object
       required:
@@ -52238,6 +53147,60 @@ components:
           items:
             $ref: '#/components/schemas/SprintReportItem'
           maxItems: 1000
+        dailyTrend:
+          type: array
+          items:
+            $ref: '#/components/schemas/SprintReportDay'
+          description: One entry per local day from the start through today or completion. Empty for a planned sprint.
+            The starting count is committed.itemCount.
+        currentThrough:
+          type:
+          - string
+          - 'null'
+          description: Time covered by the status projection, capped at the end of the report. Null before the sprint
+            starts or the initial backfill finishes.
+          format: date-time
+        timeZone:
+          type: string
+          description: Time zone of the space used for dailyTrend.
+        historyComplete:
+          type: boolean
+          description: False if status history is missing, delayed or inferred.
+    SprintReportDay:
+      type: object
+      required:
+      - date
+      - inScope
+      - added
+      - removed
+      properties:
+        date:
+          type: string
+          format: date
+        inScope:
+          type: integer
+          description: Items in the sprint at the end of the day, including terminated items.
+          minimum: 0
+        done:
+          type: integer
+          description: Items in the done category at the snapshot. Reopened items leave this count.
+          minimum: 0
+        terminated:
+          type: integer
+          description: Items terminated at the snapshot. Resumed items leave this count.
+          minimum: 0
+        remaining:
+          type: integer
+          description: Items in scope minus done and terminated items.
+          minimum: 0
+        added:
+          type: integer
+          description: Entries after the sprint started, counting every return.
+          minimum: 0
+        removed:
+          type: integer
+          description: Exits during the day, including repeated exits.
+          minimum: 0
     MoveSprintItemsInput:
       type: object
       required:

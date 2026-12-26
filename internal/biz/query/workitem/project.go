@@ -9,9 +9,10 @@ import (
 
 // ProjectReader keeps project reports separate from record commands and exports.
 type ProjectReader interface {
+	PreviewMemberHandover(context.Context, workitemmodel.Actor, string, workitemmodel.MemberHandoverInput) (MemberHandoverPreview, error)
 	MyWork(context.Context, workitemmodel.Actor, workitemmodel.MyWorkQuery) (workitemmodel.MyWorkPage, error)
 	ListProjectSprints(ctx context.Context, actor workitemmodel.Actor, projectID string, input ProjectSprintQuery) (ProjectSprintPage, error)
-	GetSprintReport(ctx context.Context, actor workitemmodel.Actor, projectID, recordID string) (SprintReport, error)
+	GetSprintReport(ctx context.Context, actor workitemmodel.Actor, projectID, recordID string, input SprintReportQuery) (SprintReport, error)
 	QueryRecordHistory(ctx context.Context, actor workitemmodel.Actor, projectID string, input RecordHistoryQueryInput) (RecordHistoryQueryPage, error)
 	ListRecordPresets(ctx context.Context, actor workitemmodel.Actor, projectID string, query RecordPresetListQuery) (RecordPresetPage, error)
 	GetRecordPreset(ctx context.Context, actor workitemmodel.Actor, projectID, presetID string) (workitemmodel.RecordPreset, error)
@@ -126,6 +127,28 @@ type SprintReportItem struct {
 	RemovedAt       *time.Time `json:"removedAt,omitempty"`
 }
 
+type SprintReportQuery struct {
+	IncludeDailyTrend bool
+}
+
+// An unknown breakdown must be distinguishable from three zeroes.
+type SprintReportDay struct {
+	Date       string `json:"date"`
+	InScope    int    `json:"inScope"`
+	Done       *int   `json:"done,omitempty"`
+	Terminated *int   `json:"terminated,omitempty"`
+	Remaining  *int   `json:"remaining,omitempty"`
+	Added      int    `json:"added"`
+	Removed    int    `json:"removed"`
+}
+
+type SprintTrend struct {
+	DailyTrend      []SprintReportDay `json:"dailyTrend"`
+	CurrentThrough  *time.Time        `json:"currentThrough"`
+	TimeZone        string            `json:"timeZone"`
+	HistoryComplete bool              `json:"historyComplete"`
+}
+
 // SprintReport summarizes committed, added, removed, completed, and incomplete sprint scope.
 type SprintReport struct {
 	Sprint     SprintSummary      `json:"sprint"`
@@ -135,4 +158,5 @@ type SprintReport struct {
 	Completed  SprintScopeTotals  `json:"completed"`
 	Incomplete SprintScopeTotals  `json:"incomplete"`
 	Items      []SprintReportItem `json:"items"`
+	*SprintTrend
 }

@@ -21,6 +21,7 @@ func assignAutomationCollection(ctx context.Context, tx *sql.Tx, rule *automatio
 			return err
 		}
 		if prior.CollectionGeneration.Valid && prior.InstallationID == rule.InstallationID && prior.AuthorizationID == rule.AuthorizationID &&
+			prior.AssignmentGeneration == rule.AssignmentGeneration &&
 			sameAutomationCollectionCalendar(prior.Trigger, rule.Trigger) {
 			same, err := sameAutomationCollectionWork(ctx, tx, prior.AutomationRule, rule.AutomationRule)
 			if err != nil {

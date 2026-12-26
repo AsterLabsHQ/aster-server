@@ -53,6 +53,8 @@ func TestProjectSettingsRouteContract(t *testing.T) {
 	for _, body := range []string{
 		`{"name":"新名称"}`,
 		`{"name":"新名称","expectedName":null}`,
+		`{"name":"新名称","expectedName":"旧名称","accessRequestsEnabled":null}`,
+		`{"name":"新名称","expectedName":"旧名称","accessRequestsEnabled":"true"}`,
 		`{"name":"新名称","expectedName":"旧名称","spaceId":"other"}`,
 		`{"name":"新名称","name":"x","expectedName":"旧名称"}`,
 	} {
@@ -67,6 +69,10 @@ func TestProjectSettingsRouteContract(t *testing.T) {
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"name":"新名称"`) ||
 		data.input != (definitionbiz.UpdateProjectSettingsInput{Name: "新名称", ExpectedName: "旧名称"}) {
 		t.Fatalf("update %d: %s, input %+v", res.Code, res.Body, data.input)
+	}
+	res = request(http.MethodPut, testToken, `{"name":"旧名称","expectedName":"旧名称","accessRequestsEnabled":false}`)
+	if res.Code != http.StatusOK || data.input.AccessRequestsEnabled == nil || *data.input.AccessRequestsEnabled {
+		t.Fatalf("explicit false lost: %d %s, input %+v", res.Code, res.Body, data.input)
 	}
 }
 

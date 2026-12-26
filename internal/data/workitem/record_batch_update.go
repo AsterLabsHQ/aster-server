@@ -322,7 +322,11 @@ func (access recordAccess) requireBatchUpdateAccess(ctx context.Context, id stri
 	if err != nil {
 		return err
 	}
-	action, err := access.loadRecordActionAccess(ctx, id)
+	return access.requireBatchUpdateActions(ctx, record)
+}
+
+func (access recordAccess) requireBatchUpdateActions(ctx context.Context, record workitembiz.Record) error {
+	action, err := access.loadRecordActionAccess(ctx, record.ID)
 	if err != nil {
 		return err
 	}

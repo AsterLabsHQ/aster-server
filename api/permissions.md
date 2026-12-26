@@ -25,9 +25,9 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | agent_runtime | report | tenant | runtime | — | Registered owner of the exact attempt | active | concealed | Recheck the lease and current authority for activity, usage and terminal writes. Replay only minimal receipts |
 | agent_runtime | stop | tenant | runtime | — | Registered owner of a released attempt | retained | concealed | Only record process exit for the original instance and attempt |
 | application | manage | tenant | member | — | Current tenant administrator, with separate installation and scope checks | active or retained as applicable | forbidden | Registration, installation approval, rotation and uninstall validate current state |
-| application_project_grant | manage | project | member | — | Current tenant and direct project administrator, with the active installation in that tenant | active installation and project | forbidden | Lock the directory, linked actor account and tenant grant before the project and installation. Removing access revokes dependent subscriptions |
+| application_project_grant | manage | project | member | — | Current tenant and direct project administrator, with the active installation in that tenant | active installation and project | forbidden | Lock the directory, linked actor account and tenant grant before the project and installation. Editors need an explicit grant for automation assignment. Removing access revokes dependent subscriptions |
 | automation_rule | manage | project | member | — | Current direct project administrator | active | forbidden | Management identity does not confer runtime installation authority |
-| automation_run | execute | automation_rule | installation, process | work_items:write | Current installed actor and authorized command arguments | queued and eligible | forbidden | Revalidate installation and project grant at execution |
+| automation_run | execute | automation_rule | installation, process | work_items:write | Current installed actor and authorized command arguments | queued and eligible | forbidden | Revalidate installation and project grant at execution. Assignment also requires the saved assignment grant generation, a current project administrator as publisher and the triggering work item |
 | comment | read | work_item | member | — | Reader can read parent work item. Lists retain a deleted root as an empty placeholder while it has live replies | live or placeholder | omitted | — |
 | comment | write | work_item | member | — | Current readable work item and project comment write access for comments, replies and reactions. Editing or deleting a comment requires authorship or applicable moderation | active | forbidden | — |
 | configuration_audit | read_project | project | member | — | Current direct project administrator | current or retained history | concealed | — |
@@ -44,6 +44,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | global_search | query | tenant | member, installation | projects:read or work_items:read | Per-category scope and current row, field and container visibility before scoring, count and projection | active or eligible archived | omitted | — |
 | global_search | suggest | tenant | member, installation | projects:read or work_items:read | Title-only projection under the same current visibility rules | active | omitted | — |
 | member_access_token | manage | tenant | member | — | Active members manage their own tokens. Active tenant administrators can inspect or revoke other tokens and issue read-only agent tokens | active issuance or retained metadata | forbidden | Only the person can issue their own human token. Issuance and revocation recheck the caller under the directory and linked-account locks. Agent tokens are restricted to explicitly approved reads within existing permissions |
+| member_handover | create | project | member | — | Current human direct project administrator for two human project members, with an active successor | active project | forbidden | Lock directory, both members, linked accounts and project, recheck the preview hash and queue the first 5000 eligible items on record_batch |
+| member_handover | preview | project | member | — | Current human direct project administrator for two human project members, with an active successor | active project | forbidden | Count matching open assignments and visible blockers in one read snapshot. Hidden items contribute only to the hidden count |
 | member_notification | acknowledge | tenant | member | — | Current recipient and current source visibility | retained | concealed | Recheck recipient and source access under the write locks |
 | member_notification | read | tenant | member | — | Current recipient and retained content subject to current visibility | retained | omitted | — |
 | member_notification_preferences | read | tenant | member | — | Active members read their own notification preferences | default or saved | forbidden | — |
@@ -77,6 +79,10 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | plan_topology | manage | tenant | member | — | Direct tenant administrator may inspect complete plan dependency incidence; the command separately checks access to each named target. A project editor who may update the target can add an edge inside the project, and learns only whether it closes a cycle | active | forbidden | Resolve topology authority and keep the grant stable before reading private graph state for a mutation |
 | project | manage | space | member | — | Current project administrator or space administrator where expressly supported | active | forbidden | — |
 | project | read | space | member, installation | projects:read | Active project member or current installation grant | active | concealed | — |
+| project_access_request | decide | project | member | — | Current direct project administrator or effective space administrator other than the applicant | pending | concealed | Recheck authority, status and revision under lock. Grant viewer or editor without lowering an existing role |
+| project_access_request | read | project | member | — | Human applicant for own requests or current project or space administrator for review | active project | concealed | Check project visibility before exposing its name and scope each page to the member and view |
+| project_access_request | submit | project | member | — | Human space member without project access where requests are enabled | active project | concealed | One pending request per applicant and project. Scope retries to the same member and project |
+| project_access_request | withdraw | project | member | — | Human applicant for own pending request | pending | concealed | Recheck applicant, status and revision under lock |
 | project_definition | manage | project | member | — | Current direct project administrator or effective home space administrator | active | forbidden | Recheck the effective administrator after locking before a write |
 | project_definition | publish | project | member | — | Project configuration administrator, including authorized space administrator | draft | forbidden | Preview checks proposed definition, apply locks and verifies revision, replay rechecks actor |
 | project_template | manage | space | member | — | Authorized template or space administrator | active or explicitly trashed | forbidden | Preview and apply recheck source and target independently |
@@ -94,8 +100,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | recent_item | read | tenant | member | — | Current user's recent items with live target access | retained and visible now | omitted | — |
 | record_batch | cancel | project | member | — | Project read access and the member who created the batch | queued or running | concealed | Lock the batch and end its lease. A group in progress is rolled back |
 | record_batch | create | project | member | — | Project write access, or project administrator or editor to delete | active project | forbidden | Store the member and the items. The worker checks every item again |
-| record_batch | execute | project | process | — | Process claims a due batch and reauthorizes the member who created it | queued or running | forbidden | Apply the rules of the direct batch operations to every item under the project write lock |
-| record_batch | read | project | member | — | Project read access and the member who created the batch | not expired | concealed | — |
+| record_batch | execute | project | process | — | Process claims a due batch and reauthorizes the member who created it | queued or running | forbidden | Apply the rules of the direct batch operations to every item under the project write lock. Handover groups also lock both participants and recheck direct project administration |
+| record_batch | read | project | member | — | Project read access and the member who created the batch; handover rejections also require current human direct project administration and current row visibility | not expired | concealed | — |
 | record_export | cancel | project | member | — | Project read access and the member who created the export | not expired | concealed | Lock the export, end its lease and give up its file |
 | record_export | create | project | member | — | Project read access and current readable columns | active project | forbidden | Store the member. The worker checks export grants and visibility again |
 | record_export | download | project | member | — | Project read access and the member who created the export | ready and not expired | concealed | Compare the current row, export and field access with the file before signing a short-lived address |
@@ -305,6 +311,12 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/projects/recycle-bin` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/projects/recycle-bin/{projectId}:restore` | member-only | member-session, member-token | — |
 | DELETE | `/open/v1/projects/{projectId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/access-availability` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/access-requests` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/access-requests` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/access-requests/{requestId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/access-requests/{requestId}:decide` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/access-requests/{requestId}:withdraw` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/agent-runs` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/agent-runs/{runId}` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/agent-runs/{runId}/activities` | member-only | member-session, member-token | — |
@@ -357,6 +369,8 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}` | installation | member-session, member-token, installation-token | work_items:write |
 | POST | `/open/v1/projects/{projectId}/links/{relationId}:replace` | installation | member-session, member-token, installation-token | work_items:write |
 | GET | `/open/v1/projects/{projectId}/member-candidates` | member-only | member-session, member-token (human or agent) | — |
+| POST | `/open/v1/projects/{projectId}/member-handovers` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/member-handovers:preview` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/members` | member-only | member-session, member-token (human or agent) | — |
 | DELETE | `/open/v1/projects/{projectId}/members/{memberId}` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/projects/{projectId}/members/{memberId}` | member-only | member-session, member-token | — |

@@ -7,7 +7,41 @@ import (
 	"testing"
 
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 )
+
+func TestAutomationAssigneeReferences(t *testing.T) {
+	trigger := AutomationTrigger{EventType: RecordAssigneesChangedEvent, TypeID: "issue"}
+	kinds := map[string]Type{"issue": {ID: "issue"}}
+	definition := &ProjectDefinition{Types: []ProjectWorkItemType{
+		{ID: "issue", RoleIDs: []string{"qa"}},
+		{ID: "other", RoleIDs: []string{"reviewer"}},
+	}}
+	assignees := &automationmodel.AutomationAssignees{Kind: "role", RoleID: "qa", Mode: "replace"}
+	actions := []AutomationAction{
+		{Kind: AutomationSetAssignees, Assignees: &automationmodel.AutomationAssignees{Kind: "creator", Mode: "add"}},
+		{Kind: AutomationSetAssignees, Assignees: assignees},
+	}
+	for _, executing := range []bool{false, true} {
+		if AutomationActionsNeedDefinition(actions[:1], executing) || !AutomationActionsNeedDefinition(actions, executing) {
+			t.Fatalf("unexpected definition requirement, executing=%v", executing)
+		}
+	}
+	if err := ValidateAutomationRuleReferences(kinds, definition, trigger, "", nil, actions); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateAutomationRuleReferences(kinds, nil, trigger, "", nil, actions); !errs.HasCode(err, "invalid_automation_definition") {
+		t.Fatalf("missing definition: %v", err)
+	}
+	assignees.RoleID = "reviewer"
+	if err := ValidateAutomationRuleReferencesWithWorkflowCheck(kinds, definition, trigger, "", nil, actions, false); !errs.HasCode(err, "invalid_automation_definition") {
+		t.Fatalf("role from another type: %v", err)
+	}
+	actions[1].Kind = "set_fields"
+	if err := ValidateAutomationRuleShape(trigger, "", nil, actions); !errs.HasCode(err, "invalid_automation_definition") {
+		t.Fatalf("assignment on set_fields: %v", err)
+	}
+}
 
 func TestCollectProjectAutomationIssues(t *testing.T) {
 	values := map[string]json.RawMessage{"category": json.RawMessage(`"old"`)}

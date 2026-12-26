@@ -3,6 +3,7 @@ package automation
 import (
 	"context"
 	"database/sql"
+	"reflect"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
@@ -32,20 +33,22 @@ func CauseFrom(ctx context.Context, tx *sql.Tx, tenantID string) automationmodel
 // InstallationExecution holds an installation's rule authority for one transaction.
 // The issuer still verifies live grants and the authorized run receipt.
 type InstallationExecution struct {
-	Tx                 *sql.Tx
-	Subject            authz.Subject
-	ProjectID          string
-	ProjectRevision    int64
-	AuthorizationID    int64
-	InstallationLocked bool
-	SharedProject      bool
-	RuleID             string
-	RuleRevision       int64
-	SourceTypeID       string
-	ActionJSON         []byte
-	ActionsJSON        []byte
-	UsedRuns           map[string]bool
-	UsedSteps          map[string]map[int]bool
+	Tx                   *sql.Tx
+	Subject              authz.Subject
+	ProjectID            string
+	ProjectRevision      int64
+	AuthorizationID      int64
+	AssignmentGeneration int64
+	PublisherID          string
+	InstallationLocked   bool
+	SharedProject        bool
+	RuleID               string
+	RuleRevision         int64
+	SourceTypeID         string
+	ActionJSON           []byte
+	ActionsJSON          []byte
+	UsedRuns             map[string]bool
+	UsedSteps            map[string]map[int]bool
 }
 
 type installationExecutionKey struct{}
@@ -84,6 +87,21 @@ type ActionExecution struct {
 	StepIndex      int
 	DryRun         bool
 	Action         automationmodel.AutomationAction
+	assignment     *ActionExecution
+}
+
+// MatchesAssignment rejects retargeting a prepared step, including edits to nested selectors.
+func (command *ActionExecution) MatchesAssignment() bool {
+	if command == nil || command.assignment == nil || command.Execution == nil {
+		return false
+	}
+	pinned := command.assignment
+	return command.Execution.Tx == pinned.Execution.Tx && reflect.DeepEqual(command.Execution, pinned.Execution) &&
+		command.SourceID == pinned.SourceID &&
+		command.SourceRevision == pinned.SourceRevision && command.StepIndex == pinned.StepIndex &&
+		command.DryRun == pinned.DryRun && command.RunID == pinned.RunID &&
+		(command.DryRun || command.Execution.UsedSteps[command.RunID][command.StepIndex]) &&
+		reflect.DeepEqual(command.Action, pinned.Action)
 }
 
 type actionExecutionKey struct{}

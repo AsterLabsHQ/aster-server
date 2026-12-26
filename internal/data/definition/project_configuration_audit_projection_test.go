@@ -12,6 +12,16 @@ func TestProjectProjectConfigurationAuditDetails(t *testing.T) {
 		want map[string]any
 	}{
 		{
+			kind: "project.settings_updated",
+			raw:  `{"changedFields":["name","accessRequestsEnabled"],"after":{"name":"private"}}`,
+			want: map[string]any{"changedFields": []string{"name", "accessRequestsEnabled"}},
+		},
+		{
+			kind: "project.settings_updated",
+			raw:  `{"changedFields":["reason"]}`,
+			want: map[string]any{},
+		},
+		{
 			kind: "project.created",
 			raw:  `{"spaceId":"shared-space","templateId":"private-template","templateParts":["modules"],"spaceReleaseRevision":4,"templateRevision":8,"permissionGroupMappingCount":3,"includeSampleData":true}`,
 			want: map[string]any{"templateRevision": int64(8), "permissionGroupMappingCount": int64(3), "includeSampleData": true},

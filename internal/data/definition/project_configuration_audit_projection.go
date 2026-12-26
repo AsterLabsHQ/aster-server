@@ -34,7 +34,17 @@ func projectProjectConfigurationAuditDetails(eventType string, raw []byte) (map[
 	case "project.deleted", "project.restored":
 		addProjectAuditRevisions(details, recorded, "lifecycleRevision")
 	case "project.settings_updated":
-		definitionmodel.ProjectSpaceAuditFields(details, recorded, "changedFields")
+		definitionmodel.AddSpaceAuditValue(details, "changedFields", recorded["changedFields"], func(fields []string) bool {
+			if len(fields) > 2 {
+				return false
+			}
+			for _, field := range fields {
+				if field != "name" && field != "accessRequestsEnabled" {
+					return false
+				}
+			}
+			return true
+		})
 	case "project.config_published":
 		addProjectAuditRevisions(details, recorded, "revision", "restoredFromRevision")
 	case projectDefinitionDraftRestoredEvent:

@@ -71,3 +71,31 @@ func TestRunOutcomeCreatedRecordAndReloadFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestRunOutcomeAssignment(t *testing.T) {
+	actions := []automationmodel.AutomationAction{{Kind: automationmodel.AutomationSetAssignees}, {Kind: "set_dates"}}
+	for _, code := range []string{"automation_already_assigned", "automation_assignees_unchanged"} {
+		run := NewRunOutcome(actions, false)
+		step := run.Record(0, "", code)
+		if step.Status != "skipped" || step.ReasonCode != code || run.Status != "skipped" {
+			t.Fatalf("unexpected assignment skip: %+v", run)
+		}
+		run.Record(1, "source", "")
+		if run.Status != "succeeded" || run.ReasonCode != "" || run.Steps[0].ReasonCode != code {
+			t.Fatalf("skip prevented the next step: %+v", run)
+		}
+	}
+	run := NewRunOutcome(actions, false)
+	run.Record(0, "source", "")
+	run.Steps[0].AssigneeResult = &automationmodel.AutomationAssigneeResult{AssignedCount: 2}
+	run.Record(1, "", "invalid_schedule")
+	if run.Status != "failed" || run.Steps[0].AssigneeResult != nil || run.ResultRecordID != "" {
+		t.Fatalf("rolled-back assignment survived: %+v", run)
+	}
+	for _, code := range []string{"automation_no_eligible_assignees", "automation_assignment_forbidden"} {
+		run := NewRunOutcome(actions, true)
+		if step := run.Record(0, "", code); step.Status != "failed" || run.ReasonCode != code || run.Steps[1].Status != "skipped" {
+			t.Fatalf("unexpected preview failure: %+v", run)
+		}
+	}
+}

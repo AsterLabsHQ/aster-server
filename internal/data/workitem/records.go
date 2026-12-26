@@ -677,11 +677,13 @@ type recordUpdate struct {
 	batch                           bool
 	batchTransitionAttachmentClaims map[string]string
 	roleAssignmentPatchID           string
+	preserveNodeAssignees           bool
 	removedDeliverableLinks         []workitembiz.Link
 	deferRecordAudienceCheck        bool
 	sharedProjectLock               bool
 	generatedValues                 bool
 	previewOverlay                  *automationtx.PreviewSourceOverlay
+	assigneeResult                  *automationmodel.AutomationAssigneeResult
 	importMembers                   map[string]bool
 	importType                      *configmodel.ProjectWorkItemType
 }
@@ -690,7 +692,7 @@ var errFieldsRequireExclusiveProject = errors.New("field update needs the exclus
 
 func (input recordUpdate) ordinaryFieldsOnly() bool {
 	return input.Status == nil && input.TransitionValues == nil && input.BusinessLineID == nil &&
-		!input.scheduleProvided && input.AssigneeIDs == nil && input.RoleAssignments == nil &&
+		!input.scheduleProvided && input.AssigneeIDs == nil && input.assigneeResult == nil && input.RoleAssignments == nil &&
 		len(input.RoleAppearanceOverrides) == 0 && input.roleAssignmentPatchID == "" &&
 		len(input.removedDeliverableLinks) == 0 && !input.deferRecordAudienceCheck && input.CrossSpaceStatus == nil
 }
@@ -891,7 +893,11 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		return workitembiz.Record{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
 	}
 	command := automationActionFrom(ctx, actor)
-	if (actor.IsApplication() && (input.Status != nil || input.TransitionValues != nil)) ||
+	if input.assigneeResult != nil || (command != nil && command.Action.Kind == automationmodel.AutomationSetAssignees) {
+		if err := requireAutomationAssignment(ctx, access, before, input, dryRun); err != nil {
+			return workitembiz.Record{}, err
+		}
+	} else if (actor.IsApplication() && (input.Status != nil || input.TransitionValues != nil)) ||
 		(command != nil && command.Action.Kind == automationTransitionStatus) {
 		if err := requireAutomationStatusTransition(ctx, access, before, input, dryRun); err != nil {
 			return workitembiz.Record{}, err
@@ -918,7 +924,8 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			return workitembiz.Record{}, err
 		}
 	}
-	ordinaryUpdate := input.Title != nil || input.Values != nil || input.scheduleProvided || input.AssigneeIDs != nil || input.RoleAssignments != nil || len(input.RoleAppearanceOverrides) > 0 || input.BusinessLineID != nil
+	ordinaryUpdate := input.Title != nil || input.Values != nil || input.scheduleProvided || input.AssigneeIDs != nil || input.assigneeResult != nil ||
+		input.RoleAssignments != nil || len(input.RoleAppearanceOverrides) > 0 || input.BusinessLineID != nil
 	if ordinaryUpdate {
 		if err := action.require(ctx, access, before, action.policy.Update, lockActionGroups); err != nil {
 			return workitembiz.Record{}, err
@@ -931,6 +938,12 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	}
 	if err := requireRecordMutable(before); err != nil {
 		return workitembiz.Record{}, err
+	}
+	if input.assigneeResult != nil {
+		input.AssigneeIDs, err = automationAssigneeIDs(ctx, access, before, action.creatorMemberID, command, input.assigneeResult)
+		if err != nil {
+			return workitembiz.Record{}, err
+		}
 	}
 	if input.batch && input.Status != nil {
 		if before.HasNodeFlow {
@@ -1158,7 +1171,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 	}
 	var plannedNodeAssignees map[string][]string
-	if before.HasNodeFlow && (len(changedIDs) > 0 || businessLineChanged || roleAppearanceChanged || len(changedRoleIDs) > 0) {
+	if before.HasNodeFlow && !input.preserveNodeAssignees && (len(changedIDs) > 0 || businessLineChanged || roleAppearanceChanged || len(changedRoleIDs) > 0) {
 		var previousLineKey string
 		if businessLineChanged && before.BusinessLineID != "" {
 			previousLineKey, err = readHistoricalRecordBusinessLineRoutingKey(ctx, tx, actor.TenantID(), projectID, before.ID)

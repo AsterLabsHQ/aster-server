@@ -14,9 +14,9 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/agents"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
-	workitem3 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
+	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
-	workitem2 "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
+	workitem3 "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/review"
 	"github.com/AsterLabsHQ/aster-server/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-server/internal/server"
@@ -53,15 +53,16 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	}
 	planningHooksBuilder := pipeline.FullPlanningHooks()
 	agentService := agents.NewAgentService(txManager)
-	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, agentService)
-	service2 := workitem2.NewService(txManager)
-	projectReader := workitem3.NewProjectReader(txManager)
-	delegatedReader := workitem3.NewDelegatedReader(txManager)
+	handoverReader := workitem2.NewHandoverReader()
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, agentService, handoverReader)
+	service2 := workitem3.NewService(txManager)
+	projectReader := workitem2.NewProjectReader(txManager)
+	delegatedReader := workitem2.NewDelegatedReader(txManager)
 	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
-	importexportService := workitem3.NewImportRepo(txManager, workitemService, planningService, hooks)
-	exports := workitem3.NewExportRepo(txManager, service2, store)
-	reviewService := workitem3.NewReviewRepo(txManager, workitemService)
+	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
+	exports := workitem2.NewExportRepo(txManager, service2, store)
+	reviewService := workitem2.NewReviewRepo(txManager, workitemService)
 	usecase := review2.NewUsecase(reviewService)
 	service3 := crossspace.NewService(crossspaceService)
 	serverConfig := server.Config{

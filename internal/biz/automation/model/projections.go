@@ -23,11 +23,18 @@ type AutomationPreviewInput struct {
 	ExpectedRevision *int64 `json:"expectedRevision,omitempty"`
 }
 
+type AutomationAssigneeResult struct {
+	AssignedCount int      `json:"assignedCount"`
+	ExcludedCount int      `json:"excludedCount"`
+	MemberIDs     []string `json:"memberIds,omitempty"`
+}
+
 type AutomationPreviewStep struct {
 	Kind                string                                      `json:"kind"`
 	Status              string                                      `json:"status"`
 	ReasonCode          string                                      `json:"reasonCode,omitempty"`
 	RecipientResolution []AutomationNotificationRecipientResolution `json:"recipientResolution,omitempty"`
+	AssigneeResult      *AutomationAssigneeResult                   `json:"assigneeResult,omitempty"`
 }
 
 type AutomationPreview struct {
@@ -55,6 +62,7 @@ type AutomationRunStep struct {
 	ReasonCode      string                                                `json:"reasonCode,omitempty"`
 	ResultRecordID  string                                                `json:"resultRecordId,omitempty"`
 	ChannelDelivery *notificationmodel.NotificationChannelDeliveryReceipt `json:"channelDelivery,omitempty"`
+	AssigneeResult  *AutomationAssigneeResult                             `json:"assigneeResult,omitempty"`
 }
 
 type AutomationRun struct {
@@ -91,6 +99,7 @@ type AutomationCollectionSample struct {
 	ActionStatus        string                                      `json:"actionStatus,omitempty"`
 	ReasonCode          string                                      `json:"reasonCode,omitempty"`
 	RecipientResolution []AutomationNotificationRecipientResolution `json:"recipientResolution,omitempty"`
+	Steps               []AutomationPreviewStep                     `json:"steps,omitempty"`
 }
 
 type AutomationCollectionPreview struct {

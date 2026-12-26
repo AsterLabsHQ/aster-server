@@ -62,3 +62,23 @@ CREATE OR REPLACE TRIGGER records_sync_field_clocks AFTER INSERT ON records
 		t.Fatalf("expected trigger drift for an unregistered replacement, got %v", err)
 	}
 }
+
+func TestProjectAccessSchemaOwners(t *testing.T) {
+	for _, table := range []archmap.SQLTable{
+		{Name: "project_access_requests", Owner: "definition"},
+		{Name: "member_project_access_notifications", Owner: "notification"},
+	} {
+		var inventory archmap.SQLInventory
+		if err := applyStorageSchemaDelta(&inventory, activeSchemaRegister{AddedTables: []archmap.SQLTable{table}}); err != nil {
+			t.Fatal(err)
+		}
+		if table.Owner == "definition" {
+			table.Owner = "notification"
+		} else {
+			table.Owner = "definition"
+		}
+		if err := applyStorageSchemaDelta(&archmap.SQLInventory{}, activeSchemaRegister{AddedTables: []archmap.SQLTable{table}}); err == nil {
+			t.Fatalf("accepted wrong owner for %s", table.Name)
+		}
+	}
+}

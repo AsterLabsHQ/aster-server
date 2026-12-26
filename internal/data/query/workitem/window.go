@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"slices"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
@@ -14,7 +15,6 @@ import (
 
 const (
 	maxRecordQueryOffset = 1_000_000
-	maxRecordGroups      = 1000
 	maxRecordSelection   = 5000
 )
 
@@ -126,16 +126,25 @@ func (order recordQueryOrder) sortKeys() []recordSortKey {
 // GroupRecords counts the records of each group of a query.
 func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordGroupInput) (workitemquery.RecordGroupResult, error) {
 	var result workitemquery.RecordGroupResult
+	if caller.Subject.Kind() == authz.Installation || caller.Subject.Kind() == authz.Delegated {
+		return result, errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
+	}
+	if caller.Subject.Kind() != authz.Member {
+		return result, projectNotFound()
+	}
+	if !input.ValidSwimlane() {
+		return result, errs.Invalid("invalid_record_group", "仅状态列可按负责人或单选字段划分泳道")
+	}
 	var query workitemquery.RecordQueryInput
 	if input.Query != nil {
 		query = *input.Query
 	}
-	limit, truncate := maxRecordGroups, input.Limit != 0
+	limit, truncate := workitemquery.MaxRecordGroups, input.Limit != 0
 	if truncate {
 		limit = input.Limit
 	}
 	search, valid := normalizeRecordQuerySearch(input.Search)
-	if !valid || limit < 1 || limit > maxRecordGroups {
+	if !valid || limit < 1 || limit > workitemquery.MaxRecordGroups {
 		return result, errs.Invalid("invalid_record_group", "搜索词最多 200 字，分组数量须为 1 至 1000")
 	}
 	// A basic order replaces the sorts of the query and of its saved view. A
@@ -143,30 +152,38 @@ func (s *Service) GroupRecords(ctx context.Context, caller workitemquery.Caller,
 	query.Sort, query.FieldSorts, query.FormulaSort = workitemquery.RecordQueryCreatedDesc, nil, nil
 	err := s.readRecordSet(ctx, caller, projectID, &query, func(plan projectRecordQuery, configRevision int64) error {
 		result = workitemquery.RecordGroupResult{ConfigRevision: configRevision, ViewRevision: plan.viewRevision, Groups: []workitemquery.RecordGroup{}}
-		key, err := plan.groupKey(ctx, input.GroupBy)
-		if err != nil || plan.spec.AlwaysFalse {
+		key, err := plan.groupKey(ctx, input.GroupBy, false)
+		if err != nil {
 			return err
 		}
 		if search != "" && key.Kind != "tags" {
 			return errs.Invalid("invalid_record_group", "只有标签字段的分组可以搜索")
 		}
-		// Two rows count the unreadable records, and one row tells about more groups.
-		grouping := recordSortRange{groups: true, limit: limit + 3, search: search}
-		if plan.formulaPlan != nil {
-			grouping.ids, err = plan.formulaRecordIDs(ctx)
-			if err != nil || len(grouping.ids) == 0 {
+		keys := []recordSortKey{key}
+		grouping := recordSortRange{groups: true, limit: limit, search: search}
+		if input.SwimlaneBy != nil {
+			lane, err := plan.groupKey(ctx, *input.SwimlaneBy, true)
+			if err != nil {
 				return err
 			}
+			keys = append(keys, lane)
 		}
-		plan.sortKeys = []recordSortKey{key}
-		if err := plan.countGroups(ctx, grouping, &result); err != nil {
+		board := plan.view.Board
+		withLimits := key.Kind == "record.status" && plan.view.Mode == "board" && board.HasLimits()
+		if withLimits {
+			for _, column := range board.ColumnLimits {
+				grouping.limitedStatuses = append(grouping.limitedStatuses, column.StatusID)
+			}
+		}
+		if err := plan.countGroups(ctx, grouping, keys, &result); err != nil {
 			return err
 		}
-		if len(result.Groups) > limit {
-			if !truncate {
-				return errs.Invalid("too_many_record_groups", "分组超过 1000 个，请缩小查询范围")
-			}
-			result.Groups, result.HasMore = result.Groups[:limit], true
+		if withLimits {
+			result.ApplyColumnLimits(board.ColumnLimits)
+		}
+		result.TrimGroups(limit)
+		if result.HasMore && !truncate {
+			return errs.Invalid("too_many_record_groups", "分组超过 1000 个，请缩小查询范围")
 		}
 		if key.Kind != "record.status" {
 			return nil
@@ -209,7 +226,7 @@ func (s *Service) readRecordSet(ctx context.Context, caller workitemquery.Caller
 	})
 }
 
-func (plan projectRecordQuery) groupKey(ctx context.Context, by workitemquery.RecordGroupBy) (recordSortKey, error) {
+func (plan projectRecordQuery) groupKey(ctx context.Context, by workitemquery.RecordGroupBy, swimlane bool) (recordSortKey, error) {
 	if by.FieldID == "" {
 		switch by.Property {
 		case "status", "type", "assignee":
@@ -227,7 +244,11 @@ func (plan projectRecordQuery) groupKey(ctx context.Context, by workitemquery.Re
 	if err != nil {
 		return recordSortKey{}, err
 	}
-	switch field := fields[by.FieldID]; field.Kind {
+	field := fields[by.FieldID]
+	if swimlane && !field.ValidSwimlane() {
+		return recordSortKey{}, errs.Invalid("invalid_record_group", "泳道字段须为当前工作项类型中无层级的单选字段")
+	}
+	switch field.Kind {
 	case "select", "multi_select", "member", "multi_member", "boolean", "tags":
 		if !field.Formula {
 			return recordSortKey{Kind: field.Kind, FieldID: by.FieldID, TypeID: plan.typeIDs[0]}, nil
@@ -276,10 +297,24 @@ func (plan projectRecordQuery) nameStatusGroups(ctx context.Context, groups []wo
 	return err
 }
 
-func (plan projectRecordQuery) countGroups(ctx context.Context, grouping recordSortRange, result *workitemquery.RecordGroupResult) error {
+func (plan projectRecordQuery) countGroups(ctx context.Context, grouping recordSortRange, keys []recordSortKey, result *workitemquery.RecordGroupResult) error {
+	if plan.spec.AlwaysFalse {
+		return nil
+	}
+	if plan.formulaPlan != nil {
+		ids, err := plan.formulaRecordIDs(ctx)
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		grouping.ids = ids
+	}
+	plan.sortKeys = keys
 	rows, err := plan.queryMatches(ctx, &grouping)
 	if err != nil {
 		return err
+	}
+	if grouping.board(len(keys)) {
+		return scanBoardGroups(rows, result)
 	}
 	_, err = platformdb.ScanRows(rows, func(row platformdb.RowScanner) (struct{}, error) {
 		var readable bool
@@ -291,6 +326,29 @@ func (plan projectRecordQuery) countGroups(ctx context.Context, grouping recordS
 			result.Groups = append(result.Groups, group)
 		} else {
 			result.Unreadable += group.Count
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+func scanBoardGroups(rows *sql.Rows, result *workitemquery.RecordGroupResult) error {
+	_, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (struct{}, error) {
+		var part string
+		var status, lane *string
+		var count, unreadable int64
+		if err := row.Scan(&part, &status, &lane, &count, &unreadable); err != nil {
+			return struct{}{}, err
+		}
+		switch part {
+		case "total":
+			result.Total, result.Unreadable = count, unreadable
+		case "column":
+			result.Groups = append(result.Groups, workitemquery.RecordGroup{Key: status, Count: count})
+		case "lane":
+			result.Swimlanes = append(result.Swimlanes, workitemquery.RecordGroup{Key: lane, Count: count})
+		case "cell":
+			result.Cells = append(result.Cells, workitemquery.RecordGroupCell{StatusID: *status, LaneKey: lane, Count: count})
 		}
 		return struct{}{}, nil
 	})

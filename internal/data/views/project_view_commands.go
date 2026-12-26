@@ -70,13 +70,13 @@ func scanProjectViewGroupID(row platformdb.RowScanner) (string, error) {
 	return id, err
 }
 
-func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, string, []SavedView) (configengine.ViewCatalog, error), requireTenantAdmin func(context.Context, *sql.Tx, authz.Subject, bool) error) viewstx.ProjectViewCollaborators {
+func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, viewsmodel.Actor, string, string, []SavedView) (configengine.ViewCatalog, error), requireTenantAdmin func(context.Context, *sql.Tx, authz.Subject, bool) error) viewstx.ProjectViewCollaborators {
 	return viewstx.ProjectViewCollaborators{
 		NormalizeView:       configengine.NormalizeView,
 		NormalizeStoredView: configengine.NormalizeStoredProjectView,
 		PrepareCreate: func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, projectID, role string, input ViewInput, view *SavedView) (string, error) {
 
-			catalog, err := readCatalog(ctx, tx, actor.TenantID(), projectID, []SavedView{*view})
+			catalog, err := readCatalog(ctx, tx, actor, projectID, role, []SavedView{*view})
 			if err != nil {
 				return "", err
 			}
@@ -111,7 +111,7 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 			fullCriteria := role == "admin" || (item.Visibility == "private" && edit.ReplaceCriteria)
 			candidate := item
 			candidate.ViewInput = input
-			catalog, err := readCatalog(ctx, tx, actor.TenantID(), projectID, []SavedView{item, candidate})
+			catalog, err := readCatalog(ctx, tx, actor, projectID, role, []SavedView{item, candidate})
 			if err != nil {
 				return viewsmodel.ProjectViewUpdatePlan{}, err
 			}
@@ -139,6 +139,10 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 			if err := projection.validateSubmittedFields(ctx, input); err != nil {
 				return viewsmodel.ProjectViewUpdatePlan{}, err
 			}
+			input.Board, err = configengine.ResolveBoardEdit(item, visible, edit, fullCriteria)
+			if err != nil {
+				return viewsmodel.ProjectViewUpdatePlan{}, err
+			}
 			if item.CriteriaAudience == projectViewCriteriaAdmins && !edit.ReplaceCriteria {
 				input.Search, input.StatusID, input.AssigneeID = item.Search, item.StatusID, item.AssigneeID
 				input.BusinessLineFilter, input.Descending = item.BusinessLineFilter, item.Descending
@@ -159,6 +163,11 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 				return viewsmodel.ProjectViewUpdatePlan{}, err
 			}
 			validation := input
+			if item.Mode == input.Mode && item.TypeID == input.TypeID && item.GroupFieldID == input.GroupFieldID &&
+				item.CriteriaAudience == input.CriteriaAudience && reflect.DeepEqual(input.Board, item.Board) {
+				// An unchanged stale limit must not prevent a rename.
+				validation.Board = nil
+			}
 			if !fullCriteria {
 				fields, err := projection.readableFields(ctx, item.TypeID)
 				if err != nil {
@@ -174,6 +183,7 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 				}
 				validation.Filter, validation.QuickFilters, validation.FormulaSort, validation.GroupFieldID = nil, nil, nil, ""
 				validation.FieldSorts = nil
+				validation.Board = nil
 				validation.Schedule = submittedSchedule
 				if validation.Tree != nil {
 					settings := *validation.Tree
@@ -203,7 +213,7 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 		},
 		ProjectCommandMetadata: func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, projectID, role string, view *SavedView) error {
 
-			catalog, err := readCatalog(ctx, tx, actor.TenantID(), projectID, []SavedView{*view})
+			catalog, err := readCatalog(ctx, tx, actor, projectID, role, []SavedView{*view})
 			if err != nil {
 				return err
 			}
@@ -213,7 +223,7 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 		},
 		CheckMembershipRevision: func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, projectID, role string, view SavedView, expected ProjectViewMembershipRevision) error {
 
-			catalog, err := readCatalog(ctx, tx, actor.TenantID(), projectID, []SavedView{view})
+			catalog, err := readCatalog(ctx, tx, actor, projectID, role, []SavedView{view})
 			if err != nil {
 				return err
 			}
@@ -256,7 +266,7 @@ func ProjectViewCommands(readCatalog func(context.Context, *sql.Tx, string, stri
 		},
 		ValidateSharedRestore: func(ctx context.Context, tx *sql.Tx, actor viewsmodel.Actor, projectID string, view SavedView) error {
 
-			catalog, err := readCatalog(ctx, tx, actor.TenantID(), projectID, []SavedView{view})
+			catalog, err := readCatalog(ctx, tx, actor, projectID, "admin", []SavedView{view})
 			if err != nil {
 				return err
 			}
@@ -301,6 +311,7 @@ func (projection projectViewSettingsProjection) metadata(ctx context.Context, vi
 			return err
 		}
 		view.ViewInput = projectSavedViewFieldSettings(view.ViewInput, fields, readableTypes, readableSprints)
+		view.Board = projection.catalog.ProjectSavedViewBoard(view.Board, view.TypeID, fields)
 		if view.Schedule != nil {
 			schedule := *view.Schedule
 			schedule.Columns = projectSavedViewFieldSettings(ViewInput{Columns: schedule.Columns}, fields, nil, nil).Columns
@@ -586,7 +597,9 @@ func (projection projectViewSettingsProjection) validateSubmittedFields(ctx cont
 		return err
 	}
 	projected := projectSavedViewFieldSettings(input, fields, readableTypes, readableSprints)
+	board := projection.catalog.ProjectSavedViewBoard(input.Board, input.TypeID, fields)
 	if (input.Filter != nil && savedViewFilterHasUnreadableTarget(*input.Filter, fields, readableTypes, readableSprints)) ||
+		!reflect.DeepEqual(input.Board, board) ||
 		savedViewQuickFiltersHaveUnreadableTarget(input.QuickFilters, fields, readableTypes, readableSprints) ||
 		input.FormulaSort != projected.FormulaSort || input.GroupFieldID != projected.GroupFieldID ||
 		len(input.FieldSorts) != len(projected.FieldSorts) ||

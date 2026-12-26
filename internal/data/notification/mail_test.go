@@ -201,6 +201,26 @@ func (h *logCaptureHandler) text() string {
 	return strings.Join(h.records, "\n")
 }
 
+func TestProjectAccessNotificationMail(t *testing.T) {
+	for _, tc := range []struct {
+		kind, status, title string
+	}{
+		{"project_access_review", "pending", "申请人 申请访问项目"},
+		{"project_access_review", "withdrawn", "项目访问申请状态已更新"},
+		{"project_access_result", "approved", "你的项目访问申请已通过"},
+		{"project_access_result", "rejected", "你的项目访问申请未通过"},
+		{"project_access_result", "closed", "你的项目访问申请已关闭"},
+	} {
+		item := notificationbiz.MemberNotification{
+			Kind: tc.kind, Status: tc.status, Actionable: tc.status == "pending",
+			TriggerActor: &notificationmodel.MemberNotificationActor{Name: "申请人"},
+		}
+		if got := notificationMailTitle(item); got != tc.title {
+			t.Errorf("%s %s: title %q, want %q", tc.kind, tc.status, got, tc.title)
+		}
+	}
+}
+
 func TestNotificationMailHeaderInjectionAndDSTSchedule(t *testing.T) {
 	item := notificationbiz.MemberNotification{
 		ID:        "019b76da-a800-7000-8000-000000000001",

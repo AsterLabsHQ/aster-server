@@ -28,6 +28,7 @@ func NewCrossSpaceService(db *sql.DB) *crossspace.Service {
 }
 
 func NewWorkItemService(tx *platformdb.TxManager, crossSpace crossspacetx.Hooks, opts ...workitemdata.Option) *workitemdata.Service {
+	opts = append(opts, workitemdata.WithHandoverReader(queryworkitem.ReadMemberHandoverTx))
 	return pipeline.NewWorkItemService(tx, crossSpace, nil, workitembiz.NewCreationUsecase(), review.Writer(), pipeline.FullPlanningHooks(), opts)
 }
 

@@ -349,17 +349,30 @@ func (s *Service) processAutomationRunWithStatus(ctx context.Context, tx *sql.Tx
 	} else if skipReason != "" {
 		status, reason = "skipped", skipReason
 	}
+	var steps any
+	if status != "succeeded" && automationmodel.RequiresAssignment(rule.EffectiveActions()) {
+		// A rejected rule never enters the action savepoint. Keep the same reasons as preview.
+		outcome := automationbiz.NewRunOutcome(rule.EffectiveActions(), false)
+		for i := range outcome.Steps {
+			outcome.Steps[i].Status, outcome.Steps[i].ReasonCode = status, reason
+		}
+		raw, err := json.Marshal(outcome.Steps)
+		if err != nil {
+			return "", err
+		}
+		steps = string(raw)
+	}
 	runID := uuid.NewString()
 	var inserted string
 	err = tx.QueryRowContext(ctx, `INSERT INTO automation_runs (tenant_id, project_id, id, rule_id, rule_revision,
 		trigger_event_id, trigger_position, status, reason_code, source_record_id, scheduled_for, source_node_id, source_node_attempt,
-		source_status_id, source_entered_at, occurrence_date, date_phase, collection_batch_id)
+		source_status_id, source_entered_at, occurrence_date, date_phase, collection_batch_id, steps)
 		VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),COALESCE(NULLIF($7::bigint,0), nextval(pg_get_serial_sequence('event_outbox','position'))),
 			$8,NULLIF($9,''),$10,$11,NULLIF($12,''),NULLIF($13::integer,0),NULLIF($14,''),$15,
-			NULLIF($16,'')::date,NULLIF($17,''),NULLIF($18,'')::uuid) ON CONFLICT DO NOTHING RETURNING id`,
+			NULLIF($16,'')::date,NULLIF($17,''),NULLIF($18,'')::uuid,$19::jsonb) ON CONFLICT DO NOTHING RETURNING id`,
 		rule.TenantID, rule.ProjectID, runID, rule.ID, rule.Revision, trigger.event.ID, trigger.position,
 		status, reason, source.ID, trigger.scheduledFor, trigger.nodeID, trigger.nodeAttempt, trigger.statusID, trigger.enteredAt,
-		trigger.occurrenceDate, trigger.datePhase, trigger.collectionBatchID).Scan(&inserted)
+		trigger.occurrenceDate, trigger.datePhase, trigger.collectionBatchID, steps).Scan(&inserted)
 	if errors.Is(err, sql.ErrNoRows) {
 		if trigger.occurrenceDate != "" {
 			return "", errors.New("recurring deadline occurrence receipt was not inserted")
@@ -390,12 +403,17 @@ func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor ac
 			return "", err
 		}
 		origin := trigger.notificationNodeOriginFor(rule, action, currentSource)
-		stepResultID, _, err := s.applyAutomationStepAction(ctx, tx, actor, rule, configRevision, currentSource, runID, i, origin, nil, false)
+		result, err := s.applyAutomationStepAction(ctx, tx, actor, rule, configRevision, currentSource, runID, i, origin, nil, false)
 		code := automationDomainCode(err)
 		if err != nil && code == "" {
 			return "", err
 		}
-		step := outcome.Record(i, stepResultID, code)
+		step := outcome.Record(i, result.recordID, code)
+		if result.assignees != nil {
+			// Historical receipts must not expose the identities of former assignees.
+			result.assignees.MemberIDs = nil
+			outcome.Steps[i].AssigneeResult = result.assignees
+		}
 		if step.Status == "failed" {
 			break
 		}
@@ -453,7 +471,7 @@ func (s *Service) automationSourceRecord(ctx context.Context, tx *sql.Tx, actor 
 
 type automationWorkItem = automationmodel.WorkerSource
 
-func (s *Service) evaluateAutomationRule(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
+func checkAutomationSource(ctx context.Context, tx *sql.Tx, rule automationRuleRevision,
 	source automationWorkItem, eventRecordRevision int64) (skipReason string, err error) {
 	if eventRecordRevision > 0 && eventRecordRevision < source.RecoveredRevision {
 		return "work_item_recovered_since_event", nil
@@ -476,8 +494,16 @@ func (s *Service) evaluateAutomationRule(ctx context.Context, tx *sql.Tx, rule a
 		}
 		break
 	}
+	return "", nil
+}
+
+func (s *Service) evaluateAutomationRule(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, configRevision int64,
+	source automationWorkItem, eventRecordRevision int64) (skipReason string, err error) {
+	if reason, err := checkAutomationSource(ctx, tx, rule, source, eventRecordRevision); err != nil || reason != "" {
+		return reason, err
+	}
 	if err := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, rule.TenantID, rule.ProjectID, configRevision,
-		rule.Trigger, rule.EffectiveConditionMatch(), rule.Conditions, actions); err != nil {
+		rule.Trigger, rule.EffectiveConditionMatch(), rule.Conditions, rule.EffectiveActions()); err != nil {
 		return "", err
 	}
 	matched, err := s.matchAutomationConditions(ctx, tx, rule, source.ID, rule.Conditions, rule.EffectiveConditionMatch())
