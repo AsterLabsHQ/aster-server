@@ -457,7 +457,7 @@ POST	/open/v1/projects/{projectId}/records/{recordId}:resume	resumeRecord	workit
 POST	/open/v1/projects/{projectId}/records/{recordId}:freeze	freezeRecord	workitem	true	false	6	[]	7334c27ff5b5395a3dcbd908a7efc110993af023e6862c2b5ab6bff8ca4ea01e
 POST	/open/v1/projects/{projectId}/records/{recordId}:unfreeze	unfreezeRecord	workitem	true	false	6	[]	a37ef0097fd947bd2847c63dad3d46524fe1896d809adaae0e310b43016224a8
 GET	/open/v1/projects/{projectId}/sprints	listProjectSprints	workitem	true	false	6	[]	4096bc87735f1755d46f6752236e14ef79f407bb7e05dc44322817ac3b28fe2e
-GET	/open/v1/projects/{projectId}/records/{recordId}/sprint-report	getSprintReport	workitem	true	false	6	[]	c9594a4756a7c381ada844633a308660ef39ca2da82d99499fa4ce7c4937e764
+GET	/open/v1/projects/{projectId}/records/{recordId}/sprint-report	getSprintReport	workitem	true	false	6	[]	9adc5e039fa5ca6dcfa9e3f9bdf574cb8d8267ab12048861605fa83688b797d5
 POST	/open/v1/projects/{projectId}/records/{recordId}:move-sprint-items	moveSprintItems	workitem	true	false	6	[]	b914e2666d4e3251266fdad6f3a8a54658369f88b3d10b65e97aa017d5718b0c
 POST	/open/v1/projects/{projectId}/records/{recordId}:update-field-group	updateRecordFieldGroup	workitem	true	false	6	[]	abf39215974e2a08f7bfb2db31cc3ede1c25def0c06acab61a2869248017726f
 POST	/open/v1/projects/{projectId}/records:query-history	queryRecordHistory	workitem	true	false	6	[]	59052f05ec06dee47dd45f65aec61464a56337ca7d11c9e13831809036235e6d

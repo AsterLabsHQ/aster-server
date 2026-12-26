@@ -20643,11 +20643,19 @@ paths:
       tags:
       - Records
       summary: Read the report of a sprint
-      description: 'Compares what the sprint started with and what came of it. The scope is recorded from the start:
-        items that come or leave later appear as added or removed, and completion keeps the result, so that later changes
-        of the items do not alter it. Returning a sprint to the planned state discards the record. 409 record_is_not_sprint
-        means that the type of the item is not a sprint type. Items that the caller cannot read are left out without
-        a hint.'
+      description: Compares the initial scope with later additions, removals and the result at completion. Returning
+        a sprint to the planned state discards the record. All counts exclude items the caller cannot read, even beyond
+        the detail limit. Set includeDailyTrend to true for dailyTrend, timeZone, currentThrough and historyComplete.
+        Each day shows the closing counts in the space's time zone. The last day uses the current state of an active
+        sprint or the frozen result at completion. When the status breakdown for a day is unknown, done, terminated and
+        remaining are omitted together. 409 record_is_not_sprint means that the type of the item is not a sprint type.
+      parameters:
+      - name: includeDailyTrend
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: Include daily item counts and the coverage of the status history.
       responses:
         '200':
           description: The report.
@@ -52681,6 +52689,60 @@ components:
           items:
             $ref: '#/components/schemas/SprintReportItem'
           maxItems: 1000
+        dailyTrend:
+          type: array
+          items:
+            $ref: '#/components/schemas/SprintReportDay'
+          description: One entry per local day from the start through today or completion. Empty for a planned sprint.
+            The starting count is committed.itemCount.
+        currentThrough:
+          type:
+          - string
+          - 'null'
+          description: Time covered by the status projection, capped at the end of the report. Null before the sprint
+            starts or the initial backfill finishes.
+          format: date-time
+        timeZone:
+          type: string
+          description: Time zone of the space used for dailyTrend.
+        historyComplete:
+          type: boolean
+          description: False if status history is missing, delayed or inferred.
+    SprintReportDay:
+      type: object
+      required:
+      - date
+      - inScope
+      - added
+      - removed
+      properties:
+        date:
+          type: string
+          format: date
+        inScope:
+          type: integer
+          description: Items in the sprint at the end of the day, including terminated items.
+          minimum: 0
+        done:
+          type: integer
+          description: Items in the done category at the snapshot. Reopened items leave this count.
+          minimum: 0
+        terminated:
+          type: integer
+          description: Items terminated at the snapshot. Resumed items leave this count.
+          minimum: 0
+        remaining:
+          type: integer
+          description: Items in scope minus done and terminated items.
+          minimum: 0
+        added:
+          type: integer
+          description: Entries after the sprint started, counting every return.
+          minimum: 0
+        removed:
+          type: integer
+          description: Exits during the day, including repeated exits.
+          minimum: 0
     MoveSprintItemsInput:
       type: object
       required:
