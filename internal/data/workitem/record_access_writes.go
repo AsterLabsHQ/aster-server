@@ -166,6 +166,42 @@ func (access recordAccess) checkProspectiveRecordAudience(ctx context.Context, r
 	return err
 }
 
+// Check a not-yet-inserted work item's proposed values and assignments against
+// the target type's visibility rules as its creator.
+func (access recordAccess) checkProspectiveNewRecordAudience(ctx context.Context, record workitembiz.Record) error {
+	if access.admin {
+		return nil
+	}
+	values := record.Values
+	if values == nil {
+		values = map[string]json.RawMessage{}
+	}
+	value, err := json.Marshal(values)
+	if err != nil {
+		return err
+	}
+	roleAssignments := record.RoleAssignments
+	if roleAssignments == nil {
+		roleAssignments = map[string][]string{}
+	}
+	roles, err := json.Marshal(roleAssignments)
+	if err != nil {
+		return err
+	}
+	memberID := access.memberID()
+	var allowed bool
+	err = access.tx.QueryRowContext(ctx, `SELECT project_record_audience_path_allows_with_candidate(
+		kind.tenant_id, kind.project_id, NULL::uuid,
+		$4, $5::jsonb, kind.visibility_rules, $4, ARRAY[]::uuid[], $4 <> '', $6::text[], $7::jsonb)
+		FROM entity_types kind
+		WHERE (kind.tenant_id, kind.project_id, kind.id) = ($1, $2, $3)`,
+		access.actor.TenantID(), access.projectID, record.TypeID, memberID, string(value), sliceOrEmpty(record.AssigneeIDs), string(roles)).Scan(&allowed)
+	if err == nil && !allowed {
+		return recordAudienceForbidden()
+	}
+	return err
+}
+
 func validateExpectedRoleDefaultsRevision(expected *int64) error {
 	if expected != nil && *expected < 0 {
 		return invalid("invalid_revision", "预期人员映射修订号须为非负整数")

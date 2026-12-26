@@ -615,6 +615,10 @@ func loadActiveProjectMembersForCopy(ctx context.Context, tx *sql.Tx, tenantID, 
 			}
 		}
 	}
+	return loadActiveProjectMemberSet(ctx, tx, tenantID, projectID, candidates)
+}
+
+func loadActiveProjectMemberSet(ctx context.Context, tx *sql.Tx, tenantID, projectID string, candidates map[string]struct{}) (map[string]bool, error) {
 	if len(candidates) == 0 {
 		return map[string]bool{}, nil
 	}

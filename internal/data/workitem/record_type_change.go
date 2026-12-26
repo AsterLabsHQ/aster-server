@@ -656,22 +656,44 @@ func keptTypeChangeRoles(before workitembiz.Record, activeTargetRoles []configmo
 	return keptRoles
 }
 
+type fieldMappingProblem uint8
+
+const (
+	fieldMappingOK fieldMappingProblem = iota
+	fieldMappingInvalidField
+	fieldMappingKindMismatch
+)
+
 func validateTypeChangeFieldMappings(sourceFields, targetFields map[string]configmodel.Field,
 	mappings []workitemmodel.RecordTypeChangeFieldMapping,
 ) (map[string]string, error) {
+	explicit, problem := validateFieldMappings(sourceFields, targetFields, mappings)
+	switch problem {
+	case fieldMappingInvalidField:
+		return nil, invalid(typeChangeInvalidFieldMappingCode, "映射的来源字段和目标字段必须存在且可写")
+	case fieldMappingKindMismatch:
+		return nil, invalid(typeChangeInvalidFieldMappingCode, "仅支持将相同类型的字段进行映射")
+	default:
+		return explicit, nil
+	}
+}
+
+func validateFieldMappings(sourceFields, targetFields map[string]configmodel.Field,
+	mappings []workitemmodel.RecordTypeChangeFieldMapping,
+) (map[string]string, fieldMappingProblem) {
 	explicit := make(map[string]string, len(mappings))
 	for _, mapping := range mappings {
 		src, srcOK := sourceFields[mapping.SourceFieldID]
 		dst, dstOK := targetFields[mapping.TargetFieldID]
 		if !srcOK || !dstOK || src.Kind == formulaFieldKind || dst.Kind == formulaFieldKind {
-			return nil, invalid(typeChangeInvalidFieldMappingCode, "映射的来源字段和目标字段必须存在且可写")
+			return nil, fieldMappingInvalidField
 		}
 		if src.Kind != dst.Kind {
-			return nil, invalid(typeChangeInvalidFieldMappingCode, "仅支持将相同类型的字段进行映射")
+			return nil, fieldMappingKindMismatch
 		}
 		explicit[mapping.SourceFieldID] = mapping.TargetFieldID
 	}
-	return explicit, nil
+	return explicit, fieldMappingOK
 }
 
 type fieldKeyKind struct {
@@ -872,15 +894,49 @@ func matchTypeChangeOption(sourceOptions, targetOptions []configmodel.Option, so
 	return "", false
 }
 
+type fieldValueConversionOptions struct {
+	optionOverrides map[string]string
+	dropAttachments bool
+	onDroppedOption func(sourceOptionID, label string)
+	onDroppedMember func(memberID string)
+}
+
+func optionLabelByID(options []configmodel.Option, id string) string {
+	for _, opt := range options {
+		if opt.ID == id {
+			return opt.Label
+		}
+	}
+	return ""
+}
+
+// Explicit option overrides win; otherwise options match by ID then exact label.
+func matchMappedOption(sourceOptions, targetOptions []configmodel.Option, sourceID string, overrides map[string]string) (string, bool) {
+	if targetID, ok := overrides[sourceID]; ok {
+		if selectableCopyOptions(targetOptions)[targetID] {
+			return targetID, true
+		}
+		return "", false
+	}
+	return matchTypeChangeOption(sourceOptions, targetOptions, sourceID)
+}
+
 func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw json.RawMessage, activeMembers map[string]bool) (json.RawMessage, bool, bool) {
+	return convertFieldValueWithOptions(srcField, dstField, raw, activeMembers, fieldValueConversionOptions{})
+}
+
+func convertFieldValueWithOptions(srcField, dstField configmodel.Field, raw json.RawMessage, activeMembers map[string]bool, opts fieldValueConversionOptions) (json.RawMessage, bool, bool) {
 	switch dstField.Kind {
 	case "select":
 		var id string
 		if json.Unmarshal(raw, &id) != nil {
 			return nil, false, true
 		}
-		matched, ok := matchTypeChangeOption(srcField.Options, dstField.Options, id)
+		matched, ok := matchMappedOption(srcField.Options, dstField.Options, id, opts.optionOverrides)
 		if !ok {
+			if opts.onDroppedOption != nil {
+				opts.onDroppedOption(id, optionLabelByID(srcField.Options, id))
+			}
 			return nil, false, true
 		}
 		encoded, _ := json.Marshal(matched)
@@ -898,9 +954,12 @@ func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw js
 		seen := make(map[string]bool, len(ids))
 		dropped := false
 		for _, id := range ids {
-			matched, ok := matchTypeChangeOption(srcField.Options, dstField.Options, id)
+			matched, ok := matchMappedOption(srcField.Options, dstField.Options, id, opts.optionOverrides)
 			if !ok {
 				dropped = true
+				if opts.onDroppedOption != nil {
+					opts.onDroppedOption(id, optionLabelByID(srcField.Options, id))
+				}
 				continue
 			}
 			if !seen[matched] {
@@ -914,10 +973,51 @@ func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw js
 		encoded, _ := json.Marshal(valid)
 		return encoded, true, dropped
 
+	case "member":
+		var id string
+		if json.Unmarshal(raw, &id) != nil || !workitembiz.ConfigIdentifier.MatchString(id) {
+			return nil, false, true
+		}
+		if !activeMembers[id] {
+			if opts.onDroppedMember != nil {
+				opts.onDroppedMember(id)
+			}
+			return nil, false, true
+		}
+		return raw, true, false
+
+	case "multi_member":
+		ids, err := parseFieldIDList(raw)
+		if err != nil {
+			return nil, false, true
+		}
+		if len(ids) == 0 {
+			return nil, false, false
+		}
+		valid := make([]string, 0, len(ids))
+		for _, id := range ids {
+			if activeMembers[id] {
+				valid = append(valid, id)
+			} else if opts.onDroppedMember != nil {
+				opts.onDroppedMember(id)
+			}
+		}
+		if len(valid) == len(ids) {
+			return raw, true, false
+		}
+		if len(valid) == 0 {
+			return nil, false, true
+		}
+		encoded, _ := json.Marshal(valid)
+		return encoded, true, true
+
 	case attachmentFieldKind:
 		ids, err := parseAttachmentFieldIDs(raw)
 		if err != nil || len(ids) == 0 {
 			return nil, false, err != nil
+		}
+		if opts.dropAttachments {
+			return nil, false, true
 		}
 		return raw, true, false
 
@@ -938,6 +1038,10 @@ func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw js
 			if _, exists := dstByNameKind[kk]; !exists {
 				dstByNameKind[kk] = child
 			}
+		}
+		childOpts := fieldValueConversionOptions{
+			dropAttachments: opts.dropAttachments,
+			onDroppedMember: opts.onDroppedMember,
 		}
 		dropped := false
 		out := make([]map[string]json.RawMessage, 0, len(rows))
@@ -961,7 +1065,7 @@ func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw js
 					dropped = true
 					continue
 				}
-				cell, keepCell, cellDropped := convertFieldValueForTypeChange(srcChild.AsField(), dstChild.AsField(), row[childID], activeMembers)
+				cell, keepCell, cellDropped := convertFieldValueWithOptions(srcChild.AsField(), dstChild.AsField(), row[childID], activeMembers, childOpts)
 				if cellDropped {
 					dropped = true
 				}

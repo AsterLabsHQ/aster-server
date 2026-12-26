@@ -39,6 +39,7 @@ func newSystemID() (string, error) {
 
 type recordCreationOptions struct {
 	importID                 string
+	origin                   string
 	taskTemplateBaseDuration *int
 	taskTemplateNewParent    bool
 	deliverableBudget        *int
@@ -265,6 +266,7 @@ type recordCreation struct {
 	nodeAssignees            map[string][]string
 	ownerNodeID              string
 	importID                 string
+	origin                   string
 }
 
 func (creation recordCreation) deliverableSource() workitemmodel.DeliverableSource {
@@ -300,7 +302,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 	creation := recordCreation{
 		isTask: isTask, configRevision: configRevision, ownerNodeID: input.OwnerNodeID,
 		crossSpaceViewAttachment: opts.crossSpaceViewAttachment, importID: opts.importID,
-		deliverableBudget: opts.deliverableBudget,
+		origin: opts.origin, deliverableBudget: opts.deliverableBudget,
 	}
 	if input.OwnerNodeID != "" && (input.OwnerID == "" || !workitembiz.ConfigIdentifier.MatchString(input.OwnerNodeID)) {
 		return recordCreation{}, invalid("invalid_task_owner_node", "请为节点任务提供所属工作项和有效节点")
@@ -615,6 +617,8 @@ func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess,
 	if creation.importID != "" {
 		data["origin"] = "import"
 		data["importId"] = creation.importID
+	} else if creation.origin != "" {
+		data["origin"] = creation.origin
 	}
 	changes := recordContentChanges(workitembiz.Record{}, result, slices.Sorted(maps.Keys(result.Values)))
 	if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.created", recordResource(result), data, changes, nil); err != nil {

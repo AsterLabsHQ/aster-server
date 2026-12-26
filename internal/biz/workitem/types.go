@@ -52,6 +52,7 @@ type (
 	Record                                 = workitemmodel.Record
 	RecordTermination                      = workitemmodel.RecordTermination
 	RecordFreeze                           = workitemmodel.RecordFreeze
+	RecordMoveReference                    = workitemmodel.RecordMoveReference
 	WorkItemSnapshot                       = workitemmodel.WorkItemSnapshot
 	Workspace                              = workitemmodel.Workspace
 	MyWorkQuery                            = workitemmodel.MyWorkQuery

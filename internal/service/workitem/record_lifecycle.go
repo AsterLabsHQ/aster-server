@@ -187,6 +187,121 @@ func (h *Handler) readRecordTypeChange(ctx kratoshttp.Context, apply bool) (reco
 	return input, true
 }
 
+type recordMoveRequest struct {
+	workitembiz.RecordMoveInput
+	PreviewHash string                       `json:"previewHash"`
+	Revision    workitembiz.WorkItemRevision `json:"revision"`
+}
+
+// PreviewRecordMove handles POST /open/v1/projects/{projectId}/records/{recordId}:preview-move.
+func (h *Handler) PreviewRecordMove(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	input, ok := h.readRecordMove(ctx, false)
+	if !ok {
+		return nil
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	preview, err := h.service.PreviewRecordMove(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input.RecordMoveInput)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, preview)
+}
+
+// MoveRecord handles POST /open/v1/projects/{projectId}/records/{recordId}:move.
+func (h *Handler) MoveRecord(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	input, ok := h.readRecordMove(ctx, true)
+	if !ok {
+		return nil
+	}
+	key, ok := h.hooks.ReadIdempotencyKey(ctx)
+	if !ok {
+		return nil
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	vars := ctx.Vars()
+	record, err := h.service.MoveRecord(ctx, actor, vars.Get("projectId"), vars.Get("recordId"), input.RecordMoveInput, input.Revision, input.PreviewHash, key)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusCreated, workitembiz.WorkItemSnapshot{Record: record, Revision: record.WorkItemRevision})
+}
+
+func (h *Handler) readRecordMove(ctx kratoshttp.Context, apply bool) (recordMoveRequest, bool) {
+	input, ok := readJSON[recordMoveRequest](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		fields := []string{"targetProjectId", "typeId", "fieldMapping", "optionMapping", "includeComments"}
+		if apply {
+			fields = append(fields, "previewHash", "revision")
+		}
+		if err := h.hooks.ValidateObjectProperties(raw, fields...); err != nil {
+			return err
+		}
+		return h.hooks.ValidateObjectMembers(raw, false, func(key string, value json.RawMessage) error {
+			switch key {
+			case "fieldMapping":
+				var items []json.RawMessage
+				if err := json.Unmarshal(value, &items); err != nil {
+					return err
+				}
+				for _, item := range items {
+					if err := h.hooks.ValidateObjectProperties(item, "sourceFieldId", "targetFieldId"); err != nil {
+						return err
+					}
+				}
+				return nil
+			case "optionMapping":
+				var items []json.RawMessage
+				if err := json.Unmarshal(value, &items); err != nil {
+					return err
+				}
+				for _, item := range items {
+					if err := h.hooks.ValidateObjectProperties(item, "sourceFieldId", "sourceOptionId", "targetOptionId"); err != nil {
+						return err
+					}
+				}
+				return nil
+			default:
+				return nil
+			}
+		})
+	})
+	if !ok {
+		return input, false
+	}
+	if !h.hooks.ValidIdentifier(input.TargetProjectID) ||
+		(input.TypeID != "" && !h.hooks.ValidIdentifier(input.TypeID)) {
+		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid target project or type identifier")
+		return input, false
+	}
+	for _, mapping := range input.FieldMapping {
+		if !h.hooks.ValidIdentifier(mapping.SourceFieldID) || !h.hooks.ValidIdentifier(mapping.TargetFieldID) {
+			_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_move_field_mapping", "invalid field mapping identifier")
+			return input, false
+		}
+	}
+	for _, mapping := range input.OptionMapping {
+		if !h.hooks.ValidIdentifier(mapping.SourceFieldID) || !h.hooks.ValidIdentifier(mapping.SourceOptionID) || !h.hooks.ValidIdentifier(mapping.TargetOptionID) {
+			_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_move_option_mapping", "invalid option mapping identifier")
+			return input, false
+		}
+	}
+	if apply {
+		if !input.Revision.Valid() {
+			_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply the current work item revision")
+			return input, false
+		}
+		if input.PreviewHash == "" {
+			_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_record_move_preview", "supply the record move preview hash")
+			return input, false
+		}
+	}
+	return input, true
+}
+
 // UpdateWorkItem handles PATCH /open/v1/projects/{projectId}/records/{recordId}.
 func (h *Handler) UpdateWorkItem(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	input, ok := readJSON[workitembiz.UpdateWorkItemInput](h, ctx, h.hooks.RecordValueJSONBodyLimit, h.hooks.ValidateUpdateRecordJSON)

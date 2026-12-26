@@ -156,6 +156,8 @@ active_schema:
       owner: workitem
     - name: sprint_scope_entries
       owner: workitem
+    - name: record_moves
+      owner: workitem
     - name: record_presets
       owner: workitem
     - name: record_exports
@@ -285,6 +287,25 @@ active_schema:
       referenced_columns: [tenant_id, project_id, id]
       on_delete: cascade
       on_update: no action
+    - table: record_moves
+      owner: workitem
+      columns: [tenant_id, source_project_id, source_record_id]
+      constraint: record_moves_source_record_fkey
+      references: records
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: cascade
+      on_update: no action
+    - table: record_moves
+      owner: workitem
+      columns: [tenant_id, target_project_id, target_record_id]
+      constraint: record_moves_target_record_fkey
+      references: records
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: set null
+      on_update: no action
+      delete_sets: [target_project_id, target_record_id]
     - table: record_presets
       owner: workitem
       columns: [tenant_id, project_id, type_id]

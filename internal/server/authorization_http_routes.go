@@ -754,6 +754,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIDeleteRecordPreset), workItemHandler.DeleteRecordPreset),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIPreviewRecordTypeChange), workItemHandler.PreviewRecordTypeChange),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIChangeRecordType), workItemHandler.ChangeRecordType),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIPreviewRecordMove), workItemHandler.PreviewRecordMove),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIMoveRecord), workItemHandler.MoveRecord),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPITerminateRecord), workItemHandler.TerminateRecord),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIResumeRecord), workItemHandler.ResumeRecord),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIFreezeRecord), workItemHandler.FreezeRecord),

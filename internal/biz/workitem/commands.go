@@ -51,6 +51,12 @@ type (
 	RecordTypeChangeFieldMappingPreview = workitemmodel.RecordTypeChangeFieldMappingPreview
 	RecordTypeChangeDroppedLink         = workitemmodel.RecordTypeChangeDroppedLink
 	RecordTypeChangePreview             = workitemmodel.RecordTypeChangePreview
+	RecordMoveOptionMapping             = workitemmodel.RecordMoveOptionMapping
+	RecordMoveInput                     = workitemmodel.RecordMoveInput
+	RecordMoveTargetType                = workitemmodel.RecordMoveTargetType
+	RecordMoveDroppedOption             = workitemmodel.RecordMoveDroppedOption
+	RecordMoveStaysBehind               = workitemmodel.RecordMoveStaysBehind
+	RecordMovePreview                   = workitemmodel.RecordMovePreview
 	TerminateRecordInput                = workitemmodel.TerminateRecordInput
 	ResumeRecordInput                   = workitemmodel.ResumeRecordInput
 	FreezeRecordInput                   = workitemmodel.FreezeRecordInput
@@ -64,6 +70,7 @@ type (
 
 const (
 	MaxCopySubtasks            = workitemmodel.MaxCopySubtasks
+	MaxMoveComments            = workitemmodel.MaxMoveComments
 	RecordBatchUpdate          = workitemmodel.RecordBatchUpdate
 	RecordBatchTransition      = workitemmodel.RecordBatchTransition
 	RecordBatchArchive         = workitemmodel.RecordBatchArchive
