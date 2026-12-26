@@ -310,13 +310,6 @@ func (scope recordWorkflowMigrationScope) checkBatchPredecessorPass(ctx context.
 	return changed, nil
 }
 
-func workTimeTrackingAllowsNode(mode string) bool {
-	if mode == "" {
-		mode = "all"
-	}
-	return mode == "node" || mode == "all"
-}
-
 func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input RecordWorkflowMigrationRecordInput) (recordWorkflowMigrationEntry, error) {
 	entry := recordWorkflowMigrationEntry{item: RecordWorkflowMigrationItem{
 		RecordID: input.RecordID, Action: "blocked",
@@ -349,13 +342,9 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 		entry.issue("stale_revision", "工作项已更新，请刷新列表后重新预览")
 		return entry, nil
 	}
-	if before.Termination != nil {
-		entry.issue("record_terminated", "该工作项已终止，请先恢复后再操作")
-		return entry, nil
-	}
-	if before.Freeze != nil {
-		entry.issue("record_frozen", "该工作项已冻结，请先解冻后再操作")
-		return entry, nil
+	if err := requireRecordMutable(before); err != nil {
+		err = entry.validationIssue(err)
+		return entry, err
 	}
 	kind, exists := scope.kinds[before.TypeID]
 	if !exists {
@@ -380,8 +369,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 	entry.flow = target
 	entry.item.TargetWorkflowID = workflowID
 	entry.item.AvailableStatuses = target.Statuses
-	if !workTimeTrackingAllowsNode(kind.WorkTimeTracking) && target.NodeFlow != nil &&
-		slices.ContainsFunc(target.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool { return node.RequireActualWorkTime }) {
+	if !target.WorkTimeCompatible(kind.WorkTimeTracking) {
 		entry.issue("work_time_tracking_required_by_pinned_flow", "当前工作项类型未开放节点工时登记，不能迁入要求实际工时的流程")
 		return entry, nil
 	}
@@ -808,29 +796,7 @@ func workflowMigrationInactiveRoles(ctx context.Context, access recordAccess, be
 			return nil, err
 		}
 	}
-	return inactiveRolesForTargetType(target, source, before, key, before.Values), nil
-}
-
-func inactiveRolesForTargetType(target configmodel.ProjectWorkItemType, source *recordFlowSnapshot, before workitembiz.Record,
-	routingKey string, values map[string]json.RawMessage,
-) []string {
-	var sourceRoles []configmodel.ProjectRoleDefinition
-	if source != nil {
-		sourceRoles = source.Roles
-	}
-	previousRoles := indexBy(sourceRoles, func(role configmodel.ProjectRoleDefinition) string { return role.ID })
-	beforeInactive := before.InactiveRoleIDs()
-	var inactive []string
-	for _, id := range target.RoleIDs {
-		if previousRoles[id].ID != "" {
-			if slices.Contains(beforeInactive, id) {
-				inactive = append(inactive, id)
-			}
-		} else if !workitemmodel.RoleAppearsByDefault(target.RoleAppearancePolicies[id], routingKey, values) {
-			inactive = append(inactive, id)
-		}
-	}
-	return inactive
+	return workitemmodel.InactiveRolesForTargetType(target, source, before, key, before.Values), nil
 }
 
 // --- Review issue gate moves ---

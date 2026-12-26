@@ -9,13 +9,11 @@ import (
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 )
 
-// ExportCollaborators read the work items of a background export with the
-// current access of its owner, and record its audit events.
+// ExportCollaborators share the caller's transaction for access checks and audit.
 type ExportCollaborators struct {
 	Authorize func(context.Context, *sql.Tx, authz.Subject, string) error
 	// Check normalizes a request and tests it like the direct export does.
-	Check  func(context.Context, *sql.Tx, authz.Subject, string, *workitemquery.RecordExportInput) error
-	Render func(context.Context, authz.Subject, string, workitemquery.RecordExportInput, workitemquery.ExportProgress) (workitemquery.RecordExportFile, error)
+	Check func(context.Context, *sql.Tx, authz.Subject, string, *workitemquery.RecordExportInput) error
 	// Readable reports whether the owner can still read what a file contains.
 	Readable    func(context.Context, *sql.Tx, authz.Subject, string, workitemquery.RecordExportFile) (bool, error)
 	AppendEvent func(context.Context, *sql.Tx, importexportmodel.Actor, string, string, string, any) error

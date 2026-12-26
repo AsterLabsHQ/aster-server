@@ -21,12 +21,11 @@ func NewExportRepo(tx *platformdb.TxManager, query *queryworkitem.Service, store
 	return importexport.NewExports(tx, importexporttx.ExportCollaborators{
 		Authorize: queryworkitem.AuthorizeRecordExportsTx,
 		Check:     queryworkitem.CheckRecordExportTx,
-		Render:    query.RenderRecordExport,
 		Readable:  queryworkitem.RecordExportReadableTx,
 		AppendEvent: func(ctx context.Context, tx *sql.Tx, actor importexportmodel.Actor, projectID, eventType, exportID string, data any) error {
 			author := workitemmodel.Actor{Subject: actor.Subject, Bearer: actor.Bearer, RequestID: actor.RequestID}
 			return projectevents.AuditWriter{}.AppendProjectEvent(ctx, tx, author, projectID, eventType,
 				workitemmodel.ProjectEventResource{Type: "record_export", ID: exportID}, data)
 		},
-	}, files)
+	}, query, files, filestore.DerivedPrefix)
 }

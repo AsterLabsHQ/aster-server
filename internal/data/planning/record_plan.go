@@ -16,7 +16,7 @@ import (
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
-	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 	planningtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/planning"
 )
 
@@ -393,7 +393,7 @@ func selectRecordPlanRows(ctx context.Context, access planAccess, rootID string)
 		SELECT id, parent_id FROM plan_tree LIMIT $6
 	)
 	SELECT r.id, r.revision, picked.parent_id, t.id IS NOT NULL, r.title, r.status,
-		COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''), `+platformdb.RecordStatusColorSQL+`,
+		COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''), `+statussql.Color+`,
 		COALESCE(to_char(r.planned_start_date, 'YYYY-MM-DD'), ''),
 		COALESCE(to_char(r.planned_due_date, 'YYYY-MM-DD'), ''), r.estimate_minutes, t.base_duration_workdays,
 		COALESCE((SELECT jsonb_agg(a.member_id ORDER BY a.member_id)
