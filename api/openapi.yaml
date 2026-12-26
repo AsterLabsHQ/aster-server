@@ -3867,6 +3867,10 @@ paths:
       responses:
         '204':
           description: The password was changed.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
         '400':
           $ref: '#/components/responses/Error'
         '401':
@@ -3874,6 +3878,8 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
         '409':
+          $ref: '#/components/responses/Error'
+        '429':
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
@@ -16084,9 +16090,9 @@ paths:
       description: 'Answers for up to 100 items which actions the caller may use and which custom fields they may change,
         with the rules of the commands themselves. A table can call this for the rows that it shows, to open only editable
         cells. The writableFieldIds list excludes fields hidden or locked by the caller''s selected detail form at current
-        values. Commands reevaluate conditions after the requested changes. The answer changes nothing and reserves nothing.
-        A command checks again, and it can still refuse because of values, workflow conditions or newer changes. Browser
-        session requests require the current CSRF token.
+        values. Commands reevaluate conditions after the requested changes. An archived item lists unarchive and delete
+        at most. The answer changes nothing and reserves nothing. A command checks again, and it can still refuse because
+        of values, workflow conditions or newer changes. Browser session requests require the current CSRF token.
 
         '
       security:
@@ -16524,9 +16530,9 @@ paths:
       - Records
       summary: List comments on a visible work item
       description: 'Project members can read comments on a visible work item, including an archived one. The default
-        list mixes roots and replies, newest first by creation time and ID. Use topLevel=true for roots only or parentId
-        for one root''s live replies, oldest first. Both the flat and roots-only lists show a redacted placeholder for
-        a deleted root while it has live replies.
+        list mixes roots and replies, newest first by creation time and ID. Use topLevel=true for roots only, each with
+        its latest replies, or parentId for one root''s live replies, oldest first. Both the flat and roots-only lists
+        show a redacted placeholder for a deleted root while it has live replies.
 
         A malformed parentId or combining it with topLevel=true returns 400 invalid_comment_parent. Use lowercase true
         or false for topLevel. Repeated list parameters, an invalid boolean or a cursor over 512 bytes return 400 invalid_query.
@@ -19740,10 +19746,11 @@ paths:
       operationId: getRecord
       tags:
       - Records
-      summary: Read one active work item in the accessible project
-      description: A work item outside the caller's visibility is treated as missing. Field values and work item references
-        use the caller's current permissions. Form visibleWhen rules do not change access rights; stored values for form-hidden
-        fields are still returned to authorized readers.
+      summary: Read one work item in the accessible project
+      description: Members can also read an archived item, which carries archivedAt and can only be restored or deleted.
+        Applications read active items only. A work item outside the caller's visibility is treated as missing. Field
+        values and work item references use the caller's current permissions. Form visibleWhen rules do not change access
+        rights; stored values for form-hidden fields are still returned to authorized readers.
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -26411,6 +26418,8 @@ components:
           $ref: '#/components/schemas/Id'
         label:
           type: string
+          minLength: 1
+          maxLength: 120
         color:
           type: string
           enum:
@@ -29358,6 +29367,21 @@ components:
           $ref: '#/components/schemas/RecordMoveReference'
           description: The original in another project that this item was moved from. Present in item details when the
             caller can read it.
+        statusColor:
+          type: string
+          enum:
+          - gray
+          - red
+          - orange
+          - yellow
+          - green
+          - teal
+          - blue
+          - purple
+          - pink
+          - brown
+          description: Named color of the status in the published workflow, like in lists. Present in item details. Absent
+            when no color was chosen.
         movedTo:
           $ref: '#/components/schemas/RecordMoveReference'
           description: The item in another project that continues this one. Present in item details when the caller can
@@ -30900,6 +30924,10 @@ components:
         login:
           type: string
           description: The name that the account signs in with. It is absent when the account has none.
+        canChangePassword:
+          type: boolean
+          description: The account has a password that changeOwnPassword accepts. False for personal accounts, which
+            use the account center.
     MemberLoginName:
       type: string
       minLength: 3
@@ -39124,6 +39152,16 @@ components:
           type: string
           minLength: 1
           maxLength: 512
+        totalAvailableMinutes:
+          type: integer
+          description: Sum of availableMinutes of all days.
+          format: int64
+          minimum: 0
+        availableSaturationPercent:
+          type: string
+          description: Actual minutes against totalAvailableMinutes, in the format of saturationPercent. Omitted when
+            no time is available.
+          pattern: ^[0-9]+(\.[0-9]+)?$
       additionalProperties: false
     MyWorkTimeDay:
       type: object
@@ -39153,6 +39191,18 @@ components:
           minimum: 0
         saturationPercent:
           $ref: '#/components/schemas/WorkTimeSaturationPercent'
+        availableMinutes:
+          type: integer
+          description: Working time of this member on the day, after personal daily time and absences. The standard applies
+            to a member without personal working time.
+          format: int64
+          minimum: 0
+          maximum: 1440
+        availableSaturationPercent:
+          type: string
+          description: Actual minutes against availableMinutes, in the format of saturationPercent. Omitted when no time
+            is available.
+          pattern: ^[0-9]+(\.[0-9]+)?$
       additionalProperties: false
     WorkTimeSaturationPercent:
       type: string
@@ -40705,6 +40755,7 @@ components:
       - work_item_node_assigned
       - work_item_due
       - project_access_result
+      - comment_reply
     EmailNotificationKind:
       type: string
       enum:
@@ -52004,6 +52055,23 @@ components:
             $ref: '#/components/schemas/RecordCommentReaction'
           description: One entry per nonempty key in ascending key order.
           maxItems: 8
+        actions:
+          type: array
+          items:
+            type: string
+            enum:
+            - update
+            - delete
+          description: What the caller may do with this comment. Present in reads. Absent when nothing is allowed, for
+            instance on an archived work item.
+          uniqueItems: true
+        latestReplies:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordComment'
+          description: With topLevel=true, up to three newest live replies of the root, oldest first. Use parentId to
+            read all.
+          maxItems: 3
       if:
         required:
         - parentCommentId
@@ -52011,6 +52079,7 @@ components:
         properties:
           replyCount: false
           deleted: false
+          latestReplies: false
       else:
         required:
         - replyCount

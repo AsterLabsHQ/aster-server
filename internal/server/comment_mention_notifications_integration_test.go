@@ -222,4 +222,17 @@ func TestCommentReplyNotificationsUseOneReceiptAndLiveAccess(t *testing.T) {
 	}
 	must(t, world.WorkItems.DeleteRecordComment(ctx, workItemActorForAPITest(t, author), project.ID, item.ID, next.ID, next.Revision))
 	notice(peer, next.ID, "")
+
+	muteReplies := func(actor testworld.Actor, revision int64, kinds ...string) {
+		t.Helper()
+		_, err := world.Notifications.UpdateMemberNotificationPreferences(ctx, identityTestSubject(t, actor), notificationfixture.UpdatePreferencesInput{
+			ExpectedRevision: revision, MutedKinds: kinds, MutedProjectIDs: []string{},
+		})
+		must(t, err)
+	}
+	muteReplies(owner, 0, "comment_reply")
+	muteReplies(peer, 1, "comment_reply", "followed_work_item")
+	quiet := post(author, root.ID, "quiet")
+	notice(owner, quiet.ID, "followed_work_item")
+	notice(peer, quiet.ID, "")
 }

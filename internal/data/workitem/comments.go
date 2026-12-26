@@ -127,7 +127,15 @@ func (s *Service) QueryRecordComments(ctx context.Context, actor workitembiz.Act
 			}
 			page.NextCursor = base64.RawURLEncoding.EncodeToString(encoded)
 		}
-		return access.loadCommentDetails(ctx, recordID, page.Items)
+		if err := access.loadCommentDetails(ctx, recordID, page.Items); err != nil {
+			return err
+		}
+		if input.TopLevel {
+			if err := access.loadLatestCommentReplies(ctx, recordID, page.Items); err != nil {
+				return err
+			}
+		}
+		return access.loadCommentActions(ctx, recordID, page.Items)
 	})
 	if err != nil {
 		return workitembiz.RecordCommentPage{}, err
@@ -144,6 +152,12 @@ func (s *Service) RecordComment(ctx context.Context, actor workitembiz.Actor, pr
 	err := s.readRecordComments(ctx, actor, projectID, recordID, func(access recordAccess) error {
 		var err error
 		result, err = access.findRecordComment(ctx, recordID, commentID)
+		if err != nil {
+			return err
+		}
+		items := []workitembiz.RecordComment{result}
+		err = access.loadCommentActions(ctx, recordID, items)
+		result = items[0]
 		return err
 	})
 	if err != nil {
@@ -217,6 +231,62 @@ func (access recordAccess) loadCommentDetails(ctx context.Context, recordID stri
 	}
 	for i := range items {
 		items[i].Reactions = sliceOrEmpty(reactions[items[i].ID])
+	}
+	return nil
+}
+
+func (access recordAccess) loadCommentActions(ctx context.Context, recordID string, items []workitembiz.RecordComment) error {
+	if len(items) == 0 {
+		return nil
+	}
+	archived, err := access.recordArchived(ctx, recordID)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		items[i].Actions = items[i].AllowedActions(access.memberID(), access.admin, archived)
+		for j, reply := range items[i].LatestReplies {
+			items[i].LatestReplies[j].Actions = reply.AllowedActions(access.memberID(), access.admin, archived)
+		}
+	}
+	return nil
+}
+
+func (access recordAccess) recordArchived(ctx context.Context, recordID string) (bool, error) {
+	var archived bool
+	err := access.tx.QueryRowContext(ctx, `SELECT archived_at IS NOT NULL FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
+		access.actor.TenantID(), access.projectID, recordID).Scan(&archived)
+	return archived, err
+}
+
+func (access recordAccess) loadLatestCommentReplies(ctx context.Context, recordID string, roots []workitembiz.RecordComment) error {
+	positions := make(map[string]int, len(roots))
+	ids := make([]string, 0, len(roots))
+	for i, root := range roots {
+		if root.ReplyCount != nil && *root.ReplyCount > 0 {
+			positions[root.ID] = i
+			ids = append(ids, root.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := access.tx.QueryContext(ctx, `SELECT `+recordCommentReadColumns+` FROM unnest($4::uuid[]) AS thread(root_id)
+		CROSS JOIN LATERAL (SELECT * FROM record_comments reply
+			WHERE (reply.tenant_id,reply.project_id,reply.record_id,reply.parent_comment_id)=($1,$2,$3,thread.root_id) AND reply.deleted_at IS NULL
+			ORDER BY reply.created_at DESC,reply.id DESC LIMIT $5) record_comments
+		ORDER BY record_comments.created_at,record_comments.id`,
+		access.actor.TenantID(), access.projectID, recordID, ids, workitemmodel.RecordCommentLatestReplies)
+	replies, err := scanRows(rows, err, scanRecordComment)
+	if err != nil {
+		return err
+	}
+	if err := access.loadCommentDetails(ctx, recordID, replies); err != nil {
+		return err
+	}
+	for _, reply := range replies {
+		root := &roots[positions[reply.ParentCommentID]]
+		root.LatestReplies = append(root.LatestReplies, reply)
 	}
 	return nil
 }
@@ -516,9 +586,8 @@ func loadRecordCommentWriteAccess(ctx context.Context, tx *sql.Tx, actor workite
 	if err := access.requireVisible(ctx, recordID); err != nil {
 		return recordAccess{}, err
 	}
-	var archived bool
-	if err := tx.QueryRowContext(ctx, `SELECT archived_at IS NOT NULL FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`,
-		actor.TenantID(), projectID, recordID).Scan(&archived); err != nil {
+	archived, err := access.recordArchived(ctx, recordID)
+	if err != nil {
 		return recordAccess{}, err
 	}
 	if err := workitemmodel.RequireCommentWritable(archived); err != nil {

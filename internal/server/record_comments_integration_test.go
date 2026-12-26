@@ -433,8 +433,26 @@ func TestRecordCommentThreadsOnPostgres(t *testing.T) {
 		}
 		_, err = items.QueryRecordComments(ctx, viewer, project.ID, id, workitemmodel.RecordCommentQuery{TopLevel: true, ParentID: root.ID})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_comment_parent")
+		thread := list(roots, another.ID, root.ID).Items[1]
+		if len(thread.Actions) != 0 || len(thread.LatestReplies) != 2 || thread.LatestReplies[0].ID != first.ID ||
+			thread.LatestReplies[1].ID != second.ID || thread.LatestReplies[0].Body != first.Body || len(flat.Items[3].LatestReplies) != 0 {
+			t.Fatalf("a reader got a wrong thread: %+v", thread)
+		}
+		managed, err := items.QueryRecordComments(ctx, admin, project.ID, id, roots)
+		must(t, err)
+		if deletable := managed.Items[1].LatestReplies[0]; !slices.Contains(deletable.Actions, "delete") {
+			t.Fatalf("an administrator cannot delete a reply: %+v", deletable)
+		}
+		own, err := items.RecordComment(ctx, editor, project.ID, id, first.ID)
+		must(t, err)
+		if !slices.Equal(own.Actions, []string{"update", "delete"}) {
+			t.Fatalf("the author got the actions %v", own.Actions)
+		}
 		must(t, items.DeleteRecordComment(ctx, admin, project.ID, id, root.ID, root.Revision))
 		placeholder := list(roots, another.ID, root.ID).Items[1]
+		if len(placeholder.Actions) != 0 || len(placeholder.LatestReplies) != 2 {
+			t.Fatalf("deleted root has wrong actions or replies: %+v", placeholder)
+		}
 		if !placeholder.Deleted || placeholder.AuthorMemberID != "" || placeholder.Body != "" ||
 			placeholder.ReplyCount == nil || *placeholder.ReplyCount != 2 || len(placeholder.MentionMemberIDs) != 0 ||
 			len(placeholder.Reactions) != 0 || len(placeholder.Files) != 0 {

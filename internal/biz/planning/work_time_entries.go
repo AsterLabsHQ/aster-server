@@ -54,28 +54,33 @@ type WorkTimeEntryPage struct {
 
 // MyWorkTimeOverview summarizes a member's personal work-time saturation and paginated entries.
 type MyWorkTimeOverview struct {
-	StartDate                 string            `json:"startDate"`
-	EndDate                   string            `json:"endDate"`
-	CalendarRevision          int64             `json:"calendarRevision"`
-	StandardDailyMinutes      int               `json:"standardDailyMinutes"`
-	DailyWorkTimeLimitMinutes *int              `json:"dailyWorkTimeLimitMinutes,omitempty"`
-	TotalActualMinutes        int64             `json:"totalActualMinutes"`
-	TotalStandardMinutes      int64             `json:"totalStandardMinutes"`
-	EntryCount                int64             `json:"entryCount"`
-	SaturationPercent         *string           `json:"saturationPercent,omitempty"`
-	Days                      []MyWorkTimeDay   `json:"days"`
-	Items                     []MyWorkTimeEntry `json:"items"`
-	NextCursor                string            `json:"nextCursor,omitempty"`
+	StartDate                 string  `json:"startDate"`
+	EndDate                   string  `json:"endDate"`
+	CalendarRevision          int64   `json:"calendarRevision"`
+	StandardDailyMinutes      int     `json:"standardDailyMinutes"`
+	DailyWorkTimeLimitMinutes *int    `json:"dailyWorkTimeLimitMinutes,omitempty"`
+	TotalActualMinutes        int64   `json:"totalActualMinutes"`
+	TotalStandardMinutes      int64   `json:"totalStandardMinutes"`
+	EntryCount                int64   `json:"entryCount"`
+	SaturationPercent         *string `json:"saturationPercent,omitempty"`
+	// The standard ignores part-time work and absences, so both measures are returned.
+	TotalAvailableMinutes      int64             `json:"totalAvailableMinutes"`
+	AvailableSaturationPercent *string           `json:"availableSaturationPercent,omitempty"`
+	Days                       []MyWorkTimeDay   `json:"days"`
+	Items                      []MyWorkTimeEntry `json:"items"`
+	NextCursor                 string            `json:"nextCursor,omitempty"`
 }
 
 // MyWorkTimeDay holds one calendar day's actual vs standard minutes in MyWorkTimeOverview.
 type MyWorkTimeDay struct {
-	WorkDate          string  `json:"workDate"`
-	Working           bool    `json:"working"`
-	ActualMinutes     int64   `json:"actualMinutes"`
-	StandardMinutes   int64   `json:"standardMinutes"`
-	EntryCount        int64   `json:"entryCount"`
-	SaturationPercent *string `json:"saturationPercent,omitempty"`
+	WorkDate                   string  `json:"workDate"`
+	Working                    bool    `json:"working"`
+	ActualMinutes              int64   `json:"actualMinutes"`
+	StandardMinutes            int64   `json:"standardMinutes"`
+	EntryCount                 int64   `json:"entryCount"`
+	SaturationPercent          *string `json:"saturationPercent,omitempty"`
+	AvailableMinutes           int64   `json:"availableMinutes"`
+	AvailableSaturationPercent *string `json:"availableSaturationPercent,omitempty"`
 }
 
 // MyWorkTimeEntry augments a WorkTimeEntry with readable project and work-item names.

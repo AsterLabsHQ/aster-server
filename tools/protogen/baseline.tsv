@@ -39,7 +39,7 @@ POST	/open/v1/auth/session:renew	renewMemberSession	identity	true	false	2	[]	e92
 POST	/open/v1/auth/session	createPasswordSession	identity	true	false	128	[]	1e42cf09f1f7792bd00bc0fc3388318edabeebd302ee102956f8170b05f159c8
 POST	/open/v1/auth/password-setup:inspect	inspectPasswordSetup	identity	true	false	256	[]	11c6447a3bd4a2f15da92a5d6a93280082e678c9c8a73d7abf08dfe7fa94a50f
 POST	/open/v1/auth/password-setup:complete	completePasswordSetup	identity	true	false	256	[]	0d5e3dfd066da238590a58f7115cf58f83fed1608d3eb46ebadadc29397beab7
-PUT	/open/v1/me/password	changeOwnPassword	identity	true	false	2	[]	902d2b8b6f990da6d944889ac7b92f974d8ceecd91f66358e27d8e2201ca1326
+PUT	/open/v1/me/password	changeOwnPassword	identity	true	false	2	[]	364dc7cbc98b6368f4e0fe4a81cae0f25c27412b41692228f7087f3666b5d8b4
 GET	/open/v1/me/sessions	listOwnSessions	identity	true	false	2	[]	b9281d2a5756108deba3a25d69878e31810c5de12e5ccc89bee44193fc368080
 DELETE	/open/v1/me/sessions/{sessionId}	endOwnSession	identity	true	false	2	[]	254d999e944e43125bcdc918d403c58b783c940d48659a44cd3a0954d5e78030
 POST	/open/v1/me/sessions:end-others	endOtherOwnSessions	identity	true	false	2	[]	0eb63a193cf4373dd42ec97f0e806f5014ef7e69ad670a17950d846130af2150
@@ -391,7 +391,7 @@ POST	/open/v1/projects/{projectId}/records/batch-update:apply	applyRecordBatchUp
 POST	/open/v1/projects/{projectId}/records/batch-transition:preview	previewRecordBatchTransition	workitem	true	false	6	[]	fc4ddd5129f9ae23d373836e9a9d855369ebc1b7a2ba3f6b54f6fece2b51bcb4
 POST	/open/v1/projects/{projectId}/records/batch-transition:apply	applyRecordBatchTransition	workitem	true	false	6	[]	8adc30a91c82fb5c9d783193ed2d5851397165e4589e3cbbcc7360e62997b22b
 POST	/open/v1/projects/{projectId}/records/batch-transition:targets	listRecordTransitionTargets	workitem	true	false	6	[]	474581b56d8c103c68dffc1822a0810302564d00425fefda0d1b697776c89609
-POST	/open/v1/projects/{projectId}/records:capabilities	listRecordCapabilities	workitem	true	false	6	[]	f2f44115d465f315f71bcddd5f92c41cc12f81a4581d79886b766ddeb45492c8
+POST	/open/v1/projects/{projectId}/records:capabilities	listRecordCapabilities	workitem	true	false	6	[]	0640ba2e673892924cf97e2012c25f34006584041c7133852c85caf14c1f116f
 POST	/open/v1/projects/{projectId}/records:attachments	listRecordAttachments	workitem	true	false	6	[]	27652130d9f1f7c186cf48d5b92694c4511028adfd3ac73ff423d7378de1bd79
 POST	/open/v1/projects/{projectId}/records:rank	rankRecords	workitem	true	false	6	[]	97e8ab88b93578cea68af209dca98565ec2f032e00688c94b26d1642f5127b3f
 POST	/open/v1/projects/{projectId}/records/batch-node-action:preview	previewRecordBatchNodeAction	workitem	true	false	6	[]	60e68b594564d013b794781f00fa757f29a82c3138b261d972724c80bc385a85
@@ -413,7 +413,7 @@ GET	/open/v1/projects/{projectId}/record-schema	getProjectRecordSchema	workitem	
 GET	/open/v1/projects/{projectId}/workload-source-options	getPanoramaWorkloadSourceOptions	insights	true	false	6	[]	23aaee5796824a784bfc68d4689b668129c63e265d82e3e936acc34032c34b66
 GET	/open/v1/projects/{projectId}/record-types/{typeId}/create-form	getCreateRecordForm	workitem	true	true	14	[["work_items:write"]]	dc26ded3f166c1b422c7ac14e23925175ca7e82e2331846bc53e07ba8764cc6a
 GET	/open/v1/projects/{projectId}/records/archived	listArchivedRecords	workitem	true	false	6	[]	d004aa50e6c4772386958aba142d6e42d19c6afa4a14440ba65bc4244269143b
-GET	/open/v1/projects/{projectId}/records/{recordId}	getRecord	workitem	true	true	14	[["work_items:read"]]	057da9a8bba938cb6475c71f5c62855ce1989dad44f31b5232d6847c7a4bf056
+GET	/open/v1/projects/{projectId}/records/{recordId}	getRecord	workitem	true	true	14	[["work_items:read"]]	af0e160a35a62b0eb7ed907b980bf5490656de1a28b6f32597bd213c7677fd6c
 GET	/open/v1/projects/{projectId}/records/{recordId}/cross-space-links	listCrossSpaceRecordLinks	workitem	true	true	14	[["work_items:read"]]	bdad7f97ce4c71f0630cf8f2586be9df1012cb9dcaf58b64021e9f3a5d64a090
 GET	/open/v1/projects/{projectId}/records/{recordId}/cross-space-related-view-create-options	listCrossSpaceRelatedViewCreateOptions	workitem	true	true	14	[["work_items:read" "work_items:write"]]	ecf6c5c08d5ef3231313bac8dae40478c89ab05c49bf59402c9de82ec7a79ec4
 POST	/open/v1/projects/{projectId}/records/{recordId}/cross-space-links	createCrossSpaceRecordLink	workitem	true	true	14	[["work_items:write"]]	7cbb2c9aea435eb6479d573de257c918ced942c1fc5f122980d8979a7a8a317e
@@ -466,7 +466,7 @@ POST	/open/v1/projects/{projectId}/records:query-history	queryRecordHistory	work
 POST	/open/v1/projects/{projectId}/records/{recordId}:archive	archiveRecord	workitem	true	false	6	[]	a787106140e8b4f493dff05120c73e1de1af564bcfeb404e89da0b7142ce0880
 POST	/open/v1/projects/{projectId}/records/{recordId}:restore	restoreRecord	workitem	true	false	6	[]	1d48af2c4e9f3f213be077c9de7bef30c64d1eba727e746e3381a514a983008e
 GET	/open/v1/projects/{projectId}/records/{recordId}/history	listRecordHistory	workitem	true	false	6	[]	73cd9a6946e5685d9d5a6ab6226aab89b8d84ea4117975d0fdf595b95dc14b49
-GET	/open/v1/projects/{projectId}/records/{recordId}/comments	listRecordComments	workitem	true	false	6	[]	bb80341cc6771bd89d12166518ccc4f7e12ebc8a83e7e078807dfa2731c5eb84
+GET	/open/v1/projects/{projectId}/records/{recordId}/comments	listRecordComments	workitem	true	false	6	[]	17473b949534e86b66b99c9e2d1b77662594e73668a5b37697af5a983009fff2
 GET	/open/v1/projects/{projectId}/records/{recordId}/followers	listRecordFollowers	workitem	true	false	6	[]	deec394449393a4dfd60d950a4b6851382baf8b289acbb512cb4d94ee6b3db52
 PUT	/open/v1/projects/{projectId}/records/{recordId}/followers/{memberId}	followWorkItem	workitem	true	false	6	[]	8d30264a712a2903e2c3ee8ce49cbc36dda6026dd92266cab4b1d2c83c733f12
 DELETE	/open/v1/projects/{projectId}/records/{recordId}/followers/{memberId}	unfollowWorkItem	workitem	true	false	6	[]	21e105f3e753ce6a42558aaaffafce2cdba4488fb6a84ad962436854eec5f5da

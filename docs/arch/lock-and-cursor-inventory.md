@@ -126,7 +126,7 @@
 | [internal/data/identity/member_login.go:353](../../internal/data/identity/member_login.go#L353) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/identity/member_login.go:362](../../internal/data/identity/member_login.go#L362) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/identity/member_login.go:370](../../internal/data/identity/member_login.go#L370) | `CleanupExpiredMemberSessions` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/identity/member_sessions.go:349](../../internal/data/identity/member_sessions.go#L349) | `requireMemberSession` | `FOR SHARE OF session` |
+| [internal/data/identity/member_sessions.go:351](../../internal/data/identity/member_sessions.go#L351) | `requireMemberSession` | `FOR SHARE OF session` |
 | [internal/data/identity/organization_directory.go:328](../../internal/data/identity/organization_directory.go#L328) | `lockOrganizationDirectorySpaces` | `FOR UPDATE OF space NOWAIT` |
 | [internal/data/identity/organization_directory.go:344](../../internal/data/identity/organization_directory.go#L344) | `lockOrganizationDepartmentGroups` | `FOR UPDATE OF permission_group NOWAIT` |
 | [internal/data/identity/organization_reporting_lines.go:108](../../internal/data/identity/organization_reporting_lines.go#L108) | `lockOrganizationReportingProjects` | `FOR UPDATE OF project NOWAIT` |
@@ -228,7 +228,7 @@
 | [internal/data/planning/service.go:283](../../internal/data/planning/service.go#L283) | `lockTenantDirectoryTx` | `FOR SHARE` |
 | [internal/data/planning/work_calendar.go:334](../../internal/data/planning/work_calendar.go#L334) | `authorizeMemberWorkTimeTx` | `FOR SHARE` |
 | [internal/data/planning/work_calendar.go:372](../../internal/data/planning/work_calendar.go#L372) | `loadMemberWorkTimeTx` | `FOR UPDATE` |
-| [internal/data/planning/work_time_entries.go:552](../../internal/data/planning/work_time_entries.go#L552) | `lockWorkTimeDailyLimitTx` | `pg_advisory_xact_lock($1::integer,` |
+| [internal/data/planning/work_time_entries.go:568](../../internal/data/planning/work_time_entries.go#L568) | `lockWorkTimeDailyLimitTx` | `pg_advisory_xact_lock($1::integer,` |
 | [internal/data/query/metrics/notification_digest.go:270](../../internal/data/query/metrics/notification_digest.go#L270) | `lockDigestInstallationProjects` | `FOR SHARE OF g` |
 | [internal/data/query/metrics/notification_digest.go:289](../../internal/data/query/metrics/notification_digest.go#L289) | `lockDigestPublisherProjects` | `FOR SHARE OF m` |
 | [internal/data/query/panorama/view_commands.go:276](../../internal/data/query/panorama/view_commands.go#L276) | `lockPanoramaProjectsForWrite` | `FOR UPDATE` |
@@ -329,8 +329,8 @@
 | [internal/data/openplatform/event_subscription_cursor.go:89](../../internal/data/openplatform/event_subscription_cursor.go#L89) | `encodeEventCursor` |
 | [internal/data/openplatform/event_subscription_cursor.go:138](../../internal/data/openplatform/event_subscription_cursor.go#L138) | `decodeEventCursor` |
 | [internal/data/planning/cross_project_plan_dependency_query.go:99](../../internal/data/planning/cross_project_plan_dependency_query.go#L99) | `encodeCrossProjectPlanDependencyPosition` |
-| [internal/data/planning/work_time_entries.go:683](../../internal/data/planning/work_time_entries.go#L683) | `encodeWorkTimeEntryCursor` |
-| [internal/data/planning/work_time_entries.go:691](../../internal/data/planning/work_time_entries.go#L691) | `decodeWorkTimeEntryCursor` |
+| [internal/data/planning/work_time_entries.go:699](../../internal/data/planning/work_time_entries.go#L699) | `encodeWorkTimeEntryCursor` |
+| [internal/data/planning/work_time_entries.go:707](../../internal/data/planning/work_time_entries.go#L707) | `decodeWorkTimeEntryCursor` |
 | [internal/data/query/metrics/drilldown_sql.go:38](../../internal/data/query/metrics/drilldown_sql.go#L38) | `encodeMetricCursor` |
 | [internal/data/query/metrics/drilldown_sql.go:43](../../internal/data/query/metrics/drilldown_sql.go#L43) | `decodeMetricOperationCursor` |
 | [internal/data/query/panorama/view_operations.go:826](../../internal/data/query/panorama/view_operations.go#L826) | `encodePanoramaOperationCursor` |

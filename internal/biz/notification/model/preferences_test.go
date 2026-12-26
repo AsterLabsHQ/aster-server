@@ -8,8 +8,8 @@ import (
 func TestCommentNotificationMutes(t *testing.T) {
 	exempt := ProjectMuteExemptKinds()
 	for _, kind := range []string{CommentMentionKind, CommentReplyKind} {
-		if !ValidMemberNotificationKind(kind) || MutableNotificationKind(kind) || !slices.Contains(exempt, kind) {
-			t.Errorf("expected %s to bypass both kind and project mutes", kind)
+		if !ValidMemberNotificationKind(kind) || MutableNotificationKind(kind) != (kind == CommentReplyKind) || !slices.Contains(exempt, kind) {
+			t.Errorf("%s must bypass project mutes, and only replies can be muted by kind", kind)
 		}
 	}
 	if !MutableNotificationKind("followed_work_item") || slices.Contains(exempt, "followed_work_item") {

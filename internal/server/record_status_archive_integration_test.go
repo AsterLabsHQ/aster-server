@@ -145,8 +145,11 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 		t.Fatalf("transition did not archive in the same revision using the pinned definition: %+v", archived)
 	}
 	assertArchiveTransitionEvents(t, db, owner, project.ID, archived, open, owner.MemberID)
-	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, archived.ID)
-	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
+	detail, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, archived.ID)
+	must(t, err)
+	if detail.ArchivedAt == nil || !detail.ArchivedAt.Equal(*archived.ArchivedAt) || detail.Status != closed {
+		t.Fatalf("the archived item cannot be read: %+v", detail)
+	}
 	page := archivePage()
 	if !slices.ContainsFunc(page.Items, func(item workitemmodel.Record) bool {
 		return item.ID == archived.ID && item.ArchivedAt != nil && item.ArchivedAt.Equal(*archived.ArchivedAt) && item.Status == closed && item.Revision == archived.Revision
