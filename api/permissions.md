@@ -137,7 +137,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | webhook_delivery | send | event_subscription | process | — | Current subscription, audience, project grant and projected body | leased | omitted | Reauthorize with the live projection before network send |
 | work_item | batch_update | project | member, installation | work_items:write | Per-record read, update and batch permissions | active | forbidden | Single commands retain their own checks when applied in bulk |
 | work_item | copy | project | member | — | Readable source work item, project write access, type create and writable initial fields; copying subtasks requires read and create access per visible subtask | active or archived source, new copy | forbidden | Lock source rows FOR SHARE in the same transaction without bumping source revision, skip hidden fields and subtasks without hints, drop invalid values with caller-readable field IDs, and create through the standard creation path |
-| work_item | create | project | member, installation | work_items:read + work_items:write | Current project write access, type create and writable initial fields | new | forbidden | Validate proposed record and links. Replay uses current read and field policy |
+| work_item | create | project | member, installation | work_items:read + work_items:write | Current project write access, type create and writable initial fields. Only members may supply a preset | new | forbidden | Validate proposed record and links. Replay uses current read and field policy |
 | work_item | delete | project | member | — | Readable record and current delete policy, or direct project administration without one | active or archived as supported | concealed | Evaluate all dependencies. Only administrators learn which kind prevents the change |
 | work_item | export | project | member, installation | work_items:read | Row read, export action and exportable field projection | active | omitted | — |
 | work_item | move | project | member | — | Human member with write access to both projects, read and archive rights on the source and create rights on the target type | active source, new target | forbidden | Check both projects on preview and execution. Recheck the preview under lock and commit creation and termination together. Show each link only to readers of the other item |
@@ -151,6 +151,10 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | work_item_history | read | work_item | member | — | Current readability of row, fields and related endpoints | retained | omitted | — |
 | work_item_link | read | work_item on both ends | member, installation | work_items:read | Check both endpoints, definition and any authorized cross-scope path | active | omitted | — |
 | work_item_link | write | work_item on both ends | member, installation | work_items:write | Authorized scope and exact endpoints under current relation rules | active | forbidden | Apply cardinality and concurrency rules. Ordinary capped positions require complete authority from a direct project administrator, an endpoint created in this transaction or the known singleton being replaced. A scoped hierarchy write requires an active and readable exact replay or a wholly staged hierarchy. Application replay, replacement and initial hierarchy links require work_items:read |
+| work_item_preset | create | project | member | — | Project write access, type creation rights and readable, writable start values | new | forbidden | Check source visibility and copy eligible fields under lock |
+| work_item_preset | delete | project | member | — | Creator with project write and type creation rights or project administrator | current | forbidden | Match the revision under the project lock |
+| work_item_preset | read | project | member | — | Project members can read presets of visible types. Omit unreadable fields | current | concealed | — |
+| work_item_preset | update | project | member | — | Creator with project write and type creation rights or project administrator | current | forbidden | Match the revision and preserve hidden values |
 | work_time | write_own | work_item | member | — | Own entry on a visible, editable work item. New entries also require current type and node tracking eligibility | active | forbidden | — |
 
 ## HTTP entries
@@ -382,6 +386,11 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/projects/{projectId}/record-imports/{importId}:cancel` | installation | member-session, member-token, installation-token | work_items:write |
 | POST | `/open/v1/projects/{projectId}/record-imports/{importId}:preview` | installation | member-session, member-token, installation-token | work_items:write |
 | POST | `/open/v1/projects/{projectId}/record-node-intents/{intentId}:withdraw` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/record-presets` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/record-presets` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/projects/{projectId}/record-presets/{presetId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/record-presets/{presetId}` | member-only | member-session, member-token | — |
+| PATCH | `/open/v1/projects/{projectId}/record-presets/{presetId}` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/record-recycle-bin` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/projects/{projectId}/record-recycle-bin/{recordId}:restore` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/record-schema` | installation | member-session, member-token (human or agent), installation-token | work_items:read |

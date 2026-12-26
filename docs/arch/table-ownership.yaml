@@ -2,13 +2,13 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: d6a54b5540f9684cd11c16cd4f12224f24e53374a0cd2d9c104ddf93b9109dc3
+sql_sha256: e9304d89810cd691f89702c2d540a8627d21e7ace6278b9b48e45989dbcaf912
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
-  application_tables: 222
+  application_tables: 223
   functions: 62
   triggers: 44
   trigger_tiers:
@@ -508,6 +508,9 @@ tables:
   - name: record_plan_template_date_rules
     owner: planning
     source: internal/data/schema/migrations/0001_baseline.sql:3292
+  - name: record_presets
+    owner: workitem
+    source: internal/data/schema/migrations/0031_record_presets.sql:3
   - name: record_related_view_settings
     owner: views
     source: internal/data/schema/migrations/0001_baseline.sql:6175
