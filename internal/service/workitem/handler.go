@@ -60,16 +60,17 @@ var errServiceNotConfigured = errors.New("workitem service not configured")
 type Handler struct {
 	service   workitembiz.Repo
 	batches   workitembiz.BatchRepo
+	presets   workitembiz.PresetRepo
 	selection workitembiz.SelectionReader
 	projects  workitemquery.ProjectReader
 	hooks     Hooks
 }
 
 // NewHandler constructs a workitem HTTP Handler.
-func NewHandler(service workitembiz.Repo, batches workitembiz.BatchRepo, selection workitembiz.SelectionReader,
-	projects workitemquery.ProjectReader, hooks Hooks,
+func NewHandler(service workitembiz.Repo, batches workitembiz.BatchRepo, presets workitembiz.PresetRepo,
+	selection workitembiz.SelectionReader, projects workitemquery.ProjectReader, hooks Hooks,
 ) *Handler {
-	return &Handler{service: service, batches: batches, selection: selection, projects: projects, hooks: hooks}
+	return &Handler{service: service, batches: batches, presets: presets, selection: selection, projects: projects, hooks: hooks}
 }
 
 func (h *Handler) requireService(ctx kratoshttp.Context, actor workitembiz.Actor) (bool, error) {

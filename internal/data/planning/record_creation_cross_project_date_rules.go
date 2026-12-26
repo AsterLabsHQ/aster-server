@@ -3,7 +3,6 @@ package planning
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -75,7 +74,7 @@ func (s *Service) PrepareCreateRecordDateRulePlannerTx(ctx context.Context, tx *
 		if err != nil {
 			return nil
 		}
-		workflowID := selectCreateRecordWorkflowForBusinessLine(kind, input.WorkflowID, values, routingKey)
+		workflowID := workitemmodel.SelectRecordCreationWorkflowForBusinessLine(kind, input.WorkflowID, values, routingKey)
 		if plan, ok := plans[workflowID]; ok {
 			return plan
 		}
@@ -85,7 +84,7 @@ func (s *Service) PrepareCreateRecordDateRulePlannerTx(ctx context.Context, tx *
 	}, nil
 }
 
-func (s *Service) planCreateRecordDateRules(ctx context.Context, actor planningbiz.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string) createRecordDateRulePlan {
+func (s *Service) planCreateRecordDateRules(ctx context.Context, actor planningbiz.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string, resolve workitemtx.ResolvePreset) createRecordDateRulePlan {
 	if s == nil || s.tx == nil || s.tx.DB() == nil {
 		return createRecordDateRulePlan{}
 	}
@@ -115,6 +114,16 @@ func (s *Service) planCreateRecordDateRules(ctx context.Context, actor planningb
 	if err != nil {
 		return createRecordDateRulePlan{err: err}
 	}
+	if resolve != nil {
+		input, err = resolve(ctx, tx, revision, definition)
+		if err != nil {
+			// The write transaction rechecks mutable presets after looking for a receipt.
+			if _, ok := errs.As(err); ok {
+				return createRecordDateRulePlan{}
+			}
+			return createRecordDateRulePlan{err: err}
+		}
+	}
 	values, err := workitemmodel.RecordDefaults(input.Values, definition, kind)
 	if err != nil {
 		return createRecordDateRulePlan{err: err}
@@ -127,21 +136,8 @@ func (s *Service) planCreateRecordDateRules(ctx context.Context, actor planningb
 	if err != nil {
 		return createRecordDateRulePlan{err: err}
 	}
-	workflowID := selectCreateRecordWorkflowForBusinessLine(kind, input.WorkflowID, values, routingKey)
+	workflowID := workitemmodel.SelectRecordCreationWorkflowForBusinessLine(kind, input.WorkflowID, values, routingKey)
 	return s.planCreateRecordDateRuleSources(ctx, tx, actor, projectID, workflowID, definition.Workflows, defaults.Bindings)
-}
-
-func selectCreateRecordWorkflowForBusinessLine(kind configmodel.ProjectWorkItemType, explicit string, values map[string]json.RawMessage, businessLineKey string) string {
-	if explicit != "" {
-		return explicit
-	}
-	for _, rule := range kind.WorkflowSelectionRules {
-		if (rule.BusinessLineKey != "" || len(rule.Conditions) != 0) &&
-			workitemmodel.RecordCreationRuleMatches(rule.Conditions, rule.BusinessLineKey, businessLineKey, values) {
-			return rule.WorkflowID
-		}
-	}
-	return kind.DefaultWorkflowID
 }
 
 type createRecordDateRuleReader interface {

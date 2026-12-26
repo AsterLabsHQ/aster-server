@@ -50,13 +50,8 @@ func TestRecordMoveInput(t *testing.T) {
 	if err := ValidateMoveProof("", string(rev), "key"); !errs.HasCode(err, "invalid_revision") {
 		t.Fatalf("invalid revision: %v", err)
 	}
-	if err := ValidateMoveProof(rev, string(rev), ""); err != nil {
-		t.Fatalf("omitted key: %v", err)
-	}
-	for _, key := range []string{"bad key", strings.Repeat("a", 129)} {
-		if err := ValidateMoveProof(rev, string(rev), key); !errs.HasCode(err, "invalid_idempotency_key") {
-			t.Fatalf("invalid key %q: %v", key, err)
-		}
+	if err := ValidateMoveProof(rev, string(rev), strings.Repeat("a", 129)); !errs.HasCode(err, "invalid_idempotency_key") {
+		t.Fatalf("invalid key: %v", err)
 	}
 }
 

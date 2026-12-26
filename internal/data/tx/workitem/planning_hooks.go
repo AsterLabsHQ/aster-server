@@ -17,10 +17,13 @@ type TaskOnCreateHooks struct {
 	AppendTaskNodeChanged func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID, ownerID string, task workitemmodel.Record, previousNodeID, nodeID string) error
 }
 
+// ResolvePreset lets planning use the same read snapshot for values and workflow selection.
+type ResolvePreset func(ctx context.Context, tx *sql.Tx, revision int64, definition configmodel.ProjectDefinition) (workitemmodel.CreateWorkItemInput, error)
+
 // PendingDateRuleOnCreateHooks owns cross-project date-rule planning and
 // pending-rule persistence during work-item creation until planning extracts.
 type PendingDateRuleOnCreateHooks struct {
-	Plan  func(ctx context.Context, actor workitemmodel.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string) workitemmodel.DateRulePlan
+	Plan  func(ctx context.Context, actor workitemmodel.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string, resolve ResolvePreset) workitemmodel.DateRulePlan
 	Apply func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, record workitemmodel.Record, nodeFlow *configmodel.ProjectNodeFlow, plan workitemmodel.DateRulePlan, peersLocked bool) (workitemmodel.Record, error)
 }
 

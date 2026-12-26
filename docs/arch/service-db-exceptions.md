@@ -125,7 +125,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## project
 
-本服务 36 张，跨服务只读 47 张，例外 72 张（写入 62 张，锁定读取 18 张）。
+本服务 36 张，跨服务只读 50 张，例外 73 张（写入 63 张，锁定读取 18 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |
@@ -188,13 +188,14 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 | `record_plan_baselines` | planning | SD | C3 | `data/planning.deleteRecordPlanBaselinesForRecordTx` |
 | `record_plan_generated_deliverables` | planning | SIU | C3 | `data/planning.createRecordPlanDeliverable`、`data/planning.recoverTrimmedRecordReviewElement`、`data/planning.trimReviewElementDeliverableBindingTx` |
 | `record_plan_revisions` | planning | SI | C3 | `data/planning.insertRecordPlanRevision` |
+| `record_presets` | workitem | SD | C2 | `data/workitem.DeleteRecordPresetsForTypesTx` |
 | `record_review_issues` | workitem | SU | C2 | `data/review.MoveReviewIssueGatesTx` |
 | `record_role_assignments` | workitem | SID | C1/C2 | `data/workitem.recordAssignmentWriter.RemoveMemberRecordRolesTx`、`data/workitem.recordAssignmentWriter.ReplaceRecordRoleAssignmentsTx` |
 | `records` | workitem | SIUL | C2 B2-L3 | `data/agent.runTarget.lockRecord`、`data/automation.dateProjectionWriter.RefreshPlanNodeDatesTx`、`data/workitem.ClearInactiveMemberAssignmentsTx`、`data/workitem.ClearMemberNodeAssigneesTx`、`data/workitem.ClearMemberRecordRolesTx`、`data/workitem.lockActiveSprintRowTx`、`data/workitem.lockSharedAutomationWorkerSource`、`data/workitem.recordAccess.lockOrdinaryRecordWrite`、`data/workitem.recordCommandWriter.BumpRecordRevisionTx`、`data/workitem.recordCommandWriter.CreateRecordTx`、`data/workitem.recordCommandWriter.IncrementRecordRevisionTx`、`data/workitem.recordCommandWriter.TouchRecordRevisionTx`、`data/workitem.recordCommandWriter.UpdateDeliverableNodeStatusTx`、`data/workitem.recordCommandWriter.UpdateRecordTx` |
 | `search_documents` | insights | SIUD | C5 | `data/search.upsertSearchDocuments` |
 | `sprint_scope_entries` | workitem | SIUD | C2 | `data/workitem.addActiveSprintScopeItemTx`、`data/workitem.closeActiveSprintScopeItemTx`、`data/workitem.completeSprintScopeTx`、`data/workitem.reopenSprintScopeTx`、`data/workitem.startSprintScopeTx`、`data/workitem.syncSprintScopeOnStatusChangeTx` |
 | `tasks` | planning | SI | C3 | `data/planning.Service.WorkItemPlanningHooks` |
-| `tenant_admins` | identity | SL | B2-L1 | `data/workitem.lockTenantAdminSubject` |
+| `tenant_admins` | identity | SL | B2-L1 | `data/planning.lockTenantAdminSubject`、`data/workitem.lockTenantAdminSubject` |
 | `tenant_members` | identity | SL | B2-L1 | `data/authzread.ShareMemberIdentities` |
 | `tenant_permission_group_departments` | identity | SID | C8 | `data/identity.updatePermissionGroupDepartments` |
 | `tenant_permission_group_members` | identity | SID | C8 | `data/identity.updatePermissionGroupMembers` |
@@ -204,7 +205,7 @@ S、I、U、D 分别表示 SELECT、INSERT、UPDATE、DELETE，L 表示锁定读
 
 ## workitem
 
-本服务 35 张，跨服务只读 42 张，例外 51 张（写入 37 张，锁定读取 20 张）。
+本服务 37 张，跨服务只读 43 张，例外 51 张（写入 37 张，锁定读取 20 张）。
 
 | 表 | 归属 | 操作 | 任务 | 写入或锁定来源 |
 | --- | --- | --- | --- | --- |

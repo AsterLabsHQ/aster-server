@@ -1,11 +1,11 @@
 # HTTP 与内部 RPC 契约
 
-本仓直接导入 [aster-proto](https://github.com/AsterLabsHQ/aster-proto/tree/03d4e86a254cf338c130b537fe89dfa417919101) 发布的 Go 包。[go.mod](../../go.mod) 固定公开版本，[go.sum](../../go.sum) 校验内容。服务端不保存协议源文件或生成副本，不调用协议编译器和生成插件。客户端可以通过同一模块的别名使用同一个 Go 类型、字段编号与反射描述符。
+本仓直接导入 [aster-proto](https://github.com/AsterLabsHQ/aster-proto/tree/cf8d8a9b04bb35b9d8d32a5d3dcb828013ca8499) 发布的 Go 包。[go.mod](../../go.mod) 固定公开版本，[go.sum](../../go.sum) 校验内容。服务端不保存协议源文件或生成副本，不调用协议编译器和生成插件。客户端可以通过同一模块的别名使用同一个 Go 类型、字段编号与反射描述符。
 
 | Go 包，相对 `github.com/AsterLabsHQ/aster-proto/` | 在服务端的用途 |
 | --- | --- |
 | `common/v1`、`common/<领域>/v1` | 消息、字段扩展和 108 个共享 HTTP 操作 |
-| `business/<领域>/v1`、`business/common/v1` | 411 个业务网关专用操作及相关模型 |
+| `business/<领域>/v1`、`business/common/v1` | 402 个业务网关专用操作及相关模型 |
 | `openapi/oauth/v1` | 令牌交换和成功响应 |
 | `business/support/agent/identity/v1`、`business/support/agent/workitem/v1` | 13 个专用 Agent 操作 |
 | `business/support/identity/v1` | [内部身份 RPC](../../internal/server/identity_rpc.go) 的客户端、服务端和消息，在 `dynamic` 和 `k8s` 模式下使用双向 TLS |
@@ -42,7 +42,7 @@ make openapi OPENAPI_OUT="$docenv/rebuilt.yaml"
 cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 ```
 
-[导出器](../../tools/openapi/render.py)校验模块路径、版本、Go 校验和及缓存完整性，拒绝本地替换。[独立命令](../../cmd/openapi/main.go)通过服务使用的原生 Go 包读取描述符，以管道传给导出器。导出器在内存解析扩展，使用同一模块的 [tools/layout.json](https://github.com/AsterLabsHQ/aster-proto/blob/03d4e86a254cf338c130b537fe89dfa417919101/tools/layout.json) 恢复顺序，调用[投影器](https://github.com/AsterLabsHQ/aster-proto/blob/03d4e86a254cf338c130b537fe89dfa417919101/tools/projection.py)读取 28 份[补注](https://github.com/AsterLabsHQ/aster-proto/tree/03d4e86a254cf338c130b537fe89dfa417919101/annotations)。不读取邻接仓、不创建协议代码或中间描述符文件。`make check-openapi` 只比较字节，缺失或不一致即失败。省略 `OPENAPI_OUT` 的 `make openapi` 可从头写出 `api/openapi.yaml`，不会更新任何批准基线。
+[导出器](../../tools/openapi/render.py)校验模块路径、版本、Go 校验和及缓存完整性，拒绝本地替换。[独立命令](../../cmd/openapi/main.go)通过服务使用的原生 Go 包读取描述符，以管道传给导出器。导出器在内存解析扩展，使用同一模块的 [tools/layout.json](https://github.com/AsterLabsHQ/aster-proto/blob/cf8d8a9b04bb35b9d8d32a5d3dcb828013ca8499/tools/layout.json) 恢复顺序，调用[投影器](https://github.com/AsterLabsHQ/aster-proto/blob/cf8d8a9b04bb35b9d8d32a5d3dcb828013ca8499/tools/projection.py)读取 28 份[补注](https://github.com/AsterLabsHQ/aster-proto/tree/cf8d8a9b04bb35b9d8d32a5d3dcb828013ca8499/annotations)。不读取邻接仓、不创建协议代码或中间描述符文件。`make check-openapi` 只比较字节，缺失或不一致即失败。省略 `OPENAPI_OUT` 的 `make openapi` 可从头写出 `api/openapi.yaml`，不会更新任何批准基线。
 
 原 `aster-server/api` 根包只嵌入 YAML。曾使用域子包的 Go 调用方须按上表切换到公开消息包。原业务 gRPC 桩从未在进程中提供业务 RPC，HTTP 调用地址与权限不变。只有内部身份服务注册 gRPC，仍使用 `/aster.identity.v1.Identity/Authenticate`。
 
@@ -60,9 +60,9 @@ cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 
 ## 迁移覆盖与例外
 
-[基线](../../tools/protogen/baseline.tsv)含 419 条路径、533 个操作和 989 个 schema。其中 982 个数据模型有具体生成消息，7 个命名的条件约束只参与校验。[结构测试](../../internal/service/protohttp/corpus_test.go)从发布的 schema 构造不同变体的负载，逐个核对消息字段和 JSON 往返结果。这些结构样本不替代需要有效授权与实际数据的业务测试。以下两个网关列都计入 108 个共享操作，包含健康检查。两个网关都不转发的 13 个专用操作中，身份服务负责 12 个智能体运行时、执行和提问操作，工作项服务负责运行中的智能体调用工具（`callAgentRunTools`）。成员调用工具（`callMemberTools`）只经业务网关，须用成员令牌。
+[基线](../../tools/protogen/baseline.tsv)含 418 条路径、531 个操作和 983 个 schema。其中 976 个数据模型有具体生成消息，7 个命名的条件约束只参与校验。[结构测试](../../internal/service/protohttp/corpus_test.go)从发布的 schema 构造不同变体的负载，逐个核对消息字段和 JSON 往返结果。这些结构样本不替代需要有效授权与实际数据的业务测试。以下两个网关列都计入 108 个共享操作，包含健康检查。两个网关都不转发的 13 个专用操作中，身份服务负责 12 个智能体运行时、执行和提问操作，工作项服务负责运行中的智能体调用工具（`callAgentRunTools`）。成员调用工具（`callMemberTools`）只经业务网关，须用成员令牌。
 
-工作项预设的五个操作及评论表情的添加、移除只经业务网关，要求成员身份。评论回复和文件沿用评论读写接口。
+添加和移除评论表情只经业务网关，要求成员身份。评论回复和文件沿用评论读写接口。
 
 跨项目移动的 `previewRecordMove` 和 `moveRecord` 只经业务网关，要求成员身份。被阻塞的移动预览不含 `previewHash`，执行移动需要它。
 
@@ -70,10 +70,10 @@ cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 | --- | ---: | ---: | ---: | ---: | ---: |
 | identity | 133 | 124 | 9 | 120 | 12 |
 | project | 115 | 115 | 0 | 115 | 2 |
-| workitem | 139 | 135 | 4 | 138 | 47 |
+| workitem | 132 | 128 | 4 | 131 | 47 |
 | planning | 60 | 60 | 0 | 60 | 24 |
 | insights | 86 | 85 | 1 | 86 | 24 |
-| 总计 | 533 | 519 | 14 | 519 | 109 |
+| 总计 | 526 | 512 | 14 | 512 | 109 |
 
 特殊操作仍有 HTTP 绑定。表单、模板、重定向、文件流和内容协商保留专用处理逻辑。
 

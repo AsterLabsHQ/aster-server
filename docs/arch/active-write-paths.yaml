@@ -15,8 +15,8 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
-  desired_sha256: 403b1783ca7003642018643abec775377cf1fffe9bbd810ca754aa1be593fcce
-  sql_sha256: 620cc80d525e0ccd0bd7df9463882865e5a1013d38e8eb8e26872d928b98f1cb
+  desired_sha256: c2e2296db8f1d9d98486c8c4f69ec58c68e9c72b8da968c1fdb67387fbf0b48e
+  sql_sha256: e9304d89810cd691f89702c2d540a8627d21e7ace6278b9b48e45989dbcaf912
   removed_tables:
     - name: project_attachments
       owner: workitem

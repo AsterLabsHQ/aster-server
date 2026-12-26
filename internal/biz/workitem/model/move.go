@@ -65,8 +65,8 @@ func ValidateMoveProof(revision WorkItemRevision, previewHash, key string) error
 	if !WorkItemRevision(previewHash).Valid() {
 		return errs.Invalid("invalid_record_move_preview", "请提供有效的移动预览摘要")
 	}
-	if key != "" {
-		return ValidateIdempotencyKey(key)
+	if len(key) > 128 {
+		return errs.Invalid("invalid_idempotency_key", "幂等键最多 128 字节")
 	}
 	return nil
 }

@@ -73,7 +73,7 @@ func TestRecordMoveHandlers(t *testing.T) {
 		}
 		return nil
 	}
-	h := NewHandler(stub, nil, nil, nil, hooks)
+	h := NewHandler(stub, nil, nil, nil, nil, hooks)
 	srv := kratoshttp.NewServer()
 	r := srv.Route("/")
 	r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:preview-move", func(ctx kratoshttp.Context) error {
@@ -177,7 +177,7 @@ func TestUpdateRecordFieldGroupHandler(t *testing.T) {
 	stub := &stubService{
 		record: workitembiz.Record{ID: recID, WorkItemRevision: rev},
 	}
-	h := NewHandler(stub, nil, nil, nil, testObjectMemberHooks())
+	h := NewHandler(stub, nil, nil, nil, nil, testObjectMemberHooks())
 	srv := kratoshttp.NewServer()
 	r := srv.Route("/")
 	r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:update-field-group", func(ctx kratoshttp.Context) error {

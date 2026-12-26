@@ -380,10 +380,14 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 	}
 	if !frozen {
 		delete(tableOwners, "project_attachments")
-		for _, name := range addedWorkItemTables {
-			tableOwners[name] = "workitem"
-		}
+		tableOwners["record_file_bindings"] = "workitem"
 		tableOwners["record_exports"] = "importexport"
+		tableOwners["record_batches"] = "workitem"
+		tableOwners["sprint_scope_entries"] = "workitem"
+		tableOwners["record_moves"] = "workitem"
+		tableOwners["record_presets"] = "workitem"
+		tableOwners["record_comment_files"] = "workitem"
+		tableOwners["record_comment_reactions"] = "workitem"
 		tableOwners["metric_work_item_status_spans"] = "views"
 		tableOwners["metric_status_span_progress"] = "views"
 		tableOwners["invitation_role_jobs"] = "definition"

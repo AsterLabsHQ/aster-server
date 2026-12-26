@@ -9,11 +9,38 @@ import (
 
 // ProjectReader keeps project reports separate from record commands and exports.
 type ProjectReader interface {
-	ListRecordPresets(ctx context.Context, actor workitemmodel.Actor, projectID string, input RecordPresetListQuery) (RecordPresetPage, error)
-	GetRecordPreset(ctx context.Context, actor workitemmodel.Actor, projectID, presetID string) (workitemmodel.RecordPreset, error)
 	ListProjectSprints(ctx context.Context, actor workitemmodel.Actor, projectID string, input ProjectSprintQuery) (ProjectSprintPage, error)
 	GetSprintReport(ctx context.Context, actor workitemmodel.Actor, projectID, recordID string) (SprintReport, error)
 	QueryRecordHistory(ctx context.Context, actor workitemmodel.Actor, projectID string, input RecordHistoryQueryInput) (RecordHistoryQueryPage, error)
+	ListRecordPresets(ctx context.Context, actor workitemmodel.Actor, projectID string, query RecordPresetListQuery) (RecordPresetPage, error)
+	GetRecordPreset(ctx context.Context, actor workitemmodel.Actor, projectID, presetID string) (workitemmodel.RecordPreset, error)
+}
+
+// Escaped 100-character names can exceed 512 bytes after base64 encoding.
+const MaxRecordPresetCursorBytes = 1024
+
+type RecordPresetListQuery struct {
+	TypeID string
+	Limit  int
+	Cursor string
+}
+
+// List responses never disclose field values.
+type RecordPresetSummary struct {
+	ID          string    `json:"id"`
+	TypeID      string    `json:"typeId"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
+	Title       string    `json:"title,omitempty"`
+	Revision    int64     `json:"revision"`
+	CreatedBy   string    `json:"createdBy"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+type RecordPresetPage struct {
+	Items      []RecordPresetSummary `json:"items"`
+	NextCursor string                `json:"nextCursor,omitempty"`
 }
 
 const (
@@ -107,33 +134,4 @@ type SprintReport struct {
 	Completed  SprintScopeTotals  `json:"completed"`
 	Incomplete SprintScopeTotals  `json:"incomplete"`
 	Items      []SprintReportItem `json:"items"`
-}
-
-// RecordPresetSummary is one preset entry returned by list operations without field values.
-type RecordPresetSummary struct {
-	ID          string    `json:"id"`
-	TypeID      string    `json:"typeId"`
-	Name        string    `json:"name"`
-	Description string    `json:"description,omitempty"`
-	Title       string    `json:"title,omitempty"`
-	Revision    int64     `json:"revision"`
-	CreatedBy   string    `json:"createdBy"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-}
-
-// A full-length escaped preset name can exceed the normal cursor limit.
-const MaxRecordPresetCursorBytes = 1024
-
-// RecordPresetListQuery filters and paginates record presets in one project.
-type RecordPresetListQuery struct {
-	TypeID string
-	Limit  int
-	Cursor string
-}
-
-// RecordPresetPage is one cursor-paginated page of record preset summaries.
-type RecordPresetPage struct {
-	Items      []RecordPresetSummary `json:"items"`
-	NextCursor string                `json:"nextCursor,omitempty"`
 }

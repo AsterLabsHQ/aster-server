@@ -1,16 +1,16 @@
 -- aster:phase=expand
--- Reusable starting values for new work items of one type in one project.
+-- Publication removes presets of retired types. Creator attribution survives membership removal.
 CREATE TABLE record_presets (
     tenant_id text NOT NULL,
     project_id text NOT NULL,
     id uuid NOT NULL,
-    type_id text NOT NULL,
+    type_id text NOT NULL CHECK ((type_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'),
     name text NOT NULL,
     description text NOT NULL DEFAULT '',
     title text NOT NULL DEFAULT '',
     attributes jsonb NOT NULL DEFAULT '{}'::jsonb,
     revision bigint NOT NULL DEFAULT 1,
-    created_by_member_id text NOT NULL,
+    created_by_member_id text NOT NULL CHECK (created_by_member_id <> ''),
     created_at timestamp with time zone NOT NULL DEFAULT statement_timestamp(),
     updated_at timestamp with time zone NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (tenant_id, project_id, id),

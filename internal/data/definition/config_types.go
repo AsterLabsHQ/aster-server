@@ -142,7 +142,7 @@ type (
 	WorkflowStatus                     = configmodel.WorkflowStatus
 	WorkflowTransition                 = configmodel.WorkflowTransition
 	RecordNumberSeriesWriter           = configmodeltx.RecordNumberSeriesWriter
-	RecordPresetPruner                 = configmodeltx.RecordPresetPruner
+	RecordPresetCleaner                = configmodeltx.RecordPresetCleaner
 	TemplateSampleSeeder               = configmodeltx.TemplateSampleSeeder
 	ProjectRoleDefaultCollaborator     = configmodeltx.ProjectRoleDefaultCollaborator
 	WorkflowUpgradeBatchResult         = configmodel.WorkflowUpgradeBatchResult

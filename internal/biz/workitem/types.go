@@ -10,9 +10,6 @@ const (
 	MaxRecordCommentMentions    = workitemmodel.MaxRecordCommentMentions
 	MaxRecordCommentFiles       = workitemmodel.MaxRecordCommentFiles
 	MaxRelatedViewAttachTargets = workitemmodel.MaxRelatedViewAttachTargets
-	MaxRecordPresetsPerProject  = workitemmodel.MaxRecordPresetsPerProject
-	MaxRecordPresetNameRunes    = workitemmodel.MaxRecordPresetNameRunes
-	MaxRecordPresetDescRunes    = workitemmodel.MaxRecordPresetDescRunes
 )
 
 type (

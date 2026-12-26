@@ -78,6 +78,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		CrossSpace:         service3,
 		AgentTools:         agentService,
 		WorkItemBatches:    workitemService,
+		WorkItemPresets:    workitemService,
 		WorkItemSelection:  workitemService,
 		AgentWorkItems:     workitemService,
 	}

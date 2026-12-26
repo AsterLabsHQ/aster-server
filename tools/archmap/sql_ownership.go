@@ -89,15 +89,6 @@ var tableOwnership = map[string]string{
 
 var activePlatformTables = []string{"runtime_active_grants", "background_job_leases", "job_delivery_scopes", "file_quotas", "file_uploads", "file_objects", "media_runs", "media_staging"}
 
-var addedWorkItemTables = strings.Fields(
-	"record_file_bindings record_batches sprint_scope_entries record_moves record_presets record_comment_reactions record_comment_files",
-)
-
-// The frozen inventory must keep its original table set.
-func IsAddedWorkItemTable(name string) bool {
-	return slices.Contains(addedWorkItemTables, name)
-}
-
 var activeAgentTables = strings.Fields(
 	"agent_attempts agent_audits agent_configs agent_limits agent_questions agent_receipts agent_run_activities agent_runs agent_runtimes agent_usage agents",
 )

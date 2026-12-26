@@ -622,7 +622,8 @@ func newTestServer(t *testing.T, svc workitembiz.Repo, projects workitemquery.Pr
 	t.Helper()
 	srv := kratoshttp.NewServer()
 	root := srv.Route("/")
-	h := NewHandler(svc, nil, nil, projects, testObjectMemberHooks())
+	presets, _ := svc.(workitembiz.PresetRepo)
+	h := NewHandler(svc, nil, presets, nil, projects, testObjectMemberHooks())
 	bind := func(method, path string, fn func(kratoshttp.Context, workitembiz.Actor) error) {
 		root.Handle(method, path, func(ctx kratoshttp.Context) error {
 			return fn(ctx, actor)
@@ -839,7 +840,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		hooks := testHooks()
 		hooks.CrossSpaceAttach = cs
 		csSrv := kratoshttp.NewServer()
-		h := NewHandler(stub, nil, nil, nil, hooks)
+		h := NewHandler(stub, nil, nil, nil, nil, hooks)
 		csSrv.Route("/").Handle(http.MethodPost, "/api/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:attach", func(ctx kratoshttp.Context) error {
 			return h.AttachRecordRelatedViewItems(ctx, actor)
 		})
@@ -864,7 +865,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 			archivedPage: workitembiz.ArchivedRecordPage{Items: []workitembiz.Record{{ID: recID, Title: "Old", WorkItemRevision: rev}}, NextCursor: "next"},
 		}
 		readSrv := kratoshttp.NewServer()
-		h := NewHandler(readStub, nil, nil, nil, testHooks())
+		h := NewHandler(readStub, nil, nil, nil, nil, testHooks())
 		r := readSrv.Route("/")
 		r.Handle(http.MethodGet, "/open/v1/my-work", func(ctx kratoshttp.Context) error { return h.MyWork(ctx, actor) })
 		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/workspace", func(ctx kratoshttp.Context) error { return h.Workspace(ctx, actor) })
@@ -939,7 +940,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 				WorkItemSnapshot: workitembiz.WorkItemSnapshot{Record: workitembiz.Record{ID: recID, Title: "Copied Item"}, Revision: rev}},
 		}
 		wSrv := kratoshttp.NewServer()
-		h := NewHandler(wStub, nil, wStub, nil, testHooks())
+		h := NewHandler(wStub, nil, nil, wStub, nil, testHooks())
 		r := wSrv.Route("/")
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records", func(ctx kratoshttp.Context) error { return h.CreateWorkItem(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:copy", func(ctx kratoshttp.Context) error { return h.CopyWorkItem(ctx, actor) })
@@ -1153,7 +1154,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 			return nil
 		}
 		strictSrv := kratoshttp.NewServer()
-		h := NewHandler(&stubService{}, nil, nil, nil, hooks)
+		h := NewHandler(&stubService{}, nil, nil, nil, nil, hooks)
 		r := strictSrv.Route("/")
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:terminate", func(ctx kratoshttp.Context) error { return h.TerminateRecord(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:resume", func(ctx kratoshttp.Context) error { return h.ResumeRecord(ctx, actor) })
@@ -1201,7 +1202,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 			return nil
 		}
 		strictSrv := kratoshttp.NewServer()
-		h := NewHandler(&stubService{}, nil, nil, nil, hooks)
+		h := NewHandler(&stubService{}, nil, nil, nil, nil, hooks)
 		strictSrv.Route("/").Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:copy", func(ctx kratoshttp.Context) error {
 			return h.CopyWorkItem(ctx, actor)
 		})

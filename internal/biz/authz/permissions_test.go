@@ -27,6 +27,34 @@ func TestWorkItemMovePermission(t *testing.T) {
 	}
 }
 
+func TestWorkItemPresetPermissions(t *testing.T) {
+	member, err := NewMemberSubject("tenant", "member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := NewInstallationSubject("tenant", "app", "installation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	delegated, err := NewDelegatedSubject(app, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := new(struct{})
+	for _, action := range []string{"read", "create", "update", "delete"} {
+		id := "work_item_preset." + action
+		scope, err := NewProjectContext(tx, member, "tenant", "project", id)
+		if err != nil || scope.Permission().Subjects != Member || scope.Permission().InstallationScope != "" {
+			t.Fatalf("member permission %s = %+v, %v", id, scope, err)
+		}
+		for _, subject := range []Subject{app, delegated} {
+			if _, err := NewProjectContext(tx, subject, "tenant", "project", id); !errors.Is(err, ErrSubjectNotAllowed) {
+				t.Fatalf("%s authorized subject %v: %v", id, subject.Kind(), err)
+			}
+		}
+	}
+}
+
 func TestMemberCollaborationPermissions(t *testing.T) {
 	member, err := NewMemberSubject("tenant", "member")
 	if err != nil {
@@ -37,7 +65,7 @@ func TestMemberCollaborationPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	tx := new(struct{})
-	for _, id := range []string{"record_preset.read", "record_preset.write", "comment.read", "comment.write"} {
+	for _, id := range []string{"comment.read", "comment.write"} {
 		scope, err := NewProjectContext(tx, member, "tenant", "project", id)
 		if err != nil || scope.ProjectID() != "project" || scope.Permission().Subjects != Member {
 			t.Fatalf("%s: %+v, %v", id, scope, err)

@@ -54,7 +54,7 @@ type CreateWorkItemInput struct {
 	PresetID                                string                             `json:"presetId,omitempty"`
 	BusinessLineID                          string                             `json:"businessLineId,omitempty"`
 	SkipBusinessLineDefault                 bool                               `json:"skipBusinessLineDefault,omitempty"`
-	Title                                   string                             `json:"title"`
+	Title                                   string                             `json:"title,omitempty"`
 	Values                                  map[string]json.RawMessage         `json:"values,omitempty"`
 	OwnerID                                 string                             `json:"ownerId,omitempty"`
 	OwnerNodeID                             string                             `json:"ownerNodeId,omitempty"`

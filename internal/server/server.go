@@ -119,6 +119,7 @@ type Config struct {
 	// local related view routes defined by internal/biz/workitem.
 	WorkItem          workitembiz.Repo
 	WorkItemBatches   workitembiz.BatchRepo
+	WorkItemPresets   workitembiz.PresetRepo
 	WorkItemSelection workitembiz.SelectionReader
 	AgentWorkItems    workitembiz.AgentToolRepo
 }
@@ -153,6 +154,7 @@ type service struct {
 	delegatedQuery     workitemquery.DelegatedReader
 	workItem           workitembiz.Repo
 	workItemBatches    workitembiz.BatchRepo
+	workItemPresets    workitembiz.PresetRepo
 	workItemSelection  workitembiz.SelectionReader
 	agentWorkItems     workitembiz.AgentToolRepo
 	secureCookies      bool
@@ -216,6 +218,7 @@ func registerHTTP(server *kratoshttp.Server, cfg Config, role conf.Role, remote 
 		delegatedQuery:     cfg.DelegatedQuery,
 		workItem:           cfg.WorkItem,
 		workItemBatches:    cfg.WorkItemBatches,
+		workItemPresets:    cfg.WorkItemPresets,
 		workItemSelection:  cfg.WorkItemSelection,
 		agentWorkItems:     cfg.AgentWorkItems,
 		secureCookies:      !cfg.PlainHTTP,
@@ -333,7 +336,7 @@ func (s service) authorizeAuthenticated(
 		}
 		for name, values := range ctx.Vars() {
 			if len(values) != 1 || !validPathIdentifier(name, values[0]) {
-				return writeError(ctx, http.StatusBadRequest, "invalid_path", "资源标识无效")
+				return writeError(ctx, http.StatusBadRequest, "invalid_path", "invalid resource identifier")
 			}
 		}
 		captureAccessLogResources(ctx)

@@ -99,7 +99,7 @@ func readIdempotencyKey(ctx kratoshttp.Context) (string, bool) {
 		return "", true
 	}
 	if len(keys) != 1 || !validIdentifier(keys[0]) {
-		_ = writeError(ctx, http.StatusBadRequest, "invalid_idempotency_key", "请提供一个不超过 128 个字符的幂等键，仅可使用字母、数字、点、下划线和连字符")
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_idempotency_key", "supply one idempotency key of up to 128 letters, digits, dots, underscores or hyphens")
 		return "", false
 	}
 	return keys[0], true
@@ -148,7 +148,7 @@ func readJSONInto(ctx kratoshttp.Context, sizeLimit int64, validate func([]byte)
 	request := ctx.Request()
 	contentType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
 	if err != nil || contentType != "application/json" {
-		_ = writeError(ctx, http.StatusUnsupportedMediaType, "unsupported_media_type", "请使用 application/json 格式提交请求正文")
+		_ = writeError(ctx, http.StatusUnsupportedMediaType, "unsupported_media_type", "send an application/json body")
 		return false
 	}
 	reader := limitRequestBody(ctx, sizeLimit)
@@ -240,10 +240,10 @@ func validateObjectProperties(raw []byte, properties ...string) error {
 func writeJSONError(ctx kratoshttp.Context, err error) {
 	var limit *http.MaxBytesError
 	if errors.As(err, &limit) {
-		_ = writeError(ctx, http.StatusRequestEntityTooLarge, "body_too_large", "请求正文超过此操作的大小限制")
+		_ = writeError(ctx, http.StatusRequestEntityTooLarge, "body_too_large", "the request body exceeds this operation's limit")
 		return
 	}
-	_ = writeError(ctx, http.StatusBadRequest, "invalid_json", "请提交一个符合此操作要求的 JSON 对象")
+	_ = writeError(ctx, http.StatusBadRequest, "invalid_json", "expected one JSON object matching the operation schema")
 }
 
 func nonnegativeJSONRevision(raw json.RawMessage) bool {
@@ -340,13 +340,13 @@ func readRecordPage(ctx kratoshttp.Context) (workitemmodel.RecordPageQuery, bool
 func readRecordPageValues(ctx kratoshttp.Context, values url.Values, cursorLimit int) (workitemmodel.RecordPageQuery, bool) {
 	input := workitemmodel.RecordPageQuery{Limit: 50, Cursor: values.Get("cursor")}
 	if len(values["limit"]) > 1 || len(values["cursor"]) > 1 || len(input.Cursor) > cursorLimit {
-		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "每页数量和分页标识只能提供一次，且分页标识不能过长")
+		_ = writeError(ctx, http.StatusBadRequest, "invalid_query", "supply a single limit and cursor")
 		return input, false
 	}
 	if values.Has("limit") {
 		limit, err := strconv.Atoi(values.Get("limit"))
 		if err != nil || limit < 1 || limit > 100 {
-			_ = writeError(ctx, http.StatusBadRequest, "invalid_limit", "每页数量须为 1 至 100")
+			_ = writeError(ctx, http.StatusBadRequest, "invalid_limit", "limit must be between 1 and 100")
 			return input, false
 		}
 		input.Limit = limit

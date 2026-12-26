@@ -80,6 +80,10 @@ type Repo interface {
 	PreviewRecordMove(context.Context, Actor, string, string, RecordMoveInput) (RecordMovePreview, error)
 	MoveRecord(context.Context, Actor, string, string, RecordMoveInput, WorkItemRevision, string, string) (Record, error)
 	MoveSprintItems(context.Context, Actor, string, string, MoveSprintItemsInput) (MoveSprintItemsResult, error)
+}
+
+// PresetRepo keeps saved form changes independent of work-item mutations.
+type PresetRepo interface {
 	CreateRecordPreset(context.Context, Actor, string, CreateRecordPresetInput) (RecordPreset, error)
 	UpdateRecordPreset(context.Context, Actor, string, string, UpdateRecordPresetInput) (RecordPreset, error)
 	DeleteRecordPreset(context.Context, Actor, string, string, int64) error

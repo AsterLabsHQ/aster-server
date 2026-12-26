@@ -11,8 +11,8 @@ import (
 // inside the caller's write transaction until workitem extracts.
 type RecordNumberSeriesWriter func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, series []configmodel.RecordNumberSeries) error
 
-// Type removal must discard presets in the same transaction as publication.
-type RecordPresetPruner func(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string) error
+// RecordPresetCleaner prevents a reused type ID from inheriting old presets.
+type RecordPresetCleaner func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, typeIDs []string) error
 
 // TemplateSampleSeeder creates sample work items and links for built-in project
 // templates inside the project creation transaction until workitem extracts.

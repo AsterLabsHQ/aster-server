@@ -198,6 +198,8 @@ db_exception_tasks:
       record_node_assignees: C1/C2
       record_node_intent_items: C1/C2
       record_node_intents: C1/C2
+      # Publication cleans retired types until phase F can use a versioned event.
+      record_presets: C2
       record_role_assignments: C1/C2
       search_documents: C5
       # L1 §5 C8：project 在空间管理事务中调用 identity 维护权限组，F 阶段改由身份服务独立执行。

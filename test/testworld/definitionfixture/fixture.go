@@ -81,7 +81,7 @@ func New(conn *sql.DB, access ProjectBusinessLineAccess, options ...Option) *Ser
 		definition.WithNotificationWriter(notificationdata.Writer()),
 		definition.WithViewsWriter(viewsdata.Writer()),
 		definition.WithRecordNumberSeriesWriter(workitemdata.PersistRecordNumberSeriesTx),
-		definition.WithRecordPresetPruner(workitemdata.DeleteRecordPresetsForTypeTx),
+		definition.WithRecordPresetCleaner(workitemdata.DeleteRecordPresetsForTypesTx),
 		definition.WithProjectRoleDefaultCollaborator(workitemdata.ProjectRoleDefaultCollaborator()),
 	)
 	all = append(all, options...)
@@ -99,6 +99,7 @@ var (
 	WithPlanningWriter                 = definition.WithPlanningWriter
 	WithCrossSpaceHooks                = definition.WithCrossSpaceHooks
 	WithRecordNumberSeriesWriter       = definition.WithRecordNumberSeriesWriter
+	WithRecordPresetCleaner            = definition.WithRecordPresetCleaner
 	WithTemplateSampleSeeder           = definition.WithTemplateSampleSeeder
 	WithProjectRoleDefaultCollaborator = definition.WithProjectRoleDefaultCollaborator
 	WithWorkflowUpgradeBatchExecutor   = definition.WithWorkflowUpgradeBatchExecutor

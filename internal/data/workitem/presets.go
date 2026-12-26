@@ -16,7 +16,6 @@ const (
 	recordPresetCreatedEvent = "project.record_preset_created"
 	recordPresetUpdatedEvent = "project.record_preset_updated"
 	recordPresetDeletedEvent = "project.record_preset_deleted"
-	recordPresetReturning    = `id::text, type_id, name, description, title, revision, created_by_member_id, created_at, updated_at, attributes`
 )
 
 func (access recordAccess) projectPresetValues(ctx context.Context, item workitembiz.RecordPreset) (workitembiz.RecordPreset, error) {
@@ -49,113 +48,135 @@ func requireUniquePresetName(ctx context.Context, tx *sql.Tx, tenantID, projectI
 }
 
 func (s *Service) appendRecordPresetEvent(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, eventType string, preset workitembiz.RecordPreset) error {
+	if s.projectEvents == nil {
+		return errors.New("workitem project event writer is required")
+	}
 	return s.appendProjectEvent(ctx, tx, actor, projectID, eventType,
 		ProjectEventResource{Type: "record_preset", ID: preset.ID, Revision: preset.Revision},
 		map[string]any{"presetId": preset.ID, "typeId": preset.TypeID, "name": preset.Name})
 }
 
-func validatePresetValues(ctx context.Context, access recordAccess, definition configmodel.ProjectDefinition,
-	kind configmodel.ProjectWorkItemType, values map[string]json.RawMessage,
-) (map[string]json.RawMessage, error) {
-	if len(values) == 0 {
-		return map[string]json.RawMessage{}, nil
-	}
-	probe := workitembiz.Record{TypeID: kind.ID}
-	if err := access.checkFieldWrites(ctx, probe, values); err != nil {
-		return nil, err
-	}
-	fields := projectTypeFields(definition, kind)
-	cleaned, err := workitemmodel.NormalizePresetValues(fields, values)
-	if err != nil {
-		return nil, access.describeFieldError(ctx, probe, nil, err)
-	}
-	members := make(map[string]struct{})
-	for id, raw := range cleaned {
-		collectNewFieldMembers(members, fields[id], nil, raw)
-	}
-	if err := validateNewFieldMembers(ctx, access.tx, access.actor.TenantID(), access.projectID, members); err != nil {
-		return nil, err
-	}
-	return cleaned, nil
+// The project lock serializes the cap, name checks and revision checks with publication.
+func (s *Service) writeRecordPreset(ctx context.Context, actor workitembiz.Actor, projectID, permission string, run func(recordAccess, int64) error) error {
+	return s.writeOrdinaryProjectRecord(ctx, actor, projectID, "", false, func(tx *sql.Tx, revision int64) error {
+		if _, err := recordAuthorizationContext(tx, actor, projectID, permission); err != nil {
+			return err
+		}
+		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+		if err != nil {
+			return err
+		}
+		access.projectDefinitions = make(recordProjectDefinitions)
+		return run(access, revision)
+	})
 }
 
-func loadRecordPresetWriteAccess(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string) (recordAccess, error) {
-	scope, err := recordAuthorizationContext(tx, actor, projectID, "record_preset.write")
-	if err != nil {
-		return recordAccess{}, err
+func (access recordAccess) validatePresetValues(ctx context.Context, revision int64, typeID string, values map[string]json.RawMessage) error {
+	if len(values) == 0 {
+		return nil
 	}
-	return loadRecordWriteAccess(ctx, scope.Transaction(), actor, scope.ProjectID())
+	probe := workitembiz.Record{TypeID: typeID}
+	if err := access.checkFieldWrites(ctx, probe, values); err != nil {
+		return err
+	}
+	definition, err := access.projectDefinitions.load(ctx, access.tx, access.actor.TenantID(), access.projectID, revision)
+	if err != nil {
+		return err
+	}
+	kind, err := configuredProjectType(definition, typeID)
+	if err != nil {
+		return err
+	}
+	members, err := workitemmodel.ValidatePresetValues(definition, kind, values)
+	if err != nil {
+		return access.describeFieldError(ctx, probe, nil, err)
+	}
+	return validateNewFieldMembers(ctx, access.tx, access.actor.TenantID(), access.projectID, members)
+}
+
+func (access recordAccess) presetCopyContext(ctx context.Context, revision int64, source workitembiz.Record) (workitemmodel.RecordCopyContext, error) {
+	var cfg workitemmodel.RecordCopyContext
+	cfg.Admin = access.admin
+	if len(source.Values) == 0 {
+		return cfg, nil
+	}
+	tenantID := access.actor.TenantID()
+	var err error
+	cfg.Definition, err = access.projectDefinitions.load(ctx, access.tx, tenantID, access.projectID, revision)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Kind, err = configuredProjectType(cfg.Definition, source.TypeID)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.FieldAccess, err = access.loadCopyFieldAccess(ctx, source, cfg.Kind)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.ActiveMembers, err = loadActiveProjectMembersForCopy(ctx, access.tx, tenantID, access.projectID, cfg.Definition, []workitembiz.Record{source})
+	return cfg, err
+}
+
+func (access recordAccess) prepareRecordPreset(ctx context.Context, revision int64, input workitembiz.CreateRecordPresetInput) (workitembiz.RecordPreset, error) {
+	if input.SourceRecordID == "" {
+		if err := access.loadCreatableRecordType(ctx, input.TypeID, true); err != nil {
+			return workitembiz.RecordPreset{}, err
+		}
+		if err := access.validatePresetValues(ctx, revision, input.TypeID, input.Values); err != nil {
+			return workitembiz.RecordPreset{}, err
+		}
+		return workitembiz.RecordPreset{
+			TypeID: input.TypeID, Name: input.Name, Description: input.Description, Title: input.Title, Values: input.Values,
+		}, nil
+	}
+	if err := access.lockRecordForCopy(ctx, input.SourceRecordID); err != nil {
+		return workitembiz.RecordPreset{}, err
+	}
+	if err := access.requireRecordVisibility(ctx, input.SourceRecordID, false); err != nil {
+		return workitembiz.RecordPreset{}, err
+	}
+	source, err := findFullRecordIncludingArchived(ctx, access.tx, access.actor.TenantID(), access.projectID, input.SourceRecordID)
+	if err != nil {
+		return workitembiz.RecordPreset{}, err
+	}
+	if err := access.loadCreatableRecordType(ctx, source.TypeID, true); err != nil {
+		return workitembiz.RecordPreset{}, err
+	}
+	cfg, err := access.presetCopyContext(ctx, revision, source)
+	if err != nil {
+		return workitembiz.RecordPreset{}, err
+	}
+	return input.FromSource(source, cfg), nil
 }
 
 func (s *Service) CreateRecordPreset(ctx context.Context, actor workitembiz.Actor, projectID string, input workitembiz.CreateRecordPresetInput) (workitembiz.RecordPreset, error) {
-	if actor.IsApplication() {
-		return workitembiz.RecordPreset{}, applicationOperationForbidden()
+	if err := workitemmodel.RequirePresetMember(actor); err != nil {
+		return workitembiz.RecordPreset{}, err
 	}
 	input, err := input.Normalize()
 	if err != nil {
 		return workitembiz.RecordPreset{}, err
 	}
 	var created workitembiz.RecordPreset
-	// The exclusive project lock serializes checks of the name and count.
-	err = s.writeOrdinaryProjectRecord(ctx, actor, projectID, "", false, func(tx *sql.Tx, revision int64) error {
-		access, err := loadRecordPresetWriteAccess(ctx, tx, actor, projectID)
+	err = s.writeRecordPreset(ctx, actor, projectID, "work_item_preset.create", func(access recordAccess, revision int64) error {
+		preset, err := access.prepareRecordPreset(ctx, revision, input)
 		if err != nil {
 			return err
 		}
-		access.projectDefinitions = make(recordProjectDefinitions)
-
-		typeID, title := input.TypeID, input.Title
-		var values map[string]json.RawMessage
-		if input.TypeID != "" {
-			if err := access.loadCreatableRecordType(ctx, input.TypeID, true); err != nil {
-				return err
-			}
-			definition, err := access.projectDefinitions.load(ctx, tx, actor.TenantID(), projectID, revision)
-			if err != nil {
-				return err
-			}
-			kind, err := configuredProjectType(definition, input.TypeID)
-			if err != nil {
-				return err
-			}
-			values, err = validatePresetValues(ctx, access, definition, kind, input.Values)
-			if err != nil {
-				return err
-			}
-		} else {
-			if err := access.lockRecordForCopy(ctx, input.SourceRecordID); err != nil {
-				return err
-			}
-			if err := access.requireRecordVisibility(ctx, input.SourceRecordID, false); err != nil {
-				return err
-			}
-			source, err := findFullRecordIncludingArchived(ctx, tx, actor.TenantID(), projectID, input.SourceRecordID)
-			if err != nil {
-				return err
-			}
-			if err := access.loadCreatableRecordType(ctx, source.TypeID, true); err != nil {
-				return err
-			}
-			cfg, err := access.presetCopyContext(ctx, source, revision)
-			if err != nil {
-				return err
-			}
-			copyInput := workitemmodel.PlanRecordCopy(source, cfg).Input
-			typeID, title, values = source.TypeID, copyInput.Title, copyInput.Values
-		}
+		tx := access.tx
 		var count int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM record_presets WHERE (tenant_id, project_id) = ($1, $2)`,
 			actor.TenantID(), projectID).Scan(&count); err != nil {
 			return err
 		}
-		if err := workitemmodel.RequireRecordPresetCapacity(count); err != nil {
+		if err := workitemmodel.RequirePresetCapacity(count); err != nil {
 			return err
 		}
-		if err := requireUniquePresetName(ctx, tx, actor.TenantID(), projectID, typeID, input.Name, ""); err != nil {
+		if err := requireUniquePresetName(ctx, tx, actor.TenantID(), projectID, preset.TypeID, preset.Name, ""); err != nil {
 			return err
 		}
-
-		rawValues, err := workitemmodel.EncodePresetValues(values)
+		rawValues, err := preset.EncodeValues()
 		if err != nil {
 			return err
 		}
@@ -163,16 +184,23 @@ func (s *Service) CreateRecordPreset(ctx context.Context, actor workitembiz.Acto
 		if err != nil {
 			return err
 		}
-		created, err = workitemtx.ScanRecordPreset(tx.QueryRowContext(ctx, `INSERT INTO record_presets (
-			tenant_id, project_id, id, type_id, name, description, title, attributes,
-			revision, created_by_member_id, created_at, updated_at
-		) VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8::jsonb, 1, $9, statement_timestamp(), statement_timestamp())
-		RETURNING `+recordPresetReturning,
-			actor.TenantID(), projectID, id, typeID, input.Name, input.Description, title, string(rawValues), actor.MemberID()))
+		created, err = workitemtx.ScanRecordPreset(tx.QueryRowContext(ctx, `INSERT INTO record_presets AS p (
+			tenant_id, project_id, id, type_id, name, description, title, attributes, created_by_member_id
+		) VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8::jsonb, $9)
+		RETURNING `+workitemtx.RecordPresetColumns,
+			actor.TenantID(), projectID, id, preset.TypeID, preset.Name, preset.Description, preset.Title, string(rawValues), actor.MemberID()))
 		if err != nil {
 			return err
 		}
-		return s.appendRecordPresetEvent(ctx, tx, actor, projectID, recordPresetCreatedEvent, created)
+		// JSONB can expand numbers written in exponent notation.
+		if _, err := created.EncodeValues(); err != nil {
+			return err
+		}
+		if err := s.appendRecordPresetEvent(ctx, tx, actor, projectID, recordPresetCreatedEvent, created); err != nil {
+			return err
+		}
+		created, err = access.projectPresetValues(ctx, created)
+		return err
 	})
 	if err != nil {
 		return workitembiz.RecordPreset{}, err
@@ -180,136 +208,94 @@ func (s *Service) CreateRecordPreset(ctx context.Context, actor workitembiz.Acto
 	return created, nil
 }
 
-func (access recordAccess) loadRecordPresetForWrite(ctx context.Context, presetID string, notFoundErr error) (workitembiz.RecordPreset, configmodel.WorkItemActionPolicy, error) {
+func (access recordAccess) loadRecordPreset(ctx context.Context, presetID string, notFoundErr error) (workitembiz.RecordPreset, configmodel.WorkItemActionPolicy, error) {
+	var policy configmodel.WorkItemActionPolicy
 	if !workitembiz.ValidWorkItemID(presetID) {
-		return workitembiz.RecordPreset{}, configmodel.WorkItemActionPolicy{}, notFoundErr
+		return workitembiz.RecordPreset{}, policy, notFoundErr
 	}
 	var rawPolicy, rawGroups []byte
-	item, err := workitemtx.ScanRecordPreset(access.tx.QueryRowContext(ctx, `SELECT `+workitemtx.PresetColumns+`, kind.action_policy, to_jsonb(kind.read_group_ids)
+	item, err := workitemtx.ScanRecordPreset(access.tx.QueryRowContext(ctx, `SELECT `+workitemtx.RecordPresetColumns+`, kind.action_policy, to_jsonb(kind.read_group_ids)
 		FROM record_presets p
 		JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (p.tenant_id, p.project_id, p.type_id)
 		WHERE (p.tenant_id, p.project_id, p.id) = ($1, $2, $3::uuid)`,
 		access.actor.TenantID(), access.projectID, presetID), &rawPolicy, &rawGroups)
 	if errors.Is(err, sql.ErrNoRows) {
-		return workitembiz.RecordPreset{}, configmodel.WorkItemActionPolicy{}, notFoundErr
+		return workitembiz.RecordPreset{}, policy, notFoundErr
 	}
 	if err != nil {
-		return workitembiz.RecordPreset{}, configmodel.WorkItemActionPolicy{}, err
+		return workitembiz.RecordPreset{}, policy, err
 	}
 	var groups []string
 	if err := json.Unmarshal(rawGroups, &groups); err != nil {
-		return workitembiz.RecordPreset{}, configmodel.WorkItemActionPolicy{}, err
+		return workitembiz.RecordPreset{}, policy, err
 	}
-	allowed, err := access.canReadTypeGroups(ctx, groups, true)
+	allowed, err := access.canReadTypeGroups(ctx, groups, access.writing)
 	if err != nil {
-		return workitembiz.RecordPreset{}, configmodel.WorkItemActionPolicy{}, err
+		return workitembiz.RecordPreset{}, policy, err
 	}
 	if !allowed {
-		return workitembiz.RecordPreset{}, configmodel.WorkItemActionPolicy{}, notFoundErr
+		return workitembiz.RecordPreset{}, policy, notFoundErr
 	}
-	var policy configmodel.WorkItemActionPolicy
 	if len(rawPolicy) > 0 {
 		if err := json.Unmarshal(rawPolicy, &policy); err != nil {
-			return workitembiz.RecordPreset{}, configmodel.WorkItemActionPolicy{}, err
+			return workitembiz.RecordPreset{}, policy, err
 		}
 	}
 	return item, policy, nil
 }
 
 func (access recordAccess) loadMutableRecordPreset(ctx context.Context, presetID string, revision int64) (workitembiz.RecordPreset, error) {
-	current, policy, err := access.loadRecordPresetForWrite(ctx, presetID, missing("record_preset_not_found", "工作项预设不存在或无法访问"))
+	current, policy, err := access.loadRecordPreset(ctx, presetID, missing("record_preset_not_found", "工作项预设不存在或无法访问"))
 	if err != nil {
 		return workitembiz.RecordPreset{}, err
 	}
-	if !access.admin {
-		canCreate, err := access.allowsCreateAction(ctx, policy.Create, true)
-		if err != nil {
-			return workitembiz.RecordPreset{}, err
-		}
-		if !canCreate {
-			return workitembiz.RecordPreset{}, recordActionForbidden()
-		}
+	canCreate, err := access.allowsCreateAction(ctx, policy.Create, true)
+	if err != nil {
+		return workitembiz.RecordPreset{}, err
 	}
-	if err := current.RequireMutation(access.actor.MemberID(), access.admin, revision); err != nil {
+	if err := current.RequireMutation(access.memberID(), access.admin, canCreate, revision); err != nil {
 		return workitembiz.RecordPreset{}, err
 	}
 	return current, nil
 }
 
 func (s *Service) UpdateRecordPreset(ctx context.Context, actor workitembiz.Actor, projectID, presetID string, input workitembiz.UpdateRecordPresetInput) (workitembiz.RecordPreset, error) {
-	if actor.IsApplication() {
-		return workitembiz.RecordPreset{}, applicationOperationForbidden()
+	if err := workitemmodel.RequirePresetMember(actor); err != nil {
+		return workitembiz.RecordPreset{}, err
 	}
 	input, err := input.Normalize()
 	if err != nil {
 		return workitembiz.RecordPreset{}, err
 	}
 	var updated workitembiz.RecordPreset
-	err = s.writeOrdinaryProjectRecord(ctx, actor, projectID, "", false, func(tx *sql.Tx, revision int64) error {
-		access, err := loadRecordPresetWriteAccess(ctx, tx, actor, projectID)
-		if err != nil {
-			return err
-		}
-		access.projectDefinitions = make(recordProjectDefinitions)
-
+	err = s.writeRecordPreset(ctx, actor, projectID, "work_item_preset.update", func(access recordAccess, revision int64) error {
 		current, err := access.loadMutableRecordPreset(ctx, presetID, input.Revision)
 		if err != nil {
 			return err
 		}
-
-		patch := input
-		var fieldAccess map[string]workitemmodel.CopyFieldAccess
-		if input.Values != nil {
-			definition, err := access.projectDefinitions.load(ctx, tx, actor.TenantID(), projectID, revision)
-			if err != nil {
-				return err
-			}
-			kind, err := configuredProjectType(definition, current.TypeID)
-			if err != nil {
-				return err
-			}
-			validated, err := validatePresetValues(ctx, access, definition, kind, input.Values)
-			if err != nil {
-				return err
-			}
-			patch.Values = validated
-			probe := workitembiz.Record{TypeID: current.TypeID, Values: current.Values}
-			fieldAccess, err = access.loadCopyFieldAccess(ctx, probe, kind)
+		var readable map[string]bool
+		probe := workitembiz.Record{TypeID: current.TypeID, Values: current.Values}
+		if input.Values != nil && len(current.Values) != 0 {
+			readable, err = access.readableRecordFieldIDsWithLock(ctx, probe, true)
 			if err != nil {
 				return err
 			}
 		}
-
-		next, changed := patch.Apply(current, access.admin, fieldAccess)
-		if next.Name != current.Name {
-			if err := requireUniquePresetName(ctx, tx, actor.TenantID(), projectID, current.TypeID, next.Name, current.ID); err != nil {
+		plan := current.PlanUpdate(input, access.admin, readable)
+		next := plan.Next
+		if plan.Changed {
+			if err := access.validatePresetValues(ctx, revision, current.TypeID, plan.Assignments); err != nil {
 				return err
 			}
-		}
-		saved := current
-		if changed {
-			rawValues, err := workitemmodel.EncodePresetValues(next.Values)
+			if err := access.checkFieldWrites(ctx, probe, plan.Removals); err != nil {
+				return err
+			}
+			next, err = s.saveRecordPreset(ctx, access, current, next)
 			if err != nil {
 				return err
 			}
-			saved, err = workitemtx.ScanRecordPreset(tx.QueryRowContext(ctx, `UPDATE record_presets
-				SET name = $5, description = $6, title = $7, attributes = $8::jsonb,
-					revision = revision + 1, updated_at = GREATEST(updated_at, statement_timestamp())
-				WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3::uuid, $4)
-				RETURNING `+recordPresetReturning,
-				actor.TenantID(), projectID, current.ID, input.Revision, next.Name, next.Description, next.Title, string(rawValues)))
-			if errors.Is(err, sql.ErrNoRows) {
-				return workitemmodel.StaleRecordPresetRevision()
-			}
-			if err != nil {
-				return err
-			}
-			if err := s.appendRecordPresetEvent(ctx, tx, actor, projectID, recordPresetUpdatedEvent, saved); err != nil {
-				return err
-			}
 		}
-
-		updated, err = access.projectPresetValues(ctx, saved)
+		updated, err = access.projectPresetValues(ctx, next)
 		return err
 	})
 	if err != nil {
@@ -318,23 +304,51 @@ func (s *Service) UpdateRecordPreset(ctx context.Context, actor workitembiz.Acto
 	return updated, nil
 }
 
-func (s *Service) DeleteRecordPreset(ctx context.Context, actor workitembiz.Actor, projectID, presetID string, revision int64) error {
-	if actor.IsApplication() {
-		return applicationOperationForbidden()
+func (s *Service) saveRecordPreset(ctx context.Context, access recordAccess, current, next workitembiz.RecordPreset) (workitembiz.RecordPreset, error) {
+	tenantID, projectID, tx := access.actor.TenantID(), access.projectID, access.tx
+	if next.Name != current.Name {
+		if err := requireUniquePresetName(ctx, tx, tenantID, projectID, next.TypeID, next.Name, next.ID); err != nil {
+			return workitembiz.RecordPreset{}, err
+		}
 	}
-	if err := workitemmodel.ValidatePositiveRevision(revision); err != nil {
+	rawValues, err := next.EncodeValues()
+	if err != nil {
+		return workitembiz.RecordPreset{}, err
+	}
+	saved, err := workitemtx.ScanRecordPreset(tx.QueryRowContext(ctx, `UPDATE record_presets AS p
+		SET name = $5, description = $6, title = $7, attributes = $8::jsonb,
+			revision = revision + 1, updated_at = GREATEST(updated_at, statement_timestamp())
+		WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3::uuid, $4)
+		RETURNING `+workitemtx.RecordPresetColumns,
+		tenantID, projectID, next.ID, next.Revision, next.Name, next.Description, next.Title, string(rawValues)))
+	if errors.Is(err, sql.ErrNoRows) {
+		return workitembiz.RecordPreset{}, workitemmodel.StalePresetRevision()
+	}
+	if err != nil {
+		return workitembiz.RecordPreset{}, err
+	}
+	if _, err := saved.EncodeValues(); err != nil {
+		return workitembiz.RecordPreset{}, err
+	}
+	if err := s.appendRecordPresetEvent(ctx, tx, access.actor, projectID, recordPresetUpdatedEvent, saved); err != nil {
+		return workitembiz.RecordPreset{}, err
+	}
+	return saved, nil
+}
+
+func (s *Service) DeleteRecordPreset(ctx context.Context, actor workitembiz.Actor, projectID, presetID string, revision int64) error {
+	if err := workitemmodel.RequirePresetMember(actor); err != nil {
 		return err
 	}
-	return s.writeOrdinaryProjectRecord(ctx, actor, projectID, "", false, func(tx *sql.Tx, _ int64) error {
-		access, err := loadRecordPresetWriteAccess(ctx, tx, actor, projectID)
-		if err != nil {
-			return err
-		}
+	if err := workitemmodel.ValidatePresetRevision(revision); err != nil {
+		return err
+	}
+	return s.writeRecordPreset(ctx, actor, projectID, "work_item_preset.delete", func(access recordAccess, _ int64) error {
 		current, err := access.loadMutableRecordPreset(ctx, presetID, revision)
 		if err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM record_presets
+		res, err := access.tx.ExecContext(ctx, `DELETE FROM record_presets
 			WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3::uuid, $4)`,
 			actor.TenantID(), projectID, current.ID, revision)
 		if err != nil {
@@ -345,49 +359,24 @@ func (s *Service) DeleteRecordPreset(ctx context.Context, actor workitembiz.Acto
 			return err
 		}
 		if affected == 0 {
-			return workitemmodel.StaleRecordPresetRevision()
+			return workitemmodel.StalePresetRevision()
 		}
-		return s.appendRecordPresetEvent(ctx, tx, actor, projectID, recordPresetDeletedEvent, current)
+		return s.appendRecordPresetEvent(ctx, access.tx, actor, projectID, recordPresetDeletedEvent, current)
 	})
 }
 
-func (s *Service) applyRecordPresetToCreateInput(ctx context.Context, access recordAccess, configRevision int64,
-	input workitembiz.CreateWorkItemInput,
-) (workitembiz.CreateWorkItemInput, error) {
-	preset, _, err := access.loadRecordPresetForWrite(ctx, input.PresetID, invalid("record_preset_not_found", "工作项预设不存在或无法访问"))
+func (access recordAccess) applyRecordPreset(ctx context.Context, revision int64, input workitembiz.CreateWorkItemInput) (workitembiz.CreateWorkItemInput, error) {
+	if _, err := recordAuthorizationContext(access.tx, access.actor, access.projectID, "work_item_preset.read"); err != nil {
+		return workitembiz.CreateWorkItemInput{}, err
+	}
+	preset, _, err := access.loadRecordPreset(ctx, input.PresetID, invalid("record_preset_not_found", "工作项预设不存在或无法访问"))
 	if err != nil {
 		return workitembiz.CreateWorkItemInput{}, err
 	}
-	cfg, err := access.presetCopyContext(ctx, workitembiz.Record{TypeID: preset.TypeID, Values: preset.Values}, configRevision)
+	probe := workitembiz.Record{TypeID: preset.TypeID, Values: preset.Values}
+	cfg, err := access.presetCopyContext(ctx, revision, probe)
 	if err != nil {
 		return workitembiz.CreateWorkItemInput{}, err
 	}
 	return preset.ApplyTo(input, cfg)
-}
-
-func (access recordAccess) presetCopyContext(ctx context.Context, source workitembiz.Record, revision int64) (workitemmodel.RecordCopyContext, error) {
-	var cfg workitemmodel.RecordCopyContext
-	cfg.Admin = access.admin
-	var err error
-	cfg.Definition, err = access.projectDefinitions.load(ctx, access.tx, access.actor.TenantID(), access.projectID, revision)
-	if err != nil {
-		return cfg, err
-	}
-	cfg.Kind, err = configuredProjectType(cfg.Definition, source.TypeID)
-	if err != nil {
-		return cfg, err
-	}
-	cfg.ActiveMembers, err = loadActiveProjectMembersForCopy(ctx, access.tx, access.actor.TenantID(), access.projectID, cfg.Definition, []workitembiz.Record{source})
-	if err != nil {
-		return cfg, err
-	}
-	cfg.FieldAccess, err = access.loadCopyFieldAccess(ctx, source, cfg.Kind)
-	return cfg, err
-}
-
-// Definition drops the type in this transaction, so no preset can outlive it.
-func DeleteRecordPresetsForTypeTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM record_presets
-		WHERE (tenant_id, project_id, type_id) = ($1, $2, $3)`, tenantID, projectID, typeID)
-	return err
 }

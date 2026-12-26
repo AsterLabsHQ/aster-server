@@ -13,7 +13,6 @@ import (
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
-// ListRecordPresets handles GET /open/v1/projects/{projectId}/record-presets.
 func (h *Handler) ListRecordPresets(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	values, err := routeauth.Query(ctx)
 	if err != nil {
@@ -26,7 +25,7 @@ func (h *Handler) ListRecordPresets(ctx kratoshttp.Context, actor workitembiz.Ac
 				return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "每个查询参数只能提供一次")
 			}
 		default:
-			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "预设查询参数无效")
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "工作项预设查询参数无效")
 		}
 	}
 	query := workitemquery.RecordPresetListQuery{
@@ -39,7 +38,7 @@ func (h *Handler) ListRecordPresets(ctx kratoshttp.Context, actor workitembiz.Ac
 	if values.Has("limit") {
 		limit, err := strconv.Atoi(values.Get("limit"))
 		if err != nil || limit == 0 {
-			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_limit", "每页预设数量须为 1 至 100")
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_limit", "每页数量须在 1 到 100 之间")
 		}
 		query.Limit, err = workitemmodel.RecordPageLimit(limit)
 		if err != nil {
@@ -47,7 +46,7 @@ func (h *Handler) ListRecordPresets(ctx kratoshttp.Context, actor workitembiz.Ac
 		}
 	}
 	if len(query.Cursor) > workitemquery.MaxRecordPresetCursorBytes {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_cursor", "预设分页标识无效")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_cursor", "工作项预设分页游标无效")
 	}
 	projectID := ctx.Vars().Get("projectId")
 	if !h.hooks.ValidIdentifier(projectID) {
@@ -66,7 +65,6 @@ func (h *Handler) ListRecordPresets(ctx kratoshttp.Context, actor workitembiz.Ac
 	return ctx.JSON(http.StatusOK, page)
 }
 
-// GetRecordPreset handles GET /open/v1/projects/{projectId}/record-presets/{presetId}.
 func (h *Handler) GetRecordPreset(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	vars := ctx.Vars()
 	projectID, presetID := vars.Get("projectId"), vars.Get("presetId")
@@ -86,13 +84,12 @@ func (h *Handler) GetRecordPreset(ctx kratoshttp.Context, actor workitembiz.Acto
 	return ctx.JSON(http.StatusOK, preset)
 }
 
-// CreateRecordPreset handles POST /open/v1/projects/{projectId}/record-presets.
 func (h *Handler) CreateRecordPreset(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	projectID := ctx.Vars().Get("projectId")
 	if !h.hooks.ValidIdentifier(projectID) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "项目标识无效")
 	}
-	var hasTitle, hasType, hasSource bool
+	var hasType, hasSource, hasTitle bool
 	input, ok := readJSON[workitembiz.CreateRecordPresetInput](h, ctx, h.hooks.RecordValueJSONBodyLimit, func(raw []byte) error {
 		if err := h.hooks.ValidateObjectProperties(raw, "typeId", "sourceRecordId", "name", "description", "title", "values"); err != nil {
 			return err
@@ -114,18 +111,18 @@ func (h *Handler) CreateRecordPreset(ctx kratoshttp.Context, actor workitembiz.A
 	if !ok {
 		return nil
 	}
-	// Empty optional properties still select an input form.
+	// Decoding into strings loses the distinction between empty and absent keys.
 	if hasSource && (hasType || hasTitle) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_preset", "从现有工作项创建预设时不能同时提交类型或标题")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_preset", "请仅指定工作项类型或来源工作项，从工作项创建时不能提交标题或字段值")
 	}
 	input, err := input.Normalize()
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
-	if ok, err := h.requireService(ctx, actor); !ok {
-		return err
+	if h.presets == nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, errServiceNotConfigured)
 	}
-	preset, err := h.service.CreateRecordPreset(ctx, actor, projectID, input)
+	preset, err := h.presets.CreateRecordPreset(ctx, actor, projectID, input)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
@@ -135,7 +132,6 @@ func (h *Handler) CreateRecordPreset(ctx kratoshttp.Context, actor workitembiz.A
 	return ctx.JSON(http.StatusCreated, preset)
 }
 
-// UpdateRecordPreset handles PATCH /open/v1/projects/{projectId}/record-presets/{presetId}.
 func (h *Handler) UpdateRecordPreset(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	vars := ctx.Vars()
 	projectID, presetID := vars.Get("projectId"), vars.Get("presetId")
@@ -160,10 +156,10 @@ func (h *Handler) UpdateRecordPreset(ctx kratoshttp.Context, actor workitembiz.A
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
-	if ok, err := h.requireService(ctx, actor); !ok {
-		return err
+	if h.presets == nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, errServiceNotConfigured)
 	}
-	preset, err := h.service.UpdateRecordPreset(ctx, actor, projectID, presetID, input)
+	preset, err := h.presets.UpdateRecordPreset(ctx, actor, projectID, presetID, input)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
@@ -173,7 +169,6 @@ func (h *Handler) UpdateRecordPreset(ctx kratoshttp.Context, actor workitembiz.A
 	return ctx.JSON(http.StatusOK, preset)
 }
 
-// DeleteRecordPreset handles DELETE /open/v1/projects/{projectId}/record-presets/{presetId}.
 func (h *Handler) DeleteRecordPreset(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	vars := ctx.Vars()
 	projectID, presetID := vars.Get("projectId"), vars.Get("presetId")
@@ -182,22 +177,22 @@ func (h *Handler) DeleteRecordPreset(ctx kratoshttp.Context, actor workitembiz.A
 	}
 	query, err := routeauth.Query(ctx)
 	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "请只提供一个当前预设修订号")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "请提供一个当前预设修订号")
 	}
 	revision, err := strconv.ParseInt(query.Get("revision"), 10, 64)
 	if err != nil {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "预设修订号须为正整数")
 	}
-	if err := workitemmodel.ValidatePositiveRevision(revision); err != nil {
+	if err := workitemmodel.ValidatePresetRevision(revision); err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if h.hooks.RequestHasBody(ctx.Request()) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "unexpected_request_body", "删除预设时请勿提交请求正文")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "unexpected_request_body", "删除工作项预设时不能提交请求正文")
 	}
-	if ok, err := h.requireService(ctx, actor); !ok {
-		return err
+	if h.presets == nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, errServiceNotConfigured)
 	}
-	if err := h.service.DeleteRecordPreset(ctx, actor, projectID, presetID, revision); err != nil {
+	if err := h.presets.DeleteRecordPreset(ctx, actor, projectID, presetID, revision); err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	ctx.Response().WriteHeader(http.StatusNoContent)

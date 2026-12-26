@@ -379,7 +379,7 @@ func (s *Service) prepareNotificationMail(ctx context.Context, job notificationM
 			t := sinceAt.Time.UTC()
 			state.sinceAt = &t
 		}
-		if !notificationmodel.ValidEmailTimeZone(state.timeZone) {
+		if !validEmailTimeZone(state.timeZone) {
 			state.timeZone = notificationmodel.DefaultEmailTimeZone
 		}
 		skipWith := func(reason string) error {
@@ -597,7 +597,7 @@ func settleDailyMailTx(ctx context.Context, tx *sql.Tx, job notificationMailLeas
 	// If preferences changed away from daily during SMTP, keep the new mode,
 	// schedule, and cutoff intact while releasing the lease and counting sends.
 	if mode == notificationmodel.EmailModeDaily {
-		if !notificationmodel.ValidEmailTimeZone(timeZone) {
+		if !validEmailTimeZone(timeZone) {
 			timeZone = notificationmodel.DefaultEmailTimeZone
 		}
 		nextSlot, err := nextDailyRunAt(now, timeZone, dailyHour)

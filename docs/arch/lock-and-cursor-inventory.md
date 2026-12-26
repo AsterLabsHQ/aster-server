@@ -4,7 +4,7 @@
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
-| [internal/biz/authz/permissions.go:121](../../internal/biz/authz/permissions.go#L121) | `permissions` | `FOR SHARE in the same transaction without bumping source revision, skip hidden fields and subtasks without hints, drop invalid values with caller-readable field IDs, and create through the standard creation path` |
+| [internal/biz/authz/permissions.go:125](../../internal/biz/authz/permissions.go#L125) | `permissions` | `FOR SHARE in the same transaction without bumping source revision, skip hidden fields and subtasks without hints, drop invalid values with caller-readable field IDs, and create through the standard creation path` |
 | [internal/data/agent/attempt_control.go:85](../../internal/data/agent/attempt_control.go#L85) | `lockAttempt` | `FOR UPDATE OF a` |
 | [internal/data/agent/claim.go:46](../../internal/data/agent/claim.go#L46) | `Claim` | `pg_advisory_xact_lock(hashtextextended($1,0))` |
 | [internal/data/agent/config_store.go:33](../../internal/data/agent/config_store.go#L33) | `lockAgentMember` | `FOR UPDATE` |
@@ -71,8 +71,8 @@
 | [internal/data/definition/project_template_recycle_bin.go:85](../../internal/data/definition/project_template_recycle_bin.go#L85) | `changeTemplateLifecycle` | `FOR UPDATE OF t` |
 | [internal/data/definition/project_workflow_upgrade_jobs.go:88](../../internal/data/definition/project_workflow_upgrade_jobs.go#L88) | `runClaimedWorkflowUpgrade` | `FOR UPDATE OF job SKIP LOCKED` |
 | [internal/data/definition/project_workflow_upgrade_jobs.go:118](../../internal/data/definition/project_workflow_upgrade_jobs.go#L118) | `runClaimedWorkflowUpgrade` | `FOR UPDATE` |
-| [internal/data/definition/service.go:149](../../internal/data/definition/service.go#L149) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
-| [internal/data/definition/service.go:151](../../internal/data/definition/service.go#L151) | `lockTenantDirectory` | `FOR SHARE` |
+| [internal/data/definition/service.go:154](../../internal/data/definition/service.go#L154) | `lockTenantDirectory` | `FOR NO KEY UPDATE` |
+| [internal/data/definition/service.go:156](../../internal/data/definition/service.go#L156) | `lockTenantDirectory` | `FOR SHARE` |
 | [internal/data/definition/space_access_requests.go:277](../../internal/data/definition/space_access_requests.go#L277) | `lockSpaceAccessRequestScope` | `FOR UPDATE` |
 | [internal/data/definition/space_business_lines.go:115](../../internal/data/definition/space_business_lines.go#L115) | `lockBusinessLineDirectoryRevisionSQL` | `FOR UPDATE` |
 | [internal/data/definition/space_recycle_bin.go:159](../../internal/data/definition/space_recycle_bin.go#L159) | `changeSpaceLifecycle` | `FOR UPDATE` |
@@ -288,18 +288,18 @@
 | [internal/data/workitem/node_intents.go:561](../../internal/data/workitem/node_intents.go#L561) | `lockNodeIntentWorkerScopes` | `FOR SHARE SKIP LOCKED` |
 | [internal/data/workitem/node_intents.go:568](../../internal/data/workitem/node_intents.go#L568) | `lockNodeIntentWorkerScopes` | `FOR SHARE SKIP LOCKED` |
 | [internal/data/workitem/node_intents.go:571](../../internal/data/workitem/node_intents.go#L571) | `lockNodeIntentWorkerScopes` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/workitem/record_access_writes.go:416](../../internal/data/workitem/record_access_writes.go#L416) | `lockTenantAdminSubject` | `FOR SHARE OF account` |
-| [internal/data/workitem/record_access_writes.go:421](../../internal/data/workitem/record_access_writes.go#L421) | `lockTenantAdminSubject` | `FOR SHARE` |
-| [internal/data/workitem/record_access_writes.go:501](../../internal/data/workitem/record_access_writes.go#L501) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
-| [internal/data/workitem/record_access_writes.go:522](../../internal/data/workitem/record_access_writes.go#L522) | `manageProjectConfiguration` | `FOR UPDATE` |
+| [internal/data/workitem/record_access_writes.go:376](../../internal/data/workitem/record_access_writes.go#L376) | `lockTenantAdminSubject` | `FOR SHARE OF account` |
+| [internal/data/workitem/record_access_writes.go:381](../../internal/data/workitem/record_access_writes.go#L381) | `lockTenantAdminSubject` | `FOR SHARE` |
+| [internal/data/workitem/record_access_writes.go:461](../../internal/data/workitem/record_access_writes.go#L461) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
+| [internal/data/workitem/record_access_writes.go:482](../../internal/data/workitem/record_access_writes.go#L482) | `manageProjectConfiguration` | `FOR UPDATE` |
 | [internal/data/workitem/record_batch_job.go:297](../../internal/data/workitem/record_batch_job.go#L297) | `CancelRecordBatch` | `FOR UPDATE` |
 | [internal/data/workitem/record_batch_job.go:374](../../internal/data/workitem/record_batch_job.go#L374) | `claimRecordBatch` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/workitem/record_batch_job.go:445](../../internal/data/workitem/record_batch_job.go#L445) | `runRecordBatch` | `FOR UPDATE` |
 | [internal/data/workitem/record_batch_job.go:652](../../internal/data/workitem/record_batch_job.go#L652) | `CleanupExpiredRecordBatches` | `FOR UPDATE SKIP LOCKED) due` |
 | [internal/data/workitem/record_batch_node_action.go:678](../../internal/data/workitem/record_batch_node_action.go#L678) | `readNodeIntentMemberFence` | `FOR SHARE OF s` |
 | [internal/data/workitem/record_batch_node_action.go:702](../../internal/data/workitem/record_batch_node_action.go#L702) | `readNodeIntentMemberFence` | `FOR SHARE OF member,account` |
-| [internal/data/workitem/record_business_line.go:171](../../internal/data/workitem/record_business_line.go#L171) | `readCreateBusinessLineDirectoryRevision` | `FOR SHARE` |
-| [internal/data/workitem/record_business_line.go:227](../../internal/data/workitem/record_business_line.go#L227) | `resolveRecordBusinessLine` | `FOR SHARE` |
+| [internal/data/workitem/record_business_line.go:138](../../internal/data/workitem/record_business_line.go#L138) | `readCreateBusinessLineDirectoryRevision` | `FOR SHARE` |
+| [internal/data/workitem/record_business_line.go:194](../../internal/data/workitem/record_business_line.go#L194) | `resolveRecordBusinessLine` | `FOR SHARE` |
 | [internal/data/workitem/record_copy.go:333](../../internal/data/workitem/record_copy.go#L333) | `lockRecordForCopy` | `FOR SHARE OF r` |
 | [internal/data/workitem/record_copy.go:382](../../internal/data/workitem/record_copy.go#L382) | `loadCopyableSubtasks` | `FOR SHARE OF r` |
 | [internal/data/workitem/record_cross_space.go:293](../../internal/data/workitem/record_cross_space.go#L293) | `sqlLockCreationProjectShare` | `FOR SHARE OF p` |
@@ -309,7 +309,7 @@
 
 ## 命名的游标编解码入口
 
-当前 Go 源码共找到 42 个 `encode` / `decode` 命名入口。直接内联编码的游标及无编解码器的工作水位见锁序地图。
+当前 Go 源码共找到 43 个 `encode` / `decode` 命名入口。直接内联编码的游标及无编解码器的工作水位见锁序地图。
 
 | 源码 | 函数 |
 |---|---|
@@ -344,6 +344,7 @@
 | [internal/data/query/workitem/cross_project.go:1022](../../internal/data/query/workitem/cross_project.go#L1022) | `encodeCrossProjectRecordCursor` |
 | [internal/data/query/workitem/cross_project.go:1030](../../internal/data/query/workitem/cross_project.go#L1030) | `decodeCrossProjectRecordCursor` |
 | [internal/data/query/workitem/history.go:99](../../internal/data/query/workitem/history.go#L99) | `decodeRecordHistoryQueryPosition` |
+| [internal/data/query/workitem/presets.go:57](../../internal/data/query/workitem/presets.go#L57) | `encodeRecordPresetCursor` |
 | [internal/data/query/workitem/query_sql.go:294](../../internal/data/query/workitem/query_sql.go#L294) | `encodeRecordQueryCursor` |
 | [internal/data/query/workitem/query_sql.go:313](../../internal/data/query/workitem/query_sql.go#L313) | `decodeRecordQueryCursor` |
 | [internal/data/query/workitem/sprints.go:81](../../internal/data/query/workitem/sprints.go#L81) | `encodeSprintListCursor` |

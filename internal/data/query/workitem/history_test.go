@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -25,6 +26,8 @@ import (
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/projectfixture"
 )
+
+func TestMain(m *testing.M) { os.Exit(pgfixture.Run(m)) }
 
 func TestQueryRecordHistoryBeforeRead(t *testing.T) {
 	member, err := authz.NewMemberSubject("tenant", "reader")

@@ -24,7 +24,7 @@ func TestQueryRecordHistoryHandler(t *testing.T) {
 			}},
 		},
 	}
-	h := NewHandler(nil, nil, nil, projects, testObjectMemberHooks())
+	h := NewHandler(nil, nil, nil, nil, projects, testObjectMemberHooks())
 	srv := kratoshttp.NewServer()
 	r := srv.Route("/")
 	r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records:query-history", func(ctx kratoshttp.Context) error {

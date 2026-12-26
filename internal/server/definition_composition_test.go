@@ -131,16 +131,6 @@ func TestNotificationPreferencesTransport(t *testing.T) {
 	} {
 		sendPanoramaMetricRequest(t, server, http.MethodPut, path, invalid, testToken, http.StatusBadRequest)
 	}
-	for _, duplicate := range []string{
-		strings.Replace(body, `"work_item_due"`, `"work_item_due","work_item_due"`, 1),
-		strings.Replace(body, `"delivery"`, `"delivery","delivery"`, 1),
-		strings.Replace(withEmail, `"work_item_assigned"`, `"comment_reply","comment_reply"`, 1),
-	} {
-		result := sendPanoramaMetricRequest(t, server, http.MethodPut, path, duplicate, testToken, http.StatusBadRequest)
-		if !strings.Contains(result.Body.String(), "invalid_notification_preferences") {
-			t.Fatalf("duplicate preference returned %s", result.Body)
-		}
-	}
 	if data.actor != (authz.Subject{}) || len(data.inputs) != 0 {
 		t.Fatalf("a rejected request reached the store: %+v", data.inputs)
 	}

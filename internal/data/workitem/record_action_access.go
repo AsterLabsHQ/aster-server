@@ -66,6 +66,10 @@ func (access recordAccess) allowsRecordField(ctx context.Context, record workite
 }
 
 func (access recordAccess) readableRecordFieldIDs(ctx context.Context, record workitembiz.Record) (map[string]bool, error) {
+	return access.readableRecordFieldIDsWithLock(ctx, record, false)
+}
+
+func (access recordAccess) readableRecordFieldIDsWithLock(ctx context.Context, record workitembiz.Record, lock bool) (map[string]bool, error) {
 	if access.admin {
 		return nil, nil
 	}
@@ -74,8 +78,12 @@ func (access recordAccess) readableRecordFieldIDs(ctx context.Context, record wo
 		return nil, err
 	}
 	readable := make(map[string]bool, len(fields))
-	for id, field := range fields {
-		allowed, err := access.allowsRecordField(ctx, record, field.read, false)
+	ids := maps.Keys(fields)
+	if lock {
+		ids = slices.Values(slices.Sorted(ids))
+	}
+	for id := range ids {
+		allowed, err := access.allowsRecordField(ctx, record, fields[id].read, lock)
 		if err != nil {
 			return nil, err
 		}
