@@ -178,8 +178,8 @@ WITH shared_v1(object_name, permissions) AS (
         ('record_presets', 'siud', 12),
         ('record_comment_files', 'siud', 13),
         ('record_comment_reactions', 'siud', 13),
-        ('project_access_requests', 'siud', 14),
-        ('member_project_access_notifications', 'siud', 14)
+        ('member_project_access_notifications', 'siud', 14),
+        ('project_access_requests', 'siud', 14)
 ), shared_roles(role_name) AS (
     SELECT 'aster_runtime'::text
     UNION ALL

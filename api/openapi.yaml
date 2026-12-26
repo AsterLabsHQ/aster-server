@@ -12236,11 +12236,14 @@ paths:
       tags:
       - Member Identity
       summary: List the current member's inbox notifications
-      description: 'Requires an active member identity in the current tenant. Includes space
+      description: 'Requires an active member identity in the current tenant. Includes space and project
 
-        access review and decision notices, automated work item reminders,
+        access review and result notices, automated work item reminders,
 
         changes to followed work items, comment mentions, replies and scheduled metric digests under current access permissions.
+
+        An applicant can read project_access_result after a rejection. Only current project or home-space administrators
+        can read project_access_review.
 
         A new reply can notify the authors of the live root and live replies in that thread, excluding the sender.
 
@@ -12355,8 +12358,8 @@ paths:
       tags:
       - Member Identity
       summary: Replace the current member's notification preferences
-      description: 'Mutes apply to future inbox notifications and mail. Comment mentions and replies, space access reviews
-        and agent questions bypass project mutes. Including any of these in mutedKinds returns 400 invalid_notification_preferences.
+      description: 'Mutes apply to future inbox notifications and mail. Comment mentions and replies, space and project
+        access reviews and agent questions bypass project mutes. Including any of these in mutedKinds returns 400 invalid_notification_preferences.
         A revision mismatch returns 409 stale_notification_preferences.
 
         Email defaults to off. With email enabled, an empty email.kinds includes every eligible kind. To receive replies
@@ -12955,8 +12958,10 @@ paths:
       operationId: updateProjectSettings
       tags:
       - Projects
-      summary: Rename a project
-      description: Requires an administrator of the project or of its space. A name that changed meanwhile gives a conflict.
+      summary: Update project settings
+      description: A project or home-space administrator can rename the project or change whether it accepts new access
+        requests. Omit accessRequestsEnabled to preserve the current setting. Disabling requests leaves pending requests
+        open. A name that changed meanwhile gives a conflict.
       requestBody:
         required: true
         content:
@@ -12979,6 +12984,249 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
         '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/access-requests:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listProjectAccessRequests
+      tags:
+      - Projects
+      summary: List the caller's requests or the project's review queue
+      description: The mine view returns the caller's requests. The review view lists other applicants' requests for
+        current project or home-space administrators and defaults to pending requests.
+      parameters:
+      - $ref: '#/components/parameters/RecordPageLimit'
+      - name: view
+        in: query
+        schema:
+          type: string
+          enum:
+          - mine
+          - review
+          default: mine
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/ProjectAccessRequestStatus'
+        description: Defaults to all statuses in mine and pending in review.
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 512
+        description: Opaque nextCursor for the same project, viewer and filters.
+      responses:
+        '200':
+          description: A page of visible project access requests.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAccessRequestPage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: submitProjectAccessRequest
+      tags:
+      - Projects
+      summary: Request access to a project
+      description: An active member of the home space without project access can request the viewer or editor role. Only
+        one request per applicant and project may be pending. Reuse the same Idempotency-Key and content to retrieve
+        the same request. Different content with that key returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitProjectAccessRequest'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        schema:
+          $ref: '#/components/schemas/Id'
+        required: true
+      responses:
+        '201':
+          description: The submitted request or the current state of the same request on retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAccessRequest'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/access-availability:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: getProjectAccessAvailability
+      tags:
+      - Projects
+      summary: Check whether the caller can request project access
+      description: Returns only the project name and the caller's access and request state. Home-space members can use
+        this link when the project accepts requests and has an eligible reviewer, or when they already have a request
+        on file. Project members and home-space administrators retain access. A hidden project and an unknown project
+        both return 404.
+      responses:
+        '200':
+          description: The project name and the caller's options.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAccessAvailability'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/access-requests/{requestId}:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - name: requestId
+      in: path
+      schema:
+        $ref: '#/components/schemas/Id'
+      required: true
+    get:
+      operationId: getProjectAccessRequest
+      tags:
+      - Projects
+      summary: Read one project access request
+      description: The applicant can read the outcome, including a rejection. Current project and home-space administrators
+        can review requests. The applicant's response omits reviewer identity.
+      responses:
+        '200':
+          description: The requested access record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAccessRequest'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/access-requests/{requestId}:decide:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - name: requestId
+      in: path
+      schema:
+        $ref: '#/components/schemas/Id'
+      required: true
+    post:
+      operationId: decideProjectAccessRequest
+      tags:
+      - Projects
+      summary: Approve or reject a project access request
+      description: A current project or home-space administrator can decide another member's pending request. Approval
+        grants the requested role or the specified viewer or editor role and preserves higher access. Rejection takes
+        no role. The same reviewer can retry the same decision and role with the original revision. A revision conflict
+        returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecideProjectAccessRequest'
+      responses:
+        '200':
+          description: The request with its saved decision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAccessRequest'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/access-requests/{requestId}:withdraw:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - name: requestId
+      in: path
+      schema:
+        $ref: '#/components/schemas/Id'
+      required: true
+    post:
+      operationId: withdrawProjectAccessRequest
+      tags:
+      - Projects
+      summary: Withdraw a project access request
+      description: Only the applicant can withdraw a pending request. Retrying with the original revision returns the
+        withdrawn request. A revision conflict returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WithdrawProjectAccessRequest'
+      responses:
+        '200':
+          description: The withdrawn request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectAccessRequest'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
@@ -22376,6 +22624,8 @@ components:
         - work_item_node_assigned
         - work_item_due
         - comment_reply
+        - project_access_review
+        - project_access_result
       description: Scope notifications to one kind.
     ProjectTemplateId:
       name: templateId
@@ -39130,11 +39380,14 @@ components:
       - $ref: '#/components/schemas/MemberWorkItemNodeAssignedNotification'
       - $ref: '#/components/schemas/MemberWorkItemDueNotification'
       - $ref: '#/components/schemas/MemberCommentReplyNotification'
+      - $ref: '#/components/schemas/MemberProjectAccessNotification'
       discriminator:
         propertyName: kind
         mapping:
           space_access_review: '#/components/schemas/MemberSpaceAccessNotification'
           space_access_result: '#/components/schemas/MemberSpaceAccessNotification'
+          project_access_review: '#/components/schemas/MemberProjectAccessNotification'
+          project_access_result: '#/components/schemas/MemberProjectAccessNotification'
           automation_work_item: '#/components/schemas/MemberAutomationWorkItemNotification'
           followed_work_item: '#/components/schemas/MemberFollowedWorkItemNotification'
           comment_mention: '#/components/schemas/MemberCommentMentionNotification'
@@ -39189,6 +39442,51 @@ components:
           minimum: 1
         triggerActor:
           $ref: '#/components/schemas/MemberNotificationActor'
+        readAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+    MemberProjectAccessNotification:
+      type: object
+      required:
+      - id
+      - kind
+      - projectId
+      - requestId
+      - status
+      - actionable
+      - createdAt
+      - latestAt
+      - mergeCount
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+          enum:
+          - project_access_review
+          - project_access_result
+        projectId:
+          $ref: '#/components/schemas/Id'
+        requestId:
+          $ref: '#/components/schemas/Id'
+        status:
+          $ref: '#/components/schemas/ProjectAccessRequestStatus'
+        actionable:
+          type: boolean
+          description: Whether the caller may still decide the pending request.
+        createdAt:
+          type: string
+          format: date-time
+        latestAt:
+          type: string
+          format: date-time
+        mergeCount:
+          type: integer
+          const: 1
+        triggerActor:
+          $ref: '#/components/schemas/MemberNotificationActor'
+          description: The applicant, visible only on review notifications.
         readAt:
           type: string
           format: date-time
@@ -40202,6 +40500,7 @@ components:
       - work_item_assigned
       - work_item_node_assigned
       - work_item_due
+      - project_access_result
     EmailNotificationKind:
       type: string
       enum:
@@ -40221,6 +40520,8 @@ components:
       - work_item_node_assigned
       - work_item_due
       - comment_reply
+      - project_access_review
+      - project_access_result
     EmailNotificationPreferences:
       type: object
       required:
@@ -40664,6 +40965,141 @@ components:
           - approve
           - reject
       additionalProperties: false
+    ProjectAccessRequestStatus:
+      type: string
+      enum:
+      - pending
+      - approved
+      - rejected
+      - withdrawn
+      - closed
+      description: A pending request closes without a decision if the applicant joins another way or the project becomes
+        inactive.
+    ProjectAccessRequestRole:
+      type: string
+      enum:
+      - viewer
+      - editor
+    ProjectAccessRequest:
+      type: object
+      required:
+      - id
+      - applicantMemberId
+      - applicantName
+      - requestedRole
+      - reason
+      - status
+      - revision
+      - createdAt
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        applicantMemberId:
+          $ref: '#/components/schemas/Id'
+        applicantName:
+          type: string
+        requestedRole:
+          $ref: '#/components/schemas/ProjectAccessRequestRole'
+        reason:
+          type: string
+          maxLength: 500
+        status:
+          $ref: '#/components/schemas/ProjectAccessRequestStatus'
+        revision:
+          $ref: '#/components/schemas/Revision'
+        createdAt:
+          type: string
+          format: date-time
+        grantedRole:
+          $ref: '#/components/schemas/ProjectAccessRequestRole'
+          description: Role chosen on approval.
+        decidedByMemberId:
+          $ref: '#/components/schemas/Id'
+          description: Visible only to reviewers.
+        decidedByName:
+          type: string
+          description: Visible only to reviewers.
+        decidedAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+    ProjectAccessAvailability:
+      type: object
+      required:
+      - projectName
+      - member
+      - canRequest
+      properties:
+        projectName:
+          type: string
+        member:
+          type: boolean
+          description: Whether the caller already has project access.
+        canRequest:
+          type: boolean
+          description: Whether the caller can submit a new request now.
+        pendingRequestId:
+          $ref: '#/components/schemas/Id'
+          description: The caller's pending request.
+      additionalProperties: false
+    ProjectAccessRequestPage:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectAccessRequest'
+          maxItems: 100
+        nextCursor:
+          type: string
+          minLength: 1
+          maxLength: 512
+      additionalProperties: false
+    SubmitProjectAccessRequest:
+      type: object
+      required:
+      - requestedRole
+      properties:
+        requestedRole:
+          $ref: '#/components/schemas/ProjectAccessRequestRole'
+        reason:
+          type: string
+          description: Up to 500 characters after trimming leading and trailing whitespace.
+      additionalProperties: false
+    DecideProjectAccessRequest:
+      type: object
+      required:
+      - decision
+      - expectedRevision
+      properties:
+        decision:
+          type: string
+          enum:
+          - approve
+          - reject
+        expectedRevision:
+          $ref: '#/components/schemas/Revision'
+        grantedRole:
+          $ref: '#/components/schemas/ProjectAccessRequestRole'
+          description: Only on approval. Defaults to the requested role.
+      additionalProperties: false
+      if:
+        properties:
+          decision:
+            const: reject
+      then:
+        properties:
+          grantedRole: false
+    WithdrawProjectAccessRequest:
+      type: object
+      required:
+      - expectedRevision
+      properties:
+        expectedRevision:
+          $ref: '#/components/schemas/Revision'
+      additionalProperties: false
     SpaceDepartmentGrants:
       type: object
       required:
@@ -40864,6 +41300,7 @@ components:
       required:
       - projectId
       - name
+      - accessRequestsEnabled
       properties:
         projectId:
           $ref: '#/components/schemas/Id'
@@ -40871,6 +41308,9 @@ components:
           type: string
           minLength: 1
           maxLength: 120
+        accessRequestsEnabled:
+          type: boolean
+          description: Whether eligible members of the home space can request project access.
     UpdateProjectSettings:
       type: object
       required:
@@ -40886,6 +41326,9 @@ components:
           description: The name that the caller has read.
           minLength: 1
           maxLength: 120
+        accessRequestsEnabled:
+          type: boolean
+          description: Omit to keep the current access request setting.
       additionalProperties: false
     BusinessLineDirectory:
       type: object
