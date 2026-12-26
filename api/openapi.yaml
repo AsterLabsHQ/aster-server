@@ -51754,6 +51754,12 @@ components:
           items:
             allOf:
             - $ref: '#/components/schemas/WorkItemSnapshot'
+            - type: object
+              properties:
+                archivedByMemberId:
+                  $ref: '#/components/schemas/Id'
+                  description: The member who archived the work item. Omitted when an automation rule or an application
+                    archived it.
             - required:
               - archivedAt
         nextCursor:
