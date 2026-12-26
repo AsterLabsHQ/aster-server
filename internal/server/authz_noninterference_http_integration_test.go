@@ -123,8 +123,10 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 		Schedule: datafixture.NewScheduleReader(db), Search: datafixture.NewSearchReader(db), SearchWriter: datafixture.NewSearchWriter(db),
 		Panorama: datafixture.NewPanoramaReader(db), Metrics: datafixture.NewMetricsReader(db),
 		WorkItemQuery: datafixture.NewWorkItemQueryReader(db), WorkItem: workItems, ImportExport: importer,
-		DelegatedQuery: workitemproviders.NewDelegatedReader(planningTx),
-		Review:         reviewbiz.NewUsecase(workitemproviders.NewReviewRepo(platformdb.NewTxManager(db), workItems)),
+		WorkItemBatches: workItems, WorkItemSelection: workItems, AgentWorkItems: workItems,
+		WorkItemProjects: workitemproviders.NewProjectReader(planningTx),
+		DelegatedQuery:   workitemproviders.NewDelegatedReader(planningTx),
+		Review:           reviewbiz.NewUsecase(workitemproviders.NewReviewRepo(platformdb.NewTxManager(db), workItems)),
 	}, identity)); err != nil {
 		t.Fatal(err)
 	}

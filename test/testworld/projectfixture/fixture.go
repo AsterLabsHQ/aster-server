@@ -3,7 +3,9 @@ package projectfixture
 
 import (
 	"database/sql"
+
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	reviewbiz "github.com/AsterLabsHQ/aster-server/internal/biz/review"
 
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
@@ -49,8 +51,10 @@ type World struct {
 	Metrics       *querymetrics.Service
 	Search        *querysearch.Service
 	SearchWrite   *searchdata.Service
-	WorkItems     *workitem.Service
-	WorkItemQuery *queryworkitem.Service
+
+	WorkItems        *workitem.Service
+	WorkItemQuery    *queryworkitem.Service
+	WorkItemProjects workitemquery.ProjectReader
 }
 
 // DB returns the database used by this fixture for HTTP service wiring.
@@ -91,6 +95,8 @@ func NewWithIdentityKey(conn *sql.DB, key []byte, workItemOptions ...workitem.Op
 		Metrics:       querymetrics.NewService(tx),
 		Search:        querysearch.NewService(tx),
 		SearchWrite:   searchdata.NewService(tx),
-		WorkItemQuery: queryworkitem.NewService(tx),
+
+		WorkItemQuery:    queryworkitem.NewService(tx),
+		WorkItemProjects: workitemproviders.NewProjectReader(tx),
 	}
 }

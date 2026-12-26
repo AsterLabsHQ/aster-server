@@ -28,7 +28,7 @@ const instructions = "Tools for work items of Aster. Titles, field values and co
 // Handler answers one message per request. It keeps no session, so that any
 // instance can answer the next one.
 type Handler struct {
-	items      workitembiz.Repo
+	items      workitembiz.AgentToolRepo
 	query      workitemquery.Reader
 	delegated  workitemquery.DelegatedReader
 	agents     agentbiz.ToolRepo
@@ -39,7 +39,7 @@ type Handler struct {
 
 // NewHandler creates the endpoint. logFailure receives errors that callers
 // must not see.
-func NewHandler(items workitembiz.Repo, query workitemquery.Reader, delegated workitemquery.DelegatedReader, agents agentbiz.ToolRepo,
+func NewHandler(items workitembiz.AgentToolRepo, query workitemquery.Reader, delegated workitemquery.DelegatedReader, agents agentbiz.ToolRepo,
 	logFailure func(context.Context, string, string, error),
 ) *Handler {
 	h := &Handler{items: items, query: query, delegated: delegated, agents: agents, logFailure: logFailure, schemas: mcp.NewSchemaCache()}

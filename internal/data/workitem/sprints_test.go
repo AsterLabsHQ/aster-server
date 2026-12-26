@@ -21,6 +21,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	platformschema "github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	definitiontx "github.com/AsterLabsHQ/aster-server/internal/data/tx/definition"
@@ -268,7 +269,7 @@ func TestMoveSprintItemsCandidateLimitAndTooLargeOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bulkIDs := make([]string, maxSprintScopeItems+1)
+	bulkIDs := make([]string, workitemmodel.MaxSprintScopeItems+1)
 	for i := range bulkIDs {
 		id, err := platformid.NewString()
 		if err != nil {

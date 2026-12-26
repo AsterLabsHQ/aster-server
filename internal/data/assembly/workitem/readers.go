@@ -12,9 +12,13 @@ import (
 // QuerySet binds read-only query ports to the shared transaction manager.
 var QuerySet = wire.NewSet(
 	queryworkitem.NewService, wire.Bind(new(workitemquery.Reader), new(*queryworkitem.Service)),
-	NewDelegatedReader,
+	NewProjectReader, NewDelegatedReader,
 )
 
 func NewDelegatedReader(tx *platformdb.TxManager) workitemquery.DelegatedReader {
 	return queryworkitem.NewDelegatedReader(tx, workitem.ReadDetailTx)
+}
+
+func NewProjectReader(tx *platformdb.TxManager) workitemquery.ProjectReader {
+	return queryworkitem.NewProjectReader(tx, workitem.ReadSprintAccessTx, workitem.ReadHistoryAccessTx)
 }

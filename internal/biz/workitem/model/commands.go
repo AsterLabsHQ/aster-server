@@ -563,6 +563,9 @@ type RecordTypeChangePreview struct {
 	Issues             []configmodel.ConfigurationIssue      `json:"issues"`
 }
 
+// MaxSprintScopeItems bounds both scope capture and report details.
+const MaxSprintScopeItems = 1000
+
 // MoveSprintItemsInput moves linked items from a sprint to another sprint or out of sprints.
 type MoveSprintItemsInput struct {
 	Revision       WorkItemRevision `json:"revision"`

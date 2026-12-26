@@ -16,7 +16,7 @@
 | 授权代际（Authorization Generation） | 应用项目 grant 的 `authorization_id` 标识持久授权资历。撤权和重新授予形成另一代，订阅/游标绑定原代际。成员意图另保存该命令需要的成员 fence 和配置修订，由 worker 重新校验。权限点、稳定授权代际与可见内容修订各有自己的比较范围。 [授权标识](../../internal/data/schema/migrations/0001_baseline.sql#L1487) · [订阅游标作用域](../../internal/data/openplatform/event_subscription_cursor.go#L71) · [成员意图](../../internal/data/workitem/record_batch_node_action.go#L657) |
 | 评审要素、评审问题、门禁 | 要素是本轮评审所需的交付和结论；问题是有自身状态和工作项类型的子工作项；门禁是节点完成前检查的条件。完成要素、要素通过和阻断问题关闭分别判断。 [完成要求](../../internal/data/workitem/record_node_runtime.go#L858) · [问题闭合](../../internal/data/review/gates.go#L20) |
 | 终止与冻结 | 终止表示工作项不再继续，但保留在列表和统计中，可以恢复。冻结表示暂时禁止修改。两者都不改变流程状态，也不同于归档和删除。`records.terminated_at` 与 `frozen_at` 记录当前事实。 [生命周期](../../internal/data/workitem/record_lifecycle.go) |
-| 迭代（Sprint） | 在项目定义中标记了 `sprint` 的工作项类型。迭代本身是工作项，成员工作项通过指定的关联加入。开始时记录范围，完成时冻结范围。 [迭代](../../internal/data/workitem/sprints.go) |
+| 迭代（Sprint） | 在项目定义中标记了 `sprint` 的工作项类型。迭代本身是工作项，成员工作项通过指定的关联加入。开始时记录范围，完成时冻结范围。 [范围维护](../../internal/data/workitem/sprint_scope.go) · [迭代报告](../../internal/data/query/workitem/sprints.go) |
 | 手动顺序（Rank） | 工作项在项目列表中的人工排序键，由移动命令写入，不改变工作项修订。 [顺序](../../internal/data/workitem/record_rank.go) |
 | 状态时段（Status Span） | 工作项处于一个状态的起止时间，由任务从审计事件推导，供累积流图和周期统计使用，不作为流程事实。 [时段](../../internal/data/views/status_spans.go) |
 | 登录服务与登录策略 | 登录服务（Identity Connection）是组织接入的外部身份提供方。登录策略决定组织是否强制使用它。外部身份绑定到已有账号，不替代租户成员。 [组织登录](../../internal/data/identity/connection_sign_in.go) |

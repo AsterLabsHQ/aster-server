@@ -22,6 +22,16 @@ var configIdentifier = validate.ConfigIdentifierPattern
 // RecordPageQuery holds cursor pagination parameters for work-item lists.
 type RecordPageQuery = viewsmodel.RecordPageQuery
 
+func RecordPageLimit(limit int) (int, error) {
+	if limit == 0 {
+		return 50, nil
+	}
+	if limit < 1 || limit > 100 {
+		return 0, errs.Invalid("invalid_limit", "每页工作项数量须为 1 至 100")
+	}
+	return limit, nil
+}
+
 // Member identifies a tenant or project member in collaboration responses.
 type Member struct {
 	ID   string `json:"id"`
