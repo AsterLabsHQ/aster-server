@@ -1,7 +1,6 @@
 package kafkaevents
 
 import (
-	"crypto/tls"
 	"errors"
 	"net"
 	"regexp"
@@ -22,7 +21,7 @@ type Config struct {
 	brokers []string
 	topic   string
 	group   string
-	tls     bool
+	tls     *tlsFiles
 	sasl    sasl.Mechanism
 }
 
@@ -49,13 +48,11 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if config.group == "" {
 		config.group = defaultProjectionGroup
 	}
-	switch strings.TrimSpace(getenv("ONES_KAFKA_TLS")) {
-	case "1":
-		config.tls = true
-	case "", "0":
-	default:
-		return Config{}, errors.New("ONES_KAFKA_TLS must be 0 or 1")
+	files, err := loadTLS(getenv)
+	if err != nil {
+		return Config{}, err
 	}
+	config.tls = files
 	mechanism, err := loadSASL(getenv)
 	if err != nil {
 		return Config{}, err
@@ -85,9 +82,9 @@ func loadSASL(getenv func(string) string) (sasl.Mechanism, error) {
 
 func (config Config) clientOptions(clientID string) []kgo.Opt {
 	options := []kgo.Opt{kgo.SeedBrokers(config.brokers...), kgo.ClientID(clientID),
-		kgo.DialTimeout(5 * time.Second), kgo.RequestTimeoutOverhead(5 * time.Second)}
-	if config.tls {
-		options = append(options, kgo.DialTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12}))
+		kgo.DialTimeout(dialTimeout), kgo.RequestTimeoutOverhead(5 * time.Second)}
+	if config.tls != nil {
+		options = append(options, kgo.Dialer(config.tls.dial))
 	}
 	if config.sasl != nil {
 		options = append(options, kgo.SASL(config.sasl))
