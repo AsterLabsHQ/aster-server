@@ -1,6 +1,6 @@
 # SQL 显式锁位点索引
 
-当前源码和建库基线共找到 302 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
+当前源码和建库基线共找到 303 处显式行锁、表锁和 advisory lock。索引由 `cmd/archmap` 生成。事务边界和锁序解释见 [锁序与游标地图](lock-and-cursor-map.md)。
 
 | 源码 | 函数或常量 | 锁语句片段 |
 |---|---|---|
@@ -172,13 +172,13 @@
 | [internal/data/notification/mail.go:142](../../internal/data/notification/mail.go#L142) | `claimDailyNotificationMailSQL` | `FOR UPDATE OF pref SKIP LOCKED` |
 | [internal/data/notification/mail.go:158](../../internal/data/notification/mail.go#L158) | `claimRetryingInstantMailSQL` | `FOR UPDATE OF d SKIP LOCKED` |
 | [internal/data/notification/mail.go:176](../../internal/data/notification/mail.go#L176) | `claimFreshInstantMailSQL` | `FOR UPDATE OF n SKIP LOCKED` |
-| [internal/data/notification/mail.go:583](../../internal/data/notification/mail.go#L583) | `settleDailyMailTx` | `FOR UPDATE` |
+| [internal/data/notification/mail.go:584](../../internal/data/notification/mail.go#L584) | `settleDailyMailTx` | `FOR UPDATE` |
 | [internal/data/notification/member_notification_actions.go:104](../../internal/data/notification/member_notification_actions.go#L104) | `NotificationActionSeedTx` | `FOR SHARE OF notification` |
 | [internal/data/notification/member_notification_merge.go:48](../../internal/data/notification/member_notification_merge.go#L48) | `LockMemberNotificationRecipientsTx` | `pg_advisory_xact_lock(high, low) FROM keys ORDER BY high, low` |
-| [internal/data/notification/member_notifications.go:383](../../internal/data/notification/member_notifications.go#L383) | `lockMemberNotificationWrite` | `FOR SHARE OF project` |
-| [internal/data/notification/member_notifications.go:396](../../internal/data/notification/member_notifications.go#L396) | `lockMemberNotificationWrite` | `FOR SHARE OF space` |
-| [internal/data/notification/member_notifications.go:416](../../internal/data/notification/member_notifications.go#L416) | `lockMemberNotificationWrite` | `FOR SHARE OF g` |
-| [internal/data/notification/member_notifications.go:447](../../internal/data/notification/member_notifications.go#L447) | `markVisibleMemberNotificationsRead` | `FOR UPDATE OF notification` |
+| [internal/data/notification/member_notifications.go:385](../../internal/data/notification/member_notifications.go#L385) | `lockMemberNotificationWrite` | `FOR SHARE OF project` |
+| [internal/data/notification/member_notifications.go:398](../../internal/data/notification/member_notifications.go#L398) | `lockMemberNotificationWrite` | `FOR SHARE OF space` |
+| [internal/data/notification/member_notifications.go:418](../../internal/data/notification/member_notifications.go#L418) | `lockMemberNotificationWrite` | `FOR SHARE OF g` |
+| [internal/data/notification/member_notifications.go:449](../../internal/data/notification/member_notifications.go#L449) | `markVisibleMemberNotificationsRead` | `FOR UPDATE OF notification` |
 | [internal/data/notification/notification_channel_delivery.go:151](../../internal/data/notification/notification_channel_delivery.go#L151) | `claimNotificationChannelDeliveryTx` | `FOR UPDATE OF d SKIP LOCKED` |
 | [internal/data/notification/notification_channel_delivery.go:212](../../internal/data/notification/notification_channel_delivery.go#L212) | `lockNotificationDeliveryChannel` | `FOR SHARE` |
 | [internal/data/notification/notification_channel_delivery.go:294](../../internal/data/notification/notification_channel_delivery.go#L294) | `prepareNotificationChannelDeliveryOnce` | `FOR SHARE` |
@@ -278,6 +278,7 @@
 | [internal/data/workitem/access.go:548](../../internal/data/workitem/access.go#L548) | `lockRecordVisibilityGroups` | `FOR SHARE OF g` |
 | [internal/data/workitem/attachments.go:31](../../internal/data/workitem/attachments.go#L31) | `fileGrantID` | `FOR SHARE` |
 | [internal/data/workitem/automation_worker_access.go:64](../../internal/data/workitem/automation_worker_access.go#L64) | `lockSharedAutomationWorkerSource` | `FOR SHARE OF r` |
+| [internal/data/workitem/comment_files.go:124](../../internal/data/workitem/comment_files.go#L124) | `CleanupOrphanedCommentFiles` | `FOR UPDATE OF b SKIP LOCKED` |
 | [internal/data/workitem/cross_space_link_write_access.go:98](../../internal/data/workitem/cross_space_link_write_access.go#L98) | `lockCrossSpaceLinkWriteProjects` | `FOR UPDATE OF p` |
 | [internal/data/workitem/history.go:1058](../../internal/data/workitem/history.go#L1058) | `resolveBusinessLineNodeGrant` | `FOR SHARE OF directory` |
 | [internal/data/workitem/idempotency.go:42](../../internal/data/workitem/idempotency.go#L42) | `lockIdempotencyReceiptScope` | `pg_advisory_xact_lock(hashtextextended(` |
@@ -319,7 +320,7 @@
 | [internal/data/definition/space_access_request_query.go:104](../../internal/data/definition/space_access_request_query.go#L104) | `decodeSpaceAccessRequestPosition` |
 | [internal/data/definition/space_audit.go:105](../../internal/data/definition/space_audit.go#L105) | `decodeSpaceAuditPosition` |
 | [internal/data/identity/invitations.go:109](../../internal/data/identity/invitations.go#L109) | `decodeTenantInvitationCursor` |
-| [internal/data/notification/member_notifications.go:468](../../internal/data/notification/member_notifications.go#L468) | `decodeMemberNotificationPosition` |
+| [internal/data/notification/member_notifications.go:470](../../internal/data/notification/member_notifications.go#L470) | `decodeMemberNotificationPosition` |
 | [internal/data/openplatform/event_subscription_cursor.go:89](../../internal/data/openplatform/event_subscription_cursor.go#L89) | `encodeEventCursor` |
 | [internal/data/openplatform/event_subscription_cursor.go:138](../../internal/data/openplatform/event_subscription_cursor.go#L138) | `decodeEventCursor` |
 | [internal/data/planning/cross_project_plan_dependency_query.go:99](../../internal/data/planning/cross_project_plan_dependency_query.go#L99) | `encodeCrossProjectPlanDependencyPosition` |
@@ -355,4 +356,4 @@
 | [internal/data/workitem/link_query.go:239](../../internal/data/workitem/link_query.go#L239) | `decodeRecordLinkCursor` |
 | [internal/data/workitem/related_view_read.go:280](../../internal/data/workitem/related_view_read.go#L280) | `decodeDetailRelatedPosition` |
 | [internal/data/workitem/related_view_read.go:620](../../internal/data/workitem/related_view_read.go#L620) | `decodeRelatedViewOperationCursor` |
-| [internal/data/workitem/service.go:383](../../internal/data/workitem/service.go#L383) | `decodeRecordHistoryPosition` |
+| [internal/data/workitem/service.go:384](../../internal/data/workitem/service.go#L384) | `decodeRecordHistoryPosition` |
