@@ -247,6 +247,8 @@ active_schema:
       owner: workitem
     - name: record_presets
       owner: workitem
+    - name: record_development_links
+      owner: workitem
     - name: record_comment_files
       owner: workitem
     - name: record_comment_reactions
@@ -296,6 +298,15 @@ active_schema:
     - name: job_delivery_scopes
       owner: platform
   added_foreign_keys:
+    - table: record_development_links
+      owner: workitem
+      columns: [tenant_id, project_id, record_id]
+      constraint: record_development_links_record_fkey
+      references: records
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: cascade
+      on_update: no action
     - table: project_access_requests
       owner: definition
       columns: [tenant_id, project_id]
