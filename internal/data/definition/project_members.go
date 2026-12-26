@@ -16,12 +16,13 @@ type ProjectMemberDeactivationCleanup interface {
 	ClearProjectRoleDefaultMember(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error
 }
 
-// ProjectMemberWorkItemCleanup also removes assignments on project removal.
+// Project removal must also clear state that must not survive a rejoin.
 type ProjectMemberWorkItemCleanup interface {
 	ProjectMemberDeactivationCleanup
 	ClearInactiveMemberAssignments(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, memberID string) error
 	ClearMemberRecordRoles(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, memberID string) error
 	ClearMemberNodeAssignees(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, memberID string) error
+	ClearMemberCommentReactions(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error
 }
 
 func (s *Service) ProjectMembers(ctx context.Context, actor definitionbiz.Actor, projectID string) ([]definitionbiz.ProjectMember, error) {
@@ -226,6 +227,9 @@ func (s *Service) RemoveProjectMember(ctx context.Context, actor definitionbiz.A
 			return err
 		}
 		if err := s.projectMemberWorkItemCleanup.ClearMemberNodeAssignees(ctx, tx, actor, projectID, memberID); err != nil {
+			return err
+		}
+		if err := s.projectMemberWorkItemCleanup.ClearMemberCommentReactions(ctx, tx, actor.TenantID(), projectID, memberID); err != nil {
 			return err
 		}
 		if err := s.projectMemberWorkItemCleanup.ClearProjectRoleDefaultMember(ctx, tx, actor.TenantID(), projectID, memberID); err != nil {

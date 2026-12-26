@@ -776,6 +776,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIGetRecordComment), workItemHandler.RecordComment),
 		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIUpdateRecordComment), workItemHandler.UpdateRecordComment),
 		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIDeleteRecordComment), workItemHandler.DeleteRecordComment),
+		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIAddRecordCommentReaction), workItemHandler.AddRecordCommentReaction),
+		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIRemoveRecordCommentReaction), workItemHandler.RemoveRecordCommentReaction),
 	)
 	for _, route := range planningHandler.WorkTimeEntryRoutes() {
 		bindings = append(bindings, mountPlanning(route))

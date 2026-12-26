@@ -27,7 +27,7 @@ func TestMutedNotificationsAcceptOnlyKindsThatMayWait(t *testing.T) {
 	if err != nil || !slices.Equal(got.MutedKinds, []string{"agent_failed", "work_item_due"}) || !slices.Equal(got.MutedProjectIDs, []string{"a", "b"}) {
 		t.Fatalf("muted lists %+v, %v", got, err)
 	}
-	for _, kind := range []string{"comment_mention", "space_access_review", "agent_question", "unknown"} {
+	for _, kind := range []string{"comment_mention", "comment_reply", "space_access_review", "agent_question", "unknown"} {
 		if err := update([]string{kind}, []string{}); !errs.HasCode(err, "invalid_notification_preferences") {
 			t.Errorf("muted %s: %v", kind, err)
 		}
@@ -282,12 +282,12 @@ func TestEmailNotificationPreferencesValidation(t *testing.T) {
 		MutedProjectIDs:  []string{},
 		Email: &notificationbiz.EmailNotificationPreferencesInput{
 			Mode:      "daily",
-			Kinds:     []string{"work_item_due", "comment_mention", "work_item_due"},
+			Kinds:     []string{"work_item_due", "comment_mention", "work_item_due", "comment_reply"},
 			TimeZone:  strPtr(" Asia/Shanghai "),
 			DailyHour: intPtr(0),
 		},
 	})
-	if err != nil || validated == nil || !slices.Equal(validated.kinds, []string{"comment_mention", "work_item_due"}) ||
+	if err != nil || validated == nil || !slices.Equal(validated.kinds, []string{"comment_mention", "comment_reply", "work_item_due"}) ||
 		validated.timeZone == nil || *validated.timeZone != "Asia/Shanghai" || validated.dailyHour == nil || *validated.dailyHour != 0 {
 		t.Fatalf("valid email preferences rejected: %+v, %v", validated, err)
 	}

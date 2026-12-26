@@ -12,6 +12,7 @@ import (
 	agentbiz "github.com/AsterLabsHQ/aster-server/internal/biz/agent"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	agenttx "github.com/AsterLabsHQ/aster-server/internal/data/tx/agent"
@@ -115,12 +116,12 @@ func (s *Service) runAgentCommand(ctx context.Context, run workitembiz.AgentRun,
 // CommentAsAgent adds a comment to the work item of the run. It cannot mention
 // anybody, so that one agent does not start another.
 func (s *Service) CommentAsAgent(ctx context.Context, run workitembiz.AgentRun, body, idempotencyKey string) (workitembiz.RecordComment, error) {
-	body, err := normalizeRecordCommentBody(body)
+	body, err := workitemmodel.NormalizeRecordCommentBody(body)
 	if err != nil {
 		return workitembiz.RecordComment{}, err
 	}
-	if !workitembiz.ConfigIdentifier.MatchString(idempotencyKey) {
-		return workitembiz.RecordComment{}, invalid("invalid_idempotency_key", "幂等键须使用 1 至 128 个有效字符")
+	if err := workitemmodel.ValidateIdempotencyKey(idempotencyKey); err != nil {
+		return workitembiz.RecordComment{}, err
 	}
 	var result workitembiz.RecordComment
 	err = s.runAgentCommand(ctx, run, agentbiz.ToolAddComment, true, func(tx *sql.Tx, p agentParties, _ int64) (*agentbiz.ToolEvidence, error) {
@@ -136,7 +137,8 @@ func (s *Service) CommentAsAgent(ctx context.Context, run workitembiz.AgentRun, 
 		receipt := newIdempotencyReceiptScope(p.agent, p.projectID, createRecordCommentOperation, "run-"+p.runID+"-"+hex.EncodeToString(key[:]))
 		receipt.recordID = p.recordID
 		var created bool
-		result, created, err = s.insertRecordComment(ctx, access, p.recordID, body, nil, receipt, sha256.Sum256([]byte(p.recordID+"\x00"+body)))
+		input := workitembiz.CreateRecordCommentInput{Body: body}
+		result, created, err = s.insertRecordComment(ctx, access, p.recordID, input, receipt, sha256.Sum256([]byte(p.recordID+"\x00"+body)))
 		if err != nil || !created {
 			return nil, err
 		}

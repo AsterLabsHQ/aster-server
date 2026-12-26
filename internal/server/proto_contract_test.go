@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	workitemv1 "github.com/AsterLabsHQ/aster-proto/business/workitem/v1"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 )
 
@@ -112,6 +113,11 @@ func TestProtoHTTPCommentRoundTrip(t *testing.T) {
 	data.comment.ID = recordCommentTestID
 	data.comment.Revision = 9007199254740993
 	data.comment.Body = "stored"
+	data.comment.RecordID = httpTestRecordID
+	data.comment.ReplyCount = new(int)
+	data.comment.MentionMemberIDs = []string{}
+	data.comment.Files = []workitemmodel.RecordCommentFile{}
+	data.comment.Reactions = []workitemmodel.RecordCommentReaction{}
 	calls := 0
 	srv := testServer(t, data, kratos.Middleware(func(next middleware.Handler) middleware.Handler {
 		return func(ctx context.Context, request any) (any, error) {
@@ -165,6 +171,11 @@ func TestProtoHTTPCommentRoundTrip(t *testing.T) {
 		srv.ServeHTTP(res, req)
 		if res.Code != tc.status || !bytes.Contains(res.Body.Bytes(), []byte(`"from protobuf"`)) || !bytes.Contains(res.Body.Bytes(), []byte(`"revision":9007199254740993`)) {
 			t.Fatalf("wrong response %d %s", res.Code, res.Body)
+		}
+		for _, field := range []string{`"replyCount":0`, `"mentionMemberIds":[]`, `"files":[]`, `"reactions":[]`} {
+			if !bytes.Contains(res.Body.Bytes(), []byte(field)) {
+				t.Fatalf("missing %s in %s", field, res.Body)
+			}
 		}
 		if tc.method == "POST" && (data.body != "from client" || data.projectID != "authorized" || data.idempotencyKey != "once") {
 			t.Fatal("write did not consume typed input")

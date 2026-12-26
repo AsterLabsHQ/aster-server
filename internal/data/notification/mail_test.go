@@ -21,6 +21,7 @@ import (
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	platformschema "github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	notificationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/notification"
 	"github.com/AsterLabsHQ/aster-server/pkg/smtpmail"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
 )
@@ -636,6 +637,67 @@ func TestNotificationMailDailyTimeZonesDSTAndOverflowOnPostgres(t *testing.T) {
 	mails = sender.drain()
 	if len(mails) != 1 || mails[0].to != "chen@example.test" {
 		t.Fatalf("unexpected DST daily mail: %+v", mails)
+	}
+}
+
+func TestCommentReplyMailRechecksProjectAccess(t *testing.T) {
+	db := openNotificationTestDB(t)
+	ctx := t.Context()
+	mustNotification(t, platformschema.SeedDemo(ctx, db))
+	const tenant, project, record = platformschema.DemoTenantID, platformschema.DemoProjectID, "019b76da-a800-7e34-a779-9aa59db4f3b1"
+	now := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
+	service := newMailTestService(t, db, nil)
+	service.clock = clock.NewFixed(now.Add(-10 * time.Minute))
+	for _, id := range []string{"zhou", "lin"} {
+		attachVerifiedEmail(t, db, tenant, id, id+"@example.test")
+		member, err := authz.NewMemberSubject(tenant, id)
+		mustNotification(t, err)
+		_, err = service.UpdateMemberNotificationPreferences(ctx, member, notificationbiz.UpdateMemberNotificationPreferencesInput{
+			MutedKinds: []string{}, MutedProjectIDs: []string{project},
+			Email: &notificationbiz.EmailNotificationPreferencesInput{Mode: "instant", Kinds: []string{"comment_reply"}},
+		})
+		mustNotification(t, err)
+	}
+	comment := func(author, parent string) string {
+		t.Helper()
+		var id string
+		mustNotification(t, db.QueryRowContext(ctx, `INSERT INTO record_comments
+			(tenant_id,project_id,record_id,author_member_id,body,parent_comment_id)
+			VALUES ($1,$2,$3,$4,'仅限站内查看',NULLIF($5::text,'')::uuid) RETURNING id::text`,
+			tenant, project, record, author, parent).Scan(&id))
+		return id
+	}
+	root := comment("lin", "")
+	comment("zhou", root)
+	reply := comment("producer", root)
+	eventID, err := platformid.NewString()
+	mustNotification(t, err)
+	at := now.Add(-5 * time.Minute)
+	execNotification(t, db, `INSERT INTO audit_events (tenant_id,project_id,id,request_id,event_type,resource_type,resource_id,actor_member_id,details,occurred_at)
+		VALUES ($1,$2,$3,'req-reply','work_item.comment_created','record_comment',$4,'producer','{}',$5)`, tenant, project, eventID, reply, at)
+	tx, err := db.BeginTx(ctx, nil)
+	mustNotification(t, err)
+	defer tx.Rollback()
+	mustNotification(t, AppendFollowerNotificationsTx(ctx, tx, notificationtx.FollowerWrite{
+		Event: notificationmodel.NotificationEvent{ID: eventID, Type: "work_item.comment_created", TenantID: tenant,
+			ProjectID: project, ActorMemberID: "producer", OccurredAt: at},
+		RecordID: record, CommentID: reply,
+	}))
+	mustNotification(t, tx.Commit())
+	execNotification(t, db, `DELETE FROM record_assignees WHERE (tenant_id,project_id,member_id)=($1,$2,'lin')`, tenant, project)
+	execNotification(t, db, `DELETE FROM project_members WHERE (tenant_id,project_id,member_id)=($1,$2,'lin')`, tenant, project)
+	sender := &captureNotificationMailSender{}
+	for range 2 {
+		worked, err := service.DeliverNextNotificationMailAt(ctx, sender, now)
+		mustNotification(t, err)
+		if !worked {
+			t.Fatal("expected both reply notices to be checked at delivery")
+		}
+	}
+	mails := sender.drain()
+	if len(mails) != 1 || mails[0].to != "zhou@example.test" || !strings.Contains(mails[0].body, "新回复") ||
+		strings.Contains(mails[0].body, "仅限站内查看") {
+		t.Fatalf("unexpected reply mail: %+v", mails)
 	}
 }
 

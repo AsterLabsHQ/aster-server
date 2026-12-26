@@ -21,6 +21,7 @@ const (
 	recordCommentListPath = "/open/v1/projects/delivery/records/" + httpTestRecordID + "/comments"
 	recordCommentTestID   = "018dd52a-7628-71dd-9000-aaaa00000001"
 	recordCommentItemPath = recordCommentListPath + "/" + recordCommentTestID
+	recordReactionPath    = recordCommentItemPath + "/reactions/heart"
 )
 
 type recordCommentHTTPStore struct {
@@ -29,8 +30,10 @@ type recordCommentHTTPStore struct {
 	projectID, recordID, itemID  string
 	method, body, idempotencyKey string
 	mentionMemberIDs             []string
+	parentID, reactionKey        string
+	fileIDs                      []string
 	revision                     int64
-	query                        workitembiz.RecordPageQuery
+	query                        workitembiz.RecordCommentQuery
 	comment                      workitembiz.RecordComment
 	err                          error
 	calls                        int
@@ -45,8 +48,8 @@ func (s *recordCommentHTTPStore) capture(actor workitembiz.Actor, method, projec
 	s.calls++
 }
 
-func (s *recordCommentHTTPStore) RecordComments(_ context.Context, actor workitembiz.Actor, projectID, recordID string,
-	query workitembiz.RecordPageQuery,
+func (s *recordCommentHTTPStore) QueryRecordComments(_ context.Context, actor workitembiz.Actor, projectID, recordID string,
+	query workitembiz.RecordCommentQuery,
 ) (workitembiz.RecordCommentPage, error) {
 	s.capture(actor, "list", projectID, recordID, "")
 	s.query = query
@@ -66,6 +69,7 @@ func (s *recordCommentHTTPStore) CreateRecordComment(_ context.Context, actor wo
 ) (workitembiz.RecordComment, error) {
 	s.capture(actor, http.MethodPost, projectID, recordID, "")
 	s.body, s.idempotencyKey = input.Body, key
+	s.parentID, s.fileIDs = input.ParentCommentID, input.FileIDs
 	s.mentionMemberIDs = input.MentionMemberIDs
 	return s.comment, s.err
 }
@@ -75,6 +79,7 @@ func (s *recordCommentHTTPStore) UpdateRecordComment(_ context.Context, actor wo
 ) (workitembiz.RecordComment, error) {
 	s.capture(actor, http.MethodPatch, projectID, recordID, itemID)
 	s.body, s.revision = input.Body, input.Revision
+	s.fileIDs = input.FileIDs
 	s.mentionMemberIDs = input.MentionMemberIDs
 	return s.comment, s.err
 }
@@ -83,6 +88,18 @@ func (s *recordCommentHTTPStore) DeleteRecordComment(_ context.Context, actor wo
 	s.capture(actor, http.MethodDelete, projectID, recordID, itemID)
 	s.revision = revision
 	return s.err
+}
+
+func (s *recordCommentHTTPStore) SetRecordCommentReaction(_ context.Context, actor workitembiz.Actor, projectID, recordID, itemID, key string,
+	add bool,
+) ([]workitembiz.RecordCommentReaction, error) {
+	method := http.MethodDelete
+	if add {
+		method = http.MethodPut
+	}
+	s.capture(actor, method, projectID, recordID, itemID)
+	s.reactionKey = key
+	return s.comment.Reactions, s.err
 }
 
 func TestRecordCommentRoutes(t *testing.T) {
@@ -97,6 +114,7 @@ func TestRecordCommentRoutes(t *testing.T) {
 		{http.MethodGet, recordCommentListPath, ""}, {http.MethodPost, recordCommentListPath, create},
 		{http.MethodGet, recordCommentItemPath, ""}, {http.MethodPatch, recordCommentItemPath, edit},
 		{http.MethodDelete, remove, ""},
+		{http.MethodPut, recordReactionPath, ""}, {http.MethodDelete, recordReactionPath, ""},
 	} {
 		sendPanoramaMetricRequest(t, server, request.method, request.path, request.body, "", http.StatusUnauthorized)
 		sendPanoramaMetricRequest(t, server, request.method, request.path, request.body, oauthTestAccessToken, http.StatusForbidden)
@@ -110,7 +128,8 @@ func TestRecordCommentRoutes(t *testing.T) {
 	}
 	now := time.Date(2026, time.November, 28, 8, 0, 0, 0, time.UTC)
 	data.comment = workitembiz.RecordComment{ID: recordCommentTestID, RecordID: httpTestRecordID, AuthorMemberID: "member",
-		Body: "**first**\nsecond\tline", Revision: 3, CreatedAt: now, UpdatedAt: now, MentionMemberIDs: []string{}}
+		Body: "**first**\nsecond\tline", Revision: 3, CreatedAt: now, UpdatedAt: now, MentionMemberIDs: []string{},
+		ReplyCount: new(int), Files: []workitembiz.RecordCommentFile{}, Reactions: []workitembiz.RecordCommentReaction{}}
 	request := httptest.NewRequest(http.MethodPost, recordCommentListPath, strings.NewReader(create))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer "+testToken)
@@ -149,6 +168,64 @@ func TestRecordCommentRoutes(t *testing.T) {
 	deleted := sendPanoramaMetricRequest(t, server, http.MethodDelete, remove, "", testToken, http.StatusNoContent)
 	if deleted.Body.Len() != 0 || data.method != http.MethodDelete || data.itemID != recordCommentTestID || data.revision != 4 {
 		t.Fatalf("delete lost its revision or response contract: %d %s", deleted.Code, deleted.Body)
+	}
+}
+
+func TestRecordCommentThreadTransport(t *testing.T) {
+	const fileID = "01961a12-c8c9-7234-9b31-7cbcf1a96ff1"
+	data := &recordCommentHTTPStore{comment: workitembiz.RecordComment{
+		ID: httpTestPeerRecordID, RecordID: httpTestRecordID, ParentCommentID: recordCommentTestID,
+		Body: "答复", Revision: 1, MentionMemberIDs: []string{}, Reactions: []workitembiz.RecordCommentReaction{},
+		Files: []workitembiz.RecordCommentFile{{ID: fileID, Name: "note.txt", Size: 24, ContentType: "text/plain"}},
+	}}
+	server := testServer(t, data)
+	created := sendPanoramaMetricRequest(t, server, http.MethodPost, recordCommentListPath,
+		`{"body":"答复","parentCommentId":"`+recordCommentTestID+`","fileIds":["`+fileID+`"]}`, testToken, http.StatusCreated)
+	var reply workitembiz.RecordComment
+	if err := json.Unmarshal(created.Body.Bytes(), &reply); err != nil || !reflect.DeepEqual(reply, data.comment) ||
+		data.parentID != recordCommentTestID || !slices.Equal(data.fileIDs, []string{fileID}) {
+		t.Fatalf("reply parent or file missing: %v %s", err, created.Body)
+	}
+	sendPanoramaMetricRequest(t, server, http.MethodPatch, recordCommentItemPath, `{"body":"修改","revision":1}`, testToken, http.StatusOK)
+	if data.fileIDs != nil {
+		t.Fatalf("an omitted file list became %v", data.fileIDs)
+	}
+	sendPanoramaMetricRequest(t, server, http.MethodPatch, recordCommentItemPath, `{"body":"修改","revision":2,"fileIds":[]}`, testToken, http.StatusOK)
+	if data.fileIDs == nil || len(data.fileIDs) != 0 {
+		t.Fatal("explicit file removal was lost")
+	}
+	sendPanoramaMetricRequest(t, server, http.MethodGet, recordCommentListPath+"?parentId="+recordCommentTestID+"&limit=2&cursor=before", "", testToken, http.StatusOK)
+	if data.query.ParentID != recordCommentTestID || data.query.TopLevel || data.query.Limit != 2 || data.query.Cursor != "before" {
+		t.Fatalf("wrong reply filter: %+v", data.query)
+	}
+	count := 1
+	data.comment = workitembiz.RecordComment{
+		ID: recordCommentTestID, RecordID: httpTestRecordID, Deleted: true, ReplyCount: &count, Revision: 2,
+		MentionMemberIDs: []string{}, Files: []workitembiz.RecordCommentFile{}, Reactions: []workitembiz.RecordCommentReaction{},
+	}
+	top := sendPanoramaMetricRequest(t, server, http.MethodGet, recordCommentListPath+"?topLevel=true", "", testToken, http.StatusOK)
+	body := top.Body.String()
+	if !data.query.TopLevel || data.query.ParentID != "" || !strings.Contains(body, `"deleted":true`) || !strings.Contains(body, `"replyCount":1`) ||
+		!strings.Contains(body, `"body":""`) || strings.Contains(body, `"authorMemberId"`) || !strings.Contains(body, `"mentionMemberIds":[]`) ||
+		!strings.Contains(body, `"files":[]`) || !strings.Contains(body, `"reactions":[]`) {
+		t.Fatalf("wrong top-level filter or deleted placeholder: %+v %s", data.query, body)
+	}
+}
+
+func TestRecordCommentReactionTransport(t *testing.T) {
+	data := &recordCommentHTTPStore{}
+	server := testServer(t, data)
+	data.comment.Reactions = []workitembiz.RecordCommentReaction{{Key: "heart", Count: 1, ReactedByMe: true, MemberIDs: []string{"member"}}}
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		resp := sendPanoramaMetricRequest(t, server, method, recordReactionPath, "", testToken, http.StatusOK)
+		var result struct {
+			Reactions []workitembiz.RecordCommentReaction `json:"reactions"`
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &result); err != nil || !reflect.DeepEqual(result.Reactions, data.comment.Reactions) ||
+			data.method != method || data.reactionKey != "heart" || data.itemID != recordCommentTestID || data.actor.MemberID() != "member" {
+			t.Fatalf("wrong reaction response or scope for %s: %v %s", method, err, resp.Body)
+		}
+		data.comment.Reactions = []workitembiz.RecordCommentReaction{}
 	}
 }
 
@@ -220,6 +297,18 @@ func TestRecordCommentValidationAndErrors(t *testing.T) {
 	for _, request := range []struct{ method, path, body, code string }{
 		{http.MethodGet, recordCommentListPath + "?limit=0", "", "invalid_limit"},
 		{http.MethodGet, recordCommentListPath + "?cursor=a&cursor=b", "", "invalid_query"},
+		{http.MethodGet, recordCommentListPath + "?parentId=bad", "", "invalid_comment_parent"},
+		{http.MethodGet, recordCommentListPath + "?parentId=" + recordCommentTestID + "&topLevel=true", "", "invalid_comment_parent"},
+		{http.MethodGet, recordCommentListPath + "?topLevel=1", "", "invalid_query"},
+		{http.MethodGet, recordCommentListPath + "?topLevel=true&topLevel=true", "", "invalid_query"},
+		{http.MethodPost, recordCommentListPath, `{"body":"a","parentCommentId":""}`, "invalid_comment_parent"},
+		{http.MethodPost, recordCommentListPath, `{"body":"a","fileIds":["bad"]}`, "invalid_record_comment_files"},
+		{http.MethodPatch, recordCommentItemPath, `{"body":"a","revision":1,"fileIds":null}`, "invalid_json"},
+		{http.MethodPatch, recordCommentItemPath, `{"body":"a","revision":1,"fileIds":["` + httpTestRecordID + `","` + httpTestRecordID + `"]}`, "invalid_record_comment_files"},
+		{http.MethodPatch, recordCommentItemPath, `{"body":"a","revision":1,"parentCommentId":"` + recordCommentTestID + `"}`, "invalid_json"},
+		{http.MethodPut, recordCommentItemPath + "/reactions/unknown", "", "invalid_comment_reaction"},
+		{http.MethodPut, recordReactionPath + "?revision=1", "", "invalid_query"},
+		{http.MethodDelete, recordReactionPath, `{}`, "unexpected_request_body"},
 		{http.MethodGet, recordCommentListPath + "/" + strings.ToUpper(recordCommentTestID), "", "invalid_identifier"},
 		{http.MethodGet, recordCommentListPath + "/00000000-0000-0000-0000-000000000000", "", "invalid_identifier"},
 		{http.MethodPost, recordCommentListPath, `{}`, "invalid_record_comment_body"},

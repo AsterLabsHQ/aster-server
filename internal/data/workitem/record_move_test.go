@@ -366,12 +366,13 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		VALUES ($1, $2, $3::uuid, 1)`, owner.TenantID(), sourceProject.ID, orig.ID)
 	personalMust(t, err)
 
+	commentUpload := attachmentfixture.Upload(t, db, store, world.WorkItems, moveWIActor(owner), sourceProject.ID, "comment.txt", []byte("thread file"))
 	c1, err := world.WorkItems.CreateRecordComment(ctx, moveWIActor(owner), sourceProject.ID, orig.ID, workitembiz.CreateRecordCommentInput{
-		Body: "第一条评论", MentionMemberIDs: []string{zhou.MemberID(), chen.MemberID()},
+		Body: "第一条评论", MentionMemberIDs: []string{zhou.MemberID(), chen.MemberID()}, FileIDs: []string{commentUpload.ID},
 	}, "")
 	personalMust(t, err)
 	c2, err := world.WorkItems.CreateRecordComment(ctx, moveWIActor(zhou), sourceProject.ID, orig.ID, workitembiz.CreateRecordCommentInput{
-		Body: "第二条评论",
+		Body: "第二条评论", ParentCommentID: c1.ID,
 	}, "")
 	personalMust(t, err)
 
@@ -394,8 +395,23 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 		t.Fatalf("expected droppedMemberIds=[chen], got %v", preview.DroppedMemberIDs)
 	}
 	if preview.StaysBehind.RelationCount != 1 || preview.StaysBehind.WorkTimeEntryCount != 1 ||
-		!preview.StaysBehind.HasPlan || preview.StaysBehind.FileCount != 1 || preview.StaysBehind.OmittedCommentCount != 0 {
+		!preview.StaysBehind.HasPlan || preview.StaysBehind.FileCount != 2 || preview.StaysBehind.OmittedCommentCount != 0 {
 		t.Fatalf("unexpected staysBehind: %+v", preview.StaysBehind)
+	}
+	_, err = world.WorkItems.SetRecordCommentReaction(ctx, moveWIActor(owner), sourceProject.ID, orig.ID, c2.ID, "rocket", true)
+	personalMust(t, err)
+	reactedPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), sourceProject.ID, orig.ID, moveInput)
+	personalMust(t, err)
+	if reactedPreview.PreviewHash != preview.PreviewHash {
+		t.Fatal("a source-only reaction invalidated the move proof")
+	}
+	noComments := false
+	withoutComments, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), sourceProject.ID, orig.ID, workitembiz.RecordMoveInput{
+		TargetProjectID: targetProject.ID, IncludeComments: &noComments,
+	})
+	personalMust(t, err)
+	if withoutComments.StaysBehind.FileCount != 2 || withoutComments.StaysBehind.OmittedCommentCount != 0 {
+		t.Fatalf("excluding comments changed the source file count: %+v", withoutComments.StaysBehind)
 	}
 	editorPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(zhou), sourceProject.ID, orig.ID, moveInput)
 	personalMust(t, err)
@@ -466,9 +482,18 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	// RecordComments returns reverse chronological order: c2 then c1.
 	if movedComments.Items[0].Body != c2.Body || movedComments.Items[0].AuthorMemberID != zhou.MemberID() ||
 		movedComments.Items[1].Body != c1.Body || movedComments.Items[1].AuthorMemberID != owner.MemberID() ||
+		movedComments.Items[1].ID == c1.ID || movedComments.Items[0].ParentCommentID != movedComments.Items[1].ID ||
+		movedComments.Items[1].ReplyCount == nil || *movedComments.Items[1].ReplyCount != 1 ||
+		len(movedComments.Items[0].Reactions) != 0 || len(movedComments.Items[1].Files) != 0 ||
 		!movedComments.Items[0].CreatedAt.Equal(c2.CreatedAt) || !movedComments.Items[1].UpdatedAt.Equal(c1.UpdatedAt) ||
 		!slices.Equal(movedComments.Items[1].MentionMemberIDs, []string{zhou.MemberID()}) {
 		t.Fatalf("unexpected copied comments: %+v", movedComments.Items)
+	}
+	originalComments, err := world.WorkItems.RecordComments(ctx, moveWIActor(owner), sourceProject.ID, orig.ID, workitembiz.RecordPageQuery{Limit: 10})
+	personalMust(t, err)
+	if len(originalComments.Items) != 2 || len(originalComments.Items[0].Reactions) != 1 ||
+		len(originalComments.Items[1].Files) != 1 || originalComments.Items[1].Files[0].ID != commentUpload.ID {
+		t.Fatalf("lost source comment data: %+v", originalComments.Items)
 	}
 	var targetCommentEvents int
 	personalMust(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox
@@ -512,7 +537,6 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	if creations != 1 || terminations != 1 {
 		t.Fatalf("move and replay produced %d creations and %d terminations", creations, terminations)
 	}
-	noComments := false
 	_, err = world.WorkItems.MoveRecord(ctx, moveWIActor(owner), sourceProject.ID, orig.ID, workitembiz.RecordMoveInput{
 		TargetProjectID: targetProject.ID, IncludeComments: &noComments,
 	}, origLoaded.WorkItemRevision, preview.PreviewHash, "move-idem-1")
@@ -936,6 +960,13 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	}
 
 	// 12. Chain move (src -> dst -> src), target purge tombstoning, and opposite-direction concurrency.
+	root, err := world.WorkItems.CreateRecordComment(ctx, moveWIActor(owner), targetProject.ID, explicitMoved.ID,
+		workitembiz.CreateRecordCommentInput{Body: "已删除的原文"}, "")
+	personalMust(t, err)
+	reply, err := world.WorkItems.CreateRecordComment(ctx, moveWIActor(owner), targetProject.ID, explicitMoved.ID,
+		workitembiz.CreateRecordCommentInput{Body: "保留回复", ParentCommentID: root.ID}, "")
+	personalMust(t, err)
+	personalMust(t, world.WorkItems.DeleteRecordComment(ctx, moveWIActor(owner), targetProject.ID, explicitMoved.ID, root.ID, root.Revision))
 	backInput := workitembiz.RecordMoveInput{TargetProjectID: sourceProject.ID}
 	chainPreview, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), targetProject.ID, explicitMoved.ID, backInput)
 	personalMust(t, err)
@@ -944,6 +975,12 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	}
 	movedAgain, err := world.WorkItems.MoveRecord(ctx, moveWIActor(owner), targetProject.ID, explicitMoved.ID, backInput, explicitMoved.WorkItemRevision, chainPreview.PreviewHash, "")
 	personalMust(t, err)
+	thread, err := world.WorkItems.RecordComments(ctx, moveWIActor(owner), sourceProject.ID, movedAgain.ID, workitembiz.RecordPageQuery{})
+	personalMust(t, err)
+	if len(thread.Items) != 2 || thread.Items[0].Body != reply.Body || thread.Items[0].ParentCommentID != thread.Items[1].ID ||
+		!thread.Items[1].Deleted || thread.Items[1].Body != "" || thread.Items[1].AuthorMemberID != "" || len(thread.Items[1].MentionMemberIDs) != 0 {
+		t.Fatalf("move lost the reply or restored a deleted root: %+v", thread.Items)
+	}
 	midItem, err := world.WorkItems.Record(ctx, moveWIActor(owner), targetProject.ID, explicitMoved.ID)
 	personalMust(t, err)
 	if midItem.MovedFrom == nil || midItem.MovedFrom.RecordID != explicitItem.ID ||
@@ -999,4 +1036,21 @@ func TestRecordMoveCompleteExplicitMappingPermissionsAndConcurrencyOnPostgres(t 
 	for e := range oppErrs {
 		personalMust(t, e)
 	}
+
+	t.Run("a deleted root occupies a slot at the comment cap", func(t *testing.T) {
+		root, err := world.WorkItems.CreateRecordComment(ctx, moveWIActor(owner), sourceProject.ID, peer.ID,
+			workitembiz.CreateRecordCommentInput{Body: "保留讨论位置"}, "")
+		personalMust(t, err)
+		_, err = db.ExecContext(ctx, `INSERT INTO record_comments
+			(tenant_id,project_id,record_id,parent_comment_id,author_member_id,body)
+			SELECT $1,$2,$3::uuid,$4::uuid,$5,'回复' FROM generate_series(1,$6::integer)`,
+			owner.TenantID(), sourceProject.ID, peer.ID, root.ID, owner.MemberID(), workitembiz.MaxMoveComments)
+		personalMust(t, err)
+		personalMust(t, world.WorkItems.DeleteRecordComment(ctx, moveWIActor(owner), sourceProject.ID, peer.ID, root.ID, root.Revision))
+		capped, err := world.WorkItems.PreviewRecordMove(ctx, moveWIActor(owner), sourceProject.ID, peer.ID, moveInput)
+		personalMust(t, err)
+		if capped.StaysBehind.OmittedCommentCount != 1 {
+			t.Fatalf("expected space for the deleted parent and all but one reply, got %+v", capped.StaysBehind)
+		}
+	})
 }

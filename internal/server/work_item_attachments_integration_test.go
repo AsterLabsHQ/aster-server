@@ -431,6 +431,214 @@ func TestAttachmentDetachAndRecycleBinRestoreOnPostgres(t *testing.T) {
 	assertAttachmentTestMissing(t, world, admin, project.ID, item.ID, removed.ID)
 }
 
+func TestRecordCommentFilesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	store := attachmentfixture.Open(t, nil)
+	world := projectfixture.New(db, workitemdata.WithFileStore(store))
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	reader := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	actor := workItemActorForAPITest(t, admin)
+	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "评论附件空间")
+	must(t, err)
+	release := publishAPITestTemplate(t, world, admin, space.ID, configmodel.ProjectDefinition{
+		Fields: []configmodel.ProjectField{{ID: "docs", Key: "docs", Name: "资料", Kind: "attachment"}},
+		Types: []configmodel.ProjectWorkItemType{
+			{ID: "entry", Key: "entry", Name: "公开讨论", FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "docs"}}},
+			{ID: "private", Key: "private", Name: "内部讨论", Visibility: "participants"},
+		},
+	})
+	project, err := createAPITestProjectFromTemplate(t, ctx, world, admin, configmodel.CreateProjectInput{Name: "评论附件", SpaceID: space.ID}, release)
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, reader.MemberID, "viewer")
+	must(t, err)
+	field := uploadAPITestAttachment(t, db, store, world, admin, project.ID, "field.txt", []byte("字段"))
+	items := world.WorkItems
+	item, err := items.CreateRecord(ctx, actor, project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "entry", Title: "资料讨论", Values: map[string]json.RawMessage{"docs": attachmentFieldValue(t, field.ID)},
+	}, "")
+	must(t, err)
+	private, err := items.CreateRecord(ctx, actor, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "private", Title: "内部资料"}, "")
+	must(t, err)
+	other := makeLegacyAttachmentProject(t, world, admin, "其他项目")
+	foreign := otherTenantAdmin(t, db)
+	foreignProject := makeLegacyAttachmentProject(t, world, foreign, "其他租户")
+	otherProject := uploadAPITestAttachment(t, db, store, world, admin, other.ID, "other.txt", []byte("其他项目"))
+	otherTenant := uploadAPITestAttachment(t, db, store, world, foreign, foreignProject.ID, "foreign.txt", []byte("其他租户"))
+	otherMember := uploadAPITestAttachment(t, db, store, world, editor, project.ID, "editor.txt", []byte("他人"))
+	body := []byte("评论资料")
+	uploads := make([]workitemmodel.WorkItemAttachment, 11)
+	ids := make([]string, len(uploads))
+	for i := range uploads {
+		uploads[i] = uploadAPITestAttachment(t, db, store, world, admin, project.ID, fmt.Sprintf("comment-%d.txt", i), body)
+		ids[i] = uploads[i].ID
+	}
+	incomplete, err := items.CreateFileUpload(ctx, actor, project.ID, attachmentfixture.Input("pending.txt", body), "pending")
+	must(t, err)
+	create := func(files []string, key string) (workitemmodel.RecordComment, error) {
+		return items.CreateRecordComment(ctx, actor, project.ID, item.ID, workitemmodel.CreateRecordCommentInput{
+			Body: "查看资料", FileIDs: files,
+		}, key)
+	}
+	for _, tc := range []struct {
+		name string
+		ids  []string
+		code string
+	}{
+		{"other project", []string{ids[0], otherProject.ID}, "invalid_attachment_reference"},
+		{"other tenant", []string{ids[0], otherTenant.ID}, "invalid_attachment_reference"},
+		{"other uploader", []string{ids[0], otherMember.ID}, "invalid_attachment_reference"},
+		{"incomplete", []string{ids[0], incomplete.ID}, "invalid_attachment_reference"},
+		{"duplicate", []string{ids[0], ids[0]}, "invalid_record_comment_files"},
+		{"eleven", ids, "invalid_record_comment_files"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := create(tc.ids, "retry")
+			requireDomainError(t, err, http.StatusBadRequest, tc.code)
+		})
+	}
+	_, err = create([]string{field.ID}, "")
+	requireDomainError(t, err, http.StatusConflict, "upload_consumed")
+	first, err := create(ids[:10], "retry")
+	must(t, err)
+	replay, err := create(ids[:10], "retry")
+	must(t, err)
+	if len(first.Files) != 10 || replay.ID != first.ID || !slices.Equal(first.Files, replay.Files) {
+		t.Fatalf("comment file replay changed the result: %+v / %+v", first, replay)
+	}
+	for i, file := range first.Files {
+		if file.ID != ids[i] || file.Name != uploads[i].FileName || file.Size != int64(len(body)) || file.ContentType != "text/plain" {
+			t.Fatalf("wrong comment file at %d: %+v", i, file)
+		}
+	}
+	_, err = create(ids[:1], "retry")
+	requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
+	_, err = create(ids[:1], "")
+	requireDomainError(t, err, http.StatusConflict, "upload_consumed")
+	_, err = items.UpdateRecord(ctx, actor, project.ID, item.ID, workitemtx.UpdateRecordTxInput{
+		Revision: item.Revision, Values: map[string]json.RawMessage{"docs": attachmentFieldValue(t, field.ID, ids[0])},
+	})
+	requireDomainError(t, err, http.StatusConflict, "upload_consumed")
+	viewer := workItemActorForAPITest(t, reader)
+	page, err := items.RecordComments(ctx, viewer, project.ID, item.ID, workitemmodel.RecordPageQuery{})
+	must(t, err)
+	if len(page.Items) != 1 || !slices.Equal(page.Items[0].Files, first.Files) {
+		t.Fatalf("unexpected comment attachments or partial writes: %+v", page.Items)
+	}
+	fields, err := items.RecordAttachments(ctx, viewer, project.ID, []string{item.ID})
+	must(t, err)
+	if len(fields) != 1 || len(fields[0].Attachments) != 1 || fields[0].Attachments[0].ID != field.ID {
+		t.Fatalf("comment files leaked into field attachments: %+v", fields)
+	}
+	assertAttachmentTestDownload(t, world, reader, project.ID, item.ID, uploads[0], body)
+	credential := installAutomationApp(t, world, admin, project, "应用不可访问评论附件", "viewer", []string{"work_items:read"})
+	app := issueReviewSubscriber(t, world.OpenPlatform, credential, []string{"work_items:read"})
+	assertAttachmentTestMissing(t, world, app, project.ID, item.ID, ids[0])
+	hidden, err := items.CreateRecordComment(ctx, actor, project.ID, private.ID, workitemmodel.CreateRecordCommentInput{
+		Body: "内部附件", FileIDs: ids[10:],
+	}, "")
+	must(t, err)
+	assertAttachmentTestMissing(t, world, reader, project.ID, private.ID, ids[10])
+	assertAttachmentTestMissing(t, world, admin, project.ID, item.ID, ids[10])
+	assertAttachmentTestDownload(t, world, admin, project.ID, private.ID, uploads[10], body)
+
+	edit := func(current workitemmodel.RecordComment, fileIDs []string) (workitemmodel.RecordComment, error) {
+		return items.UpdateRecordComment(ctx, actor, project.ID, item.ID, current.ID, workitemmodel.UpdateRecordCommentInput{
+			Body: "更新说明", Revision: current.Revision, FileIDs: fileIDs,
+		})
+	}
+	kept, err := edit(first, nil)
+	must(t, err)
+	if !slices.Equal(kept.Files, first.Files) {
+		t.Fatalf("omitted fileIds changed the list: %+v", kept.Files)
+	}
+	_, err = edit(kept, []string{otherMember.ID})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_attachment_reference")
+	assertAttachmentTestDownload(t, world, reader, project.ID, item.ID, uploads[0], body)
+	replaced, err := edit(kept, []string{ids[1], ids[0]})
+	must(t, err)
+	if replaced.Revision != kept.Revision+1 || !slices.Equal(replaced.Files, []workitemmodel.RecordCommentFile{first.Files[1], first.Files[0]}) {
+		t.Fatalf("wrong retained file order or revision: %+v", replaced)
+	}
+	assertAttachmentTestMissing(t, world, reader, project.ID, item.ID, ids[2])
+	empty, err := edit(replaced, []string{})
+	must(t, err)
+	if empty.Files == nil || len(empty.Files) != 0 {
+		t.Fatalf("empty fileIds did not clear files: %+v", empty)
+	}
+	assertAttachmentTestMissing(t, world, reader, project.ID, item.ID, ids[0])
+	reply, err := items.CreateRecordComment(ctx, workItemActorForAPITest(t, editor), project.ID, item.ID, workitemmodel.CreateRecordCommentInput{
+		Body: "补充文件", ParentCommentID: first.ID, FileIDs: []string{otherMember.ID},
+	}, "")
+	must(t, err)
+	assertAttachmentTestDownload(t, world, reader, project.ID, item.ID, otherMember, []byte("他人"))
+	must(t, items.DeleteRecordComment(ctx, actor, project.ID, item.ID, reply.ID, reply.Revision))
+	assertAttachmentTestMissing(t, world, reader, project.ID, item.ID, otherMember.ID)
+	var retired int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM file_uploads WHERE (tenant_id,project_id)=($1,$2)
+		AND id=ANY($3::uuid[]) AND state='discarding' AND charge='used' AND delete_after IS NOT NULL`,
+		admin.TenantID, project.ID, append(slices.Clone(ids[:10]), otherMember.ID)).Scan(&retired))
+	if retired != 11 {
+		t.Fatalf("expected all removed and deleted files to await GC, got %d", retired)
+	}
+
+	// An older writer can soft-delete a comment without knowing its files.
+	legacy := uploadAPITestAttachment(t, db, store, world, admin, project.ID, "legacy.txt", body)
+	old, err := create([]string{legacy.ID}, "")
+	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE record_comments SET deleted_at=statement_timestamp(),revision=revision+1
+		WHERE (tenant_id,project_id,record_id,id)=($1,$2,$3,$4)`, admin.TenantID, project.ID, item.ID, old.ID)
+	must(t, err)
+	assertAttachmentTestMissing(t, world, reader, project.ID, item.ID, legacy.ID)
+	cleaned, err := items.CleanupOrphanedCommentFiles(ctx)
+	must(t, err)
+	if cleaned != 1 {
+		t.Fatalf("expected only the legacy deletion to be retired, got %d", cleaned)
+	}
+	_, err = items.SetRecordArchived(ctx, actor, project.ID, private.ID, lifecycleFixtureRevision(t, world, admin, project.ID, private.ID), true)
+	must(t, err)
+	assertAttachmentTestDownload(t, world, admin, project.ID, private.ID, uploads[10], body)
+	_, err = items.UpdateRecordComment(ctx, actor, project.ID, private.ID, hidden.ID, workitemmodel.UpdateRecordCommentInput{
+		Body: hidden.Body, Revision: hidden.Revision, FileIDs: []string{},
+	})
+	requireDomainError(t, err, http.StatusConflict, "record_archived")
+	_, err = db.ExecContext(ctx, `DELETE FROM records WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, private.ID)
+	must(t, err)
+	assertAttachmentTestMissing(t, world, admin, project.ID, private.ID, ids[10])
+	cleaned, err = items.CleanupOrphanedCommentFiles(ctx)
+	must(t, err)
+	var queued bool
+	must(t, db.QueryRowContext(ctx, `SELECT state='discarding' AND NOT EXISTS (
+		SELECT FROM record_comment_files WHERE (tenant_id,project_id,file_id)=($1,$2,$3))
+		FROM file_uploads WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, ids[10]).Scan(&queued))
+	if cleaned != 1 || !queued {
+		t.Fatalf("purge failed to retire the upload: cleaned=%d queued=%v", cleaned, queued)
+	}
+	var objectKey string
+	must(t, db.QueryRowContext(ctx, `UPDATE file_uploads SET delete_after=statement_timestamp()-interval '1 minute'
+		WHERE (tenant_id,project_id,id)=($1,$2,$3) AND state='discarding' RETURNING object_key`,
+		admin.TenantID, project.ID, ids[10]).Scan(&objectKey))
+	worker := files.Client{Store: store}
+	for range 20 {
+		ran, err := worker.RunNext(ctx, db)
+		must(t, err)
+		if !ran {
+			break
+		}
+	}
+	exists, err := store.Exists(ctx, objectKey)
+	must(t, err)
+	var released bool
+	must(t, db.QueryRowContext(ctx, `SELECT state='discarded' AND charge='released'
+		FROM file_uploads WHERE (tenant_id,project_id,id)=($1,$2,$3)`, admin.TenantID, project.ID, ids[10]).Scan(&released))
+	if exists || !released {
+		t.Fatalf("purged comment file: exists=%t released=%t", exists, released)
+	}
+}
+
 func TestPinnedAttachmentCompatibilityOnPostgres(t *testing.T) {
 	db := pgfixture.Open(t, t.Context())
 	store := attachmentfixture.Open(t, nil)

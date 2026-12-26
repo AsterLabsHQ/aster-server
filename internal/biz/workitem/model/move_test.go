@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -227,11 +228,6 @@ func TestMovePreviewProofAndReplay(t *testing.T) {
 }
 
 func TestMoveFollowersAndMentions(t *testing.T) {
-	for total, want := range map[int]int{0: 0, 999: 0, 1000: 0, 1003: 3} {
-		if got := OmittedMoveComments(total); got != want {
-			t.Fatalf("omitted %d of %d comments, want %d", got, total, want)
-		}
-	}
 	active := map[string]bool{"self": true, "other": true}
 	ids := []string{"self", "other", "left"}
 	if got := MoveFollowers(ids, active, "self", false); !slices.Equal(got, []string{"self"}) {
@@ -240,9 +236,43 @@ func TestMoveFollowersAndMentions(t *testing.T) {
 	if got := MoveFollowers(ids, active, "self", true); !slices.Equal(got, ids[:2]) {
 		t.Fatalf("admin followers: %v", got)
 	}
-	comment := MoveCommentRevision{MentionMemberIDs: slices.Clone(ids)}
-	comment.RetainMentions(active)
-	if !slices.Equal(comment.MentionMemberIDs, ids[:2]) {
-		t.Fatalf("mentions: %v", comment.MentionMemberIDs)
+	comments := []RecordComment{
+		{ID: "root", Deleted: true, Revision: 2},
+		{ID: "reply", ParentCommentID: "root", Revision: 1, MentionMemberIDs: ids},
+	}
+	revisions := MoveCommentRevisions(comments, active)
+	if !revisions[0].Deleted || revisions[1].ParentCommentID != "root" ||
+		!slices.Equal(revisions[1].MentionMemberIDs, ids[:2]) || comments[1].MentionMemberIDs[2] != "left" {
+		t.Fatalf("thread proof: %+v", revisions)
+	}
+}
+
+func TestSelectMoveComments(t *testing.T) {
+	newest := make([]RecordComment, MaxMoveComments)
+	for i := range newest {
+		newest[i] = RecordComment{ID: strconv.Itoa(i), ParentCommentID: "root"}
+	}
+	newest = append(newest, RecordComment{ID: "root", Deleted: true})
+	selected, omitted := SelectMoveComments(newest, MaxMoveComments)
+	if len(selected) != MaxMoveComments || omitted != 1 || selected[0].ID != "root" ||
+		selected[1].ID != strconv.Itoa(MaxMoveComments-2) || selected[len(selected)-1].ID != "0" {
+		t.Fatalf("root reservation, newest replies or ordering failed: selected=%d omitted=%d", len(selected), omitted)
+	}
+
+	for i := range newest[:MaxMoveComments] {
+		newest[i].ParentCommentID = ""
+	}
+	newest[MaxMoveComments-1].ParentCommentID = "root"
+	selected, omitted = SelectMoveComments(newest, MaxMoveComments+3)
+	if len(selected) != MaxMoveComments-1 || omitted != 4 || selected[0].ID != strconv.Itoa(MaxMoveComments-2) {
+		t.Fatalf("copied a partial thread: selected=%d omitted=%d", len(selected), omitted)
+	}
+
+	selected, omitted = SelectMoveComments([]RecordComment{
+		{ID: "reply", ParentCommentID: "root"}, {ID: "orphan", ParentCommentID: "missing"},
+		{ID: "other"}, {ID: "deleted", Deleted: true}, {ID: "root"},
+	}, 4)
+	if len(selected) != 3 || omitted != 1 || selected[0].ID != "root" || selected[1].ID != "other" || selected[2].ID != "reply" {
+		t.Fatalf("expected two live roots and a reply, got %+v, omitted=%d", selected, omitted)
 	}
 }

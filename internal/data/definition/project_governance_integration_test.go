@@ -52,6 +52,10 @@ func (r *recordingWorkItemCleanup) ClearMemberNodeAssignees(_ context.Context, _
 	return nil
 }
 
+func (*recordingWorkItemCleanup) ClearMemberCommentReactions(context.Context, *sql.Tx, string, string, string) error {
+	return nil
+}
+
 func (r *recordingWorkItemCleanup) InvalidateMemberNodeVotes(_ context.Context, _ *sql.Tx, _ definitionbiz.Actor, projectID, memberID string) error {
 	r.votesInvalid = append(r.votesInvalid, projectID+":"+memberID)
 	r.voteCleanupOrder = append(r.voteCleanupOrder, "invalidate:"+projectID+":"+memberID)

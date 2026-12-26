@@ -7,14 +7,6 @@ import (
 	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
 )
 
-func commentMentionNotificationContent(projectID, recordID, commentID string, item *notificationbiz.NotificationWorkItem, archived bool) *notificationbiz.NotificationContent {
-	link := &NotificationLink{ProjectID: projectID, WorkItemID: recordID, Archived: archived}
-	if !archived {
-		link.CommentID = commentID
-	}
-	return &notificationbiz.NotificationContent{Title: "你在「" + item.Title + "」的评论中被提及", Link: link, WorkItem: item}
-}
-
 func reviewIssueNotificationContent(projectID, recordID string, item *notificationbiz.NotificationWorkItem, archived bool) *notificationbiz.NotificationContent {
 	return &notificationbiz.NotificationContent{Title: "新的评审问题「" + item.Title + "」", WorkItem: item, Link: &NotificationLink{
 		ProjectID: projectID, WorkItemID: recordID, Archived: archived,

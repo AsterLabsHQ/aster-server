@@ -8,6 +8,7 @@ import (
 const (
 	MaxRecordCommentBodyBytes   = workitemmodel.MaxRecordCommentBodyBytes
 	MaxRecordCommentMentions    = workitemmodel.MaxRecordCommentMentions
+	MaxRecordCommentFiles       = workitemmodel.MaxRecordCommentFiles
 	MaxRelatedViewAttachTargets = workitemmodel.MaxRelatedViewAttachTargets
 )
 
@@ -17,6 +18,9 @@ type (
 	AgentUpdateInput                       = workitemmodel.AgentUpdateInput
 	RecordPageQuery                        = workitemmodel.RecordPageQuery
 	RecordComment                          = workitemmodel.RecordComment
+	RecordCommentQuery                     = workitemmodel.RecordCommentQuery
+	RecordCommentFile                      = workitemmodel.RecordCommentFile
+	RecordCommentReaction                  = workitemmodel.RecordCommentReaction
 	RecordCommentPage                      = workitemmodel.RecordCommentPage
 	CreateRecordCommentInput               = workitemmodel.CreateRecordCommentInput
 	UpdateRecordCommentInput               = workitemmodel.UpdateRecordCommentInput
@@ -71,6 +75,7 @@ var (
 	ValidWorkItemID                 = workitemmodel.ValidWorkItemID
 	ParseCompoundGroupCells         = workitemmodel.ParseCompoundGroupCells
 	ValidateRecordCommentMentionIDs = workitemmodel.ValidateRecordCommentMentionIDs
+	ValidateRecordCommentFileIDs    = workitemmodel.ValidateRecordCommentFileIDs
 )
 
 var ConfigIdentifier = validate.ConfigIdentifierPattern

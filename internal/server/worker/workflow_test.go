@@ -86,6 +86,10 @@ func (jobs observedWorkflowJobs) CleanupExpiredRecordBatches(context.Context) (i
 	return 0, nil
 }
 
+func (jobs observedWorkflowJobs) CleanupOrphanedCommentFiles(context.Context) (int64, error) {
+	return 0, nil
+}
+
 func (jobs observedWorkflowJobs) CleanupExpiredRecordExports(context.Context) (int64, error) {
 	return 0, nil
 }

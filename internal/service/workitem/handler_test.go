@@ -63,6 +63,8 @@ type stubService struct {
 	lastMyWorkQuery       workitembiz.MyWorkQuery
 	lastPageQuery         workitembiz.RecordPageQuery
 	lastCommentID         string
+	lastReactionKey       string
+	lastReactionAdded     bool
 	lastMemberID          string
 	lastFollowing         bool
 	lastIdempotency       string
@@ -92,7 +94,7 @@ type stubService struct {
 	lastFieldGroupInput   workitembiz.UpdateRecordFieldGroupInput
 }
 
-func (s *stubService) RecordComments(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.RecordPageQuery) (workitembiz.RecordCommentPage, error) {
+func (s *stubService) QueryRecordComments(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.RecordCommentQuery) (workitembiz.RecordCommentPage, error) {
 	s.lastProjectID, s.lastRecordID = projectID, recordID
 	return s.commentsPage, s.err
 }
@@ -123,6 +125,12 @@ func (s *stubService) UpdateRecordComment(_ context.Context, _ workitembiz.Actor
 func (s *stubService) DeleteRecordComment(_ context.Context, _ workitembiz.Actor, projectID, recordID, commentID string, revision int64) error {
 	s.lastProjectID, s.lastRecordID, s.lastCommentID, s.lastDeleteRev = projectID, recordID, commentID, revision
 	return s.err
+}
+
+func (s *stubService) SetRecordCommentReaction(_ context.Context, _ workitembiz.Actor, projectID, recordID, commentID, key string, add bool) ([]workitembiz.RecordCommentReaction, error) {
+	s.lastProjectID, s.lastRecordID, s.lastCommentID = projectID, recordID, commentID
+	s.lastReactionKey, s.lastReactionAdded = key, add
+	return s.comment.Reactions, s.err
 }
 
 func (s *stubService) RecordFollowers(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.RecordPageQuery) (workitembiz.RecordFollowerPage, error) {
@@ -626,6 +634,8 @@ func newTestServer(t *testing.T, svc workitembiz.Repo, projects workitemquery.Pr
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", h.RecordComment)
 	bind(http.MethodPatch, "/api/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", h.UpdateRecordComment)
 	bind(http.MethodDelete, "/api/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", h.DeleteRecordComment)
+	bind(http.MethodPut, "/api/v1/projects/{projectId}/records/{recordId}/comments/{commentId}/reactions/{key}", h.AddRecordCommentReaction)
+	bind(http.MethodDelete, "/api/v1/projects/{projectId}/records/{recordId}/comments/{commentId}/reactions/{key}", h.RemoveRecordCommentReaction)
 	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/followers", h.RecordFollowers)
 	bind(http.MethodPut, "/api/v1/projects/{projectId}/records/{recordId}/followers/{memberId}", h.FollowRecord)
 	bind(http.MethodDelete, "/api/v1/projects/{projectId}/records/{recordId}/followers/{memberId}", h.UnfollowRecord)

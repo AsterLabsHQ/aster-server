@@ -117,6 +117,10 @@ func recordOutput(projectID string, item workitemmodel.Record, fields []workitem
 		out.Fields = append(out.Fields, shown)
 	}
 	for _, item := range comments {
+		// The flat tool response cannot represent a deleted thread root.
+		if item.Deleted {
+			continue
+		}
 		out.Comments = append(out.Comments, comment{item.ID, item.AuthorMemberID, item.Body, item.CreatedAt})
 	}
 	return out

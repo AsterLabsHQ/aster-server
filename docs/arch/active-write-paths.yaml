@@ -15,8 +15,8 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
-  desired_sha256: c2e2296db8f1d9d98486c8c4f69ec58c68e9c72b8da968c1fdb67387fbf0b48e
-  sql_sha256: e9304d89810cd691f89702c2d540a8627d21e7ace6278b9b48e45989dbcaf912
+  desired_sha256: 403b1783ca7003642018643abec775377cf1fffe9bbd810ca754aa1be593fcce
+  sql_sha256: d44ad78258a824789e57afb2ea0b06542f7ed20929823675638b60ad73c4e920
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -243,6 +243,10 @@ active_schema:
       owner: workitem
     - name: record_presets
       owner: workitem
+    - name: record_comment_files
+      owner: workitem
+    - name: record_comment_reactions
+      owner: workitem
     - name: record_exports
       owner: importexport
     - name: agent_attempts
@@ -389,6 +393,34 @@ active_schema:
       on_delete: set null
       on_update: no action
       delete_sets: [target_project_id, target_record_id]
+    - table: record_comments
+      owner: workitem
+      columns: [tenant_id, project_id, record_id, parent_comment_id]
+      constraint: record_comments_parent_fkey
+      references: record_comments
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, record_id, id]
+      on_delete: cascade
+      on_update: no action
+    - table: record_comment_reactions
+      owner: workitem
+      columns: [tenant_id, project_id, record_id, comment_id]
+      constraint: record_comment_reactions_comment_fkey
+      references: record_comments
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, record_id, id]
+      on_delete: cascade
+      on_update: no action
+    - table: record_comment_files
+      owner: workitem
+      columns: [tenant_id, project_id, record_id, comment_id]
+      constraint: record_comment_files_comment_fkey
+      references: record_comments
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, record_id, id]
+      on_delete: set null
+      on_update: no action
+      delete_sets: [comment_id]
     - table: agent_attempts
       owner: agent
       columns: [tenant_id, project_id, run_id, result_seq]

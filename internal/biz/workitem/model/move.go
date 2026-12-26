@@ -75,10 +75,6 @@ func (input RecordMoveInput) CopyComments() bool {
 	return input.IncludeComments == nil || *input.IncludeComments
 }
 
-func OmittedMoveComments(total int) int {
-	return max(0, total-MaxMoveComments)
-}
-
 func (input RecordMoveInput) normalized() RecordMoveInput {
 	include := input.CopyComments()
 	input.IncludeComments = &include
@@ -297,10 +293,62 @@ type MoveCommentRevision struct {
 	AuthorMemberID   string
 	Revision         int64
 	MentionMemberIDs []string
+	ParentCommentID  string `json:",omitempty"`
+	Deleted          bool   `json:",omitempty"`
 }
 
-func (c *MoveCommentRevision) RetainMentions(active map[string]bool) {
-	c.MentionMemberIDs = slices.DeleteFunc(c.MentionMemberIDs, func(id string) bool { return !active[id] })
+// A reply consumes a second slot only when its root has not been selected.
+func SelectMoveComments(newest []RecordComment, liveCount int) ([]RecordComment, int) {
+	roots := make(map[string]bool)
+	for _, item := range newest {
+		if item.ParentCommentID == "" {
+			roots[item.ID] = true
+		}
+	}
+	selected := make(map[string]bool)
+	for _, item := range newest {
+		if len(selected) == MaxMoveComments {
+			break
+		}
+		if item.Deleted {
+			continue
+		}
+		if parent := item.ParentCommentID; parent != "" && !selected[parent] {
+			if !roots[parent] || len(selected)+2 > MaxMoveComments {
+				continue
+			}
+			selected[parent] = true
+		}
+		selected[item.ID] = true
+	}
+	// Roots must exist before their replies even when timestamps tie.
+	result := make([]RecordComment, 0, len(selected))
+	for _, reply := range []bool{false, true} {
+		for i := len(newest) - 1; i >= 0; i-- {
+			item := newest[i]
+			if !selected[item.ID] || (item.ParentCommentID != "") != reply {
+				continue
+			}
+			if !item.Deleted {
+				liveCount--
+			}
+			result = append(result, item)
+		}
+	}
+	return result, liveCount
+}
+
+// A preview commits to thread structure and revisions without reading bodies or reactions.
+func MoveCommentRevisions(items []RecordComment, active map[string]bool) []MoveCommentRevision {
+	revisions := make([]MoveCommentRevision, len(items))
+	for i, item := range items {
+		mentions := slices.DeleteFunc(slices.Clone(item.MentionMemberIDs), func(id string) bool { return !active[id] })
+		revisions[i] = MoveCommentRevision{
+			ID: item.ID, AuthorMemberID: item.AuthorMemberID, Revision: item.Revision,
+			ParentCommentID: item.ParentCommentID, Deleted: item.Deleted, MentionMemberIDs: mentions,
+		}
+	}
+	return revisions
 }
 
 type MovePreviewFacts struct {
