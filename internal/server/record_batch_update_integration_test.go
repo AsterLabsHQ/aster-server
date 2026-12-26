@@ -394,7 +394,7 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 			for fragment, want := range map[string]int{
 				"DELETE FROM automation_record_date_values": 1,
 				"INSERT INTO automation_record_date_values": 1,
-				"kind='rich_text' FROM field_defs":          1,
+				"SELECT type_id,id,kind FROM field_defs":    1,
 				"INSERT INTO search_documents":              (2*rowCount + 255) / 256,
 			} {
 				got := 0

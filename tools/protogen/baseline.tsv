@@ -425,7 +425,7 @@ GET	/open/v1/projects/{projectId}/file-uploads/{uploadId}	getFileUpload	workitem
 DELETE	/open/v1/projects/{projectId}/file-uploads/{uploadId}	cancelFileUpload	workitem	true	true	14	[["work_items:write"]]	9845f5158ed6914814c1ecb28db05f241464f51b77ffc239f03403ea5af6932c
 POST	/open/v1/projects/{projectId}/file-uploads/{uploadId}:sign-parts	signFileUploadParts	workitem	true	true	14	[["work_items:write"]]	01d6331d85dc8509de1e5d2eab7365ad51adb8115ca45e0d10a6a22df6c58979
 POST	/open/v1/projects/{projectId}/file-uploads/{uploadId}:complete	completeFileUpload	workitem	true	true	14	[["work_items:write"]]	cbf9c71da7707e1d180eab464352d8d8c2271ad6e81d35f708347e63c5b09815
-GET	/open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}	getWorkItemAttachmentDownload	workitem	true	true	14	[["work_items:read"]]	ea4729775b6269c8ed402ddecde0120c5d61faeeb3eda288444c72c3d47d5c70
+GET	/open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}	getWorkItemAttachmentDownload	workitem	true	true	14	[["work_items:read"]]	48ecb51fb1bb812bc585d1942bdd8fc2eebd6be3e76c65632e813ef5e92045b9
 PATCH	/open/v1/projects/{projectId}/records/{recordId}	updateRecord	workitem	true	true	14	[["work_items:read" "work_items:write"]]	84965adcf9217d9701e6ba78171314c0054d1f2146fa02595b1c21c5ae354a16
 DELETE	/open/v1/projects/{projectId}/records/{recordId}	deleteRecord	workitem	true	false	6	[]	652c843f4bbabd487c2fbf2f68e7ec5d436e36e047cc3b965f37e4cdd31f979e
 GET	/open/v1/projects/{projectId}/record-recycle-bin	listRecordRecycleBin	workitem	true	false	6	[]	df2d898c07bb6125690af1ff7b5d3d03e823c40468abf704e55ee6ebbb602af1
