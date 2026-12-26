@@ -96,8 +96,12 @@ func (s *Service) MyWorkTime(ctx context.Context, subject authz.Subject, input p
 			StandardDailyMinutes:      calendar.StandardDailyMinutes,
 			DailyWorkTimeLimitMinutes: calendar.DailyWorkTimeLimitMinutes,
 		}
+		personal, err := loadMemberWorkTimeTx(ctx, tx, subject.TenantID(), subject.MemberID(), false)
+		if err != nil {
+			return err
+		}
 		args := []any{subject.TenantID(), subject.MemberID(), input.StartDate, input.EndDate}
-		if err := loadMyWorkTimeTotalsTx(ctx, tx, args, calendar, start, days, &result); err != nil {
+		if err := loadMyWorkTimeTotalsTx(ctx, tx, args, calendar, personal, start, days, &result); err != nil {
 			return err
 		}
 		visibleFrom := myWorkTimeVisibleEntriesPrefix +
@@ -129,7 +133,9 @@ func (s *Service) MyWorkTime(ctx context.Context, subject authz.Subject, input p
 	return result, nil
 }
 
-func loadMyWorkTimeTotalsTx(ctx context.Context, tx *sql.Tx, args []any, calendar planningbiz.TenantWorkCalendar, start time.Time, days int, result *planningbiz.MyWorkTimeOverview) error {
+func loadMyWorkTimeTotalsTx(ctx context.Context, tx *sql.Tx, args []any, calendar planningbiz.TenantWorkCalendar, personal planningbiz.MemberWorkTime,
+	start time.Time, days int, result *planningbiz.MyWorkTimeOverview,
+) error {
 	visibleFrom := myWorkTimeVisibleEntriesPrefix +
 		authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("m.member_id"), authzsql.Ref("m.role='admin'"), authzsql.NotDeleted)
 	totalsSQL := `SELECT COALESCE(to_char(e.work_date,'YYYY-MM-DD'),''),COALESCE(sum(e.minutes),0),count(*)` +
@@ -168,10 +174,20 @@ func loadMyWorkTimeTotalsTx(ctx context.Context, tx *sql.Tx, args []any, calenda
 		if err != nil {
 			return err
 		}
+		day.AvailableMinutes = int64(planningbiz.MemberAvailableMinutes(workDate, day.Working, calendar.StandardDailyMinutes, &personal))
+		day.AvailableSaturationPercent, err = workTimeSaturationPercent(day.ActualMinutes, day.AvailableMinutes)
+		if err != nil {
+			return err
+		}
 		result.TotalStandardMinutes += day.StandardMinutes
+		result.TotalAvailableMinutes += day.AvailableMinutes
 		result.Days = append(result.Days, day)
 	}
 	result.SaturationPercent, err = workTimeSaturationPercent(result.TotalActualMinutes, result.TotalStandardMinutes)
+	if err != nil {
+		return err
+	}
+	result.AvailableSaturationPercent, err = workTimeSaturationPercent(result.TotalActualMinutes, result.TotalAvailableMinutes)
 	return err
 }
 

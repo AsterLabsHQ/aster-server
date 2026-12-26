@@ -39124,6 +39124,16 @@ components:
           type: string
           minLength: 1
           maxLength: 512
+        totalAvailableMinutes:
+          type: integer
+          description: Sum of availableMinutes of all days.
+          format: int64
+          minimum: 0
+        availableSaturationPercent:
+          type: string
+          description: Actual minutes against totalAvailableMinutes, in the format of saturationPercent. Omitted when
+            no time is available.
+          pattern: ^[0-9]+(\.[0-9]+)?$
       additionalProperties: false
     MyWorkTimeDay:
       type: object
@@ -39153,6 +39163,18 @@ components:
           minimum: 0
         saturationPercent:
           $ref: '#/components/schemas/WorkTimeSaturationPercent'
+        availableMinutes:
+          type: integer
+          description: Working time of this member on the day, after personal daily time and absences. The standard applies
+            to a member without personal working time.
+          format: int64
+          minimum: 0
+          maximum: 1440
+        availableSaturationPercent:
+          type: string
+          description: Actual minutes against availableMinutes, in the format of saturationPercent. Omitted when no time
+            is available.
+          pattern: ^[0-9]+(\.[0-9]+)?$
       additionalProperties: false
     WorkTimeSaturationPercent:
       type: string
