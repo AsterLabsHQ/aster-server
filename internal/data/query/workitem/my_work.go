@@ -254,8 +254,8 @@ const myWorkVisibleSQL = `)
 	) peers ON true
 	WHERE (cardinality($5::text[])=0 OR r.type_id=ANY($5))
 		AND ($3::boolean OR (r.terminated_at IS NULL AND NOT EXISTS (
-			SELECT 1 FROM jsonb_array_elements(flow.snapshot->'statuses') status
-			WHERE status->>'id'=r.status AND status->>'category'='done')))
+			SELECT 1 FROM jsonb_array_elements(flow.snapshot->'statuses') status(definition)
+			WHERE status.definition->>'id'=r.status AND status.definition->>'category'='done')))
 		AND ` + tenantMemberActiveSQL + ` AND `
 
 func myWorkEntries(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, input workitemmodel.MyWorkQuery, pos myWorkPosition) ([]myWorkEntry, []workitemtx.MyWorkNodeKey, error) {
