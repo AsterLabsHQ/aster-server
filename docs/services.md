@@ -213,10 +213,10 @@ gRPC 和 HTTPS 均要求 TLS 1.3 或更高版本，服务端关闭会话票据�
 
 ### Kubernetes 发现
 
-`ONES_DISCOVERY_MODE=k8s` 用于验证发现和后端 mTLS。生产切流须等后端与网关完成 mTLS 联验。五个后端都不连接 Nacos，身份服务在独立于 HTTPS 的端口启动 gRPC 监听。
+[Helm Chart](kubernetes.md) 按以下要求部署后端。`ONES_DISCOVERY_MODE=k8s` 用于验证发现和后端 mTLS。生产切流须等后端与网关完成 mTLS 联验。五个后端都不连接 Nacos，身份服务在独立于 HTTPS 的端口启动 gRPC 监听。
 
 1. 在目标命名空间（示例为 `aster`）创建名为 `identity` 的 Service，选择身份服务 Pod，TCP 端口命名为 `grpcs`。将 `targetPort` 指向 Pod 可达的 RPC 监听端口，例如 `ONES_IDENTITY_GRPC_ADDR=0.0.0.0:9101` 对应 `targetPort: 9101`。保留默认的 `publishNotReadyAddresses: false`。
-2. 按 [RBAC 示例](../deploy/k8s/discovery-rbac.yaml)为各 API Pod 设置同名的 `spec.serviceAccountName`。仅 project、workitem、planning、insights 需要目标命名空间内 EndpointSlice 的 `list` 和 `watch` 权限。identity、Worker 和网关无需此权限。各进程须与 `identity` 同处一个命名空间，否则会被[调用方白名单](#调用方白名单)拒绝。
+2. 按 [Chart 中的角色](../deploy/helm/aster-server/templates/services.yaml)为各 API Pod 设置同名的 `spec.serviceAccountName`。仅 project、workitem、planning、insights 需要目标命名空间内 EndpointSlice 的 `list` 和 `watch` 权限。identity、Worker 和网关无需此权限。各进程须与 `identity` 同处一个命名空间，否则会被[调用方白名单](#调用方白名单)拒绝。
 3. 四个调用方设置 `ONES_DISCOVERY_NAMESPACE=aster`，使用集群内 ServiceAccount 凭据按 `kubernetes.io/service-name=identity` 过滤 [EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/)。标签仅筛选结果，[RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) 允许读取该命名空间内的所有切片。
 4. 在身份服务容器的 `readinessProbe.exec` 中调用 `identity probe ready`，使 EndpointSlice 的 `ready` 条件反映业务监听和排空状态。使用[本仓镜像](../deploy/docker/backend.Dockerfile)并指定 `ASTER_COMMAND=identity` 时，二进制安装为 `ones`，对应的 `command` 为 `["/usr/local/bin/ones", "probe", "ready"]`。
 

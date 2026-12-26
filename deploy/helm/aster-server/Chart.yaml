@@ -1,0 +1,8 @@
+apiVersion: v2
+name: aster-server
+description: The five backend services and the background workers of Aster
+type: application
+version: 0.1.0
+# Overridden by image.tag. The images are built by deploy/docker/backend.Dockerfile.
+appVersion: master
+kubeVersion: ">=1.29.0-0"

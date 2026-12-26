@@ -1,0 +1,30 @@
+{{- $root := . }}
+{{- $tls := .Values.tls }}
+{{- range $name := list "identity" "project" "workitem" "planning" "insights" }}
+{{- $service := printf "%s.%s.svc" $name $root.Release.Namespace }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}
+  labels: {{- include "aster.labels" (dict "root" $root "name" $name "component" "api") | nindent 4 }}
+spec:
+  secretName: {{ $name }}-tls
+  duration: {{ $tls.duration }}
+  renewBefore: {{ $tls.renewBefore }}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [digital signature, server auth, client auth]
+  # The caller list reads the service account from this one URI.
+  uris: ["spiffe://{{ $tls.trustDomain }}/ns/{{ $root.Release.Namespace }}/sa/{{ $name }}"]
+  dnsNames:
+    {{- if eq $name "identity" }}
+    - aster.identity
+    {{- end }}
+    - {{ $name }}
+    - {{ $service }}
+    - {{ $service }}.{{ $tls.clusterDomain }}
+  issuerRef:
+    name: {{ required "tls.issuerRef.name is required" $tls.issuerRef.name }}
+    kind: {{ $tls.issuerRef.kind }}
+    group: {{ $tls.issuerRef.group }}
+{{- end }}

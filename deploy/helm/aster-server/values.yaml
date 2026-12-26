@@ -1,0 +1,148 @@
+# Install one release per namespace. Services and service accounts have fixed
+# names, because certificates and the caller list refer to them.
+# See docs/kubernetes.md for the secrets that must exist first.
+
+# Public host of the gateways, with the port if it is not the default one.
+primaryDomain: ""
+# single or subdomain.
+tenantAddressMode: single
+# Networks of the gateways. Without them all sign-in limits count the gateway as the client.
+trustedProxyCidrs: []
+
+image:
+  registry: ghcr.io/asterlabshq
+  # Every service has its own image: aster-identity, aster-project and so on.
+  # The migration and the workers use aster-server.
+  tag: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+# Seconds. The termination grace period is derived from both.
+httpTimeoutSeconds: 10
+drainWaitSeconds: 10
+
+# Settings for all containers. Secrets do not belong here.
+env: {}
+
+services:
+  identity:
+    replicas: 2
+    resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
+    env: {}
+    # Replaces the tag, for example sha256:…
+    digest: ""
+  project:
+    replicas: 2
+    resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
+    env: {}
+    digest: ""
+  workitem:
+    replicas: 2
+    resources: {requests: {cpu: 200m, memory: 192Mi}, limits: {memory: 768Mi}}
+    env: {}
+    digest: ""
+  planning:
+    replicas: 2
+    resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
+    env: {}
+    digest: ""
+  insights:
+    replicas: 2
+    resources: {requests: {cpu: 200m, memory: 192Mi}, limits: {memory: 768Mi}}
+    env: {}
+    digest: ""
+
+workers:
+  # Of the image aster-server, for the workers and the migration.
+  digest: ""
+  resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+  workflow-jobs: {enabled: true, replicas: 1, env: {}}
+  automation: {enabled: true, replicas: 1, env: {}}
+  deliver-events: {enabled: true, replicas: 1, env: {}}
+  # Needs fileStore.enabled.
+  file-jobs: {enabled: false, replicas: 1, env: {}}
+  # Need kafka.brokers.
+  relay-events: {enabled: false, replicas: 1, env: {}}
+  project-events: {enabled: false, replicas: 1, env: {}}
+
+# Runs "ones migrate" and renews the rights of the runtime accounts before an
+# installation and before every upgrade. The accounts must exist.
+migration:
+  enabled: true
+  schema: public
+  psqlImage: postgres:17-alpine
+  timeoutSeconds: 600
+
+# Names of existing secrets. Each holds a connection string under the key "url".
+database:
+  migrationSecret: aster-db-migration
+  workerSecret: aster-db-worker
+  secrets:
+    identity: aster-db-identity
+    project: aster-db-project
+    workitem: aster-db-workitem
+    planning: aster-db-planning
+    insights: aster-db-insights
+
+# Existing secret with "webhook-signing-key" and optionally "identity-key",
+# both base64 encoded 32-byte keys.
+keysSecret: aster-keys
+
+tls:
+  # Issues one certificate per service. All services and gateways use the same CA.
+  issuerRef:
+    name: ""
+    kind: Issuer
+    group: cert-manager.io
+  trustDomain: aster.local
+  clusterDomain: cluster.local
+  duration: 720h
+  renewBefore: 240h
+  # ConfigMap with the CA bundle, for example from trust-manager. It allows two
+  # roots during a change of the CA. When empty, ca.crt of the certificate is used.
+  caBundle:
+    configMap: ""
+    key: ca.crt
+
+fileStore:
+  enabled: false
+  endpoint: ""
+  # Address for browsers. The endpoint is used when it is empty.
+  publicEndpoint: ""
+  bucket: ""
+  region: ""
+  pathStyle: false
+  # Existing secret with "access-key-id" and "secret-access-key".
+  secret: aster-file-store
+
+mail:
+  # Host and port. Mail is off when it is empty. Needs "identity-key" in keysSecret.
+  smtpAddr: ""
+  from: ""
+  # Existing secret with "user" and "password". Empty for a server without sign-in.
+  secret: ""
+
+kafka:
+  brokers: ""
+  topic: aster-events
+  consumerGroup: aster-projection-v1
+  tls:
+    enabled: false
+    # With Strimzi: secret <cluster>-cluster-ca-cert, key ca.crt.
+    caSecret: ""
+    caKey: ca.crt
+    # With Strimzi: secret of the KafkaUser, keys user.crt and user.key.
+    clientSecret: ""
+    certKey: user.crt
+    keyKey: user.key
+
+telemetry:
+  enabled: false
+  # OTLP collector, for example http://otel-collector.observability:4318
+  endpoint: ""
+  insecure: false
+
+networkPolicy:
+  enabled: true
+  # Value of the label app.kubernetes.io/name on the gateway pods of this namespace.
+  gateways: [business-gateway, openapi-gateway]

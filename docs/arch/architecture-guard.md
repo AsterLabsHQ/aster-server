@@ -80,6 +80,7 @@ Wire 使用 [Go 模块](../../go.mod)锁定的工具版本。[分层说明](#分
 
 - 修改数据库、消息投递、任务运行器或可观测性时，查对应实现并运行相关包测试。存储和媒体按[附件契约测试](../attachment-storage.md#契约测试)、[媒体验收](../media-processing.md#验收)或[数据保留回归](../retention-inventory.md#回归验证)选择检查。
 - 修改 Compose、镜像、网关来源或初始化逻辑时，读[构建与校验](../compose.md#构建与校验)及[迁移说明](../compose.md#停机保留卷和迁移)。执行 `bash deploy/all/check.sh`，在单仓隔离环境验证冷启动和保卷重建。
+- 修改 [Helm Chart](../../deploy/helm/aster-server) 或后端的端口、探针、账号、证书和配置时，读[部署说明](../kubernetes.md)，执行 `bash deploy/helm/check.sh`。
 - 专用 Linux 媒体节点和测试共用本仓[启动器模块](../../deploy/media/launcher/go.mod)，保持与业务进程的权限边界。修改启动器前读[部署说明](../media-processing.md#上线顺序)，执行 `go -C deploy/media/launcher test ./...`，再在一次性 Linux 节点运行[隔离验收](../../scripts/media-test/ci.sh)。
 
 ## SQL 所有权

@@ -150,6 +150,9 @@ jobs:
       - name: Check standalone Compose and initialization scripts
         run: bash deploy/all/check.sh
 
+      - name: Check the Helm chart
+        run: bash deploy/helm/check.sh
+
       - name: Test schema migration and audit dispatch
         run: pwsh -NoProfile -File scripts/task-schema.test.ps1
 
