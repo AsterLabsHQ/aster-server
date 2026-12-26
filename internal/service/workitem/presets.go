@@ -7,7 +7,9 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
@@ -15,48 +17,51 @@ import (
 func (h *Handler) ListRecordPresets(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	values, err := routeauth.Query(ctx)
 	if err != nil {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid query parameters")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "请提供有效的查询参数")
 	}
 	for key, entries := range values {
 		switch key {
 		case "typeId", "limit", "cursor":
 			if len(entries) > 1 {
-				return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply each query parameter at most once")
+				return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "每个查询参数只能提供一次")
 			}
 		default:
-			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "unknown record preset query parameter")
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "预设查询参数无效")
 		}
 	}
-	query := workitembiz.RecordPresetListQuery{
+	query := workitemquery.RecordPresetListQuery{
 		TypeID: values.Get("typeId"),
 		Cursor: values.Get("cursor"),
 	}
-	if query.TypeID != "" && !h.hooks.ValidIdentifier(query.TypeID) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid work item type identifier")
+	if values.Has("typeId") && !h.hooks.ValidIdentifier(query.TypeID) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "工作项类型标识无效")
 	}
 	if values.Has("limit") {
 		limit, err := strconv.Atoi(values.Get("limit"))
-		if err != nil || limit < 1 || limit > 100 {
-			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_limit", "limit must be between 1 and 100")
+		if err != nil || limit == 0 {
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_limit", "每页预设数量须为 1 至 100")
 		}
-		query.Limit = limit
+		query.Limit, err = workitemmodel.RecordPageLimit(limit)
+		if err != nil {
+			return h.hooks.HandleError(ctx, actor.RequestID, err)
+		}
 	}
-	if len(query.Cursor) > 1024 {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_cursor", "invalid record preset cursor")
+	if len(query.Cursor) > workitemquery.MaxRecordPresetCursorBytes {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_cursor", "预设分页标识无效")
 	}
 	projectID := ctx.Vars().Get("projectId")
 	if !h.hooks.ValidIdentifier(projectID) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "项目标识无效")
 	}
-	if ok, err := h.requireService(ctx, actor); !ok {
-		return err
+	if h.projects == nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, errServiceNotConfigured)
 	}
-	page, err := h.service.ListRecordPresets(ctx, actor, projectID, query)
+	page, err := h.projects.ListRecordPresets(ctx, actor, projectID, query)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if page.Items == nil {
-		page.Items = []workitembiz.RecordPresetSummary{}
+		page.Items = []workitemquery.RecordPresetSummary{}
 	}
 	return ctx.JSON(http.StatusOK, page)
 }
@@ -66,12 +71,12 @@ func (h *Handler) GetRecordPreset(ctx kratoshttp.Context, actor workitembiz.Acto
 	vars := ctx.Vars()
 	projectID, presetID := vars.Get("projectId"), vars.Get("presetId")
 	if !h.hooks.ValidIdentifier(projectID) || !workitembiz.ValidWorkItemID(presetID) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or preset identifier")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "项目或预设标识无效")
 	}
-	if ok, err := h.requireService(ctx, actor); !ok {
-		return err
+	if h.projects == nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, errServiceNotConfigured)
 	}
-	preset, err := h.service.GetRecordPreset(ctx, actor, projectID, presetID)
+	preset, err := h.projects.GetRecordPreset(ctx, actor, projectID, presetID)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
@@ -85,19 +90,22 @@ func (h *Handler) GetRecordPreset(ctx kratoshttp.Context, actor workitembiz.Acto
 func (h *Handler) CreateRecordPreset(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	projectID := ctx.Vars().Get("projectId")
 	if !h.hooks.ValidIdentifier(projectID) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "项目标识无效")
 	}
-	var hasTitle, hasValues bool
+	var hasTitle, hasType, hasSource bool
 	input, ok := readJSON[workitembiz.CreateRecordPresetInput](h, ctx, h.hooks.RecordValueJSONBodyLimit, func(raw []byte) error {
 		if err := h.hooks.ValidateObjectProperties(raw, "typeId", "sourceRecordId", "name", "description", "title", "values"); err != nil {
 			return err
 		}
 		return h.hooks.ValidateObjectMembers(raw, false, func(key string, value json.RawMessage) error {
 			switch key {
+			case "typeId":
+				hasType = true
+			case "sourceRecordId":
+				hasSource = true
 			case "title":
 				hasTitle = true
 			case "values":
-				hasValues = true
 				return h.hooks.ValidateFieldAssignmentsJSON(value)
 			}
 			return nil
@@ -106,21 +114,13 @@ func (h *Handler) CreateRecordPreset(ctx kratoshttp.Context, actor workitembiz.A
 	if !ok {
 		return nil
 	}
-	direct := input.TypeID != ""
-	fromSource := input.SourceRecordID != ""
-	if direct == fromSource {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_preset", "supply either typeId or sourceRecordId")
+	// Empty optional properties still select an input form.
+	if hasSource && (hasType || hasTitle) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_preset", "从现有工作项创建预设时不能同时提交类型或标题")
 	}
-	if direct && !h.hooks.ValidIdentifier(input.TypeID) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid work item type identifier")
-	}
-	if fromSource {
-		if !workitembiz.ValidWorkItemID(input.SourceRecordID) {
-			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid source work item identifier")
-		}
-		if hasTitle || hasValues || input.Title != "" || input.Values != nil {
-			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_preset", "do not supply title or values when creating a preset from a source work item")
-		}
+	input, err := input.Normalize()
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if ok, err := h.requireService(ctx, actor); !ok {
 		return err
@@ -140,7 +140,7 @@ func (h *Handler) UpdateRecordPreset(ctx kratoshttp.Context, actor workitembiz.A
 	vars := ctx.Vars()
 	projectID, presetID := vars.Get("projectId"), vars.Get("presetId")
 	if !h.hooks.ValidIdentifier(projectID) || !workitembiz.ValidWorkItemID(presetID) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or preset identifier")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "项目或预设标识无效")
 	}
 	input, ok := readJSON[workitembiz.UpdateRecordPresetInput](h, ctx, h.hooks.RecordValueJSONBodyLimit, func(raw []byte) error {
 		if err := h.hooks.ValidateObjectProperties(raw, "revision", "name", "description", "title", "values"); err != nil {
@@ -156,11 +156,9 @@ func (h *Handler) UpdateRecordPreset(ctx kratoshttp.Context, actor workitembiz.A
 	if !ok {
 		return nil
 	}
-	if input.Revision < 1 {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive preset revision")
-	}
-	if input.Name == nil && input.Description == nil && input.Title == nil && input.Values == nil {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_update", "supply at least one preset field to update")
+	input, err := input.Normalize()
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if ok, err := h.requireService(ctx, actor); !ok {
 		return err
@@ -180,18 +178,21 @@ func (h *Handler) DeleteRecordPreset(ctx kratoshttp.Context, actor workitembiz.A
 	vars := ctx.Vars()
 	projectID, presetID := vars.Get("projectId"), vars.Get("presetId")
 	if !h.hooks.ValidIdentifier(projectID) || !workitembiz.ValidWorkItemID(presetID) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or preset identifier")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "项目或预设标识无效")
 	}
 	query, err := routeauth.Query(ctx)
 	if err != nil || len(query) != 1 || len(query["revision"]) != 1 {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply one current preset revision")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "请只提供一个当前预设修订号")
 	}
 	revision, err := strconv.ParseInt(query.Get("revision"), 10, 64)
-	if err != nil || revision < 1 {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "supply a positive preset revision")
+	if err != nil {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "预设修订号须为正整数")
+	}
+	if err := workitemmodel.ValidatePositiveRevision(revision); err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if h.hooks.RequestHasBody(ctx.Request()) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "unexpected_request_body", "deleting a preset takes no request body")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "unexpected_request_body", "删除预设时请勿提交请求正文")
 	}
 	if ok, err := h.requireService(ctx, actor); !ok {
 		return err

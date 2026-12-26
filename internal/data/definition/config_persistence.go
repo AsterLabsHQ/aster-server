@@ -32,6 +32,7 @@ var (
 	errMissingSearchWriter             = errors.New("definition service has no search writer")
 	errMissingPlanningWriter           = errors.New("definition service has no planning writer")
 	errMissingRecordNumberSeriesWriter = errors.New("definition service has no record number series writer")
+	errMissingRecordPresetPruner       = errors.New("definition service has no record preset pruner")
 	errMissingRoleDefaults             = errors.New("definition service has no role defaults collaborator")
 	errMissingWorkflowUpgrades         = errors.New("definition service has no workflow upgrade executor")
 	errMissingTemplateSampleSeeder     = errors.New("definition service has no template sample seeder")
@@ -64,6 +65,13 @@ func (s *Service) requireRecordNumberSeriesWriter() (RecordNumberSeriesWriter, e
 		return nil, errMissingRecordNumberSeriesWriter
 	}
 	return s.recordNumberSeriesWriter, nil
+}
+
+func (s *Service) requireRecordPresetPruner() (RecordPresetPruner, error) {
+	if s.recordPresetPruner == nil {
+		return nil, errMissingRecordPresetPruner
+	}
+	return s.recordPresetPruner, nil
 }
 
 func (s *Service) requireRoleDefaults() (ProjectRoleDefaultCollaborator, error) {
@@ -425,6 +433,14 @@ func (scope configScope) removeOldTypes(ctx context.Context, previous, next []Ty
 		}
 		if keep {
 			continue
+		}
+		// Reusing the type ID must not revive presets from a previous definition.
+		prune, err := scope.service.requireRecordPresetPruner()
+		if err != nil {
+			return err
+		}
+		if err := prune(ctx, scope.tx, scope.tenant, scope.project, kind.ID); err != nil {
+			return err
 		}
 		if _, err := scope.tx.ExecContext(ctx, `DELETE FROM entity_types WHERE tenant_id = $1 AND project_id = $2 AND id = $3`, scope.args(kind.ID)...); err != nil {
 			return err

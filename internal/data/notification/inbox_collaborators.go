@@ -20,6 +20,8 @@ type (
 const (
 	memberNotificationReadPermission = "member_notification.read"
 	memberNotificationAckPermission  = "member_notification.acknowledge"
+	preferencesReadPermission        = "member_notification_preferences.read"
+	preferencesUpdatePermission      = "member_notification_preferences.update"
 	metricDigestNotificationKind     = "metric_digest"
 	notificationMaskedValue          = "***"
 )

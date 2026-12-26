@@ -1,27 +1,32 @@
 package model
 
 import (
-	"slices"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 )
 
-const (
-	MaxRecordCommentBodyBytes = 16000
-	MaxRecordCommentMentions  = 20
-	MaxRecordCommentFiles     = 10
-)
-
-var configIdentifier = validate.ConfigIdentifierPattern
-
 // RecordPageQuery holds cursor pagination parameters for work-item lists.
 type RecordPageQuery = viewsmodel.RecordPageQuery
+
+func RecordPageLimit(limit int) (int, error) {
+	if limit == 0 {
+		return 50, nil
+	}
+	if limit < 1 || limit > 100 {
+		return 0, errs.Invalid("invalid_limit", "每页工作项数量须为 1 至 100")
+	}
+	return limit, nil
+}
+
+func ValidatePositiveRevision(revision int64) error {
+	if revision < 1 {
+		return errs.Invalid("invalid_revision", "修订号须为正整数")
+	}
+	return nil
+}
 
 // Member identifies a tenant or project member in collaboration responses.
 type Member struct {
@@ -177,53 +182,7 @@ type ReplaceProjectRoleDefaultBindingsInput struct {
 	Bindings               []ProjectRoleDefaultBinding `json:"bindings"`
 }
 
-// ValidRecordCommentID reports whether value is a canonical lowercase non-nil UUID.
-func ValidRecordCommentID(value string) bool {
-	id, err := uuid.Parse(value)
-	return err == nil && id != uuid.Nil && id.String() == value
-}
-
-func ValidRecordCommentReactionKey(key string) bool {
-	switch key {
-	case "thumbs_up", "thumbs_down", "heart", "laugh", "celebrate", "confused", "eyes", "rocket":
-		return true
-	}
-	return false
-}
-
-func ValidateRecordCommentFileIDs(ids []string) error {
-	if !validUniqueIdentifiers(ids, MaxRecordCommentFiles) || slices.ContainsFunc(ids, func(id string) bool {
-		return !platformid.IsValidUUIDv7(id)
-	}) {
-		return errs.Invalid("invalid_record_comment_files", "评论最多可添加 10 个不同的有效附件")
-	}
-	return nil
-}
-
 // ValidWorkItemID reports whether value is a canonical lowercase UUIDv7.
 func ValidWorkItemID(value string) bool {
 	return platformid.IsValidUUIDv7(value)
-}
-
-// ValidateRecordCommentMentionIDs validates the shape of a set of mentions.
-// The actual members and their read access are checked in the comment transaction.
-func ValidateRecordCommentMentionIDs(memberID string, ids []string) error {
-	if !validUniqueIdentifiers(ids, MaxRecordCommentMentions) || slices.Contains(ids, memberID) {
-		return errs.Invalid("invalid_record_comment_mentions", "最多可提及 20 位不同成员，且不能提及自己")
-	}
-	return nil
-}
-
-func validUniqueIdentifiers(ids []string, limit int) bool {
-	if len(ids) > limit {
-		return false
-	}
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if !configIdentifier.MatchString(id) || seen[id] {
-			return false
-		}
-		seen[id] = true
-	}
-	return true
 }

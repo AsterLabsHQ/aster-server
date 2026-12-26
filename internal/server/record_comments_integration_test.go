@@ -529,6 +529,27 @@ func TestRecordCommentThreadsOnPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("rejoining does not restore reactions", func(t *testing.T) {
+		id := newRecord(t)
+		root := newRoot(t, id)
+		for _, member := range []workitemmodel.Actor{admin, editor} {
+			_, err := items.SetRecordCommentReaction(ctx, member, project.ID, id, root.ID, "eyes", true)
+			must(t, err)
+		}
+		manager := definitionActorForAPITest(t, owner)
+		must(t, world.Definition.RemoveProjectMember(ctx, manager, project.ID, editor.MemberID()))
+		_, err := items.SetRecordCommentReaction(ctx, editor, project.ID, id, root.ID, "heart", true)
+		requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+		_, err = world.Definition.SetProjectMember(ctx, manager, project.ID, editor.MemberID(), "editor")
+		must(t, err)
+		comment, err := items.RecordComment(ctx, editor, project.ID, id, root.ID)
+		must(t, err)
+		if len(comment.Reactions) != 1 || comment.Reactions[0].ReactedByMe ||
+			comment.Reactions[0].Count != 1 || !slices.Equal(comment.Reactions[0].MemberIDs, []string{admin.MemberID()}) {
+			t.Fatalf("membership cleanup lost or revived reactions: %+v", comment.Reactions)
+		}
+	})
+
 	t.Run("the caller can fall outside the member preview", func(t *testing.T) {
 		id := newRecord(t)
 		root := newRoot(t, id)

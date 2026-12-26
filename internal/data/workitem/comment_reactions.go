@@ -2,11 +2,20 @@ package workitem
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
+
+// Removal and a subsequent rejoin must not revive a member's old reactions.
+func ClearMemberCommentReactionsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM record_comment_reactions
+		WHERE (tenant_id,project_id,member_id)=($1,$2,$3)`, tenantID, projectID, memberID)
+	return err
+}
 
 func (s *Service) SetRecordCommentReaction(ctx context.Context, actor workitembiz.Actor, projectID, recordID, commentID, key string, add bool) ([]workitembiz.RecordCommentReaction, error) {
 	if !workitembiz.ValidRecordCommentID(commentID) {
@@ -55,17 +64,25 @@ func (s *Service) SetRecordCommentReaction(ctx context.Context, actor workitembi
 }
 
 func (access recordAccess) commentReactions(ctx context.Context, recordID string, ids []string) (map[string][]workitembiz.RecordCommentReaction, error) {
-	// Only the member preview is capped. The caller may be outside the first twenty.
+	// Rank active readers before limiting the preview so the caller's flag covers all rows.
 	rows, err := access.tx.QueryContext(ctx, `WITH ranked AS (
-		SELECT comment_id,reaction_key,member_id,
-			row_number() OVER (PARTITION BY comment_id,reaction_key ORDER BY created_at,member_id COLLATE "C") AS ordinal
-		FROM record_comment_reactions
-		WHERE (tenant_id,project_id,record_id)=($1,$2,$3) AND comment_id=ANY($4::uuid[])
+		SELECT reaction.comment_id,reaction.reaction_key,reaction.member_id,
+			row_number() OVER (PARTITION BY reaction.comment_id,reaction.reaction_key
+				ORDER BY reaction.created_at,reaction.member_id COLLATE "C") AS ordinal
+		FROM record_comment_reactions reaction
+		JOIN records r ON (r.tenant_id,r.project_id,r.id)=(reaction.tenant_id,reaction.project_id,reaction.record_id)
+		JOIN project_members membership ON (membership.tenant_id,membership.project_id,membership.member_id)=
+			(reaction.tenant_id,reaction.project_id,reaction.member_id)
+		JOIN tenant_members member ON (member.tenant_id,member.id)=(reaction.tenant_id,reaction.member_id)
+		LEFT JOIN users account ON account.id=member.user_id
+		WHERE (reaction.tenant_id,reaction.project_id,reaction.record_id)=($1,$2,$3) AND reaction.comment_id=ANY($4::uuid[])
+			AND member.status='active' AND (member.user_id IS NULL OR account.status='active')
+			AND (`+authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("reaction.member_id"), authzsql.Ref("membership.role='admin'"), authzsql.NotDeleted)+`)
 	)
 	SELECT comment_id::text,reaction_key,count(*),bool_or(member_id=$5),
-		jsonb_agg(member_id ORDER BY ordinal) FILTER (WHERE ordinal<=20)
+		jsonb_agg(member_id ORDER BY ordinal) FILTER (WHERE ordinal<=$6)
 	FROM ranked GROUP BY comment_id,reaction_key ORDER BY comment_id,reaction_key COLLATE "C"`,
-		access.actor.TenantID(), access.projectID, recordID, ids, access.actor.MemberID())
+		access.actor.TenantID(), access.projectID, recordID, ids, access.actor.MemberID(), workitemmodel.MaxCommentReactionMembers)
 	if err != nil {
 		return nil, err
 	}

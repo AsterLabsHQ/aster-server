@@ -171,11 +171,11 @@ func (s *Service) removeExpectedLink(ctx context.Context, access recordAccess, p
 	if (sourceArchived && !sourceDeleted) || (targetArchived && !targetDeleted) {
 		return conflict("record_link_archived", "关联包含已归档工作项，请先恢复再取消关联")
 	}
-	if (sourceTerminated && !sourceDeleted) || (targetTerminated && !targetDeleted) {
-		return conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
-	}
-	if (sourceFrozen && !sourceDeleted) || (targetFrozen && !targetDeleted) {
-		return conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
+	if err := workitemmodel.RequireRecordMutable(
+		(sourceTerminated && !sourceDeleted) || (targetTerminated && !targetDeleted),
+		(sourceFrozen && !sourceDeleted) || (targetFrozen && !targetDeleted),
+	); err != nil {
+		return err
 	}
 	var (
 		deleted sql.Result

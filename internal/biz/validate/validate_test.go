@@ -6,6 +6,17 @@ import (
 	"testing"
 )
 
+func TestParseRecordDisplayCode(t *testing.T) {
+	if prefix, n, ok := ParseRecordDisplayCode("BUG-9223372036854775807"); !ok || prefix != "BUG" || n != 9223372036854775807 {
+		t.Fatalf("maximum code = %q, %d, %v", prefix, n, ok)
+	}
+	for _, code := range []string{"BUG-9223372036854775808", "BUG-0", "BUG-01", "bug-1", "ABCDEFGHIJKLM-1"} {
+		if _, _, ok := ParseRecordDisplayCode(code); ok {
+			t.Errorf("accepted %q", code)
+		}
+	}
+}
+
 func TestDateValidationRejectsYearZero(t *testing.T) {
 	if ValidRequiredDate("0000-01-01") {
 		t.Fatal("ValidRequiredDate must reject year 0000")

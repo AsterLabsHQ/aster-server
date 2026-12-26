@@ -73,7 +73,7 @@ type (
 
 func New(conn *sql.DB, access ProjectBusinessLineAccess, options ...Option) *Service {
 	tx := platformdb.NewTxManager(conn)
-	all := make([]Option, 0, len(options)+7)
+	all := make([]Option, 0, len(options)+8)
 	all = append(all,
 		definition.WithSpacePermissionGroupMutations(identity.NewService(tx)),
 		definition.WithProjectBusinessLineAccess(access),
@@ -81,6 +81,7 @@ func New(conn *sql.DB, access ProjectBusinessLineAccess, options ...Option) *Ser
 		definition.WithNotificationWriter(notificationdata.Writer()),
 		definition.WithViewsWriter(viewsdata.Writer()),
 		definition.WithRecordNumberSeriesWriter(workitemdata.PersistRecordNumberSeriesTx),
+		definition.WithRecordPresetPruner(workitemdata.DeleteRecordPresetsForTypeTx),
 		definition.WithProjectRoleDefaultCollaborator(workitemdata.ProjectRoleDefaultCollaborator()),
 	)
 	all = append(all, options...)

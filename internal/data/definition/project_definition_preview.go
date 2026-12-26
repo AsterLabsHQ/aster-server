@@ -7,15 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"maps"
 	"slices"
 
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
-	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
 type projectDefinitionPublication struct {
@@ -356,10 +353,7 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 	if err := checkProjectTaskTemplatesPreview(next, target, preview); err != nil {
 		return err
 	}
-	if err := checkProjectAutomationTemplatesPreview(next, target, preview); err != nil {
-		return err
-	}
-	if err := scope.checkPublishedAutomationRules(ctx, previous, next, preview); err != nil {
+	if err := scope.checkProjectAutomationPreview(ctx, previous, next, target, preview); err != nil {
 		return err
 	}
 	return checkProjectDefinitionPreview(preview, roleDefaults.CheckAdoption(ctx, scope.tx, scope.tenant, scope.project, plan.roleDefaultLimits), TemplatePublicationLocation{})
@@ -393,97 +387,34 @@ func checkProjectTaskTemplatesPreview(next definitionbiz.ProjectConfig, target *
 	return nil
 }
 
-func fieldUnavailableOptions(field Field) map[string]bool {
-	switch field.Kind {
-	case "select", "multi_select":
-		disabled := configmodel.OptionEffectivelyDisabled(field.Options)
-		parents := configmodel.OptionHasChildren(field.Options)
-		if len(disabled) == 0 && len(parents) == 0 {
-			return nil
-		}
-		unavailable := make(map[string]bool, len(disabled)+len(parents))
-		for id := range disabled {
-			unavailable[id] = true
-		}
-		for id := range parents {
-			unavailable[id] = true
-		}
-		return unavailable
-	case workitemmodel.CompoundFieldKind:
-		var unavailable map[string]bool
-		for _, child := range field.Children {
-			if child.Kind != "select" && child.Kind != "multi_select" {
-				continue
-			}
-			for id := range fieldUnavailableOptions(child.AsField()) {
-				if unavailable == nil {
-					unavailable = make(map[string]bool)
-				}
-				unavailable[child.ID+"\x00"+id] = true
-			}
-		}
-		return unavailable
-	default:
-		return nil
-	}
-}
-
-func hasNewlyUnavailableOptions(previous, next definitionbiz.ProjectConfig) bool {
-	prevTypes := indexBy(previous.Types, func(kind Type) string { return kind.ID })
-	for _, nextKind := range next.Types {
-		prevFields := indexBy(prevTypes[nextKind.ID].Fields, func(field Field) string { return field.ID })
-		for _, nextField := range nextKind.Fields {
-			nextUnavailable := fieldUnavailableOptions(nextField)
-			if len(nextUnavailable) == 0 {
-				continue
-			}
-			prevUnavailable := fieldUnavailableOptions(prevFields[nextField.ID])
-			for key := range nextUnavailable {
-				if !prevUnavailable[key] {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-func checkProjectAutomationTemplatesPreview(next definitionbiz.ProjectConfig, target *definitionbiz.ProjectDefinition,
-	preview *definitionbiz.ProjectDefinitionPublishPreview,
+func (scope configScope) checkProjectAutomationPreview(ctx context.Context, previous, next definitionbiz.ProjectConfig,
+	target *definitionbiz.ProjectDefinition, preview *definitionbiz.ProjectDefinitionPublishPreview,
 ) error {
-	if len(next.AutomationTemplates) == 0 {
-		return nil
-	}
-	if err := configengine.NormalizeAutomationTemplates(next.AutomationTemplates); err != nil {
-		return checkProjectDefinitionPreview(preview, err, TemplatePublicationLocation{Section: "automationTemplates"})
-	}
-	kinds := indexBy(next.Types, func(kind Type) string { return kind.ID })
-	for _, preset := range next.AutomationTemplates {
-		if err := configengine.ValidateAutomationRuleReferences(kinds, target, preset.Trigger, preset.EffectiveConditionMatch(), preset.Conditions, preset.EffectiveActions()); err != nil {
-			location := TemplatePublicationLocation{Section: "automationTemplates", ID: preset.ID, Name: preset.Name}
-			if checkErr := checkProjectDefinitionPreview(preview, configengine.AutomationTemplateError(preset.ID, err), location); checkErr != nil {
-				return checkErr
-			}
+	var rules []automationmodel.AutomationRule
+	if configengine.HasNewlyUnavailableOptions(previous, next) {
+		var err error
+		rules, err = scope.loadPublishedAutomationRules(ctx)
+		if err != nil {
+			return err
 		}
 	}
-	return nil
+	var unexpected error
+	configengine.CollectProjectAutomationIssues(next, target, rules, func(issueErr error, location TemplatePublicationLocation) {
+		if checked := checkProjectDefinitionPreview(preview, issueErr, location); checked != nil && unexpected == nil {
+			unexpected = checked
+		}
+	})
+	return unexpected
 }
 
-// checkPublishedAutomationRules refuses disabling an option or making it a parent
-// when an active project automation rule's action would still write that option.
-func (scope configScope) checkPublishedAutomationRules(ctx context.Context, previous, next definitionbiz.ProjectConfig,
-	preview *definitionbiz.ProjectDefinitionPublishPreview,
-) error {
-	if !hasNewlyUnavailableOptions(previous, next) {
-		return nil
-	}
+func (scope configScope) loadPublishedAutomationRules(ctx context.Context) ([]automationmodel.AutomationRule, error) {
 	rows, err := scope.tx.QueryContext(ctx, `SELECT h.id, r.name, r.trigger, r.action, r.actions
 		FROM automation_rules h
 		JOIN automation_rule_revisions r
 		  ON (r.tenant_id, r.project_id, r.rule_id, r.revision) = (h.tenant_id, h.project_id, h.id, h.current_revision)
 		WHERE h.tenant_id = $1 AND h.project_id = $2 AND h.deleted_at IS NULL
 		ORDER BY h.id`, scope.args()...)
-	rules, err := querySpaceRows(rows, err, func(row scanner) (automationmodel.AutomationRule, error) {
+	return querySpaceRows(rows, err, func(row scanner) (automationmodel.AutomationRule, error) {
 		var rule automationmodel.AutomationRule
 		var trigger, action, actions []byte
 		if err := row.Scan(&rule.ID, &rule.Name, &trigger, &action, &actions); err != nil {
@@ -505,42 +436,4 @@ func (scope configScope) checkPublishedAutomationRules(ctx context.Context, prev
 		rule.SyncActions()
 		return rule, nil
 	})
-	if err != nil || len(rules) == 0 {
-		return err
-	}
-	kinds := indexBy(next.Types, func(kind Type) string { return kind.ID })
-	fieldsByType := make(map[string]map[string]Field, len(next.Types))
-	for _, kind := range next.Types {
-		fieldsByType[kind.ID] = indexBy(kind.Fields, func(field Field) string { return field.ID })
-	}
-	for _, rule := range rules {
-		location := TemplatePublicationLocation{Section: "automationRules", ID: rule.ID, Name: rule.Name}
-		for _, action := range rule.EffectiveActions() {
-			var targetTypeID string
-			switch action.Kind {
-			case "set_fields":
-				targetTypeID = rule.Trigger.TypeID
-			case "create_record":
-				targetTypeID = action.TypeID
-			default:
-				continue
-			}
-			if _, ok := kinds[targetTypeID]; !ok {
-				continue
-			}
-			targetFields := fieldsByType[targetTypeID]
-			for _, fieldID := range slices.Sorted(maps.Keys(action.Values)) {
-				field, ok := targetFields[fieldID]
-				if !ok {
-					continue
-				}
-				if err := workitemmodel.ValidateFieldValueOptionAvailability(field, nil, action.Values[fieldID]); err != nil {
-					if checkErr := checkProjectDefinitionPreview(preview, err, location); checkErr != nil {
-						return checkErr
-					}
-				}
-			}
-		}
-	}
-	return nil
 }

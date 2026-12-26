@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 )
 
@@ -18,32 +19,34 @@ func TestSprintHandlers(t *testing.T) {
 	)
 	rev := workitembiz.WorkItemRevision(strings.Repeat("a", 64))
 
-	svc := &stubService{
-		sprintPage: workitembiz.ProjectSprintPage{
-			Items: []workitembiz.SprintSummary{{
+	projects := &stubProjectReader{
+		sprintPage: workitemquery.ProjectSprintPage{
+			Items: []workitemquery.SprintSummary{{
 				ID: sprintID, Title: "Sprint 1", TypeID: "iteration", Status: "active", State: "active",
 				ItemCount: 3, CompletedItemCount: 1, EstimateMinutes: 180, CompletedEstimateMinutes: 60,
 			}},
 		},
-		sprintReport: workitembiz.SprintReport{
-			Sprint:    workitembiz.SprintSummary{ID: sprintID, Title: "Sprint 1", TypeID: "iteration", Status: "active", State: "active"},
-			Committed: workitembiz.SprintScopeTotals{ItemCount: 2, EstimateMinutes: 120},
-			Items:     []workitembiz.SprintReportItem{{ID: itemID, Title: "Story", TypeID: "requirement", Status: "todo", StatusCategory: "todo", Scope: "initial"}},
+		sprintReport: workitemquery.SprintReport{
+			Sprint:    workitemquery.SprintSummary{ID: sprintID, Title: "Sprint 1", TypeID: "iteration", Status: "active", State: "active"},
+			Committed: workitemquery.SprintScopeTotals{ItemCount: 2, EstimateMinutes: 120},
+			Items:     []workitemquery.SprintReportItem{{ID: itemID, Title: "Story", TypeID: "requirement", Status: "todo", StatusCategory: "todo", Scope: "initial"}},
 		},
+	}
+	svc := &stubService{
 		moveSprintResult: workitembiz.MoveSprintItemsResult{
 			Moved:    []string{itemID},
 			Skipped:  []workitembiz.MoveSprintItemsSkipped{},
 			Revision: rev,
 		},
 	}
-	srv := newTestServer(t, svc, testActor(t))
+	srv := newTestServer(t, svc, projects, testActor(t))
 
 	// ListProjectSprints valid query and invalid state/limit.
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/projects/proj-1/sprints?typeId=iteration&state=active&limit=20", nil))
-	if rec.Code != http.StatusOK || svc.lastProjectID != "proj-1" ||
-		svc.lastSprintQuery.TypeID != "iteration" || svc.lastSprintQuery.State != "active" || svc.lastSprintQuery.Limit != 20 {
-		t.Fatalf("unexpected list sprints response: HTTP %d %s query=%+v", rec.Code, rec.Body, svc.lastSprintQuery)
+	if rec.Code != http.StatusOK || projects.lastProjectID != "proj-1" ||
+		projects.lastSprintQuery.TypeID != "iteration" || projects.lastSprintQuery.State != "active" || projects.lastSprintQuery.Limit != 20 {
+		t.Fatalf("unexpected list sprints response: HTTP %d %s query=%+v", rec.Code, rec.Body, projects.lastSprintQuery)
 	}
 	for _, path := range []string{
 		"/api/v1/projects/proj-1/sprints?state=bogus",
@@ -60,7 +63,7 @@ func TestSprintHandlers(t *testing.T) {
 	// GetSprintReport valid and invalid recordId.
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/projects/proj-1/records/"+sprintID+"/sprint-report", nil))
-	if rec.Code != http.StatusOK || svc.lastRecordID != sprintID {
+	if rec.Code != http.StatusOK || projects.lastRecordID != sprintID {
 		t.Fatalf("unexpected sprint report response: HTTP %d %s", rec.Code, rec.Body)
 	}
 	if strings.Contains(rec.Body.String(), "hiddenItemCount") {

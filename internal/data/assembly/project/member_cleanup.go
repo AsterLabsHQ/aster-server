@@ -39,3 +39,7 @@ func (c projectMemberCleanup) ClearMemberRecordRoles(ctx context.Context, tx *sq
 func (c projectMemberCleanup) ClearMemberNodeAssignees(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, memberID string) error {
 	return workitemdata.ClearMemberNodeAssigneesTx(ctx, tx, c.events, definitionWorkItemActor(actor), projectID, memberID)
 }
+
+func (projectMemberCleanup) ClearMemberCommentReactions(ctx context.Context, tx *sql.Tx, tenantID, projectID, memberID string) error {
+	return workitemdata.ClearMemberCommentReactionsTx(ctx, tx, tenantID, projectID, memberID)
+}

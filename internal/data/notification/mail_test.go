@@ -387,6 +387,57 @@ func seedDeletedFollowedNotice(t *testing.T, db *sql.DB, tenantID, projectID, re
 	return id
 }
 
+func TestNotificationMailExpiredLeaseOnPostgres(t *testing.T) {
+	db := openNotificationTestDB(t)
+	ctx := t.Context()
+	mustNotification(t, platformschema.SeedDemo(ctx, db))
+	const tenant, project, record = platformschema.DemoTenantID, platformschema.DemoProjectID, "019b76da-a800-7e34-a779-9aa59db4f3b1"
+	service := newMailTestService(t, db, nil)
+	now := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	latest := now.Add(-5 * time.Minute)
+	execNotification(t, db, `INSERT INTO member_notification_preferences (tenant_id, member_id, email_mode)
+		VALUES ($1, 'zhou', 'instant')`, tenant)
+	id := seedPersonalAssignedNotice(t, db, tenant, project, record, "zhou", latest)
+	instant, err := service.claimNextNotificationMail(ctx, now)
+	mustNotification(t, err)
+	execNotification(t, db, `INSERT INTO member_notification_preferences (tenant_id, member_id, email_mode, email_daily_next_at)
+		VALUES ($1, 'chen', 'daily', $2)`, tenant, now)
+	daily, err := service.claimNextNotificationMail(ctx, now)
+	mustNotification(t, err)
+	if instant.notificationID != id || !daily.daily || daily.memberID != "chen" {
+		t.Fatal("expected an instant notice for zhou and a daily digest for chen")
+	}
+
+	// Keep both tokens so the expiry check alone must prevent settlement.
+	execNotification(t, db, `UPDATE member_notification_mail_deliveries SET lease_expires_at=clock_timestamp()-interval '1 second'
+		WHERE (tenant_id, notification_id)=($1, $2)`, tenant, id)
+	execNotification(t, db, `UPDATE member_notification_preferences SET email_daily_lease_expires_at=clock_timestamp()-interval '1 second'
+		WHERE (tenant_id, member_id)=($1, 'chen')`, tenant)
+	for _, outcome := range []notificationMailOutcome{
+		{kind: "sent", latestAt: latest, memberDay: "2026-06-01"},
+		{kind: "failed", latestAt: latest},
+		{kind: "skipped", reason: "not_visible", advance: true},
+	} {
+		mustNotification(t, service.settleNotificationMail(ctx, instant, now, outcome))
+		mustNotification(t, service.settleNotificationMail(ctx, daily, now, outcome))
+	}
+	var unchanged bool
+	mustNotification(t, db.QueryRowContext(ctx, `SELECT d.status='leased' AND d.lease_token=$3::uuid
+		AND d.next_attempt_at IS NULL AND d.sent_at IS NULL AND p.email_sent_count=0
+		FROM member_notification_mail_deliveries d JOIN member_notification_preferences p
+			ON (p.tenant_id, p.member_id)=(d.tenant_id, d.recipient_member_id)
+		WHERE (d.tenant_id, d.notification_id)=($1, $2)`, tenant, id, instant.token).Scan(&unchanged))
+	if !unchanged {
+		t.Fatal("expired instant delivery settled")
+	}
+	mustNotification(t, db.QueryRowContext(ctx, `SELECT email_daily_lease_token=$2::uuid AND email_daily_next_at=$3
+		AND email_since_at IS NULL AND email_sent_count=0 AND email_daily_attempts=1
+		FROM member_notification_preferences WHERE (tenant_id, member_id)=($1, 'chen')`, tenant, daily.token, now).Scan(&unchanged))
+	if !unchanged {
+		t.Fatal("expired daily digest settled")
+	}
+}
+
 func TestNotificationMailInstantLifecycleOnPostgres(t *testing.T) {
 	db := openNotificationTestDB(t)
 	ctx := t.Context()

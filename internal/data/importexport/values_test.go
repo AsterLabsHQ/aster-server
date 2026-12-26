@@ -453,3 +453,113 @@ func TestRecordImportCascadingOptionResolution(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordImportUpdateValueParsingAndHashCompatibility(t *testing.T) {
+	fieldRange := Field{
+		ID: "window", Name: "窗口期", Kind: "date_range",
+		ValidateValue: func(json.RawMessage) error { return nil },
+	}
+	// Partial date_range is rejected in create mode and parsed in update mode so existing parts are kept.
+	if _, err := parseImportDateRange(fieldRange, "2026-04-01 ~", false, false); err == nil {
+		t.Fatal("expected partial date_range to fail in create mode")
+	}
+	partial, err := parseImportDateRange(fieldRange, "2026-04-01 ~", false, true)
+	if err != nil || string(partial) != `{"startDate":"2026-04-01","endDate":""}` {
+		t.Fatalf("partial update date_range = %s, %v", partial, err)
+	}
+
+	// Display code normalizes surrounding spaces and case in update mode.
+	schema := recordImportSchemaContext{
+		mode:      importexportbiz.RecordImportModeUpdate,
+		cellRules: testCellRules(),
+		typeID:    "bug",
+		byID:      make(map[string]recordImportTarget),
+		byName:    make(map[string][]recordImportTarget),
+	}
+	schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColCode, Name: "展示编号", Category: "identifier", FieldKind: "identifier", Writable: true})
+	cols := []importexportbiz.RecordImportColumn{{Index: 0, RawHeader: "__code", Target: importexportbiz.ImportColCode, Status: "matched"}}
+	parsed := parseImportRow(schema, cols, newRecordImportMemberDirectory(), 3, []string{"  bug-42  "})
+	if len(parsed.errors) != 0 || parsed.updateInput.DisplayCode != "BUG-42" {
+		t.Fatalf("expected trimmed uppercase code BUG-42, got code=%q errs=%+v", parsed.updateInput.DisplayCode, parsed.errors)
+	}
+	parsed = parseImportRow(schema, cols, newRecordImportMemberDirectory(), 3, []string{"BUG-9223372036854775808"})
+	if len(parsed.errors) != 1 || parsed.errors[0].Code != "invalid_record_identifier" || parsed.updateInput.DisplayCode != "" {
+		t.Fatalf("overflowing display code = %+v", parsed)
+	}
+
+	// Create-mode preview hash omits update-only fields and differs from update-mode hash.
+	createHash, err := computeRecordImportPreviewHash("t1", "p1", "imp1", importexportbiz.Actor{}, importexportbiz.RecordImportModeCreate, "bug", 1, 1, cols, 1, 1, 0, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyHash, err := computeRecordImportPreviewHash("t1", "p1", "imp1", importexportbiz.Actor{}, "", "bug", 1, 1, cols, 1, 1, 0, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if createHash != legacyHash {
+		t.Fatalf("create-mode preview hash drifted from legacy empty mode: %s vs %s", createHash, legacyHash)
+	}
+	updateHash, err := computeRecordImportPreviewHash("t1", "p1", "imp1", importexportbiz.Actor{}, importexportbiz.RecordImportModeUpdate, "bug", 1, 1, cols, 1, 0, 1, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updateHash == createHash {
+		t.Fatal("update-mode preview hash must differ from create-mode preview hash")
+	}
+}
+
+func TestUpdatePreservesMatchingExportCells(t *testing.T) {
+	schema := minimalImportSchema()
+	schema.mode, schema.typeID = importexportbiz.RecordImportModeUpdate, "bug"
+	schema.current = &Record{
+		TypeID: "bug", Title: "@team",
+		Values: map[string]json.RawMessage{
+			"note":   json.RawMessage(`"=literal"`),
+			"labels": json.RawMessage(`["a|b","c"]`),
+			"group":  json.RawMessage(`"leaf"`),
+		},
+	}
+	for _, field := range []Field{
+		{ID: "note", Kind: "text"},
+		{ID: "labels", Kind: "tags"},
+		{ID: "group", Kind: "select", Options: []importexportbiz.Option{
+			{ID: "root", Label: "@team"}, {ID: "leaf", Label: "child", ParentID: "root"},
+		}},
+	} {
+		field.ValidateValue = func(json.RawMessage) error { return nil }
+		schema.addTarget(recordImportTarget{
+			ID: field.ID, Category: "field", FieldKind: field.Kind, Writable: true, Field: &field, Options: field.Options,
+		})
+	}
+	_, _, cols := matchRecordImportHeaders(schema, []string{"__title", "note", "labels", "group"}, nil)
+	for _, csv := range []bool{true, false} {
+		schema.csv = csv
+		prefix := ""
+		if csv {
+			prefix = "'"
+		}
+		cells := []string{prefix + "@team", prefix + "=literal", "a|b|c", prefix + "@team / child"}
+		parsed := parseImportRow(schema, cols, newRecordImportMemberDirectory(), 2, cells)
+		if len(parsed.errors) != 0 || parsed.input.Values != nil || parsed.updateInput.Title == nil || *parsed.updateInput.Title != "@team" {
+			t.Fatalf("csv=%v, parsed %+v", csv, parsed)
+		}
+		for id, want := range schema.current.Values {
+			if got := parsed.updateInput.Values[id]; string(got) != string(want) {
+				t.Fatalf("csv=%v, %s = %s, want %s", csv, id, got, want)
+			}
+		}
+	}
+	schema.csv = true
+	schema.current.Title = "@first\r\nsecond"
+	schema.current.Values["note"] = json.RawMessage(`"=first\r\nsecond"`)
+	multiline := parseImportRow(schema, cols, newRecordImportMemberDirectory(), 2, []string{"'@first\nsecond", "'=first\nsecond"})
+	if multiline.updateInput.Title == nil || *multiline.updateInput.Title != schema.current.Title ||
+		string(multiline.updateInput.Values["note"]) != string(schema.current.Values["note"]) {
+		t.Fatalf("CSV line endings changed: %+v", multiline)
+	}
+	changed := parseImportRow(schema, cols, newRecordImportMemberDirectory(), 2, []string{"'@other", "'=changed", "a|b"})
+	if len(changed.errors) != 0 || changed.updateInput.Title == nil || *changed.updateInput.Title != "'@other" ||
+		string(changed.updateInput.Values["note"]) != `"'=changed"` || string(changed.updateInput.Values["labels"]) != `["a","b"]` {
+		t.Fatalf("changed cells = %+v", changed)
+	}
+}

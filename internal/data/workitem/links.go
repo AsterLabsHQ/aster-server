@@ -117,11 +117,11 @@ func (s *Service) deleteAuthorizedLinkInTransaction(ctx context.Context, access 
 	if (sourceArchived && !sourceDeleted) || (targetArchived && !targetDeleted) {
 		return conflict("record_link_archived", "关联包含已归档工作项，请先恢复再取消关联")
 	}
-	if (sourceTerminated && !sourceDeleted) || (targetTerminated && !targetDeleted) {
-		return conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
-	}
-	if (sourceFrozen && !sourceDeleted) || (targetFrozen && !targetDeleted) {
-		return conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
+	if err := workitemmodel.RequireRecordMutable(
+		(sourceTerminated && !sourceDeleted) || (targetTerminated && !targetDeleted),
+		(sourceFrozen && !sourceDeleted) || (targetFrozen && !targetDeleted),
+	); err != nil {
+		return err
 	}
 	if err := s.requireDeliverableLinkPublication(ctx, access, revision, link); err != nil {
 		return err
@@ -363,12 +363,11 @@ func validateLinkDefinition(ctx context.Context, access recordAccess, link worki
 		return configmodel.Relation{}, err
 	}
 	if creating {
-		// Check termination on both endpoints first so terminated wins over frozen across endpoints.
-		if source.TerminatedAt != nil || target.TerminatedAt != nil {
-			return configmodel.Relation{}, conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
-		}
-		if source.FrozenAt != nil || target.FrozenAt != nil {
-			return configmodel.Relation{}, conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
+		if err := workitemmodel.RequireRecordMutable(
+			source.TerminatedAt != nil || target.TerminatedAt != nil,
+			source.FrozenAt != nil || target.FrozenAt != nil,
+		); err != nil {
+			return configmodel.Relation{}, err
 		}
 	}
 	if source.TypeID != definition.SourceTypeID || target.TypeID != definition.TargetTypeID {

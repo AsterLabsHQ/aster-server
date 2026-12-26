@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 )
 
 type recordImportTarget struct {
@@ -15,11 +16,11 @@ type recordImportTarget struct {
 	FieldKind               string
 	Required                bool
 	Writable                bool
-	AutoIgnore              bool
 	Hidden                  bool
 	ReadOnlyReason          string
 	ForbiddenReason         string
 	Options                 []importexportbiz.Option
+	importablePaths         map[string]string
 	Field                   *Field
 	Relation                *Relation
 	RelationDirection       string
@@ -38,6 +39,8 @@ type recordImportSchemaContext struct {
 	byName             map[string][]recordImportTarget
 	hierarchyRelations []Relation
 	date1904           bool
+	current            *Record
+	csv                bool
 }
 
 func (schema recordImportSchemaContext) isUpdate() bool {
@@ -72,6 +75,15 @@ func (schema *recordImportSchemaContext) addTarget(target recordImportTarget) {
 	}
 	if _, exists := schema.byID[target.ID]; exists {
 		return
+	}
+	if schema.isUpdate() && len(target.Options) > 0 {
+		if paths := importOptionPaths(target.Options); len(paths) > 0 {
+			labels := make(map[string]string, len(target.Options))
+			for _, opt := range target.Options {
+				labels[opt.ID] = opt.Label
+			}
+			target.importablePaths = workitemquery.ImportableOptionPaths(labels, paths)
+		}
 	}
 	schema.targets = append(schema.targets, target)
 	schema.byID[target.ID] = target
@@ -133,8 +145,13 @@ func (s *Service) buildRecordImportSchemaContext(ctx context.Context, actor impo
 			schema.hierarchyRelations = append(schema.hierarchyRelations, rel)
 		}
 	}
+	// Existing custom fields keep their meaning even when hidden from the uploader.
+	identifiers := []string{importexportbiz.ImportColID}
+	if _, custom := kind.Fields[importexportbiz.ImportColCode]; !custom {
+		identifiers = append(identifiers, importexportbiz.ImportColCode)
+	}
 	if isUpdate {
-		for _, id := range []string{importexportbiz.ImportColID, importexportbiz.ImportColCode} {
+		for _, id := range identifiers {
 			schema.addTarget(recordImportTarget{
 				ID:        id,
 				Name:      recordExportColumnTitles[id],
@@ -327,15 +344,13 @@ func (s *Service) buildRecordImportSchemaContext(ctx context.Context, actor impo
 	}
 
 	if !isUpdate {
-		// Create mode ignores exported identifier columns on upload so importable exports still create cleanly.
-		for _, id := range []string{importexportbiz.ImportColID, importexportbiz.ImportColCode} {
+		for _, id := range identifiers {
 			schema.addTarget(recordImportTarget{
 				ID:             id,
 				Name:           recordExportColumnTitles[id],
 				Category:       "readonly_builtin",
 				FieldKind:      "readonly",
 				Writable:       false,
-				AutoIgnore:     true,
 				ReadOnlyReason: "系统只读列不能导入",
 			})
 		}
@@ -377,11 +392,11 @@ func isBuiltinImportHeaderID(raw string) bool {
 		strings.HasPrefix(raw, importexportbiz.ImportCrossSpacePrefix)
 }
 
-func evaluateImportTargetColumn(col *importexportbiz.RecordImportColumn, target recordImportTarget, autoMatch bool) {
+func evaluateImportTargetColumn(col *importexportbiz.RecordImportColumn, target recordImportTarget) {
 	col.Target = target.ID
 	col.TargetName = target.Name
 	col.TargetKind = target.FieldKind
-	if target.Category == "annotation" || (autoMatch && target.AutoIgnore) {
+	if target.Category == "annotation" {
 		col.Target = ""
 		col.TargetName = ""
 		col.TargetKind = ""
@@ -418,7 +433,7 @@ func matchRecordImportHeaders(schema recordImportSchemaContext, row1, row2 []str
 		if trimmed == "" {
 			continue
 		}
-		if isBuiltinImportHeaderID(trimmed) {
+		if isBuiltinImportHeaderID(trimmed) && (trimmed != importexportbiz.ImportColCode || schema.byID[trimmed].Category != "field") {
 			builtinIDs++
 		}
 		_, isID := schema.byID[trimmed]
@@ -456,7 +471,7 @@ func matchRecordImportHeaders(schema recordImportSchemaContext, row1, row2 []str
 				col.ErrorCode = "unknown_column"
 				col.ErrorMessage = "找不到字段 ID「" + trimmed + "」"
 			} else {
-				evaluateImportTargetColumn(&col, target, true)
+				evaluateImportTargetColumn(&col, target)
 			}
 		} else {
 			matches := schema.byName[trimmed]
@@ -466,7 +481,7 @@ func matchRecordImportHeaders(schema recordImportSchemaContext, row1, row2 []str
 				col.ErrorCode = "unknown_column"
 				col.ErrorMessage = "找不到字段名称「" + trimmed + "」"
 			case 1:
-				evaluateImportTargetColumn(&col, matches[0], true)
+				evaluateImportTargetColumn(&col, matches[0])
 			default:
 				col.Status = "error"
 				col.ErrorCode = "ambiguous_column_name"
@@ -477,7 +492,7 @@ func matchRecordImportHeaders(schema recordImportSchemaContext, row1, row2 []str
 	}
 
 	markDuplicateRecordImportTargets(columns)
-	if schema.isUpdate() {
+	if schema.isUpdate() && schema.byID[importexportbiz.ImportColCode].Category == "identifier" {
 		// When an exported file carries both __id and __code, prefer __id and auto-ignore __code.
 		hasID := slices.ContainsFunc(columns, func(c importexportbiz.RecordImportColumn) bool {
 			return !c.Ignored && c.Status == "matched" && c.Target == importexportbiz.ImportColID
@@ -572,10 +587,10 @@ func evaluateRecordImportColumnMappings(schema recordImportSchemaContext, column
 			col.ErrorMessage = "找不到字段 ID「" + targetID + "」"
 			continue
 		}
-		evaluateImportTargetColumn(col, target, false)
+		evaluateImportTargetColumn(col, target)
 	}
 	markDuplicateRecordImportTargets(result)
-	if schema.isUpdate() {
+	if schema.isUpdate() && schema.byID[importexportbiz.ImportColCode].Category == "identifier" {
 		hasID := slices.ContainsFunc(result, func(c importexportbiz.RecordImportColumn) bool {
 			return !c.Ignored && c.Status == "matched" && c.Target == importexportbiz.ImportColID
 		})
@@ -600,8 +615,7 @@ func evaluateRecordImportColumnMappings(schema recordImportSchemaContext, column
 
 func findUpdateIdentifierColumn(columns []importexportbiz.RecordImportColumn) (importexportbiz.RecordImportColumn, bool) {
 	for _, col := range columns {
-		if !col.Ignored && col.Status == "matched" &&
-			(col.Target == importexportbiz.ImportColID || col.Target == importexportbiz.ImportColCode) {
+		if !col.Ignored && col.Status == "matched" && col.TargetKind == "identifier" {
 			return col, true
 		}
 	}
@@ -614,7 +628,7 @@ func recordImportMappingErrors(mode string, columns []importexportbiz.RecordImpo
 		return errs
 	}
 	hasAnyIdentifier := slices.ContainsFunc(columns, func(col importexportbiz.RecordImportColumn) bool {
-		return !col.Ignored && (col.Target == importexportbiz.ImportColID || col.Target == importexportbiz.ImportColCode)
+		return !col.Ignored && col.TargetKind == "identifier"
 	})
 	if !hasAnyIdentifier {
 		errs = append(errs, importexportbiz.RecordImportColumn{
@@ -625,7 +639,7 @@ func recordImportMappingErrors(mode string, columns []importexportbiz.RecordImpo
 			TargetKind:   "identifier",
 			Status:       "error",
 			ErrorCode:    "missing_identifier_column",
-			ErrorMessage: "更新模式必须映射工作项 ID（__id）或展示编号（__code）列",
+			ErrorMessage: "更新模式必须映射工作项 ID（__id）或展示编号（__code）列。若 __code 是自定义字段，请使用 __id",
 		})
 	}
 	return errs
@@ -663,6 +677,12 @@ func isDisplayNameHeaderRow(schema recordImportSchemaContext, columns []importex
 		var cell string
 		if i < len(row2) {
 			cell = row2[i]
+		}
+		if schema.isUpdate() && target.Category == "identifier" {
+			// A title can equal its display label on a real data row.
+			if _, err := parseUpdateIdentifier(importexportbiz.RecordImportColumn{Target: target.ID, Index: i}, row2); err == nil {
+				return false
+			}
 		}
 		normalizedCell := normalizeImportHeaderLabel(cell)
 		if normalizedCell != "" && normalizedCell == normalizeImportHeaderLabel(target.Name) {

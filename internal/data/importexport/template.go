@@ -7,12 +7,11 @@ import (
 	"encoding/csv"
 	"fmt"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 )
 
 const (
@@ -331,14 +330,5 @@ func templateOptionDropdownValues(options []importexportbiz.Option) []string {
 }
 
 func safeRecordCSVText(value string) string {
-	trimmed := strings.TrimLeftFunc(value, func(char rune) bool {
-		return unicode.Is(unicode.Cf, char) || unicode.IsSpace(char) && char != '\t' && char != '\r' && char != '\n'
-	})
-	first, _ := utf8.DecodeRuneInString(trimmed)
-	switch first {
-	case '=', '+', '-', '@', '＝', '＋', '－', '＠', '\t', '\r', '\n':
-		return "'" + value
-	default:
-		return value
-	}
+	return workitemquery.ExportText(value, true)
 }

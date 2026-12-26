@@ -281,16 +281,15 @@ func (s *Service) DownloadWorkItemAttachment(ctx context.Context, actor workitem
 			WHERE (b.tenant_id,b.project_id,b.file_id,b.record_id)=($1,$2,$5,$6)
 				AND u.state='committed' AND field.kind='attachment'
 				AND jsonb_typeof(r.attributes->field.id)='array' AND (r.attributes->field.id) ? b.file_id::text
-				AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+` AND `+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(3), authzsql.Param(4))+`
+				AND (`+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Active)+`)
+				AND (`+authzsql.FieldReadable(authzsql.Table("r"), authzsql.Table("field"), authzsql.Param(3), authzsql.Param(4))+`)
 			UNION ALL
-			SELECT u.id, u.original_name, u.size_bytes, encode(u.sha256,'hex'), u.object_key
-			FROM record_comment_files b
-			JOIN file_uploads u ON (u.tenant_id,u.project_id,u.id)=(b.tenant_id,b.project_id,b.file_id)
+			SELECT u.id, u.original_name, u.size_bytes, encode(u.sha256,'hex'), u.object_key `+committedCommentFiles+`
 			JOIN record_comments c ON (c.tenant_id,c.project_id,c.record_id,c.id)=(b.tenant_id,b.project_id,b.record_id,b.comment_id)
 			JOIN records r ON (r.tenant_id,r.project_id,r.id)=(b.tenant_id,b.project_id,b.record_id)
 			WHERE $7::boolean AND (b.tenant_id,b.project_id,b.file_id,b.record_id)=($1,$2,$5,$6)
-				AND u.state='committed' AND c.deleted_at IS NULL
-				AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted),
+				AND c.deleted_at IS NULL
+				AND (`+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.NotDeleted)+`)`,
 			actor.TenantID(), projectID, access.memberID(), access.admin, attachmentID, recordID, !actor.IsApplication()).
 			Scan(&metadata.ID, &metadata.FileName, &metadata.SizeBytes, &metadata.SHA256, &key)
 		if errors.Is(err, sql.ErrNoRows) {

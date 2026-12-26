@@ -30,7 +30,6 @@ type recordImportPreviewChecker struct {
 	actor                   importexportbiz.Actor
 	projectID               string
 	localRecords            map[string]importCachedRecord
-	codeRecordIDs           map[string]string
 	parentDepths            map[string]int
 	relationCounts          map[string]int
 	peerProjects            map[string]importPeerProjectAccess
@@ -47,7 +46,6 @@ func (s *Service) newRecordImportPreviewChecker(tx *sql.Tx, actor importexportbi
 		actor:                   actor,
 		projectID:               projectID,
 		localRecords:            make(map[string]importCachedRecord),
-		codeRecordIDs:           make(map[string]string),
 		parentDepths:            make(map[string]int),
 		relationCounts:          make(map[string]int),
 		peerProjects:            make(map[string]importPeerProjectAccess),
@@ -55,26 +53,6 @@ func (s *Service) newRecordImportPreviewChecker(tx *sql.Tx, actor importexportbi
 		crossSpacePeerRecords:   make(map[string]bool),
 		crossSpacePeerEndpoints: make(map[string]crossSpaceLinkRecord),
 	}
-}
-
-func (c *recordImportPreviewChecker) resolveVisibleRecordByCode(ctx context.Context, code string) (string, bool, error) {
-	if cached, ok := c.codeRecordIDs[code]; ok {
-		return cached, cached != "", nil
-	}
-	if len(c.codeRecordIDs) >= recordImportCacheCap {
-		clear(c.codeRecordIDs)
-	}
-	id, err := c.access.ResolveRecordByCode(ctx, code)
-	if err != nil {
-		var domain *Error
-		if errors.As(err, &domain) && domain.Status == 404 {
-			c.codeRecordIDs[code] = ""
-			return "", false, nil
-		}
-		return "", false, err
-	}
-	c.codeRecordIDs[code] = id
-	return id, true, nil
 }
 
 func (c *recordImportPreviewChecker) loadVisibleLocalRecord(ctx context.Context, recordID string) (Record, bool, error) {
@@ -280,8 +258,10 @@ func mapPrepareErrorColumn(err error) string {
 	if !errors.As(err, &domain) {
 		return ""
 	}
-	if fieldIDs, ok := domain.Details["fieldIds"].([]string); ok && len(fieldIDs) > 0 {
-		return fieldIDs[0]
+	if details, ok := domain.Details.(map[string]any); ok {
+		if fieldIDs, ok := details["fieldIds"].([]string); ok && len(fieldIDs) > 0 {
+			return fieldIDs[0]
+		}
 	}
 	switch domain.Code {
 	case "invalid_title":
@@ -302,9 +282,6 @@ func mapUpdateErrorColumn(err error, idCol string) string {
 	if !errors.As(err, &domain) {
 		return ""
 	}
-	if fieldIDs, ok := domain.Details["fieldIds"].([]string); ok && len(fieldIDs) > 0 {
-		return fieldIDs[0]
-	}
 	switch domain.Code {
 	case "record_not_found", "record_type_mismatch", "record_terminated", "record_frozen", "record_action_forbidden":
 		return idCol
@@ -314,31 +291,39 @@ func mapUpdateErrorColumn(err error, idCol string) string {
 }
 
 func computeRecordImportPreviewHash(tenantID, projectID, importID string, actor importexportbiz.Actor, mode, typeID string,
-	configRevision, mappingRevision int64, columns []importexportbiz.RecordImportColumn, totalRows, creatableRows, updatableRows, unchangedRows, errorRows int,
+	configRevision, mappingRevision int64, columns []importexportbiz.RecordImportColumn, totalRows, creatableRows, updatableRows, unchangedRows, errorRows int, rowDigests []string,
 ) (string, error) {
+	// Omit update-only fields in create mode so create preview hashes remain identical.
+	hashMode := ""
+	if mode == importexportbiz.RecordImportModeUpdate {
+		hashMode = mode
+	} else {
+		rowDigests = nil
+	}
 	payload, err := json.Marshal(struct {
 		TenantID        string                               `json:"tenantId"`
 		ProjectID       string                               `json:"projectId"`
 		ImportID        string                               `json:"importId"`
 		MemberID        string                               `json:"memberId,omitempty"`
 		InstallationID  string                               `json:"installationId,omitempty"`
-		Mode            string                               `json:"mode"`
+		Mode            string                               `json:"mode,omitempty"`
 		TypeID          string                               `json:"typeId"`
 		ConfigRevision  int64                                `json:"configRevision"`
 		MappingRevision int64                                `json:"mappingRevision"`
 		Columns         []importexportbiz.RecordImportColumn `json:"columns"`
 		TotalRows       int                                  `json:"totalRows"`
 		CreatableRows   int                                  `json:"creatableRows"`
-		UpdatableRows   int                                  `json:"updatableRows"`
-		UnchangedRows   int                                  `json:"unchangedRows"`
+		UpdatableRows   int                                  `json:"updatableRows,omitempty"`
+		UnchangedRows   int                                  `json:"unchangedRows,omitempty"`
 		ErrorRows       int                                  `json:"errorRows"`
+		RowDigests      []string                             `json:"rowDigests,omitempty"`
 	}{
 		TenantID:        tenantID,
 		ProjectID:       projectID,
 		ImportID:        importID,
 		MemberID:        actor.MemberID(),
 		InstallationID:  actor.InstallationID(),
-		Mode:            mode,
+		Mode:            hashMode,
 		TypeID:          typeID,
 		ConfigRevision:  configRevision,
 		MappingRevision: mappingRevision,
@@ -348,6 +333,7 @@ func computeRecordImportPreviewHash(tenantID, projectID, importID string, actor 
 		UpdatableRows:   updatableRows,
 		UnchangedRows:   unchangedRows,
 		ErrorRows:       errorRows,
+		RowDigests:      rowDigests,
 	})
 	if err != nil {
 		return "", err

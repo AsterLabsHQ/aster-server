@@ -23,7 +23,6 @@ import (
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
-	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
@@ -36,7 +35,6 @@ import (
 
 // exportFiles keeps the objects in memory. put runs before an object is stored.
 type exportFiles struct {
-	filestore.Store
 	objects map[string][]byte
 	put     func(context.Context) error
 }
@@ -288,7 +286,7 @@ func TestRecordExportFileAndAccessOnPostgres(t *testing.T) {
 	_, err = w.exports.DownloadRecordExport(ctx, editor, w.project, export.ID)
 	must(t, err)
 
-	// Losing sight of one row withdraws the file; deleting that row does not.
+	// Deleting an unreadable row must not restore access to the file.
 	own, err := w.WorkItems.Record(ctx, workItemActor(w.admin), w.project, w.own)
 	must(t, err)
 	_, err = w.WorkItems.UpdateRecord(ctx, workItemActor(w.admin), w.project, w.own, workitemtx.UpdateRecordTxInput{
@@ -299,7 +297,7 @@ func TestRecordExportFileAndAccessOnPostgres(t *testing.T) {
 	wantExportError(t, err, http.StatusConflict, "record_export_outdated")
 	must(t, w.WorkItems.DeleteRecord(ctx, workItemActor(w.admin), w.project, w.own, lifecycleFixtureRevision(t, w.World, w.admin, w.project, w.own)))
 	_, err = w.exports.DownloadRecordExport(ctx, editor, w.project, export.ID)
-	must(t, err)
+	wantExportError(t, err, http.StatusConflict, "record_export_outdated")
 
 	must(t, w.Definition.RemoveProjectMember(ctx, definitionActorForTest(w.admin), w.project, w.editor.MemberID))
 	for _, call := range []func() error{
@@ -310,6 +308,39 @@ func TestRecordExportFileAndAccessOnPostgres(t *testing.T) {
 	} {
 		wantExportError(t, call(), http.StatusNotFound, "project_not_found")
 	}
+}
+
+func TestRecordExportRequiresCompleteProofOnPostgres(t *testing.T) {
+	w := newExportWorld(t)
+	ctx := t.Context()
+	admin := importExportActorForTest(t, w.admin)
+	for _, column := range []string{"__parent", "__relation.blocks", "__relation_reverse.blocks", "__cross_space.related"} {
+		_, err := w.exports.CreateRecordExport(ctx, admin, w.project, workitemquery.RecordExportInput{Columns: []string{"__title", column}})
+		wantExportError(t, err, http.StatusBadRequest, "invalid_record_export")
+	}
+	export, err := w.exports.CreateRecordExport(ctx, admin, w.project, workitemquery.RecordExportInput{RecordIDs: []string{w.bug}})
+	must(t, err)
+	w.runNext(t)
+	_, err = w.exports.DownloadRecordExport(ctx, admin, w.project, export.ID)
+	must(t, err)
+	wantOutdated := func() {
+		t.Helper()
+		_, err := w.exports.DownloadRecordExport(ctx, admin, w.project, export.ID)
+		wantExportError(t, err, http.StatusConflict, "record_export_outdated")
+	}
+	w.exec(t, `UPDATE record_exports SET checked_fields='{}' WHERE id=$1::uuid`, export.ID)
+	wantOutdated()
+	w.exec(t, `UPDATE record_exports SET checked_fields='{__title,__parent}' WHERE id=$1::uuid`, export.ID)
+	wantOutdated()
+	w.exec(t, `UPDATE record_exports SET checked_fields='{__title}' WHERE id=$1::uuid`, export.ID)
+	_, err = w.WorkItems.SetRecordArchived(ctx, workItemActor(w.admin), w.project, w.bug, lifecycleFixtureRevision(t, w.World, w.admin, w.project, w.bug), true)
+	must(t, err)
+	wantOutdated()
+	// A row outside the original project also leaves no matching record.
+	w.exec(t, `UPDATE record_exports SET record_ids=ARRAY[gen_random_uuid()] WHERE id=$1::uuid`, export.ID)
+	wantOutdated()
+	w.exec(t, `UPDATE record_exports SET record_ids='{}',hidden_fields='{}' WHERE id=$1::uuid`, export.ID)
+	wantOutdated()
 }
 
 func TestRecordExportJobsOnPostgres(t *testing.T) {

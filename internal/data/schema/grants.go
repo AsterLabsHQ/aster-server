@@ -29,9 +29,9 @@ var grantReleases = map[string]int64{
 	"aster_identity_runtime": 8,
 	"aster_insights_runtime": 3,
 	"aster_planning_runtime": 5,
-	"aster_project_runtime":  6,
+	"aster_project_runtime":  7,
 	"aster_runtime":          13,
-	"aster_workitem_runtime": 6,
+	"aster_workitem_runtime": 7,
 }
 
 // The first release that took a right away. Binaries below it refuse to start.
@@ -39,6 +39,7 @@ var grantFloors = map[string]int64{
 	"aster_identity_runtime": 3,
 	"aster_planning_runtime": 3,
 	"aster_project_runtime":  3,
+	"aster_workitem_runtime": 5,
 }
 
 // Register the first release at v1/min=0. Bump a role independently of the

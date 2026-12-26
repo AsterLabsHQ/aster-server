@@ -1,0 +1,1561 @@
+package server_test
+
+import (
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	agentbiz "github.com/AsterLabsHQ/aster-server/internal/biz/agent"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
+	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
+	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
+	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/agent"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
+	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
+	api "github.com/AsterLabsHQ/aster-server/internal/server"
+	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/projectfixture"
+)
+
+func TestRecordPresetHTTPOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	world := projectfixture.New(pgfixture.Open(t, ctx))
+	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	actor := definitionActorForAPITest(t, owner)
+	space, err := world.Definition.CreateSpace(ctx, actor, "预设请求空间")
+	must(t, err)
+	project, err := createDefinedProject(ctx, world.Definition, actor,
+		configmodel.CreateProjectInput{Name: "预设请求项目", SpaceID: space.ID},
+		configmodel.ProjectDefinition{Types: []configmodel.ProjectWorkItemType{{ID: "story", Key: "story", Name: "需求"}}})
+	must(t, err)
+	handler := memberTestHandler(t, world, owner, api.Config{})
+	request := func(method, path, body string, status int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, "/open/v1/projects/"+project.ID+path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != status {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, res.Code, status, res.Body)
+		}
+		return res.Body.Bytes()
+	}
+
+	var preset workitemmodel.RecordPreset
+	must(t, json.Unmarshal(request(http.MethodPost, "/record-presets",
+		`{"typeId":"story","name":"常用预设","title":"默认标题"}`, http.StatusCreated), &preset))
+	var page workitemquery.RecordPresetPage
+	must(t, json.Unmarshal(request(http.MethodGet, "/record-presets?typeId=story", "", http.StatusOK), &page))
+	if len(page.Items) != 1 || page.Items[0].ID != preset.ID || preset.Values == nil {
+		t.Fatalf("unexpected preset or page: %+v %+v", preset, page)
+	}
+	request(http.MethodGet, "/record-presets/"+preset.ID, "", http.StatusOK)
+	request(http.MethodPost, "/records", `{"typeId":"story","presetId":"bad"}`, http.StatusBadRequest)
+	request(http.MethodPost, "/records", `{"typeId":"story","title":"","presetId":"`+preset.ID+`"}`, http.StatusBadRequest)
+	var created workitemmodel.WorkItemSnapshot
+	must(t, json.Unmarshal(request(http.MethodPost, "/records",
+		`{"typeId":"story","presetId":"`+preset.ID+`"}`, http.StatusCreated), &created))
+	if created.Title != "默认标题" {
+		t.Fatalf("preset title not applied: %+v", created)
+	}
+}
+
+func TestRecordRanksOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	editor := testworld.Actor{TenantID: owner.TenantID, MemberID: "chen"}
+	viewer := testworld.Actor{TenantID: owner.TenantID, MemberID: "lin"}
+	project, err := createAPITestProjectInOwnSpace(t, world, owner, configmodel.CreateProjectInput{Name: "看板手动排序"})
+	must(t, err)
+	other, err := createAPITestProjectInOwnSpace(t, world, owner, configmodel.CreateProjectInput{Name: "另一个项目"})
+	must(t, err)
+	for member, role := range map[string]string{editor.MemberID: "editor", viewer.MemberID: "viewer"} {
+		_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, member, role)
+		must(t, err)
+	}
+	publish := func(projectID string) configmodel.ProjectConfig {
+		t.Helper()
+		config, err := editAPITestProjectDefinition(t, world, owner, projectID, func(definition *configmodel.ProjectDefinition) {
+			revision := definition.Revision
+			*definition = projectfixture.SampleDefinition()
+			definition.Revision = revision
+			definition.Types[1].Visibility = "participants"
+		})
+		must(t, err)
+		return config
+	}
+	publish(other.ID)
+	config := publish(project.ID)
+
+	items := make(map[string]workitemmodel.Record)
+	create := func(projectID, kind, title string) {
+		t.Helper()
+		items[title], err = createAPITestRecord(t, world.WorkItems, ctx, owner, projectID, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: title}, "")
+		must(t, err)
+	}
+	ids := func(titles string) []string {
+		var result []string
+		for _, title := range strings.Fields(titles) {
+			result = append(result, items[title].ID)
+		}
+		return result
+	}
+	// order reads the whole project page by page, so it also covers the cursor.
+	order := func(actor testworld.Actor, direction string, statuses ...string) string {
+		t.Helper()
+		var titles []string
+		input := workitemquery.RecordQueryInput{Limit: 2, StatusIDs: statuses,
+			FieldSorts: []viewsmodel.RecordFieldSort{{Property: "manual", Direction: direction}}}
+		for {
+			page, err := world.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, input)
+			must(t, err)
+			for _, item := range page.Items {
+				titles = append(titles, item.Title)
+			}
+			if input.Cursor = page.NextCursor; input.Cursor == "" {
+				return strings.Join(titles, " ")
+			}
+		}
+	}
+	expect := func(want string) {
+		t.Helper()
+		if got := order(owner, "asc"); got != want {
+			t.Fatalf("order = %s, want %s", got, want)
+		}
+	}
+	rank := func(titles string, placement workitembiz.RecordPlacement) error {
+		return world.WorkItems.RankRecords(ctx, workItemActorForAPITest(t, editor), project.ID, workitembiz.RecordRankInput{RecordIDs: ids(titles), Placement: placement})
+	}
+	before := func(title string) workitembiz.RecordPlacement {
+		return workitembiz.RecordPlacement{BeforeID: items[title].ID}
+	}
+	after := func(title string) workitembiz.RecordPlacement {
+		return workitembiz.RecordPlacement{AfterID: items[title].ID}
+	}
+
+	for _, title := range []string{"A", "B", "C", "D", "E"} {
+		create(project.ID, "bug", title)
+	}
+	create(other.ID, "bug", "foreign")
+	expect("A B C D E")
+	revision := currentWorkItemRevision(t, world, editor, project.ID, items["C"].ID)
+	must(t, rank("C", before("A")))
+	expect("C A B D E")
+	must(t, rank("E D", after("C")))
+	expect("C E D A B")
+	if got := order(editor, "desc"); got != "B A D E C" {
+		t.Fatalf("descending order = %s", got)
+	}
+	if currentWorkItemRevision(t, world, editor, project.ID, items["C"].ID) != revision {
+		t.Fatal("moving an item changed its revision")
+	}
+
+	// Items created later come after an item that was moved to the end.
+	create(project.ID, "bug", "F")
+	must(t, rank("A", after("F")))
+	create(project.ID, "bug", "G")
+	expect("C E D B F A G")
+
+	// The editor cannot see H, but moving next to its neighbor keeps it in place.
+	create(project.ID, "requirement", "H")
+	create(project.ID, "bug", "I")
+	must(t, rank("I", after("G")))
+	expect("C E D B F A G I H")
+	if got := order(editor, "asc"); got != "C E D B F A G I" {
+		t.Fatalf("editor order = %s", got)
+	}
+
+	for name, trial := range map[string]struct {
+		actor     testworld.Actor
+		titles    string
+		placement workitembiz.RecordPlacement
+		status    int
+		code      string
+	}{
+		"viewer":           {viewer, "A", before("C"), http.StatusForbidden, "project_read_only"},
+		"hidden item":      {editor, "H", before("C"), http.StatusNotFound, "record_not_found"},
+		"hidden anchor":    {editor, "A", before("H"), http.StatusConflict, "stale_record_placement"},
+		"foreign anchor":   {owner, "A", before("foreign"), http.StatusConflict, "stale_record_placement"},
+		"foreign item":     {owner, "foreign", before("A"), http.StatusNotFound, "record_not_found"},
+		"moved anchor":     {editor, "A B", before("B"), http.StatusBadRequest, "invalid_record_placement"},
+		"no anchor":        {editor, "A", workitembiz.RecordPlacement{}, http.StatusBadRequest, "invalid_record_placement"},
+		"two anchors":      {editor, "A", workitembiz.RecordPlacement{BeforeID: items["B"].ID, AfterID: items["C"].ID}, http.StatusBadRequest, "invalid_record_placement"},
+		"malformed anchor": {editor, "A", workitembiz.RecordPlacement{AfterID: "B"}, http.StatusBadRequest, "invalid_record_placement"},
+	} {
+		err := world.WorkItems.RankRecords(ctx, workItemActorForAPITest(t, trial.actor), project.ID,
+			workitembiz.RecordRankInput{RecordIDs: ids(trial.titles), Placement: trial.placement})
+		t.Log(name)
+		requireDomainError(t, err, trial.status, trial.code)
+	}
+	expect("C E D B F A G I H")
+
+	// A transition can place the items in the same command.
+	transition := func(title string, placement workitembiz.RecordPlacement) workitembiz.RecordBatchTransitionInput {
+		return workitembiz.RecordBatchTransitionInput{ExpectedConfigRevision: config.Revision, Placement: &placement, Items: []workitemmodel.RecordBatchTransitionItem{
+			{ID: items[title].ID, Revision: currentWorkItemRevision(t, world, owner, project.ID, items[title].ID), Status: "closed"}}}
+	}
+	subject := workItemActorForAPITest(t, owner)
+	apply := func(input workitembiz.RecordBatchTransitionInput) error {
+		t.Helper()
+		preview, err := world.WorkItems.PreviewRecordBatchTransition(ctx, subject, project.ID, input)
+		must(t, err)
+		input.PreviewHash = preview.PreviewHash
+		_, err = world.WorkItems.ApplyRecordBatchTransition(ctx, subject, project.ID, input)
+		return err
+	}
+	must(t, apply(transition("G", before("E"))))
+	must(t, apply(transition("B", before("G"))))
+	expect("C B G E D F A I H")
+	if got := order(editor, "asc", "closed"); got != "B G" {
+		t.Fatalf("closed column = %s", got)
+	}
+	placed := transition("D", after("B"))
+	preview, err := world.WorkItems.PreviewRecordBatchTransition(ctx, subject, project.ID, placed)
+	must(t, err)
+	changed := after("G")
+	placed.PreviewHash, placed.Placement = preview.PreviewHash, &changed
+	_, err = world.WorkItems.ApplyRecordBatchTransition(ctx, subject, project.ID, placed)
+	requireDomainError(t, err, http.StatusConflict, "invalid_record_batch_preview")
+
+	// A full gap makes the project spread its ranks again without a new order.
+	low, high := strings.Repeat("-", 127)+"1", strings.Repeat("-", 127)+"2"
+	_, err = db.ExecContext(ctx, `UPDATE records SET manual_rank = CASE id WHEN $3::uuid THEN $5 ELSE $6 END
+		WHERE (tenant_id, project_id) = ($1, $2) AND id IN ($3::uuid, $4::uuid)`,
+		owner.TenantID, project.ID, items["F"].ID, items["A"].ID, low, high)
+	must(t, err)
+	expect("F A C B G E D I H")
+	must(t, rank("I", after("F")))
+	expect("F I A C B G E D H")
+	var longest int
+	must(t, db.QueryRowContext(ctx, `SELECT max(length(manual_rank)) FROM records WHERE (tenant_id, project_id) = ($1, $2)`,
+		owner.TenantID, project.ID).Scan(&longest))
+	if longest > 16 {
+		t.Fatalf("ranks were not spread again: the longest has %d characters", longest)
+	}
+	create(project.ID, "bug", "J")
+	expect("F I A C B G E D H J")
+
+	handler := memberTestHandler(t, world, editor, api.Config{})
+	request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project.ID+"/records:rank",
+		strings.NewReader(`{"recordIds":["`+items["J"].ID+`"],"placement":{"beforeId":"`+items["F"].ID+`"}}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent || response.Body.Len() != 0 {
+		t.Fatalf("rank returned HTTP %d %s", response.Code, response.Body)
+	}
+	expect("J F I A C B G E D H")
+
+	// Two people moving at once both succeed.
+	results := make(chan error, 2)
+	for _, title := range []string{"D", "E"} {
+		go func() { results <- rank(title, before("J")) }()
+	}
+	must(t, <-results)
+	must(t, <-results)
+	if got := strings.Fields(order(owner, "asc")); !slices.Contains([]string{"D E J", "E D J"}, strings.Join(got[:3], " ")) || len(got) != 10 {
+		t.Fatalf("concurrent moves lost an item: %v", got)
+	}
+}
+
+func TestRecordWindowsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "窗口与分组")
+	must(t, err)
+	draft := projectfixture.SampleDefinition()
+	draft.Revision = 1
+	draft.Types[1].Visibility = "participants"
+	options := []configmodel.Option{{ID: "web", Label: "网页"}, {ID: "api", Label: "接口"}}
+	for _, field := range []configmodel.ProjectField{
+		{ID: "owner", Key: "owner", Name: "负责人", Kind: "member"},
+		{ID: "squad", Key: "squad", Name: "小组", Kind: "multi_member"},
+		{ID: "areas", Key: "areas", Name: "模块", Kind: "multi_select", Options: options},
+		{ID: "ready", Key: "ready", Name: "就绪", Kind: "boolean"},
+		{ID: "score", Key: "score", Name: "估分", Kind: "number"},
+		{ID: "labels", Key: "labels", Name: "标签", Kind: "tags"},
+		{ID: "level", Key: "level", Name: "受限等级", Kind: "select", Options: options},
+		{ID: "doubled", Key: "doubled", Name: "公式估分", Kind: "formula",
+			Formula: &configmodel.FormulaDefinition{ResultKind: "number", Expression: configmodel.FormulaExpression{Op: "field", FieldID: "score"}}},
+	} {
+		draft.Fields = append(draft.Fields, field)
+		binding := configmodel.ProjectFieldBinding{FieldID: field.ID}
+		if field.ID == "level" {
+			binding.ReadRoleIDs = []string{"qa"}
+		}
+		draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, binding)
+	}
+	audit := draft.Workflows[0]
+	audit.ID, audit.Key, audit.Statuses = "audit-flow", "audit-flow", slices.Clone(audit.Statuses)
+	audit.Statuses[0].Name = "内部核查"
+	draft.Workflows = append(draft.Workflows, audit)
+	draft.Types = append(draft.Types, configmodel.ProjectWorkItemType{ID: "audit", Key: "audit", Name: "核查", Visibility: "participants",
+		WorkflowIDs: []string{audit.ID}, DefaultWorkflowID: audit.ID})
+	release := publishViewFixtureTemplate(t, world, admin, space.ID, draft)
+	project, err := createViewFixtureProjectFromTemplate(ctx, world, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "窗口与分组", SpaceID: space.ID}, release)
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
+	must(t, err)
+	names, ids := make(map[string]string), make(map[string]string)
+	create := func(kind, name string, values map[string]any) {
+		t.Helper()
+		input := workitemmodel.CreateWorkItemInput{TypeID: kind, Title: name, Values: make(map[string]json.RawMessage)}
+		for id, value := range values {
+			raw, err := json.Marshal(value)
+			must(t, err)
+			input.Values[id] = raw
+		}
+		record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, input, "")
+		must(t, err)
+		names[record.ID], ids[name] = name, record.ID
+	}
+	create("bug", "a", map[string]any{"priority": "urgent", "owner": editor.MemberID, "squad": []string{editor.MemberID, admin.MemberID},
+		"areas": []string{"api", "web"}, "ready": true, "score": 1, "level": "web", "labels": []string{"登录", "API"}})
+	create("bug", "b", map[string]any{"priority": "normal", "owner": admin.MemberID, "areas": []string{"api"}, "ready": false, "score": 2, "labels": []string{"API"}})
+	create("bug", "c", map[string]any{"priority": "normal", "score": 3, "labels": []string{"api 网关"}})
+	create("bug", "d", map[string]any{"priority": "normal", "ready": true, "score": 4})
+	create("bug", "e", map[string]any{"priority": "urgent"})
+	create("requirement", "f", nil)
+	_, err = db.ExecContext(ctx, `UPDATE records SET status='closed' WHERE (tenant_id,project_id)=($1,$2) AND id = ANY($3::uuid[])`,
+		admin.TenantID, project.ID, []string{ids["a"], ids["b"]})
+	must(t, err)
+	_, err = db.ExecContext(ctx, `DELETE FROM record_assignees WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO record_assignees (tenant_id,project_id,record_id,member_id)
+		VALUES ($1,$2,$3,$5),($1,$2,$3,$6),($1,$2,$4,$5)`, admin.TenantID, project.ID, ids["a"], ids["b"], admin.MemberID, editor.MemberID)
+	must(t, err)
+
+	bugs := []string{"bug"}
+	query := func(actor testworld.Actor, input workitemquery.RecordQueryInput) (string, workitemquery.RecordQueryPage) {
+		t.Helper()
+		page, err := world.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, input)
+		must(t, err)
+		var order strings.Builder
+		for _, item := range page.Items {
+			order.WriteString(names[item.ID])
+		}
+		return order.String(), page
+	}
+	// Rows of one import share their creation time, and titles can be equal or
+	// differ only after the characters that a field sort compares.
+	long := strings.Repeat("长", 130)
+	_, err = db.ExecContext(ctx, `UPDATE records SET title=CASE id WHEN $3 THEN '同名' WHEN $4 THEN '同名' WHEN $5 THEN $6::text||'乙' WHEN $7 THEN $6::text||'甲' ELSE title END,
+		created_at='2026-01-01' WHERE (tenant_id,project_id)=($1,$2)`, admin.TenantID, project.ID, ids["a"], ids["b"], ids["c"], long, ids["d"])
+	must(t, err)
+	positive := &viewsmodel.RecordQueryFilter{FieldID: "doubled", Operator: "gte", Value: json.RawMessage("2")}
+	open := viewsmodel.RecordQueryFilter{Property: "status", Operator: "none_of", Value: json.RawMessage(`["closed"]`)}
+	shut := viewsmodel.RecordQueryFilter{Property: "status", Operator: "eq", Value: json.RawMessage(`"closed"`)}
+	high := viewsmodel.RecordQueryFilter{FieldID: "doubled", Operator: "gte", Value: json.RawMessage("3")}
+	for name, test := range map[string]struct {
+		actor testworld.Actor
+		input workitemquery.RecordQueryInput
+		want  string
+	}{
+		"status":             {editor, workitemquery.RecordQueryInput{Filter: &open}, "edc"},
+		"status and formula": {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: &viewsmodel.RecordQueryFilter{All: []viewsmodel.RecordQueryFilter{open, high}}}, "dc"},
+		"status or formula":  {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: &viewsmodel.RecordQueryFilter{Any: []viewsmodel.RecordQueryFilter{shut, high}}}, "dcba"},
+		"default":            {admin, workitemquery.RecordQueryInput{}, "fedcba"},
+		"hidden items":       {editor, workitemquery.RecordQueryInput{}, "edcba"},
+		"oldest first":       {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryCreatedAsc}, "abcde"},
+		"titles":             {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryTitleAsc}, "eabcd"},
+		"titles down":        {editor, workitemquery.RecordQueryInput{Sort: workitemquery.RecordQueryTitleDesc}, "dcbae"},
+		"title field":        {editor, workitemquery.RecordQueryInput{FieldSorts: []workitemquery.RecordFieldSort{{Property: "title", Direction: "asc"}}}, "ebadc"},
+		"few titles":         {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive, Sort: workitemquery.RecordQueryTitleAsc}, "bcd"},
+		"field sort":         {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, FieldSorts: []workitemquery.RecordFieldSort{{FieldID: "score", Direction: "desc"}}}, "dcbae"},
+		"formula filter":     {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive}, "dcb"},
+		"formula sort":       {editor, workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive, FormulaSort: &workitemquery.RecordFormulaSort{FieldID: "doubled", Direction: "asc"}}, "bcd"},
+		"unassigned":         {editor, workitemquery.RecordQueryInput{Unassigned: true}, "edc"},
+		"no match":           {editor, workitemquery.RecordQueryInput{Search: "zzz"}, ""},
+	} {
+		if got, _ := query(test.actor, test.input); got != test.want {
+			t.Errorf("%s: the cursor page is %q, want %q", name, got, test.want)
+		}
+		for offset := 0; offset <= len(test.want)+1; offset++ {
+			input := test.input
+			input.Offset, input.Limit, input.IncludeTotal = &offset, 2, true
+			want := test.want[min(offset, len(test.want)):min(offset+2, len(test.want))]
+			got, page := query(test.actor, input)
+			if got != want || page.NextCursor != "" || page.Total == nil || *page.Total != int64(len(test.want)) || page.Position != nil {
+				t.Errorf("%s: rows from %d are %q of %+v, want %q", name, offset, got, page, want)
+			}
+		}
+		for title, id := range ids {
+			input := test.input
+			input.PositionOf, input.Limit = id, 1
+			_, page := query(test.actor, input)
+			at := strings.Index(test.want, title)
+			if (at < 0) != (page.Position == nil) || (at >= 0 && *page.Position != int64(at)) {
+				t.Errorf("%s: the position of %s is %v, want %d", name, title, page.Position, at)
+			}
+		}
+	}
+
+	for name, test := range map[string]struct {
+		actor testworld.Actor
+		input workitemquery.RecordSelectionInput
+		want  string
+		total int64
+	}{
+		"everything":     {editor, workitemquery.RecordSelectionInput{}, "edcba", 5},
+		"a range":        {editor, workitemquery.RecordSelectionInput{Offset: 1, Limit: 2}, "dc", 5},
+		"behind the end": {admin, workitemquery.RecordSelectionInput{Offset: 9}, "", 6},
+		"formula":        {editor, workitemquery.RecordSelectionInput{Query: &workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive}, Limit: 2}, "dc", 3},
+		"nothing":        {editor, workitemquery.RecordSelectionInput{Query: &workitemquery.RecordQueryInput{Search: "zzz"}}, "", 0},
+	} {
+		selection, err := world.WorkItemQuery.SelectRecords(ctx, viewFixtureWorkItemCaller(t, test.actor), project.ID, test.input)
+		must(t, err)
+		var order strings.Builder
+		for _, item := range selection.Items {
+			order.WriteString(names[item.ID])
+			if want := currentWorkItemRevision(t, world, test.actor, project.ID, item.ID); string(item.WorkItemRevision) != string(want) {
+				t.Errorf("%s: the revision of %s is %s, want %s", name, names[item.ID], item.WorkItemRevision, want)
+			}
+		}
+		if order.String() != test.want || selection.Total != test.total {
+			t.Errorf("%s: selected %q of %d, want %q of %d", name, order.String(), selection.Total, test.want, test.total)
+		}
+	}
+	_, err = world.WorkItemQuery.SelectRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, workitemquery.RecordSelectionInput{Limit: 5001})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_record_query")
+
+	group := func(actor testworld.Actor, input workitemquery.RecordGroupInput) (string, error) {
+		result, err := world.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, input)
+		if err != nil {
+			return "", err
+		}
+		summary := fmt.Sprintf("%d/%d", result.Total, result.Unreadable)
+		for _, group := range result.Groups {
+			if (input.GroupBy.Property == "status") != (group.StatusName != "" && group.StatusCategory != "") {
+				t.Errorf("the group %+v of %+v has the wrong status", group, input.GroupBy)
+			}
+			key := "-"
+			if group.Key != nil {
+				key = *group.Key
+			}
+			summary += fmt.Sprintf(" %s=%d", key, group.Count)
+		}
+		if result.HasMore {
+			summary += " …"
+		}
+		return summary, nil
+	}
+	field := func(id string) workitemquery.RecordGroupInput {
+		return workitemquery.RecordGroupInput{Query: &workitemquery.RecordQueryInput{TypeIDs: bugs}, GroupBy: workitemquery.RecordGroupBy{FieldID: id}}
+	}
+	property := func(name string, query *workitemquery.RecordQueryInput) workitemquery.RecordGroupInput {
+		return workitemquery.RecordGroupInput{Query: query, GroupBy: workitemquery.RecordGroupBy{Property: name}}
+	}
+	tags := func(search string, limit int) workitemquery.RecordGroupInput {
+		input := field("labels")
+		input.Search, input.Limit = search, limit
+		return input
+	}
+	for name, test := range map[string]struct {
+		actor testworld.Actor
+		input workitemquery.RecordGroupInput
+		want  string
+	}{
+		"tags":            {editor, field("labels"), "5/0 API=2 api 网关=1 登录=1 -=2"},
+		"tags with text":  {editor, tags(" Api ", 0), "5/0 API=2 api 网关=1"},
+		"first tags":      {editor, tags("", 2), "5/0 API=2 api 网关=1 …"},
+		"all tags":        {editor, tags("api", 2), "5/0 API=2 api 网关=1"},
+		"unknown tag":     {editor, tags("zzz", 5), "5/0"},
+		"first statuses":  {editor, workitemquery.RecordGroupInput{GroupBy: workitemquery.RecordGroupBy{Property: "status"}, Limit: 1}, "5/0 open=3 …"},
+		"first of hidden": {editor, workitemquery.RecordGroupInput{Query: &workitemquery.RecordQueryInput{TypeIDs: bugs}, GroupBy: workitemquery.RecordGroupBy{FieldID: "level"}, Limit: 1}, "5/5"},
+		"status":          {editor, property("status", nil), "5/0 open=3 closed=2"},
+		"type":            {admin, property("type", nil), "6/0 bug=5 requirement=1"},
+		"visible types":   {editor, property("type", nil), "5/0 bug=5"},
+		"select":          {editor, field("priority"), "5/0 urgent=2 normal=3"},
+		"multi select":    {editor, field("areas"), "5/0 web=1 api=2 -=3"},
+		"boolean":         {editor, field("ready"), "5/0 false=1 true=2 -=2"},
+		"restricted":      {editor, field("level"), "5/5"},
+		"readable":        {admin, field("level"), "5/0 web=1 -=4"},
+		"filtered":        {editor, property("status", &workitemquery.RecordQueryInput{StatusIDs: []string{"closed"}}), "2/0 closed=2"},
+		"formula filter":  {editor, property("status", &workitemquery.RecordQueryInput{TypeIDs: bugs, Filter: positive}), "3/0 open=2 closed=1"},
+		"unusable sort":   {editor, property("status", &workitemquery.RecordQueryInput{FormulaSort: &workitemquery.RecordFormulaSort{FieldID: "doubled", Direction: "asc"}}), "5/0 open=3 closed=2"},
+		"nothing matches": {editor, property("status", &workitemquery.RecordQueryInput{Search: "zzz"}), "0/0"},
+	} {
+		if got, err := group(test.actor, test.input); err != nil || got != test.want {
+			t.Errorf("%s: groups are %q (%v), want %q", name, got, err, test.want)
+		}
+	}
+	// Members are ordered by name, and the group without a member comes last.
+	var adminFirst bool
+	must(t, db.QueryRowContext(ctx, `SELECT lower(COALESCE(a.name,ua.nickname,ua.name)) COLLATE "C" < lower(COALESCE(e.name,ue.nickname,ue.name)) COLLATE "C"
+		FROM tenant_members a LEFT JOIN users ua ON ua.id=a.user_id CROSS JOIN tenant_members e LEFT JOIN users ue ON ue.id=e.user_id
+		WHERE (a.tenant_id,a.id)=($1,$2) AND (e.tenant_id,e.id)=($1,$3)`, admin.TenantID, admin.MemberID, editor.MemberID).Scan(&adminFirst))
+	for name, test := range map[string]struct {
+		input         workitemquery.RecordGroupInput
+		admin, editor int
+		empty         int
+	}{
+		"assignee": {property("assignee", &workitemquery.RecordQueryInput{TypeIDs: bugs}), 2, 1, 3},
+		"owner":    {field("owner"), 1, 1, 3},
+		"squad":    {field("squad"), 1, 1, 4},
+	} {
+		members := []string{fmt.Sprintf("%s=%d", admin.MemberID, test.admin), fmt.Sprintf("%s=%d", editor.MemberID, test.editor)}
+		if !adminFirst {
+			members[0], members[1] = members[1], members[0]
+		}
+		want := fmt.Sprintf("5/0 %s %s -=%d", members[0], members[1], test.empty)
+		if got, err := group(editor, test.input); err != nil || got != want {
+			t.Errorf("%s: member groups are %q (%v), want %q", name, got, err, want)
+		}
+	}
+	for name, test := range map[string]struct {
+		input workitemquery.RecordGroupInput
+		code  string
+	}{
+		"no type":    {workitemquery.RecordGroupInput{GroupBy: workitemquery.RecordGroupBy{FieldID: "priority"}}, "record_group_requires_type"},
+		"text":       {field("evidence"), "invalid_record_group"},
+		"formula":    {field("doubled"), "invalid_record_group"},
+		"unknown":    {field("missing"), "invalid_record_group"},
+		"property":   {property("title", nil), "invalid_record_group"},
+		"paged":      {property("status", &workitemquery.RecordQueryInput{PositionOf: ids["a"]}), "invalid_record_query"},
+		"search":     {workitemquery.RecordGroupInput{GroupBy: workitemquery.RecordGroupBy{Property: "status"}, Search: "open"}, "invalid_record_group"},
+		"limit":      {tags("", 1001), "invalid_record_group"},
+		"two groups": {workitemquery.RecordGroupInput{GroupBy: workitemquery.RecordGroupBy{FieldID: "priority", Property: "status"}}, "invalid_record_group"},
+	} {
+		t.Log(name)
+		_, err := group(editor, test.input)
+		requireDomainError(t, err, http.StatusBadRequest, test.code)
+	}
+	stranger := testworld.Actor{TenantID: admin.TenantID, MemberID: "lin"}
+	_, err = group(stranger, property("status", nil))
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+
+	// A status of a hidden type has the same identifier. Its name stays hidden,
+	// and a query of other types does not use it.
+	create("audit", "z", nil)
+	for name, test := range map[string]struct {
+		actor testworld.Actor
+		query *workitemquery.RecordQueryInput
+		want  string
+	}{
+		"hidden type": {editor, nil, "待处理"}, "all types": {admin, nil, "内部核查"}, "other type": {admin, &workitemquery.RecordQueryInput{TypeIDs: bugs}, "待处理"},
+	} {
+		result, err := world.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, test.actor), project.ID, property("status", test.query))
+		must(t, err)
+		if len(result.Groups) == 0 || result.Groups[0].StatusName != test.want {
+			t.Errorf("%s: the status groups are %+v, want the name %q", name, result.Groups, test.want)
+		}
+	}
+
+	offset := 0
+	for name, input := range map[string]workitemquery.RecordQueryInput{
+		"cursor and offset": {Cursor: "x", Offset: &offset}, "cursor and position": {Cursor: "x", PositionOf: ids["a"]},
+		"malformed item": {PositionOf: "a"}, "two assignee conditions": {AssigneeID: editor.MemberID, Unassigned: true},
+	} {
+		t.Log(name)
+		_, err := world.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, input)
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_record_query")
+	}
+
+	handler := memberTestHandler(t, world, editor, api.Config{WorkItemQuery: world.WorkItemQuery})
+	for path, bodies := range map[string][2]string{
+		"group":  {`{"query":{"typeIds":["bug"]},"groupBy":{"property":"status"}}`, `"total":5,"unreadable":0,"groups":[{"key":"open","count":3,"statusName":"待处理","statusCategory":"todo"},{"key":"closed","count":2,"statusName":"已关闭","statusCategory":"done"}]`},
+		"group ": {`{"query":{"typeIds":["bug"]},"groupBy":{"fieldId":"labels"},"search":"网关","limit":10}`, `"groups":[{"key":"api 网关","count":1}]}`},
+		"query":  {`{"offset":4,"positionOf":"` + ids["b"] + `","includeTotal":true}`, `"total":5,"position":3`},
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project.ID+"/records:"+strings.TrimSpace(path), strings.NewReader(bodies[0]))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), bodies[1]) {
+			t.Errorf("%s returned HTTP %d %s", path, response.Code, response.Body)
+		}
+	}
+}
+
+func TestRecordChangesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "变更")
+	must(t, err)
+	draft := projectfixture.SampleDefinition()
+	draft.Revision = 1
+	draft.Types[1].Visibility = "participants"
+	release := publishViewFixtureTemplate(t, world, admin, space.ID, draft)
+	newProject := func(name string) string {
+		t.Helper()
+		project, err := createViewFixtureProjectFromTemplate(ctx, world, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: name, SpaceID: space.ID}, release)
+		must(t, err)
+		_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
+		must(t, err)
+		return project.ID
+	}
+	project, other := newProject("变更"), newProject("另一个项目")
+	names := make(map[string]string)
+	create := func(kind, name string) workitemmodel.Record {
+		t.Helper()
+		record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project, workitemmodel.CreateWorkItemInput{TypeID: kind, Title: name}, "")
+		must(t, err)
+		names[record.ID] = name
+		return record
+	}
+	changes := func(actor testworld.Actor, cursor string, ids ...string) (string, workitemquery.RecordChangePage) {
+		t.Helper()
+		page, err := world.WorkItemQuery.RecordChanges(ctx, viewFixtureWorkItemCaller(t, actor), project, workitemquery.RecordChangeInput{Cursor: cursor, RecordIDs: ids})
+		must(t, err)
+		var order strings.Builder
+		for _, item := range page.Items {
+			order.WriteString(names[item.ID])
+		}
+		return order.String(), page
+	}
+	want := func(step string, actor testworld.Actor, cursor, want string) workitemquery.RecordChangePage {
+		t.Helper()
+		got, page := changes(actor, cursor)
+		if got != want || page.HasMore || page.Cursor == "" || page.ConfigRevision < 1 {
+			t.Errorf("%s: the changes of %s are %q of %+v, want %q", step, actor.MemberID, got, page, want)
+		}
+		return page
+	}
+
+	unpublished, err := world.Definition.CreateProject(ctx, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{Name: "未发布", SpaceID: space.ID})
+	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE projects SET current_config_revision=NULL WHERE (tenant_id,id)=($1,$2)`, admin.TenantID, unpublished.ID)
+	must(t, err)
+	_, err = world.WorkItemQuery.RecordChanges(ctx, viewFixtureWorkItemCaller(t, admin), unpublished.ID, workitemquery.RecordChangeInput{})
+	requireDomainError(t, err, http.StatusConflict, "project_unpublished")
+
+	start := want("no cursor", editor, "", "").Cursor
+	adminStart := want("no cursor", admin, "", "").Cursor
+	bug := create("bug", "a")
+	second := create("bug", "b")
+	hidden := create("requirement", "f")
+	created := want("creation", editor, start, "ab")
+	want("creation", admin, adminStart, "abf")
+	if again := want("nothing new", editor, created.Cursor, ""); again.Cursor != created.Cursor {
+		t.Error("the cursor moved without a change")
+	}
+
+	_, err = world.WorkItems.CreateRecordComment(ctx, workItemActorForAPITest(t, admin), project, bug.ID, workitemmodel.CreateRecordCommentInput{Body: "看一下"}, "")
+	must(t, err)
+	commented := want("comment", editor, created.Cursor, "a")
+	if commented.Items[0].WorkItemRevision != created.Items[0].WorkItemRevision {
+		t.Error("a comment changed the revision of the fields")
+	}
+	title := "新标题"
+	_, err = world.WorkItems.UpdateRecord(ctx, workItemActorForAPITest(t, admin), project, bug.ID, workitemtx.UpdateRecordTxInput{Revision: bug.Revision, Title: &title})
+	must(t, err)
+	updated := want("title", editor, commented.Cursor, "a")
+	if updated.Items[0].WorkItemRevision == commented.Items[0].WorkItemRevision {
+		t.Error("a new title kept the revision")
+	}
+	want("both changes", editor, start, "ba")
+
+	adminBeforeComment := want("before comment", admin, "", "").Cursor
+	_, err = world.WorkItems.CreateRecordComment(ctx, workItemActorForAPITest(t, admin), project, hidden.ID, workitemmodel.CreateRecordCommentInput{Body: "内部"}, "")
+	must(t, err)
+	unseen := want("hidden item", editor, updated.Cursor, "")
+	want("hidden item", admin, adminBeforeComment, "f")
+
+	watched := []string{second.ID, hidden.ID, bug.ID}
+	if _, page := changes(editor, unseen.Cursor, watched...); !slices.Equal(page.UnavailableIDs, []string{hidden.ID}) {
+		t.Errorf("the editor cannot read %v, want only the hidden item", page.UnavailableIDs)
+	}
+	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, admin), project, bug.ID, lifecycleFixtureRevision(t, world, admin, project, bug.ID), true)
+	must(t, err)
+	got, archived := changes(editor, unseen.Cursor, watched...)
+	if got != "" || !slices.Equal(archived.UnavailableIDs, []string{hidden.ID, bug.ID}) {
+		t.Errorf("after archiving the changes are %q of %+v", got, archived)
+	}
+	if _, page := changes(admin, "", watched...); !slices.Equal(page.UnavailableIDs, []string{bug.ID}) {
+		t.Errorf("the administrator cannot read %v, want only the archived item", page.UnavailableIDs)
+	}
+
+	// Many events about one item fill a page, and one item takes one place.
+	flood := func(id string, count int) {
+		t.Helper()
+		_, err := db.ExecContext(ctx, `WITH stream AS (
+			UPDATE event_relay_streams SET last_sequence = last_sequence + $4
+			WHERE (tenant_id, scope_kind, scope_id) = ($1, 'project', $2) RETURNING last_sequence - $4 AS base
+		), events AS (
+			INSERT INTO audit_events (id, tenant_id, project_id, actor_member_id, request_id, event_type, resource_type, resource_id, resource_revision, details)
+			SELECT gen_random_uuid()::text, $1, $2, $5, 'flood', 'work_item.updated', 'work_item', $3, 1, '{}'::jsonb FROM generate_series(1, $4)
+			RETURNING id, event_type, occurred_at
+		)
+		INSERT INTO event_relay_queue (tenant_id, scope_kind, scope_id, stream_sequence, event_id, event_type, schema_version, occurred_at)
+		SELECT $1, 'project', $2, stream.base + row_number() OVER (), events.id, events.event_type, 1, events.occurred_at FROM events CROSS JOIN stream`,
+			admin.TenantID, project, id, count, admin.MemberID)
+		must(t, err)
+	}
+	flood(second.ID, 1001)
+	got, first := changes(editor, archived.Cursor)
+	if got != "b" || !first.HasMore {
+		t.Errorf("the first page is %q of %+v", got, first)
+	}
+	if rest := want("rest", editor, first.Cursor, "b"); rest.Cursor == first.Cursor {
+		t.Error("the last page kept the cursor")
+	}
+	beforeHidden := want("flood", editor, "", "").Cursor
+	flood(hidden.ID, 1001)
+	hiddenPage := want("hidden lookahead", editor, beforeHidden, "")
+	flood(second.ID, 1)
+	latest := want("after hidden page", editor, hiddenPage.Cursor, "b").Cursor
+	want("current", editor, latest, "")
+
+	flood(second.ID, 20_000)
+	want20k, _ := changes(editor, latest)
+	if want20k != "b" {
+		t.Errorf("a cursor at the limit returned %q", want20k)
+	}
+	legacy := base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"p":%q,"s":3,"e":"event"}`, project))
+	// A restore can change the event at a previously issued position.
+	_, err = db.ExecContext(ctx, `UPDATE event_relay_queue SET event_id=gen_random_uuid()::text
+		WHERE (tenant_id,scope_kind,scope_id)=($1,'project',$2) AND stream_sequence=(
+			SELECT last_sequence-20000 FROM event_relay_streams WHERE (tenant_id,scope_kind,scope_id)=($1,'project',$2))`,
+		admin.TenantID, project)
+	must(t, err)
+	for name, test := range map[string]struct {
+		project, cursor string
+		status          int
+		code            string
+		ids             []string
+	}{
+		"far behind":       {project, first.Cursor, http.StatusGone, "record_change_cursor_expired", nil},
+		"unknown event":    {project, latest, http.StatusGone, "record_change_cursor_expired", nil},
+		"other reader":     {project, adminStart, http.StatusBadRequest, "invalid_cursor", nil},
+		"other project":    {other, latest, http.StatusBadRequest, "invalid_cursor", nil},
+		"old cursor":       {project, legacy, http.StatusBadRequest, "invalid_cursor", nil},
+		"not a cursor":     {project, "next", http.StatusBadRequest, "invalid_cursor", nil},
+		"unknown project":  {"missing", "", http.StatusNotFound, "project_not_found", nil},
+		"not an item":      {project, "", http.StatusBadRequest, "invalid_record_changes", []string{"b"}},
+		"an item repeated": {project, "", http.StatusBadRequest, "invalid_record_changes", []string{second.ID, second.ID}},
+	} {
+		_, err := world.WorkItemQuery.RecordChanges(ctx, viewFixtureWorkItemCaller(t, editor), test.project, workitemquery.RecordChangeInput{Cursor: test.cursor, RecordIDs: test.ids})
+		if public, ok := errs.As(err); !ok || public.Status != test.status || public.Code != test.code {
+			t.Errorf("%s: got %v, want %s (%d)", name, err, test.code, test.status)
+		}
+	}
+
+	handler := memberTestHandler(t, world, editor, api.Config{WorkItemQuery: world.WorkItemQuery})
+	for body, status := range map[string]int{
+		`{}`:                                http.StatusOK,
+		`{"cursor":null}`:                   http.StatusBadRequest,
+		`{"recordIds":null}`:                http.StatusBadRequest,
+		`{"since":"now"}`:                   http.StatusBadRequest,
+		`{"cursor":"` + first.Cursor + `"}`: http.StatusGone,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project+"/records:changes", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != status {
+			t.Errorf("the body %s returned HTTP %d %s, want %d", body, response.Code, response.Body, status)
+		}
+	}
+}
+
+type recordBatchWorld struct {
+	*projectfixture.World
+	db            *sql.DB
+	project       string
+	revision      int64
+	owner, editor testworld.Actor
+}
+
+func newRecordBatchWorld(t *testing.T) recordBatchWorld {
+	t.Helper()
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	w := recordBatchWorld{World: projectfixture.New(db), db: db,
+		owner:  testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID},
+		editor: testworld.Actor{TenantID: schema.DemoTenantID, MemberID: "zhou"}}
+	project, err := createAPITestProjectInOwnSpace(t, w.World, w.owner, configmodel.CreateProjectInput{Name: "后台批量修改", TemplateID: "software"})
+	must(t, err)
+	w.project = project.ID
+	_, err = w.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, w.owner), project.ID, w.editor.MemberID, "editor")
+	must(t, err)
+	must(t, w.BootstrapTenantAdmin(ctx, w.owner.TenantID, w.owner.MemberID))
+	config, err := w.Definition.Config(ctx, definitionActorForAPITest(t, w.owner), project.ID)
+	must(t, err)
+	w.revision = config.Revision
+	return w
+}
+
+func (w recordBatchWorld) items(t *testing.T, reader testworld.Actor, count int) []workitemmodel.WorkItemBatchItem {
+	t.Helper()
+	items := make([]workitemmodel.WorkItemBatchItem, 0, count)
+	for range count {
+		record, err := createAPITestRecord(t, w.WorkItems, t.Context(), w.owner, w.project, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "批量目标"}, "")
+		must(t, err)
+		items = append(items, w.item(t, reader, record.ID))
+	}
+	return items
+}
+
+// item reads the revision as the member who submits it, because it depends on
+// what the reader can see.
+func (w recordBatchWorld) item(t *testing.T, reader testworld.Actor, id string) workitemmodel.WorkItemBatchItem {
+	t.Helper()
+	return workitemmodel.WorkItemBatchItem{ID: id, Revision: lifecycleFixtureRevision(t, w.World, reader, w.project, id)}
+}
+
+func (w recordBatchWorld) create(t *testing.T, actor testworld.Actor, input workitembiz.RecordBatchInput) (workitembiz.RecordBatch, error) {
+	t.Helper()
+	input.ExpectedConfigRevision = w.revision
+	return w.WorkItems.CreateRecordBatch(t.Context(), workItemActorForAPITest(t, actor), w.project, input)
+}
+
+func (w recordBatchWorld) start(t *testing.T, actor testworld.Actor, input workitembiz.RecordBatchInput) workitembiz.RecordBatch {
+	t.Helper()
+	batch, err := w.create(t, actor, input)
+	must(t, err)
+	if batch.Status != workitemmodel.RecordBatchQueued || batch.TotalItems != len(input.Items) || batch.ChangedItems+batch.RejectedItems != 0 ||
+		batch.FinishedAt != nil || batch.ExpiresAt.Sub(batch.CreatedAt) != 24*time.Hour {
+		t.Fatalf("unexpected new batch: %+v", batch)
+	}
+	return batch
+}
+
+func (w recordBatchWorld) run(t *testing.T) {
+	t.Helper()
+	if worked, err := w.WorkItems.RunNextRecordBatch(t.Context()); err != nil || !worked {
+		t.Fatalf("no batch ran: %v", err)
+	}
+}
+
+func (w recordBatchWorld) get(t *testing.T, actor testworld.Actor, id string) (workitembiz.RecordBatch, map[string]string) {
+	t.Helper()
+	batch, err := w.WorkItems.RecordBatch(t.Context(), workItemActorForAPITest(t, actor), w.project, id)
+	must(t, err)
+	list, err := w.WorkItems.RecordBatchRejections(t.Context(), workItemActorForAPITest(t, actor), w.project, id)
+	must(t, err)
+	codes := make(map[string]string, len(list.Items))
+	for _, item := range list.Items {
+		if item.Message == "" {
+			t.Errorf("rejection without a message: %+v", item)
+		}
+		codes[item.ID] = item.Code
+	}
+	if len(codes) != batch.RejectedItems {
+		t.Fatalf("batch counts %d rejections and lists %v", batch.RejectedItems, codes)
+	}
+	return batch, codes
+}
+
+func (w recordBatchWorld) count(t *testing.T, query string, args ...any) int {
+	t.Helper()
+	var count int
+	must(t, w.db.QueryRowContext(t.Context(), query, args...).Scan(&count))
+	return count
+}
+
+func (w recordBatchWorld) exec(t *testing.T, statement string, args ...any) {
+	t.Helper()
+	_, err := w.db.ExecContext(t.Context(), statement, args...)
+	must(t, err)
+}
+
+const batchDueDate = "2027-01-29"
+
+func (w recordBatchWorld) due(t *testing.T) int {
+	t.Helper()
+	return w.count(t, `SELECT count(*) FROM records WHERE project_id=$1 AND planned_due_date=$2::date`, w.project, batchDueDate)
+}
+
+func TestRecordBatchChangesEveryItemItCanOnPostgres(t *testing.T) {
+	w := newRecordBatchWorld(t)
+	items := w.items(t, w.editor, 107)
+	edited, gone, title := items[3], items[60], "刚刚改过"
+	_, err := w.WorkItems.UpdateWorkItem(t.Context(), workItemActorForAPITest(t, w.editor), w.project, edited.ID,
+		workitembiz.UpdateWorkItemInput{Revision: edited.Revision, Title: &title})
+	must(t, err)
+	must(t, w.WorkItems.DeleteRecord(t.Context(), workItemActorForAPITest(t, w.owner), w.project, gone.ID, w.item(t, w.owner, gone.ID).Revision))
+
+	input := workitembiz.RecordBatchInput{Action: workitembiz.RecordBatchUpdate, Items: items,
+		RecordBatchChanges: workitembiz.RecordBatchChanges{Schedule: &workitemmodel.Schedule{DueDate: batchDueDate}}}
+	batch := w.start(t, w.editor, input)
+	w.run(t)
+	done, codes := w.get(t, w.editor, batch.ID)
+	if done.Status != workitemmodel.RecordBatchCompleted || done.FinishedAt == nil || done.ChangedItems != 105 ||
+		len(codes) != 2 || codes[edited.ID] != "stale_revision" || codes[gone.ID] != "record_not_found" {
+		t.Fatalf("unexpected result: %+v %v", done, codes)
+	}
+	if due := w.due(t); due != 105 {
+		t.Fatalf("%d items have the new date", due)
+	}
+	if events := w.count(t, `SELECT count(*) FROM audit_events WHERE project_id=$1 AND actor_member_id=$2 AND request_id=$3
+		AND event_type='work_item.schedule_changed'`, w.project, w.editor.MemberID, batch.ID); events != 105 {
+		t.Fatalf("%d changes are audited for the member and the batch", events)
+	}
+	if leases := w.count(t, `SELECT count(*) FROM background_job_leases WHERE queue_kind='record_batch'`); leases != 0 {
+		t.Fatalf("%d leases are left", leases)
+	}
+
+	// The same request again changes nothing.
+	again := w.start(t, w.editor, input)
+	w.run(t)
+	if repeated, _ := w.get(t, w.editor, again.ID); repeated.ChangedItems != 0 || repeated.RejectedItems != 107 || repeated.Status != workitemmodel.RecordBatchCompleted {
+		t.Fatalf("a repeated batch changed items: %+v", repeated)
+	}
+	if worked, err := w.WorkItems.RunNextRecordBatch(t.Context()); worked || err != nil {
+		t.Fatalf("a finished batch ran again: %v", err)
+	}
+
+	moved := w.start(t, w.editor, workitembiz.RecordBatchInput{Action: workitembiz.RecordBatchTransition, Items: []workitemmodel.WorkItemBatchItem{w.item(t, w.editor, items[0].ID)},
+		RecordBatchChanges: workitembiz.RecordBatchChanges{Status: "no-such-status"}})
+	w.run(t)
+	if result, codes := w.get(t, w.editor, moved.ID); result.Status != workitemmodel.RecordBatchCompleted || codes[items[0].ID] == "" {
+		t.Fatalf("an impossible transition was not rejected: %+v %v", result, codes)
+	}
+}
+
+func TestRecordBatchRemovesDependentItemsFirstOnPostgres(t *testing.T) {
+	w := newRecordBatchWorld(t)
+	family := func() []workitemmodel.WorkItemBatchItem {
+		parent, err := createAPITestRecord(t, w.WorkItems, t.Context(), w.owner, w.project, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "母工作项"}, "")
+		must(t, err)
+		pack, err := w.Planning.ApplyTaskTemplate(t.Context(), planningActorForAPITest(t, w.owner), w.project, parent.ID, "requirement_delivery", planningbiz.ApplyTaskTemplateInput{})
+		must(t, err)
+		return []workitemmodel.WorkItemBatchItem{w.item(t, w.owner, parent.ID), w.item(t, w.owner, pack.Items[0].ID), w.item(t, w.owner, pack.Items[1].ID)}
+	}
+	// The parent and its subtasks are submitted in the wrong order and end up
+	// in different groups.
+	whole, blocked := family(), family()
+	items := append(slices.Clone(whole), blocked[0])
+	items = append(items, w.items(t, w.owner, 52)...)
+	items = append(items, blocked[2])
+	for _, action := range []string{workitembiz.RecordBatchArchive, workitembiz.RecordBatchDelete} {
+		if action == workitembiz.RecordBatchDelete {
+			whole, blocked = family(), family()
+			items = append(slices.Clone(whole), blocked[0], blocked[2])
+		}
+		batch := w.start(t, w.owner, workitembiz.RecordBatchInput{Action: action, Items: items})
+		w.run(t)
+		done, codes := w.get(t, w.owner, batch.ID)
+		if done.Status != workitemmodel.RecordBatchCompleted || done.ChangedItems != len(items)-1 || len(codes) != 1 || codes[blocked[0].ID] == "" {
+			t.Fatalf("%s: unexpected result: %+v %v", action, done, codes)
+		}
+		ids := make([]string, len(items))
+		for i, item := range items {
+			ids[i] = item.ID
+		}
+		if removed := w.count(t, `SELECT count(*) FROM records WHERE project_id=$1 AND id=ANY($2::uuid[])
+			AND CASE WHEN $3='delete' THEN deleted_at ELSE archived_at END IS NOT NULL`, w.project, ids, action); removed != len(items)-1 {
+			t.Fatalf("%s: %d items are gone", action, removed)
+		}
+	}
+}
+
+func TestRecordBatchBelongsToItsMemberOnPostgres(t *testing.T) {
+	w := newRecordBatchWorld(t)
+	items := w.items(t, w.editor, 2)
+	input := workitembiz.RecordBatchInput{Action: workitembiz.RecordBatchUpdate, Items: items,
+		RecordBatchChanges: workitembiz.RecordBatchChanges{Schedule: &workitemmodel.Schedule{DueDate: batchDueDate}}}
+	viewer := testworld.Actor{TenantID: w.owner.TenantID, MemberID: "lin"}
+	_, err := w.create(t, viewer, input)
+	requireDomainError(t, err, http.StatusNotFound, "project_not_found")
+	_, err = w.Definition.SetProjectMember(t.Context(), definitionActorForAPITest(t, w.owner), w.project, viewer.MemberID, "viewer")
+	must(t, err)
+	_, err = w.create(t, viewer, input)
+	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
+
+	for name, wrong := range map[string]workitembiz.RecordBatchInput{
+		"no change":          {Action: workitembiz.RecordBatchUpdate, Items: items},
+		"unknown action":     {Action: "restore", Items: items},
+		"no item":            {Action: workitembiz.RecordBatchArchive},
+		"repeated item":      {Action: workitembiz.RecordBatchArchive, Items: []workitemmodel.WorkItemBatchItem{items[0], items[0]}},
+		"changes to archive": {Action: workitembiz.RecordBatchArchive, Items: items, RecordBatchChanges: input.RecordBatchChanges},
+		"no status":          {Action: workitembiz.RecordBatchTransition, Items: items},
+		"update with status": {Action: workitembiz.RecordBatchUpdate, Items: items, RecordBatchChanges: workitembiz.RecordBatchChanges{AssigneeIDs: []string{}, Status: "done"}},
+	} {
+		if _, err := w.create(t, w.editor, wrong); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	stale := w
+	stale.revision++
+	_, err = stale.create(t, w.editor, input)
+	requireDomainError(t, err, http.StatusConflict, "stale_config_revision")
+
+	first := w.start(t, w.editor, input)
+	second, third := w.start(t, w.editor, input), w.start(t, w.editor, input)
+	_, err = w.create(t, w.editor, input)
+	requireDomainError(t, err, http.StatusConflict, "record_batch_busy")
+	_, err = w.WorkItems.RecordBatch(t.Context(), workItemActorForAPITest(t, w.owner), w.project, first.ID)
+	requireDomainError(t, err, http.StatusNotFound, "record_batch_not_found")
+	_, err = w.WorkItems.CancelRecordBatch(t.Context(), workItemActorForAPITest(t, w.owner), w.project, first.ID)
+	requireDomainError(t, err, http.StatusNotFound, "record_batch_not_found")
+	list, err := w.WorkItems.RecordBatches(t.Context(), workItemActorForAPITest(t, w.editor), w.project)
+	must(t, err)
+	if len(list.Items) != 3 || list.Items[0].ID != third.ID || list.Items[2].ID != first.ID {
+		t.Fatalf("unexpected list: %+v", list)
+	}
+	if list, err = w.WorkItems.RecordBatches(t.Context(), workItemActorForAPITest(t, w.owner), w.project); err != nil || len(list.Items) != 0 {
+		t.Fatalf("batches of another member are listed: %+v %v", list, err)
+	}
+
+	for range 2 {
+		canceled, err := w.WorkItems.CancelRecordBatch(t.Context(), workItemActorForAPITest(t, w.editor), w.project, first.ID)
+		must(t, err)
+		if canceled.Status != workitemmodel.RecordBatchCanceled || canceled.FinishedAt == nil {
+			t.Fatalf("batch was not canceled: %+v", canceled)
+		}
+	}
+	// A member who lost access changes nothing more, and the batch says why.
+	w.exec(t, `DELETE FROM project_members WHERE project_id=$1 AND member_id=$2`, w.project, w.editor.MemberID)
+	w.run(t)
+	w.exec(t, `UPDATE record_batches SET expires_at=created_at+interval '1 microsecond' WHERE id=$1::uuid`, third.ID)
+	if worked, err := w.WorkItems.RunNextRecordBatch(t.Context()); worked || err != nil {
+		t.Fatalf("an expired batch ran: %v", err)
+	}
+	if due := w.due(t); due != 0 {
+		t.Fatalf("%d items changed", due)
+	}
+	if failed := w.count(t, `SELECT count(*) FROM record_batches WHERE id=$1::uuid AND status='failed' AND error_code='project_not_found'`, second.ID); failed != 1 {
+		t.Fatal("the batch of a removed member did not fail")
+	}
+	removed, err := w.WorkItems.CleanupExpiredRecordBatches(t.Context())
+	must(t, err)
+	if left := w.count(t, `SELECT count(*) FROM record_batches`); removed != 1 || left != 2 {
+		t.Fatalf("cleanup removed %d batches and left %d", removed, left)
+	}
+}
+
+func TestRecordBatchKeepsItsProgressAfterFailuresOnPostgres(t *testing.T) {
+	w := newRecordBatchWorld(t)
+	items := w.items(t, w.editor, 60)
+	batch := w.start(t, w.editor, workitembiz.RecordBatchInput{Action: workitembiz.RecordBatchUpdate, Items: items,
+		RecordBatchChanges: workitembiz.RecordBatchChanges{Schedule: &workitemmodel.Schedule{DueDate: batchDueDate}}})
+	// The database refuses one item of the second group.
+	w.exec(t, `CREATE FUNCTION refuse_batch_item() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'broken'; END $$`)
+	w.exec(t, `CREATE TRIGGER refuse_batch_item BEFORE UPDATE ON records FOR EACH ROW WHEN (NEW.id='`+items[55].ID+`'::uuid) EXECUTE FUNCTION refuse_batch_item()`)
+	attempts := 0
+	for ; attempts < 10; attempts++ {
+		w.exec(t, `UPDATE background_job_leases SET available_at=now() WHERE queue_kind='record_batch'`)
+		worked, err := w.WorkItems.RunNextRecordBatch(t.Context())
+		if !worked && err == nil {
+			break
+		}
+		if due := w.due(t); due != 50 {
+			t.Fatalf("attempt %d left %d changed items", attempts, due)
+		}
+		if running := w.count(t, `SELECT count(*) FROM record_batches WHERE status='running'`); running != 0 {
+			t.Fatalf("attempt %d holds a place while the batch waits", attempts)
+		}
+	}
+	failed, codes := w.get(t, w.editor, batch.ID)
+	if failed.Status != workitemmodel.RecordBatchFailed || failed.ErrorCode != "record_batch_failed" || failed.ChangedItems != 50 || len(codes) != 0 || attempts > 4 {
+		t.Fatalf("unexpected result after %d attempts: %+v %v", attempts, failed, codes)
+	}
+}
+
+func TestRecordBatchCancelRollsTheCurrentGroupBackOnPostgres(t *testing.T) {
+	w := newRecordBatchWorld(t)
+	items := w.items(t, w.editor, 60)
+	batch := w.start(t, w.editor, workitembiz.RecordBatchInput{Action: workitembiz.RecordBatchUpdate, Items: items,
+		RecordBatchChanges: workitembiz.RecordBatchChanges{Schedule: &workitemmodel.Schedule{DueDate: batchDueDate}}})
+	// The second group waits in the middle of its changes.
+	w.exec(t, `CREATE FUNCTION hold_batch_item() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(74123); RETURN NEW; END $$`)
+	w.exec(t, `CREATE TRIGGER hold_batch_item BEFORE UPDATE ON records FOR EACH ROW WHEN (NEW.id='`+items[55].ID+`'::uuid) EXECUTE FUNCTION hold_batch_item()`)
+	hold, err := w.db.BeginTx(t.Context(), nil)
+	must(t, err)
+	defer func() { _ = hold.Rollback() }()
+	_, err = hold.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(74123)`)
+	must(t, err)
+	ran := make(chan error, 1)
+	go func() {
+		_, err := w.WorkItems.RunNextRecordBatch(t.Context())
+		ran <- err
+	}()
+	for deadline := time.Now().Add(30 * time.Second); w.count(t, `SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND objid=74123 AND NOT granted`) == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the second group did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	canceled, err := w.WorkItems.CancelRecordBatch(t.Context(), workItemActorForAPITest(t, w.editor), w.project, batch.ID)
+	must(t, err)
+	must(t, hold.Rollback())
+	must(t, <-ran)
+	after, _ := w.get(t, w.editor, batch.ID)
+	if due := w.due(t); canceled.Status != workitemmodel.RecordBatchCanceled || canceled.ChangedItems != 50 || after.Status != canceled.Status || after.ChangedItems != 50 || due != 50 {
+		t.Fatalf("%d items changed: %+v, later %+v", due, canceled, after)
+	}
+}
+
+func TestMyWorkByDueDateOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	member := testworld.Actor{TenantID: admin.TenantID, MemberID: "fang"}
+	newProject := func(name string, definition configmodel.ProjectDefinition) string {
+		t.Helper()
+		project := newSearchAcceptanceProject(t, world, admin, name, definition)
+		_, err := world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, member.MemberID, "editor")
+		must(t, err)
+		return project.ID
+	}
+	plain, nodes := newProject("我的工作 普通流程", projectfixture.SampleDefinition()), newProject("我的工作 节点流程", projectfixture.NodeFlowDefinition())
+	create := func(projectID, typeID, title, due string, assignee, lead bool) workitemmodel.Record {
+		t.Helper()
+		input := workitemmodel.CreateWorkItemInput{TypeID: typeID, Title: title}
+		if due != "" {
+			input.Schedule = &workitemmodel.Schedule{DueDate: due}
+		}
+		if assignee {
+			input.AssigneeIDs = []string{member.MemberID}
+		}
+		if lead {
+			input.RoleAssignments = map[string][]string{"lead": {member.MemberID}}
+		}
+		record, err := createAPITestRecord(t, world.WorkItems, ctx, admin, projectID, input, "")
+		must(t, err)
+		return record
+	}
+	create(plain, "bug", "五号甲", "2031-01-05", true, false)
+	create(plain, "bug", "五号乙", "2031-01-05", true, false)
+	create(plain, "bug", "没有日期", "", true, false)
+	create(plain, "bug", "别人的", "2031-01-01", false, false)
+	done := create(plain, "bug", "已完成", "2031-01-03", true, false)
+	closed := "closed"
+	_, err := updateAPITestRecord(t, world.WorkItems, ctx, admin, plain, done.ID, workitemtx.UpdateRecordTxInput{Revision: done.Revision, Status: &closed})
+	must(t, err)
+	create(nodes, "delivery", "两个原因", "2031-01-02", true, true)
+	node := create(nodes, "delivery", "节点有日期", "2031-01-10", false, true)
+	_, err = world.Planning.UpdateRecordPlan(ctx, planningActorForAPITest(t, admin), nodes, node.ID, planningmodel.UpdateRecordPlanInput{
+		RecordRevision:   automationPlanRootRevision(t, world, admin, nodes, node.ID),
+		SettingsRevision: automationPlanSettingsRevision(t, world, admin, nodes, node.ID),
+		RecordPlanSettings: planningmodel.RecordPlanSettings{NodeSchedules: []planningmodel.RecordPlanNodeSchedule{
+			{NodeID: "intake", Schedule: planningmodel.Schedule{DueDate: "2031-01-04"}}, {NodeID: "ship", Schedule: planningmodel.Schedule{DueDate: "2031-01-01"}},
+		}},
+	})
+	must(t, err)
+
+	type row struct{ title, due, status, category string }
+	read := func(query workitemmodel.MyWorkQuery) ([]row, []workitemmodel.MyWorkDueDate, map[string][]workitemmodel.MyWorkReason) {
+		t.Helper()
+		var rows []row
+		var dates []workitemmodel.MyWorkDueDate
+		reasons := map[string][]workitemmodel.MyWorkReason{}
+		for query.Limit = 2; ; {
+			page, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), query)
+			must(t, err)
+			if query.Cursor == "" {
+				dates = page.DueDates
+			} else if page.DueDates != nil {
+				t.Fatalf("a later page repeats the dates: %+v", page.DueDates)
+			}
+			for _, item := range page.Items {
+				rows = append(rows, row{item.Record.Title, item.DueDate, item.StatusName, item.StatusCategory})
+				reasons[item.Record.Title] = item.Reasons
+				if item.Record.WorkItemRevision == "" {
+					t.Fatalf("%s has no revision", item.Record.Title)
+				}
+			}
+			if page.NextCursor == "" {
+				return rows, dates, reasons
+			}
+			query.Cursor = page.NextCursor
+		}
+	}
+	rows, dates, reasons := read(workitemmodel.MyWorkQuery{ByDueDate: true, IncludeCompleted: true})
+	byTitle := map[string]row{}
+	var titles []string
+	for _, item := range rows {
+		byTitle[item.title] = item
+		titles = append(titles, item.title)
+	}
+	if titles[3] == "五号乙" {
+		titles[3], titles[4] = titles[4], titles[3]
+	}
+	if want := []string{"两个原因", "已完成", "节点有日期", "五号甲", "五号乙", "没有日期"}; !reflect.DeepEqual(titles, want) {
+		t.Fatalf("order = %v, want %v", titles, want)
+	}
+	if want := []workitemmodel.MyWorkDueDate{{DueDate: "2031-01-02", Count: 1}, {DueDate: "2031-01-03", Count: 1}, {DueDate: "2031-01-04", Count: 1},
+		{DueDate: "2031-01-05", Count: 2}, {Count: 1}}; !reflect.DeepEqual(dates, want) {
+		t.Fatalf("dates = %+v, want %+v", dates, want)
+	}
+	if done := byTitle["已完成"]; done.category != "done" || done.status == "" {
+		t.Fatalf("completed item = %+v", done)
+	}
+	assignee := func(due string) workitemmodel.MyWorkReason {
+		return workitemmodel.MyWorkReason{Kind: workitemmodel.MyWorkReasonAssignee, DueDate: due}
+	}
+	intake := func(due string) workitemmodel.MyWorkReason {
+		return workitemmodel.MyWorkReason{Kind: workitemmodel.MyWorkReasonNode, NodeID: "intake", NodeName: "受理", DueDate: due}
+	}
+	for title, want := range map[string][]workitemmodel.MyWorkReason{
+		"两个原因": {assignee("2031-01-02"), intake("2031-01-02")}, "节点有日期": {intake("2031-01-04")}, "没有日期": {assignee("")},
+	} {
+		if !reflect.DeepEqual(reasons[title], want) {
+			t.Errorf("reasons of %s = %+v, want %+v", title, reasons[title], want)
+		}
+	}
+
+	open, dates, _ := read(workitemmodel.MyWorkQuery{ByDueDate: true})
+	if len(open) != 5 || len(dates) != 4 {
+		t.Fatalf("completed work is not left out: %+v %+v", open, dates)
+	}
+	byProject, dates, _ := read(workitemmodel.MyWorkQuery{})
+	if len(byProject) != 5 || dates != nil {
+		t.Fatalf("project order = %+v %+v", byProject, dates)
+	}
+
+	first, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{Limit: 1})
+	must(t, err)
+	_, err = world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{ByDueDate: true, Cursor: first.NextCursor})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+	yearZero := base64.RawURLEncoding.EncodeToString([]byte(`["0000-01-01","` + first.Items[0].Project.ID + `","` + first.Items[0].Record.ID + `"]`))
+	_, err = world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{ByDueDate: true, Cursor: yearZero})
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+}
+
+type credentialTransport struct {
+	base        http.RoundTripper
+	host, token string
+}
+
+func (c credentialTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Host = c.host
+	r.Header.Set("Authorization", c.token)
+	return c.base.RoundTrip(r)
+}
+
+type toolClient struct {
+	t       *testing.T
+	session *mcp.ClientSession
+}
+
+// The official client negotiates the protocol, as the assistants of people do.
+func connectTools(t *testing.T, server *httptest.Server, host, path, token string) toolClient {
+	t.Helper()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
+		Endpoint: server.URL + path, DisableStandaloneSSE: true,
+		HTTPClient: &http.Client{Transport: credentialTransport{server.Client().Transport, host, token}},
+	}, nil)
+	must(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+	return toolClient{t, session}
+}
+
+func (c toolClient) names() []string {
+	c.t.Helper()
+	list, err := c.session.ListTools(c.t.Context(), nil)
+	must(c.t, err)
+	names := make([]string, 0, len(list.Tools))
+	for _, tool := range list.Tools {
+		names = append(names, tool.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// call returns the text of a refusal, or decodes the result.
+func (c toolClient) call(name string, arguments, result any) string {
+	c.t.Helper()
+	got, err := c.session.CallTool(c.t.Context(), &mcp.CallToolParams{Name: name, Arguments: arguments})
+	must(c.t, err)
+	text := got.Content[0].(*mcp.TextContent).Text
+	if got.IsError {
+		return text
+	}
+	if result != nil {
+		must(c.t, json.Unmarshal([]byte(text), result))
+	}
+	return ""
+}
+
+func (c toolClient) refused(name string, arguments any, code string) {
+	c.t.Helper()
+	if text := c.call(name, arguments, nil); !strings.HasPrefix(text, code+": ") {
+		c.t.Fatalf("%s: got %q, want the refusal %s", name, text, code)
+	}
+}
+
+type toolRecord struct {
+	ID, Title, Revision string
+	Status              struct{ ID, Name, Category string }
+	Fields              []struct {
+		ID       string
+		ReadOnly bool
+		Value    json.RawMessage
+		Options  []struct{ ID, Name string }
+	}
+	Comments []struct{ ID, AuthorMemberID, Body string }
+}
+
+func (r toolRecord) field(id string) (json.RawMessage, bool) {
+	for _, field := range r.Fields {
+		if field.ID == id {
+			return field.Value, true
+		}
+	}
+	return nil, false
+}
+
+const (
+	runToolsPath    = "/open/v1/agent-runtime/v1/mcp"
+	memberToolsPath = "/open/v1/mcp"
+)
+
+type toolRun struct {
+	member  identitybiz.TenantMember
+	item    workitemmodel.Record
+	agents  *agent.Service
+	command agentbiz.RuntimeCommand
+	ref     agentbiz.AttemptRef
+	token   string
+}
+
+// The editor assigns the item to an agent, which starts to work. The agent is
+// also the reviewer of the item, so it sees a field that the editor does not.
+func startToolRun(t *testing.T, world authzWorkItemWorld) toolRun {
+	t.Helper()
+	ctx, project := world.ctx, world.project.ID
+	tools := []string{"record_read", "record_search", "comment_add", "record_patch", "ask_human"}
+	member, runtime := provisionRunAgent(t, world, tools...)
+	item := world.ticket("Shot list", "Only for reviewers", "1", false)
+	item = authzWorldResult(world.workItems.UpdateRecord(ctx, workItemActorForAPITest(t, world.admin), project, item.ID, workitemtx.UpdateRecordTxInput{
+		Revision: item.Revision, RoleAssignments: map[string][]string{"review-lead": {member.ID}},
+	})).require(t)
+	item = authzWorldResult(world.workItems.UpdateRecord(ctx, workItemActorForAPITest(t, world.editor), project, item.ID, workitemtx.UpdateRecordTxInput{
+		Revision: item.Revision, AssigneeIDs: []string{member.ID},
+	})).require(t)
+	agents := agent.NewService(platformdb.NewTxManager(world.db))
+	subject, epoch, err := agents.ResolveRuntimeToken(ctx, world.admin.TenantID, runtime.Token)
+	must(t, err)
+	cmd := agentbiz.RuntimeCommand{Subject: subject, KeyEpoch: epoch, InstanceID: uuid.NewString(), RequestID: "tools", IdempotencyKey: "register"}
+	authzWorldResult(agents.Register(ctx, cmd, agentbiz.RegisterInput{ProtocolVersion: 1, Profiles: []string{"storyboard"}, Models: []string{"local"}, Tools: tools})).require(t)
+	cmd.IdempotencyKey = uuid.NewString()
+	claim := authzWorldResult(agents.Claim(ctx, cmd, agentbiz.ClaimInput{ClaimKey: cmd.IdempotencyKey})).require(t)
+	if claim == nil {
+		t.Fatal("the assignment did not start a run")
+	}
+	cmd.IdempotencyKey = uuid.NewString()
+	execution := authzWorldResult(agents.Start(ctx, cmd, claim.AttemptRef, agentbiz.StartInput{ConfigDigest: claim.ConfigDigest})).require(t)
+	if execution.Mode != "execute" || execution.TriggeredBy != world.editor.MemberID || execution.RecordID != item.ID {
+		t.Fatalf("unexpected run %s of %s", execution.Mode, execution.TriggeredBy)
+	}
+	return toolRun{member, item, agents, cmd, claim.AttemptRef, execution.Token}
+}
+
+func TestAgentRunToolsOnPostgres(t *testing.T) {
+	world := newAuthzWorkItemWorld(t)
+	ctx, project := world.ctx, world.project.ID
+	run := startToolRun(t, world)
+	tls := httptest.NewTLSServer(world.http.server.Config.Handler)
+	defer tls.Close()
+	host := authzWorldResult(orgHostForFixture(ctx, world.identity, world.admin.TenantID)).require(t)
+	world.http.expectProblem("POST", runToolsPath, "Bearer "+run.token, nil, 403, "https_required")
+	tools := connectTools(t, tls, host, runToolsPath, "Bearer "+run.token)
+	if names := tools.names(); !slices.Equal(names, []string{"ask_human", "comment_add", "record_patch", "record_read", "record_search"}) {
+		t.Fatalf("tools of an assigned agent: %v", names)
+	}
+
+	hidden := world.ticket("Shot secret", "", "2", true)
+	// An agent-only row between two shared rows must not consume a page slot.
+	admin := workItemActorForAPITest(t, world.admin)
+	authzWorldResult(world.workItems.UpdateRecord(ctx, admin, project, hidden.ID, workitemtx.UpdateRecordTxInput{
+		Revision: hidden.Revision, RoleAssignments: map[string][]string{"review-lead": {run.member.ID}},
+	})).require(t)
+	open := world.ticket("Shot open", "", "3", false)
+	type searchResult struct {
+		Items      []struct{ ID, Title string }
+		NextCursor string
+	}
+	var found searchResult
+	if text := tools.call("record_search", map[string]any{"search": "Shot"}, &found); text != "" || len(found.Items) != 2 ||
+		slices.ContainsFunc(found.Items, func(item struct{ ID, Title string }) bool { return item.ID == hidden.ID }) {
+		t.Fatalf("search: %q %+v", text, found)
+	}
+	var first, second searchResult
+	if text := tools.call("record_search", map[string]any{"search": "Shot", "limit": 1}, &first); text != "" ||
+		len(first.Items) != 1 || first.Items[0].ID != open.ID || first.NextCursor == "" {
+		t.Fatalf("first page: %q %+v", text, first)
+	}
+	if text := tools.call("record_search", map[string]any{"search": "Shot", "limit": 1, "cursor": first.NextCursor}, &second); text != "" ||
+		len(second.Items) != 1 || second.Items[0].ID != run.item.ID || second.NextCursor != "" {
+		t.Fatalf("second page: %q %+v", text, second)
+	}
+	tools.refused("record_search", map[string]any{"search": "Other", "cursor": first.NextCursor}, "invalid_cursor")
+	tools.refused("record_read", map[string]any{"recordId": hidden.ID}, "record_not_found")
+
+	read := func() toolRecord {
+		t.Helper()
+		var record toolRecord
+		if text := tools.call("record_read", map[string]any{}, &record); text != "" {
+			t.Fatal(text)
+		}
+		return record
+	}
+	record := read()
+	// The agent alone could read the notes. The member it works for cannot.
+	if _, leaked := record.field("notes-world"); leaked || record.ID != run.item.ID || record.Status.Name != "待处理" {
+		t.Fatalf("record of the run: %+v", record)
+	}
+	if state, ok := record.field("state-world"); !ok || string(state) != `"done-world"` {
+		t.Fatalf("state is %s", state)
+	}
+
+	var added, again struct{ CommentID string }
+	for _, result := range []any{&added, &again} {
+		if text := tools.call("comment_add", map[string]any{"body": "Three shots are missing."}, result); text != "" {
+			t.Fatal(text)
+		}
+	}
+	if added.CommentID == "" || added != again {
+		t.Fatalf("a repeated comment: %+v %+v", added, again)
+	}
+	tools.refused("record_patch", map[string]any{"revision": record.Revision, "values": map[string]any{"notes-world": "changed"}}, "field_write_forbidden")
+	tools.refused("record_patch", map[string]any{"revision": strings.Repeat("0", 64), "title": "Old"}, "stale_revision")
+	var patched struct{ Revision string }
+	if text := tools.call("record_patch", map[string]any{
+		"revision": record.Revision, "title": "Shot list, checked", "values": map[string]any{"rank-world": 7},
+	}, &patched); text != "" {
+		t.Fatal(text)
+	}
+	tools.refused("record_patch", map[string]any{"revision": record.Revision, "title": "Again"}, "stale_revision")
+	record = read()
+	if rank, _ := record.field("rank-world"); record.Title != "Shot list, checked" || string(rank) != "7" || record.Revision != patched.Revision ||
+		len(record.Comments) != 1 || record.Comments[0].AuthorMemberID != run.member.ID {
+		t.Fatalf("after the changes: %+v", record)
+	}
+	activities := authzWorldResult(run.agents.Activities(ctx, identityTestSubject(t, world.editor), project, run.ref.RunID, 0, 0)).require(t)
+	evidence := 0
+	for _, activity := range activities.Items {
+		if activity.Kind == "tool" && activity.Origin == "server" && activity.Summary != "" {
+			evidence++
+		}
+	}
+	if evidence != 2 {
+		t.Fatalf("%d changes left evidence, want one comment and one update", evidence)
+	}
+
+	var asked struct {
+		Status string
+		Stop   bool
+	}
+	if text := tools.call("ask_human", map[string]any{"question": "Day or night?"}, &asked); text != "" || !asked.Stop || asked.Status != "waiting_input" {
+		t.Fatalf("question: %q %+v", text, asked)
+	}
+	if _, err := tools.session.CallTool(ctx, &mcp.CallToolParams{Name: "record_read"}); err == nil {
+		t.Fatal("the credential still works after the question")
+	}
+}
+
+// Losing the access of either member stops a change, also when the credential
+// was valid a moment before.
+func TestAgentRunToolsFollowAccessOnPostgres(t *testing.T) {
+	world := newAuthzWorkItemWorld(t)
+	ctx, project := world.ctx, world.project.ID
+	run := startToolRun(t, world)
+	actor := workItemActorForAPITest(t, world.admin)
+	title := "Changed by an agent"
+	scope := authzWorldResult(run.agents.ResolveRunToken(ctx, world.admin.TenantID, run.token)).require(t)
+	credential := workitembiz.AgentRun{Subject: scope.Subject, Token: run.token, RequestID: "direct"}
+	if !scope.Allows(agentbiz.ToolPatchRecord) || scope.Allows(agentbiz.ToolTransition) || scope.RecordID != run.item.ID {
+		t.Fatalf("scope of the run: %+v", scope)
+	}
+	mismatched := credential
+	mismatched.Subject = actor.Subject
+	_, err := world.workItems.CommentAsAgent(ctx, mismatched, "Wrong subject", "wrong-subject")
+	requireDomainError(t, err, http.StatusForbidden, "agent_tool_forbidden")
+	scope.Mode = "consult"
+	if scope.Allows(agentbiz.ToolPatchRecord) || !scope.Allows(agentbiz.ToolAddComment) {
+		t.Fatal("an answer to a mention must not change the item")
+	}
+	authzWorldResult(world.definitions.SetProjectMember(ctx, world.adminActor, project, world.editor.MemberID, "viewer")).require(t)
+	current := authzWorldResult(world.workItems.Record(ctx, actor, project, run.item.ID)).require(t)
+	if _, err := world.workItems.UpdateAsAgent(ctx, credential, workitembiz.AgentUpdateInput{Title: &title, Revision: current.WorkItemRevision}); err == nil {
+		t.Fatal("the agent changed an item that its member can only read")
+	}
+	if _, err := world.workItems.CommentAsAgent(ctx, credential, "Still here?", "one"); err == nil {
+		t.Fatal("the agent commented for a member who can only read")
+	}
+	after := authzWorldResult(world.workItems.Record(ctx, actor, project, run.item.ID)).require(t)
+	comments := authzWorldResult(world.workItems.RecordComments(ctx, actor, project, run.item.ID, workitembiz.RecordPageQuery{})).require(t)
+	if after.Title != "Shot list" || len(comments.Items) != 0 {
+		t.Fatalf("refused commands left changes: %q, %d comments", after.Title, len(comments.Items))
+	}
+	ended := authzWorldResult(run.agents.Run(ctx, identityTestSubject(t, world.admin), project, run.ref.RunID)).require(t)
+	if ended.Status != "cancelled" || ended.Reason != "access_revoked" {
+		t.Fatalf("the run is %s (%s)", ended.Status, ended.Reason)
+	}
+}
+
+func TestMemberToolsOnPostgres(t *testing.T) {
+	world := newAuthzWorkItemWorld(t)
+	ctx, project := world.ctx, world.project.ID
+	item := world.ticket("Plan the shoot", "Only for reviewers", "1", false)
+	host := authzWorldResult(orgHostForFixture(ctx, world.identity, world.admin.TenantID)).require(t)
+	connect := func(token string) toolClient { return connectTools(t, world.http.server, host, memberToolsPath, token) }
+	editor := connect(world.reader)
+	if names := editor.names(); !slices.Equal(names, []string{"comment_add", "my_work", "record_patch", "record_read", "record_search"}) {
+		t.Fatalf("tools of a member: %v", names)
+	}
+	target := map[string]any{"projectId": project, "recordId": item.ID}
+	with := func(extra map[string]any) map[string]any {
+		arguments := map[string]any{}
+		for _, part := range []map[string]any{target, extra} {
+			for key, value := range part {
+				arguments[key] = value
+			}
+		}
+		return arguments
+	}
+	var record toolRecord
+	if text := editor.call("record_read", target, &record); text != "" {
+		t.Fatal(text)
+	}
+	if _, leaked := record.field("notes-world"); leaked {
+		t.Fatal("a member read a field of reviewers")
+	}
+	if text := editor.call("record_patch", with(map[string]any{"revision": record.Revision, "values": map[string]any{"rank-world": 4}}), nil); text != "" {
+		t.Fatal(text)
+	}
+	if text := editor.call("comment_add", with(map[string]any{"body": "Done."}), nil); text != "" {
+		t.Fatal(text)
+	}
+	viewer := connect(world.readOnly)
+	viewer.refused("comment_add", with(map[string]any{"body": "Me too."}), "project_read_only")
+	viewer.refused("record_read", map[string]any{"projectId": project, "recordId": "nope"}, "invalid_record")
+	if text := viewer.call("record_search", map[string]any{"projectId": project, "limit": 51}, nil); !strings.HasPrefix(text, "invalid_limit: ") {
+		t.Fatalf("limit: %q", text)
+	}
+	var waiting struct{ Items []struct{ ID string } }
+	if text := editor.call("my_work", map[string]any{}, &waiting); text != "" || len(waiting.Items) != 0 {
+		t.Fatalf("my work: %q %+v", text, waiting)
+	}
+
+	// A token of an agent member stays read-only. Only a run can write for it.
+	member, _ := provisionRunAgent(t, world)
+	legacy := authzWorldResult(world.identity.IssueMemberAccessToken(ctx, identityTestSubject(t, world.admin), member.ID, identitybiz.IssueMemberAccessTokenInput{Name: "Agent"})).require(t)
+	world.http.expectProblem("POST", memberToolsPath, "Bearer "+legacy.Token, nil, 403, "agent_token_read_only")
+	world.http.expectProblem("POST", memberToolsPath, "", nil, 401, "unauthenticated")
+}

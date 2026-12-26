@@ -27,7 +27,7 @@ import (
 	searchbiz "github.com/AsterLabsHQ/aster-server/internal/biz/search"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
-	identityproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/agents"
 	workitemproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
@@ -67,8 +67,9 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	t.Cleanup(cancel)
 	db := workItemConfigurationHTTPDB(t, ctx)
 	identity := newIdentityTestService(db)
+	agentService := agents.NewAgentService(platformdb.NewTxManager(db))
 	workItems := datafixture.NewWorkItemService(platformdb.NewTxManager(db), datafixture.NewCrossSpaceService(db).Hooks(),
-		workitemdata.WithAgentRuns(identityproviders.NewAgentService(platformdb.NewTxManager(db))))
+		workitemdata.WithAgentRuns(agentService))
 	importer := datafixture.NewImportExportService(platformdb.NewTxManager(db), workItems, datafixture.NewCrossSpaceService(db).Hooks())
 	platform := newOpenPlatformTestService(db)
 	tenant := authzWorldResult(identity.CreateTenant(ctx, identitydata.CreateTenantInput{
@@ -116,13 +117,16 @@ func newAuthzWorkItemWorld(t *testing.T, options ...kratoshttp.ServerOption) aut
 	if err := api.Register(handler, tenantHTTPConfig(db, api.Config{
 		HealthCheck: db.PingContext,
 		Identity:    identity, Definition: definitions,
-		Agents:       identityproviders.NewAgentService(planningTx),
+		Agents: agentService, AgentTools: agentService,
 		OpenPlatform: platform, Planning: planningbiz.NewUsecase(planningSvc),
 		Views: datafixture.NewViewsReader(db), ViewsWrite: newViewsTestService(db),
 		Schedule: datafixture.NewScheduleReader(db), Search: datafixture.NewSearchReader(db), SearchWriter: datafixture.NewSearchWriter(db),
 		Panorama: datafixture.NewPanoramaReader(db), Metrics: datafixture.NewMetricsReader(db),
 		WorkItemQuery: datafixture.NewWorkItemQueryReader(db), WorkItem: workItems, ImportExport: importer,
-		Review: reviewbiz.NewUsecase(workitemproviders.NewReviewRepo(platformdb.NewTxManager(db), workItems)),
+		WorkItemBatches: workItems, WorkItemSelection: workItems, AgentWorkItems: workItems,
+		WorkItemProjects: workitemproviders.NewProjectReader(planningTx),
+		DelegatedQuery:   workitemproviders.NewDelegatedReader(planningTx),
+		Review:           reviewbiz.NewUsecase(workitemproviders.NewReviewRepo(platformdb.NewTxManager(db), workItems)),
 	}, identity)); err != nil {
 		t.Fatal(err)
 	}

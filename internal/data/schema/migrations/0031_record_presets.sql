@@ -20,11 +20,7 @@ CREATE TABLE record_presets (
     CONSTRAINT record_presets_title_check CHECK (title = '' OR (title = btrim(title) AND char_length(title) BETWEEN 1 AND 200)),
     CONSTRAINT record_presets_attributes_check CHECK (jsonb_typeof(attributes) = 'object'),
     CONSTRAINT record_presets_revision_check CHECK (revision > 0),
-    CONSTRAINT record_presets_timestamp_order CHECK (updated_at >= created_at),
-    CONSTRAINT record_presets_type_fkey FOREIGN KEY (tenant_id, project_id, type_id)
-        REFERENCES entity_types (tenant_id, project_id, id) ON DELETE CASCADE,
-    CONSTRAINT record_presets_created_by_fkey FOREIGN KEY (tenant_id, created_by_member_id)
-        REFERENCES tenant_members (tenant_id, id)
+    CONSTRAINT record_presets_timestamp_order CHECK (updated_at >= created_at)
 );
 
 CREATE UNIQUE INDEX record_presets_name_idx

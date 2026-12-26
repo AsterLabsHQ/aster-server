@@ -94,6 +94,18 @@ func TestAccountOrganizationCreationOnPostgres(t *testing.T) {
 	})
 	requireIdentityError(t, err, http.StatusBadRequest, "invalid_tenant_name")
 
+	// The operator path must reject new reservations while legacy rows remain valid.
+	_, err = svc.CreateTenant(ctx, identity.CreateTenantInput{
+		Slug: "docs", Name: "Docs", OwnerLogin: "docs-owner", OwnerName: "Docs Owner",
+	})
+	requireIdentityError(t, err, http.StatusBadRequest, "invalid_tenant_slug")
+	execIdentity(t, ctx, db, `INSERT INTO tenants (id, name, slug) VALUES ('legacy-docs', 'Docs', 'docs')`)
+	tenantID, err := svc.TenantBySlug(ctx, "docs")
+	mustIdentity(t, err)
+	if tenantID != "legacy-docs" {
+		t.Fatalf("legacy tenant id = %q", tenantID)
+	}
+
 	// Creator limit of 3 organizations per personal account.
 	_, err = svc.CreateAccountOrganization(ctx, creatorSession, "req-org-2", false, identitybiz.CreateAccountOrganizationInput{
 		Name: "Beta Studio", Slug: "beta-studio",

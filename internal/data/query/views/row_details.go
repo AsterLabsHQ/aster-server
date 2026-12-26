@@ -9,6 +9,7 @@ import (
 	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 )
 
 // RowDetails are the parts of a listed item that do not depend on the selected
@@ -29,7 +30,7 @@ func ReadRowDetailsTx(ctx context.Context, tx *sql.Tx, tenantID string, projectI
 			r.terminated_at, COALESCE(r.terminated_by_member_id, ''), COALESCE(r.termination_reason_id, ''), COALESCE(r.termination_note, ''),
 			r.frozen_at, COALESCE(r.frozen_by_member_id, ''), COALESCE(r.freeze_note, ''),
 			COALESCE(status.definition->>'name', ''), COALESCE(status.definition->>'category', ''),
-			`+platformdb.RecordStatusColorSQL+`
+			`+statussql.Color+`
 		FROM unnest($2::text[], $3::uuid[]) WITH ORDINALITY AS listed(project_id, id, place)
 		LEFT JOIN records r ON (r.tenant_id, r.project_id, r.id) = ($1, listed.project_id, listed.id)
 		LEFT JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)

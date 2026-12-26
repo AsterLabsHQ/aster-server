@@ -17,6 +17,7 @@ import (
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	identitymodel "github.com/AsterLabsHQ/aster-server/internal/biz/identity/model"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -959,7 +960,7 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		return buf.String()
 	}
 
-	t.Run("both creation forms, unsupported kinds, listing, audit events, and type cascade", func(t *testing.T) {
+	t.Run("both creation forms, unsupported kinds, listing, audit events, and type removal", func(t *testing.T) {
 		space, err := world.Definition.CreateSpace(ctx, defAdmin, "预设基础空间")
 		must(t, err)
 		adminGroup, err := world.Definition.CreateSpaceUserGroup(ctx, defAdmin, space.ID, identitymodel.CreateTenantPermissionGroupInput{
@@ -1098,29 +1099,29 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		must(t, err)
 
 		// List orders by case-insensitive name, paginates, filters by typeId, and hides unreadable types.
-		page1, err := world.WorkItems.ListRecordPresets(ctx, workItemActorForAPITest(t, lin), project.ID, workitemmodel.RecordPresetListQuery{Limit: 2})
+		page1, err := world.WorkItemProjects.ListRecordPresets(ctx, workItemActorForAPITest(t, lin), project.ID, workitemquery.RecordPresetListQuery{Limit: 2})
 		must(t, err)
 		if len(page1.Items) != 2 || page1.Items[0].Name != "Alpha Preset" || page1.Items[1].Name != "beta preset" || page1.NextCursor == "" {
 			t.Fatalf("unexpected page 1 for lin: %+v", page1)
 		}
-		page2, err := world.WorkItems.ListRecordPresets(ctx, workItemActorForAPITest(t, lin), project.ID, workitemmodel.RecordPresetListQuery{Limit: 2, Cursor: page1.NextCursor})
+		page2, err := world.WorkItemProjects.ListRecordPresets(ctx, workItemActorForAPITest(t, lin), project.ID, workitemquery.RecordPresetListQuery{Limit: 2, Cursor: page1.NextCursor})
 		must(t, err)
 		if len(page2.Items) != 2 || page2.Items[0].Name != "Delta Bug" || page2.Items[1].Name != "Temp Preset" || page2.NextCursor != "" {
 			t.Fatalf("unexpected page 2 for lin: %+v", page2)
 		}
-		bugOnly, err := world.WorkItems.ListRecordPresets(ctx, workItemActorForAPITest(t, lin), project.ID, workitemmodel.RecordPresetListQuery{TypeID: "bug"})
+		bugOnly, err := world.WorkItemProjects.ListRecordPresets(ctx, workItemActorForAPITest(t, lin), project.ID, workitemquery.RecordPresetListQuery{TypeID: "bug"})
 		must(t, err)
 		if len(bugOnly.Items) != 1 || bugOnly.Items[0].ID != bugPreset.ID {
 			t.Fatalf("unexpected bug-filtered list: %+v", bugOnly)
 		}
-		secretFiltered, err := world.WorkItems.ListRecordPresets(ctx, workItemActorForAPITest(t, lin), project.ID, workitemmodel.RecordPresetListQuery{TypeID: "secret_type"})
+		secretFiltered, err := world.WorkItemProjects.ListRecordPresets(ctx, workItemActorForAPITest(t, lin), project.ID, workitemquery.RecordPresetListQuery{TypeID: "secret_type"})
 		must(t, err)
 		if len(secretFiltered.Items) != 0 {
 			t.Fatalf("unreadable typeId filter must return empty list: %+v", secretFiltered.Items)
 		}
-		_, err = world.WorkItems.GetRecordPreset(ctx, workItemActorForAPITest(t, lin), project.ID, secretPreset.ID)
+		_, err = world.WorkItemProjects.GetRecordPreset(ctx, workItemActorForAPITest(t, lin), project.ID, secretPreset.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_preset_not_found")
-		adminList, err := world.WorkItems.ListRecordPresets(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.RecordPresetListQuery{})
+		adminList, err := world.WorkItemProjects.ListRecordPresets(ctx, workItemActorForAPITest(t, admin), project.ID, workitemquery.RecordPresetListQuery{})
 		must(t, err)
 		if len(adminList.Items) != 5 {
 			t.Fatalf("admin should see all 5 presets, got %d", len(adminList.Items))
@@ -1144,7 +1145,7 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		var seenNames []string
 		cursor := ""
 		for {
-			p, err := world.WorkItems.ListRecordPresets(ctx, workItemActorForAPITest(t, lin), project.ID, workitemmodel.RecordPresetListQuery{Limit: 2, Cursor: cursor})
+			p, err := world.WorkItemProjects.ListRecordPresets(ctx, workItemActorForAPITest(t, lin), project.ID, workitemquery.RecordPresetListQuery{Limit: 2, Cursor: cursor})
 			must(t, err)
 			for _, item := range p.Items {
 				if slices.Contains(seenIDs, item.ID) {
@@ -1181,7 +1182,7 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 				createdAudit, updatedAudit, deletedAudit, customerVisible)
 		}
 
-		// Removing temp_type cascades its presets through entity_types FK without extra cleanup.
+		// Publication must remove presets before the type ID can be reused.
 		def.Types = def.Types[:3]
 		_, err = publishAPITestDefinition(ctx, world.Definition, defAdmin, project.ID, def)
 		must(t, err)
@@ -1189,7 +1190,7 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM record_presets WHERE (tenant_id, project_id, id) = ($1, $2, $3::uuid)`,
 			admin.TenantID, project.ID, tempPreset.ID).Scan(&remainingTemp))
 		if remainingTemp != 0 {
-			t.Fatalf("expected temp_type preset to cascade delete, still found %d", remainingTemp)
+			t.Fatalf("expected temp_type preset to be removed, still found %d", remainingTemp)
 		}
 	})
 
@@ -1248,7 +1249,7 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		must(t, err)
 
 		// Read: lin sees readable values only, with no hint of either hidden field.
-		gotLin, err := world.WorkItems.GetRecordPreset(ctx, workItemActorForAPITest(t, lin), project.ID, preset.ID)
+		gotLin, err := world.WorkItemProjects.GetRecordPreset(ctx, workItemActorForAPITest(t, lin), project.ID, preset.ID)
 		must(t, err)
 		if _, leaked := gotLin.Values["secret_field"]; leaked {
 			t.Fatalf("hidden field leaked on get: %+v", gotLin.Values)
@@ -1278,7 +1279,7 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		if _, stillThere := updatedLin.Values["extra_note"]; stillThere {
 			t.Fatalf("omitted readable field should be replaced: %+v", updatedLin.Values)
 		}
-		gotAdmin, err := world.WorkItems.GetRecordPreset(ctx, workItemActorForAPITest(t, admin), project.ID, preset.ID)
+		gotAdmin, err := world.WorkItemProjects.GetRecordPreset(ctx, workItemActorForAPITest(t, admin), project.ID, preset.ID)
 		must(t, err)
 		if compactJSON(t, gotAdmin.Values["secret_field"]) != `"top-secret"` ||
 			compactJSON(t, gotAdmin.Values["write_open_hidden"]) != `"blind-write-secret"` ||
@@ -1378,7 +1379,7 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 			TypeID: "story", Name: "Viewer Preset",
 		})
 		requireDomainError(t, err, http.StatusForbidden, "project_read_only")
-		_, err = world.WorkItems.GetRecordPreset(ctx, workItemActorForAPITest(t, chen), project.ID, first.ID)
+		_, err = world.WorkItemProjects.GetRecordPreset(ctx, workItemActorForAPITest(t, chen), project.ID, first.ID)
 		must(t, err)
 
 		_, err = world.WorkItems.CreateRecordPreset(ctx, workItemActorForAPITest(t, fang), project.ID, workitemmodel.CreateRecordPresetInput{
@@ -1390,7 +1391,7 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		scopes := []string{"events:read", "work_items:read", "work_items:write"}
 		credential := installAutomationApp(t, world, admin, project, "预设禁止应用", "editor", scopes)
 		app := issueReviewSubscriber(t, world.OpenPlatform, credential, scopes)
-		_, err = world.WorkItems.ListRecordPresets(ctx, workItemActorForAPITest(t, app), project.ID, workitemmodel.RecordPresetListQuery{})
+		_, err = world.WorkItemProjects.ListRecordPresets(ctx, workItemActorForAPITest(t, app), project.ID, workitemquery.RecordPresetListQuery{})
 		requireDomainError(t, err, http.StatusForbidden, "application_operation_forbidden")
 		_, err = createAPITestRecord(t, world.WorkItems, ctx, app, project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "story", Title: "应用使用预设", PresetID: first.ID,
@@ -1577,7 +1578,7 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		must(t, err)
 
 		// Aged preset stays readable, and createRecord drops disabled option, removed field, departed member, and incompatible kind.
-		agedRead, err := world.WorkItems.GetRecordPreset(ctx, workItemActorForAPITest(t, lin), project.ID, preset.ID)
+		agedRead, err := world.WorkItemProjects.GetRecordPreset(ctx, workItemActorForAPITest(t, lin), project.ID, preset.ID)
 		must(t, err)
 		if agedRead.ID != preset.ID {
 			t.Fatalf("aged preset became unreadable: %+v", agedRead)
@@ -1656,7 +1657,7 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		must(t, err)
 
 		// Another project in the same tenant cannot read, modify, delete, or apply projectA's preset.
-		_, err = world.WorkItems.GetRecordPreset(ctx, workItemActorForAPITest(t, admin), projectB.ID, presetA.ID)
+		_, err = world.WorkItemProjects.GetRecordPreset(ctx, workItemActorForAPITest(t, admin), projectB.ID, presetA.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_preset_not_found")
 		otherName := "Cross Project"
 		_, err = world.WorkItems.UpdateRecordPreset(ctx, workItemActorForAPITest(t, admin), projectB.ID, presetA.ID, workitemmodel.UpdateRecordPresetInput{
@@ -1682,12 +1683,12 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		otherProject, err := createDefinedProject(ctx, world.Definition, otherDefAdmin, configmodel.CreateProjectInput{Name: "另一租户项目", SpaceID: otherSpace.ID}, def)
 		must(t, err)
 
-		otherList, err := world.WorkItems.ListRecordPresets(ctx, workItemActorForAPITest(t, otherAdmin), otherProject.ID, workitemmodel.RecordPresetListQuery{})
+		otherList, err := world.WorkItemProjects.ListRecordPresets(ctx, workItemActorForAPITest(t, otherAdmin), otherProject.ID, workitemquery.RecordPresetListQuery{})
 		must(t, err)
 		if len(otherList.Items) != 0 {
 			t.Fatalf("other tenant saw unexpected presets: %+v", otherList.Items)
 		}
-		_, err = world.WorkItems.GetRecordPreset(ctx, workItemActorForAPITest(t, otherAdmin), otherProject.ID, presetA.ID)
+		_, err = world.WorkItemProjects.GetRecordPreset(ctx, workItemActorForAPITest(t, otherAdmin), otherProject.ID, presetA.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_preset_not_found")
 		_, err = createAPITestRecord(t, world.WorkItems, ctx, otherAdmin, otherProject.ID, workitemmodel.CreateWorkItemInput{
 			TypeID: "story", Title: "跨租户使用", PresetID: presetA.ID,

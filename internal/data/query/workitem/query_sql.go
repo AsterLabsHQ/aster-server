@@ -101,15 +101,6 @@ func (s *Service) QueryRecords(ctx context.Context, caller workitemquery.Caller,
 }
 
 // Normalization and cursor helpers.
-func parseRecordDisplayCode(code string) (prefix string, number int64, ok bool) {
-	if !workitemquery.RecordDisplayCodeRegex.MatchString(code) {
-		return "", 0, false
-	}
-	prefix, digits, _ := strings.Cut(code, "-")
-	number, err := strconv.ParseInt(digits, 10, 64)
-	return prefix, number, err == nil
-}
-
 func normalizeRecordQuerySearch(value string) (string, bool) {
 	search := strings.TrimSpace(value)
 	return search, utf8.ValidString(search) && utf8.RuneCountInString(search) <= 200 && !strings.ContainsRune(search, 0)
@@ -122,7 +113,7 @@ func normalizeRecordQuery(input *workitemquery.RecordQueryInput) error {
 	}
 	input.Search = search
 	if input.DisplayCode != "" {
-		if _, _, ok := parseRecordDisplayCode(input.DisplayCode); !ok {
+		if _, _, ok := configengine.ParseRecordDisplayCode(input.DisplayCode); !ok {
 			return errs.Invalid("invalid_record_query", "展示编号须为大写前缀加正整数，例如 REQ-1042")
 		}
 	}
@@ -454,7 +445,7 @@ func prepareProjectRecordQuery(ctx context.Context, access readAccess, input wor
 	}
 	plan.spec.Search = input.Search
 	if input.DisplayCode != "" {
-		prefix, number, _ := parseRecordDisplayCode(input.DisplayCode)
+		prefix, number, _ := configengine.ParseRecordDisplayCode(input.DisplayCode)
 		plan.spec.DisplayPrefix = prefix
 		plan.spec.DisplayNumber = number
 	}

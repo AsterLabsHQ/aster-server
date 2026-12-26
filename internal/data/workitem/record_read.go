@@ -172,15 +172,8 @@ func findFullRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, record
 	return lookupFullRecord(ctx, tx, tenantID, projectID, recordID, false)
 }
 
-// requireRecordMutable blocks mutations on terminated or frozen items; terminated wins when both hold.
 func requireRecordMutable(record workitembiz.Record) error {
-	if record.Termination != nil {
-		return conflict("record_terminated", "该工作项已终止，请先恢复后再操作")
-	}
-	if record.Freeze != nil {
-		return conflict("record_frozen", "该工作项已冻结，请先解冻后再操作")
-	}
-	return nil
+	return workitemmodel.RequireRecordMutable(record.Termination != nil, record.Freeze != nil)
 }
 
 func findFullRecordIncludingArchived(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitembiz.Record, error) {

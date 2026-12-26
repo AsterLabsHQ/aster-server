@@ -154,9 +154,6 @@ func documentedHTTPAuthorization(t *testing.T, operation openAPIHTTPAuthorizatio
 		case "completePasswordSetup", "completeAccountPasswordSetup":
 			operation.assertBodyFields(t, "application/json", "token", "password")
 			return authz.CredentialPasswordSetupToken, nil
-		case "createAccountSessionByCode", "registerAccount", "resetAccountPassword":
-			operation.assertBodyFields(t, "application/json", "challengeId", "code")
-			return authz.CredentialVerificationCode, nil
 		default:
 			return authz.CredentialAnonymous, nil
 		}
@@ -175,6 +172,9 @@ func documentedHTTPAuthorization(t *testing.T, operation openAPIHTTPAuthorizatio
 			switch scheme {
 			case "bearerAuth":
 				credentials |= authz.CredentialMemberToken
+			case "verificationBrowserCookie":
+				operation.assertBodyFields(t, "application/json", "challengeId", "code")
+				credentials |= authz.CredentialVerificationCode
 			case "agentRuntimeAuth":
 				credentials |= authz.CredentialAgentRuntime
 			case "agentRunAuth":

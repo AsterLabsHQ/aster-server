@@ -9,6 +9,7 @@ import (
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 )
 
 const (
@@ -251,7 +252,7 @@ func (plan projectRecordQuery) nameStatusGroups(ctx context.Context, groups []wo
 		return nil
 	}
 	visible := authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)
-	rows, err := plan.access.tx.QueryContext(ctx, `SELECT DISTINCT ON (r.status) r.status, definition->>'name', definition->>'category', `+platformdb.RecordStatusColorSQL+`
+	rows, err := plan.access.tx.QueryContext(ctx, `SELECT DISTINCT ON (r.status) r.status, definition->>'name', definition->>'category', `+statussql.Color+`
 		FROM (SELECT DISTINCT r.tenant_id, r.project_id, r.status, r.type_id, r.flow_key, r.flow_config_revision FROM records r
 			WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.status = ANY($3::text[])
 				AND (cardinality($6::text[]) = 0 OR r.type_id = ANY($6::text[])) AND `+visible+`) r

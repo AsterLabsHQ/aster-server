@@ -3,7 +3,6 @@ package notification
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -15,33 +14,6 @@ import (
 	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
-
-func TestMutedNotificationsAcceptOnlyKindsThatMayWait(t *testing.T) {
-	update := func(kinds, projects []string) error {
-		_, err := mutedNotifications(notificationbiz.UpdateMemberNotificationPreferencesInput{MutedKinds: kinds, MutedProjectIDs: projects})
-		return err
-	}
-	got, err := mutedNotifications(notificationbiz.UpdateMemberNotificationPreferencesInput{
-		MutedKinds: []string{"work_item_due", "agent_failed", "work_item_due"}, MutedProjectIDs: []string{"b", "a", "b"},
-	})
-	if err != nil || !slices.Equal(got.MutedKinds, []string{"agent_failed", "work_item_due"}) || !slices.Equal(got.MutedProjectIDs, []string{"a", "b"}) {
-		t.Fatalf("muted lists %+v, %v", got, err)
-	}
-	for _, kind := range []string{"comment_mention", "comment_reply", "space_access_review", "agent_question", "unknown"} {
-		if err := update([]string{kind}, []string{}); !errs.HasCode(err, "invalid_notification_preferences") {
-			t.Errorf("muted %s: %v", kind, err)
-		}
-	}
-	many := make([]string, notificationmodel.MaxMutedNotificationProjects+1)
-	for i := range many {
-		many[i] = fmt.Sprintf("project-%d", i)
-	}
-	for _, projects := range [][]string{nil, {"bad id"}, many} {
-		if err := update([]string{}, projects); !errs.HasCode(err, "invalid_notification_preferences") {
-			t.Errorf("muted %d projects: %v", len(projects), err)
-		}
-	}
-}
 
 func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 	db := openNotificationTestDB(t)
@@ -57,8 +29,10 @@ func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 		tenant, project, member.MemberID())
 	seedNotificationChannelRun(t, db, tenant, project, member.MemberID())
 
+	var permissions []string
 	service := NewService(platformdb.NewTxManager(db), ChannelConfig{}, ChannelCollaborators{Inbox: InboxCollaborators{
 		Authorize: func(_ context.Context, tx *sql.Tx, subject authz.Subject, permission string) (authz.Context[sql.Tx], error) {
+			permissions = append(permissions, permission)
 			return authz.NewTenantContext(tx, subject, subject.TenantID(), permission)
 		},
 	}})
@@ -85,6 +59,9 @@ func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 	})
 	if !errs.HasCode(err, "stale_notification_preferences") {
 		t.Fatalf("expected revision conflict for non-existent row, got: %v", err)
+	}
+	if !slices.Equal(permissions, []string{"member_notification_preferences.read", "member_notification_preferences.update"}) {
+		t.Fatalf("preference permissions = %v", permissions)
 	}
 
 	// First save succeeds at revision 1.
@@ -243,47 +220,5 @@ func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 	mustNotification(t, err)
 	if since := readSinceAt(); !since.Valid || !since.Time.UTC().Equal(instantSwitchAt) {
 		t.Fatalf("changing instant kinds moved email_since_at = %v, want %v", since, instantSwitchAt)
-	}
-}
-
-func TestEmailNotificationPreferencesValidation(t *testing.T) {
-	strPtr := func(s string) *string { return &s }
-	intPtr := func(v int) *int { return &v }
-	checkInvalid := func(name string, email *notificationbiz.EmailNotificationPreferencesInput) {
-		t.Helper()
-		_, _, err := validateNotificationPreferences(notificationbiz.UpdateMemberNotificationPreferencesInput{
-			ExpectedRevision: 0,
-			MutedKinds:       []string{},
-			MutedProjectIDs:  []string{},
-			Email:            email,
-		})
-		if !errs.HasCode(err, "invalid_notification_preferences") {
-			t.Errorf("%s: got %v, want invalid_notification_preferences", name, err)
-		}
-	}
-	checkInvalid("bad mode", &notificationbiz.EmailNotificationPreferencesInput{Mode: "weekly"})
-	checkInvalid("empty mode", &notificationbiz.EmailNotificationPreferencesInput{Mode: ""})
-	checkInvalid("bad kind", &notificationbiz.EmailNotificationPreferencesInput{Mode: "instant", Kinds: []string{"unknown_kind"}})
-	checkInvalid("empty tz", &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", TimeZone: strPtr("")})
-	checkInvalid("local tz", &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", TimeZone: strPtr("Local")})
-	checkInvalid("posix tz", &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", TimeZone: strPtr("posix/UTC")})
-	checkInvalid("unknown tz", &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", TimeZone: strPtr("Mars/Olympus")})
-	checkInvalid("negative hour", &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", DailyHour: intPtr(-1)})
-	checkInvalid("hour 24", &notificationbiz.EmailNotificationPreferencesInput{Mode: "daily", DailyHour: intPtr(24)})
-
-	_, validated, err := validateNotificationPreferences(notificationbiz.UpdateMemberNotificationPreferencesInput{
-		ExpectedRevision: 0,
-		MutedKinds:       []string{},
-		MutedProjectIDs:  []string{},
-		Email: &notificationbiz.EmailNotificationPreferencesInput{
-			Mode:      "daily",
-			Kinds:     []string{"work_item_due", "comment_mention", "work_item_due", "comment_reply"},
-			TimeZone:  strPtr(" Asia/Shanghai "),
-			DailyHour: intPtr(0),
-		},
-	})
-	if err != nil || validated == nil || !slices.Equal(validated.kinds, []string{"comment_mention", "comment_reply", "work_item_due"}) ||
-		validated.timeZone == nil || *validated.timeZone != "Asia/Shanghai" || validated.dailyHour == nil || *validated.dailyHour != 0 {
-		t.Fatalf("valid email preferences rejected: %+v, %v", validated, err)
 	}
 }

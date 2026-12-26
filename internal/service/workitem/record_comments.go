@@ -2,10 +2,8 @@ package workitem
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -32,8 +30,10 @@ func (h *Handler) RecordComments(ctx kratoshttp.Context, actor workitembiz.Actor
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "topLevel 须为 true 或 false")
 	}
 	query := workitembiz.RecordCommentQuery{RecordPageQuery: paging, ParentID: values.Get("parentId"), TopLevel: topLevel == "true"}
-	if values.Has("parentId") && (query.TopLevel || !workitemmodel.ValidRecordCommentID(query.ParentID)) {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_comment_parent", "请单独指定一个有效的顶层评论")
+	if values.Has("parentId") {
+		if err := workitemmodel.ValidateCommentParent(query.ParentID, query.TopLevel); err != nil {
+			return h.hooks.HandleError(ctx, actor.RequestID, err)
+		}
 	}
 	if ok, err := h.requireService(ctx, actor); !ok {
 		return err
@@ -76,13 +76,17 @@ func (h *Handler) CreateRecordComment(ctx kratoshttp.Context, actor workitembiz.
 	request, ok := readJSON[payload](h, ctx, maxRecordCommentJSONBody, func(raw []byte) error {
 		return h.validateRecordCommentJSON(raw, "body", "mentionMemberIds", "parentCommentId", "fileIds")
 	})
-	if !ok || !h.normalizeRecordCommentBody(ctx, &request.Body) {
+	if !ok {
 		return nil
 	}
-	input := workitembiz.CreateRecordCommentInput{Body: request.Body, MentionMemberIDs: request.MentionMemberIDs, FileIDs: request.FileIDs}
+	body, err := workitemmodel.NormalizeRecordCommentBody(request.Body)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	input := workitembiz.CreateRecordCommentInput{Body: body, MentionMemberIDs: request.MentionMemberIDs, FileIDs: request.FileIDs}
 	if request.ParentCommentID != nil {
-		if !workitemmodel.ValidRecordCommentID(*request.ParentCommentID) {
-			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_comment_parent", "请选择有效的顶层评论")
+		if err := workitemmodel.ValidateCommentParent(*request.ParentCommentID, false); err != nil {
+			return h.hooks.HandleError(ctx, actor.RequestID, err)
 		}
 		input.ParentCommentID = *request.ParentCommentID
 	}
@@ -115,11 +119,16 @@ func (h *Handler) UpdateRecordComment(ctx kratoshttp.Context, actor workitembiz.
 	input, ok := readJSON[workitembiz.UpdateRecordCommentInput](h, ctx, maxRecordCommentJSONBody, func(raw []byte) error {
 		return h.validateRecordCommentJSON(raw, "body", "revision", "mentionMemberIds", "fileIds")
 	})
-	if !ok || !h.normalizeRecordCommentBody(ctx, &input.Body) {
+	if !ok {
 		return nil
 	}
-	if input.Revision < 1 {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "请提供有效的评论修订号")
+	body, err := workitemmodel.NormalizeRecordCommentBody(input.Body)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	input.Body = body
+	if err := workitemmodel.ValidatePositiveRevision(input.Revision); err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if err := workitemmodel.ValidateRecordCommentFileIDs(input.FileIDs); err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
@@ -148,8 +157,11 @@ func (h *Handler) DeleteRecordComment(ctx kratoshttp.Context, actor workitembiz.
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "请只提供一个当前评论修订号")
 	}
 	revision, err := strconv.ParseInt(query.Get("revision"), 10, 64)
-	if err != nil || revision < 1 {
+	if err != nil {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_revision", "评论修订号须为正整数")
+	}
+	if err := workitemmodel.ValidatePositiveRevision(revision); err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if h.hooks.RequestHasBody(ctx.Request()) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "unexpected_request_body", "删除评论时请勿提交请求正文")
@@ -218,14 +230,4 @@ func (h *Handler) validateRecordCommentJSON(raw []byte, properties ...string) er
 		return errors.New("请提交 UTF-8 编码的 JSON")
 	}
 	return h.hooks.ValidateObjectProperties(raw, properties...)
-}
-
-func (h *Handler) normalizeRecordCommentBody(ctx kratoshttp.Context, body *string) bool {
-	*body = strings.TrimSpace(*body)
-	if len(*body) == 0 || len(*body) > workitemmodel.MaxRecordCommentBodyBytes || strings.ContainsRune(*body, 0) {
-		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_record_comment_body",
-			fmt.Sprintf("评论正文须为 1 至 %d 个 UTF-8 字节，且不能包含空字符", workitemmodel.MaxRecordCommentBodyBytes))
-		return false
-	}
-	return true
 }

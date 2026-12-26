@@ -1004,12 +1004,14 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "更新导入往返空间")
 	must(t, err)
 	draft := projectfixture.SampleDefinition()
-	draft.Fields = append(draft.Fields, configmodel.ProjectField{ID: "score", Key: "score", Name: "评分", Kind: "number"})
-	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings, configmodel.ProjectFieldBinding{FieldID: "score"})
-	draft.RecordNumberSeries = []configmodel.RecordNumberSeries{
-		{ID: "defects", Prefix: "BUG", TypeIDs: []string{"bug"}},
-		{ID: "requirements", Prefix: "REQ", TypeIDs: []string{"requirement"}},
-	}
+	draft.Fields = append(draft.Fields,
+		configmodel.ProjectField{ID: "score", Key: "score", Name: "评分", Kind: "number"},
+		configmodel.ProjectField{ID: "window", Key: "window", Name: "窗口期", Kind: "date_range"},
+	)
+	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings,
+		configmodel.ProjectFieldBinding{FieldID: "score"},
+		configmodel.ProjectFieldBinding{FieldID: "window"},
+	)
 	release, err := projectfixture.PublishTemplate(ctx, repo.Definition, definitionActorForTest(admin), space.ID, draft)
 	must(t, err)
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
@@ -1019,24 +1021,42 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 		TemplateRevision: release.Revision,
 	})
 	must(t, err)
+	cfg, err := repo.Definition.Config(ctx, definitionActorForTest(admin), project.ID)
+	must(t, err)
+	_, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, configmodel.ProjectContentInput{
+		Revision:            cfg.Revision,
+		Modules:             cfg.Modules,
+		TaskTemplates:       cfg.TaskTemplates,
+		AutomationTemplates: cfg.AutomationTemplates,
+		RecordNumberSeries: []configmodel.RecordNumberSeries{
+			{ID: "defects", Prefix: "BUG", TypeIDs: []string{"bug"}},
+			{ID: "requirements", Prefix: "REQ", TypeIDs: []string{"requirement"}},
+		},
+	})
+	must(t, err)
 
+	est := 120
 	bug1, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
-		TypeID: "bug",
-		Title:  "原始缺陷一",
+		TypeID:   "bug",
+		Title:    "原始缺陷一",
+		Schedule: &workitemmodel.Schedule{StartDate: "2026-04-01", DueDate: "2026-04-10", EstimateMinutes: &est},
 		Values: map[string]json.RawMessage{
 			"priority": json.RawMessage(`"urgent"`),
 			"evidence": json.RawMessage(`"初始验证"`),
 			"score":    json.RawMessage(`10`),
+			"window":   json.RawMessage(`{"startDate":"2026-04-02","endDate":"2026-04-08"}`),
 		},
 	}, "")
 	must(t, err)
 	bug2, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
-		TypeID: "bug",
-		Title:  "保持不变缺陷二",
+		TypeID:   "bug",
+		Title:    "保持不变缺陷二",
+		Schedule: &workitemmodel.Schedule{StartDate: "2026-05-01", DueDate: "2026-05-05"},
 		Values: map[string]json.RawMessage{
 			"priority": json.RawMessage(`"normal"`),
 			"evidence": json.RawMessage(`"不改"`),
 			"score":    json.RawMessage(`20`),
+			"window":   json.RawMessage(`{"startDate":"2026-05-02","endDate":"2026-05-04"}`),
 		},
 	}, "")
 	must(t, err)
@@ -1044,8 +1064,9 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected display codes: bug1=%q bug2=%q", bug1.DisplayCode, bug2.DisplayCode)
 	}
 
-	// 1. Export importable CSV with __id and __code, edit only bug1's evidence, clear bug1's priority cell, leave bug2 unchanged.
-	exportCols := []string{"__id", "__code", "__title", "__assignees", "__schedule", "priority", "evidence", "score"}
+	// 1. Export importable CSV with __id and __code, edit only bug1's evidence, clear bug1's priority cell,
+	// leave one part empty in bug1's schedule and window, and keep bug2 semantically unchanged (20.0 == 20).
+	exportCols := []string{"__id", "__code", "__title", "__assignees", "__schedule", "priority", "evidence", "score", "window"}
 	exported, err := repo.WorkItemQuery.ExportRecords(ctx, workItemQueryCaller(admin), project.ID, workitemqueryfixture.RecordExportInput{
 		RecordIDs:  []string{bug1.ID, bug2.ID},
 		Columns:    exportCols,
@@ -1059,12 +1080,17 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected importable export rows: %#v", rows)
 	}
 	for i := 2; i < len(rows); i++ {
-		if rows[i][0] == bug1.ID {
+		switch rows[i][0] {
+		case bug1.ID:
 			if rows[i][1] != "BUG-1" {
 				t.Fatalf("bug1 exported code = %q, want BUG-1", rows[i][1])
 			}
-			rows[i][5] = ""       // Empty cell must keep existing priority ("urgent").
-			rows[i][6] = "导出后更新" // Only evidence changes on bug1.
+			rows[i][4] = "2026-04-01 ~" // Empty due part must preserve 2026-04-10 and estimateMinutes.
+			rows[i][5] = ""             // Empty cell must keep existing priority ("urgent").
+			rows[i][6] = "导出后更新"        // Only evidence changes on bug1.
+			rows[i][8] = "2026-04-02 ~" // Empty end part must preserve 2026-04-08.
+		case bug2.ID:
+			rows[i][7] = "20.0" // Equivalent decimal must still be unchanged.
 		}
 	}
 	var editedBuf bytes.Buffer
@@ -1104,6 +1130,8 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 	gotBug1, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, bug1.ID)
 	must(t, err)
 	if gotBug1.Revision != 2 || gotBug1.Title != "原始缺陷一" ||
+		gotBug1.Schedule == nil || gotBug1.Schedule.StartDate != "2026-04-01" || gotBug1.Schedule.DueDate != "2026-04-10" ||
+		gotBug1.Schedule.EstimateMinutes == nil || *gotBug1.Schedule.EstimateMinutes != est ||
 		strings.TrimSpace(string(gotBug1.Values["priority"])) != `"urgent"` ||
 		strings.TrimSpace(string(gotBug1.Values["evidence"])) != `"导出后更新"` ||
 		strings.TrimSpace(string(gotBug1.Values["score"])) != `10` {
@@ -1160,8 +1188,8 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 		t.Fatalf("unexpected update import_completed summary: %+v", summary)
 	}
 
-	// 2. Update by display code (__code).
-	byCodeCSV := "__code,__title\n展示编号,名称\nBUG-1,按编号更新标题\n"
+	// 2. Update by display code (__code) with surrounding spaces and lowercase prefix.
+	byCodeCSV := "__code,__title\n展示编号,名称\n  bug-1  ,按编号更新标题\n"
 	codeSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
 		TypeID:   "bug",
 		Mode:     importexportbiz.RecordImportModeUpdate,
@@ -1186,7 +1214,7 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 		t.Fatalf("bug1 after by-code update: title=%q rev=%d", gotBug1.Title, gotBug1.Revision)
 	}
 
-	// 3. Mode "create" unchanged: exported file containing __id and __code auto-ignores both and creates new items.
+	// Creation requires explicit consent to ignore identifiers.
 	createSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
 		TypeID:   "bug",
 		FileName: "create-from-export.csv",
@@ -1194,10 +1222,19 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	if createSess.Mode != importexportbiz.RecordImportModeCreate ||
-		!createSess.Columns[0].Ignored || !createSess.Columns[1].Ignored {
-		t.Fatalf("create mode must default to create and auto-ignore __id/__code: %+v", createSess)
+		createSess.Columns[0].ErrorCode != "read_only_field" || createSess.Columns[1].ErrorCode != "read_only_field" {
+		t.Fatalf("create mode must reject read-only identifiers: %+v", createSess)
 	}
 	createPrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, createSess.ID)
+	must(t, err)
+	if createPrev.PreviewHash != "" || len(createPrev.ColumnErrors) != 2 || createPrev.CreatableRows != 0 {
+		t.Fatalf("read-only identifiers allowed creation: %+v", createPrev)
+	}
+	_, err = importer.UpdateRecordImportMapping(ctx, importExportActorForTest(t, admin), project.ID, createSess.ID, importexportbiz.UpdateRecordImportMappingInput{
+		Columns: []importexportbiz.RecordImportColumnMappingInput{{Index: 0, Ignored: true}, {Index: 1, Ignored: true}},
+	})
+	must(t, err)
+	createPrev, err = importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, createSess.ID)
 	must(t, err)
 	if createPrev.CreatableRows != 2 || createPrev.UpdatableRows != 0 || createPrev.UnchangedRows != 0 || createPrev.ErrorRows != 0 {
 		t.Fatalf("unexpected create preview from exported file: %+v", createPrev)
@@ -1212,6 +1249,17 @@ func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
 	must(t, err)
 	if createDone.Status != importexport.RecordImportStatusSucceeded || createDone.CreatedRows != 2 || createDone.UpdatedRows != 0 {
 		t.Fatalf("unexpected create result from exported file: %+v", createDone)
+	}
+	// Create-mode work_item.import_completed keeps exact 7 legacy keys for expand-phase compatibility.
+	var createSummaryRaw []byte
+	must(t, db.QueryRowContext(ctx, `SELECT details FROM audit_events
+		WHERE tenant_id=$1 AND project_id=$2 AND resource_type='record_import'
+			AND resource_id=$3 AND event_type='work_item.import_completed'`,
+		admin.TenantID, project.ID, createSess.ID).Scan(&createSummaryRaw))
+	var createSummary map[string]any
+	must(t, json.Unmarshal(createSummaryRaw, &createSummary))
+	if len(createSummary) != 7 {
+		t.Fatalf("create-mode import_completed should keep 7 legacy keys, got %+v", createSummary)
 	}
 
 	// 4. Old export file without __id/__code still imports in create mode, but fails update preview with missing_identifier_column.
@@ -1261,12 +1309,17 @@ func TestRecordImportUpdateValidationErrorsAndPermissionsOnPostgres(t *testing.T
 	draft.Fields = append(draft.Fields,
 		configmodel.ProjectField{ID: "write_locked", Key: "write_locked", Name: "受限写字段", Kind: "text"},
 		configmodel.ProjectField{ID: "qa_note", Key: "qa_note", Name: "质量备注", Kind: "text"},
+		configmodel.ProjectField{ID: "hidden_writable", Key: "hidden_writable", Name: "不可读可写字段", Kind: "text"},
 	)
 	draft.Types[0].Visibility = "participants"
 	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings,
 		configmodel.ProjectFieldBinding{FieldID: "write_locked", WriteGroupIDs: []string{adminGroup.ID}},
 		configmodel.ProjectFieldBinding{FieldID: "qa_note", WriteRoleIDs: []string{"qa"}},
+		configmodel.ProjectFieldBinding{FieldID: "hidden_writable", ReadGroupIDs: []string{adminGroup.ID}},
 	)
+	draft.Types = append(draft.Types, configmodel.ProjectWorkItemType{
+		ID: "secret_type", Key: "secret_type", Name: "机密类型", ReadGroupIDs: []string{adminGroup.ID},
+	})
 	release, err := projectfixture.PublishTemplate(ctx, repo.Definition, definitionActorForTest(admin), space.ID, draft)
 	must(t, err)
 	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
@@ -1314,6 +1367,10 @@ func TestRecordImportUpdateValidationErrorsAndPermissionsOnPostgres(t *testing.T
 		TypeID: "requirement", Title: "类型不匹配需求", AssigneeIDs: []string{editor.MemberID},
 	}, "")
 	must(t, err)
+	hiddenTypeItem, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "secret_type", Title: "隐藏类型工作项", AssigneeIDs: []string{editor.MemberID},
+	}, "")
+	must(t, err)
 	qaBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID:          "bug",
 		Title:           "有角色写权限缺陷",
@@ -1329,13 +1386,15 @@ func TestRecordImportUpdateValidationErrorsAndPermissionsOnPostgres(t *testing.T
 	}, "")
 	must(t, err)
 
-	// 1. Unknown, unreadable, archived, wrong type, frozen, terminated, and duplicate rows.
+	// 1. Unknown, unreadable (including duplicate unreadable rows), hidden type, archived, wrong type, frozen, terminated, and duplicate rows.
 	const unknownID = "01950000-0000-7000-8000-000000000999"
 	errCSV := strings.Join([]string{
 		"__id,__title",
 		"工作项 ID,名称",
 		unknownID + ",未知工作项",
-		unreadableBug.ID + ",无权限工作项",
+		unreadableBug.ID + ",无权限工作项一",
+		unreadableBug.ID + ",无权限工作项二",
+		hiddenTypeItem.ID + ",隐藏类型工作项",
 		archivedBug.ID + ",已归档工作项",
 		reqItem.ID + ",跨类型工作项",
 		frozenBug.ID + ",已冻结工作项",
@@ -1352,32 +1411,33 @@ func TestRecordImportUpdateValidationErrorsAndPermissionsOnPostgres(t *testing.T
 	must(t, err)
 	prev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, editor), project.ID, sess.ID)
 	must(t, err)
-	if prev.TotalRows != 8 || prev.UpdatableRows != 0 || prev.UnchangedRows != 0 || prev.ErrorRows != 8 || prev.PreviewHash != "" {
-		t.Fatalf("expected all 8 rows to error, got %+v", prev)
+	if prev.TotalRows != 10 || prev.UpdatableRows != 0 || prev.UnchangedRows != 0 || prev.ErrorRows != 10 || prev.PreviewHash != "" {
+		t.Fatalf("expected all 10 rows to error, got %+v", prev)
 	}
 	errByRow := make(map[int]importexportbiz.RecordImportRowError, len(prev.RowErrors))
 	for _, re := range prev.RowErrors {
 		errByRow[re.RowNumber] = re
 	}
-	if errByRow[3].Code != "record_not_found" || errByRow[4].Code != "record_not_found" ||
-		errByRow[3].Message != errByRow[4].Message {
-		t.Fatalf("unreadable item must match unknown item error: unknown=%+v unreadable=%+v", errByRow[3], errByRow[4])
+	for _, r := range []int{4, 5, 6} {
+		if errByRow[r].Code != "record_not_found" || errByRow[r].Message != errByRow[3].Message {
+			t.Fatalf("row %d must match unknown item error: unknown=%+v got=%+v", r, errByRow[3], errByRow[r])
+		}
 	}
-	if errByRow[5].Code != "record_not_found" ||
-		errByRow[6].Code != "record_type_mismatch" ||
-		errByRow[7].Code != "record_frozen" ||
-		errByRow[8].Code != "record_terminated" ||
-		errByRow[9].Code != "duplicate_import_record" ||
-		errByRow[10].Code != "duplicate_import_record" {
+	if errByRow[7].Code != "record_not_found" ||
+		errByRow[8].Code != "record_type_mismatch" ||
+		errByRow[9].Code != "record_frozen" ||
+		errByRow[10].Code != "record_terminated" ||
+		errByRow[11].Code != "duplicate_import_record" ||
+		errByRow[12].Code != "duplicate_import_record" {
 		t.Fatalf("unexpected row error codes: %+v", errByRow)
 	}
 
-	// 2. Field write permissions: group-locked column blocks at mapping; role-locked column enforces per row.
+	// 2. Field permissions: unreadable-but-writable field looks unknown; group-locked column blocks at mapping; role-locked column enforces per row.
 	permCSV := strings.Join([]string{
-		"__id,write_locked,qa_note",
-		"工作项 ID,受限写字段,质量备注",
-		qaBug.ID + ",无权写入,质量通过",
-		nonQaBug.ID + ",无权写入,越权写入",
+		"__id,write_locked,qa_note,hidden_writable",
+		"工作项 ID,受限写字段,质量备注,不可读可写字段",
+		qaBug.ID + ",无权写入,质量通过,隐藏值",
+		nonQaBug.ID + ",无权写入,越权写入,隐藏值",
 	}, "\n") + "\n"
 	permSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, editor), project.ID, importexportbiz.CreateRecordImportInput{
 		TypeID:   "bug",
@@ -1388,17 +1448,19 @@ func TestRecordImportUpdateValidationErrorsAndPermissionsOnPostgres(t *testing.T
 	must(t, err)
 	permPrevBlocked, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, editor), project.ID, permSess.ID)
 	must(t, err)
-	if permPrevBlocked.PreviewHash != "" || len(permPrevBlocked.ColumnErrors) != 1 ||
-		permPrevBlocked.ColumnErrors[0].Target != "write_locked" || permPrevBlocked.ColumnErrors[0].ErrorCode != "field_write_forbidden" {
-		t.Fatalf("expected column-level field_write_forbidden on write_locked: %+v", permPrevBlocked)
+	if permPrevBlocked.PreviewHash != "" || len(permPrevBlocked.ColumnErrors) != 2 ||
+		permPrevBlocked.ColumnErrors[0].Target != "write_locked" || permPrevBlocked.ColumnErrors[0].ErrorCode != "field_write_forbidden" ||
+		permPrevBlocked.ColumnErrors[1].ErrorCode != "unknown_column" || permPrevBlocked.ColumnErrors[1].Target != "" {
+		t.Fatalf("expected field_write_forbidden on write_locked and unknown_column on hidden_writable: %+v", permPrevBlocked)
 	}
 
-	// Ignore write_locked -> qa_note passes for qaBug and fails per row for nonQaBug.
+	// Ignore write_locked and hidden_writable -> qa_note passes for qaBug and fails per row for nonQaBug.
 	_, err = importer.UpdateRecordImportMapping(ctx, importExportActorForTest(t, editor), project.ID, permSess.ID, importexportbiz.UpdateRecordImportMappingInput{
 		Columns: []importexportbiz.RecordImportColumnMappingInput{
 			{Index: 0, Target: importexportbiz.ImportColID},
 			{Index: 1, Ignored: true},
 			{Index: 2, Target: "qa_note"},
+			{Index: 3, Ignored: true},
 		},
 	})
 	must(t, err)
@@ -1433,7 +1495,7 @@ func TestRecordImportUpdateValidationErrorsAndPermissionsOnPostgres(t *testing.T
 	must(t, err)
 	reportRows, err := csv.NewReader(bytes.NewReader(errReport.Content)).ReadAll()
 	must(t, err)
-	if len(reportRows) != 3 || reportRows[2][0] != nonQaBug.ID || reportRows[2][3] == "" {
+	if len(reportRows) != 3 || reportRows[2][0] != nonQaBug.ID || reportRows[2][4] == "" {
 		t.Fatalf("unexpected update error report rows: %#v", reportRows)
 	}
 }
@@ -1553,9 +1615,18 @@ func TestRecordImportUpdateCrashRecoveryCancelAndApplicationOnPostgres(t *testin
 		t.Fatalf("expected canceled update session, got %+v", canceled)
 	}
 
-	// 3. Application installation update import executes and attributes events to installation.
+	// 3. Application installation update import requires work_items:read alongside work_items:write.
 	scopes := []string{"work_items:write", "work_items:read"}
 	cred := installLinkTestApplication(t, repo, admin, project, "更新导入应用", "editor", scopes)
+	writeOnlyAppActor := issueEventTestPrincipal(t, repo, cred, []string{"work_items:write"})
+	_, err = importer.CreateRecordImport(ctx, importExportActorForTest(t, writeOnlyAppActor), project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID:   "bug",
+		Mode:     importexportbiz.RecordImportModeUpdate,
+		FileName: "app-write-only.csv",
+		Content:  strings.NewReader("__id,evidence\n工作项 ID,验证意见\n" + bugA.ID + ",无读权限\n"),
+	})
+	assertImportErrorCode(t, err, http.StatusForbidden, "insufficient_scope")
+
 	appActor := issueEventTestPrincipal(t, repo, cred, scopes)
 
 	appSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, appActor), project.ID, importexportbiz.CreateRecordImportInput{

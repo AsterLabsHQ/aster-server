@@ -32,6 +32,7 @@ type Service struct {
 	appendSpaceAccessNotification func(context.Context, *sql.Tx, notificationmodel.SpaceAccessNotificationWrite) error
 	crossSpaceHooks               crossspacetx.Hooks
 	recordNumberSeriesWriter      RecordNumberSeriesWriter
+	recordPresetPruner            RecordPresetPruner
 	templateSampleSeeder          TemplateSampleSeeder
 	roleDefaults                  ProjectRoleDefaultCollaborator
 	workflowUpgrades              WorkflowUpgradeBatchExecutor
@@ -63,6 +64,10 @@ func WithCrossSpaceHooks(hooks crossspacetx.Hooks) Option {
 
 func WithRecordNumberSeriesWriter(writer RecordNumberSeriesWriter) Option {
 	return func(service *Service) { service.recordNumberSeriesWriter = writer }
+}
+
+func WithRecordPresetPruner(prune RecordPresetPruner) Option {
+	return func(service *Service) { service.recordPresetPruner = prune }
 }
 
 func WithTemplateSampleSeeder(seeder TemplateSampleSeeder) Option {

@@ -2,14 +2,11 @@ package identity
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
-	"net"
 	"net/url"
 	"time"
 
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
-	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/pkg/smtpmail"
 )
 
@@ -28,29 +25,11 @@ type MailSender interface {
 
 // SMTPMailer sends verification messages over SMTP with mandatory TLS outside loopback.
 type SMTPMailer struct {
-	client         *smtpmail.Client
-	implicitTLS    bool
-	timeout        time.Duration
-	tlsConfig      *tls.Config
-	allowPlaintext func(net.Conn) bool
+	client *smtpmail.Client
 }
 
-// NewSMTPMailer constructs an SMTP sender from validated process mail settings.
-func NewSMTPMailer(cfg conf.MailConfig) (*SMTPMailer, error) {
-	client, err := smtpmail.NewClient(smtpmail.Config{
-		SMTPAddr:     cfg.SMTPAddr,
-		SMTPUser:     cfg.SMTPUser,
-		SMTPPassword: cfg.SMTPPassword.Value(),
-		From:         cfg.From,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &SMTPMailer{
-		client:      client,
-		implicitTLS: client.ImplicitTLS,
-		timeout:     client.Timeout,
-	}, nil
+func NewSMTPMailer(client *smtpmail.Client) *SMTPMailer {
+	return &SMTPMailer{client: client}
 }
 
 // SendVerificationMail formats and sends a plain-text Chinese verification mail.
@@ -60,7 +39,7 @@ func (m *SMTPMailer) SendVerificationMail(ctx context.Context, target, purpose, 
 	if err != nil {
 		return err
 	}
-	return m.sendRawMail(ctx, envelopeFrom, envelopeTo, rawMsg)
+	return m.client.SendRaw(ctx, envelopeFrom, envelopeTo, rawMsg)
 }
 
 // SendInvitationMail formats and sends a plain-text Chinese organization invitation mail.
@@ -70,7 +49,7 @@ func (m *SMTPMailer) SendInvitationMail(ctx context.Context, target, organizatio
 	if err != nil {
 		return err
 	}
-	return m.sendRawMail(ctx, envelopeFrom, envelopeTo, rawMsg)
+	return m.client.SendRaw(ctx, envelopeFrom, envelopeTo, rawMsg)
 }
 
 // SendEmergencyAccessMail formats and sends a plain-text Chinese emergency access alert mail.
@@ -79,16 +58,7 @@ func (m *SMTPMailer) SendEmergencyAccessMail(ctx context.Context, target, organi
 	if err != nil {
 		return err
 	}
-	return m.sendRawMail(ctx, envelopeFrom, envelopeTo, rawMsg)
-}
-
-func (m *SMTPMailer) sendRawMail(ctx context.Context, envelopeFrom, envelopeTo string, rawMsg []byte) error {
-	client := *m.client
-	client.ImplicitTLS = m.implicitTLS
-	client.Timeout = m.timeout
-	client.TLSConfig = m.tlsConfig
-	client.AllowPlaintext = m.allowPlaintext
-	return client.SendRaw(ctx, envelopeFrom, envelopeTo, rawMsg)
+	return m.client.SendRaw(ctx, envelopeFrom, envelopeTo, rawMsg)
 }
 
 func hasHeaderControl(value string) bool {

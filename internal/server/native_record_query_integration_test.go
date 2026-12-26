@@ -787,7 +787,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	linkItem("iter_req", s1.ID, req1.ID)
 	linkItem("iter_req", s1.ID, req2.ID)
 
-	plannedReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	plannedReport, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
 	must(t, err)
 	if plannedReport.Sprint.State != "planned" || plannedReport.Committed.ItemCount != 2 || plannedReport.Committed.EstimateMinutes != 180 {
 		t.Fatalf("unexpected planned sprint report: %+v", plannedReport)
@@ -805,7 +805,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	transition(req1.ID, "todo")
 	_, err = world.WorkItems.SetRecordArchived(ctx, adminWI, project.ID, req3.ID, lifecycleFixtureRevision(t, world, admin, project.ID, req3.ID), true)
 	must(t, err)
-	doneReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	doneReport, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
 	must(t, err)
 	if doneReport.Sprint.State != "completed" ||
 		doneReport.Committed.ItemCount != 2 || doneReport.Committed.EstimateMinutes != 180 ||
@@ -821,7 +821,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	linkItem("iter_req", s1.ID, req4.ID)
 	unlinkItem("iter_req", s1.ID, req3.ID)
 	transition(s1.ID, "active")
-	reopenedReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	reopenedReport, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
 	must(t, err)
 	if reopenedReport.Sprint.State != "active" || reopenedReport.Sprint.ItemCount != 2 ||
 		reopenedReport.Added.ItemCount != 2 || reopenedReport.Removed.ItemCount != 2 ||
@@ -831,7 +831,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	// Restart: active -> planned -> active replaces scope rows with current links (req1, req4) as initial.
 	transition(s1.ID, "planned")
 	transition(s1.ID, "active")
-	restartedReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	restartedReport, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
 	must(t, err)
 	if restartedReport.Committed.ItemCount != 2 || restartedReport.Committed.EstimateMinutes != 165 ||
 		restartedReport.Added.ItemCount != 0 || restartedReport.Removed.ItemCount != 0 {
@@ -842,14 +842,14 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	// Archive & restore closes and reopens scope row.
 	_, err = world.WorkItems.SetRecordArchived(ctx, adminWI, project.ID, req4.ID, lifecycleFixtureRevision(t, world, admin, project.ID, req4.ID), true)
 	must(t, err)
-	afterArchive, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	afterArchive, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
 	must(t, err)
 	if afterArchive.Sprint.ItemCount != 1 {
 		t.Fatalf("archived item should leave active sprint count, got %+v", afterArchive.Sprint)
 	}
 	_, err = world.WorkItems.SetRecordArchived(ctx, adminWI, project.ID, req4.ID, lifecycleFixtureRevision(t, world, admin, project.ID, req4.ID), false)
 	must(t, err)
-	afterUnarchive, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	afterUnarchive, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
 	must(t, err)
 	if afterUnarchive.Sprint.ItemCount != 2 {
 		t.Fatalf("unarchived item should rejoin active sprint count, got %+v", afterUnarchive.Sprint)
@@ -857,14 +857,14 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 
 	// Delete & restore from recycle bin.
 	must(t, world.WorkItems.DeleteRecord(ctx, adminWI, project.ID, req4.ID, lifecycleFixtureRevision(t, world, admin, project.ID, req4.ID)))
-	afterDelete, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	afterDelete, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
 	must(t, err)
 	if afterDelete.Sprint.ItemCount != 1 {
 		t.Fatalf("deleted item should leave active sprint count, got %+v", afterDelete.Sprint)
 	}
 	_, err = world.WorkItems.RestoreRecordFromRecycleBin(ctx, adminWI, project.ID, req4.ID, recycleFixtureRevision(t, world, admin, project.ID, req4.ID))
 	must(t, err)
-	afterRecover, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	afterRecover, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
 	must(t, err)
 	if afterRecover.Sprint.ItemCount != 2 {
 		t.Fatalf("recovered item should rejoin active sprint count, got %+v", afterRecover.Sprint)
@@ -876,7 +876,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 		Direction: "inbound", AnchorID: req4.ID, PreviousID: s1.ID, ReplacementID: sBatch.ID, ExpectedConfigRevision: 1,
 	}, "replace-sprint-link-1")
 	must(t, err)
-	afterReplace, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
+	afterReplace, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, s1.ID)
 	must(t, err)
 	if afterReplace.Sprint.ItemCount != 1 {
 		t.Fatalf("ReplaceLink did not update s1 scope count: %+v", afterReplace.Sprint)
@@ -895,7 +895,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	batchIn.IdempotencyKey = "sprint-batch-start"
 	_, err = world.WorkItems.ApplyRecordBatchTransition(ctx, adminWI, project.ID, batchIn)
 	must(t, err)
-	sBatchReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, sBatch.ID)
+	sBatchReport, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, sBatch.ID)
 	must(t, err)
 	if sBatchReport.Sprint.State != "active" || sBatchReport.Committed.ItemCount != 1 {
 		t.Fatalf("batch transition did not start sBatch scope: %+v", sBatchReport)
@@ -911,7 +911,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.WorkItems.ChangeRecordType(ctx, adminWI, project.ID, req4.ID, typeChangeIn, tcPreview.PreviewHash)
 	must(t, err)
-	sBatchAfterTC, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, sBatch.ID)
+	sBatchAfterTC, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, sBatch.ID)
 	must(t, err)
 	if sBatchAfterTC.Sprint.ItemCount != 0 || sBatchAfterTC.Removed.ItemCount != 1 {
 		t.Fatalf("type change did not close scope row in sBatch: %+v", sBatchAfterTC)
@@ -937,7 +937,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	})
 	must(t, err)
 	drainAutomation(t, ctx, world)
-	sAutoReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, sAuto.ID)
+	sAutoReport, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, sAuto.ID)
 	must(t, err)
 	if sAutoReport.Sprint.State != "active" || sAutoReport.Committed.ItemCount != 1 || sAutoReport.Committed.EstimateMinutes != 50 {
 		t.Fatalf("automation transition did not record sprint scope: %+v", sAutoReport)
@@ -957,7 +957,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	linkItem("iter_secret", s1.ID, visibleSecret.ID)
 	linkItem("iter_secret", s1.ID, hiddenSecret.ID)
 
-	editorReport, err := world.WorkItems.GetSprintReport(ctx, editorWI, project.ID, s1.ID)
+	editorReport, err := world.WorkItemProjects.GetSprintReport(ctx, editorWI, project.ID, s1.ID)
 	must(t, err)
 	if editorReport.Sprint.ItemCount != 2 || editorReport.Sprint.EstimateMinutes != 140 {
 		t.Fatalf("editor sprint report leaked hidden item: %+v", editorReport.Sprint)
@@ -970,9 +970,9 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	privateSprint := createItem("private-iteration", "Hidden Sprint", "2026-08-01", nil, nil)
 	privateBug := createItem("bug", "Bug In Hidden Sprint", "", nil, nil)
 	linkItem("piter_bug", privateSprint.ID, privateBug.ID)
-	_, err = world.WorkItems.GetSprintReport(ctx, editorWI, project.ID, privateSprint.ID)
+	_, err = world.WorkItemProjects.GetSprintReport(ctx, editorWI, project.ID, privateSprint.ID)
 	requireDomainError(t, err, http.StatusNotFound, "record_not_found")
-	_, err = world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, req1.ID)
+	_, err = world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, req1.ID)
 	requireDomainError(t, err, http.StatusConflict, "record_is_not_sprint")
 
 	// 6. MoveSprintItems: completed sprint -> planned next sprint, frozen/hidden/forbidden/repeated, out of sprints.
@@ -1052,10 +1052,10 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	}
 
 	// 7. ListProjectSprints: state ordering (active -> planned -> completed), state filter, cursor pagination.
-	var allSprints []workitemmodel.SprintSummary
+	var allSprints []workitemquery.SprintSummary
 	cursor := ""
 	for {
-		page, err := world.WorkItems.ListProjectSprints(ctx, editorWI, project.ID, workitemmodel.ProjectSprintQuery{
+		page, err := world.WorkItemProjects.ListProjectSprints(ctx, editorWI, project.ID, workitemquery.ProjectSprintQuery{
 			TypeID: "iteration", Limit: 2, Cursor: cursor,
 		})
 		must(t, err)
@@ -1074,7 +1074,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 	if !slices.Equal(gotStates, wantStates) {
 		t.Fatalf("unexpected sprint list order: got %v want %v (%+v)", gotStates, wantStates, allSprints)
 	}
-	activeOnly, err := world.WorkItems.ListProjectSprints(ctx, editorWI, project.ID, workitemmodel.ProjectSprintQuery{
+	activeOnly, err := world.WorkItemProjects.ListProjectSprints(ctx, editorWI, project.ID, workitemquery.ProjectSprintQuery{
 		TypeID: "iteration", State: "active",
 	})
 	must(t, err)
@@ -1192,7 +1192,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 		Revision: lifecycleFixtureRevision(t, world, admin, project.ID, sAuto.ID),
 	})
 	must(t, err)
-	sAutoTermReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, sAuto.ID)
+	sAutoTermReport, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, sAuto.ID)
 	must(t, err)
 	if sAutoTermReport.Sprint.State != "completed" || sAutoTermReport.Incomplete.ItemCount != 1 || sAutoTermReport.Incomplete.EstimateMinutes != 50 {
 		t.Fatalf("terminated active sprint report unexpected: %+v", sAutoTermReport)
@@ -1216,7 +1216,7 @@ func TestSprintsEndToEndOnPostgres(t *testing.T) {
 		Revision: lifecycleFixtureRevision(t, world, admin, project.ID, sAuto.ID),
 	})
 	must(t, err)
-	sAutoResumedReport, err := world.WorkItems.GetSprintReport(ctx, adminWI, project.ID, sAuto.ID)
+	sAutoResumedReport, err := world.WorkItemProjects.GetSprintReport(ctx, adminWI, project.ID, sAuto.ID)
 	must(t, err)
 	if sAutoResumedReport.Sprint.State != "active" {
 		t.Fatalf("resumed sprint did not return to active state: %+v", sAutoResumedReport.Sprint)

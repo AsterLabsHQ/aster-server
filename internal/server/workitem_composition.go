@@ -47,7 +47,7 @@ func (svc service) workItemHandler() *workitemapi.Handler {
 	if svc.crossSpace != nil {
 		crossSpaceAttach = workItemCrossSpaceAttachAdapter{service: svc.crossSpace}
 	}
-	return workitemapi.NewHandler(svc.workItem, workitemapi.Hooks{
+	return workitemapi.NewHandler(svc.workItem, svc.workItemBatches, svc.workItemSelection, svc.workItemProjects, workitemapi.Hooks{
 		JSONBodyLimit:                       maxJSONBody,
 		ConfigJSONBodyLimit:                 maxConfigJSONBody,
 		RecordValueJSONBodyLimit:            maxRecordValueJSONBody,
@@ -103,7 +103,7 @@ func (svc service) bindWorkItem(binding routeauth.Binding, credentials authz.Cre
 }
 
 func validateCreateRecordJSON(raw []byte) error {
-	var hasBusinessLine, skipBusinessLineDefault bool
+	var hasBusinessLine, skipBusinessLineDefault, hasPreset, emptyTitle bool
 	err := validateObjectMembers(raw, true, func(name string, value json.RawMessage) error {
 		for _, character := range name {
 			if character > 0x7f {
@@ -116,10 +116,13 @@ func validateCreateRecordJSON(raw []byte) error {
 			if json.Unmarshal(value, &id) != nil || !validIdentifier(id) {
 				return errors.New("invalid owner node identifier")
 			}
+		case "title":
+			emptyTitle = string(value) == `""`
 		case "presetid":
+			hasPreset = true
 			var id string
-			if json.Unmarshal(value, &id) != nil || id == "" {
-				return errors.New("invalid preset identifier")
+			if json.Unmarshal(value, &id) != nil || !workitemmodel.ValidWorkItemID(id) {
+				return errors.New("工作项预设标识无效")
 			}
 		case "businesslineid":
 			var id string
@@ -158,6 +161,10 @@ func validateCreateRecordJSON(raw []byte) error {
 	})
 	if err != nil {
 		return err
+	}
+	// Only an omitted title may inherit the preset title.
+	if hasPreset && emptyTitle {
+		return errors.New("使用工作项预设时请省略标题或提供非空标题")
 	}
 	if hasBusinessLine && skipBusinessLineDefault {
 		return errors.New("supply a business line identifier or skip the default")

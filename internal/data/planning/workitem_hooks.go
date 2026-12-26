@@ -323,6 +323,10 @@ func (s *Service) WorkItemPlanningHooks() workitemtx.PlanningHooks {
 				access.projectEditor = projectEditor
 				return recordPlanDraftPermissions(ctx, access, record, flow)
 			},
+			HasVisibleRecordPlan: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin bool, configRevision int64, record workitemmodel.Record) (bool, error) {
+				ctx = bindCtx(ctx)
+				return hasVisibleRecordPlan(ctx, s.hookAccess(ctx, tx, actor, projectID, admin, false), record, configRevision)
+			},
 			RequireRecordPlanLivePublication: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, projectEditor, writing bool, record workitemmodel.Record, flow *workitemmodel.RecordFlowSnapshot) error {
 				ctx = bindCtx(ctx)
 				access := s.hookAccess(ctx, tx, actor, projectID, admin, writing)

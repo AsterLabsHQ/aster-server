@@ -10,8 +10,6 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
-const commentMentionNotificationKind = "comment_mention"
-
 // AppendCommentMentionNotificationsTx appends the event for all eligible mention targets or rejects it.
 // Mentions are mandatory and bypass member notification preferences and muted projects.
 func AppendCommentMentionNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationmodel.CommentMentionWrite) error {
@@ -44,7 +42,7 @@ func AppendCommentMentionNotificationsTx(ctx context.Context, tx *sql.Tx, input 
 	LEFT JOIN users account ON account.id=member.user_id
 	WHERE mention.removed_at IS NULL
 		AND comment.deleted_at IS NULL AND comment.revision=$5
-		AND selected.member_id<>$8 AND member.disabled_at IS NULL AND (member.user_id IS NULL OR account.status='active')
+		AND selected.member_id<>$8 AND member.status='active' AND (member.user_id IS NULL OR account.status='active')
 		AND project_scope_is_active(mention.tenant_id,mention.project_id)
 		AND ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `
 ), inserted AS (

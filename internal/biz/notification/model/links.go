@@ -34,3 +34,15 @@ func MetricDigestBaseURL(workItemPattern string) string {
 	}
 	return "https://" + workItemURL.Host
 }
+
+func CommentNotificationContent(kind, projectID, recordID, commentID string, item *NotificationWorkItem, archived bool) *Content {
+	link := &NotificationLink{ProjectID: projectID, WorkItemID: recordID, Archived: archived}
+	if !archived {
+		link.CommentID = commentID
+	}
+	title := "「" + item.Title + "」中你参与的讨论有新回复"
+	if kind == CommentMentionKind {
+		title = "你在「" + item.Title + "」的评论中被提及"
+	}
+	return &Content{Title: title, Link: link, WorkItem: item}
+}

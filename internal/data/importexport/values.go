@@ -14,12 +14,11 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 )
 
-var (
-	importDecimalPattern     = regexp.MustCompile(`^-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
-	importDisplayCodePattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{0,11}-[1-9][0-9]{0,18}$`)
-)
+var importDecimalPattern = regexp.MustCompile(`^-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
 
 type recordImportMemberDirectory struct {
 	byID    map[string]bool
@@ -86,18 +85,15 @@ type parsedImportCrossSpaceLink struct {
 }
 
 type parsedImportRow struct {
-	rowNumber         int
-	input             CreateRecordInput
-	updateInput       UpdateRecordInput
-	identifierColumn  string
-	targetRecordID    string
-	targetDisplayCode string
-	parentRecordID    string
-	parentRowRef      int
-	relations         []parsedImportRelationLink
-	crossSpaceLinks   []parsedImportCrossSpaceLink
-	errors            []importexportbiz.RecordImportRowError
-	erroredColumns    map[string]bool
+	rowNumber       int
+	input           CreateRecordInput
+	updateInput     UpdateRecordInput
+	parentRecordID  string
+	parentRowRef    int
+	relations       []parsedImportRelationLink
+	crossSpaceLinks []parsedImportCrossSpaceLink
+	errors          []importexportbiz.RecordImportRowError
+	erroredColumns  map[string]bool
 }
 
 func (p *parsedImportRow) addError(column, code, message string) {
@@ -184,16 +180,22 @@ func validateImportFieldValue(field Field, encoded json.RawMessage, forUpdate bo
 
 func parseImportDateRange(field Field, raw string, date1904, forUpdate bool) (json.RawMessage, error) {
 	left, right, ok := parseImportRange(raw)
-	if !ok || left == "" || right == "" {
+	if !ok || (left == "" && right == "") || (!forUpdate && (left == "" || right == "")) {
 		return nil, invalid("invalid_field_value", "日期范围格式应为「开始日期 ~ 结束日期」")
 	}
-	startDate, err := parseImportDate(left, date1904)
-	if err != nil {
-		return nil, invalid("invalid_field_value", "日期范围的开始日期格式无效")
+	var startDate, endDate string
+	var err error
+	if left != "" {
+		startDate, err = parseImportDate(left, date1904)
+		if err != nil {
+			return nil, invalid("invalid_field_value", "日期范围的开始日期格式无效")
+		}
 	}
-	endDate, err := parseImportDate(right, date1904)
-	if err != nil {
-		return nil, invalid("invalid_field_value", "日期范围的结束日期格式无效")
+	if right != "" {
+		endDate, err = parseImportDate(right, date1904)
+		if err != nil {
+			return nil, invalid("invalid_field_value", "日期范围的结束日期格式无效")
+		}
 	}
 	encoded, err := json.Marshal(struct {
 		StartDate string `json:"startDate"`
@@ -202,8 +204,10 @@ func parseImportDateRange(field Field, raw string, date1904, forUpdate bool) (js
 	if err != nil {
 		return nil, err
 	}
-	if err := validateImportFieldValue(field, encoded, forUpdate); err != nil {
-		return nil, err
+	if startDate != "" && endDate != "" {
+		if err := field.ValidateValue(encoded); err != nil {
+			return nil, err
+		}
 	}
 	return encoded, nil
 }
@@ -238,7 +242,7 @@ func canonicalizeImportDecimal(trimmed string) (string, bool) {
 	return b.String(), true
 }
 
-func parseImportDecimal(field Field, raw string, forUpdate bool) (json.RawMessage, error) {
+func parseImportDecimal(field Field, raw string) (json.RawMessage, error) {
 	trimmed := strings.TrimSpace(raw)
 	if field.Kind == "percentage" && strings.HasSuffix(trimmed, "%") {
 		trimmed = strings.TrimSpace(strings.TrimSuffix(trimmed, "%"))
@@ -251,7 +255,7 @@ func parseImportDecimal(field Field, raw string, forUpdate bool) (json.RawMessag
 		return nil, invalid("invalid_field_value", "数字字段需要有效的数字")
 	}
 	encoded := json.RawMessage(canonical)
-	if err := validateImportFieldValue(field, encoded, forUpdate); err != nil {
+	if err := field.ValidateValue(encoded); err != nil {
 		return nil, err
 	}
 	return encoded, nil
@@ -405,7 +409,7 @@ func parseImportFieldCell(field Field, members recordImportMemberDirectory, raw 
 			return nil, invalid("invalid_field_value", "链接字段值无效")
 		}
 	case "number", "percentage":
-		return parseImportDecimal(field, raw, forUpdate)
+		return parseImportDecimal(field, raw)
 	case "boolean":
 		encoded, err = parseImportBoolean(raw)
 		if err != nil {
@@ -505,18 +509,79 @@ func parseImportFieldCell(field Field, members recordImportMemberDirectory, raw 
 	return encoded, nil
 }
 
+func parseUpdateIdentifier(col importexportbiz.RecordImportColumn, rawCells []string) (UpdateRecordInput, *importexportbiz.RecordImportRowError) {
+	var raw string
+	if col.Index >= 0 && col.Index < len(rawCells) {
+		raw = strings.TrimSpace(rawCells[col.Index])
+	}
+	if col.Target == importexportbiz.ImportColID {
+		if raw == "" {
+			return UpdateRecordInput{}, &importexportbiz.RecordImportRowError{Code: "missing_record_identifier", Message: "缺少工作项 ID"}
+		}
+		if !importexportbiz.ValidWorkItemID(raw) {
+			return UpdateRecordInput{}, &importexportbiz.RecordImportRowError{Code: "invalid_record_identifier", Message: "工作项 ID 格式无效"}
+		}
+		return UpdateRecordInput{RecordID: raw}, nil
+	}
+	if raw == "" {
+		return UpdateRecordInput{}, &importexportbiz.RecordImportRowError{Code: "missing_record_identifier", Message: "缺少展示编号"}
+	}
+	code := strings.ToUpper(raw)
+	if _, _, ok := validate.ParseRecordDisplayCode(code); !ok {
+		return UpdateRecordInput{}, &importexportbiz.RecordImportRowError{Code: "invalid_record_identifier", Message: "展示编号须为大写前缀加正整数，例如 REQ-1042"}
+	}
+	return UpdateRecordInput{DisplayCode: code}, nil
+}
+
+// Reuse the original value so a lossy export still passes through write authorization.
+func (schema recordImportSchemaContext) keepExportedValue(input *UpdateRecordInput, target recordImportTarget, raw string) bool {
+	current := schema.current
+	if current == nil || current.TypeID != schema.typeID {
+		return false
+	}
+	matches := func(exported string) bool {
+		// The CSV reader normalizes CRLF even inside quoted cells.
+		if schema.csv {
+			exported = strings.ReplaceAll(exported, "\r\n", "\n")
+		}
+		return raw == exported
+	}
+	if target.Category == "field" {
+		value := current.Values[target.ID]
+		if !matches(workitemquery.ImportableFieldText(value, target.FieldKind, target.importablePaths, schema.csv)) {
+			return false
+		}
+		input.Values[target.ID] = value
+		return true
+	}
+	switch target.ID {
+	case importexportbiz.ImportColTitle:
+		if matches(workitemquery.ExportText(current.Title, schema.csv)) {
+			input.Title = &current.Title
+			return true
+		}
+	case importexportbiz.ImportColAssignees:
+		if raw == workitemquery.ExportText(strings.Join(current.AssigneeIDs, "|"), schema.csv) {
+			input.AssigneeIDs = slices.Clone(current.AssigneeIDs)
+			return true
+		}
+	case importexportbiz.ImportColSchedule:
+		if current.Schedule != nil && raw == workitemquery.ImportableScheduleText(current.Schedule.StartDate, current.Schedule.DueDate) {
+			input.Schedule = current.Schedule
+			return true
+		}
+	}
+	return false
+}
+
 func parseImportRow(schema recordImportSchemaContext, columns []importexportbiz.RecordImportColumn, members recordImportMemberDirectory, rowNumber int, rawCells []string) parsedImportRow {
-	parsed := parsedImportRow{
-		rowNumber: rowNumber,
-		input: CreateRecordInput{
-			TypeID: schema.typeID,
-			Values: make(map[string]json.RawMessage),
-		},
-		updateInput: UpdateRecordInput{
-			TypeID: schema.typeID,
-			Values: make(map[string]json.RawMessage),
-		},
-		erroredColumns: make(map[string]bool),
+	parsed := parsedImportRow{rowNumber: rowNumber, erroredColumns: make(map[string]bool)}
+	isUpdate := schema.isUpdate()
+	values := make(map[string]json.RawMessage)
+	if isUpdate {
+		parsed.updateInput = UpdateRecordInput{TypeID: schema.typeID, Values: values}
+	} else {
+		parsed.input = CreateRecordInput{TypeID: schema.typeID, Values: values}
 	}
 	for _, col := range columns {
 		if col.Ignored || col.Status != "matched" || col.Target == "" {
@@ -526,40 +591,21 @@ func parseImportRow(schema recordImportSchemaContext, columns []importexportbiz.
 		if !exists || !target.Writable {
 			continue
 		}
+		if target.Category == "identifier" {
+			identifier, issue := parseUpdateIdentifier(col, rawCells)
+			if issue != nil {
+				parsed.addError(target.ID, issue.Code, issue.Message)
+			} else {
+				parsed.updateInput.RecordID = identifier.RecordID
+				parsed.updateInput.DisplayCode = identifier.DisplayCode
+			}
+			continue
+		}
 		var raw string
 		if col.Index >= 0 && col.Index < len(rawCells) {
 			raw = rawCells[col.Index]
 		}
-		if target.Category == "identifier" {
-			parsed.identifierColumn = target.ID
-			trimmed := strings.TrimSpace(raw)
-			if trimmed == "" {
-				if target.ID == importexportbiz.ImportColID {
-					parsed.addError(importexportbiz.ImportColID, "missing_record_identifier", "缺少工作项 ID")
-				} else {
-					parsed.addError(importexportbiz.ImportColCode, "missing_record_identifier", "缺少展示编号")
-				}
-				continue
-			}
-			switch target.ID {
-			case importexportbiz.ImportColID:
-				if !importexportbiz.ValidWorkItemID(trimmed) {
-					parsed.addError(importexportbiz.ImportColID, "invalid_record_identifier", "工作项 ID 格式无效")
-				} else {
-					parsed.targetRecordID = trimmed
-					parsed.updateInput.RecordID = trimmed
-				}
-			case importexportbiz.ImportColCode:
-				if !importDisplayCodePattern.MatchString(trimmed) {
-					parsed.addError(importexportbiz.ImportColCode, "invalid_record_identifier", "展示编号须为大写前缀加正整数，例如 REQ-1042")
-				} else {
-					parsed.targetDisplayCode = trimmed
-					parsed.updateInput.DisplayCode = trimmed
-				}
-			}
-			continue
-		}
-		if strings.TrimSpace(raw) == "" {
+		if strings.TrimSpace(raw) == "" || (isUpdate && schema.keepExportedValue(&parsed.updateInput, target, raw)) {
 			continue
 		}
 		switch target.Category {
@@ -569,10 +615,10 @@ func parseImportRow(schema recordImportSchemaContext, columns []importexportbiz.
 				title, err := schema.cellRules.NormalizeTitle(raw)
 				if err != nil {
 					parsed.addErr(importexportbiz.ImportColTitle, err)
+				} else if isUpdate {
+					parsed.updateInput.Title = &title
 				} else {
 					parsed.input.Title = title
-					titleCopy := title
-					parsed.updateInput.Title = &titleCopy
 				}
 			case importexportbiz.ImportColParent:
 				recordID, rowRef, err := parseImportParentCell(raw)
@@ -606,30 +652,31 @@ func parseImportRow(schema recordImportSchemaContext, columns []importexportbiz.
 					normalized, err := schema.cellRules.NormalizeAssignees(ids)
 					if err != nil {
 						parsed.addErr(importexportbiz.ImportColAssignees, err)
+					} else if isUpdate {
+						parsed.updateInput.AssigneeIDs = normalized
 					} else {
 						parsed.input.AssigneeIDs = normalized
-						parsed.updateInput.AssigneeIDs = normalized
 					}
 				}
 			case importexportbiz.ImportColSchedule:
 				schedule, err := parseImportSchedule(schema.cellRules, raw, schema.date1904)
 				if err != nil {
 					parsed.addErr(importexportbiz.ImportColSchedule, err)
+				} else if isUpdate {
+					parsed.updateInput.Schedule = schedule
 				} else {
 					parsed.input.Schedule = schedule
-					parsed.updateInput.Schedule = schedule
 				}
 			}
 		case "field":
 			if target.Field == nil {
 				continue
 			}
-			encoded, err := parseImportFieldCell(*target.Field, members, raw, schema.date1904, schema.isUpdate())
+			encoded, err := parseImportFieldCell(*target.Field, members, raw, schema.date1904, isUpdate)
 			if err != nil {
 				parsed.addErr(target.ID, err)
 			} else {
-				parsed.input.Values[target.ID] = encoded
-				parsed.updateInput.Values[target.ID] = encoded
+				values[target.ID] = encoded
 			}
 		case "relation":
 			if target.Relation == nil {

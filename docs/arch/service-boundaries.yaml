@@ -24,6 +24,7 @@ assemblies:
 # 共享装配包按生产导入图列出全部独立 HTTP 入口，至少由两个入口使用。
 shared_assemblies:
   internal/data/assembly/events: [planning, project, workitem]
+  internal/data/assembly/identity/agents: [identity, workitem]
   internal/data/assembly/identity/membership: [identity, insights, planning, project, workitem]
   internal/data/assembly/planning/scheduling: [planning, workitem]
   internal/data/assembly/workitem/pipeline: [planning, project, workitem]
@@ -193,6 +194,7 @@ db_exception_tasks:
       project_role_default_binding_members: C1/C2
       project_role_default_binding_revisions: C1/C2
       record_assignees: C1/C2
+      record_comment_reactions: C1
       record_node_assignees: C1/C2
       record_node_intent_items: C1/C2
       record_node_intents: C1/C2

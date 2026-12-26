@@ -39,6 +39,9 @@ func (h *Handler) updateMemberNotificationPreferences(ctx kratoshttp.Context, su
 	if !ok {
 		return nil
 	}
+	if err := input.ValidateLists(); err != nil {
+		return h.hooks.HandleError(ctx, requestID, err)
+	}
 	preferences, err := h.service.UpdateMemberNotificationPreferences(ctx, subject, input)
 	if err != nil {
 		return h.hooks.HandleError(ctx, requestID, err)

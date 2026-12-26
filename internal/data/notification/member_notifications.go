@@ -159,8 +159,8 @@ func scanMemberNotification(row platformdb.RowScanner) (notificationbiz.MemberNo
 			when := readAt.Time.UTC()
 			item.ReadAt = &when
 		}
-		if item.Kind == commentMentionNotificationKind || item.Kind == notificationmodel.CommentReplyKind {
-			item.Content = commentNotificationContent(item.Kind, item.ProjectID, item.RecordID, commentID, workItem, archived)
+		if item.Kind == notificationmodel.CommentMentionKind || item.Kind == notificationmodel.CommentReplyKind {
+			item.Content = notificationmodel.CommentNotificationContent(item.Kind, item.ProjectID, item.RecordID, commentID, workItem, archived)
 		}
 		if item.Kind == reviewIssueNotificationKind {
 			item.Content = reviewIssueNotificationContent(item.ProjectID, item.RecordID, workItem, archived)

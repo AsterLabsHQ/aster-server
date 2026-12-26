@@ -9,7 +9,7 @@ package main
 import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
-	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/agents"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
@@ -43,7 +43,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
 	openplatformService := openplatform.NewService(txManager)
-	agentService := identity.NewAgentService(txManager)
+	agentService := agents.NewAgentService(txManager)
 	v3 := data.NewWebhookKey(config)
 	client := webhook.NewClient()
 	serverConfig := server.Config{
@@ -53,6 +53,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		Identity:           service,
 		OpenPlatform:       openplatformService,
 		Agents:             agentService,
+		AgentTools:         agentService,
 		WebhookSigningKey:  v3,
 		WebhookVerifier:    client,
 	}
@@ -62,21 +63,30 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	backendHTTPServer, cleanup3, err := server.NewBackendHTTPServer(config, serverConfig, logger, discoveryDiscovery)
+	loader, cleanup3, err := server.NewBackendIdentity(config, logger, provider)
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
-	state := runtime.Lifecycle
-	app, cleanup4, err := server.NewBackendApp(context, config, backendHTTPServer, serverConfig, logger, discoveryDiscovery, state)
+	backendHTTPServer, cleanup4, err := server.NewBackendHTTPServer(config, serverConfig, logger, discoveryDiscovery, loader)
 	if err != nil {
 		cleanup3()
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
+	state := runtime.Lifecycle
+	app, cleanup5, err := server.NewBackendApp(context, config, backendHTTPServer, serverConfig, logger, discoveryDiscovery, state)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	return app, func() {
+		cleanup5()
 		cleanup4()
 		cleanup3()
 		cleanup2()

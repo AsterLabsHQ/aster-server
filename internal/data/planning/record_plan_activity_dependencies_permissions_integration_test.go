@@ -61,13 +61,10 @@ func TestRecordPlanActivityDependenciesRestrictNodeEndpointsOnPostgres(t *testin
 		_, err := repo.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(publisher), project.ID, root.ID, input)
 		requireDomainError(t, err, http.StatusNotFound, "plan_activity_dependency_endpoint_not_found")
 	}
-	_, err = repo.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(assignee), project.ID, root.ID, incoming)
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
-	incoming.Revision = planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, build)
-	updated, err := repo.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(admin), project.ID, root.ID, incoming)
+	updated, err := repo.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(assignee), project.ID, root.ID, incoming)
 	must(t, err)
 	if updated.Revision != root.Revision+1 {
-		t.Fatalf("complete project actor could not set the dependency: %+v", updated)
+		t.Fatalf("the owner of the restricted node could not set the dependency: %+v", updated)
 	}
 	_, err = repo.Planning.UpdateRecordPlanActivityDependencies(ctx, planningActor(publisher), project.ID, root.ID, planningbiz.UpdateRecordPlanActivityDependenciesInput{
 		Revision: updated.ActivityRevision, TargetID: build, Remove: []string{"record:" + first.ID},

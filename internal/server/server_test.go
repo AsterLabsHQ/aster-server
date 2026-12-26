@@ -301,7 +301,11 @@ func testServer(t *testing.T, data any, options ...kratoshttp.ServerOption) *kra
 	recordPlanSchedule, _ := data.(planningbiz.RecordPlanScheduleOperations)
 	planningSvc, _ := data.(planningbiz.Operations)
 	workItemQueryReader, _ := data.(workitemquery.Reader)
+	workItemProjects, _ := data.(workitemquery.ProjectReader)
 	workItems, _ := data.(workitembiz.Repo)
+	workItemBatches, _ := data.(workitembiz.BatchRepo)
+	workItemSelection, _ := data.(workitembiz.SelectionReader)
+	agentWorkItems, _ := data.(workitembiz.AgentToolRepo)
 	automations, _ := data.(automationapi.Service)
 	crossSpace, _ := data.(crossspaceapi.Service)
 	notifications, _ := data.(notificationbiz.Repo)
@@ -316,7 +320,8 @@ func testServer(t *testing.T, data any, options ...kratoshttp.ServerOption) *kra
 		TaskTemplates: taskTemplates, NodeTasks: nodeTasks, RecordPlan: recordPlan, PlanBaselines: planBaselines,
 		RecordPlanDraft: recordPlanDraft, CrossProjectPlan: crossProjectPlan, RecordPlanSchedule: recordPlanSchedule,
 		Planning: planningSvc,
-		Views:    viewsReader, ViewsWrite: viewsWrite, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader, WorkItem: workItems,
+		Views:    viewsReader, ViewsWrite: viewsWrite, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader, WorkItemProjects: workItemProjects, WorkItem: workItems,
+		WorkItemBatches: workItemBatches, WorkItemSelection: workItemSelection, AgentWorkItems: agentWorkItems,
 		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Exports: exports, Review: reviews, Definition: definition,
 	}); err != nil {
 		t.Fatal(err)

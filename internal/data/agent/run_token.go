@@ -62,16 +62,29 @@ func (s *Service) ResolveRunToken(ctx context.Context, tenantID, token string) (
 // WithRun implements the gate for the commands of other contexts.
 func (s *Service) WithRun(ctx context.Context, command agenttx.RunCommand) error {
 	denied := errs.Forbidden("agent_tool_forbidden", "本次执行不能使用此工具")
-	_, err := s.withRunToken(ctx, command.TenantID, command.Token, command.Lock, func(tx *sql.Tx, scope agentbiz.RunScope, a *attemptLock) error {
-		if !scope.Allows(command.Tool) {
+	var permission string
+	switch command.Tool {
+	case agentbiz.ToolAddComment:
+		permission = "agent_run.comment_add"
+	case agentbiz.ToolPatchRecord:
+		permission = "agent_run.record_patch"
+	default:
+		return denied
+	}
+	tenant := command.Subject.TenantID()
+	_, err := s.withRunToken(ctx, tenant, command.Token, command.Lock, func(tx *sql.Tx, scope agentbiz.RunScope, a *attemptLock) error {
+		if command.Subject != scope.Subject || !scope.Allows(command.Tool) {
 			return denied
+		}
+		if _, err := authz.NewProjectContext(tx, command.Subject, tenant, scope.Subject.ProjectID(), permission); err != nil {
+			return err
 		}
 		evidence, err := command.Apply(tx, scope)
 		if err != nil {
 			return err
 		}
 		if evidence != nil {
-			if err := appendActivityTx(ctx, tx, command.TenantID, &a.Run, "tool", "server", evidence); err != nil {
+			if err := appendActivityTx(ctx, tx, tenant, &a.Run, "tool", "server", evidence); err != nil {
 				return err
 			}
 		}

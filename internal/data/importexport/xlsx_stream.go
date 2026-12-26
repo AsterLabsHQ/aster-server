@@ -194,7 +194,15 @@ func decodeXLSXStringItem(decoder *xml.Decoder, endLocal string) (string, error)
 	return b.String(), nil
 }
 
-func loadXLSXPercentageStyles(ctx context.Context, entries map[string]*zip.File) ([]bool, error) {
+type xlsxPercentStyle uint8
+
+const (
+	xlsxPlainNumber xlsxPercentStyle = iota
+	xlsxPercentage
+	xlsxMixedPercentage
+)
+
+func loadXLSXPercentageStyles(ctx context.Context, entries map[string]*zip.File) ([]xlsxPercentStyle, error) {
 	entry, ok := entries["xl/styles.xml"]
 	if !ok {
 		return nil, nil
@@ -219,54 +227,60 @@ func loadXLSXPercentageStyles(ctx context.Context, entries map[string]*zip.File)
 	if err := xml.Unmarshal(raw, &styles); err != nil {
 		return nil, invalid("invalid_import_file", "Excel 样式表格式无效")
 	}
-	customPercent := make(map[int]bool, len(styles.NumFmts.Items))
+	customPercent := make(map[int]xlsxPercentStyle, len(styles.NumFmts.Items))
 	for _, nf := range styles.NumFmts.Items {
-		if isPercentageNumberFormat(nf.Code) {
-			customPercent[nf.ID] = true
-		}
+		customPercent[nf.ID] = xlsxPercentageFormat(nf.Code)
 	}
-	result := make([]bool, len(styles.CellXfs.Items))
+	result := make([]xlsxPercentStyle, len(styles.CellXfs.Items))
 	for i, xf := range styles.CellXfs.Items {
-		if xf.NumFmtID == 9 || xf.NumFmtID == 10 || customPercent[xf.NumFmtID] {
-			result[i] = true
+		if format, ok := customPercent[xf.NumFmtID]; ok {
+			result[i] = format
+		} else if xf.NumFmtID == 9 || xf.NumFmtID == 10 {
+			result[i] = xlsxPercentage
 		}
 	}
 	return result, nil
 }
 
-func isPercentageNumberFormat(code string) bool {
+func xlsxPercentageFormat(code string) xlsxPercentStyle {
+	// Only the first three sections can format numbers. Conditions can change their order.
+	var percent [3]bool
+	section := 0
 	inQuotes := false
 	inBrackets := false
-	escaped := false
-	for i := 0; i < len(code); i++ {
+	for i := 0; i < len(code) && section < len(percent); i++ {
 		ch := code[i]
-		if escaped {
-			escaped = false
-			continue
-		}
-		if ch == '\\' && !inQuotes && !inBrackets {
-			escaped = true
-			continue
-		}
 		if ch == '"' && !inBrackets {
 			inQuotes = !inQuotes
 			continue
 		}
-		if !inQuotes {
-			if ch == '[' {
-				inBrackets = true
-				continue
-			}
-			if ch == ']' {
-				inBrackets = false
-				continue
-			}
-			if !inBrackets && ch == '%' {
-				return true
-			}
+		if inQuotes {
+			continue
+		}
+		if inBrackets {
+			inBrackets = ch != ']'
+			continue
+		}
+		switch ch {
+		case '\\', '_', '*':
+			i++
+		case '[':
+			inBrackets = true
+		case '%':
+			percent[section] = true
+		case ';':
+			section++
 		}
 	}
-	return false
+	for _, scaled := range percent[1:min(section+1, len(percent))] {
+		if scaled != percent[0] {
+			return xlsxMixedPercentage
+		}
+	}
+	if percent[0] {
+		return xlsxPercentage
+	}
+	return xlsxPlainNumber
 }
 
 func resolveWorksheetZipPath(ctx context.Context, entries map[string]*zip.File, sheetName string) (string, error) {
@@ -352,29 +366,28 @@ func parseXLSXColumnIndex(cellRef string) (int, bool) {
 	return col, letters > 0 && col > 0
 }
 
-// formatPercentageScaled converts a raw Excel numeric percentage cell (e.g.
-// "0.5", "0.29", "1.25e-1") to its display percentage representation ("50%",
-// "29%", "12.5%") using exact decimal arithmetic without binary float drift.
 func formatPercentageScaled(raw string) (string, bool) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || !importDecimalPattern.MatchString(trimmed) {
+	if len(trimmed) > recordImportMaxCellRunes || !importDecimalPattern.MatchString(trimmed) {
 		return "", false
+	}
+	// Bound expansion before constructing the rational.
+	if i := strings.IndexAny(trimmed, "eE"); i >= 0 {
+		exp, err := strconv.Atoi(trimmed[i+1:])
+		if err != nil || exp < -2*recordImportMaxCellRunes || exp > 2*recordImportMaxCellRunes {
+			return "", false
+		}
 	}
 	rat, ok := new(big.Rat).SetString(trimmed)
 	if !ok {
 		return "", false
 	}
 	rat.Mul(rat, big.NewRat(100, 1))
-	// Format up to 10 decimal places, trimming trailing zeros cleanly.
-	formatted := rat.FloatString(10)
-	if strings.Contains(formatted, ".") {
-		formatted = strings.TrimRight(formatted, "0")
-		formatted = strings.TrimRight(formatted, ".")
+	digits, exact := rat.FloatPrec()
+	if !exact || digits >= recordImportMaxCellRunes {
+		return "", false
 	}
-	if formatted == "-0" {
-		formatted = "0"
-	}
-	return formatted + "%", true
+	return rat.FloatString(digits) + "%", true
 }
 
 func streamRecordImportXLSX(ctx context.Context, reader io.Reader, date1904 *bool, onRow func(rowNumber int, cells []string) error) error {
@@ -454,7 +467,7 @@ func streamWorksheetXML(
 	ctx context.Context,
 	sheetEntry *zip.File,
 	sharedStrings []string,
-	percentStyles []bool,
+	percentStyles []xlsxPercentStyle,
 	onRow func(rowNumber int, cells []string) error,
 ) error {
 	rc, err := sheetEntry.Open()
@@ -570,7 +583,7 @@ func decodeWorksheetRow(
 	decoder *xml.Decoder,
 	lr *io.LimitedReader,
 	sharedStrings []string,
-	percentStyles []bool, columnLimit int,
+	percentStyles []xlsxPercentStyle, columnLimit int,
 ) ([]string, int64, error) {
 	var cells []string
 	var rowBytes int64
@@ -655,7 +668,7 @@ func decodeWorksheetCellValue(
 	decoder *xml.Decoder,
 	cellType, styleAttr string,
 	sharedStrings []string,
-	percentStyles []bool,
+	percentStyles []xlsxPercentStyle,
 ) (string, error) {
 	var rawVal string
 	var hasVal bool
@@ -725,16 +738,25 @@ func decodeWorksheetCellValue(
 	case "str", "e":
 		return rawVal, nil
 	default:
-		// Numeric cell (t="" or t="n"): detect percentage format styles and scale by 100.
-		if !hasVal {
+		if !hasVal || rawVal == "" {
 			return "", nil
 		}
-		if styleAttr != "" && len(percentStyles) > 0 {
-			if styleIdx, err := strconv.Atoi(strings.TrimSpace(styleAttr)); err == nil && styleIdx >= 0 && styleIdx < len(percentStyles) && percentStyles[styleIdx] {
-				if scaled, ok := formatPercentageScaled(rawVal); ok {
-					return scaled, nil
-				}
+		if cellType != "" && cellType != "n" {
+			return rawVal, nil
+		}
+		styleIdx, err := strconv.Atoi(strings.TrimSpace(styleAttr))
+		if err != nil || styleIdx < 0 || styleIdx >= len(percentStyles) {
+			return rawVal, nil
+		}
+		switch percentStyles[styleIdx] {
+		case xlsxMixedPercentage:
+			return "", invalid("invalid_import_file", "Excel 单元格的数字格式混用了百分比和普通数字，请统一格式后重试")
+		case xlsxPercentage:
+			scaled, ok := formatPercentageScaled(rawVal)
+			if !ok {
+				return "", invalid("invalid_import_file", "Excel 百分比单元格的数值无效或超出长度限制")
 			}
+			return scaled, nil
 		}
 		return rawVal, nil
 	}

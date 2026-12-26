@@ -82,8 +82,8 @@ type NotificationImportResult struct {
 	FileName      string `json:"fileName,omitempty"`
 	TotalRows     int    `json:"totalRows"`
 	CreatedRows   int    `json:"createdRows"`
-	UpdatedRows   int    `json:"updatedRows,omitempty"`
-	UnchangedRows int    `json:"unchangedRows,omitempty"`
+	UpdatedRows   *int   `json:"updatedRows,omitempty"`
+	UnchangedRows *int   `json:"unchangedRows,omitempty"`
 	FailedRows    int    `json:"failedRows"`
 	SkippedRows   int    `json:"skippedRows"`
 }

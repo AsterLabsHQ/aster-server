@@ -4,12 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"slices"
 
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/files"
 )
+
+const committedCommentFiles = `FROM record_comment_files b
+	JOIN file_objects o ON (o.tenant_id,o.project_id,o.id)=(b.tenant_id,b.project_id,b.file_id) AND o.use_kind='attachment'
+	JOIN file_uploads u ON (u.tenant_id,u.project_id,u.id)=(b.tenant_id,b.project_id,b.file_id) AND u.state='committed'`
 
 func (access recordAccess) loadCommentFiles(ctx context.Context, recordID string, items []workitembiz.RecordComment) error {
 	ids := make([]string, 0, len(items))
@@ -25,11 +28,9 @@ func (access recordAccess) loadCommentFiles(ctx context.Context, recordID string
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := access.tx.QueryContext(ctx, `SELECT b.comment_id, u.id, u.original_name, u.size_bytes
-		FROM record_comment_files b
-		JOIN file_uploads u ON (u.tenant_id,u.project_id,u.id)=(b.tenant_id,b.project_id,b.file_id)
+	rows, err := access.tx.QueryContext(ctx, `SELECT b.comment_id, u.id, u.original_name, u.size_bytes `+committedCommentFiles+`
 		WHERE (b.tenant_id,b.project_id,b.record_id)=($1,$2,$3)
-			AND b.comment_id=ANY($4::uuid[]) AND u.state='committed'
+			AND b.comment_id=ANY($4::uuid[])
 		ORDER BY b.comment_id,b.position`, access.actor.TenantID(), access.projectID, recordID, ids)
 	if err != nil {
 		return err
@@ -48,87 +49,103 @@ func (access recordAccess) loadCommentFiles(ctx context.Context, recordID string
 	return rows.Err()
 }
 
-// The record lock protects the current list. Reordering must preserve the
-// original claims while avoiding transient conflicts on the same position.
-func (access recordAccess) replaceCommentFiles(ctx context.Context, recordID, commentID string, current []workitembiz.RecordCommentFile, ids []string) (bool, error) {
-	previous := make([]string, len(current))
-	for i, file := range current {
-		previous[i] = file.ID
-	}
-	if slices.Equal(previous, ids) {
-		return false, nil
+// Replace positions under the item lock to avoid transient conflicts on reorder.
+func (access recordAccess) replaceCommentFiles(ctx context.Context, current workitembiz.RecordComment, plan workitemmodel.CommentFilePlan) error {
+	if plan.IDs == nil {
+		return nil
 	}
 	tx, tenant, project := access.tx, access.actor.TenantID(), access.projectID
 	if err := files.LockQuotaTx(ctx, tx, tenant, project); err != nil {
-		return false, err
+		return err
 	}
-	if len(previous) > 0 {
+	if len(current.Files) > 0 {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM record_comment_files
-			WHERE (tenant_id,project_id,record_id,comment_id)=($1,$2,$3,$4)`, tenant, project, recordID, commentID); err != nil {
-			return false, err
+			WHERE (tenant_id,project_id,record_id,comment_id)=($1,$2,$3,$4)`, tenant, project, current.RecordID, current.ID); err != nil {
+			return err
 		}
 	}
-	changes := slices.Concat(previous, ids)
-	slices.Sort(changes)
-	for _, id := range slices.Compact(changes) {
-		switch {
-		case !slices.Contains(ids, id):
-			if err := retireAttachment(ctx, tx, tenant, project, id); err != nil {
-				return false, err
+	for _, change := range plan.Changes {
+		if !change.Claim {
+			if err := retireAttachment(ctx, tx, tenant, project, change.ID); err != nil {
+				return err
 			}
-		case !slices.Contains(previous, id):
-			err := files.ConsumeVerifiedTx(ctx, tx, tenant, project, id, access.actor.MemberID(), "", "attachment")
-			if errors.Is(err, files.ErrNotClaimable) {
-				return false, invalid("invalid_attachment_reference", "附件不可用于此评论，请重新上传或选择可用附件")
-			}
-			if err != nil {
-				return false, err
-			}
+			continue
+		}
+		err := files.ConsumeVerifiedTx(ctx, tx, tenant, project, change.ID, access.actor.MemberID(), "", "attachment")
+		if errors.Is(err, files.ErrNotClaimable) {
+			return invalid("invalid_attachment_reference", "附件不可用于此评论，请重新上传或选择可用附件")
+		}
+		if err != nil {
+			return err
 		}
 	}
-	if len(ids) > 0 {
+	if len(plan.IDs) > 0 {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO record_comment_files
 			(tenant_id,project_id,record_id,comment_id,file_id,position)
 			SELECT $1,$2,$3,$4,f.id,f.ord::smallint
-			FROM unnest($5::uuid[]) WITH ORDINALITY AS f(id,ord)`, tenant, project, recordID, commentID, ids); err != nil {
-			return false, err
+			FROM unnest($5::uuid[]) WITH ORDINALITY AS f(id,ord)`, tenant, project, current.RecordID, current.ID, plan.IDs); err != nil {
+			return err
 		}
 	}
-	return true, nil
+	return nil
 }
 
 // A hard purge or a delete by an older server bypasses the comment writer.
-// The binding keeps the upload charged until retirement can commit.
+const orphanedCommentFiles = `SELECT b.tenant_id,b.project_id,b.file_id FROM record_comment_files b
+	LEFT JOIN record_comments c ON (c.tenant_id,c.project_id,c.record_id,c.id)=
+		(b.tenant_id,b.project_id,b.record_id,b.comment_id)
+	WHERE (b.comment_id IS NULL OR c.deleted_at IS NOT NULL)`
+
 func (s *Service) CleanupOrphanedCommentFiles(ctx context.Context) (int64, error) {
 	var count int64
 	err := s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `WITH due AS (
-			SELECT b.tenant_id,b.project_id,b.file_id FROM record_comment_files b
-			LEFT JOIN record_comments c ON (c.tenant_id,c.project_id,c.record_id,c.id)=
-				(b.tenant_id,b.project_id,b.record_id,b.comment_id)
-			WHERE b.comment_id IS NULL OR c.deleted_at IS NOT NULL
-			ORDER BY b.tenant_id,b.project_id,b.file_id LIMIT 100 FOR UPDATE OF b SKIP LOCKED
-		), removed AS (
-			DELETE FROM record_comment_files b USING due
-			WHERE (b.tenant_id,b.project_id,b.file_id)=(due.tenant_id,due.project_id,due.file_id)
-			RETURNING b.tenant_id,b.project_id,b.file_id
-		) SELECT tenant_id,project_id,file_id FROM removed ORDER BY tenant_id,project_id,file_id`)
-		type upload struct{ tenant, project, id string }
-		removed, err := scanRows(rows, err, func(row scanner) (upload, error) {
-			var file upload
-			err := row.Scan(&file.tenant, &file.project, &file.id)
-			return file, err
+		// Recheck under the quota lock so cleanup and edits lock bindings in the same order.
+		rows, err := tx.QueryContext(ctx, `SELECT tenant_id,project_id,count(*) FROM (`+orphanedCommentFiles+`
+			ORDER BY b.tenant_id,b.project_id,b.file_id LIMIT 100) due
+			GROUP BY tenant_id,project_id ORDER BY tenant_id COLLATE "C",project_id COLLATE "C"`)
+		type batch struct {
+			tenant, project string
+			limit           int
+		}
+		batches, err := scanRows(rows, err, func(row scanner) (batch, error) {
+			var b batch
+			err := row.Scan(&b.tenant, &b.project, &b.limit)
+			return b, err
 		})
 		if err != nil {
 			return err
 		}
-		for _, file := range removed {
-			if err := retireAttachment(ctx, tx, file.tenant, file.project, file.id); err != nil {
+		for _, b := range batches {
+			if err := files.LockQuotaTx(ctx, tx, b.tenant, b.project); err != nil {
 				return err
 			}
+			rows, err := tx.QueryContext(ctx, `WITH due AS (`+orphanedCommentFiles+`
+				AND (b.tenant_id,b.project_id)=($1,$2)
+				ORDER BY b.file_id LIMIT $3 FOR UPDATE OF b SKIP LOCKED
+			), removed AS (
+				DELETE FROM record_comment_files b USING due
+				WHERE (b.tenant_id,b.project_id,b.file_id)=(due.tenant_id,due.project_id,due.file_id)
+				RETURNING b.file_id
+			) SELECT file_id FROM removed ORDER BY file_id`, b.tenant, b.project, b.limit)
+			ids, err := scanRows(rows, err, func(row scanner) (string, error) {
+				var id string
+				err := row.Scan(&id)
+				return id, err
+			})
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				if err := retireAttachment(ctx, tx, b.tenant, b.project, id); err != nil {
+					return err
+				}
+			}
+			count += int64(len(ids))
 		}
-		count = int64(len(removed))
 		return nil
 	})
-	return count, err
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }

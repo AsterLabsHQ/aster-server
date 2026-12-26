@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 )
 
@@ -16,9 +17,9 @@ func TestRecordPresetHandlers(t *testing.T) {
 		sourceID = "019b76da-a800-7afb-8cc7-19e3a0ae7732"
 	)
 
-	svc := &stubService{
-		presetPage: workitembiz.RecordPresetPage{
-			Items: []workitembiz.RecordPresetSummary{{
+	projects := &stubProjectReader{
+		presetPage: workitemquery.RecordPresetPage{
+			Items: []workitemquery.RecordPresetSummary{{
 				ID: presetID, TypeID: "story", Name: "Release Checklist", Revision: 1, CreatedBy: "member-a",
 			}},
 		},
@@ -27,14 +28,15 @@ func TestRecordPresetHandlers(t *testing.T) {
 			Values: map[string]json.RawMessage{"priority": json.RawMessage(`"p1"`)},
 		},
 	}
-	srv := newTestServer(t, svc, testActor(t))
+	svc := &stubService{preset: projects.preset}
+	srv := newTestServer(t, svc, projects, testActor(t))
 
 	// ListRecordPresets omits values and rejects unknown or out-of-range query parameters.
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/projects/proj-1/record-presets?typeId=story&limit=25", nil))
-	if rec.Code != http.StatusOK || svc.lastProjectID != "proj-1" ||
-		svc.lastPresetListQuery.TypeID != "story" || svc.lastPresetListQuery.Limit != 25 {
-		t.Fatalf("unexpected list presets response: HTTP %d %s query=%+v", rec.Code, rec.Body, svc.lastPresetListQuery)
+	if rec.Code != http.StatusOK || projects.lastProjectID != "proj-1" ||
+		projects.lastPresetListQuery.TypeID != "story" || projects.lastPresetListQuery.Limit != 25 {
+		t.Fatalf("unexpected list presets response: HTTP %d %s query=%+v", rec.Code, rec.Body, projects.lastPresetListQuery)
 	}
 	if strings.Contains(rec.Body.String(), `"values"`) {
 		t.Fatalf("list presets must omit values: %s", rec.Body)
@@ -43,6 +45,7 @@ func TestRecordPresetHandlers(t *testing.T) {
 		"/api/v1/projects/proj-1/record-presets?limit=0",
 		"/api/v1/projects/proj-1/record-presets?limit=101",
 		"/api/v1/projects/proj-1/record-presets?unknown=1",
+		"/api/v1/projects/proj-1/record-presets?typeId=",
 		"/api/v1/projects/proj-1/record-presets?typeId=a&typeId=b",
 		"/api/v1/projects/proj-1/record-presets?cursor=" + strings.Repeat("a", 1025),
 	} {
@@ -56,7 +59,7 @@ func TestRecordPresetHandlers(t *testing.T) {
 	// GetRecordPreset returns values and rejects malformed presetId.
 	rec = httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/projects/proj-1/record-presets/"+presetID, nil))
-	if rec.Code != http.StatusOK || svc.lastPresetID != presetID || !strings.Contains(rec.Body.String(), `"priority":"p1"`) {
+	if rec.Code != http.StatusOK || projects.lastPresetID != presetID || !strings.Contains(rec.Body.String(), `"priority":"p1"`) {
 		t.Fatalf("unexpected get preset response: HTTP %d %s", rec.Code, rec.Body)
 	}
 	rec = httptest.NewRecorder()
@@ -87,6 +90,8 @@ func TestRecordPresetHandlers(t *testing.T) {
 	}
 	for _, badBody := range []string{
 		`{"name":"Missing Both"}`,
+		`{"typeId":"","sourceRecordId":"` + sourceID + `","name":"Empty Type"}`,
+		`{"typeId":"story","sourceRecordId":"","name":"Empty Source"}`,
 		`{"typeId":"story","sourceRecordId":"` + sourceID + `","name":"Both Set"}`,
 		`{"sourceRecordId":"not-a-uuid","name":"Bad Source"}`,
 		`{"sourceRecordId":"` + sourceID + `","name":"With Title","title":"Forbidden"}`,

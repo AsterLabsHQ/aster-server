@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 
@@ -22,7 +20,6 @@ import (
 
 var exportColumnTitles = map[string]string{
 	workitemquery.ColID:        "工作项 ID",
-	workitemquery.ColCode:      "展示编号",
 	workitemquery.ColTitle:     "名称",
 	workitemquery.ColType:      "工作项类型 ID",
 	workitemquery.ColStatus:    "状态 ID",
@@ -65,11 +62,7 @@ func normalizeRecordExport(input *workitemquery.RecordExportInput) (workitemquer
 		return workitemquery.RecordQueryInput{}, "", errs.Invalid("invalid_record_export", "仅按工作项标识导出时可忽略不可用的记录")
 	}
 	if input.Columns == nil {
-		if input.Importable {
-			input.Columns = []string{workitemquery.ColID, workitemquery.ColCode, workitemquery.ColTitle}
-		} else {
-			input.Columns = []string{workitemquery.ColTitle}
-		}
+		input.Columns = []string{workitemquery.ColTitle}
 	}
 	if len(input.Columns) == 0 || !validDefinitionIDs(input.Columns, 84) {
 		return workitemquery.RecordQueryInput{}, "", errs.Invalid("invalid_record_export", "请选择 1 至 84 个不同的导出列")
@@ -190,7 +183,7 @@ func (access readAccess) writeRecordExport(ctx context.Context, revision int64, 
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := export.loadSchemaMetadata(ctx, access, definition); err != nil {
+		if err := export.loadSchemaMetadata(ctx, access, definition, plan.typeIDs); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -301,7 +294,7 @@ func canReadRelationFilterField(ctx context.Context, access readAccess, rel rela
 	return access.allowsUnscopedFieldRead(ctx, policy.readRoles, policy.readGroups)
 }
 
-func (export *recordExportWriter) loadSchemaMetadata(ctx context.Context, access readAccess, definition projectDefinition) error {
+func (export *recordExportWriter) loadSchemaMetadata(ctx context.Context, access readAccess, definition projectDefinition, typeIDs []string) error {
 	export.fieldsByType = make(map[string]map[string]fieldDef, len(definition.Types))
 	export.columnLabels = make(map[string]string, len(export.columns))
 	readableFieldNames := make(map[string]string)
@@ -318,6 +311,13 @@ func (export *recordExportWriter) loadSchemaMetadata(ctx context.Context, access
 		typeFields := projectTypeFieldMap(definition, kind)
 		export.fieldsByType[kind.ID] = typeFields
 		for id, field := range typeFields {
+			if id == workitemquery.ColCode {
+				if len(typeIDs) > 0 && !slices.Contains(typeIDs, kind.ID) {
+					continue
+				}
+				// A hidden custom field must keep its raw header.
+				export.columnLabels[id] = id
+			}
 			if _, ok := readableFieldNames[id]; ok {
 				continue
 			}
@@ -433,6 +433,9 @@ func (export *recordExportWriter) close() {
 }
 
 func (export *recordExportWriter) displayHeader(column string, forCSV bool) string {
+	if column == workitemquery.ColCode && export.columnLabels[column] == "" {
+		return "展示编号"
+	}
 	if export.importable {
 		if label := export.columnLabels[column]; label != "" {
 			if forCSV {
@@ -837,52 +840,26 @@ func loadRecordExportMetadata(ctx context.Context, access readAccess, rows []rec
 		ids = append(ids, row.ID)
 	}
 	byID := make(map[string]recordExportMetadata, len(rows))
-	if includeCode {
-		type codePair struct {
-			id   string
-			code string
-		}
-		codeRows, err := access.tx.QueryContext(ctx, `SELECT r.id::text, `+sqlRecordDisplayCode+`
+	if includeCode || includeSchedule {
+		metaRows, err := access.tx.QueryContext(ctx, `SELECT r.id::text,
+			CASE WHEN $4::boolean THEN `+sqlRecordDisplayCode+` ELSE '' END,
+			CASE WHEN $5::boolean AND (planned_start_date IS NOT NULL OR planned_due_date IS NOT NULL OR estimate_minutes IS NOT NULL)
+				THEN jsonb_strip_nulls(jsonb_build_object(
+					'startDate',planned_start_date,'dueDate',planned_due_date,'estimateMinutes',estimate_minutes))::text
+				ELSE '' END
 			FROM records r
 			WHERE (r.tenant_id, r.project_id) = ($1, $2) AND r.id = ANY($3::uuid[])`,
-			access.tenantID(), access.projectID, ids)
+			access.tenantID(), access.projectID, ids, includeCode, includeSchedule)
 		if err != nil {
 			return nil, err
 		}
-		codes, err := platformdb.ScanRows(codeRows, func(row platformdb.RowScanner) (codePair, error) {
-			var p codePair
-			err := row.Scan(&p.id, &p.code)
-			return p, err
-		})
-		if err != nil {
-			return nil, err
-		}
-		for _, pair := range codes {
-			if pair.code == "" {
-				continue
-			}
-			meta := byID[pair.id]
-			meta.id = pair.id
-			meta.displayCode = pair.code
-			byID[pair.id] = meta
-		}
-	}
-	if includeSchedule {
-		schedRows, err := access.tx.QueryContext(ctx, `SELECT id,jsonb_strip_nulls(jsonb_build_object(
-			'startDate',planned_start_date,'dueDate',planned_due_date,'estimateMinutes',estimate_minutes))::text
-			FROM records WHERE (tenant_id,project_id)=($1,$2) AND id=ANY($3::uuid[])
-			AND (planned_start_date IS NOT NULL OR planned_due_date IS NOT NULL OR estimate_minutes IS NOT NULL)`,
-			access.tenantID(), access.projectID, ids)
-		if err != nil {
-			return nil, err
-		}
-		items, err := platformdb.ScanRows(schedRows, func(row platformdb.RowScanner) (recordExportMetadata, error) {
+		items, err := platformdb.ScanRows(metaRows, func(row platformdb.RowScanner) (recordExportMetadata, error) {
 			var item recordExportMetadata
-			if err := row.Scan(&item.id, &item.schedule); err != nil {
+			if err := row.Scan(&item.id, &item.displayCode, &item.schedule); err != nil {
 				return item, err
 			}
 			var sched exportSchedule
-			if err := json.Unmarshal([]byte(item.schedule), &sched); err == nil {
+			if item.schedule != "" && json.Unmarshal([]byte(item.schedule), &sched) == nil {
 				item.scheduleStruct = &sched
 			}
 			return item, nil
@@ -891,11 +868,7 @@ func loadRecordExportMetadata(ctx context.Context, access readAccess, rows []rec
 			return nil, err
 		}
 		for _, item := range items {
-			meta := byID[item.id]
-			meta.id = item.id
-			meta.schedule = item.schedule
-			meta.scheduleStruct = item.scheduleStruct
-			byID[item.id] = meta
+			byID[item.id] = item
 		}
 	}
 	if includeParent {
@@ -988,7 +961,11 @@ func loadRecordExportMetadata(ctx context.Context, access readAccess, rows []rec
 }
 
 func (export *recordExportWriter) writePage(ctx context.Context, access readAccess, rows []recordQueryRow) error {
-	metadata, err := loadRecordExportMetadata(ctx, access, rows, export.includeCode, export.includeSchedule, export.includeParent, export.relationColumns)
+	includeCode := export.includeCode && slices.ContainsFunc(rows, func(row recordQueryRow) bool {
+		_, custom := export.fieldsByType[row.TypeID][workitemquery.ColCode]
+		return !custom
+	})
+	metadata, err := loadRecordExportMetadata(ctx, access, rows, includeCode, export.includeSchedule, export.includeParent, export.relationColumns)
 	if err != nil {
 		return err
 	}
@@ -1036,20 +1013,13 @@ func (export *recordExportWriter) write(cells []string) error {
 }
 
 func recordExportCell(row recordQueryRow, meta recordExportMetadata, field fieldDef, hasField bool, column string, forCSV bool) string {
-	safe := func(text string) string {
-		if forCSV {
-			return safeRecordCSVText(text)
-		}
-		return text
+	safe := func(text string) string { return workitemquery.ExportText(text, forCSV) }
+	if column == workitemquery.ColCode && !hasField {
+		return safe(meta.displayCode)
 	}
 	switch column {
 	case workitemquery.ColID:
 		return safe(row.ID)
-	case workitemquery.ColCode:
-		if meta.displayCode != "" {
-			return safe(meta.displayCode)
-		}
-		return safe(row.DisplayCode)
 	case workitemquery.ColTitle:
 		return safe(row.Title)
 	case workitemquery.ColType:
@@ -1108,47 +1078,25 @@ func recordExportCell(row recordQueryRow, meta recordExportMetadata, field field
 	}
 }
 
-// importableOptionPaths keeps only cascading paths that resolve uniquely back to
-// their option ID on import, avoiding collisions with labels containing " / " or duplicate paths.
 func importableOptionPaths(options []configmodel.Option, paths map[string]string) map[string]string {
 	if len(paths) == 0 {
 		return nil
 	}
-	idSet := make(map[string]bool, len(options))
-	tokenCounts := make(map[string]int, len(options))
+	labels := make(map[string]string, len(options))
 	for _, opt := range options {
-		idSet[opt.ID] = true
-		if opt.Label != "" {
-			tokenCounts[opt.Label]++
-		}
-		if path := paths[opt.ID]; path != "" && path != opt.Label {
-			tokenCounts[path]++
-		}
+		labels[opt.ID] = opt.Label
 	}
-	out := make(map[string]string, len(paths))
-	for id, path := range paths {
-		if tokenCounts[path] == 1 && (!idSet[path] || path == id) {
-			out[id] = path
-		}
-	}
-	return out
+	return workitemquery.ImportableOptionPaths(labels, paths)
 }
 
 func formatImportableExportCell(row recordQueryRow, meta recordExportMetadata, field fieldDef, hasField bool, column string, forCSV bool) string {
-	safe := func(text string) string {
-		if forCSV {
-			return safeRecordCSVText(text)
-		}
-		return text
+	safe := func(text string) string { return workitemquery.ExportText(text, forCSV) }
+	if column == workitemquery.ColCode && !hasField {
+		return safe(meta.displayCode)
 	}
 	switch column {
 	case workitemquery.ColID:
 		return safe(row.ID)
-	case workitemquery.ColCode:
-		if meta.displayCode != "" {
-			return safe(meta.displayCode)
-		}
-		return safe(row.DisplayCode)
 	case workitemquery.ColTitle:
 		return safe(row.Title)
 	case workitemquery.ColType:
@@ -1165,89 +1113,17 @@ func formatImportableExportCell(row recordQueryRow, meta recordExportMetadata, f
 		if strings.HasPrefix(column, workitemquery.RelationColPrefix) || strings.HasPrefix(column, workitemquery.RelationReversePrefix) {
 			return safe(strings.Join(meta.relations[column], "|"))
 		}
-		raw := row.Values[column]
-		if len(raw) == 0 || string(raw) == "null" {
-			return ""
-		}
-		if hasField {
-			switch field.Kind {
-			case "multi_select":
-				var items []string
-				if json.Unmarshal(raw, &items) == nil {
-					for i, id := range items {
-						if path := field.ImportableOptionPaths[id]; path != "" && !strings.ContainsRune(path, '|') {
-							items[i] = path
-						}
-					}
-					return safe(strings.Join(items, "|"))
-				}
-			case "multi_member", "tags":
-				var items []string
-				if json.Unmarshal(raw, &items) == nil {
-					return safe(strings.Join(items, "|"))
-				}
-			case "date_range":
-				var dr fieldDateRange
-				if json.Unmarshal(raw, &dr) == nil && dr.StartDate != "" && dr.EndDate != "" {
-					return dr.StartDate + " ~ " + dr.EndDate
-				}
-			case "boolean":
-				var b bool
-				if json.Unmarshal(raw, &b) == nil {
-					if b {
-						return "true"
-					}
-					return "false"
-				}
-			case "select":
-				var text string
-				if json.Unmarshal(raw, &text) == nil {
-					if path := field.ImportableOptionPaths[text]; path != "" {
-						return safe(path)
-					}
-					return safe(text)
-				}
-			case "text", "rich_text", "url", "date", "member":
-				var text string
-				if json.Unmarshal(raw, &text) == nil {
-					return safe(text)
-				}
-			case "number", "percentage":
-				return string(raw)
-			}
-		}
-		if raw[0] == '"' {
-			var text string
-			if json.Unmarshal(raw, &text) == nil {
-				return safe(text)
-			}
-		}
-		return string(raw)
+		return workitemquery.ImportableFieldText(row.Values[column], field.Kind, field.ImportableOptionPaths, forCSV)
 	}
 }
 
 func formatImportableSchedule(schedule *exportSchedule) string {
-	if schedule == nil || (schedule.StartDate == "" && schedule.DueDate == "") {
+	if schedule == nil {
 		return ""
 	}
-	if schedule.StartDate != "" && schedule.DueDate != "" {
-		return schedule.StartDate + " ~ " + schedule.DueDate
-	}
-	if schedule.StartDate != "" {
-		return schedule.StartDate + " ~"
-	}
-	return "~ " + schedule.DueDate
+	return workitemquery.ImportableScheduleText(schedule.StartDate, schedule.DueDate)
 }
 
 func safeRecordCSVText(value string) string {
-	trimmed := strings.TrimLeftFunc(value, func(char rune) bool {
-		return unicode.Is(unicode.Cf, char) || unicode.IsSpace(char) && char != '\t' && char != '\r' && char != '\n'
-	})
-	first, _ := utf8.DecodeRuneInString(trimmed)
-	switch first {
-	case '=', '+', '-', '@', '＝', '＋', '－', '＠', '\t', '\r', '\n':
-		return "'" + value
-	default:
-		return value
-	}
+	return workitemquery.ExportText(value, true)
 }

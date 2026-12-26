@@ -133,6 +133,24 @@ func TestCommentReplyNotificationsUseOneReceiptAndLiveAccess(t *testing.T) {
 		MutedKinds: []string{"followed_work_item"}, MutedProjectIDs: []string{project.ID},
 	})
 	must(t, err)
+	// A failed receipt must roll back the reply and release its idempotency key.
+	_, err = db.ExecContext(ctx, `ALTER TABLE member_follower_notifications
+		ADD CONSTRAINT reject_comment_reply_detail_for_test CHECK (kind <> 'comment_reply') NOT VALID`)
+	must(t, err)
+	_, err = world.WorkItems.CreateRecordComment(ctx, workItemActorForAPITest(t, author), project.ID, item.ID,
+		workitemfixture.CreateRecordCommentInput{Body: "讨论内容reply", ParentCommentID: root.ID, MentionMemberIDs: []string{owner.MemberID}}, "reply")
+	if err == nil {
+		t.Fatal("reply committed after receipt insert failed")
+	}
+	_, err = db.ExecContext(ctx, `ALTER TABLE member_follower_notifications DROP CONSTRAINT reject_comment_reply_detail_for_test`)
+	must(t, err)
+	var retained bool
+	must(t, db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_comments
+		WHERE (tenant_id,project_id,record_id,author_member_id)=($1,$2,$3,$4))`,
+		owner.TenantID, project.ID, item.ID, author.MemberID).Scan(&retained))
+	if retained {
+		t.Fatal("failed receipt left the reply in storage")
+	}
 	reply := post(author, root.ID, "reply", owner.MemberID)
 	if retry := post(author, root.ID, "reply", owner.MemberID); retry.ID != reply.ID {
 		t.Fatal("replaying a reply created another comment")
@@ -172,10 +190,14 @@ func TestCommentReplyNotificationsUseOneReceiptAndLiveAccess(t *testing.T) {
 	}
 
 	// Later mentions must not redeliver the same reply.
+	edited, err := world.WorkItems.UpdateRecordComment(ctx, workItemActorForAPITest(t, author), project.ID, item.ID, reply.ID,
+		workitemfixture.UpdateRecordCommentInput{Body: reply.Body, Revision: reply.Revision, MentionMemberIDs: []string{}})
+	must(t, err)
 	_, err = world.WorkItems.UpdateRecordComment(ctx, workItemActorForAPITest(t, author), project.ID, item.ID, reply.ID,
-		workitemfixture.UpdateRecordCommentInput{Body: reply.Body, Revision: reply.Revision,
+		workitemfixture.UpdateRecordCommentInput{Body: reply.Body, Revision: edited.Revision,
 			MentionMemberIDs: []string{owner.MemberID, peer.MemberID, observer.MemberID}})
 	must(t, err)
+	notice(owner, reply.ID, "comment_mention")
 	notice(peer, reply.ID, "comment_reply")
 	notice(observer, reply.ID, "followed_work_item")
 

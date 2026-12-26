@@ -40,8 +40,8 @@ func CollectProjectTemplateSectionIssues(bundle TemplateBundle, lookup SpaceGrou
 			add(err, location)
 			continue
 		}
-		if err := ValidateAutomationRuleReferences(types, &contents.definition, preset.Trigger, preset.EffectiveConditionMatch(), preset.Conditions, preset.EffectiveActions()); err != nil {
-			add(AutomationTemplateError(preset.ID, err), location)
+		if err := validateAutomationTemplateReferences(preset, types, &contents.definition); err != nil {
+			add(err, location)
 		}
 	}
 	return nil
