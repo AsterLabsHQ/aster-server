@@ -41,7 +41,7 @@ func (h *Handler) ListRecordPresets(ctx kratoshttp.Context, actor workitembiz.Ac
 		}
 		query.Limit = limit
 	}
-	if len(query.Cursor) > 512 {
+	if len(query.Cursor) > 1024 {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_cursor", "invalid record preset cursor")
 	}
 	projectID := ctx.Vars().Get("projectId")

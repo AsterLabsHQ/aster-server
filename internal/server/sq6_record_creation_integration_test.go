@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -1082,7 +1083,7 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 			}
 		}
 
-		// Hidden-type preset is visible to admin but excluded from lin's list and get.
+		// Hidden-type preset is visible to admin but excluded from lin's list, filtered list, and get.
 		secretPreset, err := world.WorkItems.CreateRecordPreset(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateRecordPresetInput{
 			TypeID: "secret_type", Name: "Gamma Secret",
 		})
@@ -1112,12 +1113,53 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		if len(bugOnly.Items) != 1 || bugOnly.Items[0].ID != bugPreset.ID {
 			t.Fatalf("unexpected bug-filtered list: %+v", bugOnly)
 		}
+		secretFiltered, err := world.WorkItems.ListRecordPresets(ctx, workItemActorForAPITest(t, lin), project.ID, workitemmodel.RecordPresetListQuery{TypeID: "secret_type"})
+		must(t, err)
+		if len(secretFiltered.Items) != 0 {
+			t.Fatalf("unreadable typeId filter must return empty list: %+v", secretFiltered.Items)
+		}
 		_, err = world.WorkItems.GetRecordPreset(ctx, workItemActorForAPITest(t, lin), project.ID, secretPreset.ID)
 		requireDomainError(t, err, http.StatusNotFound, "record_preset_not_found")
 		adminList, err := world.WorkItems.ListRecordPresets(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.RecordPresetListQuery{})
 		must(t, err)
 		if len(adminList.Items) != 5 {
 			t.Fatalf("admin should see all 5 presets, got %d", len(adminList.Items))
+		}
+
+		// Cursor pagination handles equal prefixes, case collisions across types, accents, and 100-rune CJK names.
+		longCJKName := strings.Repeat("预", 100)
+		for _, spec := range []struct{ typeID, name string }{
+			{"story", "cafe"},
+			{"bug", "Cafe"},
+			{"story", "cafe 2"},
+			{"story", "café"},
+			{"story", longCJKName},
+		} {
+			_, err := world.WorkItems.CreateRecordPreset(ctx, workItemActorForAPITest(t, lin), project.ID, workitemmodel.CreateRecordPresetInput{
+				TypeID: spec.typeID, Name: spec.name,
+			})
+			must(t, err)
+		}
+		var seenIDs []string
+		var seenNames []string
+		cursor := ""
+		for {
+			p, err := world.WorkItems.ListRecordPresets(ctx, workItemActorForAPITest(t, lin), project.ID, workitemmodel.RecordPresetListQuery{Limit: 2, Cursor: cursor})
+			must(t, err)
+			for _, item := range p.Items {
+				if slices.Contains(seenIDs, item.ID) {
+					t.Fatalf("duplicate preset %s across cursor pages", item.ID)
+				}
+				seenIDs = append(seenIDs, item.ID)
+				seenNames = append(seenNames, item.Name)
+			}
+			if p.NextCursor == "" {
+				break
+			}
+			cursor = p.NextCursor
+		}
+		if len(seenIDs) != 9 || !slices.Contains(seenNames, longCJKName) || !slices.Contains(seenNames, "café") {
+			t.Fatalf("expected 9 paginated presets including accented and 100-rune CJK names, got %d: %v", len(seenIDs), seenNames)
 		}
 
 		// Audit events are recorded internally with customer_visible = false (no public webhook).
@@ -1164,6 +1206,7 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 				{ID: "public_note", Key: "public_note", Name: "公开备注", Kind: "text"},
 				{ID: "extra_note", Key: "extra_note", Name: "附加备注", Kind: "text"},
 				{ID: "secret_field", Key: "secret_field", Name: "隐藏字段", Kind: "text"},
+				{ID: "write_open_hidden", Key: "write_open_hidden", Name: "仅读受限字段", Kind: "text"},
 			},
 			Types: []configmodel.ProjectWorkItemType{{
 				ID: "story", Key: "story", Name: "需求",
@@ -1171,6 +1214,8 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 					{FieldID: "public_note"},
 					{FieldID: "extra_note"},
 					{FieldID: "secret_field", ReadGroupIDs: []string{adminGroup.ID}, WriteGroupIDs: []string{adminGroup.ID}},
+					// Open WriteGroupIDs with restricted ReadGroupIDs must still be omitted for lin.
+					{FieldID: "write_open_hidden", ReadGroupIDs: []string{adminGroup.ID}},
 				},
 			}},
 		}
@@ -1179,7 +1224,7 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		_, err = world.Definition.SetProjectMember(ctx, defAdmin, project.ID, lin.MemberID, "editor")
 		must(t, err)
 
-		// lin creates the preset; admin later enriches it with a hidden field.
+		// lin creates the preset; admin later enriches it with hidden fields.
 		preset, err := world.WorkItems.CreateRecordPreset(ctx, workItemActorForAPITest(t, lin), project.ID, workitemmodel.CreateRecordPresetInput{
 			TypeID: "story",
 			Name:   "共享预设",
@@ -1191,9 +1236,10 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 		adminValues := map[string]json.RawMessage{
-			"public_note":  json.RawMessage(`"v1"`),
-			"extra_note":   json.RawMessage(`"to-remove"`),
-			"secret_field": json.RawMessage(`"top-secret"`),
+			"public_note":       json.RawMessage(`"v1"`),
+			"extra_note":        json.RawMessage(`"to-remove"`),
+			"secret_field":      json.RawMessage(`"top-secret"`),
+			"write_open_hidden": json.RawMessage(`"blind-write-secret"`),
 		}
 		preset, err = world.WorkItems.UpdateRecordPreset(ctx, workItemActorForAPITest(t, admin), project.ID, preset.ID, workitemmodel.UpdateRecordPresetInput{
 			Revision: preset.Revision,
@@ -1201,14 +1247,17 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 
-		// Read: lin sees readable values only, with no hint of secret_field.
+		// Read: lin sees readable values only, with no hint of either hidden field.
 		gotLin, err := world.WorkItems.GetRecordPreset(ctx, workItemActorForAPITest(t, lin), project.ID, preset.ID)
 		must(t, err)
-		if _, leaked := gotLin.Values["secret_field"]; leaked || compactJSON(t, gotLin.Values["public_note"]) != `"v1"` {
+		if _, leaked := gotLin.Values["secret_field"]; leaked {
 			t.Fatalf("hidden field leaked on get: %+v", gotLin.Values)
 		}
+		if _, leaked := gotLin.Values["write_open_hidden"]; leaked || compactJSON(t, gotLin.Values["public_note"]) != `"v1"` {
+			t.Fatalf("read-restricted field leaked on get: %+v", gotLin.Values)
+		}
 
-		// Update: submitting the hidden field is refused; replacing readable values preserves secret_field and drops omitted readable extra_note.
+		// Update: submitting hidden fields is refused; replacing readable values preserves both hidden fields and drops extra_note.
 		badValues := map[string]json.RawMessage{"secret_field": json.RawMessage(`"tamper"`)}
 		_, err = world.WorkItems.UpdateRecordPreset(ctx, workItemActorForAPITest(t, lin), project.ID, preset.ID, workitemmodel.UpdateRecordPresetInput{
 			Revision: gotLin.Revision, Values: badValues,
@@ -1223,16 +1272,21 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		if _, leaked := updatedLin.Values["secret_field"]; leaked || compactJSON(t, updatedLin.Values["public_note"]) != `"v2"` {
 			t.Fatalf("unexpected restricted update response: %+v", updatedLin.Values)
 		}
+		if _, leaked := updatedLin.Values["write_open_hidden"]; leaked {
+			t.Fatalf("read-restricted field leaked on restricted update response: %+v", updatedLin.Values)
+		}
 		if _, stillThere := updatedLin.Values["extra_note"]; stillThere {
 			t.Fatalf("omitted readable field should be replaced: %+v", updatedLin.Values)
 		}
 		gotAdmin, err := world.WorkItems.GetRecordPreset(ctx, workItemActorForAPITest(t, admin), project.ID, preset.ID)
 		must(t, err)
-		if compactJSON(t, gotAdmin.Values["secret_field"]) != `"top-secret"` || compactJSON(t, gotAdmin.Values["public_note"]) != `"v2"` {
-			t.Fatalf("hidden field was not preserved across restricted update: %+v", gotAdmin.Values)
+		if compactJSON(t, gotAdmin.Values["secret_field"]) != `"top-secret"` ||
+			compactJSON(t, gotAdmin.Values["write_open_hidden"]) != `"blind-write-secret"` ||
+			compactJSON(t, gotAdmin.Values["public_note"]) != `"v2"` {
+			t.Fatalf("hidden fields were not preserved across restricted update: %+v", gotAdmin.Values)
 		}
 
-		// Use: creating an item with the preset as lin applies public_note and leaves secret_field unset.
+		// Use: creating an item with the preset as lin applies public_note and leaves both hidden fields unset in record and history.
 		createdByLin, err := createAPITestRecord(t, world.WorkItems, ctx, lin, project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID:   "story",
 			PresetID: preset.ID,
@@ -1243,8 +1297,19 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		if adminView.Title != "预设默认标题" || compactJSON(t, adminView.Values["public_note"]) != `"v2"` {
 			t.Fatalf("unexpected record created from preset by lin: %+v", adminView)
 		}
-		if _, set := adminView.Values["secret_field"]; set {
-			t.Fatalf("restricted caller must not inherit hidden preset value on createRecord: %+v", adminView.Values)
+		for _, hiddenID := range []string{"secret_field", "write_open_hidden"} {
+			if _, set := adminView.Values[hiddenID]; set {
+				t.Fatalf("restricted caller must not copy hidden preset field %s on createRecord: %+v", hiddenID, adminView.Values)
+			}
+		}
+		history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, admin), project.ID, createdByLin.ID, workitemmodel.RecordPageQuery{})
+		must(t, err)
+		for _, entry := range history.Items {
+			for _, change := range entry.Changes {
+				if change.FieldID == "secret_field" || change.FieldID == "write_open_hidden" {
+					t.Fatalf("hidden preset field %s must not appear in created record history: %+v", change.FieldID, entry)
+				}
+			}
 		}
 	})
 
@@ -1385,6 +1450,8 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 				},
 				{ID: "points", Key: "points", Name: "点数", Kind: "number"},
 				{ID: "legacy_field", Key: "legacy_field", Name: "旧字段", Kind: "text"},
+				{ID: "owner_member", Key: "owner_member", Name: "负责人", Kind: "member"},
+				{ID: "evolving_field", Key: "evolving_field", Name: "演变字段", Kind: "text"},
 			},
 			Types: []configmodel.ProjectWorkItemType{
 				{
@@ -1394,6 +1461,8 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 						{FieldID: "severity", DefaultValue: json.RawMessage(`"sev_mid"`)},
 						{FieldID: "points", DefaultValue: json.RawMessage(`3`)},
 						{FieldID: "legacy_field"},
+						{FieldID: "owner_member"},
+						{FieldID: "evolving_field"},
 					},
 				},
 				{ID: "bug", Key: "bug", Name: "缺陷"},
@@ -1403,14 +1472,18 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		must(t, err)
 		_, err = world.Definition.SetProjectMember(ctx, defAdmin, project.ID, lin.MemberID, "editor")
 		must(t, err)
+		_, err = world.Definition.SetProjectMember(ctx, defAdmin, project.ID, zhou.MemberID, "editor")
+		must(t, err)
 
 		preset, err := world.WorkItems.CreateRecordPreset(ctx, workItemActorForAPITest(t, lin), project.ID, workitemmodel.CreateRecordPresetInput{
 			TypeID: "story",
 			Name:   "标准需求预设",
 			Title:  "预设标题",
 			Values: map[string]json.RawMessage{
-				"severity":     json.RawMessage(`"sev_high"`),
-				"legacy_field": json.RawMessage(`"old-val"`),
+				"severity":       json.RawMessage(`"sev_high"`),
+				"legacy_field":   json.RawMessage(`"old-val"`),
+				"owner_member":   json.RawMessage(`"zhou"`),
+				"evolving_field": json.RawMessage(`"not-a-number"`),
 			},
 		})
 		must(t, err)
@@ -1419,6 +1492,15 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		})
 		must(t, err)
 
+		// Explicit whitespace title is refused instead of silently falling back to preset title.
+		_, err = createAPITestRecord(t, world.WorkItems, ctx, lin, project.ID, workitemmodel.CreateWorkItemInput{
+			TypeID:   "story",
+			Title:    "   ",
+			PresetID: preset.ID,
+			Values:   map[string]json.RawMessage{"req_summary": json.RawMessage(`"ok"`)},
+		}, "")
+		requireDomainError(t, err, http.StatusBadRequest, "invalid_title")
+
 		// Required field still missing fails with required_field even when preset is supplied.
 		_, err = createAPITestRecord(t, world.WorkItems, ctx, lin, project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID:   "story",
@@ -1426,13 +1508,14 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		}, "")
 		requireFieldError(t, err, "required_field", "req_summary")
 
-		// Request wins over preset, preset wins over type default, type default fills the rest.
+		// Request wins over preset, explicit null leaves optional fields empty instead of taking preset or type defaults.
 		firstItem, err := createAPITestRecord(t, world.WorkItems, ctx, lin, project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID:   "story",
 			Title:    "请求覆盖标题",
 			PresetID: preset.ID,
 			Values: map[string]json.RawMessage{
-				"req_summary": json.RawMessage(`"已填写"`),
+				"req_summary":    json.RawMessage(`"已填写"`),
+				"evolving_field": json.RawMessage(`null`),
 			},
 		}, "preset-create-idem-1")
 		must(t, err)
@@ -1440,8 +1523,28 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 			compactJSON(t, firstItem.Values["req_summary"]) != `"已填写"` ||
 			compactJSON(t, firstItem.Values["severity"]) != `"sev_high"` ||
 			compactJSON(t, firstItem.Values["points"]) != `3` ||
-			compactJSON(t, firstItem.Values["legacy_field"]) != `"old-val"` {
+			compactJSON(t, firstItem.Values["legacy_field"]) != `"old-val"` ||
+			compactJSON(t, firstItem.Values["owner_member"]) != `"zhou"` {
 			t.Fatalf("unexpected record created with preset: %+v", firstItem)
+		}
+		if _, exists := firstItem.Values["evolving_field"]; exists {
+			t.Fatalf("explicit null in request must override preset value: %+v", firstItem.Values)
+		}
+		clearedDefault, err := createAPITestRecord(t, world.WorkItems, ctx, lin, project.ID, workitemmodel.CreateWorkItemInput{
+			TypeID:   "story",
+			PresetID: preset.ID,
+			Values: map[string]json.RawMessage{
+				"req_summary":    json.RawMessage(`"留空验证"`),
+				"severity":       json.RawMessage(`null`),
+				"points":         json.RawMessage(`null`),
+				"evolving_field": json.RawMessage(`null`),
+			},
+		}, "")
+		must(t, err)
+		for _, emptyID := range []string{"severity", "points", "evolving_field"} {
+			if _, exists := clearedDefault.Values[emptyID]; exists {
+				t.Fatalf("explicit null must keep %s empty instead of applying preset or default: %+v", emptyID, clearedDefault.Values)
+			}
 		}
 
 		// Wrong preset type and unknown preset both return 400.
@@ -1458,13 +1561,27 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 		}, "")
 		requireDomainError(t, err, http.StatusBadRequest, "record_preset_not_found")
 
-		// Disable sev_high and remove legacy_field: preset creation drops both and falls back to severity default sev_mid.
+		// Disable sev_high, remove legacy_field, depart zhou, and change evolving_field kind from text to number.
+		must(t, world.Definition.RemoveProjectMember(ctx, defAdmin, project.ID, zhou.MemberID))
 		def.Fields[1].Options[0].Disabled = true
-		def.Fields = def.Fields[:3]
-		def.Types[0].FieldBindings = def.Types[0].FieldBindings[:3]
+		def.Fields[5].Kind = "number"
+		def.Fields = []configmodel.ProjectField{def.Fields[0], def.Fields[1], def.Fields[2], def.Fields[4], def.Fields[5]}
+		def.Types[0].FieldBindings = []configmodel.ProjectFieldBinding{
+			def.Types[0].FieldBindings[0],
+			def.Types[0].FieldBindings[1],
+			def.Types[0].FieldBindings[2],
+			def.Types[0].FieldBindings[4],
+			def.Types[0].FieldBindings[5],
+		}
 		_, err = publishAPITestDefinition(ctx, world.Definition, defAdmin, project.ID, def)
 		must(t, err)
 
+		// Aged preset stays readable, and createRecord drops disabled option, removed field, departed member, and incompatible kind.
+		agedRead, err := world.WorkItems.GetRecordPreset(ctx, workItemActorForAPITest(t, lin), project.ID, preset.ID)
+		must(t, err)
+		if agedRead.ID != preset.ID {
+			t.Fatalf("aged preset became unreadable: %+v", agedRead)
+		}
 		afterSchemaChange, err := createAPITestRecord(t, world.WorkItems, ctx, lin, project.ID, workitemmodel.CreateWorkItemInput{
 			TypeID:   "story",
 			PresetID: preset.ID,
@@ -1479,8 +1596,10 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 			compactJSON(t, afterSchemaChange.Values["points"]) != `21` {
 			t.Fatalf("unexpected record after disabling option and removing field: %+v", afterSchemaChange)
 		}
-		if _, exists := afterSchemaChange.Values["legacy_field"]; exists {
-			t.Fatalf("removed field must not be copied from preset: %+v", afterSchemaChange.Values)
+		for _, droppedID := range []string{"legacy_field", "owner_member", "evolving_field"} {
+			if _, exists := afterSchemaChange.Values[droppedID]; exists {
+				t.Fatalf("aged preset value %s must not be copied: %+v", droppedID, afterSchemaChange.Values)
+			}
 		}
 
 		// Updating the preset does not change previously created records, and idempotency replay still returns firstItem.
@@ -1500,7 +1619,8 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 			Title:    "请求覆盖标题",
 			PresetID: preset.ID,
 			Values: map[string]json.RawMessage{
-				"req_summary": json.RawMessage(`"已填写"`),
+				"req_summary":    json.RawMessage(`"已填写"`),
+				"evolving_field": json.RawMessage(`null`),
 			},
 		}, "preset-create-idem-1")
 		must(t, err)
@@ -1512,7 +1632,8 @@ func TestRecordPresetsOnPostgres(t *testing.T) {
 			TypeID: "story",
 			Title:  "请求覆盖标题",
 			Values: map[string]json.RawMessage{
-				"req_summary": json.RawMessage(`"已填写"`),
+				"req_summary":    json.RawMessage(`"已填写"`),
+				"evolving_field": json.RawMessage(`null`),
 			},
 		}, "preset-create-idem-1")
 		requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")

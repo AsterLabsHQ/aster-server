@@ -44,6 +44,7 @@ func TestRecordPresetHandlers(t *testing.T) {
 		"/api/v1/projects/proj-1/record-presets?limit=101",
 		"/api/v1/projects/proj-1/record-presets?unknown=1",
 		"/api/v1/projects/proj-1/record-presets?typeId=a&typeId=b",
+		"/api/v1/projects/proj-1/record-presets?cursor=" + strings.Repeat("a", 1025),
 	} {
 		rec = httptest.NewRecorder()
 		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
@@ -65,24 +66,33 @@ func TestRecordPresetHandlers(t *testing.T) {
 	}
 
 	// CreateRecordPreset accepts both direct and sourceRecordId forms and rejects mixed or empty forms.
-	for _, body := range []string{
-		`{"typeId":"story","name":"Direct","title":"T","values":{"priority":"p1"}}`,
-		`{"sourceRecordId":"` + sourceID + `","name":"From Source"}`,
-	} {
-		rec = httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/proj-1/record-presets", strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		srv.ServeHTTP(rec, req)
-		if rec.Code != http.StatusCreated {
-			t.Fatalf("expected 201 for %s, got %d %s", body, rec.Code, rec.Body)
-		}
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/proj-1/record-presets",
+		strings.NewReader(`{"typeId":"story","name":"Direct","title":"T","values":{"priority":"p1"}}`))
+	req.Header.Set("Content-Type", "application/json")
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated || svc.lastCreatePresetInput.TypeID != "story" ||
+		svc.lastCreatePresetInput.Name != "Direct" || svc.lastCreatePresetInput.Title != "T" ||
+		string(svc.lastCreatePresetInput.Values["priority"]) != `"p1"` {
+		t.Fatalf("unexpected direct create preset response: HTTP %d %s input=%+v", rec.Code, rec.Body, svc.lastCreatePresetInput)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/projects/proj-1/record-presets",
+		strings.NewReader(`{"sourceRecordId":"`+sourceID+`","name":"From Source"}`))
+	req.Header.Set("Content-Type", "application/json")
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated || svc.lastCreatePresetInput.SourceRecordID != sourceID ||
+		svc.lastCreatePresetInput.Name != "From Source" {
+		t.Fatalf("unexpected source create preset response: HTTP %d %s input=%+v", rec.Code, rec.Body, svc.lastCreatePresetInput)
 	}
 	for _, badBody := range []string{
 		`{"name":"Missing Both"}`,
 		`{"typeId":"story","sourceRecordId":"` + sourceID + `","name":"Both Set"}`,
 		`{"sourceRecordId":"not-a-uuid","name":"Bad Source"}`,
 		`{"sourceRecordId":"` + sourceID + `","name":"With Title","title":"Forbidden"}`,
+		`{"sourceRecordId":"` + sourceID + `","name":"With Empty Title","title":""}`,
 		`{"sourceRecordId":"` + sourceID + `","name":"With Values","values":{"priority":"p1"}}`,
+		`{"sourceRecordId":"` + sourceID + `","name":"With Empty Values","values":{}}`,
 	} {
 		rec = httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/proj-1/record-presets", strings.NewReader(badBody))

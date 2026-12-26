@@ -75,6 +75,27 @@ func TestRecordPresetPaginationCursor(t *testing.T) {
 	if _, _, err := parseRecordPresetPagination(workitembiz.RecordPresetListQuery{Cursor: "not-valid-base64!"}, actor, "proj-1"); !errs.HasCode(err, "invalid_cursor") {
 		t.Fatalf("malformed cursor err = %v, want invalid_cursor", err)
 	}
+	if _, _, err := parseRecordPresetPagination(workitembiz.RecordPresetListQuery{Cursor: strings.Repeat("a", maxRecordPresetCursorBytes+1)}, actor, "proj-1"); !errs.HasCode(err, "invalid_cursor") {
+		t.Fatalf("oversized cursor err = %v, want invalid_cursor", err)
+	}
+	// Long non-ASCII and JSON-escaped 100-rune names expand beyond 512 base64 bytes and must still paginate.
+	for _, sortKey := range []string{strings.Repeat("预", 100), strings.Repeat("<", 100)} {
+		longToken, err := encodeRecordPresetCursor(first.Scope, sortKey, presetID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, decodedLong, err := parseRecordPresetPagination(workitembiz.RecordPresetListQuery{TypeID: "story", Cursor: longToken}, actor, "proj-1")
+		if err != nil || decodedLong.SortKey != sortKey || decodedLong.ID != presetID {
+			t.Fatalf("long cursor (%d bytes) decode = (%+v, %v)", len(longToken), decodedLong, err)
+		}
+	}
+	nulToken, err := encodeRecordPresetCursor(first.Scope, "a\x00b", presetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := parseRecordPresetPagination(workitembiz.RecordPresetListQuery{TypeID: "story", Cursor: nulToken}, actor, "proj-1"); !errs.HasCode(err, "invalid_cursor") {
+		t.Fatalf("NUL sortKey cursor err = %v, want invalid_cursor", err)
+	}
 	if _, _, err := parseRecordPresetPagination(workitembiz.RecordPresetListQuery{Limit: 101}, actor, "proj-1"); !errs.HasCode(err, "invalid_limit") {
 		t.Fatalf("oversized limit err = %v, want invalid_limit", err)
 	}

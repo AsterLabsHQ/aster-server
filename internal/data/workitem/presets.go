@@ -22,6 +22,11 @@ const (
 	recordPresetUpdatedEvent = "project.record_preset_updated"
 	recordPresetDeletedEvent = "project.record_preset_deleted"
 
+	// 100-rune UTF-8 or JSON-escaped names expand past 512 bytes once base64-encoded.
+	maxRecordPresetCursorBytes = 1024
+	// Match the HTTP record-value body limit so hidden+public merges stay bounded.
+	maxRecordPresetValuesBytes = 1 << 18
+
 	recordPresetSummaryColumns = `p.id::text, p.type_id, p.name, p.description, p.title, p.revision,
 		p.created_by_member_id, p.created_at, p.updated_at`
 	recordPresetColumns = recordPresetSummaryColumns + `, p.attributes`
@@ -83,13 +88,13 @@ func parseRecordPresetPagination(query workitembiz.RecordPresetListQuery, actor 
 		return limit, recordPresetCursor{Scope: scope}, nil
 	}
 	invalidCursor := invalid("invalid_cursor", "预设分页标识无效")
-	if len(query.Cursor) > 512 {
+	if len(query.Cursor) > maxRecordPresetCursorBytes {
 		return 0, recordPresetCursor{}, invalidCursor
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(query.Cursor)
 	var pos recordPresetCursor
 	if err != nil || json.Unmarshal(raw, &pos) != nil || pos.Scope != scope ||
-		!workitembiz.ValidWorkItemID(pos.ID) || pos.SortKey == "" {
+		!workitembiz.ValidWorkItemID(pos.ID) || pos.SortKey == "" || strings.ContainsRune(pos.SortKey, 0) {
 		return 0, recordPresetCursor{}, invalidCursor
 	}
 	return limit, pos, nil
@@ -103,6 +108,20 @@ func encodeRecordPresetCursor(scope, sortKey, id string) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(encoded), nil
 }
 
+func decodePresetValues(raw []byte) (map[string]json.RawMessage, error) {
+	values := map[string]json.RawMessage{}
+	if len(raw) == 0 {
+		return values, nil
+	}
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return nil, err
+	}
+	if values == nil {
+		values = map[string]json.RawMessage{}
+	}
+	return values, nil
+}
+
 func scanRecordPreset(row scanner) (workitembiz.RecordPreset, error) {
 	var item workitembiz.RecordPreset
 	var rawValues []byte
@@ -113,16 +132,44 @@ func scanRecordPreset(row scanner) (workitembiz.RecordPreset, error) {
 		return item, err
 	}
 	item.CreatedAt, item.UpdatedAt = item.CreatedAt.UTC(), item.UpdatedAt.UTC()
-	item.Values = map[string]json.RawMessage{}
-	if len(rawValues) > 0 {
-		if err := json.Unmarshal(rawValues, &item.Values); err != nil {
-			return item, err
-		}
-		if item.Values == nil {
-			item.Values = map[string]json.RawMessage{}
-		}
+	var err error
+	item.Values, err = decodePresetValues(rawValues)
+	return item, err
+}
+
+func (access recordAccess) projectPresetValues(ctx context.Context, item workitembiz.RecordPreset) (workitembiz.RecordPreset, error) {
+	probe := workitembiz.Record{TypeID: item.TypeID, Values: item.Values}
+	projected, err := access.projectRecordFieldValues(ctx, probe, item.Values)
+	if err != nil {
+		return workitembiz.RecordPreset{}, err
 	}
+	if projected == nil {
+		projected = map[string]json.RawMessage{}
+	}
+	item.Values = projected
 	return item, nil
+}
+
+func requireUniquePresetName(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID, name, excludeID string) error {
+	var duplicate bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM record_presets
+		WHERE (tenant_id, project_id, type_id) = ($1, $2, $3)
+		  AND lower(name) = lower($4)
+		  AND ($5::uuid IS NULL OR id <> $5::uuid)
+	)`, tenantID, projectID, typeID, name, sql.NullString{String: excludeID, Valid: excludeID != ""}).Scan(&duplicate); err != nil {
+		return err
+	}
+	if duplicate {
+		return conflict("record_preset_name_exists", "同一工作项类型下已存在同名预设")
+	}
+	return nil
+}
+
+func (s *Service) appendRecordPresetEvent(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, eventType string, preset workitembiz.RecordPreset) error {
+	return s.appendProjectEvent(ctx, tx, actor, projectID, eventType,
+		ProjectEventResource{Type: "record_preset", ID: preset.ID, Revision: preset.Revision},
+		map[string]any{"presetId": preset.ID, "typeId": preset.TypeID, "name": preset.Name})
 }
 
 func validatePresetValues(ctx context.Context, access recordAccess, definition configmodel.ProjectDefinition,
@@ -149,16 +196,6 @@ func validatePresetValues(ctx context.Context, access recordAccess, definition c
 		}
 		if field.Kind == attachmentFieldKind {
 			return nil, access.describeFieldError(ctx, probe, nil, atFields(invalid("preset_field_unsupported", "预设不支持附件字段"), id))
-		}
-		if field.Kind == compoundFieldKind {
-			for _, child := range field.Children {
-				if child.Kind == formulaFieldKind {
-					return nil, access.describeFieldError(ctx, probe, nil, atFields(readOnlyFormula(), id))
-				}
-				if child.Kind == attachmentFieldKind {
-					return nil, access.describeFieldError(ctx, probe, nil, atFields(invalid("preset_field_unsupported", "预设不支持附件字段"), id))
-				}
-			}
 		}
 		if recordValueCleared(raw) {
 			continue
@@ -287,17 +324,8 @@ func (s *Service) GetRecordPreset(ctx context.Context, actor workitembiz.Actor, 
 		if err != nil {
 			return err
 		}
-		probe := workitembiz.Record{TypeID: item.TypeID, Values: item.Values}
-		projected, err := access.projectRecordFieldValues(ctx, probe, item.Values)
-		if err != nil {
-			return err
-		}
-		if projected == nil {
-			projected = map[string]json.RawMessage{}
-		}
-		item.Values = projected
-		result = item
-		return nil
+		result, err = access.projectPresetValues(ctx, item)
+		return err
 	})
 	if err != nil {
 		return workitembiz.RecordPreset{}, err
@@ -337,7 +365,8 @@ func (s *Service) CreateRecordPreset(ctx context.Context, actor workitembiz.Acto
 	}
 
 	var created workitembiz.RecordPreset
-	err = s.writeProjectWithTenantGuard(ctx, actor, projectID, "", true, func(tx *sql.Tx, revision int64) error {
+	// Lock tenant, member identities, and project in canonical order before inserting rows referencing tenant_members.
+	err = s.writeOrdinaryProjectRecord(ctx, actor, projectID, "", false, func(tx *sql.Tx, revision int64) error {
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
@@ -416,22 +445,18 @@ func (s *Service) CreateRecordPreset(ctx context.Context, actor workitembiz.Acto
 		if count >= workitembiz.MaxRecordPresetsPerProject {
 			return conflict("record_preset_limit_exceeded", "每个项目最多保存 200 个工作项预设")
 		}
-		var duplicate bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM record_presets
-			WHERE (tenant_id, project_id, type_id) = ($1, $2, $3) AND lower(name) = lower($4)
-		)`, actor.TenantID(), projectID, typeID, name).Scan(&duplicate); err != nil {
+		if err := requireUniquePresetName(ctx, tx, actor.TenantID(), projectID, typeID, name, ""); err != nil {
 			return err
 		}
-		if duplicate {
-			return conflict("record_preset_name_exists", "同一工作项类型下已存在同名预设")
-		}
 
-		id, err := newSystemID()
+		rawValues, err := json.Marshal(values)
 		if err != nil {
 			return err
 		}
-		rawValues, err := json.Marshal(values)
+		if len(rawValues) > maxRecordPresetValuesBytes {
+			return invalid("invalid_fields", "预设字段值总大小超出限制")
+		}
+		id, err := newSystemID()
 		if err != nil {
 			return err
 		}
@@ -444,9 +469,7 @@ func (s *Service) CreateRecordPreset(ctx context.Context, actor workitembiz.Acto
 		if err != nil {
 			return err
 		}
-		return s.appendProjectEvent(ctx, tx, actor, projectID, recordPresetCreatedEvent,
-			ProjectEventResource{Type: "record_preset", ID: created.ID, Revision: created.Revision},
-			map[string]any{"presetId": created.ID, "typeId": created.TypeID, "name": created.Name})
+		return s.appendRecordPresetEvent(ctx, tx, actor, projectID, recordPresetCreatedEvent, created)
 	})
 	if err != nil {
 		return workitembiz.RecordPreset{}, err
@@ -487,14 +510,9 @@ func (access recordAccess) loadRecordPresetForWrite(ctx context.Context, presetI
 	if !allowed {
 		return workitembiz.RecordPreset{}, configmodel.WorkItemActionPolicy{}, notFoundErr
 	}
-	item.Values = map[string]json.RawMessage{}
-	if len(rawValues) > 0 {
-		if err := json.Unmarshal(rawValues, &item.Values); err != nil {
-			return workitembiz.RecordPreset{}, configmodel.WorkItemActionPolicy{}, err
-		}
-		if item.Values == nil {
-			item.Values = map[string]json.RawMessage{}
-		}
+	item.Values, err = decodePresetValues(rawValues)
+	if err != nil {
+		return workitembiz.RecordPreset{}, configmodel.WorkItemActionPolicy{}, err
 	}
 	var policy configmodel.WorkItemActionPolicy
 	if len(rawPolicy) > 0 {
@@ -505,21 +523,27 @@ func (access recordAccess) loadRecordPresetForWrite(ctx context.Context, presetI
 	return item, policy, nil
 }
 
-func (access recordAccess) authorizeRecordPresetMutation(ctx context.Context, preset workitembiz.RecordPreset, policy configmodel.WorkItemActionPolicy) error {
-	if access.admin {
-		return nil
-	}
-	canCreate, err := access.allowsCreateAction(ctx, policy.Create, true)
+func (access recordAccess) loadMutableRecordPreset(ctx context.Context, presetID string, revision int64) (workitembiz.RecordPreset, error) {
+	current, policy, err := access.loadRecordPresetForWrite(ctx, presetID, missing("record_preset_not_found", "工作项预设不存在或无法访问"))
 	if err != nil {
-		return err
+		return workitembiz.RecordPreset{}, err
 	}
-	if !canCreate {
-		return recordActionForbidden()
+	if !access.admin {
+		canCreate, err := access.allowsCreateAction(ctx, policy.Create, true)
+		if err != nil {
+			return workitembiz.RecordPreset{}, err
+		}
+		if !canCreate {
+			return workitembiz.RecordPreset{}, recordActionForbidden()
+		}
+		if current.CreatedBy != access.actor.MemberID() {
+			return workitembiz.RecordPreset{}, forbidden("record_preset_forbidden", "仅预设创建者或项目管理员可修改或删除此预设")
+		}
 	}
-	if preset.CreatedBy != access.actor.MemberID() {
-		return forbidden("record_preset_forbidden", "仅预设创建者或项目管理员可修改或删除此预设")
+	if current.Revision != revision {
+		return workitembiz.RecordPreset{}, conflict("stale_revision", "工作项预设已更新，请刷新后重试")
 	}
-	return nil
+	return current, nil
 }
 
 // UpdateRecordPreset updates a preset under optimistic revision concurrency, preserving values hidden from the caller.
@@ -555,37 +579,30 @@ func (s *Service) UpdateRecordPreset(ctx context.Context, actor workitembiz.Acto
 	}
 
 	var updated workitembiz.RecordPreset
-	err = s.writeProjectWithTenantGuard(ctx, actor, projectID, "", true, func(tx *sql.Tx, revision int64) error {
+	err = s.writeOrdinaryProjectRecord(ctx, actor, projectID, "", false, func(tx *sql.Tx, revision int64) error {
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
 		}
 		access.projectDefinitions = make(recordProjectDefinitions)
 
-		current, policy, err := access.loadRecordPresetForWrite(ctx, presetID, missing("record_preset_not_found", "工作项预设不存在或无法访问"))
+		current, err := access.loadMutableRecordPreset(ctx, presetID, input.Revision)
 		if err != nil {
 			return err
 		}
-		if err := access.authorizeRecordPresetMutation(ctx, current, policy); err != nil {
-			return err
-		}
-		if current.Revision != input.Revision {
-			return conflict("stale_revision", "工作项预设已更新，请刷新后重试")
-		}
 
-		name := current.Name
+		name, description, title := current.Name, current.Description, current.Title
 		if input.Name != nil {
 			name = nextName
 		}
-		description := current.Description
 		if input.Description != nil {
 			description = nextDescription
 		}
-		title := current.Title
 		if input.Title != nil {
 			title = nextTitle
 		}
 		values := current.Values
+		var addedValues bool
 		if input.Values != nil {
 			definition, err := access.projectDefinitions.load(ctx, tx, actor.TenantID(), projectID, revision)
 			if err != nil {
@@ -599,16 +616,27 @@ func (s *Service) UpdateRecordPreset(ctx context.Context, actor workitembiz.Acto
 			if err != nil {
 				return err
 			}
+			addedValues = len(validated) > 0
 			merged := make(map[string]json.RawMessage, len(validated))
 			if !access.admin && len(current.Values) > 0 {
 				probe := workitembiz.Record{TypeID: current.TypeID, Values: current.Values}
-				readable, err := access.readableRecordFieldIDs(ctx, probe)
+				policies, err := access.fieldPoliciesFor(ctx, current.TypeID, mapKeys(current.Values))
 				if err != nil {
 					return err
 				}
-				// Hidden fields stay untouched when a restricted caller replaces readable values.
-				for fieldID, raw := range current.Values {
-					if !readable[fieldID] {
+				// Lock read groups in sorted field order so concurrent revocation cannot wipe hidden values.
+				for _, fieldID := range slices.Sorted(maps.Keys(current.Values)) {
+					raw := current.Values[fieldID]
+					policy, exists := policies[fieldID]
+					if !exists {
+						merged[fieldID] = raw
+						continue
+					}
+					readable, err := access.allowsRecordField(ctx, probe, policy.read, access.writing)
+					if err != nil {
+						return err
+					}
+					if !readable {
 						merged[fieldID] = raw
 					}
 				}
@@ -620,17 +648,8 @@ func (s *Service) UpdateRecordPreset(ctx context.Context, actor workitembiz.Acto
 		}
 
 		if input.Name != nil {
-			var duplicate bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-				SELECT 1 FROM record_presets
-				WHERE (tenant_id, project_id, type_id) = ($1, $2, $3)
-				  AND lower(name) = lower($4)
-				  AND id <> $5::uuid
-			)`, actor.TenantID(), projectID, current.TypeID, name, current.ID).Scan(&duplicate); err != nil {
+			if err := requireUniquePresetName(ctx, tx, actor.TenantID(), projectID, current.TypeID, name, current.ID); err != nil {
 				return err
-			}
-			if duplicate {
-				return conflict("record_preset_name_exists", "同一工作项类型下已存在同名预设")
 			}
 		}
 
@@ -640,6 +659,9 @@ func (s *Service) UpdateRecordPreset(ctx context.Context, actor workitembiz.Acto
 			rawValues, err := json.Marshal(values)
 			if err != nil {
 				return err
+			}
+			if addedValues && len(rawValues) > maxRecordPresetValuesBytes {
+				return invalid("invalid_fields", "预设字段值总大小超出限制")
 			}
 			saved, err = scanRecordPreset(tx.QueryRowContext(ctx, `UPDATE record_presets
 				SET name = $5, description = $6, title = $7, attributes = $8::jsonb,
@@ -653,24 +675,13 @@ func (s *Service) UpdateRecordPreset(ctx context.Context, actor workitembiz.Acto
 			if err != nil {
 				return err
 			}
-			if err := s.appendProjectEvent(ctx, tx, actor, projectID, recordPresetUpdatedEvent,
-				ProjectEventResource{Type: "record_preset", ID: saved.ID, Revision: saved.Revision},
-				map[string]any{"presetId": saved.ID, "typeId": saved.TypeID, "name": saved.Name}); err != nil {
+			if err := s.appendRecordPresetEvent(ctx, tx, actor, projectID, recordPresetUpdatedEvent, saved); err != nil {
 				return err
 			}
 		}
 
-		probe := workitembiz.Record{TypeID: saved.TypeID, Values: saved.Values}
-		projected, err := access.projectRecordFieldValues(ctx, probe, saved.Values)
-		if err != nil {
-			return err
-		}
-		if projected == nil {
-			projected = map[string]json.RawMessage{}
-		}
-		saved.Values = projected
-		updated = saved
-		return nil
+		updated, err = access.projectPresetValues(ctx, saved)
+		return err
 	})
 	if err != nil {
 		return workitembiz.RecordPreset{}, err
@@ -686,20 +697,14 @@ func (s *Service) DeleteRecordPreset(ctx context.Context, actor workitembiz.Acto
 	if revision < 1 {
 		return invalid("invalid_revision", "修订号须为正整数")
 	}
-	return s.writeProjectWithTenantGuard(ctx, actor, projectID, "", true, func(tx *sql.Tx, _ int64) error {
+	return s.writeOrdinaryProjectRecord(ctx, actor, projectID, "", false, func(tx *sql.Tx, _ int64) error {
 		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return err
 		}
-		current, policy, err := access.loadRecordPresetForWrite(ctx, presetID, missing("record_preset_not_found", "工作项预设不存在或无法访问"))
+		current, err := access.loadMutableRecordPreset(ctx, presetID, revision)
 		if err != nil {
 			return err
-		}
-		if err := access.authorizeRecordPresetMutation(ctx, current, policy); err != nil {
-			return err
-		}
-		if current.Revision != revision {
-			return conflict("stale_revision", "工作项预设已更新，请刷新后重试")
 		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM record_presets
 			WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3::uuid, $4)`,
@@ -714,9 +719,7 @@ func (s *Service) DeleteRecordPreset(ctx context.Context, actor workitembiz.Acto
 		if affected == 0 {
 			return conflict("stale_revision", "工作项预设已更新，请刷新后重试")
 		}
-		return s.appendProjectEvent(ctx, tx, actor, projectID, recordPresetDeletedEvent,
-			ProjectEventResource{Type: "record_preset", ID: current.ID, Revision: current.Revision},
-			map[string]any{"presetId": current.ID, "typeId": current.TypeID, "name": current.Name})
+		return s.appendRecordPresetEvent(ctx, tx, actor, projectID, recordPresetDeletedEvent, current)
 	})
 }
 
@@ -786,6 +789,7 @@ func (s *Service) applyRecordPresetToCreateInput(ctx context.Context, access rec
 			if !exists {
 				continue
 			}
+			// Match copyRecord: fields the caller cannot both read and write are omitted.
 			allowed, err := access.allowsRecordFieldWrite(ctx, createProbe, policy, access.writing)
 			if err != nil {
 				return workitembiz.CreateWorkItemInput{}, err

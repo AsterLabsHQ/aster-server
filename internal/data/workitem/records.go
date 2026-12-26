@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,12 +58,7 @@ func (s *Service) normalizeCreateRecordInput(actor workitembiz.Actor, projectID 
 	if input.ExpectedCrossSpaceFieldBindingsRevision != nil && *input.ExpectedCrossSpaceFieldBindingsRevision < 0 {
 		return workitembiz.CreateWorkItemInput{}, invalid("invalid_revision", "预期跨空间关联字段绑定修订号须为非负整数")
 	}
-	if input.PresetID != "" && strings.TrimSpace(input.Title) == "" {
-		if strings.ContainsRune(input.Title, 0) {
-			return workitembiz.CreateWorkItemInput{}, invalid("invalid_title", "标题应为 1 至 200 个字符")
-		}
-		input.Title = ""
-	} else {
+	if input.PresetID == "" || input.Title != "" {
 		title, err := workitemmodel.NormalizeTitle(input.Title)
 		if err != nil {
 			return workitembiz.CreateWorkItemInput{}, err
@@ -295,6 +289,10 @@ func staleWorkflowSelection() error {
 func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess, actor workitembiz.Actor, projectID string, configRevision int64,
 	input workitembiz.CreateWorkItemInput, opts recordCreationOptions, write bool,
 ) (recordCreation, error) {
+	// Presets are resolved only in the member createRecord command before staging.
+	if input.PresetID != "" {
+		return recordCreation{}, invalid("invalid_preset", "此创建路径不支持使用工作项预设")
+	}
 	isTask, workflowJSON, err := access.loadCreatableRecordTypeWithWorkflow(ctx, input.TypeID, write)
 	if err != nil {
 		return recordCreation{}, err
