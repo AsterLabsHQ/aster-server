@@ -18460,8 +18460,8 @@ paths:
         returns 400 unexpected_request_body. A missing or inaccessible file returns 404 attachment_not_found. A project
         without a published configuration returns 409 project_unpublished. If signing fails, the server returns 503 multipart_unavailable.
 
-        The signed URL expires after at most 60 seconds. A transfer started before expiration can finish. Request a new
-        URL to start or resume a transfer after expiration.'
+        Use the preview address, if present, to show an image or a PDF. Both signed URLs expire after at most 60 seconds.
+        A transfer started before expiration can finish. Request a new URL to start or resume a transfer after expiration.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -49175,6 +49175,11 @@ components:
           $ref: '#/components/schemas/FileSHA256'
         download:
           $ref: '#/components/schemas/FileSignedRequest'
+        preview:
+          $ref: '#/components/schemas/FileSignedRequest'
+          description: Shows the original file in the browser, with a content type chosen by the server. Present for
+            png, jpg, gif, webp, avif, bmp and pdf files by their file name. Other files, svg and html included, can
+            only be downloaded.
       additionalProperties: false
     FileSignedRequest:
       type: object
