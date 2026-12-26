@@ -73,11 +73,12 @@ func (s *Service) Views(ctx context.Context, subject authz.Subject, projectID st
 			return err
 		}
 		if len(views) > 0 {
-			catalog, err := readViewCatalog(ctx, tx, subject.TenantID(), projectID, views)
+			access := newReadAccess(tx, viewsquery.MemberCaller(subject), projectID)
+			access.admin = role == "admin"
+			catalog, err := readViewCatalog(ctx, access, views)
 			if err != nil {
 				return err
 			}
-			access := newReadAccess(tx, viewsquery.MemberCaller(subject), projectID)
 			projection := newViewSettingsProjection(access, catalog, role)
 			for i := range views {
 				if err := projection.metadata(ctx, &views[i]); err != nil {
@@ -208,14 +209,18 @@ func LoadRecordQueryViewTx(
 		return viewsquery.SavedView{}, "", errs.Forbidden("project_view_query_forbidden", "当前成员无权执行此视图的查询")
 	}
 	if !includeRevision {
+		view.Board = nil
 		return view, "", nil
 	}
 	access := newReadAccess(scope.Transaction(), caller, scope.ProjectID())
 	access.admin = admin
-	revision, err := projectViewReadRevision(ctx, access, view)
+	visible := view
+	revision, err := projectedViewReadRevision(ctx, access, &visible)
 	if err != nil {
 		return viewsquery.SavedView{}, "", err
 	}
+	// Queries use the saved criteria but only disclose visible limits.
+	view.Board = visible.Board
 	return view, revision, nil
 }
 

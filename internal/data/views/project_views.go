@@ -124,6 +124,8 @@ func (s *Service) UpdateView(ctx context.Context, actor Actor, projectID, viewID
 	}
 	scopeSpecified := input.Scope != ""
 	requestedAudience := input.CriteriaAudience
+	// Normalization collapses an explicit empty board into nil.
+	edit.BoardSpecified = input.Board != nil
 	if err := s.collaborators.ProjectViews.NormalizeView(&input); err != nil {
 		return SavedView{}, err
 	}
