@@ -153,6 +153,7 @@ func createRecordPlanDeliverable(ctx context.Context, access planAccess, source 
 		Access:         accessCtx,
 		ConfigRevision: source.configRevision,
 		Input:          input,
+		InitialValues:  input.Values,
 	}, true)
 	if err != nil {
 		return workitemmodel.Record{}, err
@@ -209,6 +210,7 @@ func validatePlanDeliverableGeneration(ctx context.Context, access planAccess, s
 			Access:         accessCtx,
 			ConfigRevision: source.configRevision,
 			Input:          input,
+			InitialValues:  input.Values,
 		}, false)
 		if err != nil {
 			return err

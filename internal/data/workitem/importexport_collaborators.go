@@ -167,7 +167,8 @@ func (s *Service) bindImportExportProjectAccess(access recordAccess) importexpor
 			fields := projectTypeFields(definition, kind)
 			var missingFields []string
 			for _, item := range form.Fields {
-				if (item.Required || workitemmodel.ProjectFormConditionMatches(item.RequiredWhen, merged)) &&
+				item.Required = item.Required || (item.VisibleWhen != nil && fields[item.FieldID].Required)
+				if workitemmodel.RecordFormFieldRequired(item, merged) &&
 					!recordFormHasRequiredValue(fields[item.FieldID], merged[item.FieldID]) {
 					missingFields = append(missingFields, item.FieldID)
 				}
@@ -307,6 +308,14 @@ func projectImportExportDefinition(definition configmodel.ProjectDefinition, typ
 }
 
 func projectImportExportType(definition configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType) importexportmodel.WorkItemType {
+	form := definitionRecordForm(definition, kind.CreateFormID)
+	// The preview checks conditional requirements after merging each row with defaults.
+	conditional := make(map[string]bool)
+	if form != nil {
+		for _, field := range form.Fields {
+			conditional[field.FieldID] = field.VisibleWhen != nil
+		}
+	}
 	result := importexportmodel.WorkItemType{
 		ID: kind.ID, IsTask: kind.IsTask, Visibility: kind.Visibility, ReadGroupIDs: kind.ReadGroupIDs,
 		HasVisibilityRules: len(kind.VisibilityRules) > 0,
@@ -315,6 +324,7 @@ func projectImportExportType(definition configmodel.ProjectDefinition, kind conf
 		CrossSpaceFields:   make([]importexportmodel.CrossSpaceField, len(kind.CrossSpaceFields)),
 	}
 	for id, field := range projectTypeFields(definition, kind) {
+		field.Required = field.Required && !conditional[id]
 		options := make([]importexportmodel.Option, len(field.Options))
 		for i, option := range field.Options {
 			options[i] = importexportmodel.Option{
@@ -338,7 +348,7 @@ func projectImportExportType(definition configmodel.ProjectDefinition, kind conf
 	}
 	for i, binding := range kind.FieldBindings {
 		result.FieldBindings[i] = importexportmodel.FieldBinding{
-			FieldID: binding.FieldID, Required: binding.Required, DefaultValue: binding.DefaultValue,
+			FieldID: binding.FieldID, Required: binding.Required && !conditional[binding.FieldID], DefaultValue: binding.DefaultValue,
 		}
 	}
 	for i, field := range kind.CrossSpaceFields {
@@ -346,10 +356,10 @@ func projectImportExportType(definition configmodel.ProjectDefinition, kind conf
 			ID: field.ID, Name: field.Name, Contexts: field.Contexts, RequiredOnCreate: field.RequiredOnCreate,
 		}
 	}
-	if form := definitionRecordForm(definition, kind.CreateFormID); form != nil {
+	if form != nil {
 		result.FormFields = make([]importexportmodel.FormField, len(form.Fields))
 		for i, field := range form.Fields {
-			result.FormFields[i] = importexportmodel.FormField{FieldID: field.FieldID, Required: field.Required}
+			result.FormFields[i] = importexportmodel.FormField{FieldID: field.FieldID, Required: field.Required && !conditional[field.FieldID]}
 		}
 	}
 	return result

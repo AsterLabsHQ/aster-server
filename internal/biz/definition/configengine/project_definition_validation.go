@@ -366,9 +366,15 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 					return
 				}
 			}
-			if err := ValidateProjectFormCondition(field.RequiredWhen, fields, boundFields[form.TypeID], restrictedFields[form.TypeID]); err != nil && visit(err, fieldLocation) {
-				return
+			for _, slot := range projectFormConditionSlots(&field) {
+				if err := ValidateProjectFormCondition(*slot, fields, boundFields[form.TypeID], restrictedFields[form.TypeID]); err != nil && visit(err, fieldLocation) {
+					return
+				}
 			}
+		}
+		if id := projectFormConditionCycle(form.Fields); id != "" &&
+			visit(invalid("invalid_project_form_condition", "同一表单的字段条件不能循环引用"), projectPublicationItem(location, id, fields[id].Name)) {
+			return
 		}
 		if form.DetailLayout != nil {
 			for _, tab := range form.DetailLayout.Tabs {

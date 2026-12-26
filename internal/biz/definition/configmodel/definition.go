@@ -318,6 +318,8 @@ type ProjectFormField struct {
 	FieldID      string                `json:"fieldId"`
 	Required     bool                  `json:"required,omitempty"`
 	RequiredWhen *ProjectFormCondition `json:"requiredWhen,omitempty"`
+	VisibleWhen  *ProjectFormCondition `json:"visibleWhen,omitempty"`
+	ReadOnlyWhen *ProjectFormCondition `json:"readOnlyWhen,omitempty"`
 }
 
 type ProjectFormCondition struct {

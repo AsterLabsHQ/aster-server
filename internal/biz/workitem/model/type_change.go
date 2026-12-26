@@ -245,6 +245,7 @@ func orderedFieldSources(sourceKind configmodel.ProjectWorkItemType, sourceField
 type TypeChangeFieldPlan struct {
 	Targets             map[string]string
 	Values              map[string]json.RawMessage
+	InitialValues       map[string]json.RawMessage
 	Previews            []RecordTypeChangeFieldMappingPreview
 	DroppedFieldIDs     []string
 	RetainedAttachments map[string]map[string]bool
@@ -311,7 +312,11 @@ func PlanTypeChangeFields(
 		}
 	}
 
-	ApplyRecordBindingDefaults(finalValues, input.Values, targetKind)
+	ApplyRecordBindingDefaults(finalValues, nil, targetKind)
+	var initialValues map[string]json.RawMessage
+	if len(input.Values) != 0 {
+		initialValues = maps.Clone(finalValues)
+	}
 
 	for _, fieldID := range slices.Sorted(maps.Keys(input.Values)) {
 		raw := input.Values[fieldID]
@@ -341,6 +346,7 @@ func PlanTypeChangeFields(
 	return TypeChangeFieldPlan{
 		Targets:             fieldTargets,
 		Values:              finalValues,
+		InitialValues:       initialValues,
 		Previews:            previews,
 		DroppedFieldIDs:     droppedFieldIDs,
 		RetainedAttachments: attachmentRetained,
@@ -545,13 +551,14 @@ func MissingTypeChangeFields(
 	values map[string]json.RawMessage,
 ) []string {
 	missingSet := make(map[string]bool)
+	hidden := HiddenRecordFormFields(form, values)
 	for _, binding := range targetKind.FieldBindings {
 		field, ok := targetFields[binding.FieldID]
 		if !ok || field.Kind == FormulaFieldKind {
 			continue
 		}
 		field.Required = true
-		if binding.Required && !RecordFormHasRequiredValue(field, values[binding.FieldID]) {
+		if binding.Required && !hidden[binding.FieldID] && !RecordFormHasRequiredValue(field, values[binding.FieldID]) {
 			missingSet[binding.FieldID] = true
 		}
 	}
@@ -562,7 +569,7 @@ func MissingTypeChangeFields(
 				continue
 			}
 			field.Required = true
-			if (ff.Required || ProjectFormConditionMatches(ff.RequiredWhen, values)) &&
+			if RecordFormFieldRequired(ff, values) &&
 				!RecordFormHasRequiredValue(field, values[ff.FieldID]) {
 				missingSet[ff.FieldID] = true
 			}

@@ -16,6 +16,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	automationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/automation"
@@ -969,24 +970,6 @@ func loadTypeOrderedFields(ctx context.Context, tx *sql.Tx, tenantID, projectID,
 	return fields, nil
 }
 
-func selectedDetailFormID(kind configmodel.ProjectWorkItemType, memberID string, assignments map[string][]string, businessLineKey string) string {
-	for _, variant := range kind.DetailFormVariants {
-		if variant.BusinessLineKey != "" && variant.BusinessLineKey != businessLineKey {
-			continue
-		}
-		if len(variant.RoleIDs) == 0 {
-			if variant.BusinessLineKey != "" {
-				return variant.FormID
-			}
-			continue
-		}
-		if memberID != "" && slices.ContainsFunc(variant.RoleIDs, func(roleID string) bool { return slices.Contains(assignments[roleID], memberID) }) {
-			return variant.FormID
-		}
-	}
-	return kind.DetailFormID
-}
-
 func readRecordDetailFormID(ctx context.Context, tx *sql.Tx, tenantID, projectID string, kind configmodel.ProjectWorkItemType, memberID string, record linkRecord) (string, error) {
 	var routingKey string
 	if record.BusinessLineID != "" && slices.ContainsFunc(kind.DetailFormVariants, func(variant configmodel.ProjectDetailFormVariant) bool {
@@ -1000,7 +983,7 @@ func readRecordDetailFormID(ctx context.Context, tx *sql.Tx, tenantID, projectID
 			return "", err
 		}
 	}
-	return selectedDetailFormID(kind, memberID, record.RoleAssignments, routingKey), nil
+	return workitemmodel.SelectedDetailFormID(kind, memberID, record.RoleAssignments, routingKey), nil
 }
 
 func definitionRecordForm(config configmodel.ProjectDefinition, formID string) *configmodel.ProjectForm {

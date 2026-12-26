@@ -267,7 +267,14 @@ func (s *Service) previewRecordBatchUpdate(ctx context.Context, actor workitembi
 				preview.CanApply = false
 				// Other rejections concern the item as a whole, such as its
 				// visibility, its revision, or the permission to change it.
-				if domain.Status == http.StatusBadRequest || domain.Code == "field_write_forbidden" {
+				if domain.Code == "form_field_hidden" || domain.Code == "form_field_read_only" {
+					// Only the full row can decide a condition. Field details already respect read access.
+					details, _ := domain.Details.(map[string]any)
+					ids, _ := details["fieldIds"].([]string)
+					for _, id := range ids {
+						item.FieldErrors = append(item.FieldErrors, workitembiz.RecordBatchFieldError{FieldID: id, Code: domain.Code, Message: domain.Message})
+					}
+				} else if domain.Status == http.StatusBadRequest || domain.Code == "field_write_forbidden" {
 					item.FieldErrors, err = access.recordBatchFieldErrors(ctx, revision, row)
 					if err != nil {
 						return err

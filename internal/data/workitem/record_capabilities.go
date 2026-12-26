@@ -132,6 +132,20 @@ func (check recordCapabilityCheck) writableFieldIDs(ctx context.Context, record 
 		return nil, err
 	}
 	fields := projectTypeFields(definition, kind)
+	// Skip business-line lookups when no detail form can lock a cell.
+	if hasDetailFieldConditions(definition, kind.ID) {
+		formID, err := readFullRecordDetailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
+		if err != nil {
+			return nil, err
+		}
+		if form := definitionRecordForm(definition, formID); form != nil {
+			for _, field := range form.Fields {
+				if !workitemmodel.RecordFormFieldWritable(field, record.Values) {
+					delete(fields, field.FieldID)
+				}
+			}
+		}
+	}
 	result := make([]string, 0, len(fields))
 	for _, binding := range kind.FieldBindings {
 		if field, exists := fields[binding.FieldID]; exists && field.Kind != formulaFieldKind {
@@ -160,4 +174,13 @@ func (check recordCapabilityCheck) writableFieldIDs(ctx context.Context, record 
 		}
 	}
 	return writable, nil
+}
+
+func hasDetailFieldConditions(definition configmodel.ProjectDefinition, typeID string) bool {
+	for _, form := range definition.Forms {
+		if form.TypeID == typeID && form.Context == "detail" && workitemmodel.HasRecordFormEditRules(&form) {
+			return true
+		}
+	}
+	return false
 }

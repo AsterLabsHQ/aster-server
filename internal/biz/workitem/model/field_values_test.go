@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -9,6 +10,111 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 )
+
+func TestRecordCreationFormConditions(t *testing.T) {
+	type values = map[string]json.RawMessage
+	off, on := json.RawMessage("false"), json.RawMessage("true")
+	high := json.RawMessage(`"high"`)
+	note := json.RawMessage(`"note"`)
+	kind := configmodel.ProjectWorkItemType{CreateFormID: "create", FieldBindings: []configmodel.ProjectFieldBinding{
+		{FieldID: "enabled", DefaultValue: off}, {FieldID: "priority"}, {FieldID: "note", Required: true},
+	}}
+	config := configmodel.ProjectDefinition{
+		Fields: []configmodel.ProjectField{
+			{ID: "enabled", Kind: "boolean"}, {ID: "priority", Kind: "select", Options: []configmodel.Option{{ID: "high"}}},
+			{ID: "note", Kind: "text"},
+		},
+		Forms: []configmodel.ProjectForm{{ID: "create", Fields: []configmodel.ProjectFormField{{
+			FieldID:      "note",
+			VisibleWhen:  &configmodel.ProjectFormCondition{FieldID: "enabled", Equals: on},
+			ReadOnlyWhen: &configmodel.ProjectFormCondition{FieldID: "priority", Equals: high},
+		}}}},
+	}
+	for _, tc := range []struct {
+		name          string
+		sent, initial values
+		code          string
+	}{
+		{"hidden by default", nil, nil, ""},
+		{"hidden clear of absent", values{"note": json.RawMessage("null")}, nil, ""},
+		{"hidden beats lock", values{"note": note, "priority": high}, nil, "form_field_hidden"},
+		{"revealed binding", values{"enabled": on}, nil, "required_field"},
+		{"reveal and fill", values{"enabled": on, "note": note}, nil, ""},
+		{"lock and fill", values{"enabled": on, "priority": high, "note": note}, nil, "form_field_read_only"},
+		{"generated", values{"note": note}, values{"note": note}, ""},
+		{"override generated", values{"note": note}, values{"note": json.RawMessage(`"old"`)}, "form_field_hidden"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := RecordCreationValues(tc.sent, tc.initial, config, kind)
+			if tc.code == "" {
+				if err != nil || got["enabled"] == nil || (string(tc.sent["note"]) == string(note) && string(got["note"]) != string(note)) {
+					t.Fatalf("creation result %s, %v", got, err)
+				}
+				return
+			}
+			var issue FieldIssue
+			if !errs.HasCode(err, tc.code) || !errors.As(err, &issue) || len(issue.IDs) != 1 || issue.IDs[0] != "note" {
+				t.Fatalf("expected %s on note, got %v, %+v", tc.code, err, issue)
+			}
+		})
+	}
+	kind.FieldBindings[2].DefaultValue = note
+	got, err := RecordCreationValues(values{"note": json.RawMessage(`"\u006eote"`)}, nil, config, kind)
+	if err != nil || got["note"] == nil {
+		t.Fatalf("echo of hidden default: %s, %v", got, err)
+	}
+	if _, err := RecordCreationValues(values{"note": json.RawMessage("null")}, nil, config, kind); !errs.HasCode(err, "form_field_hidden") {
+		t.Fatalf("clearing the default: %v", err)
+	}
+}
+
+func TestRecordDetailFormConditions(t *testing.T) {
+	type values = map[string]json.RawMessage
+	on, off := json.RawMessage("true"), json.RawMessage("false")
+	flag := &configmodel.ProjectFormCondition{FieldID: "show", Equals: on}
+	lock := &configmodel.ProjectFormCondition{FieldID: "done", Equals: off}
+	form := &configmodel.ProjectForm{Fields: []configmodel.ProjectFormField{{
+		FieldID: "amount", Required: true, RequiredWhen: lock, VisibleWhen: flag, ReadOnlyWhen: lock,
+	}}}
+	fields := map[string]configmodel.Field{
+		"amount": {ID: "amount", Kind: "number"}, "show": {ID: "show", Kind: "boolean"}, "done": {ID: "done", Kind: "boolean"},
+	}
+	pinned := &configmodel.RecordTransitionForm{Fields: []configmodel.Field{
+		{ID: "amount", Kind: "number", Required: true}, fields["done"], fields["show"],
+	}}
+	before := values{"amount": json.RawMessage("1.00"), "show": on}
+	edit := values{"done": off}
+	merged := RecordFormEditValues(fields, pinned, before, nil, edit)
+	if err := ValidateRecordFormWrites(form, before, merged, values{"amount": json.RawMessage("1e0")}); err != nil {
+		t.Fatalf("numeric echo: %v", err)
+	}
+	if err := ValidateRecordFormWrites(form, before, merged, values{"amount": json.RawMessage("null")}); !errs.HasCode(err, "form_field_read_only") {
+		t.Fatalf("transition lock: %v", err)
+	}
+	unlocked := RecordFormEditValues(fields, pinned, merged, values{"done": on}, nil)
+	if err := ValidateRecordFormWrites(form, merged, unlocked, values{"amount": json.RawMessage("2")}); err != nil {
+		t.Fatalf("unlock and change: %v", err)
+	}
+	hidden := RecordFormEditValues(fields, pinned, merged, values{"show": off}, nil)
+	if RecordFormFieldRequired(form.Fields[0], hidden) || string(hidden["amount"]) != "1.00" || string(before["show"]) != "true" {
+		t.Fatalf("hidden value or original changed: %s, %s", hidden, before)
+	}
+	effective := VisibleTransitionRequirements(pinned, HiddenRecordFormFields(form, hidden))
+	if effective.Fields[0].Required || !pinned.Fields[0].Required {
+		t.Fatal("hiding a field changed a shared workflow snapshot")
+	}
+	delete(hidden, "amount")
+	if err := ValidateDetailFormEdit(form, fields, before, hidden, values{"show": off}, nil); err != nil {
+		t.Fatalf("hidden required field: %v", err)
+	}
+	reveal := values{"show": on}
+	if err := ValidateDetailFormEdit(form, fields, hidden, reveal, nil, reveal); !errs.HasCode(err, "detail_form_required_field") {
+		t.Fatalf("transition revealing required field: %v", err)
+	}
+	if err := ValidateDetailFormEdit(form, fields, reveal, reveal, values{"show": on}, nil); err != nil {
+		t.Fatalf("unchanged controller: %v", err)
+	}
+}
 
 func TestApplyRecordBindingDefaults(t *testing.T) {
 	kind := configmodel.ProjectWorkItemType{FieldBindings: []configmodel.ProjectFieldBinding{

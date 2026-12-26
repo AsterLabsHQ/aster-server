@@ -402,6 +402,9 @@ func (s *Service) planRecordTypeChange(ctx context.Context, access recordAccess,
 	}
 
 	form := definitionRecordForm(definition, targetKind.CreateFormID)
+	if err := workitemmodel.ValidateRecordFormWrites(form, fields.InitialValues, finalValues, input.Values); err != nil {
+		return plan, access.describeFieldError(ctx, plan.after, nil, err)
+	}
 	missingFieldIDs := workitemmodel.MissingTypeChangeFields(form, targetKind, targetFields, finalValues)
 	if !access.admin {
 		for _, id := range missingFieldIDs {

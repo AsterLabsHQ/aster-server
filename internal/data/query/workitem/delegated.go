@@ -215,7 +215,8 @@ func sharedDetail(mine workitemmodel.Record, fields []workitemmodel.RecordFormFi
 		if !ok {
 			continue
 		}
-		field.ReadOnly = field.ReadOnly || match.ReadOnly
+		// Each member can have a different detail form and off-form conditions.
+		field.ReadOnly = !field.Writable(mine.Values) || !match.Writable(theirs.Values)
 		out.Fields = append(out.Fields, field)
 		// Rollups may differ when only one reader can see a contributing row.
 		if value := mine.Values[field.ID]; value != nil && bytes.Equal(value, theirs.Values[field.ID]) {

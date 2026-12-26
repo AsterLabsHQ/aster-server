@@ -13,6 +13,7 @@ import (
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
@@ -185,7 +186,7 @@ func readFullRecordDetailFormID(ctx context.Context, tx *sql.Tx, tenantID, proje
 			return "", err
 		}
 	}
-	return selectedDetailFormID(kind, memberID, record.RoleAssignments, routingKey), nil
+	return workitemmodel.SelectedDetailFormID(kind, memberID, record.RoleAssignments, routingKey), nil
 }
 
 func projectWorkflowRoleDefinitions(config configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType) []configmodel.ProjectRoleDefinition {
@@ -338,12 +339,7 @@ func projectRecordForm(ctx context.Context, access recordAccess, record workitem
 			}
 		}
 		projected := RecordFormField{Field: field, ReadOnly: !writable, DefaultValue: defaults[field.ID]}
-		if condition := configured.RequiredWhen; condition != nil && (readable == nil || readable[condition.FieldID]) {
-			projected.RequiredWhen = condition
-			if value := conditionValues[condition.FieldID]; len(value) != 0 {
-				result.ConditionValues[condition.FieldID] = value
-			}
-		}
+		projectRecordFormConditions(&projected, configured, readable, conditionValues, result.ConditionValues)
 		result.Fields = append(result.Fields, projected)
 	}
 	nameValues := make(map[string]string)
@@ -359,6 +355,23 @@ func projectRecordForm(ctx context.Context, access recordAccess, record workitem
 		return value
 	})
 	return result, nil
+}
+
+func projectRecordFormConditions(field *RecordFormField, configured configmodel.ProjectFormField, readable map[string]bool,
+	values, projected map[string]json.RawMessage) {
+	// The controlling field can be outside this form's layout.
+	project := func(condition *configmodel.ProjectFormCondition) *configmodel.ProjectFormCondition {
+		if condition == nil || !fieldReadableByID(readable, condition.FieldID) {
+			return nil
+		}
+		if value := values[condition.FieldID]; len(value) != 0 {
+			projected[condition.FieldID] = value
+		}
+		return condition
+	}
+	field.RequiredWhen = project(configured.RequiredWhen)
+	field.VisibleWhen = project(configured.VisibleWhen)
+	field.ReadOnlyWhen = project(configured.ReadOnlyWhen)
 }
 
 func projectRecordDetailLayout(layout *configmodel.ProjectDetailLayout, fields []RecordFormField, recordTitle string,

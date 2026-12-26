@@ -5,6 +5,8 @@ import (
 	"errors"
 	"maps"
 	"slices"
+
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
 const templateSimulationRecordID = "template-simulation"
@@ -336,7 +338,7 @@ func prepareTemplateSimulationRecord(record *Record, definition ProjectDefinitio
 			record.RoleAssignments[id] = members
 		}
 	}
-	record.Values, err = recordDefaults(input.Values, definition, kind)
+	record.Values, err = workitemmodel.RecordCreationValues(input.Values, nil, definition, kind)
 	if err != nil {
 		return err
 	}

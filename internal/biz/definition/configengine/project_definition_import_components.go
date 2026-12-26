@@ -258,11 +258,14 @@ func rewriteProjectImportDefinition(definition any, id, key, name string, rewrit
 		for i := range value.Fields {
 			field := &value.Fields[i]
 			field.FieldID = rewrite(projectDefinitionField, field.FieldID)
-			if field.RequiredWhen != nil {
-				condition := *field.RequiredWhen
+			for _, slot := range projectFormConditionSlots(field) {
+				if *slot == nil {
+					continue
+				}
+				condition := **slot
 				condition.FieldID = rewrite(projectDefinitionField, condition.FieldID)
 				condition.Equals = slices.Clone(condition.Equals)
-				field.RequiredWhen = &condition
+				*slot = &condition
 			}
 		}
 		if layout := CloneProjectDetailLayout(value.DetailLayout); layout != nil {

@@ -69,6 +69,7 @@ func requireAutomationFieldUpdate(ctx context.Context, access recordAccess, sour
 		return automationmodel.AuthorityUnavailable()
 	}
 	input.sharedProjectLock = false
+	input.generatedValues = false
 	input.previewOverlay = nil
 	expected, err := normalizeRecordUpdate(access.actor, workitemtx.UpdateRecordTxInput{Revision: source.Revision, Values: command.Action.Values})
 	if err != nil || !reflect.DeepEqual(expected, input) {
@@ -308,6 +309,7 @@ func (s *Service) UpdateAutomationWorkItemFieldsTx(ctx context.Context, tx *sql.
 	if err != nil {
 		return "", err
 	}
+	update.generatedValues = true
 	if input.DryRun && input.PreviewOverlay != nil {
 		update.previewOverlay = input.PreviewOverlay
 	}
@@ -368,8 +370,9 @@ func (s *Service) CreateAutomationWorkItemTx(ctx context.Context, tx *sql.Tx, in
 		return "", err
 	}
 	creationInput := workitembiz.CreateWorkItemInput{TypeID: action.TypeID, Title: title, Values: action.Values}
+	opts := recordCreationOptions{initialValues: action.Values}
 	if input.DryRun {
-		creation, err := s.prepareRecordCreation(ctx, tx, access, actor, projectID, configRevision, creationInput, recordCreationOptions{}, false)
+		creation, err := s.prepareRecordCreation(ctx, tx, access, actor, projectID, configRevision, creationInput, opts, false)
 		if err != nil {
 			return "", err
 		}
@@ -384,7 +387,7 @@ func (s *Service) CreateAutomationWorkItemTx(ctx context.Context, tx *sql.Tx, in
 		result, err := access.projectRecord(ctx, creation.Record)
 		return result.ID, err
 	}
-	record, err := s.createRecordInTransaction(ctx, tx, access, actor, projectID, configRevision, creationInput, recordCreationOptions{})
+	record, err := s.createRecordInTransaction(ctx, tx, access, actor, projectID, configRevision, creationInput, opts)
 	if err != nil {
 		return "", err
 	}

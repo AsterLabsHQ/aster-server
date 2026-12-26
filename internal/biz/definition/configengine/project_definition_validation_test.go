@@ -2,10 +2,101 @@ package configengine
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 )
+
+func TestProjectFormConditionPublication(t *testing.T) {
+	condition := func(id, value string) *ProjectFormCondition {
+		return &ProjectFormCondition{FieldID: id, Equals: json.RawMessage(value)}
+	}
+	for _, tt := range []struct {
+		name   string
+		change func(*ProjectDefinition)
+	}{
+		{"unbound controller", func(d *ProjectDefinition) {
+			d.Forms[0].Fields[0].VisibleWhen.FieldID = "unbound"
+		}},
+		{"role restriction", func(d *ProjectDefinition) {
+			d.Types[0].FieldBindings[0].ReadRoleIDs = []string{"qa"}
+		}},
+		{"group restriction", func(d *ProjectDefinition) {
+			d.Types[0].FieldBindings[1].ReadGroupIDs = []string{"private"}
+		}},
+		{"text controller", func(d *ProjectDefinition) {
+			d.Forms[0].Fields[0].ReadOnlyWhen.FieldID = "notes"
+		}},
+		{"unknown option", func(d *ProjectDefinition) {
+			d.Forms[0].Fields[0].ReadOnlyWhen.Equals = json.RawMessage(`"missing"`)
+		}},
+		{"wrong scalar", func(d *ProjectDefinition) {
+			d.Forms[0].Fields[0].VisibleWhen.Equals = json.RawMessage(`"false"`)
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := projectFormTestConfiguration()
+			d.Forms[1].Fields = nil
+			d.Forms[0].Fields = []ProjectFormField{{
+				FieldID:      "evidence",
+				VisibleWhen:  condition("approved", "false"),
+				ReadOnlyWhen: condition("priority", `"urgent"`),
+			}}
+			tt.change(&d)
+			if err := NormalizeProjectDefinition(&d); err != nil {
+				t.Fatal(err)
+			}
+			if err := ValidateProjectPublication(d); !errs.HasCode(err, "invalid_project_form_condition") {
+				t.Fatalf("publication error = %v", err)
+			}
+		})
+	}
+}
+
+func TestProjectFormConditionChain(t *testing.T) {
+	id := func(i int) string { return "switch_" + strconv.Itoa(i) }
+	condition := func(i int) *ProjectFormCondition {
+		return &ProjectFormCondition{FieldID: id(i), Equals: json.RawMessage("true")}
+	}
+	d := projectFormTestConfiguration()
+	d.Fields, d.Types[0].FieldBindings, d.Forms[0].Fields = nil, nil, nil
+	d.Forms[1].Fields = []ProjectFormField{{FieldID: id(79), ReadOnlyWhen: condition(0)}}
+	d.Forms[4].Fields = nil
+	for i := range 80 {
+		d.Fields = append(d.Fields, ProjectField{ID: id(i), Key: id(i), Name: id(i), Kind: "boolean"})
+		d.Types[0].FieldBindings = append(d.Types[0].FieldBindings, ProjectFieldBinding{FieldID: id(i)})
+		field := ProjectFormField{FieldID: id(i)}
+		if i == 0 {
+			field.RequiredWhen = condition(1)
+		} else if i < 79 {
+			field.VisibleWhen = condition(i + 1)
+			if i > 1 {
+				field.RequiredWhen = condition(79)
+			}
+		}
+		d.Forms[0].Fields = append(d.Forms[0].Fields, field)
+	}
+	if err := NormalizeProjectDefinition(&d); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateProjectPublication(d); err != nil {
+		t.Fatalf("acyclic forms with shared controllers: %v", err)
+	}
+	d.Forms[0].Fields[79].ReadOnlyWhen = condition(0)
+	var issues []TemplatePublicationLocation
+	if err := CollectProjectTemplatePublicationIssues(d, nil, func(err error, loc TemplatePublicationLocation) {
+		if !errs.HasCode(err, "invalid_project_form_condition") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		issues = append(issues, loc)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || issues[0].Section != "forms" || issues[0].ID != "create" || issues[0].ItemID != id(0) {
+		t.Fatalf("cycle location = %+v", issues)
+	}
+}
 
 func TestDisabledAndParentOptionPublicationRefusals(t *testing.T) {
 	baseDefinition := func() ProjectDefinition {

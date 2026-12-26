@@ -40,6 +40,7 @@ func newSystemID() (string, error) {
 type recordCreationOptions struct {
 	importID                 string
 	origin                   string
+	initialValues            map[string]json.RawMessage
 	taskTemplateBaseDuration *int
 	taskTemplateNewParent    bool
 	deliverableBudget        *int
@@ -377,7 +378,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 	if err := access.checkFieldWrites(ctx, result, input.Values); err != nil {
 		return recordCreation{}, err
 	}
-	result.Values, err = recordDefaults(input.Values, definition, kind)
+	result.Values, err = workitemmodel.RecordCreationValues(input.Values, opts.initialValues, definition, kind)
 	if err != nil {
 		return recordCreation{}, access.describeFieldError(ctx, result, nil, err)
 	}
@@ -678,6 +679,7 @@ type recordUpdate struct {
 	removedDeliverableLinks         []workitembiz.Link
 	deferRecordAudienceCheck        bool
 	sharedProjectLock               bool
+	generatedValues                 bool
 	previewOverlay                  *automationtx.PreviewSourceOverlay
 	importMembers                   map[string]bool
 	importType                      *configmodel.ProjectWorkItemType
@@ -1388,6 +1390,7 @@ func recordAccessFromContext(tx *sql.Tx, ctxAccess workitemmodel.AccessContext) 
 func creationOptionsFromRequest(req workitemmodel.CreateRecordTxRequest) recordCreationOptions {
 	opts := recordCreationOptions{
 		importID:                 req.ImportID,
+		initialValues:            req.InitialValues,
 		taskTemplateBaseDuration: req.TaskTemplateBaseDuration,
 		taskTemplateNewParent:    req.TaskTemplateNewParent,
 		deliverableBudget:        req.DeliverableBudget,
@@ -1703,7 +1706,7 @@ func (s *Service) SeedProjectTemplateSamplesTx(ctx context.Context, tx *sql.Tx, 
 				return fmt.Errorf("sample record %q has an unresolved parent", record.key)
 			}
 		}
-		created, err := s.createRecordInTransaction(ctx, tx, access, actor, projectID, revision, input, recordCreationOptions{})
+		created, err := s.createRecordInTransaction(ctx, tx, access, actor, projectID, revision, input, recordCreationOptions{initialValues: input.Values})
 		if err != nil {
 			return err
 		}

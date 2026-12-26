@@ -271,6 +271,15 @@ type RecordFormField struct {
 	ReadOnly     bool                              `json:"readOnly"`
 	DefaultValue json.RawMessage                   `json:"defaultValue,omitempty"`
 	RequiredWhen *configmodel.ProjectFormCondition `json:"requiredWhen,omitempty"`
+	VisibleWhen  *configmodel.ProjectFormCondition `json:"visibleWhen,omitempty"`
+	ReadOnlyWhen *configmodel.ProjectFormCondition `json:"readOnlyWhen,omitempty"`
+}
+
+// Writable combines permissions and current conditions for clients without a dynamic form.
+func (field RecordFormField) Writable(values map[string]json.RawMessage) bool {
+	return !field.ReadOnly && RecordFormFieldWritable(configmodel.ProjectFormField{
+		VisibleWhen: field.VisibleWhen, ReadOnlyWhen: field.ReadOnlyWhen,
+	}, values)
 }
 
 // RecordFormCrossSpaceField describes a cross-space relation field on a create or detail form.

@@ -9,6 +9,7 @@ import (
 
 	agentbiz "github.com/AsterLabsHQ/aster-server/internal/biz/agent"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
@@ -96,5 +97,21 @@ func TestSharedDetail(t *testing.T) {
 	}
 	if mine[2].ReadOnly || len(agent.Values) != 5 || len(agent.AssigneeIDs) != 2 {
 		t.Fatal("changed the agent's projection")
+	}
+}
+
+func TestSharedDetailChecksBothFormConditions(t *testing.T) {
+	item := workitemmodel.Record{Values: map[string]json.RawMessage{
+		"locked": json.RawMessage("true"), "notes": json.RawMessage(`"kept"`),
+	}}
+	condition := &configmodel.ProjectFormCondition{FieldID: "locked", Equals: json.RawMessage("true")}
+	mine := []workitemmodel.RecordFormField{{Field: configmodel.Field{ID: "notes"}, VisibleWhen: condition}}
+	theirs := []workitemmodel.RecordFormField{{Field: configmodel.Field{ID: "notes"}, ReadOnlyWhen: condition}}
+	for _, flag := range []string{"true", "false"} {
+		item.Values["locked"] = json.RawMessage(flag)
+		got := sharedDetail(item, mine, item, theirs)
+		if len(got.Fields) != 1 || !got.Fields[0].ReadOnly || len(got.Item.Values) != 1 || string(got.Item.Values["notes"]) != `"kept"` {
+			t.Fatalf("off-form controller %s: %+v", flag, got)
+		}
 	}
 }

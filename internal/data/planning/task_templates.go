@@ -267,6 +267,9 @@ func hasBlockedTaskTemplateInput(definition configmodel.ProjectDefinition, entry
 			return true
 		}
 		field, formField := fields[id], formFields[id]
+		if !workitemmodel.RecordFormFieldVisible(formField, values) {
+			return false
+		}
 		condition := formField.RequiredWhen
 		requiredByCondition := condition != nil && !slices.Contains(allowed, condition.FieldID) && workitemmodel.ProjectFormConditionMatches(condition, values)
 		return (field.Required || formField.Required || requiredByCondition) && !workitemmodel.RecordFormHasRequiredValue(field, values[id])
@@ -695,6 +698,7 @@ func instantiateTaskTemplate(ctx context.Context, access planAccess, parent work
 		req := workitemmodel.CreateRecordTxRequest{
 			Access:         accessCtx,
 			ConfigRevision: revision,
+			InitialValues:  entry.Values,
 			Input: workitemmodel.CreateWorkItemInput{
 				TypeID: entry.TypeID, Title: entry.Title, Values: values, OwnerID: parent.ID, OwnerNodeID: entry.OwnerNodeID, WorkflowID: entry.WorkflowID,
 				AssigneeIDs: assignees, RoleAssignments: assignment.RoleAssignments, Schedule: workItemSchedule(schedule),
