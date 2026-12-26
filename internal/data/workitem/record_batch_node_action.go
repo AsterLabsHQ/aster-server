@@ -107,6 +107,7 @@ func (s *Service) PreviewRecordNodeIntentBatch(ctx context.Context, actor workit
 		}
 		access := newRecordAccess(tx, actor, projectID)
 		access.admin, access.projectEditor = role == "admin", role == "editor"
+		access.projectDefinitions = make(recordProjectDefinitions)
 		if _, err := access.readNodeIntentMemberFence(ctx, false); err != nil {
 			return err
 		}
@@ -115,7 +116,7 @@ func (s *Service) PreviewRecordNodeIntentBatch(ctx context.Context, actor workit
 		claims := make(map[string]string)
 		for _, row := range plan.items {
 			item := RecordBatchUpdatePreviewItem{ID: row.ID, Allowed: true}
-			admitted, err := access.admitRecordNodeAction(ctx, row.ID, row.NodeID, row.RecordNodeActionInput, true)
+			admitted, err := access.admitRecordNodeAction(ctx, revision, row.ID, row.NodeID, row.RecordNodeActionInput, true)
 			if err == nil {
 				_, err = access.nodeIntentAttachments(ctx, admitted, claims)
 			}
@@ -203,7 +204,7 @@ func (s *Service) enqueueRecordNodeIntentBatch(ctx context.Context, actor workit
 		}
 		stored := make([]storedItem, 0, len(items))
 		for _, item := range items {
-			admitted, err := access.admitRecordNodeAction(ctx, item.ID, item.NodeID, item.RecordNodeActionInput, true)
+			admitted, err := access.admitRecordNodeAction(ctx, revision, item.ID, item.NodeID, item.RecordNodeActionInput, true)
 			if err != nil {
 				return err
 			}
@@ -332,6 +333,7 @@ func lockNodeActionMemberAccess(ctx context.Context, tx *sql.Tx, actor workitemb
 	}
 	access := newRecordAccess(scope.Transaction(), actor, scope.ProjectID())
 	access.admin, access.projectEditor, access.writing = role == "admin", role == "editor", true
+	access.projectDefinitions = make(recordProjectDefinitions)
 	return access, revision, nil
 }
 
@@ -457,7 +459,7 @@ func (access recordAccess) loadRecordNodeActionAdmission(ctx context.Context, re
 	}, nil
 }
 
-func (access recordAccess) admitRecordNodeAction(ctx context.Context, recordID, nodeID string,
+func (access recordAccess) admitRecordNodeAction(ctx context.Context, revision int64, recordID, nodeID string,
 	input workitembiz.RecordNodeActionInput, batch bool,
 ) (*recordNodeActionAdmission, error) {
 	input = normalizeRecordNodeAction(input)
@@ -493,7 +495,7 @@ func (access recordAccess) admitRecordNodeAction(ctx context.Context, recordID, 
 			return nil, err
 		}
 		form := admitted.flow.Forms[admitted.node.FormID]
-		if err := access.validateRecordNodeSubmissionValues(ctx, admitted.record, form, input.Values); err != nil {
+		if err := access.validateRecordNodeSubmissionValues(ctx, revision, admitted.record, form, input.Values); err != nil {
 			return nil, err
 		}
 	}
@@ -614,7 +616,7 @@ func validateRecordNodeSubmissionConclusion(node configmodel.ProjectWorkflowNode
 	return nil
 }
 
-func (access recordAccess) validateRecordNodeSubmissionValues(ctx context.Context, record workitembiz.Record,
+func (access recordAccess) validateRecordNodeSubmissionValues(ctx context.Context, revision int64, record workitembiz.Record,
 	form *configmodel.RecordTransitionForm, values map[string]json.RawMessage,
 ) error {
 	if len(values) == 0 {
@@ -640,12 +642,31 @@ func (access recordAccess) validateRecordNodeSubmissionValues(ctx context.Contex
 	if err := access.checkPinnedFieldWrites(ctx, record, form, values); err != nil {
 		return err
 	}
-	var currentFields map[string]configmodel.Field
-	if kind, err := scanType(access.tx.QueryRowContext(ctx, projectTypesQuery+` AND t.id = $3`,
-		access.actor.TenantID(), access.projectID, record.TypeID)); err == nil {
-		currentFields = indexBy(kind.Fields, func(field configmodel.Field) string { return field.ID })
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	definition, err := access.projectDefinitions.load(ctx, access.tx, access.actor.TenantID(), access.projectID, revision)
+	if err != nil {
 		return err
+	}
+	kind, err := configuredProjectType(definition, record.TypeID)
+	if err != nil {
+		return err
+	}
+	currentFields := projectTypeFields(definition, kind)
+	if hasDetailFieldConditions(definition, kind.ID) {
+		formID, err := readFullRecordDetailFormID(ctx, access.tx, access.actor.TenantID(), access.projectID, kind, access.memberID(), record)
+		if err != nil {
+			return err
+		}
+		detail := definitionRecordForm(definition, formID)
+		merged := workitemmodel.RecordFormEditValues(currentFields, form, record.Values, nil, values)
+		if err := workitemmodel.ValidateRecordFormWrites(detail, record.Values, merged, values); err != nil {
+			return access.describeFieldError(ctx, record, form, err)
+		}
+		for id := range workitemmodel.HiddenRecordFormFields(detail, merged) {
+			if field, ok := fields[id]; ok {
+				field.Required = false
+				fields[id] = field
+			}
+		}
 	}
 	for _, id := range ids {
 		field := fields[id]

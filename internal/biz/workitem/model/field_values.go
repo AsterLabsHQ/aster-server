@@ -80,6 +80,184 @@ func ProjectTypeFields(config configmodel.ProjectDefinition, kind configmodel.Pr
 	return result
 }
 
+func SelectedDetailFormID(kind configmodel.ProjectWorkItemType, memberID string, assignments map[string][]string, businessLineKey string) string {
+	for _, variant := range kind.DetailFormVariants {
+		if variant.BusinessLineKey != "" && variant.BusinessLineKey != businessLineKey {
+			continue
+		}
+		if len(variant.RoleIDs) == 0 {
+			if variant.BusinessLineKey != "" {
+				return variant.FormID
+			}
+			continue
+		}
+		if memberID != "" && slices.ContainsFunc(variant.RoleIDs, func(roleID string) bool { return slices.Contains(assignments[roleID], memberID) }) {
+			return variant.FormID
+		}
+	}
+	return kind.DetailFormID
+}
+
+func RecordFormFieldVisible(field configmodel.ProjectFormField, values map[string]json.RawMessage) bool {
+	return field.VisibleWhen == nil || ProjectFormConditionMatches(field.VisibleWhen, values)
+}
+
+func RecordFormFieldWritable(field configmodel.ProjectFormField, values map[string]json.RawMessage) bool {
+	return RecordFormFieldVisible(field, values) && !ProjectFormConditionMatches(field.ReadOnlyWhen, values)
+}
+
+func RecordFormFieldRequired(field configmodel.ProjectFormField, values map[string]json.RawMessage) bool {
+	return RecordFormFieldVisible(field, values) && (field.Required || ProjectFormConditionMatches(field.RequiredWhen, values))
+}
+
+func HasRecordFormEditRules(form *configmodel.ProjectForm) bool {
+	return form != nil && slices.ContainsFunc(form.Fields, func(field configmodel.ProjectFormField) bool {
+		return field.VisibleWhen != nil || field.ReadOnlyWhen != nil
+	})
+}
+
+func RecordCreateForm(config configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType) *configmodel.ProjectForm {
+	if kind.CreateFormID != "" {
+		for i := range config.Forms {
+			if config.Forms[i].ID == kind.CreateFormID {
+				return &config.Forms[i]
+			}
+		}
+	}
+	return nil
+}
+
+// A hidden field also suspends the type binding's required flag.
+func HiddenRecordFormFields(form *configmodel.ProjectForm, values map[string]json.RawMessage) map[string]bool {
+	var hidden map[string]bool
+	if form != nil {
+		for _, field := range form.Fields {
+			if !RecordFormFieldVisible(field, values) {
+				if hidden == nil {
+					hidden = make(map[string]bool)
+				}
+				hidden[field.FieldID] = true
+			}
+		}
+	}
+	return hidden
+}
+
+// ValidateRecordFormFieldWrite checks one submitted cell against the merged row state.
+func ValidateRecordFormFieldWrite(field configmodel.ProjectFormField, before, raw json.RawMessage, values map[string]json.RawMessage) error {
+	if RecordFormFieldWritable(field, values) {
+		return nil
+	}
+	if validate.JSONValuesEqual(before, raw) || (len(before) == 0 && RecordValueCleared(raw)) {
+		return nil
+	}
+	if !RecordFormFieldVisible(field, values) {
+		return WithFieldIssue(errs.Invalid("form_field_hidden", "当前表单条件下该字段已隐藏，不能修改"), field.FieldID)
+	}
+	return WithFieldIssue(errs.Invalid("form_field_read_only", "当前表单条件下该字段为只读，不能修改"), field.FieldID)
+}
+
+// Full-form clients can echo an unchanged value even when the edit hides it.
+func ValidateRecordFormWrites(form *configmodel.ProjectForm, before, values, submitted map[string]json.RawMessage) error {
+	if form == nil || len(submitted) == 0 {
+		return nil
+	}
+	var hidden, readOnly []string
+	for _, field := range form.Fields {
+		id := field.FieldID
+		raw, sent := submitted[id]
+		if !sent || RecordFormFieldWritable(field, values) {
+			continue
+		}
+		if validate.JSONValuesEqual(before[id], raw) || (len(before[id]) == 0 && RecordValueCleared(raw)) {
+			continue
+		}
+		if !RecordFormFieldVisible(field, values) {
+			hidden = append(hidden, id)
+		} else {
+			readOnly = append(readOnly, id)
+		}
+	}
+	if len(hidden) > 0 {
+		return WithFieldIssue(errs.Invalid("form_field_hidden", "当前表单条件下该字段已隐藏，不能修改"), hidden...)
+	}
+	if len(readOnly) > 0 {
+		return WithFieldIssue(errs.Invalid("form_field_read_only", "当前表单条件下该字段为只读，不能修改"), readOnly...)
+	}
+	return nil
+}
+
+// A pinned submission incompatible with the live field goes only to history.
+func RecordFormEditValues(fields map[string]configmodel.Field, pinned *configmodel.RecordTransitionForm, before, edits, transition map[string]json.RawMessage) map[string]json.RawMessage {
+	values := make(map[string]json.RawMessage, len(before)+len(edits))
+	maps.Copy(values, before)
+	for id, raw := range edits {
+		ApplyRecordValue(values, id, raw)
+	}
+	if pinned != nil {
+		for _, field := range pinned.Fields {
+			raw, sent := transition[field.ID]
+			current := fields[field.ID]
+			if sent && current.Kind == field.Kind && (field.Kind == "boolean" || field.Kind == "select") &&
+				ValidateRecordFieldValue(current, raw) == nil {
+				ApplyRecordValue(values, field.ID, raw)
+			}
+		}
+	}
+	return values
+}
+
+// Pinned forms can be shared by multiple records in a batch.
+func VisibleTransitionRequirements(form *configmodel.RecordTransitionForm, hidden map[string]bool) *configmodel.RecordTransitionForm {
+	if form == nil || len(hidden) == 0 {
+		return form
+	}
+	result := *form
+	result.Fields = slices.Clone(form.Fields)
+	for i, field := range result.Fields {
+		if hidden[field.ID] {
+			result.Fields[i].Required = false
+		}
+	}
+	return &result
+}
+
+// A visibility change can expose a required field even if its own value was omitted.
+func ValidateDetailFormEdit(form *configmodel.ProjectForm, fields map[string]configmodel.Field, before, values, submitted, transition map[string]json.RawMessage) error {
+	if form == nil || len(submitted)+len(transition) == 0 {
+		return nil
+	}
+	changed := func(id string, includeTransition bool) bool {
+		_, sent := submitted[id]
+		_, pinned := transition[id]
+		return (sent || (includeTransition && pinned)) && !validate.JSONValuesEqual(before[id], values[id])
+	}
+	var missing []string
+	for _, field := range form.Fields {
+		conditional := field.VisibleWhen != nil || field.ReadOnlyWhen != nil
+		triggerChanged := field.RequiredWhen != nil && changed(field.RequiredWhen.FieldID, conditional)
+		visibilityChanged := field.VisibleWhen != nil && changed(field.VisibleWhen.FieldID, true)
+		if !changed(field.FieldID, conditional) && !triggerChanged && !visibilityChanged {
+			continue
+		}
+		bound := fields[field.FieldID]
+		field.Required = field.Required || (visibilityChanged && bound.Required)
+		bound.Required = true
+		if RecordFormFieldRequired(field, values) && !RecordFormHasRequiredValue(bound, values[field.FieldID]) {
+			missing = append(missing, field.FieldID)
+		}
+	}
+	if len(missing) > 0 {
+		return WithFieldIssue(errs.Invalid("detail_form_required_field", "请保留或补齐详情表单的必填字段"), missing...)
+	}
+	return nil
+}
+
+// Generated values and binding defaults are the initial state of the create form.
+func RecordCreationValues(values, initial map[string]json.RawMessage, config configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType) (map[string]json.RawMessage, error) {
+	return recordDefaults(values, initial, config, kind, nil)
+}
+
 // RecordDefaults validates values against kind and fills missing binding defaults.
 func RecordDefaults(values map[string]json.RawMessage, config configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType) (map[string]json.RawMessage, error) {
 	return RecordDefaultsWithInputs(values, config, kind, nil)
@@ -88,25 +266,44 @@ func RecordDefaults(values map[string]json.RawMessage, config configmodel.Projec
 // RecordDefaultsWithInputs validates values against kind, fills missing binding
 // defaults, and exempts runtimeInputs from required checks.
 func RecordDefaultsWithInputs(values map[string]json.RawMessage, config configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType, runtimeInputs []string) (map[string]json.RawMessage, error) {
+	return recordDefaults(values, values, config, kind, runtimeInputs)
+}
+
+func recordDefaults(values, initial map[string]json.RawMessage, config configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType, runtimeInputs []string) (map[string]json.RawMessage, error) {
 	fields := ProjectTypeFields(config, kind)
 	result := make(map[string]json.RawMessage, len(values))
 	for id, value := range values {
+		ApplyRecordValue(result, id, value)
+	}
+	ApplyRecordBindingDefaults(result, values, kind)
+	form := RecordCreateForm(config, kind)
+	hidden := HiddenRecordFormFields(form, result)
+	if len(values) > 0 && HasRecordFormEditRules(form) {
+		if err := ValidateRecordFormWrites(form, copyValuesWithDefaults(initial, kind), result, values); err != nil {
+			return nil, err
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(values)) {
+		value := values[id]
 		field, exists := fields[id]
 		if !exists {
 			return nil, errs.Invalid("unknown_field", "字段不属于当前工作项类型")
 		}
-		if err := ValidateRecordFieldValueChange(field, nil, value); err != nil {
-			return nil, err
+		if hidden[id] {
+			field.Required = false
 		}
-		if !RecordValueCleared(value) {
-			result[id] = value
+		if err := ValidateRecordFieldValueChange(field, nil, value); err != nil {
+			return nil, WithFieldIssue(err, id)
 		}
 	}
-	ApplyRecordBindingDefaults(result, values, kind)
+	var missing []string
 	for _, binding := range kind.FieldBindings {
-		if binding.Required && result[binding.FieldID] == nil && !slices.Contains(runtimeInputs, binding.FieldID) {
-			return nil, errs.Invalid("required_field", "请填写所有必填字段")
+		if binding.Required && !hidden[binding.FieldID] && result[binding.FieldID] == nil && !slices.Contains(runtimeInputs, binding.FieldID) {
+			missing = append(missing, binding.FieldID)
 		}
+	}
+	if len(missing) > 0 {
+		return nil, WithFieldIssue(errs.Invalid("required_field", "请填写所有必填字段"), missing...)
 	}
 	return result, nil
 }

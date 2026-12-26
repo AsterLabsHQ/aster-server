@@ -317,7 +317,7 @@ func (s *Service) enqueueRecordNodeIntent(ctx context.Context, actor workitembiz
 		items := make([]storedItem, 0, len(plan.items))
 		cosign := false
 		for _, item := range plan.items {
-			admitted, err := access.admitRecordNodeAction(ctx, item.ID, item.NodeID, item.RecordNodeActionInput, plan.operation == batchNodeIntent)
+			admitted, err := access.admitRecordNodeAction(ctx, revision, item.ID, item.NodeID, item.RecordNodeActionInput, plan.operation == batchNodeIntent)
 			if err != nil {
 				return err
 			}
@@ -690,7 +690,7 @@ func (access recordAccess) revalidateNodeIntentItem(ctx context.Context, job nod
 	if item.input.Attempt != item.attempt {
 		return nil, errors.New("node intent item does not match its authorized attempt")
 	}
-	admitted, err := access.admitRecordNodeAction(ctx, item.recordID, item.nodeID, item.input, job.operation == batchNodeIntent)
+	admitted, err := access.admitRecordNodeAction(ctx, job.projectRevision, item.recordID, item.nodeID, item.input, job.operation == batchNodeIntent)
 	if err != nil {
 		return nil, err
 	}

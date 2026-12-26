@@ -60,7 +60,11 @@ func (s *Service) recordNodeTargets(ctx context.Context, access recordAccess, co
 			switch {
 			case target.Code == "transition_required_field":
 				target.RequiresForm = true
-				target.Code, target.Message, err = rejectionReason(access.checkMissingFormFields(ctx, record, flow.Forms[node.FormID]))
+				visibleForm, err := access.visibleTransitionForm(ctx, configRevision, record, flow.Forms[node.FormID])
+				if err != nil {
+					return nil, err
+				}
+				target.Code, target.Message, err = rejectionReason(access.checkMissingFormFields(ctx, record, visibleForm))
 				if err != nil {
 					return nil, err
 				}
@@ -111,8 +115,12 @@ func (s *Service) checkRecordNodeTarget(ctx context.Context, access recordAccess
 		target.HasForm = flow.Forms[node.FormID] != nil
 		if node.Conclusion != nil {
 			target.RequiresConclusion = true
-			target.RequiresForm = target.HasForm && len(missingFormFields(admission.record, flow.Forms[node.FormID])) > 0
-			return nil, s.checkRecordNodeConclusionStart(ctx, access, admission)
+			visibleForm, err := access.visibleTransitionForm(ctx, configRevision, admission.record, flow.Forms[node.FormID])
+			if err != nil {
+				return nil, err
+			}
+			target.RequiresForm = target.HasForm && len(missingFormFields(admission.record, visibleForm)) > 0
+			return nil, s.checkRecordNodeConclusionStart(ctx, access, configRevision, admission)
 		}
 	}
 	prepared, err := s.prepareAdmittedRecordNodeAction(ctx, access, configRevision, admission)
@@ -129,7 +137,7 @@ func (s *Service) checkRecordNodeTarget(ctx context.Context, access recordAccess
 // A conclusion that blocks the node needs neither its form nor its other
 // completion requirements, so those are not reasons to refuse or to wait. They
 // are when every conclusion completes the node.
-func (s *Service) checkRecordNodeConclusionStart(ctx context.Context, access recordAccess, admission *recordNodeActionAdmission) error {
+func (s *Service) checkRecordNodeConclusionStart(ctx context.Context, access recordAccess, configRevision int64, admission *recordNodeActionAdmission) error {
 	node := admission.node
 	if node.Completion == "all" && !admission.allRolesAssigned {
 		return workitemmodel.RecordNodeOwnerUnassigned(node)
@@ -145,7 +153,7 @@ func (s *Service) checkRecordNodeConclusionStart(ctx context.Context, access rec
 	case complete && node.Conclusion.RequirePass:
 		return nil
 	case complete:
-		return s.checkRecordNodeCompletion(ctx, access, admission)
+		return s.checkRecordNodeCompletion(ctx, access, configRevision, admission)
 	default:
 		return countersignaturesMissing()
 	}
@@ -153,7 +161,7 @@ func (s *Service) checkRecordNodeConclusionStart(ctx context.Context, access rec
 
 // checkRecordNodeCompletion checks what the last confirmation needs besides
 // its conclusion.
-func (s *Service) checkRecordNodeCompletion(ctx context.Context, access recordAccess, admission *recordNodeActionAdmission) error {
+func (s *Service) checkRecordNodeCompletion(ctx context.Context, access recordAccess, configRevision int64, admission *recordNodeActionAdmission) error {
 	record, node := admission.record, admission.node
 	if check := s.planningHooks.PlanDeliverableAndSchedule.CheckPlanActivityPredecessors; check != nil {
 		if _, err := check(ctx, access.tx, access.actor.TenantID(), access.projectID, record.ID, node.ID, false, true, false); err != nil {
@@ -161,7 +169,11 @@ func (s *Service) checkRecordNodeCompletion(ctx context.Context, access recordAc
 		}
 	}
 	if form := admission.flow.Forms[node.FormID]; form != nil {
-		if err := access.checkMissingFormFields(ctx, record, form); err != nil {
+		visibleForm, err := access.visibleTransitionForm(ctx, configRevision, record, form)
+		if err != nil {
+			return err
+		}
+		if err := access.checkMissingFormFields(ctx, record, visibleForm); err != nil {
 			return err
 		}
 	}

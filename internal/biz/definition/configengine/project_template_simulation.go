@@ -5,6 +5,8 @@ import (
 	"errors"
 	"maps"
 	"slices"
+
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
 const templateSimulationRecordID = "template-simulation"
@@ -167,12 +169,14 @@ func replayDefinitionSimulation(contents projectTemplateContents, input Template
 		case !configIdentifier.MatchString(step.ActorID):
 			err = invalid("invalid_template_simulation_actor", "请选择有效的样例成员标识")
 		case flow.NodeFlow != nil:
-			err = templateSimulationNodeStep(&record, flow, fields, &nodeState, step, nodeAssignees[step.NodeID], deliverables)
+			detail := DefinitionRecordForm(definition, workitemmodel.SelectedDetailFormID(spaceKind, step.ActorID, record.RoleAssignments, selection.RoutingKey))
+			err = templateSimulationNodeStep(&record, flow, fields, detail, &nodeState, step, nodeAssignees[step.NodeID], deliverables)
 			if err == nil {
 				advanceTemplateSimulationDeliverableNodes(&record, flow, &nodeState, deliverables)
 			}
 		default:
-			err = templateSimulationStatusStep(&record, fields, step, deliverables.taskBlock)
+			detail := DefinitionRecordForm(definition, workitemmodel.SelectedDetailFormID(spaceKind, step.ActorID, record.RoleAssignments, selection.RoutingKey))
+			err = templateSimulationStatusStep(&record, fields, detail, step, deliverables.taskBlock)
 			if err == nil {
 				// Replay the configured effect after the logical transition. Live
 				// archive permission and dependency checks run in the write command.
@@ -336,7 +340,7 @@ func prepareTemplateSimulationRecord(record *Record, definition ProjectDefinitio
 			record.RoleAssignments[id] = members
 		}
 	}
-	record.Values, err = recordDefaults(input.Values, definition, kind)
+	record.Values, err = workitemmodel.RecordCreationValues(input.Values, nil, definition, kind)
 	if err != nil {
 		return err
 	}
@@ -351,7 +355,7 @@ func templateSimulationIssue(err error) *ConfigurationIssue {
 	return &ConfigurationIssue{Code: issue.Code, Message: issue.Message}
 }
 
-func templateSimulationStatusStep(record *Record, fields map[string]Field, step TemplateSimulationStep, taskBlock error) error {
+func templateSimulationStatusStep(record *Record, fields map[string]Field, detail *ProjectForm, step TemplateSimulationStep, taskBlock error) error {
 	if step.Action != "transition" || !configIdentifier.MatchString(step.TargetStatusID) || step.NodeID != "" || step.TargetNodeID != "" || step.Reason != "" {
 		return invalid("invalid_template_simulation_step", "状态流程需要选择目标状态")
 	}
@@ -362,7 +366,7 @@ func templateSimulationStatusStep(record *Record, fields map[string]Field, step 
 	if err := checkTemplateSimulationFieldWrites(*record, step.ActorID, fields, step.Values); err != nil {
 		return err
 	}
-	values, _, err := applyTemplateSimulationForm(record.Values, fields, step.Values, form)
+	values, _, err := applyTemplateSimulationForm(record.Values, fields, step.Values, form, detail)
 	if err != nil {
 		return err
 	}
@@ -389,10 +393,30 @@ func checkTemplateSimulationFieldWrites(record Record, actorID string, fields ma
 	return nil
 }
 
-func applyTemplateSimulationForm(before map[string]json.RawMessage, fields map[string]Field, input map[string]json.RawMessage, form *RecordTransitionForm) (values, branchValues map[string]json.RawMessage, err error) {
+func applyTemplateSimulationForm(before map[string]json.RawMessage, fields map[string]Field, input map[string]json.RawMessage, form *RecordTransitionForm, detail *ProjectForm) (values, branchValues map[string]json.RawMessage, err error) {
+	effectiveFields := fields
+	if workitemmodel.HasRecordFormEditRules(detail) {
+		merged := workitemmodel.RecordFormEditValues(fields, form, before, nil, input)
+		if err := workitemmodel.ValidateRecordFormWrites(detail, before, merged, input); err != nil {
+			return nil, nil, err
+		}
+		hidden := workitemmodel.HiddenRecordFormFields(detail, merged)
+		if len(hidden) > 0 {
+			effectiveFields = maps.Clone(fields)
+			for id := range hidden {
+				field := effectiveFields[id]
+				field.Required = false
+				effectiveFields[id] = field
+			}
+			form = workitemmodel.VisibleTransitionRequirements(form, hidden)
+		}
+	}
 	values = maps.Clone(before)
-	submissionOnly, err := applyRecordTransitionForm(values, fields, input, form, make(map[string]struct{}))
+	submissionOnly, err := applyRecordTransitionForm(values, effectiveFields, input, form, make(map[string]struct{}))
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := workitemmodel.ValidateDetailFormEdit(detail, effectiveFields, before, values, nil, input); err != nil {
 		return nil, nil, err
 	}
 	return values, recordTransitionBranchValues(values, submissionOnly), nil

@@ -36,7 +36,7 @@ func validateTemplateSimulationNodeAssignees(flow *ProjectNodeFlow, roles, assig
 	return nil
 }
 
-func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields map[string]Field, state *recordNodeState,
+func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields map[string]Field, detail *ProjectForm, state *recordNodeState,
 	step TemplateSimulationStep, sampleAssignees []string, deliverables templateSimulationDeliverables) error {
 	if step.TargetStatusID != "" {
 		return invalid("invalid_node_action", "节点流操作请指定节点，无需填写目标状态")
@@ -119,7 +119,7 @@ func templateSimulationNodeStep(record *Record, flow recordFlowSnapshot, fields 
 			if !templateSimulationNodeFinishReady(*flow.NodeFlow, *next, current, node.ID) {
 				return conflict("plan_activity_predecessors_incomplete_for_finish", "前置活动完成后才能结束此活动")
 			}
-			updated, submitted, err := applyTemplateSimulationForm(record.Values, fields, input.Values, flow.Forms[node.FormID])
+			updated, submitted, err := applyTemplateSimulationForm(record.Values, fields, input.Values, flow.Forms[node.FormID], detail)
 			if err != nil {
 				return err
 			}

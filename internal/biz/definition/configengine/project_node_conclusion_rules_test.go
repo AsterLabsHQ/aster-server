@@ -154,7 +154,7 @@ func TestTemplateSimulationAggregatesActiveElementConclusions(t *testing.T) {
 	state := newRecordNodeState(*flow.NodeFlow)
 	record := Record{Revision: 1, RoleAssignments: map[string][]string{"reviewer": {"ana"}}}
 	step := TemplateSimulationStep{ActorID: "ana", Action: "confirm", NodeID: "review", ConclusionID: "go"}
-	if err := templateSimulationNodeStep(&record, flow, nil, &state, step, nil, deliverables); err != nil {
+	if err := templateSimulationNodeStep(&record, flow, nil, nil, &state, step, nil, deliverables); err != nil {
 		t.Fatal(err)
 	}
 	if got := state.Attempts[0]; got.State != nodeActive || got.Conclusion == nil || !got.Conclusion.Blocked || got.Conclusion.OptionID != "nogo" {

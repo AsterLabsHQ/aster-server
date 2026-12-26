@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -105,6 +106,7 @@ type CreateRecordTxRequest struct {
 	Access                   AccessContext
 	ConfigRevision           int64
 	Input                    CreateWorkItemInput
+	InitialValues            map[string]json.RawMessage
 	ImportID                 string
 	TaskTemplateBaseDuration *int
 	TaskTemplateNewParent    bool

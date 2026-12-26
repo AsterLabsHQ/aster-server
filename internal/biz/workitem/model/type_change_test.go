@@ -123,6 +123,15 @@ func TestMissingTypeChangeFields(t *testing.T) {
 	if got := MissingTypeChangeFields(form, configmodel.ProjectWorkItemType{}, fields, values); !slices.Equal(got, []string{"comment"}) {
 		t.Fatalf("missing required fields: %v", got)
 	}
+	kind := configmodel.ProjectWorkItemType{FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "comment", Required: true}}}
+	form.Fields[0].VisibleWhen = &configmodel.ProjectFormCondition{FieldID: "show", Equals: json.RawMessage("true")}
+	if got := MissingTypeChangeFields(form, kind, fields, values); len(got) != 0 {
+		t.Fatalf("hidden binding blocked type change: %v", got)
+	}
+	values["show"] = json.RawMessage("true")
+	if got := MissingTypeChangeFields(form, kind, fields, values); !slices.Equal(got, []string{"comment"}) {
+		t.Fatalf("visible binding must be reported once: %v", got)
+	}
 }
 
 func TestValidateTypeChangeMappingInput(t *testing.T) {

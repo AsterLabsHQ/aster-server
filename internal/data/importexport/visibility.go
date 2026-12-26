@@ -173,6 +173,10 @@ func (visibility recordImportOutputVisibility) safeImportErrorDescription(column
 		message = "字段修改会使已有的关联失效，请先调整关联"
 	case "detail_form_required_field":
 		message = "请保留或补齐详情表单的必填字段"
+	case "form_field_hidden":
+		message = "当前表单条件下该字段已隐藏，不能修改"
+	case "form_field_read_only":
+		message = "当前表单条件下该字段为只读，不能修改"
 	case "record_visibility_rule_forbidden":
 		message = "此操作会使工作项超出当前身份的可见范围"
 	case "required_field":

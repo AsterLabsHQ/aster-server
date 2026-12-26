@@ -351,26 +351,60 @@ func NormalizeProjectFormOptions(form *ProjectForm) error {
 	form.RequiredRoleIDs = slices.Sorted(slices.Values(form.RequiredRoleIDs))
 	for i := range form.Fields {
 		item := &form.Fields[i]
-		condition := item.RequiredWhen
-		if condition == nil {
-			continue
-		}
-		if form.Context == "transition" || !configIdentifier.MatchString(condition.FieldID) || condition.FieldID == item.FieldID {
-			return invalid("invalid_project_form_condition", "创建和详情的条件必填须引用另一个字段")
-		}
-		value, ok := normalizeProjectConditionValue(condition.Equals)
-		if !ok {
-			return invalid("invalid_project_form_condition", "条件必填须使用布尔值或单选选项标识")
-		}
-		if value[0] == '"' {
-			var optionID string
-			if json.Unmarshal(value, &optionID) != nil || !configIdentifier.MatchString(optionID) {
-				return invalid("invalid_project_form_condition", "条件必填须使用有效的单选选项标识")
+		for _, slot := range projectFormConditionSlots(item) {
+			if *slot == nil {
+				continue
 			}
+			if form.Context == "transition" || (*slot).FieldID == item.FieldID {
+				return invalid("invalid_project_form_condition", "仅创建和详情表单支持字段条件，且须引用另一个字段")
+			}
+			// Independent rules may reference the same controller.
+			conditions := []ProjectFormCondition{**slot}
+			if err := NormalizeRuleFieldConditions(conditions, "invalid_project_form_condition", "表单条件须使用有效的单选选项标识"); err != nil {
+				return err
+			}
+			*slot = &conditions[0]
 		}
-		item.RequiredWhen = &ProjectFormCondition{FieldID: condition.FieldID, Equals: value}
 	}
 	return nil
+}
+
+func projectFormConditionSlots(field *ProjectFormField) [3]**ProjectFormCondition {
+	return [3]**ProjectFormCondition{&field.RequiredWhen, &field.VisibleWhen, &field.ReadOnlyWhen}
+}
+
+func projectFormConditionCycle(fields []ProjectFormField) string {
+	// A required field that waits for another one blocks nobody, so only rules that close a field count.
+	pending := indexBy(fields, func(field ProjectFormField) string { return field.FieldID })
+	visiting := make(map[string]bool, len(fields))
+	var visit func(string) string
+	visit = func(id string) string {
+		if visiting[id] {
+			return id
+		}
+		field, ok := pending[id]
+		if !ok {
+			return ""
+		}
+		delete(pending, id)
+		visiting[id] = true
+		for _, condition := range []*ProjectFormCondition{field.VisibleWhen, field.ReadOnlyWhen} {
+			if condition == nil {
+				continue
+			}
+			if cycle := visit(condition.FieldID); cycle != "" {
+				return cycle
+			}
+		}
+		delete(visiting, id)
+		return ""
+	}
+	for _, field := range fields {
+		if cycle := visit(field.FieldID); cycle != "" {
+			return cycle
+		}
+	}
+	return ""
 }
 
 func CloneProjectDetailLayout(layout *ProjectDetailLayout) *ProjectDetailLayout {
@@ -502,7 +536,7 @@ func ValidateProjectFormCondition(condition *ProjectFormCondition, fields map[st
 	field := fields[condition.FieldID]
 	if !bound[field.ID] || restricted[field.ID] || (field.Kind != "boolean" && field.Kind != "select") ||
 		validateRecordField(field.AsProjectField(true), condition.Equals) != nil {
-		return invalid("invalid_project_form_condition", "条件必填须使用本类型公开可读的布尔字段或单选字段及有效选项")
+		return invalid("invalid_project_form_condition", "表单条件须使用本类型公开可读的布尔字段或单选字段及有效选项")
 	}
 	return nil
 }
@@ -529,7 +563,11 @@ func validateCreateFormFieldsWithInputs(config ProjectDefinition, kind ProjectWo
 	}
 	fields := workitemmodel.ProjectTypeFields(config, kind)
 	for _, field := range form.Fields {
-		canBecomeRequired := field.RequiredWhen != nil && slices.Contains(runtimeInputs, field.RequiredWhen.FieldID)
+		if !workitemmodel.RecordFormFieldVisible(field, values) && !slices.Contains(runtimeInputs, field.VisibleWhen.FieldID) {
+			continue
+		}
+		canBecomeRequired := (field.RequiredWhen != nil && slices.Contains(runtimeInputs, field.RequiredWhen.FieldID)) ||
+			(field.VisibleWhen != nil && fields[field.FieldID].Required && slices.Contains(runtimeInputs, field.VisibleWhen.FieldID))
 		if (field.Required || canBecomeRequired || workitemmodel.ProjectFormConditionMatches(field.RequiredWhen, values)) &&
 			!slices.Contains(runtimeInputs, field.FieldID) && !workitemmodel.RecordFormHasRequiredValue(fields[field.FieldID], values[field.FieldID]) {
 			return invalid("create_form_required_field", "请填写创建表单的必填字段")

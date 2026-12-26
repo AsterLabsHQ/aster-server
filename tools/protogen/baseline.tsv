@@ -363,7 +363,7 @@ PATCH	/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineI
 DELETE	/open/v1/projects/{projectId}/records/{recordId}/plan/baselines/{baselineId}	deleteRecordPlanBaseline	planning	true	false	6	[]	13401d4d700d72c41c7997f916bc5b4e04608e413ffc39616f47b5087bb248cd
 POST	/open/v1/projects/{projectId}/records/{recordId}/plan/baselines:compare	compareRecordPlanBaselines	planning	true	true	14	[["work_items:read"]]	6313f9f9942b827cd9109bfd5091f06fa0e64f46d2c22037f1e8ab0a43b17a6f
 POST	/open/v1/projects/{projectId}/plan-baselines:batch-create	batchCreateRecordPlanBaselines	planning	true	false	6	[]	f7b42b2328166fa409b15feb21f07280de2ec695fce2b828774b8fa5923fdffc
-POST	/open/v1/projects/{projectId}/records	createRecord	workitem	true	true	14	[["work_items:read" "work_items:write"]]	0899c10b7c6d413444c36074f4b8751475fa842630bbff992c451e2c0907e206
+POST	/open/v1/projects/{projectId}/records	createRecord	workitem	true	true	14	[["work_items:read" "work_items:write"]]	a3e18ba9db5e18fa4f51707952b475ece47d586047fa804b111bba81b41319f6
 GET	/open/v1/projects/{projectId}/records	listRecords	workitem	true	true	14	[["work_items:read"]]	fd6a6cca34ab8ee37a32ac295bf44a6443b9c915676b86c25626c6bd55f79924
 POST	/open/v1/projects/{projectId}/records:query	queryRecords	workitem	true	true	14	[["work_items:read"]]	f9ed300cf4b1d7629b23881e38e172f7fd3a069fc2d25597314054a33b4a89ac
 POST	/open/v1/projects/{projectId}/records:group	groupRecords	workitem	true	false	6	[]	3a8ba92c6b44604e03e0e76fe59b46865984b48119f3d80322c91ea8e8f3e2a3
@@ -386,12 +386,12 @@ POST	/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule	queryPr
 POST	/open/v1/records:query	queryRecordsAcrossProjects	workitem	true	true	14	[["work_items:read"]]	c24ea522abc57969a87b693f8b3b64a0f522ab3f073db941990422b63833ee25
 POST	/open/v1/search	globalSearch	insights	true	true	14	[["work_items:read"] ["projects:read"]]	5ec1a775515a06f4a6be8d48f6965692b178442078769157993f871085d752f0
 GET	/open/v1/search:suggest	suggestSearch	insights	true	true	14	[["work_items:read"] ["projects:read"]]	e936df8b3efce5a0fba28d3350efa607ad93153d304b8d3fe8b1512a5cf5a137
-POST	/open/v1/projects/{projectId}/records/batch-update:preview	previewRecordBatchUpdate	workitem	true	true	14	[["work_items:read" "work_items:write"]]	e9a1f5476a268a6ecc6464bcc75c997778826ed68211ede57b2545eaaa25a187
+POST	/open/v1/projects/{projectId}/records/batch-update:preview	previewRecordBatchUpdate	workitem	true	true	14	[["work_items:read" "work_items:write"]]	da6e4285b9000bce2139a17765a025c08340e4e291761bfb90d6a2e659a23ec3
 POST	/open/v1/projects/{projectId}/records/batch-update:apply	applyRecordBatchUpdate	workitem	true	true	14	[["work_items:read" "work_items:write"]]	f8c879cb166c5200765e1ccce3641a2cd49a57bfc41cd18d48d878955c4e658e
-POST	/open/v1/projects/{projectId}/records/batch-transition:preview	previewRecordBatchTransition	workitem	true	false	6	[]	d97b168e9265735d0ea3040c981b02fea1f523c83c3f358fbb852632107c6572
+POST	/open/v1/projects/{projectId}/records/batch-transition:preview	previewRecordBatchTransition	workitem	true	false	6	[]	fc4ddd5129f9ae23d373836e9a9d855369ebc1b7a2ba3f6b54f6fece2b51bcb4
 POST	/open/v1/projects/{projectId}/records/batch-transition:apply	applyRecordBatchTransition	workitem	true	false	6	[]	8adc30a91c82fb5c9d783193ed2d5851397165e4589e3cbbcc7360e62997b22b
 POST	/open/v1/projects/{projectId}/records/batch-transition:targets	listRecordTransitionTargets	workitem	true	false	6	[]	474581b56d8c103c68dffc1822a0810302564d00425fefda0d1b697776c89609
-POST	/open/v1/projects/{projectId}/records:capabilities	listRecordCapabilities	workitem	true	false	6	[]	fdf15d121dcfc28f7e99e9754277c6d265013daccd6331eb9be3ca2382143109
+POST	/open/v1/projects/{projectId}/records:capabilities	listRecordCapabilities	workitem	true	false	6	[]	f2f44115d465f315f71bcddd5f92c41cc12f81a4581d79886b766ddeb45492c8
 POST	/open/v1/projects/{projectId}/records:attachments	listRecordAttachments	workitem	true	false	6	[]	27652130d9f1f7c186cf48d5b92694c4511028adfd3ac73ff423d7378de1bd79
 POST	/open/v1/projects/{projectId}/records:rank	rankRecords	workitem	true	false	6	[]	97e8ab88b93578cea68af209dca98565ec2f032e00688c94b26d1642f5127b3f
 POST	/open/v1/projects/{projectId}/records/batch-node-action:preview	previewRecordBatchNodeAction	workitem	true	false	6	[]	60e68b594564d013b794781f00fa757f29a82c3138b261d972724c80bc385a85
@@ -403,7 +403,7 @@ GET	/open/v1/projects/{projectId}/record-import-template	downloadRecordImportTem
 POST	/open/v1/projects/{projectId}/record-imports	createRecordImport	workitem	true	true	14	[["work_items:write"]]	d8f0be240b5a664ba3bf73ff9935942044da6a2936be74d1fd15d4b652177eb2
 GET	/open/v1/projects/{projectId}/record-imports/{importId}	getRecordImport	workitem	true	true	14	[["work_items:write"]]	908d275581be77f0d42dd66544527abfe198567a7528634b2d19ca0173303f50
 PUT	/open/v1/projects/{projectId}/record-imports/{importId}/mapping	updateRecordImportMapping	workitem	true	true	14	[["work_items:write"]]	28542b93f295466ff722d131ced663b4bd6415e60ee06835ac914637918eb879
-POST	/open/v1/projects/{projectId}/record-imports/{importId}:preview	previewRecordImport	workitem	true	true	14	[["work_items:write"]]	c5e82534e4daf14267a83dfb45c01e033a26f1313ba2fcab5e23aad126258e1e
+POST	/open/v1/projects/{projectId}/record-imports/{importId}:preview	previewRecordImport	workitem	true	true	14	[["work_items:write"]]	8657cbdedd0afa7500a91d1815e5476f86290bdac6c16741503ac9304a05b764
 POST	/open/v1/projects/{projectId}/record-imports/{importId}:apply	applyRecordImport	workitem	true	true	14	[["work_items:write"]]	55a6f6f82ad1cf5e16bd43e70a4d49d81ca6f371c97455d63b11bc685227452d
 POST	/open/v1/projects/{projectId}/record-imports/{importId}:cancel	cancelRecordImport	workitem	true	true	14	[["work_items:write"]]	160501c66008e215bd8e7f0b6847bae532f2a16b0d2b44de69f152a8821bf44f
 GET	/open/v1/projects/{projectId}/record-imports/{importId}/errors	downloadRecordImportErrors	workitem	true	true	14	[["work_items:write"]]	146c5687dd6db1f309f33067b89f977b90bd833a8a40d7a7c1630a58dd1541f2
@@ -413,7 +413,7 @@ GET	/open/v1/projects/{projectId}/record-schema	getProjectRecordSchema	workitem	
 GET	/open/v1/projects/{projectId}/workload-source-options	getPanoramaWorkloadSourceOptions	insights	true	false	6	[]	23aaee5796824a784bfc68d4689b668129c63e265d82e3e936acc34032c34b66
 GET	/open/v1/projects/{projectId}/record-types/{typeId}/create-form	getCreateRecordForm	workitem	true	true	14	[["work_items:write"]]	dc26ded3f166c1b422c7ac14e23925175ca7e82e2331846bc53e07ba8764cc6a
 GET	/open/v1/projects/{projectId}/records/archived	listArchivedRecords	workitem	true	false	6	[]	d004aa50e6c4772386958aba142d6e42d19c6afa4a14440ba65bc4244269143b
-GET	/open/v1/projects/{projectId}/records/{recordId}	getRecord	workitem	true	true	14	[["work_items:read"]]	eaf0e6c2d7c252a35524ff1097b3858095cf69c0f9d984f44fa9372d50ae9a66
+GET	/open/v1/projects/{projectId}/records/{recordId}	getRecord	workitem	true	true	14	[["work_items:read"]]	057da9a8bba938cb6475c71f5c62855ce1989dad44f31b5232d6847c7a4bf056
 GET	/open/v1/projects/{projectId}/records/{recordId}/cross-space-links	listCrossSpaceRecordLinks	workitem	true	true	14	[["work_items:read"]]	bdad7f97ce4c71f0630cf8f2586be9df1012cb9dcaf58b64021e9f3a5d64a090
 GET	/open/v1/projects/{projectId}/records/{recordId}/cross-space-related-view-create-options	listCrossSpaceRelatedViewCreateOptions	workitem	true	true	14	[["work_items:read" "work_items:write"]]	ecf6c5c08d5ef3231313bac8dae40478c89ab05c49bf59402c9de82ec7a79ec4
 POST	/open/v1/projects/{projectId}/records/{recordId}/cross-space-links	createCrossSpaceRecordLink	workitem	true	true	14	[["work_items:write"]]	7cbb2c9aea435eb6479d573de257c918ced942c1fc5f122980d8979a7a8a317e
@@ -426,17 +426,17 @@ DELETE	/open/v1/projects/{projectId}/file-uploads/{uploadId}	cancelFileUpload	wo
 POST	/open/v1/projects/{projectId}/file-uploads/{uploadId}:sign-parts	signFileUploadParts	workitem	true	true	14	[["work_items:write"]]	01d6331d85dc8509de1e5d2eab7365ad51adb8115ca45e0d10a6a22df6c58979
 POST	/open/v1/projects/{projectId}/file-uploads/{uploadId}:complete	completeFileUpload	workitem	true	true	14	[["work_items:write"]]	cbf9c71da7707e1d180eab464352d8d8c2271ad6e81d35f708347e63c5b09815
 GET	/open/v1/projects/{projectId}/records/{recordId}/attachments/{attachmentId}	getWorkItemAttachmentDownload	workitem	true	true	14	[["work_items:read"]]	ea4729775b6269c8ed402ddecde0120c5d61faeeb3eda288444c72c3d47d5c70
-PATCH	/open/v1/projects/{projectId}/records/{recordId}	updateRecord	workitem	true	true	14	[["work_items:read" "work_items:write"]]	9dc4dc6b26feeab97b3a76d1dd3dc86457c9c91280a375092df719e6ef090844
+PATCH	/open/v1/projects/{projectId}/records/{recordId}	updateRecord	workitem	true	true	14	[["work_items:read" "work_items:write"]]	84965adcf9217d9701e6ba78171314c0054d1f2146fa02595b1c21c5ae354a16
 DELETE	/open/v1/projects/{projectId}/records/{recordId}	deleteRecord	workitem	true	false	6	[]	652c843f4bbabd487c2fbf2f68e7ec5d436e36e047cc3b965f37e4cdd31f979e
 GET	/open/v1/projects/{projectId}/record-recycle-bin	listRecordRecycleBin	workitem	true	false	6	[]	df2d898c07bb6125690af1ff7b5d3d03e823c40468abf704e55ee6ebbb602af1
 POST	/open/v1/projects/{projectId}/record-recycle-bin/{recordId}:restore	restoreRecordFromRecycleBin	workitem	true	false	6	[]	67009e4d567ae3fe7be8d894ba4d16a94d784641a4e8351fe2721e7d0c84b70b
-GET	/open/v1/projects/{projectId}/records/{recordId}/detail-form	getRecordDetailForm	workitem	true	true	14	[["work_items:read"]]	b9c49c19c8dc0e4f92e29af8121b1c9226eda0a65e44c0b47ea24691ade15b5d
+GET	/open/v1/projects/{projectId}/records/{recordId}/detail-form	getRecordDetailForm	workitem	true	true	14	[["work_items:read"]]	d30c9d65d96c2e3664aee02c22c8909cac2b99e3aabd8c9a8602a5d3210b6feb
 GET	/open/v1/projects/{projectId}/records/{recordId}/charts	listRecordDetailMetricCharts	insights	true	true	14	[["work_items:read"]]	17fe65f914292fbaf35c8186ee0cc4dd3b6cc26cb994062aec4c6e5e941a51b8
 POST	/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:query	queryRecordDetailMetricChart	insights	true	true	14	[["work_items:read"]]	7d01e171ee75389e27c911e7a553791a924c9c99d4e992392b519faa0a160dbc
 POST	/open/v1/projects/{projectId}/records/{recordId}/charts/{chartId}:drilldown	drilldownRecordDetailMetricChart	insights	true	true	14	[["work_items:read"]]	4e7cced1fdf19b2d8dbc1aa3dfac3e5ae141bdf363d0157d295d28bcd1e762bf
 GET	/open/v1/projects/{projectId}/records/{recordId}/rollups	getRecordRollups	workitem	true	true	14	[["work_items:read"]]	8472754e6373bdcd62dec55966add1c34e52f81738bae2852837cc46a1a4870f
 GET	/open/v1/projects/{projectId}/records/{recordId}/node-flow	getRecordNodeFlow	workitem	true	false	6	[]	9c42cc673d0e0e5dec308b907ba6be0be3a17fb1d79f7d55059a801337667fb4
-POST	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:act	actOnRecordNode	workitem	true	false	6	[]	2eef1cb1ae7bc81bdcbac7f3d5fe62d14fa6ee9be0a6f8d339d47c68f85482a0
+POST	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:act	actOnRecordNode	workitem	true	false	6	[]	8b2ecd4a459a4eff51c4a06875ed50397f1b58f24ea5f2fdfd55c071d12ce2f3
 POST	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}:actFromNotification	actOnRecordNodeFromNotification	workitem	true	false	6	[]	28fe1d93416e17f27ae097151c9760317e7afedf6ff101f5becd13172f52f86b
 POST	/open/v1/projects/{projectId}/record-node-intents/{intentId}:withdraw	withdrawRecordNodeIntent	workitem	true	false	6	[]	45a0035f9e15d21b70c5d5c44b10edf9a401ac09a3c27b50030f78db612392fa
 POST	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-elements:trim	trimRecordReviewElement	workitem	true	false	6	[]	28e1909874ed326a9cc16feef858060c946ea170b3775bf89b5c5e4b4ac157a9
@@ -450,7 +450,7 @@ GET	/open/v1/projects/{projectId}/record-presets/{presetId}	getRecordPreset	work
 POST	/open/v1/projects/{projectId}/record-presets	createRecordPreset	workitem	true	false	6	[]	e3e0e655623e9ecdcb9b48f7a61982921e93d13127b6035358eafb3e866e690c
 PATCH	/open/v1/projects/{projectId}/record-presets/{presetId}	updateRecordPreset	workitem	true	false	6	[]	44440956944ab27c45fad4780d556982905a6b910852126c14cf9fda110c5a1b
 DELETE	/open/v1/projects/{projectId}/record-presets/{presetId}	deleteRecordPreset	workitem	true	false	6	[]	8801e08b540505ef712637fdbcb7c78fb203f91e6d30a6b76d6e7cc6c843331a
-POST	/open/v1/projects/{projectId}/records/{recordId}:preview-type-change	previewRecordTypeChange	workitem	true	false	6	[]	9cb9c084d776295a3c3b57f01625e76593bbb34bae4a941e43f1d1ecb0366e48
+POST	/open/v1/projects/{projectId}/records/{recordId}:preview-type-change	previewRecordTypeChange	workitem	true	false	6	[]	185b0394a6b5a2e3bfeacf5e695ad822e1dbc07d5f24a615af94783b15216eb4
 POST	/open/v1/projects/{projectId}/records/{recordId}:change-type	changeRecordType	workitem	true	false	6	[]	eec052d4386eb2b1a3392a26ade479aedcbf45f77d418b4674566d7576fbfab3
 POST	/open/v1/projects/{projectId}/records/{recordId}:preview-move	previewRecordMove	workitem	true	false	6	[]	07b4625a2b73e44017e49db2090c27e84e0583130fe7d838dccc253154caf0d8
 POST	/open/v1/projects/{projectId}/records/{recordId}:move	moveRecord	workitem	true	false	6	[]	58a0b11bb1ded37d12403b066b24017a4c757e7be69c49c5f443e8542a5a1afa

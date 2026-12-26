@@ -239,7 +239,7 @@ func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, p
 		if err != nil {
 			return err
 		}
-		createdRoot, _, err := s.runRecordCreation(ctx, access, revision, normalizedRoot, recordCreationOptions{}, nil, false)
+		createdRoot, _, err := s.runRecordCreation(ctx, access, revision, normalizedRoot, recordCreationOptions{initialValues: normalizedRoot.Values}, nil, false)
 		if err != nil {
 			return err
 		}
@@ -274,7 +274,7 @@ func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, p
 				if err != nil {
 					return err
 				}
-				createdSub, _, err := s.runRecordCreation(ctx, access, revision, normalizedSub, recordCreationOptions{}, nil, false)
+				createdSub, _, err := s.runRecordCreation(ctx, access, revision, normalizedSub, recordCreationOptions{initialValues: normalizedSub.Values}, nil, false)
 				if err != nil {
 					return err
 				}

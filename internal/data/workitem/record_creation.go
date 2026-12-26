@@ -164,15 +164,15 @@ func (r *RecordCreationRequest) Authorize(ctx context.Context, locked RecordCrea
 		}
 	}
 	input := r.input
+	var opts recordCreationOptions
 	if input.PresetID != "" {
 		// Replay must survive edits and deletion of the preset.
 		access.projectDefinitions = make(recordProjectDefinitions)
-		input, err = access.applyRecordPreset(ctx, locked.revision, input)
+		input, opts.initialValues, err = access.applyRecordPreset(ctx, locked.revision, input)
 		if err != nil {
 			return nil, nil, err
 		}
 	}
-	var opts recordCreationOptions
 	if guard := input.CrossSpaceRelatedView; guard != nil {
 		opts.crossSpaceViewAttachment, err = resolveCrossSpaceViewAttachment(ctx, access, locked.revision, input.TypeID, *guard)
 		if err != nil {

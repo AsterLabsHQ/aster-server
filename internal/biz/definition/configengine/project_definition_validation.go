@@ -361,14 +361,20 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 				}
 				continue
 			}
-			if fields[field.FieldID].Kind == formulaFieldKind && (form.Context != "detail" || field.Required || field.RequiredWhen != nil) {
+			if fields[field.FieldID].Kind == formulaFieldKind && (form.Context != "detail" || field.Required || field.RequiredWhen != nil || field.ReadOnlyWhen != nil) {
 				if visit(invalid("invalid_formula_form", "公式字段只能作为详情表单的只读字段"), fieldLocation) {
 					return
 				}
 			}
-			if err := ValidateProjectFormCondition(field.RequiredWhen, fields, boundFields[form.TypeID], restrictedFields[form.TypeID]); err != nil && visit(err, fieldLocation) {
-				return
+			for _, slot := range projectFormConditionSlots(&field) {
+				if err := ValidateProjectFormCondition(*slot, fields, boundFields[form.TypeID], restrictedFields[form.TypeID]); err != nil && visit(err, fieldLocation) {
+					return
+				}
 			}
+		}
+		if id := projectFormConditionCycle(form.Fields); id != "" &&
+			visit(invalid("invalid_project_form_condition", "同一表单的字段条件不能循环引用"), projectPublicationItem(location, id, fields[id].Name)) {
+			return
 		}
 		if form.DetailLayout != nil {
 			for _, tab := range form.DetailLayout.Tabs {

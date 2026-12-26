@@ -126,7 +126,7 @@ func TestSimulationTrimmedElementsRemainDetachedAfterReturn(t *testing.T) {
 	state := newRecordNodeState(*flow.NodeFlow)
 	advanceTemplateSimulationDeliverableNodes(&record, flow, &state, deliverables)
 	step := TemplateSimulationStep{Action: "return", ActorID: "alice", NodeID: "approve", TargetNodeID: "review", Reason: "Reconsider"}
-	if err := templateSimulationNodeStep(&record, flow, nil, &state, step, nil, deliverables); err != nil {
+	if err := templateSimulationNodeStep(&record, flow, nil, nil, &state, step, nil, deliverables); err != nil {
 		t.Fatal(err)
 	}
 	advanceTemplateSimulationDeliverableNodes(&record, flow, &state, deliverables)

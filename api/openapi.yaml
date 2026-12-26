@@ -15839,7 +15839,9 @@ paths:
       - Records
       summary: Preflight edits to selected work items
       description: A read-only check of revisions, visibility, the ordinary edit and batch edit grants, and the requested
-        data. All items take the same changes, or each item brings its own. A blocked item prevents the batch from being
+        data. All items take the same changes, or each item brings its own. Each item evaluates the caller's selected
+        detail form visibleWhen and readOnlyWhen rules against the values after the item's changes; changing a hidden
+        or locked field reports form_field_hidden or form_field_read_only. A blocked item prevents the batch from being
         confirmed and names the changes that fail on their own.
       security:
       - bearerAuth: []
@@ -15918,10 +15920,12 @@ paths:
         items and their dependencies. Each item requires visibility, BatchUpdate permission, and permission for the requested
         transition on its pinned status workflow. Each transition must change the item''s status through a configured
         edge. Node workflows use their own node commands. The preview checks any transition form and upload references,
-        including archive-on-enter permissions and dependencies where applicable. A transition into an automatic archive
-        status also needs the archive permission. One upload cannot be used on multiple items in the same request. The
-        preview makes no changes, claims no uploads, and returns no form answers. The confirmation hash is available
-        when every item passes. Browser session requests require the current CSRF token.
+        including archive-on-enter permissions and dependencies where applicable, and evaluates the caller''s selected
+        detail form visibleWhen and readOnlyWhen rules against the proposed values (fields hidden by visibleWhen are
+        not required; changing a hidden or locked field reports form_field_hidden or form_field_read_only). A transition
+        into an automatic archive status also needs the archive permission. One upload cannot be used on multiple items
+        in the same request. The preview makes no changes, claims no uploads, and returns no form answers. The confirmation
+        hash is available when every item passes. Browser session requests require the current CSRF token.
 
         '
       security:
@@ -16079,8 +16083,10 @@ paths:
       summary: List what the caller may do with work items
       description: 'Answers for up to 100 items which actions the caller may use and which custom fields they may change,
         with the rules of the commands themselves. A table can call this for the rows that it shows, to open only editable
-        cells. The answer changes nothing and reserves nothing. A command checks again, and it can still refuse because
-        of values, workflow conditions or newer changes. Browser session requests require the current CSRF token.
+        cells. The writableFieldIds list excludes fields hidden or locked by the caller''s selected detail form at current
+        values. Commands reevaluate conditions after the requested changes. The answer changes nothing and reserves nothing.
+        A command checks again, and it can still refuse because of values, workflow conditions or newer changes. Browser
+        session requests require the current CSRF token.
 
         '
       security:
@@ -17959,7 +17965,8 @@ paths:
       - Records
       summary: Validate all rows of a pending import session without creating work items
       description: 'Re-evaluates column write permissions against the current configuration and validates field types,
-        parent references, relations and shared CreateRecord rules.
+        parent references, relations and shared CreateRecord or update rules, including form visibleWhen and readOnlyWhen
+        conditions (hidden fields are not required; changing a hidden or locked field reports form_field_hidden or form_field_read_only).
 
         Checking a relation limit on an existing endpoint requires complete authority for that endpoint.
 
@@ -19470,7 +19477,11 @@ paths:
         Role appearance rules use effective fields and the selected business line. Members can submit permitted appearance
         overrides. Applications use automatic appearance.
 
-        The published creation form''s required fields and active roles are enforced after defaults are applied.
+        The published creation form checks required fields and active roles after applying defaults. A field hidden by
+        visibleWhen is never required. Changing a hidden field returns 400 form_field_hidden. Changing a field locked
+        by readOnlyWhen returns 400 form_field_read_only. The same request can change the controlling field and provide
+        a value for a field it makes editable. Values carried from a preset count as initial values alongside defaults;
+        explicit request overrides are checked against visibleWhen and readOnlyWhen.
 
         Cross-project date defaults can initialize the new work item''s dates in the creation transaction when the caller
         can read every required scheduling input. Defaults with unavailable inputs or changes to existing work items
@@ -19731,7 +19742,8 @@ paths:
       - Records
       summary: Read one active work item in the accessible project
       description: A work item outside the caller's visibility is treated as missing. Field values and work item references
-        use the caller's current permissions.
+        use the caller's current permissions. Form visibleWhen rules do not change access rights; stored values for form-hidden
+        fields are still returned to authorized readers.
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -19774,6 +19786,11 @@ paths:
         Both ordinary and transition field values submitted during a status change must respect the pinned form rules.
 
         The current type policy governs ordinary edits and transitions. A request that does both requires both permissions.
+
+        Evaluate the selected detail form''s visibleWhen and readOnlyWhen on the proposed values together. Changing a
+        hidden field returns 400 form_field_hidden. Changing a locked field returns 400 form_field_read_only. The caller
+        can echo an unchanged value with the usual permissions. Hiding a field suspends its required checks and keeps
+        the stored value available to authorized readers.
 
         Entering a pinned status with archiveOnEnter also requires the current archive permission: the archive rule of
         the type or, without one, direct administration of this project. The ordinary archive constraints still apply.
@@ -19891,8 +19908,9 @@ paths:
       summary: Read the current detail form for a visible work item
       description: Returns the first form matching the work item's direct business-line routing key and any configured
         role assigned to the reader, or the default form. Applications can match selectors without roles. Field reads
-        and writes still use field permissions. A configured detail layout is projected with the readable fields in that
-        form. Members can read archived forms and applications can read active items.
+        and writes still use field permissions. Fields may include visibleWhen and readOnlyWhen form rules together with
+        conditionValues; these are form rules and do not change read or write rights. A configured detail layout is projected
+        with the readable fields in that form. Members can read archived forms and applications can read active items.
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -20330,7 +20348,9 @@ paths:
         or label. A link stays when the target type has a relation with the same name, direction and other type.
 
         The caller needs the rights to update the item and to create the target type. 409 type_change_requires_administrator
-        means that the change concerns data that the caller cannot read or write.'
+        means that the change concerns data that the caller cannot read or write. Explicit values in the request follow
+        the target creation form''s visibleWhen and readOnlyWhen rules (400 form_field_hidden or form_field_read_only),
+        while mapped values count as initial values and hidden fields are not required.'
       requestBody:
         required: true
         content:
@@ -21860,7 +21880,10 @@ paths:
 
         assignee or have the exact business line grant. Supply form values and a conclusion or reason as
 
-        the pinned operation requires. The declared submission profile may require a direct project
+        the pinned operation requires. Node form submissions follow the caller''s selected detail form visibleWhen and
+        readOnlyWhen rules after applying the submitted values: changing a hidden or locked field returns 400 form_field_hidden
+        or form_field_read_only, and hidden fields are not required. The declared submission profile may require a direct
+        project
 
         administrator. The admission receipt stays unchanged after acceptance.
 
@@ -25049,6 +25072,17 @@ components:
                 default: false
               requiredWhen:
                 $ref: '#/components/schemas/ProjectFormCondition'
+              visibleWhen:
+                $ref: '#/components/schemas/ProjectFormCondition'
+                description: On creation and detail forms, show the field only when this condition matches. A hidden
+                  field is never required, even if required by the type. Stored values remain available to authorized
+                  readers and reappear when shown. Form visibility does not change access rights.
+              readOnlyWhen:
+                $ref: '#/components/schemas/ProjectFormCondition'
+                description: On creation and detail forms, prevent changes when this condition matches. Evaluate field
+                  conditions against the values after the proposed edits, including creation defaults. Like requiredWhen,
+                  both rules reference another publicly readable Boolean or single-select field bound to this type. The
+                  visibleWhen and readOnlyWhen conditions of a form must not form a cycle.
             additionalProperties: false
           maxItems: 80
         detailLayout:
@@ -29238,7 +29272,8 @@ components:
           description: Assigned business line ID, when present.
         values:
           $ref: '#/components/schemas/Values'
-          description: Custom field values visible to the current caller. Restricted keys are omitted.
+          description: Custom field values visible to the current caller. Restricted keys are omitted. Form visibleWhen
+            rules do not change access rights, so stored values of form-hidden fields are still returned.
         schedule:
           $ref: '#/components/schemas/Schedule'
         archivedAt:
@@ -47590,6 +47625,17 @@ components:
                   description: A readable default for a creation form field.
                 requiredWhen:
                   $ref: '#/components/schemas/ProjectFormCondition'
+                visibleWhen:
+                  $ref: '#/components/schemas/ProjectFormCondition'
+                  description: Show the field only on a match. While hidden, ignore required and requiredWhen. This is
+                    a form rule. The value stays stored, remains readable with the usual permissions and reappears when
+                    the field is visible again.
+                readOnlyWhen:
+                  $ref: '#/components/schemas/ProjectFormCondition'
+                  description: Lock the field on a match. A true readOnly always takes precedence. Start with conditionValues
+                    and reevaluate conditions after applying all proposed changes together. Changing a hidden or locked
+                    field returns form_field_hidden or form_field_read_only respectively. Resubmitting an unchanged value
+                    is allowed subject to field permissions.
         followed:
           type: boolean
           description: Whether the requesting member follows this item. Present for members in detail forms.

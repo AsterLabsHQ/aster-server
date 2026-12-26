@@ -381,36 +381,7 @@ func validateAssignees(ctx context.Context, tx *sql.Tx, tenantID, projectID stri
 }
 
 func recordDefaults(values map[string]json.RawMessage, config configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType) (map[string]json.RawMessage, error) {
-	return recordDefaultsWithInputs(values, config, kind, nil)
-}
-
-func recordDefaultsWithInputs(values map[string]json.RawMessage, config configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType, runtimeInputs []string) (map[string]json.RawMessage, error) {
-	fields := projectTypeFields(config, kind)
-	result := make(map[string]json.RawMessage, len(values))
-	for _, id := range slices.Sorted(maps.Keys(values)) {
-		value := values[id]
-		field, exists := fields[id]
-		if !exists {
-			return nil, unknownRecordField()
-		}
-		if err := validateRecordFieldValueChange(field, nil, value); err != nil {
-			return nil, atFields(err, id)
-		}
-		if !recordValueCleared(value) {
-			result[id] = value
-		}
-	}
-	workitemmodel.ApplyRecordBindingDefaults(result, values, kind)
-	var missing []string
-	for _, binding := range kind.FieldBindings {
-		if binding.Required && result[binding.FieldID] == nil && !slices.Contains(runtimeInputs, binding.FieldID) {
-			missing = append(missing, binding.FieldID)
-		}
-	}
-	if len(missing) > 0 {
-		return nil, atFields(invalid("required_field", "请填写所有必填字段"), missing...)
-	}
-	return result, nil
+	return workitemmodel.RecordDefaults(values, config, kind)
 }
 
 func applyRecordValue(values map[string]json.RawMessage, id string, value json.RawMessage) {
@@ -434,7 +405,7 @@ func validateCreateFormFields(config configmodel.ProjectDefinition, kind configm
 	fields := projectTypeFields(config, kind)
 	var missing []string
 	for _, field := range form.Fields {
-		if (field.Required || projectFormConditionMatches(field.RequiredWhen, values)) &&
+		if workitemmodel.RecordFormFieldRequired(field, values) &&
 			!recordFormHasRequiredValue(fields[field.FieldID], values[field.FieldID]) {
 			missing = append(missing, field.FieldID)
 		}
@@ -453,30 +424,6 @@ func validateCreateFormRoles(config configmodel.ProjectDefinition, kind configmo
 				return invalid("create_form_required_role", "请为创建表单的必填角色分配人员")
 			}
 		}
-	}
-	return nil
-}
-
-func validateDetailFormEdit(config configmodel.ProjectDefinition, kind configmodel.ProjectWorkItemType, formID string, record workitembiz.Record, submitted, values map[string]json.RawMessage) error {
-	form := definitionRecordForm(config, formID)
-	if form == nil || len(submitted) == 0 {
-		return nil
-	}
-	changed := func(id string) bool {
-		_, sent := submitted[id]
-		return sent && !jsonValuesEqual(record.Values[id], values[id])
-	}
-	fields := projectTypeFields(config, kind)
-	var missing []string
-	for _, field := range form.Fields {
-		triggerChanged := field.RequiredWhen != nil && changed(field.RequiredWhen.FieldID)
-		if (changed(field.FieldID) || triggerChanged) && (field.Required || projectFormConditionMatches(field.RequiredWhen, values)) &&
-			!recordFormHasRequiredValue(fields[field.FieldID], values[field.FieldID]) {
-			missing = append(missing, field.FieldID)
-		}
-	}
-	if len(missing) > 0 {
-		return atFields(invalid("detail_form_required_field", "请保留或补齐详情表单的必填字段"), missing...)
 	}
 	return nil
 }
@@ -598,8 +545,7 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 	values := maps.Clone(before.Values)
 	members := make(map[string]struct{})
 	var currentFields map[string]configmodel.Field
-	var detailConfig *configmodel.ProjectDefinition
-	var detailType configmodel.ProjectWorkItemType
+	var detail *configmodel.ProjectForm
 	if input.Values != nil || form != nil {
 		definition, err := definitions.load(ctx, tx, tenantID, projectID, revision)
 		if err != nil {
@@ -610,7 +556,31 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 			return nil, nil, err
 		}
 		currentFields = projectTypeFields(definition, kind)
-		detailConfig, detailType = &definition, kind
+		if len(input.Values) > 0 || hasDetailFieldConditions(definition, kind.ID) {
+			formID, err := readFullRecordDetailFormID(ctx, tx, tenantID, projectID, kind, memberID, before)
+			if err != nil {
+				return nil, nil, err
+			}
+			detail = definitionRecordForm(definition, formID)
+		}
+	}
+	if workitemmodel.HasRecordFormEditRules(detail) {
+		merged := workitemmodel.RecordFormEditValues(currentFields, form, before.Values, input.Values, input.TransitionValues)
+		if !input.generatedValues {
+			if err := workitemmodel.ValidateRecordFormWrites(detail, before.Values, merged, input.Values); err != nil {
+				return nil, nil, err
+			}
+			if err := workitemmodel.ValidateRecordFormWrites(detail, before.Values, merged, input.TransitionValues); err != nil {
+				return nil, nil, err
+			}
+		}
+		hidden := workitemmodel.HiddenRecordFormFields(detail, merged)
+		for id := range hidden {
+			field := currentFields[id]
+			field.Required = false
+			currentFields[id] = field
+		}
+		form = workitemmodel.VisibleTransitionRequirements(form, hidden)
 	}
 	if err := checkUnavailableAttachmentSubmission(ctx, tx, tenantID, projectID, before, currentFields, input, form); err != nil {
 		return nil, nil, err
@@ -671,14 +641,8 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 			return nil, nil, atFields(invalid("required_field", "请填写所有必填字段"), missing...)
 		}
 	}
-	if detailConfig != nil && len(input.Values) > 0 {
-		formID, err := readFullRecordDetailFormID(ctx, tx, tenantID, projectID, detailType, memberID, before)
-		if err != nil {
-			return nil, nil, err
-		}
-		if err := validateDetailFormEdit(*detailConfig, detailType, formID, before, input.Values, values); err != nil {
-			return nil, nil, err
-		}
+	if err := workitemmodel.ValidateDetailFormEdit(detail, currentFields, before.Values, values, input.Values, input.TransitionValues); err != nil {
+		return nil, nil, err
 	}
 	if input.Values != nil || !maps.EqualFunc(before.Values, values, jsonValuesEqual) {
 		if err := validateIncomingLinkFilters(ctx, tx, tenantID, projectID, before.ID, values, removedLinks); err != nil {

@@ -139,7 +139,7 @@ func (s *Service) MoveRecord(ctx context.Context, actor workitembiz.Actor, proje
 		if err := source.requireWorkItemRevision(ctx, plan.before.ID, revision); err != nil {
 			return err
 		}
-		created, _, err := s.runRecordCreation(ctx, target.recordAccess, target.revision, plan.createInput, recordCreationOptions{origin: "move"}, nil, false)
+		created, _, err := s.runRecordCreation(ctx, target.recordAccess, target.revision, plan.createInput, recordCreationOptions{origin: "move", initialValues: plan.createInput.Values}, nil, false)
 		if err != nil {
 			return err
 		}
@@ -454,7 +454,7 @@ func (s *Service) planRecordMove(ctx context.Context, source, target moveProject
 	}
 	// Use the same defaults, required roles and workflow selection as the insert.
 	creation, err := s.prepareRecordCreation(ctx, tx, target.recordAccess, actor, target.projectID, target.revision,
-		plan.createInput, recordCreationOptions{origin: "move"}, target.writing)
+		plan.createInput, recordCreationOptions{origin: "move", initialValues: plan.createInput.Values}, target.writing)
 	if err == nil {
 		err = target.checkProspectiveNewRecordAudience(ctx, creation.Record)
 	}

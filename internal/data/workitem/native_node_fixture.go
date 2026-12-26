@@ -191,11 +191,11 @@ func (f NativeNodeFixture) AdmitRecordNodeSubmission(ctx context.Context, actor 
 		return err
 	}
 	defer tx.Rollback()
-	access, _, err := loadNodeActionMemberAccess(ctx, tx, actor, projectID)
+	access, revision, err := loadNodeActionMemberAccess(ctx, tx, actor, projectID)
 	if err != nil {
 		return err
 	}
-	_, err = access.admitRecordNodeAction(ctx, recordID, nodeID, input, batch)
+	_, err = access.admitRecordNodeAction(ctx, revision, recordID, nodeID, input, batch)
 	return err
 }
 

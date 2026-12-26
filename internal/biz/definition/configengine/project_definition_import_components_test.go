@@ -207,6 +207,39 @@ func TestProjectImportComponentDependenciesAndRewrite(t *testing.T) {
 	}
 }
 
+func TestProjectImportFormConditions(t *testing.T) {
+	form := ProjectForm{ID: "detail", Key: "detail", Name: "详情", TypeID: "issue", Context: "detail", Fields: []ProjectFormField{{
+		FieldID:      "notes",
+		VisibleWhen:  &ProjectFormCondition{FieldID: "approved", Equals: json.RawMessage("false")},
+		ReadOnlyWhen: &ProjectFormCondition{FieldID: "priority", Equals: json.RawMessage(`"urgent"`)},
+	}}}
+	source := ProjectDefinition{Forms: []ProjectForm{form}}
+	component := projectImportComponents(source)[0]
+	visible := ProjectTemplateImportReference{Kind: projectDefinitionField, ID: "approved"}
+	locked := ProjectTemplateImportReference{Kind: projectDefinitionField, ID: "priority"}
+	if !slices.Contains(component.Dependencies, visible) || !slices.Contains(component.Dependencies, locked) {
+		t.Fatalf("missing form dependencies: %+v", component.Dependencies)
+	}
+	remap := map[ProjectTemplateImportReference]string{visible: "new-approved", locked: "new-priority"}
+	imported := rewriteProjectImportComponent(component, remap, form.Key, form.Name).Definition.(ProjectForm)
+	field := imported.Fields[0]
+	if field.VisibleWhen.FieldID != "new-approved" || field.ReadOnlyWhen.FieldID != "new-priority" ||
+		string(field.VisibleWhen.Equals) != "false" || string(field.ReadOnlyWhen.Equals) != `"urgent"` {
+		t.Fatalf("incorrect conditions: %+v", field)
+	}
+	field.VisibleWhen.Equals[0], field.ReadOnlyWhen.Equals[1] = 'x', 'x'
+	if string(form.Fields[0].VisibleWhen.Equals) != "false" || string(form.Fields[0].ReadOnlyWhen.Equals) != `"urgent"` ||
+		!reflect.DeepEqual(component, projectImportComponents(source)[0]) {
+		t.Fatal("editing imported conditions changed the template")
+	}
+	next := component.Definition.(ProjectForm)
+	next.Fields[0].VisibleWhen = nil
+	changes, affected, _ := DiffProjectDefinitions(source, ProjectDefinition{Forms: []ProjectForm{next}})
+	if len(changes) != 1 || changes[0].Kind != "form" || changes[0].Action != "updated" || !affected[form.TypeID] {
+		t.Fatalf("condition change lost in publication: %+v, %+v", changes, affected)
+	}
+}
+
 func TestProjectImportRelatedViewNameTemplateFieldDependency(t *testing.T) {
 	nameTemplate := []ProjectRelatedViewNamePart{{Text: "Review "}, {RecordTitle: true}, {FieldID: "review-stage"}}
 	form := ProjectForm{ID: "detail", Key: "detail", Name: "Detail", TypeID: "work", Context: "detail",

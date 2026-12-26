@@ -86,6 +86,9 @@ func (h *Handler) readRecord(ctx context.Context, actor workitembiz.Actor, proje
 	if err != nil {
 		return record{}, err
 	}
+	for i, field := range form.Fields {
+		form.Fields[i].ReadOnly = !field.Writable(form.ConditionValues)
+	}
 	comments, err := h.items.RecordComments(ctx, actor, projectID, recordID, workitembiz.RecordPageQuery{Limit: recordComments})
 	if err != nil {
 		return record{}, err
