@@ -803,6 +803,9 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		workItemMemberOrInstallation(routeauth.HTTP(sharedworkitempb.OperationRelationsAPIListRecordLinkCandidates), workItemHandler.ListRecordLinkCandidates, workItemsReadWrite),
 		workItemMemberOrInstallation(routeauth.HTTP(sharedworkitempb.OperationRelationsAPICreateLink), workItemHandler.CreateLink, workItemsWrite),
 		workItemMemberOrInstallation(routeauth.HTTP(sharedworkitempb.OperationRelationsAPIDeleteLink), workItemHandler.DeleteLink, workItemsWrite),
+		workItemMemberOrInstallation(routeauth.HTTP(sharedworkitempb.OperationRelationsAPIListDevelopmentLinks), workItemHandler.DevelopmentLinks, workItemsRead),
+		workItemMemberOrInstallation(routeauth.HTTP(sharedworkitempb.OperationRelationsAPIReportDevelopmentLink), workItemHandler.ReportDevelopmentLink, workItemsWrite),
+		workItemMemberOrInstallation(routeauth.HTTP(sharedworkitempb.OperationRelationsAPIDeleteDevelopmentLink), workItemHandler.DeleteDevelopmentLink, workItemsWrite),
 		workItemMemberOrInstallation(routeauth.HTTP(sharedworkitempb.OperationRelationsAPIReplaceLink), workItemHandler.ReplaceLink, workItemsWrite),
 	)
 	mountAutomation := func(routes ...automationapi.Route) {

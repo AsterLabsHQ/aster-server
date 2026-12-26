@@ -2,22 +2,22 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: 5aa7203984222d089da17af34309f96651ba263f99b95d86555bcde9e7b2b992
+sql_sha256: ec9da73978cb2d3f22413cdd871a87cd2cd637a546bae2bff15fd995534156d6
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
-  application_tables: 227
+  application_tables: 228
   functions: 62
   triggers: 44
   trigger_tiers:
     A: 20
     B: 24
     C: 0
-  foreign_keys: 446
+  foreign_keys: 447
   cross_domain_foreign_keys: 222
-  foreign_keys_with_mutating_action: 115
+  foreign_keys_with_mutating_action: 116
 tables:
   - name: account_contacts
     owner: identity
@@ -442,6 +442,9 @@ tables:
   - name: record_comments
     owner: workitem
     source: internal/data/schema/migrations/0001_baseline.sql:2900
+  - name: record_development_links
+    owner: workitem
+    source: internal/data/schema/migrations/0036_development_links.sql:3
   - name: record_exports
     owner: importexport
     source: internal/data/schema/migrations/0005_record_exports.sql:7
@@ -3527,6 +3530,22 @@ foreign_keys:
     on_delete: cascade
     on_update: no action
     source: internal/data/schema/migrations/0034_project_access_requests.sql:58
+  - table: record_development_links
+    owner: workitem
+    columns:
+      - tenant_id
+      - project_id
+      - record_id
+    constraint: record_development_links_record_fkey
+    references: records
+    referenced_owner: workitem
+    referenced_columns:
+      - tenant_id
+      - project_id
+      - id
+    on_delete: cascade
+    on_update: no action
+    source: internal/data/schema/migrations/0036_development_links.sql:18
   - table: record_node_review_stamps
     owner: review
     columns:

@@ -44,6 +44,7 @@
 | `work_item.followed`、`work_item.unfollowed` | 成员本人或项目管理员实际增删工作项关注关系 | 内部审计记录关注人 `memberId`，公开订阅按工作项可见性输出工作项资源，`data` 为空对象 |
 | `work_item.linked` | 新增普通业务关系 | `relationId`、`sourceId`、`targetId` |
 | `work_item.unlinked` | 移除普通业务关系 | `relationId`、`sourceId`、`targetId` |
+| `work_item.development_link_added`、`work_item.development_link_updated`、`work_item.development_link_removed` | 工作项新增、更新或移除分支、提交或合并请求 | `recordId`、`kind`、`url`。资源类型为 `record_development_link`，仅供内部审计及 outbox 使用 |
 | `work_item.deleted` | 有删除权限的成员将工作项移入回收站 | `deletedAt` 和工作项 ID，符合应用可见条件时可订阅 |
 | `work_item.recovered` | 有恢复权限的成员从回收站恢复工作项 | `previousDeletedAt` 和工作项 ID，符合应用可见条件时可订阅 |
 | `work_item.comment_created`、`work_item.comment_updated`、`work_item.comment_deleted` | 有权限的成员创建、修改或删除工作项评论或回复。附件变动计入评论修订，表情变动不产生事件 | `recordId` 和 `commentId`。信封的资源类型为 `record_comment`，修订对应评论。进入内部审计和 outbox，正文通过有权限的评论 API 查询 |

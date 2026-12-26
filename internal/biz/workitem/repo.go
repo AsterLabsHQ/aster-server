@@ -30,6 +30,9 @@ type Repo interface {
 	CreateLink(context.Context, Actor, string, CreateLinkInput) (Link, error)
 	DeleteLink(context.Context, Actor, string, Link) error
 	ReplaceLink(context.Context, Actor, string, string, ReplaceLinkInput, string) (Link, error)
+	DevelopmentLinks(context.Context, Actor, string, string) ([]DevelopmentLink, error)
+	ReportDevelopmentLink(context.Context, Actor, string, DevelopmentLinkInput) (DevelopmentLinkReport, error)
+	DeleteDevelopmentLink(context.Context, Actor, string, string, string) error
 	ListRecordLinkCandidates(context.Context, Actor, string, string, RecordLinkCandidateQuery) (RecordLinkCandidatePage, error)
 	LocalRelatedViewCreateOptions(context.Context, Actor, string, string, string, string) (RecordLinkViewCreateOptions, error)
 	PreviewLocalRelatedViewAttach(context.Context, Actor, string, string, RecordLinkViewAttachGuard, []string) (RelatedViewAttachPreview, error)

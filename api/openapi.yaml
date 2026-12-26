@@ -21851,6 +21851,130 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}/development-links:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    get:
+      operationId: listDevelopmentLinks
+      tags:
+      - Relations
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      - applicationOAuth:
+        - work_items:read
+      summary: List the branches, commits and pull requests of a work item
+      description: Needs the right to read the work item. A work item has at most 100 links.
+      responses:
+        '200':
+          description: The links of the work item.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DevelopmentLinkList'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/development-links:report:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: reportDevelopmentLink
+      tags:
+      - Relations
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      - applicationOAuth:
+        - work_items:write
+      summary: Add or update a branch, commit or pull request on work items
+      description: 'For a script or an integration of a code host, which sends the address, title and state and the codes
+        it found. The caller needs write access to the project and must see each work item. Applications need an editor
+        grant. The service does not open the address.
+
+
+        The address identifies the link in the project. A repeated report changes nothing. A report with a new kind,
+        title or state changes the link on every work item of the project that has it, including those that the request
+        does not name. Work items that the request no longer names keep their link.
+
+
+        Each named work item is accepted or rejected by itself. A rejected item does not stop the others.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DevelopmentLinkInput'
+      responses:
+        '200':
+          description: The accepted and the rejected work items.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DevelopmentLinkReport'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}/development-links/{linkId}:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    - name: linkId
+      in: path
+      schema:
+        $ref: '#/components/schemas/WorkItemId'
+      required: true
+    delete:
+      operationId: deleteDevelopmentLink
+      tags:
+      - Relations
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      - applicationOAuth:
+        - work_items:write
+      summary: Remove a branch, commit or pull request from a work item
+      description: Needs write access to the project and a visible active work item. Other work items keep their link
+        to the same address.
+      responses:
+        '204':
+          description: The work item no longer has the link. A repeated removal returns the same result.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records/{recordId}/node-flow:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -48320,6 +48444,143 @@ components:
         targetId:
           $ref: '#/components/schemas/WorkItemId'
       additionalProperties: false
+    DevelopmentLinkInput:
+      type: object
+      required:
+      - kind
+      - url
+      - title
+      properties:
+        kind:
+          type: string
+          enum:
+          - branch
+          - commit
+          - pull_request
+          description: pull_request also stands for a merge request.
+        url:
+          type: string
+          description: 'HTTP or HTTPS address without credentials. It identifies the link in the project: a later report
+            with the same address updates it.'
+          format: uri
+          minLength: 1
+          maxLength: 2048
+        title:
+          type: string
+          description: The name of the branch, the first line of the commit message or the title of the pull request.
+          minLength: 1
+          maxLength: 300
+        state:
+          type: string
+          enum:
+          - draft
+          - open
+          - merged
+          - closed
+          description: Required for a pull request and not accepted for other kinds.
+        displayCodes:
+          type: array
+          items:
+            type: string
+          description: Codes of work items, such as those found in a commit message. Codes and IDs together name at most
+            20 items.
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+        recordIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkItemId'
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+      additionalProperties: false
+      anyOf:
+      - required:
+        - displayCodes
+      - required:
+        - recordIds
+    DevelopmentLink:
+      type: object
+      required:
+      - id
+      - recordId
+      - kind
+      - url
+      - title
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkItemId'
+        recordId:
+          $ref: '#/components/schemas/WorkItemId'
+        kind:
+          type: string
+          enum:
+          - branch
+          - commit
+          - pull_request
+        url:
+          type: string
+          format: uri
+        title:
+          type: string
+        state:
+          type: string
+          enum:
+          - draft
+          - open
+          - merged
+          - closed
+          description: Present for a pull request.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    DevelopmentLinkList:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DevelopmentLink'
+          description: The last updated link comes first.
+          maxItems: 100
+    DevelopmentLinkReport:
+      type: object
+      required:
+      - items
+      - rejections
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DevelopmentLink'
+          description: One link for each accepted item.
+          maxItems: 20
+        rejections:
+          type: array
+          items:
+            type: object
+            required:
+            - code
+            properties:
+              displayCode:
+                type: string
+                description: Present when the request named the item by its code.
+              recordId:
+                $ref: '#/components/schemas/WorkItemId'
+                description: Present when the request named the item by its ID.
+              code:
+                type: string
+                description: record_not_found for an item that is missing, archived or not visible to the caller. development_link_limit
+                  for an item that already has 100 links.
+          maxItems: 20
     ReplaceLink:
       type: object
       required:

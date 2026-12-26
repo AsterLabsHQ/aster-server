@@ -493,6 +493,9 @@ POST	/open/v1/projects/{projectId}/records/{recordId}/links	createRecordLinkFrom
 GET	/open/v1/projects/{projectId}/records/{recordId}/link-candidates	listRecordLinkCandidates	workitem	true	true	14	[["work_items:read" "work_items:write"]]	a755f59bc15052a549af9235dc2696ab7b9968d641fe9aef5ce5de1c755fb7c6
 POST	/open/v1/projects/{projectId}/links	createLink	workitem	true	true	14	[["work_items:write"]]	062c90cb40e3e38fb4c4c004cdc6b114de55630c988f5d77afa58754a6527d4a
 DELETE	/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}	deleteLink	workitem	true	true	14	[["work_items:write"]]	ae008b9448a01a7b98af2e3c18adf19029a127f839644355ce80d2e9429f1dce
+GET	/open/v1/projects/{projectId}/records/{recordId}/development-links	listDevelopmentLinks	workitem	true	true	14	[["work_items:read"]]	aa3e46b7d0d31d13acd5538745c69e2070e8a96a808e875b460844ca6075e50b
+POST	/open/v1/projects/{projectId}/development-links:report	reportDevelopmentLink	workitem	true	true	14	[["work_items:write"]]	966714b84cc43e745b34ebc4e4065dd6193bf9f5be1aaea13b92364a36abab33
+DELETE	/open/v1/projects/{projectId}/records/{recordId}/development-links/{linkId}	deleteDevelopmentLink	workitem	true	true	14	[["work_items:write"]]	f484a5648962fcbb8024fe5b2b21b3be6f869f23893c95cc5d7b73fd0019d301
 POST	/open/v1/projects/{projectId}/links/{relationId}:replace	replaceLink	workitem	true	true	14	[["work_items:write"]]	5e7b67b27890ef7e95c8c69705399f94189f8fbfef8bd8f44679e874b68050cd
 GET	/open/v1/projects/{projectId}/automation-templates	listProjectAutomationTemplates	project	true	false	6	[]	ef7c022d92cb33d03bb254d7c3b41de550afeb9db319b20631a39c7c6ba1c2cb
 GET	/open/v1/projects/{projectId}/automation-executors	listProjectAutomationExecutors	project	true	false	6	[]	c366f3e901262d0e906462053dcc6e3039a6297c3fcbbf5b2016504f046d9f0b
