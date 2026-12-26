@@ -66,6 +66,7 @@ type (
 	MoveSprintItemsSkipped              = workitemmodel.MoveSprintItemsSkipped
 	MoveSprintItemsResult               = workitemmodel.MoveSprintItemsResult
 	CreateRecordPresetInput             = workitemmodel.CreateRecordPresetInput
+	DevelopmentLinkInput                = workitemmodel.DevelopmentLinkInput
 	UpdateRecordPresetInput             = workitemmodel.UpdateRecordPresetInput
 )
 

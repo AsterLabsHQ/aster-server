@@ -67,6 +67,9 @@ type (
 	RecordRollups                          = workitemmodel.RecordRollups
 	ArchivedRecord                         = workitemmodel.ArchivedRecord
 	ArchivedRecordPage                     = workitemmodel.ArchivedRecordPage
+	DevelopmentLink                        = workitemmodel.DevelopmentLink
+	DevelopmentLinkRejection               = workitemmodel.DevelopmentLinkRejection
+	DevelopmentLinkReport                  = workitemmodel.DevelopmentLinkReport
 	RecordHistoryEntry                     = workitemmodel.RecordHistoryEntry
 	RecordHistoryPage                      = workitemmodel.RecordHistoryPage
 	RecordPreset                           = workitemmodel.RecordPreset
