@@ -203,7 +203,7 @@ func (s *Service) copyWorkItemTx(ctx context.Context, actor workitembiz.Actor, p
 		if err != nil {
 			return err
 		}
-		activeLines, err := loadActiveBusinessLinesForCopy(ctx, tx, actor.TenantID(), projectID, allSources)
+		activeLines, err := loadActiveBusinessLinesForCopy(ctx, tx, actor.TenantID(), projectID, allSources, true)
 		if err != nil {
 			return err
 		}
@@ -543,7 +543,7 @@ func (access recordAccess) loadCopyFieldAccess(ctx context.Context, source worki
 	// field write checks run against an empty role roster.
 	createProbe := workitembiz.Record{TypeID: source.TypeID}
 	result := make(map[string]workitemmodel.CopyFieldAccess, len(source.Values))
-	for id := range source.Values {
+	for _, id := range slices.Sorted(maps.Keys(source.Values)) {
 		policy, exists := policies[id]
 		if !exists {
 			continue
@@ -589,6 +589,10 @@ func loadActiveProjectMembersForCopy(ctx context.Context, tx *sql.Tx, tenantID, 
 			}
 		}
 	}
+	return loadActiveProjectMemberSet(ctx, tx, tenantID, projectID, candidates)
+}
+
+func loadActiveProjectMemberSet(ctx context.Context, tx *sql.Tx, tenantID, projectID string, candidates map[string]struct{}) (map[string]bool, error) {
 	if len(candidates) == 0 {
 		return map[string]bool{}, nil
 	}
@@ -612,7 +616,7 @@ func loadActiveProjectMembersForCopy(ctx context.Context, tx *sql.Tx, tenantID, 
 }
 
 func loadActiveBusinessLinesForCopy(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
-	records []workitembiz.Record,
+	records []workitembiz.Record, write bool,
 ) (map[string]string, error) {
 	seen := make(map[string]struct{})
 	for _, rec := range records {
@@ -628,7 +632,7 @@ func loadActiveBusinessLinesForCopy(ctx context.Context, tx *sql.Tx, tenantID, p
 		tenantID, projectID).Scan(&spaceID); err != nil {
 		return nil, err
 	}
-	dirRev, err := readCreateBusinessLineDirectoryRevision(ctx, tx, tenantID, spaceID, true)
+	dirRev, err := readCreateBusinessLineDirectoryRevision(ctx, tx, tenantID, spaceID, write)
 	if err != nil || dirRev == 0 {
 		return map[string]string{}, err
 	}

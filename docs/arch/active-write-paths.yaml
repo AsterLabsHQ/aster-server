@@ -15,8 +15,8 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
-  desired_sha256: 537cea9d5fcc0ffa358b223e856b81a59746d1d4f6ad5cfaca13315dea8d1fa0
-  sql_sha256: b346d6e64705efaaa8879b6745a90a79d54b381d0a3ff74eb37bd72ddf0c639f
+  desired_sha256: 403b1783ca7003642018643abec775377cf1fffe9bbd810ca754aa1be593fcce
+  sql_sha256: d44ad78258a824789e57afb2ea0b06542f7ed20929823675638b60ad73c4e920
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -58,6 +58,32 @@ active_schema:
       on_delete: no action
       on_update: no action
   replaced_functions:
+    - before:
+          name: project_customer_record_import_event
+          signature: project_customer_record_import_event(scope_tenant text , scope_project text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: c61deb7a0ffa80d928f0bf8600b660b933b6d1497e29c42e2d0f30859a0fed13
+          reads:
+            - entity_types
+            - record_import_sessions
+          calls:
+            - parse_work_item_uuid
+            - project_public_record_type_allows
+      after:
+          name: project_customer_record_import_event
+          signature: project_customer_record_import_event(scope_tenant text , scope_project text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: 915e71623f0c8abe7d5212676171ea00c422c8bf23625cc90ee4e54aca06fd67
+          reads:
+            - entity_types
+            - record_import_sessions
+          calls:
+            - parse_work_item_uuid
+            - project_public_record_type_allows
     - before:
           name: enqueue_cross_project_node_start_jobs
           signature: enqueue_cross_project_node_start_jobs(source_tenant text , source_project text , source_record uuid , source_node text)
@@ -213,6 +239,14 @@ active_schema:
       owner: workitem
     - name: sprint_scope_entries
       owner: workitem
+    - name: record_moves
+      owner: workitem
+    - name: record_presets
+      owner: workitem
+    - name: record_comment_files
+      owner: workitem
+    - name: record_comment_reactions
+      owner: workitem
     - name: record_exports
       owner: importexport
     - name: agent_attempts
@@ -340,6 +374,53 @@ active_schema:
       referenced_columns: [tenant_id, project_id, id]
       on_delete: cascade
       on_update: no action
+    - table: record_moves
+      owner: workitem
+      columns: [tenant_id, source_project_id, source_record_id]
+      constraint: record_moves_source_record_fkey
+      references: records
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: cascade
+      on_update: no action
+    - table: record_moves
+      owner: workitem
+      columns: [tenant_id, target_project_id, target_record_id]
+      constraint: record_moves_target_record_fkey
+      references: records
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: set null
+      on_update: no action
+      delete_sets: [target_project_id, target_record_id]
+    - table: record_comments
+      owner: workitem
+      columns: [tenant_id, project_id, record_id, parent_comment_id]
+      constraint: record_comments_parent_fkey
+      references: record_comments
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, record_id, id]
+      on_delete: cascade
+      on_update: no action
+    - table: record_comment_reactions
+      owner: workitem
+      columns: [tenant_id, project_id, record_id, comment_id]
+      constraint: record_comment_reactions_comment_fkey
+      references: record_comments
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, record_id, id]
+      on_delete: cascade
+      on_update: no action
+    - table: record_comment_files
+      owner: workitem
+      columns: [tenant_id, project_id, record_id, comment_id]
+      constraint: record_comment_files_comment_fkey
+      references: record_comments
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, record_id, id]
+      on_delete: set null
+      on_update: no action
+      delete_sets: [comment_id]
     - table: agent_attempts
       owner: agent
       columns: [tenant_id, project_id, run_id, result_seq]

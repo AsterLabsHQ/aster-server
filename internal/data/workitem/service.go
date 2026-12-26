@@ -1,5 +1,6 @@
 // Package workitem implements the workitem bounded context, owning
-// record_comments, record_comment_mentions, record_followers,
+// record_comments, record_comment_mentions, record_comment_files,
+// record_comment_reactions, record_followers,
 // record_file_bindings, project_role_default_binding_members,
 // project_role_default_binding_revisions, record_links, and idempotency_keys.
 package workitem
@@ -365,13 +366,7 @@ func sliceOrEmpty[T any](items []T) []T {
 }
 
 func recordPageLimit(limit int) (int, error) {
-	if limit == 0 {
-		return 50, nil
-	}
-	if limit < 1 || limit > 100 {
-		return 0, invalid("invalid_limit", "每页工作项数量须为 1 至 100")
-	}
-	return limit, nil
+	return workitemmodel.RecordPageLimit(limit)
 }
 
 func recordQueryChecksum(raw []byte) string {

@@ -235,6 +235,59 @@ func (s *Service) RecordPlanWithOptions(ctx context.Context, actor planningbiz.A
 	return result, err
 }
 
+// A move preview must not reveal a private draft or a restricted schedule.
+func hasVisibleRecordPlan(ctx context.Context, access planAccess, root workitemmodel.Record, configRevision int64) (bool, error) {
+	settings, err := loadRecordPlanSettings(ctx, access.tx, access.tenantID(), access.projectID, root.ID)
+	if err != nil {
+		return false, err
+	}
+	if len(settings.Milestones) != 0 {
+		return true, nil
+	}
+	if settings.Revision > 0 {
+		full, err := access.canReplaceRecordPlanSettings(ctx)
+		if err != nil || full {
+			return full, err
+		}
+		if len(settings.NodeSchedules) != 0 {
+			rows, flow, err := projectRecordPlanActivities(ctx, access, root, settings)
+			if err != nil {
+				return false, err
+			}
+			if flow != nil && flow.NodeFlow != nil {
+				if err := projectRecordPlanNodeDateAccess(ctx, access, root, *flow, rows); err != nil {
+					return false, err
+				}
+				if len(projectRecordPlanSettings(settings, rows, false, nil).NodeSchedules) != 0 {
+					return true, nil
+				}
+			}
+		}
+	}
+	if root.Termination != nil || root.Freeze != nil {
+		return false, nil
+	}
+	var draft bool
+	err = access.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_plan_drafts
+		WHERE (tenant_id, project_id, record_id) = ($1, $2, $3))`, access.tenantID(), access.projectID, root.ID).Scan(&draft)
+	if err != nil || !draft {
+		return false, err
+	}
+	scope, err := recordAuthorizationContext(access.tx, access.actor, access.projectID, "record_plan_draft.read")
+	if err != nil {
+		return false, err
+	}
+	authority, err := loadRecordPlanDraftAccess(ctx, scope, access, configRevision, root.ID, access.admin || access.projectEditor)
+	if err != nil || !authority.canEdit {
+		return false, err
+	}
+	if authority.canReset {
+		return true, nil
+	}
+	state, err := authority.loadDraftState(ctx, false)
+	return len(state.edits) > 0, err
+}
+
 func projectRecordPlanSettings(settings planningbiz.RecordPlanSettings, nodes []planningbiz.RecordPlanRow, canEdit bool, revision *PlanSettingsRevision) planningbiz.RecordPlanSettingsView {
 	result := planningbiz.RecordPlanSettingsView{RecordPlanSettings: settings, FullRevision: revision}
 	if revision == nil {

@@ -378,7 +378,7 @@ type recordAccess struct {
 	formulaAccess      *recordFormulaAccess
 	roleDefaults       *recordRoleDefaultsSnapshot
 	projectDefinitions recordProjectDefinitions
-	// checking holds the rows of a batch while it is only checked.
+	// Imports also reuse distinct targets under the exclusive project lock.
 	checking *recordBatchState
 }
 
@@ -479,7 +479,9 @@ func fenceRelatedFieldAudience(ctx context.Context, access recordAccess) error {
 
 func (access recordAccess) requireRecordVisibility(ctx context.Context, recordID string, activeOnly bool) error {
 	lifecycle := recordReadLifecycle(activeOnly)
-	if access.writing && !access.admin && !access.actor.IsApplication() {
+	// A prior row can change a related audience, so recheck restricted types.
+	projectVisible := access.checking != nil && access.checking.importMembers != nil && access.checking.actions[recordID].projectVisible
+	if access.writing && !access.admin && !access.actor.IsApplication() && !projectVisible {
 		return access.requireWritableRecordVisibility(ctx, recordID, lifecycle)
 	}
 	if access.checking != nil {
@@ -754,6 +756,43 @@ func recordActionForbidden() error {
 func (access recordAccess) loadCreatableRecordType(ctx context.Context, typeID string, lockGroups bool) error {
 	_, _, err := access.loadCreatableRecordTypeWithWorkflow(ctx, typeID, lockGroups)
 	return err
+}
+
+func (access recordAccess) checkImportReadScope(ctx context.Context) error {
+	if !access.actor.IsApplication() {
+		return nil
+	}
+	return appInstallationAccess(ctx, access.tx, access.actor, applicationScopeWorkItemsRead, access.writing)
+}
+
+// Updating existing items does not require an enabled type or creation rights.
+func (access recordAccess) loadUpdatableRecordType(ctx context.Context, typeID string, lockGroups bool) error {
+	if err := access.checkImportReadScope(ctx); err != nil {
+		return err
+	}
+	var visibility string
+	var rawGroups []byte
+	err := access.tx.QueryRowContext(ctx, `SELECT visibility, to_jsonb(read_group_ids) FROM entity_types
+		WHERE tenant_id = $1 AND project_id = $2 AND id = $3`, access.actor.TenantID(), access.projectID, typeID).
+		Scan(&visibility, &rawGroups)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && access.actor.IsApplication() && visibility == participantsRecordVisibility) {
+		return invalid("unknown_type", "请选择当前项目的工作项类型")
+	}
+	if err != nil {
+		return err
+	}
+	var groups []string
+	if err := json.Unmarshal(rawGroups, &groups); err != nil {
+		return err
+	}
+	allowed, err := access.canReadTypeGroups(ctx, groups, lockGroups)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return invalid("unknown_type", "请选择当前项目的工作项类型")
+	}
+	return nil
 }
 
 func (access recordAccess) loadCreatableRecordTypeWithWorkflow(ctx context.Context, typeID string, lockGroups bool) (bool, []byte, error) {

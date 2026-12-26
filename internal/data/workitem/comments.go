@@ -7,9 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
@@ -31,14 +29,17 @@ type recordCommentCreateReceipt struct {
 	CommentID string `json:"commentId"`
 }
 
-const recordCommentColumns = `id::text,record_id,body,COALESCE(author_member_id,''),revision,created_at,updated_at`
+const recordCommentColumns = `id::text,record_id,COALESCE(parent_comment_id::text,''),deleted_at IS NOT NULL,
+	CASE WHEN deleted_at IS NULL THEN body ELSE '' END,
+	CASE WHEN deleted_at IS NULL THEN COALESCE(author_member_id,'') ELSE '' END,
+	revision,created_at,updated_at`
 
 const recordCommentReadColumns = recordCommentColumns + `, COALESCE((
 	SELECT jsonb_agg(mention.member_id ORDER BY mention.member_id COLLATE "C")
 	FROM record_comment_mentions mention
 	WHERE (mention.tenant_id,mention.project_id,mention.record_id,mention.comment_id)=
 		(record_comments.tenant_id,record_comments.project_id,record_comments.record_id,record_comments.id)
-		AND mention.removed_at IS NULL), '[]'::jsonb)`
+		AND record_comments.deleted_at IS NULL AND mention.removed_at IS NULL), '[]'::jsonb)`
 
 // Write responses attach the desired mentions after applying the relation changes.
 const recordCommentWriteColumns = recordCommentColumns + `, '[]'::jsonb`
@@ -46,32 +47,26 @@ const recordCommentWriteColumns = recordCommentColumns + `, '[]'::jsonb`
 func scanRecordComment(row scanner) (workitembiz.RecordComment, error) {
 	var item workitembiz.RecordComment
 	var mentions []byte
-	if err := row.Scan(&item.ID, &item.RecordID, &item.Body, &item.AuthorMemberID, &item.Revision, &item.CreatedAt, &item.UpdatedAt, &mentions); err != nil {
+	if err := row.Scan(&item.ID, &item.RecordID, &item.ParentCommentID, &item.Deleted, &item.Body, &item.AuthorMemberID,
+		&item.Revision, &item.CreatedAt, &item.UpdatedAt, &mentions); err != nil {
 		return item, err
 	}
+	if item.ParentCommentID == "" {
+		item.ReplyCount = new(int)
+	}
+	item.Files = []workitembiz.RecordCommentFile{}
+	item.Reactions = []workitembiz.RecordCommentReaction{}
 	item.CreatedAt, item.UpdatedAt = item.CreatedAt.UTC(), item.UpdatedAt.UTC()
-	return item, json.Unmarshal(mentions, &item.MentionMemberIDs)
-}
-
-func normalizeRecordCommentBody(value string) (string, error) {
-	body := strings.TrimSpace(value)
-	if body == "" || len(body) > workitembiz.MaxRecordCommentBodyBytes || !utf8.ValidString(body) || strings.ContainsRune(body, 0) {
-		return "", invalid("invalid_record_comment_body", "评论须包含正文，且最多 16000 个 UTF-8 字节")
-	}
-	return body, nil
-}
-
-func normalizeRecordCommentMentionIDs(memberID string, ids []string) ([]string, error) {
-	if err := workitembiz.ValidateRecordCommentMentionIDs(memberID, ids); err != nil {
-		return nil, err
-	}
-	order := slices.Clone(ids)
-	slices.Sort(order)
-	return order, nil
+	err := json.Unmarshal(mentions, &item.MentionMemberIDs)
+	return item, err
 }
 
 // RecordComments returns one reverse-chronological page of comments on recordID.
 func (s *Service) RecordComments(ctx context.Context, actor workitembiz.Actor, projectID, recordID string, input workitembiz.RecordPageQuery) (workitembiz.RecordCommentPage, error) {
+	return s.QueryRecordComments(ctx, actor, projectID, recordID, workitembiz.RecordCommentQuery{RecordPageQuery: input})
+}
+
+func (s *Service) QueryRecordComments(ctx context.Context, actor workitembiz.Actor, projectID, recordID string, input workitembiz.RecordCommentQuery) (workitembiz.RecordCommentPage, error) {
 	if actor.IsApplication() {
 		return workitembiz.RecordCommentPage{}, applicationOperationForbidden()
 	}
@@ -79,7 +74,17 @@ func (s *Service) RecordComments(ctx context.Context, actor workitembiz.Actor, p
 	if err != nil {
 		return workitembiz.RecordCommentPage{}, err
 	}
-	scope := recordQueryChecksum([]byte(strings.Join([]string{"record_comments", actor.TenantID(), projectID, recordID, actor.MemberID()}, "\x00")))
+	// Existing flat cursors must survive a rolling deployment.
+	parts := []string{"record_comments", actor.TenantID(), projectID, recordID, actor.MemberID()}
+	if input.ParentID != "" {
+		if err := workitemmodel.ValidateCommentParent(input.ParentID, input.TopLevel); err != nil {
+			return workitembiz.RecordCommentPage{}, err
+		}
+		parts = append(parts, "replies", input.ParentID)
+	} else if input.TopLevel {
+		parts = append(parts, "roots")
+	}
+	scope := recordQueryChecksum([]byte(strings.Join(parts, "\x00")))
 	position, err := decodeRecordHistoryPosition(input.Cursor, scope)
 	if err != nil {
 		return workitembiz.RecordCommentPage{}, err
@@ -89,11 +94,25 @@ func (s *Service) RecordComments(ctx context.Context, actor workitembiz.Actor, p
 	}
 	var page workitembiz.RecordCommentPage
 	err = s.readRecordComments(ctx, actor, projectID, recordID, func(access recordAccess) error {
-		rows, err := access.tx.QueryContext(ctx, `SELECT `+recordCommentReadColumns+` FROM record_comments
-			WHERE (tenant_id,project_id,record_id)=($1,$2,$3) AND deleted_at IS NULL
-			AND ($4::timestamptz IS NULL OR (created_at,id)<($4,NULLIF($5,'')::uuid))
-			ORDER BY created_at DESC,record_comments.id DESC LIMIT $6`,
-			actor.TenantID(), projectID, recordID, position.At, position.ID, limit+1)
+		var rows *sql.Rows
+		var err error
+		if input.ParentID != "" {
+			rows, err = access.tx.QueryContext(ctx, `SELECT `+recordCommentReadColumns+` FROM record_comments
+				WHERE (tenant_id,project_id,record_id,parent_comment_id)=($1,$2,$3,$7::uuid) AND deleted_at IS NULL
+				AND ($4::timestamptz IS NULL OR (created_at,id)>($4,NULLIF($5,'')::uuid))
+				ORDER BY created_at,record_comments.id LIMIT $6`,
+				actor.TenantID(), projectID, recordID, position.At, position.ID, limit+1, input.ParentID)
+		} else {
+			rows, err = access.tx.QueryContext(ctx, `SELECT `+recordCommentReadColumns+` FROM record_comments
+				WHERE (tenant_id,project_id,record_id)=($1,$2,$3)
+				AND (NOT $7::boolean OR parent_comment_id IS NULL)
+				AND (deleted_at IS NULL OR (parent_comment_id IS NULL AND EXISTS (
+					SELECT 1 FROM record_comments reply WHERE (reply.tenant_id,reply.project_id,reply.record_id,reply.parent_comment_id)=
+						($1,$2,$3,record_comments.id) AND reply.deleted_at IS NULL)))
+				AND ($4::timestamptz IS NULL OR (created_at,id)<($4,NULLIF($5,'')::uuid))
+				ORDER BY created_at DESC,record_comments.id DESC LIMIT $6`,
+				actor.TenantID(), projectID, recordID, position.At, position.ID, limit+1, input.TopLevel)
+		}
 		items, err := scanRows(rows, err, scanRecordComment)
 		if err != nil {
 			return err
@@ -108,7 +127,7 @@ func (s *Service) RecordComments(ctx context.Context, actor workitembiz.Actor, p
 			}
 			page.NextCursor = base64.RawURLEncoding.EncodeToString(encoded)
 		}
-		return nil
+		return access.loadCommentDetails(ctx, recordID, page.Items)
 	})
 	if err != nil {
 		return workitembiz.RecordCommentPage{}, err
@@ -159,7 +178,72 @@ func (access recordAccess) findRecordComment(ctx context.Context, recordID, comm
 	if errors.Is(err, sql.ErrNoRows) {
 		return workitembiz.RecordComment{}, missing("record_comment_not_found", "评论不存在或无法访问")
 	}
-	return item, err
+	if err != nil {
+		return workitembiz.RecordComment{}, err
+	}
+	items := []workitembiz.RecordComment{item}
+	err = access.loadCommentDetails(ctx, recordID, items)
+	return items[0], err
+}
+
+func (access recordAccess) loadCommentDetails(ctx context.Context, recordID string, items []workitembiz.RecordComment) error {
+	if len(items) == 0 {
+		return nil
+	}
+	roots := make([]string, 0, len(items))
+	live := make([]string, 0, len(items))
+	for i := range items {
+		if items[i].ParentCommentID == "" {
+			roots = append(roots, items[i].ID)
+		}
+		if !items[i].Deleted {
+			live = append(live, items[i].ID)
+		}
+	}
+	if len(roots) > 0 {
+		if err := access.loadCommentReplyCounts(ctx, recordID, roots, items); err != nil {
+			return err
+		}
+	}
+	if len(live) == 0 {
+		return nil
+	}
+	if err := access.loadCommentFiles(ctx, recordID, items); err != nil {
+		return err
+	}
+	reactions, err := access.commentReactions(ctx, recordID, live)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		items[i].Reactions = sliceOrEmpty(reactions[items[i].ID])
+	}
+	return nil
+}
+
+func (access recordAccess) loadCommentReplyCounts(ctx context.Context, recordID string, ids []string, items []workitembiz.RecordComment) error {
+	rows, err := access.tx.QueryContext(ctx, `SELECT parent_comment_id::text,count(*) FROM record_comments
+		WHERE (tenant_id,project_id,record_id)=($1,$2,$3) AND parent_comment_id=ANY($4::uuid[])
+		AND deleted_at IS NULL GROUP BY parent_comment_id`, access.actor.TenantID(), access.projectID, recordID, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	counts := make(map[string]int, len(ids))
+	for rows.Next() {
+		var id string
+		var count int
+		if err := rows.Scan(&id, &count); err != nil {
+			return err
+		}
+		counts[id] = count
+	}
+	for i := range items {
+		if items[i].ReplyCount != nil {
+			*items[i].ReplyCount = counts[items[i].ID]
+		}
+	}
+	return rows.Err()
 }
 
 // CreateRecordComment creates a work-item comment with transactional
@@ -167,23 +251,27 @@ func (access recordAccess) findRecordComment(ctx context.Context, recordID, comm
 func (s *Service) CreateRecordComment(ctx context.Context, actor workitembiz.Actor, projectID, recordID string,
 	input workitembiz.CreateRecordCommentInput, idempotencyKey string,
 ) (workitembiz.RecordComment, error) {
-	body, err := normalizeRecordCommentBody(input.Body)
+	body, mentions, err := workitemmodel.NormalizeCommentContent(actor.MemberID(), input.Body, input.MentionMemberIDs, input.FileIDs)
 	if err != nil {
 		return workitembiz.RecordComment{}, err
 	}
-	mentions, err := normalizeRecordCommentMentionIDs(actor.MemberID(), input.MentionMemberIDs)
-	if err != nil {
-		return workitembiz.RecordComment{}, err
+	if input.ParentCommentID != "" {
+		if err := workitemmodel.ValidateCommentParent(input.ParentCommentID, false); err != nil {
+			return workitembiz.RecordComment{}, err
+		}
 	}
-	if idempotencyKey != "" && !workitembiz.ConfigIdentifier.MatchString(idempotencyKey) {
-		return workitembiz.RecordComment{}, invalid("invalid_idempotency_key", "幂等键须使用 1 至 128 个有效字符")
+	if idempotencyKey != "" {
+		if err := workitemmodel.ValidateIdempotencyKey(idempotencyKey); err != nil {
+			return workitembiz.RecordComment{}, err
+		}
 	}
-	digest := sha256.Sum256([]byte(recordID + "\x00" + body + "\x00" + strings.Join(mentions, "\x00")))
+	input.Body, input.MentionMemberIDs = body, mentions
+	digest := input.RequestDigest(recordID)
 	receiptScope := newIdempotencyReceiptScope(actor, projectID, createRecordCommentOperation, idempotencyKey)
 	receiptScope.recordID = recordID
 	var result workitembiz.RecordComment
 	err = s.writeRecordComment(ctx, actor, projectID, recordID, func(access recordAccess) error {
-		result, _, err = s.insertRecordComment(ctx, access, recordID, body, mentions, receiptScope, digest)
+		result, _, err = s.insertRecordComment(ctx, access, recordID, input, receiptScope, digest)
 		return err
 	})
 	if err != nil {
@@ -194,7 +282,7 @@ func (s *Service) CreateRecordComment(ctx context.Context, actor workitembiz.Act
 
 // insertRecordComment writes the comment once for each idempotency key. The
 // second result is false when an earlier request already wrote it.
-func (s *Service) insertRecordComment(ctx context.Context, access recordAccess, recordID, body string, mentions []string,
+func (s *Service) insertRecordComment(ctx context.Context, access recordAccess, recordID string, input workitembiz.CreateRecordCommentInput,
 	receiptScope idempotencyReceiptScope, digest [sha256.Size]byte,
 ) (workitembiz.RecordComment, bool, error) {
 	none := workitembiz.RecordComment{}
@@ -216,22 +304,43 @@ func (s *Service) insertRecordComment(ctx context.Context, access recordAccess, 
 			return comment, false, err
 		}
 	}
-	unreadable, err := access.checkRecordCommentMentionTargets(ctx, recordID, mentions)
+	if input.ParentCommentID != "" {
+		// The item lock serializes this check with deletion and moves.
+		var valid bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM record_comments
+			WHERE (tenant_id,project_id,record_id,id)=($1,$2,$3,$4::uuid)
+			AND deleted_at IS NULL AND parent_comment_id IS NULL)`,
+			actor.TenantID(), projectID, recordID, input.ParentCommentID).Scan(&valid); err != nil {
+			return none, false, err
+		}
+		if !valid {
+			return none, false, workitemmodel.InvalidCommentParent()
+		}
+	}
+	unreadable, err := access.checkRecordCommentMentionTargets(ctx, recordID, input.MentionMemberIDs)
 	if err != nil {
 		return none, false, err
 	}
 	result, err := scanRecordComment(tx.QueryRowContext(ctx, `INSERT INTO record_comments
-		(tenant_id,project_id,record_id,author_member_id,body)
-		VALUES ($1,$2,$3::uuid,$4,$5)
-		RETURNING `+recordCommentWriteColumns, actor.TenantID(), projectID, recordID, actor.MemberID(), body))
+		(tenant_id,project_id,record_id,author_member_id,body,parent_comment_id)
+		VALUES ($1,$2,$3::uuid,$4,$5,NULLIF($6,'')::uuid)
+		RETURNING `+recordCommentWriteColumns, actor.TenantID(), projectID, recordID, actor.MemberID(), input.Body, input.ParentCommentID))
 	if err != nil {
 		return none, false, err
+	}
+	if len(input.FileIDs) > 0 {
+		if err := access.replaceCommentFiles(ctx, result, workitemmodel.PlanCommentFiles(nil, input.FileIDs)); err != nil {
+			return none, false, err
+		}
+		if err := access.refreshCommentFiles(ctx, &result); err != nil {
+			return none, false, err
+		}
 	}
 	if err := s.syncRecordCommentSearchDocument(ctx, tx, actor.TenantID(), projectID, result); err != nil {
 		return none, false, err
 	}
-	result.MentionMemberIDs = sliceOrEmpty(mentions)
-	mentionEvent, err := access.saveRecordCommentMentions(ctx, nil, result)
+	result.MentionMemberIDs = sliceOrEmpty(input.MentionMemberIDs)
+	mentionEvent, err := access.saveRecordCommentMentions(ctx, result, result.MentionMemberIDs, nil)
 	if err != nil {
 		return none, false, err
 	}
@@ -250,60 +359,71 @@ func (s *Service) insertRecordComment(ctx context.Context, access recordAccess, 
 	return result, true, nil
 }
 
-// UpdateRecordComment updates a comment's body and/or @-mentions under optimistic revision concurrency.
+func (access recordAccess) refreshCommentFiles(ctx context.Context, item *workitembiz.RecordComment) error {
+	items := []workitembiz.RecordComment{*item}
+	if err := access.loadCommentFiles(ctx, item.RecordID, items); err != nil {
+		return err
+	}
+	item.Files = items[0].Files
+	return nil
+}
+
 func (s *Service) UpdateRecordComment(ctx context.Context, actor workitembiz.Actor, projectID, recordID, commentID string,
 	input workitembiz.UpdateRecordCommentInput,
 ) (workitembiz.RecordComment, error) {
-	body, err := normalizeRecordCommentBody(input.Body)
+	body, mentions, err := workitemmodel.NormalizeCommentContent(actor.MemberID(), input.Body, input.MentionMemberIDs, input.FileIDs)
 	if err != nil {
 		return workitembiz.RecordComment{}, err
 	}
-	mentions, err := normalizeRecordCommentMentionIDs(actor.MemberID(), input.MentionMemberIDs)
-	if err != nil {
-		return workitembiz.RecordComment{}, err
-	}
+	input.Body, input.MentionMemberIDs = body, mentions
 	var result workitembiz.RecordComment
 	err = s.changeRecordComment(ctx, actor, projectID, recordID, commentID, input.Revision, false,
 		func(access recordAccess, current workitembiz.RecordComment) error {
 			result = current
-			desired := current.MentionMemberIDs
+			edit := current.PlanEdit(input)
 			var unreadable []string
 			var err error
+			// An explicit replacement must still be eligible even when unchanged.
 			if mentions != nil {
 				unreadable, err = access.checkRecordCommentMentionTargets(ctx, recordID, mentions)
 				if err != nil {
 					return err
 				}
-				desired = mentions
 			}
-			if current.Body == body && slices.Equal(current.MentionMemberIDs, desired) {
+			if !edit.Changed() {
 				return nil
+			}
+			if err := access.replaceCommentFiles(ctx, current, edit.Files); err != nil {
+				return err
 			}
 			result, err = scanRecordComment(access.tx.QueryRowContext(ctx, `UPDATE record_comments
 				SET body=$6,revision=revision+1,updated_at=GREATEST(updated_at,statement_timestamp())
 				WHERE (tenant_id,project_id,record_id,id,revision)=($1,$2,$3,$4::uuid,$5) AND deleted_at IS NULL
 				RETURNING `+recordCommentWriteColumns, actor.TenantID(), projectID, recordID, commentID, input.Revision, body))
 			if errors.Is(err, sql.ErrNoRows) {
-				return staleRecordCommentRevision()
+				return workitemmodel.StaleRecordCommentRevision()
 			}
 			if err != nil {
 				return err
 			}
-			if current.Body != result.Body {
+			if edit.BodyChanged {
 				if err := s.syncRecordCommentSearchDocument(ctx, access.tx, actor.TenantID(), projectID, result); err != nil {
 					return err
 				}
 			}
-			result.MentionMemberIDs = desired
-			mentionEvent, err := access.saveRecordCommentMentions(ctx, current.MentionMemberIDs, result)
+			result.MentionMemberIDs = edit.Mentions
+			result.ReplyCount, result.Reactions, result.Files = current.ReplyCount, current.Reactions, current.Files
+			if edit.Files.IDs != nil {
+				if err := access.refreshCommentFiles(ctx, &result); err != nil {
+					return err
+				}
+			}
+			mentionEvent, err := access.saveRecordCommentMentions(ctx, result, edit.AddedMentions, edit.RemovedMentions)
 			if err != nil {
 				return err
 			}
 			mentionEvent.UnreadableMemberIDs = unreadable
-			removed := slices.DeleteFunc(slices.Clone(current.MentionMemberIDs), func(id string) bool {
-				return slices.Contains(desired, id)
-			})
-			if err := s.appendRecordCommentEvent(ctx, access, recordCommentUpdatedEvent, result, removed); err != nil {
+			if err := s.appendRecordCommentEvent(ctx, access, recordCommentUpdatedEvent, result, edit.RemovedMentions); err != nil {
 				return err
 			}
 			return s.appendRecordCommentMentionEvent(ctx, access, recordID, mentionEvent)
@@ -324,9 +444,17 @@ func (s *Service) DeleteRecordComment(ctx context.Context, actor workitembiz.Act
 				WHERE (tenant_id,project_id,record_id,id,revision)=($1,$2,$3,$4::uuid,$5) AND deleted_at IS NULL RETURNING revision`,
 				actor.TenantID(), projectID, recordID, commentID, revision, actor.MemberID()).Scan(&current.Revision)
 			if errors.Is(err, sql.ErrNoRows) {
-				return staleRecordCommentRevision()
+				return workitemmodel.StaleRecordCommentRevision()
 			}
 			if err != nil {
+				return err
+			}
+			if err := access.replaceCommentFiles(ctx, current, workitemmodel.PlanCommentFiles(current.Files, []string{})); err != nil {
+				return err
+			}
+			if _, err := access.tx.ExecContext(ctx, `DELETE FROM record_comment_reactions
+				WHERE (tenant_id,project_id,record_id,comment_id)=($1,$2,$3,$4::uuid)`,
+				actor.TenantID(), projectID, recordID, commentID); err != nil {
 				return err
 			}
 			if err := s.removeRecordCommentSearchDocument(ctx, access.tx, actor.TenantID(), projectID, recordID, commentID); err != nil {
@@ -342,19 +470,16 @@ func (s *Service) changeRecordComment(ctx context.Context, actor workitembiz.Act
 	if !workitembiz.ValidRecordCommentID(commentID) {
 		return invalid("invalid_identifier", "请选择有效的评论标识")
 	}
-	if revision < 1 {
-		return invalid("invalid_revision", "请提供有效的评论修订号")
+	if err := workitemmodel.ValidatePositiveRevision(revision); err != nil {
+		return err
 	}
 	return s.writeRecordComment(ctx, actor, projectID, recordID, func(access recordAccess) error {
 		current, err := access.findRecordComment(ctx, recordID, commentID)
 		if err != nil {
 			return err
 		}
-		if current.AuthorMemberID != actor.MemberID() && !(deleting && access.admin) {
-			return forbidden("record_comment_forbidden", "当前成员没有操作此评论的权限")
-		}
-		if current.Revision != revision {
-			return staleRecordCommentRevision()
+		if err := current.RequireChange(actor.MemberID(), access.admin, deleting, revision); err != nil {
+			return err
 		}
 		return change(access, current)
 	})
@@ -396,8 +521,8 @@ func loadRecordCommentWriteAccess(ctx context.Context, tx *sql.Tx, actor workite
 		actor.TenantID(), projectID, recordID).Scan(&archived); err != nil {
 		return recordAccess{}, err
 	}
-	if archived {
-		return recordAccess{}, conflict("record_archived", "已归档的工作项仅可查看评论")
+	if err := workitemmodel.RequireCommentWritable(archived); err != nil {
+		return recordAccess{}, err
 	}
 	return access, nil
 }
@@ -427,7 +552,7 @@ func (access recordAccess) checkRecordCommentMentionTargets(ctx context.Context,
 	var allowed int
 	var excluded []byte
 	err := access.tx.QueryRowContext(ctx, `WITH targets AS MATERIALIZED (
-		SELECT member.id, member.kind, CASE WHEN `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("member.id"), authzsql.Ref("membership.role='admin'"), authzsql.NotDeleted)+`
+		SELECT member.id, member.kind, CASE WHEN (`+authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("member.id"), authzsql.Ref("membership.role='admin'"), authzsql.NotDeleted)+`)
 			THEN TRUE ELSE FALSE END AS readable
 		FROM records item
 		JOIN project_members membership ON (membership.tenant_id,membership.project_id)=(item.tenant_id,item.project_id)
@@ -456,10 +581,10 @@ func (access recordAccess) checkRecordCommentMentionTargets(ctx context.Context,
 	return unreadable, nil
 }
 
-func (access recordAccess) saveRecordCommentMentions(ctx context.Context, previous []string, item workitembiz.RecordComment) (RecordCommentMentionEventData, error) {
+func (access recordAccess) saveRecordCommentMentions(ctx context.Context, item workitembiz.RecordComment, added, removed []string) (RecordCommentMentionEventData, error) {
 	var event RecordCommentMentionEventData
 	desired := item.MentionMemberIDs
-	if slices.Equal(previous, desired) {
+	if len(added) == 0 && len(removed) == 0 {
 		return event, nil
 	}
 	tx, tenantID, projectID := access.tx, access.actor.TenantID(), access.projectID
@@ -471,7 +596,6 @@ func (access recordAccess) saveRecordCommentMentions(ctx context.Context, previo
 	if err != nil {
 		return event, err
 	}
-	added := slices.DeleteFunc(slices.Clone(desired), func(id string) bool { return slices.Contains(previous, id) })
 	if len(added) == 0 {
 		return event, nil
 	}
@@ -505,8 +629,4 @@ func (s *Service) appendRecordCommentMentionEvent(ctx context.Context, access re
 		return err
 	}
 	return s.appendProjectEvent(ctx, access.tx, access.actor, access.projectID, eventmodel.RecordCommentMentionedEvent, resource, data)
-}
-
-func staleRecordCommentRevision() error {
-	return conflict("stale_revision", "评论已更新，请刷新后重试")
 }

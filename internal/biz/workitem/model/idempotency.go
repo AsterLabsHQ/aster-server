@@ -5,7 +5,15 @@ import (
 	"crypto/sha256"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 )
+
+func ValidateIdempotencyKey(key string) error {
+	if !validate.ConfigIdentifier(key) {
+		return errs.Invalid("invalid_idempotency_key", "幂等键须使用 1 至 128 个有效字符")
+	}
+	return nil
+}
 
 // IdempotencyReceiptScope identifies one idempotency key lookup/save scope.
 type IdempotencyReceiptScope struct {

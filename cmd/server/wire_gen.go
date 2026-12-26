@@ -106,6 +106,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	service6 := search2.NewService(txManager)
 	panoramaService := panorama.NewService(txManager)
 	metricsService := metrics.NewService(txManager)
+	projectReader := workitem2.NewProjectReader(txManager)
 	delegatedReader := workitem2.NewDelegatedReader(txManager)
 	config := server.Config{
 		HealthCheck:        v,
@@ -134,8 +135,13 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 		Panorama:           panoramaService,
 		Metrics:            metricsService,
 		WorkItemQuery:      service2,
+		WorkItemProjects:   projectReader,
 		DelegatedQuery:     delegatedReader,
 		WorkItem:           workitemService,
+		WorkItemBatches:    workitemService,
+		WorkItemPresets:    workitemService,
+		WorkItemSelection:  workitemService,
+		AgentWorkItems:     workitemService,
 	}
 	httpServer, err := server.NewHTTPServer(httpConfig, config, logger)
 	if err != nil {

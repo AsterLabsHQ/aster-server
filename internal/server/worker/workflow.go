@@ -33,6 +33,7 @@ func NewWorkflowRunner(cfg conf.WorkerConfig, workers workflow.Workers) Workflow
 			jobrunner.Periodic("record_import_expiry", time.Minute, workers.ImportExport.CleanupExpiredRecordImports),
 			jobrunner.Periodic("record_export_expiry", time.Minute, workers.Exports.CleanupExpiredRecordExports),
 			jobrunner.Periodic("record_batch_expiry", time.Minute, workers.Batches.CleanupExpiredRecordBatches),
+			jobrunner.Periodic("comment_file_cleanup", time.Minute, workers.Batches.CleanupOrphanedCommentFiles),
 			jobrunner.Periodic("member_session_expiry", time.Minute, workers.Identity.CleanupExpiredMemberSessions),
 			jobrunner.Periodic("agent_run_expiry", 5*time.Second, workers.Agent.CleanupExpiredAgentRuns),
 			jobrunner.Periodic("work_item_due_reminder", 15*time.Minute, workers.Reminders.NotifyDueWorkItems),

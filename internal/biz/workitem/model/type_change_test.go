@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
@@ -121,5 +122,43 @@ func TestMissingTypeChangeFields(t *testing.T) {
 	values := map[string]json.RawMessage{"flag": json.RawMessage("true"), "comment": json.RawMessage(`"  "`)}
 	if got := MissingTypeChangeFields(form, configmodel.ProjectWorkItemType{}, fields, values); !slices.Equal(got, []string{"comment"}) {
 		t.Fatalf("missing required fields: %v", got)
+	}
+}
+
+func TestValidateTypeChangeMappingInput(t *testing.T) {
+	const id = "01961409-0ed9-720a-a02a-100000000001"
+	input := RecordTypeChangeInput{
+		TargetTypeID:     "story",
+		ExpectedRevision: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}
+	many := make([]RecordTypeChangeFieldMapping, 201)
+	for i := range many {
+		many[i] = RecordTypeChangeFieldMapping{SourceFieldID: "source" + strconv.Itoa(i), TargetFieldID: "target" + strconv.Itoa(i)}
+	}
+	input.FieldMappings = many[:200]
+	if err := ValidateTypeChangeInput(id, input); err != nil {
+		t.Fatalf("valid mapping limit rejected: %v", err)
+	}
+	for _, mappings := range [][]RecordTypeChangeFieldMapping{
+		{{SourceFieldID: "a", TargetFieldID: "x"}, {SourceFieldID: "a", TargetFieldID: "y"}},
+		{{SourceFieldID: "a", TargetFieldID: "x"}, {SourceFieldID: "b", TargetFieldID: "x"}},
+		{{SourceFieldID: "bad id", TargetFieldID: "x"}},
+		many,
+	} {
+		input.FieldMappings = mappings
+		if err := ValidateTypeChangeInput(id, input); !errs.HasCode(err, "invalid_type_change_field_mapping") {
+			t.Errorf("invalid mapping returned %v", err)
+		}
+	}
+}
+
+func TestTypeChangeKeepsAttachmentBindings(t *testing.T) {
+	const id = "01961409-0ed9-720a-a02a-100000000001"
+	kind := configmodel.ProjectWorkItemType{FieldBindings: []configmodel.ProjectFieldBinding{{FieldID: "files"}}}
+	fields := map[string]configmodel.Field{"files": {ID: "files", Key: "files", Kind: AttachmentFieldKind}}
+	before := Record{Values: map[string]json.RawMessage{"files": json.RawMessage(`["` + id + `"]`)}}
+	plan, err := PlanTypeChangeFields(before, RecordTypeChangeInput{}, kind, kind, fields, fields, nil)
+	if err != nil || !plan.RetainedAttachments["files"][id] || len(plan.DroppedFieldIDs) != 0 {
+		t.Fatalf("attachment lost during type change: %+v, %v", plan, err)
 	}
 }

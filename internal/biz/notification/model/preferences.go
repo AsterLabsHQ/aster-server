@@ -55,9 +55,11 @@ type UpdateMemberNotificationPreferencesInput struct {
 	Email            *EmailNotificationPreferencesInput `json:"email,omitempty"`
 }
 
-// MutableNotificationKind reports whether a member may mute a kind. The others
-// wait for this member, so a muted project does not stop them either.
+// Direct requests and discussions bypass project mutes in the inbox and mail.
+func ProjectMuteExemptKinds() []string {
+	return []string{CommentMentionKind, CommentReplyKind, string(SpaceAccessReviewNotification), AgentQuestionKind}
+}
+
 func MutableNotificationKind(kind string) bool {
-	return slices.Contains(MemberNotificationKinds(), kind) &&
-		kind != "comment_mention" && kind != "space_access_review" && kind != AgentQuestionKind
+	return ValidMemberNotificationKind(kind) && !slices.Contains(ProjectMuteExemptKinds(), kind)
 }

@@ -4,10 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -77,8 +74,6 @@ const (
 
 var configIdentifier = validate.ConfigIdentifierPattern
 
-var recordDisplayCode = regexp.MustCompile(`^[A-Z][A-Z0-9]{0,11}-[1-9][0-9]{0,18}$`)
-
 func validRoleIDs(roles []string) bool {
 	if len(roles) > 80 {
 		return false
@@ -111,7 +106,7 @@ var subscriptionEventTypes = map[string]struct {
 }{
 	"project.config_published":             {"项目配置已发布，请重新读取当前配置。", []string{"revision"}},
 	"work_item.created":                    {"工作项创建完成。", []string{"typeId", "ownerId", "workflowId", "businessLineId", "displayCode", "origin", "importId"}},
-	RecordImportCompletedEvent:             {"工作项批量导入任务执行结束。", []string{"importId", "typeId", "status", "totalRows", "createdRows", "failedRows", "skippedRows"}},
+	RecordImportCompletedEvent:             {"工作项批量导入任务执行结束。", []string{"importId", "mode", "typeId", "status", "totalRows", "createdRows", "updatedRows", "unchangedRows", "failedRows", "skippedRows"}},
 	RecordBusinessLineChangedEvent:         {"工作项的业务线归属已分配、变更或清除。", []string{"previousBusinessLineId", "businessLineId"}},
 	RecordAssigneesChangedEvent:            {"工作项的负责人名单已调整。", []string{}},
 	RecordFollowedEvent:                    {"有成员关注了这个工作项。", []string{}},
@@ -119,7 +114,7 @@ var subscriptionEventTypes = map[string]struct {
 	RecordCommentMentionedEvent:            {"工作项的评论有新增成员提及。", []string{}},
 	RecordRolesChangedEvent:                {"工作项中的流程角色人员已调整。", []string{"roleIds"}},
 	RecordRoleAppearanceChangedEvent:       {"工作项已启用或停用部分流程角色。", []string{"activatedRoleIds", "deactivatedRoleIds"}},
-	"work_item.updated":                    {"工作项的标题或自定义字段发生变更。", []string{"titleChanged", "fieldIds"}},
+	"work_item.updated":                    {"工作项的标题或自定义字段发生变更。", []string{"titleChanged", "fieldIds", "origin", "importId"}},
 	"work_item.status_changed":             {"工作项从一个状态流转到另一个状态。", []string{"previousStatus", "status"}},
 	"work_item.workflow_migrated":          {"工作项已采用另一个已发布的流程版本。", []string{"workflowId", "previousStatus", "status", "projectRevision"}},
 	RecordTypeChangedEvent:                 {"工作项已变更为同项目中的另一种类型。", []string{"previousTypeId", "typeId", "previousStatus", "status", "statusCategory", "previousWorkflowId", "workflowId", "fieldIds", "droppedFieldIds"}},
@@ -149,6 +144,9 @@ var subscriptionEventTypes = map[string]struct {
 }
 
 var crossSpaceLinkEventFields = []string{"relationId", "sourceProjectId", "sourceRecordId", "targetProjectId", "targetRecordId"}
+
+// Create imports still send the original seven fields.
+var requiredImportEventFields = []string{"importId", "typeId", "status", "totalRows", "createdRows", "failedRows", "skippedRows"}
 
 type eventFieldKind string
 
@@ -224,8 +222,11 @@ var subscriptionEventFieldSpecs = map[string]struct {
 	"baselineId":             {eventIdentifier, `"019b76da-a801-7a87-858d-5ed207400010"`},
 	"origin":                 {eventIdentifier, `"import"`},
 	"importId":               {eventWorkItemID, `"019b76b1-5d7d-703e-8113-4eba4b56b34e"`},
+	"mode":                   {eventIdentifier, `"update"`},
 	"totalRows":              {eventNonNegativeInteger, `100`},
-	"createdRows":            {eventNonNegativeInteger, `98`},
+	"createdRows":            {eventNonNegativeInteger, `0`},
+	"updatedRows":            {eventNonNegativeInteger, `93`},
+	"unchangedRows":          {eventNonNegativeInteger, `5`},
 	"failedRows":             {eventNonNegativeInteger, `2`},
 	"skippedRows":            {eventNonNegativeInteger, `0`},
 }
@@ -244,13 +245,16 @@ func EventCatalog() []EventType {
 		dataSchema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
 		if configRevisionField := projectConfigEventRevisionField(eventType); configRevisionField != "" {
 			dataSchema["required"] = []string{configRevisionField}
+		} else if eventType == RecordImportCompletedEvent {
+			dataSchema["required"] = slices.Clone(requiredImportEventFields)
+			properties["mode"] = map[string]any{"type": "string", "enum": []string{"create", "update"}}
+			example["status"] = json.RawMessage(`"partially_succeeded"`)
 		} else if isRecordLinkEvent(eventType) || IsCrossSpaceLinkEvent(eventType) ||
 			IsRecordRecycleEvent(eventType) || IsRecordReviewElementEvent(eventType) ||
 			eventType == RecordReviewIssueRaisedEvent ||
 			eventType == RecordBusinessLineChangedEvent || eventType == RecordRolesChangedEvent ||
 			eventType == RecordRoleAppearanceChangedEvent || eventType == RecordNodeAssigneesChangedEvent ||
-			eventType == RecordPlanBaselineCreatedEvent || eventType == RecordPlanBaselineDeletedEvent ||
-			eventType == RecordImportCompletedEvent {
+			eventType == RecordPlanBaselineCreatedEvent || eventType == RecordPlanBaselineDeletedEvent {
 			dataSchema["required"] = slices.Clone(fields)
 		}
 		if eventType == RecordRolesChangedEvent {
@@ -315,7 +319,7 @@ func subscriptionEventFieldSchema(kind eventFieldKind) map[string]any {
 	case eventTimestamp:
 		return map[string]any{"type": "string", "format": "date-time"}
 	case eventDisplayCode:
-		return map[string]any{"type": "string", "pattern": recordDisplayCode.String(), "maxLength": 32}
+		return map[string]any{"type": "string", "pattern": validate.RecordDisplayCodePattern.String(), "maxLength": 32}
 	case eventIdentifiers:
 		return map[string]any{"type": "array", "items": subscriptionEventFieldSchema(eventIdentifier)}
 	case eventAttempts:
@@ -444,9 +448,18 @@ func ProjectSubscriptionEvent(payload []byte) (SubscriptionEvent, error) {
 		}
 	}
 	if event.Type == RecordImportCompletedEvent {
-		var importID, status string
+		var importID, status, mode string
+		for _, field := range requiredImportEventFields {
+			if _, ok := public[field]; !ok {
+				return SubscriptionEvent{}, errors.New("invalid record import event data")
+			}
+		}
+		if rawMode, ok := public["mode"]; ok {
+			if json.Unmarshal(rawMode, &mode) != nil || (mode != "create" && mode != "update") {
+				return SubscriptionEvent{}, errors.New("invalid record import event data")
+			}
+		}
 		if event.Resource.Revision != 0 || !platformid.IsValidUUIDv7(event.Resource.ID) ||
-			len(public) != len(definition.fields) ||
 			json.Unmarshal(public["importId"], &importID) != nil || importID != event.Resource.ID ||
 			json.Unmarshal(public["status"], &status) != nil ||
 			(status != "succeeded" && status != "partially_succeeded" &&
@@ -495,7 +508,7 @@ func ProjectScopedSubscriptionEvent(payload []byte, tenantID, projectID, id, eve
 	return event, nil
 }
 
-// ProjectCustomerSubscriptionEvent strips internal record chronology after outbox scope validation.
+// ProjectCustomerSubscriptionEvent keeps internal record metadata out of customer feeds.
 func ProjectCustomerSubscriptionEvent(payload []byte, tenantID, projectID, id, eventType string) (SubscriptionEvent, error) {
 	event, err := ProjectScopedSubscriptionEvent(payload, tenantID, projectID, id, eventType)
 	if err != nil {
@@ -503,6 +516,13 @@ func ProjectCustomerSubscriptionEvent(payload []byte, tenantID, projectID, id, e
 	}
 	if event.Resource.Type == "work_item" {
 		event.Resource.Revision = 0
+	}
+	// Only imports expose their creation origin in the subscription contract.
+	if event.Type == "work_item.created" {
+		var origin string
+		if json.Unmarshal(event.Data["origin"], &origin) == nil && origin == "move" {
+			delete(event.Data, "origin")
+		}
 	}
 	return event, nil
 }
@@ -538,12 +558,8 @@ func projectSubscriptionEventField(kind eventFieldKind, raw json.RawMessage) (js
 		if err := json.Unmarshal(raw, &value); err != nil {
 			return nil, false
 		}
-		if !recordDisplayCode.MatchString(value) {
-			return nil, false
-		}
-		_, digits, _ := strings.Cut(value, "-")
-		_, err := strconv.ParseInt(digits, 10, 64)
-		return raw, err == nil
+		_, _, ok := validate.ParseRecordDisplayCode(value)
+		return raw, ok
 	case eventIdentifiers:
 		var identifiers []string
 		if json.Unmarshal(raw, &identifiers) != nil || identifiers == nil {

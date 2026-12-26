@@ -82,9 +82,9 @@ func (s *Service) RecordCreationPlanningHooks() workitemtx.PlanningHooks {
 		return planningtx.WithWriter(ctx, s.Writer())
 	}
 	hooks.RecordPendingDateRuleOnCreate = workitemtx.PendingDateRuleOnCreateHooks{
-		Plan: func(ctx context.Context, actor workitemmodel.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string) workitemmodel.DateRulePlan {
+		Plan: func(ctx context.Context, actor workitemmodel.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string, resolve workitemtx.ResolvePreset) workitemmodel.DateRulePlan {
 			ctx = bindCtx(ctx)
-			return s.planCreateRecordDateRules(ctx, planningActorFromWorkItem(actor), projectID, input, key)
+			return s.planCreateRecordDateRules(ctx, planningActorFromWorkItem(actor), projectID, input, key, resolve)
 		},
 		Apply: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, record workitemmodel.Record, nodeFlow *configmodel.ProjectNodeFlow, plan workitemmodel.DateRulePlan, peersLocked bool) (workitemmodel.Record, error) {
 			ctx = bindCtx(ctx)
@@ -322,6 +322,10 @@ func (s *Service) WorkItemPlanningHooks() workitemtx.PlanningHooks {
 				access := s.hookAccess(ctx, tx, actor, projectID, admin, writing)
 				access.projectEditor = projectEditor
 				return recordPlanDraftPermissions(ctx, access, record, flow)
+			},
+			HasVisibleRecordPlan: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin bool, configRevision int64, record workitemmodel.Record) (bool, error) {
+				ctx = bindCtx(ctx)
+				return hasVisibleRecordPlan(ctx, s.hookAccess(ctx, tx, actor, projectID, admin, false), record, configRevision)
 			},
 			RequireRecordPlanLivePublication: func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, projectEditor, writing bool, record workitemmodel.Record, flow *workitemmodel.RecordFlowSnapshot) error {
 				ctx = bindCtx(ctx)

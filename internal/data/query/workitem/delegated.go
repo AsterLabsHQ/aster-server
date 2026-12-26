@@ -12,6 +12,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -79,7 +80,7 @@ func (s *delegatedReader) SearchAsAgent(ctx context.Context, caller workitemquer
 		if err != nil {
 			return err
 		}
-		prefix, number, _ := parseRecordDisplayCode(query.DisplayCode)
+		prefix, number, _ := validate.ParseRecordDisplayCode(query.DisplayCode)
 		// Assignments inherit the audience of the parent row.
 		rows, err := tx.QueryContext(ctx, `SELECT r.id, r.title, r.status, r.created_at, `+sqlRecordDisplayCode+`, `+sqlRecordAssigneesAgg+`
 			FROM records r

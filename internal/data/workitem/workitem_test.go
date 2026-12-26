@@ -12,36 +12,6 @@ import (
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 )
 
-func TestNormalizeRecordCommentBodyAndMentions(t *testing.T) {
-	body, err := normalizeRecordCommentBody("  hello world\nsecond line  ")
-	if err != nil || body != "hello world\nsecond line" {
-		t.Fatalf("normalizeRecordCommentBody = (%q, %v)", body, err)
-	}
-	for _, invalidBody := range []string{"", " \t\n ", "a\x00b", strings.Repeat("a", workitembiz.MaxRecordCommentBodyBytes+1)} {
-		_, err := normalizeRecordCommentBody(invalidBody)
-		var domainErr *errs.Error
-		if err == nil || !asError(err, &domainErr) || domainErr.Status != http.StatusBadRequest || domainErr.Code != "invalid_record_comment_body" {
-			t.Fatalf("expected invalid_record_comment_body for %q, got %v", invalidBody, err)
-		}
-	}
-
-	mentions, err := normalizeRecordCommentMentionIDs("author", []string{"zhou", "chen"})
-	if err != nil || !reflect.DeepEqual(mentions, []string{"chen", "zhou"}) {
-		t.Fatalf("normalizeRecordCommentMentionIDs = (%v, %v)", mentions, err)
-	}
-	for _, invalidMentions := range [][]string{
-		{"author"},
-		{"chen", "chen"},
-		{"invalid id"},
-	} {
-		_, err := normalizeRecordCommentMentionIDs("author", invalidMentions)
-		var domainErr *errs.Error
-		if err == nil || !asError(err, &domainErr) || domainErr.Status != http.StatusBadRequest || domainErr.Code != "invalid_record_comment_mentions" {
-			t.Fatalf("expected invalid_record_comment_mentions for %v, got %v", invalidMentions, err)
-		}
-	}
-}
-
 func TestAttachmentFieldRequiresCanonicalDistinctFileIDs(t *testing.T) {
 	const id = "01961409-0ed9-720a-a02a-100000000001"
 	ids, err := parseAttachmentFieldIDs(json.RawMessage(`["` + id + `"]`))

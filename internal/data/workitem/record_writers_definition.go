@@ -17,6 +17,14 @@ import (
 )
 
 var _ configmodeltx.RecordNumberSeriesWriter = PersistRecordNumberSeriesTx
+var _ configmodeltx.RecordPresetCleaner = DeleteRecordPresetsForTypesTx
+
+// DeleteRecordPresetsForTypesTx shares the publication transaction so a failed release keeps its presets.
+func DeleteRecordPresetsForTypesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, typeIDs []string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM record_presets
+		WHERE (tenant_id, project_id) = ($1, $2) AND type_id = ANY($3::text[])`, tenantID, projectID, typeIDs)
+	return err
+}
 
 // PersistRecordNumberSeriesTx writes immutable work-item number series rows
 // inside the caller's definition publication transaction.

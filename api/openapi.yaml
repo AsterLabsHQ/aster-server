@@ -12240,7 +12240,13 @@ paths:
 
         access review and decision notices, automated work item reminders,
 
-        changes to followed work items, comment mentions and scheduled metric digests under current access permissions.
+        changes to followed work items, comment mentions, replies and scheduled metric digests under current access permissions.
+
+        A new reply can notify the authors of the live root and live replies in that thread, excluding the sender.
+
+        An explicit mention takes precedence over comment_reply, which takes precedence over followed_work_item.
+
+        Editing a reply cannot notify the same recipient twice for that reply.
 
         For event notifications, the audience at the time of the event is an upper bound.
 
@@ -12294,8 +12300,8 @@ paths:
       tags:
       - Member Identity
       summary: Count the current member's visible unread notifications
-      description: Requires an active member identity. The count applies the same project, kind, and visibility filters
-        as the inbox.
+      description: Requires an active member identity. The count applies the same project, kind and visibility filters
+        as the inbox. Use kind=comment_reply to count unread reply notices.
       parameters:
       - $ref: '#/components/parameters/NotificationProjectFilter'
       - $ref: '#/components/parameters/NotificationKindFilter'
@@ -12349,10 +12355,16 @@ paths:
       tags:
       - Member Identity
       summary: Replace the current member's notification preferences
-      description: Mutes later inbox notifications. Earlier ones stay in the inbox. Mentions, space access reviews and
-        questions of agents are always delivered. A muted notification sends no mail either. A mail is sent only while
-        the member can still read the notification, at most 100 a day.
+      description: 'Mutes apply to future inbox notifications and mail. Comment mentions and replies, space access reviews
+        and agent questions bypass project mutes. Including any of these in mutedKinds returns 400 invalid_notification_preferences.
+        A revision mismatch returns 409 stale_notification_preferences.
+
+        Email defaults to off. With email enabled, an empty email.kinds includes every eligible kind. To receive replies
+        with an explicit list, include comment_reply. Send up to 50 distinct kinds. The server checks the limit before
+        sorting and removing duplicates. The member must still be able to read the notification when mail is sent. The
+        daily limit is 100 messages.'
       requestBody:
+        description: One JSON object, up to 64 KiB.
         required: true
         content:
           application/json:
@@ -12373,6 +12385,10 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
   /open/v1/me/notifications/{notificationId}:read:
@@ -12391,12 +12407,15 @@ paths:
 
         to the notification''s source. Send the mergeCount returned by the inbox.
 
+        For comment_reply this is always 1. A missing or inaccessible notice returns 404 member_notification_not_found.
+
         A newer merged version stays unread when the supplied version is stale.
 
         A repeated mark of the same version preserves the original read time.
 
         '
       requestBody:
+        description: One JSON object, up to 64 KiB. An invalid merge count returns 400 invalid_notification_read_snapshot.
         required: true
         content:
           application/json:
@@ -12424,6 +12443,8 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
         '404':
+          $ref: '#/components/responses/Error'
+        '413':
           $ref: '#/components/responses/Error'
         '415':
           $ref: '#/components/responses/Error'
@@ -12478,14 +12499,16 @@ paths:
       summary: Mark received versions of inbox notifications as read
       description: 'Requires an active member identity. Supply each notification ID once,
 
-        with the mergeCount returned by the inbox. Only visible notifications
+        with the mergeCount returned by the inbox. A duplicate ID or invalid merge count returns 400 invalid_notification_read_snapshot.
 
-        whose current version matches the supplied version are marked. Supply
+        Only visible notifications whose current version matches the supplied version are marked, including replies with
+        mergeCount 1.
 
-        projectId to restrict the operation to that project''s notifications.
+        Supply projectId to restrict the operation to that project''s notifications.
 
         '
       requestBody:
+        description: One JSON object, up to 64 KiB.
         required: true
         content:
           application/json:
@@ -12534,6 +12557,8 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
+          $ref: '#/components/responses/Error'
+        '413':
           $ref: '#/components/responses/Error'
         '415':
           $ref: '#/components/responses/Error'
@@ -16210,11 +16235,31 @@ paths:
       tags:
       - Records
       summary: List comments on a visible work item
-      description: Project members can read comments on a visible active or archived work item. The list excludes deleted
-        comments and orders entries by creation time and ID, newest first. Use a cursor from the same work item and caller.
+      description: 'Project members can read comments on a visible work item, including an archived one. The default
+        list mixes roots and replies, newest first by creation time and ID. Use topLevel=true for roots only or parentId
+        for one root''s live replies, oldest first. Both the flat and roots-only lists show a redacted placeholder for
+        a deleted root while it has live replies.
+
+        A malformed parentId or combining it with topLevel=true returns 400 invalid_comment_parent. Use lowercase true
+        or false for topLevel. Repeated list parameters, an invalid boolean or a cursor over 512 bytes return 400 invalid_query.
+        A limit outside 1 to 100 returns 400 invalid_limit. Reuse nextCursor only for the same caller, item and filter,
+        including the parent and sort direction. An empty cursor starts the first page. A malformed or mismatched nonempty
+        cursor returns 400 invalid_cursor.'
       parameters:
       - $ref: '#/components/parameters/RecordPageLimit'
       - $ref: '#/components/parameters/RecordPageCursor'
+      - name: parentId
+        in: query
+        schema:
+          $ref: '#/components/schemas/RecordCommentId'
+        description: List only this root's live replies, oldest first. A valid ID with no matching replies returns an
+          empty page.
+      - name: topLevel
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: Set to true for roots only, newest first. With parentId, omit this parameter or set it to false.
       responses:
         '200':
           description: A page of comments.
@@ -16236,25 +16281,27 @@ paths:
       operationId: createRecordComment
       tags:
       - Records
-      summary: Add a comment to an active work item
-      description: 'Project editors and administrators can comment on visible active work items.
+      summary: Add a comment or reply to a work item
+      description: 'Project editors and administrators can comment on visible work items, including frozen and terminated
+        items. The work item revision stays unchanged. Omit parentCommentId for a root. A reply requires a live root
+        on this item in the same project and tenant. A malformed parent ID or a parent that is missing, deleted, itself
+        a reply or outside this item returns 400 invalid_comment_parent.
 
-        Mention recipients must be active project members. Each recipient with current
+        A reply can notify the root author and authors of live replies who still have access, excluding the sender. An
+        explicit mention takes priority over a reply notice, which takes priority over a follow notice. Only an explicit
+        mention by a human can request an agent consultation. If the configured agent cannot read the item, the mention
+        stays, grants no access, sends no notice and the run fails with trigger_denied.
 
-        work item read access is notified once. A human''s structured mention of a configured
-
-        agent requests a consult run. If the agent cannot read the work item, the mention
-
-        stays, grants no access, sends no notification and the run fails with trigger_denied.
-
-        Other ineligible recipients and malformed lists reject the entire creation.
-
-        Creating a comment leaves the work item revision unchanged. An archived
-
-        work item returns record_archived (409).
-
-        '
+        Text is required even with files. Invalid text, mentions or file IDs return 400 invalid_record_comment_body,
+        invalid_record_comment_mentions or invalid_record_comment_files. The server claims uploads in the same transaction.
+        An upload already committed by the caller in this project returns 409 upload_consumed. Other unavailable uploads,
+        including retired ones, return 400 invalid_attachment_reference. A malformed or repeated retry key returns 400
+        invalid_idempotency_key. A matching retry reads the current comment. Reusing the key with different content returns
+        409 idempotency_conflict. Archived items and unpublished projects return 409 record_archived and 409 project_unpublished
+        respectively.'
       requestBody:
+        description: Send one UTF-8 JSON object. A wrong shape or null, duplicate or unknown properties return 400 invalid_json.
+          Bodies over 128 KiB return 413 body_too_large. A missing or unsupported Content-Type returns 415 unsupported_media_type.
         required: true
         content:
           application/json:
@@ -16265,8 +16312,8 @@ paths:
         in: header
         schema:
           $ref: '#/components/schemas/Id'
-        description: Retry the same comment body and mention set on the same work item under the current permissions.
-          Each work item has a separate key scope.
+        description: Retry key scoped to the caller, project and work item. Reuse it with the same trimmed body, mention
+          set, parent and ordered file IDs. Retries check current permissions.
       responses:
         '201':
           description: The created comment.
@@ -16329,22 +16376,22 @@ paths:
       tags:
       - Records
       summary: Edit an authored comment
-      description: 'The author needs current project write access and visibility of the active
+      description: 'Only the author with current project write access can edit a comment on a visible item. Another member
+        with write access receives 403 record_comment_forbidden. Send the body and current comment revision. A missing
+        or nonpositive revision returns 400 invalid_revision. The parent cannot change. Supplying parentCommentId returns
+        400 invalid_json.
 
-        work item. Use the current comment revision. A revision mismatch returns
+        Omit mentionMemberIds or fileIds to keep that list. An array replaces the list and an empty array clears it.
+        New mentions follow the creation rules. Removing a mention cancels its active consultations. Adding it back can
+        start a new consultation. Editing a reply cannot send a second notice for that reply to the same recipient.
 
-        stale_revision (409). The same eligibility and notification rules as creation
-
-        apply to the supplied list. Only newly added mentions, including members added
-
-        back after removal, can trigger notifications or new consult runs. Removing a
-
-        mention cancels active runs from that mention. Omit the list to keep existing mentions.
-
-        The work item revision stays unchanged.
-
-        '
+        Retained files can be reordered. New uploads follow the creation rules, including 400 invalid_record_comment_files,
+        400 invalid_attachment_reference and 409 upload_consumed. Changing the trimmed text, mention set or ordered file
+        list increments only the comment revision. A no-op preserves it. Other conflicts return 409 stale_revision, record_archived
+        or project_unpublished.'
       requestBody:
+        description: Send one UTF-8 JSON object. A wrong shape or null, duplicate or unknown properties return 400 invalid_json.
+          Bodies over 128 KiB return 413 body_too_large. A missing or unsupported Content-Type returns 415 unsupported_media_type.
         required: true
         content:
           application/json:
@@ -16378,9 +16425,14 @@ paths:
       tags:
       - Records
       summary: Delete a work item comment
-      description: The author with current project write access or a project administrator can delete the comment on
-        a visible active work item. A revision mismatch returns stale_revision (409). Deletion cancels active runs from
-        mentions on this comment and leaves the work item revision unchanged.
+      description: 'The author with current project write access or a project administrator can delete the comment on
+        a visible work item. Other editors receive 403 record_comment_forbidden. Supply only the current positive revision
+        in the query. An invalid query returns 400 invalid_revision and a body returns 400 unexpected_request_body. Conflicts
+        return 409 stale_revision, record_archived or project_unpublished.
+
+        Deletion releases files, removes reactions and cancels active consultations from mentions on this comment. The
+        work item revision stays unchanged. A deleted reply disappears immediately. A deleted root is closed to new replies
+        and appears only as a list placeholder until its last live reply disappears.'
       parameters:
       - name: revision
         in: query
@@ -16390,6 +16442,93 @@ paths:
       responses:
         '204':
           description: The comment was deleted.
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}/reactions/{key}:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    - name: commentId
+      in: path
+      schema:
+        $ref: '#/components/schemas/RecordCommentId'
+      required: true
+    - name: key
+      in: path
+      schema:
+        $ref: '#/components/schemas/RecordCommentReactionKey'
+      required: true
+    put:
+      operationId: addRecordCommentReaction
+      tags:
+      - Records
+      summary: Add a reaction to a comment
+      description: 'Requires the same member credentials, project write access and item visibility as creating a comment.
+        The caller can add each key once to a live root or reply. Repeating the request succeeds without adding another
+        reaction. Other keys and members are unaffected. Reactions leave revisions and timestamps unchanged and create
+        no history, notifications or webhooks.
+
+        Supply the case-sensitive key in the path. Send no body, query or revision. The server ignores Idempotency-Key.
+        Malformed path segments return 400 invalid_path. After path validation, an invalid comment UUID returns 400 invalid_identifier
+        and an unsupported key returns 400 invalid_comment_reaction. Query parameters return 400 invalid_query and a
+        body returns 400 unexpected_request_body.
+
+        Viewers receive 403 project_read_only. An unavailable project, item or comment returns 404 project_not_found,
+        record_not_found or record_comment_not_found respectively. Archived items and unpublished projects return 409
+        record_archived and 409 project_unpublished respectively.'
+      responses:
+        '200':
+          description: All reactions on the comment after the addition.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordCommentReactions'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: removeRecordCommentReaction
+      tags:
+      - Records
+      summary: Remove a reaction from a comment
+      description: 'Requires the same member credentials, project write access and item visibility as creating a comment.
+        Removes only the caller''s chosen key on a live root or reply. If absent, the request still succeeds. Reactions
+        leave revisions and timestamps unchanged and create no history, notifications or webhooks.
+
+        Supply the case-sensitive key in the path. Send no body, query or revision. The server ignores Idempotency-Key.
+        Malformed path segments return 400 invalid_path. After path validation, an invalid comment UUID returns 400 invalid_identifier
+        and an unsupported key returns 400 invalid_comment_reaction. Query parameters return 400 invalid_query and a
+        body returns 400 unexpected_request_body.
+
+        Viewers receive 403 project_read_only. An unavailable project, item or comment returns 404 project_not_found,
+        record_not_found or record_comment_not_found respectively. Archived items and unpublished projects return 409
+        record_archived and 409 project_unpublished respectively.'
+      responses:
+        '200':
+          description: All remaining reactions on the comment, with an empty reactions array if none remain.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordCommentReactions'
         '400':
           $ref: '#/components/responses/Error'
         '401':
@@ -17366,9 +17505,12 @@ paths:
       tags:
       - Records
       summary: Upload a CSV or XLSX file to create a work item batch import session
-      description: Streams and parses a UTF-8 CSV or XLSX file (up to 10 MB, 5000 data rows, 200 columns) into row records
+      description: 'Streams and parses a UTF-8 CSV or XLSX file (up to 10 MB, 5000 data rows, 200 columns) into row records
         for the specified creatable work item type without retaining the raw uploaded file. Matches headers by readable
-        field ID (optional 2-row template header) or unique readable field name. Sessions expire after 7 days.
+        field ID (optional 2-row template header) or unique readable field name. Sessions expire after 7 days. With mode
+        update, the rows change existing items instead: map exactly one of the columns __id and __code. missing_identifier_column
+        and conflicting_identifier_mapping report a wrong mapping, duplicate_import_record a second row for the same
+        item. The status of an item is not changed by an import.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -17401,6 +17543,17 @@ paths:
                 file:
                   type: string
                   format: binary
+                mode:
+                  type: string
+                  enum:
+                  - create
+                  - update
+                  description: 'create makes a new work item of every row. update changes existing items: each row names
+                    one by the column __id or __code, and an empty cell keeps the value. It needs the update and the
+                    batch update rights, and an application also the scope work_items:read. A row whose item changed
+                    after the preview fails with import_row_changed. A custom field with the ID __code wins over the
+                    display code; use __id then. create refuses __id and __code. Fixed for the session.'
+                  default: create
       responses:
         '201':
           description: Created import session with column recognition and mapping state.
@@ -17999,16 +18152,17 @@ paths:
       tags:
       - Records
       summary: Issue a direct download URL for a readable attachment
-      description: 'The work item must be active and visible to the caller. A currently readable attachment field must
-        still reference the file.
+      description: 'A field attachment must still appear in a readable field of a visible active work item. For a comment
+        file, use the file''s id as attachmentId. A member who can read the active or archived item can download a file
+        still attached to a live comment or reply. Agent member tokens follow the same rules. Applications can download
+        field attachments only.
 
-        Agent member tokens may request a download under the same record and field permissions.
+        A malformed path ID returns 400 invalid_path. Any query parameter returns 400 invalid_query and a request body
+        returns 400 unexpected_request_body. A missing or inaccessible file returns 404 attachment_not_found. A project
+        without a published configuration returns 409 project_unpublished. If signing fails, the server returns 503 multipart_unavailable.
 
-        A previously issued URL expires after at most 60 seconds. A transfer started before expiration can complete.
-
-        A new request for an expired URL or a reconnect after expiration requires a new grant from this operation.
-
-        '
+        The signed URL expires after at most 60 seconds. A transfer started before expiration can finish. Request a new
+        URL to start or resume a transfer after expiration.'
       security:
       - bearerAuth: []
       - memberSessionCookie: []
@@ -18035,6 +18189,8 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
         '404':
+          $ref: '#/components/responses/Error'
+        '409':
           $ref: '#/components/responses/Error'
         '503':
           $ref: '#/components/responses/Error'
@@ -19573,6 +19729,192 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/record-presets:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: listRecordPresets
+      tags:
+      - Records
+      summary: List the presets of a project
+      description: Presets hold start values for new work items. They are listed by name, without their values, for the
+        types that the caller can read.
+      parameters:
+      - name: typeId
+        in: query
+        schema:
+          $ref: '#/components/schemas/Id'
+        description: Only the presets of this type.
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          maxLength: 1024
+        description: nextCursor of the previous page of the same query.
+      responses:
+        '200':
+          description: A page of presets.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordPresetPage'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    post:
+      operationId: createRecordPreset
+      tags:
+      - Records
+      summary: Create a preset
+      description: Stores start values for new items of a type, either given or taken from an item. A preset may be incomplete,
+        so required fields are not checked. A project can have 200 presets; a name that the type already has returns
+        409 record_preset_name_exists. Needs write access to the project and the right to create items of the type.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRecordPresetInput'
+      responses:
+        '201':
+          description: The preset.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordPreset'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/record-presets/{presetId}:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - name: presetId
+      in: path
+      schema:
+        $ref: '#/components/schemas/WorkItemId'
+      required: true
+    get:
+      operationId: getRecordPreset
+      tags:
+      - Records
+      summary: Read a preset
+      responses:
+        '200':
+          description: The preset.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordPreset'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    patch:
+      operationId: updateRecordPreset
+      tags:
+      - Records
+      summary: Change a preset
+      description: Only its creator and project administrators can change it, with the rights that creating a preset
+        needs. Values that the caller can read but not write stay as they are. Items made from it before do not change.
+        A revision mismatch returns 409 stale_revision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRecordPresetInput'
+      responses:
+        '200':
+          description: The preset with its new revision.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordPreset'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+    delete:
+      operationId: deleteRecordPreset
+      tags:
+      - Records
+      summary: Delete a preset
+      description: Only its creator and project administrators can delete it. A revision mismatch returns 409 stale_revision.
+      parameters:
+      - name: revision
+        in: query
+        schema:
+          $ref: '#/components/schemas/Revision'
+        required: true
+      responses:
+        '204':
+          description: The preset was deleted.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records/{recordId}:preview-type-change:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -19647,6 +19989,116 @@ paths:
               $ref: '#/components/schemas/RecordTypeChangeCommit'
       responses:
         '200':
+          $ref: '#/components/responses/WorkItemResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}:preview-move:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    post:
+      operationId: previewRecordMove
+      tags:
+      - Records
+      summary: Preview a move to another project
+      description: 'Shows what a move would carry over without changing either project. The caller needs write access
+        to both projects, permission to archive the source and permission to create items of the target type. An inaccessible
+        project returns 404 project_not_found. An unpublished project returns 409 project_unpublished. Check canMove
+        even when the preview includes a hash.
+
+        By default the move considers the newest live comments first and reserves space for each reply''s root. Each
+        root, including a deleted root shown as a placeholder, counts once toward the 1,000-comment limit. staysBehind.omittedCommentCount
+        counts live comments skipped by the limit and is zero when includeComments is false. staysBehind.fileCount includes
+        files in readable fields and all files on live comments, even when comments are excluded.'
+      requestBody:
+        description: One JSON object, up to 1 MiB.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordMoveInput'
+      responses:
+        '200':
+          description: The preview.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordMovePreview'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}:move:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    post:
+      operationId: moveRecord
+      tags:
+      - Records
+      summary: Move a work item to another project
+      description: 'Creates an item in the target project with the mapped title, values and assignees under the rules,
+        defaults and events of createRecord. The same transaction terminates the original. The new item has its own identifier
+        and display code. movedFrom and movedTo link the items when the caller can read both.
+
+        Unless includeComments is false, the move copies up to 1,000 comments as described by previewRecordMove. It assigns
+        new IDs, links each reply to its copied root and keeps deleted roots as redacted placeholders. Only mentions
+        of active members who can read the new item carry over. Copying comments emits no comment events. Reactions,
+        comment files, field attachments, relations, work time, the plan and history stay with the original, which cannot
+        be resumed (409 record_was_moved).
+
+        A preview that became blocked, and changes to the selected comments or the counts in staysBehind return 409 stale_record_move_preview.
+        Reactions alone do not invalidate a preview.'
+      requestBody:
+        description: One JSON object, up to 1 MiB. Supply the current item revision and the preview hash for the same
+          input.
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordMoveCommit'
+      success:
+        description: The new item in the target project.
+        headers:
+          X-Request-ID:
+            $ref: '#/components/headers/RequestId'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        schema:
+          $ref: '#/components/schemas/Id'
+        description: Retry identifier scoped to the acting member and the project. Reuse the same payload for retries.
+      responses:
+        '201':
           $ref: '#/components/responses/WorkItemResult'
         '400':
           $ref: '#/components/responses/Error'
@@ -21866,6 +22318,7 @@ components:
         - work_item_assigned
         - work_item_node_assigned
         - work_item_due
+        - comment_reply
       description: Scope notifications to one kind.
     ProjectTemplateId:
       name: templateId
@@ -27927,6 +28380,30 @@ components:
           $ref: '#/components/schemas/WorkItemId'
           description: The sprint that the work item is in. Absent when there is none or the caller cannot read it. Filled
             in item details and in lists, not in the answers of changes.
+        movedFrom:
+          $ref: '#/components/schemas/RecordMoveReference'
+          description: The original in another project that this item was moved from. Present in item details when the
+            caller can read it.
+        movedTo:
+          $ref: '#/components/schemas/RecordMoveReference'
+          description: The item in another project that continues this one. Present in item details when the caller can
+            read it.
+    RecordMoveReference:
+      type: object
+      required:
+      - projectId
+      - recordId
+      - title
+      properties:
+        projectId:
+          $ref: '#/components/schemas/Id'
+        recordId:
+          $ref: '#/components/schemas/WorkItemId'
+        displayCode:
+          type: string
+        title:
+          type: string
+      readOnly: true
     RecordHierarchyParent:
       type: object
       required:
@@ -28431,6 +28908,14 @@ components:
           $ref: '#/components/schemas/WorkItemId'
           description: The sprint that the work item is in. Absent when there is none or the caller cannot read it. Filled
             in item details and in lists, not in the answers of changes.
+        movedFrom:
+          $ref: '#/components/schemas/RecordMoveReference'
+          description: The original in another project that this item was moved from. Present in item details when the
+            caller can read it.
+        movedTo:
+          $ref: '#/components/schemas/RecordMoveReference'
+          description: The item in another project that continues this one. Present in item details when the caller can
+            read it.
     ProjectNodeReviewIssues:
       type: object
       required:
@@ -30903,6 +31388,20 @@ components:
                 createdRows:
                   type: integer
                   minimum: 0
+                mode:
+                  type: string
+                  enum:
+                  - create
+                  - update
+                  description: Missing means create.
+                updatedRows:
+                  type: integer
+                  minimum: 0
+                  description: Present for mode update.
+                unchangedRows:
+                  type: integer
+                  minimum: 0
+                  description: Present for mode update.
                 failedRows:
                   type: integer
                   minimum: 0
@@ -38573,6 +39072,7 @@ components:
       - $ref: '#/components/schemas/MemberWorkItemAssignedNotification'
       - $ref: '#/components/schemas/MemberWorkItemNodeAssignedNotification'
       - $ref: '#/components/schemas/MemberWorkItemDueNotification'
+      - $ref: '#/components/schemas/MemberCommentReplyNotification'
       discriminator:
         propertyName: kind
         mapping:
@@ -38581,6 +39081,7 @@ components:
           automation_work_item: '#/components/schemas/MemberAutomationWorkItemNotification'
           followed_work_item: '#/components/schemas/MemberFollowedWorkItemNotification'
           comment_mention: '#/components/schemas/MemberCommentMentionNotification'
+          comment_reply: '#/components/schemas/MemberCommentReplyNotification'
           review_issue: '#/components/schemas/MemberReviewIssueNotification'
           metric_digest: '#/components/schemas/MemberMetricDigestNotification'
           record_import_completed: '#/components/schemas/MemberRecordImportNotification'
@@ -38811,6 +39312,73 @@ components:
           format: date-time
       description: A mention on a visible work item. The notice is hidden when the work item or comment is deleted or
         access is lost.
+      additionalProperties: false
+    MemberCommentReplyNotification:
+      type: object
+      required:
+      - id
+      - kind
+      - projectId
+      - recordId
+      - eventType
+      - content
+      - actionable
+      - createdAt
+      - latestAt
+      - mergeCount
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          type: string
+          const: comment_reply
+        projectId:
+          $ref: '#/components/schemas/Id'
+        recordId:
+          $ref: '#/components/schemas/WorkItemId'
+        eventType:
+          type: string
+          const: work_item.comment_created
+        content:
+          $ref: '#/components/schemas/NotificationContent'
+          description: The link targets the reply on an active work item and the item itself when archived.
+          required:
+          - workItem
+          - link
+          properties:
+            actions: false
+            node: false
+            link:
+              properties:
+                nodeId: false
+                nodeAttempt: false
+                recycleBin: false
+              if:
+                not:
+                  required:
+                  - archived
+              then:
+                required:
+                - commentId
+        actionable:
+          type: boolean
+          const: false
+        createdAt:
+          type: string
+          format: date-time
+        latestAt:
+          type: string
+          format: date-time
+        mergeCount:
+          type: integer
+          const: 1
+        triggerActor:
+          $ref: '#/components/schemas/MemberNotificationActor'
+        readAt:
+          type: string
+          format: date-time
+      description: One notice per recipient and reply. createdAt and latestAt both use the creation event time. The notice
+        is hidden if the reply or work item is deleted or the recipient loses access.
       additionalProperties: false
     MemberReviewIssueNotification:
       type: object
@@ -39381,6 +39949,14 @@ components:
         skippedRows:
           type: integer
           minimum: 0
+        updatedRows:
+          type: integer
+          description: Present for an import that updates items.
+          minimum: 0
+        unchangedRows:
+          type: integer
+          description: Present for an import that updates items.
+          minimum: 0
       additionalProperties: false
     NotificationMetricDigest:
       type: object
@@ -39587,6 +40163,7 @@ components:
       - work_item_assigned
       - work_item_node_assigned
       - work_item_due
+      - comment_reply
     EmailNotificationPreferences:
       type: object
       required:
@@ -39732,7 +40309,7 @@ components:
 
         recent event. latestAt tracks the most recent event and mergeCount starts
 
-        at one. Comment mentions have separate notifications.
+        at one. Comment mentions and replies have separate notifications.
 
         '
       additionalProperties: false
@@ -48455,9 +49032,9 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Id'
-          description: Columns in export order. Built-in columns include __id, __title, __type, __status, __parent, __assignees
-            and __schedule. Relation columns use __relation.<relationId> or __relation_reverse.<relationId>. Other columns
-            are custom field IDs. Omit columns for __title only.
+          description: Columns in export order. Built-in columns include __id, __code (display code), __title, __type,
+            __status, __parent, __assignees and __schedule. Relation columns use __relation.<relationId> or __relation_reverse.<relationId>.
+            Other columns are custom field IDs. Omit columns for __title only. A file for mode update needs __id or __code.
           minItems: 1
           maxItems: 84
           uniqueItems: true
@@ -48470,8 +49047,9 @@ components:
           default: csv
         importable:
           type: boolean
-          description: When true, writes row 1 as field IDs, row 2 as display names, and formats multi-values, schedules
-            and date ranges so the exported file can be re-imported directly as new work items.
+          description: 'When true, writes row 1 as field IDs, row 2 as display names, and formats multi-values, schedules
+            and date ranges so the exported file can be imported again: as new work items, or with mode update as changes
+            of the same items when it has the column __id or __code.'
           default: false
       additionalProperties: false
       not:
@@ -50079,15 +50657,22 @@ components:
     RecordCommentBody:
       type: string
       minLength: 1
-      description: Markdown source, 1 to 16000 UTF-8 bytes after trimming outer whitespace. Internal line breaks and
-        tabs are retained. The NUL character is disallowed. The syntax and the object links are those of a rich_text
-        field value. Write a mention as the Markdown link [name](aster:member/<member ID>) and list the same member in
-        mentionMemberIds. The server does not read mentions from the text, and it notifies only the listed members.
+      description: Markdown source, 1 to 16000 UTF-8 bytes after trimming outer whitespace, required even with files.
+        Internal line breaks and tabs are retained. The NUL character is disallowed. The syntax and the object links
+        are those of a rich_text field value. Write a mention as the Markdown link [name](aster:member/<member ID>) and
+        list the same member in mentionMemberIds. Only the list determines explicit mentions. Thread participants and
+        followers may also receive notifications.
     RecordCommentMentionMemberIds:
       type: array
       items:
         $ref: '#/components/schemas/Id'
       maxItems: 20
+      uniqueItems: true
+    RecordCommentFileIds:
+      type: array
+      items:
+        $ref: '#/components/schemas/FileUploadId'
+      maxItems: 10
       uniqueItems: true
     CreateRecordCommentInput:
       type: object
@@ -50101,6 +50686,13 @@ components:
           description: Supply active project member IDs other than the author. Recipients must be able to read the work
             item, except for configured agents mentioned by a human. A denied agent consultation records a failed run.
             Omission and an empty list create a comment without mentions.
+        parentCommentId:
+          $ref: '#/components/schemas/RecordCommentId'
+          description: Omit to start a thread. To reply, supply the ID of a live top-level comment on this work item.
+        fileIds:
+          $ref: '#/components/schemas/RecordCommentFileIds'
+          description: Claim the caller's unused, verified, unexpired uploads in this project in the supplied order.
+            Omit or send an empty array for no files.
       additionalProperties: false
     UpdateRecordCommentInput:
       type: object
@@ -50116,6 +50708,11 @@ components:
           $ref: '#/components/schemas/RecordCommentMentionMemberIds'
           description: Omit to preserve the existing mentions. Supply an empty array to clear them. A supplied list replaces
             the existing mentions and uses the same eligibility rules as creation.
+        fileIds:
+          $ref: '#/components/schemas/RecordCommentFileIds'
+          description: Omit to keep the files. An array replaces them in order, and an empty array removes them all.
+            Retained files can change position without a new claim. New uploads must meet the same requirements as on
+            creation.
       additionalProperties: false
     RecordFollower:
       type: object
@@ -50224,6 +50821,81 @@ components:
           minLength: 1
           maxLength: 512
       additionalProperties: false
+    RecordCommentFile:
+      type: object
+      required:
+      - id
+      - name
+      - size
+      - contentType
+      properties:
+        id:
+          $ref: '#/components/schemas/FileUploadId'
+          description: Use this upload ID as attachmentId in getWorkItemAttachmentDownload.
+        name:
+          type: string
+          description: Original single-component file name, 1 to 255 UTF-8 bytes. Uploads reject surrounding whitespace,
+            control characters and dot segments.
+          minLength: 1
+          maxLength: 255
+        size:
+          type: integer
+          description: Size in bytes. Upload limits default to 20 GiB per file and 100 GiB per project. Multipart uploads
+            cannot exceed 10000 GiB.
+          format: int64
+          minimum: 1
+          maximum: 10737418240000
+        contentType:
+          type: string
+          description: Media type inferred from the file extension, or application/octet-stream. The server does not
+            verify the content type.
+    RecordCommentReactionKey:
+      type: string
+      enum:
+      - thumbs_up
+      - thumbs_down
+      - heart
+      - laugh
+      - celebrate
+      - confused
+      - eyes
+      - rocket
+    RecordCommentReaction:
+      type: object
+      required:
+      - key
+      - count
+      - reactedByMe
+      - memberIds
+      properties:
+        key:
+          $ref: '#/components/schemas/RecordCommentReactionKey'
+        count:
+          type: integer
+          description: Total members who reacted with this key, including those outside the preview.
+          minimum: 1
+        reactedByMe:
+          type: boolean
+          description: Whether the caller reacted with this key, even if absent from memberIds.
+        memberIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: First 20 members in ascending order of reaction time, then member ID.
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+    RecordCommentReactions:
+      type: object
+      required:
+      - reactions
+      properties:
+        reactions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordCommentReaction'
+          description: One entry per nonempty key in ascending key order after the change. Empty if no reactions remain.
+          maxItems: 8
     RecordComment:
       type: object
       required:
@@ -50234,13 +50906,16 @@ components:
       - createdAt
       - updatedAt
       - mentionMemberIds
+      - files
+      - reactions
       properties:
         id:
           $ref: '#/components/schemas/RecordCommentId'
         recordId:
           $ref: '#/components/schemas/WorkItemId'
         body:
-          $ref: '#/components/schemas/RecordCommentBody'
+          type: string
+          description: Markdown source. Only a deleted root has an empty body.
         authorMemberId:
           $ref: '#/components/schemas/Id'
         revision:
@@ -50254,6 +50929,61 @@ components:
         mentionMemberIds:
           $ref: '#/components/schemas/RecordCommentMentionMemberIds'
           description: Current mention member identifiers in ascending order. An empty list represents zero mentions.
+        parentCommentId:
+          $ref: '#/components/schemas/RecordCommentId'
+          description: Root comment ID, present only on replies.
+        replyCount:
+          type: integer
+          description: Number of live direct replies. Every root includes this count, even when it is zero.
+          minimum: 0
+        deleted:
+          type: boolean
+          description: Present only in lists for a deleted root with live replies. The author is omitted and the body,
+            mentions, files and reactions are empty.
+          const: true
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordCommentFile'
+          description: Files in binding order. Field values and listRecordAttachments exclude comment files.
+          maxItems: 10
+        reactions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordCommentReaction'
+          description: One entry per nonempty key in ascending key order.
+          maxItems: 8
+      if:
+        required:
+        - parentCommentId
+      then:
+        properties:
+          replyCount: false
+          deleted: false
+      else:
+        required:
+        - replyCount
+      allOf:
+      - if:
+          required:
+          - deleted
+        then:
+          properties:
+            body:
+              const: ''
+            authorMemberId: false
+            replyCount:
+              minimum: 1
+            mentionMemberIds:
+              maxItems: 0
+            files:
+              maxItems: 0
+            reactions:
+              maxItems: 0
+        else:
+          properties:
+            body:
+              $ref: '#/components/schemas/RecordCommentBody'
     RecordCommentPage:
       type: object
       required:
@@ -50421,7 +51151,6 @@ components:
       type: object
       required:
       - typeId
-      - title
       properties:
         typeId:
           $ref: '#/components/schemas/Id'
@@ -50444,7 +51173,7 @@ components:
             return the prior authorized result.
         title:
           type: string
-          description: Leading and trailing whitespace is trimmed.
+          description: Leading and trailing whitespace is trimmed. Can be omitted when presetId gives one.
           minLength: 1
           maxLength: 200
         values:
@@ -50516,7 +51245,17 @@ components:
             $ref: '#/components/schemas/Id'
           description: Project members assigned to the work item.
           maxItems: 50
+        presetId:
+          $ref: '#/components/schemas/WorkItemId'
+          description: Start from this preset of the same type. Values in the request win, then those of the preset,
+            then the defaults. Values that are no longer valid or that the caller may not write are left out. For members
+            only.
       additionalProperties: false
+      anyOf:
+      - required:
+        - title
+      - required:
+        - presetId
       dependentRequired:
         ownerNodeId:
         - ownerId
@@ -50802,6 +51541,9 @@ components:
       - createdAt
       - updatedAt
       - expiresAt
+      - mode
+      - updatedRows
+      - unchangedRows
       properties:
         id:
           $ref: '#/components/schemas/WorkItemId'
@@ -50903,6 +51645,20 @@ components:
         expiresAt:
           type: string
           format: date-time
+        mode:
+          type: string
+          enum:
+          - create
+          - update
+        updatedRows:
+          type: integer
+          minimum: 0
+          maximum: 5000
+        unchangedRows:
+          type: integer
+          description: Rows of an update whose values the item had already.
+          minimum: 0
+          maximum: 5000
       additionalProperties: false
     RecordImportPreviewResult:
       type: object
@@ -50916,6 +51672,8 @@ components:
       - columns
       - columnErrors
       - rowErrors
+      - updatableRows
+      - unchangedRows
       properties:
         importId:
           $ref: '#/components/schemas/WorkItemId'
@@ -50949,6 +51707,16 @@ components:
             $ref: '#/components/schemas/RecordImportRowError'
         previewHash:
           type: string
+        updatableRows:
+          type: integer
+          description: Rows that change an existing item.
+          minimum: 0
+          maximum: 5000
+        unchangedRows:
+          type: integer
+          description: Rows of an update that change nothing.
+          minimum: 0
+          maximum: 5000
       additionalProperties: false
     ApplyRecordImportInput:
       type: object
@@ -51558,3 +52326,372 @@ components:
           type: string
           description: Present while older entries may exist.
           maxLength: 512
+    RecordMoveOptionMapping:
+      type: object
+      required:
+      - sourceFieldId
+      - sourceOptionId
+      - targetOptionId
+      properties:
+        sourceFieldId:
+          $ref: '#/components/schemas/Id'
+        sourceOptionId:
+          $ref: '#/components/schemas/Id'
+        targetOptionId:
+          $ref: '#/components/schemas/Id'
+      additionalProperties: false
+    RecordMoveInput:
+      type: object
+      required:
+      - targetProjectId
+      properties:
+        targetProjectId:
+          $ref: '#/components/schemas/Id'
+          description: A published project in which the caller can create items.
+        typeId:
+          $ref: '#/components/schemas/Id'
+          description: A type of the target project. When omitted, the type with the same key.
+        fieldMapping:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordTypeChangeFieldMapping'
+          description: Fields without a mapping go to the target field with the same key and kind.
+          maxItems: 200
+        optionMapping:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordMoveOptionMapping'
+          description: Options without a mapping go to the option with the same ID, then to the one with the same name.
+          maxItems: 500
+        includeComments:
+          type: boolean
+          description: Copy up to 1000 comments, newest live comments first. Each selected reply needs its root, which
+            counts once even if it is a deleted placeholder. Files and reactions stay behind.
+          default: true
+      additionalProperties: false
+    RecordMoveCommit:
+      type: object
+      required:
+      - targetProjectId
+      - previewHash
+      - revision
+      properties:
+        targetProjectId:
+          $ref: '#/components/schemas/Id'
+          description: A published project in which the caller can create items.
+        typeId:
+          $ref: '#/components/schemas/Id'
+          description: A type of the target project. When omitted, the type with the same key.
+        fieldMapping:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordTypeChangeFieldMapping'
+          description: Fields without a mapping go to the target field with the same key and kind.
+          maxItems: 200
+        optionMapping:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordMoveOptionMapping'
+          description: Options without a mapping go to the option with the same ID, then to the one with the same name.
+          maxItems: 500
+        includeComments:
+          type: boolean
+          description: Copy up to 1000 comments, newest live comments first. Each selected reply needs its root, which
+            counts once even if it is a deleted placeholder. Files and reactions stay behind.
+          default: true
+        previewHash:
+          type: string
+          description: From the preview of the same input.
+          pattern: ^[0-9a-f]{64}$
+        revision:
+          $ref: '#/components/schemas/WorkItemRevision'
+      additionalProperties: false
+    RecordMoveTargetType:
+      type: object
+      required:
+      - id
+      - key
+      - name
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        key:
+          type: string
+        name:
+          type: string
+    RecordMoveDroppedOption:
+      type: object
+      required:
+      - sourceFieldId
+      - targetFieldId
+      - sourceOptionId
+      properties:
+        sourceFieldId:
+          $ref: '#/components/schemas/Id'
+        targetFieldId:
+          $ref: '#/components/schemas/Id'
+        sourceOptionId:
+          $ref: '#/components/schemas/Id'
+        label:
+          type: string
+          description: Name of the option in the source project.
+    RecordMoveStaysBehind:
+      type: object
+      required:
+      - relationCount
+      - workTimeEntryCount
+      - hasPlan
+      - fileCount
+      - omittedCommentCount
+      properties:
+        relationCount:
+          type: integer
+          description: Links that the caller can see.
+          minimum: 0
+        workTimeEntryCount:
+          type: integer
+          description: Entries that the caller can see.
+          minimum: 0
+        hasPlan:
+          type: boolean
+        fileCount:
+          type: integer
+          description: Files in readable fields plus all files on live comments, even when comments are excluded.
+          minimum: 0
+        omittedCommentCount:
+          type: integer
+          description: Live comments left out by the copy limit. Zero when includeComments is false.
+          minimum: 0
+    RecordMovePreview:
+      type: object
+      required:
+      - canMove
+      - mappedFields
+      - droppedFieldIds
+      - droppedOptions
+      - missingFieldIds
+      - droppedMemberIds
+      - staysBehind
+      - blockers
+      properties:
+        previewHash:
+          type: string
+          description: Required to move the item. Absent when the move is blocked.
+          pattern: ^[0-9a-f]{64}$
+        canMove:
+          type: boolean
+        targetType:
+          $ref: '#/components/schemas/RecordMoveTargetType'
+          description: Absent when no type fits.
+        mappedFields:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordTypeChangeFieldResult'
+          description: The custom fields of the item that have a value.
+        droppedFieldIds:
+          type: array
+          items:
+            type: string
+          description: Source fields whose value is not carried over.
+        droppedOptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordMoveDroppedOption'
+          description: Selected options without an equivalent.
+        missingFieldIds:
+          type: array
+          items:
+            type: string
+          description: Required target fields without a value. The move is blocked until they are mapped.
+        droppedMemberIds:
+          type: array
+          items:
+            type: string
+          description: Members in values who are not in the target project.
+        staysBehind:
+          $ref: '#/components/schemas/RecordMoveStaysBehind'
+          description: What only the original keeps.
+        blockers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConfigurationIssue'
+          description: Why the move is blocked.
+      if:
+        properties:
+          canMove:
+            const: true
+      then:
+        required:
+        - previewHash
+      else:
+        not:
+          required:
+          - previewHash
+    RecordPresetSummary:
+      type: object
+      required:
+      - id
+      - typeId
+      - name
+      - revision
+      - createdBy
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkItemId'
+        typeId:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          description: Unique among the presets of the type.
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 1000
+        title:
+          type: string
+          description: Title of new items when the request has none.
+          maxLength: 200
+        revision:
+          $ref: '#/components/schemas/Revision'
+        createdBy:
+          $ref: '#/components/schemas/Id'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    RecordPreset:
+      type: object
+      required:
+      - id
+      - typeId
+      - name
+      - revision
+      - createdBy
+      - createdAt
+      - updatedAt
+      - values
+      properties:
+        id:
+          $ref: '#/components/schemas/WorkItemId'
+        typeId:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+          description: Unique among the presets of the type.
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 1000
+        title:
+          type: string
+          description: Title of new items when the request has none.
+          maxLength: 200
+        revision:
+          $ref: '#/components/schemas/Revision'
+        createdBy:
+          $ref: '#/components/schemas/Id'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        values:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FieldValue'
+          description: Start values by field ID. Fields that the caller cannot read are left out.
+          maxProperties: 80
+          propertyNames:
+            $ref: '#/components/schemas/Id'
+    RecordPresetPage:
+      type: object
+      required:
+      - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordPresetSummary'
+          maxItems: 100
+        nextCursor:
+          type: string
+          maxLength: 1024
+    CreateRecordPresetInput:
+      type: object
+      required:
+      - name
+      properties:
+        typeId:
+          $ref: '#/components/schemas/Id'
+        sourceRecordId:
+          $ref: '#/components/schemas/WorkItemId'
+          description: Take the title and the values from this item, as copyRecord does.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 1000
+        title:
+          type: string
+          maxLength: 200
+        values:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FieldValue'
+          description: Files and formulas cannot be stored.
+          maxProperties: 80
+          propertyNames:
+            $ref: '#/components/schemas/Id'
+      additionalProperties: false
+      oneOf:
+      - required:
+        - typeId
+        not:
+          required:
+          - sourceRecordId
+      - required:
+        - sourceRecordId
+        not:
+          anyOf:
+          - required:
+            - typeId
+          - required:
+            - title
+          - required:
+            - values
+    UpdateRecordPresetInput:
+      type: object
+      required:
+      - revision
+      properties:
+        revision:
+          $ref: '#/components/schemas/Revision'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 1000
+        title:
+          type: string
+          maxLength: 200
+        values:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/FieldValue'
+          description: Replaces all values that the caller can read. Values of other fields stay.
+          maxProperties: 80
+          propertyNames:
+            $ref: '#/components/schemas/Id'
+      additionalProperties: false
+      minProperties: 2

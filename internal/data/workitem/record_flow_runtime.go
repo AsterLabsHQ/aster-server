@@ -94,14 +94,11 @@ func normalizeRecordRoles(assignments map[string][]string) (map[string][]string,
 	return result, nil
 }
 
-func validateRecordRoles(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, definitions []configmodel.ProjectRoleDefinition, assignments map[string][]string) (map[string][]string, error) {
-	return validateRecordRoleAssignments(ctx, tx, actor, projectID, definitions, assignments, nil, false)
-}
-
 func validateRecordRoleAssignments(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, definitions []configmodel.ProjectRoleDefinition,
-	input, retained map[string][]string, requireEditor bool,
+	input, retained map[string][]string, requireEditor, write bool,
 ) (map[string][]string, error) {
-	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, true); err != nil {
+	// A preview checks the same authority without locking a read-only snapshot.
+	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, write); err != nil {
 		return nil, err
 	}
 	return checkRecordRoleAssignments(ctx, tx, actor.TenantID(), projectID, definitions, input, retained, requireEditor)

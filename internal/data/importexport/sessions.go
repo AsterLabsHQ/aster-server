@@ -49,11 +49,27 @@ type stagedImportRow struct {
 	RawCells  []string `json:"raw_cells"`
 }
 
+// Input errors stay readable even if the uploader later loses access to the item.
+type storedPreviewError struct {
+	importexportbiz.RecordImportRowError
+	InputOnly bool `json:"inputOnly,omitempty"`
+}
+
 type previewRowUpdatePayload struct {
-	RowNumber       int                                    `json:"row_number"`
-	PreviewValid    bool                                   `json:"preview_valid"`
-	PreviewErrors   []importexportbiz.RecordImportRowError `json:"preview_errors"`
-	ParentRowNumber int                                    `json:"parent_row_number"`
+	RowNumber       int                  `json:"row_number"`
+	PreviewValid    bool                 `json:"preview_valid"`
+	PreviewErrors   []storedPreviewError `json:"preview_errors"`
+	PreviewTargetID string               `json:"preview_target_id,omitempty"`
+	PreviewDigest   string               `json:"preview_digest,omitempty"`
+	ParentRowNumber int                  `json:"parent_row_number"`
+}
+
+func storedPreviewErrors(issues []importexportbiz.RecordImportRowError, inputOnly bool) []storedPreviewError {
+	var stored []storedPreviewError
+	for _, issue := range issues {
+		stored = append(stored, storedPreviewError{RecordImportRowError: issue, InputOnly: inputOnly})
+	}
+	return stored
 }
 
 func recordImportNotFound() error {
@@ -102,9 +118,9 @@ func sessionActorMatches(actor importexportbiz.Actor, memberID, installationID s
 	return memberID != "" && memberID == actor.MemberID()
 }
 
-const recordImportSessionColumns = `id::text, project_id, type_id, source_format, file_format, file_name, source_date_1904,
+const recordImportSessionColumns = `id::text, project_id, type_id, mode, source_format, file_format, file_name, source_date_1904,
 	header_mode, header_rows, columns, mapping_revision, status,
-	total_rows, valid_rows, error_rows, created_rows, failed_rows, skipped_rows,
+	total_rows, valid_rows, error_rows, created_rows, updated_rows, unchanged_rows, failed_rows, skipped_rows,
 	COALESCE(preview_hash, ''), preview_config_revision, preview_mapping_revision, previewed_at,
 	queued_at, started_at, finished_at, canceled_at, COALESCE(error_code, ''),
 	created_at, updated_at, expires_at,
@@ -120,6 +136,7 @@ func scanRecordImportSessionRow(row scanner) (recordImportSessionRow, error) {
 		&out.session.ID,
 		&out.session.ProjectID,
 		&out.session.TypeID,
+		&out.session.Mode,
 		&out.session.SourceFormat,
 		&out.session.FileFormat,
 		&out.session.FileName,
@@ -133,6 +150,8 @@ func scanRecordImportSessionRow(row scanner) (recordImportSessionRow, error) {
 		&out.session.ValidRows,
 		&out.session.ErrorRows,
 		&out.session.CreatedRows,
+		&out.session.UpdatedRows,
+		&out.session.UnchangedRows,
 		&out.session.FailedRows,
 		&out.session.SkippedRows,
 		&out.session.PreviewHash,
@@ -257,16 +276,27 @@ func updateRecordImportRowPreviewBatch(ctx context.Context, tx *sql.Tx, tenantID
 	_, err = tx.ExecContext(ctx, `UPDATE record_import_rows r
 		SET preview_valid = v.preview_valid,
 			preview_errors = v.preview_errors,
+			preview_target_id = v.preview_target_id,
+			preview_digest = v.preview_digest,
 			parent_row_number = NULLIF(v.parent_row_number, 0)
 		FROM jsonb_to_recordset($4::jsonb) AS v(
 			row_number integer,
 			preview_valid boolean,
 			preview_errors jsonb,
+			preview_target_id uuid,
+			preview_digest text,
 			parent_row_number integer
 		)
 		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.import_id = $3::uuid AND r.row_number = v.row_number`,
 		tenantID, projectID, importID, string(payload))
 	return err
+}
+
+func checkImportTypeAccess(ctx context.Context, access recordAccess, mode, typeID string) error {
+	if mode == importexportbiz.RecordImportModeUpdate {
+		return access.CheckTypeAccessible(ctx, typeID)
+	}
+	return access.CheckCreatable(ctx, typeID)
 }
 
 func (s *Service) CreateRecordImport(ctx context.Context, actor importexportbiz.Actor, projectID string, input importexportbiz.CreateRecordImportInput) (importexportbiz.RecordImportSession, error) {
@@ -278,6 +308,10 @@ func (s *Service) CreateRecordImport(ctx context.Context, actor importexportbiz.
 	}
 	if !configIdentifier.MatchString(input.TypeID) {
 		return importexportbiz.RecordImportSession{}, invalid("unknown_type", "请选择当前项目的工作项类型")
+	}
+	mode, err := normalizeRecordImportMode(input.Mode)
+	if err != nil {
+		return importexportbiz.RecordImportSession{}, err
 	}
 	source, err := resolveRecordImportSource(input.SourceFormat)
 	if err != nil {
@@ -309,10 +343,10 @@ func (s *Service) CreateRecordImport(ctx context.Context, actor importexportbiz.
 		if err != nil {
 			return importexportbiz.RecordImportSession{}, err
 		}
-		if err := access.CheckCreatable(ctx, input.TypeID); err != nil {
+		if err := checkImportTypeAccess(ctx, access, mode, input.TypeID); err != nil {
 			return importexportbiz.RecordImportSession{}, err
 		}
-		schema, err := s.loadRecordImportSchemaContext(ctx, actor, access, revision, input.TypeID)
+		schema, err := s.loadRecordImportSchemaContext(ctx, actor, access, revision, mode, input.TypeID)
 		if err != nil {
 			return importexportbiz.RecordImportSession{}, err
 		}
@@ -336,17 +370,17 @@ func (s *Service) CreateRecordImport(ctx context.Context, actor importexportbiz.
 		}
 
 		if _, err := tx.ExecContext(ctx, `INSERT INTO record_import_sessions (
-			tenant_id, project_id, id, type_id, source_format, file_format, file_name,
+			tenant_id, project_id, id, type_id, mode, source_format, file_format, file_name,
 			header_mode, header_rows, columns, mapping_revision, status, total_rows,
 			actor_member_id, actor_application_id, actor_installation_id, actor_request_id,
 			created_at, updated_at, expires_at
 		) VALUES (
-			$1, $2, $3::uuid, $4, $5, $6, $7,
-			'id', 1, '[]'::jsonb, 1, $8, 0,
-			NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), $12,
-			$13, $13, $14
+			$1, $2, $3::uuid, $4, $5, $6, $7, $8,
+			'id', 1, '[]'::jsonb, 1, $9, 0,
+			NULLIF($10, ''), NULLIF($11, ''), NULLIF($12, ''), $13,
+			$14, $14, $15
 		)`,
-			actor.TenantID(), projectID, importID, input.TypeID, sourceFormat, fileFormat, fileName,
+			actor.TenantID(), projectID, importID, input.TypeID, mode, sourceFormat, fileFormat, fileName,
 			RecordImportStatusPending, actorMemberID, actorAppID, actorInstallID, actor.RequestID,
 			now, expiresAt); err != nil {
 			return importexportbiz.RecordImportSession{}, err
@@ -397,6 +431,7 @@ func (s *Service) CreateRecordImport(ctx context.Context, actor importexportbiz.
 			ID:              importID,
 			ProjectID:       projectID,
 			TypeID:          input.TypeID,
+			Mode:            mode,
 			SourceFormat:    sourceFormat,
 			FileFormat:      fileFormat,
 			Date1904:        date1904,
@@ -512,10 +547,10 @@ func (s *Service) UpdateRecordImportMapping(ctx context.Context, actor importexp
 		if err != nil {
 			return importexportbiz.RecordImportSession{}, err
 		}
-		if err := access.CheckCreatable(ctx, row.session.TypeID); err != nil {
+		if err := checkImportTypeAccess(ctx, access, row.session.Mode, row.session.TypeID); err != nil {
 			return importexportbiz.RecordImportSession{}, err
 		}
-		schema, err := s.loadRecordImportSchemaContext(ctx, actor, access, revision, row.session.TypeID)
+		schema, err := s.loadRecordImportSchemaContext(ctx, actor, access, revision, row.session.Mode, row.session.TypeID)
 		if err != nil {
 			return importexportbiz.RecordImportSession{}, err
 		}
@@ -561,7 +596,8 @@ func (s *Service) UpdateRecordImportMapping(ctx context.Context, actor importexp
 			return importexportbiz.RecordImportSession{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE record_import_rows
-		SET preview_valid = NULL, preview_errors = NULL, parent_row_number = NULL
+		SET preview_valid = NULL, preview_errors = NULL, parent_row_number = NULL,
+			preview_target_id = NULL, preview_digest = NULL
 		WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid`,
 			actor.TenantID(), projectID, importID); err != nil {
 			return importexportbiz.RecordImportSession{}, err

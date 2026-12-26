@@ -45,7 +45,7 @@ func (s service) agentRoutes() []authorizationHTTPBinding {
 // One endpoint serves the assistants of people through the business gateway, the
 // other one serves running agents. No gateway forwards a run credential.
 func (s service) agentToolRoutes() []authorizationHTTPBinding {
-	h := agenttools.NewHandler(s.workItem, s.workItemQuery, s.delegatedQuery, s.agentTools, logRequestFailure)
+	h := agenttools.NewHandler(s.agentWorkItems, s.workItemQuery, s.delegatedQuery, s.agentTools, logRequestFailure)
 	run := routeauth.HTTPEntry{Binding: routeauth.HTTP(toolspb.OperationControlAgentToolsAPICallAgentRunTools), Credentials: authz.CredentialAgentRun}
 	return []authorizationHTTPBinding{
 		s.bindWorkItem(routeauth.HTTP(workitempb.OperationAgentToolsAPICallMemberTools), authz.CredentialMemberToken, h.Member),

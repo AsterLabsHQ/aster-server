@@ -9,12 +9,12 @@ import (
 // Repo defines the work item operations.
 type Repo interface {
 	RecordComments(context.Context, Actor, string, string, RecordPageQuery) (RecordCommentPage, error)
+	QueryRecordComments(context.Context, Actor, string, string, RecordCommentQuery) (RecordCommentPage, error)
 	RecordComment(context.Context, Actor, string, string, string) (RecordComment, error)
 	CreateRecordComment(context.Context, Actor, string, string, CreateRecordCommentInput, string) (RecordComment, error)
 	UpdateRecordComment(context.Context, Actor, string, string, string, UpdateRecordCommentInput) (RecordComment, error)
 	DeleteRecordComment(context.Context, Actor, string, string, string, int64) error
-	CommentAsAgent(ctx context.Context, run AgentRun, body, idempotencyKey string) (RecordComment, error)
-	UpdateAsAgent(ctx context.Context, run AgentRun, input AgentUpdateInput) (WorkItemRevision, error)
+	SetRecordCommentReaction(context.Context, Actor, string, string, string, string, bool) ([]RecordCommentReaction, error)
 	RecordFollowers(context.Context, Actor, string, string, RecordPageQuery) (RecordFollowerPage, error)
 	SetRecordFollower(context.Context, Actor, string, string, string, bool) error
 	FollowedRecords(context.Context, Actor, FollowedRecordQuery) (FollowedRecordPage, error)
@@ -47,7 +47,6 @@ type Repo interface {
 	RecordRollups(context.Context, Actor, string, string) (RecordRollups, error)
 	ArchivedRecords(context.Context, Actor, string, RecordPageQuery) (ArchivedRecordPage, error)
 	RecordHistory(context.Context, Actor, string, string, RecordPageQuery) (RecordHistoryPage, error)
-	QueryRecordHistory(context.Context, Actor, string, RecordHistoryQueryInput) (RecordHistoryQueryPage, error)
 	CreateWorkItem(context.Context, Actor, string, CreateWorkItemInput, string) (Record, error)
 	CopyWorkItem(context.Context, Actor, string, string, CopyWorkItemInput, string) (CopyWorkItemResult, error)
 	UpdateWorkItem(context.Context, Actor, string, string, UpdateWorkItemInput) (Record, error)
@@ -64,14 +63,6 @@ type Repo interface {
 	ApplyRecordBatchUpdate(context.Context, Actor, string, RecordBatchUpdateInput) (WorkItemBatchResult, error)
 	PreviewRecordBatchTransition(context.Context, Actor, string, RecordBatchTransitionInput) (RecordBatchUpdatePreview, error)
 	ApplyRecordBatchTransition(context.Context, Actor, string, RecordBatchTransitionInput) (WorkItemBatchResult, error)
-	CreateRecordBatch(context.Context, Actor, string, RecordBatchInput) (RecordBatch, error)
-	RecordBatches(context.Context, Actor, string) (RecordBatchList, error)
-	RecordBatch(context.Context, Actor, string, string) (RecordBatch, error)
-	RecordBatchRejections(context.Context, Actor, string, string) (RecordBatchRejectionList, error)
-	CancelRecordBatch(context.Context, Actor, string, string) (RecordBatch, error)
-	RecordTransitionTargets(context.Context, Actor, string, []string) (RecordTransitionTargets, error)
-	RecordCapabilities(context.Context, Actor, string, []string) (RecordCapabilities, error)
-	RecordAttachments(context.Context, Actor, string, []string) ([]RecordAttachments, error)
 	RankRecords(context.Context, Actor, string, RecordRankInput) error
 	PreviewRecordBatchLifecycle(context.Context, Actor, string, RecordBatchLifecycleInput) (RecordBatchLifecyclePreview, error)
 	ApplyRecordBatchLifecycle(context.Context, Actor, string, RecordBatchLifecycleInput) (RecordBatchLifecycleResult, error)
@@ -86,7 +77,42 @@ type Repo interface {
 	ApplyRecordWorkflowMigration(context.Context, Actor, string, RecordWorkflowMigrationInput, string) (RecordWorkflowMigrationResult, error)
 	PreviewRecordTypeChange(context.Context, Actor, string, string, RecordTypeChangeInput) (RecordTypeChangePreview, error)
 	ChangeRecordType(context.Context, Actor, string, string, RecordTypeChangeInput, string) (Record, error)
-	ListProjectSprints(context.Context, Actor, string, ProjectSprintQuery) (ProjectSprintPage, error)
-	GetSprintReport(context.Context, Actor, string, string) (SprintReport, error)
+	PreviewRecordMove(context.Context, Actor, string, string, RecordMoveInput) (RecordMovePreview, error)
+	MoveRecord(context.Context, Actor, string, string, RecordMoveInput, WorkItemRevision, string, string) (Record, error)
 	MoveSprintItems(context.Context, Actor, string, string, MoveSprintItemsInput) (MoveSprintItemsResult, error)
+}
+
+// PresetRepo keeps saved form changes independent of work-item mutations.
+type PresetRepo interface {
+	CreateRecordPreset(context.Context, Actor, string, CreateRecordPresetInput) (RecordPreset, error)
+	UpdateRecordPreset(context.Context, Actor, string, string, UpdateRecordPresetInput) (RecordPreset, error)
+	DeleteRecordPreset(context.Context, Actor, string, string, int64) error
+}
+
+// BatchRepo keeps background jobs separate from synchronous previews and updates.
+type BatchRepo interface {
+	CreateRecordBatch(context.Context, Actor, string, RecordBatchInput) (RecordBatch, error)
+	RecordBatches(context.Context, Actor, string) (RecordBatchList, error)
+	RecordBatch(context.Context, Actor, string, string) (RecordBatch, error)
+	RecordBatchRejections(context.Context, Actor, string, string) (RecordBatchRejectionList, error)
+	CancelRecordBatch(context.Context, Actor, string, string) (RecordBatch, error)
+}
+
+// SelectionReader checks an explicit selection without granting batch writes.
+type SelectionReader interface {
+	RecordTransitionTargets(context.Context, Actor, string, []string) (RecordTransitionTargets, error)
+	RecordCapabilities(context.Context, Actor, string, []string) (RecordCapabilities, error)
+	RecordAttachments(context.Context, Actor, string, []string) ([]RecordAttachments, error)
+}
+
+// AgentToolRepo limits member and run tools to the operations they expose.
+type AgentToolRepo interface {
+	MyWork(context.Context, Actor, MyWorkQuery) (MyWorkPage, error)
+	Record(context.Context, Actor, string, string) (Record, error)
+	RecordDetailForm(context.Context, Actor, string, string) (RecordForm, error)
+	RecordComments(context.Context, Actor, string, string, RecordPageQuery) (RecordCommentPage, error)
+	CreateRecordComment(context.Context, Actor, string, string, CreateRecordCommentInput, string) (RecordComment, error)
+	UpdateWorkItem(context.Context, Actor, string, string, UpdateWorkItemInput) (Record, error)
+	CommentAsAgent(ctx context.Context, run AgentRun, body, idempotencyKey string) (RecordComment, error)
+	UpdateAsAgent(ctx context.Context, run AgentRun, input AgentUpdateInput) (WorkItemRevision, error)
 }

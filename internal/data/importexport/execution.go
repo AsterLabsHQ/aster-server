@@ -119,16 +119,19 @@ func (s *Service) ApplyRecordImport(ctx context.Context, actor importexportbiz.A
 			return importexportbiz.RecordImportSession{}, staleRecordImportPreview()
 		}
 		if row.session.ValidRows <= 0 {
+			if row.session.Mode == importexportbiz.RecordImportModeUpdate {
+				return importexportbiz.RecordImportSession{}, conflict("nothing_to_import", "当前预览没有可更新的工作项")
+			}
 			return importexportbiz.RecordImportSession{}, conflict("nothing_to_import", "当前预览没有可创建的工作项")
 		}
 		access, err := execution.LoadWriteAccess(ctx, tx, actor, projectID)
 		if err != nil {
 			return importexportbiz.RecordImportSession{}, err
 		}
-		if err := access.CheckCreatable(ctx, row.session.TypeID); err != nil {
+		if err := checkImportTypeAccess(ctx, access.ProjectAccess, row.session.Mode, row.session.TypeID); err != nil {
 			return importexportbiz.RecordImportSession{}, err
 		}
-		schema, err := s.loadRecordImportSchemaContext(ctx, actor, access.ProjectAccess, revision, row.session.TypeID)
+		schema, err := s.loadRecordImportSchemaContext(ctx, actor, access.ProjectAccess, revision, row.session.Mode, row.session.TypeID)
 		if err != nil {
 			return importexportbiz.RecordImportSession{}, err
 		}
@@ -136,7 +139,7 @@ func (s *Service) ApplyRecordImport(ctx context.Context, actor importexportbiz.A
 		if err != nil {
 			return importexportbiz.RecordImportSession{}, err
 		}
-		if !recordImportMappingsWritable(source.EvaluateMappings(schema, row.session.Columns)) {
+		if !recordImportMappingsWritable(row.session.Mode, source.EvaluateMappings(schema, row.session.Columns)) {
 			return importexportbiz.RecordImportSession{}, staleRecordImportPreview()
 		}
 
@@ -320,10 +323,13 @@ func (s *Service) CancelRecordImport(ctx context.Context, actor importexportbiz.
 	})
 }
 
-func recordImportMappingsWritable(columns []importexportbiz.RecordImportColumn) bool {
-	return !slices.ContainsFunc(columns, func(column importexportbiz.RecordImportColumn) bool {
+func recordImportMappingsWritable(mode string, columns []importexportbiz.RecordImportColumn) bool {
+	if slices.ContainsFunc(columns, func(column importexportbiz.RecordImportColumn) bool {
 		return !column.Ignored && column.Status != "matched"
-	})
+	}) {
+		return false
+	}
+	return len(recordImportMappingErrors(mode, columns)) == 0
 }
 
 func staleRecordImportPreview() error {

@@ -14,6 +14,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
@@ -29,11 +30,13 @@ func (access recordAccess) checkFieldWrites(ctx context.Context, record workitem
 	if access.admin || len(values) == 0 {
 		return nil
 	}
-	fields, err := access.fieldPoliciesFor(ctx, record.TypeID, mapKeys(values))
+	ids := mapKeys(values)
+	slices.Sort(ids)
+	fields, err := access.fieldPoliciesFor(ctx, record.TypeID, ids)
 	if err != nil {
 		return err
 	}
-	for id := range values {
+	for _, id := range ids {
 		// Ordinary shape validation still rejects IDs outside the applicable definitions.
 		field, exists := fields[id]
 		if !exists {
@@ -166,6 +169,41 @@ func (access recordAccess) checkProspectiveRecordAudience(ctx context.Context, r
 	return err
 }
 
+// A preview must reject a target its creator would be unable to read.
+func (access recordAccess) checkProspectiveNewRecordAudience(ctx context.Context, record workitembiz.Record) error {
+	if access.admin {
+		return nil
+	}
+	values := record.Values
+	if values == nil {
+		values = map[string]json.RawMessage{}
+	}
+	value, err := json.Marshal(values)
+	if err != nil {
+		return err
+	}
+	roleAssignments := record.RoleAssignments
+	if roleAssignments == nil {
+		roleAssignments = map[string][]string{}
+	}
+	roles, err := json.Marshal(roleAssignments)
+	if err != nil {
+		return err
+	}
+	memberID := access.memberID()
+	var allowed bool
+	err = access.tx.QueryRowContext(ctx, `SELECT project_record_audience_path_allows_with_candidate(
+		kind.tenant_id, kind.project_id, NULL::uuid,
+		$4, $5::jsonb, kind.visibility_rules, $4, ARRAY[]::uuid[], $4 <> '', $6::text[], $7::jsonb)
+		FROM entity_types kind
+		WHERE (kind.tenant_id, kind.project_id, kind.id) = ($1, $2, $3)`,
+		access.actor.TenantID(), access.projectID, record.TypeID, memberID, string(value), sliceOrEmpty(record.AssigneeIDs), string(roles)).Scan(&allowed)
+	if err == nil && !allowed {
+		return recordAudienceForbidden()
+	}
+	return err
+}
+
 func validateExpectedRoleDefaultsRevision(expected *int64) error {
 	if expected != nil && *expected < 0 {
 		return invalid("invalid_revision", "预期人员映射修订号须为非负整数")
@@ -187,8 +225,6 @@ func (access recordAccess) checkExpectedRoleDefaultsRevision(ctx context.Context
 	return nil
 }
 
-const roleDefaultBusinessLineUnion = "union"
-
 func (access recordAccess) applyRecordRoleDefaults(ctx context.Context, kind configmodel.ProjectWorkItemType, explicit map[string][]string, record *workitembiz.Record, businessLineKey string, ancestorRoutingKeys ...string) error {
 	if len(kind.RoleDefaultRules) == 0 {
 		return nil
@@ -197,83 +233,7 @@ func (access recordAccess) applyRecordRoleDefaults(ctx context.Context, kind con
 	if err != nil {
 		return err
 	}
-	return applyRecordRoleDefaultsFromBindings(kind, explicit, record, defaults.bindings, businessLineKey, ancestorRoutingKeys...)
-}
-
-func applyRecordRoleDefaultsFromBindings(kind configmodel.ProjectWorkItemType, explicit map[string][]string, record *workitembiz.Record, bindings map[string][]string,
-	businessLineKey string, ancestorRoutingKeys ...string,
-) error {
-	roles := indexBy(record.RoleDefinitions, func(role configmodel.ProjectRoleDefinition) string { return role.ID })
-	lineDistance := make(map[string]int, len(ancestorRoutingKeys)+1)
-	lineDistance[businessLineKey] = 0
-	for i, key := range ancestorRoutingKeys {
-		if _, seen := lineDistance[key]; !seen {
-			lineDistance[key] = i + 1
-		}
-	}
-	fallbackDistance := len(ancestorRoutingKeys) + 1
-	type matchedRoleDefault struct {
-		distance int
-		people   []string
-	}
-	matches := make(map[string]matchedRoleDefault, len(roles))
-	for _, rule := range kind.RoleDefaultRules {
-		_, supplied := explicit[rule.RoleID]
-		if _, known := roles[rule.RoleID]; !known || supplied || (rule.WorkflowID != "" && rule.WorkflowID != record.WorkflowID) {
-			continue
-		}
-		mode := kind.RoleDefaultBusinessLineModes[rule.RoleID]
-		distance := 0
-		if mode == "" {
-			if rule.BusinessLineKey != "" && rule.BusinessLineKey != businessLineKey {
-				continue
-			}
-		} else if rule.BusinessLineKey == "" {
-			distance = fallbackDistance
-		} else {
-			var eligible bool
-			distance, eligible = lineDistance[rule.BusinessLineKey]
-			if !eligible {
-				continue
-			}
-		}
-		if !recordCreationRuleMatches(rule.Conditions, "", "", record.Values) {
-			continue
-		}
-		people := bindings[rule.BindingKey]
-		if previous, matched := matches[rule.RoleID]; matched {
-			if mode == roleDefaultBusinessLineUnion && distance != fallbackDistance && previous.distance != fallbackDistance {
-				previous.people = append(previous.people, people...)
-				matches[rule.RoleID] = previous
-				continue
-			}
-			if distance >= previous.distance {
-				continue
-			}
-		}
-		if mode == roleDefaultBusinessLineUnion {
-			people = slices.Clone(people)
-		}
-		matches[rule.RoleID] = matchedRoleDefault{distance, people}
-	}
-	for _, role := range record.RoleDefinitions {
-		people := matches[role.ID].people
-		if len(people) == 0 || (!role.Multiple && len(people) > 1) {
-			continue
-		}
-		if kind.RoleDefaultBusinessLineModes[role.ID] == roleDefaultBusinessLineUnion {
-			slices.Sort(people)
-			people = slices.Compact(people)
-			if len(people) > maxProjectRoleDefaultMembers {
-				return invalid("role_default_union_too_large", "合并后的角色默认人员不能超过 50 人")
-			}
-		}
-		if record.RoleAssignments == nil {
-			record.RoleAssignments = make(map[string][]string)
-		}
-		record.RoleAssignments[role.ID] = people
-	}
-	return nil
+	return workitemmodel.ApplyRecordRoleDefaultsFromBindings(kind, explicit, record, defaults.bindings, businessLineKey, ancestorRoutingKeys...)
 }
 
 func (access recordAccess) requireWorkItemRevision(ctx context.Context, recordID string, expected workitembiz.WorkItemRevision) error {

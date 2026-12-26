@@ -19,7 +19,8 @@ var ProviderSet = wire.NewSet(
 		"HolidayCalendars", "Planning", "OpenPlatform",
 		"Automation", "CrossSpace", "Notifications",
 		"Views", "ViewsWrite", "Schedule", "Search", "SearchWriter",
-		"Panorama", "Metrics", "WorkItemQuery", "DelegatedQuery", "WorkItem",
+		"Panorama", "Metrics", "WorkItemQuery", "WorkItemProjects", "DelegatedQuery", "WorkItem",
+		"WorkItemBatches", "WorkItemPresets", "WorkItemSelection", "AgentWorkItems",
 	),
 	worker.ProviderSet, NewHTTPServer, NewApp,
 )
@@ -38,7 +39,8 @@ var ProjectSet = wire.NewSet(backendSet, wire.Struct(new(Config),
 ))
 var WorkItemSet = wire.NewSet(backendSet, wire.Struct(new(Config),
 	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",
-	"WorkItem", "WorkItemQuery", "DelegatedQuery", "ImportExport", "Exports", "Review", "CrossSpace", "AgentTools",
+	"WorkItem", "WorkItemQuery", "WorkItemProjects", "DelegatedQuery", "ImportExport", "Exports", "Review", "CrossSpace", "AgentTools",
+	"WorkItemBatches", "WorkItemPresets", "WorkItemSelection", "AgentWorkItems",
 ))
 var PlanningSet = wire.NewSet(backendSet, wire.Struct(new(Config),
 	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",

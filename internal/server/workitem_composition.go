@@ -47,7 +47,7 @@ func (svc service) workItemHandler() *workitemapi.Handler {
 	if svc.crossSpace != nil {
 		crossSpaceAttach = workItemCrossSpaceAttachAdapter{service: svc.crossSpace}
 	}
-	return workitemapi.NewHandler(svc.workItem, workitemapi.Hooks{
+	return workitemapi.NewHandler(svc.workItem, svc.workItemBatches, svc.workItemPresets, svc.workItemSelection, svc.workItemProjects, workitemapi.Hooks{
 		JSONBodyLimit:                       maxJSONBody,
 		ConfigJSONBodyLimit:                 maxConfigJSONBody,
 		RecordValueJSONBodyLimit:            maxRecordValueJSONBody,
@@ -104,6 +104,8 @@ func (svc service) bindWorkItem(binding routeauth.Binding, credentials authz.Cre
 
 func validateCreateRecordJSON(raw []byte) error {
 	var hasBusinessLine, skipBusinessLineDefault bool
+	var hasPreset, emptyTitle bool
+	var values json.RawMessage
 	err := validateObjectMembers(raw, true, func(name string, value json.RawMessage) error {
 		for _, character := range name {
 			if character > 0x7f {
@@ -116,6 +118,16 @@ func validateCreateRecordJSON(raw []byte) error {
 			if json.Unmarshal(value, &id) != nil || !validIdentifier(id) {
 				return errors.New("invalid owner node identifier")
 			}
+		case "presetid":
+			var id string
+			if json.Unmarshal(value, &id) != nil || !workitemmodel.ValidWorkItemID(id) {
+				return errors.New("invalid preset identifier")
+			}
+			hasPreset = true
+		case "title":
+			emptyTitle = string(value) == `""`
+		case "values":
+			values = value
 		case "businesslineid":
 			var id string
 			if json.Unmarshal(value, &id) != nil || !validIdentifier(id) {
@@ -153,6 +165,17 @@ func validateCreateRecordJSON(raw []byte) error {
 	})
 	if err != nil {
 		return err
+	}
+	if hasPreset {
+		// Only an omitted title inherits the preset title.
+		if emptyTitle {
+			return errors.New("empty work item title")
+		}
+		if values != nil {
+			if err := validateFieldAssignmentsJSON(values); err != nil {
+				return err
+			}
+		}
 	}
 	if hasBusinessLine && skipBusinessLineDefault {
 		return errors.New("supply a business line identifier or skip the default")

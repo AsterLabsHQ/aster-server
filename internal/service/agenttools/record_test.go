@@ -14,7 +14,10 @@ func TestRecordOutput(t *testing.T) {
 	fields := make([]workitemmodel.RecordFormField, 2)
 	fields[0].ID, fields[0].Kind = "score", "number"
 	fields[1].ID, fields[1].Kind = "files", attachmentsField
-	got := recordOutput("project", item, fields, []workitemmodel.RecordComment{{ID: "comment", Body: "body"}}, true)
+	got := recordOutput("project", item, fields, []workitemmodel.RecordComment{
+		{ID: "root", Deleted: true},
+		{ID: "comment", ParentCommentID: "root", Body: "body"},
+	}, true)
 	if got.ProjectID != "project" || got.ID != "item" || got.Revision != "agent" || len(got.Fields) != 2 ||
 		string(got.Fields[0].Value) != "3" || got.Fields[0].ReadOnly || !got.Fields[1].ReadOnly ||
 		len(got.Comments) != 1 || got.Comments[0].ID != "comment" || !got.MoreComments {

@@ -32,6 +32,7 @@ var (
 	errMissingSearchWriter             = errors.New("definition service has no search writer")
 	errMissingPlanningWriter           = errors.New("definition service has no planning writer")
 	errMissingRecordNumberSeriesWriter = errors.New("definition service has no record number series writer")
+	errMissingRecordPresetCleaner      = errors.New("definition service has no record preset cleaner")
 	errMissingRoleDefaults             = errors.New("definition service has no role defaults collaborator")
 	errMissingWorkflowUpgrades         = errors.New("definition service has no workflow upgrade executor")
 	errMissingTemplateSampleSeeder     = errors.New("definition service has no template sample seeder")
@@ -418,6 +419,7 @@ func (scope configScope) saveRelation(ctx context.Context, relation Relation) er
 
 func (scope configScope) removeOldTypes(ctx context.Context, previous, next []Type) error {
 	retained := indexBy(next, func(kind Type) string { return kind.ID })
+	var removed []string
 	for _, kind := range previous {
 		current, keep := retained[kind.ID]
 		if err := scope.removeOldFields(ctx, kind.ID, kind.Fields, current.Fields); err != nil {
@@ -429,8 +431,15 @@ func (scope configScope) removeOldTypes(ctx context.Context, previous, next []Ty
 		if _, err := scope.tx.ExecContext(ctx, `DELETE FROM entity_types WHERE tenant_id = $1 AND project_id = $2 AND id = $3`, scope.args(kind.ID)...); err != nil {
 			return err
 		}
+		removed = append(removed, kind.ID)
 	}
-	return nil
+	if len(removed) == 0 {
+		return nil
+	}
+	if scope.service.recordPresetCleaner == nil {
+		return errMissingRecordPresetCleaner
+	}
+	return scope.service.recordPresetCleaner(ctx, scope.tx, scope.tenant, scope.project, removed)
 }
 
 func (scope configScope) removeOldFields(ctx context.Context, typeID string, previous, next []Field) error {

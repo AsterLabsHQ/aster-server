@@ -10,8 +10,6 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
-const commentMentionNotificationKind = "comment_mention"
-
 // AppendCommentMentionNotificationsTx appends the event for all eligible mention targets or rejects it.
 // Mentions are mandatory and bypass member notification preferences and muted projects.
 func AppendCommentMentionNotificationsTx(ctx context.Context, tx *sql.Tx, input notificationmodel.CommentMentionWrite) error {
@@ -31,7 +29,7 @@ func AppendCommentMentionNotificationsTx(ctx context.Context, tx *sql.Tx, input 
 		WHERE (prior.tenant_id,prior.project_id,prior.event_id,prior.recipient_member_id)=
 			($1,$2,$9,selected.member_id))
 ), eligible AS MATERIALIZED (
-	SELECT selected.member_id,selected.notification_id
+	SELECT selected.member_id,selected.notification_id,comment.parent_comment_id
 	FROM pending selected
 	JOIN record_comment_mentions mention ON (mention.tenant_id,mention.project_id,mention.record_id,mention.comment_id,mention.member_id)=
 		($1,$2,$3,$4,selected.member_id)
@@ -44,13 +42,20 @@ func AppendCommentMentionNotificationsTx(ctx context.Context, tx *sql.Tx, input 
 	LEFT JOIN users account ON account.id=member.user_id
 	WHERE mention.removed_at IS NULL
 		AND comment.deleted_at IS NULL AND comment.revision=$5
-		AND selected.member_id<>$8 AND member.disabled_at IS NULL AND (member.user_id IS NULL OR account.status='active')
+		AND selected.member_id<>$8 AND member.status='active' AND (member.user_id IS NULL OR account.status='active')
 		AND project_scope_is_active(mention.tenant_id,mention.project_id)
 		AND ` + authzsql.RowVisible(authzsql.Table("item"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) + `
 ), inserted AS (
 	INSERT INTO member_notifications (tenant_id,id,recipient_member_id,kind,created_at,latest_at)
 	SELECT $1,eligible.notification_id,eligible.member_id,'comment_mention',$10,$10 FROM eligible
 	WHERE (SELECT count(*) FROM eligible)=(SELECT count(*) FROM pending)
+		AND (eligible.parent_comment_id IS NULL OR (
+			NOT EXISTS (SELECT 1 FROM member_follower_notifications delivered
+				WHERE (delivered.tenant_id,delivered.project_id,delivered.record_id,delivered.comment_id,delivered.recipient_member_id)=
+					($1,$2,$3,$4,eligible.member_id))
+			AND NOT EXISTS (SELECT 1 FROM member_comment_mention_notifications delivered
+				WHERE (delivered.tenant_id,delivered.project_id,delivered.record_id,delivered.comment_id,delivered.recipient_member_id)=
+					($1,$2,$3,$4,eligible.member_id))))
 	RETURNING tenant_id,id,recipient_member_id,kind
 ), details AS (
 	INSERT INTO member_comment_mention_notifications (tenant_id,notification_id,recipient_member_id,kind,project_id,record_id,comment_id,event_id)

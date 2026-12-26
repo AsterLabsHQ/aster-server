@@ -747,8 +747,15 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	bindings = append(bindings,
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessWorkflowAPISetRecordNodeAssignees), workItemHandler.SetRecordNodeAssignees),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPICopyRecord), workItemHandler.CopyWorkItem),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListRecordPresets), workItemHandler.ListRecordPresets),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIGetRecordPreset), workItemHandler.GetRecordPreset),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPICreateRecordPreset), workItemHandler.CreateRecordPreset),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIUpdateRecordPreset), workItemHandler.UpdateRecordPreset),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIDeleteRecordPreset), workItemHandler.DeleteRecordPreset),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIPreviewRecordTypeChange), workItemHandler.PreviewRecordTypeChange),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIChangeRecordType), workItemHandler.ChangeRecordType),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIPreviewRecordMove), workItemHandler.PreviewRecordMove),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIMoveRecord), workItemHandler.MoveRecord),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPITerminateRecord), workItemHandler.TerminateRecord),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIResumeRecord), workItemHandler.ResumeRecord),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIFreezeRecord), workItemHandler.FreezeRecord),
@@ -769,6 +776,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIGetRecordComment), workItemHandler.RecordComment),
 		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIUpdateRecordComment), workItemHandler.UpdateRecordComment),
 		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIDeleteRecordComment), workItemHandler.DeleteRecordComment),
+		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIAddRecordCommentReaction), workItemHandler.AddRecordCommentReaction),
+		workItemMember(routeauth.HTTP(workitempb.OperationCollaborationAPIRemoveRecordCommentReaction), workItemHandler.RemoveRecordCommentReaction),
 	)
 	for _, route := range planningHandler.WorkTimeEntryRoutes() {
 		bindings = append(bindings, mountPlanning(route))

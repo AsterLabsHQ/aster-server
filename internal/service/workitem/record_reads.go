@@ -9,8 +9,8 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
-	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
 // MyWork handles GET /open/v1/my-work.
@@ -206,21 +206,21 @@ func (h *Handler) RecordHistory(ctx kratoshttp.Context, actor workitembiz.Actor)
 
 // QueryRecordHistory handles POST /open/v1/projects/{projectId}/records:query-history.
 func (h *Handler) QueryRecordHistory(ctx kratoshttp.Context, actor workitembiz.Actor) error {
-	input, ok := readJSON[workitembiz.RecordHistoryQueryInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+	input, ok := readJSON[workitemquery.RecordHistoryQueryInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
 		return h.validateQueryRecordHistoryJSON(raw)
 	})
 	if !ok {
 		return nil
 	}
-	if ok, err := h.requireService(ctx, actor); !ok {
-		return err
+	if h.projects == nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, errServiceNotConfigured)
 	}
-	page, err := h.service.QueryRecordHistory(ctx, actor, ctx.Vars().Get("projectId"), input)
+	page, err := h.projects.QueryRecordHistory(ctx, actor, ctx.Vars().Get("projectId"), input)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if page.Items == nil {
-		page.Items = []workitembiz.RecordHistoryQueryEntry{}
+		page.Items = []workitemquery.RecordHistoryQueryEntry{}
 	}
 	return ctx.JSON(http.StatusOK, page)
 }
@@ -248,11 +248,11 @@ func (h *Handler) validateQueryRecordHistoryJSON(raw []byte) error {
 	err := h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
 		case "recordIds":
-			return validateUniqueStringList(value, 1, workitemmodel.MaxRecordHistoryQueryRecords, workitembiz.ValidWorkItemID)
+			return validateUniqueStringList(value, 1, workitemquery.MaxRecordHistoryQueryRecords, workitembiz.ValidWorkItemID)
 		case "memberIds":
-			return validateUniqueStringList(value, 1, workitemmodel.MaxRecordHistoryQueryMembers, h.hooks.ValidIdentifier)
+			return validateUniqueStringList(value, 1, workitemquery.MaxRecordHistoryQueryMembers, h.hooks.ValidIdentifier)
 		case "eventTypes":
-			return validateUniqueStringList(value, 1, workitemmodel.MaxRecordHistoryQueryEventTypes, func(s string) bool { return s != "" })
+			return validateUniqueStringList(value, 1, workitemquery.MaxRecordHistoryQueryEventTypes, func(s string) bool { return s != "" })
 		case "from", "to":
 			var text string
 			if json.Unmarshal(value, &text) != nil {
@@ -286,7 +286,7 @@ func (h *Handler) validateQueryRecordHistoryJSON(raw []byte) error {
 		return err
 	}
 	if fromTime != nil && toTime != nil {
-		if toTime.Before(*fromTime) || toTime.Sub(*fromTime) > workitemmodel.MaxRecordHistoryQueryDays*24*time.Hour {
+		if toTime.Before(*fromTime) || toTime.Sub(*fromTime) > workitemquery.MaxRecordHistoryQueryDays*24*time.Hour {
 			return errors.New("from and to must be ordered and at most 366 days apart")
 		}
 	}

@@ -7,21 +7,13 @@ import (
 	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
 )
 
-func commentMentionNotificationContent(projectID, recordID, commentID string, item *notificationbiz.NotificationWorkItem, archived bool) *notificationbiz.NotificationContent {
-	link := &NotificationLink{ProjectID: projectID, WorkItemID: recordID, Archived: archived}
-	if !archived {
-		link.CommentID = commentID
-	}
-	return &notificationbiz.NotificationContent{Title: "你在「" + item.Title + "」的评论中被提及", Link: link, WorkItem: item}
-}
-
 func reviewIssueNotificationContent(projectID, recordID string, item *notificationbiz.NotificationWorkItem, archived bool) *notificationbiz.NotificationContent {
 	return &notificationbiz.NotificationContent{Title: "新的评审问题「" + item.Title + "」", WorkItem: item, Link: &NotificationLink{
 		ProjectID: projectID, WorkItemID: recordID, Archived: archived,
 	}}
 }
 
-func recordImportNotificationContent(projectID, importID, status, fileName string, totalRows, createdRows, failedRows, skippedRows int) *notificationbiz.NotificationContent {
+func recordImportNotificationContent(projectID, importID, mode, status, fileName string, totalRows, createdRows, updatedRows, unchangedRows, failedRows, skippedRows int) *notificationbiz.NotificationContent {
 	title := "工作项批量导入完成"
 	switch status {
 	case "partially_succeeded":
@@ -31,16 +23,34 @@ func recordImportNotificationContent(projectID, importID, status, fileName strin
 	case "canceled":
 		title = "工作项批量导入已取消"
 	}
-	content := &notificationbiz.NotificationContent{
-		Title: title,
-		Fields: []NotificationContentField{
+	fields := []NotificationContentField{
+		{Label: "总行数", Value: strconv.Itoa(totalRows)},
+		{Label: "已创建", Value: strconv.Itoa(createdRows)},
+		{Label: "失败", Value: strconv.Itoa(failedRows)},
+		{Label: "跳过", Value: strconv.Itoa(skippedRows)},
+	}
+	result := &notificationbiz.NotificationImportResult{
+		FileName:    fileName,
+		TotalRows:   totalRows,
+		CreatedRows: createdRows,
+		FailedRows:  failedRows,
+		SkippedRows: skippedRows,
+	}
+	if mode == "update" {
+		result.UpdatedRows = &updatedRows
+		result.UnchangedRows = &unchangedRows
+		fields = []NotificationContentField{
 			{Label: "总行数", Value: strconv.Itoa(totalRows)},
-			{Label: "已创建", Value: strconv.Itoa(createdRows)},
+			{Label: "已更新", Value: strconv.Itoa(updatedRows)},
+			{Label: "未变更", Value: strconv.Itoa(unchangedRows)},
 			{Label: "失败", Value: strconv.Itoa(failedRows)},
 			{Label: "跳过", Value: strconv.Itoa(skippedRows)},
-		},
-		ImportResult: &notificationbiz.NotificationImportResult{FileName: fileName, TotalRows: totalRows,
-			CreatedRows: createdRows, FailedRows: failedRows, SkippedRows: skippedRows},
+		}
+	}
+	content := &notificationbiz.NotificationContent{
+		Title:        title,
+		Fields:       fields,
+		ImportResult: result,
 	}
 	if fileName != "" {
 		content.Paragraphs = []string{fileName}

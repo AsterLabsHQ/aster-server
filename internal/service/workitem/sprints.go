@@ -6,6 +6,7 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
@@ -26,7 +27,7 @@ func (h *Handler) ListProjectSprints(ctx kratoshttp.Context, actor workitembiz.A
 			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "unknown sprint query parameter")
 		}
 	}
-	query := workitembiz.ProjectSprintQuery{
+	query := workitemquery.ProjectSprintQuery{
 		TypeID: values.Get("typeId"),
 		State:  values.Get("state"),
 		Cursor: values.Get("cursor"),
@@ -53,15 +54,15 @@ func (h *Handler) ListProjectSprints(ctx kratoshttp.Context, actor workitembiz.A
 	if !h.hooks.ValidIdentifier(projectID) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
 	}
-	if ok, err := h.requireService(ctx, actor); !ok {
-		return err
+	if h.projects == nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, errServiceNotConfigured)
 	}
-	page, err := h.service.ListProjectSprints(ctx, actor, projectID, query)
+	page, err := h.projects.ListProjectSprints(ctx, actor, projectID, query)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if page.Items == nil {
-		page.Items = []workitembiz.SprintSummary{}
+		page.Items = []workitemquery.SprintSummary{}
 	}
 	return ctx.JSON(http.StatusOK, page)
 }
@@ -73,15 +74,15 @@ func (h *Handler) GetSprintReport(ctx kratoshttp.Context, actor workitembiz.Acto
 	if !h.hooks.ValidIdentifier(projectID) || !workitembiz.ValidWorkItemID(recordID) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project or record identifier")
 	}
-	if ok, err := h.requireService(ctx, actor); !ok {
-		return err
+	if h.projects == nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, errServiceNotConfigured)
 	}
-	report, err := h.service.GetSprintReport(ctx, actor, projectID, recordID)
+	report, err := h.projects.GetSprintReport(ctx, actor, projectID, recordID)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
 	if report.Items == nil {
-		report.Items = []workitembiz.SprintReportItem{}
+		report.Items = []workitemquery.SprintReportItem{}
 	}
 	return ctx.JSON(http.StatusOK, report)
 }

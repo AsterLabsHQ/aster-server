@@ -15,6 +15,28 @@ type CommentMentionWrite struct {
 	MemberIDs           []string
 }
 
+type FollowerCandidate struct {
+	MemberID     string
+	ThreadAuthor bool
+	Mentioned    bool
+	FollowMuted  bool
+}
+
+// Explicit mentions have a separate event. A direct reply outranks a muted follow.
+func SelectFollowerRecipients(candidates []FollowerCandidate) (followers, replies []string) {
+	for _, candidate := range candidates {
+		switch {
+		case candidate.Mentioned:
+			continue
+		case candidate.ThreadAuthor:
+			replies = append(replies, candidate.MemberID)
+		case !candidate.FollowMuted:
+			followers = append(followers, candidate.MemberID)
+		}
+	}
+	return followers, replies
+}
+
 type RecordImportWrite struct {
 	Event    NotificationEvent
 	ImportID string

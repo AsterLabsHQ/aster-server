@@ -34,13 +34,16 @@ const memberNotificationColumns = `notification.id, notification.kind, COALESCE(
 		WHEN record_import.notification_id IS NOT NULL THEN '` + eventmodel.RecordImportCompletedEvent + `' END,''),
 	COALESCE(notification.kind='space_access_review' AND request.status='pending',false),
 	notification.created_at, notification.latest_at, notification.merge_count, notification.read_at,
-	COALESCE(mentioned_comment.id::text,''), COALESCE(CASE WHEN mention.notification_id IS NOT NULL OR review_issue.notification_id IS NOT NULL OR agent.id IS NOT NULL THEN r.title END,''),
-	CASE WHEN mention.notification_id IS NOT NULL OR review_issue.notification_id IS NOT NULL OR agent.id IS NOT NULL THEN ` + recordDisplayCodeSQL + ` ELSE '' END, r.archived_at IS NOT NULL,
+	COALESCE(notified_comment.id::text,''), COALESCE(CASE WHEN notified_comment.id IS NOT NULL OR review_issue.notification_id IS NOT NULL OR agent.id IS NOT NULL THEN r.title END,''),
+	CASE WHEN notified_comment.id IS NOT NULL OR review_issue.notification_id IS NOT NULL OR agent.id IS NOT NULL THEN ` + recordDisplayCodeSQL + ` ELSE '' END, r.archived_at IS NOT NULL,
 	COALESCE(CASE WHEN digest.notification_id IS NOT NULL THEN rule_revision.name END,''),
 	COALESCE(record_import.import_id::text,''),
+	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.mode END,''),
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.file_name END,''),
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.total_rows END,0),
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.created_rows END,0),
+	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.updated_rows END,0),
+	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.unchanged_rows END,0),
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.failed_rows END,0),
 	COALESCE(CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.skipped_rows END,0),
 	COALESCE(agent.id::text,''), COALESCE(agent_notice.activity_seq,0)`
@@ -73,16 +76,18 @@ const memberNotificationFrom = ` FROM member_notifications notification
 	LEFT JOIN member_follower_notifications followed
 		ON (followed.tenant_id,followed.notification_id,followed.recipient_member_id,followed.kind)=
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
-		AND followed.event_id=notification.latest_source_id
+		AND (followed.event_id=notification.latest_source_id OR notification.kind='comment_reply')
 	LEFT JOIN member_comment_mention_notifications mention
 		ON (mention.tenant_id,mention.notification_id,mention.recipient_member_id,mention.kind)=
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
 	LEFT JOIN member_review_issue_notifications review_issue
 		ON (review_issue.tenant_id,review_issue.notification_id,review_issue.recipient_member_id,review_issue.kind)=
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
-	LEFT JOIN record_comments mentioned_comment
-		ON (mentioned_comment.tenant_id,mentioned_comment.project_id,mentioned_comment.record_id,mentioned_comment.id)=
-			(mention.tenant_id,mention.project_id,mention.record_id,mention.comment_id) AND mentioned_comment.deleted_at IS NULL
+	LEFT JOIN record_comments notified_comment
+		ON notification.kind IN ('comment_mention','comment_reply') AND notified_comment.deleted_at IS NULL
+			AND (notified_comment.tenant_id,notified_comment.project_id,notified_comment.record_id,notified_comment.id)=
+				(notification.tenant_id,COALESCE(mention.project_id,followed.project_id),
+					COALESCE(mention.record_id,followed.record_id),COALESCE(mention.comment_id,followed.comment_id))
 	LEFT JOIN member_agent_notifications agent_notice
 		ON (agent_notice.tenant_id,agent_notice.notification_id,agent_notice.recipient_member_id,agent_notice.kind)=
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
@@ -127,7 +132,7 @@ const memberNotificationVisibilityStart = `(notification.tenant_id,notification.
 					SELECT FROM tenant_members m JOIN users u ON u.id=m.user_id
 					WHERE (m.tenant_id,m.id)=(agent.tenant_id,agent.triggered_by)
 						AND m.kind='human' AND m.status='active' AND u.status='active'))
-				OR (notification.kind='comment_mention' AND mentioned_comment.id IS NOT NULL)
+				OR notified_comment.id IS NOT NULL
 				OR (notification.kind='review_issue' AND review_issue.notification_id IS NOT NULL))
 				AND `
 
@@ -138,14 +143,14 @@ const memberNotificationVisibilityDeleted = `)
 func scanMemberNotification(row platformdb.RowScanner) (notificationbiz.MemberNotification, error) {
 	var item notificationbiz.MemberNotification
 	var readAt sql.NullTime
-	var commentID, digestTitle, importFileName string
+	var commentID, digestTitle, importMode, importFileName string
 	workItem := &notificationbiz.NotificationWorkItem{}
-	var importTotal, importCreated, importFailed, importSkipped int
+	var importTotal, importCreated, importUpdated, importUnchanged, importFailed, importSkipped int
 	var archived bool
 	err := row.Scan(&item.ID, &item.Kind, &item.SpaceID, &item.RequestID, &item.Status, &item.ProjectID,
 		&item.RecordID, &item.EventType, &item.Actionable, &item.CreatedAt, &item.LatestAt, &item.MergeCount, &readAt,
 		&commentID, &workItem.Title, &workItem.DisplayCode, &archived, &digestTitle,
-		&item.ImportID, &importFileName, &importTotal, &importCreated, &importFailed, &importSkipped,
+		&item.ImportID, &importMode, &importFileName, &importTotal, &importCreated, &importUpdated, &importUnchanged, &importFailed, &importSkipped,
 		&item.RunID, &item.ActivitySeq)
 	if err == nil {
 		item.CreatedAt = item.CreatedAt.UTC()
@@ -154,8 +159,8 @@ func scanMemberNotification(row platformdb.RowScanner) (notificationbiz.MemberNo
 			when := readAt.Time.UTC()
 			item.ReadAt = &when
 		}
-		if item.Kind == commentMentionNotificationKind {
-			item.Content = commentMentionNotificationContent(item.ProjectID, item.RecordID, commentID, workItem, archived)
+		if item.Kind == notificationmodel.CommentMentionKind || item.Kind == notificationmodel.CommentReplyKind {
+			item.Content = notificationmodel.CommentNotificationContent(item.Kind, item.ProjectID, item.RecordID, commentID, workItem, archived)
 		}
 		if item.Kind == reviewIssueNotificationKind {
 			item.Content = reviewIssueNotificationContent(item.ProjectID, item.RecordID, workItem, archived)
@@ -164,8 +169,8 @@ func scanMemberNotification(row platformdb.RowScanner) (notificationbiz.MemberNo
 			item.Content = &notificationbiz.NotificationContent{Title: digestTitle, DigestURL: memberMetricDigestURL(item.ID)}
 		}
 		if item.Kind == recordImportNotificationKind {
-			item.Content = recordImportNotificationContent(item.ProjectID, item.ImportID, item.Status, importFileName,
-				importTotal, importCreated, importFailed, importSkipped)
+			item.Content = recordImportNotificationContent(item.ProjectID, item.ImportID, importMode, item.Status, importFileName,
+				importTotal, importCreated, importUpdated, importUnchanged, importFailed, importSkipped)
 		}
 		if item.Kind == notificationmodel.NodeConsentRevokedKind {
 			item.Content = &notificationbiz.NotificationContent{Title: nodeConsentRevokedTitle}
@@ -406,7 +411,7 @@ func lockMemberNotificationWrite(ctx context.Context, authorization authz.Contex
 			JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 			JOIN projects project ON (project.tenant_id,project.id)=(r.tenant_id,r.project_id)
 			WHERE (notification.tenant_id,notification.recipient_member_id)=($1,$2)
-				AND (agent.id IS NOT NULL OR notification.kind IN ('automation_work_item','followed_work_item','comment_mention','review_issue','work_item_assigned','work_item_node_assigned','work_item_due')) AND `+memberNotificationWriteSelection+`
+				AND (agent.id IS NOT NULL OR notification.kind IN ('automation_work_item','followed_work_item','comment_mention','comment_reply','review_issue','work_item_assigned','work_item_node_assigned','work_item_due')) AND `+memberNotificationWriteSelection+`
 				AND r.project_id=ANY($4::text[]) AND recipient.role<>'admin'
 				AND (g.space_id IS NULL OR g.space_id=project.space_id)
 				AND g.id=ANY(kind.read_group_ids || `+authzsql.RecordAudienceGroupIDsSQL+`))

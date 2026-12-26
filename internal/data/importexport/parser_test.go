@@ -427,6 +427,102 @@ func TestBuildRecordImportXLSXTemplateMetadata(t *testing.T) {
 	}
 }
 
+func TestRecordImportUpdateHeaderMatchingAndMapping(t *testing.T) {
+	buildSchema := func(mode string) recordImportSchemaContext {
+		schema := recordImportSchemaContext{
+			mode:      mode,
+			cellRules: testCellRules(),
+			byID:      make(map[string]recordImportTarget),
+			byName:    make(map[string][]recordImportTarget),
+		}
+		isUpdate := mode == importexportbiz.RecordImportModeUpdate
+		if isUpdate {
+			schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColID, Name: "工作项 ID", Category: "identifier", FieldKind: "identifier", Writable: true})
+			schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColCode, Name: "展示编号", Category: "identifier", FieldKind: "identifier", Writable: true})
+		} else {
+			schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColID, Name: "工作项 ID", Category: "readonly_builtin", FieldKind: "readonly", ReadOnlyReason: "系统只读列不能导入"})
+			schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColCode, Name: "展示编号", Category: "readonly_builtin", FieldKind: "readonly", ReadOnlyReason: "系统只读列不能导入"})
+		}
+		schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColTitle, Name: "名称", Category: "builtin", FieldKind: "text", Required: !isUpdate, Writable: true})
+		schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColParent, Name: "父工作项", Category: "builtin", FieldKind: "parent", Writable: !isUpdate, ReadOnlyReason: "更新导入不支持修改父工作项"})
+		schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColStatus, Name: "状态 ID", Category: "readonly_builtin", FieldKind: "readonly", ReadOnlyReason: "系统只读列不能导入"})
+		schema.addTarget(recordImportTarget{ID: "priority", Name: "优先级", Category: "field", FieldKind: "select", Writable: true})
+		return schema
+	}
+
+	// 1. Update mode with both __id and __code from an importable export: __id matched, __code auto-ignored.
+	updSchema := buildSchema(importexportbiz.RecordImportModeUpdate)
+	mode, headerRows, cols := matchRecordImportHeaders(updSchema,
+		[]string{"__id", "__code", "__title", "priority"},
+		[]string{"工作项 ID", "展示编号", "名称", "优先级"},
+	)
+	if mode != "id" || headerRows != 2 {
+		t.Fatalf("expected id/2, got %s/%d", mode, headerRows)
+	}
+	if cols[0].Status != "matched" || cols[0].Target != importexportbiz.ImportColID ||
+		!cols[1].Ignored || cols[1].Status != "ignored" || cols[1].Target != "" ||
+		cols[2].Status != "matched" || cols[3].Status != "matched" {
+		t.Fatalf("unexpected update auto-match with both identifiers: %+v", cols)
+	}
+	if errs := recordImportMappingErrors(importexportbiz.RecordImportModeUpdate, cols); len(errs) != 0 {
+		t.Fatalf("expected no mapping errors when __id matched and __code auto-ignored: %+v", errs)
+	}
+
+	// 2. Update mode with __code alone (name header): matched cleanly.
+	mode, headerRows, cols = matchRecordImportHeaders(updSchema, []string{"展示编号", "名称"}, nil)
+	if mode != "name" || headerRows != 1 || cols[0].Status != "matched" || cols[0].Target != importexportbiz.ImportColCode {
+		t.Fatalf("unexpected update name-header match by code: mode=%s rows=%d cols=%+v", mode, headerRows, cols)
+	}
+
+	// 3. Explicit mapping of both __id and __code refuses __code with conflicting_identifier_mapping.
+	both := evaluateRecordImportColumnMappings(updSchema, []importexportbiz.RecordImportColumn{
+		{Index: 0, RawHeader: "__id", Target: importexportbiz.ImportColID},
+		{Index: 1, RawHeader: "__code", Target: importexportbiz.ImportColCode},
+		{Index: 2, RawHeader: "__title", Target: importexportbiz.ImportColTitle},
+	})
+	if both[0].Status != "matched" || both[1].Status != "error" || both[1].ErrorCode != "conflicting_identifier_mapping" {
+		t.Fatalf("expected conflicting_identifier_mapping on __code: %+v", both)
+	}
+
+	// 4. Missing identifier column produces missing_identifier_column.
+	noID := evaluateRecordImportColumnMappings(updSchema, []importexportbiz.RecordImportColumn{
+		{Index: 0, RawHeader: "__title", Target: importexportbiz.ImportColTitle},
+	})
+	mappingErrs := recordImportMappingErrors(importexportbiz.RecordImportModeUpdate, noID)
+	if len(mappingErrs) != 1 || mappingErrs[0].ErrorCode != "missing_identifier_column" {
+		t.Fatalf("expected missing_identifier_column, got %+v", mappingErrs)
+	}
+
+	// 5. Creation-only targets (__parent) and __status are read_only_field in update mode.
+	ro := evaluateRecordImportColumnMappings(updSchema, []importexportbiz.RecordImportColumn{
+		{Index: 0, RawHeader: "__id", Target: importexportbiz.ImportColID},
+		{Index: 1, RawHeader: "__parent", Target: importexportbiz.ImportColParent},
+		{Index: 2, RawHeader: "__status", Target: importexportbiz.ImportColStatus},
+	})
+	if ro[1].ErrorCode != "read_only_field" || ro[2].ErrorCode != "read_only_field" {
+		t.Fatalf("expected read_only_field for __parent and __status in update mode: %+v", ro)
+	}
+
+	// Create mode must flag identifiers to prevent accidental duplicate creation.
+	createSchema := buildSchema(importexportbiz.RecordImportModeCreate)
+	_, _, createCols := matchRecordImportHeaders(createSchema,
+		[]string{"__id", "__code", "__title"},
+		[]string{"工作项 ID", "展示编号", "名称"},
+	)
+	if createCols[0].Ignored || createCols[0].ErrorCode != "read_only_field" ||
+		createCols[1].Ignored || createCols[1].ErrorCode != "read_only_field" ||
+		createCols[2].Status != "matched" {
+		t.Fatalf("create mode must reject __id and __code: %+v", createCols)
+	}
+	explicitCreate := evaluateRecordImportColumnMappings(createSchema, []importexportbiz.RecordImportColumn{
+		{Index: 0, RawHeader: "__id", Target: importexportbiz.ImportColID},
+		{Index: 1, RawHeader: "__code", Target: importexportbiz.ImportColCode},
+	})
+	if explicitCreate[0].ErrorCode != "read_only_field" || explicitCreate[1].ErrorCode != "read_only_field" {
+		t.Fatalf("explicit __id/__code in create mode must be read_only_field: %+v", explicitCreate)
+	}
+}
+
 type infiniteByteReader byte
 
 func (b infiniteByteReader) Read(p []byte) (int, error) {

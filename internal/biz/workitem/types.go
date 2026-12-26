@@ -8,6 +8,7 @@ import (
 const (
 	MaxRecordCommentBodyBytes   = workitemmodel.MaxRecordCommentBodyBytes
 	MaxRecordCommentMentions    = workitemmodel.MaxRecordCommentMentions
+	MaxRecordCommentFiles       = workitemmodel.MaxRecordCommentFiles
 	MaxRelatedViewAttachTargets = workitemmodel.MaxRelatedViewAttachTargets
 )
 
@@ -17,6 +18,9 @@ type (
 	AgentUpdateInput                       = workitemmodel.AgentUpdateInput
 	RecordPageQuery                        = workitemmodel.RecordPageQuery
 	RecordComment                          = workitemmodel.RecordComment
+	RecordCommentQuery                     = workitemmodel.RecordCommentQuery
+	RecordCommentFile                      = workitemmodel.RecordCommentFile
+	RecordCommentReaction                  = workitemmodel.RecordCommentReaction
 	RecordCommentPage                      = workitemmodel.RecordCommentPage
 	CreateRecordCommentInput               = workitemmodel.CreateRecordCommentInput
 	UpdateRecordCommentInput               = workitemmodel.UpdateRecordCommentInput
@@ -49,6 +53,7 @@ type (
 	Record                                 = workitemmodel.Record
 	RecordTermination                      = workitemmodel.RecordTermination
 	RecordFreeze                           = workitemmodel.RecordFreeze
+	RecordMoveReference                    = workitemmodel.RecordMoveReference
 	WorkItemSnapshot                       = workitemmodel.WorkItemSnapshot
 	Workspace                              = workitemmodel.Workspace
 	MyWorkQuery                            = workitemmodel.MyWorkQuery
@@ -62,15 +67,7 @@ type (
 	ArchivedRecordPage                     = workitemmodel.ArchivedRecordPage
 	RecordHistoryEntry                     = workitemmodel.RecordHistoryEntry
 	RecordHistoryPage                      = workitemmodel.RecordHistoryPage
-	RecordHistoryQueryInput                = workitemmodel.RecordHistoryQueryInput
-	RecordHistoryQueryEntry                = workitemmodel.RecordHistoryQueryEntry
-	RecordHistoryQueryPage                 = workitemmodel.RecordHistoryQueryPage
-	ProjectSprintQuery                     = workitemmodel.ProjectSprintQuery
-	SprintSummary                          = workitemmodel.SprintSummary
-	ProjectSprintPage                      = workitemmodel.ProjectSprintPage
-	SprintScopeTotals                      = workitemmodel.SprintScopeTotals
-	SprintReportItem                       = workitemmodel.SprintReportItem
-	SprintReport                           = workitemmodel.SprintReport
+	RecordPreset                           = workitemmodel.RecordPreset
 )
 
 var (
@@ -78,6 +75,7 @@ var (
 	ValidWorkItemID                 = workitemmodel.ValidWorkItemID
 	ParseCompoundGroupCells         = workitemmodel.ParseCompoundGroupCells
 	ValidateRecordCommentMentionIDs = workitemmodel.ValidateRecordCommentMentionIDs
+	ValidateRecordCommentFileIDs    = workitemmodel.ValidateRecordCommentFileIDs
 )
 
 var ConfigIdentifier = validate.ConfigIdentifierPattern

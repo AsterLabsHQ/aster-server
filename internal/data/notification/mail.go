@@ -211,7 +211,7 @@ WHERE (pref.tenant_id, pref.member_id) = ($1, $2)`
 const notificationMailPreferenceFilterSQL = ` AND notification.read_at IS NULL
 	AND NOT (notification.kind = ANY($4::text[]))
 	AND (notification_project.id IS NULL
-		OR notification.kind IN ('comment_mention', 'space_access_review', 'agent_question')
+		OR notification.kind = ANY($7::text[])
 		OR NOT (notification_project.id = ANY($5::text[])))
 	AND (cardinality($6::text[]) = 0 OR notification.kind = ANY($6::text[]))`
 
@@ -422,6 +422,7 @@ func (s *Service) prepareNotificationMail(ctx context.Context, job notificationM
 			authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.NotDeleted) +
 			memberNotificationVisibilityDeleted +
 			authzsql.RowVisible(authzsql.Table("r"), authzsql.Ref("recipient.member_id"), authzsql.Ref("recipient.role='admin'"), authzsql.Deleted) + `))))`
+		exempt := notificationmodel.ProjectMuteExemptKinds()
 
 		if !job.daily {
 			if !job.targetLatestAt.After(now.Add(-notificationMailInstantMaxAge)) {
@@ -431,7 +432,7 @@ func (s *Service) prepareNotificationMail(ctx context.Context, job notificationM
 			item, err := scanMemberNotification(tx.QueryRowContext(ctx,
 				`SELECT `+memberNotificationColumns+memberNotificationFrom+` WHERE `+visibility+
 					` AND notification.id = $3`+notificationMailPreferenceFilterSQL,
-				job.tenantID, job.memberID, job.notificationID, state.mutedKinds, state.mutedProjectIDs, state.emailKinds))
+				job.tenantID, job.memberID, job.notificationID, state.mutedKinds, state.mutedProjectIDs, state.emailKinds, exempt))
 			if errors.Is(err, sql.ErrNoRows) {
 				return skipWith("not_eligible")
 			}
@@ -459,8 +460,8 @@ func (s *Service) prepareNotificationMail(ctx context.Context, job notificationM
 		if err := tx.QueryRowContext(ctx,
 			`SELECT count(*), MAX(notification.latest_at)`+memberNotificationFrom+` WHERE `+visibility+
 				` AND ($3::timestamptz IS NULL OR notification.latest_at > $3::timestamptz)`+
-				` AND notification.latest_at <= $7::timestamptz`+notificationMailPreferenceFilterSQL,
-			job.tenantID, job.memberID, state.sinceAt, state.mutedKinds, state.mutedProjectIDs, state.emailKinds, now).
+				` AND notification.latest_at <= $8::timestamptz`+notificationMailPreferenceFilterSQL,
+			job.tenantID, job.memberID, state.sinceAt, state.mutedKinds, state.mutedProjectIDs, state.emailKinds, exempt, now).
 			Scan(&totalCount, &maxLatestAt); err != nil {
 			return err
 		}
@@ -470,9 +471,9 @@ func (s *Service) prepareNotificationMail(ctx context.Context, job notificationM
 		rows, err := tx.QueryContext(ctx,
 			`SELECT `+memberNotificationColumns+memberNotificationFrom+` WHERE `+visibility+
 				` AND ($3::timestamptz IS NULL OR notification.latest_at > $3::timestamptz)`+
-				` AND notification.latest_at <= $7::timestamptz`+notificationMailPreferenceFilterSQL+
-				` ORDER BY notification.latest_at DESC, notification.id DESC LIMIT $8`,
-			job.tenantID, job.memberID, state.sinceAt, state.mutedKinds, state.mutedProjectIDs, state.emailKinds, now, notificationMailDailyDigestMax)
+				` AND notification.latest_at <= $8::timestamptz`+notificationMailPreferenceFilterSQL+
+				` ORDER BY notification.latest_at DESC, notification.id DESC LIMIT $9`,
+			job.tenantID, job.memberID, state.sinceAt, state.mutedKinds, state.mutedProjectIDs, state.emailKinds, exempt, now, notificationMailDailyDigestMax)
 		if err != nil {
 			return err
 		}

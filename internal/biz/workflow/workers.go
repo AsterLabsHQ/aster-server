@@ -31,10 +31,11 @@ type Exports interface {
 	CleanupExpiredRecordExports(context.Context) (int64, error)
 }
 
-// Batches changes many work items for the members who asked for it.
+// Batches groups bulk changes and bounded work-item maintenance.
 type Batches interface {
 	RunNextRecordBatch(context.Context) (bool, error)
 	CleanupExpiredRecordBatches(context.Context) (int64, error)
+	CleanupOrphanedCommentFiles(context.Context) (int64, error)
 }
 
 // Reminders tells members about work that is due.

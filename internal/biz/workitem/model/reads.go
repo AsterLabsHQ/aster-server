@@ -43,6 +43,14 @@ type RecordFreeze struct {
 	Note     string    `json:"note,omitempty"`
 }
 
+// RecordMoveReference identifies the counterpart work item of a cross-project move.
+type RecordMoveReference struct {
+	ProjectID   string `json:"projectId"`
+	RecordID    string `json:"recordId"`
+	DisplayCode string `json:"displayCode,omitempty"`
+	Title       string `json:"title"`
+}
+
 // Record represents a work item returned across domain, read, and write surfaces.
 type Record struct {
 	ID                      string                              `json:"id"`
@@ -65,6 +73,8 @@ type Record struct {
 	ArchivedAt              *time.Time                          `json:"archivedAt,omitempty"`
 	Termination             *RecordTermination                  `json:"termination,omitempty"`
 	Freeze                  *RecordFreeze                       `json:"freeze,omitempty"`
+	MovedFrom               *RecordMoveReference                `json:"movedFrom,omitempty"`
+	MovedTo                 *RecordMoveReference                `json:"movedTo,omitempty"`
 	WorkflowID              string                              `json:"workflowId,omitempty"`
 	RoleAssignments         map[string][]string                 `json:"roleAssignments,omitempty"`
 	FlowTransitions         []configmodel.RecordFlowTransition  `json:"flowTransitions,omitempty"`
@@ -358,97 +368,4 @@ func (e *RecordHistoryEntry) SetRevision(rev int64) { e.revision = rev }
 type RecordHistoryPage struct {
 	Items      []RecordHistoryEntry `json:"items"`
 	NextCursor string               `json:"nextCursor,omitempty"`
-}
-
-const (
-	MaxRecordHistoryQueryRecords    = 50
-	MaxRecordHistoryQueryMembers    = 20
-	MaxRecordHistoryQueryEventTypes = 50
-	MaxRecordHistoryQueryDays       = 366
-)
-
-// RecordHistoryQueryInput filters and paginates multi-item work-item history in one project.
-type RecordHistoryQueryInput struct {
-	RecordIDs  []string   `json:"recordIds,omitempty"`
-	MemberIDs  []string   `json:"memberIds,omitempty"`
-	EventTypes []string   `json:"eventTypes,omitempty"`
-	From       *time.Time `json:"from,omitempty"`
-	To         *time.Time `json:"to,omitempty"`
-	Limit      int        `json:"limit,omitempty"`
-	Cursor     string     `json:"cursor,omitempty"`
-}
-
-// RecordHistoryQueryEntry is one single-item history entry tagged with its work item ID.
-type RecordHistoryQueryEntry struct {
-	RecordHistoryEntry
-	RecordID string `json:"recordId"`
-}
-
-// RecordHistoryQueryPage is one cursor-paginated page of multi-item history entries.
-type RecordHistoryQueryPage struct {
-	Items      []RecordHistoryQueryEntry `json:"items"`
-	NextCursor string                    `json:"nextCursor,omitempty"`
-}
-
-// ProjectSprintQuery filters and paginates sprint work items within a project.
-type ProjectSprintQuery struct {
-	TypeID string
-	State  string
-	Limit  int
-	Cursor string
-}
-
-// SprintSummary describes one sprint work item and its caller-visible progress totals.
-type SprintSummary struct {
-	ID                       string     `json:"id"`
-	DisplayCode              string     `json:"displayCode,omitempty"`
-	Title                    string     `json:"title"`
-	TypeID                   string     `json:"typeId"`
-	Status                   string     `json:"status"`
-	State                    string     `json:"state"`
-	StartDate                string     `json:"startDate,omitempty"`
-	DueDate                  string     `json:"dueDate,omitempty"`
-	StartedAt                *time.Time `json:"startedAt,omitempty"`
-	CompletedAt              *time.Time `json:"completedAt,omitempty"`
-	ItemCount                int        `json:"itemCount"`
-	CompletedItemCount       int        `json:"completedItemCount"`
-	EstimateMinutes          int64      `json:"estimateMinutes"`
-	CompletedEstimateMinutes int64      `json:"completedEstimateMinutes"`
-}
-
-// ProjectSprintPage is one cursor-paginated page of project sprints.
-type ProjectSprintPage struct {
-	Items      []SprintSummary `json:"items"`
-	NextCursor string          `json:"nextCursor,omitempty"`
-}
-
-// SprintScopeTotals aggregates item count and estimate minutes for one report bucket.
-type SprintScopeTotals struct {
-	ItemCount       int   `json:"itemCount"`
-	EstimateMinutes int64 `json:"estimateMinutes"`
-}
-
-// SprintReportItem is one caller-visible work item in a sprint report.
-type SprintReportItem struct {
-	ID              string     `json:"id"`
-	DisplayCode     string     `json:"displayCode,omitempty"`
-	Title           string     `json:"title"`
-	TypeID          string     `json:"typeId"`
-	Status          string     `json:"status"`
-	StatusCategory  string     `json:"statusCategory"`
-	EstimateMinutes *int       `json:"estimateMinutes,omitempty"`
-	Scope           string     `json:"scope"`
-	Completed       bool       `json:"completed"`
-	RemovedAt       *time.Time `json:"removedAt,omitempty"`
-}
-
-// SprintReport summarizes committed, added, removed, completed, and incomplete sprint scope.
-type SprintReport struct {
-	Sprint     SprintSummary      `json:"sprint"`
-	Committed  SprintScopeTotals  `json:"committed"`
-	Added      SprintScopeTotals  `json:"added"`
-	Removed    SprintScopeTotals  `json:"removed"`
-	Completed  SprintScopeTotals  `json:"completed"`
-	Incomplete SprintScopeTotals  `json:"incomplete"`
-	Items      []SprintReportItem `json:"items"`
 }

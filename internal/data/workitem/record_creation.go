@@ -163,15 +163,24 @@ func (r *RecordCreationRequest) Authorize(ctx context.Context, locked RecordCrea
 			return nil, nil, workitembiz.ErrRecordCreationNeedsExclusiveProject
 		}
 	}
+	input := r.input
+	if input.PresetID != "" {
+		// Replay must survive edits and deletion of the preset.
+		access.projectDefinitions = make(recordProjectDefinitions)
+		input, err = access.applyRecordPreset(ctx, locked.revision, input)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	var opts recordCreationOptions
-	if guard := r.input.CrossSpaceRelatedView; guard != nil {
-		opts.crossSpaceViewAttachment, err = resolveCrossSpaceViewAttachment(ctx, access, locked.revision, r.input.TypeID, *guard)
+	if guard := input.CrossSpaceRelatedView; guard != nil {
+		opts.crossSpaceViewAttachment, err = resolveCrossSpaceViewAttachment(ctx, access, locked.revision, input.TypeID, *guard)
 		if err != nil {
 			return nil, nil, err
 		}
 	}
 	return &RecordCreation{
-		service: r.service, access: access, configRevision: locked.revision, input: r.input, options: opts,
+		service: r.service, access: access, configRevision: locked.revision, input: input, options: opts,
 		dateRules: r.dateRules, dateRuleProjectsLocked: locked.dateRulesLocked,
 	}, nil, nil
 }
