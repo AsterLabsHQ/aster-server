@@ -114,9 +114,23 @@ func TestSavedViewBoardProjectionAndEdit(t *testing.T) {
 	if visible.Board.SwimlaneBy != nil || board.SwimlaneBy == nil || len(board.ColumnLimits) != 2 {
 		t.Fatal("hidden lane was disclosed or settings were mutated")
 	}
-	edit := viewsmodel.ProjectViewEditInput{ReplaceCriteria: true}
+	edit := viewsmodel.ProjectViewEditInput{ReplaceCriteria: true, ViewInput: ViewInput{Mode: "board", TypeID: stored.TypeID}}
 	if got, err := ResolveBoardEdit(stored, visible, edit, true); err != nil || got != board {
 		t.Fatalf("omitted settings changed: %+v, %v", got, err)
+	}
+	for name, change := range map[string]func(*ViewInput){
+		"mode":  func(in *ViewInput) { in.Mode = "list" },
+		"group": func(in *ViewInput) { in.GroupFieldID = "priority" },
+		"type":  func(in *ViewInput) { in.TypeID = "bug" },
+	} {
+		left := edit
+		change(&left.ViewInput)
+		if got, err := ResolveBoardEdit(stored, visible, left, true); err != nil || got != nil {
+			t.Errorf("%s kept settings of another board: %+v, %v", name, got, err)
+		}
+		if _, err := ResolveBoardEdit(stored, visible, left, false); formulaTestErrCode(err) != "project_view_criteria_forbidden" {
+			t.Errorf("%s dropped settings of a restricted view: %v", name, err)
+		}
 	}
 	edit.BoardSpecified = true
 	if got, err := ResolveBoardEdit(stored, visible, edit, true); err != nil || got != nil {

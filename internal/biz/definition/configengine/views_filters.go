@@ -1161,15 +1161,17 @@ func normalizeBoardSettings(input *ViewInput) error {
 	return nil
 }
 
-// Older clients omit the board. Scoped editors may only echo their projection.
+// Older clients omit the board, so it goes when the edit leaves the board that it describes.
+// Scoped editors may only echo their projection.
 func ResolveBoardEdit(stored, visible SavedView, edit viewsmodel.ProjectViewEditInput, fullCriteria bool) (*viewsmodel.ProjectBoardViewSettings, error) {
-	if !edit.BoardSpecified {
+	kept := edit.Mode == "board" && edit.GroupFieldID == "" && edit.TypeID == stored.TypeID
+	if !edit.BoardSpecified && (kept || stored.Board == nil) {
 		return stored.Board, nil
 	}
 	if fullCriteria && (stored.CriteriaAudience != ProjectViewCriteriaAdmins || edit.ReplaceCriteria) {
 		return edit.Board, nil
 	}
-	if !reflect.DeepEqual(edit.Board, visible.Board) {
+	if !edit.BoardSpecified || !reflect.DeepEqual(edit.Board, visible.Board) {
 		return nil, forbidden("project_view_criteria_forbidden", "当前成员不能替换此视图的部分设置")
 	}
 	return stored.Board, nil
