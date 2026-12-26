@@ -3,11 +3,13 @@ package definition
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"slices"
 
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 )
 
 func AuthorizeAutomationConfigurationTx(ctx context.Context, tx *sql.Tx, actor automationmodel.Actor, projectID string, write bool) (int64, error) {
@@ -35,21 +37,21 @@ func LoadAutomationTemplatesTx(ctx context.Context, tx *sql.Tx, tenantID, projec
 }
 
 func ValidateAutomationDefinitionTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64,
-	trigger automationmodel.AutomationTrigger, conditions []automationmodel.AutomationCondition, action automationmodel.AutomationAction,
+	trigger automationmodel.AutomationTrigger, conditionMatch string, conditions []automationmodel.AutomationCondition, actions []automationmodel.AutomationAction,
 ) error {
-	return validateAutomationDefinition(ctx, tx, tenantID, projectID, revision, trigger, conditions, action, false)
+	return validateAutomationDefinition(ctx, tx, tenantID, projectID, revision, trigger, conditionMatch, conditions, actions, false)
 }
 
 func ValidateAutomationExecutionDefinitionTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64,
-	trigger automationmodel.AutomationTrigger, conditions []automationmodel.AutomationCondition, action automationmodel.AutomationAction,
+	trigger automationmodel.AutomationTrigger, conditionMatch string, conditions []automationmodel.AutomationCondition, actions []automationmodel.AutomationAction,
 ) error {
-	return validateAutomationDefinition(ctx, tx, tenantID, projectID, revision, trigger, conditions, action, true)
+	return validateAutomationDefinition(ctx, tx, tenantID, projectID, revision, trigger, conditionMatch, conditions, actions, true)
 }
 
 func validateAutomationDefinition(ctx context.Context, tx *sql.Tx, tenantID, projectID string, revision int64,
-	trigger automationmodel.AutomationTrigger, conditions []automationmodel.AutomationCondition, action automationmodel.AutomationAction, executing bool,
+	trigger automationmodel.AutomationTrigger, conditionMatch string, conditions []automationmodel.AutomationCondition, actions []automationmodel.AutomationAction, executing bool,
 ) error {
-	if err := configengine.ValidateAutomationTriggerShape(trigger, conditions, action); err != nil {
+	if err := configengine.ValidateAutomationRuleShape(trigger, conditionMatch, conditions, actions); err != nil {
 		return err
 	}
 	if trigger.EventType == configengine.AutomationRecurringScheduledEvent {
@@ -63,11 +65,11 @@ func validateAutomationDefinition(ctx context.Context, tx *sql.Tx, tenantID, pro
 	// Node recipients also recheck the pinned source when resolving the event.
 	checkWorkflow := !executing || (!automationmodel.IsNodeDeadline(trigger) && trigger.EventType != configengine.AutomationDwellEventType &&
 		trigger.EventType != configengine.AutomationCollectionEventType &&
-		!(action.Kind == configengine.AutomationSendNotification && action.IncludesRecipient(configengine.AutomationNotificationTriggerNodeAssignees)))
+		!configengine.AutomationActionsIncludeTriggerNodeRecipients(actions))
 	var definition *definitionbiz.ProjectDefinition
-	if action.Kind == "create_record" || (!executing && action.Kind == configengine.AutomationTransitionStatus) ||
-		(action.Kind == configengine.AutomationSendNotification && action.IncludesRecipient(configengine.AutomationNotificationRoles)) || (checkWorkflow &&
+	if configengine.AutomationActionsNeedDefinition(actions, executing) || (checkWorkflow &&
 		(trigger.StatusID != "" || trigger.NodeID != "" || trigger.NodeIDs != nil || trigger.WorkflowID != "" ||
+			configengine.AutomationConditionsNeedWorkflow(conditions) ||
 			(trigger.Collection != nil && slices.ContainsFunc(trigger.Collection.Filters, configengine.AutomationCollectionFilterNeedsWorkflow)))) {
 		loaded, err := loadProjectDefinition(ctx, tx, tenantID, projectID, revision)
 		if err != nil {
@@ -77,9 +79,9 @@ func validateAutomationDefinition(ctx context.Context, tx *sql.Tx, tenantID, pro
 	}
 	kinds := indexBy(types, func(kind Type) string { return kind.ID })
 	if !executing {
-		return configengine.ValidateAutomationReferences(kinds, definition, trigger, conditions, action)
+		return configengine.ValidateAutomationRuleReferences(kinds, definition, trigger, conditionMatch, conditions, actions)
 	}
-	return configengine.ValidateAutomationReferencesWithWorkflowCheck(kinds, definition, trigger, conditions, action, checkWorkflow)
+	return configengine.ValidateAutomationRuleReferencesWithWorkflowCheck(kinds, definition, trigger, conditionMatch, conditions, actions, checkWorkflow)
 }
 
 func ValidateAutomationRecurrenceConditionsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string, conditions []automationmodel.AutomationCondition) error {
@@ -87,6 +89,122 @@ func ValidateAutomationRecurrenceConditionsTx(ctx context.Context, tx *sql.Tx, t
 	if err != nil {
 		return err
 	}
-	kind := indexBy(types, func(kind Type) string { return kind.ID })[typeID]
-	return configengine.ValidateAutomationRecurrenceConditions(kind, conditions)
+	kinds := indexBy(types, func(kind Type) string { return kind.ID })
+	return configengine.ValidateAutomationRecurrenceConditions(kinds, kinds[typeID], conditions)
+}
+
+// ExpandAutomationConditionOptionsTx expands parent option IDs in automation conditions
+// once per evaluation using the project's current field_options hierarchy.
+func ExpandAutomationConditionOptionsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string,
+	predicates []automationmodel.AutomationCondition,
+) ([]automationmodel.AutomationCondition, error) {
+	if len(predicates) == 0 || typeID == "" {
+		return predicates, nil
+	}
+	var fieldIDs []string
+	for _, cond := range predicates {
+		if cond.Property != "" || cond.FieldID == "" {
+			continue
+		}
+		switch cond.EffectiveOperator() {
+		case automationmodel.ConditionOperatorEquals, automationmodel.ConditionOperatorNotEquals,
+			automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
+			if !slices.Contains(fieldIDs, cond.FieldID) {
+				fieldIDs = append(fieldIDs, cond.FieldID)
+			}
+		}
+	}
+	if len(fieldIDs) == 0 {
+		return predicates, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT f.id, f.kind, o.id, COALESCE(o.parent_id, '')
+		FROM field_defs f
+		JOIN field_options o
+		  ON (o.tenant_id, o.project_id, o.type_id, o.field_id) = (f.tenant_id, f.project_id, f.type_id, f.id)
+		WHERE (f.tenant_id, f.project_id, f.type_id) = ($1, $2, $3)
+		  AND f.id = ANY($4::text[])
+		  AND f.kind IN ('select', 'multi_select')
+		ORDER BY f.id, o.position, o.id`, tenantID, projectID, typeID, fieldIDs)
+	type optionRow struct {
+		fieldID, fieldKind, optionID, parentID string
+	}
+	loaded, err := querySpaceRows(rows, err, func(row scanner) (optionRow, error) {
+		var item optionRow
+		err := row.Scan(&item.fieldID, &item.fieldKind, &item.optionID, &item.parentID)
+		return item, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	type fieldOptionsTree struct {
+		kind    string
+		options []string
+		parents map[string]string
+	}
+	trees := make(map[string]*fieldOptionsTree)
+	hasAnyParent := false
+	for _, row := range loaded {
+		tree := trees[row.fieldID]
+		if tree == nil {
+			tree = &fieldOptionsTree{kind: row.fieldKind}
+			trees[row.fieldID] = tree
+		}
+		tree.options = append(tree.options, row.optionID)
+		if row.parentID != "" {
+			hasAnyParent = true
+			if tree.parents == nil {
+				tree.parents = make(map[string]string)
+			}
+			tree.parents[row.optionID] = row.parentID
+		}
+	}
+	if !hasAnyParent {
+		return predicates, nil
+	}
+	cloned := slices.Clone(predicates)
+	for i := range cloned {
+		cond := &cloned[i]
+		if cond.Property != "" {
+			continue
+		}
+		tree := trees[cond.FieldID]
+		if tree == nil || len(tree.parents) == 0 {
+			continue
+		}
+		op := cond.EffectiveOperator()
+		operand := cond.EffectiveOperand()
+		switch op {
+		case automationmodel.ConditionOperatorAnyOf, automationmodel.ConditionOperatorNoneOf:
+			var ids []string
+			if json.Unmarshal(operand, &ids) == nil {
+				if expanded, added := configmodel.ExpandOptionIDsFromParents(tree.options, tree.parents, ids); added {
+					raw, err := json.Marshal(expanded)
+					if err != nil {
+						return nil, err
+					}
+					cond.Value, cond.Equals = raw, nil
+				}
+			}
+		case automationmodel.ConditionOperatorEquals, automationmodel.ConditionOperatorNotEquals:
+			if tree.kind != "select" {
+				continue
+			}
+			var id string
+			if json.Unmarshal(operand, &id) == nil {
+				if expanded, added := configmodel.ExpandOptionIDsFromParents(tree.options, tree.parents, []string{id}); added {
+					raw, err := json.Marshal(expanded)
+					if err != nil {
+						return nil, err
+					}
+					cond.Value, cond.Equals = raw, nil
+					if op == automationmodel.ConditionOperatorEquals {
+						cond.Operator = automationmodel.ConditionOperatorAnyOf
+					} else {
+						cond.Operator = automationmodel.ConditionOperatorNotEquals
+					}
+				}
+			}
+		}
+	}
+	return cloned, nil
 }

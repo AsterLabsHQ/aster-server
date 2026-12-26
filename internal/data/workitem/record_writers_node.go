@@ -147,7 +147,8 @@ func revokeMemberPendingCosignIntentsTx(ctx context.Context, tx *sql.Tx, tenantI
 			))
 		RETURNING intent.id, intent.actor_member_id
 	), cleared AS (
-		DELETE FROM record_node_intent_items
+		UPDATE record_node_intent_items
+		SET input = jsonb_build_object('action', input->>'action', 'attempt', attempt)
 		WHERE (tenant_id, project_id) = ($1, $2) AND intent_id IN (SELECT id FROM revoked)
 	)
 	SELECT DISTINCT actor_member_id FROM revoked ORDER BY actor_member_id`,
@@ -181,7 +182,8 @@ func (recordNodeIntentWriter) SupersedeSingleNodeConsentTx(ctx context.Context, 
             AND intent.state='pending' AND prior.input->>'action'='confirm'
         RETURNING intent.id
     )
-    DELETE FROM record_node_intent_items
+    UPDATE record_node_intent_items
+    SET input = jsonb_build_object('action', input->>'action', 'attempt', attempt)
     WHERE (tenant_id,project_id)=($1,$2) AND intent_id IN (SELECT id FROM superseded)`,
 		input.TenantID, input.ProjectID, input.RecordID, input.NodeID, input.Attempt, input.ActorMemberID, input.IntentID)
 	return err
@@ -197,8 +199,11 @@ func (recordNodeIntentWriter) WithdrawNodeIntentTx(ctx context.Context, tx *sql.
 	return result.RowsAffected()
 }
 
+// ClearNodeIntentPayloadTx strips form values, comments, and reasons after an intent
+// leaves pending while retaining the (record, node, attempt, action) link for outcome reads.
 func (recordNodeIntentWriter) ClearNodeIntentPayloadTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, intentID string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM record_node_intent_items
+	_, err := tx.ExecContext(ctx, `UPDATE record_node_intent_items
+        SET input = jsonb_build_object('action', input->>'action', 'attempt', attempt)
         WHERE (tenant_id,project_id,intent_id)=($1,$2,$3)`, tenantID, projectID, intentID)
 	return err
 }
@@ -231,10 +236,11 @@ func (writer recordNodeIntentWriter) PersistNodeIntentOutcomeTx(ctx context.Cont
 type recordWorkflowMigrationWriter struct{ effects RecordWriteCollaborators }
 
 func (writer recordWorkflowMigrationWriter) RepinRecordWorkflowTx(ctx context.Context, tx *sql.Tx, row workitemmodel.RecordWorkflowMigrationRow) (string, error) {
-	var sourceWorkflowID string
+	var sourceWorkflowID, typeID, prevStatus, nextStatus, nextFlowKey string
+	var prevFlowRev, nextFlowRev int64
 	var pinChanged bool
 	result := tx.QueryRowContext(ctx, `WITH previous AS MATERIALIZED (
-		SELECT status, flow_key, flow_config_revision FROM records
+		SELECT type_id, status, flow_key, flow_config_revision FROM records
 		WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3, $7)
 	), changed AS (
 		UPDATE records SET flow_key = $4, flow_revision_override = $5, status = $6, inactive_role_ids = $9, revision = revision + 1,
@@ -246,13 +252,29 @@ func (writer recordWorkflowMigrationWriter) RepinRecordWorkflowTx(ctx context.Co
 		RETURNING revision, status, flow_key, flow_config_revision
 	)
 	SELECT previous.flow_key, (previous.status, previous.flow_key, previous.flow_config_revision)
-		IS DISTINCT FROM (changed.status, changed.flow_key, changed.flow_config_revision)
+		IS DISTINCT FROM (changed.status, changed.flow_key, changed.flow_config_revision),
+		previous.type_id, previous.status, previous.flow_config_revision,
+		changed.status, changed.flow_config_revision, changed.flow_key
 	FROM previous CROSS JOIN changed WHERE changed.revision = $8`,
 		row.TenantID, row.ProjectID, row.RecordID, row.TargetWorkflowID, row.TargetConfigRevision, row.TargetStatusID, row.ExpectedRevision, row.RecordRevision, row.InactiveRoleIDs)
-	if err := result.Scan(&sourceWorkflowID, &pinChanged); err != nil {
+	if err := result.Scan(&sourceWorkflowID, &pinChanged, &typeID, &prevStatus, &prevFlowRev, &nextStatus, &nextFlowRev, &nextFlowKey); err != nil {
 		return "", err
 	}
-	return sourceWorkflowID, writer.effects.refreshRecordEffects(ctx, tx, row.TenantID, row.ProjectID, row.RecordID, pinChanged, false)
+	if err := writer.effects.refreshRecordEffects(ctx, tx, row.TenantID, row.ProjectID, row.RecordID, pinChanged, false); err != nil {
+		return "", err
+	}
+	if pinChanged {
+		if err := syncSprintScopeOnStatusChangeTx(ctx, tx, sprintStatusTransition{
+			tenantID: row.TenantID, projectID: row.ProjectID, recordID: row.RecordID,
+			prevTypeID: typeID, nextTypeID: typeID,
+			prevStatus: prevStatus, nextStatus: nextStatus,
+			prevFlowConfigRev: prevFlowRev, nextFlowConfigRev: nextFlowRev,
+			prevFlowKey: sourceWorkflowID, nextFlowKey: nextFlowKey,
+		}); err != nil {
+			return "", err
+		}
+	}
+	return sourceWorkflowID, nil
 }
 
 func (recordWorkflowMigrationWriter) InsertRecordWorkflowMigrationTx(ctx context.Context, tx *sql.Tx, row workitemmodel.RecordWorkflowMigrationRow, sourceWorkflowID string) error {
@@ -263,6 +285,53 @@ func (recordWorkflowMigrationWriter) InsertRecordWorkflowMigrationTx(ctx context
 		row.TenantID, row.ProjectID, row.RecordID, row.MigrationID, row.TypeID, row.RecordRevision, row.SourceConfigRevision, row.TargetConfigRevision,
 		sourceWorkflowID, row.TargetWorkflowID, row.SourceStatusID, row.TargetStatusID, row.ActorMemberID, row.Details)
 	return err
+}
+
+func (writer recordWorkflowMigrationWriter) ChangeRecordTypeTx(ctx context.Context, tx *sql.Tx, row workitemmodel.RecordTypeChangeRow) error {
+	var revision, prevFlowRev, nextFlowRev int64
+	var prevTypeID, prevStatus, prevFlowKey, nextTypeID, nextStatus, nextFlowKey string
+	err := tx.QueryRowContext(ctx, `WITH previous AS MATERIALIZED (
+		SELECT type_id, status, flow_key, flow_config_revision FROM records
+		WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3, $13)
+		  AND archived_at IS NULL AND deleted_at IS NULL
+	), changed AS (
+		UPDATE records
+		SET type_id = $4, flow_key = $5, config_revision = $6, flow_revision_override = NULL,
+			status = $7, attributes = $8,
+			business_line_id = CASE WHEN $9 THEN NULLIF($10, '') ELSE business_line_id END,
+			business_line_space_id = CASE WHEN $9 THEN NULLIF($11, '') ELSE business_line_space_id END,
+			inactive_role_ids = $12, revision = revision + 1,
+			status_entered_at = clock_timestamp(),
+			status_entered_revision = revision + 1
+		WHERE (tenant_id, project_id, id, revision) = ($1, $2, $3, $13)
+		  AND archived_at IS NULL AND deleted_at IS NULL
+		RETURNING revision, type_id, status, flow_key, flow_config_revision
+	)
+	SELECT changed.revision,
+		previous.type_id, previous.status, previous.flow_config_revision, previous.flow_key,
+		changed.type_id, changed.status, changed.flow_config_revision, changed.flow_key
+	FROM previous CROSS JOIN changed`,
+		row.TenantID, row.ProjectID, row.RecordID, row.TargetTypeID, row.TargetWorkflowID, row.TargetConfigRevision,
+		row.TargetStatusID, row.Attributes, row.BusinessLineChanged, row.BusinessLineID, row.BusinessLineSpaceID,
+		row.InactiveRoleIDs, row.ExpectedRevision).Scan(
+		&revision, &prevTypeID, &prevStatus, &prevFlowRev, &prevFlowKey,
+		&nextTypeID, &nextStatus, &nextFlowRev, &nextFlowKey)
+	if err != nil {
+		return err
+	}
+	if revision != row.RecordRevision {
+		return sql.ErrNoRows
+	}
+	if err := writer.effects.refreshRecordEffects(ctx, tx, row.TenantID, row.ProjectID, row.RecordID, true, true); err != nil {
+		return err
+	}
+	return syncSprintScopeOnStatusChangeTx(ctx, tx, sprintStatusTransition{
+		tenantID: row.TenantID, projectID: row.ProjectID, recordID: row.RecordID,
+		prevTypeID: prevTypeID, nextTypeID: nextTypeID,
+		prevStatus: prevStatus, nextStatus: nextStatus,
+		prevFlowConfigRev: prevFlowRev, nextFlowConfigRev: nextFlowRev,
+		prevFlowKey: prevFlowKey, nextFlowKey: nextFlowKey,
+	})
 }
 
 // recordNodeReader exposes transaction-bound reads of pinned node flows,

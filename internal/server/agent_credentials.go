@@ -20,7 +20,7 @@ func (s service) authenticateAgent(ctx context.Context, r *http.Request, tenantI
 		return authenticatedHTTPRequest{}, errs.Forbidden("https_required", "runtime control requires HTTPS")
 	}
 	values := r.Header.Values("Authorization")
-	if len(values) != 1 || len(r.Header.Values("Cookie")) != 0 || s.agents == nil {
+	if len(values) != 1 || len(r.Header.Values("Cookie")) != 0 {
 		return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
 	}
 	scheme, token, ok := strings.Cut(values[0], " ")
@@ -31,8 +31,15 @@ func (s service) authenticateAgent(ctx context.Context, r *http.Request, tenantI
 	auth.credential = credential
 	var err error
 	if credential == authz.CredentialAgentRun {
-		auth.subject, err = s.agents.ResolveRunToken(ctx, tenantID, token)
+		if s.agentTools == nil {
+			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
+		}
+		auth.run, err = s.agentTools.ResolveRunToken(ctx, tenantID, token)
+		auth.subject, auth.runToken = auth.run.Subject, token
 	} else {
+		if s.agents == nil {
+			return authenticatedHTTPRequest{}, identityapi.ErrUnauthenticated
+		}
 		auth.subject, auth.runtimeEpoch, err = s.agents.ResolveRuntimeToken(ctx, tenantID, token)
 	}
 	if public, ok := errs.As(err); ok && public.Status == http.StatusUnauthorized {

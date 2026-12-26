@@ -2,12 +2,15 @@ package workitem
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"maps"
 	"slices"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
@@ -245,20 +248,38 @@ func (access recordAccess) loadRecordActionAccess(ctx context.Context, recordID 
 	if access.admin {
 		return recordActionAccess{}, nil
 	}
+	if access.checking != nil {
+		return access.checking.actions[recordID], nil
+	}
 	return access.loadCurrentRecordActionAccess(ctx, recordID)
 }
 
 func (access recordAccess) loadCurrentRecordActionAccess(ctx context.Context, recordID string) (recordActionAccess, error) {
-	var action recordActionAccess
-	var raw []byte
-	err := access.tx.QueryRowContext(ctx, `SELECT kind.action_policy, COALESCE(r.created_by_member_id, '')
-		FROM records r JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
-		WHERE r.tenant_id=$1 AND r.project_id=$2 AND r.id=$3`, access.actor.TenantID(), access.projectID, recordID).
-		Scan(&raw, &action.creatorMemberID)
-	if err == nil && len(raw) != 0 {
-		err = json.Unmarshal(raw, &action.policy)
+	actions, err := access.loadRecordActions(ctx, []string{recordID})
+	action, found := actions[recordID]
+	if err == nil && !found {
+		err = sql.ErrNoRows
 	}
 	return action, err
+}
+
+func (access recordAccess) loadRecordActions(ctx context.Context, recordIDs []string) (map[string]recordActionAccess, error) {
+	rows, err := access.tx.QueryContext(ctx, `SELECT r.id, kind.action_policy, COALESCE(r.created_by_member_id, '')
+		FROM records r JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
+		WHERE r.tenant_id=$1 AND r.project_id=$2 AND r.id=ANY($3::uuid[])`, access.actor.TenantID(), access.projectID, recordIDs)
+	actions := make(map[string]recordActionAccess, len(recordIDs))
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var id string
+		var raw []byte
+		var action recordActionAccess
+		err := row.Scan(&id, &raw, &action.creatorMemberID)
+		if err == nil && len(raw) != 0 {
+			err = json.Unmarshal(raw, &action.policy)
+		}
+		actions[id] = action
+		return struct{}{}, err
+	})
+	return actions, err
 }
 
 func (action recordActionAccess) require(ctx context.Context, access recordAccess, record workitembiz.Record, rule *configmodel.WorkItemActionRule, lockGroups bool) error {
@@ -270,6 +291,86 @@ func (action recordActionAccess) require(ctx context.Context, access recordAcces
 		return recordActionForbidden()
 	}
 	return nil
+}
+
+// allowsRemoval is the rule for archiving and deleting. Without a configured
+// rule only administrators of the project may do it.
+func (action recordActionAccess) allowsRemoval(ctx context.Context, access recordAccess, record workitembiz.Record, rule *configmodel.WorkItemActionRule, lockGroups bool) (bool, error) {
+	if rule == nil {
+		return access.admin, nil
+	}
+	return action.allows(ctx, access, record, rule, lockGroups)
+}
+
+func (action recordActionAccess) requireArchive(ctx context.Context, access recordAccess, record workitembiz.Record) error {
+	allowed, err := action.allowsRemoval(ctx, access, record, action.policy.Archive, access.writing)
+	if err == nil && !allowed {
+		return recordActionForbidden()
+	}
+	return err
+}
+
+// lifecycleActions names what the member may do with an item in its current
+// state. The item can still have dependencies that prevent it.
+func (action recordActionAccess) lifecycleActions(ctx context.Context, access recordAccess, record workitembiz.Record) ([]string, error) {
+	actions := []string{}
+	if access.actor.IsApplication() || !access.admin && !access.projectEditor {
+		return actions, nil
+	}
+	name, rule, allows := workitemmodel.RecordCapabilityArchive, action.policy.Archive, action.allowsRemoval
+	if record.ArchivedAt != nil {
+		name, rule, allows = workitemmodel.RecordCapabilityUnarchive, action.policy.Restore, action.allows
+	}
+	allowed, err := allows(ctx, access, record, rule, false)
+	if err != nil {
+		return nil, err
+	}
+	if allowed {
+		actions = append(actions, name)
+	}
+	if record.ArchivedAt == nil {
+		human, err := authzread.IsHumanMemberTx(ctx, access.tx, access.actor.Subject)
+		if err != nil {
+			return nil, err
+		}
+		if human {
+			if record.Termination == nil {
+				if statusCategory(record.Workflow, record.Status) != "done" {
+					canTerminate, err := action.allowsRemoval(ctx, access, record, action.policy.Archive, false)
+					if err != nil {
+						return nil, err
+					}
+					if canTerminate {
+						actions = append(actions, workitemmodel.RecordCapabilityTerminate)
+					}
+				}
+			} else {
+				canResume, err := action.allows(ctx, access, record, action.policy.Restore, false)
+				if err != nil {
+					return nil, err
+				}
+				if canResume {
+					actions = append(actions, workitemmodel.RecordCapabilityResume)
+				}
+			}
+			canFreeze, err := action.allows(ctx, access, record, action.policy.Update, false)
+			if err != nil {
+				return nil, err
+			}
+			if canFreeze {
+				if record.Freeze == nil {
+					actions = append(actions, workitemmodel.RecordCapabilityFreeze)
+				} else {
+					actions = append(actions, workitemmodel.RecordCapabilityUnfreeze)
+				}
+			}
+		}
+	}
+	allowed, err = action.allowsRemoval(ctx, access, record, action.policy.Delete, false)
+	if allowed {
+		actions = append(actions, workitemmodel.RecordCapabilityDelete)
+	}
+	return actions, err
 }
 
 func (action recordActionAccess) allows(ctx context.Context, access recordAccess, record workitembiz.Record, rule *configmodel.WorkItemActionRule, lockGroups bool) (bool, error) {

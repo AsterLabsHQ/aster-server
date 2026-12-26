@@ -59,23 +59,33 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 		return automationbiz.AutomationCollectionPreview{}, err
 	}
 	var result automationbiz.AutomationCollectionPreview
-	if rule.Action.Kind == "send_channel_message" {
-		if err := s.collaborators.Preview.CheckChannel(ctx, tx, rule.TenantID, rule.ProjectID, rule.Action.ChannelID); err != nil {
-			if previewDomainCode(err) != previewChannelUnavailable {
+	actions := rule.EffectiveActions()
+	var hasChannelAction, hasNotificationAction bool
+	for _, action := range actions {
+		if action.Kind == "send_channel_message" {
+			hasChannelAction = true
+			if result.ActionIssue == nil {
+				if err := s.collaborators.Preview.CheckChannel(ctx, tx, rule.TenantID, rule.ProjectID, action.ChannelID); err != nil {
+					if previewDomainCode(err) != previewChannelUnavailable {
+						return automationbiz.AutomationCollectionPreview{}, err
+					}
+					result.ActionIssue = &automationmodel.AutomationCollectionActionIssue{Code: previewChannelUnavailable, Message: err.Error()}
+				}
+			}
+		}
+		if action.Kind == "create_record" && result.ActionIssue == nil {
+			var disabled bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM entity_types WHERE (tenant_id, project_id, id) = ($1, $2, $3) AND disabled
+			)`, rule.TenantID, rule.ProjectID, action.TypeID).Scan(&disabled); err != nil {
 				return automationbiz.AutomationCollectionPreview{}, err
 			}
-			result.ActionIssue = &automationmodel.AutomationCollectionActionIssue{Code: previewChannelUnavailable, Message: err.Error()}
+			if disabled {
+				result.ActionIssue = &automationmodel.AutomationCollectionActionIssue{Code: "work_item_type_disabled", Message: "此工作项类型已停用，无法新建工作项"}
+			}
 		}
-	}
-	if rule.Action.Kind == "create_record" {
-		var disabled bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM entity_types WHERE (tenant_id, project_id, id) = ($1, $2, $3) AND disabled
-		)`, rule.TenantID, rule.ProjectID, rule.Action.TypeID).Scan(&disabled); err != nil {
-			return automationbiz.AutomationCollectionPreview{}, err
-		}
-		if disabled {
-			result.ActionIssue = &automationmodel.AutomationCollectionActionIssue{Code: "work_item_type_disabled", Message: "此工作项类型已停用，无法新建工作项"}
+		if action.Kind == "send_notification" {
+			hasNotificationAction = true
 		}
 	}
 	var scheduledFor sql.NullTime
@@ -100,7 +110,11 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 			break
 		}
 	}
-	conditions, err := json.Marshal(rule.Conditions)
+	expandedConditions, err := s.expandAutomationConditionOptions(ctx, tx, rule, rule.Conditions)
+	if err != nil {
+		return automationbiz.AutomationCollectionPreview{}, err
+	}
+	conditions, err := json.Marshal(expandedConditions)
 	if err != nil {
 		return automationbiz.AutomationCollectionPreview{}, err
 	}
@@ -109,16 +123,17 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 		return automationbiz.AutomationCollectionPreview{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT item.id,item.title FROM records item
-		CROSS JOIN (SELECT $4::jsonb AS predicates) automation_condition
+		CROSS JOIN (SELECT $4::jsonb AS predicates, $11::text AS match_mode) automation_condition
 		CROSS JOIN (SELECT $7::jsonb AS filters, $8::date AS anchor_date, $9::text AS time_zone) collection_input
 		WHERE (item.tenant_id,item.project_id,item.type_id) = ($1,$2,$3)
+		AND item.terminated_at IS NULL AND item.frozen_at IS NULL
 		AND `+authzsql.PublicRowVisible(authzsql.Table("item"), authzsql.Active)+`
 		AND `+authzsql.RowVisible(authzsql.Table("item"), authzsql.Param(5), authzsql.Param(6), authzsql.NotDeleted)+`
 		AND `+automationConditionsPredicateSQL+`
 		AND `+automationCollectionFilterPredicateSQL+`
 		ORDER BY item.collection_position LIMIT $10`, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID,
 		string(conditions), audience.MemberID, audience.Administrator, string(filters), filterDate, rule.Trigger.Collection.TimeZone,
-		automationCollectionPreviewSampleLimit+1)
+		automationCollectionPreviewSampleLimit+1, rule.EffectiveConditionMatch())
 	if err != nil {
 		return automationbiz.AutomationCollectionPreview{}, err
 	}
@@ -130,12 +145,12 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 	if result.Truncated {
 		result.Samples = result.Samples[:automationCollectionPreviewSampleLimit]
 	}
-	if rule.Action.Kind == "send_channel_message" && result.ActionIssue == nil {
+	if hasChannelAction && result.ActionIssue == nil {
 		for i := range result.Samples {
 			result.Samples[i].ActionStatus = "would_apply"
 		}
 	}
-	if rule.Action.Kind == "send_notification" && len(result.Samples) > 0 {
+	if hasNotificationAction && len(result.Samples) > 0 {
 		ids := make([]string, len(result.Samples))
 		for i, sample := range result.Samples {
 			ids[i] = sample.RecordID
@@ -149,10 +164,14 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 			plan := plans[sample.RecordID]
 			sample.RecipientResolution = plan.Resolution
 			if plan.HasRecipients {
-				sample.ActionStatus = "would_apply"
-			} else {
+				if result.ActionIssue == nil {
+					sample.ActionStatus = "would_apply"
+				}
+			} else if len(actions) == 1 {
 				sample.ActionStatus = "skipped"
 				sample.ReasonCode = "automation_notification_no_recipients"
+			} else if result.ActionIssue == nil {
+				sample.ActionStatus = "would_apply"
 			}
 		}
 	}

@@ -1,19 +1,26 @@
 package planning
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 )
 
-const defaultTenantStandardDailyMinutes = 480
+const (
+	defaultTenantStandardDailyMinutes = 480
+	memberWorkTimeReadPermission      = "member_work_time.read"
+	memberWorkTimeWritePermission     = "member_work_time.write"
+)
 
 func defaultTenantWorkCalendar() planningbiz.TenantWorkCalendar {
 	return planningbiz.TenantWorkCalendar{
@@ -274,4 +281,222 @@ func (calendar workCalendarEvaluator) evaluateDay(day time.Time) (bool, string, 
 func (calendar workCalendarEvaluator) isWorking(day time.Time) bool {
 	working, _, _ := calendar.evaluateDay(day)
 	return working
+}
+
+func memberWorkTimeNotFound() error {
+	return errs.Concealed(errs.CodeTenantMemberNotFound, "组织成员不存在或无法访问")
+}
+
+func staleMemberWorkTimeRevision() error {
+	return errs.Conflict(planningbiz.CodeStaleMemberWorkTimeRevision, "成员工作时间已更新，请重新加载后再保存")
+}
+
+func equalIntPtr(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// Members can read or replace their own work time; tenant administrators can
+// act for any active member; everybody else receives the unknown-member denial.
+func authorizeMemberWorkTimeTx(ctx context.Context, tx *sql.Tx, subject authz.Subject, memberID, permissionID string, lock bool) error {
+	if err := requireMemberIdentity(subject); err != nil {
+		return err
+	}
+	if _, err := authz.NewTenantContext(tx, subject, subject.TenantID(), permissionID); err != nil {
+		return err
+	}
+	if lock {
+		if err := lockTenantDirectoryTx(ctx, tx, subject.TenantID(), false); err != nil {
+			return err
+		}
+		// Lock involved members and accounts in canonical order to stay compatible with deactivation locks.
+		if memberID != subject.MemberID() && configIdentifier.MatchString(memberID) {
+			if err := authzread.ShareMemberIdentities(ctx, tx, subject.TenantID(), subject.MemberID(), memberID); err != nil {
+				return err
+			}
+		} else {
+			if err := authzread.ShareMemberIdentities(ctx, tx, subject.TenantID(), subject.MemberID()); err != nil {
+				return err
+			}
+		}
+	}
+	if err := requireTenantMember(ctx, tx, subject); err != nil {
+		return err
+	}
+	if memberID == subject.MemberID() {
+		return nil
+	}
+	if lock {
+		var grantMemberID string
+		err := tx.QueryRowContext(ctx, `SELECT member_id FROM tenant_admins
+			WHERE (tenant_id, member_id) = ($1, $2) FOR SHARE`,
+			subject.TenantID(), subject.MemberID()).Scan(&grantMemberID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return memberWorkTimeNotFound()
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := requireTenantAdminTx(ctx, tx, subject); err != nil {
+		if errs.HasCode(err, errs.CodeTenantAdminRequired) {
+			return memberWorkTimeNotFound()
+		}
+		return err
+	}
+	if !configIdentifier.MatchString(memberID) {
+		return memberWorkTimeNotFound()
+	}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_members
+		WHERE tenant_id = $1 AND id = $2 AND disabled_at IS NULL)`,
+		subject.TenantID(), memberID).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return memberWorkTimeNotFound()
+	}
+	return nil
+}
+
+func loadMemberWorkTimeTx(ctx context.Context, tx *sql.Tx, tenantID, memberID string, forUpdate bool) (planningbiz.MemberWorkTime, error) {
+	var dailyMinutes sql.NullInt64
+	var rawAbsences []byte
+	var revision int64
+	var updatedAt time.Time
+	var err error
+	if forUpdate {
+		err = tx.QueryRowContext(ctx, `SELECT daily_minutes, absences, revision, updated_at
+			FROM member_work_times WHERE tenant_id = $1 AND member_id = $2 FOR UPDATE`,
+			tenantID, memberID).Scan(&dailyMinutes, &rawAbsences, &revision, &updatedAt)
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT daily_minutes, absences, revision, updated_at
+			FROM member_work_times WHERE tenant_id = $1 AND member_id = $2`,
+			tenantID, memberID).Scan(&dailyMinutes, &rawAbsences, &revision, &updatedAt)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return planningbiz.MemberWorkTime{
+			MemberID: memberID,
+			Absences: []planningbiz.MemberWorkTimeAbsence{},
+			Revision: 0,
+		}, nil
+	}
+	if err != nil {
+		return planningbiz.MemberWorkTime{}, err
+	}
+	var absences []planningbiz.MemberWorkTimeAbsence
+	if err := json.Unmarshal(rawAbsences, &absences); err != nil {
+		return planningbiz.MemberWorkTime{}, err
+	}
+	absences = sliceOrEmpty(absences)
+	slices.SortFunc(absences, func(a, b planningbiz.MemberWorkTimeAbsence) int {
+		return cmp.Or(strings.Compare(a.StartDate, b.StartDate), strings.Compare(a.EndDate, b.EndDate))
+	})
+	var daily *int
+	if dailyMinutes.Valid {
+		value := int(dailyMinutes.Int64)
+		daily = &value
+	}
+	utc := updatedAt.UTC()
+	return planningbiz.MemberWorkTime{
+		MemberID:     memberID,
+		DailyMinutes: daily,
+		Absences:     absences,
+		Revision:     revision,
+		UpdatedAt:    &utc,
+	}, nil
+}
+
+// MemberWorkTime returns one member's personal working time and absences.
+func (s *Service) MemberWorkTime(ctx context.Context, subject authz.Subject, memberID string) (planningbiz.MemberWorkTime, error) {
+	if err := requireMemberIdentity(subject); err != nil {
+		return planningbiz.MemberWorkTime{}, err
+	}
+	var workTime planningbiz.MemberWorkTime
+	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
+		if err := authorizeMemberWorkTimeTx(ctx, tx, subject, memberID, memberWorkTimeReadPermission, false); err != nil {
+			return err
+		}
+		var err error
+		workTime, err = loadMemberWorkTimeTx(ctx, tx, subject.TenantID(), memberID, false)
+		return err
+	})
+	if err != nil {
+		return planningbiz.MemberWorkTime{}, err
+	}
+	return workTime, nil
+}
+
+// ReplaceMemberWorkTime replaces one member's personal working time document at expectedRevision.
+func (s *Service) ReplaceMemberWorkTime(ctx context.Context, subject authz.Subject, memberID string, input planningbiz.ReplaceMemberWorkTimeInput) (planningbiz.MemberWorkTime, error) {
+	if err := requireMemberIdentity(subject); err != nil {
+		return planningbiz.MemberWorkTime{}, err
+	}
+	input, err := planningbiz.NormalizeMemberWorkTimeInput(input)
+	if err != nil {
+		return planningbiz.MemberWorkTime{}, err
+	}
+	var updated planningbiz.MemberWorkTime
+	err = s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
+		if err := authorizeMemberWorkTimeTx(ctx, tx, subject, memberID, memberWorkTimeWritePermission, true); err != nil {
+			return err
+		}
+		current, err := loadMemberWorkTimeTx(ctx, tx, subject.TenantID(), memberID, true)
+		if err != nil {
+			return err
+		}
+		if current.Revision != input.ExpectedRevision {
+			return staleMemberWorkTimeRevision()
+		}
+		if equalIntPtr(current.DailyMinutes, input.DailyMinutes) && slices.Equal(current.Absences, input.Absences) {
+			updated = current
+			return nil
+		}
+		rawAbsences, err := json.Marshal(input.Absences)
+		if err != nil {
+			return err
+		}
+		var dailyArg any
+		if input.DailyMinutes != nil {
+			dailyArg = *input.DailyMinutes
+		}
+		var revision int64
+		var updatedAt time.Time
+		if current.Revision == 0 {
+			// ON CONFLICT DO NOTHING serializes concurrent first-time creates for the same member.
+			err = tx.QueryRowContext(ctx, `INSERT INTO member_work_times
+				(tenant_id, member_id, daily_minutes, absences, revision, updated_at)
+				VALUES ($1, $2, $3, $4::jsonb, 1, statement_timestamp())
+				ON CONFLICT (tenant_id, member_id) DO NOTHING
+				RETURNING revision, updated_at`,
+				subject.TenantID(), memberID, dailyArg, string(rawAbsences)).Scan(&revision, &updatedAt)
+		} else {
+			err = tx.QueryRowContext(ctx, `UPDATE member_work_times
+				SET daily_minutes = $3, absences = $4::jsonb, revision = revision + 1, updated_at = statement_timestamp()
+				WHERE tenant_id = $1 AND member_id = $2 AND revision = $5
+				RETURNING revision, updated_at`,
+				subject.TenantID(), memberID, dailyArg, string(rawAbsences), current.Revision).Scan(&revision, &updatedAt)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return staleMemberWorkTimeRevision()
+		}
+		if err != nil {
+			return err
+		}
+		utc := updatedAt.UTC()
+		updated = planningbiz.MemberWorkTime{
+			MemberID:     memberID,
+			DailyMinutes: input.DailyMinutes,
+			Absences:     input.Absences,
+			Revision:     revision,
+			UpdatedAt:    &utc,
+		}
+		return nil
+	})
+	if err != nil {
+		return planningbiz.MemberWorkTime{}, err
+	}
+	return updated, nil
 }

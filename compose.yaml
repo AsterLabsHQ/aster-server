@@ -370,6 +370,9 @@ services:
   workflow-jobs:
     <<: *worker
     command: [run-workflow-jobs]
+    environment:
+      <<: [*domain, *store]
+    volumes: [database:/secrets/db:ro, files:/secrets/files:ro]
   automation:
     <<: *worker
     command: [run-automation]

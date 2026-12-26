@@ -404,3 +404,114 @@ func TestDeadlineAutomationOnPostgres(t *testing.T) {
 		t.Fatalf("deadline leaked as a fabricated event: %d", fakeEvents)
 	}
 }
+
+func TestDeadlineAutomationSkipsTerminatedAndFrozenAndRefusesActionOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "终止冻结自动化")
+	must(t, err)
+	config := projectfixture.SampleDefinition()
+	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActorForAPITest(t, admin),
+		configmodel.CreateProjectInput{Name: "终止冻结自动化项目", SpaceID: space.ID}, config)
+	must(t, err)
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	scopes := automationmodel.ExecutorScopes()
+	app, err := world.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "自动执行身份", Scopes: scopes})
+	must(t, err)
+	credential, err := world.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: app.ID, Scopes: scopes})
+	must(t, err)
+	installationID := credential.Installation.ID
+	_, err = world.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installationID, project.ID, "editor")
+	must(t, err)
+
+	date := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour)
+	deadline := date.AddDate(0, 0, -1).Add(10 * time.Hour)
+	newBug := func(title string) workitemmodel.Record {
+		t.Helper()
+		rec, err := world.WorkItems.CreateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, workitemmodel.CreateWorkItemInput{
+			TypeID:   "bug",
+			Title:    title,
+			Values:   map[string]json.RawMessage{"priority": json.RawMessage(`"urgent"`)},
+			Schedule: &workitemmodel.Schedule{DueDate: date.Format(time.DateOnly)},
+		}, "")
+		must(t, err)
+		return rec
+	}
+
+	openRec := newBug("正常截止")
+	termRec := newBug("已终止截止")
+	frozenRec := newBug("已冻结截止")
+	_, err = world.WorkItems.TerminateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, termRec.ID, workitemmodel.TerminateRecordInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, termRec.ID),
+	})
+	must(t, err)
+	_, err = world.WorkItems.FreezeRecord(ctx, workItemActorForAPITest(t, admin), project.ID, frozenRec.ID, workitemmodel.FreezeRecordInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, frozenRec.ID),
+	})
+	must(t, err)
+
+	rule, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "deadline-skip", automationmodel.AutomationRuleInput{
+		Name: "临期标记", InstallationID: installationID, Enabled: true,
+		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.date_reached", TypeID: "bug",
+			Deadline: &automationmodel.AutomationDeadline{Source: "planned_due_date", OffsetDays: -1, LocalTime: "10:00", TimeZone: "UTC"}},
+		Action: automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"临期"`)}},
+	})
+	must(t, err)
+
+	for {
+		worked, err := world.Automation.RunNextDeadlineAutomation(ctx, deadline)
+		must(t, err)
+		if !worked {
+			break
+		}
+	}
+	runs, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, rule.ID, automationmodel.RecordPageQuery{})
+	must(t, err)
+	if len(runs.Items) != 1 || runs.Items[0].SourceRecordID != openRec.ID || runs.Items[0].Status != "succeeded" {
+		t.Fatalf("expected deadline automation to run only for open item, got %+v", runs.Items)
+	}
+
+	// Event-triggered automation mutating a frozen or terminated item records refusal and does not retry endlessly.
+	eventRule, err := world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "on-create", automationmodel.AutomationRuleInput{
+		Name: "创建自动写字段", InstallationID: installationID, Enabled: true,
+		Trigger: automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "bug"},
+		Action:  automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"自动写入"`)}},
+	})
+	must(t, err)
+
+	frozenTarget := newBug("创建后立即冻结")
+	_, err = world.WorkItems.FreezeRecord(ctx, workItemActorForAPITest(t, admin), project.ID, frozenTarget.ID, workitemmodel.FreezeRecordInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, frozenTarget.ID),
+	})
+	must(t, err)
+	termTarget := newBug("创建后立即终止")
+	_, err = world.WorkItems.TerminateRecord(ctx, workItemActorForAPITest(t, admin), project.ID, termTarget.ID, workitemmodel.TerminateRecordInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, termTarget.ID),
+	})
+	must(t, err)
+
+	for i := 0; i < 20; i++ {
+		worked, err := world.Automation.RunNextAutomation(ctx)
+		must(t, err)
+		if !worked {
+			break
+		}
+		if i == 19 {
+			t.Fatal("automation worker looped instead of settling refused runs")
+		}
+	}
+	eventRuns, err := world.Automation.ListAutomationRuns(ctx, automationActorForAPITest(t, admin), project.ID, eventRule.ID, automationmodel.RecordPageQuery{})
+	must(t, err)
+	byRecord := map[string]automationmodel.AutomationRun{}
+	for _, run := range eventRuns.Items {
+		byRecord[run.SourceRecordID] = run
+	}
+	if byRecord[frozenTarget.ID].Status != "failed" || byRecord[frozenTarget.ID].ReasonCode != "record_frozen" {
+		t.Fatalf("expected frozen target run failed with record_frozen, got %+v", byRecord[frozenTarget.ID])
+	}
+	if byRecord[termTarget.ID].Status != "failed" || byRecord[termTarget.ID].ReasonCode != "record_terminated" {
+		t.Fatalf("expected terminated target run failed with record_terminated, got %+v", byRecord[termTarget.ID])
+	}
+}

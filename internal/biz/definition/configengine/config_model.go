@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	formulaexpr "github.com/AsterLabsHQ/aster-server/internal/biz/formula"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
@@ -18,6 +19,9 @@ const (
 	MaxCompoundChildren          = 16
 	MaxCompoundFieldRows         = 50
 	MaxFieldHelpLinks            = 8
+	MaxOptionDepth               = configmodel.MaxOptionDepth
+	MaxNumberFormatDecimals      = 6
+	MaxNumberFormatUnitRunes     = 16
 )
 
 func DefaultWorkflow() *Workflow {
@@ -110,6 +114,16 @@ func NormalizeConfigWithCatalog(config ProjectConfig, definition *ProjectDefinit
 		if err := ValidateProjectOverallSchedule(*kind, definition); err != nil {
 			return ProjectConfig{}, err
 		}
+		var reasonErr error
+		kind.TerminationReasons, reasonErr = NormalizeTerminationReasons(kind.TerminationReasons)
+		if reasonErr != nil {
+			return ProjectConfig{}, reasonErr
+		}
+		var sprintErr error
+		kind.Sprint, sprintErr = NormalizeSprintSettings(kind.Sprint)
+		if sprintErr != nil {
+			return ProjectConfig{}, sprintErr
+		}
 		var formulaErr error
 		formulaexpr.ValidateFieldsWithRollups(kind.Fields, rollups, kind.ID, func(_ Field, err error) bool { formulaErr = err; return true })
 		if formulaErr != nil {
@@ -162,6 +176,9 @@ func NormalizeConfigWithCatalog(config ProjectConfig, definition *ProjectDefinit
 		if field.HasReadRestrictions() {
 			return ProjectConfig{}, invalid("restricted_relation_field", "关系分类限制不能使用读取权限受限的字段")
 		}
+	}
+	if err := ValidateProjectConfigSprintSettings(config, definition); err != nil {
+		return ProjectConfig{}, err
 	}
 	if err := NormalizeTaskTemplates(config.TaskTemplates, typeIDs, relationIDs); err != nil {
 		return ProjectConfig{}, err
@@ -263,7 +280,41 @@ func NormalizeFields(kind *Type) error {
 		if err := formulaexpr.NormalizeField(*field); err != nil {
 			return err
 		}
+		if err := NormalizeFieldNumberFormat(field.Kind, field.Formula, &field.NumberFormat); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// NormalizeFieldNumberFormat validates display-only numberFormat and normalizes an
+// empty object to nil so definitions without formatting keep identical JSON.
+func NormalizeFieldNumberFormat(kind string, formula *FormulaDefinition, target **NumberFormat) error {
+	if target == nil || *target == nil {
+		return nil
+	}
+	allowed := kind == "number" || (kind == FormulaFieldKind && formula != nil && formula.ResultKind == "number")
+	if !allowed {
+		return invalid("invalid_field", "只有数字字段、数值型公式字段和复合字段的数字子字段可配置数字格式")
+	}
+	format := configmodel.CloneNumberFormat(*target)
+	if format.Decimals != nil && (*format.Decimals < 0 || *format.Decimals > MaxNumberFormatDecimals) {
+		return invalid("invalid_field", "数字格式小数位数须为 0 至 6")
+	}
+	switch format.Style {
+	case "", "plain", "percent":
+	default:
+		return invalid("invalid_field", "数字格式样式须为 plain 或 percent")
+	}
+	format.Unit = strings.TrimSpace(format.Unit)
+	if format.Unit != "" && !validate.StrictConfigText(format.Unit, MaxNumberFormatUnitRunes) {
+		return invalid("invalid_field", "数字格式单位须为有效文本，最多 16 个字符")
+	}
+	if format.Decimals == nil && !format.Grouping && format.Style == "" && format.Unit == "" {
+		*target = nil
+		return nil
+	}
+	*target = format
 	return nil
 }
 
@@ -301,6 +352,9 @@ func NormalizeFieldHelpLinks(links []FieldHelpLink) ([]FieldHelpLink, error) {
 	return links, nil
 }
 
+// namedColors are the colors of options and statuses.
+var namedColors = []string{"gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown"}
+
 func normalizeFieldKindOptions(kind string, options []Option) error {
 	switch kind {
 	case "text", "number", "boolean", "date", "date_range", "percentage", "url", "member", "multi_member", "rich_text", "tags", AttachmentFieldKind, CompoundFieldKind, FormulaFieldKind:
@@ -315,13 +369,40 @@ func normalizeFieldKindOptions(kind string, options []Option) error {
 		return invalid("invalid_field_kind", "字段类型不受支持")
 	}
 	optionIDs := make(map[string]bool, len(options))
+	parentByID := make(map[string]string, len(options))
 	for i := range options {
 		option := &options[i]
 		option.Label = strings.TrimSpace(option.Label)
 		if !configIdentifier.MatchString(option.ID) || optionIDs[option.ID] || !configText(option.Label, 120) {
 			return invalid("invalid_field_option", "选项的标识和名称无效或重复")
 		}
+		if option.Color != "" && !slices.Contains(namedColors, option.Color) {
+			return invalid("invalid_field_option", "选项颜色不受支持")
+		}
+		if option.ParentID != "" && (!configIdentifier.MatchString(option.ParentID) || option.ParentID == option.ID) {
+			return invalid("invalid_field_option", "选项的上级须指向同一字段内的其他有效选项")
+		}
 		optionIDs[option.ID] = true
+		if option.ParentID != "" {
+			parentByID[option.ID] = option.ParentID
+		}
+	}
+	for id, parentID := range parentByID {
+		if !optionIDs[parentID] {
+			return invalid("invalid_field_option", "选项的上级须指向同一字段内的其他有效选项")
+		}
+		visited := map[string]bool{id: true}
+		depth := 1
+		for cur := parentID; cur != ""; cur = parentByID[cur] {
+			if visited[cur] {
+				return invalid("invalid_field_option", "选项层级不能形成循环")
+			}
+			visited[cur] = true
+			depth++
+			if depth > MaxOptionDepth {
+				return invalid("invalid_field_option", "选项层级最多 5 级")
+			}
+		}
 	}
 	return nil
 }
@@ -357,6 +438,9 @@ func NormalizeWorkflowShape(workflow *Workflow) error {
 			(status.Category != "todo" && status.Category != "in_progress" && status.Category != "done") {
 			return invalid("invalid_workflow_status", "状态标识、名称或状态分类无效")
 		}
+		if status.Color != "" && !slices.Contains(namedColors, status.Color) {
+			return invalid("invalid_workflow_status", "状态颜色不受支持")
+		}
 		statusIDs[status.ID] = true
 	}
 	if !statusIDs[workflow.InitialStatusID] {
@@ -380,6 +464,7 @@ func CloneCompoundChildren(children []CompoundFieldChild) []CompoundFieldChild {
 	for i := range cloned {
 		cloned[i].Options = slices.Clone(cloned[i].Options)
 		cloned[i].HelpLinks = slices.Clone(cloned[i].HelpLinks)
+		cloned[i].NumberFormat = configmodel.CloneNumberFormat(cloned[i].NumberFormat)
 	}
 	return cloned
 }
@@ -436,6 +521,9 @@ func NormalizeCompoundField(field *Field) error {
 			return invalid("invalid_compound_field", "复合字段的子字段暂不支持复合、附件或公式类型")
 		}
 		if err := normalizeFieldKindOptions(child.Kind, child.Options); err != nil {
+			return err
+		}
+		if err := NormalizeFieldNumberFormat(child.Kind, nil, &child.NumberFormat); err != nil {
 			return err
 		}
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/wire"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workflow"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/pkg/jobrunner"
@@ -23,11 +24,18 @@ func NewWorkflowRunner(cfg conf.WorkerConfig, workers workflow.Workers) Workflow
 			jobrunner.Queue{Name: "cross_space_sync", Run: workers.CrossSpace.RunNextCrossSpaceSync},
 			jobrunner.Queue{Name: "workflow_upgrade", Run: workers.Definition.RunNextProjectWorkflowUpgrade},
 			jobrunner.Queue{Name: "work_item_type_reuse", Run: workers.Definition.RunNextWorkItemTypeReuse},
+			jobrunner.Queue{Name: "invitation_roles", Run: workers.Definition.RunNextInvitationRoles},
 			jobrunner.Queue{Name: "record_import", Run: workers.ImportExport.RunNextRecordImport},
+			jobrunner.Queue{Name: "record_export", AttemptTimeout: importexport.RecordExportTimeout, Run: workers.Exports.RunNextRecordExport},
+			jobrunner.Queue{Name: "record_batch", AttemptTimeout: 2 * time.Minute, Run: workers.Batches.RunNextRecordBatch},
 			jobrunner.Queue{Name: "record_node_intent", Run: workers.NodeCompletion.RunNextRecordNodeIntent},
+			jobrunner.Queue{Name: "work_item_status_spans", Run: workers.StatusSpans.RunNextStatusSpans},
 			jobrunner.Periodic("record_import_expiry", time.Minute, workers.ImportExport.CleanupExpiredRecordImports),
+			jobrunner.Periodic("record_export_expiry", time.Minute, workers.Exports.CleanupExpiredRecordExports),
+			jobrunner.Periodic("record_batch_expiry", time.Minute, workers.Batches.CleanupExpiredRecordBatches),
 			jobrunner.Periodic("member_session_expiry", time.Minute, workers.Identity.CleanupExpiredMemberSessions),
 			jobrunner.Periodic("agent_run_expiry", 5*time.Second, workers.Agent.CleanupExpiredAgentRuns),
+			jobrunner.Periodic("work_item_due_reminder", 15*time.Minute, workers.Reminders.NotifyDueWorkItems),
 		)
 	}
 }

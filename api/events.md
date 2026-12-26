@@ -20,20 +20,20 @@
 
 | type | 提交条件 | data |
 |---|---|---|
-| `work_item.created` | 创建工作项或任务 | `typeId`、`ownerId`、`assigneeIds`，已设置时包含 `schedule`、`businessLineId`、`displayCode`。使用已配置流程时包含 `workflowId`；由批量导入创建时额外包含 `origin: "import"` 和 `importId` |
+| `work_item.created` | 创建工作项或任务 | `typeId`、`ownerId`、`assigneeIds`，已设置时包含 `status`、`statusCategory`、`schedule`、`businessLineId`、`displayCode`。使用已配置流程时包含 `workflowId`；由批量导入创建时额外包含 `origin: "import"` 和 `importId` |
 | `work_item.import_completed` | 批量导入任务执行结束（成功、部分成功、失败或已取消） | `importId`、`typeId`、`status`、`totalRows`、`createdRows`、`failedRows`、`skippedRows`。资源类型为 `record_import`、资源 ID 为导入会话 UUIDv7；当目标工作项类型为项目全员可见且无读权限组限制时向客户应用公开 |
 | `work_item.business_line_changed` | 工作项改选或清空业务线 | `previousBusinessLineId`、`businessLineId`。两者均在正文中，未分配一侧为 `null`。按工作项事件权限向客户应用公开 |
 | `work_item.updated` | 名称或自定义字段变化 | `titleChanged`、`fieldIds` |
 | `work_item.archived` | 直接归档活跃工作项，或流转进入配置为自动归档的状态 | `archivedAt` |
 | `work_item.restored` | 归档工作项恢复活跃 | `previousArchivedAt` |
-| `work_item.status_changed` | 状态变化 | `previousStatus`、`status` |
+| `work_item.status_changed` | 状态变化 | `previousStatus`、`status`，可解析流程状态分类时包含 `statusCategory` |
 | `work_item.roles_changed` | 实例角色指派变化，包括从节点修改指定联动角色的人选 | `roleIds`。客户订阅按工作项可见权限接收变更角色 ID。成员明细由工作项接口按权限返回 |
 | `work_item.role_appearance_changed` | 活跃工作项启用或停用流程角色 | `activatedRoleIds`、`deactivatedRoleIds`。两项均为数组，随工作项修订提交，客户应用按工作项可见权限订阅 |
 | `work_item.node_activated` | 有效节点轮次实际进入进行中，包括前置完成或依赖变更后自动激活。跨项目后台唤醒产生的事件在内部以系统身份记录，客户投影省略操作者 | `nodeId`、`attempt`、`workflowId` |
 | `work_item.node_confirmed` | 本轮负责人确认实际写入，或已提交的个人结论实际修改 | `nodeId`、`attempt`、`workflowId`、`completed`。配置了完成结论的节点附带个人结论 `conclusionId`；修改已提交的结论时包含 `conclusionRevised: true`；整体结论未通过而节点保持进行中时包含 `conclusionBlocked: true`。完成意见正文留在受限的节点和工作项历史中 |
 | `work_item.node_completed` | 人工确认规则、跨空间联动或交付物自动完成条件满足时 | `nodeId`、`attempt`、`workflowId`、`selectedSuccessorIds`。业务线授权完成时包含 `confirmationOverridden: true`。必需交付物触发时包含 `completionTrigger: "deliverables"`，系统身份在内部审计中可查。配置了完成结论的节点附带整体结论 `conclusionId`、`conclusionOutcome`（`passed`、`failed`、`neutral`）和 `conclusionSource`（`single`、`rule`、`independent`、`override`） |
 | `work_item.node_confirmation_overridden` | 业务线授权完成节点的内部审计 | 节点、轮次、流程、业务线和授权角色。原因进入内部历史。客户订阅使用 `work_item.node_completed` |
-| `work_item.workflow_migrated` | 工作项显式升级流程 | `workflowId`、`previousStatus`、`status` |
+| `work_item.workflow_migrated` | 工作项显式升级流程 | `workflowId`、`previousStatus`、`status`，可解析流程状态分类时包含 `statusCategory` |
 | `work_item.node_returned` | 活动节点退回至允许的上游节点 | `nodeId`、`attempt`、`workflowId`、`targetNodeId`、`targetAttempt`。业务线授权退回时包含 `delegated: true`。实际启动以 `work_item.node_activated` 为准 |
 | `work_item.node_assignees_changed` | 更新独立分配的节点负责人。默认规则可在创建时初始化名单，或在依赖项变化时补填仍为空的名单 | 客户订阅包含 `nodeId` 和 `workflowId`。成员明细进入内部审计。跨空间字段联动触发的补填在内部沿用该次联动的系统身份，客户投影省略操作者 |
 | `work_item.node_confirmations_revoked` | 节点指派、流程角色或项目权限变更使活动轮次中的确认失效 | `attempts`，每项含 `nodeId`、`attempt` |
@@ -47,6 +47,7 @@
 | `work_item.comment_created`、`work_item.comment_updated`、`work_item.comment_deleted` | 有权限的成员创建、修改或删除工作项评论 | `recordId` 和 `commentId`。信封的资源类型为 `record_comment`，修订对应评论。进入内部审计和 outbox，正文通过有权限的评论 API 查询 |
 | `work_item.comment_mentioned` | 新建或编辑评论时有新增的成员提及关系 | 内部审计记录评论 ID、修订及新增的成员 ID。公开订阅使用可见工作项，`data` 为空对象。工作项历史省略提及名单 |
 | `project.created` | 从空白定义或复制模板发布版本创建项目 | `spaceId`、`templateId`。自定义模板记录实际复制的 `templateRevision`。显式选择部分模板内容时记录 `templateParts`，生成示例时记录 `includeSampleData: true`，替换权限组时记录 `permissionGroupMappingCount`。 |
+| `project.settings_updated` | 项目或空间管理员修改项目名称 | `changedFields`。资源为 `project_settings`，供内部审计及 outbox 使用，变更前后的值保存在项目配置审计 |
 | `project.config_published` | 发布包含工作项类型、模块、关系或工作流的项目配置修订 | `revision` |
 | `project.role_default_bindings_updated` | 项目管理员保存变化后的默认人员映射 | `revision`、`bindingKeys`。供内部 outbox 使用 |
 | `project.cross_space_field_bindings_updated` | 项目管理员更新跨空间字段映射或候选范围，或采用新定义时清理已移除字段的映射 | `revision`。供内部 outbox 使用 |

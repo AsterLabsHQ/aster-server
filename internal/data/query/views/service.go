@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
@@ -216,6 +217,423 @@ func LoadRecordQueryViewTx(
 		return viewsquery.SavedView{}, "", err
 	}
 	return view, revision, nil
+}
+
+// ResolveRecordFilterTx replaces the current member, relative dates, and sprint
+// references of a filter. Today follows the base time zone of the project's space.
+func ResolveRecordFilterTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	caller viewsquery.Caller,
+	projectID string,
+	filter *viewsquery.RecordQueryFilter,
+	fields map[string]configengine.RecordFilterField,
+) (*viewsquery.RecordQueryFilter, error) {
+	return resolveRecordFilterTx(ctx, tx, caller, projectID, filter, fields, false)
+}
+
+func resolveRecordFilterTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	caller viewsquery.Caller,
+	projectID string,
+	filter *viewsquery.RecordQueryFilter,
+	fields map[string]configengine.RecordFilterField,
+	publicRead bool,
+) (*viewsquery.RecordQueryFilter, error) {
+	dynamic := configengine.RecordFilterIsDynamic(filter)
+	needsZone := configengine.RecordFilterNeedsZone(filter)
+	usesSprint := configengine.RecordFilterUsesSprint(filter)
+	if !dynamic && !needsZone && !usesSprint {
+		return filter, nil
+	}
+	resolved := filter
+	if dynamic || needsZone {
+		var zone string
+		if err := tx.QueryRowContext(ctx, `SELECT space.base_time_zone FROM projects p
+			JOIN spaces space ON (space.tenant_id, space.id) = (p.tenant_id, p.space_id)
+			WHERE (p.tenant_id, p.id) = ($1, $2)`, caller.Subject.TenantID(), projectID).Scan(&zone); err != nil {
+			return nil, err
+		}
+		location, err := time.LoadLocation(zone)
+		if err != nil {
+			return nil, err
+		}
+		configengine.AllowRecordFilterProperties(fields, zone)
+		resolved, err = configengine.ResolveRecordFilter(filter, fields, caller.Subject.MemberID(), time.Now().In(location))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if usesSprint {
+		if resolved == filter {
+			resolved = configengine.CloneRecordFilter(filter, nil)
+		}
+		if err := resolveSprintFilterTx(ctx, tx, caller, projectID, resolved, fields, publicRead); err != nil {
+			return nil, err
+		}
+	}
+	return resolved, nil
+}
+
+type projectSprintFilterConfig struct {
+	sprintTypeIDs []string
+	srcRelIDs     []string
+	tgtRelIDs     []string
+	restricted    bool
+}
+
+func (c projectSprintFilterConfig) hasRelations() bool {
+	return len(c.srcRelIDs) > 0 || len(c.tgtRelIDs) > 0
+}
+
+func loadProjectSprintFilterConfigsTx(ctx context.Context, tx *sql.Tx, tenantID string, projectIDs []string) (map[string]projectSprintFilterConfig, error) {
+	configs := make(map[string]projectSprintFilterConfig, len(projectIDs))
+	if len(projectIDs) == 0 {
+		return configs, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT p.id, jsonb_build_object(
+			'types', jsonb_path_query_array(rev.definition, '$.types[*] ? (exists (@.sprint))'),
+			'relations', COALESCE(rev.definition->'relations', '[]'::jsonb))
+		FROM projects p
+		JOIN project_config_revisions rev
+			ON (rev.tenant_id, rev.project_id, rev.revision) = (
+				p.tenant_id, p.id,
+				COALESCE(NULLIF(p.current_config_revision, 0), (
+					SELECT latest.revision FROM project_config_revisions latest
+					WHERE (latest.tenant_id, latest.project_id) = (p.tenant_id, p.id)
+					ORDER BY latest.revision DESC LIMIT 1
+				))
+			)
+		WHERE p.tenant_id = $1 AND p.id = ANY($2::text[])
+		  AND jsonb_path_exists(rev.definition, '$.types[*].sprint')`, tenantID, projectIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var projectID string
+		var raw []byte
+		if err := rows.Scan(&projectID, &raw); err != nil {
+			return nil, err
+		}
+		var def configengine.ProjectDefinition
+		if err := json.Unmarshal(raw, &def); err != nil {
+			return nil, err
+		}
+		rels := make(map[string]configengine.Relation, len(def.Relations))
+		for _, rel := range def.Relations {
+			rels[rel.ID] = rel
+		}
+		var cfg projectSprintFilterConfig
+		for _, kind := range def.Types {
+			if kind.Sprint == nil || len(kind.Sprint.ItemRelationIDs) == 0 {
+				continue
+			}
+			cfg.sprintTypeIDs = append(cfg.sprintTypeIDs, kind.ID)
+			if (kind.Visibility != "" && kind.Visibility != "project") ||
+				len(kind.ReadGroupIDs) > 0 || len(kind.VisibilityRules) > 0 {
+				cfg.restricted = true
+			}
+			for _, relID := range kind.Sprint.ItemRelationIDs {
+				rel, ok := rels[relID]
+				if !ok {
+					continue
+				}
+				if _, ok := configengine.SprintItemRelationTarget(rel, kind.ID); !ok {
+					continue
+				}
+				if rel.SourceTypeID == kind.ID {
+					cfg.srcRelIDs = append(cfg.srcRelIDs, rel.ID)
+				} else {
+					cfg.tgtRelIDs = append(cfg.tgtRelIDs, rel.ID)
+				}
+			}
+		}
+		configs[projectID] = cfg
+	}
+	return configs, rows.Err()
+}
+
+type sprintFilterRequests struct {
+	needsActive bool
+	explicitIDs []string
+	hasPresence bool
+}
+
+func collectSprintFilterRequests(filter *viewsquery.RecordQueryFilter, req *sprintFilterRequests) {
+	if filter == nil {
+		return
+	}
+	for i := range filter.All {
+		collectSprintFilterRequests(&filter.All[i], req)
+	}
+	for i := range filter.Any {
+		collectSprintFilterRequests(&filter.Any[i], req)
+	}
+	if filter.Property != "sprint" {
+		return
+	}
+	switch filter.Operator {
+	case "is_empty", "is_set":
+		req.hasPresence = true
+	case "any_of", "none_of":
+		var items []string
+		if json.Unmarshal(filter.Value, &items) != nil {
+			return
+		}
+		for _, item := range items {
+			if item == "active" {
+				req.needsActive = true
+			} else if !slices.Contains(req.explicitIDs, item) {
+				req.explicitIDs = append(req.explicitIDs, item)
+			}
+		}
+	}
+}
+
+func resolveSprintFilterTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	caller viewsquery.Caller,
+	projectID string,
+	filter *viewsquery.RecordQueryFilter,
+	fields map[string]configengine.RecordFilterField,
+	publicRead bool,
+) error {
+	configs, err := loadProjectSprintFilterConfigsTx(ctx, tx, caller.Subject.TenantID(), []string{projectID})
+	if err != nil {
+		return err
+	}
+	cfg := configs[projectID]
+	field := fields["record.sprint"]
+	field.SprintSourceRelationIDs = cfg.srcRelIDs
+	field.SprintTargetRelationIDs = cfg.tgtRelIDs
+	fields["record.sprint"] = field
+
+	var req sprintFilterRequests
+	collectSprintFilterRequests(filter, &req)
+
+	var (
+		activeIDs         []string
+		visibleExplicit   = make(map[string]bool)
+		visibleAllSprints []string
+		rewritePresence   bool
+	)
+	if len(cfg.sprintTypeIDs) > 0 && (req.needsActive || len(req.explicitIDs) > 0 || (req.hasPresence && cfg.restricted)) {
+		memberID := ""
+		admin := false
+		memberHasProject := true
+		if !publicRead && caller.Subject.Kind() == authz.Member {
+			memberID = caller.Subject.MemberID()
+			_, role, err := authzread.ProjectRoleAccess(ctx, tx, caller.Subject, projectID, false)
+			if err != nil {
+				if errs.HasCode(err, "project_not_found") {
+					memberHasProject = false
+				} else {
+					return err
+				}
+			} else {
+				admin = role == "admin"
+			}
+		}
+		if req.needsActive && memberHasProject {
+			var rows *sql.Rows
+			if publicRead {
+				rows, err = tx.QueryContext(ctx, `SELECT r.id::text
+					FROM records r
+					JOIN project_record_flows flow
+						ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+						 = (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
+					CROSS JOIN LATERAL (
+						SELECT definition->>'category' AS category
+						FROM jsonb_array_elements(flow.snapshot->'statuses') AS definition
+						WHERE definition->>'id' = r.status
+						LIMIT 1
+					) status
+					WHERE r.tenant_id = $1 AND r.project_id = $2
+						AND r.type_id = ANY($3::text[])
+						AND r.terminated_at IS NULL
+						AND status.category = 'in_progress'
+						AND `+authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active)+`
+					ORDER BY r.id`,
+					caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs)
+			} else {
+				rows, err = tx.QueryContext(ctx, `SELECT r.id::text
+					FROM records r
+					JOIN project_record_flows flow
+						ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+						 = (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
+					CROSS JOIN LATERAL (
+						SELECT definition->>'category' AS category
+						FROM jsonb_array_elements(flow.snapshot->'statuses') AS definition
+						WHERE definition->>'id' = r.status
+						LIMIT 1
+					) status
+					WHERE r.tenant_id = $1 AND r.project_id = $2
+						AND r.type_id = ANY($3::text[])
+						AND r.terminated_at IS NULL
+						AND status.category = 'in_progress'
+						AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)+`
+					ORDER BY r.id`,
+					caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs, memberID, admin)
+			}
+			if err != nil {
+				return err
+			}
+			activeIDs, err = platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
+				var id string
+				return id, row.Scan(&id)
+			})
+			if err != nil {
+				return err
+			}
+		}
+		if len(req.explicitIDs) > 0 && memberHasProject {
+			var rows *sql.Rows
+			if publicRead {
+				rows, err = tx.QueryContext(ctx, `SELECT r.id::text
+					FROM records r
+					WHERE r.tenant_id = $1 AND r.project_id = $2
+						AND r.type_id = ANY($3::text[])
+						AND r.id = ANY($4::uuid[])
+						AND `+authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active),
+					caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs, req.explicitIDs)
+			} else {
+				rows, err = tx.QueryContext(ctx, `SELECT r.id::text
+					FROM records r
+					WHERE r.tenant_id = $1 AND r.project_id = $2
+						AND r.type_id = ANY($3::text[])
+						AND r.id = ANY($4::uuid[])
+						AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.Active),
+					caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs, req.explicitIDs, memberID, admin)
+			}
+			if err != nil {
+				return err
+			}
+			ids, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
+				var id string
+				return id, row.Scan(&id)
+			})
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				visibleExplicit[id] = true
+			}
+		}
+		// Restricted sprint types cannot use raw link presence without leaking hidden sprints.
+		if req.hasPresence && cfg.restricted && (publicRead || !admin) {
+			rewritePresence = true
+			if memberHasProject {
+				var rows *sql.Rows
+				if publicRead {
+					rows, err = tx.QueryContext(ctx, `SELECT r.id::text
+						FROM records r
+						WHERE r.tenant_id = $1 AND r.project_id = $2
+							AND r.type_id = ANY($3::text[])
+							AND `+authzsql.PublicRowVisible(authzsql.Table("r"), authzsql.Active)+`
+						ORDER BY r.id`,
+						caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs)
+				} else {
+					rows, err = tx.QueryContext(ctx, `SELECT r.id::text
+						FROM records r
+						WHERE r.tenant_id = $1 AND r.project_id = $2
+							AND r.type_id = ANY($3::text[])
+							AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(4), authzsql.Param(5), authzsql.Active)+`
+						ORDER BY r.id`,
+						caller.Subject.TenantID(), projectID, cfg.sprintTypeIDs, memberID, admin)
+				}
+				if err != nil {
+					return err
+				}
+				visibleAllSprints, err = platformdb.ScanRows(rows, func(row platformdb.RowScanner) (string, error) {
+					var id string
+					return id, row.Scan(&id)
+				})
+				if err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return rewriteSprintFilterNode(filter, activeIDs, visibleExplicit, visibleAllSprints, rewritePresence)
+}
+
+func rewriteSprintFilterNode(
+	filter *viewsquery.RecordQueryFilter,
+	activeIDs []string,
+	visibleExplicit map[string]bool,
+	visibleAllSprints []string,
+	rewritePresence bool,
+) error {
+	if filter == nil {
+		return nil
+	}
+	for i := range filter.All {
+		if err := rewriteSprintFilterNode(&filter.All[i], activeIDs, visibleExplicit, visibleAllSprints, rewritePresence); err != nil {
+			return err
+		}
+	}
+	for i := range filter.Any {
+		if err := rewriteSprintFilterNode(&filter.Any[i], activeIDs, visibleExplicit, visibleAllSprints, rewritePresence); err != nil {
+			return err
+		}
+	}
+	if filter.Property != "sprint" {
+		return nil
+	}
+	switch filter.Operator {
+	case "is_set", "is_empty":
+		if !rewritePresence {
+			return nil
+		}
+		if filter.Operator == "is_set" {
+			filter.Operator = "any_of"
+		} else {
+			filter.Operator = "none_of"
+		}
+		ids := visibleAllSprints
+		if len(ids) == 0 {
+			ids = []string{configengine.EmptySprintFilterSentinel}
+		}
+		raw, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		filter.Value = raw
+	case "any_of", "none_of":
+		var items []string
+		if json.Unmarshal(filter.Value, &items) != nil {
+			return nil
+		}
+		resolved := make([]string, 0, len(items))
+		seen := make(map[string]bool, len(items))
+		add := func(id string) {
+			if !seen[id] {
+				seen[id] = true
+				resolved = append(resolved, id)
+			}
+		}
+		for _, item := range items {
+			if item == "active" {
+				for _, id := range activeIDs {
+					add(id)
+				}
+			} else if visibleExplicit[item] {
+				add(item)
+			}
+		}
+		if len(resolved) == 0 {
+			resolved = []string{configengine.EmptySprintFilterSentinel}
+		}
+		raw, err := json.Marshal(resolved)
+		if err != nil {
+			return err
+		}
+		filter.Value = raw
+	}
+	return nil
 }
 
 func projectAuthContext(tx *sql.Tx, subject authz.Subject, projectID, permissionID string) (authz.Context[sql.Tx], error) {
@@ -461,6 +879,17 @@ func scanAccessibleView(row platformdb.RowScanner) (viewsquery.SavedView, error)
 	item.RecordIDs, item.Access = nil, nil
 	if filter, err := configengine.NormalizeRecordQueryFilterForRead(item.Filter); err == nil {
 		item.Filter = filter
+	}
+	if len(item.QuickFilters) == 0 {
+		item.QuickFilters = nil
+	} else {
+		quickFilters := slices.Clone(item.QuickFilters)
+		for i := range quickFilters {
+			if filter, err := configengine.NormalizeRecordQueryFilterForRead(quickFilters[i].Filter); err == nil {
+				quickFilters[i].Filter = filter
+			}
+		}
+		item.QuickFilters = quickFilters
 	}
 	if tree, err := normalizeProjectTreeViewSettings(item.Tree, item.FormulaSort); err == nil {
 		item.Tree = tree

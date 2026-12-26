@@ -211,6 +211,10 @@ type WorkItemQuerySnapshot struct {
 	CreatedAt             time.Time                  `json:"createdAt"`
 	CanEdit               bool                       `json:"canEdit"`
 	HasNewWorkflowVersion *bool                      `json:"hasNewWorkflowVersion,omitempty"`
+	Schedule              *Schedule                  `json:"schedule,omitempty"`
+	StatusName            string                     `json:"statusName,omitempty"`
+	StatusCategory        string                     `json:"statusCategory,omitempty"`
+	StatusColor           string                     `json:"statusColor,omitempty"`
 	Revision              WorkItemRevision           `json:"revision"`
 }
 

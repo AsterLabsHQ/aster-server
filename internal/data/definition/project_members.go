@@ -29,7 +29,8 @@ func (s *Service) ProjectMembers(ctx context.Context, actor definitionbiz.Actor,
 		if _, _, err := projectAccess(ctx, tx, actor, projectID, false); err != nil {
 			return nil, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT pm.member_id, COALESCE(m.name, u.nickname, u.name), pm.role
+		rows, err := tx.QueryContext(ctx, `SELECT pm.member_id, COALESCE(m.name, u.nickname, u.name), pm.role, m.kind,
+				m.disabled_at IS NOT NULL OR (u.id IS NOT NULL AND u.status <> 'active')
 			FROM project_members pm
 			JOIN tenant_members m ON (m.tenant_id, m.id) = (pm.tenant_id, pm.member_id)
 			LEFT JOIN users u ON u.id = m.user_id
@@ -37,7 +38,7 @@ func (s *Service) ProjectMembers(ctx context.Context, actor definitionbiz.Actor,
 			ORDER BY COALESCE(m.name, u.nickname, u.name), pm.member_id`, actor.TenantID(), projectID)
 		return querySpaceRows(rows, err, func(row scanner) (definitionbiz.ProjectMember, error) {
 			var item definitionbiz.ProjectMember
-			err := row.Scan(&item.ID, &item.Name, &item.Role)
+			err := row.Scan(&item.ID, &item.Name, &item.Role, &item.Kind, &item.Disabled)
 			return item, err
 		})
 	})
@@ -48,7 +49,7 @@ func (s *Service) MemberCandidates(ctx context.Context, actor definitionbiz.Acto
 		if _, err := requireConfigAdmin(ctx, tx, actor, projectID, false); err != nil {
 			return nil, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT m.id, COALESCE(m.name, u.nickname, u.name)
+		rows, err := tx.QueryContext(ctx, `SELECT m.id, COALESCE(m.name, u.nickname, u.name), m.kind
 			FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
 			WHERE m.tenant_id = $1 AND m.disabled_at IS NULL AND NOT EXISTS (
 				SELECT 1 FROM project_members pm
@@ -56,75 +57,95 @@ func (s *Service) MemberCandidates(ctx context.Context, actor definitionbiz.Acto
 			) ORDER BY COALESCE(m.name, u.nickname, u.name), m.id`, actor.TenantID(), projectID)
 		return querySpaceRows(rows, err, func(row scanner) (definitionbiz.Member, error) {
 			var item definitionbiz.Member
-			err := row.Scan(&item.ID, &item.Name)
+			err := row.Scan(&item.ID, &item.Name, &item.Kind)
 			return item, err
 		})
 	})
 }
 
-func (s *Service) SetProjectMember(ctx context.Context, actor definitionbiz.Actor, projectID, memberID, role string) (definitionbiz.ProjectMember, error) {
+func projectRoleRank(role string) int {
 	switch role {
-	case "admin", "editor", "viewer":
+	case "viewer":
+		return 1
+	case "editor":
+		return 2
+	case "admin":
+		return 3
 	default:
+		return 0
+	}
+}
+
+func (s *Service) SetProjectMember(ctx context.Context, actor definitionbiz.Actor, projectID, memberID, role string) (definitionbiz.ProjectMember, error) {
+	if projectRoleRank(role) == 0 {
 		return definitionbiz.ProjectMember{}, invalid("invalid_project_role", "请选择管理员、编辑者或观察者")
 	}
 	return writeSpaceValue(ctx, s, func(tx *sql.Tx) (definitionbiz.ProjectMember, error) {
-		if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
-			return definitionbiz.ProjectMember{}, err
-		}
-		if _, err := requireConfigAdmin(ctx, tx, actor, projectID, true); err != nil {
-			return definitionbiz.ProjectMember{}, err
-		}
-		var member definitionbiz.ProjectMember
-		var previousRole sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT m.id, COALESCE(m.name, u.nickname, u.name), pm.role
-			FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
-			LEFT JOIN project_members pm
-				ON (pm.tenant_id, pm.project_id, pm.member_id) = (m.tenant_id, $2, m.id)
-			WHERE m.tenant_id = $1 AND m.id = $3 AND m.disabled_at IS NULL`, actor.TenantID(), projectID, memberID).
-			Scan(&member.ID, &member.Name, &previousRole)
-		if errors.Is(err, sql.ErrNoRows) {
-			return definitionbiz.ProjectMember{}, missing("tenant_member_not_found", "组织成员不存在或无法访问")
-		}
-		if err != nil {
-			return definitionbiz.ProjectMember{}, err
-		}
-		member.Role = role
-		if previousRole.Valid && previousRole.String == role {
-			return member, nil
-		}
-		if previousRole.String == "admin" {
-			if err := requireAnotherAdmin(ctx, tx, actor.TenantID(), projectID, memberID); err != nil {
-				return definitionbiz.ProjectMember{}, err
-			}
-		}
-		if previousRole.Valid && role == "viewer" {
-			if s.projectMemberWorkItemCleanup == nil {
-				return definitionbiz.ProjectMember{}, errors.New("definition service has no project member work-item cleanup collaborator")
-			}
-			if err := s.projectMemberWorkItemCleanup.InvalidateMemberNodeVotes(ctx, tx, actor, projectID, memberID); err != nil {
-				return definitionbiz.ProjectMember{}, err
-			}
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO project_members (tenant_id, project_id, member_id, role)
-			VALUES ($1, $2, $3, $4)
-			ON CONFLICT (tenant_id, project_id, member_id) DO UPDATE SET role = excluded.role`,
-			actor.TenantID(), projectID, memberID, role)
-		if err != nil {
-			return definitionbiz.ProjectMember{}, err
-		}
-		eventType := "project.member_added"
-		data := map[string]string{"memberId": memberID, "role": role}
-		if previousRole.Valid {
-			eventType = "project.member_role_changed"
-			data["previousRole"] = previousRole.String
-		}
-		if err := s.appendProjectEvent(ctx, tx, actor, projectID, eventType,
-			eventResource{Type: "project_member", ID: memberID}, data); err != nil {
-			return definitionbiz.ProjectMember{}, err
-		}
-		return member, nil
+		return s.setProjectMemberTx(ctx, tx, actor, projectID, memberID, role, false)
 	})
+}
+
+func (s *Service) setProjectMemberTx(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, memberID, role string, noDowngrade bool) (definitionbiz.ProjectMember, error) {
+	if projectRoleRank(role) == 0 {
+		return definitionbiz.ProjectMember{}, invalid("invalid_project_role", "请选择管理员、编辑者或观察者")
+	}
+	if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
+		return definitionbiz.ProjectMember{}, err
+	}
+	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, true); err != nil {
+		return definitionbiz.ProjectMember{}, err
+	}
+	var member definitionbiz.ProjectMember
+	var previousRole sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT m.id, COALESCE(m.name, u.nickname, u.name), pm.role, m.kind,
+			u.id IS NOT NULL AND u.status <> 'active'
+		FROM tenant_members m LEFT JOIN users u ON u.id = m.user_id
+		LEFT JOIN project_members pm
+			ON (pm.tenant_id, pm.project_id, pm.member_id) = (m.tenant_id, $2, m.id)
+		WHERE m.tenant_id = $1 AND m.id = $3 AND m.disabled_at IS NULL`, actor.TenantID(), projectID, memberID).
+		Scan(&member.ID, &member.Name, &previousRole, &member.Kind, &member.Disabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return definitionbiz.ProjectMember{}, missing("tenant_member_not_found", "组织成员不存在或无法访问")
+	}
+	if err != nil {
+		return definitionbiz.ProjectMember{}, err
+	}
+	if previousRole.Valid && (previousRole.String == role || (noDowngrade && projectRoleRank(previousRole.String) >= projectRoleRank(role))) {
+		member.Role = previousRole.String
+		return member, nil
+	}
+	member.Role = role
+	if previousRole.String == "admin" {
+		if err := requireAnotherAdmin(ctx, tx, actor.TenantID(), projectID, memberID); err != nil {
+			return definitionbiz.ProjectMember{}, err
+		}
+	}
+	if previousRole.Valid && role == "viewer" {
+		if s.projectMemberWorkItemCleanup == nil {
+			return definitionbiz.ProjectMember{}, errors.New("definition service has no project member work-item cleanup collaborator")
+		}
+		if err := s.projectMemberWorkItemCleanup.InvalidateMemberNodeVotes(ctx, tx, actor, projectID, memberID); err != nil {
+			return definitionbiz.ProjectMember{}, err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO project_members (tenant_id, project_id, member_id, role)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (tenant_id, project_id, member_id) DO UPDATE SET role = excluded.role`,
+		actor.TenantID(), projectID, memberID, role)
+	if err != nil {
+		return definitionbiz.ProjectMember{}, err
+	}
+	eventType := "project.member_added"
+	data := map[string]string{"memberId": memberID, "role": role}
+	if previousRole.Valid {
+		eventType = "project.member_role_changed"
+		data["previousRole"] = previousRole.String
+	}
+	if err := s.appendProjectEvent(ctx, tx, actor, projectID, eventType,
+		eventResource{Type: "project_member", ID: memberID}, data); err != nil {
+		return definitionbiz.ProjectMember{}, err
+	}
+	return member, nil
 }
 
 func (s *Service) RemoveProjectMember(ctx context.Context, actor definitionbiz.Actor, projectID, memberID string) error {

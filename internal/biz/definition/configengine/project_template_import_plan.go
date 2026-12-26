@@ -120,10 +120,26 @@ func rewriteImportedTemplateView(view ProjectTemplateSharedView, id, name string
 	view.GroupFieldID = rewrite(projectDefinitionField, view.GroupFieldID)
 	view.Columns = RewriteProjectViewColumns(view.Columns, rewrite)
 	view.Filter = CloneRecordFilter(view.Filter, func(id string) string { return rewrite(projectDefinitionField, id) })
+	rewriteRecordFilterTypes(view.Filter, func(id string) string { return rewrite(projectDefinitionType, id) })
+	if len(view.QuickFilters) != 0 {
+		quickFilters := make([]ViewQuickFilter, len(view.QuickFilters))
+		for i, quickFilter := range view.QuickFilters {
+			quickFilter.Filter = CloneRecordFilter(quickFilter.Filter, func(id string) string { return rewrite(projectDefinitionField, id) })
+			rewriteRecordFilterTypes(quickFilter.Filter, func(id string) string { return rewrite(projectDefinitionType, id) })
+			quickFilters[i] = quickFilter
+		}
+		view.QuickFilters = quickFilters
+	}
 	if view.FormulaSort != nil {
 		sort := *view.FormulaSort
 		sort.FieldID = rewrite(projectDefinitionField, sort.FieldID)
 		view.FormulaSort = &sort
+	}
+	view.FieldSorts = slices.Clone(view.FieldSorts)
+	for i, sort := range view.FieldSorts {
+		if sort.FieldID != "" {
+			view.FieldSorts[i].FieldID = rewrite(projectDefinitionField, sort.FieldID)
+		}
 	}
 	return view
 }
@@ -202,29 +218,70 @@ func rewriteImportedTemplateAutomation(rule AutomationTemplate, id, name string,
 		rule.Trigger.Collection = &collection
 	}
 	rule.Conditions = rewriteImportedAutomationConditions(rule.Conditions, rewrite)
-	rule.Action.TypeID = rewrite(projectDefinitionType, rule.Action.TypeID)
-	rule.Action.WorkflowID = rewrite(projectDefinitionWorkflow, rule.Action.WorkflowID)
-	rule.Action.Values = rewriteImportedTemplateFieldValues(rule.Action.Values, rewrite)
-	rule.Action.Recipients = slices.Clone(rule.Action.Recipients)
-	for i := range rule.Action.Recipients {
-		selector := &rule.Action.Recipients[i]
-		selector.MemberIDs = slices.Clone(selector.MemberIDs)
+	actions := slices.Clone(rule.EffectiveActions())
+	for i := range actions {
+		actions[i] = rewriteImportedAutomationAction(actions[i], rewrite)
+	}
+	if len(actions) == 1 {
+		rule.Action = actions[0]
+		rule.Actions = nil
+	} else {
+		rule.Action = AutomationAction{}
+		rule.Actions = actions
+	}
+	return rule
+}
+
+func rewriteImportedAutomationAction(action AutomationAction, rewrite func(kind, id string) string) AutomationAction {
+	action = action.Clone()
+	action.TypeID = rewrite(projectDefinitionType, action.TypeID)
+	action.WorkflowID = rewrite(projectDefinitionWorkflow, action.WorkflowID)
+	action.Values = rewriteImportedTemplateFieldValues(action.Values, rewrite)
+	for i := range action.Recipients {
+		selector := &action.Recipients[i]
 		selector.RoleIDs = rewriteProjectImportReferences(selector.RoleIDs, projectDefinitionRole, rewrite)
 	}
-	rule.Action.NotificationTemplate = rule.Action.NotificationTemplate.RewriteFields(func(id string) string {
+	action.NotificationTemplate = action.NotificationTemplate.RewriteFields(func(id string) string {
 		return rewrite(projectDefinitionField, id)
 	})
-	return rule
+	return action
 }
 
 func rewriteImportedAutomationConditions(conditions []AutomationCondition, rewrite func(kind, id string) string) []AutomationCondition {
 	result := slices.Clone(conditions)
 	for i := range result {
 		condition := &result[i]
-		condition.FieldID = rewrite(projectDefinitionField, condition.FieldID)
+		if condition.FieldID != "" {
+			condition.FieldID = rewrite(projectDefinitionField, condition.FieldID)
+		}
 		condition.Equals = slices.Clone(condition.Equals)
+		condition.Value = slices.Clone(condition.Value)
+		if condition.Property == "type" {
+			rewriteConditionTypes(&condition.Equals, rewrite)
+			rewriteConditionTypes(&condition.Value, rewrite)
+		}
 	}
 	return result
+}
+
+func rewriteConditionTypes(raw *json.RawMessage, rewrite func(kind, id string) string) {
+	if len(*raw) == 0 {
+		return
+	}
+	var single string
+	if json.Unmarshal(*raw, &single) == nil {
+		if encoded, err := json.Marshal(rewrite(projectDefinitionType, single)); err == nil {
+			*raw = encoded
+		}
+		return
+	}
+	var list []string
+	if json.Unmarshal(*raw, &list) == nil {
+		rewritten := rewriteProjectImportReferences(list, projectDefinitionType, rewrite)
+		if encoded, err := json.Marshal(rewritten); err == nil {
+			*raw = encoded
+		}
+	}
 }
 
 func rewriteImportedTemplateFieldValues(values map[string]json.RawMessage, rewrite func(kind, id string) string) map[string]json.RawMessage {

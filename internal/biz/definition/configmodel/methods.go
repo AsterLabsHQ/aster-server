@@ -1,17 +1,185 @@
 package configmodel
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
+
+// MaxOptionDepth is the maximum nesting depth of cascading field options.
+const MaxOptionDepth = 5
+
+// CloneNumberFormat returns a deep copy of format, or nil when format is nil.
+func CloneNumberFormat(format *NumberFormat) *NumberFormat {
+	if format == nil {
+		return nil
+	}
+	copied := *format
+	if format.Decimals != nil {
+		decimals := *format.Decimals
+		copied.Decimals = &decimals
+	}
+	return &copied
+}
+
+// OptionEffectivelyDisabled returns the set of option IDs that are disabled directly
+// or through any disabled ancestor.
+func OptionEffectivelyDisabled(options []Option) map[string]bool {
+	if len(options) == 0 {
+		return nil
+	}
+	byID := make(map[string]Option, len(options))
+	hasDisabled := false
+	for _, opt := range options {
+		byID[opt.ID] = opt
+		if opt.Disabled {
+			hasDisabled = true
+		}
+	}
+	if !hasDisabled {
+		return nil
+	}
+	disabled := make(map[string]bool)
+	for _, opt := range options {
+		cur := opt
+		for depth := 0; depth <= MaxOptionDepth+1; depth++ {
+			if cur.Disabled {
+				disabled[opt.ID] = true
+				break
+			}
+			if cur.ParentID == "" {
+				break
+			}
+			parent, ok := byID[cur.ParentID]
+			if !ok {
+				break
+			}
+			cur = parent
+		}
+	}
+	return disabled
+}
+
+// OptionHasChildren returns the set of option IDs that are referenced as a parent
+// by at least one option (enabled or disabled) in the same field.
+func OptionHasChildren(options []Option) map[string]bool {
+	var parents map[string]bool
+	for _, opt := range options {
+		if opt.ParentID == "" {
+			continue
+		}
+		if parents == nil {
+			parents = make(map[string]bool)
+		}
+		parents[opt.ParentID] = true
+	}
+	return parents
+}
+
+// OptionParentMap returns optionID -> parentID for options that have a parent.
+func OptionParentMap(options []Option) map[string]string {
+	var parents map[string]string
+	for _, opt := range options {
+		if opt.ParentID == "" {
+			continue
+		}
+		if parents == nil {
+			parents = make(map[string]string)
+		}
+		parents[opt.ID] = opt.ParentID
+	}
+	return parents
+}
+
+// OptionPaths returns optionID -> "Root / ... / Label" for every option that has a parent.
+// Options without a parent are omitted so flat fields pay no allocation.
+func OptionPaths(options []Option) map[string]string {
+	if !slices.ContainsFunc(options, func(opt Option) bool { return opt.ParentID != "" }) {
+		return nil
+	}
+	byID := make(map[string]Option, len(options))
+	for _, opt := range options {
+		byID[opt.ID] = opt
+	}
+	paths := make(map[string]string)
+	for _, opt := range options {
+		if opt.ParentID == "" {
+			continue
+		}
+		parts := []string{opt.Label}
+		cur := opt
+		seen := map[string]bool{opt.ID: true}
+		for cur.ParentID != "" && len(parts) <= MaxOptionDepth {
+			if seen[cur.ParentID] {
+				break
+			}
+			parent, ok := byID[cur.ParentID]
+			if !ok {
+				break
+			}
+			seen[parent.ID] = true
+			parts = append(parts, parent.Label)
+			cur = parent
+		}
+		slices.Reverse(parts)
+		paths[opt.ID] = strings.Join(parts, " / ")
+	}
+	return paths
+}
+
+// ExpandOptionIDsFromParents expands selected option IDs to include every descendant
+// reachable via parents (optionID -> parentID), preserving deterministic display order.
+// The boolean reports whether any descendant was added.
+func ExpandOptionIDsFromParents(options []string, parents map[string]string, selected []string) ([]string, bool) {
+	if len(parents) == 0 || len(selected) == 0 {
+		return selected, false
+	}
+	children := make(map[string][]string)
+	for _, id := range options {
+		if parentID := parents[id]; parentID != "" {
+			children[parentID] = append(children[parentID], id)
+		}
+	}
+	if len(children) == 0 {
+		return selected, false
+	}
+	seen := make(map[string]bool, len(selected))
+	initial := make(map[string]bool, len(selected))
+	for _, id := range selected {
+		initial[id] = true
+	}
+	expanded := make([]string, 0, len(selected))
+	added := false
+	var appendSubtree func(id string, depth int)
+	appendSubtree = func(id string, depth int) {
+		if seen[id] || depth > MaxOptionDepth+1 {
+			return
+		}
+		seen[id] = true
+		if !initial[id] {
+			added = true
+		}
+		expanded = append(expanded, id)
+		for _, childID := range children[id] {
+			appendSubtree(childID, depth+1)
+		}
+	}
+	for _, id := range selected {
+		appendSubtree(id, 1)
+	}
+	return expanded, added
+}
 
 // AsField projects a compound child definition onto a standalone Field value.
 func (child CompoundFieldChild) AsField() Field {
 	return Field{
-		ID:        child.ID,
-		Name:      child.Name,
-		HelpText:  child.HelpText,
-		HelpLinks: child.HelpLinks,
-		Kind:      child.Kind,
-		Required:  child.Required,
-		Options:   child.Options,
+		ID:           child.ID,
+		Name:         child.Name,
+		HelpText:     child.HelpText,
+		HelpLinks:    child.HelpLinks,
+		Kind:         child.Kind,
+		Required:     child.Required,
+		Options:      child.Options,
+		NumberFormat: CloneNumberFormat(child.NumberFormat),
 	}
 }
 
@@ -44,6 +212,7 @@ func (field ProjectField) AsProjectField(required bool) Field {
 		Children:       field.Children,
 		CompoundLayout: field.CompoundLayout,
 		Formula:        field.Formula,
+		NumberFormat:   CloneNumberFormat(field.NumberFormat),
 	}
 }
 

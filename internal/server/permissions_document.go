@@ -30,7 +30,8 @@ func AuthorizationDocument() string {
 
 	result.WriteString("\n## HTTP entries\n\n")
 	result.WriteString("Only entries marked `member-token (human or agent)` accept agent member tokens. Other `member-token` entries require a human. ")
-	result.WriteString("Agent reads still require normal resource permissions. Runtime credentials are accepted only on the HTTPS runtime control routes. Run credentials are restricted to HTTPS POST on the matching run's questions endpoint.\n\n")
+	result.WriteString("Agent reads still require normal resource permissions. Runtime credentials are accepted only on the HTTPS runtime control routes. ")
+	result.WriteString("Run credentials allow HTTPS POST to the matching run's questions endpoint and to `/open/v1/agent-runtime/v1/mcp`. Each tool requires a live delegation and the configured tool grant. Both participants' permissions apply.\n\n")
 	result.WriteString("| Method | Path | Entry class | Allowed credentials | Installation scope alternatives |\n")
 	result.WriteString("| --- | --- | --- | --- | --- |\n")
 	entries := AuthorizationHTTPEntries()

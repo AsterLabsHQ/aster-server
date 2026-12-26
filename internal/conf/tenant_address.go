@@ -139,6 +139,12 @@ func PasswordSetupURL(origin string, personal bool, token string) string {
 	return origin + path + "#" + url.Values{"password-setup": {token}}.Encode()
 }
 
+// InvitationURL keeps the invitation token in the browser fragment so it is
+// not sent to servers or written to request logs.
+func InvitationURL(accountOrigin, token string) string {
+	return accountOrigin + "/invitations#" + url.Values{"token": {token}}.Encode()
+}
+
 // OrganizationOrigin produces the canonical origin for links belonging to slug.
 func (a TenantAddresses) OrganizationOrigin(slug string) (string, error) {
 	if a.authority == "" || !ValidTenantSlug(slug) {

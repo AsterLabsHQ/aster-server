@@ -16,6 +16,7 @@ import (
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 	planningtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/planning"
 )
 
@@ -186,14 +187,21 @@ func (s *Service) RecordPlanWithOptions(ctx context.Context, actor planningbiz.A
 				}
 			}
 		}
-		// Only complete administrators can schedule. Do not add a topology
-		// signal to any other reader's projection or issue a partial proof.
-		if canEdit && !truncated && fullSettingsRevision != nil {
+		// The proof of another editor covers only the rows that they can see, so
+		// it does not tell them that anything is hidden.
+		if canEdit && !truncated && !actor.IsApplication() {
 			calendar, err := loadTenantWorkCalendarTx(ctx, access.tx, access.tenantID())
 			if err != nil {
 				return err
 			}
-			if err := access.projectScheduleRevisions(ctx, root.ID, rows, *fullSettingsRevision, calendar.Revision); err != nil {
+			if fullSettingsRevision != nil {
+				err = access.projectScheduleRevisions(ctx, root.ID, rows, *fullSettingsRevision, calendar.Revision)
+			} else if err = requireRecordSchedulePublication(ctx, access, root); err == nil {
+				err = access.projectVisibleScheduleRevisions(ctx, root.ID, rows, calendar.Revision)
+			} else if errs.HasCode(err, "record_plan_draft_publish_forbidden") {
+				err = nil // The plan, or one further up, publishes its dates through a draft.
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -385,7 +393,7 @@ func selectRecordPlanRows(ctx context.Context, access planAccess, rootID string)
 		SELECT id, parent_id FROM plan_tree LIMIT $6
 	)
 	SELECT r.id, r.revision, picked.parent_id, t.id IS NOT NULL, r.title, r.status,
-		COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''),
+		COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''), `+statussql.Color+`,
 		COALESCE(to_char(r.planned_start_date, 'YYYY-MM-DD'), ''),
 		COALESCE(to_char(r.planned_due_date, 'YYYY-MM-DD'), ''), r.estimate_minutes, t.base_duration_workdays,
 		COALESCE((SELECT jsonb_agg(a.member_id ORDER BY a.member_id)
@@ -418,7 +426,7 @@ func scanRecordPlanRow(row scanner) (planningbiz.RecordPlanRow, error) {
 	var minutes, baseDuration sql.NullInt32
 	var assignees, predecessors []byte
 	err := row.Scan(&result.RecordID, &result.RecordRevision, &ownerID, &task, &result.Title, &result.Status, &result.StatusName,
-		&result.StatusCategory, &schedule.StartDate, &schedule.DueDate, &minutes, &baseDuration, &assignees, &predecessors)
+		&result.StatusCategory, &result.StatusColor, &schedule.StartDate, &schedule.DueDate, &minutes, &baseDuration, &assignees, &predecessors)
 	if err != nil {
 		return planningbiz.RecordPlanRow{}, err
 	}

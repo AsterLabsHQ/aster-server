@@ -3,6 +3,8 @@ package configengine
 import (
 	"slices"
 	"testing"
+
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 )
 
 func TestProjectViewScheduleSettingsValidationAndPortability(t *testing.T) {
@@ -55,6 +57,27 @@ func TestProjectViewScheduleSettingsValidationAndPortability(t *testing.T) {
 	}
 }
 
+func TestProjectViewCalendarUsesDateFieldsOfTheType(t *testing.T) {
+	fields := map[string]Field{"due": {ID: "due", Kind: "date"}, "began": {ID: "began", Kind: "date"}, "span": {ID: "span", Kind: "date_range"}, "note": {ID: "note", Kind: "text"}}
+	for _, test := range []struct {
+		layout, start, end string
+		valid              bool
+	}{
+		{"calendar", "due", "", true}, {"gantt", "began", "due", true}, {"table", "span", "", true}, {"", "span", "", true},
+		{"calendar", "span", "due", false}, {"calendar", "due", "span", false}, {"calendar", "note", "", false}, {"calendar", "due", "note", false},
+		{"calendar", "gone", "", false}, {"calendar", "due", "due", false}, {"calendar", "", "due", false}, {"month", "due", "", false},
+	} {
+		settings, err := NormalizeProjectViewScheduleSettings(&ProjectViewScheduleSettings{Layout: test.layout,
+			Calendar: &viewsmodel.ProjectViewCalendarSettings{StartFieldID: test.start, EndFieldID: test.end}}, "list")
+		if err == nil {
+			err = ViewCatalog{}.ValidateSchedule(settings, ProjectHierarchyTree{}, fields)
+		}
+		if (err == nil) != test.valid {
+			t.Errorf("%+v: %v", test, err)
+		}
+	}
+}
+
 func TestProjectViewScheduleTemplateImportRewritesIndependentColumns(t *testing.T) {
 	ordinaryColumns := []string{"__type"}
 	scheduleColumns := []string{"__schedule", "planned"}
@@ -63,7 +86,8 @@ func TestProjectViewScheduleTemplateImportRewritesIndependentColumns(t *testing.
 		Columns: &ordinaryColumns, Tree: &ProjectTreeViewSettings{TreeID: "delivery", Depth: 2},
 		Schedule: &ProjectViewScheduleSettings{Columns: &scheduleColumns,
 			Levels:     []ProjectViewScheduleLevel{{Level: 2, Columns: &scheduleColumns}},
-			NodeFilter: &ProjectViewScheduleNodeFilter{ScheduleRequired: &required, Statuses: []string{"active"}}, ShowTasks: true},
+			NodeFilter: &ProjectViewScheduleNodeFilter{ScheduleRequired: &required, Statuses: []string{"active"}}, ShowTasks: true,
+			Layout: "calendar", Calendar: &viewsmodel.ProjectViewCalendarSettings{StartFieldID: "planned"}},
 	}}
 	field := ProjectTemplateImportReference{Kind: projectDefinitionField, ID: "planned"}
 	component := projectImportComponent{Ref: ProjectTemplateImportReference{Kind: projectTemplateComponentSharedView, ID: view.SourceID}, Definition: view}
@@ -73,6 +97,7 @@ func TestProjectViewScheduleTemplateImportRewritesIndependentColumns(t *testing.
 	if !slices.Contains(imported.Dependencies, field) || !slices.Equal(*got.Columns, ordinaryColumns) ||
 		!slices.Equal(*got.Schedule.ColumnsForLevel(1), []string{"__schedule", "local-planned"}) ||
 		!slices.Equal(*got.Schedule.ColumnsForLevel(2), []string{"__schedule", "local-planned"}) || got.Schedule.ColumnsForLevel(3) != nil ||
+		got.Schedule.Layout != "calendar" || got.Schedule.Calendar.StartFieldID != "local-planned" || view.Schedule.Calendar.StartFieldID != "planned" ||
 		!got.Schedule.ShowTasks || got.Schedule.NodeFilter.ScheduleRequired == nil || *got.Schedule.NodeFilter.ScheduleRequired {
 		t.Fatalf("template import did not preserve independent schedule columns and filters: %+v", got.Schedule)
 	}

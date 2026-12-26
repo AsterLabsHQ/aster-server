@@ -51,7 +51,13 @@ func TestCustomTaskFormsOnPostgres(t *testing.T) {
 	}
 	direct := workitemmodel.CreateWorkItemInput{TypeID: "qa-task", Title: "显式创建的审验任务", RoleAssignments: map[string][]string{"reviewer": {reviewer.MemberID}}}
 	_, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, direct, "")
-	requireDomainError(t, err, http.StatusBadRequest, "create_form_required_field")
+	requireFieldError(t, err, "create_form_required_field", "finding")
+	// Someone who cannot read the field does not learn its ID.
+	_, err = createAPITestRecord(t, world.WorkItems, ctx, builder, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "qa-task", Title: "无法读取审验发现"}, "")
+	requireFieldError(t, err, "create_form_required_field")
+	direct.Values = map[string]json.RawMessage{"evidence-needed": json.RawMessage(`"yes"`)}
+	_, err = createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, direct, "")
+	requireFieldError(t, err, "invalid_field_value", "evidence-needed")
 	direct.Values = map[string]json.RawMessage{"evidence-needed": json.RawMessage("false")}
 	withoutEvidence, err := createAPITestRecord(t, world.WorkItems, ctx, admin, project.ID, direct, "")
 	must(t, err)

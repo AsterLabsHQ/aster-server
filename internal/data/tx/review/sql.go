@@ -10,7 +10,7 @@ const RecordWorkflowEpochForRecordSQL = `COALESCE((SELECT migration.record_revis
 const CurrentReviewIssueSourceSQL = `receipt.gate_workflow_epoch=` + RecordWorkflowEpochForRecordSQL
 
 // ReviewIssueClosedSQL matches a closed issue record alias issue using its own pinned workflow snapshot.
-const ReviewIssueClosedSQL = `(issue.deleted_at IS NOT NULL OR issue.archived_at IS NOT NULL OR EXISTS (
+const ReviewIssueClosedSQL = `(issue.deleted_at IS NOT NULL OR issue.archived_at IS NOT NULL OR issue.terminated_at IS NOT NULL OR EXISTS (
 	SELECT 1 FROM project_record_flows issue_flow
 	CROSS JOIN LATERAL jsonb_array_elements(issue_flow.snapshot->'statuses') status(definition)
 	WHERE (issue_flow.tenant_id,issue_flow.project_id,issue_flow.config_revision,issue_flow.type_id,issue_flow.flow_key)

@@ -134,7 +134,7 @@ func deliverableAutomaticNodeCandidates(ctx context.Context, queue *deliverableR
 	SELECT r.id FROM affected JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,$2,affected.id)
 	JOIN project_record_flows f ON (f.tenant_id,f.project_id,f.config_revision,f.type_id,f.flow_key)=
 		(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
-	WHERE r.archived_at IS NULL AND r.deleted_at IS NULL AND f.snapshot#>'{nodeFlow,nodes}' @> '[{"autoCompleteOnDeliverables":true}]'::jsonb
+	WHERE r.archived_at IS NULL AND r.deleted_at IS NULL AND r.terminated_at IS NULL AND r.frozen_at IS NULL AND f.snapshot#>'{nodeFlow,nodes}' @> '[{"autoCompleteOnDeliverables":true}]'::jsonb
 	ORDER BY r.id`, queue.tenantID, queue.projectID, seeds)
 	return scanRows(rows, err, func(row scanner) (string, error) {
 		var id string
@@ -148,6 +148,9 @@ func (s *Service) reconcileOneDeliverableNodeFlow(ctx context.Context, access re
 	before, err := findFullRecord(ctx, tx, actor.TenantID(), projectID, id)
 	if err != nil {
 		return false, err
+	}
+	if before.Termination != nil || before.Freeze != nil {
+		return false, nil
 	}
 	flow, state, err := loadRequiredRecordNodeFlow(ctx, tx, actor.TenantID(), projectID, id)
 	if err != nil {
@@ -236,6 +239,7 @@ func (command deliverableNodeCompletion) completionAudit(before workitembiz.Reco
 	audit.Resource.Revision++
 	audit.Completed = command.attempt
 	audit.StatusFrom, audit.StatusTo = before.Status, mutation.record.Status
+	audit.StatusToCategory = statusCategory(mutation.record.Workflow, mutation.record.Status)
 	return audit
 }
 

@@ -95,7 +95,8 @@ func (s *Service) enqueueCrossSpaceFlowOnReviewIssueClosure(ctx context.Context,
 		return nil
 	}
 	switch event.Type {
-	case "work_item.status_changed", "work_item.workflow_migrated", "work_item.archived", eventmodel.RecordDeletedEvent:
+	case "work_item.status_changed", "work_item.workflow_migrated", eventmodel.RecordTypeChangedEvent,
+		"work_item.archived", eventmodel.RecordTerminatedEvent, eventmodel.RecordDeletedEvent:
 	default:
 		return nil
 	}

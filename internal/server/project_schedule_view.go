@@ -26,11 +26,39 @@ func validateProjectViewScheduleSettingsJSON(raw json.RawMessage, template bool)
 			return validateScheduleViewNodeFilterJSON(value, template)
 		case "showTasks", "showDependencies":
 			return validateScheduleViewBool(value)
+		case "layout":
+			if string(value) != `"table"` && string(value) != `"gantt"` && string(value) != `"calendar"` {
+				return errors.New("schedule layout must be table, gantt or calendar")
+			}
+		case "calendar":
+			return validateScheduleViewCalendarJSON(value)
 		default:
 			return errors.New("unknown schedule settings property")
 		}
 		return nil
 	})
+}
+
+func validateScheduleViewCalendarJSON(raw json.RawMessage) error {
+	hasStart := false
+	err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		switch name {
+		case "startFieldId":
+			hasStart = true
+		case "endFieldId":
+		default:
+			return errors.New("unknown schedule calendar property")
+		}
+		var id string
+		if json.Unmarshal(value, &id) != nil || !validIdentifier(id) {
+			return errors.New("invalid schedule calendar field")
+		}
+		return nil
+	})
+	if err == nil && !hasStart {
+		return errors.New("a schedule calendar requires startFieldId")
+	}
+	return err
 }
 
 func validateScheduleViewLevelJSON(raw json.RawMessage) error {

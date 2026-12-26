@@ -392,6 +392,30 @@ func TestScheduleServiceAuthzHolidaysPeersAndTwoWorldCursorNonInterferenceOnPost
 		return pages
 	}
 
+	// Task A2 starts after this window. The link still leads to its bar, but a
+	// node or task that the caller cannot see is never named.
+	endOfWindow := func(caller viewsquery.Caller) []byte {
+		t.Helper()
+		page, err := svc.QueryProjectViewSchedule(ctx, caller, projectID, listViewID, schedulequery.Query{
+			StartDate: "2026-06-01", EndDate: "2026-06-02",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.PeerBars) != 1 || page.PeerBars[0].RecordID != taskA2 || page.PeerBars[0].StartDate != "2026-06-04" {
+			t.Fatalf("the window does not name exactly the visible task behind it: %+v", page.PeerBars)
+		}
+		index := slices.IndexFunc(page.Dependencies, func(edge schedulequery.Dependency) bool { return edge.Target == page.PeerBars[0].Endpoint() })
+		if len(page.Dependencies) != 1 || index != 0 || page.Dependencies[0].Violated || !page.Dependencies[0].Critical {
+			t.Fatalf("unexpected links at the end of the window: %+v", page.Dependencies)
+		}
+		raw, err := json.Marshal(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	viewerWindowBefore, appWindowBefore := endOfWindow(viewerCaller), endOfWindow(appCaller)
 	viewerListBefore := collectAllPages(t, viewerCaller, listViewID)
 	viewerTreeBefore := collectAllPages(t, viewerCaller, treeViewID)
 	appListBefore := collectAllPages(t, appCaller, listViewID)
@@ -453,6 +477,8 @@ func TestScheduleServiceAuthzHolidaysPeersAndTwoWorldCursorNonInterferenceOnPost
 			}
 		}
 	}
+	assertEqualPages("viewer window", [][]byte{viewerWindowBefore}, [][]byte{endOfWindow(viewerCaller)})
+	assertEqualPages("app window", [][]byte{appWindowBefore}, [][]byte{endOfWindow(appCaller)})
 	assertEqualPages("viewer list", viewerListBefore, collectAllPages(t, viewerCaller, listViewID))
 	assertEqualPages("viewer tree", viewerTreeBefore, collectAllPages(t, viewerCaller, treeViewID))
 	assertEqualPages("app list", appListBefore, collectAllPages(t, appCaller, listViewID))

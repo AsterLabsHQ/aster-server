@@ -362,10 +362,12 @@ func materializeProjectDefinition(definition ProjectDefinition) ProjectConfig {
 	for _, kind := range definition.Types {
 		materialized := Type{ID: kind.ID, Key: kind.Key, Name: kind.Name, IsTask: kind.IsTask, Disabled: kind.Disabled, Visibility: kind.Visibility,
 			ReadGroupIDs: slices.Clone(kind.ReadGroupIDs), ActionPolicy: kind.ActionPolicy,
-			WorkTimeTracking: kind.WorkTimeTracking,
-			OverallSchedule:  CloneWorkItemOverallSchedule(kind.OverallSchedule),
-			VisibilityRules:  CloneWorkItemVisibilityRules(kind.VisibilityRules),
-			Fields:           make([]Field, 0, len(kind.FieldBindings)), Workflow: defaultWorkflow()}
+			WorkTimeTracking:   kind.WorkTimeTracking,
+			OverallSchedule:    CloneWorkItemOverallSchedule(kind.OverallSchedule),
+			TerminationReasons: CloneTerminationReasons(kind.TerminationReasons),
+			Sprint:             CloneSprintSettings(kind.Sprint),
+			VisibilityRules:    CloneWorkItemVisibilityRules(kind.VisibilityRules),
+			Fields:             make([]Field, 0, len(kind.FieldBindings)), Workflow: defaultWorkflow()}
 		for _, binding := range kind.FieldBindings {
 			materialized.Fields = append(materialized.Fields, binding.AsProjectField(fields[binding.FieldID]))
 		}

@@ -289,7 +289,11 @@ func (scope recordWorkflowMigrationScope) checkBatchPredecessorPass(ctx context.
 					changed = true
 					break
 				}
-				category = statusCategory(predecessor.Workflow, predecessor.Status)
+				if predecessor.Termination != nil {
+					category = "done"
+				} else {
+					category = statusCategory(predecessor.Workflow, predecessor.Status)
+				}
 			}
 			if category != "done" {
 				issue := incompleteTaskDependency(dependency.Kind)
@@ -304,13 +308,6 @@ func (scope recordWorkflowMigrationScope) checkBatchPredecessorPass(ctx context.
 		}
 	}
 	return changed, nil
-}
-
-func workTimeTrackingAllowsNode(mode string) bool {
-	if mode == "" {
-		mode = "all"
-	}
-	return mode == "node" || mode == "all"
 }
 
 func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input RecordWorkflowMigrationRecordInput) (recordWorkflowMigrationEntry, error) {
@@ -345,6 +342,10 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 		entry.issue("stale_revision", "工作项已更新，请刷新列表后重新预览")
 		return entry, nil
 	}
+	if err := requireRecordMutable(before); err != nil {
+		err = entry.validationIssue(err)
+		return entry, err
+	}
 	kind, exists := scope.kinds[before.TypeID]
 	if !exists {
 		entry.issue("workflow_migration_type_missing", "当前项目定义缺少此工作项的类型")
@@ -360,7 +361,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 			workflowID = before.WorkflowID
 		}
 	}
-	target, err := buildRecordFlow(scope.definition, kind, workflowID, defaultWorkflow())
+	target, err := workitemmodel.BuildRecordFlow(scope.definition, kind, workflowID, defaultWorkflow())
 	if err != nil {
 		err = entry.validationIssue(err)
 		return entry, err
@@ -368,8 +369,7 @@ func (scope recordWorkflowMigrationScope) planEntry(ctx context.Context, input R
 	entry.flow = target
 	entry.item.TargetWorkflowID = workflowID
 	entry.item.AvailableStatuses = target.Statuses
-	if !workTimeTrackingAllowsNode(kind.WorkTimeTracking) && target.NodeFlow != nil &&
-		slices.ContainsFunc(target.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool { return node.RequireActualWorkTime }) {
+	if !target.WorkTimeCompatible(kind.WorkTimeTracking) {
 		entry.issue("work_time_tracking_required_by_pinned_flow", "当前工作项类型未开放节点工时登记，不能迁入要求实际工时的流程")
 		return entry, nil
 	}
@@ -656,6 +656,11 @@ func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entr
 		"previousProjectRevision": entry.sourceRevision, "projectRevision": scope.config,
 		"nodeChanges": entry.item.NodeChanges, "roleChanges": entry.item.RoleChanges,
 	}
+	if category := statusCategory(entry.after.Workflow, entry.after.Status); category != "" {
+		data["statusCategory"] = category
+	} else if category := workitemmodel.WorkflowStatusCategory(entry.flow.Statuses, entry.after.Status); category != "" {
+		data["statusCategory"] = category
+	}
 	details, err := json.Marshal(data)
 	if err != nil {
 		return err
@@ -692,10 +697,14 @@ func (scope recordWorkflowMigrationScope) persistEntry(ctx context.Context, entr
 	return nil
 }
 
-func (scope recordWorkflowMigrationScope) migrationDeliverableSource(entry recordWorkflowMigrationEntry) (workitemmodel.DeliverableSource, bool) {
-	if entry.flow.NodeFlow == nil || !slices.ContainsFunc(entry.flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
+func flowHasMigrationDeliverables(flow *configmodel.ProjectNodeFlow) bool {
+	return flow != nil && slices.ContainsFunc(flow.Nodes, func(node configmodel.ProjectWorkflowNode) bool {
 		return hasRequiredMigrationNodeDeliverables(node) || node.Conclusion.HasElementRules()
-	}) {
+	})
+}
+
+func (scope recordWorkflowMigrationScope) migrationDeliverableSource(entry recordWorkflowMigrationEntry) (workitemmodel.DeliverableSource, bool) {
+	if !flowHasMigrationDeliverables(entry.flow.NodeFlow) {
 		return workitemmodel.DeliverableSource{}, false
 	}
 	return workitemmodel.DeliverableSource{Record: entry.after, ConfigRevision: scope.config, NodeFlow: entry.flow.NodeFlow}, true
@@ -787,18 +796,7 @@ func workflowMigrationInactiveRoles(ctx context.Context, access recordAccess, be
 			return nil, err
 		}
 	}
-	beforeInactive := before.InactiveRoleIDs()
-	var inactive []string
-	for _, id := range target.RoleIDs {
-		if previousRoles[id].ID != "" {
-			if slices.Contains(beforeInactive, id) {
-				inactive = append(inactive, id)
-			}
-		} else if !workitemmodel.RoleAppearsByDefault(target.RoleAppearancePolicies[id], key, before.Values) {
-			inactive = append(inactive, id)
-		}
-	}
-	return inactive, nil
+	return workitemmodel.InactiveRolesForTargetType(target, source, before, key, before.Values), nil
 }
 
 // --- Review issue gate moves ---
@@ -1066,7 +1064,7 @@ func assessWorkflowUpgradeCandidates(ctx context.Context, scope recordWorkflowMi
 			var cached bool
 			if target, cached = targets[key]; !cached {
 				var err error
-				target, err = buildRecordFlow(scope.definition, kind, key.workflowID, defaultWorkflow())
+				target, err = workitemmodel.BuildRecordFlow(scope.definition, kind, key.workflowID, defaultWorkflow())
 				if err != nil {
 					return nil, nil, err
 				}

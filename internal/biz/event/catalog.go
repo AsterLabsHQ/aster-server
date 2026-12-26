@@ -68,6 +68,11 @@ const (
 	RecordReviewIssueRaisedEvent     = "work_item.review_issue_raised"
 	RecordImportCompletedEvent       = "work_item.import_completed"
 	RecordNodeAssigneesChangedEvent  = "work_item.node_assignees_changed"
+	RecordTypeChangedEvent           = "work_item.type_changed"
+	RecordTerminatedEvent            = "work_item.terminated"
+	RecordResumedEvent               = "work_item.resumed"
+	RecordFrozenEvent                = "work_item.frozen"
+	RecordUnfrozenEvent              = "work_item.unfrozen"
 )
 
 var configIdentifier = validate.ConfigIdentifierPattern
@@ -117,8 +122,13 @@ var subscriptionEventTypes = map[string]struct {
 	"work_item.updated":                    {"工作项的标题或自定义字段发生变更。", []string{"titleChanged", "fieldIds"}},
 	"work_item.status_changed":             {"工作项从一个状态流转到另一个状态。", []string{"previousStatus", "status"}},
 	"work_item.workflow_migrated":          {"工作项已采用另一个已发布的流程版本。", []string{"workflowId", "previousStatus", "status", "projectRevision"}},
+	RecordTypeChangedEvent:                 {"工作项已变更为同项目中的另一种类型。", []string{"previousTypeId", "typeId", "previousStatus", "status", "statusCategory", "previousWorkflowId", "workflowId", "fieldIds", "droppedFieldIds"}},
 	"work_item.archived":                   {"工作项归档。", []string{"archivedAt"}},
 	"work_item.restored":                   {"已归档的工作项恢复。", []string{"previousArchivedAt"}},
+	RecordTerminatedEvent:                  {"工作项已终止。", []string{"terminatedAt", "reasonId"}},
+	RecordResumedEvent:                     {"已终止的工作项已恢复。", []string{"previousTerminatedAt"}},
+	RecordFrozenEvent:                      {"工作项已冻结。", []string{"frozenAt"}},
+	RecordUnfrozenEvent:                    {"已冻结的工作项已解冻。", []string{"previousFrozenAt"}},
 	RecordDeletedEvent:                     {"工作项已移入回收站。", []string{"deletedAt"}},
 	RecordRecoveredEvent:                   {"工作项已从回收站恢复。", []string{"previousDeletedAt"}},
 	RecordPlanBaselineCreatedEvent:         {"工作项已创建计划基线。", []string{"baselineId"}},
@@ -162,6 +172,7 @@ var subscriptionEventFieldSpecs = map[string]struct {
 	"revision":               {eventInteger, `2`},
 	"projectRevision":        {eventInteger, `3`},
 	"typeId":                 {eventIdentifier, `"delivery"`},
+	"previousTypeId":         {eventIdentifier, `"bug"`},
 	"businessLineId":         {eventIdentifier, `"studio"`},
 	"displayCode":            {eventDisplayCode, `"REQ-1042"`},
 	"previousBusinessLineId": {eventNullableIdentifier, `null`},
@@ -177,12 +188,20 @@ var subscriptionEventFieldSpecs = map[string]struct {
 	"targetProjectId":        {eventIdentifier, `"production"`},
 	"targetRecordId":         {eventIdentifier, `"asset-456"`},
 	"workflowId":             {eventIdentifier, `"delivery-flow"`},
+	"previousWorkflowId":     {eventIdentifier, `"bug-flow"`},
 	"titleChanged":           {eventBoolean, `true`},
 	"fieldIds":               {eventIdentifiers, `["priority"]`},
+	"droppedFieldIds":        {eventIdentifiers, `["severity"]`},
 	"previousStatus":         {eventIdentifier, `"in_progress"`},
 	"status":                 {eventIdentifier, `"completed"`},
+	"statusCategory":         {eventIdentifier, `"in_progress"`},
 	"archivedAt":             {eventTimestamp, `"2026-10-20T15:30:00Z"`},
 	"previousArchivedAt":     {eventTimestamp, `"2026-10-20T15:30:00Z"`},
+	"terminatedAt":           {eventTimestamp, `"2026-10-20T15:30:00Z"`},
+	"previousTerminatedAt":   {eventTimestamp, `"2026-10-20T15:30:00Z"`},
+	"reasonId":               {eventIdentifier, `"duplicate"`},
+	"frozenAt":               {eventTimestamp, `"2026-10-20T15:30:00Z"`},
+	"previousFrozenAt":       {eventTimestamp, `"2026-10-20T15:30:00Z"`},
 	"deletedAt":              {eventTimestamp, `"2026-10-20T15:30:00Z"`},
 	"previousDeletedAt":      {eventTimestamp, `"2026-10-20T15:30:00Z"`},
 	"nodeId":                 {eventIdentifier, `"review"`},

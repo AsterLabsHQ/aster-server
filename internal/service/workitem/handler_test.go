@@ -15,6 +15,7 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/filestore"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
@@ -24,52 +25,68 @@ import (
 
 type stubService struct {
 	workitembiz.Repo
-	commentsPage  workitembiz.RecordCommentPage
-	comment       workitembiz.RecordComment
-	followers     workitembiz.RecordFollowerPage
-	followed      workitembiz.FollowedRecordPage
-	attachment    workitembiz.WorkItemAttachment
-	bindings      workitembiz.ProjectRoleDefaultBindings
-	linkPage      workitembiz.RecordLinkPage
-	link          workitembiz.Link
-	candidatePage workitembiz.RecordLinkCandidatePage
-	createOptions workitembiz.RecordLinkViewCreateOptions
-	attachPreview workitembiz.RelatedViewAttachPreview
-	relatedPage   workitembiz.RecordRelatedViewPage
-	myWorkPage    workitembiz.MyWorkPage
-	workspace     workitembiz.Workspace
-	record        workitembiz.Record
-	schema        workitembiz.ProjectRecordSchema
-	form          workitembiz.RecordForm
-	rollups       workitembiz.RecordRollups
-	archivedPage  workitembiz.ArchivedRecordPage
-	historyPage   workitembiz.RecordHistoryPage
-	err           error
+	commentsPage      workitembiz.RecordCommentPage
+	comment           workitembiz.RecordComment
+	followers         workitembiz.RecordFollowerPage
+	followed          workitembiz.FollowedRecordPage
+	attachment        workitembiz.WorkItemAttachment
+	bindings          workitembiz.ProjectRoleDefaultBindings
+	linkPage          workitembiz.RecordLinkPage
+	link              workitembiz.Link
+	candidatePage     workitembiz.RecordLinkCandidatePage
+	createOptions     workitembiz.RecordLinkViewCreateOptions
+	attachPreview     workitembiz.RelatedViewAttachPreview
+	relatedPage       workitembiz.RecordRelatedViewPage
+	myWorkPage        workitembiz.MyWorkPage
+	workspace         workitembiz.Workspace
+	record            workitembiz.Record
+	copyResult        workitembiz.CopyWorkItemResult
+	typeChangePreview workitembiz.RecordTypeChangePreview
+	schema            workitembiz.ProjectRecordSchema
+	form              workitembiz.RecordForm
+	rollups           workitembiz.RecordRollups
+	archivedPage      workitembiz.ArchivedRecordPage
+	historyPage       workitembiz.RecordHistoryPage
+	historyQueryPage  workitembiz.RecordHistoryQueryPage
+	sprintPage        workitembiz.ProjectSprintPage
+	sprintReport      workitembiz.SprintReport
+	moveSprintResult  workitembiz.MoveSprintItemsResult
+	err               error
 
-	lastProjectID     string
-	lastRecordID      string
-	lastTypeID        string
-	lastMyWorkQuery   workitembiz.MyWorkQuery
-	lastPageQuery     workitembiz.RecordPageQuery
-	lastCommentID     string
-	lastMemberID      string
-	lastFollowing     bool
-	lastIdempotency   string
-	lastDeleteRev     int64
-	lastDownloadID    string
-	lastReplaceInput  workitembiz.ReplaceProjectRoleDefaultBindingsInput
-	lastLinkQuery     workitembiz.RecordLinkQueryInput
-	lastLink          workitembiz.Link
-	lastReplaceRel    string
-	lastReplaceLink   workitembiz.ReplaceLinkInput
-	lastCandQuery     workitembiz.RecordLinkCandidateQuery
-	lastViewID        string
-	lastSourceID      string
-	lastAttachGuard   workitembiz.RecordLinkViewAttachGuard
-	lastAttachIDs     []string
-	lastPreviewHash   string
-	lastViewLinkInput workitembiz.CreateRecordLinkFromViewInput
-	lastRelatedQuery  workitembiz.RecordRelatedViewQuery
+	lastProjectID         string
+	lastRecordID          string
+	lastTypeID            string
+	lastSprintQuery       workitembiz.ProjectSprintQuery
+	lastMoveSprintInput   workitembiz.MoveSprintItemsInput
+	lastMyWorkQuery       workitembiz.MyWorkQuery
+	lastPageQuery         workitembiz.RecordPageQuery
+	lastCommentID         string
+	lastMemberID          string
+	lastFollowing         bool
+	lastIdempotency       string
+	lastDeleteRev         int64
+	lastDownloadID        string
+	lastReplaceInput      workitembiz.ReplaceProjectRoleDefaultBindingsInput
+	lastLinkQuery         workitembiz.RecordLinkQueryInput
+	lastLink              workitembiz.Link
+	lastTerminateInput    workitembiz.TerminateRecordInput
+	lastResumeInput       workitembiz.ResumeRecordInput
+	lastFreezeInput       workitembiz.FreezeRecordInput
+	lastUnfreezeInput     workitembiz.UnfreezeRecordInput
+	lastReplaceRel        string
+	lastReplaceLink       workitembiz.ReplaceLinkInput
+	lastCandQuery         workitembiz.RecordLinkCandidateQuery
+	lastViewID            string
+	lastSourceID          string
+	lastAttachGuard       workitembiz.RecordLinkViewAttachGuard
+	lastAttachIDs         []string
+	lastPreviewHash       string
+	lastViewLinkInput     workitembiz.CreateRecordLinkFromViewInput
+	lastRelatedQuery      workitembiz.RecordRelatedViewQuery
+	lastCopyInput         workitembiz.CopyWorkItemInput
+	lastTypeChangeInput   workitembiz.RecordTypeChangeInput
+	lastFieldGroupInput   workitembiz.UpdateRecordFieldGroupInput
+	lastHistoryQueryInput workitembiz.RecordHistoryQueryInput
 }
 
 func (s *stubService) RecordComments(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.RecordPageQuery) (workitembiz.RecordCommentPage, error) {
@@ -250,9 +267,19 @@ func (s *stubService) RecordHistory(_ context.Context, _ workitembiz.Actor, proj
 	return s.historyPage, s.err
 }
 
+func (s *stubService) QueryRecordHistory(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.RecordHistoryQueryInput) (workitembiz.RecordHistoryQueryPage, error) {
+	s.lastProjectID, s.lastHistoryQueryInput = projectID, input
+	return s.historyQueryPage, s.err
+}
+
 func (s *stubService) CreateWorkItem(_ context.Context, _ workitembiz.Actor, projectID string, _ workitembiz.CreateWorkItemInput, key string) (workitembiz.Record, error) {
 	s.lastProjectID, s.lastIdempotency = projectID, key
 	return s.record, s.err
+}
+
+func (s *stubService) CopyWorkItem(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.CopyWorkItemInput, key string) (workitembiz.CopyWorkItemResult, error) {
+	s.lastProjectID, s.lastRecordID, s.lastCopyInput, s.lastIdempotency = projectID, recordID, input, key
+	return s.copyResult, s.err
 }
 
 func (s *stubService) UpdateWorkItem(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.UpdateWorkItemInput) (workitembiz.Record, error) {
@@ -260,8 +287,33 @@ func (s *stubService) UpdateWorkItem(_ context.Context, _ workitembiz.Actor, pro
 	return s.record, s.err
 }
 
+func (s *stubService) UpdateRecordFieldGroup(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.UpdateRecordFieldGroupInput) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastFieldGroupInput = projectID, recordID, input
+	return s.record, s.err
+}
+
 func (s *stubService) SetRecordArchived(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.WorkItemRevision, _ bool) (workitembiz.Record, error) {
 	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return s.record, s.err
+}
+
+func (s *stubService) TerminateRecord(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.TerminateRecordInput) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastTerminateInput = projectID, recordID, input
+	return s.record, s.err
+}
+
+func (s *stubService) ResumeRecord(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.ResumeRecordInput) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastResumeInput = projectID, recordID, input
+	return s.record, s.err
+}
+
+func (s *stubService) FreezeRecord(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.FreezeRecordInput) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastFreezeInput = projectID, recordID, input
+	return s.record, s.err
+}
+
+func (s *stubService) UnfreezeRecord(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.UnfreezeRecordInput) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastUnfreezeInput = projectID, recordID, input
 	return s.record, s.err
 }
 
@@ -293,6 +345,26 @@ func (s *stubService) ApplyRecordBatchUpdate(_ context.Context, _ workitembiz.Ac
 func (s *stubService) PreviewRecordBatchTransition(_ context.Context, _ workitembiz.Actor, projectID string, _ workitembiz.RecordBatchTransitionInput) (workitembiz.RecordBatchUpdatePreview, error) {
 	s.lastProjectID = projectID
 	return workitembiz.RecordBatchUpdatePreview{CanApply: true}, s.err
+}
+
+func (s *stubService) RecordCapabilities(_ context.Context, _ workitembiz.Actor, projectID string, recordIDs []string) (workitembiz.RecordCapabilities, error) {
+	s.lastProjectID = projectID
+	return workitembiz.RecordCapabilities{ConfigRevision: 1, Items: make([]workitembiz.RecordCapabilityItem, len(recordIDs))}, s.err
+}
+
+func (s *stubService) RecordAttachments(_ context.Context, _ workitembiz.Actor, projectID string, _ []string) ([]workitembiz.RecordAttachments, error) {
+	s.lastProjectID = projectID
+	return []workitembiz.RecordAttachments{}, s.err
+}
+
+func (s *stubService) RecordTransitionTargets(_ context.Context, _ workitembiz.Actor, projectID string, recordIDs []string) (workitembiz.RecordTransitionTargets, error) {
+	s.lastProjectID = projectID
+	return workitembiz.RecordTransitionTargets{ConfigRevision: 1, Items: make([]workitembiz.RecordTransitionTargetItem, len(recordIDs))}, s.err
+}
+
+func (s *stubService) RankRecords(_ context.Context, _ workitembiz.Actor, projectID string, _ workitembiz.RecordRankInput) error {
+	s.lastProjectID = projectID
+	return s.err
 }
 
 func (s *stubService) ApplyRecordBatchTransition(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.RecordBatchTransitionInput) (workitembiz.WorkItemBatchResult, error) {
@@ -355,6 +427,31 @@ func (s *stubService) ApplyRecordWorkflowMigration(_ context.Context, _ workitem
 	return workitembiz.RecordWorkflowMigrationResult{Items: []workitembiz.Record{s.record}}, s.err
 }
 
+func (s *stubService) PreviewRecordTypeChange(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.RecordTypeChangeInput) (workitembiz.RecordTypeChangePreview, error) {
+	s.lastProjectID, s.lastRecordID, s.lastTypeChangeInput = projectID, recordID, input
+	return s.typeChangePreview, s.err
+}
+
+func (s *stubService) ChangeRecordType(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.RecordTypeChangeInput, previewHash string) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastTypeChangeInput, s.lastPreviewHash = projectID, recordID, input, previewHash
+	return s.record, s.err
+}
+
+func (s *stubService) ListProjectSprints(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.ProjectSprintQuery) (workitembiz.ProjectSprintPage, error) {
+	s.lastProjectID, s.lastSprintQuery = projectID, input
+	return s.sprintPage, s.err
+}
+
+func (s *stubService) GetSprintReport(_ context.Context, _ workitembiz.Actor, projectID, recordID string) (workitembiz.SprintReport, error) {
+	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return s.sprintReport, s.err
+}
+
+func (s *stubService) MoveSprintItems(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.MoveSprintItemsInput) (workitembiz.MoveSprintItemsResult, error) {
+	s.lastProjectID, s.lastRecordID, s.lastMoveSprintInput = projectID, recordID, input
+	return s.moveSprintResult, s.err
+}
+
 type stubCrossSpaceAttach struct {
 	preview crossspacemodel.RelatedViewAttachPreview
 	links   []crossspacemodel.CrossSpaceRecordLink
@@ -381,6 +478,7 @@ func testHooks() Hooks {
 		JSONBodyLimit:            1 << 20,
 		ConfigJSONBodyLimit:      1 << 20,
 		RecordValueJSONBodyLimit: 1 << 20,
+		RecordRowsJSONBodyLimit:  1 << 20,
 		ReadJSON: func(ctx kratoshttp.Context, limit int64, validate func([]byte) error, target any) bool {
 			raw, err := io.ReadAll(io.LimitReader(ctx.Request().Body, limit+1))
 			if err != nil {
@@ -492,6 +590,9 @@ func newTestServer(t *testing.T, svc workitembiz.Repo, actor workitembiz.Actor) 
 	bind(http.MethodPost, "/api/v1/projects/{projectId}/links", h.CreateLink)
 	bind(http.MethodPost, "/api/v1/projects/{projectId}/links/{relationId}:replace", h.ReplaceLink)
 	bind(http.MethodDelete, "/api/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}", h.DeleteLink)
+	bind(http.MethodGet, "/api/v1/projects/{projectId}/sprints", h.ListProjectSprints)
+	bind(http.MethodGet, "/api/v1/projects/{projectId}/records/{recordId}/sprint-report", h.GetSprintReport)
+	bind(http.MethodPost, "/api/v1/projects/{projectId}/records/{recordId}:move-sprint-items", h.MoveSprintItems)
 	return srv
 }
 
@@ -764,21 +865,36 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		rev := workitembiz.WorkItemRevision(strings.Repeat("b", 64))
 		nodeRev := workitemdata.RecordNodeRevision(strings.Repeat("c", 64))
 		hash := strings.Repeat("d", 64)
-		wStub := &stubService{record: workitembiz.Record{ID: recID, Title: "Item", WorkItemRevision: rev}}
+		wStub := &stubService{
+			record: workitembiz.Record{ID: recID, Title: "Item", WorkItemRevision: rev},
+			copyResult: workitembiz.CopyWorkItemResult{DroppedFieldIDs: []string{},
+				WorkItemSnapshot: workitembiz.WorkItemSnapshot{Record: workitembiz.Record{ID: recID, Title: "Copied Item"}, Revision: rev}},
+		}
 		wSrv := kratoshttp.NewServer()
 		h := NewHandler(wStub, testHooks())
 		r := wSrv.Route("/")
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records", func(ctx kratoshttp.Context) error { return h.CreateWorkItem(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:copy", func(ctx kratoshttp.Context) error { return h.CopyWorkItem(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:preview-type-change", func(ctx kratoshttp.Context) error { return h.PreviewRecordTypeChange(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:change-type", func(ctx kratoshttp.Context) error { return h.ChangeRecordType(ctx, actor) })
 		r.Handle(http.MethodPatch, "/open/v1/projects/{projectId}/records/{recordId}", func(ctx kratoshttp.Context) error { return h.UpdateWorkItem(ctx, actor) })
 		r.Handle(http.MethodDelete, "/open/v1/projects/{projectId}/records/{recordId}", func(ctx kratoshttp.Context) error { return h.DeleteRecord(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:archive", func(ctx kratoshttp.Context) error { return h.ArchiveRecord(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:restore", func(ctx kratoshttp.Context) error { return h.RestoreArchivedRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:terminate", func(ctx kratoshttp.Context) error { return h.TerminateRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:resume", func(ctx kratoshttp.Context) error { return h.ResumeRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:freeze", func(ctx kratoshttp.Context) error { return h.FreezeRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:unfreeze", func(ctx kratoshttp.Context) error { return h.UnfreezeRecord(ctx, actor) })
 		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/record-recycle-bin", func(ctx kratoshttp.Context) error { return h.RecordRecycleBin(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/record-recycle-bin/{recordId}:restore", func(ctx kratoshttp.Context) error { return h.RestoreRecordFromRecycleBin(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-update:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordBatchUpdate(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-update:apply", func(ctx kratoshttp.Context) error { return h.ApplyRecordBatchUpdate(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-transition:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordBatchTransition(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-transition:apply", func(ctx kratoshttp.Context) error { return h.ApplyRecordBatchTransition(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-transition:targets", func(ctx kratoshttp.Context) error { return h.RecordTransitionTargets(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records:capabilities", func(ctx kratoshttp.Context) error { return h.RecordCapabilities(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records:attachments", func(ctx kratoshttp.Context) error { return h.RecordAttachments(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records:rank", func(ctx kratoshttp.Context) error { return h.RankRecords(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-lifecycle:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordBatchLifecycle(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-lifecycle:apply", func(ctx kratoshttp.Context) error { return h.ApplyRecordBatchLifecycle(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/batch-node-action:preview", func(ctx kratoshttp.Context) error { return h.PreviewRecordBatchNodeAction(ctx, actor) })
@@ -847,7 +963,292 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) {
 			t.Fatalf("workflow migration apply got %d %s", rec.Code, rec.Body.String())
 		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":copy", strings.NewReader(`{}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated || wStub.lastProjectID != "p1" || wStub.lastRecordID != recID ||
+			wStub.lastCopyInput.Title != nil || wStub.lastCopyInput.IncludeSubtasks ||
+			!strings.HasPrefix(rec.Body.String(), `{"item":{"id":"`+recID) || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) ||
+			!strings.Contains(rec.Body.String(), `"droppedFieldIds":[]`) {
+			t.Fatalf("copy default got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastCopyInput)
+		}
+
+		wStub.copyResult.DroppedFieldIDs = []string{"priority", "files"}
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":copy",
+			strings.NewReader(`{"title":"Custom copy","includeSubtasks":true}`))
+		req.Header.Set("Idempotency-Key", "copy-k1")
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated || wStub.lastIdempotency != "copy-k1" ||
+			wStub.lastCopyInput.Title == nil || *wStub.lastCopyInput.Title != "Custom copy" || !wStub.lastCopyInput.IncludeSubtasks ||
+			!strings.Contains(rec.Body.String(), `"droppedFieldIds":["priority","files"]`) {
+			t.Fatalf("copy with options got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastCopyInput)
+		}
+
+		wStub.typeChangePreview = workitembiz.RecordTypeChangePreview{
+			PreviewHash: hash, Action: "change", TargetWorkflowID: "wf-2", TargetStatusID: "open",
+			AvailableWorkflows: []workitemmodel.RecordWorkflowMigrationOption{},
+			Fields:             []workitemmodel.RecordTypeChangeFieldMappingPreview{},
+			MissingFieldIDs:    []string{},
+			DroppedLinks:       []workitemmodel.RecordTypeChangeDroppedLink{},
+			Issues:             []configmodel.ConfigurationIssue{},
+		}
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":preview-type-change",
+			strings.NewReader(`{"targetTypeId":"requirement","expectedRevision":"`+string(rev)+`","fieldMappings":[{"sourceFieldId":"f1","targetFieldId":"f2"}],"values":{"f3":"hello"}}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || wStub.lastProjectID != "p1" || wStub.lastRecordID != recID ||
+			wStub.lastTypeChangeInput.TargetTypeID != "requirement" || len(wStub.lastTypeChangeInput.FieldMappings) != 1 ||
+			!strings.Contains(rec.Body.String(), `"action":"change"`) {
+			t.Fatalf("preview type change got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastTypeChangeInput)
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":change-type",
+			strings.NewReader(`{"targetTypeId":"requirement","expectedRevision":"`+string(rev)+`","previewHash":"`+hash+`"}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || wStub.lastPreviewHash != hash || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) {
+			t.Fatalf("change type got %d %s hash=%q", rec.Code, rec.Body.String(), wStub.lastPreviewHash)
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":change-type",
+			strings.NewReader(`{"targetTypeId":"requirement","expectedRevision":"`+string(rev)+`"}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"invalid_workflow_migration_preview"`) {
+			t.Fatalf("change type without previewHash got %d %s", rec.Code, rec.Body.String())
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":terminate",
+			strings.NewReader(`{"revision":"`+string(rev)+`","reasonId":"dup","note":"not needed"}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || wStub.lastTerminateInput.Revision != rev ||
+			wStub.lastTerminateInput.ReasonID != "dup" || wStub.lastTerminateInput.Note != "not needed" ||
+			!strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) {
+			t.Fatalf("terminate got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastTerminateInput)
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":resume",
+			strings.NewReader(`{"revision":"`+string(rev)+`","note":"back"}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || wStub.lastResumeInput.Revision != rev || wStub.lastResumeInput.Note != "back" {
+			t.Fatalf("resume got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastResumeInput)
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":freeze",
+			strings.NewReader(`{"revision":"`+string(rev)+`","note":"hold"}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || wStub.lastFreezeInput.Revision != rev || wStub.lastFreezeInput.Note != "hold" {
+			t.Fatalf("freeze got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastFreezeInput)
+		}
+
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":unfreeze",
+			strings.NewReader(`{"revision":"`+string(rev)+`","note":"go"}`))
+		wSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || wStub.lastUnfreezeInput.Revision != rev || wStub.lastUnfreezeInput.Note != "go" {
+			t.Fatalf("unfreeze got %d %s input=%+v", rec.Code, rec.Body.String(), wStub.lastUnfreezeInput)
+		}
+
+		for _, action := range []string{":terminate", ":resume", ":freeze", ":unfreeze"} {
+			rec = httptest.NewRecorder()
+			wSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+action, strings.NewReader(`{}`)))
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"invalid_revision"`) {
+				t.Fatalf("%s without revision got %d %s", action, rec.Code, rec.Body.String())
+			}
+		}
+	})
+
+	t.Run("terminate and freeze reject unknown JSON properties", func(t *testing.T) {
+		hooks := testHooks()
+		hooks.ValidateObjectProperties = func(raw []byte, allowed ...string) error {
+			var obj map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &obj); err != nil {
+				return err
+			}
+			for key := range obj {
+				found := false
+				for _, allow := range allowed {
+					if key == allow {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return errors.New("unknown property: " + key)
+				}
+			}
+			return nil
+		}
+		strictSrv := kratoshttp.NewServer()
+		h := NewHandler(&stubService{}, hooks)
+		r := strictSrv.Route("/")
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:terminate", func(ctx kratoshttp.Context) error { return h.TerminateRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:resume", func(ctx kratoshttp.Context) error { return h.ResumeRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:freeze", func(ctx kratoshttp.Context) error { return h.FreezeRecord(ctx, actor) })
+		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:unfreeze", func(ctx kratoshttp.Context) error { return h.UnfreezeRecord(ctx, actor) })
+		rev := strings.Repeat("b", 64)
+		for _, tc := range []struct {
+			action string
+			body   string
+		}{
+			{":terminate", `{"revision":"` + rev + `","extra":1}`},
+			{":resume", `{"revision":"` + rev + `","reasonId":"dup"}`},
+			{":freeze", `{"revision":"` + rev + `","reasonId":"dup"}`},
+			{":unfreeze", `{"revision":"` + rev + `","extra":true}`},
+		} {
+			rec := httptest.NewRecorder()
+			strictSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/r1"+tc.action, strings.NewReader(tc.body)))
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("%s accepted unknown property: %d %s", tc.action, rec.Code, rec.Body.String())
+			}
+		}
+	})
+
+	t.Run("copy rejects unknown JSON properties via ValidateObjectProperties", func(t *testing.T) {
+		hooks := testHooks()
+		var checkedKeys []string
+		hooks.ValidateObjectProperties = func(raw []byte, allowed ...string) error {
+			checkedKeys = append([]string(nil), allowed...)
+			var obj map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &obj); err != nil {
+				return err
+			}
+			for key := range obj {
+				found := false
+				for _, allow := range allowed {
+					if key == allow {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return errors.New("unknown property: " + key)
+				}
+			}
+			return nil
+		}
+		strictSrv := kratoshttp.NewServer()
+		h := NewHandler(&stubService{}, hooks)
+		strictSrv.Route("/").Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:copy", func(ctx kratoshttp.Context) error {
+			return h.CopyWorkItem(ctx, actor)
+		})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/r1:copy",
+			strings.NewReader(`{"title":"x","targetProjectId":"other"}`))
+		strictSrv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || len(checkedKeys) != 2 || checkedKeys[0] != "title" || checkedKeys[1] != "includeSubtasks" {
+			t.Fatalf("expected 400 rejecting unknown property, got %d body=%s allowed=%v", rec.Code, rec.Body.String(), checkedKeys)
+		}
 	})
 
 	_ = workitemmodel.MaxRecordCommentBodyBytes
+}
+
+func TestUpdateRecordFieldGroupAndQueryRecordHistoryHandlers(t *testing.T) {
+	subject, err := authz.NewMemberSubject("demo", "zhou")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := workitembiz.Actor{Subject: subject, RequestID: "req-fg-hist"}
+	const recID = "01961409-0ed9-720a-902a-100000000001"
+	rev := workitembiz.WorkItemRevision(strings.Repeat("c", 64))
+
+	stub := &stubService{
+		record: workitembiz.Record{ID: recID, WorkItemRevision: rev},
+		historyQueryPage: workitembiz.RecordHistoryQueryPage{
+			Items: []workitembiz.RecordHistoryQueryEntry{{
+				RecordHistoryEntry: workitembiz.RecordHistoryEntry{ID: "ev-1", Type: "work_item.created", Data: json.RawMessage(`{}`)},
+				RecordID:           recID,
+			}},
+		},
+	}
+	hooks := testHooks()
+	hooks.ValidateObjectMembers = func(raw []byte, _ bool, visit func(string, json.RawMessage) error, _ ...string) error {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return err
+		}
+		for k, v := range obj {
+			if string(v) == "null" {
+				return errors.New("null field: " + k)
+			}
+			if visit != nil {
+				if err := visit(k, v); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	h := NewHandler(stub, hooks)
+	srv := kratoshttp.NewServer()
+	r := srv.Route("/")
+	r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:update-field-group", func(ctx kratoshttp.Context) error {
+		return h.UpdateRecordFieldGroup(ctx, actor)
+	})
+	r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records:query-history", func(ctx kratoshttp.Context) error {
+		return h.QueryRecordHistory(ctx, actor)
+	})
+
+	// Valid append, replace (with null in expected), remove.
+	for _, body := range []string{
+		`{"fieldId":"bids","action":"append","group":{"vendor":"A"}}`,
+		`{"fieldId":"bids","action":"replace","index":0,"expected":{"vendor":"A","note":null},"group":{"vendor":"B"}}`,
+		`{"fieldId":"bids","action":"remove","index":0,"expected":{"vendor":"B"}}`,
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":update-field-group", strings.NewReader(body)))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) {
+			t.Fatalf("valid update-field-group %s got %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+	// Invalid update-field-group payloads.
+	for _, body := range []string{
+		`{"fieldId":"bids","action":"append","index":0,"group":{"vendor":"A"}}`,
+		`{"fieldId":"bids","action":"append","expected":{"vendor":"A"},"group":{"vendor":"A"}}`,
+		`{"fieldId":"bids","action":"replace","expected":{"vendor":"A"},"group":{"vendor":"B"}}`,
+		`{"fieldId":"bids","action":"replace","index":-1,"expected":{"vendor":"A"},"group":{"vendor":"B"}}`,
+		`{"fieldId":"bids","action":"remove","index":0,"expected":{"vendor":"A"},"group":{"vendor":"B"}}`,
+		`{"fieldId":"bids","action":"other","group":{"vendor":"A"}}`,
+		`{"fieldId":"bids","action":"append","group":{"vendor":"A"},"extra":1}`,
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":update-field-group", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid update-field-group %s got %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Valid query-history.
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records:query-history",
+		strings.NewReader(`{"recordIds":["`+recID+`"],"memberIds":["zhou"],"eventTypes":["work_item.created"],"from":"2026-01-01T00:00:00Z","to":"2026-06-01T00:00:00Z","limit":20}`)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"recordId":"`+recID+`"`) || stub.lastHistoryQueryInput.Limit != 20 {
+		t.Fatalf("valid query-history got %d %s input=%+v", rec.Code, rec.Body.String(), stub.lastHistoryQueryInput)
+	}
+	// Invalid query-history payloads.
+	for _, body := range []string{
+		`{"recordIds":[]}`,
+		`{"recordIds":["not-a-uuid"]}`,
+		`{"recordIds":["` + recID + `","` + recID + `"]}`,
+		`{"memberIds":[]}`,
+		`{"eventTypes":[]}`,
+		`{"from":"2026-01-01"}`,
+		`{"from":"2026-06-01T00:00:00Z","to":"2026-01-01T00:00:00Z"}`,
+		`{"from":"2025-01-01T00:00:00Z","to":"2026-06-01T00:00:00Z"}`,
+		`{"limit":0}`,
+		`{"limit":101}`,
+		`{"unknown":1}`,
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records:query-history", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid query-history %s got %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
 }

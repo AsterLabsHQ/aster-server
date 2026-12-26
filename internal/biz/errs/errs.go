@@ -17,6 +17,7 @@ const (
 	StatusUnsupportedMediaType  = 415
 	StatusUnprocessableEntity   = 422
 	StatusTooManyRequests       = 429
+	StatusServiceUnavailable    = 503
 )
 
 // Error represents a public domain or request error carrying a stable machine

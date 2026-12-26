@@ -41,9 +41,13 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 		config.Types[0].ActionPolicy = policy
 		config.Workflows[0].NodeFlow.Nodes[0].DefaultScheduleMode = planningmodel.NodeScheduleModeDynamic
 		config.Types = append(config.Types,
-			configmodel.ProjectWorkItemType{ID: "timeline-task", Key: "timeline-task", Name: "任务", IsTask: true, ActionPolicy: policy},
+			configmodel.ProjectWorkItemType{ID: "timeline-task", Key: "timeline-task", Name: "任务", IsTask: true, ActionPolicy: policy,
+				WorkflowIDs: []string{"timeline-flow"}, DefaultWorkflowID: "timeline-flow"},
 			configmodel.ProjectWorkItemType{ID: "timeline-private-task", Key: "timeline-private-task", Name: "参与者任务", IsTask: true, ActionPolicy: policy, Visibility: "participants"},
 			configmodel.ProjectWorkItemType{ID: "personal-task", Key: "personal-task", Name: "仅本人任务", IsTask: true})
+		config.Workflows = append(config.Workflows, configmodel.ProjectWorkflow{ID: "timeline-flow", Key: "timeline-flow", Name: "排期任务", InitialStatusID: "todo",
+			Statuses:    []configmodel.WorkflowStatus{{ID: "todo", Name: "待开始", Category: "todo", Color: "orange"}, {ID: "done", Name: "已完成", Category: "done"}},
+			Transitions: []configmodel.ProjectWorkflowTransition{{From: "todo", To: "done"}}})
 		release := publishViewFixtureTemplate(t, repo, admin, space.ID, config)
 		return space, release
 	}
@@ -136,6 +140,27 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	}) {
 		t.Fatalf("automatic sources lost pinned nodes or bound task details: %+v", all.Items)
 	}
+	if !slices.Equal(all.Days, []panoramafixture.WorkloadTimelineDay{{Date: day, Working: true, AvailableMinutes: 480}}) ||
+		!slices.Equal(all.Members[0].DailyMinutes, []int{190}) {
+		t.Fatalf("the load of the day is wrong: %+v %+v", all.Days, all.Members[0])
+	}
+	for _, item := range all.Items {
+		wantType, wantName, wantCategory, wantColor := "任务", "待开始", "todo", "orange"
+		if item.RecordID == parent.ID {
+			wantType, wantName, wantCategory, wantColor = "交付事项", "", "in_progress", ""
+		}
+		if item.RecordTypeName != wantType || item.StatusName != wantName || item.StatusCategory != wantCategory || item.StatusColor != wantColor {
+			t.Errorf("%s is a %q with status %q (%q, %q)", item.RecordTitle, item.RecordTypeName, item.StatusName, item.StatusCategory, item.StatusColor)
+		}
+	}
+	everyone := base
+	everyone.MemberIDs = nil
+	assertRecords(query(everyone))
+	_, err = repo.Definition.SetSpaceMember(ctx, definitionActorForAPITest(t, admin), home.ID, other, "member")
+	must(t, err)
+	if people := query(everyone); len(people.Items) != 1 || people.Members[0].MemberID != other || !slices.Equal(people.Members[0].DailyMinutes, []int{300}) {
+		t.Fatalf("the query without people does not cover the space members: %+v", people)
+	}
 	byTeam := base
 	byTeam.MemberIDs, byTeam.TeamIDs = nil, []string{team.ID}
 	assertRecords(query(byTeam), parent.ID, localItem.ID, linkedItem.ID)
@@ -147,7 +172,7 @@ func TestPanoramaSpaceWorkloadTimelineOnPostgres(t *testing.T) {
 	filtered.NodeFilters = []panoramafixture.WorkloadTimelineNodeFilter{{ProjectID: localProject.ID, TypeID: "delivery", NodeIDs: []string{"build"}}}
 	assertRecords(query(filtered), localItem.ID, linkedItem.ID, unlinkedItem.ID)
 	for _, invalid := range []panoramafixture.WorkloadTimelineInput{
-		{Scope: "team", DateRange: base.DateRange}, {Scope: "personal", MemberIDs: base.MemberIDs, DateRange: base.DateRange},
+		{DateRange: base.DateRange}, {Scope: "personal", MemberIDs: base.MemberIDs, DateRange: base.DateRange},
 		{Scope: "team", MemberIDs: base.MemberIDs, IncludeDirectSubtasks: true, DateRange: base.DateRange},
 	} {
 		_, err = repo.Panorama.QuerySpaceWorkloadTimeline(ctx, viewFixtureSubject(t, viewer), home.ID, invalid)

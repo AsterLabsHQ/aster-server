@@ -3,6 +3,7 @@ package planning_test
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
@@ -286,5 +287,15 @@ func TestCrossProjectPlanDependenciesOnPostgres(t *testing.T) {
 		admin.TenantID, targetProject.ID).Scan(&audited, &outbox))
 	if audited != 6 || outbox != audited {
 		t.Fatalf("expected one internal audit and outbox event per change, got audit=%d outbox=%d", audited, outbox)
+	}
+	for _, reader := range []testworld.Actor{editor, admin} {
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader), targetProject.ID, finishTask.ID, workitemmodel.RecordPageQuery{})
+		must(t, err)
+		index := slices.IndexFunc(history.Items, func(entry workitemmodel.RecordHistoryEntry) bool {
+			return entry.Type == "work_item.cross_project_plan_dependency_updated"
+		})
+		if index < 0 || string(history.Items[index].Data) != `{"kind":"finish_to_finish","operation":"remove"}` {
+			t.Fatalf("cross-project dependency history mismatch for %s: %+v", reader.MemberID, history.Items)
+		}
 	}
 }

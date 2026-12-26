@@ -172,6 +172,9 @@ func documentedHTTPAuthorization(t *testing.T, operation openAPIHTTPAuthorizatio
 			switch scheme {
 			case "bearerAuth":
 				credentials |= authz.CredentialMemberToken
+			case "verificationBrowserCookie":
+				operation.assertBodyFields(t, "application/json", "challengeId", "code")
+				credentials |= authz.CredentialVerificationCode
 			case "agentRuntimeAuth":
 				credentials |= authz.CredentialAgentRuntime
 			case "agentRunAuth":
@@ -255,7 +258,8 @@ func TestAuthorizationHTTPBoundariesRejectUnacceptedCredentials(t *testing.T) {
 			response := httptest.NewRecorder()
 			server.ServeHTTP(response, request)
 			expectedStatus, expectedCode := http.StatusForbidden, `"code":"application_operation_forbidden"`
-			if entry.Path == "/open/v1/auth/session" {
+			ownSession := strings.HasPrefix(entry.Path, "/open/v1/auth/session")
+			if ownSession {
 				expectedStatus, expectedCode = http.StatusUnauthorized, `"code":"unauthenticated"`
 			}
 			if response.Code != expectedStatus || !strings.Contains(response.Body.String(), expectedCode) {
@@ -267,7 +271,7 @@ func TestAuthorizationHTTPBoundariesRejectUnacceptedCredentials(t *testing.T) {
 				request.Header.Set("Authorization", "Bearer "+testToken)
 				response = httptest.NewRecorder()
 				server.ServeHTTP(response, request)
-				if entry.Path != "/open/v1/auth/session" {
+				if !ownSession {
 					expectedCode = `"code":"session_required"`
 				}
 				if response.Code != expectedStatus || !strings.Contains(response.Body.String(), expectedCode) {

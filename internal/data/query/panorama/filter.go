@@ -25,7 +25,9 @@ func panoramaPublicFilterFields(filter panoramaquery.RecordQueryFilter, fields [
 		for _, option := range field.Options {
 			options = append(options, option.ID)
 		}
-		filterFields[field.ID] = configengine.RecordFilterField{Kind: field.Kind, Options: options}
+		filterFields[field.ID] = configengine.RecordFilterField{
+			Kind: field.Kind, Options: options, OptionParents: optionParentMap(field.Options),
+		}
 	}
 	return filterFields
 }

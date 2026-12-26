@@ -58,10 +58,12 @@ type Config struct {
 	TenantLookup       TenantLookup
 	MemberTokenIsHuman func(context.Context, authz.Subject) (bool, error)
 	Agents             agentbiz.Repo
+	AgentTools         agentbiz.ToolRepo
 
 	Identity     identitybiz.Repo
 	Definition   definitionbiz.Repo
 	ImportExport importexportbiz.Repo
+	Exports      importexportbiz.ExportRepo
 	Review       reviewbiz.Operations
 	// HolidayCalendars serves the regional holiday calendar routes defined by
 	// the planning bounded context.
@@ -109,7 +111,8 @@ type Config struct {
 	Metrics metricsquery.Reader
 	// WorkItemQuery serves the read-only work-item list, query, cross-project
 	// query, and export routes defined by internal/biz/query/workitem.
-	WorkItemQuery workitemquery.Reader
+	WorkItemQuery  workitemquery.Reader
+	DelegatedQuery workitemquery.DelegatedReader
 	// WorkItem serves the work-item collaboration (comments, followers),
 	// project attachments, project role default bindings, record links, and
 	// local related view routes defined by internal/biz/workitem.
@@ -142,15 +145,18 @@ type service struct {
 	panorama           panoramaquery.Reader
 	metrics            metricsquery.Reader
 	workItemQuery      workitemquery.Reader
+	delegatedQuery     workitemquery.DelegatedReader
 	workItem           workitembiz.Repo
 	secureCookies      bool
 	addresses          conf.TenantAddresses
 	tenantLookup       TenantLookup
 	memberTokenIsHuman func(context.Context, authz.Subject) (bool, error)
 	agents             agentbiz.Repo
+	agentTools         agentbiz.ToolRepo
 
 	identity        identitybiz.Repo
 	importExport    importexportbiz.Repo
+	exports         importexportbiz.ExportRepo
 	review          reviewbiz.Operations
 	definition      definitionbiz.Repo
 	webhookKey      []byte
@@ -198,15 +204,18 @@ func registerHTTP(server *kratoshttp.Server, cfg Config, role conf.Role, remote 
 		panorama:           cfg.Panorama,
 		metrics:            cfg.Metrics,
 		workItemQuery:      cfg.WorkItemQuery,
+		delegatedQuery:     cfg.DelegatedQuery,
 		workItem:           cfg.WorkItem,
 		secureCookies:      !cfg.PlainHTTP,
 		addresses:          cfg.TenantAddresses,
 		tenantLookup:       cfg.TenantLookup,
 		memberTokenIsHuman: cfg.MemberTokenIsHuman,
 		agents:             cfg.Agents,
+		agentTools:         cfg.AgentTools,
 
 		identity:        cfg.Identity,
 		importExport:    cfg.ImportExport,
+		exports:         cfg.Exports,
 		review:          cfg.Review,
 		definition:      cfg.Definition,
 		webhookKey:      slices.Clone(cfg.WebhookSigningKey),
@@ -346,6 +355,8 @@ type authenticatedHTTPRequest struct {
 	credential   authz.CredentialSet
 	sessionToken string
 	runtimeEpoch int64
+	run          agentbiz.RunScope
+	runToken     string
 	requestID    string
 }
 

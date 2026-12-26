@@ -23,3 +23,13 @@ func IsHumanMember(ctx context.Context, db *sql.DB, member authz.Subject) (bool,
 	err := db.QueryRowContext(ctx, "SELECT "+activeHumanMemberSQL, member.TenantID(), member.MemberID()).Scan(&human)
 	return human, err
 }
+
+// IsHumanMemberTx checks live human membership within an existing transaction.
+func IsHumanMemberTx(ctx context.Context, tx *sql.Tx, member authz.Subject) (bool, error) {
+	if tx == nil || member.Kind() != authz.Member {
+		return false, authz.ErrInvalidSubject
+	}
+	var human bool
+	err := tx.QueryRowContext(ctx, "SELECT "+activeHumanMemberSQL, member.TenantID(), member.MemberID()).Scan(&human)
+	return human, err
+}

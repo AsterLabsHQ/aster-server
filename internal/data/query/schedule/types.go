@@ -27,6 +27,7 @@ const (
 	businessLineSuperAdmin   = "super_admin"
 	dependencyFinishToStart  = "finish_to_start"
 	dependencyFinishToFinish = "finish_to_finish"
+	dateRuleStartToFinish    = "start_to_finish"
 )
 
 var configIdentifier = validate.ConfigIdentifierPattern

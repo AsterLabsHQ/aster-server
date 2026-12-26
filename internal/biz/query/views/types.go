@@ -74,8 +74,17 @@ type BusinessLineFilter struct {
 // RecordQueryFilter represents a boolean tree of field filter predicates.
 type RecordQueryFilter = viewsmodel.RecordQueryFilter
 
+// ViewQuickFilter is one named saved filter toggle belonging to a project work-item view.
+type ViewQuickFilter = viewsmodel.ViewQuickFilter
+
+// MaxViewQuickFilters bounds saved view quick filters and quickFilterIds selections.
+const MaxViewQuickFilters = viewsmodel.MaxViewQuickFilters
+
 // RecordFormulaSort specifies sorting by a formula field.
 type RecordFormulaSort = viewsmodel.RecordFormulaSort
+
+// RecordFieldSort is one ordering key: a custom field or a built-in property.
+type RecordFieldSort = viewsmodel.RecordFieldSort
 
 // ProjectTreeViewSettings configures the hierarchy tree and level overrides for a tree view.
 type ProjectTreeViewSettings struct {
@@ -102,6 +111,27 @@ type ProjectViewScheduleSettings struct {
 	NodeFilter       *ProjectViewScheduleNodeFilter `json:"nodeFilter,omitempty"`
 	ShowTasks        bool                           `json:"showTasks,omitempty"`
 	ShowDependencies bool                           `json:"showDependencies,omitempty"`
+	Layout           string                         `json:"layout,omitempty"`
+	Calendar         *ProjectViewCalendarSettings   `json:"calendar,omitempty"`
+}
+
+// ProjectViewCalendarSettings names the date fields that place a work item on the
+// calendar. Without it the calendar uses the schedule dates.
+type ProjectViewCalendarSettings struct {
+	StartFieldID string `json:"startFieldId"`
+	EndFieldID   string `json:"endFieldId,omitempty"`
+}
+
+// FieldIDs returns the fields that the calendar reads.
+func (settings *ProjectViewCalendarSettings) FieldIDs() []string {
+	switch {
+	case settings == nil:
+		return nil
+	case settings.EndFieldID == "":
+		return []string{settings.StartFieldID}
+	default:
+		return []string{settings.StartFieldID, settings.EndFieldID}
+	}
 }
 
 // ColumnsForLevel returns the schedule display column override configured for level.
@@ -168,7 +198,9 @@ type ViewInput struct {
 	AssigneeID         string                       `json:"assigneeId,omitempty"`
 	BusinessLineFilter *BusinessLineFilter          `json:"businessLineFilter,omitempty"`
 	Filter             *RecordQueryFilter           `json:"filter,omitempty"`
+	QuickFilters       []ViewQuickFilter            `json:"quickFilters,omitempty"`
 	FormulaSort        *RecordFormulaSort           `json:"formulaSort,omitempty"`
+	FieldSorts         []RecordFieldSort            `json:"fieldSorts,omitempty"`
 	GroupFieldID       string                       `json:"groupFieldId,omitempty"`
 	Tree               *ProjectTreeViewSettings     `json:"tree,omitempty"`
 	Schedule           *ProjectViewScheduleSettings `json:"schedule,omitempty"`
@@ -227,7 +259,16 @@ type TreeQuery struct {
 	ParentLevel int    `json:"parentLevel,omitempty"`
 	ExpandDepth int    `json:"expandDepth,omitempty"`
 	Search      string `json:"search,omitempty"`
+	// Offset and PositionOf address the displayed rows from top to bottom.
+	Offset     *int   `json:"offset,omitempty"`
+	PositionOf string `json:"positionOf,omitempty"`
+	// ToggledIDs are the items whose expansion differs from ExpandDepth.
+	ToggledIDs     []string `json:"toggledIds,omitempty"`
+	QuickFilterIDs []string `json:"quickFilterIds,omitempty"`
 }
+
+// Windowed reports whether the query addresses rows by their position.
+func (query TreeQuery) Windowed() bool { return query.Offset != nil || query.PositionOf != "" }
 
 // TreePage is one page of hierarchical work item rows returned by QueryProjectViewTree.
 type TreePage struct {
@@ -236,6 +277,10 @@ type TreePage struct {
 	Truncated      bool                    `json:"truncated"`
 	ConfigRevision int64                   `json:"configRevision"`
 	ViewRevision   ProjectViewReadRevision `json:"viewRevision,omitempty"`
+	Total          *int64                  `json:"total,omitempty"`
+	Position       *int64                  `json:"position,omitempty"`
+	// LayoutRevision changes when a row is added, removed or moved.
+	LayoutRevision string `json:"layoutRevision,omitempty"`
 }
 
 // TreeRow is one positioned work item inside a tree query response.
@@ -248,6 +293,30 @@ type TreeRow struct {
 	HasChildren bool                  `json:"hasChildren"`
 	Context     bool                  `json:"context"`
 	ChildCursor string                `json:"childCursor,omitempty"`
+	PosInSet    int                   `json:"posInSet,omitempty"`
+	SetSize     int                   `json:"setSize,omitempty"`
+}
+
+// Schedule holds the planned dates and effort of a work item itself.
+type Schedule struct {
+	StartDate       string `json:"startDate,omitempty"`
+	DueDate         string `json:"dueDate,omitempty"`
+	EstimateMinutes *int   `json:"estimateMinutes,omitempty"`
+}
+
+// RecordTermination records when, by whom, and why a work item was terminated.
+type RecordTermination struct {
+	At       time.Time `json:"at"`
+	MemberID string    `json:"memberId"`
+	ReasonID string    `json:"reasonId,omitempty"`
+	Note     string    `json:"note,omitempty"`
+}
+
+// RecordFreeze records when, by whom, and why a work item was frozen.
+type RecordFreeze struct {
+	At       time.Time `json:"at"`
+	MemberID string    `json:"memberId"`
+	Note     string    `json:"note,omitempty"`
 }
 
 // WorkItemQuerySnapshot is the compact authorized work item projection returned
@@ -256,6 +325,7 @@ type WorkItemQuerySnapshot struct {
 	ID                    string                     `json:"id"`
 	DisplayCode           string                     `json:"displayCode,omitempty"`
 	TypeID                string                     `json:"typeId"`
+	SprintID              string                     `json:"sprintId,omitempty"`
 	BusinessLineID        string                     `json:"businessLineId,omitempty"`
 	Title                 string                     `json:"title"`
 	Status                string                     `json:"status"`
@@ -264,5 +334,11 @@ type WorkItemQuerySnapshot struct {
 	CreatedAt             time.Time                  `json:"createdAt"`
 	CanEdit               bool                       `json:"canEdit"`
 	HasNewWorkflowVersion *bool                      `json:"hasNewWorkflowVersion,omitempty"`
+	Schedule              *Schedule                  `json:"schedule,omitempty"`
+	Termination           *RecordTermination         `json:"termination,omitempty"`
+	Freeze                *RecordFreeze              `json:"freeze,omitempty"`
+	StatusName            string                     `json:"statusName,omitempty"`
+	StatusCategory        string                     `json:"statusCategory,omitempty"`
+	StatusColor           string                     `json:"statusColor,omitempty"`
 	Revision              WorkItemRevision           `json:"revision"`
 }

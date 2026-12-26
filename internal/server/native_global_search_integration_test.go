@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -575,4 +576,127 @@ func TestGlobalSearchAuthorizedPaginationOnPostgres(t *testing.T) {
 	}
 	must(t, testworld.Equal(beforeMember, capture(t, member)))
 	must(t, testworld.Equal(beforeApplication, capture(t, application)))
+}
+
+func TestGlobalSearchFindsWorkItemCodesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openViewIntegrationDB(t, ctx)
+	repo := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	reader := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	definition := projectfixture.SampleDefinition()
+	definition.Fields[1].Kind = "rich_text"
+	definition.Types[1].Visibility = "participants"
+	numbered := func(name string) definitionmodel.Project {
+		t.Helper()
+		project := newSearchAcceptanceProject(t, repo, admin, name, definition)
+		config, err := repo.Definition.Config(ctx, definitionActorForAPITest(t, admin), project.ID)
+		must(t, err)
+		config.RecordNumberSeries = []configmodel.RecordNumberSeries{{ID: "delivery", Prefix: "STORY", TypeIDs: []string{"bug", "requirement"}}}
+		_, err = repo.Definition.PublishConfig(ctx, definitionActorForAPITest(t, admin), project.ID, projectContent(config))
+		must(t, err)
+		return project
+	}
+	project, other := numbered("编号搜索验收"), numbered("编号搜索另一项目")
+	_, err := repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, reader.MemberID, "editor")
+	must(t, err)
+
+	base := time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC)
+	var items []workitemmodel.Record
+	for number := 1; number <= 12; number++ {
+		input := workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "普通事项"}
+		switch number {
+		case 1:
+			input.Values = map[string]json.RawMessage{"evidence": json.RawMessage(`"我就是 STORY-1"`)}
+		case 3:
+			input.Title = "STORY-1 的后续"
+		case 4:
+			input.Values = map[string]json.RawMessage{"evidence": json.RawMessage(`"参考 **Story-1** 的 Payment API"`)}
+		case 11:
+			input.TypeID = "requirement"
+		}
+		record := searchFixtureRecord(t, repo, admin, project.ID, input)
+		searchFixtureTimes(t, db, admin, project.ID, record.ID, base, base.Add(time.Duration(number)*time.Hour))
+		items = append(items, record)
+	}
+	item := func(number int) string { return items[number-1].ID }
+
+	// The full code, codes that start with it, then the texts. No item repeats.
+	request := searchfixture.GlobalSearchInput{Query: "Story-1", ProjectIDs: []string{project.ID}, Limit: 2}
+	var pages [][]string
+	var found []searchfixture.SearchItem
+	for {
+		group := querySearchWorkItems(t, repo, admin, request)
+		if *group.Total != 6 {
+			t.Fatalf("total = %d, want 6", *group.Total)
+		}
+		var page []string
+		for _, hit := range group.Items {
+			page = append(page, hit.DisplayCode)
+		}
+		pages, found = append(pages, page), append(found, group.Items...)
+		if group.NextCursor == "" {
+			break
+		}
+		request.Cursors = map[string]string{searchWorkItems: group.NextCursor}
+	}
+	if want := [][]string{{"STORY-1", "STORY-12"}, {"STORY-11", "STORY-10"}, {"STORY-3", "STORY-4"}}; !reflect.DeepEqual(pages, want) {
+		t.Fatalf("pages = %v, want %v", pages, want)
+	}
+	if !slices.Equal(found[0].MatchedScopes, []string{"title", "description"}) || found[0].Snippet.Text != "普通事项" || len(found[0].Snippet.Highlights) != 0 {
+		t.Fatalf("code hit = %+v", found[0])
+	}
+	if snippet := found[5].Snippet; snippet.Text != "参考 Story-1 的 Payment API" ||
+		!slices.Equal(snippet.Highlights, []searchfixture.SearchHighlight{{Start: 3, End: 10}}) {
+		t.Fatalf("the snippet differs from the original text: %+v", snippet)
+	}
+
+	query := func(actor testworld.Actor, change func(*searchfixture.GlobalSearchInput)) searchfixture.SearchGroup {
+		t.Helper()
+		input := searchfixture.GlobalSearchInput{Query: "STORY-1", ProjectIDs: []string{project.ID}, MatchScopes: []string{"title"}}
+		if change != nil {
+			change(&input)
+		}
+		return querySearchWorkItems(t, repo, actor, input)
+	}
+	assertSearchItemIDs(t, query(reader, nil), 4, item(1), item(12), item(10), item(3))
+	assertSearchItemIDs(t, query(admin, func(input *searchfixture.GlobalSearchInput) { input.TypeIDs = []string{"requirement"} }), 1, item(11))
+	from := base.Add(11 * time.Hour)
+	assertSearchItemIDs(t, query(admin, func(input *searchfixture.GlobalSearchInput) { input.UpdatedFrom = &from }), 2, item(12), item(11))
+	assertSearchItemIDs(t, query(admin, func(input *searchfixture.GlobalSearchInput) { input.ProjectIDs = []string{other.ID} }), 0)
+	assertSearchItemIDs(t, query(admin, func(input *searchfixture.GlobalSearchInput) { input.MatchScopes = []string{"description"} }), 2, item(4), item(1))
+	assertSearchItemIDs(t, query(admin, func(input *searchfixture.GlobalSearchInput) { input.Query = "story-12" }), 1, item(12))
+
+	scopes := []string{openplatformbiz.ApplicationScopeWorkItemsRead, openplatformbiz.ApplicationScopeProjectsRead}
+	application, err := repo.OpenPlatform.CreateApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.CreateApplicationInput{Name: "编号搜索应用", Scopes: scopes})
+	must(t, err)
+	installation, err := repo.OpenPlatform.InstallApplication(ctx, identityTestSubject(t, admin), admin.RequestID, openplatformfixture.InstallApplicationInput{ApplicationID: application.ID, Scopes: scopes})
+	must(t, err)
+	_, err = repo.OpenPlatform.SetApplicationProjectGrant(ctx, identityTestSubject(t, admin), admin.RequestID, installation.Installation.ID, project.ID, "viewer")
+	must(t, err)
+	credential, err := repo.OpenPlatform.IssueApplicationToken(ctx, installation.Installation.TenantID, installation.ClientID, installation.ClientSecret, scopes)
+	must(t, err)
+	app, err := resolveSearchInstallation(repo, ctx, credential.AccessToken)
+	must(t, err)
+	assertSearchItemIDs(t, query(app, func(input *searchfixture.GlobalSearchInput) { input.MatchScopes = nil }), 5,
+		item(1), item(12), item(10), item(3), item(4))
+
+	for name, actor := range map[string]testworld.Actor{"member": reader, "application": app} {
+		suggested, err := suggestSearchNative(t, repo, ctx, actor, "story-1")
+		must(t, err)
+		var codes []string
+		for _, hit := range searchWorkItemGroup(t, suggested).Items {
+			codes = append(codes, hit.DisplayCode)
+		}
+		if !slices.Equal(codes, []string{"STORY-1", "STORY-12", "STORY-10", "STORY-3"}) {
+			t.Fatalf("%s suggestions = %v", name, codes)
+		}
+	}
+	must(t, recordRecentSearchItemNative(repo, ctx, reader, searchfixture.RecentSearchItemRef{Kind: "work_item", ProjectID: project.ID, ID: item(12)}))
+	recent, err := recentSearchItemsNative(t, repo, ctx, reader)
+	must(t, err)
+	if len(recent) != 1 || recent[0].DisplayCode != "STORY-12" {
+		t.Fatalf("recent items = %+v", recent)
+	}
 }

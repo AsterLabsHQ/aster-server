@@ -2,6 +2,7 @@ package schema
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -13,17 +14,21 @@ import (
 // bootstrap views. Removing the collision lets the same immutable chain resume.
 func mixedUpgradePlan(t *testing.T) migrate.Plan {
 	t.Helper()
-	chain := fstest.MapFS{
-		"migrations/0003_probe.sql": {Data: []byte("CREATE TABLE mixed_probe (id int); CREATE TABLE mixed_idx (id int)")},
-		"migrations/0004_index.sql": {Data: []byte("-- aster:no-transaction=true\nCREATE INDEX CONCURRENTLY mixed_idx ON mixed_probe(id)")},
-		"migrations/0005_tail.sql":  {Data: []byte("ALTER TABLE mixed_probe ADD COLUMN note text")},
-	}
-	for _, path := range []string{"migrations/0001_baseline.sql", "migrations/0002_runtime_grant_state.sql"} {
+	chain := make(fstest.MapFS)
+	for _, known := range knownMigrations {
+		path := "migrations/" + known.Name
 		data, err := files.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		chain[path] = &fstest.MapFile{Data: data}
+	}
+	for i, probe := range [][2]string{
+		{"probe", "CREATE TABLE mixed_probe (id int); CREATE TABLE mixed_idx (id int)"},
+		{"index", "-- aster:no-transaction=true\nCREATE INDEX CONCURRENTLY mixed_idx ON mixed_probe(id)"},
+		{"tail", "ALTER TABLE mixed_probe ADD COLUMN note text"},
+	} {
+		chain[fmt.Sprintf("migrations/%04d_%s.sql", len(knownMigrations)+i+1, probe[0])] = &fstest.MapFile{Data: []byte(probe[1])}
 	}
 	plan, err := migrate.Embedded(chain)
 	if err != nil {
@@ -109,7 +114,7 @@ func (f upgradeFixture) resumeMixedUpgrade(plan migrate.Plan, activeRoles int) {
 	if err := apply(); err == nil || !strings.Contains(err.Error(), "mixed_idx") {
 		f.t.Fatalf("expected index preflight collision, got %v", err)
 	}
-	f.assert("SELECT count(*) = 3 AND max(version) = 3 AND bool_and(state = 'applied') FROM schema_migrations")
+	f.assert("SELECT count(*) = $1 AND max(version) = $1 AND bool_and(state = 'applied') FROM schema_migrations", len(knownMigrations)+1)
 	f.assert("SELECT count(DISTINCT role_name) = $1 FROM runtime_active_grants", activeRoles)
 	f.assert(`SELECT NOT EXISTS (
 		(SELECT * FROM runtime_active_grants EXCEPT ALL SELECT * FROM runtime_service_grants_desired)
@@ -122,7 +127,7 @@ func (f upgradeFixture) resumeMixedUpgrade(plan migrate.Plan, activeRoles int) {
 	if err := apply(); err != nil {
 		f.t.Fatal(err)
 	}
-	f.assert("SELECT count(*) = 5 AND max(version) = 5 AND bool_and(state = 'applied') FROM schema_migrations")
+	f.assert("SELECT count(*) = $1 AND max(version) = $1 AND bool_and(state = 'applied') FROM schema_migrations", len(knownMigrations)+3)
 	f.assert("SELECT indisvalid FROM pg_index WHERE indexrelid = 'mixed_idx'::regclass")
 	f.assert("SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'mixed_probe'::regclass AND attname = 'note')")
 	f.assert("SELECT count(DISTINCT role_name) >= 6 FROM runtime_service_grants_desired")

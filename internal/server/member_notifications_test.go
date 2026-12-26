@@ -11,11 +11,61 @@ import (
 	"testing"
 	"time"
 
+	yaml "gopkg.in/yaml.v3"
+
+	contract "github.com/AsterLabsHQ/aster-server/api"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
+	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 )
+
+// Every kind of the inbox needs a shape in the response contract, or strict
+// clients reject the whole page.
+func TestMemberNotificationKindsHaveContractShapes(t *testing.T) {
+	var document struct {
+		Components struct {
+			Schemas map[string]struct {
+				OneOf []struct {
+					Ref string `yaml:"$ref"`
+				} `yaml:"oneOf"`
+				Discriminator struct {
+					Mapping map[string]string `yaml:"mapping"`
+				} `yaml:"discriminator"`
+				Properties map[string]yaml.Node `yaml:"properties"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(contract.OpenAPI(), &document); err != nil {
+		t.Fatal(err)
+	}
+	schema := document.Components.Schemas["MemberNotification"]
+	kinds := notificationmodel.MemberNotificationKinds()
+	if len(schema.Discriminator.Mapping) != len(kinds) {
+		t.Errorf("contract maps %d kinds, the inbox has %d", len(schema.Discriminator.Mapping), len(kinds))
+	}
+	for _, kind := range kinds {
+		ref := schema.Discriminator.Mapping[kind]
+		listed := slices.ContainsFunc(schema.OneOf, func(variant struct {
+			Ref string `yaml:"$ref"`
+		}) bool {
+			return variant.Ref == ref
+		})
+		var property struct {
+			Const string   `yaml:"const"`
+			Enum  []string `yaml:"enum"`
+		}
+		if node, found := document.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")].Properties["kind"]; found {
+			if err := node.Decode(&property); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ref == "" || !listed || property.Const != kind && !slices.Contains(property.Enum, kind) {
+			t.Errorf("kind %s has no shape in the response contract", kind)
+		}
+	}
+}
 
 type memberNotificationHTTPStore struct {
 	applicationHTTPTestStore

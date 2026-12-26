@@ -23,6 +23,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/internal/service/httperr"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
@@ -288,7 +289,7 @@ func validatePanoramaQueryJSON(raw []byte) error {
 				return errors.New("panorama defaults override must be a boolean")
 			}
 		case "filter":
-			nodes := 32
+			nodes := viewsmodel.MaxRecordFilterNodes
 			return validateRecordFilterJSON(value, 1, &nodes)
 		case "sortColumnId", "groupColumnId":
 			var id string

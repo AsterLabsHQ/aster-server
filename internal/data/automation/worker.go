@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	automationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/automation"
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -94,8 +95,8 @@ type automationRunTrigger struct {
 	collectionBatchID string
 }
 
-func (trigger automationRunTrigger) notificationNodeOrigin(rule automationRuleRevision, source automationWorkItem) automationmodel.NotificationNodeOrigin {
-	if rule.Action.Kind != automationSendNotification {
+func (trigger automationRunTrigger) notificationNodeOriginFor(rule automationRuleRevision, action automationmodel.AutomationAction, source automationWorkItem) automationmodel.NotificationNodeOrigin {
+	if action.Kind != automationSendNotification {
 		return automationmodel.NotificationNodeOrigin{}
 	}
 	origin := automationmodel.NotificationNodeOrigin{Trigger: rule.Trigger, EventID: trigger.event.ID}
@@ -215,7 +216,7 @@ func (s *Service) runAutomationEventProject(ctx context.Context, key jobs.Key, l
 	switch {
 	case !candidate.eligible:
 		cursor, err = excludedAutomationPrefix(ctx, tx, rule, cursor)
-	case !exclusive && !sharedAutomationEventAction(rule.Action.Kind):
+	case !exclusive && !sharedAutomationEventActions(rule.EffectiveActions()):
 		return false, errAutomationNeedsProjectWrite
 	default:
 		err = s.processAutomationCandidate(ctx, tx, rule, candidate, configRevision, !exclusive)
@@ -252,6 +253,18 @@ func advanceAutomationEventCursor(ctx context.Context, tx *sql.Tx, key jobs.Key,
 		WHERE (tenant_id,project_id,rule_id,rule_revision)=($1,$2,$3,$4)`,
 		key.TenantID, key.ScopeID, ruleID, revision, cursor)
 	return err
+}
+
+func sharedAutomationEventActions(actions []automationmodel.AutomationAction) bool {
+	if len(actions) == 0 {
+		return false
+	}
+	for _, action := range actions {
+		if !sharedAutomationEventAction(action.Kind) {
+			return false
+		}
+	}
+	return true
 }
 
 func sharedAutomationEventAction(kind string) bool {
@@ -359,37 +372,75 @@ func (s *Service) processAutomationRunWithStatus(ctx context.Context, tx *sql.Tx
 	if err != nil || status != "succeeded" {
 		return status, err
 	}
-	return s.executeAutomationRun(ctx, tx, actor, rule, configRevision, source, runID, trigger.notificationNodeOrigin(rule, source))
+	return s.executeAutomationRun(ctx, tx, actor, rule, configRevision, source, runID, trigger)
 }
 
 func (s *Service) executeAutomationRun(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
-	source automationWorkItem, runID string, notificationOrigin automationmodel.NotificationNodeOrigin) (string, error) {
+	source automationWorkItem, runID string, trigger automationRunTrigger) (string, error) {
+	actions := rule.EffectiveActions()
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT automation_action`); err != nil {
 		return "", err
 	}
-	resultID, _, err := s.applyAutomationRecordAction(ctx, tx, actor, rule, configRevision, source, runID, notificationOrigin, false)
-	status, reason := "succeeded", ""
-	if err != nil {
-		reason = automationDomainCode(err)
-		if reason == "" {
+	outcome := automationbiz.NewRunOutcome(actions, false)
+	currentSource := source
+	execution := automationtx.InstallationExecutionForActor(ctx, actor)
+	sharedProject := execution != nil && execution.SharedProject
+	for i, action := range actions {
+		if _, err := tx.ExecContext(ctx, `SAVEPOINT automation_step`); err != nil {
 			return "", err
 		}
-		if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT automation_action`); rollbackErr != nil {
-			return "", rollbackErr
+		origin := trigger.notificationNodeOriginFor(rule, action, currentSource)
+		stepResultID, _, err := s.applyAutomationStepAction(ctx, tx, actor, rule, configRevision, currentSource, runID, i, origin, nil, false)
+		code := automationDomainCode(err)
+		if err != nil && code == "" {
+			return "", err
 		}
-		status = "failed"
-		if automationActionSkipped(reason) {
-			status = "skipped"
+		step := outcome.Record(i, stepResultID, code)
+		if step.Status == "failed" {
+			break
 		}
-		resultID = ""
+		if step.Status == "skipped" {
+			if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT automation_step`); err != nil {
+				return "", err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT automation_step`); err != nil {
+			return "", err
+		}
+		if step.Status == "skipped" {
+			continue
+		}
+		if (automationActionMutatesSource(action.Kind) || action.Kind == "create_record") && i+1 < len(actions) {
+			// Reload under the same lock mode so later steps see the new revision and visibility.
+			reloaded, err := s.collaborators.Worker.LoadSource(ctx, tx, actor, rule, currentSource.ID, sharedProject)
+			if err != nil {
+				code := automationDomainCode(err)
+				if code == "" {
+					return "", err
+				}
+				outcome.Fail(i, code)
+				break
+			}
+			currentSource = reloaded
+		}
+	}
+	if outcome.Status == "failed" {
+		if _, err := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT automation_action`); err != nil {
+			return "", err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT automation_action`); err != nil {
 		return "", err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE automation_runs SET status = $4, reason_code = NULLIF($5,''), result_record_id = $6
-		WHERE (tenant_id, project_id, id) = ($1,$2,$3)`, rule.TenantID, rule.ProjectID, runID, status, reason,
-		sql.NullString{String: resultID, Valid: resultID != ""})
-	return status, err
+	resultID := outcome.ResultRecordID
+	stepsJSON, err := json.Marshal(outcome.Steps)
+	if err != nil {
+		return "", err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE automation_runs SET status = $4, reason_code = NULLIF($5,''), result_record_id = $6, steps = $7::jsonb
+		WHERE (tenant_id, project_id, id) = ($1,$2,$3)`, rule.TenantID, rule.ProjectID, runID, outcome.Status, outcome.ReasonCode,
+		sql.NullString{String: resultID, Valid: resultID != ""}, string(stepsJSON))
+	return outcome.Status, err
 }
 
 func (s *Service) loadAutomationRuleExecution(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, lock bool) (context.Context, actor, error) {
@@ -407,20 +458,29 @@ func (s *Service) evaluateAutomationRule(ctx context.Context, tx *sql.Tx, rule a
 	if eventRecordRevision > 0 && eventRecordRevision < source.RecoveredRevision {
 		return "work_item_recovered_since_event", nil
 	}
-	if !source.TransitionSourceMatches(rule.Action) {
-		return automationTransitionSourceMismatchCode, nil
+	actions := rule.EffectiveActions()
+	// Earlier non-transition steps cannot change status, so the first transition step must match the current source.
+	for _, action := range actions {
+		if action.Kind != automationTransitionStatus {
+			continue
+		}
+		if !source.TransitionSourceMatches(action) {
+			return automationbiz.TransitionSourceMismatchCode, nil
+		}
+		current, err := automationTransitionEventCurrent(ctx, tx, rule, action, source, eventRecordRevision)
+		if err != nil {
+			return "", err
+		}
+		if !current {
+			return automationbiz.TransitionSourceMismatchCode, nil
+		}
+		break
 	}
-	current, err := automationTransitionEventCurrent(ctx, tx, rule, source, eventRecordRevision)
-	if err != nil {
+	if err := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, rule.TenantID, rule.ProjectID, configRevision,
+		rule.Trigger, rule.EffectiveConditionMatch(), rule.Conditions, actions); err != nil {
 		return "", err
 	}
-	if !current {
-		return automationTransitionSourceMismatchCode, nil
-	}
-	if err := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, rule.TenantID, rule.ProjectID, configRevision, rule.Trigger, rule.Conditions, rule.Action); err != nil {
-		return "", err
-	}
-	matched, err := matchAutomationConditions(ctx, tx, rule, source.ID, rule.Conditions)
+	matched, err := s.matchAutomationConditions(ctx, tx, rule, source.ID, rule.Conditions, rule.EffectiveConditionMatch())
 	if err == nil && !matched {
 		return "conditions_not_met", nil
 	}
@@ -428,9 +488,9 @@ func (s *Service) evaluateAutomationRule(ctx context.Context, tx *sql.Tx, rule a
 }
 
 func automationTransitionEventCurrent(ctx context.Context, tx *sql.Tx, rule automationRuleRevision,
-	source automationWorkItem, eventRecordRevision int64,
+	action automationmodel.AutomationAction, source automationWorkItem, eventRecordRevision int64,
 ) (bool, error) {
-	if rule.Action.Kind != automationTransitionStatus || eventRecordRevision == 0 || eventRecordRevision == source.Revision {
+	if action.Kind != automationTransitionStatus || eventRecordRevision == 0 || eventRecordRevision == source.Revision {
 		return true, nil
 	}
 	if eventRecordRevision < 1 || eventRecordRevision > source.Revision {
@@ -444,23 +504,120 @@ func automationTransitionEventCurrent(ctx context.Context, tx *sql.Tx, rule auto
 	return current, err
 }
 
-const automationConditionsPredicateSQL = `NOT EXISTS (SELECT 1 FROM jsonb_array_elements(automation_condition.predicates) condition
-	WHERE (item.attributes -> (condition->>'fieldId')) IS DISTINCT FROM (condition->'equals'))`
+const automationConditionSingleMatchSQL = `(SELECT CASE
+	WHEN condition->>'property' = 'assignee' THEN
+		CASE COALESCE(NULLIF(condition->>'operator', ''), 'eq')
+		WHEN 'is_empty' THEN NOT EXISTS (SELECT 1 FROM record_assignees assignee
+			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (item.tenant_id, item.project_id, item.id))
+		WHEN 'is_set' THEN EXISTS (SELECT 1 FROM record_assignees assignee
+			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (item.tenant_id, item.project_id, item.id))
+		WHEN 'any_of' THEN jsonb_typeof(operand.val) = 'array' AND EXISTS (SELECT 1 FROM record_assignees assignee
+			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (item.tenant_id, item.project_id, item.id)
+			AND operand.val ? assignee.member_id)
+		WHEN 'none_of' THEN jsonb_typeof(operand.val) = 'array' AND NOT EXISTS (SELECT 1 FROM record_assignees assignee
+			WHERE (assignee.tenant_id, assignee.project_id, assignee.record_id) = (item.tenant_id, item.project_id, item.id)
+			AND operand.val ? assignee.member_id)
+		ELSE false END
+	ELSE CASE COALESCE(NULLIF(condition->>'operator', ''), 'eq')
+		WHEN 'is_empty' THEN
+			stored.val IS NULL OR stored.val = 'null'::jsonb OR stored.val = '""'::jsonb OR stored.val = '[]'::jsonb
+		WHEN 'is_set' THEN
+			stored.val IS NOT NULL AND stored.val <> 'null'::jsonb AND stored.val <> '""'::jsonb AND stored.val <> '[]'::jsonb
+		WHEN 'eq' THEN
+			operand.val IS NOT NULL AND stored.val = operand.val
+		WHEN 'ne' THEN
+			stored.val IS NOT NULL AND stored.val <> 'null'::jsonb AND stored.val <> '""'::jsonb AND stored.val <> '[]'::jsonb
+			AND CASE
+				WHEN jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'array' THEN
+					NOT (operand.val ? (stored.val#>>'{}'))
+				ELSE jsonb_typeof(stored.val) = jsonb_typeof(operand.val) AND stored.val <> operand.val
+			END
+		WHEN 'any_of' THEN
+			CASE WHEN jsonb_typeof(operand.val) <> 'array' THEN false
+			WHEN jsonb_typeof(stored.val) = 'array' THEN
+				EXISTS (SELECT 1 FROM jsonb_array_elements_text(operand.val) AS want(v) WHERE stored.val ? want.v)
+			WHEN jsonb_typeof(stored.val) = 'string' THEN
+				operand.val ? (stored.val#>>'{}')
+			ELSE false END
+		WHEN 'none_of' THEN
+			jsonb_typeof(operand.val) = 'array' AND NOT COALESCE(CASE
+			WHEN jsonb_typeof(stored.val) = 'array' THEN
+				EXISTS (SELECT 1 FROM jsonb_array_elements_text(operand.val) AS want(v) WHERE stored.val ? want.v)
+			WHEN jsonb_typeof(stored.val) = 'string' THEN
+				operand.val ? (stored.val#>>'{}')
+			ELSE false END, false)
+		WHEN 'gt' THEN
+			CASE WHEN jsonb_typeof(stored.val) = 'number' AND jsonb_typeof(operand.val) = 'number' THEN
+				stored.val > operand.val
+			WHEN jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'string'
+				AND (stored.val#>>'{}') COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+				AND (operand.val#>>'{}') COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+				AND pg_input_is_valid(stored.val#>>'{}', 'pg_catalog.date')
+				AND pg_input_is_valid(operand.val#>>'{}', 'pg_catalog.date') THEN
+				(stored.val#>>'{}')::date > (operand.val#>>'{}')::date
+			ELSE false END
+		WHEN 'lt' THEN
+			CASE WHEN jsonb_typeof(stored.val) = 'number' AND jsonb_typeof(operand.val) = 'number' THEN
+				stored.val < operand.val
+			WHEN jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'string'
+				AND (stored.val#>>'{}') COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+				AND (operand.val#>>'{}') COLLATE "C" ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+				AND pg_input_is_valid(stored.val#>>'{}', 'pg_catalog.date')
+				AND pg_input_is_valid(operand.val#>>'{}', 'pg_catalog.date') THEN
+				(stored.val#>>'{}')::date < (operand.val#>>'{}')::date
+			ELSE false END
+		WHEN 'contains' THEN
+			jsonb_typeof(stored.val) = 'string' AND jsonb_typeof(operand.val) = 'string'
+			AND strpos(lower(stored.val#>>'{}'), lower(operand.val#>>'{}')) > 0
+		ELSE false END
+	END
+	FROM (SELECT CASE COALESCE(condition->>'property', '')
+		WHEN '' THEN item.attributes -> (condition->>'fieldId')
+		WHEN 'status' THEN to_jsonb(item.status)
+		WHEN 'type' THEN to_jsonb(item.type_id)
+		WHEN 'due_date' THEN CASE WHEN item.planned_due_date IS NOT NULL THEN to_jsonb(to_char(item.planned_due_date, 'YYYY-MM-DD')) END
+		END AS val) stored
+	CROSS JOIN (SELECT COALESCE(condition->'value', condition->'equals') AS val) operand)`
 
-func matchAutomationConditions(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, recordID string, predicates []AutomationCondition) (bool, error) {
+const automationConditionsPredicateSQL = `(CASE WHEN jsonb_typeof(automation_condition.predicates) = 'array'
+	THEN jsonb_array_length(automation_condition.predicates) ELSE 0 END = 0 OR
+	CASE COALESCE(NULLIF(automation_condition.match_mode, ''), 'all')
+	WHEN 'any' THEN EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(NULLIF(automation_condition.predicates, 'null'::jsonb), '[]'::jsonb)) condition
+		WHERE COALESCE(` + automationConditionSingleMatchSQL + `, false))
+	ELSE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(NULLIF(automation_condition.predicates, 'null'::jsonb), '[]'::jsonb)) condition
+		WHERE NOT COALESCE(` + automationConditionSingleMatchSQL + `, false))
+	END)`
+
+func (s *Service) expandAutomationConditionOptions(ctx context.Context, tx *sql.Tx, rule automationRuleRevision,
+	predicates []AutomationCondition,
+) ([]AutomationCondition, error) {
+	if len(predicates) == 0 || rule.Trigger.TypeID == "" || s.collaborators.Worker.ExpandConditionOptions == nil {
+		return predicates, nil
+	}
+	return s.collaborators.Worker.ExpandConditionOptions(ctx, tx, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID, predicates)
+}
+
+func (s *Service) matchAutomationConditions(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, recordID string, predicates []AutomationCondition, matchMode string) (bool, error) {
 	if len(predicates) == 0 {
 		return true, nil
 	}
-	conditions, err := json.Marshal(predicates)
+	if matchMode == "" {
+		matchMode = automationmodel.ConditionMatchAll
+	}
+	expanded, err := s.expandAutomationConditionOptions(ctx, tx, rule, predicates)
+	if err != nil {
+		return false, err
+	}
+	conditions, err := json.Marshal(expanded)
 	if err != nil {
 		return false, err
 	}
 	var matched bool
-	// PostgreSQL JSON equality preserves Boolean/string distinctions and exact numeric equality.
+	// PostgreSQL JSON equality preserves Boolean/string distinctions and exact numeric equality, while ISO dates compare as date.
 	err = tx.QueryRowContext(ctx, `SELECT `+automationConditionsPredicateSQL+`
-		FROM records item CROSS JOIN (SELECT $4::jsonb AS predicates) automation_condition
+		FROM records item CROSS JOIN (SELECT $4::jsonb AS predicates, $5::text AS match_mode) automation_condition
 		WHERE (item.tenant_id, item.project_id, item.id) = ($1,$2,$3)`,
-		rule.TenantID, rule.ProjectID, recordID, string(conditions)).Scan(&matched)
+		rule.TenantID, rule.ProjectID, recordID, string(conditions), matchMode).Scan(&matched)
 	return matched, err
 }
 

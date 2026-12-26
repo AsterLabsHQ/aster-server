@@ -22,8 +22,10 @@ func (actor Actor) IsApplication() bool {
 }
 
 type Option struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Disabled bool   `json:"disabled,omitempty"`
+	ParentID string `json:"parentId,omitempty"`
 }
 
 type Field struct {

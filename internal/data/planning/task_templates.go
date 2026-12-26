@@ -934,13 +934,18 @@ func validateTaskTemplateParentWorkflow(ctx context.Context, access planAccess, 
 	if !template.MatchesParentWorkflow(parent.WorkflowID) {
 		return conflict("task_template_parent_workflow_mismatch", "此任务模板不适用于父工作项实际采用的流程")
 	}
-	if requireUpdate && (template.TargetsParentNode() || len(template.ScheduleRules) > 0) {
-		action, err := access.loadRecordActionAccess(ctx, parent.ID)
-		if err != nil {
+	if requireUpdate {
+		if err := requireRecordMutable(parent); err != nil {
 			return err
 		}
-		if err := action.require(ctx, access, parent, action.policy.Update, access.writing); err != nil {
-			return err
+		if template.TargetsParentNode() || len(template.ScheduleRules) > 0 {
+			action, err := access.loadRecordActionAccess(ctx, parent.ID)
+			if err != nil {
+				return err
+			}
+			if err := action.requireUpdate(ctx, access, parent, access.writing); err != nil {
+				return err
+			}
 		}
 	}
 	dateRuleNodes := configmodel.TaskTemplateScheduleRuleNodeIDs(template.ScheduleRules)

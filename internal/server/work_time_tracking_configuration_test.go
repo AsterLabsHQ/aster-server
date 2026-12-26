@@ -322,3 +322,33 @@ func definitionDraftWithStory(members string) string {
 	return `{"revision":0,"baseProjectRevision":4,"configuration":{"revision":1,"types":[{"id":"story",` + members +
 		`}],"fields":[],"roles":[],"relations":[],"workflows":[],"forms":[]}}`
 }
+
+func TestSprintDefinitionTransport(t *testing.T) {
+	data := &projectDefinitionDraftHTTPStore{}
+	server := testServer(t, data)
+	const path = "/open/v1/projects/allowed/definition-draft"
+	for _, member := range []string{
+		`"sprint":null`,
+		`"sprint":[]`,
+		`"sprint":{}`,
+		`"Sprint":{"itemRelationIds":["iter_req"]}`,
+		`"sprint":{"itemRelationIds":["iter_req"]},"sprint":{"itemRelationIds":["iter_req"]}`,
+		`"sprint":{"itemRelationIds":null}`,
+		`"sprint":{"itemRelationIds":[null]}`,
+		`"sprint":{"itemRelationIds":["iter_req"],"extra":true}`,
+	} {
+		response := serveWorkTimeTrackingConfiguration(server, path, definitionDraftWithStory(member))
+		if response.Code != http.StatusBadRequest || len(data.save.Configuration.Types) != 0 ||
+			!strings.Contains(response.Body.String(), `"code":"invalid_json"`) {
+			t.Fatalf("malformed sprint %s reached Store: HTTP %d %s", member, response.Code, response.Body)
+		}
+	}
+	const validSprint = `{"itemRelationIds":["iter_req"]}`
+	response := serveWorkTimeTrackingConfiguration(server, path, definitionDraftWithStory(`"sprint":`+validSprint))
+	if response.Code != http.StatusOK || len(data.save.Configuration.Types) != 1 ||
+		data.save.Configuration.Types[0].Sprint == nil ||
+		!slices.Equal(data.save.Configuration.Types[0].Sprint.ItemRelationIDs, []string{"iter_req"}) ||
+		!strings.Contains(response.Body.String(), `"sprint":`+validSprint) {
+		t.Fatalf("valid sprint did not round-trip: HTTP %d %s", response.Code, response.Body)
+	}
+}

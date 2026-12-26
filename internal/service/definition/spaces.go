@@ -32,7 +32,11 @@ func (h *Handler) CreateSpace(ctx kratoshttp.Context, actor definitionbiz.Actor)
 	if !ok {
 		return nil
 	}
-	space, err := h.service.CreateSpace(ctx, actor, input.Name)
+	key, ok := h.hooks.ReadIdempotencyKey(ctx)
+	if !ok {
+		return nil
+	}
+	space, err := h.service.CreateSpace(ctx, actor, input.Name, key)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}

@@ -20,12 +20,15 @@ import (
 )
 
 type fieldDef struct {
-	ID           string             `json:"id"`
-	Name         string             `json:"name,omitempty"`
-	Kind         string             `json:"kind"`
-	Formula      *formulaDefinition `json:"formula,omitempty"`
-	ReadRoleIDs  []string           `json:"readRoleIds,omitempty"`
-	ReadGroupIDs []string           `json:"readGroupIds,omitempty"`
+	ID                    string               `json:"id"`
+	Name                  string               `json:"name,omitempty"`
+	Kind                  string               `json:"kind"`
+	Formula               *formulaDefinition   `json:"formula,omitempty"`
+	Options               []configmodel.Option `json:"options,omitempty"`
+	OptionPaths           map[string]string    `json:"-"`
+	ImportableOptionPaths map[string]string    `json:"-"`
+	ReadRoleIDs           []string             `json:"readRoleIds,omitempty"`
+	ReadGroupIDs          []string             `json:"readGroupIds,omitempty"`
 }
 
 type (
@@ -52,10 +55,11 @@ type projectWorkItemTypeDef struct {
 }
 
 type projectFieldDef struct {
-	ID      string             `json:"id"`
-	Name    string             `json:"name"`
-	Kind    string             `json:"kind"`
-	Formula *formulaDefinition `json:"formula,omitempty"`
+	ID      string               `json:"id"`
+	Name    string               `json:"name"`
+	Kind    string               `json:"kind"`
+	Options []configmodel.Option `json:"options,omitempty"`
+	Formula *formulaDefinition   `json:"formula,omitempty"`
 }
 
 type projectFieldBindingDef struct {
@@ -499,7 +503,9 @@ func formulaRankedRecordIDsSQL(ctx context.Context, access readAccess, fplan *fo
 			el->>'jsonKind' AS json_kind,
 			el->>'operator' AS operator,
 			el->'value' AS val,
-			COALESCE(el->>'valueText', '') AS val_text
+			COALESCE(el->>'valueText', '') AS val_text,
+			COALESCE(el->>'part', '') AS part,
+			COALESCE(el->>'zone', '') AS zone
 		FROM jsonb_array_elements($6::jsonb) AS el
 	)
 	SELECT r.id FROM records r

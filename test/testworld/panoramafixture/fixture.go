@@ -21,9 +21,9 @@ type (
 	ViewItem                   = panoramaquery.ViewItem
 	ViewPage                   = panoramaquery.ViewPage
 	MetricDateRange            = panoramaquery.MetricDateRange
-	WorkCalendarDay            = panoramaquery.WorkCalendarDay
 	WorkloadTimelineNodeFilter = panoramaquery.WorkloadTimelineNodeFilter
 	WorkloadTimelineDefaults   = panoramaquery.WorkloadTimelineDefaults
+	WorkloadTimelineDay        = panoramaquery.WorkloadTimelineDay
 	WorkloadTimelineInput      = panoramaquery.WorkloadTimelineInput
 	PanoramaWorkloadTimeline   = panoramaquery.PanoramaWorkloadTimelinePage
 	WorkloadTimelinePage       = panoramaquery.WorkloadTimelinePage

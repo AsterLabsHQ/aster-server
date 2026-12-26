@@ -34,10 +34,16 @@ func (linkWriter) InsertLink(ctx context.Context, tx *sql.Tx, input workitemmode
 }
 
 func (linkWriter) DeleteLink(ctx context.Context, tx *sql.Tx, tenantID, projectID string, link workitembiz.Link) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM record_links
+	res, err := tx.ExecContext(ctx, `DELETE FROM record_links
 		WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND source_id = $4 AND target_id = $5`,
 		tenantID, projectID, link.RelationID, link.SourceID, link.TargetID)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > 0 {
+		return syncSprintScopeOnLinkChangeTx(ctx, tx, tenantID, projectID, link, false)
+	}
+	return nil
 }
 
 func (s *Service) CreateLink(ctx context.Context, actor workitembiz.Actor, projectID string, input workitembiz.CreateLinkInput) (workitembiz.Link, error) {
@@ -85,13 +91,18 @@ func (s *Service) DeleteLink(ctx context.Context, actor workitembiz.Actor, proje
 func (s *Service) deleteAuthorizedLinkInTransaction(ctx context.Context, access recordAccess, link workitembiz.Link, revision int64) error {
 	tx, actor, projectID := access.tx, access.actor, access.projectID
 	var sourceArchived, targetArchived, sourceDeleted, targetDeleted bool
+	var sourceTerminated, targetTerminated, sourceFrozen, targetFrozen bool
 	err := tx.QueryRowContext(ctx, `SELECT source.archived_at IS NOT NULL, target.archived_at IS NOT NULL,
-			source.deleted_at IS NOT NULL, target.deleted_at IS NOT NULL
+			source.deleted_at IS NOT NULL, target.deleted_at IS NOT NULL,
+			source.terminated_at IS NOT NULL, target.terminated_at IS NOT NULL,
+			source.frozen_at IS NOT NULL, target.frozen_at IS NOT NULL
 			FROM record_links link
 			JOIN records source ON (source.tenant_id, source.project_id, source.id) = (link.tenant_id, link.project_id, link.source_id)
 			JOIN records target ON (target.tenant_id, target.project_id, target.id) = (link.tenant_id, link.project_id, link.target_id)
 			WHERE link.tenant_id = $1 AND link.project_id = $2 AND link.relation_id = $3 AND link.source_id = $4 AND link.target_id = $5`,
-		actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID).Scan(&sourceArchived, &targetArchived, &sourceDeleted, &targetDeleted)
+		actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID).
+		Scan(&sourceArchived, &targetArchived, &sourceDeleted, &targetDeleted,
+			&sourceTerminated, &targetTerminated, &sourceFrozen, &targetFrozen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -106,12 +117,21 @@ func (s *Service) deleteAuthorizedLinkInTransaction(ctx context.Context, access 
 	if (sourceArchived && !sourceDeleted) || (targetArchived && !targetDeleted) {
 		return conflict("record_link_archived", "关联包含已归档工作项，请先恢复再取消关联")
 	}
+	if err := workitemmodel.RequireRecordMutable(
+		(sourceTerminated && !sourceDeleted) || (targetTerminated && !targetDeleted),
+		(sourceFrozen && !sourceDeleted) || (targetFrozen && !targetDeleted),
+	); err != nil {
+		return err
+	}
 	if err := s.requireDeliverableLinkPublication(ctx, access, revision, link); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM record_links
 			WHERE tenant_id = $1 AND project_id = $2 AND relation_id = $3 AND source_id = $4 AND target_id = $5`,
 		actor.TenantID(), projectID, link.RelationID, link.SourceID, link.TargetID); err != nil {
+		return err
+	}
+	if err := syncSprintScopeOnLinkChangeTx(ctx, tx, actor.TenantID(), projectID, link, false); err != nil {
 		return err
 	}
 	return s.appendLinkEvent(ctx, tx, actor, projectID, "work_item.unlinked", link)
@@ -301,7 +321,13 @@ func insertRecordLink(ctx context.Context, access recordAccess, input workitembi
 	if isRecordHierarchyParentConflict(err) {
 		err = recordHierarchyParentConflict()
 	}
-	return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	if err := syncSprintScopeOnLinkChangeTx(ctx, tx, tenantID, projectID, input, true); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func validateLink(ctx context.Context, access recordAccess, link workitembiz.Link, creating bool) (configmodel.Relation, error) {
@@ -335,6 +361,14 @@ func validateLinkDefinition(ctx context.Context, access recordAccess, link worki
 	target, err := findEndpoint(ctx, tx, tenantID, projectID, link.TargetID)
 	if err != nil {
 		return configmodel.Relation{}, err
+	}
+	if creating {
+		if err := workitemmodel.RequireRecordMutable(
+			source.TerminatedAt != nil || target.TerminatedAt != nil,
+			source.FrozenAt != nil || target.FrozenAt != nil,
+		); err != nil {
+			return configmodel.Relation{}, err
+		}
 	}
 	if source.TypeID != definition.SourceTypeID || target.TypeID != definition.TargetTypeID {
 		return configmodel.Relation{}, invalid("invalid_link_type", "工作项类型与关系定义不匹配")

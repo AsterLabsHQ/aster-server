@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	metricsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/metrics"
@@ -15,15 +16,22 @@ import (
 	queryviews "github.com/AsterLabsHQ/aster-server/internal/data/query/views"
 )
 
-// Service executes the 14 read-only metric query, drilldown, snapshot read,
-// and CSV export operations under repeatable-read read-only transactions.
+// Service executes the read-only metric query, drilldown, snapshot read,
+// CSV export, and flow metrics operations under repeatable-read transactions.
 type Service struct {
-	tx *platformdb.TxManager
+	tx  *platformdb.TxManager
+	now func() time.Time
 }
 
 // NewService constructs a read-only metrics query service backed by tx.
 func NewService(tx *platformdb.TxManager) *Service {
 	return &Service{tx: tx}
+}
+
+// NewServiceWithClock constructs a metrics query service with a custom clock
+// for deterministic time-window tests.
+func NewServiceWithClock(tx *platformdb.TxManager, now func() time.Time) *Service {
+	return &Service{tx: tx, now: now}
 }
 
 func (s *Service) readOnly(ctx context.Context, fn func(*sql.Tx) error) error {

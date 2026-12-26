@@ -923,3 +923,83 @@ func persistNodeIntentOutcome(ctx context.Context, tx *sql.Tx, job nodeIntentJob
 func clearNodeIntentPayload(ctx context.Context, tx *sql.Tx, claim nodeIntentClaim) error {
 	return recordNodeIntentWriter{}.ClearNodeIntentPayloadTx(ctx, tx, claim.tenantID, claim.projectID, claim.id)
 }
+
+// nodeSubmissionOutcome is what the member who submitted an action may see. The
+// stored code of a technical failure is for operators.
+func nodeSubmissionOutcome(state, diagnostic string) (public, code string) {
+	switch {
+	case state == "applied":
+		return "applied", ""
+	case state == "pending" && diagnostic == "intent_technical_failure":
+		return "pending", ""
+	case state == "pending":
+		return "pending", diagnostic
+	case state == "blocked" || diagnostic == "":
+		return "rejected", "node_submission_failed"
+	default:
+		return "rejected", diagnostic
+	}
+}
+
+type nodeSubmissionRow struct {
+	nodeID      string
+	receiptID   string
+	action      string
+	state       string
+	diagnostic  string
+	submittedAt time.Time
+}
+
+// projectRecordNodeLatestSubmissions attaches only the caller's latest submission
+// for each node's current attempt, without leaking peer submissions or internal errors.
+func projectRecordNodeLatestSubmissions(ctx context.Context, access recordAccess, recordID string, result *workitembiz.RecordNodeFlow) error {
+	if access.actor.IsApplication() || access.actor.MemberID() == "" || len(result.Nodes) == 0 {
+		return nil
+	}
+	nodeIDs := make([]string, 0, len(result.Nodes))
+	attempts := make([]int, 0, len(result.Nodes))
+	positions := make(map[string]int, len(result.Nodes))
+	for i := range result.Nodes {
+		node := &result.Nodes[i]
+		if node.Attempt < 1 {
+			continue
+		}
+		nodeIDs = append(nodeIDs, node.NodeID)
+		attempts = append(attempts, node.Attempt)
+		positions[node.NodeID] = i
+	}
+	if len(nodeIDs) == 0 {
+		return nil
+	}
+	rows, err := access.tx.QueryContext(ctx, `SELECT DISTINCT ON (item.node_id)
+			item.node_id, intent.id::text, item.input->>'action', intent.state,
+			COALESCE(intent.diagnostic_code, ''), intent.accepted_at
+		FROM record_node_intent_items item
+		JOIN record_node_intents intent
+			ON (intent.tenant_id, intent.project_id, intent.id) = (item.tenant_id, item.project_id, item.intent_id)
+		JOIN unnest($4::text[], $5::integer[]) AS current_node(node_id, attempt)
+			ON (item.node_id, item.attempt) = (current_node.node_id, current_node.attempt)
+		WHERE (item.tenant_id, item.project_id, item.record_id) = ($1, $2, $3)
+			AND intent.actor_member_id = $6
+		ORDER BY item.node_id, intent.accepted_at DESC, intent.id DESC`,
+		access.actor.TenantID(), access.projectID, recordID, nodeIDs, attempts, access.actor.MemberID())
+	items, err := scanRows(rows, err, func(row scanner) (nodeSubmissionRow, error) {
+		var entry nodeSubmissionRow
+		err := row.Scan(&entry.nodeID, &entry.receiptID, &entry.action, &entry.state, &entry.diagnostic, &entry.submittedAt)
+		return entry, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		// The member knows about their own withdrawal.
+		if item.diagnostic == "withdrawn" {
+			continue
+		}
+		state, code := nodeSubmissionOutcome(item.state, item.diagnostic)
+		result.Nodes[positions[item.nodeID]].Submission = &configmodel.RecordNodeSubmission{
+			ReceiptID: item.receiptID, Action: item.action, State: state, Code: code, SubmittedAt: item.submittedAt.UTC(),
+		}
+	}
+	return nil
+}

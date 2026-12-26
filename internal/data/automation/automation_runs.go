@@ -3,7 +3,9 @@ package automation
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"maps"
 	"time"
 
 	automationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/automation"
@@ -131,13 +133,22 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 	if err != nil {
 		return automationbiz.AutomationPreview{}, err
 	}
+	actions := rule.EffectiveActions()
 	result := automationbiz.AutomationPreview{RuleID: rule.ID, RuleRevision: rule.Revision, EventID: event.ID,
-		SourceRecordID: source.ID, ActionKind: rule.Action.Kind, Status: "skipped"}
+		SourceRecordID: source.ID, ActionKind: actions[0].Kind, Status: "skipped"}
+	fillPreviewSteps := func(status, reason string) []automationmodel.AutomationPreviewStep {
+		steps := make([]automationmodel.AutomationPreviewStep, len(actions))
+		for i, action := range actions {
+			steps[i] = automationmodel.AutomationPreviewStep{Kind: action.Kind, Status: status, ReasonCode: reason}
+		}
+		return steps
+	}
 	if source.TypeID != rule.Trigger.TypeID ||
 		((nodeDeadline || dwell) && rule.Trigger.WorkflowID != "" && source.WorkflowID != rule.Trigger.WorkflowID) ||
 		(dwell && !nodeDwell && source.Status != rule.Trigger.StatusID) ||
 		(!recordTrigger && !automationmodel.TriggerMatchesEvent(rule.Trigger, event)) {
 		result.ReasonCode = "trigger_mismatch"
+		result.Steps = fillPreviewSteps("skipped", result.ReasonCode)
 		return result, tx.Commit()
 	}
 	if deadline {
@@ -150,12 +161,14 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 			if schedule.Failed {
 				result.Status = "failed"
 			}
+			result.Steps = fillPreviewSteps(result.Status, result.ReasonCode)
 			return result, tx.Commit()
 		}
 		result.ScheduledFor, result.SourceNodeID, result.SourceNodeAttempt = schedule.ScheduledFor, schedule.NodeID, schedule.NodeAttempt
 		result.OccurrenceDate, result.DatePhase = schedule.OccurrenceDate, schedule.DatePhase
 		if result.ScheduledFor == nil {
 			result.ReasonCode = "deadline_not_set"
+			result.Steps = fillPreviewSteps("skipped", result.ReasonCode)
 			return result, tx.Commit()
 		}
 	}
@@ -166,6 +179,7 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 		}
 		if schedule == nil {
 			result.ReasonCode = "dwell_not_applicable"
+			result.Steps = fillPreviewSteps("skipped", result.ReasonCode)
 			return result, tx.Commit()
 		}
 		result.ScheduledFor, result.SourceEnteredAt = &schedule.scheduledFor, &schedule.enteredAt
@@ -173,34 +187,80 @@ func (s *Service) PreviewAutomationRule(ctx context.Context, actor automationmod
 		result.SourceStatusID = schedule.statusID
 		if rule.Enabled && schedule.scheduledFor.Before(rule.UpdatedAt) {
 			result.ReasonCode = "dwell_elapsed_before_activation"
+			result.Steps = fillPreviewSteps("skipped", result.ReasonCode)
 			return result, tx.Commit()
 		}
 	}
-	notificationOrigin := (automationRunTrigger{
+	previewTrigger := automationRunTrigger{
 		event: event, scheduledFor: result.ScheduledFor,
 		nodeID: result.SourceNodeID, nodeAttempt: result.SourceNodeAttempt,
-	}).notificationNodeOrigin(rule, source)
+	}
 	if !recordTrigger {
-		result.SourceNodeID, result.SourceNodeAttempt = notificationOrigin.NodeID, notificationOrigin.Attempt
+		for _, action := range actions {
+			if action.Kind == automationSendNotification {
+				notificationOrigin := previewTrigger.notificationNodeOriginFor(rule, action, source)
+				result.SourceNodeID, result.SourceNodeAttempt = notificationOrigin.NodeID, notificationOrigin.Attempt
+				break
+			}
+		}
 	}
 	skipReason, err := s.evaluateAutomationRule(ctx, tx, rule, configRevision, source, event.Resource.Revision)
-	if err == nil && skipReason != "" {
-		result.ReasonCode = skipReason
-		return result, tx.Commit()
-	}
-	if err == nil {
-		_, result.RecipientResolution, err = s.applyAutomationRecordAction(ctx, tx, origin, rule, configRevision, source, "", notificationOrigin, true)
-	}
 	if err != nil {
 		result.ReasonCode = previewDomainCode(err)
 		if result.ReasonCode == "" {
 			return automationbiz.AutomationPreview{}, err
 		}
-		if !automationActionSkipped(result.ReasonCode) {
-			result.Status = "failed"
+		result.Status = "failed"
+		result.Steps = fillPreviewSteps("failed", result.ReasonCode)
+		return result, tx.Commit()
+	}
+	if skipReason != "" {
+		result.ReasonCode = skipReason
+		result.Steps = fillPreviewSteps("skipped", result.ReasonCode)
+		return result, tx.Commit()
+	}
+	result.Steps = fillPreviewSteps("skipped", "")
+	overlay := &automationtx.PreviewSourceOverlay{Values: map[string]json.RawMessage{}}
+	outcome := automationbiz.NewRunOutcome(actions, true)
+	for i, action := range actions {
+		stepOrigin := previewTrigger.notificationNodeOriginFor(rule, action, source)
+		_, resolution, err := s.applyAutomationStepAction(ctx, tx, origin, rule, configRevision, source, "", i, stepOrigin, overlay, true)
+		code := previewDomainCode(err)
+		if err != nil && code == "" {
+			return automationbiz.AutomationPreview{}, err
 		}
-	} else {
-		result.Status = "would_apply"
+		step := outcome.Record(i, "", code)
+		result.Steps[i] = automationmodel.AutomationPreviewStep{
+			Kind: step.Kind, Status: step.Status, ReasonCode: step.ReasonCode, RecipientResolution: resolution,
+		}
+		if step.Status == "failed" {
+			break
+		}
+		if step.Status == "skipped" {
+			continue
+		}
+		switch action.Kind {
+		case "set_fields":
+			maps.Copy(overlay.Values, action.Values)
+		case automationTransitionStatus:
+			overlay.Status = action.ToStatusID
+		case automationSetDates:
+			if action, err = resolveAutomationDates(ctx, tx, rule, action); err != nil {
+				return automationbiz.AutomationPreview{}, err
+			}
+			if action.StartDate != nil {
+				value := *action.StartDate
+				overlay.StartDate = &value
+			}
+			if action.DueDate != nil {
+				value := *action.DueDate
+				overlay.DueDate = &value
+			}
+		}
+	}
+	result.Status, result.ReasonCode = outcome.Status, outcome.ReasonCode
+	if len(result.Steps) > 0 {
+		result.RecipientResolution = result.Steps[0].RecipientResolution
 	}
 	return result, tx.Commit()
 }
@@ -261,7 +321,7 @@ func (s *Service) ListAutomationRuns(ctx context.Context, actor automationmodel.
 	rows, err := tx.QueryContext(ctx, `SELECT id, origin_kind, rule_id, rule_revision, COALESCE(trigger_event_id, ''),
 		COALESCE(source_record_id::text,''), COALESCE(result_record_id::text,''), status, COALESCE(reason_code,''), processed_at, scheduled_for,
 		COALESCE(source_node_id,''), COALESCE(source_node_attempt,0), COALESCE(source_status_id,''), source_entered_at,
-		COALESCE(to_char(occurrence_date, 'YYYY-MM-DD'), ''), COALESCE(date_phase, ''), COALESCE(collection_batch_id::text, '')
+		COALESCE(to_char(occurrence_date, 'YYYY-MM-DD'), ''), COALESCE(date_phase, ''), COALESCE(collection_batch_id::text, ''), steps
 		FROM automation_runs
 		WHERE (tenant_id, project_id, rule_id) = ($1,$2,$3)
 		AND ($4::bigint IS NULL OR (trigger_position,id) < ($4,$5)) ORDER BY trigger_position DESC,id DESC LIMIT $6`,
@@ -286,10 +346,19 @@ func (s *Service) ListAutomationRuns(ctx context.Context, actor automationmodel.
 func scanAutomationRun(row scanner) (AutomationRun, error) {
 	var result AutomationRun
 	var scheduledFor, enteredAt sql.NullTime
+	var rawSteps []byte
 	err := row.Scan(&result.ID, &result.OriginKind, &result.RuleID, &result.RuleRevision, &result.EventID,
 		&result.SourceRecordID, &result.ResultRecordID, &result.Status, &result.ReasonCode, &result.ProcessedAt, &scheduledFor,
 		&result.SourceNodeID, &result.SourceNodeAttempt, &result.SourceStatusID, &enteredAt, &result.OccurrenceDate, &result.DatePhase,
-		&result.CollectionBatchID)
+		&result.CollectionBatchID, &rawSteps)
+	if err != nil {
+		return AutomationRun{}, err
+	}
+	if len(rawSteps) > 0 {
+		if err := json.Unmarshal(rawSteps, &result.Steps); err != nil {
+			return AutomationRun{}, err
+		}
+	}
 	result.ProcessedAt = result.ProcessedAt.UTC()
 	if scheduledFor.Valid {
 		value := scheduledFor.Time.UTC()
@@ -299,7 +368,7 @@ func scanAutomationRun(row scanner) (AutomationRun, error) {
 		value := enteredAt.Time.UTC()
 		result.SourceEnteredAt = &value
 	}
-	return result, err
+	return result, nil
 }
 
 func previewActiveDigestMemberCount(ctx context.Context, tx *sql.Tx, tenantID, projectID string, members []string) (int, error) {
@@ -313,10 +382,15 @@ func previewActiveDigestMemberCount(ctx context.Context, tx *sql.Tx, tenantID, p
 }
 
 func (s *Service) previewMetricDigestAutomation(ctx context.Context, tx *sql.Tx, rule automationRuleRevision) (automationbiz.AutomationPreview, error) {
-	result := automationbiz.AutomationPreview{RuleID: rule.ID, RuleRevision: rule.Revision, ActionKind: rule.Action.Kind, Status: "skipped"}
+	action := rule.EffectiveActions()[0]
+	result := automationbiz.AutomationPreview{RuleID: rule.ID, RuleRevision: rule.Revision, ActionKind: action.Kind, Status: "skipped"}
+	finish := func() automationbiz.AutomationPreview {
+		result.Steps = []automationmodel.AutomationPreviewStep{{Kind: action.Kind, Status: result.Status, ReasonCode: result.ReasonCode}}
+		return result
+	}
 	if !rule.Enabled {
 		result.ReasonCode = "automation_rule_paused"
-		return result, nil
+		return finish(), nil
 	}
 	if err := s.collaborators.Preview.CheckGrant(ctx, tx, rule); err != nil {
 		return automationbiz.AutomationPreview{}, err
@@ -330,31 +404,31 @@ func (s *Service) previewMetricDigestAutomation(ctx context.Context, tx *sql.Tx,
 		rule.ID, rule.Revision).Scan(&result.OccurrenceDate, &when)
 	if errors.Is(err, sql.ErrNoRows) {
 		result.ReasonCode = "automation_schedule_finished"
-		return result, nil
+		return finish(), nil
 	}
 	if err != nil {
 		return automationbiz.AutomationPreview{}, err
 	}
 	when = when.UTC()
 	result.ScheduledFor = &when
-	if rule.Action.ChannelID != "" {
-		if err := s.collaborators.Preview.CheckChannel(ctx, tx, rule.TenantID, rule.ProjectID, rule.Action.ChannelID); err != nil {
+	if action.ChannelID != "" {
+		if err := s.collaborators.Preview.CheckChannel(ctx, tx, rule.TenantID, rule.ProjectID, action.ChannelID); err != nil {
 			if previewDomainCode(err) != previewChannelUnavailable {
 				return automationbiz.AutomationPreview{}, err
 			}
 			result.Status, result.ReasonCode = "failed", previewChannelUnavailable
-			return result, nil
+			return finish(), nil
 		}
 	} else {
-		count, err := previewActiveDigestMemberCount(ctx, tx, rule.TenantID, rule.ProjectID, rule.Action.MemberIDs)
+		count, err := previewActiveDigestMemberCount(ctx, tx, rule.TenantID, rule.ProjectID, action.MemberIDs)
 		if err != nil {
 			return automationbiz.AutomationPreview{}, err
 		}
 		if count == 0 {
 			result.ReasonCode = "metric_digest_recipients_unavailable"
-			return result, nil
+			return finish(), nil
 		}
 	}
 	result.Status = "would_apply"
-	return result, nil
+	return finish(), nil
 }

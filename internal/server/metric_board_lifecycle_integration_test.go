@@ -219,7 +219,7 @@ func TestMetricBoardLifecycleAndAccessOnPostgres(t *testing.T) {
 	}
 	spaceAudit, err := repo.Definition.SpaceAudit(ctx, definitionActorForAPITest(t, admin), space.ID, definitionmodel.SpaceAuditQuery{EventType: "space.metric_board_restored"})
 	must(t, err)
-	if len(spaceAudit.Items) != 1 {
+	if len(spaceAudit.Items) != 1 || spaceAudit.Items[0].Resource.Name != restoredBoard.Name {
 		t.Fatalf("board restoration absent from space audit: %+v", spaceAudit)
 	}
 	spaceDetails, err := repo.Definition.SpaceAuditEvent(ctx, definitionActorForAPITest(t, admin), space.ID, spaceAudit.Items[0].ID)

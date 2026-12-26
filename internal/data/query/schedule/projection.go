@@ -83,15 +83,47 @@ func populateScheduleView(
 			criticalRoots[id] = true
 		}
 	}
-	if err := attachCriticalPaths(ctx, access, plans, relevant, criticalRoots, local, criticalEdges, peers, page); err != nil {
+	calendar, err := attachCriticalPaths(ctx, access, plans, relevant, criticalRoots, local, criticalEdges, peers, page)
+	if err != nil {
 		return err
 	}
 	activityByRoot := make(map[string]map[string]planRow, len(plans))
 	for root, plan := range plans {
 		activityByRoot[root] = indexBy(plan.rows, func(row planRow) string { return row.ID })
 	}
+	// activityBar returns false for an activity that the view does not show.
+	activityBar := func(id string, row planRow) (schedulequery.Bar, bool) {
+		seed, root := seeds[id], id
+		bar := barFromActivity(access.projectID, root, row)
+		switch row.Kind {
+		case "node":
+			bar.ScheduleRequired = nodeRequired(seed.flow, row.NodeID)
+			return bar, nodeMatches(bar, row.Schedule != nil, settings.NodeFilter)
+		case "task":
+			if !settings.ShowTasks || row.Schedule == nil {
+				return bar, false
+			}
+			// End at the highest readable ancestor, regardless of whether
+			// that record has an unreadable owner. Writes still resolve the
+			// canonical scope through the schedule-scope command.
+			if owner := taskRoots[id]; seed.isTask && owner.root != "" {
+				root = owner.root
+				if row.RecordID == id {
+					bar.ParentID = owner.parent
+				}
+			}
+			bar.PlanRootID = root
+			bar.CriticalPath = activityByRoot[root][row.ID].CriticalPath
+			return bar, true
+		default:
+			return bar, false
+		}
+	}
 	budget := maxTreeRows - len(page.Rows)
 	seen := make(map[string]bool)
+	// offPage holds readable activities of the same plans that have no bar here,
+	// because they lie outside the window or belong to a row of another page.
+	offPage := make(map[string]schedulequery.Bar)
 	for _, id := range ids {
 		seed := seeds[id]
 		if seed.date.StartDate != "" {
@@ -112,33 +144,15 @@ func populateScheduleView(
 			}
 		}
 		for _, row := range plans[id].rows {
-			root := id
-			bar := barFromActivity(access.projectID, root, row)
-			switch row.Kind {
-			case "node":
-				bar.ScheduleRequired = nodeRequired(seed.flow, row.NodeID)
-				if !nodeMatches(bar, row.Schedule != nil, settings.NodeFilter) {
-					continue
-				}
-			case "task":
-				if !settings.ShowTasks || row.Schedule == nil {
-					continue
-				}
-				// End at the highest readable ancestor, regardless of whether
-				// that record has an unreadable owner. Writes still resolve the
-				// canonical scope through the schedule-scope command.
-				if owner := taskRoots[id]; seed.isTask && owner.root != "" {
-					root = owner.root
-					if row.RecordID == id {
-						bar.ParentID = owner.parent
-					}
-				}
-				bar.PlanRootID = root
-				bar.CriticalPath = activityByRoot[root][row.ID].CriticalPath
-			default:
+			bar, shown := activityBar(id, row)
+			if !shown {
 				continue
 			}
-			if (bar.Scheduled && !bar.Overlaps(input)) || seen[bar.ActivityID] {
+			if bar.Scheduled && !bar.Overlaps(input) {
+				offPage[bar.ActivityID] = bar
+				continue
+			}
+			if seen[bar.ActivityID] {
 				continue
 			}
 			if budget == 0 {
@@ -152,7 +166,15 @@ func populateScheduleView(
 		}
 	}
 	if settings.ShowDependencies {
-		projectDependencies(input, settings, budget, local, peers, page)
+		for _, id := range additional {
+			for _, row := range plans[id].rows {
+				if bar, shown := activityBar(id, row); shown && bar.Scheduled {
+					offPage[bar.ActivityID] = bar
+				}
+			}
+		}
+		projectDependencies(input, settings, budget, local, offPage, peers, page)
+		markDependencies(calendar, page)
 	}
 	return nil
 }

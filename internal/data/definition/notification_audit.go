@@ -15,5 +15,5 @@ func AppendNotificationChannelAuditTx(ctx context.Context, tx *sql.Tx, subject a
 ) error {
 	data := map[string]any{"kind": item.Kind, "enabled": item.Enabled, "deliveryConfigurationChanged": invalidated}
 	return appendSpaceEvent(ctx, tx, definitionbiz.Actor{Subject: subject, RequestID: requestID}, item.SpaceID, "space.notification_channel_"+operation,
-		eventResource{Type: "notification_channel", ID: item.ID, Revision: item.Revision}, item.UpdatedAt, data, data)
+		eventResource{Type: "notification_channel", ID: item.ID, Revision: item.Revision, Name: item.Name}, item.UpdatedAt, data, data)
 }

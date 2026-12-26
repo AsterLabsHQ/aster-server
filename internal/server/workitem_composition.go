@@ -51,6 +51,7 @@ func (svc service) workItemHandler() *workitemapi.Handler {
 		JSONBodyLimit:                       maxJSONBody,
 		ConfigJSONBodyLimit:                 maxConfigJSONBody,
 		RecordValueJSONBodyLimit:            maxRecordValueJSONBody,
+		RecordRowsJSONBodyLimit:             maxRecordRowsJSONBody,
 		ReadJSON:                            readJSONInto,
 		ValidateObject:                      validateObject,
 		ValidateObjectMembers:               validateObjectMembers,

@@ -12,6 +12,7 @@ import (
 	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workflow"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/data/identity"
@@ -27,11 +28,17 @@ var LookupSet = wire.NewSet(
 	NewLookupService,
 	wire.Bind(new(definition.SpacePermissionGroupMutations), new(*identity.Service)),
 	wire.Bind(new(identitybiz.TenantLookup), new(*identity.Service)),
+)
+
+// Workflow jobs need member cleanup without sign-in or invitation issuance.
+var WorkerSet = wire.NewSet(
+	NewDeactivationCleanup, NewWorkerIdentity,
+	wire.Bind(new(definition.SpacePermissionGroupMutations), new(*identity.Service)),
 	wire.Bind(new(workflow.Identity), new(*identity.Service)),
 )
 
 var ProviderSet = wire.NewSet(
-	NewDeactivationCleanup, NewIdentityRepo,
+	NewDeactivationCleanup, NewInvitationRoles, NewSecrets, NewOIDCClient, NewIdentityRepo,
 	wire.Bind(new(identitybiz.Repo), new(*identity.Service)),
 	wire.Bind(new(definition.SpacePermissionGroupMutations), new(*identity.Service)),
 	wire.Bind(new(identitybiz.TenantLookup), new(*identity.Service)),
@@ -46,11 +53,47 @@ func NewDeactivationCleanup() definition.ProjectMemberDeactivationCleanup {
 	return definitionProjectMemberCleanup{}
 }
 
-func NewIdentityRepo(tx *platformdb.TxManager, cleanup definition.ProjectMemberDeactivationCleanup) *identity.Service {
-	deactivate := func(ctx context.Context, tx *sql.Tx, subject authz.Subject, requestID, projectID, memberID string) error {
+func NewInvitationRoles() identity.InvitationRoles {
+	return definitionInvitationRoles{}
+}
+
+// NewSecrets reads the key that protects sign-in credentials.
+func NewSecrets(cfg conf.Config) (*identity.Secrets, error) {
+	return identity.NewSecrets(cfg.SingleSignOn.Key.Bytes())
+}
+
+// NewOIDCClient reaches the sign-in services of organizations.
+func NewOIDCClient(cfg conf.Config) *identity.OIDCClient {
+	return identity.NewOIDCClient(cfg.SingleSignOn.PrivateCIDRs)
+}
+
+func withDeactivation(cleanup definition.ProjectMemberDeactivationCleanup) identity.Option {
+	return identity.WithProjectMemberDeactivation(func(ctx context.Context, tx *sql.Tx, subject authz.Subject, requestID, projectID, memberID string) error {
 		return definition.ApplyProjectMemberDeactivation(ctx, tx, cleanup, subject, requestID, projectID, memberID)
-	}
-	return identity.NewService(tx, identity.WithProjectMemberDeactivation(deactivate))
+	})
+}
+
+func NewWorkerIdentity(tx *platformdb.TxManager, cleanup definition.ProjectMemberDeactivationCleanup) *identity.Service {
+	return identity.NewService(tx, withDeactivation(cleanup))
+}
+
+func NewIdentityRepo(tx *platformdb.TxManager, cleanup definition.ProjectMemberDeactivationCleanup, roles identity.InvitationRoles, secrets *identity.Secrets, client *identity.OIDCClient) *identity.Service {
+	return identity.NewService(tx,
+		withDeactivation(cleanup),
+		identity.WithInvitationRoles(roles),
+		identity.WithSecrets(secrets),
+		identity.WithOIDCClient(client),
+	)
+}
+
+type definitionInvitationRoles struct{}
+
+func (definitionInvitationRoles) AuthorizeInvitationRoleGrantTx(ctx context.Context, tx *sql.Tx, actor authz.Subject, grant identitybiz.InvitationRoleGrant) error {
+	return definition.AuthorizeInvitationRoleGrantTx(ctx, tx, actor, grant)
+}
+
+func (definitionInvitationRoles) QueueInvitationRolesTx(ctx context.Context, tx *sql.Tx, roles identitybiz.AcceptedInvitationRoles) error {
+	return definition.QueueInvitationRolesTx(ctx, tx, roles)
 }
 
 func memberCleanupActor(actor definitionbiz.Actor) workitemmodel.Actor {

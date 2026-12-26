@@ -3,6 +3,7 @@ package metrics
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
@@ -68,7 +69,7 @@ func ValidProjectViewReadRevision(revision ProjectViewReadRevision) bool {
 // PanoramaMetricQueryInput specifies grouping, measures, filters, and object options for a metric query.
 type PanoramaMetricQueryInput = viewsmodel.PanoramaMetricQueryInput
 
-// PanoramaMetricDimension specifies one grouping dimension ("project" or mapped "column").
+// PanoramaMetricDimension specifies one grouping dimension ("project", mapped "column", or built-in date "property").
 type PanoramaMetricDimension = viewsmodel.PanoramaMetricDimension
 
 // PanoramaMetricBucket holds one grouped aggregate row.
@@ -247,4 +248,50 @@ type MetricChartSnapshot struct {
 type ExportResult struct {
 	CSV   []byte
 	Count int
+}
+
+// FlowMetricsQueryInput specifies the space-scoped project/type filter, local
+// date range, and bucket granularity for a flow metrics query.
+type FlowMetricsQueryInput struct {
+	ProjectIDs  []string `json:"projectIds"`
+	TypeIDs     []string `json:"typeIds,omitempty"`
+	From        string   `json:"from"`
+	To          string   `json:"to"`
+	Granularity string   `json:"granularity"`
+}
+
+// FlowMetricsBucket holds point-in-time status counts at bucket end and
+// completions whose latest entry into done fell within the bucket.
+type FlowMetricsBucket struct {
+	Start      string `json:"start"`
+	End        string `json:"end"`
+	Todo       int64  `json:"todo"`
+	InProgress int64  `json:"inProgress"`
+	Done       int64  `json:"done"`
+	Completed  int64  `json:"completed"`
+}
+
+// FlowMetricsDurationStats holds summary duration statistics in hours.
+// Fields are nil (JSON null) when no completed items contribute samples.
+type FlowMetricsDurationStats struct {
+	Average *float64 `json:"average"`
+	P50     *float64 `json:"p50"`
+	P85     *float64 `json:"p85"`
+}
+
+// FlowMetricsCycle summarizes lead time and cycle time across completed items
+// in the queried window.
+type FlowMetricsCycle struct {
+	Count      int64                    `json:"count"`
+	LeadHours  FlowMetricsDurationStats `json:"leadHours"`
+	CycleHours FlowMetricsDurationStats `json:"cycleHours"`
+}
+
+// FlowMetricsResult is the response of POST /open/v1/spaces/{spaceId}/flow-metrics:query.
+type FlowMetricsResult struct {
+	TimeZone       string              `json:"timeZone"`
+	Buckets        []FlowMetricsBucket `json:"buckets"`
+	Cycle          FlowMetricsCycle    `json:"cycle"`
+	SyntheticItems int64               `json:"syntheticItems"`
+	CurrentThrough *time.Time          `json:"currentThrough"`
 }

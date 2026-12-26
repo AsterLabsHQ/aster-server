@@ -80,6 +80,8 @@ var catalogEntries = []CatalogEntry{
 	{Code: errs.CodeCancelled, Status: http.StatusServiceUnavailable, Summary: "Request context was cancelled before completion"},
 	{Code: errs.CodeTimeout, Status: http.StatusGatewayTimeout, Summary: "Request exceeded its server deadline"},
 	{Code: errs.CodeSearchTimeout, Status: http.StatusServiceUnavailable, PublicServerError: true, Summary: "Global search or suggestion query exceeded its server deadline"},
+	{Code: errs.CodeFileStorageUnavailable, Status: http.StatusServiceUnavailable, PublicServerError: true, Summary: "The service has no file storage, or it does not answer"},
+	{Code: errs.CodeDomainLookupFailed, Status: http.StatusServiceUnavailable, PublicServerError: true, Summary: "DNS TXT lookup for domain verification failed or timed out"},
 }
 
 var catalogIndex = func() map[string]CatalogEntry {

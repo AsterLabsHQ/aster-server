@@ -3,6 +3,8 @@ package model
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -25,6 +27,19 @@ const (
 )
 
 var fieldConfigIdentifier = validate.ConfigIdentifierPattern
+
+// Rejected fields stay private until the caller's read permissions are checked.
+type FieldIssue struct{ IDs []string }
+
+func (issue FieldIssue) Error() string { return "rejected field values" }
+
+func WithFieldIssue(err error, ids ...string) error {
+	domain, ok := errs.As(err)
+	if !ok || len(ids) == 0 {
+		return err
+	}
+	return domain.WithCause(FieldIssue{ids})
+}
 
 func readOnlyFormulaError() error {
 	return errs.Invalid("formula_field_read_only", "计算字段为只读字段，由系统自动计算")
@@ -80,7 +95,7 @@ func RecordDefaultsWithInputs(values map[string]json.RawMessage, config configmo
 		if !exists {
 			return nil, errs.Invalid("unknown_field", "字段不属于当前工作项类型")
 		}
-		if err := ValidateRecordFieldValue(field, value); err != nil {
+		if err := ValidateRecordFieldValueChange(field, nil, value); err != nil {
 			return nil, err
 		}
 		if !RecordValueCleared(value) {
@@ -110,6 +125,147 @@ func ValidateRecordFieldValue(field configmodel.Field, value json.RawMessage) er
 		return nil
 	}
 	return ValidateSnapshotFieldValue(field, value)
+}
+
+// ValidateRecordFieldValueChange validates a write to field from previous to next,
+// rejecting newly added disabled or parent options while allowing retained values.
+func ValidateRecordFieldValueChange(field configmodel.Field, previous, next json.RawMessage) error {
+	if err := ValidateRecordFieldValue(field, next); err != nil {
+		return err
+	}
+	if RecordValueCleared(next) {
+		return nil
+	}
+	return ValidateFieldValueOptionAvailability(field, previous, next)
+}
+
+func fieldDisplayName(field configmodel.Field) string {
+	if field.Name != "" {
+		return field.Name
+	}
+	return field.ID
+}
+
+func compoundChildDisplayName(field configmodel.Field, child configmodel.CompoundFieldChild) string {
+	parentName := fieldDisplayName(field)
+	childName := child.Name
+	if childName == "" {
+		childName = child.ID
+	}
+	return parentName + " / " + childName
+}
+
+type compoundOptionReference struct {
+	childID  string
+	optionID string
+}
+
+func compoundFieldOptionCounts(field configmodel.Field, value json.RawMessage) map[compoundOptionReference]int {
+	if len(value) == 0 || RecordValueCleared(value) {
+		return nil
+	}
+	rows, err := ParseCompoundFieldRows(value)
+	if err != nil {
+		return nil
+	}
+	var counts map[compoundOptionReference]int
+	for _, row := range rows {
+		for _, child := range field.Children {
+			if child.Kind != "select" && child.Kind != "multi_select" {
+				continue
+			}
+			for _, id := range ChoiceFieldOptions(child.AsField(), row[child.ID]) {
+				if counts == nil {
+					counts = make(map[compoundOptionReference]int)
+				}
+				counts[compoundOptionReference{childID: child.ID, optionID: id}]++
+			}
+		}
+	}
+	return counts
+}
+
+// ValidateFieldValueOptionAvailability rejects newly selected disabled options
+// (including options under a disabled ancestor) and parent options with children.
+// Values already held in previous remain valid when other fields or options change.
+func ValidateFieldValueOptionAvailability(field configmodel.Field, previous, next json.RawMessage) error {
+	if len(next) == 0 || RecordValueCleared(next) {
+		return nil
+	}
+	switch field.Kind {
+	case "select", "multi_select":
+		disabled := configmodel.OptionEffectivelyDisabled(field.Options)
+		parents := configmodel.OptionHasChildren(field.Options)
+		if len(disabled) == 0 && len(parents) == 0 {
+			return nil
+		}
+		nextIDs := ChoiceFieldOptions(field, next)
+		if len(nextIDs) == 0 {
+			return nil
+		}
+		var prevSet map[string]bool
+		if prevIDs := ChoiceFieldOptions(field, previous); len(prevIDs) > 0 {
+			prevSet = make(map[string]bool, len(prevIDs))
+			for _, id := range prevIDs {
+				prevSet[id] = true
+			}
+		}
+		for _, id := range nextIDs {
+			if prevSet[id] {
+				continue
+			}
+			if disabled[id] {
+				return errs.Invalid("field_option_disabled", "字段「"+fieldDisplayName(field)+"」所选选项已停用")
+			}
+			if parents[id] {
+				return errs.Invalid("field_option_has_children", "字段「"+fieldDisplayName(field)+"」只能选择最末级选项")
+			}
+		}
+		return nil
+	case CompoundFieldKind:
+		hasCheckedChild := slices.ContainsFunc(field.Children, func(child configmodel.CompoundFieldChild) bool {
+			return (child.Kind == "select" || child.Kind == "multi_select") &&
+				slices.ContainsFunc(child.Options, func(opt configmodel.Option) bool { return opt.Disabled || opt.ParentID != "" })
+		})
+		if !hasCheckedChild {
+			return nil
+		}
+		nextRows, err := ParseCompoundFieldRows(next)
+		if err != nil || len(nextRows) == 0 {
+			return nil
+		}
+		prevCounts := compoundFieldOptionCounts(field, previous)
+		nextCounts := compoundFieldOptionCounts(field, next)
+		for _, child := range field.Children {
+			if child.Kind != "select" && child.Kind != "multi_select" {
+				continue
+			}
+			disabled := configmodel.OptionEffectivelyDisabled(child.Options)
+			parents := configmodel.OptionHasChildren(child.Options)
+			if len(disabled) == 0 && len(parents) == 0 {
+				continue
+			}
+			childField := child.AsField()
+			name := compoundChildDisplayName(field, child)
+			for _, row := range nextRows {
+				for _, optID := range ChoiceFieldOptions(childField, row[child.ID]) {
+					ref := compoundOptionReference{childID: child.ID, optionID: optID}
+					if nextCounts[ref] <= prevCounts[ref] {
+						continue
+					}
+					if disabled[optID] {
+						return errs.Invalid("field_option_disabled", "字段「"+name+"」所选选项已停用")
+					}
+					if parents[optID] {
+						return errs.Invalid("field_option_has_children", "字段「"+name+"」只能选择最末级选项")
+					}
+				}
+			}
+		}
+		return nil
+	default:
+		return nil
+	}
 }
 
 // ApplyRecordValue sets or deletes id in values according to null-clear semantics.
@@ -358,6 +514,47 @@ func ValidFieldURL(value string) bool {
 	return validate.ValidFieldURL(value)
 }
 
+// ParseCompoundGroupCells decodes one compound group JSON object without
+// duplicate keys. When dropNulls is true, explicit null cells are omitted so
+// comparisons match storage where empty optional cells are absent.
+func ParseCompoundGroupCells(raw json.RawMessage, dropNulls bool) (map[string]json.RawMessage, error) {
+	badGroup := errs.Invalid("invalid_record_field_group", "复合字段分组须为键不重复的 JSON 对象")
+	if !ValidFieldJSON(raw) {
+		return nil, badGroup
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return nil, badGroup
+	}
+	cells := make(map[string]json.RawMessage)
+	seen := make(map[string]bool)
+	for decoder.More() {
+		key, err := decoder.Token()
+		id, ok := key.(string)
+		if err != nil || !ok || seen[id] {
+			return nil, badGroup
+		}
+		seen[id] = true
+		var cell json.RawMessage
+		if err := decoder.Decode(&cell); err != nil {
+			return nil, badGroup
+		}
+		if dropNulls && RecordValueCleared(cell) {
+			continue
+		}
+		cells[id] = cell
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return nil, badGroup
+	}
+	var extra any
+	if !errors.Is(decoder.Decode(&extra), io.EOF) {
+		return nil, badGroup
+	}
+	return cells, nil
+}
+
 // ParseCompoundFieldRows parses a compound field's JSON array of non-empty row objects.
 func ParseCompoundFieldRows(value json.RawMessage) ([]map[string]json.RawMessage, error) {
 	invalidRows := errs.Invalid("invalid_field_value", "复合字段须为最多 50 个非空对象的数组，每行子字段标识不能重复")
@@ -582,8 +779,13 @@ func ApplyRecordTransitionForm(values map[string]json.RawMessage, currentFields 
 			}
 			continue
 		}
-		if err := ValidateRecordFieldValue(field, value); err != nil {
+		if err := ValidateRecordFieldValueChange(field, previousMemberValue, value); err != nil {
 			return nil, err
+		}
+		if bound && current.Kind == field.Kind {
+			if err := ValidateFieldValueOptionAvailability(current, values[field.ID], value); err != nil {
+				return nil, err
+			}
 		}
 		if members != nil {
 			CollectNewFieldMembers(members, field, previousMemberValue, value)

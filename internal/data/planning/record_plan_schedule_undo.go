@@ -78,7 +78,7 @@ func saveRecordPlanScheduleApplication(ctx context.Context, access planAccess, c
 		receipt.MilestoneNodeID = snapshot.milestone.NodeID
 		receipt.MilestoneAuthorityNodeIDs = snapshot.milestoneAuthorityNodeIDs
 	}
-	if snapshot.milestone != nil || result.PlanRevision != snapshot.settings.Revision {
+	if snapshot.milestone != nil || (!snapshot.visibleOnly && result.PlanRevision != snapshot.settings.Revision) {
 		receipt.PlanRevision = &result.PlanRevision
 	}
 	body, err := json.Marshal(receipt)
@@ -100,12 +100,15 @@ func (s *Service) UndoRecordPlanSchedule(ctx context.Context, actor planningbiz.
 		return planningbiz.RecordPlanScheduleApplyResult{}, planningbiz.Invalid("invalid_record_plan_schedule_application", "须提供有效的排期应用标识")
 	}
 	var result planningbiz.RecordPlanScheduleApplyResult
-	err = s.writeCompleteRecordPlanSchedule(ctx, actor, projectID, func(ctx context.Context, access planAccess, configRevision int64) error {
+	err = s.writeRecordPlanSchedule(ctx, actor, projectID, true, func(ctx context.Context, access planAccess, configRevision int64) error {
 		receipt, replay, err := loadRecordPlanScheduleApplication(ctx, access, recordID, applicationID)
 		if err != nil {
 			return err
 		}
-		locked, err := lockScheduleRecordClosure(ctx, access.tx, actor, []CrossProjectPlanReference{{ProjectID: projectID, RecordID: recordID}})
+		if access.visibleOnly && (receipt.CheckAutoContainment || receipt.ContainNodeID != "" || receipt.MilestoneNodeID != "") {
+			return completeScheduleAuthorityRequired()
+		}
+		locked, err := lockRecordPlanSchedule(ctx, access, recordID)
 		if err != nil {
 			return receipt.scopeLoadError(err)
 		}
@@ -124,7 +127,7 @@ func (s *Service) UndoRecordPlanSchedule(ctx context.Context, actor planningbiz.
 		if !locked.covers(projectID, snapshot) {
 			return staleRecordPlanScheduleApplication()
 		}
-		if err := requireRecordPlanLivePublication(ctx, access, snapshot.root, snapshot.scheduleFlow); err != nil {
+		if err := requireRecordSchedulePublication(ctx, access, snapshot.root); err != nil {
 			return err
 		}
 		changed := indexBy(receipt.Changes, func(change recordPlanScheduleAppliedChange) string { return change.RowID })
@@ -158,7 +161,7 @@ func (s *Service) UndoRecordPlanSchedule(ctx context.Context, actor planningbiz.
 			if !active {
 				return staleRecordPlanScheduleApplication()
 			}
-			if row.Kind == "task" && !row.CanEditTaskDependencies {
+			if !snapshot.canReschedule(row) {
 				return recordActionForbidden()
 			}
 			if change.PlannedDuration != nil && row.Kind == "node" {

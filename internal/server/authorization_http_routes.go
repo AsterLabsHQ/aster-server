@@ -273,10 +273,14 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		LogFailure: logRequestFailure,
 	})
 	identityHandler := identityapi.NewHandler(svc.identity, svc.secureCookies, identityapi.Hooks{
-		ResolveSite:             svc.requestSite,
-		OrganizationOrigin:      svc.addresses.OrganizationOrigin,
-		AccountOrigin:           svc.addresses.AccountOrigin(),
-		ReadJSON:                readJSONInto,
+		ResolveSite:        svc.requestSite,
+		OrganizationOrigin: svc.addresses.OrganizationOrigin,
+		AccountOrigin:      svc.addresses.AccountOrigin(),
+		ReadJSON:           readJSONInto,
+		ReadPage: func(ctx kratoshttp.Context, values url.Values, cursorLimit int) (int, string, bool) {
+			page, ok := readRecordPageValues(ctx, values, cursorLimit)
+			return page.Limit, page.Cursor, ok
+		},
 		JSONBodyLimit:           maxJSONBody,
 		ValidateObject:          validateObject,
 		ValidateObjectMembers:   validateObjectMembers,
@@ -349,6 +353,15 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		},
 		WriteError:  writeError,
 		HandleError: svc.storeError,
+	})
+	exportHandler := importexportapi.NewExportHandler(svc.exports, importexportapi.ExportHooks{
+		ReadRequest: func(ctx kratoshttp.Context, input *workitemquery.RecordExportInput) bool {
+			return readJSONInto(ctx, maxRecordValueJSONBody, workitemqueryapi.ValidateRecordExportJSON, input)
+		},
+		ValidIdentifier: validIdentifier,
+		RequestHasBody:  requestHasBody,
+		WriteError:      writeError,
+		HandleError:     svc.storeError,
 	})
 	reviewHandler := reviewapi.NewHandler(svc.review, reviewapi.Hooks{
 		ReadJSON: func(ctx kratoshttp.Context, sizeLimit int64, target any, validate func([]byte) error) bool {
@@ -458,6 +471,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		viewsMember(routeauth.HTTP(insightspb.OperationBusinessChartsAPIRestorePanoramaMetricChartFromRecycleBin), viewsWriteHandler.RestorePanoramaMetricChartFromRecycleBin),
 		mountMetrics(metricsHandler.QueryPanoramaMetricChartRoute()),
 		mountMetrics(metricsHandler.DrilldownPanoramaMetricChartRoute()),
+		mountMetrics(metricsHandler.QueryFlowMetricsRoute()),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIListSpaces), definitionHandler.Spaces),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPICreateSpace), definitionHandler.CreateSpace),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIListSpaceRecycleBin), definitionHandler.SpaceRecycleBin),
@@ -478,6 +492,7 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIReplaceSpaceAccessPolicy), definitionHandler.ReplaceSpaceAccessPolicy),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIListSpaceAccessRequests), definitionHandler.SpaceAccessRequests),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPISubmitSpaceAccessRequest), definitionHandler.SubmitSpaceAccessRequest),
+		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIGetSpaceAccessAvailability), definitionHandler.SpaceAccessAvailability),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIGetSpaceAccessRequestDetail), definitionHandler.SpaceAccessRequestDetail),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIDecideSpaceAccessRequest), definitionHandler.DecideSpaceAccessRequest),
 		definitionMember(routeauth.HTTP(projectpb.OperationSpacesAPIListSpaceMembers), definitionHandler.SpaceMembers),
@@ -507,6 +522,8 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPICreateProject), definitionHandler.CreateProject),
 		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIListProjectRecycleBin), definitionHandler.ProjectRecycleBin),
 		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIGetProjectLifecycle), definitionHandler.ProjectLifecycle),
+		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIGetProjectSettings), definitionHandler.ProjectSettings),
+		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIUpdateProjectSettings), definitionHandler.UpdateProjectSettings),
 		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIDeleteProject), definitionHandler.DeleteProject),
 		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIRestoreProjectFromRecycleBin), definitionHandler.RestoreProjectFromRecycleBin),
 		definitionMember(routeauth.HTTP(projectpb.OperationBusinessProjectsAPIPreviewProjectCreation), definitionHandler.PreviewProjectCreation),
@@ -642,6 +659,29 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		workItemMemberOrInstallation(routeauth.HTTP(sharedworkitempb.OperationRecordsAPICreateRecord), workItemHandler.CreateWorkItem, workItemsReadWrite),
 		mountWorkItemQuery(workItemQueryHandler.ListRecordsRoute()),
 		mountWorkItemQuery(workItemQueryHandler.QueryRecordsRoute()),
+		mountWorkItemQuery(workItemQueryHandler.GroupRecordsRoute()),
+		mountWorkItemQuery(workItemQueryHandler.SelectRecordsRoute()),
+	)
+	mountImportExport := func(routes []importexportapi.Route) {
+		for _, route := range routes {
+			bindings = append(bindings, authorizationHTTPBinding{
+				owner: conf.RoleWorkItem,
+				entry: route.Entry,
+				handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
+					actor := importexportbiz.Actor{Subject: subject, RequestID: request.requestID, Bearer: request.bearer}
+					return route.Handler(ctx, actor)
+				}),
+			})
+		}
+	}
+	mountImportExport(exportHandler.Routes())
+	bindings = append(bindings,
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPICreateRecordBatch), workItemHandler.CreateRecordBatch),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListRecordBatches), workItemHandler.RecordBatches),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIGetRecordBatch), workItemHandler.RecordBatch),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListRecordBatchRejections), workItemHandler.RecordBatchRejections),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPICancelRecordBatch), workItemHandler.CancelRecordBatch),
+		mountWorkItemQuery(workItemQueryHandler.ListRecordChangesRoute()),
 		mountViews(viewsHandler.QueryProjectViewTreeRoute()),
 		mountSchedule(scheduleHandler.QueryProjectViewScheduleRoute()),
 		mountWorkItemQuery(workItemQueryHandler.QueryRecordsAcrossProjectsRoute()),
@@ -651,22 +691,17 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 		workItemMemberOrInstallation(routeauth.HTTP(sharedworkitempb.OperationBatchAPIApplyRecordBatchUpdate), workItemHandler.ApplyRecordBatchUpdate, workItemsReadWrite),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIPreviewRecordBatchTransition), workItemHandler.PreviewRecordBatchTransition),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIApplyRecordBatchTransition), workItemHandler.ApplyRecordBatchTransition),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIListRecordTransitionTargets), workItemHandler.RecordTransitionTargets),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIListRecordCapabilities), workItemHandler.RecordCapabilities),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIListRecordAttachments), workItemHandler.RecordAttachments),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIRankRecords), workItemHandler.RankRecords),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIPreviewRecordBatchNodeAction), workItemHandler.PreviewRecordBatchNodeAction),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIApplyRecordBatchNodeAction), workItemHandler.ApplyRecordBatchNodeAction),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIPreviewRecordBatchLifecycle), workItemHandler.PreviewRecordBatchLifecycle),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessBatchAPIApplyRecordBatchLifecycle), workItemHandler.ApplyRecordBatchLifecycle),
 		mountWorkItemQuery(workItemQueryHandler.ExportRecordsRoute()),
 	)
-	for _, route := range importHandler.Routes(workItemsWrite) {
-		bindings = append(bindings, authorizationHTTPBinding{
-			owner: conf.RoleWorkItem,
-			entry: route.Entry,
-			handler: svc.authorizeAuthenticated(route.Entry, func(ctx kratoshttp.Context, request authenticatedHTTPRequest, subject authz.Subject) error {
-				actor := importexportbiz.Actor{Subject: subject, RequestID: request.requestID, Bearer: request.bearer}
-				return route.Handler(ctx, actor)
-			}),
-		})
-	}
+	mountImportExport(importHandler.Routes(workItemsWrite))
 	bindings = append(bindings,
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIPreviewRecordWorkflowMigration), workItemHandler.PreviewRecordWorkflowMigration),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIApplyRecordWorkflowMigration), workItemHandler.ApplyRecordWorkflowMigration),
@@ -711,6 +746,18 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	}
 	bindings = append(bindings,
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessWorkflowAPISetRecordNodeAssignees), workItemHandler.SetRecordNodeAssignees),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPICopyRecord), workItemHandler.CopyWorkItem),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIPreviewRecordTypeChange), workItemHandler.PreviewRecordTypeChange),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIChangeRecordType), workItemHandler.ChangeRecordType),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPITerminateRecord), workItemHandler.TerminateRecord),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIResumeRecord), workItemHandler.ResumeRecord),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIFreezeRecord), workItemHandler.FreezeRecord),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIUnfreezeRecord), workItemHandler.UnfreezeRecord),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListProjectSprints), workItemHandler.ListProjectSprints),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIGetSprintReport), workItemHandler.GetSprintReport),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIMoveSprintItems), workItemHandler.MoveSprintItems),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIUpdateRecordFieldGroup), workItemHandler.UpdateRecordFieldGroup),
+		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIQueryRecordHistory), workItemHandler.QueryRecordHistory),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIArchiveRecord), workItemHandler.ArchiveRecord),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIRestoreRecord), workItemHandler.RestoreArchivedRecord),
 		workItemMember(routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListRecordHistory), workItemHandler.RecordHistory),
@@ -756,5 +803,5 @@ func authorizationHTTPBindings(svc service) []authorizationHTTPBinding {
 	mountNotification(notificationHandler.ProjectChannelRoute())
 	mountAutomation(automationHandler.RuleRoutes()...)
 	bindings = append(bindings, svc.agentRoutes()...)
-	return bindings
+	return append(bindings, svc.agentToolRoutes()...)
 }

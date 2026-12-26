@@ -43,6 +43,7 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 		configmodel.ProjectWorkflowTransition{From: "open", To: "queued"}, configmodel.ProjectWorkflowTransition{From: "queued", To: "closed"},
 		configmodel.ProjectWorkflowTransition{From: "closed", To: "open"})
 	targetConfig := projectfixture.SampleDefinition()
+	targetConfig.Workflows[0].Transitions[0].FormID = "verify"
 	targetConfig.Workflows[0].Transitions = append(targetConfig.Workflows[0].Transitions, configmodel.ProjectWorkflowTransition{From: "closed", To: "open"})
 	source, target := project("前置判断来源", sourceConfig), project("前置判断接收", targetConfig)
 	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacemodel.CreateCrossSpaceRelationInput{
@@ -76,17 +77,26 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 		must(t, err)
 		return item
 	}
-	transition := func(projectID, recordID, status string) error {
+	move := func(projectID, recordID, status string, form map[string]json.RawMessage) error {
 		t.Helper()
 		item := read(projectID, recordID)
-		_, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), projectID, recordID, workitemtx.UpdateRecordTxInput{Revision: item.Revision, Status: &status})
+		_, err := world.WorkItems.UpdateRecord(ctx, workItemActor(owner), projectID, recordID,
+			workitemtx.UpdateRecordTxInput{Revision: item.Revision, Status: &status, TransitionValues: form})
 		return err
 	}
+	transition := func(projectID, recordID, status string) error { return move(projectID, recordID, status, nil) }
+	verified := map[string]json.RawMessage{"evidence": json.RawMessage(`"已验证"`)}
 	receiver := create(target.ID, "regular", "接收项")
 	blocked := func() {
 		t.Helper()
 		before := read(target.ID, receiver.ID)
+		// The form of this transition is empty at first. It must not hide the condition.
 		requireDomainError(t, transition(target.ID, receiver.ID, "closed"), http.StatusConflict, unmet)
+		reachable, err := world.WorkItems.RecordTransitionTargets(ctx, workItemActor(owner), target.ID, []string{receiver.ID})
+		must(t, err)
+		if targets := reachable.Items[0].Targets; len(targets) != 1 || targets[0].Allowed || targets[0].RequiresForm || targets[0].Code != unmet {
+			t.Fatalf("the transition targets hide the unmet prerequisite: %+v", reachable.Items[0])
+		}
 		if after := read(target.ID, receiver.ID); after.Revision != before.Revision || after.Status != before.Status {
 			t.Fatalf("unmet prerequisite changed receiver revision/status: %d/%s -> %d/%s", before.Revision, before.Status, after.Revision, after.Status)
 		}
@@ -117,7 +127,7 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `UPDATE spaces SET deleted_at = NULL, deleted_by_member_id = NULL, lifecycle_revision = 3
 		WHERE (tenant_id, id) = ($1, $2)`, owner.TenantID, source.SpaceID)
 	must(t, err)
-	must(t, transition(target.ID, receiver.ID, "closed"))
+	must(t, move(target.ID, receiver.ID, "closed", verified))
 	must(t, transition(target.ID, receiver.ID, "open"))
 	setPrivacy := func(value string) {
 		t.Helper()
@@ -134,7 +144,7 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 	blocked()
 	_, err = world.WorkItems.SetRecordArchived(ctx, workItemActor(owner), source.ID, second.ID, archived.WorkItemRevision, false)
 	must(t, err)
-	must(t, transition(target.ID, receiver.ID, "closed"))
+	must(t, move(target.ID, receiver.ID, "closed", verified))
 	must(t, transition(target.ID, receiver.ID, "open"))
 	revoked, err := crossSpace.SetCrossSpaceFlowGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, direction,
 		crossspacemodel.CrossSpaceFlowGrantInput{ExpectedRevision: grant.Grant.Revision})
@@ -146,7 +156,7 @@ func TestCrossSpaceFlowPrerequisitesOnPostgres(t *testing.T) {
 	_, err = crossSpace.SetCrossSpaceFlowRules(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, direction,
 		crossspacemodel.CrossSpaceFlowRulesInput{ExpectedRevision: configured.Rule.Revision, ExpectedGrantRevision: revoked.Grant.Revision})
 	must(t, err)
-	must(t, transition(target.ID, receiver.ID, "closed"))
+	must(t, move(target.ID, receiver.ID, "closed", verified))
 	worked, err := crossSpace.RunNextCrossSpaceSync(ctx)
 	must(t, err)
 	if worked {

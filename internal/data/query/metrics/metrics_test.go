@@ -13,6 +13,7 @@ import (
 func TestMetricChartCSVUsesAuthorizedBucketShapeAndExactDecimals(t *testing.T) {
 	textGroup := `=HYPERLINK("https://example.test")`
 	singleGroup := "-record-label"
+	weekBucket, monthBucket := "2025-12-29", "2026-01-01"
 	first, second := "-9999999999999999.000000123", "0.00000000000000000001"
 	query := metricsquery.PanoramaMetricQueryInput{
 		Dimensions: []metricsquery.PanoramaMetricDimension{{Kind: "column", ColumnID: "label"}, {Kind: "project"}},
@@ -50,6 +51,23 @@ func TestMetricChartCSVUsesAuthorizedBucketShapeAndExactDecimals(t *testing.T) {
 			query:   query,
 			buckets: nil,
 			want:    [][]string{{"group:label", "group:project", "row_count", "metric:second", "metric:first"}},
+		},
+		{
+			name: "date_buckets",
+			query: metricsquery.PanoramaMetricQueryInput{
+				Dimensions: []metricsquery.PanoramaMetricDimension{
+					{Kind: "property", Property: "created_at", Granularity: "week"},
+					{Kind: "column", ColumnID: "release_date", Granularity: "month"},
+				},
+				Measures: query.Measures,
+			},
+			buckets: []metricsquery.PanoramaMetricBucket{{
+				Keys: []*string{&weekBucket, &monthBucket}, RowCount: 3, Values: map[string]*string{},
+			}},
+			want: [][]string{
+				{"group:created_at:week", "group:release_date:month", "row_count", "metric:second", "metric:first"},
+				{"2025-12-29", "2026-01-01", "3", "", ""},
+			},
 		},
 	}
 	for _, test := range tests {

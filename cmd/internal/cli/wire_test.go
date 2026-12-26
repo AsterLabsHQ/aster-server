@@ -54,9 +54,10 @@ func TestWireCommandGraphs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(delivery) != 2 || delivery[0].Run == nil || delivery[1].Run == nil {
+	if len(delivery) != 3 || delivery[0].Run == nil || delivery[1].Run == nil || delivery[2].Name != "identity_mail" || delivery[2].Run == nil {
 		t.Fatal("incomplete event delivery graph")
 	}
+	cfg.SingleSignOn.Key = conf.NewSecretBytes([]byte("invalid"))
 	if wireWorkflowJobs(cfg, resources, client.Store) == nil {
 		t.Fatal("missing workflow runner")
 	}
@@ -66,6 +67,16 @@ func TestWireCommandGraphs(t *testing.T) {
 	}
 	if n := resources.DB.Stats().OpenConnections; n != 0 {
 		t.Fatalf("constructors opened %d database connections", n)
+	}
+
+	cfg.Mail = conf.MailConfig{SMTPAddr: "127.0.0.1:2525", From: "no-reply@example.test"}
+	if _, err := wireDelivery(cfg, resources); err == nil {
+		t.Fatal("delivery accepted an invalid identity key")
+	}
+	cfg.SingleSignOn.Key = conf.NewSecretBytes(make([]byte, 32))
+	withSMTP, err := wireDelivery(cfg, resources)
+	if err != nil || len(withSMTP) != 4 || withSMTP[3].Name != "notification_mail" || withSMTP[3].Run == nil {
+		t.Fatalf("queues with SMTP = %+v, %v", withSMTP, err)
 	}
 }
 

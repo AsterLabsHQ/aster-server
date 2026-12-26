@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
@@ -271,8 +272,10 @@ func VisitProjectPlanDeliverableGenerationIssues(config ProjectDefinition, types
 			if len(entry.Values) > 0 {
 				values, err := workitemmodel.RecordDefaults(entry.Values, config, target)
 				if err != nil {
-					err = invalid("invalid_project_plan_deliverable_values",
-						fmt.Sprintf("自动生成交付物「%s」的预填值须使用目标类型「%s」已绑定字段的有效取值", entry.Title, target.Name))
+					if !errs.HasCode(err, "field_option_disabled") && !errs.HasCode(err, "field_option_has_children") {
+						err = invalid("invalid_project_plan_deliverable_values",
+							fmt.Sprintf("自动生成交付物「%s」的预填值须使用目标类型「%s」已绑定字段的有效取值", entry.Title, target.Name))
+					}
 					if visit(err, projectPublicationItem(location, entry.ID, entry.Title)) {
 						return true
 					}

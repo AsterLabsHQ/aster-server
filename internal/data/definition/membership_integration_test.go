@@ -37,7 +37,9 @@ func TestProjectMembershipAndRolesOnPostgres(t *testing.T) {
 
 	candidates, err := repo.Definition.MemberCandidates(ctx, definitionActorForTest(admin), project.ID)
 	must(t, err)
-	if !slices.ContainsFunc(candidates, func(member definitionfixture.Member) bool { return member.ID == editor.MemberID }) ||
+	if !slices.ContainsFunc(candidates, func(member definitionfixture.Member) bool {
+		return member.ID == editor.MemberID && member.Kind == "human"
+	}) ||
 		slices.ContainsFunc(candidates, func(member definitionfixture.Member) bool { return member.ID == admin.MemberID }) {
 		t.Fatalf("incorrect candidate list: %+v", candidates)
 	}
@@ -63,9 +65,24 @@ func TestProjectMembershipAndRolesOnPostgres(t *testing.T) {
 	must(t, err)
 	roster, err := repo.Definition.ProjectMembers(ctx, definitionActorForTest(editor), project.ID)
 	must(t, err)
-	if len(roster) != 2 {
+	if len(roster) != 2 || roster[0].Disabled || roster[1].Disabled {
 		t.Fatalf("incorrect roster: %+v", roster)
 	}
+	setDisabled := func(disabled bool) {
+		t.Helper()
+		_, err := db.ExecContext(ctx, `UPDATE tenant_members SET disabled_at=CASE WHEN $3 THEN statement_timestamp() END WHERE (tenant_id,id)=($1,$2)`,
+			admin.TenantID, editor.MemberID, disabled)
+		must(t, err)
+	}
+	setDisabled(true)
+	roster, err = repo.Definition.ProjectMembers(ctx, definitionActorForTest(admin), project.ID)
+	must(t, err)
+	for _, listed := range roster {
+		if listed.Disabled != (listed.ID == editor.MemberID) {
+			t.Fatalf("the roster does not tell who is disabled: %+v", roster)
+		}
+	}
+	setDisabled(false)
 	_, err = repo.Definition.MemberCandidates(ctx, definitionActorForTest(editor), project.ID)
 	requireStatus(t, err, http.StatusForbidden)
 	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(editor), project.ID, "chen", "viewer")

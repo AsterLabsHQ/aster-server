@@ -32,8 +32,8 @@ func (s *Service) ProjectPermissionGroups(ctx context.Context, actor definitionb
 	})
 }
 
-func (s *Service) SearchSpacePermissionGroupDepartments(ctx context.Context, actor definitionbiz.Actor, spaceID, name string) ([]definitionbiz.OrganizationDepartmentOption, error) {
-	name = strings.TrimSpace(name)
+func (s *Service) SearchSpacePermissionGroupDepartments(ctx context.Context, actor definitionbiz.Actor, spaceID string, query definitionbiz.OrganizationDepartmentQuery) ([]definitionbiz.OrganizationDepartmentOption, error) {
+	name := strings.TrimSpace(query.Name)
 	if !utf8.ValidString(name) || !configText(name, 120) {
 		return nil, invalid("invalid_organization_department_name", "部门名称须为 1 至 120 字")
 	}
@@ -44,8 +44,9 @@ func (s *Service) SearchSpacePermissionGroupDepartments(ctx context.Context, act
 		rows, err := tx.QueryContext(ctx, `SELECT department.id, department.department_key, department.name, COALESCE(parent.department_key, '')
 			FROM tenant_departments department
 			LEFT JOIN tenant_departments parent ON (parent.tenant_id, parent.id) = (department.tenant_id, department.parent_id)
-			WHERE department.tenant_id = $1 AND department.active AND department.name COLLATE "C" = $2
-			ORDER BY department.department_key COLLATE "C"`, actor.TenantID(), name)
+			WHERE department.tenant_id = $1 AND department.active
+				AND CASE WHEN $3 THEN strpos(lower(department.name), lower($2)) > 0 ELSE department.name COLLATE "C" = $2 END
+			ORDER BY department.department_key COLLATE "C" LIMIT CASE WHEN $3 THEN 50 END`, actor.TenantID(), name, query.Partial)
 		return querySpaceRows(rows, err, func(row scanner) (definitionbiz.OrganizationDepartmentOption, error) {
 			var option definitionbiz.OrganizationDepartmentOption
 			err := row.Scan(&option.ID, &option.Key, &option.Name, &option.ParentKey)

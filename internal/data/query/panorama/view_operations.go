@@ -16,7 +16,7 @@ import (
 )
 
 func normalizePanoramaOperations(input ViewOperations) (ViewOperations, error) {
-	filter, err := configengine.NormalizeRecordQueryFilterForRead(input.Filter)
+	filter, err := configengine.NormalizeBasicRecordQueryFilter(input.Filter)
 	if err != nil {
 		return ViewOperations{}, err
 	}
@@ -240,7 +240,7 @@ func buildOpSourceBatch(sources []panoramaQuerySource, operations ViewOperations
 				for _, opt := range field.Options {
 					optMap[opt.ID] = opt.Label
 				}
-				colOpts[colID] = FilterOptionLabels(optMap, operations.Bindings, source.source.ProjectID, source.source.TypeID, colID)
+				colOpts[colID] = FilterOptionLabelsWithParents(optMap, optionParentMap(field.Options), operations.Bindings, source.source.ProjectID, source.source.TypeID, colID)
 			}
 		}
 		colFieldsJSON, err := json.Marshal(colFields)

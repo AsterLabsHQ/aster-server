@@ -165,6 +165,9 @@ func (s *Service) prepareReviewNodeWrite(ctx context.Context, access recordAcces
 	if err := access.requireReviewNodeAuthority(ctx, record, node, purpose != recordNodeReviewIssueRevision); err != nil {
 		return scope, recordFlowSnapshot{}, err
 	}
+	if err := requireRecordMutable(record); err != nil {
+		return scope, recordFlowSnapshot{}, err
+	}
 	index, exists := state.CurrentAttempts()[nodeID]
 	if exists && state.Attempts[index].Attempt != attempt {
 		return scope, recordFlowSnapshot{}, conflict("node_attempt_conflict", "节点已进入别的处理轮次，请刷新后重试")

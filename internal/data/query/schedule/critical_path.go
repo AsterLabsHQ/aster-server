@@ -587,10 +587,10 @@ func attachCriticalPaths(
 	persisted []planScheduleEdge,
 	peers peerProjection,
 	page *schedulequery.Page,
-) error {
+) (workCalendarEvaluator, error) {
 	calendar, err := loadTenantWorkCalendar(ctx, access.tx, access.tenantID())
 	if err != nil {
-		return err
+		return workCalendarEvaluator{}, err
 	}
 	evaluator := newWorkCalendarEvaluator(calendar)
 	grouped := make(map[string][]planScheduleEdge)
@@ -626,7 +626,7 @@ func attachCriticalPaths(
 		partial := plan.truncated || !access.admin || access.isApplication() || peers.limited[root]
 		resolvedPartial, err := computePlanCriticalPath(ctx, evaluator, plan.rows, slices.Compact(edges), peers.critical[root], partial)
 		if err != nil {
-			return err
+			return workCalendarEvaluator{}, err
 		}
 		if summaryRoots[root] {
 			page.CriticalPaths = append(page.CriticalPaths, schedulequery.CriticalPath{
@@ -636,5 +636,57 @@ func attachCriticalPaths(
 			})
 		}
 	}
-	return nil
+	return evaluator, nil
+}
+
+// markDependencies compares each edge with the dates of its two bars. It uses the
+// same workdays as the scheduler: every link sets the earliest day of its target.
+func markDependencies(calendar workCalendarEvaluator, page *schedulequery.Page) {
+	type span struct{ start, finish time.Time }
+	spans := make(map[schedulequery.Endpoint]span)
+	critical := make(map[schedulequery.Endpoint]bool)
+	var days []int64
+	for _, bar := range slices.Concat(page.Bars, page.PeerBars) {
+		if !bar.Scheduled || bar.ActivityID == "" {
+			continue
+		}
+		// With one date only, a link counts as broken if no other date could keep it.
+		start, startErr := time.Parse(time.DateOnly, cmp.Or(bar.StartDate, bar.EndDate))
+		finish, finishErr := time.Parse(time.DateOnly, cmp.Or(bar.EndDate, bar.StartDate))
+		if startErr != nil || finishErr != nil {
+			continue
+		}
+		spans[bar.Endpoint()] = span{start: start, finish: finish}
+		critical[bar.Endpoint()] = bar.CriticalPath != nil && bar.CriticalPath.Critical
+		days = append(days, planningbiz.WorkCalendarDayNumber(start), planningbiz.WorkCalendarDayNumber(finish))
+	}
+	if len(page.Dependencies) == 0 || len(days) == 0 {
+		return
+	}
+	index := buildWorkdayCalendarIndex(calendar, slices.Min(days), slices.Max(days))
+	for i := range page.Dependencies {
+		edge := &page.Dependencies[i]
+		source, sourceOK := spans[edge.Predecessor]
+		target, targetOK := spans[edge.Target]
+		if !sourceOK || !targetOK {
+			continue
+		}
+		var slack int
+		switch edge.Kind {
+		case dependencyFinishToStart:
+			slack = index.next(target.start) - index.prev(source.finish) - 1
+		case dependencyFinishToFinish:
+			slack = index.prev(target.finish) - index.prev(source.finish)
+		case dateRuleStartToFinish:
+			slack = index.prev(target.finish) - index.next(source.start) + 1
+			if edge.OffsetWorkdays != nil {
+				slack -= *edge.OffsetWorkdays
+			}
+		default:
+			continue
+		}
+		edge.Violated = slack < 0
+		edge.Critical = slack <= 0 && edge.Source == "dependency" && scheduleLinkEnabled(edge.ScheduleLinked) &&
+			critical[edge.Predecessor] && critical[edge.Target]
+	}
 }

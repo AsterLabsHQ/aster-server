@@ -22,6 +22,7 @@ import (
 	platformid "github.com/AsterLabsHQ/aster-server/internal/biz/id"
 	schedulequery "github.com/AsterLabsHQ/aster-server/internal/biz/query/schedule"
 	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 	"github.com/AsterLabsHQ/aster-server/internal/service/httperr"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
@@ -155,6 +156,8 @@ func validateScheduleQueryJSON(raw []byte) error {
 			if json.Unmarshal(value, &date) != nil {
 				return errors.New("schedule dates must be strings")
 			}
+		case "offset", "positionOf", "toggledIds":
+			// The query checks the values.
 		case "limit", "parentLevel", "expandDepth":
 			if name == "parentLevel" {
 				level = true
@@ -186,6 +189,11 @@ func validateScheduleQueryJSON(raw []byte) error {
 			if !utf8.Valid(value) || json.Unmarshal(value, &search) != nil ||
 				strings.ContainsRune(search, 0) || utf8.RuneCountInString(strings.TrimSpace(search)) > 200 {
 				return errors.New("invalid tree search")
+			}
+		case "quickFilterIds":
+			var ids []string
+			if json.Unmarshal(value, &ids) != nil || ids == nil || !validate.ValidDefinitionIDs(ids, viewsquery.MaxViewQuickFilters) {
+				return errors.New("quickFilterIds must be an array of up to 10 unique identifiers")
 			}
 		default:
 			return errors.New("unknown tree query property")

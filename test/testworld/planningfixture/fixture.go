@@ -63,6 +63,9 @@ type (
 	WorkCalendarPreviewInput                        = planningbiz.WorkCalendarPreviewInput
 	WorkCalendarDay                                 = planningbiz.WorkCalendarDay
 	WorkCalendarPreview                             = planningbiz.WorkCalendarPreview
+	MemberWorkTime                                  = planningbiz.MemberWorkTime
+	MemberWorkTimeAbsence                           = planningbiz.MemberWorkTimeAbsence
+	ReplaceMemberWorkTimeInput                      = planningbiz.ReplaceMemberWorkTimeInput
 	PlanningTeamSummary                             = planningbiz.PlanningTeamSummary
 	PlanningTeam                                    = planningbiz.PlanningTeam
 	CreatePlanningTeamInput                         = planningbiz.CreatePlanningTeamInput
@@ -217,6 +220,10 @@ func LoadRegionalHolidayLookupTx(ctx context.Context, tx *sql.Tx, region string)
 
 func NormalizeTenantWorkCalendar(input TenantWorkCalendar) (TenantWorkCalendar, error) {
 	return planningbiz.NormalizeTenantWorkCalendar(input)
+}
+
+func NormalizeMemberWorkTimeInput(input ReplaceMemberWorkTimeInput) (ReplaceMemberWorkTimeInput, error) {
+	return planningbiz.NormalizeMemberWorkTimeInput(input)
 }
 
 // Subject constructs an authz.Subject from test credentials without failing on

@@ -91,6 +91,21 @@ type RecordHierarchyParent struct {
 	Title       string `json:"title"`
 }
 
+// RecordTermination records when, by whom, and why a work item was terminated.
+type RecordTermination struct {
+	At       time.Time `json:"at"`
+	MemberID string    `json:"memberId"`
+	ReasonID string    `json:"reasonId,omitempty"`
+	Note     string    `json:"note,omitempty"`
+}
+
+// RecordFreeze records when, by whom, and why a work item was frozen.
+type RecordFreeze struct {
+	At       time.Time `json:"at"`
+	MemberID string    `json:"memberId"`
+	Note     string    `json:"note,omitempty"`
+}
+
 // RecordQueryItem holds projected work item fields for a query row.
 type RecordQueryItem struct {
 	ID                    string                     `json:"id"`
@@ -108,6 +123,8 @@ type RecordQueryItem struct {
 	CreatedAt             time.Time                  `json:"createdAt"`
 	CanEdit               bool                       `json:"canEdit"`
 	HasNewWorkflowVersion *bool                      `json:"hasNewWorkflowVersion,omitempty"`
+	Termination           *RecordTermination         `json:"termination,omitempty"`
+	Freeze                *RecordFreeze              `json:"freeze,omitempty"`
 }
 
 // WorkItemQuerySnapshot pairs a projected work item row with its scoped revision.
@@ -124,6 +141,7 @@ type ViewItem struct {
 	TypeName       string                `json:"typeName"`
 	StatusName     string                `json:"statusName,omitempty"`
 	StatusCategory string                `json:"statusCategory,omitempty"`
+	StatusColor    string                `json:"statusColor,omitempty"`
 	GroupValue     *string               `json:"groupValue,omitempty"`
 	Record         WorkItemQuerySnapshot `json:"record"`
 	DisplayValues  map[string]string     `json:"displayValues,omitempty"`
@@ -139,12 +157,11 @@ type ViewPage struct {
 // MetricDateRange specifies an inclusive YYYY-MM-DD date window.
 type MetricDateRange = viewsmodel.PanoramaMetricDateRange
 
-// WorkCalendarDay describes whether one calendar day is a working day.
-type WorkCalendarDay struct {
-	Date        string `json:"date"`
-	Working     bool   `json:"working"`
-	Source      string `json:"source"`
-	HolidayName string `json:"holidayName,omitempty"`
+// WorkloadTimelineDay tells how long one member can work on a calendar day.
+type WorkloadTimelineDay struct {
+	Date             string `json:"date"`
+	Working          bool   `json:"working"`
+	AvailableMinutes int    `json:"availableMinutes"`
 }
 
 // WorkloadTimelineNodeFilter restricts workload projection for a source to selected workflow nodes.
@@ -181,7 +198,7 @@ type PanoramaWorkloadTimelinePage struct {
 type WorkloadTimelinePage struct {
 	CalendarRevision int64                    `json:"calendarRevision"`
 	DateRange        MetricDateRange          `json:"dateRange"`
-	Days             []WorkCalendarDay        `json:"days"`
+	Days             []WorkloadTimelineDay    `json:"days"`
 	Members          []WorkloadTimelineMember `json:"members"`
 	Items            []WorkloadTimelineItem   `json:"items"`
 	NextCursor       string                   `json:"nextCursor,omitempty"`
@@ -196,6 +213,8 @@ type WorkloadTimelineMember struct {
 	IncompleteCount        int     `json:"incompleteCount"`
 	UnscheduledCount       int     `json:"unscheduledCount"`
 	AllocatedMinutes       *string `json:"allocatedMinutes,omitempty"`
+	DailyMinutes           []int   `json:"dailyMinutes,omitempty"`
+	AvailableMinutes       []int   `json:"availableMinutes,omitempty"`
 }
 
 // WorkloadTimelineItem represents one projected member workload row on the timeline.
@@ -207,10 +226,14 @@ type WorkloadTimelineItem struct {
 	ParentRecordID   string                     `json:"parentRecordId"`
 	RecordTitle      string                     `json:"recordTitle"`
 	RecordTypeID     string                     `json:"recordTypeId"`
+	RecordTypeName   string                     `json:"recordTypeName"`
 	Kind             string                     `json:"kind"`
 	NodeID           string                     `json:"nodeId,omitempty"`
 	Name             string                     `json:"name"`
 	Status           string                     `json:"status"`
+	StatusName       string                     `json:"statusName,omitempty"`
+	StatusCategory   string                     `json:"statusCategory"`
+	StatusColor      string                     `json:"statusColor,omitempty"`
 	PlannedStartDate string                     `json:"plannedStartDate,omitempty"`
 	PlannedDueDate   string                     `json:"plannedDueDate,omitempty"`
 	EstimatedMinutes *int                       `json:"estimatedMinutes,omitempty"`

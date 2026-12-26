@@ -46,21 +46,53 @@ func ClaimRecordAttachmentsTx(ctx context.Context, tx *sql.Tx, input workitemmod
 		input.MemberID, input.InstallationID, map[string][]string{input.FieldID: input.AttachmentIDs})
 }
 
+func parseAttachmentFieldMap(fields map[string][]string) (map[string]string, error) {
+	next := make(map[string]string)
+	for field, ids := range fields {
+		if field == "" || len(ids) > maxRecordAttachments {
+			return nil, invalidAttachmentReference()
+		}
+		for _, id := range ids {
+			if !platformid.IsValidUUIDv7(id) || next[id] != "" {
+				return nil, invalidAttachmentReference()
+			}
+			next[id] = field
+		}
+	}
+	return next, nil
+}
+
+func retireRecordAttachmentBinding(ctx context.Context, tx *sql.Tx, tenant, project, record, field, id string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM record_file_bindings
+		WHERE (tenant_id,project_id,record_id,field_id,file_id)=($1,$2,$3,$4,$5)`, tenant, project, record, field, id); err != nil {
+		return err
+	}
+	if err := media.RetireTx(ctx, tx, media.File{Tenant: tenant, Project: project, ID: id}); err != nil {
+		return err
+	}
+	return files.RetireTx(ctx, tx, tenant, project, id)
+}
+
+func claimRecordAttachmentBinding(ctx context.Context, tx *sql.Tx, tenant, project, record, member, installation string, grant int64, field, id string) error {
+	err := files.ConsumeVerifiedTx(ctx, tx, tenant, project, id, member, installation, "attachment", grant)
+	if errors.Is(err, files.ErrNotClaimable) {
+		return invalidAttachmentReference()
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO record_file_bindings
+		(tenant_id,project_id,record_id,field_id,file_id) VALUES ($1,$2,$3,$4,$5)`, tenant, project, record, field, id)
+	return err
+}
+
 // The work-item writer owns the record lock. Serialize with file GC and other
 // claims on the project quota, then visit additions and removals in file order.
 // A retained binding belongs to the field, regardless of who is editing it.
 func replaceRecordAttachments(ctx context.Context, tx *sql.Tx, tenant, project, record, member, installation string, fields map[string][]string) error {
-	next := make(map[string]string)
-	for field, ids := range fields {
-		if field == "" || len(ids) > maxRecordAttachments {
-			return invalidAttachmentReference()
-		}
-		for _, id := range ids {
-			if !platformid.IsValidUUIDv7(id) || next[id] != "" {
-				return invalidAttachmentReference()
-			}
-			next[id] = field
-		}
+	next, err := parseAttachmentFieldMap(fields)
+	if err != nil {
+		return err
 	}
 	grant, err := fileGrantID(ctx, tx, tenant, project, installation)
 	if err != nil {
@@ -98,27 +130,12 @@ func replaceRecordAttachments(ctx context.Context, tx *sql.Tx, tenant, project, 
 	slices.Sort(ids)
 	for _, id := range ids {
 		if field, removed := previous[id]; removed {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM record_file_bindings
-				WHERE (tenant_id,project_id,record_id,field_id,file_id)=($1,$2,$3,$4,$5)`, tenant, project, record, field, id); err != nil {
-				return err
-			}
-			if err := media.RetireTx(ctx, tx, media.File{Tenant: tenant, Project: project, ID: id}); err != nil {
-				return err
-			}
-			if err := files.RetireTx(ctx, tx, tenant, project, id); err != nil {
+			if err := retireRecordAttachmentBinding(ctx, tx, tenant, project, record, field, id); err != nil {
 				return err
 			}
 			continue
 		}
-		err := files.ConsumeVerifiedTx(ctx, tx, tenant, project, id, member, installation, "attachment", grant)
-		if errors.Is(err, files.ErrNotClaimable) {
-			return invalidAttachmentReference()
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO record_file_bindings
-			(tenant_id,project_id,record_id,field_id,file_id) VALUES ($1,$2,$3,$4,$5)`, tenant, project, record, next[id], id); err != nil {
+		if err := claimRecordAttachmentBinding(ctx, tx, tenant, project, record, member, installation, grant, next[id], id); err != nil {
 			return err
 		}
 	}
@@ -145,6 +162,91 @@ func previewRecordAttachments(ctx context.Context, tx *sql.Tx, actor workitembiz
 		return sql.NullTime{}, invalidAttachmentReference()
 	}
 	return expiry, err
+}
+
+// A type change may rebind kept attachments onto another field ID of the same
+// work item, claim new verified uploads, and retire bindings of dropped fields.
+func rebindRecordAttachmentsOnTypeChange(ctx context.Context, tx *sql.Tx, tenant, project, record, member, installation string, fields map[string][]string) error {
+	next, err := parseAttachmentFieldMap(fields)
+	if err != nil {
+		return err
+	}
+	grant, err := fileGrantID(ctx, tx, tenant, project, installation)
+	if err != nil {
+		return err
+	}
+	if err := files.LockQuotaTx(ctx, tx, tenant, project); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT file_id, field_id FROM record_file_bindings
+		WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`, tenant, project, record)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	existing := make(map[string]string)
+	for rows.Next() {
+		var id, field string
+		if err := rows.Scan(&id, &field); err != nil {
+			return err
+		}
+		existing[id] = field
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	allIDs := make(map[string]struct{}, len(existing)+len(next))
+	for id := range existing {
+		allIDs[id] = struct{}{}
+	}
+	for id := range next {
+		allIDs[id] = struct{}{}
+	}
+	for _, id := range slices.Sorted(maps.Keys(allIDs)) {
+		oldField, hadOld := existing[id]
+		newField, hasNew := next[id]
+		switch {
+		case hadOld && hasNew:
+			if oldField != newField {
+				if _, err := tx.ExecContext(ctx, `UPDATE record_file_bindings SET field_id=$5
+					WHERE (tenant_id,project_id,record_id,file_id)=($1,$2,$3,$4)`,
+					tenant, project, record, id, newField); err != nil {
+					return err
+				}
+			}
+		case hadOld && !hasNew:
+			if err := retireRecordAttachmentBinding(ctx, tx, tenant, project, record, oldField, id); err != nil {
+				return err
+			}
+		default:
+			if err := claimRecordAttachmentBinding(ctx, tx, tenant, project, record, member, installation, grant, newField, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func previewRecordTypeChangeAttachments(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, project string, retained map[string]bool, ids []string) error {
+	fresh := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !retained[id] {
+			fresh = append(fresh, id)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	var count int
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM file_uploads u
+		WHERE (u.tenant_id,u.project_id)=($1,$2) AND u.id=ANY($3::uuid[])
+		  AND u.state='verified' AND u.expires_at>clock_timestamp()
+		  AND u.member_id=NULLIF($4,'')`,
+		actor.TenantID(), project, fresh, actor.MemberID()).Scan(&count)
+	if err == nil && count != len(fresh) {
+		return invalidAttachmentReference()
+	}
+	return err
 }
 
 func unavailableAttachmentStorage(cause error) error {

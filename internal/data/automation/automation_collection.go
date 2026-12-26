@@ -101,7 +101,7 @@ func (s *Service) openAutomationCollection(ctx context.Context, tx *sql.Tx, rule
 	var cutoff int64
 	status := "running"
 	definitionErr := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, rule.TenantID, rule.ProjectID, configRevision,
-		rule.Trigger, rule.Conditions, rule.Action)
+		rule.Trigger, rule.EffectiveConditionMatch(), rule.Conditions, rule.EffectiveActions())
 	if definitionErr != nil {
 		if automationDomainCode(definitionErr) == "" {
 			return false, definitionErr
@@ -183,7 +183,7 @@ func (s *Service) advanceAutomationCollection(ctx context.Context, tx *sql.Tx, c
 	}
 	// Validate current field policy before reading attributes for matching.
 	if err := s.collaborators.Worker.ValidateExecutionDefinition(ctx, tx, pinned.TenantID, pinned.ProjectID, configRevision,
-		pinned.Trigger, pinned.Conditions, pinned.Action); err != nil {
+		pinned.Trigger, pinned.EffectiveConditionMatch(), pinned.Conditions, pinned.EffectiveActions()); err != nil {
 		if automationDomainCode(err) != "" {
 			return cancelAutomationCollection(ctx, tx, current, candidate.batchID)
 		}
@@ -211,9 +211,13 @@ func scanAutomationCollectionRecord(row scanner) (automationCollectionScannedRec
 
 // Limit the raw page before evaluating public conditions or audience rules.
 // Positions for filtered rows advance the private cursor and never leave it.
-func automationCollectionRecords(ctx context.Context, tx *sql.Tx, rule automationRuleRevision,
+func (s *Service) automationCollectionRecords(ctx context.Context, tx *sql.Tx, rule automationRuleRevision,
 	after, cutoff int64, limit int, occurrenceDate time.Time) ([]automationCollectionScannedRecord, error) {
-	conditions, err := json.Marshal(rule.Conditions)
+	expandedConditions, err := s.expandAutomationConditionOptions(ctx, tx, rule, rule.Conditions)
+	if err != nil {
+		return nil, err
+	}
+	conditions, err := json.Marshal(expandedConditions)
 	if err != nil {
 		return nil, err
 	}
@@ -222,18 +226,19 @@ func automationCollectionRecords(ctx context.Context, tx *sql.Tx, rule automatio
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `WITH page AS MATERIALIZED (
-		SELECT tenant_id,project_id,id,type_id,attributes,created_by_member_id,collection_position,archived_at,deleted_at,
+		SELECT tenant_id,project_id,id,type_id,attributes,created_by_member_id,collection_position,archived_at,deleted_at,terminated_at,frozen_at,
 			status,config_revision,flow_key,flow_config_revision,planned_start_date,planned_due_date FROM records
 		WHERE (tenant_id,project_id,type_id) = ($1,$2,$3)
 		AND collection_position > $4 AND collection_position <= $5 ORDER BY collection_position LIMIT $6
 	) SELECT item.collection_position, CASE WHEN matched.visible THEN item.id::text ELSE '' END FROM page item
-	CROSS JOIN (SELECT $7::jsonb AS predicates) automation_condition
+	CROSS JOIN (SELECT $7::jsonb AS predicates, $11::text AS match_mode) automation_condition
 	CROSS JOIN (SELECT $8::jsonb AS filters, $9::date AS anchor_date, $10::text AS time_zone) collection_input
-	CROSS JOIN LATERAL (SELECT true AND `+authzsql.PublicRowVisible(authzsql.Table("item"), authzsql.Active)+`
+	CROSS JOIN LATERAL (SELECT item.terminated_at IS NULL AND item.frozen_at IS NULL AND `+authzsql.PublicRowVisible(authzsql.Table("item"), authzsql.Active)+`
 		AND `+automationConditionsPredicateSQL+`
 		AND `+automationCollectionFilterPredicateSQL+` AS visible) matched
 	ORDER BY item.collection_position`, rule.TenantID, rule.ProjectID, rule.Trigger.TypeID, after, cutoff, limit,
-		string(conditions), string(filters), occurrenceDate.Format(time.DateOnly), rule.Trigger.Collection.TimeZone)
+		string(conditions), string(filters), occurrenceDate.Format(time.DateOnly), rule.Trigger.Collection.TimeZone,
+		rule.EffectiveConditionMatch())
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +247,7 @@ func automationCollectionRecords(ctx context.Context, tx *sql.Tx, rule automatio
 
 func (s *Service) processAutomationCollectionPage(ctx context.Context, tx *sql.Tx, actor actor, rule automationRuleRevision, configRevision int64,
 	candidate automationCollectionCandidate, batch automationCollectionBatchState) (bool, error) {
-	rows, err := automationCollectionRecords(ctx, tx, rule, batch.cursor, batch.enrollmentCutoff, automationCollectionChunkSize, candidate.occurrenceDate)
+	rows, err := s.automationCollectionRecords(ctx, tx, rule, batch.cursor, batch.enrollmentCutoff, automationCollectionChunkSize, candidate.occurrenceDate)
 	if err != nil {
 		return false, err
 	}
@@ -259,7 +264,7 @@ func (s *Service) processAutomationCollectionPage(ctx context.Context, tx *sql.T
 		if err != nil {
 			return false, err
 		}
-		if source.ArchivedAt != nil || source.TypeID != rule.Trigger.TypeID {
+		if source.ArchivedAt != nil || source.TerminatedAt != nil || source.FrozenAt != nil || source.TypeID != rule.Trigger.TypeID {
 			continue
 		}
 		status, err := s.processAutomationRunWithStatus(ctx, tx, actor, rule, configRevision, source, automationRunTrigger{

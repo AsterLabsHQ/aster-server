@@ -67,30 +67,30 @@ const (
 	sqlSuggestTierLen2 = `, grouped_hits AS (
 		SELECT sd.project_id,4 AS base_score,true AS direct,
 			array_agg(sd.object_id::uuid) AS record_ids,
-			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$4) AS exact_ids
+			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$5) AS exact_ids
 		FROM search_documents sd JOIN search_projects p ON (p.tenant_id,p.id)=(sd.tenant_id,sd.project_id)
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.fragment_kind='title'
-			AND left(sd.content,2)=$4 AND pg_input_is_valid(sd.object_id,'uuid')
+			AND left(sd.content,2)=$5 AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
 
 	sqlSuggestTierLen1 = `, grouped_hits AS (
 		SELECT sd.project_id,4 AS base_score,true AS direct,
 			array_agg(sd.object_id::uuid) AS record_ids,
-			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$4) AS exact_ids
+			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$5) AS exact_ids
 		FROM search_documents sd JOIN search_projects p ON (p.tenant_id,p.id)=(sd.tenant_id,sd.project_id)
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.fragment_kind='title'
-			AND left(sd.content,2) LIKE $5 ESCAPE '!' AND pg_input_is_valid(sd.object_id,'uuid')
+			AND left(sd.content,2) LIKE $6 ESCAPE '!' AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
 
 	sqlSuggestTierPrefix = `, grouped_hits AS (
 		SELECT sd.project_id,4 AS base_score,true AS direct,
 			array_agg(sd.object_id::uuid) AS record_ids,
-			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$6) AS exact_ids
+			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$7) AS exact_ids
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($4::text[])
-			AND sd.fragment_kind='title' AND left(sd.content,2)=$5 AND sd.content LIKE $7 ESCAPE '!'
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($5::text[])
+			AND sd.fragment_kind='title' AND left(sd.content,2)=$6 AND sd.content LIKE $8 ESCAPE '!'
 			AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
@@ -100,8 +100,8 @@ const (
 			array_agg(sd.object_id::uuid) AS record_ids,
 			NULL::uuid[] AS exact_ids
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($4::text[])
-			AND sd.fragment_kind='title' AND sd.content LIKE $6 ESCAPE '!' AND NOT (sd.content LIKE $5 ESCAPE '!')
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($5::text[])
+			AND sd.fragment_kind='title' AND sd.content LIKE $7 ESCAPE '!' AND NOT (sd.content LIKE $6 ESCAPE '!')
 			AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
@@ -111,9 +111,9 @@ const (
 			array_agg(sd.object_id::uuid) AS record_ids,
 			NULL::uuid[] AS exact_ids
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($4::text[])
-			AND sd.fragment_kind='title' AND (sd.pinyin LIKE $6 OR sd.initials LIKE $6)
-			AND NOT (sd.content LIKE $5 ESCAPE '!') AND pg_input_is_valid(sd.object_id,'uuid')
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($5::text[])
+			AND sd.fragment_kind='title' AND (sd.pinyin LIKE $7 OR sd.initials LIKE $7)
+			AND NOT (sd.content LIKE $6 ESCAPE '!') AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
 
@@ -156,7 +156,7 @@ const (
 				max(merged.clock_at) AS max_clock_at
 			FROM (
 				SELECT r.id,r.type_id,
-					CASE WHEN ph.exact_ids IS NOT NULL AND r.id=ANY(ph.exact_ids) THEN 5 ELSE ph.base_score END AS score,
+					CASE WHEN ph.exact_ids IS NOT NULL AND r.id=ANY(ph.exact_ids) THEN ph.base_score+1 ELSE ph.base_score END AS score,
 					GREATEST(r.created_at,r.record_header_changed_at) AS base_updated_at,
 					NULL::timestamptz AS clock_at
 				FROM records r
@@ -165,6 +165,10 @@ const (
 					=(r.flow_config_revision,r.type_id,r.flow_key)
 				WHERE r.tenant_id=$1 AND r.project_id=ph.project_id AND r.id=ANY(ph.record_ids)
 					AND r.deleted_at IS NULL AND r.archived_at IS NULL
+				AND ($4::text='' OR NOT EXISTS (
+					SELECT 1 FROM project_record_number_series series
+					WHERE (series.tenant_id,series.project_id,series.id)=(r.tenant_id,r.project_id,r.number_series_id)
+						AND series.prefix || '-' || r.record_number::text LIKE $4))
 					AND (ph.admin OR (visible_type.id IS NOT NULL AND `
 
 	sqlSuggestBatchMid = `)) AND NOT (r.status=ANY(flow.done_statuses))
@@ -207,7 +211,7 @@ const (
 		'kind',page.object_kind,'id',page.object_id,'projectId',page.project_id,'spaceId',page.space_id,
 		'ownerKind','','ownerId','','title',detail.title,'typeId',detail.type_id,'status',detail.status,
 		'statusCategory',detail.status_category,'archived',detail.archived,'createdAt',detail.created_at,
-		'updatedAt',page.visible_updated_at,'score',page.score,'direct',page.direct,'content',document.content,
+		'updatedAt',page.visible_updated_at,'score',page.score,'direct',page.direct,'displayCode',detail.display_code,
 		'titleMatched',true,'descriptionMatched',false,'commentMatched',false
 	) ORDER BY page.score DESC,page.visible_updated_at DESC,page.object_kind COLLATE "C" DESC,
 		page.project_id COLLATE "C" DESC,page.object_id COLLATE "C" DESC),'[]'::jsonb)
@@ -223,16 +227,11 @@ const (
 					AND status.item->>'id'=r.status
 				LIMIT 1
 			),'') AS status_category,
-			r.archived_at IS NOT NULL AS archived,r.created_at
+			r.archived_at IS NOT NULL AS archived,r.created_at,` + sqlRecordDisplayCode + ` AS display_code
 		FROM records r
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,page.project_id,page.record_id)
 		LIMIT 1
-	) detail ON true
-	JOIN LATERAL (
-		SELECT document.content FROM search_documents document
-		WHERE (document.tenant_id,document.project_id,document.object_kind,document.object_id,document.fragment_kind,document.fragment_id)
-			=($1,page.project_id,page.object_kind,page.object_id,page.fragment_kind,page.fragment_id)
-	) document ON true`
+	) detail ON true`
 
 	// =========================================================================
 	// Search Page Queries (Disjoint Score Tiers: T1 [5,4], T2 [3], T3 [2], T4 [1])
@@ -242,36 +241,36 @@ const (
 	//   $7=updatedFrom, $8=updatedTo, $9=typeIDs, $10=creatorIDs, $11=participantIDs,
 	//   $12=includeArchived, $13=includeCompleted, $14=pageLimit,
 	//   $15=hasCursor, $16=cursorScore, $17=cursorUpdatedAt, $18=cursorKind, $19=cursorProjectID, $20=cursorID,
-	//   $21=countCap
+	//   $21=countCap, $22=pattern of the codes that the code tier returns ($4 in suggestions, $15 in counts)
 	// =========================================================================
 
 	sqlSearchTitleLen2 = `, grouped_hits AS (
 		SELECT sd.project_id,4 AS base_score,true AS direct,
 			array_agg(sd.object_id::uuid) AS record_ids,
-			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$22) AS exact_ids
+			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$23) AS exact_ids
 		FROM search_documents sd JOIN search_projects p ON (p.tenant_id,p.id)=(sd.tenant_id,sd.project_id)
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.fragment_kind='title'
-			AND left(sd.content,2)=$22 AND pg_input_is_valid(sd.object_id,'uuid')
+			AND left(sd.content,2)=$23 AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
 
 	sqlSearchTitleLen1 = `, grouped_hits AS (
 		SELECT sd.project_id,4 AS base_score,true AS direct,
 			array_agg(sd.object_id::uuid) AS record_ids,
-			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$22) AS exact_ids
+			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$23) AS exact_ids
 		FROM search_documents sd JOIN search_projects p ON (p.tenant_id,p.id)=(sd.tenant_id,sd.project_id)
 		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.fragment_kind='title'
-			AND left(sd.content,2) LIKE $23 ESCAPE '!' AND pg_input_is_valid(sd.object_id,'uuid')
+			AND left(sd.content,2) LIKE $24 ESCAPE '!' AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
 
 	sqlSearchTitleOnlyPrefix = `, grouped_hits AS (
 		SELECT sd.project_id,4 AS base_score,true AS direct,
 			array_agg(sd.object_id::uuid) AS record_ids,
-			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$24) AS exact_ids
+			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$25) AS exact_ids
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind='title' AND left(sd.content,2)=$23 AND sd.content LIKE $25 ESCAPE '!'
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind='title' AND left(sd.content,2)=$24 AND sd.content LIKE $26 ESCAPE '!'
 			AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
@@ -281,8 +280,8 @@ const (
 			array_agg(sd.object_id::uuid) AS record_ids,
 			NULL::uuid[] AS exact_ids
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind='title' AND sd.content LIKE $24 ESCAPE '!' AND NOT (sd.content LIKE $23 ESCAPE '!')
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind='title' AND sd.content LIKE $25 ESCAPE '!' AND NOT (sd.content LIKE $24 ESCAPE '!')
 			AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
@@ -292,19 +291,19 @@ const (
 			array_agg(sd.object_id::uuid) AS record_ids,
 			NULL::uuid[] AS exact_ids
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind='title' AND (sd.pinyin LIKE $24 OR sd.initials LIKE $24)
-			AND NOT (sd.content LIKE $23 ESCAPE '!') AND pg_input_is_valid(sd.object_id,'uuid')
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind='title' AND (sd.pinyin LIKE $25 OR sd.initials LIKE $25)
+			AND NOT (sd.content LIKE $24 ESCAPE '!') AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
 
 	sqlSearchTitleMultiMemberPrefix = `, grouped_hits AS (
 		SELECT sd.project_id,4 AS base_score,true AS direct,
 			array_agg(sd.object_id::uuid) AS record_ids,
-			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$27) AS exact_ids
+			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$28) AS exact_ids
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind='title' AND left(sd.content,2)=$26 AND sd.content LIKE $28 ESCAPE '!'
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind='title' AND left(sd.content,2)=$27 AND sd.content LIKE $29 ESCAPE '!'
 			AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
@@ -314,8 +313,8 @@ const (
 			array_agg(sd.object_id::uuid) AS record_ids,
 			NULL::uuid[] AS exact_ids
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind='title' AND sd.content LIKE $25 ESCAPE '!' AND NOT (sd.content LIKE $26 ESCAPE '!')
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind='title' AND sd.content LIKE $26 ESCAPE '!' AND NOT (sd.content LIKE $27 ESCAPE '!')
 			AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
@@ -325,19 +324,19 @@ const (
 			array_agg(sd.object_id::uuid) AS record_ids,
 			NULL::uuid[] AS exact_ids
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind='title' AND (sd.pinyin LIKE $26 OR sd.initials LIKE $26)
-			AND NOT (sd.content LIKE $25 ESCAPE '!') AND pg_input_is_valid(sd.object_id,'uuid')
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind='title' AND (sd.pinyin LIKE $27 OR sd.initials LIKE $27)
+			AND NOT (sd.content LIKE $26 ESCAPE '!') AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
 
 	sqlSearchTitleMultiAppPrefix = `, grouped_hits AS (
 		SELECT sd.project_id,4 AS base_score,true AS direct,
 			array_agg(sd.object_id::uuid) AS record_ids,
-			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$26) AS exact_ids
+			array_agg(sd.object_id::uuid) FILTER (WHERE sd.content=$27) AS exact_ids
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind='title' AND left(sd.content,2)=$25 AND sd.content LIKE $27 ESCAPE '!'
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind='title' AND left(sd.content,2)=$26 AND sd.content LIKE $28 ESCAPE '!'
 			AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
@@ -347,8 +346,8 @@ const (
 			array_agg(sd.object_id::uuid) AS record_ids,
 			NULL::uuid[] AS exact_ids
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind='title' AND sd.content LIKE $24 ESCAPE '!' AND NOT (sd.content LIKE $25 ESCAPE '!')
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind='title' AND sd.content LIKE $25 ESCAPE '!' AND NOT (sd.content LIKE $26 ESCAPE '!')
 			AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
@@ -358,9 +357,9 @@ const (
 			array_agg(sd.object_id::uuid) AS record_ids,
 			NULL::uuid[] AS exact_ids
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind='title' AND (sd.pinyin LIKE $25 OR sd.initials LIKE $25)
-			AND NOT (sd.content LIKE $24 ESCAPE '!') AND pg_input_is_valid(sd.object_id,'uuid')
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind='title' AND (sd.pinyin LIKE $26 OR sd.initials LIKE $26)
+			AND NOT (sd.content LIKE $25 ESCAPE '!') AND pg_input_is_valid(sd.object_id,'uuid')
 		GROUP BY sd.project_id
 	)`
 
@@ -403,7 +402,7 @@ const (
 				max(merged.clock_at) AS max_clock_at
 			FROM (
 				SELECT r.id,r.type_id,
-					CASE WHEN ph.exact_ids IS NOT NULL AND r.id=ANY(ph.exact_ids) THEN 5 ELSE ph.base_score END AS score,
+					CASE WHEN ph.exact_ids IS NOT NULL AND r.id=ANY(ph.exact_ids) THEN ph.base_score+1 ELSE ph.base_score END AS score,
 					GREATEST(r.created_at,r.record_header_changed_at) AS base_updated_at,
 					NULL::timestamptz AS clock_at
 				FROM records r
@@ -412,6 +411,10 @@ const (
 					=(r.flow_config_revision,r.type_id,r.flow_key)
 				WHERE r.tenant_id=$1 AND r.project_id=ph.project_id AND r.id=ANY(ph.record_ids)
 					AND r.deleted_at IS NULL
+				AND ($22::text='' OR NOT EXISTS (
+					SELECT 1 FROM project_record_number_series series
+					WHERE (series.tenant_id,series.project_id,series.id)=(r.tenant_id,r.project_id,r.number_series_id)
+						AND series.prefix || '-' || r.record_number::text LIKE $22))
 					AND ($5::timestamptz IS NULL OR r.created_at>=$5::timestamptz)
 					AND ($6::timestamptz IS NULL OR r.created_at<=$6::timestamptz)
 					AND ($9::text[] IS NULL OR r.type_id=ANY($9::text[]))
@@ -525,7 +528,7 @@ const (
 			'kind',page.object_kind,'id',page.object_id,'projectId',page.project_id,'spaceId',page.space_id,
 			'ownerKind','','ownerId','','title',detail.title,'typeId',detail.type_id,'status',detail.status,
 			'statusCategory',detail.status_category,'archived',detail.archived,'createdAt',detail.created_at,
-			'updatedAt',page.visible_updated_at,'score',page.score,'direct',page.direct,'content',document.content,
+			'updatedAt',page.visible_updated_at,'score',page.score,'direct',page.direct,'displayCode',detail.display_code,
 			'titleMatched',true,'descriptionMatched',false,'commentMatched',false
 		) ORDER BY page.score DESC,page.visible_updated_at DESC,page.object_kind COLLATE "C" DESC,
 			page.project_id COLLATE "C" DESC,page.object_id COLLATE "C" DESC),'[]'::jsonb)
@@ -541,16 +544,11 @@ const (
 					AND status.item->>'id'=r.status
 				LIMIT 1
 			),'') AS status_category,
-			r.archived_at IS NOT NULL AS archived,r.created_at
+			r.archived_at IS NOT NULL AS archived,r.created_at,` + sqlRecordDisplayCode + ` AS display_code
 		FROM records r
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,page.project_id,page.record_id)
 		LIMIT 1
-	) detail ON true
-	JOIN LATERAL (
-		SELECT document.content FROM search_documents document
-		WHERE (document.tenant_id,document.project_id,document.object_kind,document.object_id,document.fragment_kind,document.fragment_id)
-			=($1,page.project_id,page.object_kind,page.object_id,page.fragment_kind,page.fragment_id)
-	) document ON true`
+	) detail ON true`
 
 	sqlSearchTitleOnlyMatFooter = `
 	SELECT (SELECT count(*)::int FROM (SELECT 1 FROM tier_visible LIMIT $21::int) visible_total),
@@ -558,7 +556,7 @@ const (
 			'kind',page.object_kind,'id',page.object_id,'projectId',page.project_id,'spaceId',page.space_id,
 			'ownerKind','','ownerId','','title',detail.title,'typeId',detail.type_id,'status',detail.status,
 			'statusCategory',detail.status_category,'archived',detail.archived,'createdAt',detail.created_at,
-			'updatedAt',page.visible_updated_at,'score',page.score,'direct',page.direct,'content',document.content,
+			'updatedAt',page.visible_updated_at,'score',page.score,'direct',page.direct,'displayCode',detail.display_code,
 			'titleMatched',true,'descriptionMatched',false,'commentMatched',false
 		) ORDER BY page.score DESC,page.visible_updated_at DESC,page.object_kind COLLATE "C" DESC,
 			page.project_id COLLATE "C" DESC,page.object_id COLLATE "C" DESC),'[]'::jsonb)
@@ -574,23 +572,18 @@ const (
 					AND status.item->>'id'=r.status
 				LIMIT 1
 			),'') AS status_category,
-			r.archived_at IS NOT NULL AS archived,r.created_at
+			r.archived_at IS NOT NULL AS archived,r.created_at,` + sqlRecordDisplayCode + ` AS display_code
 		FROM records r
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,page.project_id,page.record_id)
 		LIMIT 1
-	) detail ON true
-	JOIN LATERAL (
-		SELECT document.content FROM search_documents document
-		WHERE (document.tenant_id,document.project_id,document.object_kind,document.object_id,document.fragment_kind,document.fragment_id)
-			=($1,page.project_id,page.object_kind,page.object_id,page.fragment_kind,page.fragment_id)
-	) document ON true`
+	) detail ON true`
 
 	sqlSearchTitleMultiBody = `
 		COALESCE(jsonb_agg(jsonb_build_object(
 			'kind',page.object_kind,'id',page.object_id,'projectId',page.project_id,'spaceId',page.space_id,
 			'ownerKind','','ownerId','','title',detail.title,'typeId',detail.type_id,'status',detail.status,
 			'statusCategory',detail.status_category,'archived',detail.archived,'createdAt',detail.created_at,
-			'updatedAt',page.visible_updated_at,'score',page.score,'direct',page.direct,'content',document.content,
+			'updatedAt',page.visible_updated_at,'score',page.score,'direct',page.direct,'displayCode',detail.display_code,
 			'titleMatched',true,'descriptionMatched',detail.description_matched,'commentMatched',detail.comment_matched
 		) ORDER BY page.score DESC,page.visible_updated_at DESC,page.object_kind COLLATE "C" DESC,
 			page.project_id COLLATE "C" DESC,page.object_id COLLATE "C" DESC),'[]'::jsonb)
@@ -606,8 +599,8 @@ const (
 					AND status.item->>'id'=r.status
 				LIMIT 1
 			),'') AS status_category,
-			r.archived_at IS NOT NULL AS archived,r.created_at,
-			($23::boolean AND EXISTS (
+			r.archived_at IS NOT NULL AS archived,r.created_at,` + sqlRecordDisplayCode + ` AS display_code,
+			($24::boolean AND EXISTS (
 				SELECT 1 FROM search_documents doc
 				JOIN field_defs field ON (field.tenant_id,field.project_id,field.type_id,field.id)
 					=(r.tenant_id,r.project_id,r.type_id,doc.fragment_id)
@@ -618,12 +611,12 @@ const (
 	sqlSearchTitleMultiStreamPrefix = ` SELECT -1,` + sqlSearchTitleMultiBody
 	sqlSearchTitleMultiMatPrefix    = ` SELECT (SELECT count(*)::int FROM (SELECT 1 FROM tier_visible LIMIT $21::int) visible_total),` + sqlSearchTitleMultiBody
 
-	sqlSearchTitleMultiMemberDescMid = `$25 ESCAPE '!'
+	sqlSearchTitleMultiMemberDescMid = `$26 ESCAPE '!'
 					AND field.kind IN ` + recordSearchTextFieldKinds + ` AND jsonb_typeof(r.attributes->field.id)='string' AND `
 
 	sqlSearchTitleMultiMemberCommentSuffix = `
 			)) AS description_matched,
-			($24::boolean AND EXISTS (
+			($25::boolean AND EXISTS (
 				SELECT 1 FROM search_documents doc
 				JOIN record_comments comment ON (comment.tenant_id,comment.project_id,comment.record_id)
 					=(r.tenant_id,r.project_id,r.id)
@@ -631,19 +624,14 @@ const (
 					AND comment.deleted_at IS NULL
 				WHERE (doc.tenant_id,doc.project_id,doc.object_kind,doc.object_id,doc.fragment_kind)
 					=($1,r.project_id,'work_item',page.object_id,'comment')
-					AND doc.content LIKE $25 ESCAPE '!'
+					AND doc.content LIKE $26 ESCAPE '!'
 			)) AS comment_matched
 		FROM records r
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,page.project_id,page.record_id)
 		LIMIT 1
-	) detail ON true
-	JOIN LATERAL (
-		SELECT document.content FROM search_documents document
-		WHERE (document.tenant_id,document.project_id,document.object_kind,document.object_id,document.fragment_kind,document.fragment_id)
-			=($1,page.project_id,page.object_kind,page.object_id,page.fragment_kind,page.fragment_id)
-	) document ON true`
+	) detail ON true`
 
-	sqlSearchTitleMultiAppDescMid = `$24 ESCAPE '!'
+	sqlSearchTitleMultiAppDescMid = `$25 ESCAPE '!'
 					AND field.kind IN ` + recordSearchTextFieldKinds + ` AND jsonb_typeof(r.attributes->field.id)='string' AND `
 
 	sqlSearchTitleMultiAppSuffix = `
@@ -652,33 +640,64 @@ const (
 		FROM records r
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,page.project_id,page.record_id)
 		LIMIT 1
-	) detail ON true
-	JOIN LATERAL (
-		SELECT document.content FROM search_documents document
-		WHERE (document.tenant_id,document.project_id,document.object_kind,document.object_id,document.fragment_kind,document.fragment_id)
-			=($1,page.project_id,page.object_kind,page.object_id,page.fragment_kind,page.fragment_id)
-	) document ON true`
+	) detail ON true`
 
 	// =========================================================================
 	// Tier 4: Body-only (score=1: description and/or comment)
-	// Member params: $22=proj, $23=bodyScopes, $24=allowDesc, $25=allowComment, $26=contains [, $27=pinyin]
-	// App params:    $22=proj, $23=bodyScopes, $24=allowDesc, $25=contains [, $26=pinyin]
+	// Member params: $23=proj, $24=bodyScopes, $25=allowDesc, $26=allowComment, $27=contains [, $28=pinyin]
+	// App params:    $23=proj, $24=bodyScopes, $25=allowDesc, $26=contains [, $27=pinyin]
 	// =========================================================================
 
 	sqlSearchBodyMemberNoExcl = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
 			1 AS score,true AS direct
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind=ANY($23::text[]) AND sd.content LIKE $26 ESCAPE '!'
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind=ANY($24::text[]) AND sd.content LIKE $27 ESCAPE '!'
 	)`
 
 	sqlSearchBodyMemberExclTitle = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
 			1 AS score,true AS direct
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind=ANY($23::text[]) AND sd.content LIKE $26 ESCAPE '!'
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind=ANY($24::text[]) AND sd.content LIKE $27 ESCAPE '!'
+			AND NOT EXISTS (
+				SELECT 1 FROM search_documents td
+				WHERE (td.tenant_id,td.project_id,td.object_kind,td.object_id,td.fragment_kind,td.fragment_id)
+					=($1,sd.project_id,'work_item',sd.object_id,'title','')
+					AND td.content LIKE $27 ESCAPE '!'
+			)
+	)`
+
+	sqlSearchBodyMemberExclTitlePinyin = `, matched_search_fragments AS MATERIALIZED (
+		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
+			1 AS score,true AS direct
+		FROM search_documents sd
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind=ANY($24::text[]) AND sd.content LIKE $27 ESCAPE '!'
+			AND NOT EXISTS (
+				SELECT 1 FROM search_documents td
+				WHERE (td.tenant_id,td.project_id,td.object_kind,td.object_id,td.fragment_kind,td.fragment_id)
+					=($1,sd.project_id,'work_item',sd.object_id,'title','')
+					AND (td.content LIKE $27 ESCAPE '!' OR td.pinyin LIKE $28 OR td.initials LIKE $28)
+			)
+	)`
+
+	sqlSearchBodyAppNoExcl = `, matched_search_fragments AS MATERIALIZED (
+		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
+			1 AS score,true AS direct
+		FROM search_documents sd
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind=ANY($24::text[]) AND sd.content LIKE $26 ESCAPE '!'
+	)`
+
+	sqlSearchBodyAppExclTitle = `, matched_search_fragments AS MATERIALIZED (
+		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
+			1 AS score,true AS direct
+		FROM search_documents sd
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind=ANY($24::text[]) AND sd.content LIKE $26 ESCAPE '!'
 			AND NOT EXISTS (
 				SELECT 1 FROM search_documents td
 				WHERE (td.tenant_id,td.project_id,td.object_kind,td.object_id,td.fragment_kind,td.fragment_id)
@@ -687,53 +706,17 @@ const (
 			)
 	)`
 
-	sqlSearchBodyMemberExclTitlePinyin = `, matched_search_fragments AS MATERIALIZED (
+	sqlSearchBodyAppExclTitlePinyin = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
 			1 AS score,true AS direct
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind=ANY($23::text[]) AND sd.content LIKE $26 ESCAPE '!'
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($23::text[])
+			AND sd.fragment_kind=ANY($24::text[]) AND sd.content LIKE $26 ESCAPE '!'
 			AND NOT EXISTS (
 				SELECT 1 FROM search_documents td
 				WHERE (td.tenant_id,td.project_id,td.object_kind,td.object_id,td.fragment_kind,td.fragment_id)
 					=($1,sd.project_id,'work_item',sd.object_id,'title','')
 					AND (td.content LIKE $26 ESCAPE '!' OR td.pinyin LIKE $27 OR td.initials LIKE $27)
-			)
-	)`
-
-	sqlSearchBodyAppNoExcl = `, matched_search_fragments AS MATERIALIZED (
-		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
-			1 AS score,true AS direct
-		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind=ANY($23::text[]) AND sd.content LIKE $25 ESCAPE '!'
-	)`
-
-	sqlSearchBodyAppExclTitle = `, matched_search_fragments AS MATERIALIZED (
-		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
-			1 AS score,true AS direct
-		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind=ANY($23::text[]) AND sd.content LIKE $25 ESCAPE '!'
-			AND NOT EXISTS (
-				SELECT 1 FROM search_documents td
-				WHERE (td.tenant_id,td.project_id,td.object_kind,td.object_id,td.fragment_kind,td.fragment_id)
-					=($1,sd.project_id,'work_item',sd.object_id,'title','')
-					AND td.content LIKE $25 ESCAPE '!'
-			)
-	)`
-
-	sqlSearchBodyAppExclTitlePinyin = `, matched_search_fragments AS MATERIALIZED (
-		SELECT sd.tenant_id,sd.project_id,sd.object_kind,sd.object_id,sd.fragment_kind,sd.fragment_id,
-			1 AS score,true AS direct
-		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($22::text[])
-			AND sd.fragment_kind=ANY($23::text[]) AND sd.content LIKE $25 ESCAPE '!'
-			AND NOT EXISTS (
-				SELECT 1 FROM search_documents td
-				WHERE (td.tenant_id,td.project_id,td.object_kind,td.object_id,td.fragment_kind,td.fragment_id)
-					=($1,sd.project_id,'work_item',sd.object_id,'title','')
-					AND (td.content LIKE $25 ESCAPE '!' OR td.pinyin LIKE $26 OR td.initials LIKE $26)
 			)
 	)`
 
@@ -755,6 +738,10 @@ const (
 			WHERE (r.tenant_id,r.project_id,r.id)=(hit.tenant_id,hit.project_id,
 				CASE WHEN pg_input_is_valid(hit.object_id,'uuid') THEN hit.object_id::uuid END)
 				AND r.deleted_at IS NULL
+				AND ($22::text='' OR NOT EXISTS (
+					SELECT 1 FROM project_record_number_series series
+					WHERE (series.tenant_id,series.project_id,series.id)=(r.tenant_id,r.project_id,r.number_series_id)
+						AND series.prefix || '-' || r.record_number::text LIKE $22))
 				AND ($5::timestamptz IS NULL OR r.created_at>=$5::timestamptz)
 				AND ($6::timestamptz IS NULL OR r.created_at<=$6::timestamptz)
 				AND ($9::text[] IS NULL OR r.type_id=ANY($9::text[]))
@@ -778,12 +765,12 @@ const (
 		) matching_status ON true
 		WHERE (hit.admin OR (visible_type.id IS NOT NULL AND `
 
-	sqlSearchBodyDescMid = `)) AND (($24::boolean AND hit.fragment_kind='description' AND EXISTS (
+	sqlSearchBodyDescMid = `)) AND (($25::boolean AND hit.fragment_kind='description' AND EXISTS (
 			SELECT 1 FROM field_defs field
 			WHERE (field.tenant_id,field.project_id,field.type_id,field.id)=(r.tenant_id,r.project_id,r.type_id,hit.fragment_id)
 				AND field.kind IN ` + recordSearchTextFieldKinds + ` AND jsonb_typeof(r.attributes->field.id)='string' AND `
 
-	sqlSearchBodyMemberCommentMid = `)) OR ($25::boolean AND hit.fragment_kind='comment' AND EXISTS (
+	sqlSearchBodyMemberCommentMid = `)) OR ($26::boolean AND hit.fragment_kind='comment' AND EXISTS (
 			SELECT 1 FROM record_comments comment
 			WHERE (comment.tenant_id,comment.project_id,comment.record_id)=(r.tenant_id,r.project_id,r.id)
 				AND comment.id=CASE WHEN hit.fragment_kind='comment' AND pg_input_is_valid(hit.fragment_id,'uuid')
@@ -869,7 +856,7 @@ const (
 			'kind',page.object_kind,'id',page.object_id,'projectId',page.project_id,'spaceId',page.space_id,
 			'ownerKind','','ownerId','','title',detail.title,'typeId',detail.type_id,'status',detail.status,
 			'statusCategory',detail.status_category,'archived',detail.archived,'createdAt',detail.created_at,
-			'updatedAt',page.visible_updated_at,'score',page.score,'direct',page.direct,'content',document.content,
+			'updatedAt',page.visible_updated_at,'score',page.score,'direct',page.direct,'displayCode',detail.display_code,'source',source.text,'rich',source.rich,
 			'titleMatched',false,'descriptionMatched',page.description_matched,'commentMatched',page.comment_matched
 		) ORDER BY page.score DESC,page.visible_updated_at DESC,page.object_kind COLLATE "C" DESC,
 			page.project_id COLLATE "C" DESC,page.object_id COLLATE "C" DESC),'[]'::jsonb)
@@ -885,16 +872,21 @@ const (
 					AND status.item->>'id'=r.status
 				LIMIT 1
 			),'') AS status_category,
-			r.archived_at IS NOT NULL AS archived,r.created_at
+			r.archived_at IS NOT NULL AS archived,r.created_at,` + sqlRecordDisplayCode + ` AS display_code
 		FROM records r
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,page.project_id,page.record_id)
 		LIMIT 1
 	) detail ON true
 	JOIN LATERAL (
-		SELECT document.content FROM search_documents document
-		WHERE (document.tenant_id,document.project_id,document.object_kind,document.object_id,document.fragment_kind,document.fragment_id)
-			=($1,page.project_id,page.object_kind,page.object_id,page.fragment_kind,page.fragment_id)
-	) document ON true`
+		SELECT r.attributes->>field.id AS text,field.kind='rich_text' AS rich
+		FROM records r JOIN field_defs field ON (field.tenant_id,field.project_id,field.type_id,field.id)
+			=(r.tenant_id,r.project_id,r.type_id,page.fragment_id)
+		WHERE page.fragment_kind='description' AND (r.tenant_id,r.project_id,r.id)=($1,page.project_id,page.record_id)
+		UNION ALL
+		SELECT comment.body,true FROM record_comments comment
+		WHERE page.fragment_kind='comment' AND (comment.tenant_id,comment.project_id,comment.record_id)=($1,page.project_id,page.record_id)
+			AND comment.id=CASE WHEN pg_input_is_valid(page.fragment_id,'uuid') THEN page.fragment_id::uuid END
+	) source ON true`
 
 	// =========================================================================
 	// Streaming Count-Only Queries
@@ -908,35 +900,35 @@ const (
 	sqlCountTitleLen2 = `, matched_search_fragments AS (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id
 		FROM search_documents sd JOIN search_projects p ON (p.tenant_id,p.id)=(sd.tenant_id,sd.project_id)
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.fragment_kind='title' AND left(sd.content,2)=$15
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.fragment_kind='title' AND left(sd.content,2)=$16
 	)`
 
 	sqlCountTitleLen1 = `, matched_search_fragments AS (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id
 		FROM search_documents sd JOIN search_projects p ON (p.tenant_id,p.id)=(sd.tenant_id,sd.project_id)
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.fragment_kind='title' AND left(sd.content,2) LIKE $15 ESCAPE '!'
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.fragment_kind='title' AND left(sd.content,2) LIKE $16 ESCAPE '!'
 	)`
 
 	sqlCountTitlePrefix = `, matched_search_fragments AS (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
-			AND sd.fragment_kind='title' AND left(sd.content,2)=$16 AND sd.content LIKE $17 ESCAPE '!'
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($16::text[])
+			AND sd.fragment_kind='title' AND left(sd.content,2)=$17 AND sd.content LIKE $18 ESCAPE '!'
 	)`
 
 	sqlCountTitleContains = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
-			AND sd.fragment_kind='title' AND sd.content LIKE $17 ESCAPE '!' AND NOT (sd.content LIKE $16 ESCAPE '!')
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($16::text[])
+			AND sd.fragment_kind='title' AND sd.content LIKE $18 ESCAPE '!' AND NOT (sd.content LIKE $17 ESCAPE '!')
 	)`
 
 	sqlCountTitlePinyin = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
-			AND sd.fragment_kind='title' AND (sd.pinyin LIKE $17 OR sd.initials LIKE $17)
-			AND NOT (sd.content LIKE $16 ESCAPE '!')
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($16::text[])
+			AND sd.fragment_kind='title' AND (sd.pinyin LIKE $18 OR sd.initials LIKE $18)
+			AND NOT (sd.content LIKE $17 ESCAPE '!')
 	)`
 
 	sqlCountTitleVisiblePrefix = `, scoped_work_item_hits AS (
@@ -954,6 +946,10 @@ const (
 			WHERE (r.tenant_id,r.project_id,r.id)=(hit.tenant_id,hit.project_id,
 				CASE WHEN pg_input_is_valid(hit.object_id,'uuid') THEN hit.object_id::uuid END)
 				AND r.deleted_at IS NULL
+				AND ($15::text='' OR NOT EXISTS (
+					SELECT 1 FROM project_record_number_series series
+					WHERE (series.tenant_id,series.project_id,series.id)=(r.tenant_id,r.project_id,r.number_series_id)
+						AND series.prefix || '-' || r.record_number::text LIKE $15))
 				AND ($5::timestamptz IS NULL OR r.created_at>=$5::timestamptz)
 				AND ($6::timestamptz IS NULL OR r.created_at<=$6::timestamptz)
 				AND ($9::text[] IS NULL OR r.type_id=ANY($9::text[]))
@@ -1019,15 +1015,48 @@ const (
 	sqlCountBodyMemberNoExcl = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
-			AND sd.fragment_kind=ANY($16::text[]) AND sd.content LIKE $19 ESCAPE '!'
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($16::text[])
+			AND sd.fragment_kind=ANY($17::text[]) AND sd.content LIKE $20 ESCAPE '!'
 	)`
 
 	sqlCountBodyMemberExclTitle = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
-			AND sd.fragment_kind=ANY($16::text[]) AND sd.content LIKE $19 ESCAPE '!'
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($16::text[])
+			AND sd.fragment_kind=ANY($17::text[]) AND sd.content LIKE $20 ESCAPE '!'
+			AND NOT EXISTS (
+				SELECT 1 FROM search_documents td
+				WHERE (td.tenant_id,td.project_id,td.object_kind,td.object_id,td.fragment_kind,td.fragment_id)
+					=($1,sd.project_id,'work_item',sd.object_id,'title','')
+					AND td.content LIKE $20 ESCAPE '!'
+			)
+	)`
+
+	sqlCountBodyMemberExclTitlePinyin = `, matched_search_fragments AS MATERIALIZED (
+		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
+		FROM search_documents sd
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($16::text[])
+			AND sd.fragment_kind=ANY($17::text[]) AND sd.content LIKE $20 ESCAPE '!'
+			AND NOT EXISTS (
+				SELECT 1 FROM search_documents td
+				WHERE (td.tenant_id,td.project_id,td.object_kind,td.object_id,td.fragment_kind,td.fragment_id)
+					=($1,sd.project_id,'work_item',sd.object_id,'title','')
+					AND (td.content LIKE $20 ESCAPE '!' OR td.pinyin LIKE $21 OR td.initials LIKE $21)
+			)
+	)`
+
+	sqlCountBodyAppNoExcl = `, matched_search_fragments AS MATERIALIZED (
+		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
+		FROM search_documents sd
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($16::text[])
+			AND sd.fragment_kind=ANY($17::text[]) AND sd.content LIKE $19 ESCAPE '!'
+	)`
+
+	sqlCountBodyAppExclTitle = `, matched_search_fragments AS MATERIALIZED (
+		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
+		FROM search_documents sd
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($16::text[])
+			AND sd.fragment_kind=ANY($17::text[]) AND sd.content LIKE $19 ESCAPE '!'
 			AND NOT EXISTS (
 				SELECT 1 FROM search_documents td
 				WHERE (td.tenant_id,td.project_id,td.object_kind,td.object_id,td.fragment_kind,td.fragment_id)
@@ -1036,49 +1065,16 @@ const (
 			)
 	)`
 
-	sqlCountBodyMemberExclTitlePinyin = `, matched_search_fragments AS MATERIALIZED (
+	sqlCountBodyAppExclTitlePinyin = `, matched_search_fragments AS MATERIALIZED (
 		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
 		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
-			AND sd.fragment_kind=ANY($16::text[]) AND sd.content LIKE $19 ESCAPE '!'
+		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($16::text[])
+			AND sd.fragment_kind=ANY($17::text[]) AND sd.content LIKE $19 ESCAPE '!'
 			AND NOT EXISTS (
 				SELECT 1 FROM search_documents td
 				WHERE (td.tenant_id,td.project_id,td.object_kind,td.object_id,td.fragment_kind,td.fragment_id)
 					=($1,sd.project_id,'work_item',sd.object_id,'title','')
 					AND (td.content LIKE $19 ESCAPE '!' OR td.pinyin LIKE $20 OR td.initials LIKE $20)
-			)
-	)`
-
-	sqlCountBodyAppNoExcl = `, matched_search_fragments AS MATERIALIZED (
-		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
-		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
-			AND sd.fragment_kind=ANY($16::text[]) AND sd.content LIKE $18 ESCAPE '!'
-	)`
-
-	sqlCountBodyAppExclTitle = `, matched_search_fragments AS MATERIALIZED (
-		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
-		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
-			AND sd.fragment_kind=ANY($16::text[]) AND sd.content LIKE $18 ESCAPE '!'
-			AND NOT EXISTS (
-				SELECT 1 FROM search_documents td
-				WHERE (td.tenant_id,td.project_id,td.object_kind,td.object_id,td.fragment_kind,td.fragment_id)
-					=($1,sd.project_id,'work_item',sd.object_id,'title','')
-					AND td.content LIKE $18 ESCAPE '!'
-			)
-	)`
-
-	sqlCountBodyAppExclTitlePinyin = `, matched_search_fragments AS MATERIALIZED (
-		SELECT sd.tenant_id,sd.project_id,sd.object_id,sd.fragment_kind,sd.fragment_id
-		FROM search_documents sd
-		WHERE sd.tenant_id=$1 AND sd.object_kind='work_item' AND sd.project_id=ANY($15::text[])
-			AND sd.fragment_kind=ANY($16::text[]) AND sd.content LIKE $18 ESCAPE '!'
-			AND NOT EXISTS (
-				SELECT 1 FROM search_documents td
-				WHERE (td.tenant_id,td.project_id,td.object_kind,td.object_id,td.fragment_kind,td.fragment_id)
-					=($1,sd.project_id,'work_item',sd.object_id,'title','')
-					AND (td.content LIKE $18 ESCAPE '!' OR td.pinyin LIKE $19 OR td.initials LIKE $19)
 			)
 	)`
 
@@ -1097,6 +1093,10 @@ const (
 			WHERE (r.tenant_id,r.project_id,r.id)=(hit.tenant_id,hit.project_id,
 				CASE WHEN pg_input_is_valid(hit.object_id,'uuid') THEN hit.object_id::uuid END)
 				AND r.deleted_at IS NULL
+				AND ($15::text='' OR NOT EXISTS (
+					SELECT 1 FROM project_record_number_series series
+					WHERE (series.tenant_id,series.project_id,series.id)=(r.tenant_id,r.project_id,r.number_series_id)
+						AND series.prefix || '-' || r.record_number::text LIKE $15))
 				AND ($5::timestamptz IS NULL OR r.created_at>=$5::timestamptz)
 				AND ($6::timestamptz IS NULL OR r.created_at<=$6::timestamptz)
 				AND ($9::text[] IS NULL OR r.type_id=ANY($9::text[]))
@@ -1120,12 +1120,12 @@ const (
 		) matching_status ON true
 		WHERE (hit.admin OR (visible_type.id IS NOT NULL AND `
 
-	sqlCountBodyDescMid = `)) AND (($17::boolean AND hit.fragment_kind='description' AND EXISTS (
+	sqlCountBodyDescMid = `)) AND (($18::boolean AND hit.fragment_kind='description' AND EXISTS (
 			SELECT 1 FROM field_defs field
 			WHERE (field.tenant_id,field.project_id,field.type_id,field.id)=(r.tenant_id,r.project_id,r.type_id,hit.fragment_id)
 				AND field.kind IN ` + recordSearchTextFieldKinds + ` AND jsonb_typeof(r.attributes->field.id)='string' AND `
 
-	sqlCountBodyMemberCommentMid = `)) OR ($18::boolean AND hit.fragment_kind='comment' AND EXISTS (
+	sqlCountBodyMemberCommentMid = `)) OR ($19::boolean AND hit.fragment_kind='comment' AND EXISTS (
 			SELECT 1 FROM record_comments comment
 			WHERE (comment.tenant_id,comment.project_id,comment.record_id)=(r.tenant_id,r.project_id,r.id)
 				AND comment.id=CASE WHEN hit.fragment_kind='comment' AND pg_input_is_valid(hit.fragment_id,'uuid')
@@ -1241,6 +1241,7 @@ const (
 	tierTitlePrefix
 	tierTitleContains
 	tierTitlePinyin
+	tierRecordCode
 )
 
 func searchPrefixTwoRunes(exact string) string {
@@ -1265,6 +1266,10 @@ func execWorkItemSearch(
 	scopedProjectIDs []string, titleOnly, suggest bool,
 ) (int, []searchPageRow, error) {
 	exact := input.Query
+	var code *recordCode
+	if slices.Contains(input.MatchScopes, "title") {
+		code = parseRecordCode(exact)
+	}
 	prefix2 := searchPrefixTwoRunes(exact)
 	escaped := searchLikeEscaper.Replace(exact)
 	prefix := escaped + "%"
@@ -1272,7 +1277,7 @@ func execWorkItemSearch(
 	pinyinPattern := "%" + pinyin + "%"
 
 	if suggest {
-		rows, err := execWorkItemSuggest(ctx, tx, subject, application, mode, scopedProjectIDs, exact, prefix2, prefix, contains, pinyinPattern, input.Limit)
+		rows, err := execWorkItemSuggest(ctx, tx, subject, application, mode, scopedProjectIDs, exact, prefix2, prefix, contains, pinyinPattern, code, input.Limit)
 		return 0, rows, err
 	}
 
@@ -1313,8 +1318,9 @@ func execWorkItemSearch(
 		input.IncludeCompleted,
 	}
 
-	makePageBase := func(remaining int, applyCursor bool, remCap int) []any {
-		args := make([]any, 0, 29)
+	// The code tier passes no pattern, because it returns what the others leave out.
+	makePageBase := func(remaining int, applyCursor bool, remCap int, codePattern string) []any {
+		args := make([]any, 0, 30)
 		args = append(args, filterBase...)
 		args = append(args,
 			remaining,
@@ -1325,6 +1331,7 @@ func execWorkItemSearch(
 			position.ProjectID,
 			position.ID,
 			remCap,
+			codePattern,
 		)
 		return args
 	}
@@ -1347,8 +1354,14 @@ func execWorkItemSearch(
 		}
 	}
 
+	if code != nil {
+		titleTiers = append([]workItemTitleTier{tierRecordCode}, titleTiers...)
+	}
+
 	tierMaxScore := func(tier workItemTitleTier) int {
 		switch tier {
+		case tierRecordCode:
+			return scoreFullRecordCode
 		case tierTitleLen1, tierTitleLen2, tierTitlePrefix:
 			return 5
 		case tierTitleContains:
@@ -1359,6 +1372,8 @@ func execWorkItemSearch(
 	}
 	tierMinScore := func(tier workItemTitleTier) int {
 		switch tier {
+		case tierRecordCode:
+			return scoreRecordCode
 		case tierTitleLen1, tierTitleLen2, tierTitlePrefix:
 			return 4
 		case tierTitleContains:
@@ -1410,11 +1425,26 @@ func execWorkItemSearch(
 		if remCap < 0 {
 			remCap = 0
 		}
-		if needRows {
+		if tier == tierRecordCode {
+			requested := 0
+			if needRows {
+				requested = pageTarget
+			}
+			tierCount, raw, err := execRecordCodePage(ctx, tx, application, makePageBase(requested, needRows && hasCursor, remCap, ""),
+				scopedProjectIDs, allowDesc, allowComment, contains, code)
+			if err != nil {
+				return 0, nil, err
+			}
+			rows, err := decodeSearchPageRows(raw)
+			if err != nil {
+				return 0, nil, err
+			}
+			collected, total = append(collected, rows...), min(tierCount, countCap)
+		} else if needRows {
 			requested := pageTarget - len(collected)
 			applyCursor := hasCursor && position.Score <= tierMaxScore(tier)
 			stream := !timed && !applyCursor
-			pageBase := makePageBase(requested, applyCursor, max(remCap, 1))
+			pageBase := makePageBase(requested, applyCursor, max(remCap, 1), code.pattern())
 			tierCount, raw, err := execWorkItemTitleTierPage(
 				ctx, tx, application, titleOnly, stream, tier, pageBase,
 				scopedProjectIDs, allowDesc, allowComment, exact, prefix2, prefix, contains, pinyinPattern,
@@ -1434,7 +1464,7 @@ func execWorkItemSearch(
 					if len(rows) < requested {
 						tierCount = len(rows)
 					} else {
-						countBase := append(slices.Clone(filterBase), remCap)
+						countBase := append(slices.Clone(filterBase), remCap, code.pattern())
 						tierCount, err = execWorkItemTitleTierCount(
 							ctx, tx, application, false, tier, countBase,
 							scopedProjectIDs, exact, prefix2, prefix, contains, pinyinPattern,
@@ -1450,7 +1480,7 @@ func execWorkItemSearch(
 				}
 			}
 		} else if needCount {
-			countBase := append(slices.Clone(filterBase), remCap)
+			countBase := append(slices.Clone(filterBase), remCap, code.pattern())
 			tierCount, err := execWorkItemTitleTierCount(
 				ctx, tx, application, timed, tier, countBase,
 				scopedProjectIDs, exact, prefix2, prefix, contains, pinyinPattern,
@@ -1487,7 +1517,7 @@ func execWorkItemSearch(
 		}
 		if needRows {
 			applyCursor := hasCursor && position.Score == 1
-			pageBase := makePageBase(pageTarget-len(collected), applyCursor, max(remCap, 1))
+			pageBase := makePageBase(pageTarget-len(collected), applyCursor, max(remCap, 1), code.pattern())
 			tierCount, raw, err := execWorkItemBodyTierPage(
 				ctx, tx, application, excludeTitle, mode == matchContainsPinyin, pageBase,
 				scopedProjectIDs, bodyScopes, allowDesc, allowComment, contains, pinyinPattern,
@@ -1507,7 +1537,7 @@ func execWorkItemSearch(
 				}
 			}
 		} else if needCount {
-			countBase := append(slices.Clone(filterBase), remCap)
+			countBase := append(slices.Clone(filterBase), remCap, code.pattern())
 			tierCount, err := execWorkItemBodyTierCount(
 				ctx, tx, application, timed, excludeTitle, mode == matchContainsPinyin, countBase,
 				scopedProjectIDs, bodyScopes, allowDesc, allowComment, contains, pinyinPattern,
@@ -1527,7 +1557,7 @@ func execWorkItemSearch(
 
 func execWorkItemSuggest(
 	ctx context.Context, tx *sql.Tx, subject authz.Subject, application bool,
-	mode searchMatchMode, scopedProjectIDs []string, exact, prefix2, prefix, contains, pinyinPattern string, limit int,
+	mode searchMatchMode, scopedProjectIDs []string, exact, prefix2, prefix, contains, pinyinPattern string, code *recordCode, limit int,
 ) ([]searchPageRow, error) {
 	var tiers []workItemTitleTier
 	switch mode {
@@ -1539,6 +1569,10 @@ func execWorkItemSuggest(
 		tiers = []workItemTitleTier{tierTitlePrefix, tierTitleContains, tierTitlePinyin}
 	default:
 		tiers = []workItemTitleTier{tierTitlePrefix, tierTitleContains}
+	}
+
+	if code != nil {
+		tiers = append([]workItemTitleTier{tierRecordCode}, tiers...)
 	}
 
 	var collected []searchPageRow
@@ -1567,7 +1601,7 @@ func execWorkItemSuggest(
 		}
 		raw, err := execWorkItemSuggestTier(
 			ctx, tx, subject, application, tier, limit-len(collected),
-			scopedProjectIDs, exact, prefix2, prefix, contains, pinyinPattern,
+			scopedProjectIDs, exact, prefix2, prefix, contains, pinyinPattern, code,
 		)
 		if err != nil {
 			return nil, err
@@ -1612,8 +1646,16 @@ func probeWorkItemRemainingTiers(
 func execWorkItemSuggestTier(
 	ctx context.Context, tx *sql.Tx, subject authz.Subject, application bool,
 	tier workItemTitleTier, limit int,
-	scopedProjectIDs []string, exact, prefix2, prefix, contains, pinyinPattern string,
+	scopedProjectIDs []string, exact, prefix2, prefix, contains, pinyinPattern string, code *recordCode,
 ) ([]byte, error) {
+	if tier == tierRecordCode {
+		actorID := subject.MemberID()
+		if application {
+			actorID = subject.InstallationID()
+		}
+		return execRecordCodeSuggest(ctx, tx, application, subject.TenantID(), actorID, limit, scopedProjectIDs, code)
+	}
+	codePattern := code.pattern()
 	var raw []byte
 	var err error
 	if application {
@@ -1623,19 +1665,19 @@ func execWorkItemSuggestTier(
 		switch tier {
 		case tierTitleLen2:
 			err = tx.QueryRowContext(ctx, sqlScopesAppUnfiltered+sqlSuggestTierLen2+tail,
-				subject.TenantID(), subject.InstallationID(), limit, exact).Scan(&raw)
+				subject.TenantID(), subject.InstallationID(), limit, codePattern, exact).Scan(&raw)
 		case tierTitleLen1:
 			err = tx.QueryRowContext(ctx, sqlScopesAppUnfiltered+sqlSuggestTierLen1+tail,
-				subject.TenantID(), subject.InstallationID(), limit, exact, prefix).Scan(&raw)
+				subject.TenantID(), subject.InstallationID(), limit, codePattern, exact, prefix).Scan(&raw)
 		case tierTitlePrefix:
 			err = tx.QueryRowContext(ctx, sqlScopesAppUnfiltered+sqlSuggestTierPrefix+tail,
-				subject.TenantID(), subject.InstallationID(), limit, scopedProjectIDs, prefix2, exact, prefix).Scan(&raw)
+				subject.TenantID(), subject.InstallationID(), limit, codePattern, scopedProjectIDs, prefix2, exact, prefix).Scan(&raw)
 		case tierTitleContains:
 			err = tx.QueryRowContext(ctx, sqlScopesAppUnfiltered+sqlSuggestTierContains+tail,
-				subject.TenantID(), subject.InstallationID(), limit, scopedProjectIDs, prefix, contains).Scan(&raw)
+				subject.TenantID(), subject.InstallationID(), limit, codePattern, scopedProjectIDs, prefix, contains).Scan(&raw)
 		default:
 			err = tx.QueryRowContext(ctx, sqlScopesAppUnfiltered+sqlSuggestTierPinyin+tail,
-				subject.TenantID(), subject.InstallationID(), limit, scopedProjectIDs, contains, pinyinPattern).Scan(&raw)
+				subject.TenantID(), subject.InstallationID(), limit, codePattern, scopedProjectIDs, contains, pinyinPattern).Scan(&raw)
 		}
 		return raw, err
 	}
@@ -1646,19 +1688,19 @@ func execWorkItemSuggestTier(
 	switch tier {
 	case tierTitleLen2:
 		err = tx.QueryRowContext(ctx, sqlScopesMemberUnfiltered+sqlSuggestTierLen2+tail,
-			subject.TenantID(), subject.MemberID(), limit, exact).Scan(&raw)
+			subject.TenantID(), subject.MemberID(), limit, codePattern, exact).Scan(&raw)
 	case tierTitleLen1:
 		err = tx.QueryRowContext(ctx, sqlScopesMemberUnfiltered+sqlSuggestTierLen1+tail,
-			subject.TenantID(), subject.MemberID(), limit, exact, prefix).Scan(&raw)
+			subject.TenantID(), subject.MemberID(), limit, codePattern, exact, prefix).Scan(&raw)
 	case tierTitlePrefix:
 		err = tx.QueryRowContext(ctx, sqlScopesMemberUnfiltered+sqlSuggestTierPrefix+tail,
-			subject.TenantID(), subject.MemberID(), limit, scopedProjectIDs, prefix2, exact, prefix).Scan(&raw)
+			subject.TenantID(), subject.MemberID(), limit, codePattern, scopedProjectIDs, prefix2, exact, prefix).Scan(&raw)
 	case tierTitleContains:
 		err = tx.QueryRowContext(ctx, sqlScopesMemberUnfiltered+sqlSuggestTierContains+tail,
-			subject.TenantID(), subject.MemberID(), limit, scopedProjectIDs, prefix, contains).Scan(&raw)
+			subject.TenantID(), subject.MemberID(), limit, codePattern, scopedProjectIDs, prefix, contains).Scan(&raw)
 	default:
 		err = tx.QueryRowContext(ctx, sqlScopesMemberUnfiltered+sqlSuggestTierPinyin+tail,
-			subject.TenantID(), subject.MemberID(), limit, scopedProjectIDs, contains, pinyinPattern).Scan(&raw)
+			subject.TenantID(), subject.MemberID(), limit, codePattern, scopedProjectIDs, contains, pinyinPattern).Scan(&raw)
 	}
 	return raw, err
 }

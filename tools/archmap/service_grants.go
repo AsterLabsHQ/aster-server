@@ -214,6 +214,11 @@ func serviceGrants(inventory SQLInventory, owners map[string]string, service str
 			return nil, nil, fmt.Errorf("unregistered row lock %s", table)
 		}
 		grants[table] += "sl"
+		// Each service gets its own copy of these tables, so that a row lock can
+		// use the UPDATE privilege of an owner and needs no lock column.
+		if owners[table] == PerServiceInfra {
+			grants[table] += "u"
+		}
 	}
 	for table, modes := range grants {
 		if column, protected := inventory.writePolicy[table]; protected && (strings.Contains(modes, "d") || column == "" && strings.ContainsAny(modes, "ul")) {

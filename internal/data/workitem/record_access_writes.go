@@ -156,10 +156,10 @@ func (access recordAccess) checkProspectiveRecordAudience(ctx context.Context, r
 		(kind.visibility = 'project' OR candidate.participant)
 		AND project_record_audience_path_allows_with_candidate(r.tenant_id, r.project_id, r.id,
 			r.created_by_member_id, $6::jsonb, kind.visibility_rules, $4, ARRAY[r.id], candidate.participant, $7::text[], $8::jsonb)
-		FROM records r JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, r.type_id)
+		FROM records r JOIN entity_types kind ON (kind.tenant_id, kind.project_id, kind.id) = (r.tenant_id, r.project_id, $9)
 		CROSS JOIN LATERAL (SELECT NULLIF($4, '') IS NOT NULL AND (COALESCE(r.created_by_member_id = $4, false) OR $5) AS participant) candidate
 		WHERE (r.tenant_id, r.project_id, r.id) = ($1, $2, $3)`,
-		access.actor.TenantID(), access.projectID, record.ID, memberID, assigned, string(value), sliceOrEmpty(record.AssigneeIDs), string(roles)).Scan(&allowed)
+		access.actor.TenantID(), access.projectID, record.ID, memberID, assigned, string(value), sliceOrEmpty(record.AssigneeIDs), string(roles), record.TypeID).Scan(&allowed)
 	if err == nil && !allowed {
 		return recordAudienceForbidden()
 	}
@@ -277,9 +277,14 @@ func applyRecordRoleDefaultsFromBindings(kind configmodel.ProjectWorkItemType, e
 }
 
 func (access recordAccess) requireWorkItemRevision(ctx context.Context, recordID string, expected workitembiz.WorkItemRevision) error {
-	current, err := access.workItemRevision(ctx, recordID, authzsql.Active)
-	if err != nil {
-		return err
+	var current workitembiz.WorkItemRevision
+	if access.checking != nil {
+		current = access.checking.revisions[recordID]
+	} else {
+		var err error
+		if current, err = access.workItemRevision(ctx, recordID, authzsql.Active); err != nil {
+			return err
+		}
 	}
 	if current != expected {
 		return conflict("stale_revision", "工作项已更新，请刷新后重试")
@@ -438,26 +443,6 @@ func requireCompleteProjectTenantAdmin(ctx context.Context, tx *sql.Tx, actor wo
 		return denied
 	}
 	return err
-}
-
-func (access recordAccess) requireCompleteRecordLifecycleTopology(ctx context.Context) error {
-	denied := recordLifecycleTopologyAuthorityRequired()
-	if !access.admin || access.actor.IsApplication() {
-		return denied
-	}
-	return requireCompleteProjectTenantAdmin(ctx, access.tx, access.actor, access.writing, denied)
-}
-
-func (access recordAccess) requireRecordLifecycleTopology(ctx context.Context, record workitembiz.Record, action string) error {
-	if action == "restore" || action == recordRecoverAction {
-		var task bool
-		err := access.tx.QueryRowContext(ctx, `SELECT is_task FROM entity_types
-			WHERE (tenant_id,project_id,id)=($1,$2,$3)`, access.actor.TenantID(), access.projectID, record.TypeID).Scan(&task)
-		if err != nil || !task {
-			return err
-		}
-	}
-	return access.requireCompleteRecordLifecycleTopology(ctx)
 }
 
 func (access recordAccess) canReadTaskTemplateSelector(ctx context.Context, parent workitembiz.Record, fieldID string, lock bool) (bool, error) {

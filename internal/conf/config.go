@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"net/mail"
 	"net/netip"
 	"net/url"
 	"os"
@@ -56,7 +57,7 @@ func RoleForCommand(command string) (Role, bool) {
 		return RoleMigrate, true
 	case "seed-demo", "search-reindex", "rebuild-event-projection", "inspect-event-pipeline",
 		"create-tenant", "issue-password-setup", "create-platform-admin", "set-account-contact",
-		"import-holidays",
+		"disable-sso-required", "import-holidays",
 		"bench-seed", "bench-run", "bench-write", "bench-fast":
 		return RoleOperator, true
 	default:
@@ -118,6 +119,26 @@ type HTTPConfig struct {
 // ServeConfig holds serve-specific execution toggles.
 type ServeConfig struct {
 	InlineWorkflowJobs bool
+}
+
+// SingleSignOnConfig protects the credentials of sign-in services and lists the
+// private networks where these services may run.
+type SingleSignOnConfig struct {
+	Key          SecretBytes
+	PrivateCIDRs []netip.Prefix
+}
+
+// MailConfig holds SMTP delivery settings for account verification messages.
+type MailConfig struct {
+	SMTPAddr     string
+	SMTPUser     string
+	SMTPPassword SecretString
+	From         string
+}
+
+// Configured reports whether outbound SMTP delivery is enabled.
+func (m MailConfig) Configured() bool {
+	return m.SMTPAddr != ""
 }
 
 // WebhookConfig holds webhook signing and notification channel link configuration.
@@ -212,6 +233,8 @@ type Config struct {
 	HTTP                                             HTTPConfig
 	Serve                                            ServeConfig
 	Webhook                                          WebhookConfig
+	SingleSignOn                                     SingleSignOnConfig
+	Mail                                             MailConfig
 	Worker                                           WorkerConfig
 	Migrate                                          MigrateConfig
 	FileStore                                        FileStoreConfig
@@ -315,6 +338,8 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 		addIssue("ONES_PRIMARY_DOMAIN", addressErr.Error())
 	}
 	switch role {
+	case RoleWorkflowJobs:
+		loadFileStoreConfig(&cfg.FileStore, getenv, addIssue)
 	case RoleServe, RoleWorkItem, RoleProject, RolePlanning, RoleFileJobs, RoleMediaJobs:
 		loadFileStoreConfig(&cfg.FileStore, getenv, addIssue)
 		cfg.FileUploadTTL = 24 * time.Hour
@@ -398,9 +423,14 @@ func (c Config) LogAttrs() []slog.Attr {
 			slog.Bool("inline_workflow_jobs", c.Serve.InlineWorkflowJobs),
 			slog.Bool("webhook_signing_key_configured", !c.Webhook.SigningKey.IsEmpty()),
 		)
+		if c.Role == RoleServe || c.Role == RoleIdentity {
+			attrs = append(attrs, slog.Bool("identity_key_configured", !c.SingleSignOn.Key.IsEmpty()))
+		}
 	case RoleDeliverEvents:
 		attrs = append(attrs,
 			slog.Bool("webhook_signing_key_configured", !c.Webhook.SigningKey.IsEmpty()),
+			slog.Bool("identity_key_configured", !c.SingleSignOn.Key.IsEmpty()),
+			slog.Bool("smtp_configured", c.Mail.Configured()),
 			slog.Duration("worker_attempt_timeout", c.Worker.AttemptTimeout),
 			slog.Duration("worker_poll_interval", c.Worker.PollInterval),
 		)
@@ -509,16 +539,9 @@ func loadHTTPConfig(cfg *Config, getenv func(string) string, addIssue func(strin
 		}
 	}
 
-	trustedProxyEnv := "ONES_AUTH_TRUSTED_PROXY_CIDRS"
-	if value := strings.TrimSpace(getenv(trustedProxyEnv)); value != "" {
-		for rawPrefix := range strings.SplitSeq(value, ",") {
-			prefix, err := netip.ParsePrefix(strings.TrimSpace(rawPrefix))
-			if err != nil || prefix.Addr().Is4In6() {
-				addIssue(trustedProxyEnv, "expected comma-separated IPv4 or IPv6 CIDRs (use IPv4 CIDRs for mapped addresses)")
-				break
-			}
-			cfg.HTTP.TrustedAuthProxyCIDRs = append(cfg.HTTP.TrustedAuthProxyCIDRs, prefix.Masked())
-		}
+	cfg.HTTP.TrustedAuthProxyCIDRs = loadCIDRs("ONES_AUTH_TRUSTED_PROXY_CIDRS", getenv, addIssue)
+	if cfg.Role == RoleServe || cfg.Role == RoleIdentity {
+		loadSingleSignOnConfig(cfg, getenv, addIssue)
 	}
 
 	cfg.HTTP.Timeout = 10 * time.Second
@@ -543,6 +566,76 @@ func loadHTTPConfig(cfg *Config, getenv func(string) string, addIssue func(strin
 
 }
 
+func loadSingleSignOnConfig(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
+	loadIdentityKey(cfg, getenv, addIssue)
+	cfg.SingleSignOn.PrivateCIDRs = loadCIDRs("ONES_SSO_PRIVATE_CIDRS", getenv, addIssue)
+}
+
+func loadIdentityKey(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
+	key, err := base64.StdEncoding.Strict().DecodeString(getenv("ONES_IDENTITY_KEY"))
+	if err != nil || len(key) != 0 && len(key) != 32 {
+		addIssue("ONES_IDENTITY_KEY", "ONES_IDENTITY_KEY must be a base64 encoded 32-byte key")
+	}
+	cfg.SingleSignOn.Key = NewSecretBytes(key)
+}
+
+func loadMailConfig(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
+	addr := strings.TrimSpace(getenv("ONES_SMTP_ADDR"))
+	user := strings.TrimSpace(getenv("ONES_SMTP_USER"))
+	password := getenv("ONES_SMTP_PASSWORD")
+	from := strings.TrimSpace(getenv("ONES_MAIL_FROM"))
+	if addr == "" {
+		if user != "" || password != "" || from != "" {
+			addIssue("ONES_SMTP_ADDR", "ONES_SMTP_ADDR is required when mail settings are configured")
+		}
+		return
+	}
+	host, portText, err := net.SplitHostPort(addr)
+	port, portErr := strconv.Atoi(portText)
+	if hasControlRune(addr) || err != nil || host == "" || strings.ContainsAny(host, " \t") || portErr != nil || port < 1 || port > 65535 {
+		addIssue("ONES_SMTP_ADDR", "ONES_SMTP_ADDR must be a valid host:port")
+	}
+	if hasControlRune(from) {
+		addIssue("ONES_MAIL_FROM", "ONES_MAIL_FROM must be a valid sender email address")
+	} else if parsed, err := mail.ParseAddress(from); err != nil || parsed.Address == "" || !strings.Contains(parsed.Address, "@") || hasControlRune(parsed.Address) {
+		addIssue("ONES_MAIL_FROM", "ONES_MAIL_FROM must be a valid sender email address")
+	}
+	if hasControlRune(user) {
+		addIssue("ONES_SMTP_USER", "ONES_SMTP_USER must not contain control characters")
+	}
+	if hasControlRune(password) {
+		addIssue("ONES_SMTP_PASSWORD", "ONES_SMTP_PASSWORD must not contain control characters")
+	}
+	if user == "" && password != "" {
+		addIssue("ONES_SMTP_USER", "ONES_SMTP_USER is required when ONES_SMTP_PASSWORD is set")
+	} else if user != "" && password == "" {
+		addIssue("ONES_SMTP_PASSWORD", "ONES_SMTP_PASSWORD is required when ONES_SMTP_USER is set")
+	}
+	cfg.Mail = MailConfig{
+		SMTPAddr:     addr,
+		SMTPUser:     user,
+		SMTPPassword: NewSecretString(password),
+		From:         from,
+	}
+}
+
+func loadCIDRs(name string, getenv func(string) string, addIssue func(string, string)) []netip.Prefix {
+	value := strings.TrimSpace(getenv(name))
+	if value == "" {
+		return nil
+	}
+	var prefixes []netip.Prefix
+	for raw := range strings.SplitSeq(value, ",") {
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(raw))
+		if err != nil || prefix.Addr().Is4In6() {
+			addIssue(name, "expected comma-separated IPv4 or IPv6 CIDRs (use IPv4 CIDRs for mapped addresses)")
+			return nil
+		}
+		prefixes = append(prefixes, prefix.Masked())
+	}
+	return prefixes
+}
+
 func loadMigrateConfig(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
 	timeout, err := ParseMigrationTimeout(getenv("ONES_MIGRATION_TIMEOUT"))
 	if err != nil {
@@ -562,6 +655,11 @@ func loadDeliverEventsConfig(cfg *Config, getenv func(string) string, addIssue f
 		cfg.Webhook.SigningKey = NewSecretBytes(key)
 	}
 	cfg.Webhook.NotificationWorkItemURLTemplate = getenv("ONES_NOTIFICATION_WORK_ITEM_URL_TEMPLATE")
+	loadIdentityKey(cfg, getenv, addIssue)
+	loadMailConfig(cfg, getenv, addIssue)
+	if cfg.Mail.Configured() && cfg.SingleSignOn.Key.IsEmpty() {
+		addIssue("ONES_IDENTITY_KEY", "ONES_IDENTITY_KEY is required when ONES_SMTP_ADDR is configured")
+	}
 	loadWorkerConfig(&cfg.Worker, 20*time.Second, time.Second, getenv, addIssue)
 }
 

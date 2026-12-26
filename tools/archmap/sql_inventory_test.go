@@ -126,7 +126,7 @@ func TestSharedInventoryIncludesIncrementsButNotServiceTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline)+"\nCREATE TABLE runtime_active_grants(id int);")
+	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline)+"\nCREATE TABLE runtime_active_grants(id int);\nCREATE TABLE record_exports(id int);\nCREATE TABLE record_batches(id int);\nCREATE TABLE member_notification_preferences(id int);\nCREATE TABLE member_personal_notifications(id int);\nCREATE TABLE connection_sign_ins(id int);\nCREATE TABLE external_identities(id int);\nCREATE TABLE identity_audit_events(id int);\nCREATE TABLE identity_connections(id int);\nCREATE TABLE tenant_sign_in_policies(id int);\nCREATE TABLE member_work_times(id int);\nCREATE TABLE identity_messages(id int);\nCREATE TABLE verification_challenges(id int);\nCREATE TABLE tenant_invitations(id int);\nCREATE TABLE invitation_role_jobs(id int);\nCREATE TABLE metric_work_item_status_spans(id int);\nCREATE TABLE metric_status_span_progress(id int);\nCREATE TABLE platform_settings(id int);\nCREATE TABLE tenant_emergency_accounts(id int);\nCREATE TABLE tenant_domains(id int);\nCREATE TABLE member_notification_mail_deliveries(id int);\nCREATE TABLE sprint_scope_entries(id int);")
 	writeMigrationFixture(t, root, InfraTemplateSQL, infraTemplateFixture(t))
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_unrelated.sql", "CREATE TABLE unrelated(id int);")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0002_domain.sql", "CREATE TABLE unrelated_domain(id int);")
@@ -144,7 +144,9 @@ BEGIN
 	CREATE TRIGGER t AFTER UPDATE ON tenants EXECUTE FUNCTION f();
 	PERFORM 1 FROM tenants;
 END
-$setup$ LANGUAGE plpgsql;`)
+$setup$ LANGUAGE plpgsql;
+CREATE OR REPLACE TRIGGER records_sync_field_clocks AFTER INSERT ON records
+    FOR EACH ROW EXECUTE FUNCTION sync_record_field_clocks();`)
 	inventory, err := InspectServiceSQLInventory(root)
 	if err != nil {
 		t.Fatal(err)
@@ -165,6 +167,13 @@ $setup$ LANGUAGE plpgsql;`)
 		fn.DefinitionSHA256 == "" || !slices.Equal(fn.Reads, []string{"tenants"}) || len(fn.Dynamic) != 0 {
 		t.Fatalf("unexpected incremental function: %+v", fn)
 	}
+	if !slices.ContainsFunc(inventory.Triggers, func(trigger SQLTrigger) bool {
+		return trigger.Name == "records_sync_field_clocks" && trigger.Table == "records" &&
+			trigger.Source == path+":10" && trigger.Events == "after insert" &&
+			slices.Equal(trigger.Writes, []string{"record_field_clocks"})
+	}) {
+		t.Fatal("missing incremental trigger or wrong effects")
+	}
 	if inventory.Ledger.Source != ActiveSchemaPath+"/migrate/ledger.go:2" || len(inventory.WritePaths) != 1 ||
 		inventory.WritePaths[0].Entry != "migrate" || inventory.WritePaths[0].Function != "record" ||
 		!slices.Equal(inventory.WritePaths[0].Tables, []string{"schema_migrations"}) {
@@ -174,6 +183,9 @@ $setup$ LANGUAGE plpgsql;`)
 	changed, err := InspectSQLInventory(root)
 	if err != nil || inventory.SQLSHA256 == changed.SQLSHA256 {
 		t.Fatalf("incremental content must change the registered digest: %v", err)
+	}
+	if inventory.Counts.Triggers != changed.Counts.Triggers || !reflect.DeepEqual(inventory.Counts.TriggerTier, changed.Counts.TriggerTier) {
+		t.Fatal("trigger replacement changed inventory counts")
 	}
 	writeMigrationFixture(t, root, path, "CREATE TABLE unregistered(id int);")
 	if _, err := InspectSQLInventory(root); err == nil || !strings.Contains(err.Error(), "unregistered") {
@@ -245,7 +257,7 @@ func TestActiveSQLInventory(t *testing.T) {
 	if inventory.SQLFile != ActiveBaselineSQL {
 		t.Fatalf("active inventory uses %q, want %q", inventory.SQLFile, ActiveBaselineSQL)
 	}
-	if counts.Tables != 200 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 422 ||
+	if counts.Tables != 221 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 439 ||
 		!reflect.DeepEqual(counts.TriggerTier, map[string]int{"A": 20, "B": 24, "C": 0}) ||
 		inventory.Ledger.Name != "schema_migrations" {
 		t.Fatalf("unexpected PostgreSQL inventory: %+v", counts)

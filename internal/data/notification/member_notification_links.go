@@ -7,16 +7,16 @@ import (
 	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
 )
 
-func commentMentionNotificationContent(projectID, recordID, commentID, title string, archived bool) *notificationbiz.NotificationContent {
+func commentMentionNotificationContent(projectID, recordID, commentID string, item *notificationbiz.NotificationWorkItem, archived bool) *notificationbiz.NotificationContent {
 	link := &NotificationLink{ProjectID: projectID, WorkItemID: recordID, Archived: archived}
 	if !archived {
 		link.CommentID = commentID
 	}
-	return &notificationbiz.NotificationContent{Title: "你在「" + title + "」的评论中被提及", Link: link}
+	return &notificationbiz.NotificationContent{Title: "你在「" + item.Title + "」的评论中被提及", Link: link, WorkItem: item}
 }
 
-func reviewIssueNotificationContent(projectID, recordID, title string, archived bool) *notificationbiz.NotificationContent {
-	return &notificationbiz.NotificationContent{Title: "新的评审问题「" + title + "」", Link: &NotificationLink{
+func reviewIssueNotificationContent(projectID, recordID string, item *notificationbiz.NotificationWorkItem, archived bool) *notificationbiz.NotificationContent {
+	return &notificationbiz.NotificationContent{Title: "新的评审问题「" + item.Title + "」", WorkItem: item, Link: &NotificationLink{
 		ProjectID: projectID, WorkItemID: recordID, Archived: archived,
 	}}
 }
@@ -39,6 +39,8 @@ func recordImportNotificationContent(projectID, importID, status, fileName strin
 			{Label: "失败", Value: strconv.Itoa(failedRows)},
 			{Label: "跳过", Value: strconv.Itoa(skippedRows)},
 		},
+		ImportResult: &notificationbiz.NotificationImportResult{FileName: fileName, TotalRows: totalRows,
+			CreatedRows: createdRows, FailedRows: failedRows, SkippedRows: skippedRows},
 	}
 	if fileName != "" {
 		content.Paragraphs = []string{fileName}

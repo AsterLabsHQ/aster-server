@@ -15,8 +15,8 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
-  desired_sha256: 783bb9c1e9d462e3851c979286a9d682833c0daf7d5bb248e88d51e394d666e5
-  sql_sha256: f9f6473fe651eebeb57561a562aac871ad36b3e395a86681676e5fe82a98f9d9
+  desired_sha256: 537cea9d5fcc0ffa358b223e856b81a59746d1d4f6ad5cfaca13315dea8d1fa0
+  sql_sha256: c256e39230c1ae74c7c42a197a72072b360a5aff91e8f6ffb8b191ce3076951d
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -57,6 +57,143 @@ active_schema:
       referenced_columns: [tenant_id, id]
       on_delete: no action
       on_update: no action
+  replaced_functions:
+    - before:
+          name: enqueue_cross_project_node_start_jobs
+          signature: enqueue_cross_project_node_start_jobs(source_tenant text , source_project text , source_record uuid , source_node text)
+          owner: planning
+          source: ""
+          language: sql
+          definition_sha256: dbceaba2cba73735ed38aa2f8e64d0a0da36e3e0591bd5c95135a2d2255ae956
+          reads:
+            - cross_project_plan_dependencies
+            - project_record_flows
+            - records
+          writes:
+            - operation: insert
+              table: cross_project_node_start_jobs
+              line: 0
+          transitive_write_tables:
+            - cross_project_node_start_jobs
+      after:
+          name: enqueue_cross_project_node_start_jobs
+          signature: enqueue_cross_project_node_start_jobs(source_tenant text , source_project text , source_record uuid , source_node text)
+          owner: planning
+          source: ""
+          language: sql
+          definition_sha256: 8c492a94502c119e0950f984e233c8cb9224b625335ebf0103cea6776c5d48d4
+          reads:
+            - cross_project_plan_dependencies
+            - project_record_flows
+            - records
+          writes:
+            - operation: insert
+              table: cross_project_node_start_jobs
+              line: 0
+          transitive_write_tables:
+            - cross_project_node_start_jobs
+    - before:
+          name: project_customer_work_item_event
+          signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: 300c51c95b838004373f82846d9534dfa5317b1cb4035985b784ce01ddcbbdfc
+          reads:
+            - entity_types
+            - field_defs
+            - records
+          calls:
+            - parse_work_item_uuid
+            - project_public_field_allows
+            - project_public_record_allows
+      after:
+          name: project_customer_work_item_event
+          signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: 38b4a5e61b4e496a361e99854029b99a9ee141f86736e6d6f88444372db946e0
+          reads:
+            - entity_types
+            - field_defs
+            - records
+          calls:
+            - parse_work_item_uuid
+            - project_public_field_allows
+            - project_public_record_allows
+            - project_public_record_type_allows
+    - before:
+          name: project_configuration_audit_allows
+          signature: project_configuration_audit_allows(event_type text , resource_type text)
+          owner: definition
+          source: ""
+          language: sql
+          definition_sha256: ae616fa4e5c5c8479013e19baaf69d41eb0bc6ec493fd70dc6f803c502f06188
+      after:
+          name: project_configuration_audit_allows
+          signature: project_configuration_audit_allows(event_type text , resource_type text)
+          owner: definition
+          source: ""
+          language: sql
+          definition_sha256: c2e3ec8802bd64f16721002eb6960e2d3414348413f4db91f357c1c7a19b306f
+  replaced_triggers:
+    - before:
+          name: records_advance_node_lifecycle_stamp
+          table: records
+          owner: workitem
+          function: advance_record_node_lifecycle_stamp
+          function_owner: workitem
+          tier: B
+          source: ""
+          definition_sha256: 1fcf91f4c2ea591475339556c63ca606d2accbd03d4046e7b5db9e75b9d67035
+          events: before update of archived_at , deleted_at
+          scope: row
+          mutates_new_row: true
+          write_tables:
+            - records
+      after:
+          name: records_advance_node_lifecycle_stamp
+          table: records
+          owner: workitem
+          function: advance_record_node_lifecycle_stamp
+          function_owner: workitem
+          tier: B
+          source: ""
+          definition_sha256: d6a0f2ba9828523cc699fa5f852d00ce5c7b1d12a2bb2eb415523762b44efb56
+          events: before update of archived_at , deleted_at , terminated_at , frozen_at
+          scope: row
+          mutates_new_row: true
+          write_tables:
+            - records
+    - before:
+          name: records_touch_header_clock
+          table: records
+          owner: workitem
+          function: touch_record_header_clock
+          function_owner: workitem
+          tier: B
+          source: ""
+          definition_sha256: 1de72f6b4f131f5aee9be6d8209a5e15ee040a759ab58f07d007802e43f5993e
+          events: before update of title , type_id , status , flow_key , archived_at , deleted_at , business_line_id , business_line_space_id , planned_start_date , planned_due_date , estimate_minutes , number_series_id , record_number
+          scope: row
+          mutates_new_row: true
+          write_tables:
+            - records
+      after:
+          name: records_touch_header_clock
+          table: records
+          owner: workitem
+          function: touch_record_header_clock
+          function_owner: workitem
+          tier: B
+          source: ""
+          definition_sha256: ff729eb6fbabfd1a53abb8dfd748333c424ac843fe2582790a614234f406fd50
+          events: before update of title , type_id , status , flow_key , archived_at , deleted_at , terminated_at , terminated_by_member_id , termination_reason_id , termination_note , frozen_at , frozen_by_member_id , freeze_note , business_line_id , business_line_space_id , planned_start_date , planned_due_date , estimate_minutes , number_series_id , record_number
+          scope: row
+          mutates_new_row: true
+          write_tables:
+            - records
   added_tables:
     - name: runtime_active_grants
       owner: platform
@@ -72,6 +209,12 @@ active_schema:
       owner: platform
     - name: record_file_bindings
       owner: workitem
+    - name: record_batches
+      owner: workitem
+    - name: sprint_scope_entries
+      owner: workitem
+    - name: record_exports
+      owner: importexport
     - name: agent_attempts
       owner: agent
     - name: agent_audits
@@ -95,6 +238,20 @@ active_schema:
     - name: agents
       owner: agent
     - name: member_agent_notifications
+      owner: notification
+    - name: invitation_role_jobs
+      owner: definition
+    - name: metric_work_item_status_spans
+      owner: views
+    - name: metric_status_span_progress
+      owner: views
+    - name: member_work_times
+      owner: planning
+    - name: member_notification_mail_deliveries
+      owner: notification
+    - name: member_notification_preferences
+      owner: notification
+    - name: member_personal_notifications
       owner: notification
     - name: background_job_leases
       owner: platform
@@ -164,6 +321,24 @@ active_schema:
       referenced_owner: platform
       referenced_columns: [tenant_id, project_id, id, use_kind]
       on_delete: no action
+      on_update: no action
+    - table: sprint_scope_entries
+      owner: workitem
+      columns: [tenant_id, project_id, sprint_id]
+      constraint: sprint_scope_entries_sprint_fkey
+      references: records
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: cascade
+      on_update: no action
+    - table: sprint_scope_entries
+      owner: workitem
+      columns: [tenant_id, project_id, record_id]
+      constraint: sprint_scope_entries_record_fkey
+      references: records
+      referenced_owner: workitem
+      referenced_columns: [tenant_id, project_id, id]
+      on_delete: cascade
       on_update: no action
     - table: agent_attempts
       owner: agent
@@ -341,6 +516,23 @@ active_schema:
       referenced_columns: [tenant_id, project_id, run_id, seq]
       on_delete: no action
       on_update: no action
+    - table: member_notification_mail_deliveries
+      owner: notification
+      columns: [tenant_id, notification_id]
+      references: member_notifications
+      referenced_owner: notification
+      referenced_columns: [tenant_id, id]
+      on_delete: cascade
+      on_update: no action
+    - table: member_personal_notifications
+      owner: notification
+      columns: [tenant_id, notification_id, recipient_member_id, kind]
+      constraint: member_personal_notifications_header_fkey
+      references: member_notifications
+      referenced_owner: notification
+      referenced_columns: [tenant_id, id, recipient_member_id, kind]
+      on_delete: cascade
+      on_update: no action
     - table: background_job_leases
       owner: platform
       columns: [tenant_id]
@@ -387,6 +579,39 @@ active_schema:
           owner: identity
           source: ""
         - name: sign_in_transactions
+          owner: identity
+          source: ""
+        - name: connection_sign_ins
+          owner: identity
+          source: ""
+        - name: external_identities
+          owner: identity
+          source: ""
+        - name: identity_audit_events
+          owner: identity
+          source: ""
+        - name: identity_connections
+          owner: identity
+          source: ""
+        - name: tenant_sign_in_policies
+          owner: identity
+          source: ""
+        - name: identity_messages
+          owner: identity
+          source: ""
+        - name: verification_challenges
+          owner: identity
+          source: ""
+        - name: tenant_invitations
+          owner: identity
+          source: ""
+        - name: platform_settings
+          owner: identity
+          source: ""
+        - name: tenant_emergency_accounts
+          owner: identity
+          source: ""
+        - name: tenant_domains
           owner: identity
           source: ""
       removed:
@@ -850,6 +1075,162 @@ active_schema:
           on_delete: no action
           on_update: no action
           source: ""
+        - table: identity_connections
+          owner: identity
+          columns:
+            - tenant_id
+          references: tenants
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: external_identities
+          owner: identity
+          columns:
+            - tenant_id
+            - connection_id
+          references: identity_connections
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: external_identities
+          owner: identity
+          columns:
+            - tenant_id
+            - member_id
+          references: tenant_members
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: connection_sign_ins
+          owner: identity
+          columns:
+            - tenant_id
+            - connection_id
+          references: identity_connections
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - id
+          on_delete: cascade
+          on_update: no action
+          source: ""
+        - table: tenant_sign_in_policies
+          owner: identity
+          columns:
+            - tenant_id
+          references: tenants
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: verification_challenges
+          owner: identity
+          columns:
+            - user_id
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: tenant_invitations
+          owner: identity
+          columns:
+            - tenant_id
+          references: tenants
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: tenant_invitations
+          owner: identity
+          columns:
+            - tenant_id
+            - invited_by_member_id
+          references: tenant_members
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: tenant_invitations
+          owner: identity
+          columns:
+            - tenant_id
+            - accepted_member_id
+          references: tenant_members
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: platform_settings
+          owner: identity
+          columns:
+            - updated_by_user_id
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: tenants
+          owner: identity
+          columns:
+            - created_by_user_id
+          constraint: tenants_created_by_user_id_fkey
+          references: users
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: tenant_emergency_accounts
+          owner: identity
+          columns:
+            - tenant_id
+            - member_id
+          references: tenant_members
+          referenced_owner: identity
+          referenced_columns:
+            - tenant_id
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
+        - table: tenant_domains
+          owner: identity
+          columns:
+            - tenant_id
+          references: tenants
+          referenced_owner: identity
+          referenced_columns:
+            - id
+          on_delete: no action
+          on_update: no action
+          source: ""
       removed:
         - table: member_login_attempts
           owner: identity
@@ -1062,10 +1443,24 @@ active_schema:
           source: internal/data/identity/password_setups.go
         - kind: maintenance
           entry: create-tenant
-          function: insertOwnedTenant
+          function: insertTenantTx
           operation: insert
           tables:
             - tenants
+          source: internal/data/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: attachTenantOwnerTx
+          operation: insert
+          tables:
+            - tenant_members
+          source: internal/data/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: attachTenantOwnerTx
+          operation: insert
+          tables:
+            - tenant_admins
           source: internal/data/identity/tenant_provisioning.go
         - kind: maintenance
           entry: create-tenant
@@ -1158,6 +1553,20 @@ active_schema:
           operation: insert
           tables:
             - users
+          source: internal/data/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: CreateTenant
+          operation: insert
+          tables:
+            - tenant_members
+          source: internal/data/identity/tenant_provisioning.go
+        - kind: maintenance
+          entry: create-tenant
+          function: CreateTenant
+          operation: insert
+          tables:
+            - tenant_admins
           source: internal/data/identity/tenant_provisioning.go
         - kind: maintenance
           entry: issue-password-setup

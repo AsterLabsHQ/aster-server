@@ -37,6 +37,7 @@ type Hooks struct {
 	ReadRecycleBinRestoreRev  func(ctx kratoshttp.Context, resource string) (int64, bool)
 	ValidateRecordFilter      func(raw json.RawMessage) error
 	ValidateFormulaSort       func(raw json.RawMessage) error
+	ValidateFieldSorts        func(raw json.RawMessage) error
 	ValidateBusinessLine      func(raw json.RawMessage) error
 	ValidateTreeSettings      func(raw json.RawMessage) error
 	ValidateScheduleSettings  func(raw json.RawMessage, template bool) error

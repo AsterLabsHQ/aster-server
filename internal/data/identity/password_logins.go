@@ -216,6 +216,9 @@ func (s *Service) PasswordLogin(ctx context.Context, tenantID string, input iden
 		if !active {
 			return invalidLoginCredentials()
 		}
+		if err := requirePlatformMethodAllowedTx(ctx, tx, identitybiz.SignInMethodPassword); err != nil {
+			return err
+		}
 		if err := finishPasswordVerification(ctx, tx, tenantID, login, proof); err != nil {
 			return err
 		}
@@ -250,6 +253,9 @@ func (s *Service) AccountPasswordLogin(ctx context.Context, memberTenantID strin
 		if !active {
 			return invalidLoginCredentials()
 		}
+		if err := requirePlatformMethodAllowedTx(ctx, tx, identitybiz.SignInMethodPassword); err != nil {
+			return err
+		}
 		if err := finishPasswordVerification(ctx, tx, "", login, proof); err != nil {
 			return err
 		}
@@ -258,7 +264,11 @@ func (s *Service) AccountPasswordLogin(ctx context.Context, memberTenantID strin
 			return err
 		}
 		credential, err := issueMemberSession(ctx, tx, memberTenantID, memberID, proof.id, "password",
-			&memberSessionOrigin{digestAccountSession(account.Token), account.AuthenticatedAt, account.ExpiresAt})
+			&memberSessionOrigin{digest: digestAccountSession(account.Token), authenticatedAt: account.AuthenticatedAt, expiresAt: account.ExpiresAt})
+		if errs.HasCode(err, codePasswordSignInDisabled) || errs.HasCode(err, codeSSORequired) {
+			// The account center stays open to a person whose organization uses another service.
+			return nil
+		}
 		if err != nil {
 			return err
 		}

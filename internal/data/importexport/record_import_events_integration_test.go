@@ -9,6 +9,7 @@ import (
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
+	notificationbiz "github.com/AsterLabsHQ/aster-server/internal/biz/notification"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -458,7 +459,8 @@ func TestRecordImportCompletionNotificationAndNoPerAssigneeSpamOnPostgres(t *tes
 		len(notice.Content.Paragraphs) != 1 || notice.Content.Paragraphs[0] != "partial-notify.csv" ||
 		len(notice.Content.Fields) != 4 ||
 		notice.Content.Fields[0].Value != "3" || notice.Content.Fields[1].Value != "2" ||
-		notice.Content.Fields[2].Value != "1" || notice.Content.Fields[3].Value != "0" {
+		notice.Content.Fields[2].Value != "1" || notice.Content.Fields[3].Value != "0" || notice.Content.ImportResult == nil ||
+		*notice.Content.ImportResult != (notificationbiz.NotificationImportResult{FileName: "partial-notify.csv", TotalRows: 3, CreatedRows: 2, FailedRows: 1}) {
 		t.Fatalf("unexpected partial notification content: %+v", notice.Content)
 	}
 

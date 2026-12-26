@@ -22,9 +22,10 @@ var backlogGroups = []struct {
 	service, legacy conf.Role
 	queues          []string
 }{
-	{conf.RoleProject, conf.RoleWorkflowJobs, []string{"workflow_upgrade", "work_item_type_reuse"}},
-	{conf.RoleWorkItem, conf.RoleWorkflowJobs, []string{"record_node_intent", "cross_space_sync", "record_import"}},
+	{conf.RoleProject, conf.RoleWorkflowJobs, []string{"workflow_upgrade", "work_item_type_reuse", "invitation_roles"}},
+	{conf.RoleWorkItem, conf.RoleWorkflowJobs, []string{"record_node_intent", "cross_space_sync", "record_import", "record_export", "record_batch"}},
 	{conf.RolePlanning, conf.RoleWorkflowJobs, []string{"cross_project_node_start"}},
+	{conf.RoleInsights, conf.RoleWorkflowJobs, []string{"work_item_status_spans"}},
 	{"notification", conf.RoleDeliverEvents, []string{"notification_channel_delivery"}},
 	{"openplatform", conf.RoleDeliverEvents, []string{"webhook_delivery"}},
 	{"asset", conf.RoleFileJobs, []string{"file_open", "file_seal", "file_verify", "file_expire", "file_gc", "file_reconcile"}},
@@ -35,12 +36,17 @@ var backlogGroups = []struct {
 // Periodic and execution-only jobs still have a scheduler. agent_run is
 // claimed directly and has no legacy worker loop to disable.
 var nonBacklogQueues = map[string]conf.Role{
-	"record_import_expiry":  conf.RoleWorkItem,
-	"member_session_expiry": conf.RoleIdentity,
-	"agent_run_expiry":      "agent",
-	"agent_run":             "agent",
-	"media_process":         "asset",
-	"media_cleanup":         "asset",
+	"record_import_expiry":   conf.RoleWorkItem,
+	"record_export_expiry":   conf.RoleWorkItem,
+	"record_batch_expiry":    conf.RoleWorkItem,
+	"member_session_expiry":  conf.RoleIdentity,
+	"identity_mail":          conf.RoleIdentity,
+	"agent_run_expiry":       "agent",
+	"agent_run":              "agent",
+	"media_process":          "asset",
+	"media_cleanup":          "asset",
+	"notification_mail":      "notification",
+	"work_item_due_reminder": "notification",
 }
 
 func LegacyQueue(name string) bool {

@@ -3,13 +3,14 @@ package configmodel
 import "encoding/json"
 
 type CompoundFieldChild struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	HelpText  string          `json:"helpText,omitempty"`
-	HelpLinks []FieldHelpLink `json:"helpLinks,omitempty"`
-	Kind      string          `json:"kind"`
-	Required  bool            `json:"required,omitempty"`
-	Options   []Option        `json:"options,omitempty"`
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	HelpText     string          `json:"helpText,omitempty"`
+	HelpLinks    []FieldHelpLink `json:"helpLinks,omitempty"`
+	Kind         string          `json:"kind"`
+	Required     bool            `json:"required,omitempty"`
+	Options      []Option        `json:"options,omitempty"`
+	NumberFormat *NumberFormat   `json:"numberFormat,omitempty"`
 }
 
 type ProjectConfig struct {
@@ -38,6 +39,7 @@ type WorkflowStatus struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
 	Category       string `json:"category"`
+	Color          string `json:"color,omitempty"`
 	ArchiveOnEnter bool   `json:"archiveOnEnter,omitempty"`
 }
 
@@ -108,20 +110,30 @@ type FieldHelpLink struct {
 	URL   string `json:"url"`
 }
 
+// NumberFormat controls display formatting for numeric fields without changing storage or computation.
+type NumberFormat struct {
+	Decimals *int   `json:"decimals,omitempty"`
+	Grouping bool   `json:"grouping,omitempty"`
+	Style    string `json:"style,omitempty"`
+	Unit     string `json:"unit,omitempty"`
+}
+
 type Type struct {
-	ID               string                   `json:"id"`
-	Key              string                   `json:"key"`
-	Name             string                   `json:"name"`
-	IsTask           bool                     `json:"isTask"`
-	Disabled         bool                     `json:"disabled,omitempty"`
-	WorkTimeTracking string                   `json:"workTimeTracking,omitempty"`
-	OverallSchedule  *WorkItemOverallSchedule `json:"overallSchedule,omitempty"`
-	Visibility       string                   `json:"visibility,omitempty"`
-	ReadGroupIDs     []string                 `json:"readGroupIds,omitempty"`
-	VisibilityRules  []WorkItemVisibilityRule `json:"visibilityRules,omitempty"`
-	ActionPolicy     *WorkItemActionPolicy    `json:"actionPolicy,omitempty"`
-	Fields           []Field                  `json:"fields"`
-	Workflow         *Workflow                `json:"workflow,omitempty"`
+	ID                 string                   `json:"id"`
+	Key                string                   `json:"key"`
+	Name               string                   `json:"name"`
+	IsTask             bool                     `json:"isTask"`
+	Disabled           bool                     `json:"disabled,omitempty"`
+	WorkTimeTracking   string                   `json:"workTimeTracking,omitempty"`
+	OverallSchedule    *WorkItemOverallSchedule `json:"overallSchedule,omitempty"`
+	TerminationReasons []TerminationReason      `json:"terminationReasons,omitempty"`
+	Sprint             *SprintSettings          `json:"sprint,omitempty"`
+	Visibility         string                   `json:"visibility,omitempty"`
+	ReadGroupIDs       []string                 `json:"readGroupIds,omitempty"`
+	VisibilityRules    []WorkItemVisibilityRule `json:"visibilityRules,omitempty"`
+	ActionPolicy       *WorkItemActionPolicy    `json:"actionPolicy,omitempty"`
+	Fields             []Field                  `json:"fields"`
+	Workflow           *Workflow                `json:"workflow,omitempty"`
 }
 
 type Module struct {
@@ -150,6 +162,7 @@ type Field struct {
 	Children       []CompoundFieldChild `json:"children,omitempty"`
 	CompoundLayout string               `json:"compoundLayout,omitempty"`
 	Formula        *FormulaDefinition   `json:"formula,omitempty"`
+	NumberFormat   *NumberFormat        `json:"numberFormat,omitempty"`
 }
 
 type Relation struct {
@@ -315,6 +328,19 @@ type WorkItemOverallSchedule struct {
 	DateRangeFieldID string   `json:"dateRangeFieldId"`
 	EstimateFieldID  string   `json:"estimateFieldId"`
 	RoleIDs          []string `json:"roleIds"`
+}
+
+// TerminationReason is one configured reason selectable when terminating a work item.
+type TerminationReason struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Disabled bool   `json:"disabled,omitempty"`
+}
+
+// SprintSettings marks a work item type as a sprint type and lists the relations
+// linking items into sprints of this type.
+type SprintSettings struct {
+	ItemRelationIDs []string `json:"itemRelationIds"`
 }
 
 type WorkItemVisibilityRule struct {

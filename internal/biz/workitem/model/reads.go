@@ -28,6 +28,21 @@ type CreatedTaskTemplateApplication struct {
 	TaskIDs    []string `json:"taskIds"`
 }
 
+// RecordTermination records when, by whom, and why a work item was terminated.
+type RecordTermination struct {
+	At       time.Time `json:"at"`
+	MemberID string    `json:"memberId,omitempty"`
+	ReasonID string    `json:"reasonId,omitempty"`
+	Note     string    `json:"note,omitempty"`
+}
+
+// RecordFreeze records when, by whom, and why a work item was frozen.
+type RecordFreeze struct {
+	At       time.Time `json:"at"`
+	MemberID string    `json:"memberId,omitempty"`
+	Note     string    `json:"note,omitempty"`
+}
+
 // Record represents a work item returned across domain, read, and write surfaces.
 type Record struct {
 	ID                      string                              `json:"id"`
@@ -35,6 +50,7 @@ type Record struct {
 	ChildCount              *int64                              `json:"childCount,omitempty"`
 	DisplayCode             string                              `json:"displayCode,omitempty"`
 	TypeID                  string                              `json:"typeId"`
+	SprintID                string                              `json:"sprintId,omitempty"`
 	BusinessLineID          string                              `json:"businessLineId,omitempty"`
 	Title                   string                              `json:"title"`
 	Status                  string                              `json:"status"`
@@ -47,6 +63,8 @@ type Record struct {
 	Workflow                *configmodel.Workflow               `json:"workflow,omitempty"`
 	Schedule                *Schedule                           `json:"schedule,omitempty"`
 	ArchivedAt              *time.Time                          `json:"archivedAt,omitempty"`
+	Termination             *RecordTermination                  `json:"termination,omitempty"`
+	Freeze                  *RecordFreeze                       `json:"freeze,omitempty"`
 	WorkflowID              string                              `json:"workflowId,omitempty"`
 	RoleAssignments         map[string][]string                 `json:"roleAssignments,omitempty"`
 	FlowTransitions         []configmodel.RecordFlowTransition  `json:"flowTransitions,omitempty"`
@@ -88,23 +106,54 @@ type Workspace struct {
 	Definition *configmodel.ProjectDefinition `json:"definition,omitempty"`
 }
 
-// MyWorkQuery holds cursor pagination parameters for the caller's assigned work items.
+// MyWorkQuery holds the parameters for the caller's assigned work items.
 type MyWorkQuery struct {
 	Limit  int
 	Cursor string
+	// ByDueDate orders by the due date instead of the project.
+	ByDueDate        bool
+	IncludeCompleted bool
 }
 
 // MyWorkItem represents one assigned work item in the caller's MyWork feed.
 type MyWorkItem struct {
-	Project  definitionmodel.Project `json:"project"`
-	Record   Record                  `json:"record"`
-	TypeName string                  `json:"typeName"`
+	Project        definitionmodel.Project `json:"project"`
+	Record         Record                  `json:"record"`
+	TypeName       string                  `json:"typeName"`
+	StatusName     string                  `json:"statusName,omitempty"`
+	StatusCategory string                  `json:"statusCategory,omitempty"`
+	StatusColor    string                  `json:"statusColor,omitempty"`
+	// DueDate is the earliest due date of the reasons.
+	DueDate string         `json:"dueDate,omitempty"`
+	Reasons []MyWorkReason `json:"reasons"`
+}
+
+const (
+	MyWorkReasonAssignee = "assignee"
+	MyWorkReasonNode     = "node"
+)
+
+// MyWorkReason tells why an item waits for the caller. A node without its own
+// due date has the due date of the item.
+type MyWorkReason struct {
+	Kind     string `json:"kind"`
+	NodeID   string `json:"nodeId,omitempty"`
+	NodeName string `json:"nodeName,omitempty"`
+	DueDate  string `json:"dueDate,omitempty"`
+}
+
+// MyWorkDueDate counts the items of one due date, or those without one.
+type MyWorkDueDate struct {
+	DueDate string `json:"dueDate,omitempty"`
+	Count   int    `json:"count"`
 }
 
 // MyWorkPage is one cursor-paginated page of assigned work items.
 type MyWorkPage struct {
-	Items      []MyWorkItem `json:"items"`
-	NextCursor string       `json:"nextCursor,omitempty"`
+	Items []MyWorkItem `json:"items"`
+	// DueDates covers all pages. Only the first page in the order of due dates has it.
+	DueDates   []MyWorkDueDate `json:"dueDates,omitempty"`
+	NextCursor string          `json:"nextCursor,omitempty"`
 }
 
 // ProjectRecordSchema represents the caller-visible work-item schema for a project.
@@ -123,6 +172,8 @@ type RecordSchemaType struct {
 	Disabled               bool                                 `json:"disabled,omitempty"`
 	WorkTimeTracking       string                               `json:"workTimeTracking,omitempty"`
 	OverallSchedule        *configmodel.WorkItemOverallSchedule `json:"overallSchedule,omitempty"`
+	TerminationReasons     []configmodel.TerminationReason      `json:"terminationReasons,omitempty"`
+	Sprint                 *configmodel.SprintSettings          `json:"sprint,omitempty"`
 	Visibility             string                               `json:"visibility"`
 	Fields                 []configmodel.Field                  `json:"fields"`
 	PublicFilterFieldIDs   []string                             `json:"publicFilterFieldIds,omitempty"`
@@ -146,6 +197,9 @@ type RecordForm struct {
 	Context                         string                                      `json:"context"`
 	ConfigRevision                  int64                                       `json:"configRevision"`
 	RecordRevision                  WorkItemRevision                            `json:"recordRevision,omitempty"`
+	LifecycleActions                []string                                    `json:"lifecycleActions,omitzero"`
+	Followed                        *bool                                       `json:"followed,omitempty"`
+	FollowerCount                   *int64                                      `json:"followerCount,omitempty"`
 	SchedulePlanRootID              string                                      `json:"schedulePlanRootId,omitempty"`
 	Fields                          []RecordFormField                           `json:"fields"`
 	DetailLayout                    *RecordDetailLayout                         `json:"detailLayout,omitempty"`
@@ -304,4 +358,97 @@ func (e *RecordHistoryEntry) SetRevision(rev int64) { e.revision = rev }
 type RecordHistoryPage struct {
 	Items      []RecordHistoryEntry `json:"items"`
 	NextCursor string               `json:"nextCursor,omitempty"`
+}
+
+const (
+	MaxRecordHistoryQueryRecords    = 50
+	MaxRecordHistoryQueryMembers    = 20
+	MaxRecordHistoryQueryEventTypes = 50
+	MaxRecordHistoryQueryDays       = 366
+)
+
+// RecordHistoryQueryInput filters and paginates multi-item work-item history in one project.
+type RecordHistoryQueryInput struct {
+	RecordIDs  []string   `json:"recordIds,omitempty"`
+	MemberIDs  []string   `json:"memberIds,omitempty"`
+	EventTypes []string   `json:"eventTypes,omitempty"`
+	From       *time.Time `json:"from,omitempty"`
+	To         *time.Time `json:"to,omitempty"`
+	Limit      int        `json:"limit,omitempty"`
+	Cursor     string     `json:"cursor,omitempty"`
+}
+
+// RecordHistoryQueryEntry is one single-item history entry tagged with its work item ID.
+type RecordHistoryQueryEntry struct {
+	RecordHistoryEntry
+	RecordID string `json:"recordId"`
+}
+
+// RecordHistoryQueryPage is one cursor-paginated page of multi-item history entries.
+type RecordHistoryQueryPage struct {
+	Items      []RecordHistoryQueryEntry `json:"items"`
+	NextCursor string                    `json:"nextCursor,omitempty"`
+}
+
+// ProjectSprintQuery filters and paginates sprint work items within a project.
+type ProjectSprintQuery struct {
+	TypeID string
+	State  string
+	Limit  int
+	Cursor string
+}
+
+// SprintSummary describes one sprint work item and its caller-visible progress totals.
+type SprintSummary struct {
+	ID                       string     `json:"id"`
+	DisplayCode              string     `json:"displayCode,omitempty"`
+	Title                    string     `json:"title"`
+	TypeID                   string     `json:"typeId"`
+	Status                   string     `json:"status"`
+	State                    string     `json:"state"`
+	StartDate                string     `json:"startDate,omitempty"`
+	DueDate                  string     `json:"dueDate,omitempty"`
+	StartedAt                *time.Time `json:"startedAt,omitempty"`
+	CompletedAt              *time.Time `json:"completedAt,omitempty"`
+	ItemCount                int        `json:"itemCount"`
+	CompletedItemCount       int        `json:"completedItemCount"`
+	EstimateMinutes          int64      `json:"estimateMinutes"`
+	CompletedEstimateMinutes int64      `json:"completedEstimateMinutes"`
+}
+
+// ProjectSprintPage is one cursor-paginated page of project sprints.
+type ProjectSprintPage struct {
+	Items      []SprintSummary `json:"items"`
+	NextCursor string          `json:"nextCursor,omitempty"`
+}
+
+// SprintScopeTotals aggregates item count and estimate minutes for one report bucket.
+type SprintScopeTotals struct {
+	ItemCount       int   `json:"itemCount"`
+	EstimateMinutes int64 `json:"estimateMinutes"`
+}
+
+// SprintReportItem is one caller-visible work item in a sprint report.
+type SprintReportItem struct {
+	ID              string     `json:"id"`
+	DisplayCode     string     `json:"displayCode,omitempty"`
+	Title           string     `json:"title"`
+	TypeID          string     `json:"typeId"`
+	Status          string     `json:"status"`
+	StatusCategory  string     `json:"statusCategory"`
+	EstimateMinutes *int       `json:"estimateMinutes,omitempty"`
+	Scope           string     `json:"scope"`
+	Completed       bool       `json:"completed"`
+	RemovedAt       *time.Time `json:"removedAt,omitempty"`
+}
+
+// SprintReport summarizes committed, added, removed, completed, and incomplete sprint scope.
+type SprintReport struct {
+	Sprint     SprintSummary      `json:"sprint"`
+	Committed  SprintScopeTotals  `json:"committed"`
+	Added      SprintScopeTotals  `json:"added"`
+	Removed    SprintScopeTotals  `json:"removed"`
+	Completed  SprintScopeTotals  `json:"completed"`
+	Incomplete SprintScopeTotals  `json:"incomplete"`
+	Items      []SprintReportItem `json:"items"`
 }

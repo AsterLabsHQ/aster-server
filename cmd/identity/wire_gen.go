@@ -9,7 +9,7 @@ package main
 import (
 	"github.com/AsterLabsHQ/aster-server/cmd/internal/process"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
-	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/agents"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/data/webhook"
@@ -32,11 +32,18 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	txManager := resources.Tx
 	v := data.NewHealthCheck(txManager)
 	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
-	service := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup)
+	invitationRoles := membership.NewInvitationRoles()
+	secrets, err := membership.NewSecrets(config)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	oidcClient := membership.NewOIDCClient(config)
+	service := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup, invitationRoles, secrets, oidcClient)
 	db := resources.DB
 	v2 := data.NewMemberTokenHumanCheck(db)
 	openplatformService := openplatform.NewService(txManager)
-	agentService := identity.NewAgentService(txManager)
+	agentService := agents.NewAgentService(txManager)
 	v3 := data.NewWebhookKey(config)
 	client := webhook.NewClient()
 	serverConfig := server.Config{
@@ -46,6 +53,7 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		Identity:           service,
 		OpenPlatform:       openplatformService,
 		Agents:             agentService,
+		AgentTools:         agentService,
 		WebhookSigningKey:  v3,
 		WebhookVerifier:    client,
 	}

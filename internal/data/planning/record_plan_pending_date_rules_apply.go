@@ -157,7 +157,7 @@ func (s *Service) verifyPendingDateRuleBindingEndpoints(ctx context.Context, tx 
 			if err != nil {
 				return err
 			}
-			if err := action.require(ctx, access, activity, action.policy.Update, write); err != nil {
+			if err := action.requireUpdate(ctx, access, activity, write); err != nil {
 				return err
 			}
 		}

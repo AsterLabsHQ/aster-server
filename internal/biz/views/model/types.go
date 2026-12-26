@@ -19,13 +19,52 @@ type RecordPageQuery struct {
 	Cursor string `json:"cursor,omitempty"`
 }
 
+// MaxRecordFilterNodes counts the groups and conditions of a filter. Together with
+// four levels it bounds the SQL that evaluates the filter for each row.
+const MaxRecordFilterNodes = 64
+
+// MaxViewQuickFilters and MaxViewQuickFilterNameRunes bound saved view quick filters.
+const (
+	MaxViewQuickFilters         = 10
+	MaxViewQuickFilterNameRunes = 60
+)
+
+// ViewQuickFilter is one named saved filter toggle belonging to a project work-item view.
+type ViewQuickFilter struct {
+	ID     string             `json:"id"`
+	Name   string             `json:"name"`
+	Filter *RecordQueryFilter `json:"filter"`
+}
+
 type RecordQueryFilter struct {
-	All           []RecordQueryFilter `json:"all,omitempty"`
-	Any           []RecordQueryFilter `json:"any,omitempty"`
-	FieldID       string              `json:"fieldId,omitempty"`
-	Operator      string              `json:"operator,omitempty"`
-	Value         json.RawMessage     `json:"value,omitempty"`
-	AnchorFieldID string              `json:"anchorFieldId,omitempty"`
+	All      []RecordQueryFilter `json:"all,omitempty"`
+	Any      []RecordQueryFilter `json:"any,omitempty"`
+	FieldID  string              `json:"fieldId,omitempty"`
+	Operator string              `json:"operator,omitempty"`
+	// Property names a built-in property in place of FieldID.
+	Property string `json:"property,omitempty"`
+	// Part compares only the start or the end of a date range field.
+	Part          string          `json:"part,omitempty"`
+	Value         json.RawMessage `json:"value,omitempty"`
+	AnchorFieldID string          `json:"anchorFieldId,omitempty"`
+	// These two depend on who asks and when. A query resolves them first.
+	IncludeCurrentMember bool               `json:"includeCurrentMember,omitempty"`
+	RelativeDate         *RelativeDateRange `json:"relativeDate,omitempty"`
+}
+
+// RelativeDateRange counts whole days, weeks or months from today and includes
+// both ends. Weeks start on Monday.
+type RelativeDateRange struct {
+	Unit string `json:"unit"`
+	From int    `json:"from"`
+	To   int    `json:"to"`
+}
+
+// RecordFieldSort is one ordering key: a custom field or a built-in property.
+type RecordFieldSort struct {
+	FieldID   string `json:"fieldId,omitempty"`
+	Property  string `json:"property,omitempty"`
+	Direction string `json:"direction"`
 }
 
 type RecordFormulaSort struct {
@@ -73,6 +112,27 @@ type ProjectViewScheduleSettings struct {
 	NodeFilter       *ProjectViewScheduleNodeFilter `json:"nodeFilter,omitempty"`
 	ShowTasks        bool                           `json:"showTasks,omitempty"`
 	ShowDependencies bool                           `json:"showDependencies,omitempty"`
+	Layout           string                         `json:"layout,omitempty"`
+	Calendar         *ProjectViewCalendarSettings   `json:"calendar,omitempty"`
+}
+
+// ProjectViewCalendarSettings names the date fields that place a work item on the
+// calendar. Without it the calendar uses the schedule dates.
+type ProjectViewCalendarSettings struct {
+	StartFieldID string `json:"startFieldId"`
+	EndFieldID   string `json:"endFieldId,omitempty"`
+}
+
+// FieldIDs returns the fields that the calendar reads.
+func (settings *ProjectViewCalendarSettings) FieldIDs() []string {
+	switch {
+	case settings == nil:
+		return nil
+	case settings.EndFieldID == "":
+		return []string{settings.StartFieldID}
+	default:
+		return []string{settings.StartFieldID, settings.EndFieldID}
+	}
 }
 
 type ProjectViewScheduleLevel struct {
@@ -169,7 +229,9 @@ type ViewInput struct {
 	AssigneeID         string                       `json:"assigneeId,omitempty"`
 	BusinessLineFilter *BusinessLineFilter          `json:"businessLineFilter,omitempty"`
 	Filter             *RecordQueryFilter           `json:"filter,omitempty"`
+	QuickFilters       []ViewQuickFilter            `json:"quickFilters,omitempty"`
 	FormulaSort        *RecordFormulaSort           `json:"formulaSort,omitempty"`
+	FieldSorts         []RecordFieldSort            `json:"fieldSorts,omitempty"`
 	GroupFieldID       string                       `json:"groupFieldId,omitempty"`
 	Tree               *ProjectTreeViewSettings     `json:"tree,omitempty"`
 	Schedule           *ProjectViewScheduleSettings `json:"schedule,omitempty"`
@@ -444,8 +506,10 @@ type PanoramaMetricFormulaOperand struct {
 }
 
 type PanoramaMetricDimension struct {
-	Kind     string `json:"kind"`
-	ColumnID string `json:"columnId,omitempty"`
+	Kind        string `json:"kind"`
+	ColumnID    string `json:"columnId,omitempty"`
+	Property    string `json:"property,omitempty"`
+	Granularity string `json:"granularity,omitempty"`
 }
 
 type PanoramaMetricMeasure struct {

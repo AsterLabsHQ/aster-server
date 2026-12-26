@@ -400,9 +400,9 @@ func TestRetainedRuntimeUpgradeOnPostgres(t *testing.T) {
 	if err := f.migrateV1(); err != nil {
 		t.Fatal(err)
 	}
-	f.assert(`SELECT count(*) = 2 AND bool_and(state = 'applied')
+	f.assert(`SELECT count(*) = $2 AND bool_and(state = 'applied')
 		AND bool_or(version = 1 AND checksum = $1)
-		AND bool_or(version = 2 AND name = '0002_runtime_grant_state.sql') FROM schema_migrations`, b2Digest)
+		AND bool_or(version = 2 AND name = '0002_runtime_grant_state.sql') FROM schema_migrations`, b2Digest, len(knownMigrations))
 	f.assert("SELECT name = 'Before migration' FROM tenants WHERE id = 'retained'")
 	f.assert(`SELECT count(DISTINCT role_name) = 6 AND bool_and(grants_version = 1
 		AND min_compatible_grants_version = 0) FROM runtime_active_grants`)
@@ -412,9 +412,9 @@ func TestRetainedRuntimeUpgradeOnPostgres(t *testing.T) {
 	f.checkGrantRollout()
 
 	// A future in-flight schema Contract fences head 1 independently of
-	// the identity grant Contract. The head 2 reader still starts.
+	// the identity grant Contract. The current reader still starts.
 	f.exec(`INSERT INTO schema_migrations(version, name, checksum, min_compatible_version, state)
-		VALUES (3, '0003_future_index.sql', repeat('a', 64), 2, 'applying')`)
+		VALUES ($1, $2, repeat('a', 64), 2, 'applying')`, len(knownMigrations)+1, fmt.Sprintf("%04d_future_index.sql", len(knownMigrations)+1))
 	if err := f.readStatus(projectRole).checkSchema(knownMigrations[:1]); !errors.Is(err, RuntimeSchemaUpgradeRequired) {
 		t.Fatalf("B3-1a with applying schema Contract: %v", err)
 	}
@@ -597,7 +597,7 @@ func (f upgradeFixture) checkGrantRollout() {
 	f.checkB31a(RuntimeSchemaUpgradeRequired, identityRole)
 	f.assert("SELECT NOT has_table_privilege($1::name, 'zz_runtime_probe', 'INSERT')", identityRole)
 	f.checkV1(RuntimeSchemaUpgradeRequired, identityRole)
-	f.assert("SELECT count(*) = 2 FROM schema_migrations")
+	f.assert("SELECT count(*) = $1 FROM schema_migrations", len(knownMigrations))
 	f.checkV1(nil, projectRole, relayRole)
 }
 

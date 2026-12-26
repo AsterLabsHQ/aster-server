@@ -313,6 +313,9 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 		if err != nil {
 			return recordCreation{}, err
 		}
+		if err := requireRecordMutable(parent); err != nil {
+			return recordCreation{}, err
+		}
 		if input.OwnerNodeID != "" && s.planningHooks.InsertTaskOnCreate.ValidateTaskOwnerNode != nil {
 			if err := s.planningHooks.InsertTaskOnCreate.ValidateTaskOwnerNode(ctx, tx, actor, projectID, access.admin, access.writing, parent, input.OwnerNodeID, !opts.taskTemplateNewParent); err != nil {
 				return recordCreation{}, err
@@ -360,7 +363,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 	}
 	result.Values, err = recordDefaults(input.Values, definition, kind)
 	if err != nil {
-		return recordCreation{}, err
+		return recordCreation{}, access.describeFieldError(ctx, result, nil, err)
 	}
 	fields := projectTypeFields(definition, kind)
 	members := make(map[string]struct{})
@@ -371,7 +374,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 		return recordCreation{}, err
 	}
 	if err := validateCreateFormFields(definition, kind, result.Values); err != nil {
-		return recordCreation{}, err
+		return recordCreation{}, access.describeFieldError(ctx, result, nil, err)
 	}
 	selection, err := resolveProjectCreateBusinessLine(ctx, tx, actor.TenantID(), projectID, kind.BusinessLineForm, result.Values, businessLineChoiceFromInput(input), write)
 	if err != nil {
@@ -390,7 +393,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 	if err := validateInactiveRoleAssignments(result.RoleAssignments, inactiveRoles); err != nil {
 		return recordCreation{}, err
 	}
-	flow, err := buildRecordFlow(definition, kind, workflowID, workflow)
+	flow, err := workitemmodel.BuildRecordFlow(definition, kind, workflowID, workflow)
 	if err != nil {
 		return recordCreation{}, err
 	}
@@ -597,6 +600,12 @@ func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess,
 	if result.WorkflowID != "" {
 		data["workflowId"] = result.WorkflowID
 	}
+	if result.Status != "" {
+		data["status"] = result.Status
+	}
+	if category := statusCategory(result.Workflow, result.Status); category != "" {
+		data["statusCategory"] = category
+	}
 	if creation.importID != "" {
 		data["origin"] = "import"
 		data["importId"] = creation.importID
@@ -626,7 +635,7 @@ func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess,
 		}
 	}
 	if startedNode != nil {
-		if err := s.appendRecordNodeActivated(ctx, tx, actor, projectID, result, *startedNode); err != nil {
+		if err := s.appendRecordNodeActivated(ctx, tx, actor, projectID, result, *startedNode, creation.importID != ""); err != nil {
 			return err
 		}
 	}
@@ -651,6 +660,7 @@ type recordUpdate struct {
 	removedDeliverableLinks         []workitembiz.Link
 	deferRecordAudienceCheck        bool
 	sharedProjectLock               bool
+	previewOverlay                  *automationtx.PreviewSourceOverlay
 }
 
 var errFieldsRequireExclusiveProject = errors.New("field update needs the exclusive project lock")
@@ -812,18 +822,19 @@ func crossSpaceStatusWriteMatches(write *workitemtx.CrossSpaceStatusWriteInput, 
 		input.roleAssignmentPatchID == "" && len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
 }
 
-func crossSpaceStatusAuditFor(write *workitemtx.CrossSpaceStatusWriteInput, archivedAt *time.Time, archiveOnEnter bool, cause automationmodel.Cause) *workitemtx.CrossSpaceStatusAudit {
+func crossSpaceStatusAuditFor(write *workitemtx.CrossSpaceStatusWriteInput, toStatusCategory string, archivedAt *time.Time, archiveOnEnter bool, cause automationmodel.Cause) *workitemtx.CrossSpaceStatusAudit {
 	audit := &workitemtx.CrossSpaceStatusAudit{
-		Tx:             write.Tx,
-		TenantID:       write.TenantID,
-		ProjectID:      write.ProjectID,
-		JobID:          write.JobID,
-		RecordID:       write.RecordID,
-		RecordRevision: write.Revision + 1,
-		FromStatus:     write.FromStatus,
-		ToStatus:       write.ToStatus,
-		CauseProjectID: cause.ProjectID,
-		CauseRunID:     cause.RunID,
+		Tx:               write.Tx,
+		TenantID:         write.TenantID,
+		ProjectID:        write.ProjectID,
+		JobID:            write.JobID,
+		RecordID:         write.RecordID,
+		RecordRevision:   write.Revision + 1,
+		FromStatus:       write.FromStatus,
+		ToStatus:         write.ToStatus,
+		ToStatusCategory: toStatusCategory,
+		CauseProjectID:   cause.ProjectID,
+		CauseRunID:       cause.RunID,
 	}
 	if archiveOnEnter && archivedAt != nil {
 		audit.ArchivedAt = *archivedAt
@@ -842,9 +853,12 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	if err := access.requireVisible(ctx, recordID); err != nil {
 		return workitembiz.Record{}, err
 	}
-	before, err := findFullRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+	before, err := access.fullRecord(ctx, recordID)
 	if err != nil {
 		return workitembiz.Record{}, err
+	}
+	if dryRun && input.previewOverlay != nil {
+		applyPreviewOverlay(&before, input.previewOverlay)
 	}
 	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision != configRevision {
 		return workitembiz.Record{}, conflict("stale_config_revision", "项目配置已更新，请重新加载详情表单后再提交")
@@ -856,6 +870,10 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	if (actor.IsApplication() && (input.Status != nil || input.TransitionValues != nil)) ||
 		(command != nil && command.Action.Kind == automationTransitionStatus) {
 		if err := requireAutomationStatusTransition(ctx, access, before, input, dryRun); err != nil {
+			return workitembiz.Record{}, err
+		}
+	} else if command != nil && command.Action.Kind == automationSetDates {
+		if err := requireAutomationDateUpdate(ctx, access, before, input, dryRun); err != nil {
 			return workitembiz.Record{}, err
 		}
 	} else if automationExecutionForActor(ctx, actor) != nil {
@@ -887,6 +905,9 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			return workitembiz.Record{}, err
 		}
 	}
+	if err := requireRecordMutable(before); err != nil {
+		return workitembiz.Record{}, err
+	}
 	if input.batch && input.Status != nil {
 		if before.HasNodeFlow {
 			return workitembiz.Record{}, conflict("record_uses_node_flow", "节点流程的状态由节点操作更新")
@@ -897,6 +918,13 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	}
 	if err := access.checkFieldWrites(ctx, before, input.Values); err != nil {
 		return workitembiz.Record{}, err
+	}
+	if input.batch && dryRun && input.workItemRevision != "" {
+		// A stale item is rejected as a whole, before its values are compared
+		// with values that the caller has not seen.
+		if err := access.requireWorkItemRevision(ctx, before.ID, input.workItemRevision); err != nil {
+			return workitembiz.Record{}, err
+		}
 	}
 	result := before
 	var businessLineSpaceID, nextLineKey string
@@ -985,7 +1013,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			return workitembiz.Record{}, err
 		}
 		if actor.IsApplication() {
-			if err := requireAutomationTransitionForm(form); err != nil {
+			if err := requireAutomationTransitionForm(ctx, access, form, before); err != nil {
 				return workitembiz.Record{}, err
 			}
 		}
@@ -996,10 +1024,14 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 			return workitembiz.Record{}, err
 		}
 		if archiveOnEnter {
-			if err := action.require(ctx, access, before, action.policy.Archive, lockActionGroups); err != nil {
-				return workitembiz.Record{}, err
+			// Only a member can archive by a transition.
+			if actor.IsApplication() || actor.IsSystem() {
+				if err := action.require(ctx, access, before, action.policy.Archive, lockActionGroups); err != nil {
+					return workitembiz.Record{}, err
+				}
+				return workitembiz.Record{}, recordLifecycleTopologyAuthorityRequired()
 			}
-			if err := access.requireCompleteRecordLifecycleTopology(ctx); err != nil {
+			if err := action.requireArchive(ctx, access, before); err != nil {
 				return workitembiz.Record{}, err
 			}
 		}
@@ -1013,11 +1045,8 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	} else if input.TransitionValues != nil {
 		return workitembiz.Record{}, invalid("unexpected_transition_values", "提交流转表单时须变更工作项状态")
 	}
-	values, historicalSubmission, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
-		access.memberID(), before, input, form, input.removedDeliverableLinks, access.projectDefinitions)
-	if err != nil {
-		return workitembiz.Record{}, err
-	}
+	// These conditions do not depend on the form, so they come before its values.
+	// Otherwise a member fills in a form for a transition that cannot succeed.
 	if statusChanged {
 		collectCause := crossSpaceStatus != nil
 		if enteredRecordDone(before, result) && s.planningHooks.PlanDeliverableAndSchedule.CheckTaskPlanDeliverablesCompleted != nil {
@@ -1035,11 +1064,16 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		eventCause = automationmodel.MergeCause(eventCause, cause)
 	}
 	if archiveOnEnter {
-		if err := checkRecordArchive(ctx, tx, actor.TenantID(), projectID, result); err != nil {
+		if err := access.checkArchive(ctx, result, nil); err != nil {
 			return workitembiz.Record{}, err
 		}
 		archivedAt := recordArchiveTime()
 		result.ArchivedAt = &archivedAt
+	}
+	values, historicalSubmission, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
+		access.memberID(), before, input, form, input.removedDeliverableLinks, access.projectDefinitions)
+	if err != nil {
+		return workitembiz.Record{}, access.describeFieldError(ctx, before, form, err)
 	}
 	result.Values = values
 	assigneesChanged := !slices.Equal(before.AssigneeIDs, result.AssigneeIDs)
@@ -1226,12 +1260,17 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		}
 	}
 	if statusChanged {
+		toCategory := statusCategory(result.Workflow, result.Status)
 		var audit workitemtx.CrossSpaceEventAudit
 		if crossSpaceStatus != nil {
-			audit = crossSpaceStatusAuditFor(crossSpaceStatus, result.ArchivedAt, archiveOnEnter, eventCause)
+			audit = crossSpaceStatusAuditFor(crossSpaceStatus, toCategory, result.ArchivedAt, archiveOnEnter, eventCause)
+		}
+		statusData := map[string]any{"previousStatus": before.Status, "status": result.Status}
+		if toCategory != "" {
+			statusData["statusCategory"] = toCategory
 		}
 		if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.status_changed", recordResource(result),
-			map[string]any{"previousStatus": before.Status, "status": result.Status}, historicalSubmission, audit); err != nil {
+			statusData, historicalSubmission, audit); err != nil {
 			return workitembiz.Record{}, err
 		}
 		if archiveOnEnter {

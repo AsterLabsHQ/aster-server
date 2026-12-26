@@ -11,6 +11,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
@@ -31,7 +32,7 @@ func TestNormalizeRecordQueryFilter(t *testing.T) {
 	for range 4 {
 		deep = workitemquery.RecordQueryFilter{Any: []workitemquery.RecordQueryFilter{deep}}
 	}
-	wide := workitemquery.RecordQueryFilter{All: make([]workitemquery.RecordQueryFilter, 32)}
+	wide := workitemquery.RecordQueryFilter{All: make([]workitemquery.RecordQueryFilter, viewsmodel.MaxRecordFilterNodes)}
 	for i := range wide.All {
 		wide.All[i] = leaf
 	}

@@ -78,7 +78,10 @@ func (s *Service) RecordNodeSubmissionFlow(ctx context.Context, actor workitembi
 			return err
 		}
 		result, err = s.projectNodeFlowForAccess(ctx, access, record, flow, state)
-		return err
+		if err != nil {
+			return err
+		}
+		return projectRecordNodeLatestSubmissions(ctx, access, record.ID, &result)
 	})
 	if err != nil {
 		return workitembiz.RecordNodeFlow{}, err
@@ -152,7 +155,7 @@ func (s *Service) projectRecordNodeAssignees(ctx context.Context, access recordA
 		}
 		managesRestricted = delegation == businessLineNodeSuperAdmin
 	}
-	if (manual || access.admin) && result.State == nodeActive && record.ArchivedAt == nil && (access.admin || access.projectEditor) {
+	if (manual || access.admin) && result.State == nodeActive && record.ArchivedAt == nil && record.Termination == nil && record.Freeze == nil && (access.admin || access.projectEditor) {
 		access.writing = false
 		action, err := access.loadRecordActionAccess(ctx, record.ID)
 		if err != nil {
@@ -299,7 +302,7 @@ func projectRecordNodeMutationRevisions(ctx context.Context, access recordAccess
 ) error {
 	byID := indexBy(flow.NodeFlow.Nodes, func(node configmodel.ProjectWorkflowNode) string { return node.ID })
 	var mayMutateReviewElements bool
-	if access.admin && !access.actor.IsApplication() && record.ArchivedAt == nil && result.State == nodeActive {
+	if access.admin && !access.actor.IsApplication() && record.ArchivedAt == nil && record.Termination == nil && record.Freeze == nil && result.State == nodeActive {
 		denied := recordLifecycleTopologyAuthorityRequired()
 		err := requireCompleteProjectTenantAdmin(ctx, access.tx, access.actor, false, denied)
 		if err != nil && !errors.Is(err, denied) {
@@ -344,7 +347,7 @@ func projectRecordNodeMutationRevisions(ctx context.Context, access recordAccess
 }
 
 func projectedReviewNodeRevisionRequests(access recordAccess, record workitembiz.Record, definition configmodel.ProjectWorkflowNode, node configmodel.RecordNode, mayMutateReviewElements bool) []recordNodeRevisionRequest {
-	if record.ArchivedAt != nil || node.State != nodeActive || access.actor.IsApplication() || (!access.admin && !access.projectEditor) {
+	if record.ArchivedAt != nil || record.Termination != nil || record.Freeze != nil || node.State != nodeActive || access.actor.IsApplication() || (!access.admin && !access.projectEditor) {
 		return nil
 	}
 	owner := access.admin || slices.Contains(node.AssigneeIDs, access.actor.MemberID())
@@ -383,7 +386,7 @@ func projectRecordNodeSubmissions(ctx context.Context, access recordAccess, reco
 		return err
 	}
 	result.SubmissionProfile = profile
-	if record.ArchivedAt != nil || access.actor.IsApplication() || (!access.admin && !access.projectEditor) || result.State != nodeActive ||
+	if record.ArchivedAt != nil || record.Termination != nil || record.Freeze != nil || access.actor.IsApplication() || (!access.admin && !access.projectEditor) || result.State != nodeActive ||
 		(profile == nodeSubmissionDirectAdministrator && !access.admin) {
 		return nil
 	}
@@ -475,6 +478,9 @@ func (s *Service) SetRecordNodeAssignees(ctx context.Context, actor workitembiz.
 		if err := action.require(ctx, access, record, action.policy.Update, true); err != nil {
 			return err
 		}
+		if err := requireRecordMutable(record); err != nil {
+			return err
+		}
 		flow, state, err := loadRequiredRecordNodeFlow(ctx, tx, actor.TenantID(), projectID, recordID)
 		if err != nil {
 			return err
@@ -535,7 +541,10 @@ func (s *Service) SetRecordNodeAssignees(ctx context.Context, actor workitembiz.
 				}
 			}
 			result, err = s.projectNodeFlowForAccess(ctx, access, record, flow, state)
-			return err
+			if err != nil {
+				return err
+			}
+			return projectRecordNodeLatestSubmissions(ctx, access, record.ID, &result)
 		}
 		if !editableRecordNodeAssignees(node, record, flow, phase, managesRestricted) {
 			return forbidden("node_assignees_edit_forbidden", "当前节点不可单独设置负责人")
@@ -568,7 +577,10 @@ func (s *Service) SetRecordNodeAssignees(ctx context.Context, actor workitembiz.
 			}
 		}
 		result, err = s.projectNodeFlowForAccess(ctx, access, record, flow, state)
-		return err
+		if err != nil {
+			return err
+		}
+		return projectRecordNodeLatestSubmissions(ctx, access, record.ID, &result)
 	})
 	return result, err
 }
@@ -1003,7 +1015,7 @@ func (s *Service) confirmRecordNodeMutation(ctx context.Context, access recordAc
 		values, historical, err := prepareRecordValues(ctx, tx, actor.TenantID(), projectID, configRevision,
 			actor.MemberID(), mutation.record, recordUpdate{UpdateRecordTxInput: workitemtx.UpdateRecordTxInput{TransitionValues: input.Values}}, form, nil, access.projectDefinitions)
 		if err != nil {
-			return err
+			return access.describeFieldError(ctx, mutation.record, form, err)
 		}
 		if err := s.requireRecordNodeCompletionRequirements(ctx, access, mutation.record, node, attempt.Attempt); err != nil {
 			return err
@@ -1234,8 +1246,12 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 		}
 	}
 	if before.Status != record.Status {
+		statusData := map[string]any{"previousStatus": before.Status, "status": record.Status}
+		if category := statusCategory(record.Workflow, record.Status); category != "" {
+			statusData["statusCategory"] = category
+		}
 		if err := s.appendProjectEvent(ctx, tx, actor, projectID, "work_item.status_changed", resource,
-			map[string]any{"previousStatus": before.Status, "status": record.Status}); err != nil {
+			statusData); err != nil {
 			return err
 		}
 	}
@@ -1252,7 +1268,7 @@ func (s *Service) persistRecordNodeLedgerAndEvents(ctx context.Context, access r
 func (s *Service) appendRecordNodeStarts(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string, record workitembiz.Record, attempts []configmodel.RecordNodeAttempt) error {
 	for _, attempt := range attempts {
 		if attempt.State == nodeActive {
-			if err := s.appendRecordNodeActivated(ctx, tx, actor, projectID, record, attempt); err != nil {
+			if err := s.appendRecordNodeActivated(ctx, tx, actor, projectID, record, attempt, false); err != nil {
 				return err
 			}
 		}

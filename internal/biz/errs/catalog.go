@@ -53,4 +53,7 @@ const (
 	CodeCancelled     = "cancelled"
 	CodeTimeout       = "timeout"
 	CodeSearchTimeout = "search_timeout"
+
+	CodeFileStorageUnavailable = "file_storage_unavailable"
+	CodeDomainLookupFailed     = "domain_lookup_failed"
 )

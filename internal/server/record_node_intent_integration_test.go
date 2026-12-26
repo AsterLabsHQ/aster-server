@@ -142,6 +142,25 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	if state, code, failures := loadJob(accepted.ID); state != "pending" || code != "plan_activity_predecessors_incomplete_for_finish" || failures != 0 {
 		t.Fatalf("business wait consumed technical budget: %s %s %d", state, code, failures)
 	}
+	readSubmission := func(actor testworld.Actor, recordID, nodeID string) *configmodel.RecordNodeSubmission {
+		t.Helper()
+		view, err := world.WorkItems.RecordNodeSubmissionFlow(ctx, workItemActorForAPITest(t, actor), target.ID, recordID)
+		must(t, err)
+		for i := range view.Nodes {
+			if view.Nodes[i].NodeID == nodeID {
+				return view.Nodes[i].Submission
+			}
+		}
+		t.Fatalf("node %s missing from node flow: %+v", nodeID, view.Nodes)
+		return nil
+	}
+	if sub := readSubmission(owner, first.ID, "intake"); sub == nil || sub.ReceiptID != accepted.ID || sub.Action != "confirm" ||
+		sub.State != "pending" || sub.Code != "plan_activity_predecessors_incomplete_for_finish" || sub.SubmittedAt.IsZero() {
+		t.Fatalf("pending node submission missing or wrong: %+v", sub)
+	}
+	if peerSub := readSubmission(admin, first.ID, "intake"); peerSub != nil {
+		t.Fatalf("another member observed owner's pending submission: %+v", peerSub)
+	}
 	replay()
 	for _, status := range []string{"in_progress", "done"} {
 		upstream, err = updateAPITestRecord(t, world.WorkItems, ctx, admin, source.ID, upstream.ID, workitemtx.UpdateRecordTxInput{Revision: upstream.Revision, Status: &status})
@@ -164,12 +183,23 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	if state, code, failures := loadJob(accepted.ID); state != "pending" || code != "intent_technical_failure" || failures != 1 {
 		t.Fatalf("technical failure was not deferred: %s %s %d", state, code, failures)
 	}
+	if sub := readSubmission(owner, first.ID, "intake"); sub == nil || sub.State != "pending" ||
+		sub.Code != "" {
+		t.Fatalf("technical retry leaked internal error or lost state: %+v", sub)
+	}
 	replay()
 	_, err = db.ExecContext(ctx, `DROP TRIGGER reject_second_node_intent_test ON records`)
 	must(t, err)
 	expedite(accepted.ID)
 	must(t, work())
 	assertStates("completed")
+	if sub := readSubmission(owner, first.ID, "intake"); sub == nil || sub.ReceiptID != accepted.ID || sub.Action != "confirm" ||
+		sub.State != "applied" || sub.Code != "" || sub.SubmittedAt.IsZero() {
+		t.Fatalf("applied node submission missing or wrong: %+v", sub)
+	}
+	if peerSub := readSubmission(admin, first.ID, "intake"); peerSub != nil {
+		t.Fatalf("another member observed owner's applied submission: %+v", peerSub)
+	}
 	replay()
 	if withdrawn, err := world.WorkItems.WithdrawRecordNodeIntent(ctx, workItemActorForAPITest(t, owner), target.ID, accepted.ID); err != nil || withdrawn != accepted {
 		t.Fatalf("withdraw exposed the private applied state: %+v %v", withdrawn, err)
@@ -189,6 +219,13 @@ func TestRecordNodeIntentAtomicGroupAndGrantABAOnPostgres(t *testing.T) {
 	requireNodeState(t, flow, "intake", "active")
 	if state, code, _ := loadJob(other.ID); state != "revoked" || code != "intent_authority_changed" {
 		t.Fatalf("regrant revived the earlier authority: %s %s", state, code)
+	}
+	if sub := readSubmission(owner, revokedRow.ID, "intake"); sub == nil || sub.ReceiptID != other.ID || sub.Action != "confirm" ||
+		sub.State != "rejected" || sub.Code != "intent_authority_changed" || sub.SubmittedAt.IsZero() {
+		t.Fatalf("rejected node submission missing or wrong: %+v", sub)
+	}
+	if peerSub := readSubmission(admin, revokedRow.ID, "intake"); peerSub != nil {
+		t.Fatalf("another member observed owner's rejected submission: %+v", peerSub)
 	}
 	replayRevoked, err := world.WorkItems.EnqueueRecordNodeIntent(ctx, workItemActorForAPITest(t, owner), target.ID, command.ID, command.NodeID, "project-grant-aba", command.RecordNodeActionInput)
 	must(t, err)

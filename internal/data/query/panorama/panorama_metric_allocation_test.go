@@ -2,12 +2,15 @@ package panorama
 
 import (
 	"errors"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 )
 
@@ -132,4 +135,75 @@ func TestPanoramaMetricPersonalPlanAllocationOfLargeEstimate(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPanoramaAllocation(t, rows[0].allocatedMinutes, strconv.Itoa(estimate))
+}
+
+func TestPanoramaMemberDailyMinutesMatchTheWorkdays(t *testing.T) {
+	// Friday 2026-12-04 to Tuesday 2026-12-08.
+	start, end, _ := panoramaMetricAllocationDates("2026-12-04", "2026-12-08")
+	days := func(first, last string, minutes int) panoramaMetricScheduleDays {
+		from, until, _ := panoramaMetricAllocationDates(first, last)
+		return panoramaMetricScheduleDays{start: from, end: until, minutes: minutes}
+	}
+	daily, err := panoramaMemberDailyMinutes(t.Context(), defaultTenantWorkCalendar(), map[string][]panoramaMetricScheduleDays{
+		"over the weekend": {days("2026-12-04", "2026-12-08", 90)},
+		"only a weekend":   {days("2026-12-05", "2026-12-06", 60)},
+		"beyond the end":   {days("2026-12-07", "2026-12-16", 80), days("2026-12-08", "2026-12-08", 5)},
+		"nothing":          nil,
+	}, start, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]int{
+		"over the weekend": {30, 0, 0, 30, 30}, "only a weekend": {0, 30, 30, 0, 0}, "beyond the end": {0, 0, 0, 10, 15}, "nothing": {0, 0, 0, 0, 0},
+	}
+	if !maps.EqualFunc(daily, want, slices.Equal) {
+		t.Fatalf("daily minutes: %v, want %v", daily, want)
+	}
+}
+
+func TestPanoramaMemberAvailableMinutes(t *testing.T) {
+	parse := func(s string) time.Time {
+		d, err := time.Parse(time.DateOnly, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	calendar := defaultTenantWorkCalendar()
+	calendar.HolidayRegion = "CN"
+	calendar.holidays = &planningbiz.RegionalHolidayLookup{
+		Years: map[int]bool{2026: true},
+		Days: map[int64]planningbiz.RegionalHolidayEntry{
+			planningbiz.WorkCalendarDayNumber(parse("2026-10-01")): {Working: false, Name: "国庆节"},
+			planningbiz.WorkCalendarDayNumber(parse("2026-10-10")): {Working: true, Name: "国庆节调休"},
+		},
+	}
+	days := panoramaWorkloadTimelineDays(viewsmodel.PanoramaMetricDateRange{StartDate: "2026-10-01", EndDate: "2026-10-10"}, calendar)
+	workTimes := map[string]planningbiz.MemberWorkTime{
+		"part-time": {
+			MemberID:     "part-time",
+			DailyMinutes: intPtr(360),
+			Absences: []planningbiz.MemberWorkTimeAbsence{
+				{StartDate: "2026-10-01", EndDate: "2026-10-05", Minutes: 120}, // spans holiday + Fri + weekend + Mon
+				{StartDate: "2026-10-06", EndDate: "2026-10-06", Minutes: 420}, // above dailyMinutes -> 360
+				{StartDate: "2026-10-10", EndDate: "2026-10-10", Minutes: 0},   // Saturday comp workday off
+			},
+		},
+		"same-as-org": {
+			MemberID:     "same-as-org",
+			DailyMinutes: intPtr(480),
+			Absences: []planningbiz.MemberWorkTimeAbsence{
+				{StartDate: "2026-10-03", EndDate: "2026-10-04", Minutes: 0},   // weekend only
+				{StartDate: "2026-10-06", EndDate: "2026-10-06", Minutes: 600}, // capped to 480
+			},
+		},
+	}
+	got := panoramaMemberAvailableMinutes(days, workTimes, []string{"part-time", "same-as-org", "default"})
+	wantPartTime := []int{0, 120, 0, 0, 120, 360, 360, 360, 360, 0} // 2026-10-01 to 2026-10-10
+	if !slices.Equal(got["part-time"], wantPartTime) {
+		t.Fatalf("part-time overrides = %v, want %v", got["part-time"], wantPartTime)
+	}
+	if got["same-as-org"] != nil || got["default"] != nil {
+		t.Fatalf("members matching org calendar must omit overrides: %+v", got)
+	}
 }

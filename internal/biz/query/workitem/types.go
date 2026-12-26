@@ -1,6 +1,7 @@
 package workitem
 
 import (
+	"context"
 	"encoding/json"
 	"regexp"
 	"time"
@@ -43,10 +44,15 @@ const (
 	maxFormulaNumberBits            = 4096
 	maxFormulaTextBytes             = 32768
 
-	MaxRecordExportRows  = 500
+	MaxRecordExportRows  = 5000
 	MaxRecordExportBytes = 10 << 20
 	RecordExportPageSize = 50
-	RecordImportSheet    = "工作项导入"
+
+	MaxBackgroundExportRows  = 50000
+	MaxBackgroundExportBytes = 50 << 20
+	BackgroundExportPageSize = 100
+
+	RecordImportSheet = "工作项导入"
 
 	ColID                  = "__id"
 	ColTitle               = "__title"
@@ -97,9 +103,88 @@ type (
 	BusinessLineFilter      = viewsquery.BusinessLineFilter
 	RecordQueryFilter       = viewsquery.RecordQueryFilter
 	RecordFormulaSort       = viewsquery.RecordFormulaSort
+	RecordFieldSort         = viewsquery.RecordFieldSort
 	ProjectViewReadRevision = viewsquery.ProjectViewReadRevision
 	WorkItemRevision        = viewsquery.WorkItemRevision
 )
+
+// Windowed reports whether the query reads rows by their position.
+func (input RecordQueryInput) Windowed() bool { return input.Offset != nil || input.PositionOf != "" }
+
+// RecordGroupBy names the field or the built-in property that forms the groups.
+type RecordGroupBy struct {
+	FieldID  string `json:"fieldId,omitempty"`
+	Property string `json:"property,omitempty"`
+}
+
+// RecordGroupInput groups the records of a query.
+type RecordGroupInput struct {
+	Query   *RecordQueryInput `json:"query,omitempty"`
+	GroupBy RecordGroupBy     `json:"groupBy"`
+	// Search keeps the groups of a tags field whose tag contains this text.
+	Search string `json:"search,omitempty"`
+	// Limit returns the first groups only. Without it, too many groups are an error.
+	Limit int `json:"limit,omitempty"`
+}
+
+// RecordGroup is the size of one group. The key is absent for records without a value.
+type RecordGroup struct {
+	Key   *string `json:"key,omitempty"`
+	Count int64   `json:"count"`
+	// The status of a group by status.
+	StatusName     string `json:"statusName,omitempty"`
+	StatusCategory string `json:"statusCategory,omitempty"`
+	StatusColor    string `json:"statusColor,omitempty"`
+}
+
+// RecordGroupResult lists the groups in display order. Unreadable records are in no group.
+type RecordGroupResult struct {
+	ConfigRevision int64                   `json:"configRevision"`
+	ViewRevision   ProjectViewReadRevision `json:"viewRevision,omitempty"`
+	Total          int64                   `json:"total"`
+	Unreadable     int64                   `json:"unreadable"`
+	Groups         []RecordGroup           `json:"groups"`
+	// HasMore tells that the limit left out groups.
+	HasMore bool `json:"hasMore,omitempty"`
+}
+
+// RecordSelectionInput selects a range of the records of a query.
+type RecordSelectionInput struct {
+	Query  *RecordQueryInput `json:"query,omitempty"`
+	Offset int               `json:"offset,omitempty"`
+	Limit  int               `json:"limit,omitempty"`
+}
+
+// RecordSelection holds the selected records in query order.
+type RecordSelection struct {
+	ConfigRevision int64                   `json:"configRevision"`
+	ViewRevision   ProjectViewReadRevision `json:"viewRevision,omitempty"`
+	Total          int64                   `json:"total"`
+	Items          []RecordSelectionItem   `json:"items"`
+}
+
+// RecordSelectionItem is what a batch command needs to know about a record.
+type RecordSelectionItem struct {
+	ID               string           `json:"id"`
+	WorkItemRevision WorkItemRevision `json:"revision"`
+}
+
+// RecordChangeInput continues the change feed of a project. RecordIDs are the
+// items that the caller shows and wants to check.
+type RecordChangeInput struct {
+	Cursor    string   `json:"cursor,omitempty"`
+	RecordIDs []string `json:"recordIds,omitempty"`
+}
+
+// RecordChangePage lists changed items by their last change.
+type RecordChangePage struct {
+	Cursor         string                `json:"cursor"`
+	HasMore        bool                  `json:"hasMore"`
+	ConfigRevision int64                 `json:"configRevision"`
+	Items          []RecordSelectionItem `json:"items"`
+	// UnavailableIDs are the wanted items that the caller cannot read as active items.
+	UnavailableIDs []string `json:"unavailableIds"`
+}
 
 // RecordQueryInput specifies filters, saved view, sorting, field projection, and pagination
 // for single-project work-item list/query operations.
@@ -113,10 +198,16 @@ type RecordQueryInput struct {
 	BusinessLineFilter    *BusinessLineFilter `json:"businessLineFilter,omitempty"`
 	HasNewWorkflowVersion *bool               `json:"hasNewWorkflowVersion,omitempty"`
 	ViewID                string              `json:"viewId,omitempty"`
+	QuickFilterIDs        []string            `json:"quickFilterIds,omitempty"`
 	Filter                *RecordQueryFilter  `json:"filter,omitempty"`
 	FieldIDs              *[]string           `json:"fieldIds,omitempty"`
 	Sort                  string              `json:"sort,omitempty"`
 	FormulaSort           *RecordFormulaSort  `json:"formulaSort,omitempty"`
+	FieldSorts            []RecordFieldSort   `json:"fieldSorts,omitempty"`
+	IncludeTotal          bool                `json:"includeTotal,omitempty"`
+	Offset                *int                `json:"offset,omitempty"`
+	PositionOf            string              `json:"positionOf,omitempty"`
+	Unassigned            bool                `json:"unassigned,omitempty"`
 	Limit                 int                 `json:"limit,omitempty"`
 	Cursor                string              `json:"cursor,omitempty"`
 }
@@ -131,21 +222,28 @@ type RecordHierarchyParent struct {
 // RecordQueryItem represents one authorized work item in a query page.
 // Its JSON layout matches the public WorkItemQuerySnapshot HTTP contract directly.
 type RecordQueryItem struct {
-	ID                    string                     `json:"id"`
-	Parent                *RecordHierarchyParent     `json:"parent,omitempty"`
-	ChildCount            *int64                     `json:"childCount,omitempty"`
-	DisplayCode           string                     `json:"displayCode,omitempty"`
-	TypeID                string                     `json:"typeId"`
-	BusinessLineID        string                     `json:"businessLineId,omitempty"`
-	Title                 string                     `json:"title"`
-	Status                string                     `json:"status"`
-	WorkItemRevision      WorkItemRevision           `json:"revision"`
-	Revision              int64                      `json:"-"`
-	Values                map[string]json.RawMessage `json:"values"`
-	AssigneeIDs           []string                   `json:"assigneeIds"`
-	CreatedAt             time.Time                  `json:"createdAt"`
-	CanEdit               bool                       `json:"canEdit"`
-	HasNewWorkflowVersion *bool                      `json:"hasNewWorkflowVersion,omitempty"`
+	ID                    string                        `json:"id"`
+	Parent                *RecordHierarchyParent        `json:"parent,omitempty"`
+	ChildCount            *int64                        `json:"childCount,omitempty"`
+	DisplayCode           string                        `json:"displayCode,omitempty"`
+	TypeID                string                        `json:"typeId"`
+	SprintID              string                        `json:"sprintId,omitempty"`
+	BusinessLineID        string                        `json:"businessLineId,omitempty"`
+	Title                 string                        `json:"title"`
+	Status                string                        `json:"status"`
+	WorkItemRevision      WorkItemRevision              `json:"revision"`
+	Revision              int64                         `json:"-"`
+	Values                map[string]json.RawMessage    `json:"values"`
+	AssigneeIDs           []string                      `json:"assigneeIds"`
+	CreatedAt             time.Time                     `json:"createdAt"`
+	CanEdit               bool                          `json:"canEdit"`
+	HasNewWorkflowVersion *bool                         `json:"hasNewWorkflowVersion,omitempty"`
+	Schedule              *viewsquery.Schedule          `json:"schedule,omitempty"`
+	Termination           *viewsquery.RecordTermination `json:"termination,omitempty"`
+	Freeze                *viewsquery.RecordFreeze      `json:"freeze,omitempty"`
+	StatusName            string                        `json:"statusName,omitempty"`
+	StatusCategory        string                        `json:"statusCategory,omitempty"`
+	StatusColor           string                        `json:"statusColor,omitempty"`
 }
 
 // RecordQueryPage is one paginated single-project query response.
@@ -154,6 +252,8 @@ type RecordQueryPage struct {
 	NextCursor     string                  `json:"nextCursor,omitempty"`
 	ConfigRevision int64                   `json:"configRevision"`
 	ViewRevision   ProjectViewReadRevision `json:"viewRevision,omitempty"`
+	Total          *int64                  `json:"total,omitempty"`
+	Position       *int64                  `json:"position,omitempty"`
 }
 
 // PortableFilter represents a cross-project field-key filter tree.
@@ -274,4 +374,19 @@ type RecordExportResult struct {
 	ContentType string
 	Filename    string
 	Count       int
+}
+
+// ExportProgress receives the rows written so far and the rows of the file.
+type ExportProgress func(ctx context.Context, written, total int) error
+
+// RecordExportFile is the file of a background export with what its owner
+// could read when it was written.
+type RecordExportFile struct {
+	Content   []byte
+	RecordIDs []string
+	// Fields holds the exported fields and the fields that their formulas read.
+	Fields []string
+	// HiddenFields holds for each work item the fields among them that the owner
+	// could not read, separated by commas.
+	HiddenFields []string
 }

@@ -15,7 +15,7 @@ type Collaborators struct {
 	ListExecutors                  func(ctx context.Context, tx *sql.Tx, tenantID, projectID string) ([]automationmodel.ProjectAutomationExecutor, error)
 	LockExecutorGrant              func(ctx context.Context, tx *sql.Tx, tenantID, projectID, installationID string, authorizationID int64) (int64, error)
 	LockExistingRuleGrant          func(ctx context.Context, tx *sql.Tx, rule AutomationRuleRevision) error
-	ValidateDefinition             func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64, trigger automationmodel.AutomationTrigger, conditions []automationmodel.AutomationCondition, action automationmodel.AutomationAction) error
+	ValidateDefinition             func(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64, trigger automationmodel.AutomationTrigger, conditionMatch string, conditions []automationmodel.AutomationCondition, actions []automationmodel.AutomationAction) error
 	AuthorizeMetricDigest          func(ctx context.Context, tx *sql.Tx, actor automationmodel.Actor, projectID string, action automationmodel.AutomationAction) error
 	LockProjectNotificationChannel func(ctx context.Context, tx *sql.Tx, tenantID, projectID, channelID string) error
 	AppendRuleEvent                func(ctx context.Context, tx *sql.Tx, actor automationmodel.Actor, projectID, eventType, ruleID string, revision int64, details map[string]any) error

@@ -16,6 +16,7 @@ const (
 	CredentialPasswordSetupToken
 	CredentialAgentRuntime
 	CredentialAgentRun
+	CredentialVerificationCode
 )
 
 const (
@@ -33,6 +34,8 @@ func (set CredentialSet) Class() string {
 		return "public"
 	case CredentialMemberSession:
 		return "session-only"
+	case CredentialMemberToken:
+		return "member-token-only"
 	case CredentialAnonymous | CredentialMemberSession:
 		return "session-optional"
 	case CredentialAccountSession:
@@ -65,6 +68,7 @@ func (set CredentialSet) Names() []string {
 		{CredentialAccountSession, "account-session"},
 		{CredentialPassword, "password"},
 		{CredentialPasswordSetupToken, "password-setup-token"},
+		{CredentialVerificationCode, "verification-code"},
 		{CredentialAgentRuntime, "agent-runtime"},
 		{CredentialAgentRun, "agent-run"},
 	} {

@@ -13,6 +13,8 @@ const (
 
 type (
 	Actor                                  = workitemmodel.Actor
+	AgentRun                               = workitemmodel.AgentRun
+	AgentUpdateInput                       = workitemmodel.AgentUpdateInput
 	RecordPageQuery                        = workitemmodel.RecordPageQuery
 	RecordComment                          = workitemmodel.RecordComment
 	RecordCommentPage                      = workitemmodel.RecordCommentPage
@@ -45,10 +47,14 @@ type (
 	RecordRelatedViewPage                  = workitemmodel.RecordRelatedViewPage
 	RecordRelatedViewQuery                 = workitemmodel.RecordRelatedViewQuery
 	Record                                 = workitemmodel.Record
+	RecordTermination                      = workitemmodel.RecordTermination
+	RecordFreeze                           = workitemmodel.RecordFreeze
 	WorkItemSnapshot                       = workitemmodel.WorkItemSnapshot
 	Workspace                              = workitemmodel.Workspace
 	MyWorkQuery                            = workitemmodel.MyWorkQuery
 	MyWorkItem                             = workitemmodel.MyWorkItem
+	MyWorkReason                           = workitemmodel.MyWorkReason
+	MyWorkDueDate                          = workitemmodel.MyWorkDueDate
 	MyWorkPage                             = workitemmodel.MyWorkPage
 	ProjectRecordSchema                    = workitemmodel.ProjectRecordSchema
 	RecordForm                             = workitemmodel.RecordForm
@@ -56,11 +62,21 @@ type (
 	ArchivedRecordPage                     = workitemmodel.ArchivedRecordPage
 	RecordHistoryEntry                     = workitemmodel.RecordHistoryEntry
 	RecordHistoryPage                      = workitemmodel.RecordHistoryPage
+	RecordHistoryQueryInput                = workitemmodel.RecordHistoryQueryInput
+	RecordHistoryQueryEntry                = workitemmodel.RecordHistoryQueryEntry
+	RecordHistoryQueryPage                 = workitemmodel.RecordHistoryQueryPage
+	ProjectSprintQuery                     = workitemmodel.ProjectSprintQuery
+	SprintSummary                          = workitemmodel.SprintSummary
+	ProjectSprintPage                      = workitemmodel.ProjectSprintPage
+	SprintScopeTotals                      = workitemmodel.SprintScopeTotals
+	SprintReportItem                       = workitemmodel.SprintReportItem
+	SprintReport                           = workitemmodel.SprintReport
 )
 
 var (
 	ValidRecordCommentID            = workitemmodel.ValidRecordCommentID
 	ValidWorkItemID                 = workitemmodel.ValidWorkItemID
+	ParseCompoundGroupCells         = workitemmodel.ParseCompoundGroupCells
 	ValidateRecordCommentMentionIDs = workitemmodel.ValidateRecordCommentMentionIDs
 )
 

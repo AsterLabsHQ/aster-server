@@ -381,7 +381,16 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 	if !frozen {
 		delete(tableOwners, "project_attachments")
 		tableOwners["record_file_bindings"] = "workitem"
-		tableOwners["member_agent_notifications"] = "notification"
+		tableOwners["record_exports"] = "importexport"
+		tableOwners["record_batches"] = "workitem"
+		tableOwners["sprint_scope_entries"] = "workitem"
+		tableOwners["metric_work_item_status_spans"] = "views"
+		tableOwners["metric_status_span_progress"] = "views"
+		tableOwners["invitation_role_jobs"] = "definition"
+		tableOwners["member_work_times"] = "planning"
+		for _, name := range []string{"member_agent_notifications", "member_notification_mail_deliveries", "member_notification_preferences", "member_personal_notifications"} {
+			tableOwners[name] = "notification"
+		}
 		for _, name := range activePlatformTables {
 			tableOwners[name] = "platform"
 		}
@@ -463,6 +472,8 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 				destinations, nameIndex = &functions, 4
 			case sqlIs(statement, 0, "create", "trigger"):
 				destinations = &triggers
+			case sqlIs(statement, 0, "create", "or", "replace", "trigger"):
+				destinations, nameIndex = &triggers, 4
 			case sqlIs(statement, 0, "create", "constraint", "trigger"):
 				destinations, nameIndex = &triggers, 3
 			case sqlIs(statement, 0, "alter", "table"):
@@ -558,6 +569,11 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		if err != nil {
 			return SQLInventory{}, err
 		}
+		// A later migration can define a function again; the last definition counts.
+		if index := slices.IndexFunc(inventory.Functions, func(earlier SQLFunction) bool { return earlier.Signature == routine.Signature }); index >= 0 {
+			inventory.Functions[index] = routine
+			continue
+		}
 		inventory.Functions = append(inventory.Functions, routine)
 	}
 	allWrites := collectSQLRoutineWrites(inventory.Functions)
@@ -571,10 +587,6 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 	}
 	knownTriggers := make(map[string]bool)
 	for _, definition := range triggers {
-		if knownTriggers[definition.name] {
-			return SQLInventory{}, fmt.Errorf("ambiguous trigger name %s", definition.name)
-		}
-		knownTriggers[definition.name] = true
 		trigger, err := inspectSQLTrigger(definition, tableOwners, routineOwners, tiers, allWrites, newRowWrites)
 		if err != nil {
 			return SQLInventory{}, err
@@ -582,6 +594,18 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		if service {
 			trigger.whenCalls = triggerWhenCalls(definition.tokens, knownRoutines)
 		}
+		if knownTriggers[trigger.Name] {
+			// Tier policy uses the name alone, but replacements are local to a table.
+			index := slices.IndexFunc(inventory.Triggers, func(previous SQLTrigger) bool {
+				return previous.Table == trigger.Table && previous.Name == trigger.Name
+			})
+			if index < 0 || !sqlIs(definition.tokens, 0, "create", "or", "replace", "trigger") {
+				return SQLInventory{}, fmt.Errorf("ambiguous trigger name %s", trigger.Name)
+			}
+			inventory.Triggers[index] = trigger
+			continue
+		}
+		knownTriggers[trigger.Name] = true
 		inventory.Triggers = append(inventory.Triggers, trigger)
 		inventory.Counts.TriggerTier[trigger.Tier]++
 	}

@@ -385,6 +385,31 @@ func (merger *templateUpgradeMerger) mergeFields(base, local, incoming map[strin
 			merged[key] = value.value
 		}
 	}
+	if fields.section == "automationTemplates" && fieldPath == "" {
+		// Keep action and actions coupled when one side switched between single-step and multi-step.
+		_, hasAction := merged["action"]
+		_, hasActions := merged["actions"]
+		if hasAction && hasActions {
+			if merger.resolutions[fields.path] == "template" {
+				if _, ok := incoming["action"]; !ok {
+					delete(merged, "action")
+				} else {
+					delete(merged, "actions")
+				}
+			} else {
+				if _, ok := local["action"]; !ok {
+					delete(merged, "action")
+				} else {
+					delete(merged, "actions")
+				}
+				for _, field := range []string{"action", "actions"} {
+					if !slices.Contains(fields.conflicts, field) {
+						fields.conflicts = append(fields.conflicts, field)
+					}
+				}
+			}
+		}
+	}
 	return merged, nil
 }
 
@@ -423,7 +448,8 @@ func (merger *templateUpgradeMerger) mergeField(base, local, incoming templateUp
 func templateUpgradeListIdentity(key string) []string {
 	switch key {
 	case "nodes", "options", "statuses", "children", "tabs", "groups", "relatedViews", "sources", "columns",
-		"workflowSelectionRules", "roleDefaultRules", "crossSpaceFields", "crossProjectDateRulePresets", "generate", "items":
+		"workflowSelectionRules", "roleDefaultRules", "crossSpaceFields", "crossProjectDateRulePresets", "generate", "items",
+		"terminationReasons", "quickFilters":
 		return []string{"id"}
 	case "fields", "fieldBindings":
 		return []string{"fieldId"}

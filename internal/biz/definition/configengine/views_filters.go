@@ -13,8 +13,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	formulaexpr "github.com/AsterLabsHQ/aster-server/internal/biz/formula"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
@@ -28,6 +30,7 @@ const (
 
 	MaxProjectViewScheduleAssignees = 100
 	MaxBusinessLineFilterSelectors  = 40
+	maxRelativeDate                 = 999
 
 	RecordQueryCreatedDesc   = "created_desc"
 	RecordQueryCreatedAsc    = "created_asc"
@@ -141,6 +144,84 @@ func NormalizeRecordFormulaSort(sort *RecordFormulaSort) error {
 	return nil
 }
 
+const maxRecordFieldSorts = 3
+
+// NormalizeRecordFieldSorts checks the shape of the ordering keys. An empty
+// list means that no ordering was chosen.
+func NormalizeRecordFieldSorts(sorts []RecordFieldSort) ([]RecordFieldSort, error) {
+	if len(sorts) == 0 {
+		return nil, nil
+	}
+	if len(sorts) > maxRecordFieldSorts {
+		return nil, invalid("invalid_record_query", "最多按 3 个字段排序")
+	}
+	seen := make(map[RecordFieldSort]bool, len(sorts))
+	for _, sort := range sorts {
+		valid := configIdentifier.MatchString(sort.FieldID) && sort.Property == ""
+		if sort.FieldID == "" {
+			switch sort.Property {
+			case "title", "number", "status", "created_at", "updated_at", "start_date", "due_date", "manual":
+				valid = true
+			}
+		}
+		if !valid || (sort.Direction != "asc" && sort.Direction != "desc") {
+			return nil, invalid("invalid_record_query", "排序须指定一个有效字段或内置属性，以及排序方向")
+		}
+		key := RecordFieldSort{FieldID: sort.FieldID, Property: sort.Property}
+		if seen[key] {
+			return nil, invalid("invalid_record_query", "同一字段只能排序一次")
+		}
+		seen[key] = true
+	}
+	return slices.Clone(sorts), nil
+}
+
+// RecordFieldSortFields lists the custom fields among the ordering keys.
+func RecordFieldSortFields(sorts []RecordFieldSort) []string {
+	var ids []string
+	for _, sort := range sorts {
+		if sort.FieldID != "" {
+			ids = append(ids, sort.FieldID)
+		}
+	}
+	return ids
+}
+
+// ValidateRecordFieldSorts checks custom ordering keys against the fields of
+// the single effective work item type.
+func ValidateRecordFieldSorts(sorts []RecordFieldSort, fields map[string]RecordFilterField) error {
+	for _, id := range RecordFieldSortFields(sorts) {
+		field := fields[id]
+		valid := false
+		switch field.Kind {
+		case "text", "url", "number", "percentage", "date", "date_range", "boolean", "select", "member":
+			valid = !field.Formula
+		}
+		if !valid {
+			return invalid("invalid_record_field_sort", "排序字段须属于当前工作项类型，并且支持排序")
+		}
+	}
+	return nil
+}
+
+// NormalizeViewFieldSorts checks the saved ordering keys of a view before its
+// fields are known.
+func NormalizeViewFieldSorts(input ViewInput) ([]RecordFieldSort, error) {
+	if len(input.FieldSorts) == 0 {
+		return nil, nil
+	}
+	if input.FormulaSort != nil {
+		return nil, invalid("invalid_record_query", "公式排序和字段排序须单独使用")
+	}
+	if input.Mode == ProjectViewModeTree {
+		return nil, invalid("invalid_tree_view_settings", "树形视图须使用各层级的排序设置")
+	}
+	if input.TypeID == "" && len(RecordFieldSortFields(input.FieldSorts)) != 0 {
+		return nil, invalid("record_field_sort_requires_type", "按字段排序时请为视图选择一个工作项类型")
+	}
+	return NormalizeRecordFieldSorts(input.FieldSorts)
+}
+
 func NormalizeRecordQueryIDs(input []string, maxItems int) ([]string, error) {
 	if len(input) > maxItems {
 		return nil, invalid("invalid_record_query", "查询的类型、状态或字段数量超出限制")
@@ -185,6 +266,40 @@ func NormalizeRecordQueryFilter(input *RecordQueryFilter) (*RecordQueryFilter, e
 	return NormalizeRecordQueryFilterWithAnchor(input, false)
 }
 
+// NormalizeBasicRecordQueryFilter also rejects the operators that only the shared
+// record filter SQL evaluates. Detail forms, metric measures and panorama column
+// filters compare mapped values with their own SQL.
+func NormalizeBasicRecordQueryFilter(input *RecordQueryFilter) (*RecordQueryFilter, error) {
+	if err := requireBasicRecordFilter(input); err != nil {
+		return nil, err
+	}
+	return NormalizeRecordQueryFilterForRead(input)
+}
+
+func requireBasicRecordFilter(filter *RecordQueryFilter) error {
+	if filter == nil {
+		return nil
+	}
+	for _, group := range [][]RecordQueryFilter{filter.All, filter.Any} {
+		for i := range group {
+			if err := requireBasicRecordFilter(&group[i]); err != nil {
+				return err
+			}
+		}
+	}
+	switch filter.Operator {
+	case "any_of", "none_of", "all_of", "not_contains", "within":
+		return invalidRecordFilter("此处不支持该筛选运算符")
+	}
+	if filter.IncludeCurrentMember || filter.RelativeDate != nil {
+		return invalidRecordFilter("此处不支持当前成员和相对日期条件")
+	}
+	if filter.Property != "" || filter.Part != "" {
+		return invalidRecordFilter("此处不支持内置属性条件，也不支持单独比较日期范围的开始或结束")
+	}
+	return nil
+}
+
 // NormalizeRecordQueryFilterForRead validates a work-item, saved-view, or
 // panorama query. Query filters reject anchors with the read API's error code.
 func NormalizeRecordQueryFilterForRead(input *RecordQueryFilter) (*RecordQueryFilter, error) {
@@ -211,18 +326,19 @@ func normalizeRecordQueryFilter(input *RecordQueryFilter, allowAnchor bool, anch
 
 func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, allowAnchor bool, anchorError func() error) (RecordQueryFilter, error) {
 	(*nodes)++
-	if depth > 4 || *nodes > 32 {
-		return RecordQueryFilter{}, invalidRecordFilter("筛选条件最多 4 层、32 个节点")
+	if depth > 4 || *nodes > viewsmodel.MaxRecordFilterNodes {
+		return RecordQueryFilter{}, invalidRecordFilter("筛选条件最多 4 层、64 个节点")
 	}
 	if input.All != nil || input.Any != nil {
-		if (input.All != nil && input.Any != nil) || input.FieldID != "" || input.Operator != "" || input.Value != nil || input.AnchorFieldID != "" {
+		if (input.All != nil && input.Any != nil) || input.FieldID != "" || input.Property != "" || input.Part != "" || input.Operator != "" || input.Value != nil || input.AnchorFieldID != "" ||
+			input.IncludeCurrentMember || input.RelativeDate != nil {
 			return RecordQueryFilter{}, invalidRecordFilter("每个筛选节点只能是一个条件组或字段条件")
 		}
 		children, target := input.All, &input.All
 		if input.Any != nil {
 			children, target = input.Any, &input.Any
 		}
-		if len(children) == 0 || len(children) > 32-*nodes {
+		if len(children) == 0 || len(children) > viewsmodel.MaxRecordFilterNodes-*nodes {
 			return RecordQueryFilter{}, invalidRecordFilter("筛选条件组不能为空或超出节点数量上限")
 		}
 		group := make([]RecordQueryFilter, len(children))
@@ -236,30 +352,97 @@ func normalizeRecordFilterNode(input RecordQueryFilter, depth int, nodes *int, a
 		*target = group
 		return input, nil
 	}
-	if !configIdentifier.MatchString(input.FieldID) {
+	if input.Property != "" {
+		if _, ok := recordFilterProperty(input.Property); !ok || input.FieldID != "" || input.Part != "" || input.AnchorFieldID != "" {
+			return RecordQueryFilter{}, invalidRecordFilter("每个条件须指定一个字段或一个有效的内置属性")
+		}
+		if input.Property == "state" && input.Operator != "any_of" && input.Operator != "none_of" {
+			return RecordQueryFilter{}, invalidRecordFilter("工作项状态条件须使用属于任一或都不属于")
+		}
+		if input.Property == "sprint" {
+			switch input.Operator {
+			case "any_of", "none_of", "is_empty", "is_set":
+			default:
+				return RecordQueryFilter{}, invalidRecordFilter("迭代条件须使用属于任一、都不属于、为空或有值")
+			}
+			if input.IncludeCurrentMember {
+				return RecordQueryFilter{}, invalidRecordFilter("迭代条件不支持当前成员")
+			}
+		}
+	} else if !configIdentifier.MatchString(input.FieldID) {
 		return RecordQueryFilter{}, invalidRecordFilter("字段筛选条件需要有效的字段标识")
 	}
+	if input.Part != "" && (input.Part != "start" && input.Part != "end" || input.AnchorFieldID != "") {
+		return RecordQueryFilter{}, invalidRecordFilter("日期范围只能单独比较 start 或 end")
+	}
 	if input.AnchorFieldID != "" {
-		if !allowAnchor || !ValidRelatedViewAnchorOperand(input.AnchorFieldID, input.Operator, input.Value) {
+		if !allowAnchor || input.IncludeCurrentMember || input.RelativeDate != nil ||
+			!ValidRelatedViewAnchorOperand(input.AnchorFieldID, input.Operator, input.Value) {
 			return RecordQueryFilter{}, anchorError()
 		}
 		return input, nil
+	}
+	if err := checkDynamicOperand(input); err != nil {
+		return RecordQueryFilter{}, err
 	}
 	switch input.Operator {
 	case "is_empty", "is_set":
 		if input.Value != nil {
 			return RecordQueryFilter{}, invalidRecordFilter("为空和有值条件无需提供比较值")
 		}
-	case "eq", "ne", "lt", "lte", "gt", "gte", "contains":
+	case "eq", "ne", "lt", "lte", "gt", "gte", "contains", "not_contains", "any_of", "none_of", "all_of", "within":
+		if input.Value == nil && (input.IncludeCurrentMember || input.RelativeDate != nil) {
+			return input, nil
+		}
 		var err error
 		input.Value, err = NormalizeRecordFilterValue(input.Value)
 		if err != nil {
 			return RecordQueryFilter{}, err
 		}
+		if input.Property == "sprint" {
+			var items []string
+			if json.Unmarshal(input.Value, &items) != nil || len(items) == 0 {
+				return RecordQueryFilter{}, invalidRecordFilter("迭代条件至少需要一个有效的迭代标识或 active")
+			}
+			for _, item := range items {
+				if item != "active" && !workitemmodel.ValidWorkItemID(item) {
+					return RecordQueryFilter{}, invalidRecordFilter("迭代条件须使用有效的迭代标识或 active")
+				}
+			}
+		}
 	default:
 		return RecordQueryFilter{}, invalidRecordFilter("筛选运算符不受支持")
 	}
 	return input, nil
+}
+
+func checkDynamicOperand(filter RecordQueryFilter) error {
+	if filter.IncludeCurrentMember {
+		switch filter.Operator {
+		case "any_of", "none_of", "all_of":
+		default:
+			return invalidRecordFilter("当前成员只能用于属于任一、都不属于和包含全部条件")
+		}
+	}
+	dates := filter.RelativeDate
+	if dates == nil {
+		return nil
+	}
+	switch filter.Operator {
+	case "lt", "lte", "gt", "gte", "within":
+	default:
+		return invalidRecordFilter("相对日期只能用于日期的先后和区间条件")
+	}
+	if filter.Value != nil {
+		return invalidRecordFilter("相对日期不能与比较值同时使用")
+	}
+	if dates.Unit != "day" && dates.Unit != "week" && dates.Unit != "month" {
+		return invalidRecordFilter("相对日期的单位须为 day、week 或 month")
+	}
+	if dates.From > dates.To || dates.From < -maxRelativeDate || dates.To > maxRelativeDate {
+		return invalidRecordFilter("相对日期须为 -999 至 999，且结束不早于开始")
+	}
+	return nil
 }
 
 func NormalizeRecordFilterValue(raw json.RawMessage) (json.RawMessage, error) {
@@ -303,10 +486,16 @@ func NormalizeRecordFilterValue(raw json.RawMessage) (json.RawMessage, error) {
 }
 
 type RecordFilterField struct {
-	Kind         string
-	Formula      bool
-	Options      []string
-	MaxTagValues int
+	Kind          string
+	Formula       bool
+	Options       []string
+	OptionParents map[string]string
+	MaxTagValues  int
+	// AnyOption accepts IDs that are no longer among the options.
+	AnyOption               bool
+	Zone                    string
+	SprintSourceRelationIDs []string
+	SprintTargetRelationIDs []string
 }
 
 type RecordFormulaQueryPredicateMode uint8
@@ -317,6 +506,7 @@ const (
 	RecordFilterComputed
 )
 
+// CollectRecordFilterFields lists the custom fields that a filter compares.
 func CollectRecordFilterFields(filter RecordQueryFilter, fields []string) []string {
 	for _, child := range filter.All {
 		fields = CollectRecordFilterFields(child, fields)
@@ -344,6 +534,10 @@ func CloneRecordFilter(filter *RecordQueryFilter, rewriteField func(string) stri
 		}
 	}
 	copied.Value = slices.Clone(copied.Value)
+	if copied.RelativeDate != nil {
+		dates := *copied.RelativeDate
+		copied.RelativeDate = &dates
+	}
 	copied.All = slices.Clone(copied.All)
 	for i := range copied.All {
 		copied.All[i] = *CloneRecordFilter(&copied.All[i], rewriteField)
@@ -355,7 +549,47 @@ func CloneRecordFilter(filter *RecordQueryFilter, rewriteField func(string) stri
 	return &copied
 }
 
+// rewriteRecordFilterTypes gives the work item types of a cloned filter their
+// IDs in another project.
+func rewriteRecordFilterTypes(filter *RecordQueryFilter, rewrite func(string) string) {
+	if filter == nil {
+		return
+	}
+	for i := range filter.All {
+		rewriteRecordFilterTypes(&filter.All[i], rewrite)
+	}
+	for i := range filter.Any {
+		rewriteRecordFilterTypes(&filter.Any[i], rewrite)
+	}
+	if filter.Property != "type" {
+		return
+	}
+	var id string
+	var ids []string
+	var value any
+	switch {
+	case json.Unmarshal(filter.Value, &id) == nil:
+		value = rewrite(id)
+	case json.Unmarshal(filter.Value, &ids) == nil:
+		for i := range ids {
+			ids[i] = rewrite(ids[i])
+		}
+		value = ids
+	default:
+		return
+	}
+	if raw, err := json.Marshal(value); err == nil {
+		filter.Value = raw
+	}
+}
+
 func RecordFilterOperand(filter RecordQueryFilter, field RecordFilterField) (kind, value string, err error) {
+	if filter.IncludeCurrentMember || filter.RelativeDate != nil {
+		return "", "", invalidRecordFilter("此处不支持当前成员和相对日期条件")
+	}
+	if filter.Property != "" || filter.Part != "" {
+		return "", "", invalidRecordFilter("此处不支持内置属性条件，也不支持单独比较日期范围的开始或结束")
+	}
 	switch field.Kind {
 	case "text", "rich_text", "select", "date", "url", "member":
 		kind = "string"
@@ -387,7 +621,27 @@ func RecordFilterOperand(filter RecordQueryFilter, field RecordFilterField) (kin
 	switch filter.Operator {
 	case "is_empty", "is_set":
 		return kind, "", nil
-	case "contains":
+	case "any_of", "none_of", "all_of":
+		switch field.Kind {
+		case "select", "member":
+			if filter.Operator == "all_of" {
+				return "", "", invalidRecordFilter("包含全部条件只支持多值字段")
+			}
+			comparisonKind = "multi_" + field.Kind
+		case "multi_select", "multi_member", "tags":
+		default:
+			return "", "", invalidRecordFilter("属于和包含全部条件只支持选项、成员和标签字段")
+		}
+		var items []string
+		if json.Unmarshal(filter.Value, &items) != nil || len(items) == 0 {
+			return "", "", invalidRecordFilter("属于和包含全部条件至少需要一个值")
+		}
+	case "within":
+		if field.Kind != "date" && field.Kind != "date_range" {
+			return "", "", invalidRecordFilter("日期区间条件只支持日期和日期区间字段")
+		}
+		comparisonKind = "date_range"
+	case "contains", "not_contains":
 		textOperand = true
 		switch field.Kind {
 		case "text", "url":
@@ -418,6 +672,9 @@ func RecordFilterOperand(filter RecordQueryFilter, field RecordFilterField) (kin
 	}
 	if len(filter.Value) == 0 {
 		return "", "", invalidRecordFilter("筛选比较值不能为空")
+	}
+	if field.AnyOption {
+		comparisonKind = strings.Replace(comparisonKind, "select", "member", 1)
 	}
 	value = string(filter.Value)
 	if comparisonKind == "number" {
@@ -599,6 +856,7 @@ func RewriteProjectTreeViewSettings(settings *ProjectTreeViewSettings, rewrite f
 	for i := range result.Levels {
 		level := &result.Levels[i]
 		level.Filter = CloneRecordFilter(level.Filter, rewriteField)
+		rewriteRecordFilterTypes(level.Filter, func(id string) string { return rewrite(ProjectDefinitionType, id) })
 		if level.FormulaSort != nil {
 			sort := *level.FormulaSort
 			sort.FieldID = rewriteField(sort.FieldID)
@@ -635,9 +893,15 @@ func ProjectViewExplicitCriteria(input ViewInput) []string {
 	if input.Filter != nil {
 		ids = CollectRecordFilterFields(*input.Filter, ids)
 	}
+	for _, quickFilter := range input.QuickFilters {
+		if quickFilter.Filter != nil {
+			ids = CollectRecordFilterFields(*quickFilter.Filter, ids)
+		}
+	}
 	if input.FormulaSort != nil {
 		ids = append(ids, input.FormulaSort.FieldID)
 	}
+	ids = append(ids, RecordFieldSortFields(input.FieldSorts)...)
 	if input.GroupFieldID != "" {
 		ids = append(ids, input.GroupFieldID)
 	}
@@ -677,6 +941,15 @@ func NormalizeProjectViewScheduleSettings(settings *ProjectViewScheduleSettings,
 	}
 	if len(settings.Levels) > MaxProjectHierarchyTreeLevels {
 		return nil, invalidViewScheduleLevel()
+	}
+	switch settings.Layout {
+	case "", "table", "gantt", "calendar":
+	default:
+		return nil, invalid("invalid_view_schedule", "布局须为 table、gantt 或 calendar")
+	}
+	if calendar := settings.Calendar; calendar != nil && (!configIdentifier.MatchString(calendar.StartFieldID) ||
+		calendar.EndFieldID == calendar.StartFieldID || calendar.EndFieldID != "" && !configIdentifier.MatchString(calendar.EndFieldID)) {
+		return nil, invalidViewCalendar()
 	}
 	result := *settings
 	var err error
@@ -722,6 +995,10 @@ func normalizeProjectViewScheduleNodeFilter(filter *ProjectViewScheduleNodeFilte
 	return &result, nil
 }
 
+func invalidViewCalendar() error {
+	return invalid("invalid_view_schedule_calendar", "日历须使用所选工作项类型的一个日期区间字段，或一至两个日期字段")
+}
+
 func invalidViewScheduleLevel() error {
 	return invalid("invalid_view_schedule_level", "每组排期列须引用一个不重复的已显示子层")
 }
@@ -732,6 +1009,16 @@ func RewriteProjectViewScheduleSettings(settings *ProjectViewScheduleSettings, r
 	}
 	result := *settings
 	result.Columns = RewriteProjectViewColumns(result.Columns, rewrite)
+	if result.Calendar != nil {
+		calendar := *result.Calendar
+		if rewrite != nil {
+			calendar.StartFieldID = rewrite(ProjectDefinitionField, calendar.StartFieldID)
+			if calendar.EndFieldID != "" {
+				calendar.EndFieldID = rewrite(ProjectDefinitionField, calendar.EndFieldID)
+			}
+		}
+		result.Calendar = &calendar
+	}
 	result.Levels = slices.Clone(result.Levels)
 	for i := range result.Levels {
 		result.Levels[i].Columns = RewriteProjectViewColumns(result.Levels[i].Columns, rewrite)
@@ -768,6 +1055,17 @@ func RewriteProjectViewColumns(input *[]string, rewrite func(kind, id string) st
 func NormalizeStoredProjectView(item *SavedView) {
 	if filter, err := NormalizeRecordQueryFilter(item.Filter); err == nil {
 		item.Filter = filter
+	}
+	if len(item.QuickFilters) == 0 {
+		item.QuickFilters = nil
+	} else {
+		quickFilters := slices.Clone(item.QuickFilters)
+		for i := range quickFilters {
+			if filter, err := NormalizeRecordQueryFilter(quickFilters[i].Filter); err == nil {
+				quickFilters[i].Filter = filter
+			}
+		}
+		item.QuickFilters = quickFilters
 	}
 	if tree, err := NormalizeProjectTreeViewSettings(item.Tree, item.FormulaSort); err == nil {
 		item.Tree = tree
@@ -839,10 +1137,240 @@ func NormalizeProjectViewColumns(input *[]string) (*[]string, error) {
 	return &columns, nil
 }
 
+// NormalizeViewQuickFilters validates and normalizes quick filters on a saved project view.
+func NormalizeViewQuickFilters(input []ViewQuickFilter) ([]ViewQuickFilter, error) {
+	if len(input) == 0 {
+		return nil, nil
+	}
+	if len(input) > viewsmodel.MaxViewQuickFilters {
+		return nil, invalid("invalid_view_quick_filters", "快捷筛选最多设置 10 项")
+	}
+	seenIDs := make(map[string]bool, len(input))
+	seenNames := make(map[string]bool, len(input))
+	result := make([]ViewQuickFilter, len(input))
+	for i, item := range input {
+		if !configIdentifier.MatchString(item.ID) || seenIDs[item.ID] {
+			return nil, invalid("invalid_view_quick_filters", "快捷筛选须使用有效且不重复的标识")
+		}
+		seenIDs[item.ID] = true
+		name := strings.TrimSpace(item.Name)
+		if !configText(name, viewsmodel.MaxViewQuickFilterNameRunes) || seenNames[name] {
+			return nil, invalid("invalid_view_quick_filters", "快捷筛选名称须为 1 至 60 字且不重复")
+		}
+		seenNames[name] = true
+		if item.Filter == nil {
+			return nil, invalid("invalid_view_quick_filters", "每项快捷筛选至少须包含一个筛选条件")
+		}
+		filter, err := NormalizeRecordQueryFilter(item.Filter)
+		if err != nil {
+			return nil, err
+		}
+		result[i] = ViewQuickFilter{ID: item.ID, Name: name, Filter: filter}
+	}
+	return result, nil
+}
+
+// NormalizeQuickFilterIDs validates quick filter selections passed on a view query.
+func NormalizeQuickFilterIDs(ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if len(ids) > viewsmodel.MaxViewQuickFilters {
+		return nil, invalid("invalid_record_query", "最多同时选择 10 个快捷筛选")
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !configIdentifier.MatchString(id) || seen[id] {
+			return nil, invalid("invalid_record_query", "快捷筛选标识无效或重复")
+		}
+		seen[id] = true
+	}
+	return slices.Clone(ids), nil
+}
+
+// ResolveViewQuickFilters looks up each requested quick filter ID on a saved view.
+func ResolveViewQuickFilters(quickFilters []ViewQuickFilter, ids []string) ([]*RecordQueryFilter, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	byID := make(map[string]*RecordQueryFilter, len(quickFilters))
+	for _, item := range quickFilters {
+		if item.Filter != nil {
+			byID[item.ID] = item.Filter
+		}
+	}
+	resolved := make([]*RecordQueryFilter, 0, len(ids))
+	for _, id := range ids {
+		filter, ok := byID[id]
+		if !ok {
+			return nil, invalid("view_quick_filter_not_found", "所选快捷筛选不存在")
+		}
+		resolved = append(resolved, filter)
+	}
+	return resolved, nil
+}
+
+// CombineRecordQueryFilters joins non-nil filters with logical AND, flattening
+// top-level All groups so query execution avoids unnecessary nesting depth.
+func CombineRecordQueryFilters(filters ...*RecordQueryFilter) *RecordQueryFilter {
+	var parts []RecordQueryFilter
+	for _, filter := range filters {
+		if filter == nil {
+			continue
+		}
+		if len(filter.All) != 0 {
+			parts = append(parts, filter.All...)
+		} else {
+			parts = append(parts, *filter)
+		}
+	}
+	switch len(parts) {
+	case 0:
+		return nil
+	case 1:
+		return &parts[0]
+	default:
+		return &RecordQueryFilter{All: parts}
+	}
+}
+
+func filterPropertyStringValues(raw json.RawMessage) []string {
+	var single string
+	if json.Unmarshal(raw, &single) == nil && single != "" {
+		return []string{single}
+	}
+	var list []string
+	if json.Unmarshal(raw, &list) == nil {
+		return list
+	}
+	return nil
+}
+
+// CollectRecordFilterPropertyTypes collects work-item type IDs referenced by
+// built-in "type" property leaves so non-admin view projection can hide restricted types.
+func CollectRecordFilterPropertyTypes(filter *RecordQueryFilter, dst []string) []string {
+	if filter == nil {
+		return dst
+	}
+	for i := range filter.All {
+		dst = CollectRecordFilterPropertyTypes(&filter.All[i], dst)
+	}
+	for i := range filter.Any {
+		dst = CollectRecordFilterPropertyTypes(&filter.Any[i], dst)
+	}
+	if filter.Property == "type" {
+		for _, id := range filterPropertyStringValues(filter.Value) {
+			if !slices.Contains(dst, id) {
+				dst = append(dst, id)
+			}
+		}
+	}
+	return dst
+}
+
+// CollectRecordFilterSprintIDs collects explicit sprint UUIDs referenced by
+// built-in "sprint" property leaves so non-admin view projection can hide unreadable sprints.
+func CollectRecordFilterSprintIDs(filter *RecordQueryFilter, dst []string) []string {
+	if filter == nil {
+		return dst
+	}
+	for i := range filter.All {
+		dst = CollectRecordFilterSprintIDs(&filter.All[i], dst)
+	}
+	for i := range filter.Any {
+		dst = CollectRecordFilterSprintIDs(&filter.Any[i], dst)
+	}
+	if filter.Property == "sprint" {
+		for _, id := range filterPropertyStringValues(filter.Value) {
+			if workitemmodel.ValidWorkItemID(id) && !slices.Contains(dst, id) {
+				dst = append(dst, id)
+			}
+		}
+	}
+	return dst
+}
+
+// ProjectSavedViewFilter removes unreadable custom fields and built-in type or
+// sprint leaves that name hidden types or sprints from a saved view filter.
+func ProjectSavedViewFilter(filter *RecordQueryFilter, fields, readableTypes, readableSprints map[string]bool) *RecordQueryFilter {
+	if filter == nil {
+		return nil
+	}
+	if filter.FieldID != "" {
+		if !fields[filter.FieldID] {
+			return nil
+		}
+		return filter
+	}
+	if filter.Property != "" {
+		if filter.Property == "type" {
+			for _, id := range filterPropertyStringValues(filter.Value) {
+				if !readableTypes[id] {
+					return nil
+				}
+			}
+		} else if filter.Property == "sprint" {
+			for _, id := range filterPropertyStringValues(filter.Value) {
+				if workitemmodel.ValidWorkItemID(id) && !readableSprints[id] {
+					return nil
+				}
+			}
+		}
+		return filter
+	}
+	children := filter.All
+	if filter.Any != nil {
+		children = filter.Any
+	}
+	visible := make([]RecordQueryFilter, 0, len(children))
+	for i := range children {
+		if child := ProjectSavedViewFilter(&children[i], fields, readableTypes, readableSprints); child != nil {
+			visible = append(visible, *child)
+		}
+	}
+	switch len(visible) {
+	case 0:
+		return nil
+	case 1:
+		return &visible[0]
+	default:
+		if filter.Any != nil {
+			return &RecordQueryFilter{Any: visible}
+		}
+		return &RecordQueryFilter{All: visible}
+	}
+}
+
+// ProjectSavedViewQuickFilters projects each quick filter for a non-admin caller,
+// omitting entries whose projected filter becomes empty.
+func ProjectSavedViewQuickFilters(quickFilters []ViewQuickFilter, fields, readableTypes, readableSprints map[string]bool) []ViewQuickFilter {
+	if len(quickFilters) == 0 {
+		return nil
+	}
+	visible := make([]ViewQuickFilter, 0, len(quickFilters))
+	for _, item := range quickFilters {
+		filter := ProjectSavedViewFilter(item.Filter, fields, readableTypes, readableSprints)
+		if filter == nil {
+			continue
+		}
+		item.Filter = filter
+		visible = append(visible, item)
+	}
+	if len(visible) == 0 {
+		return nil
+	}
+	return visible
+}
+
 func NormalizeViewFieldCriteria(input *ViewInput) error {
 	if input.TypeID == "" {
-		if input.Filter != nil {
+		if input.Filter != nil && len(CollectRecordFilterFields(*input.Filter, nil)) != 0 {
 			return invalid("record_filter_requires_type", "按字段筛选时请为视图选择一个工作项类型")
+		}
+		for _, quickFilter := range input.QuickFilters {
+			if quickFilter.Filter != nil && len(CollectRecordFilterFields(*quickFilter.Filter, nil)) != 0 {
+				return invalid("record_filter_requires_type", "按字段筛选时请为视图选择一个工作项类型")
+			}
 		}
 		if input.FormulaSort != nil {
 			return invalid("record_formula_sort_requires_type", "按公式排序时请为视图选择一个工作项类型")
@@ -853,6 +1381,14 @@ func NormalizeViewFieldCriteria(input *ViewInput) error {
 		return err
 	}
 	input.Filter = filter
+	input.QuickFilters, err = NormalizeViewQuickFilters(input.QuickFilters)
+	if err != nil {
+		return err
+	}
+	input.FieldSorts, err = NormalizeViewFieldSorts(*input)
+	if err != nil {
+		return err
+	}
 	return NormalizeRecordFormulaSort(input.FormulaSort)
 }
 
@@ -1053,6 +1589,13 @@ func (catalog ViewCatalog) ValidateSchedule(settings *ProjectViewScheduleSetting
 	if err := validateViewColumns(settings.Columns, rootFields); err != nil {
 		return err
 	}
+	if calendar := settings.Calendar; calendar != nil {
+		start := rootFields[calendar.StartFieldID].Kind
+		if start != "date" && (start != "date_range" || calendar.EndFieldID != "") ||
+			calendar.EndFieldID != "" && rootFields[calendar.EndFieldID].Kind != "date" {
+			return invalidViewCalendar()
+		}
+	}
 	for _, id := range settings.Assignees() {
 		if !catalog.Members[id] {
 			return invalid("unknown_view_schedule_assignee", "请选择当前项目的节点负责人")
@@ -1110,25 +1653,47 @@ func validateViewFieldCriteria(input ViewInput, fields map[string]Field) error {
 			return invalid("invalid_record_formula_sort", "排序字段须为当前工作项类型的公式字段")
 		}
 	}
-	if filter := input.Filter; filter != nil {
-		ids := CollectRecordFilterFields(*filter, nil)
-		filterFields := make(map[string]RecordFilterField, len(ids))
-		for _, id := range ids {
-			field, exists := fields[id]
-			if !exists {
-				continue
-			}
-			definition := RecordFilterField{Kind: field.Kind, Formula: field.Kind == FormulaFieldKind}
-			if definition.Formula && field.Formula != nil && formulaexpr.IsResultKind(field.Formula.ResultKind) {
-				definition.Kind = field.Formula.ResultKind
-			}
-			for _, option := range field.Options {
-				definition.Options = append(definition.Options, option.ID)
-			}
-			filterFields[id] = definition
+	ids := RecordFieldSortFields(input.FieldSorts)
+	if input.Filter != nil {
+		ids = CollectRecordFilterFields(*input.Filter, ids)
+	}
+	for _, quickFilter := range input.QuickFilters {
+		if quickFilter.Filter != nil {
+			ids = CollectRecordFilterFields(*quickFilter.Filter, ids)
 		}
-		_, err := CompileRecordFilter(*filter, filterFields, RecordFilterCandidate)
+	}
+	if len(ids) == 0 && input.Filter == nil && len(input.QuickFilters) == 0 {
+		return nil
+	}
+	filterFields := make(map[string]RecordFilterField, len(ids))
+	AllowRecordFilterProperties(filterFields, "")
+	for _, id := range ids {
+		field, exists := fields[id]
+		if !exists {
+			continue
+		}
+		definition := RecordFilterField{Kind: field.Kind, Formula: field.Kind == FormulaFieldKind}
+		if definition.Formula && field.Formula != nil && formulaexpr.IsResultKind(field.Formula.ResultKind) {
+			definition.Kind = field.Formula.ResultKind
+		}
+		for _, option := range field.Options {
+			definition.Options = append(definition.Options, option.ID)
+		}
+		definition.OptionParents = configmodel.OptionParentMap(field.Options)
+		filterFields[id] = definition
+	}
+	if err := ValidateRecordFieldSorts(input.FieldSorts, filterFields); err != nil {
 		return err
+	}
+	if input.Filter != nil {
+		if err := ValidateRecordFilter(*input.Filter, filterFields); err != nil {
+			return err
+		}
+	}
+	for _, quickFilter := range input.QuickFilters {
+		if err := ValidateRecordFilter(*quickFilter.Filter, filterFields); err != nil {
+			return err
+		}
 	}
 	return nil
 }

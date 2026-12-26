@@ -71,7 +71,7 @@ func TestRuleManagementTransactionOnPostgres(t *testing.T) {
 				tenantID, projectID, installationID, revision).Scan(&id)
 			return id, err
 		},
-		ValidateDefinition: func(context.Context, *sql.Tx, string, string, int64, automationmodel.AutomationTrigger, []automationmodel.AutomationCondition, automationmodel.AutomationAction) error {
+		ValidateDefinition: func(context.Context, *sql.Tx, string, string, int64, automationmodel.AutomationTrigger, string, []automationmodel.AutomationCondition, []automationmodel.AutomationAction) error {
 			return nil
 		},
 		AppendRuleEvent: func(ctx context.Context, tx *sql.Tx, principal automationmodel.Actor, projectID, eventType, id string, revision int64, _ map[string]any) error {

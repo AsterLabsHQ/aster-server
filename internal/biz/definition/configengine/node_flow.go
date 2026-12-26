@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	planningmodel "github.com/AsterLabsHQ/aster-server/internal/biz/planning/model"
@@ -13,6 +14,7 @@ import (
 
 const (
 	MaxProjectNodeFlowNodes    = 50
+	MaxNodeCompletionTipsRunes = 1000
 	AutomaticNodeCompletion    = "automatic"
 	NodeAssigneeModeRoleLinked = "role_linked"
 	NodeAssigneeModeDirect     = "direct"
@@ -91,7 +93,7 @@ func validateProjectMilestoneNode(node ProjectWorkflowNode) error {
 func ValidProjectAutomaticNode(node ProjectWorkflowNode) bool {
 	return node.Completion == AutomaticNodeCompletion && node.ResourceID == "" && node.FormID == "" && node.Conclusion == nil &&
 		!node.Restricted && !node.Milestone && EffectiveNodeAssigneeMode(node) == NodeAssigneeModeRoleLinked && node.AssigneeDefaults == nil &&
-		EffectiveNodeScheduleMode(node) == NodeScheduleModeNodeTotal && len(node.RoleIDs) == 0
+		EffectiveNodeScheduleMode(node) == NodeScheduleModeNodeTotal && len(node.RoleIDs) == 0 && node.CompletionTips == ""
 }
 
 func validateProjectNodePlanDeliverables(node ProjectWorkflowNode) error {
@@ -164,6 +166,7 @@ func NormalizeProjectNodeFlowDraft(flow *ProjectNodeFlow) error {
 	for i := range flow.Nodes {
 		node := &flow.Nodes[i]
 		node.Name = strings.TrimSpace(node.Name)
+		node.CompletionTips = strings.TrimSpace(node.CompletionTips)
 		node.RoleIDs = sliceOrEmpty(node.RoleIDs)
 		if node.Completion == "" {
 			node.Completion = "any"
@@ -180,6 +183,9 @@ func NormalizeProjectNodeFlowDraft(flow *ProjectNodeFlow) error {
 			(node.FormID != "" && !configIdentifier.MatchString(node.FormID)) ||
 			(node.Completion != "any" && node.Completion != "all" && node.Completion != AutomaticNodeCompletion) {
 			return invalid("invalid_project_workflow_node", "节点标识、名称、完成方式、角色、表单或退回配置无效")
+		}
+		if node.CompletionTips != "" && (!utf8.ValidString(node.CompletionTips) || !configText(node.CompletionTips, MaxNodeCompletionTipsRunes)) {
+			return invalid("invalid_project_workflow_node", "节点完成提示须为有效纯文本，最多 1000 个字符")
 		}
 		if !validDefinitionIDs(node.TrimRoleIDs, 80) {
 			return invalid("invalid_project_node_trim_role", "节点的评审要素裁剪角色须使用有效且不重复的角色标识，最多配置 80 个")

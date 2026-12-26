@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
@@ -72,12 +73,15 @@ func (s *Service) RecordDetailForm(ctx context.Context, actor workitembiz.Actor,
 		if err != nil {
 			return err
 		}
-		canEdit = canEdit && record.ArchivedAt == nil
-		if canEdit {
-			action, err := access.loadRecordActionAccess(ctx, record.ID)
+		canEdit = canEdit && record.ArchivedAt == nil && record.Termination == nil && record.Freeze == nil
+		var action recordActionAccess
+		if canEdit || actor.Kind() == authz.Member {
+			action, err = access.loadRecordActionAccess(ctx, record.ID)
 			if err != nil {
 				return err
 			}
+		}
+		if canEdit {
 			canEdit, err = action.allows(ctx, access, record, action.policy.Update, false)
 			if err != nil {
 				return err
@@ -90,6 +94,27 @@ func (s *Service) RecordDetailForm(ctx context.Context, actor workitembiz.Actor,
 		form.RecordRevision, err = access.workItemRevision(ctx, record.ID, recordReadLifecycle(actor.IsApplication()))
 		if err != nil {
 			return err
+		}
+		// Only human members can follow work items an item, or archive and delete it here.
+		if actor.Kind() == authz.Member {
+			followed, followerCount, err := loadRecordFollowSummary(ctx, tx, actor.TenantID(), projectID, record.ID, actor.MemberID())
+			if err != nil {
+				return err
+			}
+			form.Followed, form.FollowerCount = &followed, &followerCount
+			form.LifecycleActions, err = action.lifecycleActions(ctx, access, record)
+			if err != nil {
+				return err
+			}
+			if canEdit {
+				canChange, err := access.canChangeRecordType(ctx, revision, record, true)
+				if err != nil {
+					return err
+				}
+				if canChange {
+					form.LifecycleActions = append(form.LifecycleActions, workitembiz.RecordCapabilityChangeType)
+				}
+			}
 		}
 		if canEdit {
 			if !actor.IsApplication() {

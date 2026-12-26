@@ -54,6 +54,54 @@ type Content struct {
 	MetricDigest   *MetricDigestContent       `json:"metricDigest,omitempty"`
 	DigestURL      string                     `json:"digestUrl,omitempty"`
 	ErrorReportURL string                     `json:"errorReportUrl,omitempty"`
+	WorkItem       *NotificationWorkItem      `json:"workItem,omitempty"`
+	StatusChange   *NotificationStatusChange  `json:"statusChange,omitempty"`
+	ImportResult   *NotificationImportResult  `json:"importResult,omitempty"`
+	Node           *NotificationNode          `json:"node,omitempty"`
+	Due            *NotificationDue           `json:"due,omitempty"`
+}
+
+// NotificationWorkItem names the work item, so that a client can write the
+// notice in its own language.
+type NotificationWorkItem struct {
+	Title       string `json:"title"`
+	DisplayCode string `json:"displayCode,omitempty"`
+}
+
+// NotificationStatusChange has a name for each status that the current
+// workflow of the work item still has.
+type NotificationStatusChange struct {
+	PreviousStatus     string `json:"previousStatus"`
+	PreviousStatusName string `json:"previousStatusName,omitempty"`
+	Status             string `json:"status"`
+	StatusName         string `json:"statusName,omitempty"`
+}
+
+// NotificationImportResult counts the rows of a finished import.
+type NotificationImportResult struct {
+	FileName    string `json:"fileName,omitempty"`
+	TotalRows   int    `json:"totalRows"`
+	CreatedRows int    `json:"createdRows"`
+	FailedRows  int    `json:"failedRows"`
+	SkippedRows int    `json:"skippedRows"`
+}
+
+// NotificationNode identifies the workflow node of a node-scoped personal notice.
+type NotificationNode struct {
+	NodeID      string `json:"nodeId"`
+	NodeName    string `json:"nodeName,omitempty"`
+	NodeAttempt int    `json:"nodeAttempt"`
+}
+
+const (
+	DuePhaseSoon    = "due_soon"
+	DuePhaseOverdue = "overdue"
+)
+
+// NotificationDue describes the reminder phase and civil date of a due notice.
+type NotificationDue struct {
+	Phase   string `json:"phase"`
+	DueDate string `json:"dueDate"`
 }
 
 type NotificationContentField struct {

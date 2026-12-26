@@ -74,7 +74,7 @@ func NewAutomationRepo(db *sql.DB, crossSpaceHooks crossspacetx.Hooks, workItems
 			},
 			CollectionAudience: func(ctx context.Context, tx *sql.Tx, caller automationmodel.Actor, rule automationtx.AutomationRuleRevision, revision int64) (automationmodel.CollectionPreviewAudience, error) {
 				return workitem.LoadAutomationCollectionPreviewAudienceTx(ctx, tx, caller, rule, func() error {
-					return definition.ValidateAutomationExecutionDefinitionTx(ctx, tx, rule.TenantID, rule.ProjectID, revision, rule.Trigger, rule.Conditions, rule.Action)
+					return definition.ValidateAutomationExecutionDefinitionTx(ctx, tx, rule.TenantID, rule.ProjectID, revision, rule.Trigger, rule.EffectiveConditionMatch(), rule.Conditions, rule.EffectiveActions())
 				})
 			},
 			LoadChannelReceipts: notification.LoadAutomationRunChannelDeliveriesTx,
@@ -98,12 +98,14 @@ func NewAutomationRepo(db *sql.DB, crossSpaceHooks crossspacetx.Hooks, workItems
 		LoadSource:                   workitem.LoadAutomationWorkerSourceTx,
 		ValidateExecutionDefinition:  definition.ValidateAutomationExecutionDefinitionTx,
 		ValidateRecurrenceConditions: definition.ValidateAutomationRecurrenceConditionsTx,
+		ExpandConditionOptions:       definition.ExpandAutomationConditionOptionsTx,
 		LoadNotificationRecipients:   workitem.LoadAutomationWorkerRecipientsTx,
 		LoadNotificationChannel: func(ctx context.Context, tx *sql.Tx, input automationtx.WorkItemMutationInput) (notificationmodel.ChannelDelivery, error) {
 			return workitem.LoadAutomationWorkerChannelTx(ctx, tx, input, notification.ProjectAutomationChannelTx)
 		},
 		TransitionWorkItem:   mode.action(withWriters, workItems.TransitionAutomationWorkItemTx),
 		UpdateWorkItemFields: mode.action(withWriters, workItems.UpdateAutomationWorkItemFieldsTx),
+		UpdateWorkItemDates:  mode.action(withWriters, workItems.UpdateAutomationWorkItemDatesTx),
 		CreateWorkItem:       mode.action(withWriters, workItems.CreateAutomationWorkItemTx),
 	}
 	if mode == AutomationHTTP {

@@ -3,6 +3,7 @@ package workitem
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -27,7 +28,7 @@ func (h *Handler) recordBatchUpdate(ctx kratoshttp.Context, actor workitembiz.Ac
 	if !h.hooks.ValidIdentifier(projectID) {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
 	}
-	input, ok := readJSON[workitembiz.RecordBatchUpdateInput](h, ctx, h.hooks.RecordValueJSONBodyLimit, func(raw []byte) error {
+	input, ok := readJSON[workitembiz.RecordBatchUpdateInput](h, ctx, h.hooks.RecordRowsJSONBodyLimit, func(raw []byte) error {
 		return h.validateRecordBatchUpdateJSON(raw, apply)
 	})
 	if !ok {
@@ -74,13 +75,27 @@ func (h *Handler) validateRecordBatchUpdateJSON(raw []byte, apply bool) error {
 				return err
 			}
 			for _, item := range items {
-				if err := h.hooks.ValidateObjectProperties(item, "id", "revision"); err != nil {
+				if err := h.validateRecordBatchUpdateItemJSON(item); err != nil {
 					return err
 				}
 			}
 			return nil
 		}
 		return errors.New("unknown batch update property")
+	})
+}
+
+func (h *Handler) validateRecordBatchUpdateItemJSON(raw json.RawMessage) error {
+	return h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		switch name {
+		case "id", "revision", "title", "assigneeIds":
+			return nil
+		case "values":
+			return h.hooks.ValidateFieldAssignmentsJSON(value)
+		case "schedule":
+			return h.hooks.ValidateObjectProperties(value, "startDate", "dueDate", "estimateMinutes")
+		}
+		return errors.New("unknown batch update item property")
 	})
 }
 
@@ -151,6 +166,8 @@ func (h *Handler) validateRecordBatchTransitionJSON(raw []byte, apply bool) erro
 		switch name {
 		case "expectedConfigRevision":
 			return nil
+		case "placement":
+			return h.hooks.ValidateObjectProperties(value, "beforeId", "afterId")
 		case "previewHash":
 			if apply {
 				return nil
@@ -177,6 +194,111 @@ func (h *Handler) validateRecordBatchTransitionJSON(raw []byte, apply bool) erro
 		}
 		return errors.New("unknown batch transition property")
 	})
+}
+
+// RecordTransitionTargets handles POST /open/v1/projects/{projectId}/records/batch-transition:targets.
+func (h *Handler) RecordTransitionTargets(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	projectID, recordIDs, err := h.readRecordSelection(ctx, actor, 50, "invalid_record_transition_targets")
+	if err != nil || recordIDs == nil {
+		return err
+	}
+	result, err := h.service.RecordTransitionTargets(ctx, actor, projectID, recordIDs)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+// RecordCapabilities handles POST /open/v1/projects/{projectId}/records:capabilities.
+func (h *Handler) RecordCapabilities(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	projectID, recordIDs, err := h.readRecordSelection(ctx, actor, 100, "invalid_record_capabilities")
+	if err != nil || recordIDs == nil {
+		return err
+	}
+	result, err := h.service.RecordCapabilities(ctx, actor, projectID, recordIDs)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+// RecordAttachments handles POST /open/v1/projects/{projectId}/records:attachments.
+func (h *Handler) RecordAttachments(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	projectID, recordIDs, err := h.readRecordSelection(ctx, actor, 100, "invalid_record_attachments")
+	if err != nil || recordIDs == nil {
+		return err
+	}
+	items, err := h.service.RecordAttachments(ctx, actor, projectID, recordIDs)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, map[string]any{"items": items})
+}
+
+// readRecordSelection reads a request that only names work items. It returns no
+// IDs after it has written an error response.
+func (h *Handler) readRecordSelection(ctx kratoshttp.Context, actor workitembiz.Actor, limit int, code string) (string, []string, error) {
+	projectID := ctx.Vars().Get("projectId")
+	if !h.hooks.ValidIdentifier(projectID) {
+		return "", nil, h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
+	}
+	input, ok := readJSON[struct {
+		RecordIDs []string `json:"recordIds"`
+	}](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error { return h.hooks.ValidateObjectProperties(raw, "recordIds") })
+	if !ok {
+		return "", nil, nil
+	}
+	if !h.validSelection(input.RecordIDs, limit) {
+		return "", nil, h.hooks.WriteError(ctx, http.StatusBadRequest, code, fmt.Sprintf("supply 1 to %d distinct work item identifiers", limit))
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return "", nil, err
+	}
+	return projectID, input.RecordIDs, nil
+}
+
+func (h *Handler) validSelection(recordIDs []string, limit int) bool {
+	seen := make(map[string]struct{}, len(recordIDs))
+	for _, id := range recordIDs {
+		seen[id] = struct{}{}
+		if !h.hooks.ValidIdentifier(id) {
+			return false
+		}
+	}
+	return len(seen) > 0 && len(seen) <= limit && len(seen) == len(recordIDs)
+}
+
+// RankRecords handles POST /open/v1/projects/{projectId}/records:rank.
+func (h *Handler) RankRecords(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	projectID := ctx.Vars().Get("projectId")
+	if !h.hooks.ValidIdentifier(projectID) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
+	}
+	input, ok := readJSON[workitembiz.RecordRankInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		return h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+			switch name {
+			case "recordIds":
+				return nil
+			case "placement":
+				return h.hooks.ValidateObjectProperties(value, "beforeId", "afterId")
+			}
+			return errors.New("unknown work item rank property")
+		})
+	})
+	if !ok {
+		return nil
+	}
+	if !h.validSelection(input.RecordIDs, 50) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_record_rank", "supply 1 to 50 distinct work item identifiers")
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	if err := h.service.RankRecords(ctx, actor, projectID, input); err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	ctx.Response().WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // PreviewRecordBatchLifecycle handles POST /open/v1/projects/{projectId}/records/batch-lifecycle:preview.

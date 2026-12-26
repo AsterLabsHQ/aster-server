@@ -67,6 +67,12 @@ func ValidColumnBindings(sources []MetricSource, ids []string, bindings viewsmod
 // ID. After a rename an old operand and an added one can refer to the same
 // ID. An empty array still represents a set value for ne and is_set.
 func FilterOptionLabels(options map[string]string, bindings viewsmodel.ColumnBindings, projectID, typeID, column string) map[string][]string {
+	return FilterOptionLabelsWithParents(options, nil, bindings, projectID, typeID, column)
+}
+
+// FilterOptionLabelsWithParents includes ancestor option operands on every
+// descendant so filtering by a parent option matches items holding its descendants.
+func FilterOptionLabelsWithParents(options map[string]string, parents map[string]string, bindings viewsmodel.ColumnBindings, projectID, typeID, column string) map[string][]string {
 	bound, saved := bindings[projectID][typeID][column]
 	labels := make(map[string][]string, len(options))
 	for id, current := range options {
@@ -83,8 +89,22 @@ func FilterOptionLabels(options map[string]string, bindings viewsmodel.ColumnBin
 			}
 		}
 	}
-	for _, operands := range labels {
+	if len(parents) > 0 {
+		base := make(map[string][]string, len(labels))
+		for id, operands := range labels {
+			base[id] = slices.Clone(operands)
+		}
+		for id := range options {
+			seen := map[string]bool{id: true}
+			for parentID := parents[id]; parentID != "" && !seen[parentID]; parentID = parents[parentID] {
+				seen[parentID] = true
+				labels[id] = append(labels[id], base[parentID]...)
+			}
+		}
+	}
+	for id, operands := range labels {
 		slices.Sort(operands)
+		labels[id] = slices.Compact(operands)
 	}
 	return labels
 }

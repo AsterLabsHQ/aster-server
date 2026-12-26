@@ -1,13 +1,16 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
+	notificationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/notification/model"
 )
 
 func TestAutomationNotificationAuthoringJSON(t *testing.T) {
@@ -201,4 +204,206 @@ func TestNodeAssigneeNotificationEventPreviewTransport(t *testing.T) {
 		len(result.RecipientResolution[0].Skipped) != 1 || result.RecipientResolution[0].Skipped[0].ReasonCode != "not_project_member" {
 		t.Fatalf("node completion preview did not preserve its event and attempt projection: %+v %d %s", data.preview, res.Code, res.Body)
 	}
+}
+
+type automationMultiStepTestStore struct {
+	deadlineAutomationTestStore
+	runs automationmodel.AutomationRunPage
+}
+
+func (s *automationMultiStepTestStore) PutAutomationRule(_ context.Context, _ authz.Subject, _ string, projectID, ruleID string, input automationmodel.AutomationRuleInput) (automationmodel.AutomationRule, error) {
+	s.rule = input
+	actions, _, err := input.ResolveActions()
+	if err != nil {
+		return automationmodel.AutomationRule{}, err
+	}
+	match, err := automationmodel.NormalizeConditionMatch(input.ConditionMatch)
+	if err != nil {
+		return automationmodel.AutomationRule{}, err
+	}
+	rule := automationmodel.AutomationRule{
+		ID: ruleID, ProjectID: projectID, Revision: input.ExpectedRevision + 1, Name: input.Name,
+		InstallationID: input.InstallationID, Enabled: input.Enabled, Trigger: input.Trigger,
+		ConditionMatch: match, Conditions: automationmodel.NormalizeConditions(input.Conditions), Actions: actions,
+	}
+	rule.SyncActions()
+	return rule, nil
+}
+
+func (s *automationMultiStepTestStore) ListAutomationRuns(_ context.Context, _ authz.Subject, _ string, _, _ string, _ automationmodel.RecordPageQuery) (automationmodel.AutomationRunPage, error) {
+	return s.runs, nil
+}
+
+func TestAutomationMultiStepAndConditionsHTTP(t *testing.T) {
+	const trigger = `{"eventType":"work_item.created","typeId":"task"}`
+	const setFields = `{"kind":"set_fields","values":{"notes":"ready"}}`
+	const setDates = `{"kind":"set_dates","startDate":"2026-06-01","dueDate":"2026-06-10"}`
+
+	// Reject a request that provides both action and actions.
+	t.Run("action and actions mutually exclusive", func(t *testing.T) {
+		data := &automationMultiStepTestStore{}
+		server := testServer(t, data)
+		body := `{"name":"互斥","installationId":"executor","enabled":true,"trigger":` + trigger +
+			`,"action":` + setFields + `,"actions":[` + setFields + `]}`
+		req := httptest.NewRequest(http.MethodPut, "/open/v1/projects/project/automation-rules/rule", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"invalid_json"`) {
+			t.Fatalf("expected invalid_json when both action and actions are present, got %d %s", res.Code, res.Body)
+		}
+	})
+
+	// Legacy single-action request returns both action and 1-element actions.
+	t.Run("legacy single action response shape", func(t *testing.T) {
+		data := &automationMultiStepTestStore{}
+		server := testServer(t, data)
+		body := `{"name":"单步","installationId":"executor","enabled":true,"trigger":` + trigger +
+			`,"conditions":[{"fieldId":"priority","equals":"high"}],"action":` + setFields + `}`
+		req := httptest.NewRequest(http.MethodPut, "/open/v1/projects/project/automation-rules/rule", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d %s", res.Code, res.Body)
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(res.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if raw["action"] == nil || raw["actions"] == nil {
+			t.Fatalf("single-step response must include both action and actions: %s", res.Body)
+		}
+		var rule automationmodel.AutomationRule
+		if err := json.Unmarshal(res.Body.Bytes(), &rule); err != nil {
+			t.Fatal(err)
+		}
+		if len(rule.Actions) != 1 || rule.Action.Kind != "set_fields" || rule.Actions[0].Kind != "set_fields" ||
+			len(rule.Conditions) != 1 || string(rule.Conditions[0].Equals) != `"high"` {
+			t.Fatalf("unexpected legacy rule projection: %+v", rule)
+		}
+	})
+
+	// Multi-step request returns actions and omits singular action.
+	t.Run("multi step response omits singular action", func(t *testing.T) {
+		data := &automationMultiStepTestStore{}
+		server := testServer(t, data)
+		body := `{"name":"多步","installationId":"executor","enabled":true,"trigger":` + trigger +
+			`,"conditionMatch":"any","conditions":[{"property":"status","operator":"any_of","value":["open","review"]},{"fieldId":"notes","operator":"is_empty"}]` +
+			`,"actions":[` + setFields + `,` + setDates + `]}`
+		req := httptest.NewRequest(http.MethodPut, "/open/v1/projects/project/automation-rules/rule", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d %s", res.Code, res.Body)
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(res.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, hasLegacy := raw["action"]; hasLegacy || raw["actions"] == nil {
+			t.Fatalf("multi-step response must omit action and include actions: %s", res.Body)
+		}
+		var rule automationmodel.AutomationRule
+		if err := json.Unmarshal(res.Body.Bytes(), &rule); err != nil {
+			t.Fatal(err)
+		}
+		if rule.ConditionMatch != "any" || len(rule.Actions) != 2 || rule.Actions[1].Kind != "set_dates" ||
+			rule.Actions[1].StartDate == nil || *rule.Actions[1].StartDate != "2026-06-01" {
+			t.Fatalf("unexpected multi-step rule projection: %+v", rule)
+		}
+	})
+
+	// Run list omits steps for old runs and includes per-step receipts for new runs.
+	t.Run("run list with and without steps", func(t *testing.T) {
+		data := &automationMultiStepTestStore{runs: automationmodel.AutomationRunPage{Items: []automationmodel.AutomationRun{
+			{ID: "new-run", RuleID: "rule", RuleRevision: 2, Status: "succeeded", ResultRecordID: "rec-1", Steps: []automationmodel.AutomationRunStep{
+				{Kind: "set_fields", Status: "succeeded", ResultRecordID: "rec-1"},
+				{Kind: "send_channel_message", Status: "succeeded", ChannelDelivery: &notificationmodel.NotificationChannelDeliveryReceipt{ID: "del-1", ChannelID: "ch-1", Status: "pending"}},
+			}},
+			{ID: "old-run", RuleID: "rule", RuleRevision: 1, Status: "succeeded", ResultRecordID: "rec-0"},
+		}}}
+		server := testServer(t, data)
+		req := httptest.NewRequest(http.MethodGet, "/open/v1/projects/project/automation-rules/rule/runs", nil)
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d %s", res.Code, res.Body)
+		}
+		var payload struct {
+			Items []map[string]json.RawMessage `json:"items"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if len(payload.Items) != 2 || payload.Items[0]["steps"] == nil || payload.Items[1]["steps"] != nil {
+			t.Fatalf("unexpected run list steps presence: %s", res.Body)
+		}
+	})
+
+	// Reject requests exceeding condition count, any_of list length, text length, or null conditions.
+	t.Run("condition validation limits", func(t *testing.T) {
+		twentyOne := strings.Repeat(`{"fieldId":"priority","equals":"high"},`, 21)
+		twentyOne = "[" + strings.TrimSuffix(twentyOne, ",") + "]"
+		fiftyOne := strings.Repeat(`"a",`, 51)
+		fiftyOne = "[" + strings.TrimSuffix(fiftyOne, ",") + "]"
+		tooLong := strings.Repeat("x", automationmodel.MaxAutomationConditionTextRunes+1)
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{"null conditions", `{"name":"空条件","installationId":"executor","enabled":true,"trigger":` + trigger + `,"conditions":null,"action":` + setFields + `}`},
+			{"too many conditions", `{"name":"超限条件","installationId":"executor","enabled":true,"trigger":` + trigger + `,"conditions":` + twentyOne + `,"action":` + setFields + `}`},
+			{"too many any_of items", `{"name":"超限列表","installationId":"executor","enabled":true,"trigger":` + trigger + `,"conditions":[{"fieldId":"priority","operator":"any_of","value":` + fiftyOne + `}],"action":` + setFields + `}`},
+			{"too long text operand", `{"name":"超长文本","installationId":"executor","enabled":true,"trigger":` + trigger + `,"conditions":[{"fieldId":"summary","operator":"contains","value":"` + tooLong + `"}],"action":` + setFields + `}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				data := &automationMultiStepTestStore{}
+				server := testServer(t, data)
+				req := httptest.NewRequest(http.MethodPut, "/open/v1/projects/project/automation-rules/rule", strings.NewReader(tc.body))
+				req.Header.Set("Authorization", "Bearer "+testToken)
+				req.Header.Set("Content-Type", "application/json")
+				res := httptest.NewRecorder()
+				server.ServeHTTP(res, req)
+				if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"invalid_json"`) {
+					t.Fatalf("%s: expected invalid_json, got %d %s", tc.name, res.Code, res.Body)
+				}
+			})
+		}
+	})
+
+	// Preview preserves top-level fields for step 1 and includes steps array.
+	t.Run("multi step preview shape", func(t *testing.T) {
+		data := &automationMultiStepTestStore{}
+		data.previewResult = automationmodel.AutomationPreview{
+			RuleID: "rule", RuleRevision: 2, EventID: "evt-1", SourceRecordID: "rec-1",
+			ActionKind: "set_fields", Status: "would_apply",
+			Steps: []automationmodel.AutomationPreviewStep{
+				{Kind: "set_fields", Status: "would_apply"},
+				{Kind: "transition_status", Status: "would_apply"},
+			},
+		}
+		server := testServer(t, data)
+		req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/project/automation-rules/rule:preview",
+			strings.NewReader(`{"eventId":"evt-1","expectedRevision":2}`))
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		server.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d %s", res.Code, res.Body)
+		}
+		var preview automationmodel.AutomationPreview
+		if err := json.Unmarshal(res.Body.Bytes(), &preview); err != nil {
+			t.Fatal(err)
+		}
+		if preview.ActionKind != "set_fields" || preview.Status != "would_apply" || len(preview.Steps) != 2 || preview.Steps[1].Kind != "transition_status" {
+			t.Fatalf("unexpected multi-step preview: %+v", preview)
+		}
+	})
 }

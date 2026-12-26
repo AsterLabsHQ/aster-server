@@ -73,7 +73,7 @@ func TestMemberIdentityOnPostgres(t *testing.T) {
 	mustIdentity(t, err)
 	projectMembers, err := repo.Definition.ProjectMembers(ctx, memberIdentityDefinitionActor(admin), schema.DemoProjectID)
 	mustIdentity(t, err)
-	if !slices.Contains(projectMembers, definitionfixture.ProjectMember{ID: agent.ID, Name: agent.Name, Role: "editor"}) {
+	if !slices.Contains(projectMembers, definitionfixture.ProjectMember{ID: agent.ID, Name: agent.Name, Role: "editor", Kind: identity.MemberKindAgent}) {
 		t.Fatalf("the agent did not join the project like any other member: %+v", projectMembers)
 	}
 	if visible, err := repo.Definition.ProjectMembers(ctx, memberIdentityDefinitionActor(principal(agent)), schema.DemoProjectID); err != nil || len(visible) != len(projectMembers) {

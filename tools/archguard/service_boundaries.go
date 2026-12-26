@@ -480,7 +480,7 @@ func (b serviceBoundaries) dataService(path string) (string, error) {
 	case "tx/configmodel", "importsession", "nodecomplete":
 		// configmodel's four contracts write work items for definition.
 		domain = "workitem"
-	case "tx/automation", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification",
+	case "tx/agent", "tx/automation", "tx/crossspace", "tx/definition", "tx/importexport", "tx/notification",
 		"tx/planning", "tx/review", "tx/search", "tx/views", "tx/workitem":
 		domain = strings.TrimPrefix(sub, "tx/")
 	case "files", "filestore", "media":
@@ -492,7 +492,7 @@ func (b serviceBoundaries) dataService(path string) (string, error) {
 		domain = "openplatform"
 	case "authzread", "authzsql":
 		return sub, nil
-	case "db", "jobs", "outbox", "schema", "eventbus", "filtersql", "kafkaevents", "projectevents":
+	case "db", "jobs", "outbox", "schema", "eventbus", "filtersql", "kafkaevents", "projectevents", "searchtext", "statussql":
 		return archmap.PerServiceInfra, nil
 	default:
 		domain = strings.TrimPrefix(sub, "query/")

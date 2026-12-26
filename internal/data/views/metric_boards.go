@@ -328,7 +328,7 @@ func (s *Service) appendMetricBoardEvent(ctx context.Context, tx *sql.Tx, actor 
 	if board.ProjectID != "" {
 		return s.appendProjectEvent(ctx, tx, actor, board.ProjectID, "project.metric_board_"+action, "metric_board", board.ID, board.Revision, data)
 	}
-	return s.appendSpaceEvent(ctx, tx, actor, board.SpaceID, "space.metric_board_"+action, "metric_board", board.ID, board.Revision, data, data)
+	return s.appendSpaceEvent(ctx, tx, actor, board.SpaceID, "space.metric_board_"+action, "metric_board", board.ID, board.Name, board.Revision, data, data)
 }
 
 func (s *Service) MetricBoards(ctx context.Context, actor Actor, scope MetricBoardScope) ([]MetricBoard, error) {
@@ -614,7 +614,7 @@ func (s *Service) RestoreMetricBoardFromRecycleBin(ctx context.Context, actor Ac
 		if err := s.writeCatalogSearchTitle(ctx, tx, actor.TenantID(), entry.ProjectID, "dashboard", entry.ID, entry.Name); err != nil {
 			return MetricBoardRecycleBinEntry{}, err
 		}
-		board := MetricBoard{MetricBoardScope: entry.MetricBoardScope, ID: entry.ID, Revision: entry.Revision}
+		board := MetricBoard{MetricBoardScope: entry.MetricBoardScope, ID: entry.ID, Name: entry.Name, Revision: entry.Revision}
 		if err := s.appendMetricBoardEvent(ctx, tx, actor, board, "restored"); err != nil {
 			return MetricBoardRecycleBinEntry{}, err
 		}

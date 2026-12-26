@@ -4,14 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	identitybiz "github.com/AsterLabsHQ/aster-server/internal/biz/identity"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	identitydata "github.com/AsterLabsHQ/aster-server/internal/data/identity"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/panoramafixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/projectfixture"
 )
 
@@ -200,4 +206,158 @@ func TestConfigurationOnPostgres(t *testing.T) {
 			t.Fatalf("template copied unexpected content: %+v", copied)
 		}
 	})
+}
+
+func TestOptionColorsAndMemberKindsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openViewIntegrationDB(t, ctx)
+	world := projectfixture.New(db)
+	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "option-colors"}
+	actor := definitionActorForAPITest(t, owner)
+	project, err := createAPITestProjectInOwnSpace(t, world, owner, configmodel.CreateProjectInput{Name: "选项颜色"})
+	must(t, err)
+	publish := func(colors ...string) (configmodel.ProjectConfig, error) {
+		return editViewFixtureDefinition(t, ctx, world, owner, project.ID, func(definition *configmodel.ProjectDefinition) {
+			sample := projectfixture.SampleDefinition()
+			sample.Revision = definition.Revision
+			for i, color := range colors {
+				sample.Fields[0].Options[i].Color = color
+			}
+			*definition = sample
+		})
+	}
+	stored := func(config configmodel.ProjectConfig) string {
+		t.Helper()
+		catalog, err := world.WorkItems.ProjectRecordSchema(ctx, workItemActorForAPITest(t, owner), project.ID)
+		must(t, err)
+		var colors [2]string
+		for i, fields := range [][]configmodel.Field{config.Types[0].Fields, catalog.Types[0].Fields} {
+			for _, field := range fields {
+				if field.ID == "priority" {
+					colors[i] = field.Options[0].Color + "," + field.Options[1].Color
+				}
+			}
+		}
+		if colors[0] != colors[1] {
+			t.Fatalf("the configuration has %q, the record schema %q", colors[0], colors[1])
+		}
+		return colors[0]
+	}
+	first, err := publish("red")
+	must(t, err)
+	if got := stored(first); got != "red," {
+		t.Fatalf("published colors are %q", got)
+	}
+	second, err := publish("", "teal")
+	must(t, err)
+	if got := stored(second); got != ",teal" || second.Revision == first.Revision {
+		t.Fatalf("changed colors are %q in revision %d", got, second.Revision)
+	}
+	_, err = publish("#ff0000")
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_field_option")
+
+	agent, err := world.Identity.CreateTenantMember(ctx, identityTestSubject(t, owner), "option-colors-agent", identitybiz.CreateTenantMemberInput{
+		Name: "评审智能体", Kind: identitydata.MemberKindAgent})
+	must(t, err)
+	added, err := world.Definition.SetProjectMember(ctx, actor, project.ID, agent.ID, "editor")
+	must(t, err)
+	members, err := world.Definition.ProjectMembers(ctx, actor, project.ID)
+	must(t, err)
+	kinds := make(map[string]string)
+	for _, member := range members {
+		kinds[member.ID] = member.Kind
+	}
+	if added.Kind != "agent" || len(kinds) != 2 || kinds[agent.ID] != "agent" || kinds[owner.MemberID] != "human" {
+		t.Fatalf("member kinds are %+v after adding %+v", kinds, added)
+	}
+}
+
+func TestStatusColorsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openViewIntegrationDB(t, ctx)
+	world := projectfixture.New(db)
+	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID, RequestID: "status-colors"}
+	project, err := createAPITestProjectInOwnSpace(t, world, owner, configmodel.CreateProjectInput{Name: "状态颜色"})
+	must(t, err)
+	publish := func(open, closed string) (configmodel.ProjectConfig, error) {
+		return editViewFixtureDefinition(t, ctx, world, owner, project.ID, func(definition *configmodel.ProjectDefinition) {
+			sample := projectfixture.SampleDefinition()
+			sample.Revision = definition.Revision
+			sample.Workflows[0].Statuses[0].Color, sample.Workflows[0].Statuses[1].Color = open, closed
+			if closed == "" { // The status of the second item is no longer published.
+				sample.Workflows[0].Statuses[1].ID = "finished"
+				sample.Workflows[0].Transitions[0].To = "finished"
+			}
+			*definition = sample
+		})
+	}
+	first, err := publish("blue", "green")
+	must(t, err)
+	// The items start with a configuration that did not change the definition.
+	_, err = world.Definition.PublishConfig(ctx, definitionActorForAPITest(t, owner), project.ID, projectContent(first))
+	must(t, err)
+	actor, caller := workItemActorForAPITest(t, owner), viewFixtureWorkItemCaller(t, owner)
+	ids := make([]string, 2)
+	for i := range ids {
+		item, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "着色"}, "")
+		must(t, err)
+		ids[i] = item.ID
+	}
+	closed := "closed"
+	_, err = world.WorkItems.UpdateWorkItem(ctx, actor, project.ID, ids[1], workitemmodel.UpdateWorkItemInput{
+		Revision: lifecycleFixtureRevision(t, world, owner, project.ID, ids[1]), Status: &closed})
+	must(t, err)
+	view, err := world.Views.CreatePanoramaView(ctx, viewFixtureActor(t, owner), viewsmodel.PanoramaViewInput{Name: "颜色", SpaceID: project.SpaceID, Visibility: "shared", Sort: "title_asc",
+		Sources: []viewsmodel.PanoramaViewSource{{ProjectID: project.ID, TypeID: "bug"}},
+		Columns: []viewsmodel.PanoramaViewColumn{{ID: "level", Name: "级别", Mappings: []viewsmodel.PanoramaViewColumnMapping{{ProjectID: project.ID, TypeID: "bug", FieldID: "priority"}}}}})
+	must(t, err)
+
+	check := func(name, open, closed string, outdated bool) {
+		t.Helper()
+		want := map[string]string{ids[0]: open, ids[1]: closed}
+		page, err := world.WorkItemQuery.QueryRecords(ctx, caller, project.ID, workitemquery.RecordQueryInput{})
+		must(t, err)
+		for _, item := range page.Items {
+			if item.StatusColor != want[item.ID] || item.StatusName == "" || item.HasNewWorkflowVersion == nil || *item.HasNewWorkflowVersion != outdated {
+				t.Errorf("%s: the row has the status %q %q, want %q, new version %t", name, item.StatusName, item.StatusColor, want[item.ID], *item.HasNewWorkflowVersion)
+			}
+			plan, err := world.Planning.RecordPlan(ctx, planningActorForAPITest(t, owner), project.ID, item.ID)
+			must(t, err)
+			if plan.Rows[0].StatusColor != want[item.ID] {
+				t.Errorf("%s: the plan has the color %q, want %q", name, plan.Rows[0].StatusColor, want[item.ID])
+			}
+		}
+		groups, err := world.WorkItemQuery.GroupRecords(ctx, caller, project.ID, workitemquery.RecordGroupInput{GroupBy: workitemquery.RecordGroupBy{Property: "status"}})
+		must(t, err)
+		panorama, err := world.Panorama.QueryPanoramaView(ctx, viewFixtureSubject(t, owner), view.ID, panoramafixture.ViewQueryInput{})
+		must(t, err)
+		var grouped, mapped []string
+		for _, group := range groups.Groups {
+			grouped = append(grouped, group.StatusColor)
+		}
+		for _, item := range panorama.Items {
+			mapped = append(mapped, item.StatusColor)
+		}
+		colors := []string{open, closed}
+		slices.Sort(colors)
+		slices.Sort(grouped)
+		slices.Sort(mapped)
+		if !slices.Equal(grouped, colors) || !slices.Equal(mapped, colors) || len(page.Items) != 2 {
+			t.Errorf("%s: %d rows, groups %q, panorama %q, want %q", name, len(page.Items), grouped, mapped, colors)
+		}
+	}
+	check("first colors", "blue", "green", false)
+	config, err := publish("red", "teal")
+	must(t, err)
+	check("new colors", "red", "teal", false)
+	for _, kind := range config.Types {
+		if kind.ID == "bug" && (kind.Workflow.Statuses[0].Color != "red" || kind.Workflow.Statuses[1].Color != "teal") {
+			t.Errorf("the configuration has the statuses %+v", kind.Workflow.Statuses)
+		}
+	}
+	_, err = publish("crimson", "teal")
+	requireDomainError(t, err, http.StatusBadRequest, "invalid_workflow_status")
+	_, err = publish("pink", "")
+	must(t, err)
+	check("retired status", "pink", "green", true)
 }

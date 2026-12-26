@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 
+	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
@@ -291,6 +292,15 @@ func planProjectDefinitionPublicationForUpgrade(ctx context.Context, scope confi
 	}
 	next, err = configengine.NormalizeConfigWithCatalog(next, &draft.Configuration)
 	if err != nil {
+		if len(next.TaskTemplates) > 0 {
+			reported, taskErr := collectProjectTaskTemplatePreviewIssues(next, &draft.Configuration, preview)
+			if taskErr != nil {
+				return plan, taskErr
+			}
+			if reported {
+				return plan, nil
+			}
+		}
 		return plan, checkProjectDefinitionPreview(preview, err, TemplatePublicationLocation{})
 	}
 	plan = projectDefinitionPublication{previous: previous, next: next, roleDefaultLimits: roleDefaults.KeyLimits(&target), upgrade: upgrade}
@@ -319,10 +329,6 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 		func() error {
 			return scope.checkCompatibility(ctx, previous, next)
 		},
-		func() error { return configengine.ValidateTaskTemplateCreateForms(*target, next.TaskTemplates) },
-		func() error {
-			return configengine.ValidateAutomationTemplates(next.AutomationTemplates, next.Types, target)
-		},
 	}
 	if plan.upgrade != nil {
 		checks = append(checks, func() error {
@@ -331,7 +337,7 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 		})
 	} else {
 		// Keep the regular publication checks and their issue order.
-		checks = slices.Insert(checks, 1,
+		checks = append(checks,
 			func() error {
 				return scope.checkModuleDefaultViews(ctx, previous, next, prior, target)
 			},
@@ -344,5 +350,90 @@ func (scope configScope) checkProjectDefinitionPublication(ctx context.Context, 
 			return err
 		}
 	}
+	if err := checkProjectTaskTemplatesPreview(next, target, preview); err != nil {
+		return err
+	}
+	if err := scope.checkProjectAutomationPreview(ctx, previous, next, target, preview); err != nil {
+		return err
+	}
 	return checkProjectDefinitionPreview(preview, roleDefaults.CheckAdoption(ctx, scope.tx, scope.tenant, scope.project, plan.roleDefaultLimits), TemplatePublicationLocation{})
+}
+
+func collectProjectTaskTemplatePreviewIssues(next definitionbiz.ProjectConfig, target *definitionbiz.ProjectDefinition,
+	preview *definitionbiz.ProjectDefinitionPublishPreview,
+) (reported bool, unexpected error) {
+	configengine.CollectProjectTaskTemplateIssues(next.TaskTemplates, next.Types, next.Relations, target,
+		func(issueErr error, location TemplatePublicationLocation) {
+			reported = true
+			if checked := checkProjectDefinitionPreview(preview, issueErr, location); checked != nil && unexpected == nil {
+				unexpected = checked
+			}
+		})
+	return reported, unexpected
+}
+
+func checkProjectTaskTemplatesPreview(next definitionbiz.ProjectConfig, target *definitionbiz.ProjectDefinition,
+	preview *definitionbiz.ProjectDefinitionPublishPreview,
+) error {
+	if err := configengine.ValidateTaskTemplateCreateForms(*target, next.TaskTemplates); err != nil {
+		reported, unexpected := collectProjectTaskTemplatePreviewIssues(next, target, preview)
+		if unexpected != nil {
+			return unexpected
+		}
+		if !reported {
+			return checkProjectDefinitionPreview(preview, err, TemplatePublicationLocation{})
+		}
+	}
+	return nil
+}
+
+func (scope configScope) checkProjectAutomationPreview(ctx context.Context, previous, next definitionbiz.ProjectConfig,
+	target *definitionbiz.ProjectDefinition, preview *definitionbiz.ProjectDefinitionPublishPreview,
+) error {
+	var rules []automationmodel.AutomationRule
+	if configengine.HasNewlyUnavailableOptions(previous, next) {
+		var err error
+		rules, err = scope.loadPublishedAutomationRules(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	var unexpected error
+	configengine.CollectProjectAutomationIssues(next, target, rules, func(issueErr error, location TemplatePublicationLocation) {
+		if checked := checkProjectDefinitionPreview(preview, issueErr, location); checked != nil && unexpected == nil {
+			unexpected = checked
+		}
+	})
+	return unexpected
+}
+
+func (scope configScope) loadPublishedAutomationRules(ctx context.Context) ([]automationmodel.AutomationRule, error) {
+	rows, err := scope.tx.QueryContext(ctx, `SELECT h.id, r.name, r.trigger, r.action, r.actions
+		FROM automation_rules h
+		JOIN automation_rule_revisions r
+		  ON (r.tenant_id, r.project_id, r.rule_id, r.revision) = (h.tenant_id, h.project_id, h.id, h.current_revision)
+		WHERE h.tenant_id = $1 AND h.project_id = $2 AND h.deleted_at IS NULL
+		ORDER BY h.id`, scope.args()...)
+	return querySpaceRows(rows, err, func(row scanner) (automationmodel.AutomationRule, error) {
+		var rule automationmodel.AutomationRule
+		var trigger, action, actions []byte
+		if err := row.Scan(&rule.ID, &rule.Name, &trigger, &action, &actions); err != nil {
+			return automationmodel.AutomationRule{}, err
+		}
+		if err := json.Unmarshal(trigger, &rule.Trigger); err != nil {
+			return automationmodel.AutomationRule{}, err
+		}
+		if len(action) > 0 {
+			if err := json.Unmarshal(action, &rule.Action); err != nil {
+				return automationmodel.AutomationRule{}, err
+			}
+		}
+		if len(actions) > 0 {
+			if err := json.Unmarshal(actions, &rule.Actions); err != nil {
+				return automationmodel.AutomationRule{}, err
+			}
+		}
+		rule.SyncActions()
+		return rule, nil
+	})
 }

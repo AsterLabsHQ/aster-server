@@ -78,7 +78,9 @@ const recordColumns = `r.id, r.type_id, r.title, r.status, r.attributes, r.revis
 	(SELECT jsonb_object_agg(roles.role_id, roles.member_ids) FROM (
 		SELECT a.role_id, jsonb_agg(a.member_id ORDER BY a.member_id) AS member_ids FROM record_role_assignments a
 		WHERE (a.tenant_id, a.project_id, a.record_id) = (r.tenant_id, r.project_id, r.id) GROUP BY a.role_id
-	) roles), COALESCE(r.business_line_id, ''), r.inactive_role_ids, r.recovered_revision, ` + recordDisplayCodeSQL + ", " + recordHasNewWorkflowVersionSQL
+	) roles), COALESCE(r.business_line_id, ''), r.inactive_role_ids, r.recovered_revision, ` + recordDisplayCodeSQL + ", " + recordHasNewWorkflowVersionSQL + `,
+	r.terminated_at, COALESCE(r.terminated_by_member_id, ''), COALESCE(r.termination_reason_id, ''), COALESCE(r.termination_note, ''),
+	r.frozen_at, COALESCE(r.frozen_by_member_id, ''), COALESCE(r.freeze_note, '')`
 
 const recordFrom = ` FROM records r
 	LEFT JOIN tasks t ON (t.tenant_id, t.project_id, t.id) = (r.tenant_id, r.project_id, r.id)
@@ -97,17 +99,38 @@ func scanFullRecordWithPrefix(row scanner, prefix ...any) (workitembiz.Record, e
 	var schedule Schedule
 	var minutes sql.NullInt32
 	var recoveredRevision int64
+	var terminatedAt, frozenAt *time.Time
+	var terminatedBy, terminationReason, terminationNote, frozenBy, freezeNote string
 	if err := row.Scan(append(prefix, &result.ID, &result.TypeID, &result.Title, &result.Status, &values, &result.Revision,
 		&result.OwnerID, &assignees, &schedule.StartDate, &schedule.DueDate, &minutes, &predecessors, &result.ArchivedAt,
 		&result.WorkflowID, &flow,
 		&roles, &result.BusinessLineID, &inactiveRoleIDs, &recoveredRevision,
-		&result.DisplayCode, &result.HasNewWorkflowVersion)...); err != nil {
+		&result.DisplayCode, &result.HasNewWorkflowVersion,
+		&terminatedAt, &terminatedBy, &terminationReason, &terminationNote,
+		&frozenAt, &frozenBy, &freezeNote)...); err != nil {
 		return workitembiz.Record{}, err
 	}
 	result.SetRecoveredRevision(recoveredRevision)
 	if result.ArchivedAt != nil {
 		archivedAt := result.ArchivedAt.UTC()
 		result.ArchivedAt = &archivedAt
+	}
+	if terminatedAt != nil {
+		at := terminatedAt.UTC()
+		result.Termination = &workitembiz.RecordTermination{
+			At:       at,
+			MemberID: terminatedBy,
+			ReasonID: terminationReason,
+			Note:     terminationNote,
+		}
+	}
+	if frozenAt != nil {
+		at := frozenAt.UTC()
+		result.Freeze = &workitembiz.RecordFreeze{
+			At:       at,
+			MemberID: frozenBy,
+			Note:     freezeNote,
+		}
 	}
 	if err := json.Unmarshal(values, &result.Values); err != nil {
 		return workitembiz.Record{}, err
@@ -147,6 +170,10 @@ func scanFullRecordWithPrefix(row scanner, prefix ...any) (workitembiz.Record, e
 
 func findFullRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitembiz.Record, error) {
 	return lookupFullRecord(ctx, tx, tenantID, projectID, recordID, false)
+}
+
+func requireRecordMutable(record workitembiz.Record) error {
+	return workitemmodel.RequireRecordMutable(record.Termination != nil, record.Freeze != nil)
 }
 
 func findFullRecordIncludingArchived(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (workitembiz.Record, error) {
@@ -201,10 +228,10 @@ const projectTypeColumns = `t.id, t.key, t.name, t.is_task, t.disabled, t.work_t
 		t.action_policy, to_jsonb(t.read_group_ids), t.visibility_rules, t.overall_schedule, COALESCE((
 		SELECT jsonb_agg(jsonb_build_object('id', f.id, 'key', f.key, 'name', f.name, 'kind', f.kind,
 			'required', f.required, 'helpText', f.help_text, 'helpLinks', f.help_links,
-			'children', f.compound_children, 'compoundLayout', f.compound_layout, 'formula', f.formula,
+			'children', f.compound_children, 'compoundLayout', f.compound_layout, 'formula', f.formula, 'numberFormat', f.number_format,
 			'readRoleIds', NULLIF(f.read_role_ids, '{}'::text[]),
 			'writeRoleIds', NULLIF(f.write_role_ids, '{}'::text[]), 'readGroupIds', NULLIF(f.read_group_ids, '{}'::text[]),
-			'writeGroupIds', NULLIF(f.write_group_ids, '{}'::text[]), 'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label)
+			'writeGroupIds', NULLIF(f.write_group_ids, '{}'::text[]), 'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label, 'color', o.color, 'disabled', o.disabled, 'parentId', o.parent_id)
 				ORDER BY o.position, o.id) FROM field_options o WHERE
 				(o.tenant_id, o.project_id, o.type_id, o.field_id) = (f.tenant_id, f.project_id, f.type_id, f.id)
 			), '[]'::jsonb)) ORDER BY f.position, f.id)
@@ -326,7 +353,7 @@ func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, actor workite
 func (s *Service) Record(ctx context.Context, actor workitembiz.Actor, projectID, recordID string) (workitembiz.Record, error) {
 	var result workitembiz.Record
 	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
-		access, err := authorizeRecordRead(ctx, tx, actor, projectID)
+		access, revision, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item.read")
 		if err != nil {
 			return err
 		}
@@ -347,6 +374,12 @@ func (s *Service) Record(ctx context.Context, actor workitembiz.Actor, projectID
 		}
 		summary := hierarchy[0]
 		record.Parent, record.ChildCount = summary.parent, &summary.childCount
+		if revision > 0 {
+			record.SprintID, err = loadRecordSprintIDTx(ctx, tx, actor, projectID, record.TypeID, record.ID, access.admin)
+			if err != nil {
+				return err
+			}
+		}
 		record.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, authzsql.Active)
 		if err != nil {
 			return err

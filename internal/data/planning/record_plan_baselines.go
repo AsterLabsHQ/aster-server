@@ -66,6 +66,22 @@ func normalizePlanBaselineNameAndDesc(name, description string) (string, string,
 	return name, description, nil
 }
 
+// lockRecordMutableForBaseline acquires a share lock on the record row so
+// baseline updates or deletes serialize against concurrent termination or freeze.
+func lockRecordMutableForBaseline(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) error {
+	var archivedAt, terminatedAt, frozenAt sql.NullTime
+	err := tx.QueryRowContext(ctx, `SELECT archived_at, terminated_at, frozen_at FROM records
+		WHERE (tenant_id,project_id,id)=($1,$2,$3) AND deleted_at IS NULL FOR SHARE`,
+		tenantID, projectID, recordID).Scan(&archivedAt, &terminatedAt, &frozenAt)
+	if errors.Is(err, sql.ErrNoRows) || archivedAt.Valid {
+		return invisibleRecord()
+	}
+	if err != nil {
+		return err
+	}
+	return workitemmodel.RequireRecordMutable(terminatedAt.Valid, frozenAt.Valid)
+}
+
 func loadRecordPlanBaselinePolicy(ctx context.Context, tx *sql.Tx, tenantID, projectID string, configRevision int64, typeID string) (*configmodel.ProjectWorkItemBaselinePolicy, error) {
 	definition, err := loadProjectDefinitionSnapshot(ctx, tx, tenantID, projectID, configRevision)
 	if err != nil {
@@ -187,13 +203,18 @@ func createRecordPlanBaselineInTx(ctx context.Context, access planAccess, config
 		return planningbiz.RecordPlanBaselineSummary{}, planBaselineForbidden()
 	}
 	var lockedRev int64
-	err = access.tx.QueryRowContext(ctx, `SELECT revision FROM records
+	var archivedAt, terminatedAt, frozenAt sql.NullTime
+	err = access.tx.QueryRowContext(ctx, `SELECT revision, archived_at, terminated_at, frozen_at FROM records
 		WHERE (tenant_id,project_id,id)=($1,$2,$3) AND deleted_at IS NULL FOR UPDATE`,
-		access.actor.TenantID(), access.projectID, root.ID).Scan(&lockedRev)
-	if errors.Is(err, sql.ErrNoRows) {
+		access.actor.TenantID(), access.projectID, root.ID).Scan(&lockedRev, &archivedAt, &terminatedAt, &frozenAt)
+	if errors.Is(err, sql.ErrNoRows) || archivedAt.Valid {
 		return planningbiz.RecordPlanBaselineSummary{}, invisibleRecord()
 	}
 	if err != nil {
+		return planningbiz.RecordPlanBaselineSummary{}, err
+	}
+	// Check lifecycle state after the row lock so concurrent termination or freeze cannot slip past.
+	if err := workitemmodel.RequireRecordMutable(terminatedAt.Valid, frozenAt.Valid); err != nil {
 		return planningbiz.RecordPlanBaselineSummary{}, err
 	}
 	root.Revision = lockedRev
@@ -603,6 +624,9 @@ func (s *Service) UpdateRecordPlanBaseline(ctx context.Context, actor planningbi
 		if !allowed {
 			return planBaselineForbidden()
 		}
+		if err := lockRecordMutableForBaseline(ctx, tx, actor.TenantID(), projectID, root.ID); err != nil {
+			return err
+		}
 		err = tx.QueryRowContext(ctx, `SELECT id::text, record_id::text, name, description,
 			record_revision, created_at, COALESCE(created_by_member_id, ''), updated_at
 			FROM record_plan_baselines
@@ -677,6 +701,9 @@ func (s *Service) DeleteRecordPlanBaseline(ctx context.Context, actor planningbi
 		}
 		if !allowed {
 			return planBaselineForbidden()
+		}
+		if err := lockRecordMutableForBaseline(ctx, tx, actor.TenantID(), projectID, root.ID); err != nil {
+			return err
 		}
 		result, err := tx.ExecContext(ctx, `DELETE FROM record_plan_baselines
 			WHERE (tenant_id,project_id,record_id,id)=($1,$2,$3,$4)`,

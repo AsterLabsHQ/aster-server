@@ -235,6 +235,9 @@ func (s *Service) deactivateTenantMember(ctx context.Context, tx *sql.Tx, actor 
 		if err := requireAnotherTenantOwner(ctx, tx, actor.TenantID(), member.ID); err != nil {
 			return err
 		}
+		if err := removeEmergencyOwnerTx(ctx, tx, actor.TenantID(), member.ID); err != nil {
+			return err
+		}
 	}
 	// Keep the existing project-to-space order used by commands that lock both.
 	projectRows, err := tx.QueryContext(ctx, `SELECT p.id, m.role FROM projects p

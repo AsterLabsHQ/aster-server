@@ -10,8 +10,12 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | agent_run | answer | work_item | member | — | Triggering human with current access | active | forbidden | Check revision, open question and delegation before requeueing the same run |
 | agent_run | ask | work_item | agent-delegated | — | Active delegated attempt with the ask_human tool | active | concealed | Revalidate the run credential, current lease, participants and source in the question transaction. Release the attempt on success |
+| agent_run | comment_add | work_item | agent-delegated | — | Both participants may comment on the run item with the comment_add tool | active | forbidden | Recheck the credential, lease and tool in the write transaction. Replay within the same run |
 | agent_run | control | work_item | member | — | Triggering human or direct project administrator with current access | active | forbidden | Check revision, authority and state. Resume only after cleanup and renewed permission checks |
 | agent_run | read | work_item | member | — | Direct human project member with current work item visibility | retained | concealed | Recheck parent visibility on every page. Only the triggering member can see the manual instruction |
+| agent_run | record_patch | work_item | agent-delegated | — | Both participants may apply the exact patch to the assigned run item with the record_patch tool | active | forbidden | Recheck the credential, lease, execution mode, tool and agent revision in the write transaction |
+| agent_run | record_read | work_item | agent-delegated | — | Active delegated attempt with the record_read tool | active | concealed | Read only the data visible to both the agent and the triggering member in the run project |
+| agent_run | record_search | work_item | agent-delegated | — | Active delegated attempt with the record_search tool | active | omitted | Apply both participants' visibility in the run project before ordering and paging |
 | agent_run | start | work_item | member | — | Direct human project editor or administrator and an eligible agent with work item access | active | forbidden | Recheck permissions on manual retries. Execute requires the agent to be the sole assignee. Record rejected assignments and mentions as failed runs |
 | agent_runtime | claim | tenant | runtime | — | Registered runtime bound to a compatible queued run | active | forbidden | Check organization and agent capacity in the claim transaction. Only replay a still valid claim to the same instance |
 | agent_runtime | execute | tenant | runtime | — | Current owner of a live attempt | active | concealed | Lock and recheck the runtime, attempt and lease before starting, rotating or renewing. Never replay a run credential |
@@ -42,6 +46,10 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | member_access_token | manage | tenant | member | — | Active members manage their own tokens. Active tenant administrators can inspect or revoke other tokens and issue read-only agent tokens | active issuance or retained metadata | forbidden | Only the person can issue their own human token. Issuance and revocation recheck the caller under the directory and linked-account locks. Agent tokens are restricted to explicitly approved reads within existing permissions |
 | member_notification | acknowledge | tenant | member | — | Current recipient and current source visibility | retained | concealed | Recheck recipient and source access under the write locks |
 | member_notification | read | tenant | member | — | Current recipient and retained content subject to current visibility | retained | omitted | — |
+| member_notification_preferences | read | tenant | member | — | Active members read their own notification preferences | default or saved | forbidden | — |
+| member_notification_preferences | update | tenant | member | — | Active members change their own notification preferences | default or saved | forbidden | Recheck membership under the directory lock and match the expected revision |
+| member_work_time | read | tenant | member | — | Active members read their own working time and absences. Active tenant administrators read any active tenant member's working time | active | concealed | — |
+| member_work_time | write | tenant | member | — | Active members replace their own working time and absences. Active tenant administrators replace any active tenant member's working time | active | concealed | Lock the tenant directory and member identities in canonical order, recheck caller and target authority, and compare expectedRevision under the row lock |
 | metric_board | edit | project | member | — | Current project administrator or eligible board collaborator; access and lifecycle operations may require administration | active or eligible soft deleted | forbidden | Recheck the parent and board under existing write locks |
 | metric_board | edit_space | space | member | — | Current space administrator or eligible board collaborator; access and lifecycle operations may require administration | active or eligible soft deleted | forbidden | Recheck the parent and board under existing write locks |
 | metric_board | lookup | tenant | member, installation | work_items:read | Admit the subject before resolving the board home; live container and board access are checked separately | active | concealed | — |
@@ -66,7 +74,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | panorama_view | read_deleted | space | member | — | Personal owner or shared view administrator with current space access | soft deleted | concealed | — |
 | panorama_view | restore | space | member | — | Personal owner or shared view administrator with current space access | soft deleted | concealed | Recheck the current space and tombstone under the write lock |
 | permission_preview | explain | project | member | — | Direct project administrator | active | forbidden | Explicit administrator preview of a specified member |
-| plan_topology | manage | tenant | member | — | Direct tenant administrator may inspect complete plan dependency incidence; the command separately checks access to each named target | active | forbidden | Resolve topology authority and keep the grant stable before reading private graph state for a mutation |
+| plan_topology | manage | tenant | member | — | Direct tenant administrator may inspect complete plan dependency incidence; the command separately checks access to each named target. A project editor who may update the target can add an edge inside the project, and learns only whether it closes a cycle | active | forbidden | Resolve topology authority and keep the grant stable before reading private graph state for a mutation |
 | project | manage | space | member | — | Current project administrator or space administrator where expressly supported | active | forbidden | — |
 | project | read | space | member, installation | projects:read | Active project member or current installation grant | active | concealed | — |
 | project_definition | manage | project | member | — | Current direct project administrator or effective home space administrator | active | forbidden | Recheck the effective administrator after locking before a write |
@@ -84,6 +92,15 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | project_view | restore | project | member | — | Personal owner or authorized shared view administrator with current type access | soft deleted | concealed | Recheck role, type and tombstone before restoring |
 | recent_item | mark | tenant | member | — | Current member and current target access | active | concealed | Explicit member command records access |
 | recent_item | read | tenant | member | — | Current user's recent items with live target access | retained and visible now | omitted | — |
+| record_batch | cancel | project | member | — | Project read access and the member who created the batch | queued or running | concealed | Lock the batch and end its lease. A group in progress is rolled back |
+| record_batch | create | project | member | — | Project write access, or project administrator or editor to delete | active project | forbidden | Store the member and the items. The worker checks every item again |
+| record_batch | execute | project | process | — | Process claims a due batch and reauthorizes the member who created it | queued or running | forbidden | Apply the rules of the direct batch operations to every item under the project write lock |
+| record_batch | read | project | member | — | Project read access and the member who created the batch | not expired | concealed | — |
+| record_export | cancel | project | member | — | Project read access and the member who created the export | not expired | concealed | Lock the export, end its lease and give up its file |
+| record_export | create | project | member | — | Project read access and current readable columns | active project | forbidden | Store the member. The worker checks export grants and visibility again |
+| record_export | download | project | member | — | Project read access and the member who created the export | ready and not expired | concealed | Compare the current row, export and field access with the file before signing a short-lived address |
+| record_export | execute | project | process | — | Process claims a queued export and reauthorizes the member who created it | queued or running | forbidden | Read rows, export grants and fields with the current access of the member in one snapshot |
+| record_export | read | project | member | — | Project read access and the member who created the export | not expired | concealed | — |
 | record_import | apply | project | member, installation | work_items:write | Project write access and the session initiator | pending, or previously queued for exact replay | concealed | Confirm the preview proof and type create permission under lock. Recheck owner on replay and capture application token scopes for execution |
 | record_import | cancel | project | member, installation | work_items:write | Project write access and the session initiator or direct project administrator | retained, while cancelable for mutation | concealed | Lock the session before cancellation |
 | record_import | create | project | member, installation | work_items:write | Project write access, work item type create permission and writable column policy | active project and enabled type | forbidden | Store the originating member or installation |
@@ -103,10 +120,10 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | record_plan_draft | publish | record_plan | member | — | Live tenant administrator and direct project administrator with access to affected endpoints | draft | forbidden | Recheck complete operation authority and the preview proof under the write guard |
 | record_plan_draft | read | record_plan | member, installation | work_items:read | Parent read and projection of authorized rows | draft | omitted | — |
 | record_plan_draft | reset | record_plan | member | — | Direct project administrator with complete draft authority | draft | forbidden | Check complete authority before reading the current draft |
-| record_plan_schedule | apply | project | member | — | Live active tenant administrator and direct administrator of each named project with current affected endpoint authority | active | forbidden | Lock tenant and projects, then compare the reviewed preview proof before mutation |
+| record_plan_schedule | apply | project | member | — | Live active tenant administrator and direct administrator of each named project with current affected endpoint authority. For a change to one activity in a single plan, also a project editor with update access to every activity that moves | active | forbidden | Lock tenant and projects, then compare the reviewed preview proof before mutation. For an editor, activities and links that they cannot see are treated as absent |
 | record_plan_schedule | discover | project | member | — | Live active tenant administrator and direct administrator of the initiating and every returned project | active | forbidden | Inaccessible peer yields a topology outcome without partial coordinates or contents |
-| record_plan_schedule | preview | project | member | — | Live active tenant administrator and direct administrator of each named project with current affected endpoint authority | active | forbidden | Evaluate the complete graph within the read snapshot |
-| record_plan_schedule | undo | project | member | — | Original active tenant administrator who directly administers the initiation project and every named project | retained | forbidden | Check receipt anchor before payload, then recheck current endpoint authority before mutation or replay |
+| record_plan_schedule | preview | project | member | — | Live active tenant administrator and direct administrator of each named project with current affected endpoint authority. For a change to one activity in a single plan, also a project editor with update access to every activity that moves | active | forbidden | Evaluate the complete graph within the read snapshot, or for an editor the part that they can see |
+| record_plan_schedule | undo | project | member | — | Original active tenant administrator who directly administers the initiation project and every named project, or the original editor for a change to one activity in a single plan | retained | forbidden | Check receipt anchor before payload, then recheck current endpoint authority before mutation or replay |
 | review_element | change | node_attempt | member | — | Trim and Add require live tenant administration and direct administration of the named project before evaluating the binding, dependencies or conditions | current active attempt | forbidden | — |
 | review_issue | raise | node_attempt | member | — | Eligible reviewer for the parent and issue operation | current active attempt | forbidden | — |
 | review_issue | read | node_attempt | member, installation | work_items:read | Current and pinned node read plus issue and element visibility | current or retained | omitted | — |
@@ -119,12 +136,13 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | webhook_delivery | replay | event_subscription | member, installation | events:manage | Same administrator or current installation authority as subscription management and an eligible event | eligible recent failure | concealed | Refresh route and compare captured and current body |
 | webhook_delivery | send | event_subscription | process | — | Current subscription, audience, project grant and projected body | leased | omitted | Reauthorize with the live projection before network send |
 | work_item | batch_update | project | member, installation | work_items:write | Per-record read, update and batch permissions | active | forbidden | Single commands retain their own checks when applied in bulk |
+| work_item | copy | project | member | — | Readable source work item, project write access, type create and writable initial fields; copying subtasks requires read and create access per visible subtask | active or archived source, new copy | forbidden | Lock source rows FOR SHARE in the same transaction without bumping source revision, skip hidden fields and subtasks without hints, drop invalid values with caller-readable field IDs, and create through the standard creation path |
 | work_item | create | project | member, installation | work_items:read + work_items:write | Current project write access, type create and writable initial fields | new | forbidden | Validate proposed record and links. Replay uses current read and field policy |
-| work_item | delete | project | member | — | Readable record, current delete policy, live tenant administration and direct project administration before evaluating dependencies | active or archived as supported | concealed | — |
+| work_item | delete | project | member | — | Readable record and current delete policy, or direct project administration without one | active or archived as supported | concealed | Evaluate all dependencies. Only administrators learn which kind prevents the change |
 | work_item | export | project | member, installation | work_items:read | Row read, export action and exportable field projection | active | omitted | — |
 | work_item | read | project | member, installation | work_items:read | Project scope, current type and row audience | active, or explicitly archived for eligible members | concealed | — |
-| work_item | recover | project | member | — | Current visibility and recover policy; tasks require live tenant administration and direct project administration before evaluating dependencies | soft deleted | concealed | Identify and lock retained record before recovering |
-| work_item | transition | project | member, installation | work_items:write | Row is readable and actor may perform the current transition | active, current flow revision | forbidden | Use live state, fixed workflow and proposed payload; automatic archive requires live tenant administration and direct project administration |
+| work_item | recover | project | member | — | Current visibility and recover policy, or direct project administration without one | soft deleted | concealed | Identify and lock retained record, then evaluate all dependencies. Only administrators learn which kind prevents the change |
+| work_item | transition | project | member, installation | work_items:write | Row is readable and actor may perform the current transition | active, current flow revision | forbidden | Use live state, fixed workflow and proposed payload; automatic archive also needs the archive policy, or direct project administration without one, and a member |
 | work_item | update | project | member, installation | work_items:read + work_items:write | Current read and write access, action and exact patch policy | active | forbidden | Recheck locked record and evaluate the proposed state |
 | work_item_attachment | download | work_item_field | member, installation | work_items:read | Readable active row, readable field and actual file reference | mounted | concealed | — |
 | work_item_field | read | work_item | member, installation | work_items:read | Current, historical or pinned field policy with current group and role facts | current, retained or flow pinned | omitted | — |
@@ -136,24 +154,39 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 
 ## HTTP entries
 
-Only entries marked `member-token (human or agent)` accept agent member tokens. Other `member-token` entries require a human. Agent reads still require normal resource permissions. Runtime credentials are accepted only on the HTTPS runtime control routes. Run credentials are restricted to HTTPS POST on the matching run's questions endpoint.
+Only entries marked `member-token (human or agent)` accept agent member tokens. Other `member-token` entries require a human. Agent reads still require normal resource permissions. Runtime credentials are accepted only on the HTTPS runtime control routes. Run credentials allow HTTPS POST to the matching run's questions endpoint and to `/open/v1/agent-runtime/v1/mcp`. Each tool requires a live delegation and the configured tool grant. Both participants' permissions apply.
 
 | Method | Path | Entry class | Allowed credentials | Installation scope alternatives |
 | --- | --- | --- | --- | --- |
 | GET | `/healthz` | public | anonymous | — |
 | POST | `/oauth/token` | credential-exchange | installation-secret | — |
 | GET | `/open/v1/account` | public | anonymous | — |
+| GET | `/open/v1/account/contacts` | account-session | account-session | — |
+| POST | `/open/v1/account/contacts` | account-session | account-session | — |
+| DELETE | `/open/v1/account/contacts/{kind}/{value}` | account-session | account-session | — |
 | GET | `/open/v1/account/enter` | public | anonymous | — |
 | POST | `/open/v1/account/enter:issue` | account-session | account-session | — |
+| GET | `/open/v1/account/invitations` | account-session | account-session | — |
+| POST | `/open/v1/account/invitations/{invitationId}:accept` | account-session | account-session | — |
+| POST | `/open/v1/account/invitations/{invitationId}:decline` | account-session | account-session | — |
+| POST | `/open/v1/account/invitations:inspect` | public | anonymous | — |
 | GET | `/open/v1/account/organizations` | account-session | account-session | — |
+| POST | `/open/v1/account/organizations` | account-session | account-session | — |
 | PUT | `/open/v1/account/password` | account-session | account-session | — |
 | POST | `/open/v1/account/password-setup:complete` | credential-exchange | password-setup-token | — |
 | POST | `/open/v1/account/password-setup:inspect` | credential-exchange | password-setup-token | — |
+| POST | `/open/v1/account/password:reset` | credential-exchange | verification-code | — |
 | DELETE | `/open/v1/account/session` | account-session | account-session | — |
 | GET | `/open/v1/account/session` | account-session | account-session | — |
 | POST | `/open/v1/account/session` | credential-exchange | password | — |
+| POST | `/open/v1/account/session:by-code` | credential-exchange | verification-code | — |
+| POST | `/open/v1/account/session:renew` | account-session | account-session | — |
+| GET | `/open/v1/account/sign-in-options` | public | anonymous | — |
+| POST | `/open/v1/account/verification-codes` | credential-exchange | anonymous, account-session | — |
+| POST | `/open/v1/account:register` | credential-exchange | verification-code | — |
 | POST | `/open/v1/agent-runtime/v1/claim` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/heartbeat` | agent-runtime | agent-runtime | — |
+| POST | `/open/v1/agent-runtime/v1/mcp` | agent-run | agent-run | — |
 | GET | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/activities` | agent-runtime | agent-runtime | — |
 | POST | `/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/finish` | agent-runtime | agent-runtime | — |
@@ -172,6 +205,8 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/application-installations/{installationId}:rotate-secret` | member-only | member-session, member-token | — |
 | GET | `/open/v1/applications` | member-only | member-session, member-token | — |
 | POST | `/open/v1/applications` | member-only | member-session, member-token | — |
+| GET | `/open/v1/auth/connections/{connectionId}/callback` | public | anonymous | — |
+| GET | `/open/v1/auth/connections/{connectionId}:start` | public | anonymous | — |
 | GET | `/open/v1/auth/enter` | public | anonymous | — |
 | POST | `/open/v1/auth/enter:complete` | credential-exchange | sign-in-ticket | — |
 | GET | `/open/v1/auth/methods` | public | anonymous | — |
@@ -180,6 +215,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/auth/session` | session-optional | anonymous, member-session | — |
 | GET | `/open/v1/auth/session` | session-only | member-session | — |
 | POST | `/open/v1/auth/session` | credential-exchange | password | — |
+| POST | `/open/v1/auth/session:renew` | session-only | member-session | — |
 | POST | `/open/v1/cross-project-plan-schedules:apply` | member-only | member-session, member-token | — |
 | POST | `/open/v1/cross-project-plan-schedules:preview` | member-only | member-session, member-token | — |
 | POST | `/open/v1/cross-project-plan-schedules:undo` | member-only | member-session, member-token | — |
@@ -188,8 +224,14 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/holiday-calendars/{region}/{year}` | account-session | account-session | — |
 | GET | `/open/v1/holiday-calendars/{region}/{year}` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/holiday-calendars/{region}/{year}` | account-session | account-session | — |
+| POST | `/open/v1/mcp` | member-token-only | member-token | — |
 | GET | `/open/v1/me` | installation | member-session, member-token (human or agent), installation-token | none |
 | GET | `/open/v1/me/followed-work-items` | member-only | member-session, member-token (human or agent) | — |
+| GET | `/open/v1/me/identity-links` | session-only | member-session | — |
+| POST | `/open/v1/me/identity-links` | session-only | member-session | — |
+| DELETE | `/open/v1/me/identity-links/{connectionId}` | session-only | member-session | — |
+| GET | `/open/v1/me/notification-preferences` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/me/notification-preferences` | member-only | member-session, member-token | — |
 | GET | `/open/v1/me/notifications` | member-only | member-session, member-token (human or agent) | — |
 | GET | `/open/v1/me/notifications/unread-count` | member-only | member-session, member-token (human or agent) | — |
 | GET | `/open/v1/me/notifications/{notificationId}/metric-digest` | member-only | member-session, member-token (human or agent) | — |
@@ -198,6 +240,9 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | PUT | `/open/v1/me/password` | session-only | member-session | — |
 | GET | `/open/v1/me/recent-items` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/me/recent-items` | member-only | member-session, member-token | — |
+| GET | `/open/v1/me/sessions` | session-only | member-session | — |
+| DELETE | `/open/v1/me/sessions/{sessionId}` | session-only | member-session | — |
+| POST | `/open/v1/me/sessions:end-others` | session-only | member-session | — |
 | DELETE | `/open/v1/metric-boards/{boardId}` | member-only | member-session, member-token | — |
 | GET | `/open/v1/metric-boards/{boardId}` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | PUT | `/open/v1/metric-boards/{boardId}` | member-only | member-session, member-token | — |
@@ -248,6 +293,8 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/planning-teams` | member-only | member-session, member-token | — |
 | GET | `/open/v1/planning-teams/{teamId}` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/planning-teams/{teamId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/platform/settings` | account-session | account-session | — |
+| PUT | `/open/v1/platform/settings` | account-session | account-session | — |
 | GET | `/open/v1/projects` | installation | member-session, member-token (human or agent), installation-token | projects:read |
 | POST | `/open/v1/projects` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/recycle-bin` | member-only | member-session, member-token (human or agent) | — |
@@ -315,6 +362,16 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/projects/{projectId}/permission-groups` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/projects/{projectId}/permissions:preview` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/plan-baselines:batch-create` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/record-batches` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/record-batches` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/record-batches/{batchId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/record-batches/{batchId}/rejections` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/record-batches/{batchId}:cancel` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/record-exports` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/record-exports` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/record-exports/{exportId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/record-exports/{exportId}:cancel` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/record-exports/{exportId}:download` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/record-import-template` | installation | member-session, member-token (human or agent), installation-token | work_items:write |
 | POST | `/open/v1/projects/{projectId}/record-imports` | installation | member-session, member-token, installation-token | work_items:write |
 | GET | `/open/v1/projects/{projectId}/record-imports/{importId}` | installation | member-session, member-token (human or agent), installation-token | work_items:write |
@@ -339,6 +396,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/projects/{projectId}/records/batch-node-action:preview` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/batch-transition:apply` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/batch-transition:preview` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/batch-transition:targets` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/batch-update:apply` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/batch-update:preview` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/workflow-migrations:apply` | member-only | member-session, member-token | — |
@@ -415,6 +473,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:preview-attach` | installation | member-session, member-token, installation-token | work_items:read + work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}:query` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/rollups` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
+| GET | `/open/v1/projects/{projectId}/records/{recordId}/sprint-report` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:apply` | installation | member-session, member-token, installation-token | work_items:write |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/task-templates/{templateId}:preview-schedule` | installation | member-session, member-token, installation-token | work_items:write |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/tasks/{taskId}/node` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
@@ -425,11 +484,30 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/projects/{projectId}/records/{recordId}/time-entries/{entryId}` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:archive` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:change-type` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:copy` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:freeze` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:move-sprint-items` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:preview-type-change` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}:restore` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:resume` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:terminate` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:unfreeze` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records/{recordId}:update-field-group` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records:attachments` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records:capabilities` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records:changes` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:export` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records:group` | member-only | member-session, member-token | — |
 | POST | `/open/v1/projects/{projectId}/records:query` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
+| POST | `/open/v1/projects/{projectId}/records:query-history` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records:rank` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/records:select` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/role-default-bindings` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/projects/{projectId}/role-default-bindings` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/settings` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/settings` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/sprints` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/task-templates` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | GET | `/open/v1/projects/{projectId}/template-capture-preview` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/view-recycle-bin` | member-only | member-session, member-token (human or agent) | — |
@@ -467,6 +545,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/spaces` | member-only | member-session, member-token | — |
 | GET | `/open/v1/spaces/recycle-bin` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/spaces/recycle-bin/{spaceId}:restore` | member-only | member-session, member-token | — |
+| GET | `/open/v1/spaces/{spaceId}/access-availability` | member-only | member-session, member-token | — |
 | GET | `/open/v1/spaces/{spaceId}/access-policy` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/spaces/{spaceId}/access-policy` | member-only | member-session, member-token | — |
 | GET | `/open/v1/spaces/{spaceId}/access-requests` | member-only | member-session, member-token (human or agent) | — |
@@ -493,6 +572,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}/sync/{direction}/runs` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:accept` | member-only | member-session, member-token | — |
 | POST | `/open/v1/spaces/{spaceId}/cross-space-relations/{relationId}:revoke` | member-only | member-session, member-token | — |
+| POST | `/open/v1/spaces/{spaceId}/flow-metrics:query` | member-only | member-session, member-token | — |
 | GET | `/open/v1/spaces/{spaceId}/incoming-work-item-type-reuses` | member-only | member-session, member-token (human or agent) | — |
 | GET | `/open/v1/spaces/{spaceId}/lifecycle` | member-only | member-session, member-token (human or agent) | — |
 | GET | `/open/v1/spaces/{spaceId}/member-candidates` | member-only | member-session, member-token (human or agent) | — |
@@ -562,6 +642,22 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/tenant/agents` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/agents/{agentId}` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/tenant/agents/{agentId}` | session-only | member-session | — |
+| GET | `/open/v1/tenant/domains` | session-only | member-session | — |
+| POST | `/open/v1/tenant/domains` | session-only | member-session | — |
+| DELETE | `/open/v1/tenant/domains/{domain}` | session-only | member-session | — |
+| POST | `/open/v1/tenant/domains/{domain}:verify` | session-only | member-session | — |
+| GET | `/open/v1/tenant/identity-connections` | session-only | member-session | — |
+| POST | `/open/v1/tenant/identity-connections` | session-only | member-session | — |
+| DELETE | `/open/v1/tenant/identity-connections/{connectionId}` | session-only | member-session | — |
+| GET | `/open/v1/tenant/identity-connections/{connectionId}` | session-only | member-session | — |
+| PUT | `/open/v1/tenant/identity-connections/{connectionId}` | session-only | member-session | — |
+| POST | `/open/v1/tenant/identity-connections/{connectionId}:activate` | session-only | member-session | — |
+| POST | `/open/v1/tenant/identity-connections/{connectionId}:disable` | session-only | member-session | — |
+| POST | `/open/v1/tenant/identity-connections/{connectionId}:test` | session-only | member-session | — |
+| GET | `/open/v1/tenant/invitations` | member-only | member-session, member-token | — |
+| POST | `/open/v1/tenant/invitations` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/tenant/invitations/{invitationId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/tenant/invitations/{invitationId}:resend` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/members` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/tenant/members` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/members/{memberId}` | member-only | member-session, member-token (human or agent) | — |
@@ -573,12 +669,16 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | POST | `/open/v1/tenant/members/{memberId}/password-setup` | session-only | member-session | — |
 | PUT | `/open/v1/tenant/members/{memberId}/profile` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/tenant/members/{memberId}/role` | session-only | member-session | — |
+| GET | `/open/v1/tenant/members/{memberId}/work-time` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/tenant/members/{memberId}/work-time` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/organization-directory` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/tenant/organization-directory` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/permission-groups` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/tenant/permission-groups` | member-only | member-session, member-token | — |
 | GET | `/open/v1/tenant/permission-groups/{groupId}` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/tenant/permission-groups/{groupId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/tenant/sign-in-policy` | session-only | member-session | — |
+| PUT | `/open/v1/tenant/sign-in-policy` | session-only | member-session | — |
 | GET | `/open/v1/tenant/work-calendar` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/tenant/work-calendar` | member-only | member-session, member-token | — |
 | POST | `/open/v1/tenant/work-calendar:preview` | member-only | member-session, member-token | — |
@@ -593,7 +693,8 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `ones bench-write` | benchmark | Explicit benchmark database guard. Runs benchmark writes and fixture workers. |
 | `ones create-platform-admin` | operator | Operator database write authority. Establishes a personal platform administrator. |
 | `ones create-tenant` | operator | Operator database write authority. Bootstraps the owner of an organization. |
-| `ones deliver-events` | worker | Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery. |
+| `ones deliver-events` | worker | Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery. With SMTP configured, use the identity key to decrypt queued identity mail and recheck member preferences and visibility before sending notification mail. |
+| `ones disable-sso-required` | operator | Operator database write authority. Ends the enforced sign-in of one organization when its service fails. |
 | `ones file-lifecycle` | operator | Database read access to upload lifetimes. Prints lifecycle rules for an operator to apply separately. |
 | `ones import-holidays` | operator | Operator database write authority and access to the supplied holiday calendar file. |
 | `ones inspect-event-pipeline` | operator | Database read access and Kafka metadata access. Contains internal delivery and projection diagnostics. |
@@ -605,7 +706,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `ones run-automation` | worker | Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority. |
 | `ones run-file-jobs` | worker | Runtime database role and private object storage. Process authorized multipart sessions, verify content hashes and reclaim unbound files under fenced leases. |
 | `ones run-media-jobs` | worker | Runtime database role, private storage and coordinator mTLS certificate. Process approved media recipes under fenced leases without direct runtime access. |
-| `ones run-workflow-jobs` | worker | Runtime database role. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse, record imports and member node submissions from queue coordinates. |
+| `ones run-workflow-jobs` | worker | Runtime database role and private object storage. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse, record imports, background exports, background batches and member node submissions from queue coordinates. |
 | `ones search-reindex` | operator | Runtime database role with search-document writes. Rebuild all sources or the named project. |
 | `ones seed-demo` | operator | Development database owner or equivalent write role. |
 | `ones serve` | service | Runtime database role and HTTP credential registry. Inline workflow workers are optional. |
@@ -619,10 +720,17 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | --- | --- |
 | `CleanupExpiredAgentRuns` | Retire expired runtime attempts and time out agent runs in bounded batches |
 | `CleanupExpiredMemberSessions` | Delete only expired member sessions using a bounded maintenance batch |
+| `CleanupExpiredRecordBatches` | Remove expired batches of work item changes using a bounded maintenance batch |
+| `CleanupExpiredRecordExports` | Remove the files of canceled and expired exports, and expired exports, using a bounded maintenance batch |
 | `CleanupExpiredRecordImports` | Release expired imports and remove expired preview payloads using a bounded maintenance batch |
+| `NotifyDueWorkItems` | Remind current handlers of open work items that they can read, once for each due date |
 | `RunNextCrossProjectNodeStart` | Reconcile plan work against current cross-project scheduling authority |
 | `RunNextCrossSpaceSync` | Run approved cross-space synchronization against current grants and queue proof |
+| `RunNextInvitationRoles` | Apply accepted organization invitation space and project role grants using the inviter's current rights |
 | `RunNextProjectWorkflowUpgrade` | Apply eligible published workflow upgrades using current project state |
+| `RunNextRecordBatch` | Change the work items of a due batch in groups with the current access of the member who created it |
+| `RunNextRecordExport` | Write the file of a queued export with the current access of its owner. Store it privately under a fenced lease |
 | `RunNextRecordImport` | Recheck the originating member or installation, captured application scopes and current project grants for every batch |
 | `RunNextRecordNodeIntent` | Revalidate each originating member and exact node attempt before an atomic submission group. Keep waiting and worker diagnostics private. |
+| `RunNextStatusSpans` | Derive the time that work items spent in each status from the events of one project. Readers check visibility |
 | `RunNextWorkItemTypeReuse` | Retry pending reuse under current source, target and approval state |

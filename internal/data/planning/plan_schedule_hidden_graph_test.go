@@ -164,10 +164,78 @@ func TestPlanScheduleHiddenLocalGraphDoesNotAffectEditorOnPostgres(t *testing.T)
 	const unknownReceipt = "00000000-0000-7000-8000-000000000019"
 	for _, id := range []string{result.ApplicationID, unknownReceipt} {
 		_, err = repo.Planning.UndoRecordPlanSchedule(ctx, planningActor(editor), project.ID, root.ID, id)
-		requireDomainError(t, err, http.StatusForbidden, "record_plan_schedule_authority_required")
+		requireDomainError(t, err, http.StatusNotFound, "record_plan_schedule_application_not_found")
 	}
 	_, err = repo.Planning.UndoRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, result.ApplicationID)
 	must(t, err)
+
+	// An editor moves one activity with everything after it that they can see.
+	// The hidden successor of the same activity stays and does not show.
+	next := create("plan-task", root.ID, "Visible successor")
+	link := func(target workitemmodel.Record) {
+		t.Helper()
+		_, err := repo.Planning.UpdateRecordPlanTaskDependencies(ctx, planningActor(admin), project.ID, root.ID, target.ID,
+			planningmodel.UpdateRecordPlanTaskDependenciesInput{
+				Revision: planActivityRevisionFixture(t, repo, admin, project.ID, root.ID, "record:"+target.ID),
+				Set:      []planningmodel.TaskDependency{{PredecessorID: task.ID, Kind: "finish_to_start"}},
+			})
+		must(t, err)
+	}
+	dates := func() string {
+		t.Helper()
+		var parts []string
+		for _, item := range []workitemmodel.Record{task, next, hidden} {
+			current, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, item.ID)
+			must(t, err)
+			parts = append(parts, current.Schedule.StartDate+"/"+current.Schedule.DueDate)
+		}
+		return strings.Join(parts, " ")
+	}
+	link(next)
+	drag.Change.ExpectedScheduleRevision = planScheduleProofFixture(t, repo, editor, project.ID, root.ID, "record:"+task.ID)
+	visiblePreview, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(editor), project.ID, root.ID, drag)
+	must(t, err)
+	link(hidden)
+	if proof := planScheduleProofFixture(t, repo, editor, project.ID, root.ID, "record:"+task.ID); proof != drag.Change.ExpectedScheduleRevision {
+		t.Fatal("a hidden dependency changed the editor's schedule revision")
+	}
+	samePreview, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(editor), project.ID, root.ID, drag)
+	must(t, err)
+	if !reflect.DeepEqual(visiblePreview, samePreview) || len(visiblePreview.Items) != 2 {
+		t.Fatalf("a hidden successor changed the editor's preview: %+v / %+v", visiblePreview, samePreview)
+	}
+	original := dates()
+	moved, status := apply(editor, drag, visiblePreview.PreviewHash)
+	if status.status != http.StatusOK || moved.ChangedCount != 2 || moved.ApplicationID == "" {
+		t.Fatalf("the editor could not reschedule visible activities: %+v %+v", status, moved)
+	}
+	if got := dates(); got != "2026-12-08/2026-12-08 2026-12-09/2026-12-09 2026-12-07/2026-12-07" {
+		t.Fatalf("dates after the editor's change: %s", got)
+	}
+	var denials []outcome
+	for _, rowID := range []string{"record:" + hidden.ID, "record:" + unknownReceipt} {
+		_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(editor), project.ID, root.ID, planningmodel.RecordPlanScheduleInput{
+			Direction: "forward", Change: &planningmodel.RecordPlanScheduleChange{RowID: rowID, Date: "2026-12-09"}})
+		denials = append(denials, observation(err))
+	}
+	if denials[0].code != "record_action_forbidden" || !reflect.DeepEqual(denials[0], denials[1]) {
+		t.Fatalf("a hidden activity differs from an unknown one: %+v", denials)
+	}
+	_, err = repo.Planning.UndoRecordPlanSchedule(ctx, planningActor(admin), project.ID, root.ID, moved.ApplicationID)
+	requireDomainError(t, err, http.StatusNotFound, "record_plan_schedule_application_not_found")
+	undone, err := repo.Planning.UndoRecordPlanSchedule(ctx, planningActor(editor), project.ID, root.ID, moved.ApplicationID)
+	must(t, err)
+	if undone.ChangedCount != 2 || dates() != original {
+		t.Fatalf("the editor could not undo their change: %+v %s", undone, dates())
+	}
+	viewer := testworld.Actor{TenantID: admin.TenantID, MemberID: "fang"}
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, viewer.MemberID, "viewer")
+	must(t, err)
+	_, err = repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(viewer), project.ID, root.ID, drag)
+	requireDomainError(t, err, http.StatusForbidden, "project_read_only")
+	if slices.ContainsFunc(getPlan(viewer).Rows, func(row planningfixture.RecordPlanRow) bool { return row.ScheduleRevision != "" }) {
+		t.Fatal("a viewer received a schedule revision")
+	}
 
 	// A member can still edit one authorized activity without running a complete calculation.
 	live, err := repo.WorkItems.Record(ctx, workItemActor(editor), project.ID, task.ID)

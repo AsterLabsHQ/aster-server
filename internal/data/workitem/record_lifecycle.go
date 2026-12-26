@@ -5,9 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	eventmodel "github.com/AsterLabsHQ/aster-server/internal/biz/event"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
@@ -40,13 +45,6 @@ func (s *Service) SetRecordArchived(ctx context.Context, actor workitembiz.Actor
 		result = record
 		if (record.ArchivedAt != nil) == archived {
 			result, err = access.projectLifecycleResult(ctx, result)
-			return err
-		}
-		action := "restore"
-		if archived {
-			action = "archive"
-		}
-		if err := access.requireRecordLifecycleTopology(ctx, record, action); err != nil {
 			return err
 		}
 		if err := s.checkLifecycleChange(ctx, access, record, archived, nil); err != nil {
@@ -98,23 +96,28 @@ func (access recordAccess) requireLifecycleAction(ctx context.Context, record wo
 			return err
 		}
 	}
-	rule := action.policy.Restore
 	if archived {
-		rule = action.policy.Archive
+		return action.requireArchive(ctx, access, record)
 	}
-	return action.require(ctx, access, record, rule, access.writing)
+	return action.require(ctx, access, record, action.policy.Restore, access.writing)
 }
 
 // earlier contains only rows whose selected change passed every guard in the plan.
 func (s *Service) checkLifecycleChange(ctx context.Context, access recordAccess, record workitembiz.Record, archived bool, earlier []string) error {
 	tx, tenantID, projectID := access.tx, access.actor.TenantID(), access.projectID
 	if archived {
-		return checkRecordArchiveWithEarlier(ctx, tx, tenantID, projectID, record, earlier)
+		return access.checkArchive(ctx, record, earlier)
 	}
-	if err := checkRecordRestore(ctx, tx, tenantID, projectID, record, earlier, nil); err != nil {
-		return err
+	err := checkRecordRestore(ctx, tx, tenantID, projectID, record, earlier, nil)
+	if err == nil {
+		err = s.checkRecordActivationCompatibility(ctx, access, record)
 	}
-	return s.checkRecordActivationCompatibility(ctx, access, record)
+	return access.recycleDependencyError(err, "record_unarchive_blocked", "此工作项的依赖或配置需要处理，暂时无法恢复")
+}
+
+func (access recordAccess) checkArchive(ctx context.Context, record workitembiz.Record, earlier []string) error {
+	err := checkRecordArchiveReferences(ctx, access.tx, access.actor.TenantID(), access.projectID, record, earlier)
+	return access.recycleDependencyError(err, "record_archive_blocked", "此工作项仍有依赖，暂时无法归档")
 }
 
 func (s *Service) checkRecordActivationCompatibility(ctx context.Context, access recordAccess, record workitembiz.Record) error {
@@ -160,11 +163,7 @@ func recordArchiveTime() time.Time {
 	return time.Now().UTC().Truncate(time.Microsecond)
 }
 
-func checkRecordArchive(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record) error {
-	return checkRecordArchiveWithEarlier(ctx, tx, tenantID, projectID, record, nil)
-}
-
-func checkRecordArchiveWithEarlier(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record, earlier []string) error {
+func checkRecordArchiveReferences(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record, earlier []string) error {
 	var activeChildren bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM tasks t JOIN records child USING (tenant_id, project_id, id)
@@ -252,6 +251,390 @@ func (access recordAccess) projectLifecycleResult(ctx context.Context, record wo
 	}
 	result.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, authzsql.NotDeleted)
 	return result, err
+}
+
+const maxRecordLifecycleNoteRunes = 1000
+
+func normalizeRecordLifecycleNote(note string) (string, error) {
+	trimmed := strings.TrimSpace(note)
+	if !utf8.ValidString(trimmed) || strings.ContainsRune(trimmed, 0) || utf8.RuneCountInString(trimmed) > maxRecordLifecycleNoteRunes {
+		return "", invalid("invalid_lifecycle_note", "备注最多 1000 个字符")
+	}
+	return trimmed, nil
+}
+
+// TerminateRecord marks one work item as terminated after verifying rights, revision,
+// completion state, configured reasons, and active sub-tasks.
+func (s *Service) TerminateRecord(ctx context.Context, actor workitembiz.Actor, projectID, recordID string, input workitembiz.TerminateRecordInput) (workitembiz.Record, error) {
+	if actor.IsApplication() {
+		return workitembiz.Record{}, applicationOperationForbidden()
+	}
+	if !input.Revision.Valid() {
+		return workitembiz.Record{}, invalid("invalid_revision", "请提供有效的工作项修订号")
+	}
+	if input.ReasonID != "" && !workitembiz.ConfigIdentifier.MatchString(input.ReasonID) {
+		return workitembiz.Record{}, invalid("invalid_termination_reason", "请选择当前工作项类型已启用的终止原因")
+	}
+	note, err := normalizeRecordLifecycleNote(input.Note)
+	if err != nil {
+		return workitembiz.Record{}, err
+	}
+	var result workitembiz.Record
+	err = s.writeProjectWithTenantGuard(ctx, actor, projectID, "", true, func(tx *sql.Tx, configRevision int64) error {
+		human, err := authzread.IsHumanMemberTx(ctx, tx, actor.Subject)
+		if err != nil {
+			return err
+		}
+		if !human {
+			return forbidden("agent_token_read_only", "智能体身份无权执行此操作")
+		}
+		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+		if err != nil {
+			return err
+		}
+		record, err := access.loadLifecycleRecord(ctx, recordID)
+		if err != nil {
+			return err
+		}
+		action, err := access.loadRecordActionAccess(ctx, record.ID)
+		if err != nil {
+			return err
+		}
+		if err := action.requireArchive(ctx, access, record); err != nil {
+			return err
+		}
+		if record.ArchivedAt != nil {
+			return conflict("record_archived", "已归档的工作项不能执行此操作")
+		}
+		if err := access.requireWorkItemRevision(ctx, recordID, input.Revision); err != nil {
+			return err
+		}
+		result = record
+		if record.Termination != nil {
+			result, err = access.projectLifecycleResult(ctx, result)
+			return err
+		}
+		if statusCategory(record.Workflow, record.Status) == "done" {
+			return conflict("record_already_completed", "已完成的工作项不能终止")
+		}
+		if err := validateRecordTerminationReason(ctx, access, configRevision, record.TypeID, input.ReasonID); err != nil {
+			return err
+		}
+		if err := checkRecordTerminationChildren(ctx, tx, actor.TenantID(), projectID, record.ID); err != nil {
+			return access.recycleDependencyError(err, "record_termination_blocked", "此工作项仍有依赖，暂时无法终止")
+		}
+		at := recordArchiveTime()
+		result.Termination = &workitembiz.RecordTermination{
+			At:       at,
+			MemberID: actor.MemberID(),
+			ReasonID: input.ReasonID,
+			Note:     note,
+		}
+		result.Revision, err = (recordLifecycleWriter{effects: s.recordWrites}).SetRecordTerminatedTx(ctx, tx, actor.TenantID(), projectID, record.ID, result.Termination, record.Revision)
+		if errors.Is(err, sql.ErrNoRows) {
+			return conflict("stale_revision", "工作项已更新，请刷新后重试")
+		}
+		if err != nil {
+			return err
+		}
+		revoked, err := revokePendingCosignIntentsTx(ctx, tx, actor.TenantID(), projectID, record.ID, "", 0, "record_terminated")
+		if err != nil {
+			return err
+		}
+		if err := writeRevokedConsentNotices(ctx, tx, s.notifications, actor.TenantID(), revoked); err != nil {
+			return err
+		}
+		if record.HasNodeFlow {
+			revokedAttempts, err := invalidateAllRecordNodeVotes(ctx, tx, s.recordWrites.NodeStarts, actor.TenantID(), projectID, record.ID)
+			if err != nil {
+				return err
+			}
+			if err := s.appendRecordNodeConfirmationsRevoked(ctx, tx, actor, projectID, result, revokedAttempts); err != nil {
+				return err
+			}
+		}
+		eventData := map[string]any{"terminatedAt": at}
+		if input.ReasonID != "" {
+			eventData["reasonId"] = input.ReasonID
+		}
+		if note != "" {
+			eventData["note"] = note
+		}
+		if err := s.appendProjectEvent(ctx, tx, actor, projectID, eventmodel.RecordTerminatedEvent, recordResource(result), eventData); err != nil {
+			return err
+		}
+		if err := s.reconcileClosedReviewIssues(ctx, access, recordID); err != nil {
+			return err
+		}
+		// Terminated predecessors no longer block downstream nodes or deliverable gates.
+		if wake := s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStarts; wake != nil {
+			if _, err := wake(ctx, tx, actor, projectID, []string{recordID}); err != nil {
+				return err
+			}
+		}
+		if _, err := s.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordID); err != nil {
+			return err
+		}
+		result, err = access.projectLifecycleResult(ctx, result)
+		return err
+	})
+	if err != nil {
+		return workitembiz.Record{}, err
+	}
+	return result, nil
+}
+
+// ResumeRecord clears termination on one work item while preserving any freeze.
+func (s *Service) ResumeRecord(ctx context.Context, actor workitembiz.Actor, projectID, recordID string, input workitembiz.ResumeRecordInput) (workitembiz.Record, error) {
+	if actor.IsApplication() {
+		return workitembiz.Record{}, applicationOperationForbidden()
+	}
+	if !input.Revision.Valid() {
+		return workitembiz.Record{}, invalid("invalid_revision", "请提供有效的工作项修订号")
+	}
+	note, err := normalizeRecordLifecycleNote(input.Note)
+	if err != nil {
+		return workitembiz.Record{}, err
+	}
+	var result workitembiz.Record
+	err = s.writeProjectWithTenantGuard(ctx, actor, projectID, "", true, func(tx *sql.Tx, _ int64) error {
+		human, err := authzread.IsHumanMemberTx(ctx, tx, actor.Subject)
+		if err != nil {
+			return err
+		}
+		if !human {
+			return forbidden("agent_token_read_only", "智能体身份无权执行此操作")
+		}
+		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+		if err != nil {
+			return err
+		}
+		record, err := access.loadLifecycleRecord(ctx, recordID)
+		if err != nil {
+			return err
+		}
+		action, err := access.loadRecordActionAccess(ctx, record.ID)
+		if err != nil {
+			return err
+		}
+		if err := action.require(ctx, access, record, action.policy.Restore, access.writing); err != nil {
+			return err
+		}
+		if record.ArchivedAt != nil {
+			return conflict("record_archived", "已归档的工作项不能执行此操作")
+		}
+		if err := access.requireWorkItemRevision(ctx, recordID, input.Revision); err != nil {
+			return err
+		}
+		result = record
+		if record.Termination == nil {
+			result, err = access.projectLifecycleResult(ctx, result)
+			return err
+		}
+		previousAt := record.Termination.At
+		result.Termination = nil
+		result.Revision, err = (recordLifecycleWriter{effects: s.recordWrites}).SetRecordTerminatedTx(ctx, tx, actor.TenantID(), projectID, record.ID, nil, record.Revision)
+		if errors.Is(err, sql.ErrNoRows) {
+			return conflict("stale_revision", "工作项已更新，请刷新后重试")
+		}
+		if err != nil {
+			return err
+		}
+		eventData := map[string]any{"previousTerminatedAt": previousAt}
+		if note != "" {
+			eventData["note"] = note
+		}
+		if err := s.appendProjectEvent(ctx, tx, actor, projectID, eventmodel.RecordResumedEvent, recordResource(result), eventData); err != nil {
+			return err
+		}
+		if result.Freeze == nil {
+			changed, err := s.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordID)
+			if err != nil {
+				return err
+			}
+			if len(changed) != 0 {
+				result, err = findFullRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		result, err = access.projectLifecycleResult(ctx, result)
+		return err
+	})
+	if err != nil {
+		return workitembiz.Record{}, err
+	}
+	return result, nil
+}
+
+// FreezeRecord pauses mutations on one work item until it is unfrozen.
+func (s *Service) FreezeRecord(ctx context.Context, actor workitembiz.Actor, projectID, recordID string, input workitembiz.FreezeRecordInput) (workitembiz.Record, error) {
+	return s.setRecordFrozen(ctx, actor, projectID, recordID, input.Revision, input.Note, true)
+}
+
+// UnfreezeRecord lifts a freeze on one work item.
+func (s *Service) UnfreezeRecord(ctx context.Context, actor workitembiz.Actor, projectID, recordID string, input workitembiz.UnfreezeRecordInput) (workitembiz.Record, error) {
+	return s.setRecordFrozen(ctx, actor, projectID, recordID, input.Revision, input.Note, false)
+}
+
+func (s *Service) setRecordFrozen(ctx context.Context, actor workitembiz.Actor, projectID, recordID string, revision workitembiz.WorkItemRevision, rawNote string, frozen bool) (workitembiz.Record, error) {
+	if actor.IsApplication() {
+		return workitembiz.Record{}, applicationOperationForbidden()
+	}
+	if !revision.Valid() {
+		return workitembiz.Record{}, invalid("invalid_revision", "请提供有效的工作项修订号")
+	}
+	note, err := normalizeRecordLifecycleNote(rawNote)
+	if err != nil {
+		return workitembiz.Record{}, err
+	}
+	var result workitembiz.Record
+	err = s.writeProjectWithTenantGuard(ctx, actor, projectID, "", true, func(tx *sql.Tx, _ int64) error {
+		human, err := authzread.IsHumanMemberTx(ctx, tx, actor.Subject)
+		if err != nil {
+			return err
+		}
+		if !human {
+			return forbidden("agent_token_read_only", "智能体身份无权执行此操作")
+		}
+		access, err := loadRecordWriteAccess(ctx, tx, actor, projectID)
+		if err != nil {
+			return err
+		}
+		if !access.admin && !access.projectEditor {
+			return forbidden("project_read_only", "当前成员没有项目写权限")
+		}
+		record, err := access.loadLifecycleRecord(ctx, recordID)
+		if err != nil {
+			return err
+		}
+		action, err := access.loadRecordActionAccess(ctx, record.ID)
+		if err != nil {
+			return err
+		}
+		if err := action.require(ctx, access, record, action.policy.Update, access.writing); err != nil {
+			return err
+		}
+		if record.ArchivedAt != nil {
+			return conflict("record_archived", "已归档的工作项不能执行此操作")
+		}
+		if err := access.requireWorkItemRevision(ctx, recordID, revision); err != nil {
+			return err
+		}
+		result = record
+		if (record.Freeze != nil) == frozen {
+			result, err = access.projectLifecycleResult(ctx, result)
+			return err
+		}
+		var eventType string
+		eventData := map[string]any{}
+		if frozen {
+			at := recordArchiveTime()
+			result.Freeze = &workitembiz.RecordFreeze{
+				At:       at,
+				MemberID: actor.MemberID(),
+				Note:     note,
+			}
+			eventType = eventmodel.RecordFrozenEvent
+			eventData["frozenAt"] = at
+		} else {
+			eventType = eventmodel.RecordUnfrozenEvent
+			eventData["previousFrozenAt"] = record.Freeze.At
+			result.Freeze = nil
+		}
+		if note != "" {
+			eventData["note"] = note
+		}
+		result.Revision, err = (recordLifecycleWriter{effects: s.recordWrites}).SetRecordFrozenTx(ctx, tx, actor.TenantID(), projectID, record.ID, result.Freeze, record.Revision)
+		if errors.Is(err, sql.ErrNoRows) {
+			return conflict("stale_revision", "工作项已更新，请刷新后重试")
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.appendProjectEvent(ctx, tx, actor, projectID, eventType, recordResource(result), eventData); err != nil {
+			return err
+		}
+		if !frozen && result.Termination == nil {
+			changed, err := s.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordID)
+			if err != nil {
+				return err
+			}
+			if len(changed) != 0 {
+				result, err = findFullRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+				if err != nil {
+					return err
+				}
+			}
+		}
+		result, err = access.projectLifecycleResult(ctx, result)
+		return err
+	})
+	if err != nil {
+		return workitembiz.Record{}, err
+	}
+	return result, nil
+}
+
+func validateRecordTerminationReason(ctx context.Context, access recordAccess, configRevision int64, typeID, reasonID string) error {
+	definition, err := access.projectDefinitions.load(ctx, access.tx, access.actor.TenantID(), access.projectID, configRevision)
+	if err != nil {
+		return err
+	}
+	var reasons []configmodel.TerminationReason
+	for _, kind := range definition.Types {
+		if kind.ID == typeID {
+			reasons = kind.TerminationReasons
+			break
+		}
+	}
+	hasEnabled := false
+	matchedEnabled := false
+	for _, reason := range reasons {
+		if reason.Disabled {
+			continue
+		}
+		hasEnabled = true
+		if reason.ID == reasonID {
+			matchedEnabled = true
+		}
+	}
+	if !hasEnabled {
+		if reasonID != "" {
+			return invalid("termination_reason_not_allowed", "当前工作项类型未启用终止原因，无需填写原因")
+		}
+		return nil
+	}
+	if reasonID == "" {
+		return invalid("termination_reason_required", "请选择终止原因")
+	}
+	if !matchedEnabled {
+		return invalid("invalid_termination_reason", "请选择当前工作项类型已启用的终止原因")
+	}
+	return nil
+}
+
+func checkRecordTerminationChildren(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) error {
+	var activeChildren bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM tasks t
+		JOIN records child USING (tenant_id, project_id, id)
+		JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+			= (child.tenant_id, child.project_id, child.flow_config_revision, child.type_id, child.flow_key)
+		WHERE t.tenant_id = $1 AND t.project_id = $2 AND t.owner_id = $3
+		  AND child.archived_at IS NULL AND child.deleted_at IS NULL AND child.terminated_at IS NULL
+		  AND NOT EXISTS (
+			SELECT 1 FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
+			WHERE status_definition->>'id' = child.status AND status_definition->>'category' = 'done'
+		  )
+	)`, tenantID, projectID, recordID).Scan(&activeChildren); err != nil {
+		return err
+	}
+	if activeChildren {
+		return conflict("record_has_active_children", "请先完成、终止或归档此工作项下尚未结束的子任务")
+	}
+	return nil
 }
 
 // Archiving or recycling an issue closes it independently of its status.

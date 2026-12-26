@@ -84,8 +84,24 @@ type storedPanoramaView struct {
 
 // OptionDef describes one select/multi-select option on a work item field.
 type OptionDef struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Disabled bool   `json:"disabled,omitempty"`
+	ParentID string `json:"parentId,omitempty"`
+}
+
+func optionParentMap(options []OptionDef) map[string]string {
+	var parents map[string]string
+	for _, opt := range options {
+		if opt.ParentID == "" {
+			continue
+		}
+		if parents == nil {
+			parents = make(map[string]string)
+		}
+		parents[opt.ID] = opt.ParentID
+	}
+	return parents
 }
 
 type optionDef = OptionDef

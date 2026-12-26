@@ -58,6 +58,11 @@ func (s *spaceAccessHTTPStore) SpaceAccessRequests(_ context.Context, actor defi
 	return s.page, s.err
 }
 
+func (s *spaceAccessHTTPStore) SpaceAccessAvailability(_ context.Context, actor definitionbiz.Actor, spaceID string) (definitionbiz.SpaceAccessAvailability, error) {
+	s.track(actor, spaceID)
+	return definitionbiz.SpaceAccessAvailability{SpaceName: "Space", CanRequest: true}, s.err
+}
+
 func (s *spaceAccessHTTPStore) SpaceAccessRequestDetail(_ context.Context, actor definitionbiz.Actor, spaceID, requestID string) (definitionbiz.SpaceAccessRequest, error) {
 	s.track(actor, spaceID)
 	s.requestID = requestID
@@ -83,6 +88,7 @@ func (s *spaceAccessHTTPStore) DecideSpaceAccessRequest(_ context.Context, actor
 func TestSpaceAccessTransport(t *testing.T) {
 	const spacePath = "/open/v1/spaces/space-a"
 	const policyPath = spacePath + "/access-policy"
+	const availabilityPath = spacePath + "/access-availability"
 	const requestPath = spacePath + "/access-requests"
 	const detailPath = requestPath + "/request-a"
 	const decidePath = detailPath + ":decide"
@@ -118,7 +124,7 @@ func TestSpaceAccessTransport(t *testing.T) {
 		}
 	}
 	for _, target := range []struct{ method, path, body string }{
-		{http.MethodGet, policyPath, ""}, {http.MethodPut, policyPath, emptyPolicy},
+		{http.MethodGet, availabilityPath, ""}, {http.MethodGet, policyPath, ""}, {http.MethodPut, policyPath, emptyPolicy},
 		{http.MethodGet, requestPath, ""}, {http.MethodPost, requestPath, submitBody},
 		{http.MethodGet, detailPath, ""}, {http.MethodPost, decidePath, decisionBody},
 	} {
@@ -183,6 +189,9 @@ func TestSpaceAccessTransport(t *testing.T) {
 		t.Fatalf("malformed or unauthorized requests reached Store: %d", data.calls)
 	}
 
+	if res := request(http.MethodGet, availabilityPath, testToken, ""); res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"spaceName":"Space","member":false,"canRequest":true}` {
+		t.Fatalf("availability: %d %s", res.Code, res.Body.String())
+	}
 	res := request(http.MethodGet, policyPath, testToken, "")
 	if res.Code != http.StatusOK || strings.TrimSpace(res.Body.String()) != `{"revision":0,"approverMemberIds":[]}` ||
 		data.spaceID != "space-a" || data.actor.MemberID() != "member" || data.actor.RequestID == "" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
@@ -28,7 +29,10 @@ func LoadAutomationWorkerSourceTx(ctx context.Context, tx *sql.Tx, actor automat
 		return automationmodel.WorkerSource{}, err
 	}
 	if sharedProject {
-		if err := lockSharedAutomationWorkerSource(ctx, access, sourceID, rule.Action.Kind == "set_fields"); err != nil {
+		writesFields := slices.ContainsFunc(rule.EffectiveActions(), func(action automationmodel.AutomationAction) bool {
+			return action.Kind == "set_fields"
+		})
+		if err := lockSharedAutomationWorkerSource(ctx, access, sourceID, writesFields); err != nil {
 			return automationmodel.WorkerSource{}, err
 		}
 	}
@@ -70,6 +74,9 @@ func LoadAutomationWorkerRecipientsTx(ctx context.Context, tx *sql.Tx, input aut
 	access, source, err := loadAutomationActionWorkItem(ctx, tx, input)
 	if err != nil {
 		return automationmodel.NotificationRecipients{}, err
+	}
+	if input.DryRun && input.PreviewOverlay != nil {
+		applyPreviewOverlay(&source, input.PreviewOverlay)
 	}
 	if err := access.requireRecordVisibility(ctx, source.ID, true); err != nil {
 		return automationmodel.NotificationRecipients{}, err
@@ -132,7 +139,14 @@ func LoadAutomationCollectionPreviewAudienceTx(ctx context.Context, tx *sql.Tx, 
 			if err != nil {
 				return nil, err
 			}
-			plans, err := resolveAutomationNotificationRecipients(ctx, access, sources, rule.Action, automationNotificationNodeOrigin{})
+			var notificationAction automationmodel.AutomationAction
+			for _, action := range rule.EffectiveActions() {
+				if action.Kind == automationSendNotification {
+					notificationAction = action
+					break
+				}
+			}
+			plans, err := resolveAutomationNotificationRecipients(ctx, access, sources, notificationAction, automationNotificationNodeOrigin{})
 			if err != nil {
 				return nil, err
 			}

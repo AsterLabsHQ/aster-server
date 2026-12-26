@@ -54,8 +54,16 @@ func (s *Service) SpaceUserGroups(ctx context.Context, actor definitionbiz.Actor
 				admins.MemberIDs = append(admins.MemberIDs, member.ID)
 			}
 		}
+		for _, group := range []*definitionbiz.SpaceSystemUserGroup{&admins, &members} {
+			if group.Departments, err = permissionGroupDepartments(ctx, tx, actor.TenantID(), group.DepartmentIDs); err != nil {
+				return definitionbiz.SpaceUserGroupDirectory{}, err
+			}
+		}
 		groups, err := listPermissionGroups(ctx, tx, actor.TenantID(), spaceID, false)
 		if err != nil {
+			return definitionbiz.SpaceUserGroupDirectory{}, err
+		}
+		if err := countPermissionGroupMembers(ctx, tx, actor.TenantID(), spaceID, groups); err != nil {
 			return definitionbiz.SpaceUserGroupDirectory{}, err
 		}
 		return definitionbiz.SpaceUserGroupDirectory{SystemGroups: []definitionbiz.SpaceSystemUserGroup{admins, members}, CustomGroups: groups,
@@ -68,8 +76,59 @@ func (s *Service) SpaceUserGroup(ctx context.Context, actor definitionbiz.Actor,
 		if _, err := requireSpaceAdmin(ctx, tx, actor, spaceID, false); err != nil {
 			return identitymodel.TenantPermissionGroup{}, err
 		}
-		return loadSpacePermissionGroup(ctx, tx, actor.TenantID(), spaceID, groupID, false)
+		group, err := loadSpacePermissionGroup(ctx, tx, actor.TenantID(), spaceID, groupID, false)
+		if err != nil {
+			return identitymodel.TenantPermissionGroup{}, err
+		}
+		return nameGroupDepartments(ctx, tx, actor.TenantID(), group)
 	})
+}
+
+// The names stay out of the group that events and later writes use.
+func nameGroupDepartments(ctx context.Context, tx *sql.Tx, tenantID string, group identitymodel.TenantPermissionGroup) (identitymodel.TenantPermissionGroup, error) {
+	var err error
+	group.Departments, err = permissionGroupDepartments(ctx, tx, tenantID, group.DepartmentIDs)
+	return group, err
+}
+
+func permissionGroupDepartments(ctx context.Context, tx *sql.Tx, tenantID string, ids []string) ([]identitymodel.PermissionGroupDepartment, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, name FROM tenant_departments WHERE tenant_id=$1 AND id=ANY($2::text[])
+		ORDER BY name COLLATE "C", id`, tenantID, ids)
+	return querySpaceRows(rows, err, func(row scanner) (identitymodel.PermissionGroupDepartment, error) {
+		var department identitymodel.PermissionGroupDepartment
+		err := row.Scan(&department.ID, &department.Name)
+		return department, err
+	})
+}
+
+func countPermissionGroupMembers(ctx context.Context, tx *sql.Tx, tenantID, spaceID string, groups []identitymodel.TenantPermissionGroupSummary) error {
+	type groupCount struct {
+		id    string
+		count int
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT g.id, count(m.member_id) FROM tenant_permission_groups g
+		LEFT JOIN tenant_permission_group_effective_members m ON (m.tenant_id,m.group_id)=(g.tenant_id,g.id)
+		WHERE (g.tenant_id,g.space_id)=($1,$2) GROUP BY g.id`, tenantID, spaceID)
+	counts, err := querySpaceRows(rows, err, func(row scanner) (groupCount, error) {
+		var item groupCount
+		err := row.Scan(&item.id, &item.count)
+		return item, err
+	})
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]int, len(counts))
+	for _, item := range counts {
+		byID[item.id] = item.count
+	}
+	for i := range groups {
+		count := byID[groups[i].ID]
+		groups[i].MemberCount = &count
+	}
+	return nil
 }
 
 func (s *Service) CreateSpaceUserGroup(ctx context.Context, actor definitionbiz.Actor, spaceID string, input identitymodel.CreateTenantPermissionGroupInput) (identitymodel.TenantPermissionGroup, error) {
@@ -96,7 +155,7 @@ func (s *Service) CreateSpaceUserGroup(ctx context.Context, actor definitionbiz.
 		if err := s.appendSpacePermissionGroupChange(ctx, tx, actor, nil, group); err != nil {
 			return identitymodel.TenantPermissionGroup{}, err
 		}
-		return group, nil
+		return nameGroupDepartments(ctx, tx, actor.TenantID(), group)
 	})
 }
 
@@ -124,7 +183,11 @@ func (s *Service) UpdateSpaceUserGroup(ctx context.Context, actor definitionbiz.
 		if input.Revision != group.Revision {
 			return identitymodel.TenantPermissionGroup{}, conflict("stale_permission_group_revision", "权限组已更新，请刷新后重试")
 		}
-		return s.replaceSpacePermissionGroup(ctx, scope, actor, group, name, input.Active, members, departments)
+		group, err = s.replaceSpacePermissionGroup(ctx, scope, actor, group, name, input.Active, members, departments)
+		if err != nil {
+			return identitymodel.TenantPermissionGroup{}, err
+		}
+		return nameGroupDepartments(ctx, tx, actor.TenantID(), group)
 	})
 }
 
@@ -165,7 +228,7 @@ func (s *Service) appendSpacePermissionGroupChange(ctx context.Context, tx *sql.
 		eventType = "space.user_group_created"
 	}
 	return appendSpaceEvent(ctx, tx, actor, group.SpaceID, eventType,
-		eventResource{Type: "space_user_group", ID: group.ID, Revision: group.Revision}, s.clock.Now().UTC(),
+		eventResource{Type: "space_user_group", ID: group.ID, Revision: group.Revision, Name: group.Name}, s.clock.Now().UTC(),
 		map[string]any{"groupId": group.ID, "revision": group.Revision},
 		map[string]any{"before": before, "after": group})
 }

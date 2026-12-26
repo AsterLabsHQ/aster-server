@@ -94,9 +94,6 @@ func TestRecordPlanRestrictedSettingsAndActivityRevisionOnPostgres(t *testing.T)
 	link := planningbiz.TaskDependency{PredecessorID: predecessor.ID, Kind: "finish_to_finish"}
 	_, err = repo.Planning.UpdateRecordPlanTaskDependencies(ctx, planningActor(editor), project.ID, root.ID, target.ID,
 		planningbiz.UpdateRecordPlanTaskDependenciesInput{Revision: beforeActivity, Set: []planningbiz.TaskDependency{link}})
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
-	_, err = repo.Planning.UpdateRecordPlanTaskDependencies(ctx, planningActor(admin), project.ID, root.ID, target.ID,
-		planningbiz.UpdateRecordPlanTaskDependenciesInput{Revision: proof(admin), Set: []planningbiz.TaskDependency{link}})
 	must(t, err)
 	begin := proof(editor)
 	if begin == beforeActivity {

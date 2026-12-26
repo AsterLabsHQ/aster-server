@@ -136,6 +136,23 @@ func TestRecordLinkCursorAndRelatedViewNameTemplate(t *testing.T) {
 	}
 }
 
+func TestNodeSubmissionOutcomeHidesTechnicalFailures(t *testing.T) {
+	for _, test := range [][4]string{
+		{"applied", "", "applied", ""},
+		{"pending", "", "pending", ""},
+		{"pending", "review_issues_open", "pending", "review_issues_open"},
+		{"pending", "intent_technical_failure", "pending", ""},
+		{"blocked", "intent_technical_failure_limit", "rejected", "node_submission_failed"},
+		{"expired", "intent_expired", "rejected", "intent_expired"},
+		{"revoked", "role_removed", "rejected", "role_removed"},
+		{"revoked", "", "rejected", "node_submission_failed"},
+	} {
+		if state, code := nodeSubmissionOutcome(test[0], test[1]); state != test[2] || code != test[3] {
+			t.Errorf("%s %q: got %s %q, want %s %q", test[0], test[1], state, code, test[2], test[3])
+		}
+	}
+}
+
 func asError(err error, target **errs.Error) bool {
 	if err == nil {
 		return false

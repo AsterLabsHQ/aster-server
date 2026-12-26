@@ -3,6 +3,7 @@ package planning_test
 import (
 	"net/http"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
@@ -56,10 +57,10 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 			TargetID: target, Revision: planActivityRevisionFixture(t, repo, actor, project.ID, root.ID, target), Set: []planningbiz.PlanActivityDependency{{PredecessorID: pred, Kind: kind}},
 		})
 	}
-	_, err = set(editor, intakeID, root.Revision, shipID, ff)
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
-	_, err = set(admin, intakeID, root.Revision, shipID, ff)
-	requireDomainError(t, err, http.StatusConflict, "plan_activity_dependency_cycle")
+	for _, actor := range []testworld.Actor{editor, admin} {
+		_, err = set(actor, intakeID, root.Revision, shipID, ff)
+		requireDomainError(t, err, http.StatusConflict, "plan_activity_dependency_cycle")
+	}
 	_, err = set(editor, "record:"+second.ID, second.Revision, "node:"+outside.ID+":intake", ff)
 	requireDomainError(t, err, http.StatusNotFound, "plan_activity_dependency_endpoint_not_found")
 	_, err = set(editor, "record:"+locked.ID, locked.Revision, buildID, ff)
@@ -74,7 +75,7 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 	rootEdit, err := set(admin, buildID, root.Revision, "record:"+hidden.ID, ff)
 	must(t, err)
 	oldEditorRevision := planActivityRevisionFixture(t, repo, editor, project.ID, root.ID, "record:"+second.ID)
-	taskEdit, err := set(admin, "record:"+second.ID, second.Revision, buildID, ff)
+	taskEdit, err := set(editor, "record:"+second.ID, second.Revision, buildID, ff)
 	must(t, err)
 	if rootEdit.RecordID != root.ID || rootEdit.Revision != root.Revision+1 || taskEdit.RecordID != second.ID || taskEdit.Revision != second.Revision+1 {
 		t.Fatalf("unexpected mixed edit revisions: root=%+v task=%+v", rootEdit, taskEdit)
@@ -117,6 +118,16 @@ func TestRecordPlanActivityDependenciesOnPostgres(t *testing.T) {
 		admin.TenantID, project.ID, second.ID, taskEdit.Revision).Scan(&auditCount, &outboxCount))
 	if auditCount != 1 || outboxCount != 2 {
 		t.Fatalf("expected one metadata-only audit and two private outbox events, found %d and %d", auditCount, outboxCount)
+	}
+	for _, reader := range []testworld.Actor{editor, admin} {
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader), project.ID, second.ID, workitemmodel.RecordPageQuery{})
+		must(t, err)
+		index := slices.IndexFunc(history.Items, func(entry workitemmodel.RecordHistoryEntry) bool {
+			return entry.Type == "work_item.plan_activity_dependencies_updated"
+		})
+		if index < 0 || string(history.Items[index].Data) != `{"removeCount":0,"setCount":1}` {
+			t.Fatalf("plan activity dependency history mismatch for %s: %+v", reader.MemberID, history.Items)
+		}
 	}
 	started := "in_progress"
 	progress, err := repo.WorkItems.UpdateRecord(ctx, workItemActor(editor), project.ID, second.ID, workitemtx.UpdateRecordTxInput{Revision: taskEdit.Revision, Status: &started})

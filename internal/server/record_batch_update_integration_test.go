@@ -2,11 +2,13 @@ package server_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	identitymodel "github.com/AsterLabsHQ/aster-server/internal/biz/identity/model"
@@ -14,7 +16,6 @@ import (
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
-	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/projectfixture"
@@ -73,10 +74,10 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	slices.SortFunc(records, func(a, b workitemmodel.Record) int { return strings.Compare(a.ID, b.ID) })
 	private := create("private", "仅对参与人可见", nil, []string{editor.MemberID})
 	sensitive := create("sensitive", "字段权限", notes, nil)
-	rows := func(records ...workitemmodel.Record) []workitemdata.WorkItemBatchItem {
-		result := make([]workitemdata.WorkItemBatchItem, 0, len(records))
+	rows := func(records ...workitemmodel.Record) []workitemmodel.RecordBatchUpdateItem {
+		result := make([]workitemmodel.RecordBatchUpdateItem, 0, len(records))
 		for _, item := range records {
-			result = append(result, workitemdata.WorkItemBatchItem{ID: item.ID, Revision: currentWorkItemRevision(t, world, editor, project.ID, item.ID)})
+			result = append(result, workitemmodel.RecordBatchUpdateItem{ID: item.ID, Revision: currentWorkItemRevision(t, world, editor, project.ID, item.ID)})
 		}
 		return result
 	}
@@ -242,4 +243,186 @@ func TestRecordBatchUpdateOnPostgres(t *testing.T) {
 	must(t, err)
 	_, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, editor), project.ID, dependent.ID)
 	must(t, err)
+}
+
+// Rows of one batch take different values, as in a paste from a spreadsheet.
+func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	trace := &pgfixture.QueryTrace{}
+	db := pgfixture.OpenWithTracer(t, ctx, trace)
+	world := projectfixture.New(db)
+	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	editor := testworld.Actor{TenantID: owner.TenantID, MemberID: "zhou"}
+	must(t, world.BootstrapTenantAdmin(ctx, owner.TenantID, owner.MemberID))
+	group, err := world.Identity.CreateTenantPermissionGroup(ctx, identityTestSubject(t, owner), owner.RequestID, identitymodel.CreateTenantPermissionGroupInput{Name: "可修改受控字段", MemberIDs: []string{owner.MemberID}})
+	must(t, err)
+	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, owner), "表格粘贴验收")
+	must(t, err)
+	release := publishAPITestTemplate(t, world, owner, space.ID, configmodel.ProjectDefinition{Revision: 1,
+		Fields: []configmodel.ProjectField{{ID: "notes", Key: "notes", Name: "备注", Kind: "text"}, {ID: "points", Key: "points", Name: "点数", Kind: "number"},
+			{ID: "level", Key: "level", Name: "级别", Kind: "select", Options: []configmodel.Option{{ID: "high", Label: "高"}, {ID: "low", Label: "低"}}},
+			{ID: "reviewer", Key: "reviewer", Name: "评审人", Kind: "member"}, {ID: "guarded", Key: "guarded", Name: "受控", Kind: "text"}},
+		Types: []configmodel.ProjectWorkItemType{{ID: "story", Key: "story", Name: "需求", FieldBindings: []configmodel.ProjectFieldBinding{
+			{FieldID: "notes"}, {FieldID: "points"}, {FieldID: "level"}, {FieldID: "reviewer"}, {FieldID: "guarded", WriteGroupIDs: []string{group.ID}}}},
+			{ID: "sealed", Key: "sealed", Name: "已封存", ActionPolicy: &configmodel.WorkItemActionPolicy{BatchUpdate: &configmodel.WorkItemActionRule{Creator: true}}}},
+	})
+	project, err := createAPITestProjectFromTemplate(t, ctx, world, owner, configmodel.CreateProjectInput{Name: "表格粘贴验收项目", SpaceID: space.ID}, release)
+	must(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, owner), project.ID, editor.MemberID, "editor")
+	must(t, err)
+	config, err := world.Definition.Config(ctx, definitionActorForAPITest(t, owner), project.ID)
+	must(t, err)
+	first, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "story", Title: "原标题",
+		Values: map[string]json.RawMessage{"notes": json.RawMessage(`"原值"`)}, AssigneeIDs: []string{editor.MemberID}}, "")
+	must(t, err)
+	const rowCount = 500
+	_, err = db.ExecContext(ctx, `INSERT INTO records
+		(tenant_id,project_id,id,type_id,title,status,attributes,config_revision,flow_key,created_by_member_id)
+		SELECT r.tenant_id,r.project_id,('019232bc-0080-7000-8002-' || lpad(to_hex(ordinal),12,'0'))::uuid,
+			r.type_id,r.title,r.status,r.attributes,r.config_revision,r.flow_key,r.created_by_member_id
+		FROM records r CROSS JOIN generate_series(1,$4::int) AS fixture(ordinal)
+		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, owner.TenantID, project.ID, first.ID, rowCount-1)
+	must(t, err)
+	ids := []string{first.ID}
+	for i := 1; i < rowCount; i++ {
+		ids = append(ids, fmt.Sprintf("019232bc-0080-7000-8002-%012x", i))
+	}
+	row := func(index int) workitemmodel.RecordBatchUpdateItem {
+		return workitemmodel.RecordBatchUpdateItem{ID: ids[index], Revision: currentWorkItemRevision(t, world, editor, project.ID, ids[index])}
+	}
+	preview := func(items ...workitemmodel.RecordBatchUpdateItem) workitembiz.RecordBatchUpdatePreview {
+		t.Helper()
+		result, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID,
+			workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, Items: items})
+		must(t, err)
+		return result
+	}
+
+	kept, emptied := row(0), row(0)
+	kept.Values = map[string]json.RawMessage{"points": json.RawMessage(`1`)}
+	emptied.Values, emptied.AssigneeIDs = kept.Values, []string{}
+	if a, b := preview(kept), preview(emptied); !a.CanApply || !b.CanApply || a.PreviewHash == b.PreviewHash {
+		t.Fatalf("clearing the assignees hashed like keeping them: %+v %+v", a, b)
+	}
+	crowded := row(1)
+	crowded.Values = make(map[string]json.RawMessage)
+	for i := range 81 {
+		crowded.Values[fmt.Sprintf("unknown-%d", i)] = json.RawMessage(`1`)
+	}
+	for name, input := range map[string]workitemfixture.RecordBatchUpdateInput{
+		"a row without changes":  {Items: []workitemmodel.RecordBatchUpdateItem{kept, row(1)}},
+		"shared and row changes": {Items: []workitemmodel.RecordBatchUpdateItem{kept}, Schedule: &workitemfixture.Schedule{}},
+		"too many rows":          {Items: make([]workitemmodel.RecordBatchUpdateItem, rowCount+1)},
+		"too many cells":         {Items: []workitemmodel.RecordBatchUpdateItem{crowded}},
+	} {
+		input.ExpectedConfigRevision = config.Revision
+		if _, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, input); err == nil {
+			t.Fatalf("the batch accepted %s", name)
+		}
+	}
+
+	blank, tooEarly := " ", row(2)
+	cells, valid := row(1), row(3)
+	cells.Title, cells.AssigneeIDs = &blank, []string{"not-a-member"}
+	cells.Values = map[string]json.RawMessage{"notes": json.RawMessage(`"可写"`), "level": json.RawMessage(`"unknown"`), "points": json.RawMessage(`"3"`),
+		"reviewer": json.RawMessage(`"not-a-member"`), "guarded": json.RawMessage(`"越权"`), "missing": json.RawMessage(`1`)}
+	tooEarly.Values, tooEarly.Schedule = kept.Values, &workitemfixture.Schedule{StartDate: "2030-02-01", DueDate: "2030-01-01"}
+	valid.Values = kept.Values
+	rejected := preview(cells, tooEarly, valid)
+	if rejected.CanApply || rejected.PreviewHash != "" || len(rejected.Items) != 3 || !rejected.Items[2].Allowed || rejected.Items[2].FieldErrors != nil {
+		t.Fatalf("expected two rejected rows: %+v", rejected)
+	}
+	codes := make(map[string]string)
+	for _, item := range rejected.Items[:2] {
+		for _, cell := range item.FieldErrors {
+			codes[cell.FieldID+cell.Property] = cell.Code
+		}
+	}
+	if want := map[string]string{"title": "invalid_title", "assignees": "invalid_assignee", "schedule": "invalid_schedule_range", "level": "invalid_field_option",
+		"points": "invalid_field_value", "reviewer": "invalid_member_reference", "guarded": "field_write_forbidden", "missing": "unknown_field"}; !reflect.DeepEqual(codes, want) {
+		t.Fatalf("cell errors = %v, want %v", codes, want)
+	}
+	stale := kept
+	stale.Revision = workitemmodel.WorkItemRevision(strings.Repeat("0", 64))
+	staleCell, staleSchedule := stale, stale
+	staleCell.Values, staleSchedule.Schedule = map[string]json.RawMessage{"points": json.RawMessage(`"3"`)}, tooEarly.Schedule
+	for _, item := range []workitemmodel.RecordBatchUpdateItem{stale, staleCell, staleSchedule} {
+		if result := preview(item); result.CanApply || result.Items[0].Code != "stale_revision" || result.Items[0].FieldErrors != nil {
+			t.Fatalf("a stale row must be rejected as a whole: %+v", result)
+		}
+	}
+	sealed, err := createAPITestRecord(t, world.WorkItems, ctx, owner, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "sealed", Title: "不可批量修改"}, "")
+	must(t, err)
+	if result := preview(workitemmodel.RecordBatchUpdateItem{ID: sealed.ID, Revision: currentWorkItemRevision(t, world, editor, project.ID, sealed.ID),
+		Values: map[string]json.RawMessage{"missing": json.RawMessage(`1`)}, Schedule: tooEarly.Schedule}); result.Items[0].Code != "record_action_forbidden" || result.Items[0].FieldErrors != nil {
+		t.Fatalf("invalid input explained the cells of a row that the caller may not change: %+v", result)
+	}
+
+	input := workitemfixture.RecordBatchUpdateInput{ExpectedConfigRevision: config.Revision, IdempotencyKey: "paste"}
+	for i := range ids {
+		item, title := row(i), fmt.Sprintf("粘贴行 %d", i)
+		item.Title = &title
+		item.Values = map[string]json.RawMessage{"notes": json.RawMessage(fmt.Sprintf(`"备注 %d"`, i)), "points": json.RawMessage(fmt.Sprint(i)),
+			"level": json.RawMessage(`"high"`), "reviewer": json.RawMessage(`"` + editor.MemberID + `"`)}
+		item.Schedule = &workitemfixture.Schedule{DueDate: "2030-01-02"}
+		input.Items = append(input.Items, item)
+	}
+	measure := func(operation string, limit int, run func() error) {
+		t.Helper()
+		started := time.Now()
+		statements, err := trace.Capture(run)
+		must(t, err)
+		perRow := make(map[string]int)
+		for _, statement := range statements {
+			perRow[strings.Join(strings.Fields(statement.SQL), " ")]++
+		}
+		t.Logf("%s: %d statements for %d rows in %s", operation, len(statements), rowCount, time.Since(started).Round(time.Millisecond))
+		for text, count := range perRow {
+			if count >= rowCount/2 {
+				t.Logf("%s: %.1f per row: %.150s", operation, float64(count)/rowCount, text)
+			}
+		}
+		if len(statements) > limit*rowCount {
+			t.Errorf("%s ran %d statements, want at most %d per row", operation, len(statements), limit)
+		}
+	}
+	measure("preview", 40, func() error {
+		result, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, input)
+		if err == nil && !result.CanApply {
+			t.Fatalf("the paste was rejected: %+v", result.Items[0])
+		}
+		input.PreviewHash = result.PreviewHash
+		return err
+	})
+	var applied workitemmodel.WorkItemBatchResult
+	measure("apply", 80, func() (err error) {
+		applied, err = world.WorkItems.ApplyRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, input)
+		return err
+	})
+	if len(applied.Items) != rowCount {
+		t.Fatalf("applied %d rows", len(applied.Items))
+	}
+	var written int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records WHERE (tenant_id,project_id)=($1,$2) AND planned_due_date='2030-01-02'
+		AND title='粘贴行 '||(attributes->>'points') AND attributes->>'notes'='备注 '||(attributes->>'points')
+		AND attributes->>'level'='high' AND attributes->>'reviewer'=$3`, owner.TenantID, project.ID, editor.MemberID).Scan(&written))
+	if written != rowCount {
+		t.Fatalf("%d rows hold their own values, want %d", written, rowCount)
+	}
+	var published int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2) AND event_type='work_item.updated'
+		AND customer_payload#>'{data,fieldIds}'=payload#>'{data,fieldIds}'`, owner.TenantID, project.ID).Scan(&published))
+	if published != rowCount {
+		t.Fatalf("%d customer events name the changed fields, want %d", published, rowCount)
+	}
+	// The outbox skips the general projection for these types, so both must agree.
+	var agreeing int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE project_customer_event($1,$2,kind,body)=project_customer_work_item_event($1,$2,kind,body))
+		FROM (SELECT payload FROM event_outbox WHERE (tenant_id,project_id)=($1,$2) AND event_type='work_item.updated' LIMIT 1) source
+		CROSS JOIN unnest(ARRAY['work_item.created','work_item.updated','work_item.status_changed','work_item.assignees_changed',
+			'work_item.roles_changed','work_item.business_line_changed']) AS types(kind)
+		CROSS JOIN LATERAL (SELECT jsonb_set(payload,'{type}',to_jsonb(kind)) AS body) event`, owner.TenantID, project.ID).Scan(&agreeing))
+	if agreeing != 6 {
+		t.Fatalf("%d of 6 event types match the general projection", agreeing)
+	}
 }

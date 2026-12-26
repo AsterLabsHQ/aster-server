@@ -14,7 +14,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
-	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/agents"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
@@ -24,6 +24,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem/pipeline"
 	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/nodecomplete"
+	"github.com/AsterLabsHQ/aster-server/internal/data/notification"
 	"github.com/AsterLabsHQ/aster-server/internal/data/openplatform"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/metrics"
 	"github.com/AsterLabsHQ/aster-server/internal/data/query/panorama"
@@ -60,10 +61,16 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	v2 := data.NewWebhookKey(cfg)
 	client := webhook.NewClient()
 	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
-	service := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup)
+	invitationRoles := membership.NewInvitationRoles()
+	secrets, err := membership.NewSecrets(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	oidcClient := membership.NewOIDCClient(cfg)
+	service := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup, invitationRoles, secrets, oidcClient)
 	db := resources.DB
 	v3 := data.NewMemberTokenHumanCheck(db)
-	agentService := identity.NewAgentService(txManager)
+	agentService := agents.NewAgentService(txManager)
 	creationUsecase := workitem.NewCreationUsecase()
 	crossspaceService := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
 	hooks := pipeline.NewCrossSpaceHooks(crossspaceService)
@@ -71,33 +78,35 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
 	planningHooksBuilder := pipeline.FullPlanningHooks()
-	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder)
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, agentService)
 	projectMemberWorkItemCleanup := project.NewProjectMemberCleanup(hooks, projectMemberDeactivationCleanup)
 	definitionService := project.NewDefinitionRepo(txManager, service, hooks, workitemService, projectMemberWorkItemCleanup)
 	platformCalendarAuthorization := planning.CalendarAuthorization(service)
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
+	service2 := workitem3.NewService(txManager)
+	exports := workitem2.NewExportRepo(txManager, service2, store)
 	reviewService := workitem2.NewReviewRepo(txManager, workitemService)
 	usecase := review2.NewUsecase(reviewService)
 	planningUsecase := planning2.NewUsecase(planningService)
 	openplatformService := openplatform.NewService(txManager)
 	automationMode := _wireAutomationModeValue
 	automationService := project.NewAutomationRepo(db, hooks, workitemService, automationMode)
-	service2 := automation.NewService(automationService)
-	service3 := crossspace.NewService(crossspaceService)
+	service3 := automation.NewService(automationService)
+	service4 := crossspace.NewService(crossspaceService)
 	channelConfig, err := project.NewChannelConfig(cfg, v2)
 	if err != nil {
 		return nil, nil, err
 	}
 	notificationService := project.NewNotificationRepo(txManager, channelConfig, workitemService)
 	viewsService := views.NewService(txManager)
-	service4 := insights.NewViewsRepo(txManager)
+	service5 := insights.NewViewsRepo(txManager)
 	scheduleService := schedule.NewService(txManager)
 	searchService := search.NewService(txManager)
-	service5 := search2.NewService(txManager)
+	service6 := search2.NewService(txManager)
 	panoramaService := panorama.NewService(txManager)
 	metricsService := metrics.NewService(txManager)
-	service6 := workitem3.NewService(txManager)
+	delegatedReader := workitem2.NewDelegatedReader(txManager)
 	config := server.Config{
 		HealthCheck:        v,
 		WebhookSigningKey:  v2,
@@ -105,24 +114,27 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 		TenantLookup:       service,
 		MemberTokenIsHuman: v3,
 		Agents:             agentService,
+		AgentTools:         agentService,
 		Identity:           service,
 		Definition:         definitionService,
 		ImportExport:       importexportService,
+		Exports:            exports,
 		Review:             usecase,
 		HolidayCalendars:   planningUsecase,
 		Planning:           planningUsecase,
 		OpenPlatform:       openplatformService,
-		Automation:         service2,
-		CrossSpace:         service3,
+		Automation:         service3,
+		CrossSpace:         service4,
 		Notifications:      notificationService,
 		Views:              viewsService,
-		ViewsWrite:         service4,
+		ViewsWrite:         service5,
 		Schedule:           scheduleService,
 		Search:             searchService,
-		SearchWriter:       service5,
+		SearchWriter:       service6,
 		Panorama:           panoramaService,
 		Metrics:            metricsService,
-		WorkItemQuery:      service6,
+		WorkItemQuery:      service2,
+		DelegatedQuery:     delegatedReader,
 		WorkItem:           workitemService,
 	}
 	httpServer, err := server.NewHTTPServer(httpConfig, config, logger)
@@ -131,14 +143,19 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	}
 	workerConfig := cfg.Worker
 	nodecompleteService := nodecomplete.New(txManager, workitemService)
+	dueReminders := notification.NewDueReminders(txManager)
 	workers := workflow.Workers{
 		Agent:          agentService,
 		Planning:       planningService,
 		CrossSpace:     crossspaceService,
 		Definition:     definitionService,
 		ImportExport:   importexportService,
+		Exports:        exports,
+		Batches:        workitemService,
 		NodeCompletion: nodecompleteService,
+		Reminders:      dueReminders,
 		Identity:       service,
+		StatusSpans:    service5,
 	}
 	workflowRunner := worker.NewWorkflowRunner(workerConfig, workers)
 	app, cleanup, err := server.NewApp(cfg, httpServer, service, workflowRunner, logger)

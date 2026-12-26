@@ -29,13 +29,14 @@ func (scope DeliverableNodeAuditScope) Matches(tx *sql.Tx, tenantID, memberID st
 
 // DeliverableNodeAudit attests the exact automatic deliverable node completion/activation events.
 type DeliverableNodeAudit struct {
-	Scope      DeliverableNodeAuditScope
-	Resource   workitemmodel.ProjectEventResource
-	WorkflowID string
-	Completed  workitemmodel.RecordNodeAttemptRef
-	Activated  map[workitemmodel.RecordNodeAttemptRef]bool
-	StatusFrom string
-	StatusTo   string
+	Scope            DeliverableNodeAuditScope
+	Resource         workitemmodel.ProjectEventResource
+	WorkflowID       string
+	Completed        workitemmodel.RecordNodeAttemptRef
+	Activated        map[workitemmodel.RecordNodeAttemptRef]bool
+	StatusFrom       string
+	StatusTo         string
+	StatusToCategory string
 }
 
 // NewDeliverableNodeAudit builds an activation-only audit scope for woken attempts.
@@ -115,7 +116,13 @@ func (audit DeliverableNodeAudit) permits(eventType string, data any) bool {
 		}
 		return audit.Activated[ref]
 	case "work_item.status_changed":
-		return audit.StatusFrom != audit.StatusTo && fields["previousStatus"] == audit.StatusFrom && fields["status"] == audit.StatusTo
+		if audit.StatusFrom == audit.StatusTo || fields["previousStatus"] != audit.StatusFrom || fields["status"] != audit.StatusTo {
+			return false
+		}
+		if audit.StatusToCategory == "" {
+			return len(fields) == 2
+		}
+		return len(fields) == 3 && fields["statusCategory"] == audit.StatusToCategory
 	default:
 		return false
 	}

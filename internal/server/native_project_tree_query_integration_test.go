@@ -208,6 +208,9 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 		t.Fatalf("the formula sort dropped an otherwise retained root: %+v", formulaFirst)
 	}
 	assertRows(query(formulaView, viewsquery.TreeQuery{Limit: 1, ExpandDepth: 2, Cursor: formulaFirst.NextCursor}), b.ID)
+	for _, input := range []viewsquery.TreeQuery{{ExpandDepth: 2}, {Offset: new(int), Limit: 100, ExpandDepth: 2}} {
+		assertRows(query(formulaView, input), c.ID, c1.ID, b.ID, a.ID, a1.ID, a2.ID)
+	}
 
 	task, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
 		TypeID: "task", Title: "unique-task-search-token", OwnerID: a1.ID,
@@ -232,6 +235,63 @@ func TestProjectTreeContextAndSiblingPaginationOnPostgres(t *testing.T) {
 	if withTasks.Rows[0].ChildCount != 2 || withTasks.Rows[2].Level != 3 || withTasks.Rows[2].ParentID != a1.ID {
 		t.Fatalf("direct matches and retained task branch were conflated: %+v", withTasks.Rows)
 	}
+	window := func(view viewsmodel.SavedView, offset, limit, depth int, toggled ...string) viewsquery.TreePage {
+		t.Helper()
+		page := query(view, viewsquery.TreeQuery{Offset: &offset, Limit: limit, ExpandDepth: depth, ToggledIDs: toggled})
+		if page.Total == nil || page.LayoutRevision == "" || page.NextCursor != "" || page.Truncated {
+			t.Fatalf("a window lacks its layout: %+v", page)
+		}
+		return page
+	}
+	all := window(showEmpty, 0, 100, 2)
+	assertRows(all, a.ID, a2.ID, a1.ID, b.ID, c.ID, c1.ID)
+	paged := query(showEmpty, viewsquery.TreeQuery{ExpandDepth: 2})
+	for i, want := range [][2]int{{1, 3}, {1, 2}, {2, 2}, {2, 3}, {3, 3}, {1, 1}} {
+		row, same := all.Rows[i], paged.Rows[i]
+		if row.PosInSet != want[0] || row.SetSize != want[1] {
+			t.Errorf("row %d is %d of %d, want %v", i, row.PosInSet, row.SetSize, want)
+		}
+		if row.Level != same.Level || row.ParentID != same.ParentID || row.ChildCount != same.ChildCount || row.HasChildren != same.HasChildren ||
+			row.Context != same.Context || row.Record.Revision != same.Record.Revision || row.Record.StatusName == "" || same.Record.StatusName == "" {
+			t.Errorf("row %d differs from the paged tree: %+v, want %+v", i, row, same)
+		}
+	}
+	part := window(showEmpty, 2, 2, 2)
+	assertRows(part, a1.ID, b.ID)
+	if *part.Total != 6 || part.LayoutRevision != all.LayoutRevision {
+		t.Fatalf("two windows of one layout disagree: %+v", part)
+	}
+	closed := window(showEmpty, 0, 100, 2, a.ID)
+	assertRows(closed, a.ID, b.ID, c.ID, c1.ID)
+	if closed.LayoutRevision == all.LayoutRevision || !closed.Rows[0].HasChildren {
+		t.Fatalf("closing a branch kept the layout or lost its children: %+v", closed)
+	}
+	assertRows(window(showEmpty, 0, 100, 1, c.ID, b.ID), a.ID, b.ID, c.ID, c1.ID)
+	assertRows(window(showEmpty, 9, 100, 1))
+	assertRows(window(deep, 0, 100, 3), a.ID, a1.ID, task.ID)
+	assertRows(window(deep, 0, 100, 3, a1.ID), a.ID, a1.ID)
+	assertRows(window(deep, 0, 100, 1, a.ID, a1.ID), a.ID, a1.ID, task.ID)
+	for id, want := range map[string]int64{a.ID: 0, a2.ID: 1, c1.ID: 5} {
+		page := query(showEmpty, viewsquery.TreeQuery{PositionOf: id, Limit: 1, ExpandDepth: 2})
+		if assertRows(page, a.ID); page.Position == nil || *page.Position != want {
+			t.Errorf("the position is %v, want %d", page.Position, want)
+		}
+	}
+	if page := query(showEmpty, viewsquery.TreeQuery{PositionOf: a2.ID, ExpandDepth: 1}); page.Position != nil {
+		t.Errorf("a hidden row has the position %d", *page.Position)
+	}
+	for name, input := range map[string]viewsquery.TreeQuery{
+		"cursor":         {Offset: new(int), Cursor: rootFirst.NextCursor},
+		"parent":         {Offset: new(int), ParentID: a.ID, ParentLevel: 1},
+		"only toggled":   {ToggledIDs: []string{a.ID}},
+		"unknown format": {Offset: new(int), ToggledIDs: []string{"a"}},
+	} {
+		_, err := viewsReader.QueryProjectViewTree(ctx, admin, project.ID, showEmpty.ID, input)
+		if err == nil {
+			t.Errorf("%s: the window was accepted", name)
+		}
+	}
+
 	taskSearch := query(deep, viewsquery.TreeQuery{Search: "unique-task-search-token", ExpandDepth: 1})
 	assertRows(taskSearch, a.ID)
 	if !taskSearch.Rows[0].Context || taskSearch.Rows[0].ChildCount != 0 || !taskSearch.Rows[0].HasChildren {
@@ -284,5 +344,12 @@ func TestProjectTreeBatchExpansionIsBoundedOnPostgres(t *testing.T) {
 	must(t, err)
 	if len(more.Rows) != 1 || more.Rows[0].Record.Title <= lastReturned.Record.Title || more.Rows[0].ParentID != root.ID {
 		t.Fatalf("truncated batch lost its exact continuation: last=%+v next=%+v", lastReturned, more.Rows)
+	}
+	offset := 2040
+	end, err := viewsReader.QueryProjectViewTree(ctx, admin, project.ID, view.ID, viewsquery.TreeQuery{Offset: &offset, Limit: 100, ExpandDepth: 2})
+	must(t, err)
+	if len(end.Rows) != 11 || end.Total == nil || *end.Total != 2051 || end.Rows[10].PosInSet != 2050 || end.Rows[10].SetSize != 2050 ||
+		end.Rows[10].Record.Title <= lastReturned.Record.Title {
+		t.Fatalf("a window cannot reach the end of a wide branch: %d rows of %v", len(end.Rows), end.Total)
 	}
 }

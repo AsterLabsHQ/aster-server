@@ -101,8 +101,8 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 			RecordPlanScheduleInput: request, PreviewHash: dummyHash,
 		})
 		got = append(got, problem(applied, err, "record_plan_schedule_authority_required"))
-		undo, err := repo.Planning.UndoRecordPlanSchedule(ctx, planningActor(limited), local.ID, root.ID, "00000000-0000-7000-8000-000000000019")
-		got = append(got, problem(undo, err, "record_plan_schedule_authority_required"))
+		_, err = repo.Planning.UndoRecordPlanSchedule(ctx, planningActor(limited), local.ID, root.ID, "00000000-0000-7000-8000-000000000019")
+		requireDomainError(t, err, http.StatusNotFound, "record_plan_schedule_application_not_found")
 		preview, err := repo.Planning.PreviewRecordPlanDraft(ctx, planningActor(limited), local.ID, root.ID, review)
 		got = append(got, problem(preview, err, "record_plan_draft_edit_forbidden"))
 		published, err := repo.PlanSchedule.PublishRecordPlanDraft(ctx, planningActor(limited), local.ID, root.ID, planningbiz.PublishRecordPlanDraftInput{
@@ -111,6 +111,9 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 		return append(got, problem(published, err, "record_plan_draft_publish_forbidden"))
 	}
 	before := observe()
+	memberChange := planningbiz.RecordPlanScheduleInput{Direction: "forward", Change: &planning.RecordPlanScheduleChange{RowID: "record:" + child.ID, Date: nextDay}}
+	memberBefore, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(limited), local.ID, root.ID, memberChange)
+	must(t, err)
 	complete := read(admin)
 	if !complete.CanPublish || !complete.CanReset {
 		t.Fatalf("tenant and direct project administrator did not receive full draft authority: %+v", complete)
@@ -133,6 +136,12 @@ func TestDirectProjectAdministratorCannotObserveHiddenPlanTopologyOnPostgres(t *
 	must(t, err)
 	if after := observe(); !reflect.DeepEqual(before, after) {
 		t.Fatalf("hidden incident scope changed identical denials: before=%+v after=%+v", before, after)
+	}
+	memberAfter, err := repo.Planning.PreviewRecordPlanSchedule(ctx, planningActor(limited), local.ID, root.ID, memberChange)
+	must(t, err)
+	memberAfter.RecordRevision = memberBefore.RecordRevision // It is not part of the response.
+	if !reflect.DeepEqual(memberBefore, memberAfter) {
+		t.Fatalf("a hidden project link changed a member's preview: before=%+v after=%+v", memberBefore, memberAfter)
 	}
 	if after := read(limited); !reflect.DeepEqual(staged, after) {
 		t.Fatalf("the hidden incident changed limited draft authority: %+v", after)

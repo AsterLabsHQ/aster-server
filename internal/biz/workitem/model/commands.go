@@ -68,6 +68,22 @@ type CreateWorkItemInput struct {
 	CrossSpaceRelatedView                   *CreateRecordCrossSpaceRelatedView `json:"crossSpaceRelatedView,omitempty"`
 }
 
+// MaxCopySubtasks bounds how many readable subtasks one copy may duplicate.
+const MaxCopySubtasks = 100
+
+// CopyWorkItemInput configures copying one work item inside the same project.
+type CopyWorkItemInput struct {
+	Title           *string `json:"title,omitempty"`
+	IncludeSubtasks bool    `json:"includeSubtasks,omitempty"`
+}
+
+// CopyWorkItemResult is the new work item and the fields, readable by the
+// caller, whose values could not be copied completely.
+type CopyWorkItemResult struct {
+	WorkItemSnapshot `json:"item"`
+	DroppedFieldIDs  []string `json:"droppedFieldIds"`
+}
+
 // UpdateWorkItemInput is the public work-item update command guarded by the
 // scoped work-item revision.
 type UpdateWorkItemInput struct {
@@ -82,6 +98,22 @@ type UpdateWorkItemInput struct {
 	RoleAppearanceOverrides map[string]bool            `json:"roleAppearanceOverrides,omitempty"`
 	TransitionValues        map[string]json.RawMessage `json:"transitionValues,omitempty"`
 	Revision                WorkItemRevision           `json:"revision"`
+}
+
+const (
+	RecordFieldGroupAppend  = "append"
+	RecordFieldGroupReplace = "replace"
+	RecordFieldGroupRemove  = "remove"
+)
+
+// UpdateRecordFieldGroupInput modifies a single group of a compound field
+// using optimistic comparison against the expected group rather than an item revision.
+type UpdateRecordFieldGroupInput struct {
+	FieldID  string          `json:"fieldId"`
+	Action   string          `json:"action"`
+	Index    *int            `json:"index,omitempty"`
+	Expected json.RawMessage `json:"expected,omitempty"`
+	Group    json.RawMessage `json:"group,omitempty"`
 }
 
 // RecordRecycleBinEntry is one soft-deleted work item visible to the caller.
@@ -114,11 +146,11 @@ type WorkItemBatchResult struct {
 	Items          []WorkItemBatchItem `json:"items"`
 }
 
-// RecordBatchUpdateInput applies the same field, assignee, and schedule change
-// to up to 50 work items.
+// RecordBatchUpdateInput changes up to 500 work items. Either every item takes
+// the shared values, assignees, and schedule, or each item brings its own changes.
 type RecordBatchUpdateInput struct {
 	ExpectedConfigRevision int64                      `json:"expectedConfigRevision"`
-	Items                  []WorkItemBatchItem        `json:"items"`
+	Items                  []RecordBatchUpdateItem    `json:"items"`
 	Values                 map[string]json.RawMessage `json:"values,omitempty"`
 	AssigneeIDs            []string                   `json:"assigneeIds,omitempty"`
 	Schedule               *Schedule                  `json:"schedule,omitempty"`
@@ -126,13 +158,37 @@ type RecordBatchUpdateInput struct {
 	IdempotencyKey         string                     `json:"-"`
 }
 
+// RecordBatchUpdateItem names one work item and the changes that only it takes.
+type RecordBatchUpdateItem struct {
+	ID          string                     `json:"id"`
+	Revision    WorkItemRevision           `json:"revision"`
+	Title       *string                    `json:"title,omitempty"`
+	Values      map[string]json.RawMessage `json:"values,omitempty"`
+	AssigneeIDs []string                   `json:"assigneeIds,omitempty"`
+	Schedule    *Schedule                  `json:"schedule,omitempty"`
+}
+
+// Changed reports whether the item brings changes of its own.
+func (item RecordBatchUpdateItem) Changed() bool {
+	return item.Title != nil || len(item.Values) != 0 || item.AssigneeIDs != nil || item.Schedule != nil
+}
+
+// RecordBatchFieldError names one rejected change by its field or built-in property.
+type RecordBatchFieldError struct {
+	FieldID  string `json:"fieldId,omitempty"`
+	Property string `json:"property,omitempty"`
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+}
+
 // RecordBatchUpdatePreviewItem reports whether one batch target can change.
 type RecordBatchUpdatePreviewItem struct {
-	ID          string `json:"id"`
-	Allowed     bool   `json:"allowed"`
-	WillArchive bool   `json:"willArchive,omitempty"`
-	Code        string `json:"code,omitempty"`
-	Message     string `json:"message,omitempty"`
+	ID          string                  `json:"id"`
+	Allowed     bool                    `json:"allowed"`
+	WillArchive bool                    `json:"willArchive,omitempty"`
+	Code        string                  `json:"code,omitempty"`
+	Message     string                  `json:"message,omitempty"`
+	FieldErrors []RecordBatchFieldError `json:"fieldErrors,omitempty"`
 }
 
 // RecordBatchUpdatePreview is the dry-run result of a batch command.
@@ -155,8 +211,119 @@ type RecordBatchTransitionItem struct {
 type RecordBatchTransitionInput struct {
 	ExpectedConfigRevision int64                       `json:"expectedConfigRevision"`
 	Items                  []RecordBatchTransitionItem `json:"items"`
+	Placement              *RecordPlacement            `json:"placement,omitempty"`
 	PreviewHash            string                      `json:"previewHash,omitempty"`
 	IdempotencyKey         string                      `json:"-"`
+}
+
+// RecordTransitionTarget reports whether a work item can move to one status.
+type RecordTransitionTarget struct {
+	Status       string `json:"status"`
+	Allowed      bool   `json:"allowed"`
+	HasForm      bool   `json:"hasForm,omitempty"`
+	RequiresForm bool   `json:"requiresForm,omitempty"`
+	WillArchive  bool   `json:"willArchive,omitempty"`
+	Code         string `json:"code,omitempty"`
+	Message      string `json:"message,omitempty"`
+}
+
+// RecordTransitionTargetItem lists the direct transitions of one work item.
+type RecordTransitionTargetItem struct {
+	ID           string                   `json:"id"`
+	Status       string                   `json:"status,omitempty"`
+	Code         string                   `json:"code,omitempty"`
+	Message      string                   `json:"message,omitempty"`
+	Targets      []RecordTransitionTarget `json:"targets"`
+	NodeTargets  []RecordNodeTarget       `json:"nodeTargets,omitempty"`
+	BatchAllowed bool                     `json:"batchAllowed"`
+}
+
+// RecordNodeReference names a node of the workflow version that a work item uses.
+type RecordNodeReference struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// RecordNodeTarget reports what one action on an active node would do. Waits
+// means that a submission is accepted but takes effect only later; the code
+// then tells what it waits for.
+type RecordNodeTarget struct {
+	Node               RecordNodeReference   `json:"node"`
+	Attempt            int                   `json:"attempt"`
+	Revision           RecordNodeRevision    `json:"revision,omitempty"`
+	Action             string                `json:"action"`
+	ReturnTo           *RecordNodeReference  `json:"returnTo,omitempty"`
+	Allowed            bool                  `json:"allowed"`
+	Waits              bool                  `json:"waits,omitempty"`
+	Status             string                `json:"status,omitempty"`
+	Opens              []RecordNodeReference `json:"opens,omitempty"`
+	HasForm            bool                  `json:"hasForm,omitempty"`
+	RequiresForm       bool                  `json:"requiresForm,omitempty"`
+	RequiresConclusion bool                  `json:"requiresConclusion,omitempty"`
+	Code               string                `json:"code,omitempty"`
+	Message            string                `json:"message,omitempty"`
+}
+
+// RecordTransitionTargets answers where a set of work items can move.
+type RecordTransitionTargets struct {
+	ConfigRevision int64                        `json:"configRevision"`
+	Items          []RecordTransitionTargetItem `json:"items"`
+}
+
+// The actions that RecordCapabilityItem can name.
+const (
+	RecordCapabilityUpdate      = "update"
+	RecordCapabilityBatchUpdate = "batchUpdate"
+	RecordCapabilityTransition  = "transition"
+	RecordCapabilityArchive     = "archive"
+	RecordCapabilityUnarchive   = "unarchive"
+	RecordCapabilityTerminate   = "terminate"
+	RecordCapabilityResume      = "resume"
+	RecordCapabilityFreeze      = "freeze"
+	RecordCapabilityUnfreeze    = "unfreeze"
+	RecordCapabilityDelete      = "delete"
+	RecordCapabilityExport      = "export"
+	RecordCapabilityChangeType  = "changeType"
+)
+
+// TerminateRecordInput terminates one work item with an optional configured reason and note.
+type TerminateRecordInput struct {
+	Revision WorkItemRevision `json:"revision"`
+	ReasonID string           `json:"reasonId,omitempty"`
+	Note     string           `json:"note,omitempty"`
+}
+
+// ResumeRecordInput resumes one terminated work item with an optional note.
+type ResumeRecordInput struct {
+	Revision WorkItemRevision `json:"revision"`
+	Note     string           `json:"note,omitempty"`
+}
+
+// FreezeRecordInput freezes one work item with an optional note.
+type FreezeRecordInput struct {
+	Revision WorkItemRevision `json:"revision"`
+	Note     string           `json:"note,omitempty"`
+}
+
+// UnfreezeRecordInput unfreezes one frozen work item with an optional note.
+type UnfreezeRecordInput struct {
+	Revision WorkItemRevision `json:"revision"`
+	Note     string           `json:"note,omitempty"`
+}
+
+// RecordCapabilityItem tells what the caller may do with one work item.
+type RecordCapabilityItem struct {
+	ID               string   `json:"id"`
+	Code             string   `json:"code,omitempty"`
+	Message          string   `json:"message,omitempty"`
+	Actions          []string `json:"actions"`
+	WritableFieldIDs []string `json:"writableFieldIds"`
+}
+
+// RecordCapabilities answers what the caller may do with a set of work items.
+type RecordCapabilities struct {
+	ConfigRevision int64                  `json:"configRevision"`
+	Items          []RecordCapabilityItem `json:"items"`
 }
 
 // RecordBatchLifecycleInput archives, restores, deletes, or recovers up to 50 work items.
@@ -352,4 +519,68 @@ type RecordWorkflowMigrationPreview struct {
 type RecordWorkflowMigrationResult struct {
 	Items    []Record                         `json:"items"`
 	Outcomes []RecordWorkflowMigrationOutcome `json:"outcomes"`
+}
+
+// RecordTypeChangeFieldMapping maps one source field onto one target field of the same kind.
+type RecordTypeChangeFieldMapping struct {
+	SourceFieldID string `json:"sourceFieldId"`
+	TargetFieldID string `json:"targetFieldId"`
+}
+
+// RecordTypeChangeInput configures changing one work item to another type in the same project.
+type RecordTypeChangeInput struct {
+	TargetTypeID     string                         `json:"targetTypeId"`
+	TargetWorkflowID string                         `json:"targetWorkflowId,omitempty"`
+	TargetStatusID   string                         `json:"targetStatusId,omitempty"`
+	FieldMappings    []RecordTypeChangeFieldMapping `json:"fieldMappings,omitempty"`
+	Values           map[string]json.RawMessage     `json:"values,omitempty"`
+	ExpectedRevision WorkItemRevision               `json:"expectedRevision"`
+}
+
+// RecordTypeChangeFieldMappingPreview reports where one source field moves, or null when dropped.
+type RecordTypeChangeFieldMappingPreview struct {
+	SourceFieldID string  `json:"sourceFieldId"`
+	TargetFieldID *string `json:"targetFieldId"`
+}
+
+// RecordTypeChangeDroppedLink counts links of one relation that cannot move to the target type.
+type RecordTypeChangeDroppedLink struct {
+	RelationID string `json:"relationId"`
+	Count      int    `json:"count"`
+}
+
+// RecordTypeChangePreview is the dry-run result of changing one work item's type.
+type RecordTypeChangePreview struct {
+	PreviewHash        string                                `json:"previewHash,omitempty"`
+	Action             string                                `json:"action"`
+	TargetWorkflowID   string                                `json:"targetWorkflowId"`
+	TargetStatusID     string                                `json:"targetStatusId"`
+	AvailableWorkflows []RecordWorkflowMigrationOption       `json:"availableWorkflows"`
+	AvailableStatuses  []configmodel.WorkflowStatus          `json:"availableStatuses"`
+	Fields             []RecordTypeChangeFieldMappingPreview `json:"fields"`
+	MissingFieldIDs    []string                              `json:"missingFieldIds"`
+	DroppedLinks       []RecordTypeChangeDroppedLink         `json:"droppedLinks"`
+	Issues             []configmodel.ConfigurationIssue      `json:"issues"`
+}
+
+// MoveSprintItemsInput moves linked items from a sprint to another sprint or out of sprints.
+type MoveSprintItemsInput struct {
+	Revision       WorkItemRevision `json:"revision"`
+	TargetSprintID string           `json:"targetSprintId,omitempty"`
+	RecordIDs      *[]string        `json:"recordIds,omitempty"`
+}
+
+// MoveSprintItemsSkipped reports one item that could not be moved.
+type MoveSprintItemsSkipped struct {
+	ID      string `json:"id"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// MoveSprintItemsResult summarizes moved and skipped items and the updated sprint revision.
+type MoveSprintItemsResult struct {
+	Moved     []string                 `json:"moved"`
+	Skipped   []MoveSprintItemsSkipped `json:"skipped"`
+	Revision  WorkItemRevision         `json:"revision"`
+	Remaining int                      `json:"remaining,omitempty"`
 }

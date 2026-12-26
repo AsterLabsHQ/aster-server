@@ -2,6 +2,8 @@ package server_test
 
 import (
 	"encoding/json"
+	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -172,6 +174,20 @@ func requireStatus(t *testing.T, err error, status int) {
 	public, ok := errs.As(err)
 	if !ok || public.Status != status {
 		t.Fatalf("expected domain error with status %d, got %v", status, err)
+	}
+}
+
+// requireFieldError also checks which fields the error names.
+func requireFieldError(t *testing.T, err error, code string, fieldIDs ...string) {
+	t.Helper()
+	requireDomainError(t, err, http.StatusBadRequest, code)
+	public, _ := errs.As(err)
+	var want any
+	if len(fieldIDs) > 0 {
+		want = map[string]any{"fieldIds": fieldIDs}
+	}
+	if !reflect.DeepEqual(public.Details, want) {
+		t.Fatalf("%s has the details %v, want %v", code, public.Details, want)
 	}
 }
 

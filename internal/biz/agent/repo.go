@@ -6,9 +6,16 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 )
 
+// ToolRepo excludes management and runtime control from the work item service.
+type ToolRepo interface {
+	ResolveRunToken(ctx context.Context, tenantID, token string) (RunScope, error)
+	Ask(ctx context.Context, subject authz.Subject, token, key, projectID, runID string, in AskInput) (ActionResult, error)
+}
+
 // Repo defines the agent management and execution operations.
 type Repo interface {
 	RuntimeRepo
+	ToolRepo
 	Run(ctx context.Context, viewer authz.Subject, projectID, runID string) (Run, error)
 	ListRuntimes(ctx context.Context, subject authz.Subject) ([]Runtime, error)
 	Runtime(ctx context.Context, subject authz.Subject, runtimeID string) (Runtime, error)
@@ -23,14 +30,12 @@ type Repo interface {
 	StartRun(ctx context.Context, cmd Command, projectID, recordID string, input StartRunInput) (Run, error)
 	ListRuns(ctx context.Context, viewer authz.Subject, projectID string, f RunFilter) (RunPage, error)
 	Activities(ctx context.Context, viewer authz.Subject, projectID, runID string, after int64, limit int) (ActivityPage, error)
-	Ask(ctx context.Context, subject authz.Subject, token, key, projectID, runID string, in AskInput) (ActionResult, error)
 	ActOnRun(ctx context.Context, cmd Command, project, runID, action string, in ActionInput) (ActionResult, error)
 }
 
 // RuntimeRepo handles runtime registration, claims, execution and reports.
 type RuntimeRepo interface {
 	ResolveRuntimeToken(ctx context.Context, tenantID, token string) (authz.Subject, int64, error)
-	ResolveRunToken(ctx context.Context, tenantID, token string) (authz.Subject, error)
 	Register(ctx context.Context, cmd RuntimeCommand, in RegisterInput) (Registration, error)
 	Heartbeat(ctx context.Context, cmd RuntimeCommand, in HeartbeatInput) (HeartbeatResult, error)
 	Claim(ctx context.Context, cmd RuntimeCommand, in ClaimInput) (*ClaimResult, error)

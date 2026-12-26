@@ -41,7 +41,10 @@ type activeSchemaRegister struct {
 	AddedForeignKeys        []archmap.SQLForeignKey        `yaml:"added_foreign_keys"`
 	RemovedTables           []archmap.SQLTable             `yaml:"removed_tables"`
 	RemovedForeignKeys      []archmap.SQLForeignKey        `yaml:"removed_foreign_keys"`
-	Identity                identitySchemaRegister         `yaml:"identity"`
+	// Later migrations may replace an object without changing its identity.
+	ReplacedFunctions []sqlSchemaReplacement[archmap.SQLFunction] `yaml:"replaced_functions"`
+	ReplacedTriggers  []sqlSchemaReplacement[archmap.SQLTrigger]  `yaml:"replaced_triggers"`
+	Identity          identitySchemaRegister                      `yaml:"identity"`
 }
 
 // identitySchemaRegister records the approved replacement of the account and
@@ -132,6 +135,17 @@ func checkSQLRegistry(root string) (writeRegistry, error) {
 	if err := applyIdentitySchemaRegister(&expected, activeRegister.Schema.Identity); err != nil {
 		return writeRegistry{}, err
 	}
+	if err := applySQLSchemaDelta("function", &expected.Functions, sqlSchemaDelta[archmap.SQLFunction]{Replaced: activeRegister.Schema.ReplacedFunctions},
+		func(routine archmap.SQLFunction) string { return routine.Signature },
+		func(archmap.SQLFunction) bool { return true }); err != nil {
+		return writeRegistry{}, fmt.Errorf("active_schema: %w", err)
+	}
+	if err := applySQLSchemaDelta("trigger", &expected.Triggers, sqlSchemaDelta[archmap.SQLTrigger]{Replaced: activeRegister.Schema.ReplacedTriggers},
+		triggerIdentity, func(trigger archmap.SQLTrigger) bool {
+			return trigger.Owner == "workitem" && trigger.FunctionOwner == "workitem" && trigger.Tier == "B"
+		}); err != nil {
+		return writeRegistry{}, fmt.Errorf("active_schema: %w", err)
+	}
 	active, err := archmap.InspectSQLInventory(root)
 	if err != nil {
 		return writeRegistry{}, fmt.Errorf("active SQL inventory: %w", err)
@@ -193,8 +207,9 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 	return retireTierC(expected)
 }
 
-// Only platform and work-item tables may be retired. Agent tables and the
-// associated inbox projection are additions to the frozen schema.
+// Only platform and work-item tables may be retired. Agent tables, the
+// inbox projections, their preferences and background exports are additions to the
+// frozen schema.
 func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchemaRegister) error {
 	retained := func(owner string) bool { return owner != "platform" && owner != "workitem" }
 	if slices.ContainsFunc(schema.RemovedTables, func(t archmap.SQLTable) bool { return retained(t.Owner) }) ||
@@ -203,7 +218,11 @@ func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchema
 	}
 	allowed := func(owner, table string) bool {
 		return owner == "platform" || owner == "workitem" || owner == "agent" && archmap.IsActiveAgentTable(table) ||
-			owner == "notification" && table == "member_agent_notifications"
+			owner == "views" && slices.Contains([]string{"metric_work_item_status_spans", "metric_status_span_progress"}, table) ||
+			owner == "definition" && table == "invitation_role_jobs" ||
+			owner == "planning" && table == "member_work_times" ||
+			owner == "notification" && slices.Contains([]string{"member_agent_notifications", "member_notification_mail_deliveries", "member_notification_preferences", "member_personal_notifications"}, table) ||
+			owner == "importexport" && table == "record_exports"
 	}
 	tables := sqlSchemaDelta[archmap.SQLTable]{Added: schema.AddedTables, Removed: schema.RemovedTables}
 	keys := sqlSchemaDelta[archmap.SQLForeignKey]{Added: schema.AddedForeignKeys, Removed: schema.RemovedForeignKeys}
@@ -246,8 +265,7 @@ func applyIdentitySchemaRegister(expected *archmap.SQLInventory, identity identi
 		applySQLSchemaDelta("function", &expected.Functions, identity.Functions,
 			func(routine archmap.SQLFunction) string { return routine.Signature },
 			func(routine archmap.SQLFunction) bool { return routine.Owner == "identity" }),
-		applySQLSchemaDelta("trigger", &expected.Triggers, identity.Triggers,
-			func(trigger archmap.SQLTrigger) string { return trigger.Table + "." + trigger.Name },
+		applySQLSchemaDelta("trigger", &expected.Triggers, identity.Triggers, triggerIdentity,
 			func(trigger archmap.SQLTrigger) bool {
 				return trigger.Owner == "identity" && trigger.FunctionOwner == "identity" &&
 					(trigger.Tier == "A" || trigger.Tier == "B")
@@ -602,13 +620,17 @@ func compareSQLInventory(frozen, active archmap.SQLInventory) error {
 		compareSQLObjects("table", frozen.Tables, active.Tables, func(table archmap.SQLTable) string { return table.Name }),
 		compareSQLObjects("view", frozen.Views, active.Views, func(view archmap.SQLView) string { return view.Name }),
 		compareSQLObjects("function", frozen.Functions, active.Functions, func(routine archmap.SQLFunction) string { return routine.Signature }),
-		compareSQLObjects("trigger", frozen.Triggers, active.Triggers, func(trigger archmap.SQLTrigger) string { return trigger.Table + "." + trigger.Name }),
+		compareSQLObjects("trigger", frozen.Triggers, active.Triggers, triggerIdentity),
 		compareSQLObjects("foreign key", frozen.ForeignKeys, active.ForeignKeys, foreignKeyIdentity),
 	)
 	if !reflect.DeepEqual(sortSQLWritePaths(frozen.WritePaths), sortSQLWritePaths(active.WritePaths)) {
 		problems = append(problems, fmt.Errorf("maintenance or dynamic Go SQL write paths differ from the register"))
 	}
 	return errors.Join(problems...)
+}
+
+func triggerIdentity(trigger archmap.SQLTrigger) string {
+	return trigger.Table + "." + trigger.Name
 }
 
 func foreignKeyIdentity(key archmap.SQLForeignKey) string {

@@ -446,7 +446,7 @@ func (s *Service) appendProjectEvent(ctx context.Context, tx *sql.Tx, actor Acto
 	return s.collaborators.ProjectEvents.AppendProjectEvent(ctx, tx, actor, projectID, eventType, resourceType, resourceID, revision, details)
 }
 
-func (s *Service) appendSpaceEvent(ctx context.Context, tx *sql.Tx, actor Actor, spaceID, eventType, resourceType, resourceID string, revision int64, data, auditDetails map[string]any) error {
+func (s *Service) appendSpaceEvent(ctx context.Context, tx *sql.Tx, actor Actor, spaceID, eventType, resourceType, resourceID, resourceName string, revision int64, data, auditDetails map[string]any) error {
 	if s.collaborators.SpaceAudit == nil {
 		return errors.New("views space audit writer is not configured")
 	}
@@ -464,7 +464,7 @@ func (s *Service) appendSpaceEvent(ctx context.Context, tx *sql.Tx, actor Actor,
 		Type:         eventType,
 		RequestID:    actor.RequestID,
 		Actor:        eventActor,
-		Resource:     definitionmodel.SpaceEventResource{Type: resourceType, ID: resourceID, Revision: revision},
+		Resource:     definitionmodel.SpaceEventResource{Type: resourceType, ID: resourceID, Revision: revision, Name: resourceName},
 		OccurredAt:   s.clock.Now().UTC(),
 		Data:         data,
 		AuditDetails: auditDetails,

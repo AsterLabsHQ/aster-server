@@ -156,6 +156,8 @@ type ProjectWorkItemType struct {
 	DetailFormVariants           []ProjectDetailFormVariant         `json:"detailFormVariants,omitempty"`
 	DetailMetricCharts           []ProjectDetailMetricChart         `json:"detailMetricCharts,omitempty"`
 	Baseline                     *ProjectWorkItemBaselinePolicy     `json:"baseline,omitempty"`
+	TerminationReasons           []TerminationReason                `json:"terminationReasons,omitempty"`
+	Sprint                       *SprintSettings                    `json:"sprint,omitempty"`
 }
 
 type ProjectWorkItemBaselinePolicy struct {
@@ -190,6 +192,7 @@ type ProjectField struct {
 	Children       []CompoundFieldChild `json:"children,omitempty"`
 	CompoundLayout string               `json:"compoundLayout,omitempty"`
 	Formula        *FormulaDefinition   `json:"formula,omitempty"`
+	NumberFormat   *NumberFormat        `json:"numberFormat,omitempty"`
 }
 
 type ProjectRoleDefinition struct {

@@ -21,6 +21,13 @@ func Project(ctx context.Context, s *Snapshot) error {
 			return err
 		}
 	}
+	if names := s.Take("invitation_roles"); len(names) > 0 {
+		if err := s.Collect(s.Tx.QueryContext(ctx, JobInputsSQL+`
+			SELECT 'invitation_roles',tenant_id,'',invitation_id::text,created_at
+			FROM invitation_role_jobs WHERE applied_at IS NULL`+JobTotalsSQL, s.At, s.Tenants, names)); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -44,6 +51,20 @@ func WorkItem(ctx context.Context, s *Snapshot) error {
 			SELECT 'record_import',tenant_id,project_id,id::text,
 				CASE WHEN expires_at>$1::timestamptz THEN greatest(queued_at,available_at) END
 			FROM record_import_sessions WHERE queued_at IS NOT NULL AND status IN ('pending','running')`+JobTotalsSQL, s.At, s.Tenants, names)); err != nil {
+			return err
+		}
+	}
+	if names := s.Take("record_export"); len(names) > 0 {
+		if err := s.Collect(s.Tx.QueryContext(ctx, JobInputsSQL+`
+			SELECT 'record_export',tenant_id,project_id,id::text,created_at
+			FROM record_exports WHERE status IN ('queued','running') AND expires_at>$1::timestamptz`+JobTotalsSQL, s.At, s.Tenants, names)); err != nil {
+			return err
+		}
+	}
+	if names := s.Take("record_batch"); len(names) > 0 {
+		if err := s.Collect(s.Tx.QueryContext(ctx, JobInputsSQL+`
+			SELECT 'record_batch',tenant_id,project_id,id::text,queued_at
+			FROM record_batches WHERE status IN ('queued','running') AND expires_at>$1::timestamptz`+JobTotalsSQL, s.At, s.Tenants, names)); err != nil {
 			return err
 		}
 	}

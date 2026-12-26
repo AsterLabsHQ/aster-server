@@ -1,7 +1,7 @@
 package server_test
 
 import (
-	"bytes"
+	"encoding/json"
 	"slices"
 	"testing"
 
@@ -92,15 +92,38 @@ func TestCommentMentionSuppressesSameEventFollowerNotification(t *testing.T) {
 	if auditCount != 1 || publicCount != 1 {
 		t.Fatalf("mention must emit one private audit and one redacted customer event: %d, %d", auditCount, publicCount)
 	}
-	history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, observer), project.ID, record.ID, workitemmodel.RecordPageQuery{})
-	must(t, err)
-	if !slices.ContainsFunc(history.Items, func(item workitemmodel.RecordHistoryEntry) bool {
-		return item.Type == "work_item.comment_mentioned" && bytes.Equal(item.Data, []byte("{}"))
-	}) {
-		t.Fatalf("record history did not redact the mention event: %+v", history)
+	mentionHistory := func(actor testworld.Actor) map[string]json.RawMessage {
+		t.Helper()
+		history, err := world.WorkItems.RecordHistory(ctx, workItemActorForAPITest(t, actor), project.ID, record.ID, workitemmodel.RecordPageQuery{})
+		must(t, err)
+		index := slices.IndexFunc(history.Items, func(item workitemmodel.RecordHistoryEntry) bool {
+			return item.Type == "work_item.comment_mentioned"
+		})
+		if index < 0 {
+			t.Fatalf("missing comment_mentioned history for %s: %+v", actor.MemberID, history)
+		}
+		var data map[string]json.RawMessage
+		must(t, json.Unmarshal(history.Items[index].Data, &data))
+		return data
+	}
+	wantCommentID := `"` + comment.ID + `"`
+	wantMentionIDs := `["` + mentioned.MemberID + `"]`
+	for _, reader := range []testworld.Actor{observer, mentioned, author} {
+		data := mentionHistory(reader)
+		if string(data["commentId"]) != wantCommentID || string(data["commentRevision"]) != "1" ||
+			string(data["mentionMemberIds"]) != wantMentionIDs || len(data) != 3 {
+			t.Fatalf("live comment mention history mismatch for %s: %+v", reader.MemberID, data)
+		}
 	}
 	must(t, world.WorkItems.DeleteRecordComment(ctx, workItemActorForAPITest(t, author), project.ID, record.ID, comment.ID, comment.Revision))
 	if page := inbox(mentioned); len(page.Items) != 0 || page.UnreadCount != 0 {
 		t.Fatalf("mention notification remained visible after the comment was deleted: %+v", page)
+	}
+	for _, reader := range []testworld.Actor{observer, author} {
+		data := mentionHistory(reader)
+		if string(data["commentId"]) != wantCommentID || string(data["commentRevision"]) != "1" ||
+			data["mentionMemberIds"] != nil || len(data) != 2 {
+			t.Fatalf("deleted comment mention history leaked recipients for %s: %+v", reader.MemberID, data)
+		}
 	}
 }

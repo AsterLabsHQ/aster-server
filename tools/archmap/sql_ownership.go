@@ -99,7 +99,9 @@ func IsActiveAgentTable(name string) bool {
 }
 
 var activeIdentityTables = strings.Fields(
-	"managed_logins account_contacts account_passwords account_setups account_sessions sign_in_transactions sign_in_tickets account_credential_audit_events",
+	"managed_logins account_contacts account_passwords account_setups account_sessions sign_in_transactions sign_in_tickets account_credential_audit_events " +
+		"connection_sign_ins external_identities identity_audit_events identity_connections tenant_sign_in_policies " +
+		"identity_messages verification_challenges tenant_invitations platform_settings tenant_emergency_accounts tenant_domains",
 )
 
 var retiredIdentityTables = strings.Fields(

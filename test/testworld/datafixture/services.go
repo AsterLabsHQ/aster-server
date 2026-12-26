@@ -14,8 +14,10 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/crossspace"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/definition"
+	"github.com/AsterLabsHQ/aster-server/internal/data/filestore"
 	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
 	"github.com/AsterLabsHQ/aster-server/internal/data/planning"
+	queryworkitem "github.com/AsterLabsHQ/aster-server/internal/data/query/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data/review"
 	crossspacetx "github.com/AsterLabsHQ/aster-server/internal/data/tx/crossspace"
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
@@ -52,4 +54,15 @@ func NewAutomationService(db *sql.DB) *automation.Service {
 
 func NewImportExportService(tx *platformdb.TxManager, workItems *workitemdata.Service, hooks crossspacetx.Hooks) *importexport.Service {
 	return workitemproviders.NewImportRepo(tx, workItems, NewPlanningService(tx, nil), hooks)
+}
+
+func NewExportService(tx *platformdb.TxManager, files importexport.ExportFiles) *importexport.Exports {
+	var store filestore.Store
+	if files != nil {
+		store = struct {
+			filestore.Store
+			importexport.ExportFiles
+		}{ExportFiles: files}
+	}
+	return workitemproviders.NewExportRepo(tx, queryworkitem.NewService(tx), store)
 }

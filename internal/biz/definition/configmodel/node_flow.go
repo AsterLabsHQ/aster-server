@@ -96,6 +96,7 @@ type ProjectWorkflowNode struct {
 	BaseDurationWorkdays       *int                     `json:"baseDurationWorkdays,omitempty"`
 	Milestone                  bool                     `json:"milestone,omitempty"`
 	Conclusion                 *ProjectNodeConclusion   `json:"conclusion,omitempty"`
+	CompletionTips             string                   `json:"completionTips,omitempty"`
 }
 
 type ProjectNodeEdge struct {
@@ -220,8 +221,19 @@ type RecordNode struct {
 	// Conclusion is the overall conclusion of the current attempt, including one that keeps it open.
 	Conclusion                *RecordNodeConclusion `json:"conclusion,omitempty"`
 	ConclusionRequired        bool                  `json:"conclusionRequired,omitempty"`
+	Submission                *RecordNodeSubmission `json:"submission,omitempty"`
 	CompletingConclusionIDs   []string              `json:"-"`
 	OverallConclusionRequired bool                  `json:"-"`
+}
+
+// RecordNodeSubmission summarizes the caller's latest submitted action on the
+// current attempt of a workflow node.
+type RecordNodeSubmission struct {
+	ReceiptID   string    `json:"receiptId"`
+	Action      string    `json:"action"`
+	State       string    `json:"state"`
+	Code        string    `json:"code,omitempty"`
+	SubmittedAt time.Time `json:"submittedAt"`
 }
 
 type RecordNodeAttempt struct {

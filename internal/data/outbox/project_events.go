@@ -64,6 +64,16 @@ func snapshotCustomerEvent(ctx context.Context, tx *sql.Tx, event eventmodel.Pro
 			event.TenantID, event.ProjectID, event.Type, string(encoded)).Scan(&snapshot)
 		return snapshot, err
 	}
+	switch event.Type {
+	case "work_item.created", "work_item.updated", "work_item.status_changed", eventmodel.RecordAssigneesChangedEvent,
+		eventmodel.RecordRolesChangedEvent, eventmodel.RecordBusinessLineChangedEvent, eventmodel.RecordTypeChangedEvent,
+		eventmodel.RecordTerminatedEvent, eventmodel.RecordResumedEvent, eventmodel.RecordFrozenEvent, eventmodel.RecordUnfrozenEvent:
+		// project_customer_event returns this function's result for these events, but
+		// PostgreSQL plans its three wrappers again on every call.
+		err := tx.QueryRowContext(ctx, `SELECT project_customer_work_item_event($1, $2, $3, $4::jsonb)`,
+			event.TenantID, event.ProjectID, event.Type, string(encoded)).Scan(&snapshot)
+		return snapshot, err
+	}
 	err = tx.QueryRowContext(ctx, `SELECT project_customer_event($1, $2, $3, $4::jsonb)`,
 		event.TenantID, event.ProjectID, event.Type, string(encoded)).Scan(&snapshot)
 	return snapshot, err

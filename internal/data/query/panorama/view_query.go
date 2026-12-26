@@ -19,6 +19,7 @@ import (
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 )
 
 type panoramaQueryOrder struct {
@@ -44,12 +45,12 @@ func panoramaQueryOrderFor(sort string) panoramaQueryOrder {
 }
 
 type panoramaQueryRow struct {
-	source                     int
-	item                       panoramaquery.RecordQueryItem
-	titleKey                   string
-	displayValues              map[string]string
-	statusName, statusCategory string
-	groupValue, sortValue      *string
+	source                                  int
+	item                                    panoramaquery.RecordQueryItem
+	titleKey                                string
+	displayValues                           map[string]string
+	statusName, statusCategory, statusColor string
+	groupValue, sortValue                   *string
 }
 
 // ReadSourceMapping records a caller-authorized column-to-field mapping for read revisions.
@@ -195,6 +196,7 @@ func (s *Service) QueryPanoramaView(ctx context.Context, subject authz.Subject, 
 				TypeName:       source.typeName,
 				StatusName:     row.statusName,
 				StatusCategory: row.statusCategory,
+				StatusColor:    row.statusColor,
 				GroupValue:     row.groupValue,
 				Record:         items[i],
 				DisplayValues:  row.displayValues,
@@ -969,21 +971,49 @@ func populatePanoramaQueryStatuses(ctx context.Context, tx *sql.Tx, tenantID str
 		ids = append(ids, row.item.ID)
 	}
 	type status struct {
-		projectID, recordID, name, category string
+		projectID, recordID, name, category, color string
+		termination                                *panoramaquery.RecordTermination
+		freeze                                     *panoramaquery.RecordFreeze
 	}
-	dbRows, err := tx.QueryContext(ctx, `SELECT r.project_id, r.id, COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', '')
+	dbRows, err := tx.QueryContext(ctx, `SELECT r.project_id, r.id,
+			COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''), `+statussql.Color+`,
+			r.terminated_at, COALESCE(r.terminated_by_member_id, ''), COALESCE(r.termination_reason_id, ''), COALESCE(r.termination_note, ''),
+			r.frozen_at, COALESCE(r.frozen_by_member_id, ''), COALESCE(r.freeze_note, '')
 		FROM unnest($2::text[], $3::uuid[]) requested(project_id, record_id)
 		JOIN records r ON (r.tenant_id, r.project_id, r.id) = ($1, requested.project_id, requested.record_id)
-		JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
+		LEFT JOIN project_record_flows flow ON (flow.tenant_id, flow.project_id, flow.config_revision, flow.type_id, flow.flow_key)
 			= (r.tenant_id, r.project_id, r.flow_config_revision, r.type_id, r.flow_key)
-		CROSS JOIN LATERAL jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
-		WHERE status_definition->>'id' = r.status`, tenantID, projects, ids)
+		LEFT JOIN LATERAL (
+			SELECT def AS status_definition FROM jsonb_array_elements(flow.snapshot->'statuses') AS def WHERE def->>'id' = r.status LIMIT 1
+		) matched_status ON true`, tenantID, projects, ids)
 	if err != nil {
 		return err
 	}
 	entries, err := platformdb.ScanRows(dbRows, func(row platformdb.RowScanner) (status, error) {
 		var result status
-		err := row.Scan(&result.projectID, &result.recordID, &result.name, &result.category)
+		var terminatedAt, frozenAt sql.NullTime
+		var terminatedBy, terminationReasonID, terminationNote string
+		var frozenBy, freezeNote string
+		err := row.Scan(
+			&result.projectID, &result.recordID, &result.name, &result.category, &result.color,
+			&terminatedAt, &terminatedBy, &terminationReasonID, &terminationNote,
+			&frozenAt, &frozenBy, &freezeNote,
+		)
+		if terminatedAt.Valid {
+			result.termination = &panoramaquery.RecordTermination{
+				At:       terminatedAt.Time.UTC(),
+				MemberID: terminatedBy,
+				ReasonID: terminationReasonID,
+				Note:     terminationNote,
+			}
+		}
+		if frozenAt.Valid {
+			result.freeze = &panoramaquery.RecordFreeze{
+				At:       frozenAt.Time.UTC(),
+				MemberID: frozenBy,
+				Note:     freezeNote,
+			}
+		}
 		return result, err
 	})
 	if err != nil {
@@ -995,7 +1025,11 @@ func populatePanoramaQueryStatuses(ctx context.Context, tx *sql.Tx, tenantID str
 	}
 	for i, row := range rows {
 		entry := byRecord[[2]string{projects[i], row.item.ID}]
-		rows[i].statusName, rows[i].statusCategory = entry.name, entry.category
+		rows[i].statusName, rows[i].statusCategory, rows[i].statusColor = entry.name, entry.category, entry.color
+		rows[i].item.Termination, rows[i].item.Freeze = entry.termination, entry.freeze
+		if entry.termination != nil || entry.freeze != nil {
+			rows[i].item.CanEdit = false
+		}
 	}
 	return nil
 }

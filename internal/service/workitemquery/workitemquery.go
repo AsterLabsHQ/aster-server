@@ -19,10 +19,13 @@ import (
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
+	workitempb "github.com/AsterLabsHQ/aster-proto/business/workitem/v1"
 	sharedworkitempb "github.com/AsterLabsHQ/aster-proto/common/workitem/v1"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/internal/service/httperr"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
@@ -92,6 +95,39 @@ func (h *Handler) QueryRecordsRoute() Route {
 			ApplicationScopes: [][]string{{scopeWorkItemsRead}},
 		},
 		Handler: h.queryRecords,
+	}
+}
+
+// GroupRecordsRoute returns the POST /open/v1/projects/{projectId}/records:group route.
+func (h *Handler) GroupRecordsRoute() Route {
+	return Route{
+		Entry: routeauth.HTTPEntry{
+			Binding:     routeauth.HTTP(workitempb.OperationBusinessRecordsAPIGroupRecords),
+			Credentials: authz.MemberCredentials,
+		},
+		Handler: h.groupRecords,
+	}
+}
+
+// SelectRecordsRoute returns the POST /open/v1/projects/{projectId}/records:select route.
+func (h *Handler) SelectRecordsRoute() Route {
+	return Route{
+		Entry: routeauth.HTTPEntry{
+			Binding:     routeauth.HTTP(workitempb.OperationBusinessRecordsAPISelectRecords),
+			Credentials: authz.MemberCredentials,
+		},
+		Handler: h.selectRecords,
+	}
+}
+
+// ListRecordChangesRoute returns the POST /open/v1/projects/{projectId}/records:changes route.
+func (h *Handler) ListRecordChangesRoute() Route {
+	return Route{
+		Entry: routeauth.HTTPEntry{
+			Binding:     routeauth.HTTP(workitempb.OperationBusinessRecordsAPIListRecordChanges),
+			Credentials: authz.MemberCredentials,
+		},
+		Handler: h.listRecordChanges,
 	}
 }
 
@@ -191,6 +227,152 @@ func (h *Handler) respondRecordQuery(ctx kratoshttp.Context, caller workitemquer
 	return ctx.JSON(http.StatusOK, result)
 }
 
+func (h *Handler) groupRecords(ctx kratoshttp.Context, caller workitemquery.Caller, requestID string) error {
+	var input workitemquery.RecordGroupInput
+	if !h.readJSON(ctx, validateRecordGroupJSON, &input) {
+		return nil
+	}
+	projectID := ctx.Vars().Get("projectId")
+	if !validIdentifier(projectID) {
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier", nil)
+	}
+	if h.reader == nil {
+		return h.handleError(ctx, requestID, errors.New("workitem query service not configured"))
+	}
+	result, err := h.reader.GroupRecords(ctx, caller, projectID, input)
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	if result.Groups == nil {
+		result.Groups = []workitemquery.RecordGroup{}
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+func (h *Handler) selectRecords(ctx kratoshttp.Context, caller workitemquery.Caller, requestID string) error {
+	var input workitemquery.RecordSelectionInput
+	if !h.readJSON(ctx, validateRecordSelectionJSON, &input) {
+		return nil
+	}
+	projectID := ctx.Vars().Get("projectId")
+	if !validIdentifier(projectID) {
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier", nil)
+	}
+	if h.reader == nil {
+		return h.handleError(ctx, requestID, errors.New("workitem query service not configured"))
+	}
+	result, err := h.reader.SelectRecords(ctx, caller, projectID, input)
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	if result.Items == nil {
+		result.Items = []workitemquery.RecordSelectionItem{}
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+func (h *Handler) listRecordChanges(ctx kratoshttp.Context, caller workitemquery.Caller, requestID string) error {
+	var input workitemquery.RecordChangeInput
+	if !h.readJSON(ctx, validateRecordChangeJSON, &input) {
+		return nil
+	}
+	projectID := ctx.Vars().Get("projectId")
+	if !validIdentifier(projectID) {
+		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier", nil)
+	}
+	if h.reader == nil {
+		return h.handleError(ctx, requestID, errors.New("workitem query service not configured"))
+	}
+	result, err := h.reader.RecordChanges(ctx, caller, projectID, input)
+	if err != nil {
+		return h.handleError(ctx, requestID, err)
+	}
+	return ctx.JSON(http.StatusOK, result)
+}
+
+func validateRecordChangeJSON(raw []byte) error {
+	if err := validateObjectProperties(raw, "cursor", "recordIds"); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for name, value := range fields {
+		if string(value) == "null" || name == "cursor" && string(value) == `""` {
+			return errors.New(name + " cannot be null or empty")
+		}
+	}
+	return nil
+}
+
+func validateRecordSelectionJSON(raw []byte) error {
+	if err := validateObjectProperties(raw, "query", "offset", "limit"); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	if err := validateRangeJSON(fields, "offset", 0, 1_000_000); err != nil {
+		return err
+	}
+	if err := validateRangeJSON(fields, "limit", 1, 5000); err != nil {
+		return err
+	}
+	return validateRecordSetJSON(fields["query"])
+}
+
+// validateRangeJSON accepts an absent member or a whole number in the range.
+func validateRangeJSON(fields map[string]json.RawMessage, name string, least, most int) error {
+	var number int
+	if value := fields[name]; value != nil &&
+		(json.Unmarshal(value, &number) != nil || string(value) == "null" || number < least || number > most) {
+		return errors.New(name + " is out of range")
+	}
+	return nil
+}
+
+// validateRecordSetJSON accepts an absent query or one without paging members.
+func validateRecordSetJSON(raw json.RawMessage) error {
+	if raw == nil {
+		return nil
+	}
+	if err := validateObjectProperties(raw, "typeIds", "statusIds", "search", "assigneeId", "unassigned", "businessLineId", "businessLineFilter",
+		"hasNewWorkflowVersion", "displayCode", "viewId", "quickFilterIds", "filter", "sort", "formulaSort", "fieldSorts"); err != nil {
+		return err
+	}
+	return ValidateRecordQueryJSON(raw)
+}
+
+func validateRecordGroupJSON(raw []byte) error {
+	if err := validateObjectProperties(raw, "query", "groupBy", "search", "limit"); err != nil {
+		return err
+	}
+	var fields, groupBy map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	if err := validateRecordSetJSON(fields["query"]); err != nil {
+		return err
+	}
+	if err := validateRangeJSON(fields, "limit", 1, 1000); err != nil {
+		return err
+	}
+	var search *string
+	if value := fields["search"]; value != nil &&
+		(json.Unmarshal(value, &search) != nil || search == nil || utf8.RuneCountInString(*search) > 200) {
+		return errors.New("search must be a text of up to 200 characters")
+	}
+	if err := validateObjectProperties(fields["groupBy"], "fieldId", "property"); err != nil {
+		return errors.New("groupBy requires fieldId or property")
+	}
+	if err := json.Unmarshal(fields["groupBy"], &groupBy); err != nil || len(groupBy) != 1 {
+		return errors.New("groupBy requires fieldId or property")
+	}
+	return nil
+}
+
 func (h *Handler) queryRecordsAcrossProjects(ctx kratoshttp.Context, caller workitemquery.Caller, requestID string) error {
 	var input workitemquery.CrossProjectRecordQueryInput
 	if !h.readJSON(ctx, validateCrossProjectRecordQueryJSON, &input) {
@@ -218,7 +400,7 @@ func (h *Handler) exportRecords(ctx kratoshttp.Context, caller workitemquery.Cal
 		return h.writeError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier", nil)
 	}
 	var input workitemquery.RecordExportInput
-	if !h.readJSON(ctx, validateRecordExportJSON, &input) {
+	if !h.readJSON(ctx, ValidateRecordExportJSON, &input) {
 		return nil
 	}
 	if h.reader == nil {
@@ -420,15 +602,54 @@ func ValidateRecordQueryJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	if fields["sort"] != nil && fields["formulaSort"] != nil {
-		return errors.New("choose either sort or formulaSort")
+	orders := 0
+	for _, name := range []string{"sort", "formulaSort", "fieldSorts"} {
+		if fields[name] != nil {
+			orders++
+		}
+	}
+	if orders > 1 {
+		return errors.New("choose one of sort, formulaSort and fieldSorts")
+	}
+	if fields["cursor"] != nil && (fields["offset"] != nil || fields["positionOf"] != nil) {
+		return errors.New("a cursor cannot be combined with offset or positionOf")
+	}
+	if fields["assigneeId"] != nil && fields["unassigned"] != nil {
+		return errors.New("choose one of assigneeId and unassigned")
 	}
 	for key, value := range fields {
 		switch key {
 		case "typeIds", "statusIds", "search", "assigneeId", "viewId", "fieldIds", "sort", "cursor":
+		case "quickFilterIds":
+			var ids []string
+			if json.Unmarshal(value, &ids) != nil || ids == nil || !validate.ValidDefinitionIDs(ids, viewsmodel.MaxViewQuickFilters) {
+				return errors.New("quickFilterIds must be an array of up to 10 unique identifiers")
+			}
 		case "formulaSort":
 			if err := ValidateRecordFormulaSortJSON(value); err != nil {
 				return err
+			}
+		case "fieldSorts":
+			if err := ValidateRecordFieldSortsJSON(value); err != nil {
+				return err
+			}
+		case "includeTotal":
+			if string(value) != "true" && string(value) != "false" {
+				return errors.New("includeTotal must be a boolean")
+			}
+		case "offset":
+			var offset int
+			if json.Unmarshal(value, &offset) != nil || string(value) == "null" || offset < 0 || offset > 1_000_000 {
+				return errors.New("offset must be between 0 and 1000000")
+			}
+		case "positionOf":
+			var id string
+			if json.Unmarshal(value, &id) != nil || !validIdentifier(id) {
+				return errors.New("invalid work item identifier")
+			}
+		case "unassigned":
+			if string(value) != "true" {
+				return errors.New("unassigned accepts only true")
 			}
 		case "displayCode":
 			var code string
@@ -454,7 +675,7 @@ func ValidateRecordQueryJSON(raw []byte) error {
 				return errors.New("invalid record query page size")
 			}
 		case "filter":
-			nodes := 32
+			nodes := viewsmodel.MaxRecordFilterNodes
 			if err := ValidateRecordFilterJSON(value, 1, &nodes); err != nil {
 				return err
 			}
@@ -476,6 +697,29 @@ func ValidateRecordFormulaSortJSON(raw json.RawMessage) error {
 	}
 	if json.Unmarshal(raw, &sort) != nil || !validIdentifier(sort.FieldID) || (sort.Direction != "asc" && sort.Direction != "desc") {
 		return errors.New("formulaSort requires a valid fieldId and direction asc or desc")
+	}
+	return nil
+}
+
+// ValidateRecordFieldSortsJSON validates a fieldSorts list.
+func ValidateRecordFieldSortsJSON(raw json.RawMessage) error {
+	var sorts []json.RawMessage
+	if json.Unmarshal(raw, &sorts) != nil || len(sorts) == 0 || len(sorts) > 3 {
+		return errors.New("fieldSorts requires one to three sort keys")
+	}
+	for _, item := range sorts {
+		if err := validateObjectProperties(item, "fieldId", "property", "direction"); err != nil {
+			return err
+		}
+		var sort struct {
+			FieldID   *string `json:"fieldId"`
+			Property  *string `json:"property"`
+			Direction string  `json:"direction"`
+		}
+		if json.Unmarshal(item, &sort) != nil || (sort.FieldID == nil) == (sort.Property == nil) ||
+			(sort.FieldID != nil && !validIdentifier(*sort.FieldID)) || (sort.Direction != "asc" && sort.Direction != "desc") {
+			return errors.New("a sort key requires either fieldId or property and direction asc or desc")
+		}
 	}
 	return nil
 }
@@ -527,7 +771,15 @@ func ValidateRecordFilterWithAnchorJSON(raw []byte, depth int, nodes *int, allow
 	}
 	for key, value := range fields {
 		switch key {
-		case "fieldId", "operator", "value":
+		case "fieldId", "property", "part", "operator", "value":
+		case "includeCurrentMember":
+			if string(value) != "true" {
+				return errors.New("includeCurrentMember must be true")
+			}
+		case "relativeDate":
+			if err := validateRelativeDateJSON(value); err != nil {
+				return err
+			}
 		case "anchorFieldId":
 			var fieldID, anchorFieldID, operator string
 			if !allowAnchor || len(fields) != 3 || json.Unmarshal(value, &anchorFieldID) != nil ||
@@ -548,6 +800,21 @@ func ValidateRecordFilterWithAnchorJSON(raw []byte, depth int, nodes *int, allow
 		default:
 			return errors.New("unknown record filter property")
 		}
+	}
+	return nil
+}
+
+func validateRelativeDateJSON(raw json.RawMessage) error {
+	if err := validateObjectProperties(raw, "unit", "from", "to"); err != nil {
+		return err
+	}
+	var dates struct {
+		Unit *string `json:"unit"`
+		From *int    `json:"from"`
+		To   *int    `json:"to"`
+	}
+	if json.Unmarshal(raw, &dates) != nil || dates.Unit == nil || dates.From == nil || dates.To == nil {
+		return errors.New("relativeDate requires unit, from and to")
 	}
 	return nil
 }
@@ -918,7 +1185,8 @@ func validateCrossProjectRecordOptionMappingsJSON(raw []byte) error {
 	return nil
 }
 
-func validateRecordExportJSON(raw []byte) error {
+// ValidateRecordExportJSON validates the request of a direct or background export.
+func ValidateRecordExportJSON(raw []byte) error {
 	var selection, query, omitUnavailable bool
 	err := validateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
 		switch name {
@@ -948,7 +1216,7 @@ func validateRecordExportJSON(raw []byte) error {
 			return nil
 		case "query":
 			query = true
-			if err := validateObjectProperties(value, "typeIds", "statusIds", "search", "assigneeId", "businessLineId", "businessLineFilter", "viewId", "filter", "sort", "formulaSort"); err != nil {
+			if err := validateObjectProperties(value, "typeIds", "statusIds", "search", "assigneeId", "unassigned", "businessLineId", "businessLineFilter", "viewId", "quickFilterIds", "filter", "sort", "formulaSort", "fieldSorts"); err != nil {
 				return err
 			}
 			return ValidateRecordQueryJSON(value)

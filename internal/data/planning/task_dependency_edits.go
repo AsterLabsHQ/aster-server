@@ -129,7 +129,7 @@ func requireTaskDependencyUpdate(ctx context.Context, access planAccess, record 
 	if err != nil {
 		return err
 	}
-	return action.require(ctx, access, record, action.policy.Update, true)
+	return action.requireUpdate(ctx, access, record, true)
 }
 
 func missingTaskDependencyEndpoint() error {
@@ -243,7 +243,8 @@ func applyTaskDependencyEdits(ctx context.Context, access planAccess, target *wo
 	byID := indexBy(current, func(edge planningbiz.TaskDependency) string { return edge.PredecessorID })
 	set := make([]planningbiz.TaskDependency, 0, len(input.Set))
 	var runtimeSet []planningbiz.TaskDependency
-	var added, remove []string
+	var added []planningmodel.PlanActivityEndpoint
+	var remove []string
 	var enablesScheduling bool
 	for _, edge := range input.Set {
 		existing := byID[edge.PredecessorID]
@@ -254,7 +255,7 @@ func applyTaskDependencyEdits(ctx context.Context, access planAccess, target *wo
 			continue
 		}
 		if existing.Kind == "" {
-			added = append(added, edge.PredecessorID)
+			added = append(added, planningmodel.PlanActivityEndpoint{RecordID: edge.PredecessorID})
 		} else if !scheduleLinkEnabled(existing.ScheduleLinked) && scheduleLinkEnabled(edge.ScheduleLinked) {
 			enablesScheduling = true
 		}
@@ -275,14 +276,12 @@ func applyTaskDependencyEdits(ctx context.Context, access planAccess, target *wo
 		return err
 	}
 	if len(added) != 0 || enablesScheduling {
-		graph, err := authorizePlanTopology(ctx, tx, actor, true)
+		cycle, err := access.growPlanDependencies(ctx, planningmodel.PlanActivityEndpoint{RecordID: target.ID}, added)
 		if err != nil {
 			return err
 		}
-		if len(added) != 0 {
-			if err := preventTaskDependencyCycles(graph, tx, actor.TenantID(), projectID, target.ID, added); err != nil {
-				return err
-			}
+		if cycle {
+			return conflict("task_dependency_cycle", "任务依赖不能形成循环")
 		}
 	}
 	if err := validateTaskDependencyBoundaries(ctx, tx, actor.TenantID(), projectID, statusCategory(target.Workflow, target.Status), runtimeSet); err != nil {
@@ -322,18 +321,6 @@ func writeTaskDependencyRows(ctx context.Context, tx *sql.Tx, tenantID, projectI
 	return nil
 }
 
-func preventTaskDependencyCycles(ctx context.Context, tx *sql.Tx, tenantID, projectID, taskID string, added []string) error {
-	endpoints := make([]planningmodel.PlanActivityEndpoint, 0, len(added))
-	for _, predecessor := range added {
-		endpoints = append(endpoints, planningmodel.PlanActivityEndpoint{RecordID: predecessor})
-	}
-	cycle, err := planDependencyCycle(ctx, tx, tenantID, projectID, planningmodel.PlanActivityEndpoint{RecordID: taskID}, endpoints)
-	if err == nil && cycle {
-		return conflict("task_dependency_cycle", "任务依赖不能形成循环")
-	}
-	return err
-}
-
 func validateTaskDependencyBoundaries(ctx context.Context, tx *sql.Tx, tenantID, projectID, targetCategory string, set []planningbiz.TaskDependency) error {
 	var ids []string
 	for _, edge := range set {
@@ -348,7 +335,7 @@ func validateTaskDependencyBoundaries(ctx context.Context, tx *sql.Tx, tenantID,
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM records r
 		JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
 			=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
-		WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[]) AND NOT EXISTS (
+		WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.id=ANY($3::uuid[]) AND r.terminated_at IS NULL AND NOT EXISTS (
 			SELECT 1 FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
 			WHERE status_definition->>'id'=r.status AND status_definition->>'category'='done'
 		))`, tenantID, projectID, ids).Scan(&incomplete)

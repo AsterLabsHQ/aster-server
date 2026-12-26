@@ -44,11 +44,12 @@ func TestPanoramaWorkloadTimelineTransport(t *testing.T) {
 	data := &panoramaWorkloadTimelineHTTPStore{page: panoramaquery.PanoramaWorkloadTimelinePage{
 		ViewRevision: readRevision, WorkloadTimelinePage: panoramaquery.WorkloadTimelinePage{CalendarRevision: 3, NextCursor: "continue",
 			DateRange: panoramaquery.MetricDateRange{StartDate: monday, EndDate: wednesday},
-			Days:      []panoramaquery.WorkCalendarDay{{Date: monday, Working: true}, {Date: tuesday, Working: false}, {Date: wednesday, Working: true}},
-			Members:   []panoramaquery.WorkloadTimelineMember{{MemberID: "member-a", Name: "Alex", ScheduledCount: 2, ScheduledWorkItemCount: 1, IncompleteCount: 1, AllocatedMinutes: &allocated}},
+			Days:      []panoramaquery.WorkloadTimelineDay{{Date: monday, Working: true, AvailableMinutes: 480}, {Date: tuesday}, {Date: wednesday, Working: true, AvailableMinutes: 480}},
+			Members:   []panoramaquery.WorkloadTimelineMember{{MemberID: "member-a", Name: "Alex", ScheduledCount: 2, ScheduledWorkItemCount: 1, IncompleteCount: 1, AllocatedMinutes: &allocated, DailyMinutes: []int{20, 0, 20}}},
 			Items: []panoramaquery.WorkloadTimelineItem{{
 				MemberID: "member-a", ProjectID: "project", ProjectName: "Release project", RecordID: "child", ParentRecordID: "parent",
-				RecordTitle: "Release task", RecordTypeID: "task", Kind: "subtask", Name: "Release task", Status: "todo", ScheduleStatus: "scheduled",
+				RecordTitle: "Release task", RecordTypeID: "task", RecordTypeName: "Task", Kind: "subtask", Name: "Release task",
+				Status: "todo", StatusName: "To do", StatusCategory: "todo", ScheduleStatus: "scheduled",
 				PlannedStartDate: monday, PlannedDueDate: "2026-12-03", EstimatedMinutes: &estimate, AllocatedMinutes: &allocated,
 				Segments: []panoramaquery.WorkloadTimelineSegment{{StartDate: monday, DueDate: "2026-12-03", DisplayStartDate: monday, DisplayDueDate: wednesday, EstimatedMinutes: &estimate}},
 			}},

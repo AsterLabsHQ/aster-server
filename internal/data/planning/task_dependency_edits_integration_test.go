@@ -90,16 +90,16 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 	_, err = db.ExecContext(ctx, `INSERT INTO task_dependencies(tenant_id,project_id,task_id,predecessor_id)
 		VALUES ($1,$2,$3,$4), ($1,$2,$4,$5)`, admin.TenantID, project.ID, predecessor.ID, hiddenNested.ID, target.ID)
 	must(t, err)
-	_, err = update(target, []planningbiz.TaskDependency{ff}, nil)
-	requireDomainError(t, err, http.StatusForbidden, "record_plan_topology_admin_required")
-	_, err = updateAs(topologyAdmin, target, []planningbiz.TaskDependency{ff}, nil)
-	requireDomainError(t, err, http.StatusConflict, "task_dependency_cycle")
+	for _, actor := range []testworld.Actor{editor, topologyAdmin} {
+		_, err = updateAs(actor, target, []planningbiz.TaskDependency{ff}, nil)
+		requireDomainError(t, err, http.StatusConflict, "task_dependency_cycle")
+	}
 	_, err = db.ExecContext(ctx, `DELETE FROM task_dependencies WHERE (tenant_id,project_id,task_id,predecessor_id)=($1,$2,$3,$4)`,
 		admin.TenantID, project.ID, predecessor.ID, hiddenNested.ID)
 	must(t, err)
 
 	oldEditorRevision := planActivityRevisionFixture(t, repo, editor, project.ID, root.ID, "record:"+target.ID)
-	changed, err := updateAs(topologyAdmin, target, []planningbiz.TaskDependency{ff}, nil)
+	changed, err := update(target, []planningbiz.TaskDependency{ff}, nil)
 	must(t, err)
 	if changed.TaskID != target.ID || changed.Revision != target.Revision+1 {
 		t.Fatalf("changed dependency returned unexpected revision: %+v", changed)
@@ -162,6 +162,16 @@ func TestRecordPlanTaskDependenciesOnPostgres(t *testing.T) {
 		admin.TenantID, project.ID, target.ID, final.Revision).Scan(&edges, &audited, &emitted, &safeAudit))
 	if edges != 2 || audited != 3 || emitted != 3 || safeAudit != 1 {
 		t.Fatalf("edge preservation or internal audit mismatch: %d, %d, %d, %d", edges, audited, emitted, safeAudit)
+	}
+	for _, reader := range []testworld.Actor{editor, admin} {
+		history, err := repo.WorkItems.RecordHistory(ctx, workItemActor(reader), project.ID, target.ID, workitemmodel.RecordPageQuery{})
+		must(t, err)
+		index := slices.IndexFunc(history.Items, func(entry workitemmodel.RecordHistoryEntry) bool {
+			return entry.Type == "work_item.task_dependencies_updated"
+		})
+		if index < 0 || string(history.Items[index].Data) != `{"removeCount":1,"setCount":0}` {
+			t.Fatalf("task dependency history mismatch for %s: %+v", reader.MemberID, history.Items)
+		}
 	}
 
 	left := create("public-task", root.ID, "并发任务甲")

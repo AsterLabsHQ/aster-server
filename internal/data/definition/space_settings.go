@@ -63,7 +63,7 @@ func (s *Service) UpdateSpaceSettings(ctx context.Context, actor definitionbiz.A
 			actor.TenantID(), spaceID, after.Name, after.IconKey, after.BaseTimeZone, after.ShowLateNodes, after.Revision); err != nil {
 			return definitionbiz.SpaceSettings{}, err
 		}
-		resource := eventResource{Type: "space_settings", ID: spaceID, Revision: after.Revision}
+		resource := eventResource{Type: "space_settings", ID: spaceID, Revision: after.Revision, Name: after.Name}
 		data := map[string]any{"revision": after.Revision, "changedFields": fields}
 		audit := map[string]any{"before": before, "after": after, "changedFields": fields}
 		if err := appendSpaceEvent(ctx, tx, actor, spaceID, "space.settings_updated", resource,

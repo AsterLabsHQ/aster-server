@@ -3,7 +3,6 @@ package files
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"io"
 
@@ -13,9 +12,9 @@ import (
 
 var ErrDerivedQuota = errors.New("project derived storage quota exceeded")
 
+// DerivedPrefix is the place of every file derived from one upload.
 func DerivedPrefix(tenant, project, id string) string {
-	encode := base64.RawURLEncoding.EncodeToString
-	return "files/" + encode([]byte(tenant)) + "/" + encode([]byte(project)) + "/derived/" + id + "/"
+	return filestore.DerivedPrefix(tenant, project, id)
 }
 
 // SourceTx locks the immutable file's business lifetime. A retired upload

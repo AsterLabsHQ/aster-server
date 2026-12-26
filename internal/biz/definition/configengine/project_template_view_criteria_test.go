@@ -94,6 +94,7 @@ func TestTemplateViewRejectsConcreteMemberFilter(t *testing.T) {
 		{FieldID: "reviewer", Operator: "eq", Value: json.RawMessage(`"zhou"`)},
 		{FieldID: "team", Operator: "contains", Value: json.RawMessage(`"zhou"`)},
 		{FieldID: "team", Operator: "ne", Value: json.RawMessage(`["zhou"]`)},
+		{FieldID: "team", Operator: "any_of", Value: json.RawMessage(`["zhou"]`), IncludeCurrentMember: true},
 	} {
 		view.Filter = &RecordQueryFilter{Any: []RecordQueryFilter{{FieldID: "reviewer", Operator: "is_empty"}, comparison}}
 		var domain *Error
@@ -104,9 +105,10 @@ func TestTemplateViewRejectsConcreteMemberFilter(t *testing.T) {
 	}
 	view.Filter = &RecordQueryFilter{All: []RecordQueryFilter{
 		{FieldID: "reviewer", Operator: "is_empty"}, {FieldID: "team", Operator: "is_set"},
+		{FieldID: "team", Operator: "any_of", IncludeCurrentMember: true},
 	}}
 	if err := validateProjectTemplateView(&view, catalog, map[string]ViewInput{}); err != nil {
-		t.Fatalf("template rejected member-field presence checks: %v", err)
+		t.Fatalf("template rejected member filters that name nobody: %v", err)
 	}
 }
 

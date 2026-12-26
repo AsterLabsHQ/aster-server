@@ -58,10 +58,15 @@ func (h *Handler) signInMethods(ctx kratoshttp.Context) error {
 	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	if _, err = h.organizationSite(ctx); err != nil {
+	site, err := h.organizationSite(ctx)
+	if err == nil && h.service == nil {
+		err = errNotConfigured
+	}
+	if err != nil {
 		return h.hooks.ReportError(ctx, requestID, err)
 	}
-	return ctx.JSON(http.StatusOK, map[string]bool{"password": true})
+	methods, err := h.service.SignInMethods(ctx, site.TenantID)
+	return h.writeSetting(ctx, requestID, http.StatusOK, methods, err)
 }
 
 func (h *Handler) openMemberSession(ctx kratoshttp.Context, credential identitybiz.MemberSessionCredential) error {
@@ -160,10 +165,27 @@ func (h *Handler) admittedPasswordSetup(ctx kratoshttp.Context, tenantID, token 
 	return invitation, nil
 }
 
+func passwordChangeRateLimitKey(tenantID, login, fallback string) string {
+	if login != "" {
+		return identitybiz.PasswordRateLimitKey(tenantID, login)
+	}
+	return fallback
+}
+
 func (h *Handler) changePassword(ctx kratoshttp.Context, actor authz.Subject, requestID, sessionToken string) error {
+	if !h.rateLimiter.allowIP(ctx.Request(), h.trustedAuthProxyCIDRs) {
+		return h.hooks.ReportError(ctx, requestID, authRateExceeded())
+	}
 	input, ok := readJSON[changePasswordRequest](h, ctx)
 	if !ok {
 		return nil
+	}
+	session, err := h.service.ResolveMemberSession(ctx, actor.TenantID(), sessionToken)
+	if err != nil {
+		return h.hooks.ReportError(ctx, requestID, err)
+	}
+	if !h.rateLimiter.allowLogin(passwordChangeRateLimitKey(actor.TenantID(), session.Login, "member:"+actor.TenantID()+":"+actor.MemberID())) {
+		return h.hooks.ReportError(ctx, requestID, authRateExceeded())
 	}
 	credential, err := h.service.ChangePassword(ctx, actor, sessionToken, input.CurrentPassword, input.NewPassword)
 	if err != nil {

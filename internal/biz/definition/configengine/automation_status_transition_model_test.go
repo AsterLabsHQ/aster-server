@@ -186,3 +186,223 @@ func TestAutomationStatusTransitionImportRewritesWorkflowReference(t *testing.T)
 		t.Fatalf("incorrectly remapped automation rule: %+v", rule)
 	}
 }
+
+func TestAutomationConditionOperatorsAndKinds(t *testing.T) {
+	trigger := automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"}
+	action := []automationmodel.AutomationAction{{Kind: "set_fields", Values: map[string]json.RawMessage{"summary": json.RawMessage(`"ok"`)}}}
+	kinds := map[string]Type{
+		"issue": {
+			ID:       "issue",
+			Workflow: &Workflow{InitialStatusID: "open", Statuses: []WorkflowStatus{{ID: "open", Name: "待处理", Category: "todo"}, {ID: "done", Name: "已完成", Category: "done"}}},
+			Fields: []Field{
+				{ID: "summary", Kind: "text"},
+				{ID: "details", Kind: "rich_text"},
+				{ID: "link", Kind: "url"},
+				{ID: "points", Kind: "number"},
+				{ID: "progress", Kind: "percentage"},
+				{ID: "urgent", Kind: "boolean"},
+				{ID: "target", Kind: "date"},
+				{ID: "priority", Kind: "select", Options: []Option{{ID: "low", Label: "低"}, {ID: "high", Label: "高"}}},
+				{ID: "labels", Kind: "multi_select", Options: []Option{{ID: "a", Label: "A"}, {ID: "b", Label: "B"}}},
+				{ID: "tags", Kind: "tags"},
+				{ID: "owner", Kind: "member"},
+				{ID: "reviewers", Kind: "multi_member"},
+				{ID: "hidden", Kind: "text", ReadRoleIDs: []string{"lead"}},
+				{ID: "calc", Kind: "formula"},
+			},
+		},
+		"task":    {ID: "task"},
+		"private": {ID: "private", Visibility: ParticipantsRecordVisibility},
+	}
+
+	for _, tc := range []struct {
+		name      string
+		match     string
+		condition automationmodel.AutomationCondition
+		valid     bool
+	}{
+		{"legacy equals", "", automationmodel.AutomationCondition{FieldID: "priority", Equals: json.RawMessage(`"high"`)}, true},
+		{"equals with value", "all", automationmodel.AutomationCondition{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"high"`)}, true},
+		{"not_equals select", "any", automationmodel.AutomationCondition{FieldID: "priority", Operator: "ne", Value: json.RawMessage(`"low"`)}, true},
+		{"equals member", "", automationmodel.AutomationCondition{FieldID: "owner", Operator: "eq", Value: json.RawMessage(`"alice"`)}, true},
+		{"any_of select", "", automationmodel.AutomationCondition{FieldID: "priority", Operator: "any_of", Value: json.RawMessage(`["low","high"]`)}, true},
+		{"none_of multi_select", "", automationmodel.AutomationCondition{FieldID: "labels", Operator: "none_of", Value: json.RawMessage(`["a"]`)}, true},
+		{"any_of tags", "", automationmodel.AutomationCondition{FieldID: "tags", Operator: "any_of", Value: json.RawMessage(`["urgent"]`)}, true},
+		{"any_of member", "", automationmodel.AutomationCondition{FieldID: "owner", Operator: "any_of", Value: json.RawMessage(`["alice","bob"]`)}, true},
+		{"none_of multi_member", "", automationmodel.AutomationCondition{FieldID: "reviewers", Operator: "none_of", Value: json.RawMessage(`["alice"]`)}, true},
+		{"greater number", "", automationmodel.AutomationCondition{FieldID: "points", Operator: "gt", Value: json.RawMessage(`5`)}, true},
+		{"less percentage", "", automationmodel.AutomationCondition{FieldID: "progress", Operator: "lt", Value: json.RawMessage(`80`)}, true},
+		{"greater date", "", automationmodel.AutomationCondition{FieldID: "target", Operator: "gt", Value: json.RawMessage(`"2026-05-01"`)}, true},
+		{"less date", "", automationmodel.AutomationCondition{FieldID: "target", Operator: "lt", Value: json.RawMessage(`"2026-05-31"`)}, true},
+		{"contains text", "", automationmodel.AutomationCondition{FieldID: "summary", Operator: "contains", Value: json.RawMessage(`"crash"`)}, true},
+		{"contains url", "", automationmodel.AutomationCondition{FieldID: "link", Operator: "contains", Value: json.RawMessage(`"example.org"`)}, true},
+		{"contains rich_text", "", automationmodel.AutomationCondition{FieldID: "details", Operator: "contains", Value: json.RawMessage(`"stack"`)}, true},
+		{"is_empty date", "", automationmodel.AutomationCondition{FieldID: "target", Operator: "is_empty"}, true},
+		{"is_set boolean", "", automationmodel.AutomationCondition{FieldID: "urgent", Operator: "is_set"}, true},
+		{"property status equals", "", automationmodel.AutomationCondition{Property: "status", Operator: "eq", Value: json.RawMessage(`"open"`)}, true},
+		{"property status any_of", "", automationmodel.AutomationCondition{Property: "status", Operator: "any_of", Value: json.RawMessage(`["open","done"]`)}, true},
+		{"property assignee any_of", "", automationmodel.AutomationCondition{Property: "assignee", Operator: "any_of", Value: json.RawMessage(`["alice"]`)}, true},
+		{"property assignee is_empty", "", automationmodel.AutomationCondition{Property: "assignee", Operator: "is_empty"}, true},
+		{"property type equals", "", automationmodel.AutomationCondition{Property: "type", Operator: "eq", Value: json.RawMessage(`"task"`)}, true},
+		{"property due_date less", "", automationmodel.AutomationCondition{Property: "due_date", Operator: "lt", Value: json.RawMessage(`"2026-06-01"`)}, true},
+		{"invalid match mode", "xor", automationmodel.AutomationCondition{FieldID: "priority", Equals: json.RawMessage(`"high"`)}, false},
+		{"unknown select option", "", automationmodel.AutomationCondition{FieldID: "priority", Operator: "any_of", Value: json.RawMessage(`["missing"]`)}, false},
+		{"wrong number operand", "", automationmodel.AutomationCondition{FieldID: "points", Operator: "gt", Value: json.RawMessage(`"5"`)}, false},
+		{"wrong date operand", "", automationmodel.AutomationCondition{FieldID: "target", Operator: "lt", Value: json.RawMessage(`"2026-02-30"`)}, false},
+		{"contains on number", "", automationmodel.AutomationCondition{FieldID: "points", Operator: "contains", Value: json.RawMessage(`"5"`)}, false},
+		{"greater on text", "", automationmodel.AutomationCondition{FieldID: "summary", Operator: "gt", Value: json.RawMessage(`"a"`)}, false},
+		{"operand on is_empty", "", automationmodel.AutomationCondition{FieldID: "summary", Operator: "is_empty", Value: json.RawMessage(`""`)}, false},
+		{"equals with not_equals", "", automationmodel.AutomationCondition{FieldID: "summary", Operator: "ne", Equals: json.RawMessage(`"a"`)}, false},
+		{"both equals and value", "", automationmodel.AutomationCondition{FieldID: "summary", Operator: "eq", Equals: json.RawMessage(`"a"`), Value: json.RawMessage(`"a"`)}, false},
+		{"both fieldId and property", "", automationmodel.AutomationCondition{FieldID: "summary", Property: "status", Operator: "is_set"}, false},
+		{"hidden field", "", automationmodel.AutomationCondition{FieldID: "hidden", Operator: "is_set"}, false},
+		{"removed field", "", automationmodel.AutomationCondition{FieldID: "removed", Operator: "is_set"}, false},
+		{"formula field", "", automationmodel.AutomationCondition{FieldID: "calc", Operator: "is_set"}, false},
+		{"unknown status property", "", automationmodel.AutomationCondition{Property: "status", Operator: "eq", Value: json.RawMessage(`"unknown"`)}, false},
+		{"private type property", "", automationmodel.AutomationCondition{Property: "type", Operator: "eq", Value: json.RawMessage(`"private"`)}, false},
+		{"assignee equals rejected", "", automationmodel.AutomationCondition{Property: "assignee", Operator: "eq", Value: json.RawMessage(`"alice"`)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateAutomationRuleReferences(kinds, nil, trigger, tc.match, []automationmodel.AutomationCondition{tc.condition}, action)
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%t, got err=%v", tc.valid, err)
+			}
+		})
+	}
+}
+
+func TestAutomationMultiStepActionsAndRequiredTransitionForm(t *testing.T) {
+	trigger := automationmodel.AutomationTrigger{EventType: "work_item.created", TypeID: "issue"}
+	kinds := map[string]Type{"issue": {
+		ID: "issue",
+		Fields: []Field{
+			{ID: "note", Kind: "text"},
+			{ID: "summary", Kind: "text"},
+		},
+	}}
+	config := ProjectDefinition{
+		Types: []ProjectWorkItemType{{ID: "issue", WorkflowIDs: []string{"flow"}, DefaultWorkflowID: "flow", FieldBindings: []ProjectFieldBinding{{FieldID: "note"}, {FieldID: "summary"}}}},
+		Workflows: []ProjectWorkflow{{
+			ID: "flow", InitialStatusID: "open",
+			Statuses:    []WorkflowStatus{{ID: "open", Name: "待处理", Category: "todo"}, {ID: "closed", Name: "已关闭", Category: "done"}},
+			Transitions: []ProjectWorkflowTransition{{From: "open", To: "closed", FormID: "close"}},
+		}},
+		Fields: []ProjectField{{ID: "note", Kind: "text"}, {ID: "summary", Kind: "text"}},
+		Forms:  []ProjectForm{{ID: "close", TypeID: "issue", Context: "transition", Fields: []ProjectFormField{{FieldID: "note", Required: true}}}},
+	}
+	setNote := automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"note": json.RawMessage(`"自动填写"`)}}
+	transition := automationmodel.AutomationAction{Kind: AutomationTransitionStatus, WorkflowID: "flow", FromStatusID: "open", ToStatusID: "closed"}
+	start, due, badDue := "2026-06-01", "2026-06-10", "2026-05-01"
+	setDates := automationmodel.AutomationAction{Kind: AutomationSetDates, StartDate: &start, DueDate: &due}
+
+	if err := ValidateAutomationRuleReferences(kinds, &config, trigger, "all", nil, []automationmodel.AutomationAction{setNote, transition, setDates}); err != nil {
+		t.Fatalf("set_fields before required transition and set_dates should succeed: %v", err)
+	}
+	if err := ValidateAutomationRuleReferences(kinds, &config, trigger, "all", nil, []automationmodel.AutomationAction{transition, setNote}); !errs.HasCode(err, "invalid_automation_definition") {
+		t.Fatalf("transition before set_fields must fail required form check, got %v", err)
+	}
+	blankNote := automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"note": json.RawMessage(`"   "`)}}
+	if err := ValidateAutomationRuleReferences(kinds, &config, trigger, "all", nil, []automationmodel.AutomationAction{blankNote, transition}); !errs.HasCode(err, "invalid_automation_definition") {
+		t.Fatalf("blank text in set_fields must not satisfy required transition form, got %v", err)
+	}
+	if err := ValidateAutomationRuleReferences(kinds, &config, trigger, "all", nil, []automationmodel.AutomationAction{{Kind: AutomationSetDates, StartDate: &start, DueDate: &badDue}}); !errs.HasCode(err, "invalid_automation_definition") {
+		t.Fatalf("reversed set_dates range must fail, got %v", err)
+	}
+	for _, dates := range []struct {
+		start, due string
+		valid      bool
+	}{
+		{"today", "today+3", true}, {"today-7", "2026-06-10", true}, {"today", "", true}, {"today+999", "today+999", true},
+		{"today+3", "today", false}, {"today+0", "", false}, {"today+1000", "", false}, {"tomorrow", "", false}, {"today +1", "", false},
+	} {
+		action := automationmodel.AutomationAction{Kind: AutomationSetDates, StartDate: &dates.start, DueDate: &dates.due}
+		if err := ValidateAutomationRuleReferences(kinds, &config, trigger, "all", nil, []automationmodel.AutomationAction{action}); (err == nil) != dates.valid {
+			t.Fatalf("set_dates %q to %q: %v", dates.start, dates.due, err)
+		}
+	}
+	eleven := make([]automationmodel.AutomationAction, 11)
+	for i := range eleven {
+		eleven[i] = setNote
+	}
+	if err := ValidateAutomationRuleShape(trigger, "all", nil, eleven); !errs.HasCode(err, "invalid_automation_definition") {
+		t.Fatalf("more than 10 steps must fail, got %v", err)
+	}
+	notify := automationmodel.AutomationAction{Kind: AutomationSendNotification, Recipients: []automationmodel.AutomationNotificationRecipient{{Kind: AutomationNotificationRecordAssignees}},
+		NotificationTemplate: &NotificationTemplate{Title: "通知"}}
+	if err := ValidateAutomationRuleShape(trigger, "all", nil, []automationmodel.AutomationAction{notify, notify}); !errs.HasCode(err, "invalid_automation_definition") {
+		t.Fatalf("duplicate send_notification steps must fail, got %v", err)
+	}
+
+	// Single-step template normalization keeps legacy JSON shape (Action only, Actions nil, ConditionMatch empty).
+	singlePreset := automationmodel.AutomationTemplate{
+		ID: "single", Name: "单步预设", Trigger: trigger,
+		Conditions: []automationmodel.AutomationCondition{{FieldID: "note", Operator: "eq", Value: json.RawMessage(`"ok"`)}},
+		Actions:    []automationmodel.AutomationAction{setNote},
+	}
+	if err := NormalizeAutomationTemplate(&singlePreset, map[string]bool{}); err != nil {
+		t.Fatalf("normalize single-step preset: %v", err)
+	}
+	if singlePreset.Action.Kind != "set_fields" || singlePreset.Actions != nil || singlePreset.ConditionMatch != "" ||
+		singlePreset.Conditions[0].Operator != "" || string(singlePreset.Conditions[0].Equals) != `"ok"` {
+		t.Fatalf("single-step preset did not keep legacy canonical shape: %+v", singlePreset)
+	}
+
+	// Template upgrade merge switching from single-step to multi-step with local edit must not emit both action and actions.
+	basePreset := singlePreset
+	localPreset := singlePreset
+	localPreset.Action = automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"note": json.RawMessage(`"本地修改"`)}}
+	incomingPreset := automationmodel.AutomationTemplate{
+		ID: "single", Name: "单步预设", Trigger: trigger, Conditions: singlePreset.Conditions,
+		Actions: []automationmodel.AutomationAction{setNote, setDates},
+	}
+	makeContents := func(preset automationmodel.AutomationTemplate) projectTemplateContents {
+		return projectTemplateContentsFor(config, nil, nil, []automationmodel.AutomationTemplate{preset}, nil, nil)
+	}
+	mergedLocal, changes, err := mergeTemplateUpgradeContents(makeContents(basePreset), makeContents(localPreset), makeContents(incomingPreset),
+		map[string]string{"automationTemplates/single": "project"}, nil)
+	if err != nil {
+		t.Fatalf("merge project resolution failed: %v", err)
+	}
+	if len(changes) != 1 || changes[0].Action != "conflict" || len(mergedLocal.config.AutomationTemplates) != 1 ||
+		mergedLocal.config.AutomationTemplates[0].Action.Kind != "set_fields" || len(mergedLocal.config.AutomationTemplates[0].Actions) != 0 {
+		t.Fatalf("project resolution mixed action and actions: changes=%+v templates=%+v", changes, mergedLocal.config.AutomationTemplates)
+	}
+	mergedTemplate, _, err := mergeTemplateUpgradeContents(makeContents(basePreset), makeContents(localPreset), makeContents(incomingPreset),
+		map[string]string{"automationTemplates/single": "template"}, nil)
+	if err != nil {
+		t.Fatalf("merge template resolution failed: %v", err)
+	}
+	if len(mergedTemplate.config.AutomationTemplates) != 1 || !mergedTemplate.config.AutomationTemplates[0].Action.IsZero() ||
+		len(mergedTemplate.config.AutomationTemplates[0].Actions) != 2 {
+		t.Fatalf("template resolution did not keep multi-step actions cleanly: %+v", mergedTemplate.config.AutomationTemplates)
+	}
+
+	sourceType := ProjectTemplateImportReference{Kind: projectDefinitionType, ID: "old-type"}
+	sourceField := ProjectTemplateImportReference{Kind: projectDefinitionField, ID: "old-note"}
+	sourceWorkflow := ProjectTemplateImportReference{Kind: projectDefinitionWorkflow, ID: "old-flow"}
+	multi := projectImportComponent{
+		Ref: ProjectTemplateImportReference{Kind: projectTemplateComponentAutomation, ID: "multi"},
+		Definition: automationmodel.AutomationTemplate{
+			Trigger:        automationmodel.AutomationTrigger{TypeID: sourceType.ID},
+			ConditionMatch: "any",
+			Conditions: []automationmodel.AutomationCondition{
+				{FieldID: sourceField.ID, Operator: "contains", Value: json.RawMessage(`"ok"`)},
+				{Property: "type", Operator: "any_of", Value: json.RawMessage(`["old-type"]`)},
+			},
+			Actions: []automationmodel.AutomationAction{
+				{Kind: "set_fields", Values: map[string]json.RawMessage{sourceField.ID: json.RawMessage(`"done"`)}},
+				{Kind: AutomationTransitionStatus, WorkflowID: sourceWorkflow.ID, FromStatusID: "open", ToStatusID: "closed"},
+				setDates,
+			},
+		},
+	}
+	rewritten := rewriteProjectImportComponent(multi, map[ProjectTemplateImportReference]string{
+		sourceType: "new-type", sourceField: "new-note", sourceWorkflow: "new-flow",
+	}, "", "Multi").Definition.(automationmodel.AutomationTemplate)
+	if rewritten.ConditionMatch != "any" || len(rewritten.Actions) != 3 || !rewritten.Action.IsZero() ||
+		rewritten.Conditions[0].FieldID != "new-note" || string(rewritten.Conditions[1].Value) != `["new-type"]` ||
+		rewritten.Actions[0].Values["new-note"] == nil || rewritten.Actions[1].WorkflowID != "new-flow" ||
+		rewritten.Actions[2].StartDate == nil || *rewritten.Actions[2].StartDate != start {
+		t.Fatalf("multi-step template import rewrite lost fields: %+v", rewritten)
+	}
+}

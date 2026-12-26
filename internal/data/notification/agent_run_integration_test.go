@@ -93,7 +93,8 @@ func TestAgentInboxLifecycleOnPostgres(t *testing.T) {
 	} {
 		run := send(tc.status, true)
 		item := check(recipient, tc.kind, 1)[0]
-		if item.RunID != run || item.ActivitySeq != tc.seq || item.RecordID != record || item.Content == nil || item.Content.Title == "" || item.TriggerActor != nil || item.Actionable {
+		if item.RunID != run || item.ActivitySeq != tc.seq || item.RecordID != record || item.Content == nil || item.Content.Title == "" ||
+			item.Content.WorkItem == nil || item.Content.WorkItem.Title == "" || item.TriggerActor != nil || item.Actionable {
 			t.Fatalf("wrong notification: %+v", item)
 		}
 		encoded, err := json.Marshal(item)

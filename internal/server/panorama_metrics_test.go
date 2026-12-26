@@ -125,6 +125,10 @@ func (s *panoramaMetricsHTTPStore) ExportMetricChartCSV(context.Context, metrics
 	return metricsquery.ExportResult{}, nil
 }
 
+func (s *panoramaMetricsHTTPStore) QueryFlowMetrics(context.Context, metricsquery.Caller, string, metricsquery.FlowMetricsQueryInput) (metricsquery.FlowMetricsResult, error) {
+	return metricsquery.FlowMetricsResult{TimeZone: "UTC", Buckets: []metricsquery.FlowMetricsBucket{}}, nil
+}
+
 func (s *panoramaMetricsHTTPStore) PanoramaMetricCharts(_ context.Context, actor viewsmodel.Actor, viewID string) ([]viewsmodel.MetricChart, error) {
 	s.actor, s.viewID = viewsActorPrincipal(actor), viewID
 	if s.chart.ID == "" {
@@ -248,8 +252,13 @@ func TestPanoramaMetricQueryTransport(t *testing.T) {
 		`{"measures":[` + testPanoramaCountMeasure + `,{"id":"count","operation":"min","columnId":"amt"}]}`,
 		`{"measures":[` + strings.Repeat(testPanoramaCountMeasure+`,`, 8) + testPanoramaCountMeasure + `]}`,
 		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"project","columnId":""}}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"project","granularity":"week"}}`,
 		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"column"}}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"column","columnId":"due","granularity":"year"}}`,
 		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"column","columnId":"a","ColumnId":"b"}}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"property"}}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"property","property":"completed_at"}}`,
+		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"property","property":"created_at","columnId":"due"}}`,
 		`{"measures":[` + testPanoramaCountMeasure + `],"dimension":{"kind":"space"}}`,
 		`{"measures":[` + testPanoramaCountMeasure + `],"sortColumnId":"amt"}`,
 		`{"measures":[` + testPanoramaCountMeasure + `],"search":false}`,
@@ -277,6 +286,12 @@ func TestPanoramaMetricQueryTransport(t *testing.T) {
 	}
 	if strings.Contains(result.Body.String(), `"chartRevision"`) {
 		t.Fatalf("ad hoc aggregate exposed a saved chart revision: %s", result.Body)
+	}
+	const dateBucket = `{"dimension":{"kind":"property","property":"created_at","granularity":"week"},"measures":[` + testPanoramaCountMeasure + `]}`
+	sendPanoramaMetricRequest(t, server, http.MethodPost, path, dateBucket, testToken, http.StatusOK)
+	if data.adHoc == nil || data.adHoc.Dimension == nil || data.adHoc.Dimension.Kind != "property" ||
+		data.adHoc.Dimension.Property != "created_at" || data.adHoc.Dimension.Granularity != "week" {
+		t.Fatalf("date bucket dimension changed in transport: %+v", data.adHoc)
 	}
 }
 
@@ -398,7 +413,7 @@ func TestPanoramaMetricMeasureFilterTransport(t *testing.T) {
 		`{"fieldId":false,"operator":"is_set"}`,
 		`{"fieldId":"budget","operator":"is_set","unexpected":0}`,
 		strings.Repeat(`{"all":[`, 4) + cutoff + strings.Repeat(`]}`, 4),
-		`{"any":[` + strings.Repeat(cutoff+`,`, 31) + cutoff + `]}`,
+		`{"any":[` + strings.Repeat(cutoff+`,`, viewsmodel.MaxRecordFilterNodes-1) + cutoff + `]}`,
 	} {
 		query := withFilter(invalid)
 		sendPanoramaMetricRequest(t, server, http.MethodPost, metrics, query, testToken, http.StatusBadRequest)

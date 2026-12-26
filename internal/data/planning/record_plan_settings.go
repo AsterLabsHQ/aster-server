@@ -96,7 +96,7 @@ func (s *Service) UpdateRecordPlan(ctx context.Context, actor planningbiz.Actor,
 		if err != nil {
 			return err
 		}
-		if err := action.require(ctx, access, record, action.policy.Update, true); err != nil {
+		if err := action.requireUpdate(ctx, access, record, true); err != nil {
 			return err
 		}
 		if err := requirePinnedRecordPlanLivePublication(ctx, access, record); err != nil {

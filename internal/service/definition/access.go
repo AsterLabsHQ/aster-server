@@ -61,6 +61,14 @@ func (h *Handler) SpaceAccessRequests(ctx kratoshttp.Context, actor definitionbi
 	return ctx.JSON(http.StatusOK, page)
 }
 
+func (h *Handler) SpaceAccessAvailability(ctx kratoshttp.Context, actor definitionbiz.Actor) error {
+	availability, err := h.service.SpaceAccessAvailability(ctx, actor, ctx.Vars().Get("spaceId"))
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(http.StatusOK, availability)
+}
+
 func (h *Handler) SpaceAccessRequestDetail(ctx kratoshttp.Context, actor definitionbiz.Actor) error {
 	if ctx.Request().URL.RawQuery != "" {
 		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "access request detail takes no query parameters")

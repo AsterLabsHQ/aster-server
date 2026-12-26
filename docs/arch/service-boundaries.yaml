@@ -24,6 +24,7 @@ assemblies:
 # 共享装配包按生产导入图列出全部独立 HTTP 入口，至少由两个入口使用。
 shared_assemblies:
   internal/data/assembly/events: [planning, project, workitem]
+  internal/data/assembly/identity/agents: [identity, workitem]
   internal/data/assembly/identity/membership: [identity, insights, planning, project, workitem]
   internal/data/assembly/planning/scheduling: [planning, workitem]
   internal/data/assembly/workitem/pipeline: [planning, project, workitem]
@@ -72,14 +73,23 @@ tables:
 # jobs 登记调度方，含直接通过 jobs 认领的租约队列。
 jobs:
   member_session_expiry: identity
+  identity_mail: identity
   workflow_upgrade: project
   work_item_type_reuse: project
+  invitation_roles: project
   record_node_intent: workitem
   cross_space_sync: workitem
   record_import: workitem
   record_import_expiry: workitem
+  record_export: workitem
+  record_batch: workitem
+  record_export_expiry: workitem
+  record_batch_expiry: workitem
   cross_project_node_start: planning
+  work_item_status_spans: insights
   notification_channel_delivery: notification
+  notification_mail: notification
+  work_item_due_reminder: notification
   automation_event: automation
   automation_deadline: automation
   automation_recurring_deadline: automation
@@ -103,10 +113,14 @@ job_kinds:
   backlog:
     - workflow_upgrade
     - work_item_type_reuse
+    - invitation_roles
     - record_node_intent
     - cross_space_sync
     - record_import
+    - record_export
+    - record_batch
     - cross_project_node_start
+    - work_item_status_spans
     - notification_channel_delivery
     - automation_event
     - automation_deadline
@@ -121,8 +135,8 @@ job_kinds:
     - file_expire
     - file_gc
     - file_reconcile
-  periodic: [member_session_expiry, record_import_expiry, agent_run_expiry]
-  execution: [agent_run, media_process, media_cleanup]
+  periodic: [member_session_expiry, record_import_expiry, record_export_expiry, record_batch_expiry, agent_run_expiry, work_item_due_reminder]
+  execution: [agent_run, identity_mail, notification_mail, media_process, media_cleanup]
 
 # 仅在业务写入方与调度方不同时补充说明。
 job_writers:
@@ -159,6 +173,8 @@ db_exception_tasks:
   identity:
     writes: {agent: B2-H, notification: C6, openplatform: B2-H, workitem: C1}
     write_tables:
+      # 接受邀请的同一事务登记待授予的角色，由 project 的任务授予。C1 改为事件后解除。
+      invitation_role_jobs: C1
       cross_project_node_start_jobs: C1/C3/D5
       # C1 仅更新 records.revision。触发器只监听 INSERT 或 UPDATE OF attributes，扫描未区分更新列。
       record_field_clocks: C1

@@ -352,3 +352,194 @@ func ValidateProjectOverallSchedule(kind Type, definition *ProjectDefinition) er
 			return defined && slices.Contains(definition.Types[typeIndex].RoleIDs, id)
 		})
 }
+
+const MaxTerminationReasons = 30
+
+func CloneTerminationReasons(reasons []TerminationReason) []TerminationReason {
+	if len(reasons) == 0 {
+		return nil
+	}
+	return slices.Clone(reasons)
+}
+
+func NormalizeTerminationReasons(reasons []TerminationReason) ([]TerminationReason, error) {
+	if len(reasons) == 0 {
+		return nil, nil
+	}
+	if len(reasons) > MaxTerminationReasons {
+		return nil, invalid("invalid_termination_reasons", "终止原因最多可配置 30 项")
+	}
+	seen := make(map[string]bool, len(reasons))
+	normalized := make([]TerminationReason, 0, len(reasons))
+	for _, reason := range reasons {
+		reason.Name = strings.TrimSpace(reason.Name)
+		if !configIdentifier.MatchString(reason.ID) || !configText(reason.Name, 120) || seen[reason.ID] {
+			return nil, invalid("invalid_termination_reasons", "终止原因的标识和名称须有效且不重复")
+		}
+		seen[reason.ID] = true
+		normalized = append(normalized, reason)
+	}
+	return normalized, nil
+}
+
+const MaxSprintItemRelations = 10
+
+func CloneSprintSettings(settings *SprintSettings) *SprintSettings {
+	if settings == nil {
+		return nil
+	}
+	return &SprintSettings{ItemRelationIDs: slices.Clone(settings.ItemRelationIDs)}
+}
+
+func NormalizeSprintSettings(settings *SprintSettings) (*SprintSettings, error) {
+	if settings == nil {
+		return nil, nil
+	}
+	if len(settings.ItemRelationIDs) == 0 || !validDefinitionIDs(settings.ItemRelationIDs, MaxSprintItemRelations) {
+		return nil, invalid("invalid_sprint_settings", "迭代配置须包含 1 至 10 个不重复的有效关系标识")
+	}
+	return CloneSprintSettings(settings), nil
+}
+
+// SprintItemRelationTarget returns the linked item type ID when rel connects
+// sprintTypeID to a distinct item type with a single-sprint limit on that item.
+func SprintItemRelationTarget(rel Relation, sprintTypeID string) (string, bool) {
+	switch {
+	case rel.SourceTypeID == sprintTypeID && rel.TargetTypeID != sprintTypeID:
+		if rel.TargetMax == nil || *rel.TargetMax != 1 {
+			return "", false
+		}
+		return rel.TargetTypeID, true
+	case rel.TargetTypeID == sprintTypeID && rel.SourceTypeID != sprintTypeID:
+		if rel.SourceMax == nil || *rel.SourceMax != 1 {
+			return "", false
+		}
+		return rel.SourceTypeID, true
+	default:
+		return "", false
+	}
+}
+
+type sprintValidationType struct {
+	id          string
+	name        string
+	isTask      bool
+	sprint      *SprintSettings
+	workflowIDs []string
+}
+
+func visitSprintSettingsIssues(
+	types []sprintValidationType,
+	workflows map[string]ProjectWorkflow,
+	relations map[string]Relation,
+	visit projectPublicationIssueVisitor,
+) bool {
+	relationOwners := make(map[string]string)
+	itemTypeRelations := make(map[string]string)
+	for _, kind := range types {
+		if kind.sprint == nil {
+			continue
+		}
+		location := TemplatePublicationLocation{Section: "types", ID: kind.id, Name: kind.name}
+		if kind.isTask {
+			if visit(invalid("invalid_sprint_settings", "任务类型不能配置为迭代类型"), location) {
+				return true
+			}
+			continue
+		}
+		if _, err := NormalizeSprintSettings(kind.sprint); err != nil {
+			if visit(err, location) {
+				return true
+			}
+			continue
+		}
+		for _, workflowID := range kind.workflowIDs {
+			if wf, exists := workflows[workflowID]; exists && wf.NodeFlow != nil {
+				if visit(invalid("invalid_sprint_settings", "迭代类型的流程须全部为状态流程，不能使用节点流程"), projectPublicationItem(location, wf.ID, wf.Name)) {
+					return true
+				}
+			}
+		}
+		for _, relationID := range kind.sprint.ItemRelationIDs {
+			rel, exists := relations[relationID]
+			relLocation := projectPublicationItem(location, relationID, rel.Name)
+			if !exists {
+				if visit(invalid("invalid_sprint_settings", "迭代配置引用了未定义的关系"), relLocation) {
+					return true
+				}
+				continue
+			}
+			if (rel.SourceTypeID != kind.id && rel.TargetTypeID != kind.id) || rel.SourceTypeID == rel.TargetTypeID {
+				if visit(invalid("invalid_sprint_settings", "迭代关系须连接当前迭代类型与另一工作项类型"), relLocation) {
+					return true
+				}
+				continue
+			}
+			itemTypeID, singleSprint := SprintItemRelationTarget(rel, kind.id)
+			if !singleSprint {
+				if visit(invalid("invalid_sprint_settings", "迭代关系须限制每个工作项最多属于一个迭代"), relLocation) {
+					return true
+				}
+				continue
+			}
+			if owner, taken := relationOwners[relationID]; taken && owner != kind.id {
+				if visit(invalid("invalid_sprint_settings", "同一关系只能属于一个迭代类型"), relLocation) {
+					return true
+				}
+				continue
+			}
+			relationOwners[relationID] = kind.id
+			if existing, taken := itemTypeRelations[itemTypeID]; taken && existing != relationID {
+				if visit(invalid("invalid_sprint_settings", "同一工作项类型只能被一个迭代关系关联"), relLocation) {
+					return true
+				}
+				continue
+			}
+			itemTypeRelations[itemTypeID] = relationID
+		}
+	}
+	return false
+}
+
+func ValidateProjectDefinitionSprintSettings(
+	types []ProjectWorkItemType,
+	workflows map[string]ProjectWorkflow,
+	relations map[string]Relation,
+	visit projectPublicationIssueVisitor,
+) bool {
+	items := make([]sprintValidationType, len(types))
+	for i, kind := range types {
+		items[i] = sprintValidationType{
+			id: kind.ID, name: kind.Name, isTask: kind.IsTask,
+			sprint: kind.Sprint, workflowIDs: kind.WorkflowIDs,
+		}
+	}
+	return visitSprintSettingsIssues(items, workflows, relations, visit)
+}
+
+func ValidateProjectConfigSprintSettings(config ProjectConfig, definition *ProjectDefinition) error {
+	relations := indexBy(config.Relations, func(rel Relation) string { return rel.ID })
+	var workflows map[string]ProjectWorkflow
+	var defTypes map[string]ProjectWorkItemType
+	if definition != nil {
+		workflows = indexBy(definition.Workflows, func(wf ProjectWorkflow) string { return wf.ID })
+		defTypes = indexBy(definition.Types, func(kind ProjectWorkItemType) string { return kind.ID })
+	}
+	items := make([]sprintValidationType, len(config.Types))
+	for i, kind := range config.Types {
+		item := sprintValidationType{
+			id: kind.ID, name: kind.Name, isTask: kind.IsTask,
+			sprint: kind.Sprint,
+		}
+		if defKind, ok := defTypes[kind.ID]; ok {
+			item.workflowIDs = defKind.WorkflowIDs
+		}
+		items[i] = item
+	}
+	var first error
+	visitSprintSettingsIssues(items, workflows, relations, func(err error, _ TemplatePublicationLocation) bool {
+		first = err
+		return true
+	})
+	return first
+}

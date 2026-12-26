@@ -378,6 +378,8 @@ type recordAccess struct {
 	formulaAccess      *recordFormulaAccess
 	roleDefaults       *recordRoleDefaultsSnapshot
 	projectDefinitions recordProjectDefinitions
+	// checking holds the rows of a batch while it is only checked.
+	checking *recordBatchState
 }
 
 func newRecordAccess(tx *sql.Tx, actor workitembiz.Actor, projectID string) recordAccess {
@@ -390,11 +392,6 @@ func newRecordAccess(tx *sql.Tx, actor workitembiz.Actor, projectID string) reco
 		formulaAccess: &recordFormulaAccess{},
 		roleDefaults:  &recordRoleDefaultsSnapshot{},
 	}
-}
-
-func authorizeRecordRead(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string) (recordAccess, error) {
-	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item.read")
-	return access, err
 }
 
 func authorizeRecordResourceRead(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, permissionID string) (recordAccess, int64, error) {
@@ -484,6 +481,12 @@ func (access recordAccess) requireRecordVisibility(ctx context.Context, recordID
 	lifecycle := recordReadLifecycle(activeOnly)
 	if access.writing && !access.admin && !access.actor.IsApplication() {
 		return access.requireWritableRecordVisibility(ctx, recordID, lifecycle)
+	}
+	if access.checking != nil {
+		if _, visible := access.checking.revisions[recordID]; !visible {
+			return invisibleRecord()
+		}
+		return nil
 	}
 	return access.checkRecordVisibility(ctx, recordID, lifecycle)
 }
@@ -828,6 +831,8 @@ type linkRecord struct {
 	RoleAssignments map[string][]string
 	BusinessLineID  string
 	ArchivedAt      *time.Time
+	TerminatedAt    *time.Time
+	FrozenAt        *time.Time
 }
 
 func findRecord(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (linkRecord, error) {
@@ -849,6 +854,7 @@ func lookupLinkRecordWithLifecycle(ctx context.Context, tx *sql.Tx, tenantID, pr
 	var result linkRecord
 	var values, roles []byte
 	err := tx.QueryRowContext(ctx, `SELECT r.id, r.type_id, r.title, r.status, r.attributes, r.revision, r.archived_at,
+		r.terminated_at, r.frozen_at,
 		(SELECT jsonb_object_agg(roles.role_id, roles.member_ids) FROM (
 			SELECT a.role_id, jsonb_agg(a.member_id ORDER BY a.member_id) AS member_ids FROM record_role_assignments a
 			WHERE (a.tenant_id, a.project_id, a.record_id) = (r.tenant_id, r.project_id, r.id) GROUP BY a.role_id
@@ -857,7 +863,8 @@ func lookupLinkRecordWithLifecycle(ctx context.Context, tx *sql.Tx, tenantID, pr
 		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.id = $3 AND `+
 		authzsql.RecordLifecycle(authzsql.Table("r"), lifecycle),
 		tenantID, projectID, recordID).
-		Scan(&result.ID, &result.TypeID, &result.Title, &result.Status, &values, &result.Revision, &result.ArchivedAt, &roles, &result.BusinessLineID)
+		Scan(&result.ID, &result.TypeID, &result.Title, &result.Status, &values, &result.Revision, &result.ArchivedAt,
+			&result.TerminatedAt, &result.FrozenAt, &roles, &result.BusinessLineID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return linkRecord{}, invisibleRecord()
 	}
@@ -905,7 +912,7 @@ func loadTypeOrderedFields(ctx context.Context, tx *sql.Tx, tenantID, projectID,
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE((
 		SELECT jsonb_agg(jsonb_build_object('id', f.id, 'key', f.key, 'name', f.name, 'kind', f.kind,
-			'required', f.required, 'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label)
+			'required', f.required, 'numberFormat', f.number_format, 'options', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', o.label, 'color', o.color, 'disabled', o.disabled, 'parentId', o.parent_id)
 				ORDER BY o.position, o.id) FROM field_options o WHERE
 				(o.tenant_id, o.project_id, o.type_id, o.field_id) = (f.tenant_id, f.project_id, f.type_id, f.id)
 			), '[]'::jsonb)) ORDER BY f.position, f.id)

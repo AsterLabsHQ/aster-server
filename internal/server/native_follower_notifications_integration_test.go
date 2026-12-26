@@ -70,10 +70,17 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	if stateNotice.Content.Link == nil || stateNotice.Content.Link.WorkItemID != item.ID || stateNotice.Actionable {
 		t.Fatalf("status notice lost normal target or exposed unexpected action: %+v", stateNotice)
 	}
+	if change := stateNotice.Content.StatusChange; change == nil || change.PreviousStatus == "" || change.PreviousStatusName == "" ||
+		change.Status != status || change.StatusName == "" || change.StatusName == change.PreviousStatusName ||
+		stateNotice.Content.WorkItem == nil || stateNotice.Content.WorkItem.Title != title {
+		t.Fatalf("status notice cannot be written in another language: %+v", stateNotice.Content)
+	}
 	item, err = updateAPITestRecord(t, repo.WorkItems, ctx, owner, project.ID, item.ID,
 		workitemtx.UpdateRecordTxInput{Revision: item.Revision, AssigneeIDs: []string{owner.MemberID}})
 	must(t, err)
-	findNotice(inbox(viewer), "work_item.assignees_changed")
+	if assigned := findNotice(inbox(viewer), "work_item.assignees_changed"); assigned.Content.StatusChange != nil || assigned.Content.WorkItem == nil {
+		t.Fatalf("assignee notice kept the older status change: %+v", assigned.Content)
+	}
 
 	_, err = db.ExecContext(ctx, `ALTER TABLE member_follower_notifications ADD CONSTRAINT reject_follower_comment_for_test
 		CHECK (event_type<>'work_item.comment_created') NOT VALID`)
@@ -121,7 +128,7 @@ func TestFollowerNotificationLifecycleAndLiveVisibilityOnPostgres(t *testing.T) 
 	page = inbox(viewer)
 	deleted := findNotice(page, "work_item.deleted")
 	if len(page.Items) != 1 || page.UnreadCount != 1 || deleted.RecordID != "" || deleted.Content.Link != nil ||
-		strings.Contains(deleted.Content.Title, title) {
+		deleted.Content.WorkItem != nil || strings.Contains(deleted.Content.Title, title) {
 		t.Fatalf("deleted record details leaked to a follower without recycle access: %+v", page)
 	}
 	marked, err := notifications.MarkMemberNotificationRead(ctx, notificationSubject(viewer), deleted.ID, deleted.MergeCount)

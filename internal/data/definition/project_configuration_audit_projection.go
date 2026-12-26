@@ -33,6 +33,8 @@ func projectProjectConfigurationAuditDetails(eventType string, raw []byte) (map[
 		definitionmodel.AddSpaceAuditValue[bool](details, "includeSampleData", recorded["includeSampleData"], nil)
 	case "project.deleted", "project.restored":
 		addProjectAuditRevisions(details, recorded, "lifecycleRevision")
+	case "project.settings_updated":
+		definitionmodel.ProjectSpaceAuditFields(details, recorded, "changedFields")
 	case "project.config_published":
 		addProjectAuditRevisions(details, recorded, "revision", "restoredFromRevision")
 	case projectDefinitionDraftRestoredEvent:

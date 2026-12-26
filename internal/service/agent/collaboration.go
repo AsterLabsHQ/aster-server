@@ -10,14 +10,17 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	controlpb "github.com/AsterLabsHQ/aster-proto/business/support/agent/identity/v1"
+	toolspb "github.com/AsterLabsHQ/aster-proto/business/support/agent/workitem/v1"
 	agentbiz "github.com/AsterLabsHQ/aster-server/internal/biz/agent"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
-// AllowsRunBearer identifies the only route that accepts a run credential.
+// AllowsRunBearer identifies the only routes that accept a run credential.
 func AllowsRunBearer(entry routeauth.HTTPEntry) bool {
-	return entry.Binding == routeauth.HTTP(controlpb.OperationControlAgentsAPIAskAgentRunQuestion) && entry.Credentials == authz.CredentialAgentRun
+	return entry.Credentials == authz.CredentialAgentRun &&
+		(entry.Binding == routeauth.HTTP(controlpb.OperationControlAgentsAPIAskAgentRunQuestion) ||
+			entry.Binding == routeauth.HTTP(toolspb.OperationControlAgentToolsAPICallAgentRunTools))
 }
 
 func (h *Handler) runAction(binding routeauth.Binding, action string, credentials authz.CredentialSet, fields ...string) Route {
@@ -94,10 +97,20 @@ func (h *Handler) validateActivities(raw []byte) error {
 	if h.agentFields("items")(raw) != nil || json.Unmarshal(raw, &report) != nil {
 		return errInvalidAgentBody
 	}
-	check := h.agentFields("kind", "summary")
+	activity, plan, summarized := h.agentFields("kind", "summary"), h.agentFields("kind", "steps"), h.agentFields("kind", "steps", "summary")
+	step := h.agentFields("id", "title", "status")
 	for _, item := range report.Items {
-		if err := check(item); err != nil {
-			return err
+		if activity(item) == nil {
+			continue
+		}
+		var planned struct{ Steps []json.RawMessage }
+		if plan(item) != nil && summarized(item) != nil || json.Unmarshal(item, &planned) != nil || len(planned.Steps) == 0 {
+			return errInvalidAgentBody
+		}
+		for _, raw := range planned.Steps {
+			if err := step(raw); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

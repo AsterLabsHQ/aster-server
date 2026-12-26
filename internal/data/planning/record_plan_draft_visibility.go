@@ -596,7 +596,7 @@ func (draft recordPlanDraftAccess) prepareVisibleDraftDeliverables(ctx context.C
 			return nil, nil, incompleteRecordPlanScheduleScope()
 		}
 		if !revert {
-			if err := workitemmodel.ValidateRecordFieldValue(field, desired); err != nil {
+			if err := workitemmodel.ValidateRecordFieldValueChange(field, anchor.record.Values[id], desired); err != nil {
 				return nil, nil, err
 			}
 		}

@@ -513,3 +513,95 @@ func TestCrossSpaceSyncExecutionOnPostgres(t *testing.T) {
 	}
 	t.Fatal("record history did not render a synced write as a system operation")
 }
+
+func TestCrossSpaceSyncSkipsTerminatedAndFrozenTargetOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	crossSpace := world.CrossSpace
+	owner := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	const forward = crossspacemodel.CrossSpaceSyncSourceToTarget
+
+	newProject := func(name string) definitionmodel.Project {
+		t.Helper()
+		space, err := world.Definition.CreateSpace(ctx, definitionActor(owner), name+"空间")
+		must(t, err)
+		project, err := createConfiguredProject(ctx, world.Definition, owner, configmodel.CreateProjectInput{Name: name, SpaceID: space.ID}, projectfixture.SampleDefinition())
+		must(t, err)
+		return project
+	}
+	source := newProject("终止冻结同步源")
+	target := newProject("终止冻结同步目标")
+	relation, err := crossSpace.CreateCrossSpaceRelation(ctx, crossSpaceActor(owner), source.SpaceID, crossspacemodel.CreateCrossSpaceRelationInput{
+		Name: "终止冻结同步", ReverseName: "终止冻结反向同步",
+		Source: crossspacemodel.CrossSpaceRelationEndpoint{SpaceID: source.SpaceID, ProjectID: source.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+		Target: crossspacemodel.CrossSpaceRelationEndpoint{SpaceID: target.SpaceID, ProjectID: target.ID, TypeID: "bug", WorkflowIDs: []string{"regular"}},
+	})
+	must(t, err)
+	relation, err = crossSpace.AcceptCrossSpaceRelation(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, relation.Revision)
+	must(t, err)
+	grant, err := crossSpace.SetCrossSpaceSyncGrant(ctx, crossSpaceActor(owner), source.SpaceID, relation.ID, forward, crossspacemodel.CrossSpaceSyncGrantInput{
+		Enabled: true, WorkflowIDs: []string{"regular"}, FieldIDs: []string{"evidence"},
+	})
+	must(t, err)
+	_, err = crossSpace.SetCrossSpaceSyncRule(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, forward, crossspacemodel.CrossSpaceSyncRuleInput{
+		Enabled: true, ExpectedGrantRevision: grant.Grant.Revision,
+		Mappings: []crossspacemodel.CrossSpaceSyncFieldMapping{{SourceFieldID: "evidence", TargetFieldID: "evidence"}},
+	})
+	must(t, err)
+	from, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), source.ID, workitemmodel.CreateWorkItemInput{TypeID: "bug", Title: "源缺陷"}, "")
+	must(t, err)
+	to, err := world.WorkItems.CreateRecord(ctx, workItemActor(owner), target.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "bug", Title: "目标缺陷", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"初始"`)},
+	}, "")
+	must(t, err)
+	_, err = crossSpace.CreateCrossSpaceRecordLink(ctx, crossSpaceActor(owner), source.ID, from.ID, crossspacemodel.CreateCrossSpaceRecordLinkInput{
+		RelationID: relation.ID, TargetProjectID: target.ID, TargetRecordID: to.ID,
+	})
+	must(t, err)
+
+	targetRev := func() workitemmodel.WorkItemRevision {
+		t.Helper()
+		rec, err := world.WorkItems.Record(ctx, workItemActor(owner), target.ID, to.ID)
+		must(t, err)
+		return rec.WorkItemRevision
+	}
+	syncAndExpectSkip := func(sourceVal, wantCode string) {
+		t.Helper()
+		cur, err := world.WorkItems.Record(ctx, workItemActor(owner), source.ID, from.ID)
+		must(t, err)
+		_, err = world.WorkItems.UpdateRecord(ctx, workItemActor(owner), source.ID, from.ID, workitemtx.UpdateRecordTxInput{
+			Revision: cur.Revision, Values: map[string]json.RawMessage{"evidence": json.RawMessage(sourceVal)},
+		})
+		must(t, err)
+		worked, err := crossSpace.RunNextCrossSpaceSync(ctx)
+		must(t, err)
+		if !worked {
+			t.Fatalf("expected sync worker to settle job for %s", wantCode)
+		}
+		worked, err = crossSpace.RunNextCrossSpaceSync(ctx)
+		must(t, err)
+		if worked {
+			t.Fatalf("sync worker retried instead of settling %s", wantCode)
+		}
+		page, err := crossSpace.ListCrossSpaceSyncRuns(ctx, crossSpaceActor(owner), target.SpaceID, relation.ID, forward, crossspacemodel.ReceiptPageQuery{})
+		must(t, err)
+		if len(page.Items) == 0 || page.Items[0].Status != "skipped" || page.Items[0].Code != wantCode ||
+			page.Items[0].Attempts != 1 || page.Items[0].FinishedAt == nil {
+			t.Fatalf("expected skipped/%s receipt, got %+v", wantCode, page.Items)
+		}
+		after, err := world.WorkItems.Record(ctx, workItemActor(owner), target.ID, to.ID)
+		must(t, err)
+		if string(after.Values["evidence"]) != `"初始"` {
+			t.Fatalf("blocked sync mutated target field to %s", after.Values["evidence"])
+		}
+	}
+
+	_, err = world.WorkItems.FreezeRecord(ctx, workItemActor(owner), target.ID, to.ID, workitemmodel.FreezeRecordInput{Revision: targetRev()})
+	must(t, err)
+	syncAndExpectSkip(`"冻结期同步"`, "record_frozen")
+
+	_, err = world.WorkItems.TerminateRecord(ctx, workItemActor(owner), target.ID, to.ID, workitemmodel.TerminateRecordInput{Revision: targetRev()})
+	must(t, err)
+	syncAndExpectSkip(`"终止期同步"`, "record_terminated")
+}

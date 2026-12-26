@@ -243,8 +243,11 @@ func InvalidCandidateScope(message string) error {
 }
 
 type CandidateFieldOption struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Color    string `json:"color,omitempty"`
+	Disabled bool   `json:"disabled,omitempty"`
+	ParentID string `json:"parentId,omitempty"`
 }
 
 func validCandidateText(value string, max int) bool {

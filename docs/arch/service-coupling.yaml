@@ -1810,6 +1810,7 @@ sql_reads:
         - projects
         - spaces
       workitem:
+        - record_assignees
         - record_role_assignments
   internal/data/automation:
     service: automation
@@ -1833,7 +1834,9 @@ sql_reads:
         - project_members
         - project_record_flows
         - projects
+        - spaces
       workitem:
+        - record_assignees
         - record_node_attempts
         - records
   internal/data/crossspace:
@@ -1930,13 +1933,16 @@ sql_reads:
         - agent_run_activities
         - agent_runs
       automation:
+        - automation_record_node_dates
         - automation_rule_revisions
         - automation_runs
       identity:
+        - account_contacts
         - tenant_department_ancestors
         - tenant_department_members
         - tenant_members
         - tenant_permission_groups
+        - tenants
         - users
       openplatform:
         - applications
@@ -1961,8 +1967,10 @@ sql_reads:
         - record_comments
         - record_followers
         - record_import_sessions
+        - record_node_assignees
         - record_node_attempts
         - record_review_issues
+        - record_role_assignments
         - records
   internal/data/openplatform:
     service: openplatform
@@ -2041,6 +2049,8 @@ sql_reads:
         - automation_rule_revisions
         - automation_rules
         - automation_runs
+      insights:
+        - metric_status_span_progress
       openplatform:
         - application_installations
         - application_project_grants
@@ -2072,10 +2082,13 @@ sql_reads:
       planning:
         - cross_project_node_start_jobs
       project:
+        - invitation_role_jobs
         - project_workflow_upgrade_jobs
         - work_item_type_reuses
       workitem:
         - cross_space_sync_jobs
+        - record_batches
+        - record_exports
         - record_import_sessions
         - record_node_intents
   internal/data/query/metrics:
@@ -2091,6 +2104,8 @@ sql_reads:
         - users
       openplatform:
         - application_project_grants
+      per_service_infra:
+        - event_relay_queue
       planning:
         - record_node_task_bindings
       project:
@@ -2128,6 +2143,7 @@ sql_reads:
         - application_project_grants
         - applications
       planning:
+        - member_work_times
         - record_node_personal_plan_revisions
         - record_node_task_bindings
         - record_plan_revisions
@@ -2216,6 +2232,7 @@ sql_reads:
         - space_members
         - spaces
       workitem:
+        - project_record_number_series
         - record_comments
         - record_field_clocks
         - records
@@ -2269,6 +2286,9 @@ sql_reads:
         - application_installations
         - application_project_grants
         - applications
+      per_service_infra:
+        - audit_events
+        - event_relay_queue
       planning:
         - tasks
       project:
@@ -2333,20 +2353,27 @@ sql_reads:
         - tenant_permission_groups
         - tenants
         - users
+      per_service_infra:
+        - audit_events
+        - background_job_leases
+        - event_relay_queue
       project:
         - entity_types
         - module_defs
         - project_members
+        - project_record_flows
         - projects
         - space_department_grants
         - space_members
         - spaces
       workitem:
+        - record_workflow_migrations
         - records
   internal/data/workitem:
     service: workitem
     tables_by_service:
       agent:
+        - agent_runs
         - agents
       asset:
         - file_uploads
@@ -2363,6 +2390,7 @@ sql_reads:
         - tenants
         - users
       insights:
+        - metric_chart_snapshot_streams
         - project_view_group_grants
         - project_view_member_grants
         - project_views
@@ -2379,8 +2407,12 @@ sql_reads:
       planning:
         - cross_project_plan_date_rules
         - cross_project_plan_dependencies
+        - record_node_personal_plan_revisions
+        - record_node_task_bindings
         - record_plan_activity_dependencies
+        - record_plan_drafts
         - record_plan_generated_deliverables
+        - record_plan_pending_date_rules
         - record_plan_revisions
         - record_plan_template_date_rules
         - task_dependencies
@@ -2533,6 +2565,12 @@ transaction_collaborators:
     - function: NewIdentityRepo
       owner: identity
       collaborators: [project]
+    - function: NewWorkerIdentity
+      owner: identity
+      collaborators: [project]
+    - function: withDeactivation
+      owner: identity
+      collaborators: [project]
     - function: NewViewsRepo
       owner: insights
       collaborators: [identity, planning, project, workitem]
@@ -2581,6 +2619,9 @@ transaction_collaborators:
     - function: NewCrossSpaceService
       owner: workitem
       collaborators: [project]
+    - function: NewExportRepo
+      owner: workitem
+      collaborators: [asset]
     - function: NewImportRepo
       owner: workitem
       collaborators: [notification, planning]
@@ -2589,7 +2630,7 @@ transaction_collaborators:
       collaborators: [notification]
     - function: NewWorkItemRepo
       owner: workitem
-      collaborators: [asset, automation, insights, notification, planning, project]
+      collaborators: [agent, asset, automation, insights, notification, planning, project]
     - function: NewWorkItemService
       owner: workitem
       collaborators: [automation, insights, notification, planning, project]

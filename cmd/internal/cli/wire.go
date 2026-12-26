@@ -12,6 +12,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	identityproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/agents"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	insightsproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	planningproviders "github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
@@ -47,17 +48,19 @@ func wireMediaQueues(cfg conf.Config, resources *data.Resources, client files.Cl
 func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) worker.WorkflowRunner {
 	panic(wire.Build(
 		worker.ProviderSet, biz.ProviderSet, data.ProviderSet, scheduling.NoCalendarAuthorization,
-		membership.ProviderSet, pipeline.ProviderSet, scheduling.ProviderSet,
-		identityproviders.ProviderSet, projectproviders.ProviderSet, workitemproviders.ProviderSet, nodecomplete.ProviderSet,
+		membership.WorkerSet, agents.WorkerSet, pipeline.NoAgentRuns, pipeline.ProviderSet, scheduling.ProviderSet,
+		projectproviders.ProviderSet, workitemproviders.ProviderSet, insightsproviders.ProviderSet, nodecomplete.ProviderSet,
 	))
 }
 
 func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.Store) *automation.Service {
-	panic(wire.Build(biz.ProviderSet, data.ProviderSet, pipeline.ProviderSet, projectproviders.ProviderSet))
+	panic(wire.Build(biz.ProviderSet, data.ProviderSet, pipeline.NoAgentRuns, pipeline.ProviderSet, projectproviders.ProviderSet))
 }
 
 func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue, error) {
-	panic(wire.Build(data.ProviderSet, identityproviders.DeliverySet, projectproviders.DeliverySet, NewDeliveryQueues))
+	panic(wire.Build(
+		data.ProviderSet, identityproviders.DeliverySet, projectproviders.DeliverySet, NewDeliveryQueues,
+	))
 }
 
 func wireEventPublisher(ctx context.Context, cfg kafkaevents.Config) (eventbusbiz.Publisher, func(), error) {

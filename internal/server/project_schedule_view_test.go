@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -46,7 +47,7 @@ func TestProjectScheduleViewRoute(t *testing.T) {
 		{"", `{"startDate":"2026-01-01"}`, "invalid_schedule_window"},
 		{"", `{"startDate":"2026-1-01","endDate":"2026-02-01"}`, "invalid_schedule_window"},
 		{"", `{"startDate":"2026-02-01","endDate":"2026-01-01"}`, "invalid_schedule_window"},
-		{"", `{"startDate":"2026-01-01","endDate":"2027-01-02"}`, "invalid_schedule_window"},
+		{"", `{"startDate":"2026-01-01","endDate":"2036-01-09"}`, "invalid_schedule_window"},
 		{"", `{"startDate":null,"endDate":"2026-01-01"}`, "invalid_json"},
 		{"", `{"startDate":123,"endDate":"2026-01-01"}`, "invalid_json"},
 		{"", `{"startDate":"2026-01-01","startDate":"2026-01-02","endDate":"2026-01-12"}`, "invalid_json"},
@@ -75,7 +76,7 @@ func TestProjectScheduleViewRoute(t *testing.T) {
 	expected := schedulequery.Query{StartDate: "2026-01-01", EndDate: "2027-01-01", TreeQuery: viewsquery.TreeQuery{
 		ParentID: httpTestRecordID, ParentLevel: 1, Limit: 2, Cursor: "opaque", ExpandDepth: 3, Search: "范围",
 	}}
-	if data.caller.Subject.InstallationID() != "installation" || data.project != "project" || data.view != "portfolio" || data.query != expected {
+	if data.caller.Subject.InstallationID() != "installation" || data.project != "project" || data.view != "portfolio" || !reflect.DeepEqual(data.query, expected) {
 		t.Fatalf("schedule lost caller, date window, or tree coordinate: %+v", data)
 	}
 }
@@ -93,12 +94,18 @@ func TestScheduleViewSettingsRejectMalformedNestedProperties(t *testing.T) {
 		`{"nodeFilter":{"scheduled":"false"}}`,
 		`{"nodeFilter":{"scheduled":false,"Scheduled":true}}`,
 		`{"showDependencies":0}`,
+		`{"layout":"month"}`,
+		`{"layout":null}`,
+		`{"calendar":null}`,
+		`{"calendar":{"endFieldId":"due"}}`,
+		`{"calendar":{"startFieldId":"due","endFieldId":null}}`,
+		`{"calendar":{"startFieldId":"due","fieldId":"due"}}`,
 	} {
 		if err := validateProjectViewScheduleSettingsJSON([]byte(raw), false); err == nil {
 			t.Errorf("accepted malformed schedule settings %s", raw)
 		}
 	}
-	const settings = `{"columns":[],"levels":[{"level":2,"columns":["severity"]}],"nodeFilter":{"assigneeIds":["reviewer"],"scheduled":false,"scheduleRequired":true,"statuses":["active"]},"showTasks":true}`
+	const settings = `{"columns":[],"levels":[{"level":2,"columns":["severity"]}],"nodeFilter":{"assigneeIds":["reviewer"],"scheduled":false,"scheduleRequired":true,"statuses":["active"]},"showTasks":true,"layout":"gantt","calendar":{"startFieldId":"began","endFieldId":"due"}}`
 	if err := validateProjectViewScheduleSettingsJSON([]byte(settings), false); err != nil {
 		t.Fatalf("valid project settings failed: %v", err)
 	}

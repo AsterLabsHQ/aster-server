@@ -1,20 +1,47 @@
 package workitem
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
 // MyWork handles GET /open/v1/my-work.
 func (h *Handler) MyWork(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	values := ctx.Query()
 	input := workitembiz.MyWorkQuery{Limit: 50, Cursor: values.Get("cursor")}
-	if len(values["limit"]) > 1 || len(values["cursor"]) > 1 || len(input.Cursor) > 512 {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply a single limit and cursor")
+	for _, name := range []string{"limit", "cursor", "sort", "includeCompleted"} {
+		if len(values[name]) > 1 {
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply each parameter once")
+		}
+	}
+	if len(input.Cursor) > 512 {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply a valid cursor")
+	}
+	switch values.Get("sort") {
+	case "project":
+	case "dueDate":
+		input.ByDueDate = true
+	default:
+		if values.Has("sort") {
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "sort must be project or dueDate")
+		}
+	}
+	switch values.Get("includeCompleted") {
+	case "true":
+		input.IncludeCompleted = true
+	case "false":
+	default:
+		if values.Has("includeCompleted") {
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "includeCompleted must be true or false")
+		}
 	}
 	if values.Has("limit") {
 		limit, err := strconv.Atoi(values.Get("limit"))
@@ -35,8 +62,9 @@ func (h *Handler) MyWork(ctx kratoshttp.Context, actor workitembiz.Actor) error 
 		Record workitembiz.WorkItemSnapshot `json:"record"`
 	}
 	type myWorkPageSnapshot struct {
-		Items      []myWorkItemSnapshot `json:"items"`
-		NextCursor string               `json:"nextCursor,omitempty"`
+		Items      []myWorkItemSnapshot        `json:"items"`
+		DueDates   []workitembiz.MyWorkDueDate `json:"dueDates,omitempty"`
+		NextCursor string                      `json:"nextCursor,omitempty"`
 	}
 	items := make([]myWorkItemSnapshot, len(page.Items))
 	for i, item := range page.Items {
@@ -45,7 +73,7 @@ func (h *Handler) MyWork(ctx kratoshttp.Context, actor workitembiz.Actor) error 
 			Record:     workitembiz.WorkItemSnapshot{Record: item.Record, Revision: item.Record.WorkItemRevision},
 		}
 	}
-	return ctx.JSON(http.StatusOK, myWorkPageSnapshot{Items: items, NextCursor: page.NextCursor})
+	return ctx.JSON(http.StatusOK, myWorkPageSnapshot{Items: items, DueDates: page.DueDates, NextCursor: page.NextCursor})
 }
 
 // Workspace handles GET /open/v1/projects/{projectId}/workspace.
@@ -174,4 +202,93 @@ func (h *Handler) RecordHistory(ctx kratoshttp.Context, actor workitembiz.Actor)
 		page.Items = []workitembiz.RecordHistoryEntry{}
 	}
 	return ctx.JSON(http.StatusOK, page)
+}
+
+// QueryRecordHistory handles POST /open/v1/projects/{projectId}/records:query-history.
+func (h *Handler) QueryRecordHistory(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	input, ok := readJSON[workitembiz.RecordHistoryQueryInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
+		return h.validateQueryRecordHistoryJSON(raw)
+	})
+	if !ok {
+		return nil
+	}
+	if ok, err := h.requireService(ctx, actor); !ok {
+		return err
+	}
+	page, err := h.service.QueryRecordHistory(ctx, actor, ctx.Vars().Get("projectId"), input)
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	if page.Items == nil {
+		page.Items = []workitembiz.RecordHistoryQueryEntry{}
+	}
+	return ctx.JSON(http.StatusOK, page)
+}
+
+func validateUniqueStringList(raw json.RawMessage, minLen, maxLen int, valid func(string) bool) error {
+	var items []string
+	if json.Unmarshal(raw, &items) != nil || len(items) < minLen || len(items) > maxLen {
+		return errors.New("invalid list length")
+	}
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		if !valid(item) {
+			return errors.New("invalid list element")
+		}
+		if _, dup := seen[item]; dup {
+			return errors.New("duplicate list element")
+		}
+		seen[item] = struct{}{}
+	}
+	return nil
+}
+
+func (h *Handler) validateQueryRecordHistoryJSON(raw []byte) error {
+	var fromTime, toTime *time.Time
+	err := h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		switch name {
+		case "recordIds":
+			return validateUniqueStringList(value, 1, workitemmodel.MaxRecordHistoryQueryRecords, workitembiz.ValidWorkItemID)
+		case "memberIds":
+			return validateUniqueStringList(value, 1, workitemmodel.MaxRecordHistoryQueryMembers, h.hooks.ValidIdentifier)
+		case "eventTypes":
+			return validateUniqueStringList(value, 1, workitemmodel.MaxRecordHistoryQueryEventTypes, func(s string) bool { return s != "" })
+		case "from", "to":
+			var text string
+			if json.Unmarshal(value, &text) != nil {
+				return errors.New(name + " must be an RFC 3339 timestamp string")
+			}
+			parsed, parseErr := time.Parse(time.RFC3339Nano, text)
+			if parseErr != nil {
+				return errors.New(name + " must be an RFC 3339 timestamp string")
+			}
+			if name == "from" {
+				fromTime = &parsed
+			} else {
+				toTime = &parsed
+			}
+		case "limit":
+			var limit int
+			if json.Unmarshal(value, &limit) != nil || limit < 1 || limit > 100 {
+				return errors.New("limit must be between 1 and 100")
+			}
+		case "cursor":
+			var cursor string
+			if json.Unmarshal(value, &cursor) != nil || len(cursor) > 512 {
+				return errors.New("invalid cursor")
+			}
+		default:
+			return errors.New("unknown record history query property")
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if fromTime != nil && toTime != nil {
+		if toTime.Before(*fromTime) || toTime.Sub(*fromTime) > workitemmodel.MaxRecordHistoryQueryDays*24*time.Hour {
+			return errors.New("from and to must be ordered and at most 366 days apart")
+		}
+	}
+	return nil
 }

@@ -25,7 +25,7 @@ const memberNotificationSources = `SELECT notification.id,
 	COALESCE(run.rule_id,''), COALESCE(rule_revision.name,''), COALESCE(run.rule_revision,0)
 	` + memberNotificationFrom + `
 	LEFT JOIN audit_events origin
-		ON (origin.tenant_id,origin.project_id,origin.id)=(r.tenant_id,r.project_id,COALESCE(run.trigger_event_id,followed.event_id,mention.event_id,review_issue.event_id))
+		ON (origin.tenant_id,origin.project_id,origin.id)=(r.tenant_id,r.project_id,COALESCE(run.trigger_event_id,followed.event_id,mention.event_id,review_issue.event_id,personal.event_id))
 	LEFT JOIN tenant_members origin_member ON (origin_member.tenant_id,origin_member.id)=(notification.tenant_id,
 		COALESCE(origin.actor_member_id, CASE notification.kind
 			WHEN 'space_access_review' THEN request.applicant_member_id
@@ -33,9 +33,16 @@ const memberNotificationSources = `SELECT notification.id,
 	LEFT JOIN users origin_user ON origin_user.id=origin_member.user_id
 	LEFT JOIN applications origin_app ON origin_app.id=origin.actor_application_id
 	WHERE notification.id=ANY($3::text[]) AND agent.id IS NULL
-		AND notification.kind NOT IN ('metric_digest','record_import_completed','` + notificationmodel.NodeConsentRevokedKind + `') AND `
+		AND notification.kind NOT IN ('metric_digest','record_import_completed','` + notificationmodel.NodeConsentRevokedKind + `','` + notificationmodel.WorkItemDueKind + `') AND `
 
 func (s *Service) renderMemberNotifications(ctx context.Context, tx *sql.Tx, actor authz.Subject, items []notificationbiz.MemberNotification) error {
+	if err := s.renderMemberNotificationsWithoutActions(ctx, tx, actor, items); err != nil {
+		return err
+	}
+	return s.attachMemberNotificationActions(ctx, tx, actor, items)
+}
+
+func (s *Service) renderMemberNotificationsWithoutActions(ctx context.Context, tx *sql.Tx, actor authz.Subject, items []notificationbiz.MemberNotification) error {
 	if len(items) == 0 {
 		return nil
 	}
@@ -45,10 +52,10 @@ func (s *Service) renderMemberNotifications(ctx context.Context, tx *sql.Tx, act
 	if err := s.renderFollowerNotifications(ctx, tx, actor, items); err != nil {
 		return err
 	}
-	if err := attachMemberNotificationSources(ctx, tx, actor, items); err != nil {
+	if err := s.renderPersonalNotifications(ctx, tx, actor, items); err != nil {
 		return err
 	}
-	return s.attachMemberNotificationActions(ctx, tx, actor, items)
+	return attachMemberNotificationSources(ctx, tx, actor, items)
 }
 
 func attachMemberNotificationSources(ctx context.Context, tx *sql.Tx, actor authz.Subject, items []notificationbiz.MemberNotification) error {

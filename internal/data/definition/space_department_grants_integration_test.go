@@ -3,6 +3,7 @@ package definition_test
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -108,8 +109,31 @@ func TestSpaceDepartmentGrantsOnPostgres(t *testing.T) {
 		!slices.Equal(userGroups.SystemGroups[0].DepartmentIDs, input.AdminDepartmentIDs) {
 		t.Fatalf("system group list did not distinguish effective people and department grants: %+v", userGroups)
 	}
-	_, err = spaces.SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, admin.MemberID, "member")
+	memberOf := func(viewer, subject testworld.Actor) definitionfixture.SpaceMember {
+		t.Helper()
+		members, err := spaces.SpaceMembers(ctx, definitionActorForTest(viewer), space.ID)
+		must(t, err)
+		at := slices.IndexFunc(members, func(item definitionfixture.SpaceMember) bool { return item.ID == subject.MemberID })
+		if at < 0 || members[at].Kind != "human" || members[at].Disabled {
+			t.Fatalf("%s is missing or has a wrong kind: %+v", subject.MemberID, members)
+		}
+		return members[at]
+	}
+	leadership, reviews := departments["leadership"], departments["reviews"]
+	if listed := memberOf(owner, member); listed.DirectRole != "" || !slices.Equal(listed.Departments, []definitionfixture.SpaceMemberDepartment{{ID: reviews, Name: "审核团队", Role: "member"}}) {
+		t.Fatalf("the source of an inherited role is wrong: %+v", listed)
+	}
+	if listed := memberOf(member, admin); listed.Role != "admin" || listed.DirectRole != "" || listed.Departments != nil {
+		t.Fatalf("a plain member sees the source of a role: %+v", listed)
+	}
+	requireDomainError(t, spaces.RemoveSpaceMember(ctx, definitionActorForTest(owner), space.ID, member.MemberID), http.StatusConflict, "space_member_inherited")
+	must(t, spaces.RemoveSpaceMember(ctx, definitionActorForTest(owner), space.ID, "lin"))
+	both := []definitionfixture.SpaceMemberDepartment{{ID: leadership, Name: "制作管理", Role: "admin"}}
+	direct, err := spaces.SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, admin.MemberID, "member")
 	must(t, err)
+	if listed := memberOf(owner, admin); direct.Role != "admin" || direct.DirectRole != "member" || !slices.Equal(direct.Departments, both) || !reflect.DeepEqual(listed, direct) {
+		t.Fatalf("a member with both roles is %+v, and in the list %+v", direct, listed)
+	}
 	if roleOf(admin) != "admin" {
 		t.Fatal("direct member role narrowed inherited admin role")
 	}

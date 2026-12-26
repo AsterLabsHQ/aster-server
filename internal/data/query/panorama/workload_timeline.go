@@ -16,9 +16,11 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	planningbiz "github.com/AsterLabsHQ/aster-server/internal/biz/planning"
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 )
 
 const (
@@ -98,8 +100,8 @@ func (s *Service) QuerySpaceWorkloadTimeline(ctx context.Context, subject authz.
 	if err := requireMemberSubject(subject, errs.Concealed("space_not_found", "空间不存在或无法访问")); err != nil {
 		return panoramaquery.WorkloadTimelinePage{}, err
 	}
-	if !configIdentifier.MatchString(spaceID) || input.Scope != "team" || (len(input.TeamIDs) == 0 && len(input.MemberIDs) == 0) {
-		return panoramaquery.WorkloadTimelinePage{}, errs.Invalid("invalid_panorama_workload_timeline", "查询全部排期须指定空间及团队或成员")
+	if !configIdentifier.MatchString(spaceID) || input.Scope != "team" {
+		return panoramaquery.WorkloadTimelinePage{}, errs.Invalid("invalid_panorama_workload_timeline", "查询全部排期须指定空间，并使用团队范围")
 	}
 	if input.UseViewDefaults || input.IncludeDirectSubtasks {
 		return panoramaquery.WorkloadTimelinePage{}, errs.Invalid("invalid_panorama_workload_timeline", "全部排期使用当次设置，并直接统计范围内的普通任务，请省略 useViewDefaults 和 includeDirectSubtasks")
@@ -112,11 +114,18 @@ func (s *Service) QuerySpaceWorkloadTimeline(ctx context.Context, subject authz.
 		if err := requireSpaceAccess(ctx, tx, subject, spaceID); err != nil {
 			return err
 		}
-		projectIDs, err := loadSpaceWorkloadProjectIDs(ctx, tx, subject, input.MemberIDs)
+		people := input
+		if len(input.TeamIDs) == 0 && len(input.MemberIDs) == 0 {
+			var err error
+			if people.MemberIDs, err = loadSpaceWorkloadMemberIDs(ctx, tx, subject.TenantID(), spaceID); err != nil {
+				return err
+			}
+		}
+		projectIDs, err := loadSpaceWorkloadProjectIDs(ctx, tx, subject, people.MemberIDs)
 		if err != nil {
 			return err
 		}
-		teams, err := loadPanoramaWorkloadTimelineMemberScope(ctx, tx, subject, spaceID, projectIDs, input)
+		teams, err := loadPanoramaWorkloadTimelineMemberScope(ctx, tx, subject, spaceID, projectIDs, people)
 		if err != nil {
 			return err
 		}
@@ -151,12 +160,72 @@ func queryPanoramaWorkloadTimeline(ctx context.Context, tx *sql.Tx, subject auth
 	if err != nil {
 		return panoramaquery.WorkloadTimelinePage{}, "", err
 	}
-	labels, err := loadPanoramaWorkloadTimelineMemberLabels(ctx, tx, subject.TenantID(), rows)
+	labels, workTimes, err := loadPanoramaWorkloadTimelineMembers(ctx, tx, subject.TenantID(), rows)
 	if err != nil {
 		return panoramaquery.WorkloadTimelinePage{}, "", err
 	}
-	page, err := renderPanoramaWorkloadTimeline(ctx, input, revision, sources, rows, labels, calendar, scope)
-	return page, revision, err
+	page, err := renderPanoramaWorkloadTimeline(ctx, input, revision, sources, rows, labels, workTimes, calendar, scope)
+	if err != nil {
+		return panoramaquery.WorkloadTimelinePage{}, "", err
+	}
+	return page, revision, describeWorkloadTimelineStatuses(ctx, tx, subject.TenantID(), page.Items)
+}
+
+// describeWorkloadTimelineStatuses adds the name and category of each status, as
+// the workflow of the work item defines them. Nodes share one fixed set of states.
+func describeWorkloadTimelineStatuses(ctx context.Context, tx *sql.Tx, tenantID string, items []panoramaquery.WorkloadTimelineItem) error {
+	var projectIDs, recordIDs []string
+	for i := range items {
+		item := &items[i]
+		if item.Kind != "node" {
+			projectIDs, recordIDs = append(projectIDs, item.ProjectID), append(recordIDs, item.RecordID)
+			continue
+		}
+		switch item.Status {
+		case "completed", "skipped":
+			item.StatusCategory = "done"
+		case "active":
+			item.StatusCategory = "in_progress"
+		default:
+			item.StatusCategory = "todo"
+		}
+	}
+	if len(recordIDs) == 0 {
+		return nil
+	}
+	type status struct{ projectID, recordID, name, category, color string }
+	rows, err := tx.QueryContext(ctx, `SELECT r.project_id,r.id::text,status_definition->>'name',status_definition->>'category',`+statussql.Color+`
+		FROM unnest($2::text[],$3::text[]::uuid[]) AS selected(project_id,id)
+		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,selected.project_id,selected.id)
+		JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)
+			=(r.tenant_id,r.project_id,r.flow_config_revision,r.type_id,r.flow_key)
+		CROSS JOIN LATERAL jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
+		WHERE status_definition->>'id'=r.status`, tenantID, projectIDs, recordIDs)
+	if err != nil {
+		return err
+	}
+	statuses, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (status, error) {
+		var item status
+		err := row.Scan(&item.projectID, &item.recordID, &item.name, &item.category, &item.color)
+		return item, err
+	})
+	if err != nil {
+		return err
+	}
+	byRecord := make(map[[2]string]status, len(statuses))
+	for _, item := range statuses {
+		byRecord[[2]string{item.projectID, item.recordID}] = item
+	}
+	for i := range items {
+		if item := &items[i]; item.Kind != "node" {
+			found, ok := byRecord[[2]string{item.ProjectID, item.RecordID}]
+			if !ok {
+				return errors.New("workload timeline item has no status in its workflow")
+			}
+			item.StatusName, item.StatusCategory, item.StatusColor = found.name, found.category, found.color
+		}
+	}
+	return nil
 }
 
 func normalizePanoramaWorkloadTimelineInput(input *panoramaquery.WorkloadTimelineInput) error {
@@ -386,6 +455,7 @@ type panoramaWorkloadTimelineRow struct {
 type panoramaWorkloadTimelineItem struct {
 	panoramaquery.WorkloadTimelineItem
 	firstDisplayDate string
+	schedules        []panoramaMetricScheduleDays
 }
 
 func loadPanoramaWorkloadTimelineRows(ctx context.Context, tx *sql.Tx, subject authz.Subject, sources []panoramaQuerySource,
@@ -452,12 +522,13 @@ func loadPanoramaWorkloadTimelineRows(ctx context.Context, tx *sql.Tx, subject a
 
 func renderPanoramaWorkloadTimeline(ctx context.Context, input panoramaquery.WorkloadTimelineInput, revision panoramaquery.ReadRevision,
 	sources []panoramaQuerySource, rows []panoramaWorkloadTimelineRow, memberLabels map[string]string,
-	calendar tenantWorkCalendar, scope string,
+	memberWorkTimes map[string]planningbiz.MemberWorkTime, calendar tenantWorkCalendar, scope string,
 ) (panoramaquery.WorkloadTimelinePage, error) {
 	position, err := decodePanoramaWorkloadTimelineCursor(input.Cursor, scope)
 	if err != nil {
 		return panoramaquery.WorkloadTimelinePage{}, err
 	}
+	windowStart, windowEnd, _ := panoramaMetricAllocationDates(input.DateRange.StartDate, input.DateRange.EndDate)
 	items := make([]panoramaWorkloadTimelineItem, 0, len(rows))
 	remaining := maxPanoramaWorkloadTimelineSegments
 	for _, row := range rows {
@@ -487,15 +558,20 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input panoramaquery.Wor
 		item := panoramaquery.WorkloadTimelineItem{
 			MemberID: row.memberID, ProjectID: row.projectID, ProjectName: sources[row.sourceIndex].project.Name,
 			RecordID: row.recordID, ParentRecordID: row.parentRecordID, RecordTitle: row.recordTitle, RecordTypeID: row.recordTypeID,
-			Kind: row.kind, NodeID: row.nodeID, Name: row.name, Status: row.status,
+			RecordTypeName: row.recordTypeName, Kind: row.kind, NodeID: row.nodeID, Name: row.name, Status: row.status,
 			ScheduleStatus: timelineUnscheduled, Segments: segments,
 		}
+		var schedules []panoramaMetricScheduleDays
 		if !row.workloadUnscheduled {
 			item.ScheduleStatus = timelineIncomplete
 			item.PlannedStartDate, item.PlannedDueDate, item.EstimatedMinutes = row.plannedStartDate, row.plannedDueDate, row.estimateMinutes
 			if scheduled {
 				item.ScheduleStatus = timelineScheduled
 				item.AllocatedMinutes = row.allocatedMinutes
+				schedules, _, err = appendPanoramaMetricScheduleDays(ctx, nil, 0, row.withinWindow(input.DateRange), windowStart, windowEnd)
+				if err != nil {
+					return panoramaquery.WorkloadTimelinePage{}, err
+				}
 			}
 		}
 		firstDate := ""
@@ -504,7 +580,7 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input panoramaquery.Wor
 				firstDate = segment.DisplayStartDate
 			}
 		}
-		items = append(items, panoramaWorkloadTimelineItem{WorkloadTimelineItem: item, firstDisplayDate: firstDate})
+		items = append(items, panoramaWorkloadTimelineItem{WorkloadTimelineItem: item, firstDisplayDate: firstDate, schedules: schedules})
 	}
 	if input.OnlyScheduledMembers {
 		scheduledMembers := make(map[string]bool)
@@ -534,17 +610,20 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input panoramaquery.Wor
 			return panoramaquery.WorkloadTimelinePage{}, err
 		}
 	}
+	days := panoramaWorkloadTimelineDays(input.DateRange, calendar)
 	visibleLabels := make(map[string]string)
 	for _, item := range items {
 		visibleLabels[item.MemberID] = memberLabels[item.MemberID]
 	}
+	memberAvailable := panoramaMemberAvailableMinutes(days, memberWorkTimes, slices.Collect(maps.Keys(visibleLabels)))
 
 	stateJSON, err := json.Marshal(struct {
 		ViewRevision     panoramaquery.ReadRevision
 		CalendarRevision int64
 		Items            []panoramaWorkloadTimelineItem
 		MemberLabels     map[string]string
-	}{revision, calendar.Revision, items, visibleLabels})
+		MemberAvailable  map[string][]int
+	}{revision, calendar.Revision, items, visibleLabels, memberAvailable})
 	if err != nil {
 		return panoramaquery.WorkloadTimelinePage{}, err
 	}
@@ -561,17 +640,35 @@ func renderPanoramaWorkloadTimeline(ctx context.Context, input panoramaquery.Wor
 	page := panoramaquery.WorkloadTimelinePage{
 		CalendarRevision: calendar.Revision,
 		DateRange:        input.DateRange,
-		Days:             panoramaWorkloadTimelineDays(input.DateRange, calendar),
+		Days:             days,
 		Items:            make([]panoramaquery.WorkloadTimelineItem, 0, end-position.Offset),
 		Members:          []panoramaquery.WorkloadTimelineMember{},
 	}
 	lastMemberID := ""
+	schedules := make(map[string][]panoramaMetricScheduleDays)
 	for _, item := range items[position.Offset:end] {
 		page.Items = append(page.Items, item.WorkloadTimelineItem)
 		if len(page.Members) == 0 || item.MemberID != lastMemberID {
 			page.Members = append(page.Members, summaries[item.MemberID].member)
 			lastMemberID = item.MemberID
+			schedules[item.MemberID] = nil
 		}
+	}
+	for _, item := range items {
+		if _, shown := schedules[item.MemberID]; shown {
+			schedules[item.MemberID] = append(schedules[item.MemberID], item.schedules...)
+		}
+	}
+	daily, err := panoramaMemberDailyMinutes(ctx, calendar, schedules, windowStart, windowEnd)
+	if err != nil {
+		return panoramaquery.WorkloadTimelinePage{}, err
+	}
+	for i := range page.Members {
+		member := &page.Members[i]
+		if member.AllocatedMinutes != nil {
+			member.DailyMinutes = daily[member.MemberID]
+		}
+		member.AvailableMinutes = memberAvailable[member.MemberID]
 	}
 	if end < len(items) {
 		page.NextCursor, err = encodePanoramaWorkloadTimelineCursor(scope, fingerprint, end)
@@ -885,7 +982,7 @@ func queryPanoramaTimelineNodeTasks(ctx context.Context, access readAccess, item
 		WHERE (a.tenant_id,a.project_id,a.record_id)=(task.tenant_id,task.project_id,task.id) AND tm.disabled_at IS NULL
 	) assignee ON true
 	JOIN picks picked ON (picked.parent_id,picked.node_id,picked.member_id)=(selected.parent_id,selected.node_id,assignee.member_id)
-	WHERE r.archived_at IS NULL AND task.archived_at IS NULL AND ` + rowVisible + `
+	WHERE r.archived_at IS NULL AND r.terminated_at IS NULL AND task.archived_at IS NULL AND task.terminated_at IS NULL AND ` + rowVisible + `
 	AND (task.planned_start_date IS NOT NULL OR task.planned_due_date IS NOT NULL OR task.estimate_minutes IS NOT NULL)
 	AND (task.planned_start_date IS NULL OR task.planned_start_date <= $9::date)
 	AND (task.planned_due_date IS NULL OR task.planned_due_date >= $8::date)

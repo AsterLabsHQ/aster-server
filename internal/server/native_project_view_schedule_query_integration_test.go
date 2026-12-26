@@ -186,14 +186,14 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 		t.Fatalf("unscheduled type should have a row without a bar: %#v", plainPage)
 	}
 
-	for _, dates := range [][2]string{{"", first}, {"2026-2-01", first}, {last, first}, {first, "2027-12-08"}} {
+	for _, dates := range [][2]string{{"", first}, {"2026-2-01", first}, {last, first}, {first, "2036-12-14"}} {
 		_, err := viewsReader.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, schedulequery.Query{
 			StartDate: dates[0], EndDate: dates[1],
 		})
 		requireDomainError(t, err, http.StatusBadRequest, "invalid_schedule_window")
 	}
 	_, err = viewsReader.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, schedulequery.Query{
-		StartDate: first, EndDate: "2027-12-07",
+		StartDate: first, EndDate: "2036-12-13",
 	})
 	must(t, err)
 	second, err := createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
@@ -215,6 +215,15 @@ func TestProjectScheduleQueriesUseDisplayColumnsAndAuthorizedNodeFiltersOnPostgr
 	input.EndDate = "2026-12-12"
 	_, err = viewsReader.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, input)
 	requireDomainError(t, err, http.StatusBadRequest, "invalid_cursor")
+	offset := 1
+	window, err := viewsReader.QueryProjectViewSchedule(ctx, admin, project.ID, filtered.ID, schedulequery.Query{
+		TreeQuery: viewsquery.TreeQuery{Offset: &offset, PositionOf: root.ID, Limit: 10}, StartDate: first, EndDate: last,
+	})
+	must(t, err)
+	if len(window.Rows) != 1 || window.Rows[0].Record.ID != root.ID || window.Rows[0].PosInSet != 2 || window.Rows[0].SetSize != 2 ||
+		*window.Total != 2 || *window.Position != 1 || window.LayoutRevision == "" || len(window.Bars) != len(nextPage.Bars) {
+		t.Fatalf("a window of the schedule differs from its pages: %#v", window)
+	}
 }
 
 func TestProjectScheduleTaskWithHiddenOwnerUsesVisiblePlanCoordinatesOnPostgres(t *testing.T) {

@@ -151,12 +151,13 @@ func buildRecordImportXLSXTemplate(targets []recordImportTarget) ([]byte, error)
 	var choiceColumns []choiceColumn
 	for i, target := range targets {
 		if (target.FieldKind == "select" || target.FieldKind == "multi_select") && len(target.Options) > 0 {
-			vals := templateOptionDropdownValues(target.Options)
-			choiceColumns = append(choiceColumns, choiceColumn{
-				mainColIndex: i + 1,
-				target:       target,
-				values:       vals,
-			})
+			if vals := templateOptionDropdownValues(target.Options); len(vals) > 0 {
+				choiceColumns = append(choiceColumns, choiceColumn{
+					mainColIndex: i + 1,
+					target:       target,
+					values:       vals,
+				})
+			}
 		}
 	}
 	if len(choiceColumns) > 0 {
@@ -293,17 +294,37 @@ func buildRecordImportXLSXTemplate(targets []recordImportTarget) ([]byte, error)
 }
 
 func templateOptionDropdownValues(options []importexportbiz.Option) []string {
-	counts := make(map[string]int, len(options))
+	disabled := importOptionDisabled(options)
+	hasChildren := make(map[string]bool)
+	idSet := make(map[string]bool, len(options))
+	paths := importOptionPaths(options)
+	tokenCounts := make(map[string]int, len(options))
 	for _, opt := range options {
-		counts[strings.TrimSpace(opt.Label)]++
+		idSet[opt.ID] = true
+		if opt.ParentID != "" {
+			hasChildren[opt.ParentID] = true
+		}
+		label := strings.TrimSpace(opt.Label)
+		if label != "" {
+			tokenCounts[label]++
+		}
+		if path := paths[opt.ID]; path != "" && path != label {
+			tokenCounts[path]++
+		}
 	}
 	result := make([]string, 0, len(options))
 	for _, opt := range options {
-		label := strings.TrimSpace(opt.Label)
-		if label == "" || counts[label] > 1 {
+		if disabled[opt.ID] || hasChildren[opt.ID] {
+			continue
+		}
+		preferred := strings.TrimSpace(opt.Label)
+		if path := paths[opt.ID]; path != "" {
+			preferred = path
+		}
+		if preferred == "" || tokenCounts[preferred] > 1 || (idSet[preferred] && preferred != opt.ID) {
 			result = append(result, opt.ID)
 		} else {
-			result = append(result, label)
+			result = append(result, preferred)
 		}
 	}
 	return result

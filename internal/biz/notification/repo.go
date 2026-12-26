@@ -13,6 +13,8 @@ type Repo interface {
 	CountUnreadMemberNotifications(context.Context, authz.Subject, string, string) (int64, error)
 	MarkMemberNotificationRead(context.Context, authz.Subject, string, int) (MemberNotification, error)
 	MarkMemberNotificationsRead(context.Context, authz.Subject, string, []MemberNotificationReadSnapshot) (int64, error)
+	MemberNotificationPreferences(context.Context, authz.Subject) (MemberNotificationPreferences, error)
+	UpdateMemberNotificationPreferences(context.Context, authz.Subject, UpdateMemberNotificationPreferencesInput) (MemberNotificationPreferences, error)
 	ListSpaceNotificationChannels(context.Context, authz.Subject, string) ([]NotificationChannel, error)
 	GetSpaceNotificationChannel(context.Context, authz.Subject, string, string) (NotificationChannel, error)
 	CreateSpaceNotificationChannel(context.Context, authz.Subject, string, string, CreateNotificationChannelInput) (NotificationChannelResult, error)

@@ -2,12 +2,16 @@ package agent
 
 import (
 	"database/sql"
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
 	agentbiz "github.com/AsterLabsHQ/aster-server/internal/biz/agent"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 )
 
 func runningReportFixture(t *testing.T) (*sql.DB, *Service, agentbiz.RuntimeCommand, agentbiz.Run, agentbiz.Execution) {
@@ -27,7 +31,9 @@ func TestReportActivitiesAndFinish(t *testing.T) {
 	ctx, ref := t.Context(), x.AttemptRef
 	_, err := s.Stopped(ctx, cmd, ref, agentbiz.StoppedInput{})
 	requireRuntimeError(t, err, 409, "still_running")
-	for _, bad := range []agentbiz.ActivityInput{{Kind: "state", Summary: "completed"}, {Kind: "plan", Summary: x.Token}, {Kind: "error", Summary: strings.Repeat("x", 8193)}} {
+	for _, bad := range []agentbiz.ActivityInput{{Kind: "state", Summary: "completed"}, {Kind: "plan", Summary: x.Token}, {Kind: "error", Summary: strings.Repeat("x", 8193)},
+		{Kind: "plan"}, {Kind: "plan", Steps: []agentbiz.PlanStep{}}, {Kind: "tool", Summary: "读取", Steps: planForTest("active")},
+		{Kind: "plan", Steps: planForTest("done")}, {Kind: "plan", Steps: []agentbiz.PlanStep{{ID: "a", Title: x.Token, Status: "active"}}}} {
 		_, err := s.ReportActivities(ctx, cmd, ref, agentbiz.ActivitiesInput{Items: []agentbiz.ActivityInput{bad}})
 		requireRuntimeError(t, err, 422, "invalid_activity")
 	}
@@ -76,6 +82,117 @@ func TestReportActivitiesAndFinish(t *testing.T) {
 		FROM agent_attempts WHERE run_id=$1`, r.ID).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("finish, activity and usage were not atomic: %v", err)
+	}
+}
+
+func planForTest(statuses ...string) []agentbiz.PlanStep {
+	steps := make([]agentbiz.PlanStep, len(statuses))
+	for i, status := range statuses {
+		steps[i] = agentbiz.PlanStep{ID: "step-" + strconv.Itoa(i+1), Title: "步骤 " + strconv.Itoa(i+1), Status: status}
+	}
+	return steps
+}
+
+func TestRunShowsItsPlanAndActions(t *testing.T) {
+	db, s, cmd, r := newControlFixture(t)
+	ctx := t.Context()
+	owner, other := manualRunCommand(t, "demo", "producer").Subject, manualRunCommand(t, "demo", "zhou").Subject
+	see := func(viewer authz.Subject, actions ...string) agentbiz.Run {
+		t.Helper()
+		run, err := s.Run(ctx, viewer, r.ProjectID, r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := s.ListRuns(ctx, viewer, r.ProjectID, agentbiz.RunFilter{RecordID: r.RecordID})
+		if err != nil || len(page.Items) != 1 || !reflect.DeepEqual(page.Items[0], run) {
+			t.Fatalf("the list shows %+v, the run is %+v: %v", page.Items, run, err)
+		}
+		if run.Actions == nil || !slices.Equal(run.Actions, actions) {
+			t.Fatalf("%s may %q in %s, want %q", viewer.MemberID(), run.Actions, run.Status, actions)
+		}
+		return run
+	}
+	if run := see(owner, "suspend", "cancel"); run.StartedAt != nil || run.Plan != nil || run.PendingQuestion != nil {
+		t.Fatalf("a queued run shows %+v", run)
+	}
+	c := claimForTest(t, s, cmd)
+	x, err := s.Start(ctx, cmd, c.AttemptRef, agentbiz.StartInput{ConfigDigest: c.ConfigDigest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := func(items ...agentbiz.ActivityInput) {
+		t.Helper()
+		cmd.IdempotencyKey = uuid.NewString()
+		if _, err := s.ReportActivities(ctx, cmd, x.AttemptRef, agentbiz.ActivitiesInput{Items: items}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report(agentbiz.ActivityInput{Kind: "plan", Summary: "没有步骤的计划"})
+	if run := see(owner, "suspend", "cancel"); run.StartedAt == nil || run.Plan != nil {
+		t.Fatalf("a running run without steps shows %+v", run)
+	}
+	report(agentbiz.ActivityInput{Kind: "plan", Steps: planForTest("active", "pending")},
+		agentbiz.ActivityInput{Kind: "tool", Summary: "读取记录"},
+		agentbiz.ActivityInput{Kind: "plan", Summary: "多了一步", Steps: planForTest("completed", "active", "pending")},
+		agentbiz.ActivityInput{Kind: "progress", Summary: "继续"})
+	plan := see(owner, "suspend", "cancel").Plan
+	if plan == nil || plan.Attempt != 1 || plan.UpdatedAt.IsZero() || plan.TotalSteps != 3 || plan.CompletedSteps != 1 || plan.CurrentStep != 2 ||
+		!slices.Equal(plan.Steps, planForTest("completed", "active", "pending")) {
+		t.Fatalf("the plan is %+v", plan)
+	}
+	// Other readers see the progress, not what the steps say.
+	if plan := see(other).Plan; plan == nil || plan.TotalSteps != 3 || plan.CurrentStep != 2 || plan.Steps != nil {
+		t.Fatalf("another member sees the plan %+v", plan)
+	}
+	for viewer, want := range map[authz.Subject]int{owner: 2, other: 0} {
+		page, err := s.Activities(ctx, viewer, r.ProjectID, r.ID, 0, 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		planned := 0
+		for _, item := range page.Items {
+			if item.Steps != nil {
+				planned++
+			}
+		}
+		if planned != want {
+			t.Fatalf("%s sees %d plans in the activities, want %d", viewer.MemberID(), planned, want)
+		}
+	}
+
+	run, err := s.ResolveRunToken(ctx, "demo", x.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := s.Ask(ctx, run.Subject, x.Token, uuid.NewString(), r.ProjectID, r.ID, agentbiz.AskInput{Question: "日景还是夜景？"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run := see(owner, "answer", "suspend", "cancel"); run.PendingQuestion == nil || *run.PendingQuestion != (agentbiz.PendingQuestion{Seq: q.QuestionSeq, Question: "日景还是夜景？"}) {
+		t.Fatalf("the question is %+v", run.PendingQuestion)
+	}
+	if run := see(other); run.PendingQuestion == nil || *run.PendingQuestion != (agentbiz.PendingQuestion{Seq: q.QuestionSeq}) {
+		t.Fatalf("another member sees the question %+v", run.PendingQuestion)
+	}
+	human := manualRunCommand(t, "demo", "producer")
+	suspended, err := s.ActOnRun(ctx, human, r.ProjectID, r.ID, "suspend", agentbiz.ActionInput{ExpectedRevision: q.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	see(owner, "cancel") // The process of the first attempt may still run.
+	if _, err = s.Stopped(ctx, cmd, x.AttemptRef, agentbiz.StoppedInput{}); err != nil {
+		t.Fatal(err)
+	}
+	see(owner, "resume", "cancel")
+	execRuntimeSQL(t, db, `UPDATE records SET archived_at=clock_timestamp() WHERE id=$1`, r.RecordID)
+	see(owner)
+	execRuntimeSQL(t, db, `UPDATE records SET archived_at=NULL WHERE id=$1`, r.RecordID)
+	human.IdempotencyKey = uuid.NewString()
+	if _, err = s.ActOnRun(ctx, human, r.ProjectID, r.ID, "cancel", agentbiz.ActionInput{ExpectedRevision: suspended.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	if run := see(owner); run.PendingQuestion != nil || run.Plan == nil || run.StartedAt == nil {
+		t.Fatalf("a canceled run shows %+v", run)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	definitionbiz "github.com/AsterLabsHQ/aster-server/internal/biz/definition"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
@@ -91,17 +92,22 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 		_, err := repo.Definition.SetSpaceMember(ctx, definitionActorForTest(owner), space.ID, subject.MemberID, "member")
 		must(t, err)
 	}
-	options, err := repo.Definition.SearchSpacePermissionGroupDepartments(ctx, definitionActorForTest(owner), space.ID, "审核部")
+	options, err := repo.Definition.SearchSpacePermissionGroupDepartments(ctx, definitionActorForTest(owner), space.ID, definitionbiz.OrganizationDepartmentQuery{Name: "审核部"})
 	must(t, err)
 	if len(options) != 1 || options[0].ID != parentID {
 		t.Fatalf("expected the exact tenant department, got %+v", options)
 	}
-	options, err = repo.Definition.SearchSpacePermissionGroupDepartments(ctx, definitionActorForTest(owner), space.ID, "审核")
+	options, err = repo.Definition.SearchSpacePermissionGroupDepartments(ctx, definitionActorForTest(owner), space.ID, definitionbiz.OrganizationDepartmentQuery{Name: "审核"})
 	must(t, err)
 	if len(options) != 0 {
 		t.Fatalf("partial organization name returned results: %+v", options)
 	}
-	_, err = repo.Definition.SearchSpacePermissionGroupDepartments(ctx, definitionActorForTest(inherited), space.ID, "审核部")
+	options, err = repo.Definition.SearchSpacePermissionGroupDepartments(ctx, definitionActorForTest(owner), space.ID, definitionbiz.OrganizationDepartmentQuery{Name: "审核", Partial: true})
+	must(t, err)
+	if !slices.ContainsFunc(options, func(option definitionbiz.OrganizationDepartmentOption) bool { return option.ID == parentID }) {
+		t.Fatalf("a part of the name did not find the department: %+v", options)
+	}
+	_, err = repo.Definition.SearchSpacePermissionGroupDepartments(ctx, definitionActorForTest(inherited), space.ID, definitionbiz.OrganizationDepartmentQuery{Name: "审核部"})
 	requireDomainError(t, err, http.StatusForbidden, "space_admin_required")
 	_, err = repo.Definition.CreateSpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, identityfixture.CreateTenantPermissionGroupInput{Name: "跨租户部门", DepartmentIDs: &foreignIDs})
 	requireStatus(t, err, http.StatusBadRequest)
@@ -119,6 +125,23 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	must(t, err)
 	if !slices.Equal(group.DepartmentIDs, parentGrant) || !slices.Equal(group.MemberIDs, []string{explicit.MemberID}) {
 		t.Fatalf("omitted departmentIds changed direct members or department grant: %+v", group)
+	}
+	read, err := repo.Definition.SpaceUserGroup(ctx, definitionActorForTest(owner), space.ID, group.ID)
+	must(t, err)
+	if len(read.Departments) != 1 || read.Departments[0].ID != parentID || read.Departments[0].Name != "审核部" || !slices.Equal(read.Departments, group.Departments) {
+		t.Fatalf("the group does not name its department: %+v", read)
+	}
+	groupDirectory, err := repo.Definition.SpaceUserGroups(ctx, definitionActorForTest(owner), space.ID)
+	must(t, err)
+	var effective int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM tenant_permission_group_effective_members WHERE (tenant_id,group_id)=($1,$2)`, owner.TenantID, group.ID).Scan(&effective))
+	if len(groupDirectory.CustomGroups) != 1 || groupDirectory.CustomGroups[0].MemberCount == nil || *groupDirectory.CustomGroups[0].MemberCount != effective || effective < 2 {
+		t.Fatalf("the list does not count department members: %+v, want %d", groupDirectory.CustomGroups, effective)
+	}
+	var named int
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM space_audit_events WHERE (tenant_id,space_id)=($1,$2) AND details::text LIKE '%"departments"%'`, owner.TenantID, space.ID).Scan(&named))
+	if named != 0 {
+		t.Fatal("names of departments reached the stored events")
 	}
 	_, err = repo.Identity.ReplaceOrganizationDirectory(ctx, testSubject(owner), owner.RequestID, identityfixture.OrganizationDirectoryInput{Revision: directory.Revision, Departments: definitions[2:]})
 	requireDomainError(t, err, http.StatusConflict, "organization_department_in_use")
@@ -183,12 +206,10 @@ func TestOrganizationPermissionGroupsOnPostgres(t *testing.T) {
 	values := map[string]json.RawMessage{"private": json.RawMessage(`"继承授权可以写"`)}
 	fieldRow, err = repo.WorkItems.UpdateRecord(ctx, workItemActor(inherited), project.ID, fieldRow.ID, workitemtx.UpdateRecordTxInput{Revision: fieldRow.Revision, Values: values})
 	must(t, err)
-	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(inherited), project.ID, archiveRow.ID, lifecycleFixtureRevision(t, repo, inherited, project.ID, archiveRow.ID), true)
-	requireDomainError(t, err, http.StatusForbidden, "record_lifecycle_topology_authority_required")
-	archived, err := repo.WorkItems.SetRecordArchived(ctx, workItemActor(owner), project.ID, archiveRow.ID, lifecycleFixtureRevision(t, repo, owner, project.ID, archiveRow.ID), true)
+	archived, err := repo.WorkItems.SetRecordArchived(ctx, workItemActor(inherited), project.ID, archiveRow.ID, lifecycleFixtureRevision(t, repo, inherited, project.ID, archiveRow.ID), true)
 	must(t, err)
 	if archived.ArchivedAt == nil {
-		t.Fatal("administrator failed to archive the authorized work item")
+		t.Fatal("inherited archive permission failed to archive the authorized work item")
 	}
 	archiveReplay, err := repo.WorkItems.SetRecordArchived(ctx, workItemActor(inherited), project.ID, archiveRow.ID, lifecycleFixtureRevision(t, repo, inherited, project.ID, archiveRow.ID), true)
 	must(t, err)

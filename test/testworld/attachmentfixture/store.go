@@ -150,17 +150,18 @@ func (s *Store) Exists(_ context.Context, key string) (bool, error) {
 	return ok, nil
 }
 
-func (s *Store) Verify(_ context.Context, key string, size int64, sha256Hex string) error {
+func (s *Store) Verify(_ context.Context, key string, size int64, sha256Hex string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	content, ok := s.objects[key]
 	if !ok {
-		return filestore.ErrNotFound
+		return "", filestore.ErrNotFound
 	}
-	if int64(len(content)) != size || digest(content) != sha256Hex {
-		return filestore.ErrIntegrityMismatch
+	actual := digest(content)
+	if int64(len(content)) != size || (sha256Hex != "" && actual != sha256Hex) {
+		return "", filestore.ErrIntegrityMismatch
 	}
-	return nil
+	return actual, nil
 }
 
 func (s *Store) PresignDownload(_ context.Context, key string) (filestore.SignedRequest, error) {

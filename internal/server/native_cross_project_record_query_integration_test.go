@@ -135,6 +135,17 @@ func TestCrossProjectRecordQueryOnPostgres(t *testing.T) {
 	if len(result.Items) != 1 || result.Items[0].ID != secondKeep.ID || len(result.Items[0].Values) != 0 {
 		t.Fatalf("hidden value contributed to a filter or projection: %+v", result)
 	}
+	keep := workitemqueryfixture.RecordQueryFilter{Property: "title", Operator: "contains", Value: json.RawMessage(`"KEEP"`)}
+	planned := workitemqueryfixture.RecordQueryFilter{Property: "due_date", Operator: "is_set"}
+	for _, filter := range []workitemqueryfixture.RecordQueryFilter{keep, {Any: []workitemqueryfixture.RecordQueryFilter{planned, keep}}} {
+		input := workitemqueryfixture.RecordQueryInput{Filter: &filter}
+		result := query(member, workitemqueryfixture.CrossProjectRecordQueryInput{Projects: []workitemqueryfixture.CrossRecordProjectQuery{
+			{ProjectID: first.ID, Query: input}, {ProjectID: second.ID, Query: input},
+		}})
+		if len(result.Items) != 2 || result.Items[0].ID != want[0] || result.Items[1].ID != want[1] || result.Items[0].StatusName == "" || result.Items[1].StatusCategory == "" {
+			t.Fatalf("a filter by title returned %+v", result)
+		}
+	}
 	draft, err := viewFixtureCurrentDefinition(ctx, repo, definitionActorForAPITest(t, admin), first.ID)
 	must(t, err)
 	draft.Fields[1].Name = "第二版验证意见"

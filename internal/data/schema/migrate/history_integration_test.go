@@ -19,11 +19,13 @@ func TestRejectHistoryOnPostgres(t *testing.T) {
 		"rename":    "UPDATE schema_migrations SET name='0002_renamed.sql' WHERE version=2",
 		"digest":    "UPDATE schema_migrations SET checksum='changed' WHERE version=2",
 		"gap":       "DELETE FROM schema_migrations WHERE version=1",
-		"truncated": "DELETE FROM schema_migrations WHERE version=2",
-		"insert":    "UPDATE schema_migrations SET version=3 WHERE version=2; INSERT INTO schema_migrations(version,name,checksum) VALUES (2,'0002_insert.sql','new')",
-		"future":    "INSERT INTO schema_migrations(version,name,checksum) VALUES (3,'0003_future.sql','new')",
-		"floor":     "UPDATE schema_migrations SET min_compatible_version=1 WHERE version=2",
-		"applying":  "UPDATE schema_migrations SET state='applying' WHERE version=2",
+		"truncated": "DELETE FROM schema_migrations WHERE version>1",
+		"insert": `UPDATE schema_migrations SET version=version+1000 WHERE version>1; UPDATE schema_migrations SET version=version-999 WHERE version>1000;
+			INSERT INTO schema_migrations(version,name,checksum) VALUES (2,'0002_insert.sql','new')`,
+		"future": `INSERT INTO schema_migrations(version,name,checksum)
+			SELECT max(version)+1,lpad((max(version)+1)::text,4,'0')||'_future.sql','new' FROM schema_migrations`,
+		"floor":    "UPDATE schema_migrations SET min_compatible_version=1 WHERE version=2",
+		"applying": "UPDATE schema_migrations SET state='applying' WHERE version=2",
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := pgfixture.Open(t, t.Context())

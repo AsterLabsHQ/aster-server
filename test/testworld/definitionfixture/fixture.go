@@ -22,6 +22,8 @@ type (
 	Option                              = definition.Option
 	Service                             = definition.Service
 	Project                             = definitionbiz.Project
+	ProjectSettings                     = definitionbiz.ProjectSettings
+	UpdateProjectSettingsInput          = definitionbiz.UpdateProjectSettingsInput
 	ProjectBusinessLineAccess           = definition.ProjectBusinessLineAccess
 	ProjectEventAppender                = definition.ProjectEventAppender
 	ProjectMemberWorkItemCleanup        = definition.ProjectMemberWorkItemCleanup
@@ -39,6 +41,7 @@ type (
 	ProjectConfigurationAuditPage       = definitionbiz.ProjectConfigurationAuditPage
 	ProjectConfigurationAuditDetail     = definitionbiz.ProjectConfigurationAuditDetail
 	SpaceMember                         = definitionbiz.SpaceMember
+	SpaceMemberDepartment               = definitionbiz.SpaceMemberDepartment
 	Member                              = definitionbiz.Member
 	SpaceSettings                       = definitionbiz.SpaceSettings
 	UpdateSpaceSettingsInput            = definitionbiz.UpdateSpaceSettingsInput

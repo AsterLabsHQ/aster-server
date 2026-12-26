@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/jobs"
 )
 
@@ -33,7 +34,7 @@ const automationRecurringPublicStopFieldsSQL = `NOT EXISTS (
 	SELECT 1 FROM jsonb_array_elements(COALESCE(r.trigger #> '{deadline,recurrence,stopWhen}', '[]'::jsonb)) predicate
 	LEFT JOIN field_defs stop_field ON (stop_field.tenant_id, stop_field.project_id, stop_field.type_id, stop_field.id) =
 		(kind.tenant_id, kind.project_id, kind.id, predicate->>'fieldId')
-	WHERE NOT project_public_field_allows(stop_field.read_role_ids, stop_field.read_group_ids)
+	WHERE COALESCE(predicate->>'fieldId', '') <> '' AND NOT project_public_field_allows(stop_field.read_role_ids, stop_field.read_group_ids)
 )`
 
 // The due-index arm and preview share current source resolution. The expressions
@@ -49,7 +50,7 @@ const automationRecurringCurrentSourcesSQL = `SELECT item.id, CASE settings.sour
 		(date_value.tenant_id, date_value.project_id, date_value.type_id, date_value.record_id, date_value.field_id) =
 		(field.tenant_id, field.project_id, field.type_id, item.id, field.id)
 	WHERE (item.tenant_id, item.project_id, item.type_id, item.id) = (kind.tenant_id, kind.project_id, kind.id, selection.record_id)
-	AND item.archived_at IS NULL AND item.deleted_at IS NULL AND settings.source IN ('planned_due_date','date_field') AND selection.node_id = ''
+	AND item.archived_at IS NULL AND item.deleted_at IS NULL AND item.terminated_at IS NULL AND item.frozen_at IS NULL AND settings.source IN ('planned_due_date','date_field') AND selection.node_id = ''
 	AND ` + automationScheduledAudienceSQL + `
 	UNION ALL
 	SELECT item.id, CASE settings.source WHEN 'node_planned_start' THEN plan.start_date
@@ -207,7 +208,7 @@ func advanceAutomationRecurringSeries(ctx context.Context, tx *sql.Tx, rule auto
 		SELECT item.tenant_id, item.project_id, $3, $4, item.id, $6, $7, $8,
 			CASE WHEN NOT $9::boolean AND $10::date + $11::integer < DATE '10000-01-01' THEN $10::date + $11::integer END
 		FROM records item WHERE (item.tenant_id, item.project_id, item.id) = ($1,$2,$5)
-			AND item.archived_at IS NULL AND item.deleted_at IS NULL
+			AND item.archived_at IS NULL AND item.deleted_at IS NULL AND item.terminated_at IS NULL AND item.frozen_at IS NULL
 		ON CONFLICT (tenant_id, project_id, rule_id, generation, record_id, node_id, node_attempt, source_date)
 		DO UPDATE SET next_local_date = EXCLUDED.next_local_date
 		WHERE automation_deadline_series.next_local_date <= $10::date RETURNING 1`,
@@ -220,7 +221,7 @@ func advanceAutomationRecurringSeries(ctx context.Context, tx *sql.Tx, rule auto
 }
 
 func (s *Service) automationRecurringDeadlineStopped(ctx context.Context, tx *sql.Tx, rule automationRuleRevision, source automationWorkItem) (bool, error) {
-	if source.ArchivedAt != nil || source.StatusCategory == "done" {
+	if source.ArchivedAt != nil || source.TerminatedAt != nil || source.StatusCategory == "done" {
 		return true, nil
 	}
 	stopWhen := rule.Trigger.Deadline.Recurrence.StopWhen
@@ -230,7 +231,7 @@ func (s *Service) automationRecurringDeadlineStopped(ctx context.Context, tx *sq
 	if err := s.collaborators.Worker.ValidateRecurrenceConditions(ctx, tx, rule.TenantID, rule.ProjectID, source.TypeID, stopWhen); err != nil {
 		return false, err
 	}
-	return matchAutomationConditions(ctx, tx, rule, source.ID, stopWhen)
+	return s.matchAutomationConditions(ctx, tx, rule, source.ID, stopWhen, automationmodel.ConditionMatchAll)
 }
 
 type automationRecurringDeadlinePreviewResult struct {

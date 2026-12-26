@@ -14,6 +14,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	searchquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/search"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/searchtext"
 )
 
 const globalSearchTimeout = 3 * time.Second
@@ -252,8 +253,11 @@ func (s *Service) search(ctx context.Context, caller searchquery.Caller, input s
 
 type searchPageRow struct {
 	searchquery.SearchItem
-	Score              int
-	Content            string
+	Score int
+	// Source is the stored text of the matching description or comment, which
+	// is Markdown when Rich is set. Without it, the title matched.
+	Source             *string
+	Rich               bool
 	Direct             bool
 	TitleMatched       bool
 	DescriptionMatched bool
@@ -398,7 +402,15 @@ func searchCategoryGroup(ctx context.Context, access globalSearchAccess, input s
 		if row.CommentMatched {
 			item.MatchedScopes = append(item.MatchedScopes, "comment")
 		}
-		item.Snippet = renderSearchSnippet(row.Content, input.Query, row.Direct)
+		source := item.Title
+		if row.Source != nil {
+			source = *row.Source
+		}
+		readable, err := searchtext.Readable(source, row.Rich)
+		if err != nil {
+			return group, err
+		}
+		item.Snippet = renderSearchSnippet(readable, input.Query, row.Direct)
 		item.APIPath = item.ResourceAPIPath(application)
 		group.Items = append(group.Items, item)
 	}

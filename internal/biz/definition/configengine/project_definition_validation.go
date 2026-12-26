@@ -3,6 +3,9 @@ package configengine
 import (
 	"maps"
 	"slices"
+
+	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
 func validateProjectPublication(config ProjectDefinition) (first error) {
@@ -460,10 +463,23 @@ func visitProjectPublicationIssues(config ProjectDefinition, visit projectPublic
 			}
 			continue
 		}
+		if configmodel.OptionHasChildren(field.Options)[relation.TargetOptionID] {
+			name := field.Name
+			if name == "" {
+				name = field.ID
+			}
+			if visit(invalid("field_option_has_children", "字段「"+name+"」只能选择最末级选项"), location) {
+				return
+			}
+			continue
+		}
 		if restrictedFields[relation.TargetTypeID][relation.TargetFieldID] &&
 			visit(invalid("restricted_relation_field", "关系分类限制不能使用读取权限受限的字段"), location) {
 			return
 		}
+	}
+	if ValidateProjectDefinitionSprintSettings(config.Types, workflows, relations, visit) {
+		return
 	}
 	if VisitProjectHierarchyTreeIssues(config.HierarchyTrees, types, relations, visit) {
 		return
@@ -511,13 +527,14 @@ func validateProjectBoundDefault(field ProjectField, binding ProjectFieldBinding
 	if field.Kind == attachmentFieldKind {
 		return invalid("invalid_project_field_default", "附件字段不能在项目配置中预填附件")
 	}
-	if FieldValueReferencesMembers(field.AsProjectField(binding.Required), binding.DefaultValue) {
+	resolved := field.AsProjectField(binding.Required)
+	if FieldValueReferencesMembers(resolved, binding.DefaultValue) {
 		return invalid("invalid_project_field_default", "成员字段不能在项目配置中预填具体成员")
 	}
-	if err := validateSnapshotFieldValue(field.AsProjectField(binding.Required), binding.DefaultValue); err != nil {
+	if err := validateSnapshotFieldValue(resolved, binding.DefaultValue); err != nil {
 		return invalid("invalid_project_field_default", "字段默认值须符合类型、必填和选项规则")
 	}
-	return nil
+	return workitemmodel.ValidateFieldValueOptionAvailability(resolved, nil, binding.DefaultValue)
 }
 
 func validateProjectTransitionBinding(edge ProjectWorkflowTransition, typeID string, roles map[string]bool, forms map[string]ProjectForm) error {

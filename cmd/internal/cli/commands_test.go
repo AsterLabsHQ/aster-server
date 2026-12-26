@@ -114,7 +114,7 @@ func TestRuntimeSchemaCommandScope(t *testing.T) {
 			t.Errorf("%s should check the runtime schema before starting", command)
 		}
 	}
-	for _, command := range []string{"migrate", "create-tenant", "issue-password-setup", "seed-demo", "create-platform-admin", "set-account-contact", "import-holidays", "inspect-event-pipeline"} {
+	for _, command := range []string{"migrate", "create-tenant", "issue-password-setup", "seed-demo", "create-platform-admin", "set-account-contact", "disable-sso-required", "import-holidays", "inspect-event-pipeline"} {
 		if requiresRuntimeSchema(command) {
 			t.Errorf("%s should remain available to prepare or diagnose the database", command)
 		}
@@ -168,5 +168,18 @@ func TestMigrationRecoveryArgument(t *testing.T) {
 	cmd, err = parseCommand([]string{"migrate", "--recover=0003", "--confirm-index-oid=4294967295"})
 	if err != nil || cmd.recovery != 3 || cmd.confirmedOID != 4294967295 {
 		t.Fatalf("recovery=%d oid=%d err=%v", cmd.recovery, cmd.confirmedOID, err)
+	}
+}
+
+func TestDisableSSORequiredCommandParsing(t *testing.T) {
+	if _, err := parseCommand([]string{"disable-sso-required"}); err == nil {
+		t.Fatal("accepted disable-sso-required without tenant")
+	}
+	if _, err := parseCommand([]string{"disable-sso-required", "org-a", "extra"}); err == nil {
+		t.Fatal("accepted disable-sso-required with extra arguments")
+	}
+	cmd, err := parseCommand([]string{"disable-sso-required", "acme"})
+	if err != nil || cmd.name != "disable-sso-required" || cmd.role != conf.RoleOperator || len(cmd.args) != 2 || cmd.args[1] != "acme" {
+		t.Fatalf("unexpected disable-sso-required parse result: %+v, err=%v", cmd, err)
 	}
 }

@@ -54,6 +54,31 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	})
 	requireStatus(t, err, http.StatusBadRequest)
 
+	closed, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(owner), "不接受申请")
+	must(t, err)
+	_, err = repo.Definition.ReplaceSpaceAccessPolicy(ctx, definitionActorForTest(owner), closed.ID, definitionfixture.ReplaceSpaceAccessPolicyInput{
+		ExpectedRevision: policy.Revision, ApproverMemberIDs: []string{},
+	})
+	must(t, err)
+	for _, item := range []struct {
+		actor           testworld.Actor
+		space           string
+		member, request bool
+	}{{reviewer, space.ID, true, false}, {applicant, space.ID, false, true}, {owner, schema.DemoProjectID, true, false}} {
+		got, err := repo.Definition.SpaceAccessAvailability(ctx, definitionActorForTest(item.actor), item.space)
+		must(t, err)
+		if got.SpaceName == "" || got.Member != item.member || got.CanRequest != item.request || got.PendingRequestID != "" {
+			t.Fatalf("availability of %s for %s: %+v", item.space, item.actor.MemberID, got)
+		}
+	}
+	for _, item := range []struct {
+		actor testworld.Actor
+		space string
+	}{{applicant, closed.ID}, {foreign, space.ID}, {applicant, "missing"}} {
+		_, err := repo.Definition.SpaceAccessAvailability(ctx, definitionActorForTest(item.actor), item.space)
+		requireStatus(t, err, http.StatusNotFound)
+	}
+
 	requestInput := definitionfixture.SubmitSpaceAccessRequestInput{Reason: "  reason-private-marker  "}
 	_, err = repo.Definition.SubmitSpaceAccessRequest(ctx, definitionActorForTest(testworld.Actor{TenantID: owner.TenantID, AppID: "app"}), space.ID, "app-key", requestInput)
 	requireStatus(t, err, http.StatusForbidden)
@@ -91,6 +116,11 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	must(t, err)
 	if replacement.ID == first.ID || replacement.ReplacesRequestID != first.ID || replacement.Status != "pending" {
 		t.Fatalf("reattempt did not link a distinct pending request: %+v", replacement)
+	}
+	availability, err := repo.Definition.SpaceAccessAvailability(ctx, definitionActorForTest(applicant), space.ID)
+	must(t, err)
+	if availability.PendingRequestID != replacement.ID || replacement.ApplicantName == "" || replacement.DecidedByName != "" {
+		t.Fatalf("pending request: %+v, %+v", availability, replacement)
 	}
 	replayed, err := repo.Definition.SubmitSpaceAccessRequest(ctx, definitionActorForTest(applicant), space.ID, "first-key", requestInput)
 	must(t, err)
@@ -193,6 +223,16 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	counts := map[string]int{}
 	for _, entry := range log.Items {
 		counts[entry.Type]++
+		if entry.Type != "space.access_policy_updated" && (entry.Resource == nil || entry.Resource.Name == "") {
+			t.Fatalf("the event does not name its resource: %+v", entry)
+		}
+		if entry.Type == "space.membership_updated" {
+			detail, err := repo.Definition.SpaceAuditEvent(ctx, definitionActorForTest(owner), space.ID, entry.ID)
+			must(t, err)
+			if _, previous := detail.Details["previousRole"]; previous || detail.Details["role"] != "member" {
+				t.Fatalf("a new member has a previous role: %+v", detail.Details)
+			}
+		}
 		if !strings.HasPrefix(entry.Type, "space.access_") {
 			continue
 		}
@@ -212,7 +252,8 @@ func TestSpaceAccessRequestsOnPostgres(t *testing.T) {
 	var leaked int
 	err = db.QueryRowContext(ctx, `SELECT count(*) FROM space_event_outbox
 		WHERE (tenant_id,space_id)=($1,$2) AND (payload::text LIKE '%reason-private-marker%'
-			OR payload::text LIKE '%different reason%' OR payload::text LIKE '%first-key%')`,
+			OR payload::text LIKE '%different reason%' OR payload::text LIKE '%first-key%'
+			OR payload->'resource' ? 'name')`,
 		owner.TenantID, space.ID).Scan(&leaked)
 	must(t, err)
 	if leaked != 0 {

@@ -57,6 +57,12 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		BatchUpdate: &configmodel.WorkItemActionRule{RoleIDs: []string{"developer"}},
 		Transition:  &configmodel.WorkItemActionRule{Assignees: true},
 	}
+	// The form of this transition needs a field that only its readers may fill in.
+	definition.Workflows[1].Statuses = append(definition.Workflows[1].Statuses, configmodel.WorkflowStatus{ID: "sealed", Name: "已封存", Category: "done"})
+	definition.Workflows[1].Transitions = append(definition.Workflows[1].Transitions,
+		configmodel.ProjectWorkflowTransition{From: "open", To: "sealed", FormID: "seal"})
+	definition.Forms = append(definition.Forms, configmodel.ProjectForm{ID: "seal", Key: "seal", Name: "封存表单", TypeID: "bug", Context: "transition",
+		Fields: []configmodel.ProjectFormField{{FieldID: privateField, Required: true}}})
 	definition.Workflows[1].Statuses[1].Name = "旧版已通过"
 	definition.Types = append(definition.Types, configmodel.ProjectWorkItemType{ID: "delivery", Key: "delivery", Name: "节点交付",
 		RoleIDs: []string{"qa"}, WorkflowIDs: []string{"delivery-flow"}, DefaultWorkflowID: "delivery-flow"})
@@ -197,6 +203,95 @@ func TestRecordBatchTransitionOnPostgres(t *testing.T) {
 		}
 		delete(wantReasons, row.ID)
 	}
+
+	targets := func(server http.Handler, status int, ids ...string) map[string]workitembiz.RecordTransitionTargetItem {
+		t.Helper()
+		body, err := json.Marshal(map[string][]string{"recordIds": ids})
+		must(t, err)
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project.ID+"/records/batch-transition:targets", bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		before := counts()
+		server.ServeHTTP(response, request)
+		if response.Code != status || before != counts() {
+			t.Fatalf("transition targets returned %d, want %d without writes: %s", response.Code, status, response.Body)
+		}
+		var result workitembiz.RecordTransitionTargets
+		must(t, json.Unmarshal(response.Body.Bytes(), &result))
+		items := make(map[string]workitembiz.RecordTransitionTargetItem)
+		for i, item := range result.Items {
+			if item.ID != ids[i] || result.ConfigRevision != config.Revision {
+				t.Fatalf("targets changed the request order or configuration: %+v", result)
+			}
+			items[item.ID] = item
+		}
+		return items
+	}
+	const unknown = "019232bc-0080-7000-8003-000000000001"
+	sealed := workitembiz.RecordTransitionTarget{Status: "sealed", HasForm: true, RequiresForm: true, Code: "field_write_forbidden"}
+	reachable := targets(editorServer, http.StatusOK, missingValue.ID, batchDenied.ID, transitionDenied.ID, roleDenied.ID, node.ID, old.ID, unknown)
+	for id, want := range map[string]workitembiz.RecordTransitionTargetItem{
+		missingValue.ID:     {Status: "open", BatchAllowed: true, Targets: []workitembiz.RecordTransitionTarget{{Status: target, Allowed: true, HasForm: true, RequiresForm: true}, sealed}},
+		batchDenied.ID:      {Status: "open", Targets: []workitembiz.RecordTransitionTarget{{Status: target, Allowed: true, HasForm: true, RequiresForm: true}, sealed}},
+		transitionDenied.ID: {Status: "open", Code: "record_action_forbidden"},
+		roleDenied.ID:       {Status: "open", BatchAllowed: true, Targets: []workitembiz.RecordTransitionTarget{{Status: target, HasForm: true, Code: "transition_role_required"}, sealed}},
+		node.ID:             {Status: "queued", BatchAllowed: true},
+		unknown:             {Code: "record_not_found"},
+	} {
+		got := reachable[id]
+		if got.Status != want.Status || got.Code != want.Code || got.BatchAllowed != want.BatchAllowed || len(got.Targets) != len(want.Targets) {
+			t.Fatalf("targets of %s = %+v, want %+v", id, got, want)
+		}
+		for i := range want.Targets {
+			got.Targets[i].Message = ""
+			if got.Targets[i] != want.Targets[i] {
+				t.Fatalf("target %d of %s = %+v, want %+v", i, id, got.Targets[i], want.Targets[i])
+			}
+		}
+	}
+	if check := reachable[node.ID].NodeTargets; len(check) != 1 || !check[0].Allowed || check[0].Node.ID != "check" || check[0].Status != "done" {
+		t.Fatalf("node targets = %+v", check)
+	}
+	capabilities := func(actor testworld.Actor, ids ...string) string {
+		t.Helper()
+		result, err := world.WorkItems.RecordCapabilities(ctx, workItemActorForAPITest(t, actor), project.ID, ids)
+		must(t, err)
+		var lines []string
+		for i, item := range result.Items {
+			if item.ID != ids[i] || result.ConfigRevision != config.Revision {
+				t.Fatalf("capabilities changed the request order or configuration: %+v", result)
+			}
+			private := ""
+			if slices.Contains(item.WritableFieldIDs, privateField) {
+				private = "+private"
+			}
+			lines = append(lines, fmt.Sprintf("%s%s %d%s", item.Code, strings.Join(item.Actions, ","), min(len(item.WritableFieldIDs), 1), private))
+		}
+		return strings.Join(lines, "; ")
+	}
+	for _, trial := range []struct {
+		actor testworld.Actor
+		ids   []string
+		want  string
+	}{
+		{editor, []string{old.ID, batchDenied.ID, transitionDenied.ID, unknown}, "freeze,update,batchUpdate,transition,export,changeType 1; freeze,update,transition,export,changeType 1; freeze,update,batchUpdate,export,changeType 1; record_not_found 0"},
+		{owner, []string{old.ID}, "archive,terminate,freeze,delete,update,batchUpdate,transition,export,changeType 1+private"},
+		{viewer, []string{old.ID}, "export 0"},
+		{editor, []string{node.ID}, "freeze,update,batchUpdate,export,changeType 0"},
+	} {
+		if got := capabilities(trial.actor, trial.ids...); got != trial.want {
+			t.Errorf("capabilities of %s = %q, want %q", trial.actor.MemberID, got, trial.want)
+		}
+	}
+	unpublished, err := world.Definition.CreateProject(ctx, definitionActorForAPITest(t, owner), configmodel.CreateProjectInput{Name: "未发布", SpaceID: project.SpaceID})
+	must(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE projects SET current_config_revision=NULL WHERE (tenant_id,id)=($1,$2)`, owner.TenantID, unpublished.ID)
+	must(t, err)
+	_, err = world.WorkItems.RecordCapabilities(ctx, workItemActorForAPITest(t, owner), unpublished.ID, []string{old.ID})
+	requireDomainError(t, err, http.StatusConflict, "project_unpublished")
+	targets(viewerServer, http.StatusForbidden, old.ID)
+	targets(editorServer, http.StatusBadRequest, old.ID, old.ID)
+	targets(editorServer, http.StatusBadRequest)
 
 	input := workitembiz.RecordBatchTransitionInput{ExpectedConfigRevision: config.Revision,
 		Items: []workitemdata.RecordBatchTransitionItem{item(fresh, target, privateNew), item(old, target, privateOld)}}

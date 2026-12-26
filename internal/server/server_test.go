@@ -306,6 +306,7 @@ func testServer(t *testing.T, data any, options ...kratoshttp.ServerOption) *kra
 	crossSpace, _ := data.(crossspaceapi.Service)
 	notifications, _ := data.(notificationbiz.Repo)
 	imports, _ := data.(importexportbiz.Repo)
+	exports, _ := data.(importexportbiz.ExportRepo)
 	reviews, _ := data.(reviewbiz.Operations)
 	definition, _ := data.(definitionbiz.Repo)
 	if err := registerFixture(server, Config{
@@ -316,7 +317,7 @@ func testServer(t *testing.T, data any, options ...kratoshttp.ServerOption) *kra
 		RecordPlanDraft: recordPlanDraft, CrossProjectPlan: crossProjectPlan, RecordPlanSchedule: recordPlanSchedule,
 		Planning: planningSvc,
 		Views:    viewsReader, ViewsWrite: viewsWrite, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader, WorkItem: workItems,
-		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Review: reviews, Definition: definition,
+		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Exports: exports, Review: reviews, Definition: definition,
 	}); err != nil {
 		t.Fatal(err)
 	}

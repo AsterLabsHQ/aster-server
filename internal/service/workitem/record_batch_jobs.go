@@ -1,0 +1,113 @@
+package workitem
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
+
+	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+)
+
+// CreateRecordBatch handles POST /open/v1/projects/{projectId}/record-batches.
+func (h *Handler) CreateRecordBatch(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	projectID, ok, err := h.recordBatchProject(ctx, actor)
+	if !ok {
+		return err
+	}
+	input, ok := readJSON[workitembiz.RecordBatchInput](h, ctx, h.hooks.RecordRowsJSONBodyLimit, h.validateRecordBatchJSON)
+	if !ok {
+		return nil
+	}
+	result, err := h.service.CreateRecordBatch(ctx, actor, projectID, input)
+	return respondRecordBatch(h, ctx, actor, http.StatusAccepted, result, err)
+}
+
+// RecordBatches handles GET /open/v1/projects/{projectId}/record-batches.
+func (h *Handler) RecordBatches(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	projectID, ok, err := h.recordBatchProject(ctx, actor)
+	if !ok {
+		return err
+	}
+	result, err := h.service.RecordBatches(ctx, actor, projectID)
+	return respondRecordBatch(h, ctx, actor, http.StatusOK, result, err)
+}
+
+// RecordBatch handles GET /open/v1/projects/{projectId}/record-batches/{batchId}.
+func (h *Handler) RecordBatch(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	projectID, ok, err := h.recordBatchProject(ctx, actor)
+	if !ok {
+		return err
+	}
+	result, err := h.service.RecordBatch(ctx, actor, projectID, ctx.Vars().Get("batchId"))
+	return respondRecordBatch(h, ctx, actor, http.StatusOK, result, err)
+}
+
+// RecordBatchRejections handles GET /open/v1/projects/{projectId}/record-batches/{batchId}/rejections.
+func (h *Handler) RecordBatchRejections(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	projectID, ok, err := h.recordBatchProject(ctx, actor)
+	if !ok {
+		return err
+	}
+	result, err := h.service.RecordBatchRejections(ctx, actor, projectID, ctx.Vars().Get("batchId"))
+	return respondRecordBatch(h, ctx, actor, http.StatusOK, result, err)
+}
+
+// CancelRecordBatch handles POST /open/v1/projects/{projectId}/record-batches/{batchId}:cancel.
+func (h *Handler) CancelRecordBatch(ctx kratoshttp.Context, actor workitembiz.Actor) error {
+	projectID, ok, err := h.recordBatchProject(ctx, actor)
+	if !ok {
+		return err
+	}
+	if h.hooks.RequestHasBody(ctx.Request()) {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "unexpected_body", "cancel does not accept a request body")
+	}
+	result, err := h.service.CancelRecordBatch(ctx, actor, projectID, ctx.Vars().Get("batchId"))
+	return respondRecordBatch(h, ctx, actor, http.StatusOK, result, err)
+}
+
+func (h *Handler) recordBatchProject(ctx kratoshttp.Context, actor workitembiz.Actor) (string, bool, error) {
+	ctx.Response().Header().Set("Cache-Control", "no-store")
+	projectID := ctx.Vars().Get("projectId")
+	if !h.hooks.ValidIdentifier(projectID) {
+		return "", false, h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_identifier", "invalid project identifier")
+	}
+	if ctx.Request().URL.RawQuery != "" {
+		return "", false, h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "record batches do not accept query parameters")
+	}
+	ok, err := h.requireService(ctx, actor)
+	return projectID, ok, err
+}
+
+func respondRecordBatch[T any](h *Handler, ctx kratoshttp.Context, actor workitembiz.Actor, status int, result T, err error) error {
+	if err != nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, err)
+	}
+	return ctx.JSON(status, result)
+}
+
+func (h *Handler) validateRecordBatchJSON(raw []byte) error {
+	return h.hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		switch name {
+		case "action", "expectedConfigRevision", "assigneeIds", "status":
+			return nil
+		case "values", "transitionValues":
+			return h.hooks.ValidateFieldAssignmentsJSON(value)
+		case "schedule":
+			return h.hooks.ValidateObjectProperties(value, "startDate", "dueDate", "estimateMinutes")
+		case "items":
+			var items []json.RawMessage
+			if err := json.Unmarshal(value, &items); err != nil {
+				return err
+			}
+			for _, item := range items {
+				if err := h.hooks.ValidateObjectProperties(item, "id", "revision"); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		return errors.New("unknown record batch property")
+	})
+}

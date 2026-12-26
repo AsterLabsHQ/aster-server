@@ -41,6 +41,18 @@ func validateDefinitionWorkPolicies(raw []byte) error {
 				}
 				return validateOverallScheduleJSON(value)
 			}
+			if strings.EqualFold(name, "terminationReasons") {
+				if name != "terminationReasons" {
+					return errors.New("use the terminationReasons work item type property")
+				}
+				return validateTerminationReasonsJSON(value)
+			}
+			if strings.EqualFold(name, "sprint") {
+				if name != "sprint" {
+					return errors.New("use the sprint work item type property")
+				}
+				return validateSprintSettingsJSON(value)
+			}
 			if strings.EqualFold(name, "actionPolicy") {
 				_, err := validateStrictWorkItemActionRules(value)
 				return err
@@ -62,6 +74,12 @@ func validateDefinitionWorkPolicies(raw []byte) error {
 				for _, property := range []string{"timeTrackingDisabled", "requireActualWorkTime", "trackUnscheduled"} {
 					if strings.EqualFold(name, property) && (name != property || (string(value) != "true" && string(value) != "false")) {
 						return errors.New("invalid workflow node planning or time tracking flag")
+					}
+				}
+				if strings.EqualFold(name, "completionTips") {
+					var tips *string
+					if name != "completionTips" || json.Unmarshal(value, &tips) != nil || tips == nil {
+						return errors.New("workflow node completionTips must be a string")
 					}
 				}
 				return nil
@@ -142,6 +160,46 @@ func validateOverallScheduleJSON(raw json.RawMessage) error {
 			return errors.New("overallSchedule role IDs must be valid and distinct")
 		}
 		roles[roleID] = struct{}{}
+	}
+	return nil
+}
+
+func validateTerminationReasonsJSON(raw json.RawMessage) error {
+	if string(raw) == "null" {
+		return nil
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return errors.New("terminationReasons must be an array")
+	}
+	if len(items) > 30 {
+		return errors.New("terminationReasons accepts at most 30 entries")
+	}
+	for _, item := range items {
+		if err := validateObjectProperties(item, "id", "name", "disabled"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateSprintSettingsJSON(raw json.RawMessage) error {
+	if err := validateObjectProperties(raw, "itemRelationIds"); err != nil {
+		return err
+	}
+	var settings configmodel.SprintSettings
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return errors.New("sprint must be an object with itemRelationIds")
+	}
+	if len(settings.ItemRelationIDs) == 0 || len(settings.ItemRelationIDs) > 10 {
+		return errors.New("sprint.itemRelationIds requires 1 to 10 relation identifiers")
+	}
+	seen := make(map[string]struct{}, len(settings.ItemRelationIDs))
+	for _, id := range settings.ItemRelationIDs {
+		if _, duplicate := seen[id]; duplicate || !validIdentifier(id) {
+			return errors.New("sprint.itemRelationIds must contain valid distinct relation identifiers")
+		}
+		seen[id] = struct{}{}
 	}
 	return nil
 }

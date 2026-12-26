@@ -43,7 +43,9 @@ type InstallationExecution struct {
 	RuleRevision       int64
 	SourceTypeID       string
 	ActionJSON         []byte
+	ActionsJSON        []byte
 	UsedRuns           map[string]bool
+	UsedSteps          map[string]map[int]bool
 }
 
 type installationExecutionKey struct{}
@@ -79,6 +81,7 @@ type ActionExecution struct {
 	SourceID       string
 	SourceRevision int64
 	RunID          string
+	StepIndex      int
 	DryRun         bool
 	Action         automationmodel.AutomationAction
 }

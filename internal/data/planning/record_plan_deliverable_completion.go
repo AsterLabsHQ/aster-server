@@ -103,7 +103,7 @@ func checkPlanDeliverablesCompleted(ctx context.Context, tx *sql.Tx, tenantID, p
 					AND `+currentPlanDeliverableConclusionPinSQL+`
 					AND attempt.snapshot->>'state'='completed' AND jsonb_typeof(attempt.snapshot->'conclusion')='object'
 			) element ON true
-			WHERE g.binding_state='attached' AND r.archived_at IS NULL AND r.deleted_at IS NULL
+			WHERE g.binding_state='attached' AND r.archived_at IS NULL AND r.deleted_at IS NULL AND r.terminated_at IS NULL
 				AND COALESCE($6::jsonb->>r.id::text, (SELECT status_definition->>'category'
 					FROM jsonb_array_elements(flow.snapshot->'statuses') AS status_definition
 					WHERE status_definition->>'id'=r.status LIMIT 1))='done'

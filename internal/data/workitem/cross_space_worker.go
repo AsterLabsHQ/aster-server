@@ -410,6 +410,9 @@ func (s *Service) applyCrossSpaceFieldWrite(ctx context.Context, write crossSpac
 	if err := action.require(ctx, access, before, action.policy.Update, true); err != nil {
 		return err
 	}
+	if err := requireRecordMutable(before); err != nil {
+		return err
+	}
 	if err := access.checkFieldWrites(ctx, before, write.values); err != nil {
 		return err
 	}
@@ -663,6 +666,9 @@ func (s *Service) completeCrossSpaceNode(ctx context.Context, command crossSpace
 	if err := action.require(ctx, access, before, action.policy.Transition, true); err != nil {
 		return false, err
 	}
+	if err := requireRecordMutable(before); err != nil {
+		return false, err
+	}
 	flow, state, err := loadRequiredRecordNodeFlow(ctx, tx, actor.TenantID(), projectID, recordID)
 	if err != nil {
 		return false, err
@@ -748,6 +754,7 @@ type crossSpaceNodeCompletionAudit struct {
 	successors []string
 	activated  map[recordNodeAttemptRef]automationmodel.Cause
 	from, to   string
+	toCategory string
 	cause      automationmodel.Cause
 }
 
@@ -768,7 +775,8 @@ func (command crossSpaceNodeCompletion) completionAudit(before, after workitembi
 	}
 	audit := crossSpaceNodeCompletionAudit{
 		command: command, record: recordResource(after), successors: slices.Clone(state.Attempts[completed].SelectedSuccessorIDs),
-		activated: make(map[recordNodeAttemptRef]automationmodel.Cause), from: before.Status, to: after.Status, cause: mutation.automationCause,
+		activated: make(map[recordNodeAttemptRef]automationmodel.Cause), from: before.Status, to: after.Status,
+		toCategory: statusCategory(after.Workflow, after.Status), cause: mutation.automationCause,
 	}
 	for _, attempt := range state.Attempts[mutation.openedFrom:] {
 		if attempt.State == nodeActive {
@@ -803,8 +811,13 @@ func (audit crossSpaceNodeCompletionAudit) Matches(tx *sql.Tx, actor workitembiz
 		expectedCause, known := audit.activated[recordNodeAttemptRef{NodeID: nodeID, Attempt: attempt}]
 		return known && len(fields) == 3 && fields["workflowId"] == audit.command.workflowID && gotCause == expectedCause
 	case "work_item.status_changed":
-		return len(fields) == 2 && audit.from != audit.to && fields["previousStatus"] == audit.from && fields["status"] == audit.to &&
-			gotCause == audit.cause
+		if audit.from == audit.to || fields["previousStatus"] != audit.from || fields["status"] != audit.to || gotCause != audit.cause {
+			return false
+		}
+		if audit.toCategory == "" {
+			return len(fields) == 2
+		}
+		return len(fields) == 3 && fields["statusCategory"] == audit.toCategory
 	default:
 		return false
 	}
@@ -833,7 +846,11 @@ func (s *Service) appendCrossSpaceNodeCompletionEvents(ctx context.Context, acto
 		}
 	}
 	if audit.from != audit.to {
-		return appendEvent(ctx, "work_item.status_changed", map[string]any{"previousStatus": audit.from, "status": audit.to})
+		data := map[string]any{"previousStatus": audit.from, "status": audit.to}
+		if audit.toCategory != "" {
+			data["statusCategory"] = audit.toCategory
+		}
+		return appendEvent(ctx, "work_item.status_changed", data)
 	}
 	return nil
 }
@@ -910,7 +927,7 @@ func currentCrossSpaceFlowTargetWake(ctx context.Context, tx *sql.Tx, job crosss
 			AND (($9='source_to_target' AND (trigger.details->>'targetProjectId',trigger.details->>'targetRecordId')=($2,$4))
 				OR ($9='target_to_source' AND (trigger.details->>'sourceProjectId',trigger.details->>'sourceRecordId')=($2,$4))))
 		OR (trigger.resource_type='work_item'
-			AND trigger.event_type IN ('work_item.status_changed','work_item.workflow_migrated','work_item.archived','`+eventmodel.RecordDeletedEvent+`')
+			AND trigger.event_type IN ('work_item.status_changed','work_item.workflow_migrated','work_item.archived','`+eventmodel.RecordTerminatedEvent+`','`+eventmodel.RecordDeletedEvent+`')
 			AND EXISTS (SELECT 1 FROM record_review_issues receipt
 				JOIN records r ON (r.tenant_id,r.project_id,r.id)=(receipt.tenant_id,receipt.project_id,receipt.source_record_id)
 				JOIN records issue ON (issue.tenant_id,issue.project_id,issue.id)=(receipt.tenant_id,receipt.project_id,receipt.issue_record_id)
@@ -1009,6 +1026,11 @@ func captureCrossSpaceNodeSyncSnapshot(ctx context.Context, tx *sql.Tx, tenantID
 	}
 	if record.WorkflowID != ref.WorkflowID || !record.HasNodeFlow {
 		return snapshot, invisibleRecord()
+	}
+	if target {
+		if err := requireRecordMutable(record); err != nil {
+			return snapshot, err
+		}
 	}
 	snapshot.RecordRevision = record.Revision
 	revision, flow, err := recordWorkflowMigrationOrigin(ctx, tx, tenantID, projectID, recordID)

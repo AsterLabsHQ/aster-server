@@ -17,8 +17,31 @@ import (
 // Observe combines all readers for the legacy ones process only. Independent
 // services pass only their own reader to queues.Observe.
 func Observe(ctx context.Context, db *sql.DB, names, tenants []string) ([]telemetry.WorkerBacklogSample, error) {
-	return queues.Observe(ctx, db, names, tenants, queues.Project, queues.WorkItem, queues.Planning,
+	return queues.Observe(ctx, db, names, tenants, queues.Project, queues.WorkItem, queues.Planning, Insights,
 		queues.Asset, queues.Notification, queues.OpenPlatform, Automation)
+}
+
+// Insights stays in the legacy collector while status spans depend on projects.
+func Insights(ctx context.Context, s *queues.Snapshot) error {
+	if names := s.Take("work_item_status_spans"); len(names) > 0 {
+		if err := s.Collect(s.Tx.QueryContext(ctx, queues.JobInputsSQL+`
+			SELECT 'work_item_status_spans',p.tenant_id,p.id,
+				CASE WHEN progress.backfilled_at IS NULL THEN 'records:'||coalesce(progress.backfill_after_record_id::text,'')
+					ELSE 'events:'||progress.last_sequence END,
+				CASE WHEN progress.backfilled_at IS NULL THEN coalesce(progress.updated_at,p.created_at) ELSE pending.occurred_at END
+			FROM projects p
+			LEFT JOIN metric_status_span_progress progress ON (progress.tenant_id,progress.project_id)=(p.tenant_id,p.id)
+			LEFT JOIN LATERAL (SELECT min(next.occurred_at) AS occurred_at
+				FROM unnest(ARRAY['work_item.created','work_item.status_changed','work_item.workflow_migrated','work_item.type_changed']) AS kind(name)
+				CROSS JOIN LATERAL (SELECT relay.occurred_at FROM event_relay_queue relay
+					WHERE (relay.tenant_id,relay.scope_kind,relay.scope_id,relay.event_type)=(p.tenant_id,'project',p.id,kind.name)
+						AND relay.stream_sequence>progress.last_sequence
+					ORDER BY relay.stream_sequence LIMIT 1) next) pending ON true
+			WHERE p.deleted_at IS NULL AND (progress.backfilled_at IS NULL OR pending.occurred_at IS NOT NULL)`+queues.JobTotalsSQL, s.At, s.Tenants, names)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Automation is restricted to the legacy ones entry point while scheduled

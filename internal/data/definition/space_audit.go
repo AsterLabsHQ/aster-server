@@ -128,7 +128,7 @@ const spaceAuditColumns = `event.id,event.event_type,event.occurred_at,
 	CASE WHEN NOT ` + spaceAuditActorLocal + ` THEN 'cross_space'
 		WHEN event.actor_member_id IS NOT NULL THEN 'member' ELSE 'system' END,
 	COALESCE(member.id,''),COALESCE(member.name,actor_user.nickname, actor_user.name,''),
-	COALESCE(event.resource_type,''),COALESCE(event.resource_id,''),COALESCE(event.resource_revision,0)`
+	COALESCE(event.resource_type,''),COALESCE(event.resource_id,''),COALESCE(event.resource_name,''),COALESCE(event.resource_revision,0)`
 
 const spaceAuditFrom = ` FROM space_audit_events event
 	LEFT JOIN tenant_members member ON (member.tenant_id,member.id)=(event.tenant_id,event.actor_member_id)
@@ -147,7 +147,7 @@ const spaceAuditListSQL = `SELECT ` + spaceAuditColumns + spaceAuditFrom + `
 func scanSpaceAuditEntry(row platformdb.RowScanner, entry *definitionbiz.SpaceAuditEntry, extra ...any) error {
 	var resource definitionbiz.SpaceAuditResource
 	fields := []any{&entry.ID, &entry.Type, &entry.OccurredAt, &entry.Actor.Kind, &entry.Actor.MemberID, &entry.Actor.Name,
-		&resource.Type, &resource.ID, &resource.Revision}
+		&resource.Type, &resource.ID, &resource.Name, &resource.Revision}
 	if err := row.Scan(append(fields, extra...)...); err != nil {
 		return err
 	}
@@ -156,6 +156,17 @@ func scanSpaceAuditEntry(row platformdb.RowScanner, entry *definitionbiz.SpaceAu
 	}
 	entry.OccurredAt = entry.OccurredAt.UTC()
 	return nil
+}
+
+// spaceMemberName reads the name for the operation log.
+func spaceMemberName(ctx context.Context, tx *sql.Tx, tenantID, memberID string) (string, error) {
+	var name string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(m.name,u.nickname,u.name,'') FROM tenant_members m
+		LEFT JOIN users u ON u.id=m.user_id WHERE (m.tenant_id,m.id)=($1,$2)`, tenantID, memberID).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
 }
 
 func appendSpaceEvent(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, spaceID, eventType string, resource eventResource,
@@ -196,10 +207,10 @@ func AppendSpaceEventTx(ctx context.Context, tx *sql.Tx, input definitionmodel.S
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO space_audit_events
-		(id, tenant_id, space_id, actor_member_id, request_id, event_type, details, occurred_at, resource_type, resource_id, resource_revision)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10, ''), NULLIF($11::bigint, 0))`,
+		(id, tenant_id, space_id, actor_member_id, request_id, event_type, details, occurred_at, resource_type, resource_id, resource_revision, resource_name)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10, ''), NULLIF($11::bigint, 0), NULLIF($12, ''))`,
 		event.EventID, input.TenantID, input.SpaceID, input.Actor.MemberID, input.RequestID, input.Type, string(details), input.OccurredAt,
-		input.Resource.Type, input.Resource.ID, input.Resource.Revision); err != nil {
+		input.Resource.Type, input.Resource.ID, input.Resource.Revision, input.Resource.Name); err != nil {
 		return err
 	}
 	return outbox.AppendSpaceEventOutbox(ctx, tx, outbox.SpaceOutboxEntry{

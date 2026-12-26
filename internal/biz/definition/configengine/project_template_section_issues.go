@@ -40,8 +40,8 @@ func CollectProjectTemplateSectionIssues(bundle TemplateBundle, lookup SpaceGrou
 			add(err, location)
 			continue
 		}
-		if err := ValidateAutomationReferences(types, &contents.definition, preset.Trigger, preset.Conditions, preset.Action); err != nil {
-			add(AutomationTemplateError(preset.ID, err), location)
+		if err := validateAutomationTemplateReferences(preset, types, &contents.definition); err != nil {
+			add(err, location)
 		}
 	}
 	return nil
@@ -84,6 +84,18 @@ func collectTemplateModuleIssues(lookup SpaceGroupLookup, modules []Module, type
 		}
 	}
 	return nil
+}
+
+// CollectProjectTaskTemplateIssues reports task template issues with their exact locations.
+func CollectProjectTaskTemplateIssues(templates []TaskTemplate, types []Type, relations []Relation, definition *ProjectDefinition, add func(error, TemplatePublicationLocation)) {
+	typeMap := indexBy(types, func(kind Type) string { return kind.ID })
+	for id, kind := range typeMap {
+		if kind.Workflow == nil {
+			kind.Workflow = DefaultWorkflow()
+			typeMap[id] = kind
+		}
+	}
+	collectTemplateTaskIssues(templates, typeMap, indexBy(relations, func(relation Relation) string { return relation.ID }), definition, add)
 }
 
 func collectTemplateTaskIssues(templates []TaskTemplate, types map[string]Type, relations map[string]Relation, definition *ProjectDefinition, add func(error, TemplatePublicationLocation)) {

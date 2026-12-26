@@ -27,7 +27,7 @@ func (plan crossProjectRecordSortSource) queryAnchorRowLight(ctx context.Context
 		` AND (cardinality($7::text[]) = 0 OR r.status = ANY($7::text[]))` +
 		` AND (` + sqlCriteriaLight + `)` +
 		` AND r.id = $12::uuid`
-	flatLocalPred := ` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+	flatLocalPred := ` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 		SELECT 1 FROM field_defs filter_field
 		WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id) = (r.tenant_id, r.project_id, r.type_id, n.field_id)
 		  AND (` + filterRead + `)))))`
@@ -190,7 +190,7 @@ func (plan crossProjectRecordSortSource) candidatesLightNoPortable(ctx context.C
 		` AND (cardinality($6::text[]) = 0 OR r.type_id = ANY($6::text[]))` +
 		` AND (cardinality($7::text[]) = 0 OR r.status = ANY($7::text[]))` +
 		` AND (` + sqlCriteriaLight + `)`
-	flatLocalPred := ` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+	flatLocalPred := ` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 		SELECT 1 FROM field_defs filter_field
 		WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id) = (r.tenant_id, r.project_id, r.type_id, n.field_id)
 		  AND (` + filterRead + `)))))`
@@ -300,7 +300,7 @@ func (plan crossProjectRecordSortSource) candidatesLightFlatScalar(ctx context.C
 		` AND (cardinality($7::text[]) = 0 OR r.status = ANY($7::text[]))` +
 		` AND (` + sqlCriteriaLight + `)` +
 		` AND ` + sqlPortableFlatFieldHead + portableRead + `) AND (` + sqlPortableScalarMatch + `)))`
-	flatLocalPred := ` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+	flatLocalPred := ` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 		SELECT 1 FROM field_defs filter_field
 		WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id) = (r.tenant_id, r.project_id, r.type_id, n.field_id)
 		  AND (` + filterRead + `)))))`
@@ -413,7 +413,7 @@ func (plan crossProjectRecordSortSource) candidatesLightFlatChoice(ctx context.C
 		` AND (cardinality($7::text[]) = 0 OR r.status = ANY($7::text[]))` +
 		` AND (` + sqlCriteriaLight + `)` +
 		` AND ` + sqlPortableFlatFieldHead + portableRead + sqlPortableFilterBodyOnly + `))`
-	flatLocalPred := ` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+	flatLocalPred := ` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 		SELECT 1 FROM field_defs filter_field
 		WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id) = (r.tenant_id, r.project_id, r.type_id, n.field_id)
 		  AND (` + filterRead + `)))))`

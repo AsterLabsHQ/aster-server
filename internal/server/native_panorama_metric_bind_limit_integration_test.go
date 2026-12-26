@@ -41,9 +41,13 @@ func TestPanoramaMetricBindLimitOnPostgres(t *testing.T) {
 	}
 	release := publishViewFixtureTemplate(t, repo, owner, space.ID, definition)
 	filter := func(fieldID string, minimum int) *viewsmodel.RecordQueryFilter {
-		// One group and 31 comparisons use the supported 32-node budget.
-		group := &viewsmodel.RecordQueryFilter{All: make([]viewsmodel.RecordQueryFilter, 31)}
+		// One group and its conditions use the whole node budget.
+		group := &viewsmodel.RecordQueryFilter{All: make([]viewsmodel.RecordQueryFilter, viewsmodel.MaxRecordFilterNodes-1)}
 		for i := range group.All {
+			if i > 30 {
+				group.All[i] = viewsmodel.RecordQueryFilter{FieldID: fieldID, Operator: "is_set"}
+				continue
+			}
 			group.All[i] = viewsmodel.RecordQueryFilter{FieldID: fieldID, Operator: "gte", Value: json.RawMessage(strconv.Itoa(minimum + i))}
 		}
 		return group

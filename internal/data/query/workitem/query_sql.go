@@ -46,9 +46,20 @@ func (s *Service) QueryRecords(ctx context.Context, caller workitemquery.Caller,
 		if err != nil {
 			return err
 		}
-		page, err = plan.page(ctx, input, scope, configRevision)
+		if input.Windowed() {
+			page, err = plan.windowPage(ctx, input, configRevision)
+		} else {
+			page, err = plan.page(ctx, input, scope, configRevision)
+		}
 		if err != nil {
 			return err
+		}
+		if input.IncludeTotal && page.Total == nil {
+			total, err := plan.countRecords(ctx)
+			if err != nil {
+				return err
+			}
+			page.Total = &total
 		}
 		if len(page.Items) == 0 {
 			return nil
@@ -70,6 +81,12 @@ func (s *Service) QueryRecords(ctx context.Context, caller workitemquery.Caller,
 		for i, summary := range hierarchy {
 			item := &page.Items[i]
 			item.Parent, item.ChildCount = summary.parent, &summary.childCount
+			item.SprintID = summary.SprintID
+			item.Schedule, item.Termination, item.Freeze = summary.Schedule, summary.Termination, summary.Freeze
+			item.StatusName, item.StatusCategory, item.StatusColor = summary.StatusName, summary.StatusCategory, summary.StatusColor
+			if summary.Termination != nil || summary.Freeze != nil {
+				item.CanEdit = false
+			}
 			item.WorkItemRevision = revisions[item.ID]
 			if item.WorkItemRevision == "" {
 				return invisibleRecord()
@@ -109,12 +126,28 @@ func normalizeRecordQuery(input *workitemquery.RecordQueryInput) error {
 			return errs.Invalid("invalid_record_query", "展示编号须为大写前缀加正整数，例如 REQ-1042")
 		}
 	}
+	if (input.Offset != nil && (*input.Offset < 0 || *input.Offset > maxRecordQueryOffset)) || (input.Windowed() && input.Cursor != "") {
+		return errs.Invalid("invalid_record_query", "起始位置须为 0 至 1000000，并且不能与分页标识同时使用")
+	}
+	if input.Unassigned && input.AssigneeID != "" {
+		return errs.Invalid("invalid_record_query", "请选择一位负责人或“无负责人”")
+	}
+	if input.PositionOf != "" && !ValidWorkItemID(input.PositionOf) {
+		return errs.Invalid("invalid_record_query", "查询标识无效")
+	}
 	for _, id := range []string{input.ViewID, input.AssigneeID, input.BusinessLineID} {
 		if id != "" && !workitemquery.ConfigIdentifier.MatchString(id) {
 			return errs.Invalid("invalid_record_query", "查询标识无效")
 		}
 	}
 	var err error
+	input.QuickFilterIDs, err = configengine.NormalizeQuickFilterIDs(input.QuickFilterIDs)
+	if err != nil {
+		return err
+	}
+	if len(input.QuickFilterIDs) != 0 && input.ViewID == "" {
+		return errs.Invalid("invalid_record_query", "使用快捷筛选时须指定视图")
+	}
 	input.TypeIDs, err = configengine.NormalizeRecordQueryIDs(input.TypeIDs, 80)
 	if err != nil {
 		return err
@@ -144,9 +177,15 @@ func normalizeRecordQuery(input *workitemquery.RecordQueryInput) error {
 	if err := configengine.NormalizeRecordFormulaSort(input.FormulaSort); err != nil {
 		return err
 	}
+	if input.FieldSorts, err = configengine.NormalizeRecordFieldSorts(input.FieldSorts); err != nil {
+		return err
+	}
+	if len(input.FieldSorts) != 0 && (input.FormulaSort != nil || input.Sort != "") {
+		return errs.Invalid("invalid_record_query", "字段排序须单独使用")
+	}
 	switch input.Sort {
 	case "":
-		if input.ViewID == "" && input.FormulaSort == nil {
+		if input.ViewID == "" && input.FormulaSort == nil && len(input.FieldSorts) == 0 {
 			input.Sort = workitemquery.RecordQueryCreatedDesc
 		}
 	case workitemquery.RecordQueryCreatedDesc, workitemquery.RecordQueryCreatedAsc, workitemquery.RecordQueryTitleAsc, workitemquery.RecordQueryTitleDesc:
@@ -183,11 +222,12 @@ func recordQueryOrderFor(sort string, view viewsquery.SavedView) recordQueryOrde
 	}
 }
 
-func effectiveRecordFormulaSort(input workitemquery.RecordQueryInput, view viewsquery.SavedView) *workitemquery.RecordFormulaSort {
-	if input.Sort != "" || input.FormulaSort != nil {
-		return input.FormulaSort
+// effectiveRecordSorts prefers any explicit ordering to the ordering of the view.
+func effectiveRecordSorts(input workitemquery.RecordQueryInput, view viewsquery.SavedView) (*workitemquery.RecordFormulaSort, []workitemquery.RecordFieldSort) {
+	if input.Sort != "" || input.FormulaSort != nil || len(input.FieldSorts) != 0 {
+		return input.FormulaSort, input.FieldSorts
 	}
-	return view.FormulaSort
+	return view.FormulaSort, view.FieldSorts
 }
 
 func recordQueryFields(input workitemquery.RecordQueryInput, view viewsquery.SavedView) *[]string {
@@ -214,6 +254,7 @@ type recordQueryPosition struct {
 	ID                            string                                `json:"id"`
 	At                            *time.Time                            `json:"at,omitempty"`
 	Title                         *string                               `json:"title,omitempty"`
+	Sort                          []recordSortValue                     `json:"sort,omitempty"`
 }
 
 func recordQueryChecksum(raw []byte) string {
@@ -233,7 +274,7 @@ func subjectIdentityParts(subject authz.Subject) (memberID, appID, installationI
 }
 
 func recordQueryFingerprint(subject authz.Subject, projectID string, input workitemquery.RecordQueryInput) (string, error) {
-	input.Cursor, input.Limit = "", 0
+	input.Cursor, input.Limit, input.IncludeTotal = "", 0, false
 	memberID, appID, installationID := subjectIdentityParts(subject)
 	scope := struct {
 		Identity [5]string
@@ -266,6 +307,7 @@ func encodeRecordQueryCursor(scope string, configRevision int64, viewRevision wo
 		ViewRevision:                  viewRevision,
 		BusinessLineDirectoryRevision: directoryRevision,
 		ID:                            row.ID,
+		Sort:                          row.sortValues,
 	}
 	position.Scope = position.fingerprint(scope)
 	if order.title {
@@ -331,6 +373,7 @@ type queryCriteriaSpec struct {
 	DisplayPrefix         string             `json:"displayPrefix,omitempty"`
 	DisplayNumber         int64              `json:"displayNumber,omitempty"`
 	AssigneeID            string             `json:"assigneeId,omitempty"`
+	Unassigned            bool               `json:"unassigned,omitempty"`
 	ViewAssigneeID        string             `json:"viewAssigneeId,omitempty"`
 	BusinessLineID        string             `json:"businessLineId,omitempty"`
 	BLFilters             []businessLineSpec `json:"blFilters,omitempty"`
@@ -341,7 +384,7 @@ type queryCriteriaSpec struct {
 func (spec queryCriteriaSpec) isEmpty() bool {
 	return !spec.AlwaysFalse && spec.FixedViewID == "" && spec.ViewStatusID == "" &&
 		spec.HasNewWorkflowVersion == nil && spec.Search == "" && spec.ViewSearch == "" &&
-		spec.DisplayPrefix == "" && spec.AssigneeID == "" && spec.ViewAssigneeID == "" &&
+		spec.DisplayPrefix == "" && spec.AssigneeID == "" && !spec.Unassigned && spec.ViewAssigneeID == "" &&
 		spec.BusinessLineID == "" && len(spec.BLFilters) == 0 &&
 		len(spec.SharedTypeKeys) == 0 && spec.SharedSearch == ""
 }
@@ -349,7 +392,7 @@ func (spec queryCriteriaSpec) isEmpty() bool {
 func (spec queryCriteriaSpec) isLight() bool {
 	return !spec.AlwaysFalse && spec.FixedViewID == "" && spec.ViewStatusID == "" &&
 		spec.HasNewWorkflowVersion == nil && spec.ViewSearch == "" &&
-		spec.DisplayPrefix == "" && spec.AssigneeID == "" && spec.ViewAssigneeID == "" &&
+		spec.DisplayPrefix == "" && spec.AssigneeID == "" && !spec.Unassigned && spec.ViewAssigneeID == "" &&
 		len(spec.BLFilters) == 0
 }
 
@@ -372,6 +415,7 @@ type projectRecordQuery struct {
 	hasPortableFlatChoice         bool
 	hasPortableTree               bool
 	formulaPlan                   *formulaQueryPlan
+	sortKeys                      []recordSortKey
 	businessLineDirectoryRevision *int64
 	exportOnly                    bool
 }
@@ -417,7 +461,7 @@ func prepareProjectRecordQuery(ctx context.Context, access readAccess, input wor
 	if view.Search != "" && view.Search != input.Search {
 		plan.spec.ViewSearch = view.Search
 	}
-	plan.spec.AssigneeID = input.AssigneeID
+	plan.spec.AssigneeID, plan.spec.Unassigned = input.AssigneeID, input.Unassigned
 	if view.AssigneeID != "" && view.AssigneeID != input.AssigneeID {
 		plan.spec.ViewAssigneeID = view.AssigneeID
 	}
@@ -425,10 +469,18 @@ func prepareProjectRecordQuery(ctx context.Context, access readAccess, input wor
 	if err := plan.addBusinessLineCriteria(ctx, input.BusinessLineFilter, view.BusinessLineFilter); err != nil {
 		return projectRecordQuery{}, err
 	}
-	filter := combinedRecordQueryFilter(view.Filter, input.Filter)
-	formulaSort := effectiveRecordFormulaSort(input, view)
-	if filter != nil || formulaSort != nil {
-		if err := plan.compileFieldCriteria(ctx, filter, formulaSort); err != nil {
+	quickFilters, err := configengine.ResolveViewQuickFilters(view.QuickFilters, input.QuickFilterIDs)
+	if err != nil {
+		return projectRecordQuery{}, err
+	}
+	filters := make([]*workitemquery.RecordQueryFilter, 0, len(quickFilters)+2)
+	filters = append(filters, view.Filter)
+	filters = append(filters, quickFilters...)
+	filters = append(filters, input.Filter)
+	filter := configengine.CombineRecordQueryFilters(filters...)
+	formulaSort, fieldSorts := effectiveRecordSorts(input, view)
+	if filter != nil || formulaSort != nil || len(fieldSorts) != 0 {
+		if err := plan.compileFieldCriteria(ctx, filter, formulaSort, fieldSorts); err != nil {
 			return projectRecordQuery{}, err
 		}
 	}
@@ -463,10 +515,22 @@ func (plan *projectRecordQuery) addBusinessLineCriteria(ctx context.Context, adH
 	return nil
 }
 
-func (plan *projectRecordQuery) compileFieldCriteria(ctx context.Context, filter *workitemquery.RecordQueryFilter, sort *workitemquery.RecordFormulaSort) error {
-	var ids []string
+func (plan *projectRecordQuery) compileFieldCriteria(ctx context.Context, filter *workitemquery.RecordQueryFilter, sort *workitemquery.RecordFormulaSort,
+	fieldSorts []workitemquery.RecordFieldSort,
+) error {
+	if len(fieldSorts) != 0 {
+		plan.order = recordQueryOrder{sort: workitemquery.RecordQueryCreatedDesc}
+	}
+	ids := configengine.RecordFieldSortFields(fieldSorts)
+	if len(ids) != 0 && len(plan.typeIDs) != 1 {
+		return errs.Invalid("record_field_sort_requires_type", "按字段排序时必须选择一个工作项类型")
+	}
+	if len(ids) == 0 && filter == nil && sort == nil {
+		plan.sortKeys = resolveRecordSortKeys(fieldSorts, nil, nil)
+		return nil
+	}
 	if filter != nil {
-		ids = configengine.CollectRecordFilterFields(*filter, nil)
+		ids = configengine.CollectRecordFilterFields(*filter, ids)
 	}
 	if sort != nil {
 		if len(plan.typeIDs) != 1 {
@@ -480,6 +544,14 @@ func (plan *projectRecordQuery) compileFieldCriteria(ctx context.Context, filter
 	if err != nil {
 		return err
 	}
+	filter, err = queryviews.ResolveRecordFilterTx(ctx, plan.access.tx, plan.access.caller, plan.access.projectID, filter, fields)
+	if err != nil {
+		return err
+	}
+	if err := configengine.ValidateRecordFieldSorts(fieldSorts, fields); err != nil {
+		return err
+	}
+	plan.sortKeys = resolveRecordSortKeys(fieldSorts, fields, plan.typeIDs)
 	if sort != nil && !fields[sort.FieldID].Formula {
 		return errs.Invalid("invalid_record_formula_sort", "排序字段须为当前工作项类型的公式字段")
 	}
@@ -544,6 +616,9 @@ func (plan projectRecordQuery) page(ctx context.Context, input workitemquery.Rec
 	if plan.formulaPlan != nil {
 		return plan.formulaPage(ctx, input, scope, configRevision)
 	}
+	if len(plan.sortKeys) != 0 {
+		return plan.sortedPage(ctx, input, scope, configRevision)
+	}
 	position, err := decodeRecordQueryCursor(input.Cursor, scope, configRevision, plan.viewRevision, plan.businessLineDirectoryRevision, plan.order)
 	if err != nil {
 		return workitemquery.RecordQueryPage{}, err
@@ -588,6 +663,7 @@ func (plan projectRecordQuery) formulaPage(ctx context.Context, input workitemqu
 	if err != nil {
 		return workitemquery.RecordQueryPage{}, err
 	}
+	total := int64(len(ids))
 	snapshot := recordQueryChecksum([]byte(strings.Join(ids, "\n")))
 	if position.Title != nil {
 		index := slices.Index(ids, position.ID)
@@ -605,6 +681,9 @@ func (plan projectRecordQuery) formulaPage(ctx context.Context, input workitemqu
 		Items:          make([]workitemquery.RecordQueryItem, 0, len(rows)),
 		ConfigRevision: configRevision,
 		ViewRevision:   plan.viewRevision,
+	}
+	if input.IncludeTotal {
+		page.Total = &total
 	}
 	if len(ids) > input.Limit {
 		last := rows[len(rows)-1]
@@ -636,7 +715,11 @@ func (plan projectRecordQuery) formulaRecordIDs(ctx context.Context) ([]string, 
 	if err != nil {
 		return nil, err
 	}
-	return formulaRankedRecordIDsSQL(ctx, plan.access, plan.formulaPlan, operands, plan.order)
+	ids, err = formulaRankedRecordIDsSQL(ctx, plan.access, plan.formulaPlan, operands, plan.order)
+	if err != nil || len(plan.sortKeys) == 0 {
+		return ids, err
+	}
+	return plan.sortRecordIDs(ctx, ids)
 }
 
 func readFormulaQueryRows(ctx context.Context, access readAccess, ids []string, requested *[]string, includeProjectMetadata bool) ([]recordQueryRow, error) {
@@ -736,10 +819,12 @@ const (
 			el->>'jsonKind' AS json_kind,
 			el->>'operator' AS operator,
 			el->'value' AS val,
-			COALESCE(el->>'valueText', '') AS val_text
+			COALESCE(el->>'valueText', '') AS val_text,
+			COALESCE(el->>'part', '') AS part,
+			COALESCE(el->>'zone', '') AS zone
 		FROM jsonb_array_elements(`
 
-	sqlFilterValueMatchR = `COALESCE((` + filtersql.MatchR + `), false)`
+	sqlFilterValueMatchR = `COALESCE((` + filtersql.MatchRecordR + `), false)`
 
 	sqlFilterNodesCTERef = `WITH leaf AS (
 		SELECT n.idx, n.parent, n.depth, n.op,
@@ -748,19 +833,19 @@ const (
 			WHEN 'false' THEN false
 			WHEN 'leaf' THEN COALESCE((`
 
-	sqlFilterLeafFieldPrefix = `(` + sqlFilterValueMatchR + `) AND EXISTS (
+	sqlFilterLeafFieldPrefix = `(` + sqlFilterValueMatchR + `) AND (n.part = 'property' OR EXISTS (
 				SELECT 1 FROM field_defs filter_field
 				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 					= (r.tenant_id, r.project_id, r.type_id, n.field_id)
 				  AND (`
 
-	sqlFilterLeafFieldSuffix = `))), false)
+	sqlFilterLeafFieldSuffix = `)))), false)
 			ELSE NULL::boolean END AS ok
 		FROM filter_nodes n
 	)`
 
 	sqlFilterLeafComputedBodyPrefix = `
-				(CASE WHEN n.formula THEN (computed.values ? n.field_id) ELSE EXISTS (
+				(CASE WHEN n.formula THEN (computed.values ? n.field_id) ELSE n.part = 'property' OR EXISTS (
 					SELECT 1 FROM field_defs filter_field
 					WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 						= (r.tenant_id, r.project_id, r.type_id, n.field_id)
@@ -773,11 +858,18 @@ const (
 		FROM filter_nodes n
 	)`
 
-	sqlFilterNodesRollupSuffix = `, d3 AS (
+	sqlFilterNodesRollupSuffix = `, d4 AS (
 		SELECT l.idx, l.parent, l.depth, l.op,
 			CASE l.op
 			WHEN 'all' THEN COALESCE((SELECT bool_and(c.ok) FROM leaf c WHERE c.parent = l.idx), true)
 			WHEN 'any' THEN COALESCE((SELECT bool_or(c.ok) FROM leaf c WHERE c.parent = l.idx), false)
+			ELSE l.ok END AS ok
+		FROM leaf l WHERE l.depth = 4
+	), d3 AS (
+		SELECT l.idx, l.parent, l.depth, l.op,
+			CASE l.op
+			WHEN 'all' THEN COALESCE((SELECT bool_and(c.ok) FROM d4 c WHERE c.parent = l.idx), true)
+			WHEN 'any' THEN COALESCE((SELECT bool_or(c.ok) FROM d4 c WHERE c.parent = l.idx), false)
 			ELSE l.ok END AS ok
 		FROM leaf l WHERE l.depth = 3
 	), d2 AS (
@@ -844,6 +936,10 @@ const (
 			WHERE (filter_assignee.tenant_id, filter_assignee.project_id, filter_assignee.record_id, filter_assignee.member_id)
 				= (r.tenant_id, r.project_id, r.id, $5::jsonb->>'assigneeId')
 		))
+		AND (NOT COALESCE(($5::jsonb->>'unassigned')::boolean, false) OR NOT EXISTS (
+			SELECT 1 FROM record_assignees filter_assignee
+			WHERE (filter_assignee.tenant_id, filter_assignee.project_id, filter_assignee.record_id) = (r.tenant_id, r.project_id, r.id)
+		))
 		AND (COALESCE($5::jsonb->>'viewAssigneeId', '') = '' OR EXISTS (
 			SELECT 1 FROM record_assignees filter_assignee
 			WHERE (filter_assignee.tenant_id, filter_assignee.project_id, filter_assignee.record_id, filter_assignee.member_id)
@@ -891,6 +987,7 @@ const (
 type recordQueryRow struct {
 	workitemquery.RecordQueryItem
 	titleKey        string
+	sortValues      []recordSortValue
 	formulaReadable []string
 }
 
@@ -1249,7 +1346,7 @@ func (plan projectRecordQuery) queryRowsFiltered(
 	switch {
 	case plan.hasFlatAnd:
 		prefix := `WITH ` + sqlFilterNodesCTE + `$12::jsonb) AS el), selected AS MATERIALIZED (` + commonWhere +
-			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 				SELECT 1 FROM field_defs filter_field
 				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 					= (r.tenant_id, r.project_id, r.type_id, n.field_id)
@@ -1416,7 +1513,7 @@ func (plan projectRecordQuery) queryRowsFilteredLight(
 	var rows *sql.Rows
 	if plan.hasFlatAnd {
 		prefix := `WITH ` + sqlFilterNodesCTE + `$12::jsonb) AS el), selected AS MATERIALIZED (` + commonWhere +
-			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 				SELECT 1 FROM field_defs filter_field
 				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 					= (r.tenant_id, r.project_id, r.type_id, n.field_id)
@@ -1563,6 +1660,8 @@ func (plan projectRecordQuery) queryCandidateIDs(ctx context.Context, limit int)
 					el->>'operator' AS operator,
 					el->'value' AS val,
 					COALESCE(el->>'valueText', '') AS val_text,
+					COALESCE(el->>'part', '') AS part,
+					COALESCE(el->>'zone', '') AS zone,
 					(filter_field.id IS NOT NULL) AS has_field,
 					COALESCE(filter_field.read_role_ids, '{}'::text[]) AS read_role_ids,
 					COALESCE(filter_field.read_group_ids, '{}'::text[]) AS read_group_ids
@@ -1574,7 +1673,7 @@ func (plan projectRecordQuery) queryCandidateIDs(ctx context.Context, limit int)
 				SELECT r.id FROM records r
 				WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.type_id = $4 AND ` + visMember + `
 				  AND (cardinality($5::text[]) = 0 OR r.status = ANY($5::text[]))
-				  AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND n.has_field AND (` + filterReadMember + `)))
+				  AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND (n.part = 'property' OR n.has_field AND (` + filterReadMember + `))))
 				ORDER BY r.id LIMIT $7`
 			rows, err = plan.access.tx.QueryContext(ctx, stmt, tenantID, projectID, memberID, plan.typeIDs[0], statusIDs, string(filterJSON), limit)
 		}
@@ -1583,7 +1682,7 @@ func (plan projectRecordQuery) queryCandidateIDs(ctx context.Context, limit int)
 			return nil, err
 		}
 		stmt := `WITH ` + sqlFilterNodesCTE + `$11::jsonb) AS el), ` + sqlPortableNodesCTE + `$10::jsonb) AS el) ` + commonWhere +
-			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR EXISTS (
+			` AND NOT EXISTS (SELECT 1 FROM filter_nodes n WHERE NOT ((` + sqlFilterValueMatchR + `) AND ($4::boolean OR n.part = 'property' OR EXISTS (
 				SELECT 1 FROM field_defs filter_field
 				WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 					= (r.tenant_id, r.project_id, r.type_id, n.field_id)
@@ -1804,10 +1903,12 @@ type recordHierarchyScope struct {
 }
 
 type recordHierarchySummary struct {
+	queryviews.RowDetails
 	parent     *workitemquery.RecordHierarchyParent
 	childCount int64
 }
 
+// loadRecordHierarchySummaries reads what a listed row shows besides its columns.
 func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, subject authz.Subject, scopes []recordHierarchyScope) ([]recordHierarchySummary, error) {
 	if len(scopes) == 0 {
 		return nil, nil
@@ -1853,7 +1954,7 @@ func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, subject authz
 	if err != nil {
 		return nil, err
 	}
-	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (recordHierarchySummary, error) {
+	summaries, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (recordHierarchySummary, error) {
 		var parent workitemquery.RecordHierarchyParent
 		var summary recordHierarchySummary
 		err := row.Scan(&parent.ID, &parent.Title, &parent.RelationID, &summary.childCount)
@@ -1862,4 +1963,20 @@ func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, subject authz
 		}
 		return summary, err
 	})
+	if err != nil {
+		return nil, err
+	}
+	details, err := queryviews.ReadRowDetailsTx(ctx, tx, subject.TenantID(), projects, ids)
+	if err != nil {
+		return nil, err
+	}
+	sprintIDs, err := queryviews.ReadRowSprintIDsTx(ctx, tx, subject.TenantID(), memberID, projects, ids, admins)
+	if err != nil {
+		return nil, err
+	}
+	for i := range summaries {
+		summaries[i].RowDetails = details[i]
+		summaries[i].SprintID = sprintIDs[i]
+	}
+	return summaries, nil
 }

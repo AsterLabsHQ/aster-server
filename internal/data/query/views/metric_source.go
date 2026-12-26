@@ -9,7 +9,6 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
-	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	viewsquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/views"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
@@ -250,11 +249,12 @@ func PrepareProjectViewMetricCriteriaTx(
 	if view.Filter == nil {
 		return out, nil
 	}
-	if view.TypeID == "" {
-		return MetricViewCriteria{}, errs.Invalid("record_filter_requires_type", "按字段筛选时必须选择一个工作项类型")
-	}
 	fieldIDs := configengine.CollectRecordFilterFields(*view.Filter, nil)
 	fields, err := loadRecordFilterFields(ctx, access, view.TypeID, fieldIDs)
+	if err != nil {
+		return MetricViewCriteria{}, err
+	}
+	view.Filter, err = resolveRecordFilterTx(ctx, tx, caller, projectID, view.Filter, fields, publicMetricRead)
 	if err != nil {
 		return MetricViewCriteria{}, err
 	}

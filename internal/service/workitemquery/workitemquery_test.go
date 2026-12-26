@@ -13,13 +13,17 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
+	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemqueryapi "github.com/AsterLabsHQ/aster-server/internal/service/workitemquery"
 )
 
 type fakeReader struct {
-	queryFn  func(context.Context, workitemquery.Caller, string, workitemquery.RecordQueryInput) (workitemquery.RecordQueryPage, error)
-	crossFn  func(context.Context, workitemquery.Caller, workitemquery.CrossProjectRecordQueryInput) (workitemquery.CrossProjectRecordQueryPage, error)
-	exportFn func(context.Context, workitemquery.Caller, string, workitemquery.RecordExportInput) (workitemquery.RecordExportResult, error)
+	queryFn   func(context.Context, workitemquery.Caller, string, workitemquery.RecordQueryInput) (workitemquery.RecordQueryPage, error)
+	groupFn   func(context.Context, workitemquery.Caller, string, workitemquery.RecordGroupInput) (workitemquery.RecordGroupResult, error)
+	selectFn  func(context.Context, workitemquery.Caller, string, workitemquery.RecordSelectionInput) (workitemquery.RecordSelection, error)
+	changesFn func(context.Context, workitemquery.Caller, string, workitemquery.RecordChangeInput) (workitemquery.RecordChangePage, error)
+	crossFn   func(context.Context, workitemquery.Caller, workitemquery.CrossProjectRecordQueryInput) (workitemquery.CrossProjectRecordQueryPage, error)
+	exportFn  func(context.Context, workitemquery.Caller, string, workitemquery.RecordExportInput) (workitemquery.RecordExportResult, error)
 }
 
 func (f fakeReader) QueryRecords(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordQueryInput) (workitemquery.RecordQueryPage, error) {
@@ -27,6 +31,27 @@ func (f fakeReader) QueryRecords(ctx context.Context, caller workitemquery.Calle
 		return workitemquery.RecordQueryPage{}, nil
 	}
 	return f.queryFn(ctx, caller, projectID, input)
+}
+
+func (f fakeReader) GroupRecords(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordGroupInput) (workitemquery.RecordGroupResult, error) {
+	if f.groupFn == nil {
+		return workitemquery.RecordGroupResult{}, nil
+	}
+	return f.groupFn(ctx, caller, projectID, input)
+}
+
+func (f fakeReader) SelectRecords(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordSelectionInput) (workitemquery.RecordSelection, error) {
+	if f.selectFn == nil {
+		return workitemquery.RecordSelection{}, nil
+	}
+	return f.selectFn(ctx, caller, projectID, input)
+}
+
+func (f fakeReader) RecordChanges(ctx context.Context, caller workitemquery.Caller, projectID string, input workitemquery.RecordChangeInput) (workitemquery.RecordChangePage, error) {
+	if f.changesFn == nil {
+		return workitemquery.RecordChangePage{}, nil
+	}
+	return f.changesFn(ctx, caller, projectID, input)
 }
 
 func (f fakeReader) QueryRecordsAcrossProjects(ctx context.Context, caller workitemquery.Caller, input workitemquery.CrossProjectRecordQueryInput) (workitemquery.CrossProjectRecordQueryPage, error) {
@@ -56,6 +81,9 @@ func newTestServer(t *testing.T, reader workitemquery.Reader, opts ...workitemqu
 	for _, route := range []workitemqueryapi.Route{
 		handler.ListRecordsRoute(),
 		handler.QueryRecordsRoute(),
+		handler.GroupRecordsRoute(),
+		handler.SelectRecordsRoute(),
+		handler.ListRecordChangesRoute(),
 		handler.QueryRecordsAcrossProjectsRoute(),
 		handler.ExportRecordsRoute(),
 	} {
@@ -189,5 +217,194 @@ func TestWorkItemQueryRoutesAndValidation(t *testing.T) {
 	}
 	if len(observed) == 0 {
 		t.Fatal("expected error code observer to be invoked")
+	}
+}
+
+func TestValidateRecordFilterJSONDynamicOperands(t *testing.T) {
+	full := `{"all":[` + strings.Repeat(`{"property":"title","operator":"is_set"},`, viewsmodel.MaxRecordFilterNodes-2)
+	for raw, valid := range map[string]bool{
+		full + `{"property":"status","operator":"is_set"}]}`:                                                       true,
+		full + `{"any":[{"property":"status","operator":"is_set"}]}]}`:                                             false,
+		`{"property":"status","operator":"none_of","value":["closed"]}`:                                            true,
+		`{"fieldId":"span","part":"end","operator":"lt","value":"2026-02-01"}`:                                     true,
+		`{"property":null,"operator":"is_set"}`:                                                                    false,
+		`{"fieldId":"owner","operator":"any_of","includeCurrentMember":true}`:                                      true,
+		`{"fieldId":"owner","operator":"any_of","value":["zhou"],"includeCurrentMember":true}`:                     true,
+		`{"all":[{"fieldId":"due","operator":"within","relativeDate":{"unit":"week","from":0,"to":0}}]}`:           true,
+		`{"fieldId":"owner","operator":"any_of","includeCurrentMember":false}`:                                     false,
+		`{"fieldId":"owner","operator":"any_of","includeCurrentMember":null}`:                                      false,
+		`{"fieldId":"due","operator":"within","relativeDate":null}`:                                                false,
+		`{"fieldId":"due","operator":"within","relativeDate":{"unit":"day","from":0}}`:                             false,
+		`{"fieldId":"due","operator":"within","relativeDate":{"unit":"day","from":0,"to":1.5}}`:                    false,
+		`{"fieldId":"due","operator":"within","relativeDate":{"unit":"day","from":0,"to":1,"zone":"UTC"}}`:         false,
+		`{"any":[{"fieldId":"due","operator":"is_set"}],"relativeDate":{"unit":"day","from":0,"to":1}}`:            false,
+		`{"fieldId":"due","operator":"within","relativeDate":{"unit":"day","from":0,"to":1},"currentMember":true}`: false,
+	} {
+		nodes := viewsmodel.MaxRecordFilterNodes
+		if err := workitemqueryapi.ValidateRecordFilterJSON([]byte(raw), 1, &nodes); (err == nil) != valid {
+			t.Errorf("%s: valid = %v, want %v (%v)", raw, err == nil, valid, err)
+		}
+	}
+}
+
+func TestValidateRecordQueryJSONFieldSorts(t *testing.T) {
+	for raw, valid := range map[string]bool{
+		`{"fieldSorts":[{"fieldId":"due","direction":"asc"},{"property":"title","direction":"desc"}],"includeTotal":true}`: true,
+		`{"includeTotal":1}`:  false,
+		`{"fieldSorts":[]}`:   false,
+		`{"fieldSorts":null}`: false,
+		`{"fieldSorts":{"fieldId":"due","direction":"asc"}}`:                                                          false,
+		`{"fieldSorts":[{"fieldId":"due"}]}`:                                                                          false,
+		`{"fieldSorts":[{"direction":"asc"}]}`:                                                                        false,
+		`{"fieldSorts":[{"fieldId":"due","property":"title","direction":"asc"}]}`:                                     false,
+		`{"fieldSorts":[{"fieldId":"due","direction":"asc","nulls":"first"}]}`:                                        false,
+		`{"sort":"title_asc","fieldSorts":[{"property":"title","direction":"asc"}]}`:                                  false,
+		`{"formulaSort":{"fieldId":"score","direction":"asc"},"fieldSorts":[{"property":"title","direction":"asc"}]}`: false,
+	} {
+		if err := workitemqueryapi.ValidateRecordQueryJSON([]byte(raw)); (err == nil) != valid {
+			t.Errorf("%s returned %v", raw, err)
+		}
+	}
+}
+
+func TestValidateRecordQueryJSONWindows(t *testing.T) {
+	for raw, valid := range map[string]bool{
+		`{"offset":0}`: true, `{"offset":1000000,"limit":100,"unassigned":true}`: true, `{"positionOf":"item"}`: true, `{"offset":5,"positionOf":"item"}`: true,
+		`{"offset":-1}`: false, `{"offset":1000001}`: false, `{"offset":null}`: false, `{"offset":"1"}`: false, `{"offset":1.5}`: false,
+		`{"positionOf":""}`: false, `{"positionOf":null}`: false, `{"unassigned":false}`: false, `{"unassigned":null}`: false,
+		`{"cursor":"x","offset":0}`: false, `{"cursor":"x","positionOf":"item"}`: false, `{"assigneeId":"chen","unassigned":true}`: false,
+	} {
+		if err := workitemqueryapi.ValidateRecordQueryJSON([]byte(raw)); (err == nil) != valid {
+			t.Errorf("%s returned %v", raw, err)
+		}
+	}
+}
+
+func TestGroupRecordsRoute(t *testing.T) {
+	var last workitemquery.RecordGroupInput
+	calls := 0
+	key := "open"
+	srv := newTestServer(t, fakeReader{groupFn: func(_ context.Context, _ workitemquery.Caller, projectID string, input workitemquery.RecordGroupInput) (workitemquery.RecordGroupResult, error) {
+		calls++
+		last = input
+		if projectID == "empty" {
+			return workitemquery.RecordGroupResult{ConfigRevision: 1}, nil
+		}
+		return workitemquery.RecordGroupResult{ConfigRevision: 2, Total: 3, Groups: []workitemquery.RecordGroup{{Key: &key, Count: 2}, {Count: 1}}}, nil
+	}})
+	post := func(project, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project+"/records:group", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		srv.ServeHTTP(response, request)
+		return response
+	}
+	response := post("proj-1", `{"query":{"typeIds":["bug"],"unassigned":true},"groupBy":{"property":"status"}}`)
+	if want := `{"configRevision":2,"total":3,"unreadable":0,"groups":[{"key":"open","count":2},{"count":1}]}`; response.Code != http.StatusOK ||
+		strings.TrimSpace(response.Body.String()) != want || last.GroupBy.Property != "status" || last.Query == nil || !last.Query.Unassigned {
+		t.Fatalf("group returned %d %s for %+v", response.Code, response.Body, last)
+	}
+	if response = post("proj-1", `{"groupBy":{"fieldId":"tags"},"search":"api","limit":20}`); response.Code != http.StatusOK || last.Search != "api" || last.Limit != 20 {
+		t.Fatalf("group search returned %d %s for %+v", response.Code, response.Body, last)
+	}
+	if response = post("empty", `{"groupBy":{"fieldId":"priority"}}`); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"groups":[]`) {
+		t.Fatalf("empty groups returned %d %s", response.Code, response.Body)
+	}
+	calls = 0
+	for _, body := range []string{
+		`{}`, `[]`, `{"groupBy":null}`, `{"groupBy":{}}`, `{"groupBy":{"property":"status","fieldId":"priority"}}`, `{"groupBy":{"name":"status"}}`,
+		`{"groupBy":{"property":"status"},"query":null}`, `{"groupBy":{"property":"status"},"extra":1}`,
+		`{"groupBy":{"property":"status"},"limit":0}`, `{"groupBy":{"property":"status"},"limit":1001}`, `{"groupBy":{"property":"status"},"limit":null}`,
+		`{"groupBy":{"fieldId":"tags"},"search":null}`, `{"groupBy":{"fieldId":"tags"},"search":7}`, `{"groupBy":{"fieldId":"tags"},"search":"` + strings.Repeat("x", 201) + `"}`,
+		`{"groupBy":{"property":"status"},"query":{"cursor":"x"}}`, `{"groupBy":{"property":"status"},"query":{"limit":5}}`,
+		`{"groupBy":{"property":"status"},"query":{"offset":0}}`, `{"groupBy":{"property":"status"},"query":{"positionOf":"item"}}`,
+		`{"groupBy":{"property":"status"},"query":{"includeTotal":true}}`, `{"groupBy":{"property":"status"},"query":{"fieldIds":[]}}`,
+	} {
+		if response := post("proj-1", body); response.Code != http.StatusBadRequest || calls != 0 {
+			t.Errorf("%s returned %d after %d calls", body, response.Code, calls)
+		}
+	}
+}
+
+func TestListRecordChangesRoute(t *testing.T) {
+	var last workitemquery.RecordChangeInput
+	calls := 0
+	srv := newTestServer(t, fakeReader{changesFn: func(_ context.Context, _ workitemquery.Caller, _ string, input workitemquery.RecordChangeInput) (workitemquery.RecordChangePage, error) {
+		calls++
+		last = input
+		return workitemquery.RecordChangePage{Cursor: "next", ConfigRevision: 3, Items: []workitemquery.RecordSelectionItem{}, UnavailableIDs: []string{"gone"}}, nil
+	}})
+	post := func(body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj-1/records:changes", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		srv.ServeHTTP(response, request)
+		return response
+	}
+	response := post(`{"cursor":"now","recordIds":["gone"]}`)
+	if want := `{"cursor":"next","hasMore":false,"configRevision":3,"items":[],"unavailableIds":["gone"]}`; response.Code != http.StatusOK ||
+		strings.TrimSpace(response.Body.String()) != want || last.Cursor != "now" || len(last.RecordIDs) != 1 {
+		t.Fatalf("changes returned %d %s for %+v", response.Code, response.Body, last)
+	}
+	calls = 0
+	for _, body := range []string{`[]`, `{"cursor":null}`, `{"cursor":""}`, `{"cursor":1}`, `{"recordIds":null}`, `{"recordIds":"one"}`, `{"since":"now"}`} {
+		if response := post(body); response.Code != http.StatusBadRequest || calls != 0 {
+			t.Errorf("%s returned %d after %d calls", body, response.Code, calls)
+		}
+	}
+}
+
+func TestSelectRecordsRoute(t *testing.T) {
+	var last workitemquery.RecordSelectionInput
+	calls := 0
+	srv := newTestServer(t, fakeReader{selectFn: func(_ context.Context, _ workitemquery.Caller, projectID string, input workitemquery.RecordSelectionInput) (workitemquery.RecordSelection, error) {
+		calls++
+		last = input
+		if projectID == "empty" {
+			return workitemquery.RecordSelection{ConfigRevision: 1}, nil
+		}
+		return workitemquery.RecordSelection{ConfigRevision: 2, Total: 9, Items: []workitemquery.RecordSelectionItem{{ID: "one", WorkItemRevision: "r"}}}, nil
+	}})
+	post := func(project, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project+"/records:select", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		srv.ServeHTTP(response, request)
+		return response
+	}
+	response := post("proj-1", `{"query":{"typeIds":["bug"]},"offset":4,"limit":5000}`)
+	if want := `{"configRevision":2,"total":9,"items":[{"id":"one","revision":"r"}]}`; response.Code != http.StatusOK ||
+		strings.TrimSpace(response.Body.String()) != want || last.Offset != 4 || last.Limit != 5000 || last.Query == nil {
+		t.Fatalf("select returned %d %s for %+v", response.Code, response.Body, last)
+	}
+	if response = post("empty", `{}`); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"items":[]`) || last.Query != nil {
+		t.Fatalf("an empty selection returned %d %s", response.Code, response.Body)
+	}
+	calls = 0
+	for _, body := range []string{
+		`[]`, `{"limit":0}`, `{"limit":5001}`, `{"limit":null}`, `{"offset":-1}`, `{"offset":"1"}`, `{"query":null}`, `{"query":{"limit":5}}`, `{"query":{"cursor":"x"}}`, `{"ids":[]}`,
+	} {
+		if response := post("proj-1", body); response.Code != http.StatusBadRequest || calls != 0 {
+			t.Errorf("%s returned %d after %d calls", body, response.Code, calls)
+		}
+	}
+}
+
+func TestValidateQuickFilterIDsJSON(t *testing.T) {
+	for raw, valid := range map[string]bool{
+		`{"viewId":"v1","quickFilterIds":["qf1","qf2"]}`:                                 true,
+		`{"viewId":"v1","quickFilterIds":[]}`:                                            true,
+		`{"viewId":"v1","quickFilterIds":null}`:                                          false,
+		`{"viewId":"v1","quickFilterIds":["qf1","qf1"]}`:                                 false,
+		`{"viewId":"v1","quickFilterIds":["bad id"]}`:                                    false,
+		`{"viewId":"v1","quickFilterIds":["a","b","c","d","e","f","g","h","i","j","k"]}`: false,
+	} {
+		if err := workitemqueryapi.ValidateRecordQueryJSON([]byte(raw)); (err == nil) != valid {
+			t.Errorf("ValidateRecordQueryJSON(%s) = %v, want valid=%v", raw, err, valid)
+		}
+		exportRaw := `{"format":"csv","columns":["__title"],"query":` + raw + `}`
+		if err := workitemqueryapi.ValidateRecordExportJSON([]byte(exportRaw)); (err == nil) != valid {
+			t.Errorf("ValidateRecordExportJSON(%s) = %v, want valid=%v", exportRaw, err, valid)
+		}
 	}
 }

@@ -196,7 +196,7 @@ func (s *Service) appendPanoramaViewEvent(ctx context.Context, tx *sql.Tx, actor
 		return nil
 	}
 	data := map[string]any{"viewId": view.ID}
-	return s.appendSpaceEvent(ctx, tx, actor, view.SpaceID, eventType, "panorama_view", view.ID, 0, data, data)
+	return s.appendSpaceEvent(ctx, tx, actor, view.SpaceID, eventType, "panorama_view", view.ID, view.Name, 0, data, data)
 }
 
 func (s *Service) PanoramaViews(ctx context.Context, actor Actor) ([]PanoramaView, error) {

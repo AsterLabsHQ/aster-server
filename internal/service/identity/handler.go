@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
@@ -25,6 +26,7 @@ type Hooks struct {
 	OrganizationOrigin      func(string) (string, error)
 	AccountOrigin           string
 	ReadJSON                func(kratoshttp.Context, int64, func([]byte) error, any) bool
+	ReadPage                func(kratoshttp.Context, url.Values, int) (limit int, cursor string, ok bool)
 	JSONBodyLimit           int64
 	ValidateObject          func([]byte) error
 	ValidateObjectMembers   func([]byte, bool, func(string, json.RawMessage) error, ...string) error
@@ -123,22 +125,61 @@ func (h *Handler) Routes() []Route {
 	return []Route{
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIGetAccountCenter), authz.CredentialAnonymous, h.accountPage),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIGetAccountEnter), authz.CredentialAnonymous, h.accountEnter),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIGetAccountSignInOptions), authz.CredentialAnonymous, h.accountSignInOptions),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPICreateAccountSession), authz.CredentialPassword, h.accountLogin),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIGetAccountSession), authz.CredentialAccountSession, h.accountSession),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIRenewAccountSession), authz.CredentialAccountSession, h.renewAccountSession),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIDeleteAccountSession), authz.CredentialAccountSession, h.logoutAccountSession),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIListAccountOrganizations), authz.CredentialAccountSession, h.accountOrganizations),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPICreateAccountOrganization), authz.CredentialAccountSession, h.createAccountOrganization),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIChangeAccountPassword), authz.CredentialAccountSession, h.changeAccountPassword),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIInspectAccountPasswordSetup), authz.CredentialPasswordSetupToken, h.inspectAccountPasswordSetup),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPICompleteAccountPasswordSetup), authz.CredentialPasswordSetupToken, h.completeAccountPasswordSetup),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIRequestVerificationCode), authz.CredentialAnonymous|authz.CredentialAccountSession, h.requestVerificationCode),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPICreateAccountSessionByCode), authz.CredentialVerificationCode, h.accountLoginByCode),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIRegisterAccount), authz.CredentialVerificationCode, h.registerAccount),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIResetAccountPassword), authz.CredentialVerificationCode, h.resetAccountPassword),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIListAccountContacts), authz.CredentialAccountSession, h.accountContacts),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIAddAccountContact), authz.CredentialAccountSession, h.addAccountContact),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIDeleteAccountContact), authz.CredentialAccountSession, h.deleteAccountContact),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIInspectAccountInvitation), authz.CredentialAnonymous, h.inspectAccountInvitation),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIListAccountInvitations), authz.CredentialAccountSession, h.accountInvitations),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIAcceptAccountInvitation), authz.CredentialAccountSession, h.acceptAccountInvitation),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIDeclineAccountInvitation), authz.CredentialAccountSession, h.declineAccountInvitation),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIGetPlatformSettings), authz.CredentialAccountSession, h.platformSettings),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIUpdatePlatformSettings), authz.CredentialAccountSession, h.updatePlatformSettings),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIIssueOrganizationSignInTicket), authz.CredentialAccountSession, h.issueSignInTicket),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIStartOrganizationSignIn), authz.CredentialAnonymous, h.startSignIn),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPICompleteOrganizationSignIn), authz.CredentialSignInTicket, h.redeemSignInTicket),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIGetSignInMethods), authz.CredentialAnonymous, h.signInMethods),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIStartConnectionSignIn), authz.CredentialAnonymous, h.startConnectionSignIn),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPICompleteConnectionSignIn), authz.CredentialAnonymous, h.completeConnectionSignIn),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIGetMemberSession), authz.CredentialMemberSession, h.memberSession),
+		raw(routeauth.HTTP(identitypb.OperationSessionsAPIRenewMemberSession), authz.CredentialMemberSession, h.renewMemberSession),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPICreatePasswordSession), authz.CredentialPassword, h.passwordLogin),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPIInspectPasswordSetup), authz.CredentialPasswordSetupToken, h.inspectPasswordSetup),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPICompletePasswordSetup), authz.CredentialPasswordSetupToken, h.completePasswordSetup),
 		gated(routeauth.HTTP(identitypb.OperationSessionsAPIChangeOwnPassword), authz.CredentialMemberSession, h.changePassword),
+		gated(routeauth.HTTP(identitypb.OperationSessionsAPIListOwnSessions), authz.CredentialMemberSession, h.activeMemberSessions),
+		gated(routeauth.HTTP(identitypb.OperationSessionsAPIEndOwnSession), authz.CredentialMemberSession, h.endMemberSession),
+		gated(routeauth.HTTP(identitypb.OperationSessionsAPIEndOtherOwnSessions), authz.CredentialMemberSession, h.endOtherMemberSessions),
+		session(routeauth.HTTP(identitypb.OperationSessionsAPIListOwnIdentityLinks), h.identityLinks),
+		session(routeauth.HTTP(identitypb.OperationSessionsAPIStartOwnIdentityLink), h.startIdentityLink),
+		session(routeauth.HTTP(identitypb.OperationSessionsAPIRemoveOwnIdentityLink), h.removeIdentityLink),
+		session(routeauth.HTTP(identitypb.OperationSessionsAPIListIdentityConnections), h.identityConnections),
+		gated(routeauth.HTTP(identitypb.OperationSessionsAPICreateIdentityConnection), authz.CredentialMemberSession, h.createIdentityConnection),
+		session(routeauth.HTTP(identitypb.OperationSessionsAPIGetIdentityConnection), h.identityConnection),
+		gated(routeauth.HTTP(identitypb.OperationSessionsAPIUpdateIdentityConnection), authz.CredentialMemberSession, h.updateIdentityConnection),
+		gated(routeauth.HTTP(identitypb.OperationSessionsAPIDeleteIdentityConnection), authz.CredentialMemberSession, h.deleteIdentityConnection),
+		gated(routeauth.HTTP(identitypb.OperationSessionsAPITestIdentityConnection), authz.CredentialMemberSession, h.testIdentityConnection),
+		gated(routeauth.HTTP(identitypb.OperationSessionsAPIActivateIdentityConnection), authz.CredentialMemberSession, h.setIdentityConnectionActive(true)),
+		gated(routeauth.HTTP(identitypb.OperationSessionsAPIDisableIdentityConnection), authz.CredentialMemberSession, h.setIdentityConnectionActive(false)),
+		session(routeauth.HTTP(identitypb.OperationSessionsAPIGetSignInPolicy), h.signInPolicy),
+		gated(routeauth.HTTP(identitypb.OperationSessionsAPIUpdateSignInPolicy), authz.CredentialMemberSession, h.updateSignInPolicy),
+		session(routeauth.HTTP(identitypb.OperationSessionsAPIListTenantDomains), h.tenantDomains),
+		gated(routeauth.HTTP(identitypb.OperationSessionsAPICreateTenantDomain), authz.CredentialMemberSession, h.createTenantDomain),
+		gated(routeauth.HTTP(identitypb.OperationSessionsAPIVerifyTenantDomain), authz.CredentialMemberSession, h.verifyTenantDomain),
+		gated(routeauth.HTTP(identitypb.OperationSessionsAPIDeleteTenantDomain), authz.CredentialMemberSession, h.deleteTenantDomain),
 		raw(routeauth.HTTP(identitypb.OperationSessionsAPILogoutMemberSession), authz.CredentialAnonymous|authz.CredentialMemberSession, h.logoutMemberSession),
 		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPIGetCurrentTenantProfile), h.tenantProfile),
 		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPIListTenantMembers), h.tenantMembers),
@@ -148,6 +189,10 @@ func (h *Handler) Routes() []Route {
 		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPISetTenantMemberActive), h.setTenantMemberActive),
 		gated(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPISetTenantMemberRole), authz.CredentialMemberSession, h.setTenantMemberRole),
 		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPISetTenantMemberLogin), h.setTenantMemberLogin),
+		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPIListTenantInvitations), h.tenantInvitations),
+		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPICreateTenantInvitations), h.createTenantInvitations),
+		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPIResendTenantInvitation), h.resendTenantInvitation),
+		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPIRevokeTenantInvitation), h.revokeTenantInvitation),
 		session(routeauth.HTTP(identitypb.OperationSessionsAPIIssuePasswordSetup), h.issuePasswordSetup),
 		member(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPIListMemberAccessTokens), h.memberAccessTokens),
 		session(routeauth.HTTP(identitypb.OperationBusinessDirectoryAPIIssueMemberAccessToken), h.issueMemberAccessToken),

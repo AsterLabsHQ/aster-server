@@ -275,3 +275,81 @@ func TestAutomationDwellOnPostgres(t *testing.T) {
 		t.Fatal("an internal scheduled source appeared as a customer event")
 	}
 }
+
+func TestAutomationDwellSkipsTerminatedAndFrozenOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	space, err := world.Definition.CreateSpace(ctx, definitionActorForAPITest(t, admin), "终止停留空间")
+	must(t, err)
+	definition := projectfixture.BatchWorkflowMigrationDefinition()
+	definition.Types[1].FieldBindings = []configmodel.ProjectFieldBinding{{FieldID: "evidence"}}
+	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, definitionActorForAPITest(t, admin), configmodel.CreateProjectInput{
+		Name: "终止停留自动化", SpaceID: space.ID,
+	}, definition)
+	must(t, err)
+	must(t, world.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	credential := installAutomationApp(t, world, admin, project, "停留终止执行者", "editor", automationmodel.ExecutorScopes())
+
+	_, err = world.Automation.PutAutomationRule(ctx, automationActorForAPITest(t, admin), project.ID, "term-dwell", automationmodel.AutomationRuleInput{
+		Name: "终止跳过停留", Enabled: true, InstallationID: credential.Installation.ID,
+		Trigger: automationmodel.AutomationTrigger{
+			EventType: "work_item.dwell_elapsed", TypeID: "issue", StatusID: "reviewing",
+			Dwell: &automationmodel.AutomationDwell{Source: "status", DurationMinutes: 2},
+		},
+		Action: automationmodel.AutomationAction{Kind: "set_fields", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"停留触发"`)}},
+	})
+	must(t, err)
+
+	adminAct := workItemActorForAPITest(t, admin)
+	rec, err := world.WorkItems.CreateRecord(ctx, adminAct, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "issue", Title: "终止后跳过停留"}, "")
+	must(t, err)
+	reviewing := "reviewing"
+	rec, err = world.WorkItems.UpdateRecord(ctx, adminAct, project.ID, rec.ID, workitemtx.UpdateRecordTxInput{Revision: rec.Revision, Status: &reviewing})
+	must(t, err)
+	_, err = world.WorkItems.TerminateRecord(ctx, adminAct, project.ID, rec.ID, workitemmodel.TerminateRecordInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, rec.ID),
+	})
+	must(t, err)
+
+	afterDwell := time.Now().UTC().Add(5 * time.Minute)
+	worked, err := world.Automation.RunNextDwellAutomation(ctx, afterDwell)
+	must(t, err)
+	if worked {
+		t.Fatal("dwell automation ran on a terminated work item")
+	}
+
+	_, err = world.WorkItems.FreezeRecord(ctx, adminAct, project.ID, rec.ID, workitemmodel.FreezeRecordInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, rec.ID),
+	})
+	must(t, err)
+	_, err = world.WorkItems.ResumeRecord(ctx, adminAct, project.ID, rec.ID, workitemmodel.ResumeRecordInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, rec.ID),
+	})
+	must(t, err)
+	worked, err = world.Automation.RunNextDwellAutomation(ctx, afterDwell)
+	must(t, err)
+	if worked {
+		t.Fatal("dwell automation ran on a frozen work item")
+	}
+	_, err = world.WorkItems.UnfreezeRecord(ctx, adminAct, project.ID, rec.ID, workitemmodel.UnfreezeRecordInput{
+		Revision: currentWorkItemRevision(t, world, admin, project.ID, rec.ID),
+	})
+	must(t, err)
+	worked, err = world.Automation.RunNextDwellAutomation(ctx, afterDwell)
+	must(t, err)
+	if !worked {
+		t.Fatal("dwell automation did not run after resuming the work item")
+	}
+	worked, err = world.Automation.RunNextDwellAutomation(ctx, afterDwell)
+	must(t, err)
+	if worked {
+		t.Fatal("dwell automation triggered more than once after resume")
+	}
+	after, err := world.WorkItems.Record(ctx, adminAct, project.ID, rec.ID)
+	must(t, err)
+	if string(after.Values["evidence"]) != `"停留触发"` {
+		t.Fatalf("resumed dwell action did not update evidence: %s", after.Values["evidence"])
+	}
+}

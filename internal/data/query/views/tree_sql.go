@@ -105,7 +105,9 @@ const (
 			el->>'jsonKind' AS json_kind,
 			el->>'operator' AS operator,
 			el->'value' AS val,
-			COALESCE(el->>'valueText', '') AS val_text
+			COALESCE(el->>'valueText', '') AS val_text,
+			COALESCE(el->>'part', '') AS part,
+			COALESCE(el->>'zone', '') AS zone
 		FROM jsonb_array_elements(`
 
 	sqlFilterLeafRPrefix = `) AS el
@@ -115,14 +117,14 @@ const (
 			WHEN 'true' THEN true
 			WHEN 'false' THEN false
 			WHEN 'leaf' THEN COALESCE((
-				EXISTS (
+				(n.part = 'property' OR EXISTS (
 					SELECT 1 FROM field_defs filter_field
 					WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 						= (r.tenant_id, r.project_id, r.type_id, n.field_id)
 					  AND (`
 
 	sqlFilterLeafRBody = `)
-				) AND ` + filtersql.MatchR + `
+				)) AND ` + filtersql.MatchRecordR + `
 			), false)
 			ELSE NULL::boolean END AS ok
 		FROM nodes n
@@ -135,14 +137,14 @@ const (
 			WHEN 'true' THEN true
 			WHEN 'false' THEN false
 			WHEN 'leaf' THEN COALESCE((
-				EXISTS (
+				(n.part = 'property' OR EXISTS (
 					SELECT 1 FROM field_defs filter_field
 					WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 						= (nr.tenant_id, nr.project_id, nr.type_id, n.field_id)
 					  AND (`
 
 	sqlFilterLeafNRBody = `)
-				) AND ` + filtersql.MatchNR + `
+				)) AND ` + filtersql.MatchRecordNR + `
 			), false)
 			ELSE NULL::boolean END AS ok
 		FROM nodes n
@@ -156,7 +158,7 @@ const (
 			WHEN 'true' THEN true
 			WHEN 'false' THEN false
 			WHEN 'leaf' THEN COALESCE((
-				(CASE WHEN n.formula THEN (computed.values ? n.field_id) ELSE EXISTS (
+				(CASE WHEN n.formula THEN (computed.values ? n.field_id) ELSE n.part = 'property' OR EXISTS (
 					SELECT 1 FROM field_defs filter_field
 					WHERE (filter_field.tenant_id, filter_field.project_id, filter_field.type_id, filter_field.id)
 						= (r.tenant_id, r.project_id, r.type_id, n.field_id)
@@ -169,11 +171,18 @@ const (
 		FROM nodes n
 	)`
 
-	sqlFilterNodesRollupSuffix = `, d3 AS (
+	sqlFilterNodesRollupSuffix = `, d4 AS (
 		SELECT l.idx, l.parent, l.depth, l.op,
 			CASE l.op
 			WHEN 'all' THEN COALESCE((SELECT bool_and(c.ok) FROM leaf c WHERE c.parent = l.idx), true)
 			WHEN 'any' THEN COALESCE((SELECT bool_or(c.ok) FROM leaf c WHERE c.parent = l.idx), false)
+			ELSE l.ok END AS ok
+		FROM leaf l WHERE l.depth = 4
+	), d3 AS (
+		SELECT l.idx, l.parent, l.depth, l.op,
+			CASE l.op
+			WHEN 'all' THEN COALESCE((SELECT bool_and(c.ok) FROM d4 c WHERE c.parent = l.idx), true)
+			WHEN 'any' THEN COALESCE((SELECT bool_or(c.ok) FROM d4 c WHERE c.parent = l.idx), false)
 			ELSE l.ok END AS ok
 		FROM leaf l WHERE l.depth = 3
 	), d2 AS (

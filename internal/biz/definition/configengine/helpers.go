@@ -53,6 +53,7 @@ type (
 	NodeAssigneeDefaultSource          = configmodel.NodeAssigneeDefaultSource
 	NodeAssigneeDefaults               = configmodel.NodeAssigneeDefaults
 	NotificationTemplate               = notificationmodel.NotificationTemplate
+	NumberFormat                       = configmodel.NumberFormat
 	Option                             = configmodel.Option
 	PanoramaMetricDateRange            = viewsmodel.PanoramaMetricDateRange
 	PanoramaMetricDimension            = viewsmodel.PanoramaMetricDimension
@@ -129,6 +130,7 @@ type (
 	Record                             = workitemmodel.Record
 	RecordFlowSnapshot                 = workitemmodel.RecordFlowSnapshot
 	RecordFormulaSort                  = viewsmodel.RecordFormulaSort
+	RecordFieldSort                    = viewsmodel.RecordFieldSort
 	RecordNodeActionInput              = workitemmodel.RecordNodeActionInput
 	RecordNodeAttempt                  = configmodel.RecordNodeAttempt
 	RecordNodeConclusion               = configmodel.RecordNodeConclusion
@@ -137,6 +139,7 @@ type (
 	RecordNodeState                    = workitemmodel.RecordNodeState
 	RecordNumberSeries                 = configmodel.RecordNumberSeries
 	RecordQueryFilter                  = viewsmodel.RecordQueryFilter
+	RelativeDateRange                  = viewsmodel.RelativeDateRange
 	RecordRelatedViewColumn            = workitemmodel.RecordRelatedViewColumn
 	RecordRelatedViewOperations        = viewsmodel.RecordRelatedViewOperations
 	RecordRelatedViewQuery             = workitemmodel.RecordRelatedViewQuery
@@ -163,8 +166,11 @@ type (
 	TemplateSimulationStep             = configmodel.TemplateSimulationStep
 	TemplateSimulationStepResult       = configmodel.TemplateSimulationStepResult
 	TemplateViewSnapshot               = configmodel.TemplateViewSnapshot
+	SprintSettings                     = configmodel.SprintSettings
+	TerminationReason                  = configmodel.TerminationReason
 	Type                               = configmodel.Type
 	ViewInput                          = viewsmodel.ViewInput
+	ViewQuickFilter                    = viewsmodel.ViewQuickFilter
 	WorkItemActionPolicy               = configmodel.WorkItemActionPolicy
 	WorkItemActionRule                 = configmodel.WorkItemActionRule
 	WorkItemManagerAudience            = configmodel.WorkItemManagerAudience

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -683,9 +684,17 @@ func projectDependencies(
 	settings viewsquery.ProjectViewScheduleSettings,
 	budget int,
 	local []schedulequery.Dependency,
+	offPage map[string]schedulequery.Bar,
 	peers peerProjection,
 	page *schedulequery.Page,
 ) {
+	compareEndpoint := func(a, b schedulequery.Endpoint) int {
+		return cmp.Or(cmp.Compare(a.ProjectID, b.ProjectID), cmp.Compare(a.PlanRootID, b.PlanRootID), cmp.Compare(a.ActivityID, b.ActivityID))
+	}
+	compareEdge := func(a, b schedulequery.Dependency) int {
+		return cmp.Or(compareEndpoint(a.Predecessor, b.Predecessor), compareEndpoint(a.Target, b.Target),
+			cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Source, b.Source))
+	}
 	dated := make(map[schedulequery.Endpoint]bool)
 	localActivity := make(map[string]schedulequery.Endpoint)
 	for _, bar := range page.Bars {
@@ -715,6 +724,32 @@ func projectDependencies(
 		dated[peer] = true
 		page.PeerBars = append(page.PeerBars, bar)
 	}
+	// If only one end has a bar, the other end becomes a peer bar, so that the
+	// link can be drawn to the edge of the window.
+	slices.SortStableFunc(local, compareEdge)
+	onPage := maps.Clone(localActivity)
+	for _, edge := range local {
+		_, fromOK := onPage[edge.Predecessor.ActivityID]
+		_, toOK := onPage[edge.Target.ActivityID]
+		if fromOK == toOK {
+			continue
+		}
+		missing := edge.Predecessor.ActivityID
+		if fromOK {
+			missing = edge.Target.ActivityID
+		}
+		bar, readable := offPage[missing]
+		if _, added := localActivity[missing]; added || !readable {
+			continue
+		}
+		if budget == 0 {
+			page.Truncated = true
+			continue
+		}
+		budget--
+		localActivity[missing] = bar.Endpoint()
+		page.PeerBars = append(page.PeerBars, bar)
+	}
 	for _, edge := range local {
 		// A task's display coordinate can use its top plan even if a local
 		// constraint is stored in a nested node plan. Both endpoints have
@@ -731,14 +766,6 @@ func projectDependencies(
 			page.Dependencies = append(page.Dependencies, edge)
 		}
 	}
-	compareEndpoint := func(a, b schedulequery.Endpoint) int {
-		return cmp.Or(cmp.Compare(a.ProjectID, b.ProjectID), cmp.Compare(a.PlanRootID, b.PlanRootID), cmp.Compare(a.ActivityID, b.ActivityID))
-	}
-	slices.SortStableFunc(page.Dependencies, func(a, b schedulequery.Dependency) int {
-		return cmp.Or(compareEndpoint(a.Predecessor, b.Predecessor), compareEndpoint(a.Target, b.Target),
-			cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Source, b.Source))
-	})
-	page.Dependencies = slices.CompactFunc(page.Dependencies, func(a, b schedulequery.Dependency) bool {
-		return a.Predecessor == b.Predecessor && a.Target == b.Target && a.Kind == b.Kind && a.Source == b.Source
-	})
+	slices.SortStableFunc(page.Dependencies, compareEdge)
+	page.Dependencies = slices.CompactFunc(page.Dependencies, func(a, b schedulequery.Dependency) bool { return compareEdge(a, b) == 0 })
 }

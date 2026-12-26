@@ -88,7 +88,7 @@ func verifyCrossProjectDateRuleBindingEndpointTx(ctx context.Context, tx *sql.Tx
 		if err != nil {
 			return result, err
 		}
-		if err := action.require(ctx, access, activity, action.policy.Update, write); err != nil {
+		if err := action.requireUpdate(ctx, access, activity, write); err != nil {
 			return result, err
 		}
 	}
