@@ -16,7 +16,7 @@ baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
   desired_sha256: 537cea9d5fcc0ffa358b223e856b81a59746d1d4f6ad5cfaca13315dea8d1fa0
-  sql_sha256: c256e39230c1ae74c7c42a197a72072b360a5aff91e8f6ffb8b191ce3076951d
+  sql_sha256: 2a0b87068e84ec29b5768aec749f9bad9070fc692e14df11bb2a9802a569eeeb
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -58,6 +58,32 @@ active_schema:
       on_delete: no action
       on_update: no action
   replaced_functions:
+    - before:
+          name: project_customer_record_import_event
+          signature: project_customer_record_import_event(scope_tenant text , scope_project text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: c61deb7a0ffa80d928f0bf8600b660b933b6d1497e29c42e2d0f30859a0fed13
+          reads:
+            - entity_types
+            - record_import_sessions
+          calls:
+            - parse_work_item_uuid
+            - project_public_record_type_allows
+      after:
+          name: project_customer_record_import_event
+          signature: project_customer_record_import_event(scope_tenant text , scope_project text , event_payload jsonb)
+          owner: eventkit
+          source: ""
+          language: sql
+          definition_sha256: 915e71623f0c8abe7d5212676171ea00c422c8bf23625cc90ee4e54aca06fd67
+          reads:
+            - entity_types
+            - record_import_sessions
+          calls:
+            - parse_work_item_uuid
+            - project_public_record_type_allows
     - before:
           name: enqueue_cross_project_node_start_jobs
           signature: enqueue_cross_project_node_start_jobs(source_tenant text , source_project text , source_record uuid , source_node text)
