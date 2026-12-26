@@ -30,6 +30,15 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 		definition.Fields = append(definition.Fields, configmodel.ProjectField{ID: id, Key: id, Name: id, Kind: "text"})
 		definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, configmodel.ProjectFieldBinding{FieldID: id, ReadRoleIDs: []string{"reviewer"}})
 	}
+	for _, id := range []string{"stage", "private-stage"} {
+		definition.Fields = append(definition.Fields, configmodel.ProjectField{ID: id, Key: id, Name: id, Kind: "select",
+			Options: []configmodel.Option{{ID: id + "-one", Label: "One"}}})
+		binding := configmodel.ProjectFieldBinding{FieldID: id}
+		if id == "private-stage" {
+			binding.ReadRoleIDs = []string{"reviewer"}
+		}
+		definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, binding)
+	}
 	for _, id := range []string{"due", "private-due"} {
 		definition.Fields = append(definition.Fields, configmodel.ProjectField{ID: id, Key: id, Name: id, Kind: "date"})
 		binding := configmodel.ProjectFieldBinding{FieldID: id}
@@ -107,6 +116,25 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	}
 	_, err = calendarEdit(editor, viewsmodel.ProjectViewScheduleSettings{Calendar: &viewsmodel.ProjectViewCalendarSettings{StartFieldID: "due"}})
 	requireDomainError(t, err, http.StatusForbidden, "project_view_criteria_forbidden")
+	schedule, err = calendarEdit(editor, viewsmodel.ProjectViewScheduleSettings{Zoom: "week", ColorBy: &viewsmodel.ViewGroupBy{FieldID: "stage"}})
+	must(t, err)
+	if schedule.Zoom != "week" || schedule.ColorBy.Field() != "stage" || schedule.Layout != "calendar" {
+		t.Fatalf("the scale and colors were not saved: %+v", schedule)
+	}
+	_, err = calendarEdit(editor, viewsmodel.ProjectViewScheduleSettings{ColorBy: &viewsmodel.ViewGroupBy{FieldID: "private-stage"}})
+	requireDomainError(t, err, http.StatusForbidden, "project_view_criteria_forbidden")
+	schedule, err = calendarEdit(admin, viewsmodel.ProjectViewScheduleSettings{ColorBy: &viewsmodel.ViewGroupBy{FieldID: "private-stage"}})
+	must(t, err)
+	if schedule.Zoom != "week" || schedule.ColorBy.Field() != "private-stage" {
+		t.Fatalf("an omitted scale did not keep the saved one: %+v", schedule)
+	}
+	_, err = calendarEdit(editor, viewsmodel.ProjectViewScheduleSettings{ColorBy: &viewsmodel.ViewGroupBy{Property: "status"}})
+	requireDomainError(t, err, http.StatusForbidden, "project_view_criteria_forbidden")
+	visible, err = viewsReader.View(ctx, editor, project.ID, view.ID)
+	must(t, err)
+	if visible.Schedule.Zoom != "week" || visible.Schedule.ColorBy != nil {
+		t.Fatalf("the colors show a protected field: %+v", visible.Schedule)
+	}
 	updated.ViewInput = visible.ViewInput
 	updated.SettingsRevision = visible.SettingsRevision
 	adminView, err = viewsReader.View(ctx, admin, project.ID, view.ID)
@@ -116,7 +144,7 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	rootColumns, childColumns = []string{"__schedule", "private-b"}, []string{"private-b", "__schedule"}
 	adminEdit.Schedule = &viewsmodel.ProjectViewScheduleSettings{Columns: &rootColumns,
 		Levels: []viewsmodel.ProjectViewScheduleLevel{{Level: 2, Columns: &childColumns}}, NodeFilter: adminView.Schedule.NodeFilter, ShowTasks: true,
-		Layout: "calendar", Calendar: adminView.Schedule.Calendar}
+		Layout: "calendar", Calendar: adminView.Schedule.Calendar, Zoom: adminView.Schedule.Zoom, ColorBy: adminView.Schedule.ColorBy}
 	_, err = repo.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, view.ID, viewsmodel.ProjectViewEditInput{ViewInput: adminEdit, Revision: adminView.SettingsRevision, ReplaceCriteria: true})
 	must(t, err)
 	newVisible, err := viewsReader.View(ctx, editor, project.ID, view.ID)
@@ -154,6 +182,56 @@ func TestProjectScheduleViewScopedSettingsPreserveHiddenColumnsOnPostgres(t *tes
 	}
 }
 
+func TestSavedViewGroupingPermissionsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := openViewIntegrationDB(t, ctx)
+	repo := projectfixture.New(db)
+	reader := newTestViewsReader(t, db, repo)
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "chen"}
+	project, err := viewFixtureProject(t, repo, ctx, admin, configmodel.CreateProjectInput{Name: "Grouped tables"})
+	must(t, err)
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForAPITest(t, admin), project.ID, editor.MemberID, "editor")
+	must(t, err)
+	definition := viewFixtureHierarchyDefinition()
+	definition.Fields = append(definition.Fields, configmodel.ProjectField{ID: "labels", Key: "labels", Name: "Labels", Kind: "tags"})
+	definition.Types[0].FieldBindings = append(definition.Types[0].FieldBindings, configmodel.ProjectFieldBinding{FieldID: "labels"})
+	_, err = publishAPITestDefinition(ctx, repo.Definition, definitionActorForAPITest(t, admin), project.ID, definition)
+	must(t, err)
+	view, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewsmodel.ViewInput{
+		Name: "By label", TypeID: "issue", Visibility: "shared", Mode: "list", GroupBy: &viewsmodel.ViewGroupBy{FieldID: "labels"},
+		Access: &viewsmodel.ViewAccessSettings{Mode: "restricted", Grants: []viewsmodel.ViewAccessGrant{{MemberID: editor.MemberID, Role: "collaborator"}}},
+	})
+	must(t, err)
+	edit := func(actor testworld.Actor, change func(*viewsmodel.ViewInput)) (*viewsmodel.ViewGroupBy, error) {
+		t.Helper()
+		current, err := reader.View(ctx, actor, project.ID, view.ID)
+		must(t, err)
+		input := current.ViewInput
+		change(&input)
+		saved, err := repo.Views.UpdateView(ctx, viewFixtureActor(t, actor), project.ID, view.ID,
+			viewsmodel.ProjectViewEditInput{ViewInput: input, Revision: current.SettingsRevision})
+		return saved.GroupBy, err
+	}
+	by, err := edit(editor, func(input *viewsmodel.ViewInput) { input.Name, input.GroupBy = "Renamed", nil })
+	must(t, err)
+	if by.Field() != "labels" {
+		t.Fatalf("a rename by a collaborator lost the grouping: %+v", by)
+	}
+	_, err = edit(editor, func(input *viewsmodel.ViewInput) { input.GroupBy = &viewsmodel.ViewGroupBy{Property: "status"} })
+	requireDomainError(t, err, http.StatusForbidden, "project_view_criteria_forbidden")
+	by, err = edit(admin, func(input *viewsmodel.ViewInput) { input.GroupBy = &viewsmodel.ViewGroupBy{Property: "assignee"} })
+	must(t, err)
+	if by == nil || by.Property != "assignee" {
+		t.Fatalf("an administrator's grouping was not saved: %+v", by)
+	}
+	by, err = edit(admin, func(input *viewsmodel.ViewInput) { input.GroupBy = nil })
+	must(t, err)
+	if by != nil {
+		t.Fatalf("the grouping was not removed: %+v", by)
+	}
+}
+
 func TestProjectScheduleViewTemplateRoundTripOnPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openViewIntegrationDB(t, ctx)
@@ -166,7 +244,8 @@ func TestProjectScheduleViewTemplateRoundTripOnPostgres(t *testing.T) {
 	must(t, err)
 	ordinary, schedule := []string{"__assignees"}, []string{"__schedule"}
 	input := viewsmodel.ViewInput{Name: "Release window", TypeID: "issue", Visibility: "shared", Mode: "list", Columns: &ordinary,
-		Schedule: &viewsmodel.ProjectViewScheduleSettings{Columns: &schedule, ShowDependencies: true}}
+		GroupBy:  &viewsmodel.ViewGroupBy{Property: "type"},
+		Schedule: &viewsmodel.ProjectViewScheduleSettings{Columns: &schedule, ShowDependencies: true, Zoom: "month", ColorBy: &viewsmodel.ViewGroupBy{Property: "status"}}}
 	_, err = repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, input)
 	must(t, err)
 	input.Name = "Named member window"
@@ -184,7 +263,7 @@ func TestProjectScheduleViewTemplateRoundTripOnPostgres(t *testing.T) {
 	must(t, err)
 	views, err := viewsReader.Views(ctx, admin, derived.ID)
 	must(t, err)
-	if len(views) != 1 || views[0].Schedule == nil || !views[0].Schedule.ShowDependencies ||
+	if len(views) != 1 || views[0].Schedule == nil || views[0].Schedule.Zoom != "month" || views[0].Schedule.ColorBy == nil || views[0].GroupBy == nil || !views[0].Schedule.ShowDependencies ||
 		!slices.Equal(*views[0].Schedule.Columns, schedule) || !slices.Equal(*views[0].Columns, ordinary) {
 		t.Fatalf("scheduled settings were lost or merged into ordinary columns when creating from template: %+v", views)
 	}

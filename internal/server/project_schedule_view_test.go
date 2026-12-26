@@ -97,6 +97,10 @@ func TestScheduleViewSettingsRejectMalformedNestedProperties(t *testing.T) {
 		`{"layout":"month"}`,
 		`{"layout":null}`,
 		`{"calendar":null}`,
+		`{"zoom":"hour"}`,
+		`{"zoom":null}`,
+		`{"colorBy":null}`,
+		`{"colorBy":{"property":"priority"}}`,
 		`{"calendar":{"endFieldId":"due"}}`,
 		`{"calendar":{"startFieldId":"due","endFieldId":null}}`,
 		`{"calendar":{"startFieldId":"due","fieldId":"due"}}`,
@@ -105,7 +109,7 @@ func TestScheduleViewSettingsRejectMalformedNestedProperties(t *testing.T) {
 			t.Errorf("accepted malformed schedule settings %s", raw)
 		}
 	}
-	const settings = `{"columns":[],"levels":[{"level":2,"columns":["severity"]}],"nodeFilter":{"assigneeIds":["reviewer"],"scheduled":false,"scheduleRequired":true,"statuses":["active"]},"showTasks":true,"layout":"gantt","calendar":{"startFieldId":"began","endFieldId":"due"}}`
+	const settings = `{"columns":[],"levels":[{"level":2,"columns":["severity"]}],"nodeFilter":{"assigneeIds":["reviewer"],"scheduled":false,"scheduleRequired":true,"statuses":["active"]},"showTasks":true,"layout":"gantt","calendar":{"startFieldId":"began","endFieldId":"due"},"zoom":"week","colorBy":{"property":"status"}}`
 	if err := validateProjectViewScheduleSettingsJSON([]byte(settings), false); err != nil {
 		t.Fatalf("valid project settings failed: %v", err)
 	}

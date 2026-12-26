@@ -269,6 +269,11 @@ func (hooks Hooks) validateSavedViewJSON(raw []byte, operation savedViewJSONOper
 				return errors.New("invalid saved view quickFilters property")
 			}
 			return hooks.validateSavedViewQuickFiltersJSON(value)
+		case strings.EqualFold(name, "groupBy"):
+			if name != "groupBy" {
+				return errors.New("invalid saved view groupBy property")
+			}
+			return ValidateViewGroupByJSON(hooks.ValidateObjectProperties, hooks.ValidIdentifier, value)
 		case strings.EqualFold(name, "board"):
 			if name != "board" || operation == savedViewTemplate {
 				return errors.New("看板设置仅用于项目视图")
@@ -305,6 +310,18 @@ func (hooks Hooks) validateSavedViewJSON(raw []byte, operation savedViewJSONOper
 		if json.Unmarshal(typeID, &selectedType) != nil || !hooks.ValidIdentifier(selectedType) {
 			return errors.New("a saved filter, formulaSort, or fixed scope requires a valid typeId")
 		}
+	}
+	return nil
+}
+
+// ValidateViewGroupByJSON checks a field or a built-in property that groups or colors items.
+func ValidateViewGroupByJSON(validateProperties func([]byte, ...string) error, validIdentifier func(string) bool, raw json.RawMessage) error {
+	if err := validateProperties(raw, "property", "fieldId"); err != nil {
+		return err
+	}
+	var by viewsmodel.ViewGroupBy
+	if json.Unmarshal(raw, &by) != nil || !by.Valid() || by.FieldID != "" && !validIdentifier(by.FieldID) {
+		return errors.New("请选择状态、类型、负责人或一个字段")
 	}
 	return nil
 }

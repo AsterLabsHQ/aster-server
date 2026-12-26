@@ -78,16 +78,40 @@ func TestProjectViewCalendarUsesDateFieldsOfTheType(t *testing.T) {
 	}
 }
 
+func TestProjectViewScheduleAppearance(t *testing.T) {
+	fields := map[string]Field{"priority": {ID: "priority", Kind: "select"}, "labels": {ID: "labels", Kind: "multi_select"}}
+	for _, test := range []struct {
+		zoom  string
+		by    *viewsmodel.ViewGroupBy
+		valid bool
+	}{
+		{"", nil, true}, {"day", nil, true}, {"year", &viewsmodel.ViewGroupBy{Property: "status"}, true},
+		{"quarter", &viewsmodel.ViewGroupBy{FieldID: "priority"}, true}, {"hour", nil, false},
+		{"", &viewsmodel.ViewGroupBy{}, false}, {"", &viewsmodel.ViewGroupBy{Property: "priority"}, false},
+		{"", &viewsmodel.ViewGroupBy{FieldID: "labels"}, false}, {"", &viewsmodel.ViewGroupBy{FieldID: "gone"}, false},
+	} {
+		settings, err := NormalizeProjectViewScheduleSettings(&ProjectViewScheduleSettings{Zoom: test.zoom, ColorBy: test.by}, "list")
+		if err == nil {
+			err = ViewCatalog{}.ValidateSchedule(settings, ProjectHierarchyTree{}, fields)
+		}
+		if (err == nil) != test.valid {
+			t.Errorf("%q %+v: %v", test.zoom, test.by, err)
+		}
+	}
+}
+
 func TestProjectViewScheduleTemplateImportRewritesIndependentColumns(t *testing.T) {
 	ordinaryColumns := []string{"__type"}
 	scheduleColumns := []string{"__schedule", "planned"}
 	required := false
 	view := ProjectTemplateSharedView{SourceID: "timeline", ViewInput: ViewInput{TypeID: "issue", Mode: projectViewModeTree,
+		GroupBy: &viewsmodel.ViewGroupBy{FieldID: "planned"},
 		Columns: &ordinaryColumns, Tree: &ProjectTreeViewSettings{TreeID: "delivery", Depth: 2},
 		Schedule: &ProjectViewScheduleSettings{Columns: &scheduleColumns,
 			Levels:     []ProjectViewScheduleLevel{{Level: 2, Columns: &scheduleColumns}},
 			NodeFilter: &ProjectViewScheduleNodeFilter{ScheduleRequired: &required, Statuses: []string{"active"}}, ShowTasks: true,
-			Layout: "calendar", Calendar: &viewsmodel.ProjectViewCalendarSettings{StartFieldID: "planned"}},
+			Layout: "calendar", Calendar: &viewsmodel.ProjectViewCalendarSettings{StartFieldID: "planned"},
+			Zoom: "week", ColorBy: &viewsmodel.ViewGroupBy{FieldID: "planned"}},
 	}}
 	field := ProjectTemplateImportReference{Kind: projectDefinitionField, ID: "planned"}
 	component := projectImportComponent{Ref: ProjectTemplateImportReference{Kind: projectTemplateComponentSharedView, ID: view.SourceID}, Definition: view}
@@ -98,6 +122,7 @@ func TestProjectViewScheduleTemplateImportRewritesIndependentColumns(t *testing.
 		!slices.Equal(*got.Schedule.ColumnsForLevel(1), []string{"__schedule", "local-planned"}) ||
 		!slices.Equal(*got.Schedule.ColumnsForLevel(2), []string{"__schedule", "local-planned"}) || got.Schedule.ColumnsForLevel(3) != nil ||
 		got.Schedule.Layout != "calendar" || got.Schedule.Calendar.StartFieldID != "local-planned" || view.Schedule.Calendar.StartFieldID != "planned" ||
+		got.Schedule.Zoom != "week" || got.Schedule.ColorBy.FieldID != "local-planned" || got.GroupBy.FieldID != "local-planned" || view.GroupBy.FieldID != "planned" ||
 		!got.Schedule.ShowTasks || got.Schedule.NodeFilter.ScheduleRequired == nil || *got.Schedule.NodeFilter.ScheduleRequired {
 		t.Fatalf("template import did not preserve independent schedule columns and filters: %+v", got.Schedule)
 	}
