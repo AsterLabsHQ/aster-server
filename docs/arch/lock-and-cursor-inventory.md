@@ -40,7 +40,7 @@
 | [internal/data/authzsql/project_access.go:20](../../internal/data/authzsql/project_access.go#L20) | `ProjectRoleAccessLockSQL` | `FOR UPDATE OF p, m` |
 | [internal/data/authzsql/project_access.go:23](../../internal/data/authzsql/project_access.go#L23) | `ProjectRoleAccessShareSQL` | `FOR SHARE OF p, m` |
 | [internal/data/authzsql/project_access.go:33](../../internal/data/authzsql/project_access.go#L33) | `ProjectRoleAccessWithProjectLockSQL` | `FOR UPDATE OF p, m` |
-| [internal/data/automation/record_projections.go:43](../../internal/data/automation/record_projections.go#L43) | `RefreshPlanNodeDatesTx` | `FOR NO KEY UPDATE` |
+| [internal/data/automation/record_projections.go:47](../../internal/data/automation/record_projections.go#L47) | `RefreshPlanNodeDatesTx` | `FOR NO KEY UPDATE` |
 | [internal/data/automation/worker.go:70](../../internal/data/automation/worker.go#L70) | `automationProjectCandidateSQL` | `FOR SHARE OF p SKIP LOCKED` |
 | [internal/data/automation/worker.go:167](../../internal/data/automation/worker.go#L167) | `runAutomationEventProject` | `FOR UPDATE OF p SKIP LOCKED` |
 | [internal/data/automation/worker.go:169](../../internal/data/automation/worker.go#L169) | `runAutomationEventProject` | `FOR SHARE OF p SKIP LOCKED` |
@@ -296,7 +296,7 @@
 | [internal/data/workitem/record_batch_job.go:297](../../internal/data/workitem/record_batch_job.go#L297) | `CancelRecordBatch` | `FOR UPDATE` |
 | [internal/data/workitem/record_batch_job.go:374](../../internal/data/workitem/record_batch_job.go#L374) | `claimRecordBatch` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/workitem/record_batch_job.go:445](../../internal/data/workitem/record_batch_job.go#L445) | `runRecordBatch` | `FOR UPDATE` |
-| [internal/data/workitem/record_batch_job.go:652](../../internal/data/workitem/record_batch_job.go#L652) | `CleanupExpiredRecordBatches` | `FOR UPDATE SKIP LOCKED) due` |
+| [internal/data/workitem/record_batch_job.go:651](../../internal/data/workitem/record_batch_job.go#L651) | `CleanupExpiredRecordBatches` | `FOR UPDATE SKIP LOCKED) due` |
 | [internal/data/workitem/record_batch_node_action.go:678](../../internal/data/workitem/record_batch_node_action.go#L678) | `readNodeIntentMemberFence` | `FOR SHARE OF s` |
 | [internal/data/workitem/record_batch_node_action.go:702](../../internal/data/workitem/record_batch_node_action.go#L702) | `readNodeIntentMemberFence` | `FOR SHARE OF member,account` |
 | [internal/data/workitem/record_business_line.go:138](../../internal/data/workitem/record_business_line.go#L138) | `readCreateBusinessLineDirectoryRevision` | `FOR SHARE` |
@@ -356,4 +356,4 @@
 | [internal/data/workitem/link_query.go:239](../../internal/data/workitem/link_query.go#L239) | `decodeRecordLinkCursor` |
 | [internal/data/workitem/related_view_read.go:280](../../internal/data/workitem/related_view_read.go#L280) | `decodeDetailRelatedPosition` |
 | [internal/data/workitem/related_view_read.go:620](../../internal/data/workitem/related_view_read.go#L620) | `decodeRelatedViewOperationCursor` |
-| [internal/data/workitem/service.go:384](../../internal/data/workitem/service.go#L384) | `decodeRecordHistoryPosition` |
+| [internal/data/workitem/service.go:383](../../internal/data/workitem/service.go#L383) | `decodeRecordHistoryPosition` |
