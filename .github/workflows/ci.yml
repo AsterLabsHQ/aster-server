@@ -483,3 +483,58 @@ jobs:
           for tag in "${tags[@]}"; do
             docker image push "$tag"
           done
+
+  publish-services:
+    name: Publish the ${{ matrix.service }} image to GHCR
+    needs: [ci-gate, container-smoke]
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [identity, project, workitem, planning, insights]
+    steps:
+      - name: Download the image that was checked
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: aster-${{ matrix.service }}-image
+          path: ${{ runner.temp }}/image
+          digest-mismatch: error
+
+      # The same tags as for aster-server in docker.yml.
+      - name: Choose the tags
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/asterlabshq/aster-${{ matrix.service }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push the image
+        env:
+          IMAGE: aster-${{ matrix.service }}:ci-smoke
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          test -n "$TAGS"
+          docker image load --input "$RUNNER_TEMP/image/image.tar"
+          mapfile -t tags <<< "$TAGS"
+          for tag in "${tags[@]}"; do
+            docker image tag "$IMAGE" "$tag"
+            docker image push "$tag"
+          done
