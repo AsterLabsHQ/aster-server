@@ -27,7 +27,7 @@ func TestMutedNotificationsAcceptOnlyKindsThatMayWait(t *testing.T) {
 	if err != nil || !slices.Equal(got.MutedKinds, []string{"agent_failed", "work_item_due"}) || !slices.Equal(got.MutedProjectIDs, []string{"a", "b"}) {
 		t.Fatalf("muted lists %+v, %v", got, err)
 	}
-	for _, kind := range []string{"comment_mention", "comment_reply", "space_access_review", "agent_question", "unknown"} {
+	for _, kind := range []string{"comment_mention", "space_access_review", "agent_question", "unknown"} {
 		if err := update([]string{kind}, []string{}); !errs.HasCode(err, "invalid_notification_preferences") {
 			t.Errorf("muted %s: %v", kind, err)
 		}

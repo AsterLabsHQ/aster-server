@@ -18,19 +18,22 @@ type CommentMentionWrite struct {
 type FollowerCandidate struct {
 	MemberID     string
 	ThreadAuthor bool
+	Follows      bool
 	Mentioned    bool
 	FollowMuted  bool
+	ReplyMuted   bool
 }
 
 // Explicit mentions have a separate event. A direct reply outranks a muted follow.
+// When replies are muted, a follower still hears about them like any other comment.
 func SelectFollowerRecipients(candidates []FollowerCandidate) (followers, replies []string) {
 	for _, candidate := range candidates {
 		switch {
 		case candidate.Mentioned:
 			continue
-		case candidate.ThreadAuthor:
+		case candidate.ThreadAuthor && !candidate.ReplyMuted:
 			replies = append(replies, candidate.MemberID)
-		case !candidate.FollowMuted:
+		case candidate.Follows && !candidate.FollowMuted:
 			followers = append(followers, candidate.MemberID)
 		}
 	}

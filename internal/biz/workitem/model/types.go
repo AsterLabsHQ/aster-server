@@ -65,6 +65,8 @@ type RecordComment struct {
 	MentionMemberIDs []string                `json:"mentionMemberIds"`
 	Files            []RecordCommentFile     `json:"files"`
 	Reactions        []RecordCommentReaction `json:"reactions"`
+	Actions          []string                `json:"actions,omitempty"`
+	LatestReplies    []RecordComment         `json:"latestReplies,omitempty"`
 	Revision         int64                   `json:"revision"`
 	CreatedAt        time.Time               `json:"createdAt"`
 	UpdatedAt        time.Time               `json:"updatedAt"`

@@ -104,13 +104,39 @@ func RequireCommentWritable(archived bool) error {
 }
 
 func (current RecordComment) RequireChange(memberID string, admin, deleting bool, revision int64) error {
-	if memberID == "" || (current.AuthorMemberID != memberID && !(deleting && admin)) {
+	if !current.allowsChange(memberID, admin, deleting) {
 		return errs.Forbidden("record_comment_forbidden", "当前成员没有操作此评论的权限")
 	}
 	if current.Revision != revision {
 		return StaleRecordCommentRevision()
 	}
 	return nil
+}
+
+func (current RecordComment) allowsChange(memberID string, admin, deleting bool) bool {
+	return memberID != "" && (current.AuthorMemberID == memberID || deleting && admin)
+}
+
+const (
+	RecordCommentUpdate = "update"
+	RecordCommentDelete = "delete"
+	// RecordCommentLatestReplies is how many replies a list shows below a root.
+	RecordCommentLatestReplies = 3
+)
+
+// AllowedActions tells a reader which commands RequireChange would accept.
+func (current RecordComment) AllowedActions(memberID string, admin, archived bool) []string {
+	actions := []string{}
+	if current.Deleted || RequireCommentWritable(archived) != nil {
+		return actions
+	}
+	if current.allowsChange(memberID, admin, false) {
+		actions = append(actions, RecordCommentUpdate)
+	}
+	if current.allowsChange(memberID, admin, true) {
+		actions = append(actions, RecordCommentDelete)
+	}
+	return actions
 }
 
 func StaleRecordCommentRevision() error {

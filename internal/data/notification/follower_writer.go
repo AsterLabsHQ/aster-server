@@ -68,16 +68,17 @@ func loadFollowerNotificationRecipients(ctx context.Context, tx *sql.Tx, input n
 			AND (prior.id=posted.parent_comment_id OR prior.parent_comment_id=posted.parent_comment_id)
 		WHERE posted.parent_comment_id IS NOT NULL AND prior.deleted_at IS NULL
 	), followed AS (
-		SELECT tenant_id,project_id,record_id,member_id,bool_or(reply) AS reply
+		SELECT tenant_id,project_id,record_id,member_id,bool_or(reply) AS reply,bool_or(NOT reply) AS follows
 		FROM audience GROUP BY tenant_id,project_id,record_id,member_id
 	)
-	SELECT followed.member_id,followed.reply,
+	SELECT followed.member_id,followed.reply,followed.follows,
 		EXISTS (SELECT 1 FROM record_comment_mentions mention
 			WHERE (mention.tenant_id,mention.project_id,mention.record_id,mention.comment_id,mention.member_id)=
 				(followed.tenant_id,followed.project_id,followed.record_id,NULLIF($6::text,'')::uuid,followed.member_id)
 				AND mention.removed_at IS NULL),
 		('followed_work_item'=ANY(COALESCE(pref.muted_kinds,'{}'::text[]))
-			OR followed.project_id=ANY(COALESCE(pref.muted_project_ids,'{}'::text[])))
+			OR followed.project_id=ANY(COALESCE(pref.muted_project_ids,'{}'::text[]))),
+		'comment_reply'=ANY(COALESCE(pref.muted_kinds,'{}'::text[]))
 	FROM followed
 	JOIN records item ON (item.tenant_id,item.project_id,item.id)=(followed.tenant_id,followed.project_id,followed.record_id)
 	JOIN project_members recipient ON (recipient.tenant_id,recipient.project_id,recipient.member_id)=
@@ -108,7 +109,7 @@ func loadFollowerNotificationRecipients(ctx context.Context, tx *sql.Tx, input n
 	}
 	audience, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (notificationmodel.FollowerCandidate, error) {
 		var candidate notificationmodel.FollowerCandidate
-		err := row.Scan(&candidate.MemberID, &candidate.ThreadAuthor, &candidate.Mentioned, &candidate.FollowMuted)
+		err := row.Scan(&candidate.MemberID, &candidate.ThreadAuthor, &candidate.Follows, &candidate.Mentioned, &candidate.FollowMuted, &candidate.ReplyMuted)
 		return candidate, err
 	})
 	if err != nil {

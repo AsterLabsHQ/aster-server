@@ -15,6 +15,7 @@ import (
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzread"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 )
 
 const projectRowColumns = authzsql.ProjectRowColumns
@@ -348,8 +349,9 @@ func loadRecordHierarchySummaries(ctx context.Context, tx *sql.Tx, actor workite
 	})
 }
 
-// Record returns one active work item visible to actor in projectID, projected
+// Record returns one work item visible to actor in projectID, projected
 // with field permissions, computed formulas, hierarchy summary, and scoped revision.
+// Members can also read archived items. Applications only see active ones.
 func (s *Service) Record(ctx context.Context, actor workitembiz.Actor, projectID, recordID string) (workitembiz.Record, error) {
 	var result workitembiz.Record
 	err := s.tx.ReadOnly(ctx, func(tx *sql.Tx) error {
@@ -357,10 +359,11 @@ func (s *Service) Record(ctx context.Context, actor workitembiz.Actor, projectID
 		if err != nil {
 			return err
 		}
-		if err := access.requireVisible(ctx, recordID); err != nil {
+		activeOnly := actor.IsApplication()
+		if err := access.requireRecordVisibility(ctx, recordID, activeOnly); err != nil {
 			return err
 		}
-		record, err := findFullRecord(ctx, tx, actor.TenantID(), projectID, recordID)
+		record, err := lookupFullRecord(ctx, tx, actor.TenantID(), projectID, recordID, !activeOnly)
 		if err != nil {
 			return err
 		}
@@ -384,7 +387,11 @@ func (s *Service) Record(ctx context.Context, actor workitembiz.Actor, projectID
 		if err != nil {
 			return err
 		}
-		record.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, authzsql.Active)
+		if err := tx.QueryRowContext(ctx, `SELECT `+statussql.Color+` FROM records r WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`,
+			actor.TenantID(), projectID, record.ID).Scan(&record.StatusColor); err != nil {
+			return err
+		}
+		record.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, recordReadLifecycle(activeOnly))
 		if err != nil {
 			return err
 		}

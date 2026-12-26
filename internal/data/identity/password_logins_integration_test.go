@@ -102,8 +102,8 @@ func TestPasswordLifecycleOnPostgres(t *testing.T) {
 	}
 	resolved, err := svc.ResolveMemberSession(ctx, tenantID, rotated.Token)
 	mustIdentity(t, err)
-	if resolved.Login != login {
-		t.Fatalf("resolved member session returned login %q, want %q", resolved.Login, login)
+	if resolved.Login != login || !resolved.CanChangePassword {
+		t.Fatalf("resolved member session returned login %q, password %t, want %q", resolved.Login, resolved.CanChangePassword, login)
 	}
 	renewed, err := svc.RenewMemberSession(ctx, tenantID, rotated.Token)
 	mustIdentity(t, err)

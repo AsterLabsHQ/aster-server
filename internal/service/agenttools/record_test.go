@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
@@ -12,7 +13,7 @@ import (
 
 func TestRecordOutput(t *testing.T) {
 	item := workitemmodel.Record{
-		ID: "item", WorkItemRevision: "agent", Values: map[string]json.RawMessage{"score": json.RawMessage("3")},
+		ID: "item", WorkItemRevision: "agent", ArchivedAt: new(time.Time), Values: map[string]json.RawMessage{"score": json.RawMessage("3")},
 	}
 	fields := make([]workitemmodel.RecordFormField, 2)
 	fields[0].ID, fields[0].Kind = "score", "number"
@@ -21,7 +22,7 @@ func TestRecordOutput(t *testing.T) {
 		{ID: "root", Deleted: true},
 		{ID: "comment", ParentCommentID: "root", Body: "body"},
 	}, true)
-	if got.ProjectID != "project" || got.ID != "item" || got.Revision != "agent" || len(got.Fields) != 2 ||
+	if got.ProjectID != "project" || got.ID != "item" || got.Revision != "agent" || !got.Archived || len(got.Fields) != 2 ||
 		string(got.Fields[0].Value) != "3" || got.Fields[0].ReadOnly || !got.Fields[1].ReadOnly ||
 		len(got.Comments) != 1 || got.Comments[0].ID != "comment" || !got.MoreComments {
 		t.Fatalf("record output: %+v", got)
