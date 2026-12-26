@@ -23,7 +23,7 @@ var processEntries = []ProcessEntry{
 	{"run-media-jobs", workerProcess, "Runtime database role, private storage and coordinator mTLS certificate. Process approved media recipes under fenced leases without direct runtime access."},
 	{"run-workflow-jobs", workerProcess, "Runtime database role and private object storage. Reconcile cross-project plans, cross-space synchronization, workflow upgrades, type reuse, record imports, background exports, background batches and member node submissions from queue coordinates."},
 	{"run-automation", workerProcess, "Runtime database role. Run event, deadline, recurring deadline, dwell, collection and metric digest work under current installation and publisher authority."},
-	{"deliver-events", workerProcess, "Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery."},
+	{"deliver-events", workerProcess, "Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery. With SMTP configured, use the identity key to decrypt queued identity mail and recheck member preferences and visibility before sending notification mail."},
 	{"relay-events", workerProcess, "Runtime database role and Kafka produce authority over the configured internal topic."},
 	{"project-events", workerProcess, "Runtime database role and Kafka consume authority over the configured internal topic."},
 	{"inspect-event-pipeline", operator, "Database read access and Kafka metadata access. Contains internal delivery and projection diagnostics."},

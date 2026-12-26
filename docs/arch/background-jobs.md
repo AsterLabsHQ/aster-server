@@ -1,6 +1,13 @@
 # 后台任务运行契约
 
-`run-workflow-jobs` 运行节点意图、跨项目节点启动、流程升级、类型复用、跨空间同步、分批导入、后台导出、后台批量修改和定期维护。设为 inline 的 `serve` 和独立进程使用相同的 [工作流构造函数](../../internal/server/worker/workflow.go)。[队列运行器](../../pkg/jobrunner/runner.go) 负责轮询、退避和退出时等待在途任务完成。`run-automation` 为六个调度队列各开一个循环。`deliver-events` 独立运行 Webhook、通知渠道和身份邮件，各自使用四个并发循环。身份邮件（`identity_mail`）用 `ONES_IDENTITY_KEY` 解密内容，经 `ONES_SMTP_ADDR` 发送，发出或过期后即删除。缺少其中一项时该队列保持空闲。
+`run-workflow-jobs` 运行节点意图、跨项目节点启动、流程升级、类型复用、邀请角色授予、跨空间同步、分批导入、后台导出、后台批量修改、工作项状态时段计算、到期提醒和定期维护。设为 inline 的 `serve` 和独立进程使用相同的[工作流构造函数](../../internal/server/worker/workflow.go)。[队列运行器](../../pkg/jobrunner/runner.go)负责轮询、退避和退出时等待在途任务完成。`run-automation` 为六个调度队列各开一个循环。
+
+`deliver-events` 独立运行 [Webhook、通知渠道和两条邮件队列](../../cmd/internal/cli/delivery.go)，每条启用的队列各有四个并发循环。未配置 SMTP 时，`identity_mail` 保持空闲，`notification_mail` 不启动。配置了 `ONES_SMTP_ADDR` 却缺少 `ONES_IDENTITY_KEY` 时，整个进程无法通过[配置校验](../services.md#邮件)。
+
+- [身份邮件](../../internal/data/identity/verification_codes.go)（`identity_mail`）用身份密钥解密验证码、组织邀请和应急登录通知。发送成功后删除待发内容，过期邮件由队列清理。
+- [成员通知邮件](../../internal/data/notification/mail.go)（`notification_mail`）按成员偏好即时投递或每日汇总。发送前复核成员状态、已验证邮箱、通知偏好和来源可见性。
+
+两条邮件队列在事务外发送邮件。结算成功、失败和重试时，租约令牌必须匹配，且按数据库时间仍未过期。每日汇总在锁定成员偏好时也检查租约。
 
 `record_batch` 以创建者当前的权限，对创建时固定的最多 5000 条工作项逐组执行修改、流转、归档或删除。每组最多 50 条，与进度在同一个事务内提交，因此不会重复或遗漏；被拒的工作项单独记下原因，不影响其他工作项。修订号已变化的工作项会被拒绝。一次最多运行约 30 秒，然后让出给下一个任务；取消时，正在修改的一组会回滚。记录在 24 小时后删除。
 
@@ -58,7 +65,7 @@ Webhook 和通知渠道以持久化的上次认领时间轮转租户及端点。
 
 ### 积压采集与告警
 
-共享库的每条队列只由运行它的进程采集。流程队列由 `run-workflow-jobs` 采集，内联部署改由 `serve` 采集，两者只启一个。文件、自动化和渠道投递分别由 `run-file-jobs`、`run-automation` 和 `deliver-events` 采集。独立 Worker 只采集[本服务](service-boundaries.yaml)已接管且本次选中的可观测队列。周期清理、`agent_run` 和两个媒体任务不报积压。交接时[先禁旧再启新](../services.md#队列交接)。
+共享库的每条可观测队列只由运行它的进程采集。流程队列由 `run-workflow-jobs` 采集，内联部署改由 `serve` 采集，两者只启一个。工作项状态时段（`work_item_status_spans`）仍需读取项目表，由[共享库采集器](../../internal/data/query/backlog/worker.go)查询。文件、自动化和 Webhook 与通知渠道投递分别由 `run-file-jobs`、`run-automation` 和 `deliver-events` 采集。独立 Worker 只采集[本服务](service-boundaries.yaml)已接管且本次选中的可观测队列。周期清理、到期提醒、`agent_run`、两条邮件队列和两个媒体任务不报积压。交接时[先禁旧再启新](../services.md#队列交接)。
 
 每次任务采集共用一个只读可重复读事务和首次查询的 `statement_timestamp()`。事件采集只执行一条只读语句。两者均不认领任务，空队列报零，查询失败或超过两秒跳过该次采集。看板应区分零值和缺失样本。
 

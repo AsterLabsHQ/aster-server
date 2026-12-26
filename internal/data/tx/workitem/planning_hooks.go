@@ -17,10 +17,13 @@ type TaskOnCreateHooks struct {
 	AppendTaskNodeChanged func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID, ownerID string, task workitemmodel.Record, previousNodeID, nodeID string) error
 }
 
+// ResolvePreset lets planning use the same read snapshot for values and workflow selection.
+type ResolvePreset func(ctx context.Context, tx *sql.Tx, revision int64, definition configmodel.ProjectDefinition) (workitemmodel.CreateWorkItemInput, error)
+
 // PendingDateRuleOnCreateHooks owns cross-project date-rule planning and
 // pending-rule persistence during work-item creation until planning extracts.
 type PendingDateRuleOnCreateHooks struct {
-	Plan  func(ctx context.Context, actor workitemmodel.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string) workitemmodel.DateRulePlan
+	Plan  func(ctx context.Context, actor workitemmodel.Actor, projectID string, input workitemmodel.CreateWorkItemInput, key string, resolve ResolvePreset) workitemmodel.DateRulePlan
 	Apply func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, record workitemmodel.Record, nodeFlow *configmodel.ProjectNodeFlow, plan workitemmodel.DateRulePlan, peersLocked bool) (workitemmodel.Record, error)
 }
 
@@ -54,6 +57,7 @@ type PlanDeliverableAndScheduleHooks struct {
 	RecordHasPlanNodeDependencies                func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string) (bool, error)
 	AdvanceRecordNodeStartsWithCauses            func(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID string, graph workitemmodel.RecordNodeGraph, state *workitemmodel.RecordNodeState, current map[string]int, now time.Time, collectCause bool) error
 	RecordPlanDraftPermissions                   func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, projectEditor, writing bool, record workitemmodel.Record, flow *workitemmodel.RecordFlowSnapshot) (canEditDraft, canPublish bool, err error)
+	HasVisibleRecordPlan                         func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin bool, configRevision int64, record workitemmodel.Record) (bool, error)
 	RequireRecordPlanLivePublication             func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, projectEditor, writing bool, record workitemmodel.Record, flow *workitemmodel.RecordFlowSnapshot) error
 	TrimReviewElementDeliverableBinding          func(ctx context.Context, tx *sql.Tx, tenantID, projectID, deliverableID string, attempt int) error
 	PrepareAddReviewElementDeliverable           func(ctx context.Context, tx *sql.Tx, actor workitemmodel.Actor, projectID string, admin, writing bool, source workitemmodel.Record, flowConfigRevision, workflowEpoch int64, node configmodel.ProjectWorkflowNode, elementKey string) (func(context.Context) (string, error), error)

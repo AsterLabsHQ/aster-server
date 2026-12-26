@@ -47,7 +47,7 @@ type recordCreationOptions struct {
 }
 
 func (s *Service) normalizeCreateRecordInput(actor workitembiz.Actor, projectID string, input workitembiz.CreateWorkItemInput) (workitembiz.CreateWorkItemInput, error) {
-	if actor.IsApplication() && (input.AssigneeIDs != nil || input.RoleAssignments != nil || input.RoleAppearanceOverrides != nil || input.PresetID != "") {
+	if actor.IsApplication() && (input.AssigneeIDs != nil || input.RoleAssignments != nil || input.RoleAppearanceOverrides != nil) {
 		return workitembiz.CreateWorkItemInput{}, applicationOperationForbidden()
 	}
 	if input.ExpectedConfigRevision != nil && *input.ExpectedConfigRevision < 1 {
@@ -59,13 +59,11 @@ func (s *Service) normalizeCreateRecordInput(actor workitembiz.Actor, projectID 
 	if input.ExpectedCrossSpaceFieldBindingsRevision != nil && *input.ExpectedCrossSpaceFieldBindingsRevision < 0 {
 		return workitembiz.CreateWorkItemInput{}, invalid("invalid_revision", "预期跨空间关联字段绑定修订号须为非负整数")
 	}
-	if input.PresetID == "" || input.Title != "" {
-		title, err := workitemmodel.NormalizeTitle(input.Title)
-		if err != nil {
-			return workitembiz.CreateWorkItemInput{}, err
-		}
-		input.Title = title
+	title, err := input.CreationTitle(actor)
+	if err != nil {
+		return workitembiz.CreateWorkItemInput{}, err
 	}
+	input.Title = title
 	if input.Values == nil {
 		input.Values = make(map[string]json.RawMessage)
 	}
@@ -175,7 +173,18 @@ func (s *Service) createRecordCommand(ctx context.Context, actor workitembiz.Act
 	var dateRules workitemmodel.DateRulePlan
 	var dateRuleProjects []string
 	if s.planningHooks.RecordPendingDateRuleOnCreate.Plan != nil {
-		dateRules = s.planningHooks.RecordPendingDateRuleOnCreate.Plan(ctx, actor, projectID, input, key)
+		var resolve workitemtx.ResolvePreset
+		if input.PresetID != "" {
+			resolve = func(ctx context.Context, tx *sql.Tx, revision int64, definition configmodel.ProjectDefinition) (workitembiz.CreateWorkItemInput, error) {
+				access, err := loadRecordAccess(ctx, tx, actor, projectID)
+				if err != nil {
+					return workitembiz.CreateWorkItemInput{}, err
+				}
+				access.projectDefinitions = recordProjectDefinitions{revision: definition}
+				return access.applyRecordPreset(ctx, revision, input)
+			}
+		}
+		dateRules = s.planningHooks.RecordPendingDateRuleOnCreate.Plan(ctx, actor, projectID, input, key, resolve)
 		if dateRules != nil {
 			dateRuleProjects = dateRules.ProjectIDs()
 		}
@@ -291,9 +300,8 @@ func staleWorkflowSelection() error {
 func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access recordAccess, actor workitembiz.Actor, projectID string, configRevision int64,
 	input workitembiz.CreateWorkItemInput, opts recordCreationOptions, write bool,
 ) (recordCreation, error) {
-	// Presets are resolved only in the member createRecord command before staging.
-	if input.PresetID != "" {
-		return recordCreation{}, invalid("invalid_preset", "此创建路径不支持使用工作项预设")
+	if err := input.RequireResolvedPreset(); err != nil {
+		return recordCreation{}, err
 	}
 	isTask, workflowJSON, err := access.loadCreatableRecordTypeWithWorkflow(ctx, input.TypeID, write)
 	if err != nil {
@@ -361,7 +369,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 	}
 	if len(input.RoleAssignments) > 0 {
 		roles := projectWorkflowRoleDefinitions(definition, kind)
-		result.RoleAssignments, err = validateRecordRoles(ctx, tx, actor, projectID, roles, input.RoleAssignments)
+		result.RoleAssignments, err = validateRecordRoleAssignments(ctx, tx, actor, projectID, roles, input.RoleAssignments, nil, false, write)
 		if err != nil {
 			return recordCreation{}, err
 		}
@@ -389,7 +397,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 		return recordCreation{}, err
 	}
 	result.BusinessLineID, creation.businessLineSpaceID = selection.id, selection.spaceID
-	workflowID := selectRecordCreationWorkflowForBusinessLine(kind, input.WorkflowID, result.Values, selection.routingKey)
+	workflowID := workitemmodel.SelectRecordCreationWorkflowForBusinessLine(kind, input.WorkflowID, result.Values, selection.routingKey)
 	if input.ExpectedWorkflowID != nil && workflowID != *input.ExpectedWorkflowID {
 		return recordCreation{}, staleWorkflowSelection()
 	}
@@ -671,6 +679,8 @@ type recordUpdate struct {
 	deferRecordAudienceCheck        bool
 	sharedProjectLock               bool
 	previewOverlay                  *automationtx.PreviewSourceOverlay
+	importMembers                   map[string]bool
+	importType                      *configmodel.ProjectWorkItemType
 }
 
 var errFieldsRequireExclusiveProject = errors.New("field update needs the exclusive project lock")
@@ -829,7 +839,8 @@ func crossSpaceStatusWriteMatches(write *workitemtx.CrossSpaceStatusWriteInput, 
 		!dryRun && !input.batch && !input.scheduleProvided && !input.deferRecordAudienceCheck &&
 		input.Title == nil && input.Values == nil && input.TransitionValues == nil && input.BusinessLineID == nil &&
 		input.Schedule == nil && input.AssigneeIDs == nil && input.RoleAssignments == nil && input.RoleAppearanceOverrides == nil &&
-		input.roleAssignmentPatchID == "" && input.ImportID == "" && len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
+		input.roleAssignmentPatchID == "" && input.ImportID == "" && input.importMembers == nil && input.importType == nil &&
+		len(input.batchTransitionAttachmentClaims) == 0 && len(input.removedDeliverableLinks) == 0
 }
 
 func crossSpaceStatusAuditFor(write *workitemtx.CrossSpaceStatusWriteInput, toStatusCategory string, archivedAt *time.Time, archiveOnEnter bool, cause automationmodel.Cause) *workitemtx.CrossSpaceStatusAudit {
@@ -977,7 +988,13 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		result.Status = *input.Status
 	}
 	if input.AssigneeIDs != nil {
-		if err := validateAssignees(ctx, tx, actor.TenantID(), projectID, input.AssigneeIDs); err != nil {
+		if input.importMembers != nil {
+			for _, id := range input.AssigneeIDs {
+				if !input.importMembers[id] {
+					return workitembiz.Record{}, invalid("invalid_assignee", "执行人员必须是当前项目的成员")
+				}
+			}
+		} else if err := validateAssignees(ctx, tx, actor.TenantID(), projectID, input.AssigneeIDs); err != nil {
 			return workitembiz.Record{}, err
 		}
 		result.AssigneeIDs = input.AssigneeIDs
@@ -987,7 +1004,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		if input.roleAssignmentPatchID != "" {
 			retained = before.RoleAssignments
 		}
-		assignments, err := validateRecordRoleAssignments(ctx, tx, actor, projectID, before.RoleDefinitions, input.RoleAssignments, retained, input.roleAssignmentPatchID != "")
+		assignments, err := validateRecordRoleAssignments(ctx, tx, actor, projectID, before.RoleDefinitions, input.RoleAssignments, retained, input.roleAssignmentPatchID != "", true)
 		if err != nil {
 			return workitembiz.Record{}, err
 		}
@@ -1089,7 +1106,9 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 	assigneesChanged := !slices.Equal(before.AssigneeIDs, result.AssigneeIDs)
 	if assigneesChanged {
 		var taskAssigneesChanged bool
-		if err := tx.QueryRowContext(ctx, `SELECT is_task FROM entity_types WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
+		if input.importType != nil {
+			taskAssigneesChanged = input.importType.IsTask
+		} else if err := tx.QueryRowContext(ctx, `SELECT is_task FROM entity_types WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
 			actor.TenantID(), projectID, result.TypeID).Scan(&taskAssigneesChanged); err != nil {
 			return workitembiz.Record{}, err
 		}
@@ -1121,7 +1140,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 				return workitembiz.Record{}, err
 			}
 		}
-		if dryRun {
+		if dryRun && (input.importType == nil || !action.projectVisible) {
 			if err := access.checkProspectiveRecordAudience(ctx, result); err != nil {
 				return result, err
 			}

@@ -49,11 +49,27 @@ type stagedImportRow struct {
 	RawCells  []string `json:"raw_cells"`
 }
 
+// Input errors stay readable even if the uploader later loses access to the item.
+type storedPreviewError struct {
+	importexportbiz.RecordImportRowError
+	InputOnly bool `json:"inputOnly,omitempty"`
+}
+
 type previewRowUpdatePayload struct {
-	RowNumber       int                                    `json:"row_number"`
-	PreviewValid    bool                                   `json:"preview_valid"`
-	PreviewErrors   []importexportbiz.RecordImportRowError `json:"preview_errors"`
-	ParentRowNumber int                                    `json:"parent_row_number"`
+	RowNumber       int                  `json:"row_number"`
+	PreviewValid    bool                 `json:"preview_valid"`
+	PreviewErrors   []storedPreviewError `json:"preview_errors"`
+	PreviewTargetID string               `json:"preview_target_id,omitempty"`
+	PreviewDigest   string               `json:"preview_digest,omitempty"`
+	ParentRowNumber int                  `json:"parent_row_number"`
+}
+
+func storedPreviewErrors(issues []importexportbiz.RecordImportRowError, inputOnly bool) []storedPreviewError {
+	var stored []storedPreviewError
+	for _, issue := range issues {
+		stored = append(stored, storedPreviewError{RecordImportRowError: issue, InputOnly: inputOnly})
+	}
+	return stored
 }
 
 func recordImportNotFound() error {
@@ -260,11 +276,15 @@ func updateRecordImportRowPreviewBatch(ctx context.Context, tx *sql.Tx, tenantID
 	_, err = tx.ExecContext(ctx, `UPDATE record_import_rows r
 		SET preview_valid = v.preview_valid,
 			preview_errors = v.preview_errors,
+			preview_target_id = v.preview_target_id,
+			preview_digest = v.preview_digest,
 			parent_row_number = NULLIF(v.parent_row_number, 0)
 		FROM jsonb_to_recordset($4::jsonb) AS v(
 			row_number integer,
 			preview_valid boolean,
 			preview_errors jsonb,
+			preview_target_id uuid,
+			preview_digest text,
 			parent_row_number integer
 		)
 		WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.import_id = $3::uuid AND r.row_number = v.row_number`,
@@ -274,9 +294,7 @@ func updateRecordImportRowPreviewBatch(ctx context.Context, tx *sql.Tx, tenantID
 
 func checkImportTypeAccess(ctx context.Context, access recordAccess, mode, typeID string) error {
 	if mode == importexportbiz.RecordImportModeUpdate {
-		if access.CheckTypeAccessible != nil {
-			return access.CheckTypeAccessible(ctx, typeID)
-		}
+		return access.CheckTypeAccessible(ctx, typeID)
 	}
 	return access.CheckCreatable(ctx, typeID)
 }
@@ -578,7 +596,8 @@ func (s *Service) UpdateRecordImportMapping(ctx context.Context, actor importexp
 			return importexportbiz.RecordImportSession{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE record_import_rows
-		SET preview_valid = NULL, preview_errors = NULL, parent_row_number = NULL
+		SET preview_valid = NULL, preview_errors = NULL, parent_row_number = NULL,
+			preview_target_id = NULL, preview_digest = NULL
 		WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid`,
 			actor.TenantID(), projectID, importID); err != nil {
 			return importexportbiz.RecordImportSession{}, err

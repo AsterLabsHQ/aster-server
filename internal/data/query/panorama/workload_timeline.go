@@ -20,6 +20,7 @@ import (
 	panoramaquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/panorama"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 )
 
 const (
@@ -193,7 +194,7 @@ func describeWorkloadTimelineStatuses(ctx context.Context, tx *sql.Tx, tenantID 
 		return nil
 	}
 	type status struct{ projectID, recordID, name, category, color string }
-	rows, err := tx.QueryContext(ctx, `SELECT r.project_id,r.id::text,status_definition->>'name',status_definition->>'category',`+platformdb.RecordStatusColorSQL+`
+	rows, err := tx.QueryContext(ctx, `SELECT r.project_id,r.id::text,status_definition->>'name',status_definition->>'category',`+statussql.Color+`
 		FROM unnest($2::text[],$3::text[]::uuid[]) AS selected(project_id,id)
 		JOIN records r ON (r.tenant_id,r.project_id,r.id)=($1,selected.project_id,selected.id)
 		JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.config_revision,flow.type_id,flow.flow_key)

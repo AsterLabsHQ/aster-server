@@ -54,7 +54,7 @@ type CreateWorkItemInput struct {
 	PresetID                                string                             `json:"presetId,omitempty"`
 	BusinessLineID                          string                             `json:"businessLineId,omitempty"`
 	SkipBusinessLineDefault                 bool                               `json:"skipBusinessLineDefault,omitempty"`
-	Title                                   string                             `json:"title"`
+	Title                                   string                             `json:"title,omitempty"`
 	Values                                  map[string]json.RawMessage         `json:"values,omitempty"`
 	OwnerID                                 string                             `json:"ownerId,omitempty"`
 	OwnerNodeID                             string                             `json:"ownerNodeId,omitempty"`
@@ -552,7 +552,7 @@ type RecordTypeChangeDroppedLink struct {
 
 // RecordTypeChangePreview is the dry-run result of changing one work item's type.
 type RecordTypeChangePreview struct {
-	PreviewHash        string                                `json:"previewHash"`
+	PreviewHash        string                                `json:"previewHash,omitempty"`
 	Action             string                                `json:"action"`
 	TargetWorkflowID   string                                `json:"targetWorkflowId"`
 	TargetStatusID     string                                `json:"targetStatusId"`
@@ -609,7 +609,7 @@ type RecordMoveStaysBehind struct {
 
 // RecordMovePreview is the dry-run result of moving one work item to another project.
 type RecordMovePreview struct {
-	PreviewHash      string                                `json:"previewHash"`
+	PreviewHash      string                                `json:"previewHash,omitempty"`
 	CanMove          bool                                  `json:"canMove"`
 	TargetType       *RecordMoveTargetType                 `json:"targetType,omitempty"`
 	MappedFields     []RecordTypeChangeFieldMappingPreview `json:"mappedFields"`
@@ -620,6 +620,9 @@ type RecordMovePreview struct {
 	StaysBehind      RecordMoveStaysBehind                 `json:"staysBehind"`
 	Blockers         []configmodel.ConfigurationIssue      `json:"blockers"`
 }
+
+// MaxSprintScopeItems bounds both scope capture and report details.
+const MaxSprintScopeItems = 1000
 
 // MoveSprintItemsInput moves linked items from a sprint to another sprint or out of sprints.
 type MoveSprintItemsInput struct {

@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	importexportbiz "github.com/AsterLabsHQ/aster-server/internal/biz/importexport"
+	importexportmodel "github.com/AsterLabsHQ/aster-server/internal/biz/importexport/model"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
 
@@ -18,8 +19,7 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 		return importexportbiz.RecordImportPreviewResult{}, missing("project_not_found", "项目不存在或无法访问")
 	}
 
-	return inTransaction(ctx, s.tx, nil, func(tx *sql.Tx) (importexportbiz.RecordImportPreviewResult, error) {
-
+	preview := func(tx *sql.Tx) (importexportbiz.RecordImportPreviewResult, error) {
 		revision, err := s.collaborators.AuthorizeRecordForm(ctx, tx, actor, projectID)
 		if err != nil {
 			return importexportbiz.RecordImportPreviewResult{}, err
@@ -27,7 +27,7 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 		if revision == 0 {
 			return importexportbiz.RecordImportPreviewResult{}, conflict("project_unpublished", "项目尚未发布工作项配置")
 		}
-		row, err := loadRecordImportSessionRow(ctx, tx, actor.TenantID(), projectID, importID, true)
+		row, err := loadRecordImportSessionRow(ctx, tx, actor.TenantID(), projectID, importID, false)
 		if err != nil {
 			return importexportbiz.RecordImportPreviewResult{}, err
 		}
@@ -62,17 +62,11 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 		if err != nil {
 			return importexportbiz.RecordImportPreviewResult{}, err
 		}
-		checker := s.newRecordImportPreviewChecker(tx, actor, projectID, access)
 		if row.session.Mode == importexportbiz.RecordImportModeUpdate {
-			return s.previewUpdateRecordImportTx(ctx, tx, actor, projectID, importID, revision, row, access, source, schema, columns, columnErrors, members, checker)
+			return s.previewUpdateRecordImportTx(ctx, tx, actor, projectID, importID, revision, row, access, source, schema, columns, columnErrors, members)
 		}
+		checker := s.newRecordImportPreviewChecker(tx, actor, projectID, access)
 		selfHierarchyRel := schema.selfHierarchyRelation()
-
-		type fetchedImportRow struct {
-			rowNumber int
-			rowIndex  int
-			rawCells  []string
-		}
 
 		rowNumbers := make([]int, 0, row.session.TotalRows)
 		parentRowRefs := make(map[int]int)
@@ -84,25 +78,7 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 
 		lastRowIndex := 0
 		for {
-			rows, err := tx.QueryContext(ctx, `SELECT row_number, row_index, raw_cells
-			FROM record_import_rows
-			WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid AND row_index > $4
-			ORDER BY row_index ASC
-			LIMIT $5`, actor.TenantID(), projectID, importID, lastRowIndex, recordImportReadBatchSize)
-			if err != nil {
-				return importexportbiz.RecordImportPreviewResult{}, err
-			}
-			batch, err := platformdb.ScanRows(rows, func(r scanner) (fetchedImportRow, error) {
-				var item fetchedImportRow
-				var rawJSON []byte
-				if err := r.Scan(&item.rowNumber, &item.rowIndex, &rawJSON); err != nil {
-					return fetchedImportRow{}, err
-				}
-				if err := json.Unmarshal(rawJSON, &item.rawCells); err != nil {
-					return fetchedImportRow{}, err
-				}
-				return item, nil
-			})
+			batch, err := loadPreviewRows(ctx, tx, actor.TenantID(), projectID, importID, lastRowIndex)
 			if err != nil {
 				return importexportbiz.RecordImportPreviewResult{}, err
 			}
@@ -318,7 +294,10 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 			rowErrorsByRow[r] = append(rowErrorsByRow[r], errs...)
 		}
 
-		// Build deterministic rowErrors list and persist per-row preview state in batches.
+		// Lock the session before its rows. A concurrent edit restarts the entire snapshot.
+		if _, err := loadRecordImportSessionRow(ctx, tx, actor.TenantID(), projectID, importID, true); err != nil {
+			return importexportbiz.RecordImportPreviewResult{}, err
+		}
 		allRowErrors := make([]importexportbiz.RecordImportRowError, 0)
 		validRows := 0
 		errorRows := 0
@@ -337,7 +316,7 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 			updates = append(updates, previewRowUpdatePayload{
 				RowNumber:       r,
 				PreviewValid:    rowValid,
-				PreviewErrors:   errs,
+				PreviewErrors:   storedPreviewErrors(errs, false),
 				ParentRowNumber: parentGraph.ValidRowLinks[r],
 			})
 			if len(updates) >= recordImportInsertBatchSize {
@@ -355,7 +334,7 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 		if len(columnErrors) == 0 && validRows > 0 {
 			previewHash, err = computeRecordImportPreviewHash(
 				actor.TenantID(), projectID, importID, actor, row.session.Mode, row.session.TypeID,
-				revision, row.session.MappingRevision, columns, len(rowNumbers), validRows, 0, 0, errorRows,
+				revision, row.session.MappingRevision, columns, len(rowNumbers), validRows, 0, 0, errorRows, nil,
 			)
 			if err != nil {
 				return importexportbiz.RecordImportPreviewResult{}, err
@@ -395,85 +374,110 @@ func (s *Service) PreviewRecordImport(ctx context.Context, actor importexportbiz
 			RowErrors:       allRowErrors,
 			PreviewHash:     previewHash,
 		}, nil
+	}
+	var result importexportbiz.RecordImportPreviewResult
+	err := s.tx.WithRetry(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead}, platformdb.DefaultRetryPolicy(), func(tx *sql.Tx) error {
+		var err error
+		result, err = preview(tx)
+		return err
 	})
+	if err != nil {
+		return importexportbiz.RecordImportPreviewResult{}, err
+	}
+	return result, nil
+}
+
+func loadPreviewRows(ctx context.Context, tx *sql.Tx, tenantID, projectID, importID string, after int) ([]queuedImportRow, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT row_number, row_index, raw_cells
+		FROM record_import_rows
+		WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid AND row_index > $4
+		ORDER BY row_index ASC
+		LIMIT $5`, tenantID, projectID, importID, after, recordImportReadBatchSize)
+	if err != nil {
+		return nil, err
+	}
+	return platformdb.ScanRows(rows, func(r scanner) (queuedImportRow, error) {
+		var item queuedImportRow
+		var rawJSON []byte
+		if err := r.Scan(&item.rowNumber, &item.rowIndex, &rawJSON); err != nil {
+			return queuedImportRow{}, err
+		}
+		err := json.Unmarshal(rawJSON, &item.rawCells)
+		return item, err
+	})
+}
+
+// Resolve identifiers before parsing editable cells so exported values can be compared losslessly.
+func loadImportUpdateBatch(ctx context.Context, access recordAccess, idCol importexportbiz.RecordImportColumn,
+	members recordImportMemberDirectory, rows []queuedImportRow,
+) (importexportmodel.UpdateBatch, error) {
+	inputs := make([]UpdateRecordInput, len(rows))
+	for i, row := range rows {
+		if row.previewValid.Valid && !row.previewValid.Bool {
+			continue
+		}
+		// ParseRow reports invalid identifiers with their other cell errors.
+		if input, err := parseUpdateIdentifier(idCol, row.rawCells); err == nil {
+			inputs[i] = input
+		}
+	}
+	batch, err := access.LoadUpdateBatch(ctx, inputs, members.byID)
+	if err != nil {
+		return importexportmodel.UpdateBatch{}, err
+	}
+	for i, input := range inputs {
+		id := input.RecordID
+		if id == "" {
+			id = batch.Codes[input.DisplayCode]
+		}
+		if current, ok := batch.Records[id]; ok {
+			rows[i].current = &current
+		}
+	}
+	return batch, nil
 }
 
 func (s *Service) previewUpdateRecordImportTx(ctx context.Context, tx *sql.Tx, actor importexportbiz.Actor,
 	projectID, importID string, revision int64, row recordImportSessionRow, access recordAccess,
 	source recordImportSource, schema recordImportSchemaContext, columns, columnErrors []importexportbiz.RecordImportColumn,
-	members recordImportMemberDirectory, checker *recordImportPreviewChecker,
+	members recordImportMemberDirectory,
 ) (importexportbiz.RecordImportPreviewResult, error) {
-	type fetchedImportRow struct {
-		rowNumber int
-		rowIndex  int
-		rawCells  []string
-	}
 	idCol, hasIDCol := findUpdateIdentifierColumn(columns)
-	rowNumbers := make([]int, 0, row.session.TotalRows)
-	rowErrorsByRow := make(map[int][]importexportbiz.RecordImportRowError)
+	schema.csv = row.session.FileFormat == importexportbiz.RecordImportFormatCSV
+	updates := make([]previewRowUpdatePayload, 0, row.session.TotalRows)
 	rowChanged := make(map[int]bool)
-	seenTargetRows := make(map[string][]int)
-
+	targetCount := make(map[string]int)
 	lastRowIndex := 0
 	for {
-		rows, err := tx.QueryContext(ctx, `SELECT row_number, row_index, raw_cells
-		FROM record_import_rows
-		WHERE tenant_id = $1 AND project_id = $2 AND import_id = $3::uuid AND row_index > $4
-		ORDER BY row_index ASC
-		LIMIT $5`, actor.TenantID(), projectID, importID, lastRowIndex, recordImportReadBatchSize)
-		if err != nil {
-			return importexportbiz.RecordImportPreviewResult{}, err
-		}
-		batch, err := platformdb.ScanRows(rows, func(r scanner) (fetchedImportRow, error) {
-			var item fetchedImportRow
-			var rawJSON []byte
-			if err := r.Scan(&item.rowNumber, &item.rowIndex, &rawJSON); err != nil {
-				return fetchedImportRow{}, err
-			}
-			if err := json.Unmarshal(rawJSON, &item.rawCells); err != nil {
-				return fetchedImportRow{}, err
-			}
-			return item, nil
-		})
+		batch, err := loadPreviewRows(ctx, tx, actor.TenantID(), projectID, importID, lastRowIndex)
 		if err != nil {
 			return importexportbiz.RecordImportPreviewResult{}, err
 		}
 		if len(batch) == 0 {
 			break
 		}
+		var targets importexportmodel.UpdateBatch
+		if hasIDCol {
+			targets, err = loadImportUpdateBatch(ctx, access, idCol, members, batch)
+			if err != nil {
+				return importexportbiz.RecordImportPreviewResult{}, err
+			}
+		}
 		for _, item := range batch {
 			lastRowIndex = item.rowIndex
-			rowNumbers = append(rowNumbers, item.rowNumber)
-
+			schema.current = item.current
 			parsed := source.ParseRow(schema, columns, members, item.rowNumber, item.rawCells)
+			update := previewRowUpdatePayload{RowNumber: item.rowNumber}
+			inputOnly := len(parsed.errors) > 0 && item.current != nil
 			if hasIDCol && !parsed.erroredColumns[idCol.Target] {
-				var resolvedID string
-				if idCol.Target == importexportbiz.ImportColID {
-					_, visible, err := checker.loadVisibleLocalRecord(ctx, parsed.targetRecordID)
-					if err != nil {
-						return importexportbiz.RecordImportPreviewResult{}, err
-					}
-					if !visible {
-						parsed.addError(importexportbiz.ImportColID, "record_not_found", "工作项不存在或无法访问")
-					} else {
-						resolvedID = parsed.targetRecordID
-					}
+				if item.current == nil {
+					parsed.addErr(idCol.Target, invisibleRecord())
 				} else {
-					id, visible, err := checker.resolveVisibleRecordByCode(ctx, parsed.targetDisplayCode)
-					if err != nil {
-						return importexportbiz.RecordImportPreviewResult{}, err
-					}
-					if !visible {
-						parsed.addError(importexportbiz.ImportColCode, "record_not_found", "工作项不存在或无法访问")
-					} else {
-						resolvedID = id
-					}
-				}
-				if resolvedID != "" {
-					seenTargetRows[resolvedID] = append(seenTargetRows[resolvedID], item.rowNumber)
-					parsed.updateInput.RecordID = resolvedID
+					update.PreviewTargetID = item.current.ID
+					targetCount[item.current.ID]++
 					if len(parsed.errors) == 0 {
-						res, err := access.PrepareUpdate(ctx, revision, parsed.updateInput)
+						parsed.updateInput.RecordID = item.current.ID
+						result, err := targets.PrepareUpdate(ctx, revision, parsed.updateInput)
 						if err != nil {
 							var domain *Error
 							if !errors.As(err, &domain) || domain.Status < 400 || domain.Status >= 500 {
@@ -481,70 +485,56 @@ func (s *Service) previewUpdateRecordImportTx(ctx context.Context, tx *sql.Tx, a
 							}
 							parsed.addErr(mapUpdateErrorColumn(err, idCol.Target), err)
 						} else {
-							rowChanged[item.rowNumber] = res.Changed
+							update.PreviewDigest = result.Digest
+							rowChanged[item.rowNumber] = result.Changed
 						}
 					}
 				}
 			}
-			if len(parsed.errors) > 0 {
-				rowErrorsByRow[item.rowNumber] = parsed.errors
-			}
+			update.PreviewErrors = storedPreviewErrors(parsed.errors, inputOnly)
+			updates = append(updates, update)
 		}
 		if len(batch) < recordImportReadBatchSize {
 			break
 		}
 	}
 
-	// Duplicate rows targeting the same active item invalidate every conflicting row.
-	for _, dupRows := range seenTargetRows {
-		if len(dupRows) <= 1 {
-			continue
-		}
-		for _, r := range dupRows {
-			rowErrorsByRow[r] = append(rowErrorsByRow[r], importexportbiz.RecordImportRowError{
-				RowNumber: r,
+	allRowErrors := make([]importexportbiz.RecordImportRowError, 0)
+	digests := make([]string, len(updates))
+	var updatableRows, unchangedRows, errorRows int
+	for i := range updates {
+		update := &updates[i]
+		if targetCount[update.PreviewTargetID] > 1 {
+			duplicate := importexportbiz.RecordImportRowError{
+				RowNumber: update.RowNumber,
 				Column:    idCol.Target,
 				Code:      "duplicate_import_record",
 				Message:   "导入文件中存在多行指向同一工作项",
-			})
-			delete(rowChanged, r)
-		}
-	}
-
-	allRowErrors := make([]importexportbiz.RecordImportRowError, 0)
-	updatableRows := 0
-	unchangedRows := 0
-	errorRows := 0
-	updates := make([]previewRowUpdatePayload, 0, recordImportInsertBatchSize)
-	for _, r := range rowNumbers {
-		errs := rowErrorsByRow[r]
-		rowValid := len(errs) == 0 && len(columnErrors) == 0
-		if len(errs) > 0 {
-			allRowErrors = append(allRowErrors, errs...)
-		}
-		if rowValid {
-			if rowChanged[r] {
-				updatableRows++
-			} else {
-				unchangedRows++
 			}
-		} else {
+			update.PreviewErrors = append(update.PreviewErrors, storedPreviewError{RecordImportRowError: duplicate})
+		}
+		for _, issue := range update.PreviewErrors {
+			allRowErrors = append(allRowErrors, issue.RecordImportRowError)
+		}
+		digests[i] = update.PreviewDigest
+		update.PreviewValid = len(update.PreviewErrors) == 0 && len(columnErrors) == 0 && update.PreviewDigest != ""
+		switch {
+		case !update.PreviewValid:
 			errorRows++
-		}
-		updates = append(updates, previewRowUpdatePayload{
-			RowNumber:     r,
-			PreviewValid:  rowValid,
-			PreviewErrors: errs,
-		})
-		if len(updates) >= recordImportInsertBatchSize {
-			if err := updateRecordImportRowPreviewBatch(ctx, tx, actor.TenantID(), projectID, importID, updates); err != nil {
-				return importexportbiz.RecordImportPreviewResult{}, err
-			}
-			updates = updates[:0]
+		case rowChanged[update.RowNumber]:
+			updatableRows++
+		default:
+			unchangedRows++
 		}
 	}
-	if err := updateRecordImportRowPreviewBatch(ctx, tx, actor.TenantID(), projectID, importID, updates); err != nil {
+	if _, err := loadRecordImportSessionRow(ctx, tx, actor.TenantID(), projectID, importID, true); err != nil {
 		return importexportbiz.RecordImportPreviewResult{}, err
+	}
+	for start := 0; start < len(updates); start += recordImportInsertBatchSize {
+		batch := updates[start:min(start+recordImportInsertBatchSize, len(updates))]
+		if err := updateRecordImportRowPreviewBatch(ctx, tx, actor.TenantID(), projectID, importID, batch); err != nil {
+			return importexportbiz.RecordImportPreviewResult{}, err
+		}
 	}
 
 	validRows := updatableRows + unchangedRows
@@ -553,7 +543,7 @@ func (s *Service) previewUpdateRecordImportTx(ctx context.Context, tx *sql.Tx, a
 		var err error
 		previewHash, err = computeRecordImportPreviewHash(
 			actor.TenantID(), projectID, importID, actor, row.session.Mode, row.session.TypeID,
-			revision, row.session.MappingRevision, columns, len(rowNumbers), 0, updatableRows, unchangedRows, errorRows,
+			revision, row.session.MappingRevision, columns, len(updates), 0, updatableRows, unchangedRows, errorRows, digests,
 		)
 		if err != nil {
 			return importexportbiz.RecordImportPreviewResult{}, err
@@ -585,7 +575,7 @@ func (s *Service) previewUpdateRecordImportTx(ctx context.Context, tx *sql.Tx, a
 		ImportID:        importID,
 		ConfigRevision:  revision,
 		MappingRevision: row.session.MappingRevision,
-		TotalRows:       len(rowNumbers),
+		TotalRows:       len(updates),
 		CreatableRows:   0,
 		UpdatableRows:   updatableRows,
 		UnchangedRows:   unchangedRows,

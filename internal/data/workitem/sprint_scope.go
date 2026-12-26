@@ -5,87 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
-
-const maxSprintScopeItems = 1000
-
-type sprintRelationConfig struct {
-	relationID   string
-	sprintTypeID string
-	itemTypeID   string
-	sprintIsSrc  bool
-}
-
-type sprintProjectConfig struct {
-	bySprintType map[string][]sprintRelationConfig
-	byRelation   map[string]sprintRelationConfig
-	byItemType   map[string]sprintRelationConfig
-}
-
-func (c sprintProjectConfig) empty() bool {
-	return len(c.bySprintType) == 0
-}
-
-func (c sprintProjectConfig) splitRelations(sprintTypeID string) (sourceRelIDs, targetRelIDs []string) {
-	for _, rel := range c.bySprintType[sprintTypeID] {
-		if rel.sprintIsSrc {
-			sourceRelIDs = append(sourceRelIDs, rel.relationID)
-		} else {
-			targetRelIDs = append(targetRelIDs, rel.relationID)
-		}
-	}
-	return sourceRelIDs, targetRelIDs
-}
-
-func (c sprintProjectConfig) sprintTypeIDs() []string {
-	ids := make([]string, 0, len(c.bySprintType))
-	for id := range c.bySprintType {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	return ids
-}
-
-func buildSprintProjectConfig(definition configmodel.ProjectDefinition) sprintProjectConfig {
-	cfg := sprintProjectConfig{
-		bySprintType: make(map[string][]sprintRelationConfig),
-		byRelation:   make(map[string]sprintRelationConfig),
-		byItemType:   make(map[string]sprintRelationConfig),
-	}
-	relations := indexBy(definition.Relations, func(rel configmodel.Relation) string { return rel.ID })
-	for _, kind := range definition.Types {
-		if kind.Sprint == nil || len(kind.Sprint.ItemRelationIDs) == 0 {
-			continue
-		}
-		for _, relID := range kind.Sprint.ItemRelationIDs {
-			rel, exists := relations[relID]
-			if !exists {
-				continue
-			}
-			itemTypeID, ok := configengine.SprintItemRelationTarget(rel, kind.ID)
-			if !ok {
-				continue
-			}
-			entry := sprintRelationConfig{
-				relationID:   rel.ID,
-				sprintTypeID: kind.ID,
-				itemTypeID:   itemTypeID,
-				sprintIsSrc:  rel.SourceTypeID == kind.ID,
-			}
-			cfg.bySprintType[kind.ID] = append(cfg.bySprintType[kind.ID], entry)
-			cfg.byRelation[rel.ID] = entry
-			cfg.byItemType[itemTypeID] = entry
-		}
-	}
-	return cfg
-}
 
 type sprintConfigCtxKey struct{}
 
@@ -93,16 +20,16 @@ type cachedSprintConfig struct {
 	tx        *sql.Tx
 	tenantID  string
 	projectID string
-	config    sprintProjectConfig
+	config    configengine.SprintConfig
 }
 
-func withSprintConfigContext(ctx context.Context, tx *sql.Tx, tenantID, projectID string, cfg sprintProjectConfig) context.Context {
+func withSprintConfigContext(ctx context.Context, tx *sql.Tx, tenantID, projectID string, cfg configengine.SprintConfig) context.Context {
 	return context.WithValue(ctx, sprintConfigCtxKey{}, cachedSprintConfig{
 		tx: tx, tenantID: tenantID, projectID: projectID, config: cfg,
 	})
 }
 
-func loadCurrentSprintProjectConfigTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (sprintProjectConfig, error) {
+func loadCurrentSprintProjectConfigTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (configengine.SprintConfig, error) {
 	if cached, ok := ctx.Value(sprintConfigCtxKey{}).(cachedSprintConfig); ok &&
 		cached.tx == tx && cached.tenantID == tenantID && cached.projectID == projectID {
 		return cached.config, nil
@@ -125,16 +52,16 @@ func loadCurrentSprintProjectConfigTx(ctx context.Context, tx *sql.Tx, tenantID,
 		WHERE (p.tenant_id, p.id) = ($1, $2)
 		  AND jsonb_path_exists(r.definition, '$.types[*].sprint')`, tenantID, projectID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return sprintProjectConfig{}, nil
+		return configengine.SprintConfig{}, nil
 	}
 	if err != nil {
-		return sprintProjectConfig{}, err
+		return configengine.SprintConfig{}, err
 	}
 	var definition configmodel.ProjectDefinition
 	if err := json.Unmarshal(raw, &definition); err != nil {
-		return sprintProjectConfig{}, err
+		return configengine.SprintConfig{}, err
 	}
-	return buildSprintProjectConfig(definition), nil
+	return configengine.BuildSprintConfig(definition), nil
 }
 
 func sprintStatusCategoryTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, typeID string, flowConfigRevision int64, flowKey, statusID string) (string, error) {
@@ -201,10 +128,10 @@ type sprintStatusTransition struct {
 // record changes status category (start, restart, complete, reopen, or return to planned).
 func syncSprintScopeOnStatusChangeTx(ctx context.Context, tx *sql.Tx, change sprintStatusTransition) error {
 	cfg, err := loadCurrentSprintProjectConfigTx(ctx, tx, change.tenantID, change.projectID)
-	if err != nil || cfg.empty() {
+	if err != nil || cfg.Empty() {
 		return err
 	}
-	if _, isSprint := cfg.bySprintType[change.nextTypeID]; !isSprint {
+	if !cfg.HasType(change.nextTypeID) {
 		return nil
 	}
 	nextCat, err := sprintStatusCategoryTx(ctx, tx, change.tenantID, change.projectID, change.nextTypeID, change.nextFlowConfigRev, change.nextFlowKey, change.nextStatus)
@@ -212,7 +139,7 @@ func syncSprintScopeOnStatusChangeTx(ctx context.Context, tx *sql.Tx, change spr
 		return err
 	}
 	prevCat := ""
-	if _, prevWasSprint := cfg.bySprintType[change.prevTypeID]; prevWasSprint && change.prevStatus != "" {
+	if cfg.HasType(change.prevTypeID) && change.prevStatus != "" {
 		prevCat, err = sprintStatusCategoryTx(ctx, tx, change.tenantID, change.projectID, change.prevTypeID, change.prevFlowConfigRev, change.prevFlowKey, change.prevStatus)
 		if err != nil {
 			return err
@@ -221,7 +148,7 @@ func syncSprintScopeOnStatusChangeTx(ctx context.Context, tx *sql.Tx, change spr
 	if prevCat == nextCat {
 		return nil
 	}
-	sourceRelIDs, targetRelIDs := cfg.splitRelations(change.nextTypeID)
+	sourceRelIDs, targetRelIDs := cfg.SplitRelations(change.nextTypeID)
 	sourceRelIDs, targetRelIDs = sliceOrEmpty(sourceRelIDs), sliceOrEmpty(targetRelIDs)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
@@ -247,7 +174,7 @@ func syncSprintScopeOnStatusChangeTx(ctx context.Context, tx *sql.Tx, change spr
 				if err != nil {
 					return err
 				}
-				if len(items) > maxSprintScopeItems {
+				if len(items) > workitemmodel.MaxSprintScopeItems {
 					return sprintTooLargeError()
 				}
 				return reopenSprintScopeTx(ctx, tx, change.tenantID, change.projectID, change.recordID, items, now)
@@ -257,7 +184,7 @@ func syncSprintScopeOnStatusChangeTx(ctx context.Context, tx *sql.Tx, change spr
 		if err != nil {
 			return err
 		}
-		if len(items) > maxSprintScopeItems {
+		if len(items) > workitemmodel.MaxSprintScopeItems {
 			return sprintTooLargeError()
 		}
 		return startSprintScopeTx(ctx, tx, change.tenantID, change.projectID, change.recordID, items, now)
@@ -277,7 +204,7 @@ func syncSprintScopeOnStatusChangeTx(ctx context.Context, tx *sql.Tx, change spr
 				if err != nil {
 					return err
 				}
-				if len(items) > maxSprintScopeItems {
+				if len(items) > workitemmodel.MaxSprintScopeItems {
 					return sprintTooLargeError()
 				}
 				if err := startSprintScopeTx(ctx, tx, change.tenantID, change.projectID, change.recordID, items, now); err != nil {
@@ -431,7 +358,7 @@ func addActiveSprintScopeItemTx(ctx context.Context, tx *sql.Tx, tenantID, proje
 	if alreadyOpen {
 		return nil
 	}
-	if enforceLimit && openCount >= maxSprintScopeItems {
+	if enforceLimit && openCount >= workitemmodel.MaxSprintScopeItems {
 		return sprintTooLargeError()
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -465,15 +392,15 @@ func closeActiveSprintScopeItemTx(ctx context.Context, tx *sql.Tx, tenantID, pro
 // through any link creation, deletion, replacement, type change, or move.
 func syncSprintScopeOnLinkChangeTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, link workitembiz.Link, added bool) error {
 	cfg, err := loadCurrentSprintProjectConfigTx(ctx, tx, tenantID, projectID)
-	if err != nil || cfg.empty() {
+	if err != nil || cfg.Empty() {
 		return err
 	}
-	rel, ok := cfg.byRelation[link.RelationID]
+	rel, ok := cfg.Relation(link.RelationID)
 	if !ok {
 		return nil
 	}
 	sprintID, itemID := link.TargetID, link.SourceID
-	if rel.sprintIsSrc {
+	if rel.SprintIsSource {
 		sprintID, itemID = link.SourceID, link.TargetID
 	}
 	if added {
@@ -486,10 +413,10 @@ func syncSprintScopeOnLinkChangeTx(ctx context.Context, tx *sql.Tx, tenantID, pr
 // stay when the item is archived, restored, soft-deleted, recovered, or resumed.
 func syncSprintScopeOnItemLifecycleTx(ctx context.Context, tx *sql.Tx, tenantID, projectID, recordID, typeID string, active bool) error {
 	cfg, err := loadCurrentSprintProjectConfigTx(ctx, tx, tenantID, projectID)
-	if err != nil || cfg.empty() {
+	if err != nil || cfg.Empty() {
 		return err
 	}
-	rel, ok := cfg.byItemType[typeID]
+	rel, ok := cfg.ItemRelation(typeID)
 	if !ok {
 		return nil
 	}
@@ -513,14 +440,14 @@ func syncSprintScopeOnItemLifecycleTx(ctx context.Context, tx *sql.Tx, tenantID,
 		return nil
 	}
 	var sprintID string
-	if rel.sprintIsSrc {
+	if rel.SprintIsSource {
 		err = tx.QueryRowContext(ctx, `SELECT link.source_id::text FROM record_links link
 			WHERE (link.tenant_id, link.project_id, link.relation_id, link.target_id) = ($1, $2, $3, $4::uuid)
-			LIMIT 1`, tenantID, projectID, rel.relationID, recordID).Scan(&sprintID)
+			LIMIT 1`, tenantID, projectID, rel.ID, recordID).Scan(&sprintID)
 	} else {
 		err = tx.QueryRowContext(ctx, `SELECT link.target_id::text FROM record_links link
 			WHERE (link.tenant_id, link.project_id, link.relation_id, link.source_id) = ($1, $2, $3, $4::uuid)
-			LIMIT 1`, tenantID, projectID, rel.relationID, recordID).Scan(&sprintID)
+			LIMIT 1`, tenantID, projectID, rel.ID, recordID).Scan(&sprintID)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -539,10 +466,10 @@ func syncSprintScopeOnTerminationTx(ctx context.Context, tx *sql.Tx, tenantID, p
 		return nil
 	}
 	cfg, err := loadCurrentSprintProjectConfigTx(ctx, tx, tenantID, projectID)
-	if err != nil || cfg.empty() {
+	if err != nil || cfg.Empty() {
 		return err
 	}
-	if _, isSprint := cfg.bySprintType[typeID]; isSprint {
+	if cfg.HasType(typeID) {
 		cat, err := sprintStatusCategoryTx(ctx, tx, tenantID, projectID, typeID, flowConfigRev, flowKey, status)
 		if err != nil || cat != "in_progress" {
 			return err
@@ -550,7 +477,7 @@ func syncSprintScopeOnTerminationTx(ctx context.Context, tx *sql.Tx, tenantID, p
 		if terminated {
 			return completeSprintScopeTx(ctx, tx, tenantID, projectID, recordID)
 		}
-		sourceRelIDs, targetRelIDs := cfg.splitRelations(typeID)
+		sourceRelIDs, targetRelIDs := cfg.SplitRelations(typeID)
 		sourceRelIDs, targetRelIDs = sliceOrEmpty(sourceRelIDs), sliceOrEmpty(targetRelIDs)
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		var hasRows bool
@@ -581,10 +508,10 @@ func syncSprintScopeOnTerminationTx(ctx context.Context, tx *sql.Tx, tenantID, p
 
 func loadRecordSprintIDTx(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, typeID, recordID string, admin bool) (string, error) {
 	cfg, err := loadCurrentSprintProjectConfigTx(ctx, tx, actor.TenantID(), projectID)
-	if err != nil || cfg.empty() {
+	if err != nil || cfg.Empty() {
 		return "", err
 	}
-	rel, ok := cfg.byItemType[typeID]
+	rel, ok := cfg.ItemRelation(typeID)
 	if !ok {
 		return "", nil
 	}
@@ -593,14 +520,14 @@ func loadRecordSprintIDTx(ctx context.Context, tx *sql.Tx, actor workitembiz.Act
 		memberID = ""
 	}
 	var sprintID string
-	if rel.sprintIsSrc {
+	if rel.SprintIsSource {
 		err = tx.QueryRowContext(ctx, `SELECT sprint.id::text
 			FROM record_links link
 			JOIN records sprint ON (sprint.tenant_id, sprint.project_id, sprint.id) = (link.tenant_id, link.project_id, link.source_id)
 			WHERE (link.tenant_id, link.project_id, link.target_id) = ($1, $2, $3::uuid)
 			  AND link.relation_id COLLATE "C" = $4 COLLATE "C"
 			  AND `+authzsql.RowVisible(authzsql.Table("sprint"), authzsql.Param(5), authzsql.Param(6), authzsql.Active)+`
-			LIMIT 1`, actor.TenantID(), projectID, recordID, rel.relationID, memberID, admin).Scan(&sprintID)
+			LIMIT 1`, actor.TenantID(), projectID, recordID, rel.ID, memberID, admin).Scan(&sprintID)
 	} else {
 		err = tx.QueryRowContext(ctx, `SELECT sprint.id::text
 			FROM record_links link
@@ -608,7 +535,7 @@ func loadRecordSprintIDTx(ctx context.Context, tx *sql.Tx, actor workitembiz.Act
 			WHERE (link.tenant_id, link.project_id, link.source_id) = ($1, $2, $3::uuid)
 			  AND link.relation_id COLLATE "C" = $4 COLLATE "C"
 			  AND `+authzsql.RowVisible(authzsql.Table("sprint"), authzsql.Param(5), authzsql.Param(6), authzsql.Active)+`
-			LIMIT 1`, actor.TenantID(), projectID, recordID, rel.relationID, memberID, admin).Scan(&sprintID)
+			LIMIT 1`, actor.TenantID(), projectID, recordID, rel.ID, memberID, admin).Scan(&sprintID)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil

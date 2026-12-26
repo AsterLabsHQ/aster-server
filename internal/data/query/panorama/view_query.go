@@ -19,6 +19,7 @@ import (
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/statussql"
 )
 
 type panoramaQueryOrder struct {
@@ -975,7 +976,7 @@ func populatePanoramaQueryStatuses(ctx context.Context, tx *sql.Tx, tenantID str
 		freeze                                     *panoramaquery.RecordFreeze
 	}
 	dbRows, err := tx.QueryContext(ctx, `SELECT r.project_id, r.id,
-			COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''), `+platformdb.RecordStatusColorSQL+`,
+			COALESCE(status_definition->>'name', ''), COALESCE(status_definition->>'category', ''), `+statussql.Color+`,
 			r.terminated_at, COALESCE(r.terminated_by_member_id, ''), COALESCE(r.termination_reason_id, ''), COALESCE(r.termination_note, ''),
 			r.frozen_at, COALESCE(r.frozen_by_member_id, ''), COALESCE(r.freeze_note, '')
 		FROM unnest($2::text[], $3::uuid[]) requested(project_id, record_id)

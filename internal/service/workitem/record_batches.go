@@ -202,7 +202,7 @@ func (h *Handler) RecordTransitionTargets(ctx kratoshttp.Context, actor workitem
 	if err != nil || recordIDs == nil {
 		return err
 	}
-	result, err := h.service.RecordTransitionTargets(ctx, actor, projectID, recordIDs)
+	result, err := h.selection.RecordTransitionTargets(ctx, actor, projectID, recordIDs)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
@@ -215,7 +215,7 @@ func (h *Handler) RecordCapabilities(ctx kratoshttp.Context, actor workitembiz.A
 	if err != nil || recordIDs == nil {
 		return err
 	}
-	result, err := h.service.RecordCapabilities(ctx, actor, projectID, recordIDs)
+	result, err := h.selection.RecordCapabilities(ctx, actor, projectID, recordIDs)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
@@ -228,7 +228,7 @@ func (h *Handler) RecordAttachments(ctx kratoshttp.Context, actor workitembiz.Ac
 	if err != nil || recordIDs == nil {
 		return err
 	}
-	items, err := h.service.RecordAttachments(ctx, actor, projectID, recordIDs)
+	items, err := h.selection.RecordAttachments(ctx, actor, projectID, recordIDs)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
@@ -251,8 +251,8 @@ func (h *Handler) readRecordSelection(ctx kratoshttp.Context, actor workitembiz.
 	if !h.validSelection(input.RecordIDs, limit) {
 		return "", nil, h.hooks.WriteError(ctx, http.StatusBadRequest, code, fmt.Sprintf("supply 1 to %d distinct work item identifiers", limit))
 	}
-	if ok, err := h.requireService(ctx, actor); !ok {
-		return "", nil, err
+	if h.selection == nil {
+		return "", nil, h.hooks.HandleError(ctx, actor.RequestID, errServiceNotConfigured)
 	}
 	return projectID, input.RecordIDs, nil
 }

@@ -72,7 +72,7 @@ func NewBackendApp(startup context.Context, cfg conf.Config, backend *BackendHTT
 		options = append(options, kratos.Name(cfg.Role.ServiceName()), state.Registrar(d.Registrar))
 	}
 	if cfg.Role == conf.RoleIdentity && cfg.Discovery.UsesRPC() {
-		rpc, err := newIdentityRPC(cfg, deps)
+		rpc, err := newIdentityRPC(cfg, deps, backend.identity, logger)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -159,9 +159,12 @@ func normalizeInvitationRoleGrants(raw []identitybiz.InvitationRoleGrant) ([]ide
 		if (spaceID == "") == (projectID == "") {
 			return nil, invalid("invalid_invitation_role_grant", "每条角色授权须且仅须指定一个空间或项目")
 		}
+		if role == "" {
+			return nil, invalid("invalid_invitation_role_grant", "每条角色授权须指定角色")
+		}
 		if spaceID != "" {
-			if !configIdentifier.MatchString(spaceID) || (role != "admin" && role != "member") {
-				return nil, invalid("invalid_invitation_role_grant", "空间角色授权须指定有效空间和 admin 或 member 角色")
+			if !configIdentifier.MatchString(spaceID) {
+				return nil, invalid("invalid_invitation_role_grant", "角色授权目标无效")
 			}
 			if _, dup := seenSpaces[spaceID]; dup {
 				return nil, invalid("invalid_invitation_role_grants", "不能对同一空间重复授权")
@@ -170,8 +173,8 @@ func normalizeInvitationRoleGrants(raw []identitybiz.InvitationRoleGrant) ([]ide
 			grants = append(grants, identitybiz.InvitationRoleGrant{SpaceID: spaceID, Role: role})
 			continue
 		}
-		if !configIdentifier.MatchString(projectID) || (role != "admin" && role != "editor" && role != "viewer") {
-			return nil, invalid("invalid_invitation_role_grant", "项目角色授权须指定有效项目和 admin、editor 或 viewer 角色")
+		if !configIdentifier.MatchString(projectID) {
+			return nil, invalid("invalid_invitation_role_grant", "角色授权目标无效")
 		}
 		if _, dup := seenProjects[projectID]; dup {
 			return nil, invalid("invalid_invitation_role_grants", "不能对同一项目重复授权")

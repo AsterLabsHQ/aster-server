@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	definitionmodel "github.com/AsterLabsHQ/aster-server/internal/biz/definition/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 )
 
 const (
@@ -50,44 +50,11 @@ func businessLineChoiceFromInput(input workitembiz.CreateWorkItemInput) createBu
 }
 
 func projectFormConditionMatches(condition *configmodel.ProjectFormCondition, values map[string]json.RawMessage) bool {
-	return condition != nil && nodeConditionMatches(configmodel.ProjectNodeCondition(*condition), values)
-}
-
-func nodeConditionMatches(condition configmodel.ProjectNodeCondition, values map[string]json.RawMessage) bool {
-	var actual, expected any
-	if json.Unmarshal(values[condition.FieldID], &actual) != nil || json.Unmarshal(condition.Equals, &expected) != nil {
-		return false
-	}
-	switch value := expected.(type) {
-	case string:
-		actual, ok := actual.(string)
-		return ok && actual == value
-	case bool:
-		actual, ok := actual.(bool)
-		return ok && actual == value
-	default:
-		return false
-	}
+	return workitemmodel.ProjectFormConditionMatches(condition, values)
 }
 
 func recordCreationRuleMatches(conditions []configmodel.ProjectFormCondition, requiredBusinessLineKey, selectedBusinessLineKey string, values map[string]json.RawMessage) bool {
-	return (requiredBusinessLineKey == "" || requiredBusinessLineKey == selectedBusinessLineKey) &&
-		!slices.ContainsFunc(conditions, func(condition configmodel.ProjectFormCondition) bool {
-			return !projectFormConditionMatches(&condition, values)
-		})
-}
-
-func selectRecordCreationWorkflowForBusinessLine(kind configmodel.ProjectWorkItemType, explicit string, values map[string]json.RawMessage, businessLineKey string) string {
-	if explicit != "" {
-		return explicit
-	}
-	for _, rule := range kind.WorkflowSelectionRules {
-		if (rule.BusinessLineKey != "" || len(rule.Conditions) != 0) &&
-			recordCreationRuleMatches(rule.Conditions, rule.BusinessLineKey, businessLineKey, values) {
-			return rule.WorkflowID
-		}
-	}
-	return kind.DefaultWorkflowID
+	return workitemmodel.RecordCreationRuleMatches(conditions, requiredBusinessLineKey, selectedBusinessLineKey, values)
 }
 
 func projectBusinessLineFormRequired(policy *configmodel.ProjectBusinessLineForm, values map[string]json.RawMessage) bool {

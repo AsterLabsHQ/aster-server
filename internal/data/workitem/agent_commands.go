@@ -97,7 +97,7 @@ func (s *Service) runAgentCommand(ctx context.Context, run workitembiz.AgentRun,
 	var parties agentParties
 	var revision int64
 	return s.agentRuns.WithRun(ctx, agenttx.RunCommand{
-		TenantID: run.TenantID, Token: run.Token, Tool: tool,
+		Subject: run.Subject, Token: run.Token, Tool: tool,
 		Lock: func(tx *sql.Tx, scope agentbiz.RunScope) error {
 			var err error
 			if parties, err = newAgentParties(run, scope); err != nil {

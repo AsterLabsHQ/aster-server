@@ -170,6 +170,10 @@ func TestCreateRecordRequestValidation(t *testing.T) {
 		{"invalid media type", "text/plain", "{}", "", http.StatusUnsupportedMediaType},
 		{"null body", "application/json", "null", "", http.StatusBadRequest},
 		{"null field", "application/json", `{"title":null}`, "", http.StatusBadRequest},
+		{"empty preset", "application/json", `{"typeId":"asset","title":"asset","presetId":""}`, "", http.StatusBadRequest},
+		{"invalid preset", "application/json", `{"typeId":"asset","presetId":"bad"}`, "", http.StatusBadRequest},
+		{"explicit empty preset title", "application/json", `{"typeId":"asset","title":"","presetId":"` + httpTestRecordID + `"}`, "", http.StatusBadRequest},
+		{"duplicate preset override", "application/json", `{"typeId":"asset","presetId":"` + httpTestRecordID + `","values":{"priority":null,"priority":"p1"}}`, "", http.StatusBadRequest},
 		{"non-UUID owner", "application/json", `{"typeId":"task","title":"Child","ownerId":"legacy-parent"}`, "", http.StatusBadRequest},
 		{"case-insensitive duplicate", "application/json", `{"title":"first","Title":"second"}`, "", http.StatusBadRequest},
 		{"duplicate initial link property", "application/json", `{"typeId":"asset","title":"asset","initialLinks":[{"relationId":"uses","direction":"forward","Direction":"reverse","recordId":"item"}]}`, "", http.StatusBadRequest},
@@ -211,6 +215,37 @@ func TestCreateRecordRequestValidation(t *testing.T) {
 				t.Fatalf("invalid error response: %s", res.Body)
 			}
 		})
+	}
+}
+
+func TestCreateRecordAcceptsPresetWithoutTitle(t *testing.T) {
+	data := &testStore{}
+	server := signedInTestServer(t, data)
+	body := `{"typeId":"asset","presetId":"` + httpTestRecordID + `","values":{"priority":null}}`
+	req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/proj/records", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "create-with-preset")
+	res := httptest.NewRecorder()
+	server.ServeHTTP(res, req)
+	if res.Code != http.StatusCreated || data.key != "create-with-preset" || data.input.PresetID != httpTestRecordID ||
+		data.input.Title != "" || string(data.input.Values["priority"]) != "null" {
+		t.Fatalf("lost preset input or idempotency key: HTTP %d %s %+v", res.Code, res.Body, data.input)
+	}
+}
+
+func TestRecordPresetRoutesRequireMembers(t *testing.T) {
+	server := testServer(t, &applicationHTTPTestStore{})
+	const list = "/open/v1/projects/proj/record-presets"
+	const item = list + "/" + httpTestRecordID
+	for _, request := range []struct{ method, path, body string }{
+		{http.MethodGet, list, ""},
+		{http.MethodGet, item, ""},
+		{http.MethodPost, list, `{"typeId":"story","name":"直接预设"}`},
+		{http.MethodPatch, item, `{"revision":1,"title":"更新"}`},
+		{http.MethodDelete, item + "?revision=1", ""},
+	} {
+		sendPanoramaMetricRequest(t, server, request.method, request.path, request.body, "", http.StatusUnauthorized)
+		sendPanoramaMetricRequest(t, server, request.method, request.path, request.body, oauthTestAccessToken, http.StatusForbidden)
 	}
 }
 
@@ -301,7 +336,12 @@ func testServer(t *testing.T, data any, options ...kratoshttp.ServerOption) *kra
 	recordPlanSchedule, _ := data.(planningbiz.RecordPlanScheduleOperations)
 	planningSvc, _ := data.(planningbiz.Operations)
 	workItemQueryReader, _ := data.(workitemquery.Reader)
+	workItemProjects, _ := data.(workitemquery.ProjectReader)
 	workItems, _ := data.(workitembiz.Repo)
+	workItemBatches, _ := data.(workitembiz.BatchRepo)
+	workItemPresets, _ := data.(workitembiz.PresetRepo)
+	workItemSelection, _ := data.(workitembiz.SelectionReader)
+	agentWorkItems, _ := data.(workitembiz.AgentToolRepo)
 	automations, _ := data.(automationapi.Service)
 	crossSpace, _ := data.(crossspaceapi.Service)
 	notifications, _ := data.(notificationbiz.Repo)
@@ -316,7 +356,8 @@ func testServer(t *testing.T, data any, options ...kratoshttp.ServerOption) *kra
 		TaskTemplates: taskTemplates, NodeTasks: nodeTasks, RecordPlan: recordPlan, PlanBaselines: planBaselines,
 		RecordPlanDraft: recordPlanDraft, CrossProjectPlan: crossProjectPlan, RecordPlanSchedule: recordPlanSchedule,
 		Planning: planningSvc,
-		Views:    viewsReader, ViewsWrite: viewsWrite, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader, WorkItem: workItems,
+		Views:    viewsReader, ViewsWrite: viewsWrite, Schedule: scheduleReader, Search: searchReader, SearchWriter: searchWriter, Panorama: panoramaReader, Metrics: metricsReader, WorkItemQuery: workItemQueryReader, WorkItemProjects: workItemProjects, WorkItem: workItems,
+		WorkItemBatches: workItemBatches, WorkItemPresets: workItemPresets, WorkItemSelection: workItemSelection, AgentWorkItems: agentWorkItems,
 		Automation: automations, CrossSpace: crossSpace, Notifications: notifications, ImportExport: imports, Exports: exports, Review: reviews, Definition: definition,
 	}); err != nil {
 		t.Fatal(err)

@@ -44,6 +44,17 @@ type Pool[T any] struct {
 	timer   *time.Timer
 	present map[string]*url.URL
 	failed  map[string]*time.Timer
+	skip    func(T) bool
+}
+
+// Option configures a Pool before its subscription starts.
+type Option[T any] func(*Pool[T])
+
+// SkipWhen lets Acquire pass over clients that report a local failure state,
+// such as a gRPC channel in TransientFailure. If every client matches,
+// Acquire still selects one rather than stopping calls.
+func SkipWhen[T any](skip func(T) bool) Option[T] {
+	return func(p *Pool[T]) { p.skip = skip }
 }
 
 type target[T any] struct {
@@ -56,7 +67,7 @@ type target[T any] struct {
 
 // Watch keeps the last successful snapshot across read failures. A successful
 // empty read, unlike a failed read, immediately retires every endpoint.
-func Watch[T any](d Source, name, scheme string, open func(*url.URL) (T, func(), error)) (*Pool[T], func(), error) {
+func Watch[T any](d Source, name, scheme string, open func(*url.URL) (T, func(), error), opts ...Option[T]) (*Pool[T], func(), error) {
 	if d == nil {
 		return nil, nil, errors.New("missing discovery provider")
 	}
@@ -67,6 +78,9 @@ func Watch[T any](d Source, name, scheme string, open func(*url.URL) (T, func(),
 		return nil, nil, err
 	}
 	p := &Pool[T]{name: name, open: open}
+	for _, opt := range opts {
+		opt(p)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -253,8 +267,18 @@ func (p *Pool[T]) Acquire() (T, func(failed bool), bool) {
 		var empty T
 		return empty, nil, false
 	}
-	t := p.live[p.next%len(p.live)]
-	p.next = (p.next + 1) % len(p.live)
+	n := len(p.live)
+	start := p.next % n
+	t := p.live[start]
+	p.next = (start + 1) % n
+	if p.skip != nil {
+		for i := range n {
+			if c := p.live[(start+i)%n]; !p.skip(c.client) {
+				t, p.next = c, (start+i+1)%n
+				break
+			}
+		}
+	}
 	t.busy++
 	return t.client, func(failed bool) {
 		p.mu.Lock()

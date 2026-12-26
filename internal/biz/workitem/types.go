@@ -9,9 +9,6 @@ const (
 	MaxRecordCommentBodyBytes   = workitemmodel.MaxRecordCommentBodyBytes
 	MaxRecordCommentMentions    = workitemmodel.MaxRecordCommentMentions
 	MaxRelatedViewAttachTargets = workitemmodel.MaxRelatedViewAttachTargets
-	MaxRecordPresetsPerProject  = workitemmodel.MaxRecordPresetsPerProject
-	MaxRecordPresetNameRunes    = workitemmodel.MaxRecordPresetNameRunes
-	MaxRecordPresetDescRunes    = workitemmodel.MaxRecordPresetDescRunes
 )
 
 type (
@@ -66,19 +63,7 @@ type (
 	ArchivedRecordPage                     = workitemmodel.ArchivedRecordPage
 	RecordHistoryEntry                     = workitemmodel.RecordHistoryEntry
 	RecordHistoryPage                      = workitemmodel.RecordHistoryPage
-	RecordHistoryQueryInput                = workitemmodel.RecordHistoryQueryInput
-	RecordHistoryQueryEntry                = workitemmodel.RecordHistoryQueryEntry
-	RecordHistoryQueryPage                 = workitemmodel.RecordHistoryQueryPage
-	ProjectSprintQuery                     = workitemmodel.ProjectSprintQuery
-	SprintSummary                          = workitemmodel.SprintSummary
-	ProjectSprintPage                      = workitemmodel.ProjectSprintPage
-	SprintScopeTotals                      = workitemmodel.SprintScopeTotals
-	SprintReportItem                       = workitemmodel.SprintReportItem
-	SprintReport                           = workitemmodel.SprintReport
-	RecordPresetSummary                    = workitemmodel.RecordPresetSummary
 	RecordPreset                           = workitemmodel.RecordPreset
-	RecordPresetListQuery                  = workitemmodel.RecordPresetListQuery
-	RecordPresetPage                       = workitemmodel.RecordPresetPage
 )
 
 var (

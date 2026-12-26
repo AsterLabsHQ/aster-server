@@ -371,6 +371,20 @@ func RecordCreationRuleMatches(conditions []configmodel.ProjectFormCondition, re
 		})
 }
 
+// Planning must select the same workflow as the final creation command.
+func SelectRecordCreationWorkflowForBusinessLine(kind configmodel.ProjectWorkItemType, explicit string, values map[string]json.RawMessage, businessLineKey string) string {
+	if explicit != "" {
+		return explicit
+	}
+	for _, rule := range kind.WorkflowSelectionRules {
+		if (rule.BusinessLineKey != "" || len(rule.Conditions) != 0) &&
+			RecordCreationRuleMatches(rule.Conditions, rule.BusinessLineKey, businessLineKey, values) {
+			return rule.WorkflowID
+		}
+	}
+	return kind.DefaultWorkflowID
+}
+
 // InvalidRecordRoleAppearanceOverride returns the standard 400 error for disallowed role appearance overrides.
 func InvalidRecordRoleAppearanceOverride() error {
 	return errs.Invalid("invalid_role_appearance_override", "只能手动调整当前工作项类型允许增删的角色")

@@ -51,7 +51,6 @@ type notificationMailLease struct {
 	token          string
 	attempts       int
 	targetLatestAt time.Time
-	leaseExpiresAt time.Time
 }
 
 type notificationMailDispatch struct {
@@ -66,22 +65,23 @@ type notificationMailOutcome struct {
 	giveUp                  bool
 }
 
+// Scheduling uses the supplied instant. Lease ownership follows the database clock.
 const notificationMailInflightCTE = `WITH inflight_entries AS MATERIALIZED (
 	SELECT tenant_id, recipient_member_id AS member_id FROM member_notification_mail_deliveries
-	WHERE ($2::text = '' OR tenant_id = $2) AND status = 'leased' AND lease_expires_at > $1::timestamptz
+	WHERE ($2::text = '' OR tenant_id = $2) AND status = 'leased' AND lease_expires_at > statement_timestamp()
 	UNION ALL
 	SELECT tenant_id, member_id FROM member_notification_preferences
-	WHERE ($2::text = '' OR tenant_id = $2) AND email_daily_lease_token IS NOT NULL AND email_daily_lease_expires_at > $1::timestamptz
+	WHERE ($2::text = '' OR tenant_id = $2) AND email_daily_lease_token IS NOT NULL AND email_daily_lease_expires_at > statement_timestamp()
 ), inflight_tenants AS MATERIALIZED (
 	SELECT tenant_id, count(*) AS cnt FROM inflight_entries GROUP BY tenant_id
 )`
 
 const notificationMailDailyReadySQL = `pref.email_mode = 'daily'
 	AND pref.email_daily_next_at IS NOT NULL AND pref.email_daily_next_at <= $1::timestamptz
-	AND (pref.email_daily_lease_expires_at IS NULL OR pref.email_daily_lease_expires_at <= $1::timestamptz)`
+	AND (pref.email_daily_lease_expires_at IS NULL OR pref.email_daily_lease_expires_at <= statement_timestamp())`
 
 const notificationMailRetryReadySQL = `((d.status = 'retrying' AND d.next_attempt_at <= $1::timestamptz)
-	OR (d.status = 'leased' AND d.lease_expires_at <= $1::timestamptz))`
+	OR (d.status = 'leased' AND d.lease_expires_at <= statement_timestamp()))`
 
 const notificationMailInstantReadySQL = `pref.email_mode = 'instant'
 	AND n.read_at IS NULL
@@ -143,11 +143,11 @@ due AS MATERIALIZED (
 )
 UPDATE member_notification_preferences pref
 SET email_daily_lease_token = $4::uuid,
-	email_daily_lease_expires_at = $1::timestamptz + $5::integer * interval '1 second',
+	email_daily_lease_expires_at = statement_timestamp() + $5::integer * interval '1 second',
 	email_daily_attempts = pref.email_daily_attempts + 1,
 	email_daily_last_attempt_at = $1::timestamptz
 FROM due WHERE (pref.tenant_id, pref.member_id) = (due.tenant_id, due.member_id)
-RETURNING pref.tenant_id, pref.member_id, pref.email_daily_attempts, pref.email_daily_lease_expires_at`
+RETURNING pref.tenant_id, pref.member_id, pref.email_daily_attempts`
 
 const claimRetryingInstantMailSQL = notificationMailInflightCTE + `,
 due AS MATERIALIZED (
@@ -159,10 +159,10 @@ due AS MATERIALIZED (
 )
 UPDATE member_notification_mail_deliveries d
 SET status = 'leased', attempts = d.attempts + 1, next_attempt_at = NULL,
-	lease_token = $4::uuid, lease_expires_at = $1::timestamptz + $5::integer * interval '1 second',
+	lease_token = $4::uuid, lease_expires_at = statement_timestamp() + $5::integer * interval '1 second',
 	last_attempt_at = $1::timestamptz
 FROM due WHERE (d.tenant_id, d.notification_id) = (due.tenant_id, due.notification_id)
-RETURNING d.tenant_id, d.notification_id, d.recipient_member_id, d.target_latest_at, d.attempts, d.lease_expires_at`
+RETURNING d.tenant_id, d.notification_id, d.recipient_member_id, d.target_latest_at, d.attempts`
 
 const claimFreshInstantMailSQL = notificationMailInflightCTE + `,
 candidate AS MATERIALIZED (
@@ -180,7 +180,7 @@ INSERT INTO member_notification_mail_deliveries (
 	status, target_latest_at, attempts, lease_token, lease_expires_at, last_attempt_at
 )
 SELECT c.tenant_id, c.notification_id, c.recipient_member_id,
-	'leased', c.latest_at, 1, $4::uuid, $1::timestamptz + $5::integer * interval '1 second', $1::timestamptz
+	'leased', c.latest_at, 1, $4::uuid, statement_timestamp() + $5::integer * interval '1 second', $1::timestamptz
 FROM candidate c
 ON CONFLICT (tenant_id, notification_id) DO UPDATE
 SET status = 'leased', target_latest_at = EXCLUDED.target_latest_at, attempts = 1, next_attempt_at = NULL,
@@ -190,7 +190,7 @@ WHERE member_notification_mail_deliveries.status IN ('sent', 'skipped', 'failed'
 	AND EXCLUDED.target_latest_at > member_notification_mail_deliveries.target_latest_at
 	AND (member_notification_mail_deliveries.sent_at IS NULL
 		OR member_notification_mail_deliveries.sent_at <= $1::timestamptz - interval '10 minutes')
-RETURNING tenant_id, notification_id, recipient_member_id, target_latest_at, attempts, lease_expires_at`
+RETURNING tenant_id, notification_id, recipient_member_id, target_latest_at, attempts`
 
 const notificationMailMemberStateSQL = `SELECT t.name,
 	COALESCE(m.kind = 'human' AND m.disabled_at IS NULL AND m.left_at IS NULL AND u.status = 'active', false),
@@ -247,8 +247,8 @@ func (s *Service) DeliverNextNotificationMailAt(ctx context.Context, sender Mail
 	if dispatch == nil {
 		return true, nil
 	}
-	// Do not start SMTP after the committed lease has elapsed.
-	remaining := job.leaseExpiresAt.Sub(now) - time.Since(started)
+	// Charge claim and rendering time against the lease without comparing clocks.
+	remaining := webhook.DeliveryLeaseDuration - time.Since(started)
 	if remaining <= 0 {
 		return true, nil
 	}
@@ -311,9 +311,9 @@ func claimTenantNotificationMailTx(ctx context.Context, tx *sql.Tx, tenantID str
 	var job notificationMailLease
 	err = tx.QueryRowContext(ctx, claimDailyNotificationMailSQL,
 		now, tenantID, jobs.DeliveryTenantLimit, token, leaseSeconds).
-		Scan(&job.tenantID, &job.memberID, &job.attempts, &job.leaseExpiresAt)
+		Scan(&job.tenantID, &job.memberID, &job.attempts)
 	if err == nil {
-		job.daily, job.token, job.leaseExpiresAt = true, token, job.leaseExpiresAt.UTC()
+		job.daily, job.token = true, token
 		return job, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -329,12 +329,11 @@ func claimTenantNotificationMailTx(ctx context.Context, tx *sql.Tx, tenantID str
 
 func scanInstantMailLease(row *sql.Row, token string) (notificationMailLease, error) {
 	var job notificationMailLease
-	if err := row.Scan(&job.tenantID, &job.notificationID, &job.memberID, &job.targetLatestAt, &job.attempts, &job.leaseExpiresAt); err != nil {
+	if err := row.Scan(&job.tenantID, &job.notificationID, &job.memberID, &job.targetLatestAt, &job.attempts); err != nil {
 		return notificationMailLease{}, err
 	}
 	job.token = token
 	job.targetLatestAt = job.targetLatestAt.UTC()
-	job.leaseExpiresAt = job.leaseExpiresAt.UTC()
 	return job, nil
 }
 
@@ -580,6 +579,7 @@ func settleDailyMailTx(ctx context.Context, tx *sql.Tx, job notificationMailLeas
 	err := tx.QueryRowContext(ctx, `SELECT email_mode, email_time_zone, email_daily_hour
 		FROM member_notification_preferences
 		WHERE (tenant_id, member_id, email_daily_lease_token) = ($1, $2, $3::uuid)
+			AND email_daily_lease_expires_at > clock_timestamp()
 		FOR UPDATE`, job.tenantID, job.memberID, job.token).Scan(&mode, &timeZone, &dailyHour)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -633,7 +633,8 @@ func settleDailyMailTx(ctx context.Context, tx *sql.Tx, job notificationMailLeas
 			email_sent_count = CASE WHEN $7::date IS NULL THEN email_sent_count
 				WHEN email_sent_day = $7::date THEN email_sent_count + 1 ELSE 1 END,
 			email_sent_day = COALESCE($7::date, email_sent_day)
-		WHERE (tenant_id, member_id, email_daily_lease_token) = ($1, $2, $3::uuid)`,
+		WHERE (tenant_id, member_id, email_daily_lease_token) = ($1, $2, $3::uuid)
+			AND email_daily_lease_expires_at > clock_timestamp()`,
 		job.tenantID, job.memberID, job.token, nextAt, sinceAt, resetAttempts, sentDay)
 	return err
 }
@@ -643,7 +644,8 @@ func settleInstantMailTx(ctx context.Context, tx *sql.Tx, job notificationMailLe
 		res, err := tx.ExecContext(ctx, `UPDATE member_notification_mail_deliveries
 			SET status = 'sent', target_latest_at = $4, sent_latest_at = $4, sent_at = $5,
 				next_attempt_at = NULL, lease_token = NULL, lease_expires_at = NULL, failure_reason = NULL
-			WHERE (tenant_id, notification_id, lease_token) = ($1, $2, $3::uuid) AND status = 'leased'`,
+			WHERE (tenant_id, notification_id, lease_token) = ($1, $2, $3::uuid)
+				AND status = 'leased' AND lease_expires_at > clock_timestamp()`,
 			job.tenantID, job.notificationID, job.token, outcome.latestAt, now)
 		if err != nil {
 			return err
@@ -683,7 +685,8 @@ func settleInstantMailTx(ctx context.Context, tx *sql.Tx, job notificationMailLe
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE member_notification_mail_deliveries
 		SET status = $4, next_attempt_at = $5, lease_token = NULL, lease_expires_at = NULL, failure_reason = $6
-		WHERE (tenant_id, notification_id, lease_token) = ($1, $2, $3::uuid) AND status = 'leased'`,
+		WHERE (tenant_id, notification_id, lease_token) = ($1, $2, $3::uuid)
+			AND status = 'leased' AND lease_expires_at > clock_timestamp()`,
 		job.tenantID, job.notificationID, job.token, status, nextAttempt, reason)
 	return err
 }

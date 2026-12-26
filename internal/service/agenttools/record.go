@@ -3,7 +3,6 @@ package agenttools
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"time"
 
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
@@ -91,10 +90,14 @@ func (h *Handler) readRecord(ctx context.Context, actor workitembiz.Actor, proje
 	if err != nil {
 		return record{}, err
 	}
+	return recordOutput(projectID, item, form.Fields, comments.Items, comments.NextCursor != ""), nil
+}
+
+func recordOutput(projectID string, item workitemmodel.Record, fields []workitemmodel.RecordFormField, comments []workitemmodel.RecordComment, more bool) record {
 	out := record{
 		ProjectID: projectID, ID: item.ID, DisplayCode: item.DisplayCode, Title: item.Title, TypeID: item.TypeID,
 		Status: status{ID: item.Status}, Revision: item.WorkItemRevision, AssigneeIDs: item.AssigneeIDs, Schedule: item.Schedule,
-		Fields: make([]field, 0, len(form.Fields)), Comments: make([]comment, 0, len(comments.Items)), MoreComments: comments.NextCursor != "",
+		Fields: make([]field, 0, len(fields)), Comments: make([]comment, 0, len(comments)), MoreComments: more,
 	}
 	if item.Workflow != nil {
 		for _, state := range item.Workflow.Statuses {
@@ -103,7 +106,7 @@ func (h *Handler) readRecord(ctx context.Context, actor workitembiz.Actor, proje
 			}
 		}
 	}
-	for _, definition := range form.Fields {
+	for _, definition := range fields {
 		// The values of files are upload references, which no tool can use.
 		shown := field{ID: definition.ID, Name: definition.Name, Kind: definition.Kind, ReadOnly: definition.ReadOnly || definition.Kind == attachmentsField, Value: item.Values[definition.ID]}
 		for _, choice := range definition.Options[:min(len(definition.Options), maxFieldOptions)] {
@@ -113,36 +116,8 @@ func (h *Handler) readRecord(ctx context.Context, actor workitembiz.Actor, proje
 		}
 		out.Fields = append(out.Fields, shown)
 	}
-	for _, item := range comments.Items {
+	for _, item := range comments {
 		out.Comments = append(out.Comments, comment{item.ID, item.AuthorMemberID, item.Body, item.CreatedAt})
 	}
-	return out, nil
-}
-
-// sharedWith keeps what the other reader sees too. The revision stays the one
-// of the first reader, who makes the change.
-func (r record) sharedWith(other record) record {
-	r.Fields = slices.Collect(func(yield func(field) bool) {
-		for _, mine := range r.Fields {
-			at := slices.IndexFunc(other.Fields, func(theirs field) bool { return theirs.ID == mine.ID })
-			if at < 0 {
-				continue
-			}
-			mine.ReadOnly = mine.ReadOnly || other.Fields[at].ReadOnly
-			if other.Fields[at].Value == nil {
-				mine.Value = nil
-			}
-			if !yield(mine) {
-				return
-			}
-		}
-	})
-	r.AssigneeIDs = slices.DeleteFunc(slices.Clone(r.AssigneeIDs), func(id string) bool { return !slices.Contains(other.AssigneeIDs, id) })
-	r.Comments = slices.DeleteFunc(slices.Clone(r.Comments), func(mine comment) bool {
-		return !slices.ContainsFunc(other.Comments, func(theirs comment) bool { return theirs.ID == mine.ID })
-	})
-	if other.Schedule == nil {
-		r.Schedule = nil
-	}
-	return r
+	return out
 }

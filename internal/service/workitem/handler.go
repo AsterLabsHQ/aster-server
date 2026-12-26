@@ -13,6 +13,7 @@ import (
 	kratoshttp "github.com/go-kratos/kratos/v3/transport/http"
 
 	crossspacemodel "github.com/AsterLabsHQ/aster-server/internal/biz/crossspace/model"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 )
 
@@ -54,23 +55,29 @@ type Hooks struct {
 	HandleError                         func(kratoshttp.Context, string, error) error
 }
 
-// Handler binds work-item collaboration, link, and related-view HTTP requests
-// to a workitem Service.
+var errServiceNotConfigured = errors.New("workitem service not configured")
+
 type Handler struct {
-	service workitembiz.Repo
-	hooks   Hooks
+	service   workitembiz.Repo
+	batches   workitembiz.BatchRepo
+	presets   workitembiz.PresetRepo
+	selection workitembiz.SelectionReader
+	projects  workitemquery.ProjectReader
+	hooks     Hooks
 }
 
 // NewHandler constructs a workitem HTTP Handler.
-func NewHandler(service workitembiz.Repo, hooks Hooks) *Handler {
-	return &Handler{service: service, hooks: hooks}
+func NewHandler(service workitembiz.Repo, batches workitembiz.BatchRepo, presets workitembiz.PresetRepo,
+	selection workitembiz.SelectionReader, projects workitemquery.ProjectReader, hooks Hooks,
+) *Handler {
+	return &Handler{service: service, batches: batches, presets: presets, selection: selection, projects: projects, hooks: hooks}
 }
 
 func (h *Handler) requireService(ctx kratoshttp.Context, actor workitembiz.Actor) (bool, error) {
 	if h.service != nil {
 		return true, nil
 	}
-	return false, h.hooks.HandleError(ctx, actor.RequestID, errors.New("workitem service not configured"))
+	return false, h.hooks.HandleError(ctx, actor.RequestID, errServiceNotConfigured)
 }
 
 func (h *Handler) validViewSourceQuery(values url.Values) bool {

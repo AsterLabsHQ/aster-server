@@ -440,8 +440,8 @@ func TestRecordImportUpdateHeaderMatchingAndMapping(t *testing.T) {
 			schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColID, Name: "工作项 ID", Category: "identifier", FieldKind: "identifier", Writable: true})
 			schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColCode, Name: "展示编号", Category: "identifier", FieldKind: "identifier", Writable: true})
 		} else {
-			schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColID, Name: "工作项 ID", Category: "readonly_builtin", FieldKind: "readonly", AutoIgnore: true, ReadOnlyReason: "系统只读列不能导入"})
-			schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColCode, Name: "展示编号", Category: "readonly_builtin", FieldKind: "readonly", AutoIgnore: true, ReadOnlyReason: "系统只读列不能导入"})
+			schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColID, Name: "工作项 ID", Category: "readonly_builtin", FieldKind: "readonly", ReadOnlyReason: "系统只读列不能导入"})
+			schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColCode, Name: "展示编号", Category: "readonly_builtin", FieldKind: "readonly", ReadOnlyReason: "系统只读列不能导入"})
 		}
 		schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColTitle, Name: "名称", Category: "builtin", FieldKind: "text", Required: !isUpdate, Writable: true})
 		schema.addTarget(recordImportTarget{ID: importexportbiz.ImportColParent, Name: "父工作项", Category: "builtin", FieldKind: "parent", Writable: !isUpdate, ReadOnlyReason: "更新导入不支持修改父工作项"})
@@ -503,16 +503,16 @@ func TestRecordImportUpdateHeaderMatchingAndMapping(t *testing.T) {
 		t.Fatalf("expected read_only_field for __parent and __status in update mode: %+v", ro)
 	}
 
-	// 6. Create mode auto-ignores exported __id and __code, but refuses explicit mapping of them.
+	// Create mode must flag identifiers to prevent accidental duplicate creation.
 	createSchema := buildSchema(importexportbiz.RecordImportModeCreate)
 	_, _, createCols := matchRecordImportHeaders(createSchema,
 		[]string{"__id", "__code", "__title"},
 		[]string{"工作项 ID", "展示编号", "名称"},
 	)
-	if !createCols[0].Ignored || createCols[0].Status != "ignored" ||
-		!createCols[1].Ignored || createCols[1].Status != "ignored" ||
+	if createCols[0].Ignored || createCols[0].ErrorCode != "read_only_field" ||
+		createCols[1].Ignored || createCols[1].ErrorCode != "read_only_field" ||
 		createCols[2].Status != "matched" {
-		t.Fatalf("create mode must auto-ignore __id and __code: %+v", createCols)
+		t.Fatalf("create mode must reject __id and __code: %+v", createCols)
 	}
 	explicitCreate := evaluateRecordImportColumnMappings(createSchema, []importexportbiz.RecordImportColumn{
 		{Index: 0, RawHeader: "__id", Target: importexportbiz.ImportColID},

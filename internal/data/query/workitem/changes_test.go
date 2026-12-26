@@ -1,9 +1,62 @@
 package workitem
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 )
+
+func TestRecordChangeCursorScope(t *testing.T) {
+	scope := func(subject authz.Subject, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, err := recordQueryFingerprint(subject, "project", workitemquery.RecordQueryInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	reader := scope(authz.NewMemberSubject("tenant", "reader"))
+	app := scope(authz.NewInstallationSubject("tenant", "app", "installation"))
+	for _, anchor := range [][]byte{nil, bytes.Repeat([]byte{1}, sha256.Size)} {
+		cursor, err := encodeRecordChangeCursor(reader, anchor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := decodeRecordChangeCursor(cursor, reader); err != nil || !bytes.Equal(got, anchor) {
+			t.Fatalf("anchor = %x, %v", got, err)
+		}
+		for _, other := range []string{
+			scope(authz.NewMemberSubject("other", "reader")),
+			scope(authz.NewMemberSubject("tenant", "other")),
+			app,
+		} {
+			if _, err := decodeRecordChangeCursor(cursor, other); err == nil {
+				t.Fatal("cursor crossed reader scope")
+			}
+		}
+	}
+	cursor, err := encodeRecordChangeCursor(app, bytes.Repeat([]byte{2}, sha256.Size))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := scope(authz.NewInstallationSubject("tenant", "app", "other"))
+	if _, err := decodeRecordChangeCursor(cursor, other); err == nil {
+		t.Fatal("cursor crossed installation scope")
+	}
+	for _, malformed := range []string{cursor[:len(cursor)-1], cursor + "\n", strings.Repeat("A", 513)} {
+		if _, err := decodeRecordChangeCursor(malformed, app); err == nil {
+			t.Fatal("accepted a malformed cursor")
+		}
+	}
+}
 
 func TestRecordChangeEventNamesItsItems(t *testing.T) {
 	const a, b, c = "0190a5b0-7e1c-7c55-8b43-0f6a3c1d2e4a", "0190a5b0-7e1c-7c55-8b43-0f6a3c1d2e4b", "0190a5b0-7e1c-7c55-8b43-0f6a3c1d2e4c"

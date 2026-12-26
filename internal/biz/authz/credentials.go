@@ -34,6 +34,8 @@ func (set CredentialSet) Class() string {
 		return "public"
 	case CredentialMemberSession:
 		return "session-only"
+	case CredentialMemberToken:
+		return "member-token-only"
 	case CredentialAnonymous | CredentialMemberSession:
 		return "session-optional"
 	case CredentialAccountSession:

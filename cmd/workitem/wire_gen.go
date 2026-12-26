@@ -11,7 +11,7 @@ import (
 	review2 "github.com/AsterLabsHQ/aster-server/internal/biz/review"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
-	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/agents"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning/scheduling"
 	workitem3 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/workitem"
@@ -52,9 +52,11 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		return nil, nil, err
 	}
 	planningHooksBuilder := pipeline.FullPlanningHooks()
-	agentService := identity.NewAgentService(txManager)
+	agentService := agents.NewAgentService(txManager)
 	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, agentService)
 	service2 := workitem2.NewService(txManager)
+	projectReader := workitem3.NewProjectReader(txManager)
+	delegatedReader := workitem3.NewDelegatedReader(txManager)
 	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	importexportService := workitem3.NewImportRepo(txManager, workitemService, planningService, hooks)
@@ -68,11 +70,16 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		MemberTokenIsHuman: v2,
 		WorkItem:           workitemService,
 		WorkItemQuery:      service2,
+		WorkItemProjects:   projectReader,
+		DelegatedQuery:     delegatedReader,
 		ImportExport:       importexportService,
 		Exports:            exports,
 		Review:             usecase,
 		CrossSpace:         service3,
-		Agents:             agentService,
+		AgentTools:         agentService,
+		WorkItemBatches:    workitemService,
+		WorkItemSelection:  workitemService,
+		AgentWorkItems:     workitemService,
 	}
 	logger := runtime.Logger
 	discoveryDiscovery, cleanup2, err := discovery.New(config)
@@ -80,21 +87,30 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	backendHTTPServer, cleanup3, err := server.NewBackendHTTPServer(config, serverConfig, logger, discoveryDiscovery)
+	loader, cleanup3, err := server.NewBackendIdentity(config, logger, provider)
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
-	state := runtime.Lifecycle
-	app, cleanup4, err := server.NewBackendApp(context, config, backendHTTPServer, serverConfig, logger, discoveryDiscovery, state)
+	backendHTTPServer, cleanup4, err := server.NewBackendHTTPServer(config, serverConfig, logger, discoveryDiscovery, loader)
 	if err != nil {
 		cleanup3()
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
+	state := runtime.Lifecycle
+	app, cleanup5, err := server.NewBackendApp(context, config, backendHTTPServer, serverConfig, logger, discoveryDiscovery, state)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	return app, func() {
+		cleanup5()
 		cleanup4()
 		cleanup3()
 		cleanup2()

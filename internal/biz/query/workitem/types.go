@@ -3,7 +3,6 @@ package workitem
 import (
 	"context"
 	"encoding/json"
-	"regexp"
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
@@ -26,11 +25,10 @@ const (
 	ScopeWorkItemsRead  = "work_items:read"
 	ScopeWorkItemsWrite = "work_items:write"
 
-	RecordQueryCreatedDesc   = "created_desc"
-	RecordQueryCreatedAsc    = "created_asc"
-	RecordQueryTitleAsc      = "title_asc"
-	RecordQueryTitleDesc     = "title_desc"
-	recordDisplayCodePattern = `^[A-Z][A-Z0-9]{0,11}-[1-9][0-9]{0,18}$`
+	RecordQueryCreatedDesc = "created_desc"
+	RecordQueryCreatedAsc  = "created_asc"
+	RecordQueryTitleAsc    = "title_asc"
+	RecordQueryTitleDesc   = "title_desc"
 
 	MaxBusinessLines     = 2000
 	MaxBusinessLineDepth = 32
@@ -80,10 +78,7 @@ const (
 	maxRichTextBytes       = 32 * 1024
 )
 
-var (
-	ConfigIdentifier       = validate.ConfigIdentifierPattern
-	RecordDisplayCodeRegex = regexp.MustCompile(recordDisplayCodePattern)
-)
+var ConfigIdentifier = validate.ConfigIdentifierPattern
 
 // Caller identifies the authenticated principal executing a work-item query or export.
 type Caller = viewsquery.Caller

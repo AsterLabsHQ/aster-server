@@ -8,6 +8,8 @@
 
 一次流转自动归档时，`work_item.status_changed` 先于 `work_item.archived` 写入，同属一个工作项修订及事务。两个事件各有独立的事件 ID。流转或归档约束阻止提交时，两条事件均不产生。
 
+跨项目移动在目标项目写入 `work_item.created`，在来源项目写入 `work_item.terminated`，两者与移动记录、幂等回执同事务提交。目标项目的内部创建事件包含 `origin: "move"`，客户订阅省略该字段。来源项目的终止事件包含 `reasonId: "moved"`。两端事件均不包含对方的项目和工作项标识。复制评论不触发新评论或提及事件，幂等重试不重复发件。
+
 批量归档和恢复按工作项分别写入 `work_item.archived` 或 `work_item.restored`，事件顺序与通过预检的依赖顺序一致。整批状态、审计和 outbox 同一事务提交。已处于目标状态的行跳过直接归档或恢复事件，成功请求的幂等重试复用回执。
 
 批量删除和回收站恢复按实际执行顺序分别写入每条工作项的 `work_item.deleted` 或 `work_item.recovered`。公开快照沿用单条命令的可见性规则。状态、审计、outbox 和幂等回执在同一事务提交。
@@ -21,9 +23,9 @@
 | type | 提交条件 | data |
 |---|---|---|
 | `work_item.created` | 创建工作项或任务 | `typeId`、`ownerId`、`assigneeIds`，已设置时包含 `status`、`statusCategory`、`schedule`、`businessLineId`、`displayCode`。使用已配置流程时包含 `workflowId`；由批量导入创建时额外包含 `origin: "import"` 和 `importId` |
-| `work_item.import_completed` | 批量导入任务执行结束（成功、部分成功、失败或已取消） | `importId`、`typeId`、`status`、`totalRows`、`createdRows`、`failedRows`、`skippedRows`。资源类型为 `record_import`、资源 ID 为导入会话 UUIDv7；当目标工作项类型为项目全员可见且无读权限组限制时向客户应用公开 |
+| `work_item.import_completed` | 批量导入任务执行结束（成功、部分成功、失败或已取消） | 创建导入保留 `importId`、`typeId`、`status`、`totalRows`、`createdRows`、`failedRows`、`skippedRows` 七项。更新导入的 `createdRows` 为 0，另含 `mode: "update"`、`updatedRows`（已更新行数）和 `unchangedRows`（未变更行数），计数为 0 时也返回。资源类型为 `record_import`，资源 ID 为导入会话 UUIDv7。仅当目标工作项类型对项目全员可见且无读权限组限制时向客户应用公开 |
 | `work_item.business_line_changed` | 工作项改选或清空业务线 | `previousBusinessLineId`、`businessLineId`。两者均在正文中，未分配一侧为 `null`。按工作项事件权限向客户应用公开 |
-| `work_item.updated` | 名称或自定义字段变化 | `titleChanged`、`fieldIds` |
+| `work_item.updated` | 名称或自定义字段变化 | `titleChanged`、`fieldIds`。由批量导入更新时另含 `origin: "import"` 和 `importId` |
 | `work_item.archived` | 直接归档活跃工作项，或流转进入配置为自动归档的状态 | `archivedAt` |
 | `work_item.restored` | 归档工作项恢复活跃 | `previousArchivedAt` |
 | `work_item.status_changed` | 状态变化 | `previousStatus`、`status`，可解析流程状态分类时包含 `statusCategory` |
@@ -37,8 +39,8 @@
 | `work_item.node_returned` | 活动节点退回至允许的上游节点 | `nodeId`、`attempt`、`workflowId`、`targetNodeId`、`targetAttempt`。业务线授权退回时包含 `delegated: true`。实际启动以 `work_item.node_activated` 为准 |
 | `work_item.node_assignees_changed` | 更新独立分配的节点负责人。默认规则可在创建时初始化名单，或在依赖项变化时补填仍为空的名单 | 客户订阅包含 `nodeId` 和 `workflowId`。成员明细进入内部审计。跨空间字段联动触发的补填在内部沿用该次联动的系统身份，客户投影省略操作者 |
 | `work_item.node_confirmations_revoked` | 节点指派、流程角色或项目权限变更使活动轮次中的确认失效 | `attempts`，每项含 `nodeId`、`attempt` |
-| `work_item.schedule_changed` | 开始日期、截止日期或预计分钟数变化 | `previousSchedule`、`schedule`，未排期用 `null` |
-| `work_item.assignees_changed` | 已存在工作项或任务的负责人集合变化 | `previousAssigneeIds`、`assigneeIds` 留在内部审计。自动化和公开订阅按工作项可见性处理，公开事件的 `data` 为对象 `{}` |
+| `work_item.schedule_changed` | 开始日期、截止日期或预计分钟数变化 | `previousSchedule`、`schedule`，未排期用 `null`。由批量导入更新时另含 `origin: "import"` 和 `importId` |
+| `work_item.assignees_changed` | 已存在工作项或任务的负责人集合变化 | 内部审计记录 `previousAssigneeIds`、`assigneeIds`，由批量导入更新时另含 `origin: "import"` 和 `importId`。自动化和公开订阅按工作项可见性处理，公开事件的 `data` 为对象 `{}` |
 | `work_item.followed`、`work_item.unfollowed` | 成员本人或项目管理员实际增删工作项关注关系 | 内部审计记录关注人 `memberId`，公开订阅按工作项可见性输出工作项资源，`data` 为空对象 |
 | `work_item.linked` | 新增普通业务关系 | `relationId`、`sourceId`、`targetId` |
 | `work_item.unlinked` | 移除普通业务关系 | `relationId`、`sourceId`、`targetId` |
@@ -49,6 +51,9 @@
 | `project.created` | 从空白定义或复制模板发布版本创建项目 | `spaceId`、`templateId`。自定义模板记录实际复制的 `templateRevision`。显式选择部分模板内容时记录 `templateParts`，生成示例时记录 `includeSampleData: true`，替换权限组时记录 `permissionGroupMappingCount`。 |
 | `project.settings_updated` | 项目或空间管理员修改项目名称 | `changedFields`。资源为 `project_settings`，供内部审计及 outbox 使用，变更前后的值保存在项目配置审计 |
 | `project.config_published` | 发布包含工作项类型、模块、关系或工作流的项目配置修订 | `revision` |
+| `project.record_preset_created` | 创建工作项预设 | `presetId`、`typeId`、`name`，仅供内部审计及 outbox 使用 |
+| `project.record_preset_updated` | 预设内容实际发生变化 | `presetId`、`typeId`、`name`，仅供内部审计及 outbox 使用 |
+| `project.record_preset_deleted` | 成员删除工作项预设 | `presetId`、`typeId`、`name`，仅供内部审计及 outbox 使用 |
 | `project.role_default_bindings_updated` | 项目管理员保存变化后的默认人员映射 | `revision`、`bindingKeys`。供内部 outbox 使用 |
 | `project.cross_space_field_bindings_updated` | 项目管理员更新跨空间字段映射或候选范围，或采用新定义时清理已移除字段的映射 | `revision`。供内部 outbox 使用 |
 | `project.cross_project_date_rule_bindings_updated` | 项目管理员改动跨项目日期规则默认绑定 | `revision`、`bindingCount`，供内部 outbox 使用 |
@@ -89,6 +94,8 @@
 节点轮次由工作项 ID、节点 ID 和轮次号定位。会签达到完成条件并通过复核后，生效的确认按提交人分别写入审计和 outbox。最后一票可在同一次修订中产生节点完成、后继节点到达和工作项状态变化。退回后的新轮次产生独立到达事件。工作项历史按项目成员访问权限提供退回原因与表单变更，outbox 提供流程、轮次和变更标识。
 
 工作项流程和节点事件使用其固定流程。项目配置发布通过 `project.config_published` 告知客户当前 `revision`。
+
+预设变更不产生工作项通知。发布项目配置时移除类型会同时清理对应预设，沿用配置发布事件。使用预设创建工作项仍按普通创建流程发件。
 
 共享视图事件通过资源修订号追踪变更，事件仅包含视图 ID。个人视图的内容和变更只供本人使用。套用任务模板时，每条任务产生自己的 `work_item.created` 事件，批次事件、依赖和任务在同一事务写入，等价重试沿用原批次。
 

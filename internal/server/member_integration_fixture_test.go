@@ -26,8 +26,23 @@ func memberTestHandler(t *testing.T, world *projectfixture.World, actor testworl
 	if config.Definition == nil {
 		config.Definition = world.Definition
 	}
+	if config.WorkItemProjects == nil {
+		config.WorkItemProjects = world.WorkItemProjects
+	}
 	if config.WorkItem == nil {
 		config.WorkItem = world.WorkItems
+	}
+	if config.WorkItemBatches == nil {
+		config.WorkItemBatches = world.WorkItems
+	}
+	if config.WorkItemPresets == nil {
+		config.WorkItemPresets = world.WorkItems
+	}
+	if config.WorkItemSelection == nil {
+		config.WorkItemSelection = world.WorkItems
+	}
+	if config.AgentWorkItems == nil {
+		config.AgentWorkItems = world.WorkItems
 	}
 	if config.Identity == nil {
 		config.Identity = world.Identity

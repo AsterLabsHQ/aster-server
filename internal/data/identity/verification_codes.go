@@ -825,7 +825,8 @@ func (s *Service) DeliverNextIdentityMail(ctx context.Context, sender MailSender
 	}
 	settleCtx, cancelSettle := jobrunner.SettlementContext(ctx)
 	defer cancelSettle()
-	_, err = s.tx.DB().ExecContext(settleCtx, `DELETE FROM identity_messages WHERE id=$1 AND lease_token=$2`, msg.id, leaseToken)
+	_, err = s.tx.DB().ExecContext(settleCtx, `DELETE FROM identity_messages
+		WHERE id=$1 AND lease_token=$2 AND leased_until>clock_timestamp()`, msg.id, leaseToken)
 	return true, err
 }
 
@@ -886,7 +887,7 @@ func (s *Service) settleIdentityMailFailure(attemptCtx context.Context, id, leas
 	delay := jobrunner.RetryDelay(identityMailRetryBase, identityMailRetryLimit, max(0, attempts-1))
 	return s.tx.ReadWrite(ctx, func(tx *sql.Tx) error {
 		deleted, err := tx.ExecContext(ctx, `DELETE FROM identity_messages
-			WHERE id=$1 AND lease_token=$2
+			WHERE id=$1 AND lease_token=$2 AND leased_until>clock_timestamp()
 			AND (expires_at<=statement_timestamp()
 				OR statement_timestamp()+$3::bigint*interval '1 microsecond'>=expires_at)`,
 			id, leaseToken, delay.Microseconds())
@@ -899,7 +900,7 @@ func (s *Service) settleIdentityMailFailure(attemptCtx context.Context, id, leas
 		_, err = tx.ExecContext(ctx, `UPDATE identity_messages
 			SET lease_token=NULL,leased_until=NULL,
 				next_attempt_at=statement_timestamp()+$3::bigint*interval '1 microsecond'
-			WHERE id=$1 AND lease_token=$2`, id, leaseToken, delay.Microseconds())
+			WHERE id=$1 AND lease_token=$2 AND leased_until>clock_timestamp()`, id, leaseToken, delay.Microseconds())
 		return err
 	})
 }

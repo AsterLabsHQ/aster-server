@@ -378,7 +378,7 @@ type recordAccess struct {
 	formulaAccess      *recordFormulaAccess
 	roleDefaults       *recordRoleDefaultsSnapshot
 	projectDefinitions recordProjectDefinitions
-	// checking holds the rows of a batch while it is only checked.
+	// Imports also reuse distinct targets under the exclusive project lock.
 	checking *recordBatchState
 }
 
@@ -392,11 +392,6 @@ func newRecordAccess(tx *sql.Tx, actor workitembiz.Actor, projectID string) reco
 		formulaAccess: &recordFormulaAccess{},
 		roleDefaults:  &recordRoleDefaultsSnapshot{},
 	}
-}
-
-func authorizeRecordRead(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID string) (recordAccess, error) {
-	access, _, err := authorizeRecordResourceRead(ctx, tx, actor, projectID, "work_item.read")
-	return access, err
 }
 
 func authorizeRecordResourceRead(ctx context.Context, tx *sql.Tx, actor workitembiz.Actor, projectID, permissionID string) (recordAccess, int64, error) {
@@ -484,7 +479,9 @@ func fenceRelatedFieldAudience(ctx context.Context, access recordAccess) error {
 
 func (access recordAccess) requireRecordVisibility(ctx context.Context, recordID string, activeOnly bool) error {
 	lifecycle := recordReadLifecycle(activeOnly)
-	if access.writing && !access.admin && !access.actor.IsApplication() {
+	// A prior row can change a related audience, so recheck restricted types.
+	projectVisible := access.checking != nil && access.checking.importMembers != nil && access.checking.actions[recordID].projectVisible
+	if access.writing && !access.admin && !access.actor.IsApplication() && !projectVisible {
 		return access.requireWritableRecordVisibility(ctx, recordID, lifecycle)
 	}
 	if access.checking != nil {
@@ -761,22 +758,28 @@ func (access recordAccess) loadCreatableRecordType(ctx context.Context, typeID s
 	return err
 }
 
-// loadUpdatableRecordType checks that a type exists and is accessible to the
-// caller without requiring creation permission or an enabled type.
+func (access recordAccess) checkImportReadScope(ctx context.Context) error {
+	if !access.actor.IsApplication() {
+		return nil
+	}
+	return appInstallationAccess(ctx, access.tx, access.actor, applicationScopeWorkItemsRead, access.writing)
+}
+
+// Updating existing items does not require an enabled type or creation rights.
 func (access recordAccess) loadUpdatableRecordType(ctx context.Context, typeID string, lockGroups bool) error {
+	if err := access.checkImportReadScope(ctx); err != nil {
+		return err
+	}
 	var visibility string
 	var rawGroups []byte
 	err := access.tx.QueryRowContext(ctx, `SELECT visibility, to_jsonb(read_group_ids) FROM entity_types
 		WHERE tenant_id = $1 AND project_id = $2 AND id = $3`, access.actor.TenantID(), access.projectID, typeID).
 		Scan(&visibility, &rawGroups)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && access.actor.IsApplication() && visibility == participantsRecordVisibility) {
 		return invalid("unknown_type", "请选择当前项目的工作项类型")
 	}
 	if err != nil {
 		return err
-	}
-	if access.actor.IsApplication() && visibility == participantsRecordVisibility {
-		return forbidden("record_type_access_forbidden", "应用无法访问仅对参与人员可见的工作项类型")
 	}
 	var groups []string
 	if err := json.Unmarshal(rawGroups, &groups); err != nil {
@@ -787,7 +790,7 @@ func (access recordAccess) loadUpdatableRecordType(ctx context.Context, typeID s
 		return err
 	}
 	if !allowed {
-		return forbidden("record_type_access_forbidden", "当前身份无法访问此工作项类型")
+		return invalid("unknown_type", "请选择当前项目的工作项类型")
 	}
 	return nil
 }

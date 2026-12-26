@@ -221,16 +221,7 @@ func ValidateWorkflowSelectionRule(rule WorkflowSelectionRule, kind ProjectWorkI
 }
 
 func SelectRecordCreationWorkflowForBusinessLine(kind ProjectWorkItemType, explicit string, values map[string]json.RawMessage, businessLineKey string) string {
-	if explicit != "" {
-		return explicit
-	}
-	for _, rule := range kind.WorkflowSelectionRules {
-		if (rule.BusinessLineKey != "" || len(rule.Conditions) != 0) &&
-			workitemmodel.RecordCreationRuleMatches(rule.Conditions, rule.BusinessLineKey, businessLineKey, values) {
-			return rule.WorkflowID
-		}
-	}
-	return kind.DefaultWorkflowID
+	return workitemmodel.SelectRecordCreationWorkflowForBusinessLine(kind, explicit, values, businessLineKey)
 }
 
 func RewriteWorkflowSelectionRules(rules []WorkflowSelectionRule, rewrite func(kind, id string) string) []WorkflowSelectionRule {

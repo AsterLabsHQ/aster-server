@@ -288,7 +288,7 @@ func TestBackendPostgresPanic(t *testing.T) {
 	deps := Config{HealthCheck: func(context.Context) error {
 		panic(&pgconn.PgError{Code: "23505", ConstraintName: "users_pkey", Message: "hidden-panic-message"})
 	}}
-	server, cleanup, err := NewBackendHTTPServer(cfg, deps, logger, discovery.Discovery{})
+	server, cleanup, err := NewBackendHTTPServer(cfg, deps, logger, discovery.Discovery{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

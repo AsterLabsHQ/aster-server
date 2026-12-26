@@ -1,16 +1,16 @@
 -- aster:phase=expand
--- Reusable starting values for new work items of one type in one project.
+-- Publication removes presets of retired types. Creator attribution survives membership removal.
 CREATE TABLE record_presets (
     tenant_id text NOT NULL,
     project_id text NOT NULL,
     id uuid NOT NULL,
-    type_id text NOT NULL,
+    type_id text NOT NULL CHECK ((type_id COLLATE "C") ~ '^[A-Za-z0-9_.-]{1,128}$'),
     name text NOT NULL,
     description text NOT NULL DEFAULT '',
     title text NOT NULL DEFAULT '',
     attributes jsonb NOT NULL DEFAULT '{}'::jsonb,
     revision bigint NOT NULL DEFAULT 1,
-    created_by_member_id text NOT NULL,
+    created_by_member_id text NOT NULL CHECK (created_by_member_id <> ''),
     created_at timestamp with time zone NOT NULL DEFAULT statement_timestamp(),
     updated_at timestamp with time zone NOT NULL DEFAULT statement_timestamp(),
     PRIMARY KEY (tenant_id, project_id, id),
@@ -20,11 +20,7 @@ CREATE TABLE record_presets (
     CONSTRAINT record_presets_title_check CHECK (title = '' OR (title = btrim(title) AND char_length(title) BETWEEN 1 AND 200)),
     CONSTRAINT record_presets_attributes_check CHECK (jsonb_typeof(attributes) = 'object'),
     CONSTRAINT record_presets_revision_check CHECK (revision > 0),
-    CONSTRAINT record_presets_timestamp_order CHECK (updated_at >= created_at),
-    CONSTRAINT record_presets_type_fkey FOREIGN KEY (tenant_id, project_id, type_id)
-        REFERENCES entity_types (tenant_id, project_id, id) ON DELETE CASCADE,
-    CONSTRAINT record_presets_created_by_fkey FOREIGN KEY (tenant_id, created_by_member_id)
-        REFERENCES tenant_members (tenant_id, id)
+    CONSTRAINT record_presets_timestamp_order CHECK (updated_at >= created_at)
 );
 
 CREATE UNIQUE INDEX record_presets_name_idx

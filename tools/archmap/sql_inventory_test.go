@@ -144,7 +144,9 @@ BEGIN
 	CREATE TRIGGER t AFTER UPDATE ON tenants EXECUTE FUNCTION f();
 	PERFORM 1 FROM tenants;
 END
-$setup$ LANGUAGE plpgsql;`)
+$setup$ LANGUAGE plpgsql;
+CREATE OR REPLACE TRIGGER records_sync_field_clocks AFTER INSERT ON records
+    FOR EACH ROW EXECUTE FUNCTION sync_record_field_clocks();`)
 	inventory, err := InspectServiceSQLInventory(root)
 	if err != nil {
 		t.Fatal(err)
@@ -165,6 +167,13 @@ $setup$ LANGUAGE plpgsql;`)
 		fn.DefinitionSHA256 == "" || !slices.Equal(fn.Reads, []string{"tenants"}) || len(fn.Dynamic) != 0 {
 		t.Fatalf("unexpected incremental function: %+v", fn)
 	}
+	if !slices.ContainsFunc(inventory.Triggers, func(trigger SQLTrigger) bool {
+		return trigger.Name == "records_sync_field_clocks" && trigger.Table == "records" &&
+			trigger.Source == path+":10" && trigger.Events == "after insert" &&
+			slices.Equal(trigger.Writes, []string{"record_field_clocks"})
+	}) {
+		t.Fatal("missing incremental trigger or wrong effects")
+	}
 	if inventory.Ledger.Source != ActiveSchemaPath+"/migrate/ledger.go:2" || len(inventory.WritePaths) != 1 ||
 		inventory.WritePaths[0].Entry != "migrate" || inventory.WritePaths[0].Function != "record" ||
 		!slices.Equal(inventory.WritePaths[0].Tables, []string{"schema_migrations"}) {
@@ -174,6 +183,9 @@ $setup$ LANGUAGE plpgsql;`)
 	changed, err := InspectSQLInventory(root)
 	if err != nil || inventory.SQLSHA256 == changed.SQLSHA256 {
 		t.Fatalf("incremental content must change the registered digest: %v", err)
+	}
+	if inventory.Counts.Triggers != changed.Counts.Triggers || !reflect.DeepEqual(inventory.Counts.TriggerTier, changed.Counts.TriggerTier) {
+		t.Fatal("trigger replacement changed inventory counts")
 	}
 	writeMigrationFixture(t, root, path, "CREATE TABLE unregistered(id int);")
 	if _, err := InspectSQLInventory(root); err == nil || !strings.Contains(err.Error(), "unregistered") {
@@ -245,7 +257,7 @@ func TestActiveSQLInventory(t *testing.T) {
 	if inventory.SQLFile != ActiveBaselineSQL {
 		t.Fatalf("active inventory uses %q, want %q", inventory.SQLFile, ActiveBaselineSQL)
 	}
-	if counts.Tables != 222 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 443 ||
+	if counts.Tables != 223 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 441 ||
 		!reflect.DeepEqual(counts.TriggerTier, map[string]int{"A": 20, "B": 24, "C": 0}) ||
 		inventory.Ledger.Name != "schema_migrations" {
 		t.Fatalf("unexpected PostgreSQL inventory: %+v", counts)

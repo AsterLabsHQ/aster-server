@@ -14,23 +14,24 @@ var ProviderSet = wire.NewSet(
 	wire.FieldsOf(new(conf.Config), "HTTP"),
 	wire.Struct(new(Config),
 		"HealthCheck", "WebhookSigningKey", "WebhookVerifier",
-		"TenantLookup", "MemberTokenIsHuman", "Agents",
+		"TenantLookup", "MemberTokenIsHuman", "Agents", "AgentTools",
 		"Identity", "Definition", "ImportExport", "Exports", "Review",
 		"HolidayCalendars", "Planning", "OpenPlatform",
 		"Automation", "CrossSpace", "Notifications",
 		"Views", "ViewsWrite", "Schedule", "Search", "SearchWriter",
-		"Panorama", "Metrics", "WorkItemQuery", "WorkItem",
+		"Panorama", "Metrics", "WorkItemQuery", "WorkItemProjects", "DelegatedQuery", "WorkItem",
+		"WorkItemBatches", "WorkItemPresets", "WorkItemSelection", "AgentWorkItems",
 	),
 	worker.ProviderSet, NewHTTPServer, NewApp,
 )
 
 // Keep command-side collaborators in the same transaction, but only provide
 // the HTTP ports for each service. The worker graph belongs to ones alone.
-var backendSet = wire.NewSet(discovery.New, NewBackendHTTPServer, NewBackendApp)
+var backendSet = wire.NewSet(discovery.New, NewBackendIdentity, NewBackendHTTPServer, NewBackendApp)
 
 var IdentitySet = wire.NewSet(backendSet, wire.Struct(new(Config),
 	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",
-	"Identity", "OpenPlatform", "Agents", "WebhookSigningKey", "WebhookVerifier",
+	"Identity", "OpenPlatform", "Agents", "AgentTools", "WebhookSigningKey", "WebhookVerifier",
 ))
 var ProjectSet = wire.NewSet(backendSet, wire.Struct(new(Config),
 	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",
@@ -38,7 +39,8 @@ var ProjectSet = wire.NewSet(backendSet, wire.Struct(new(Config),
 ))
 var WorkItemSet = wire.NewSet(backendSet, wire.Struct(new(Config),
 	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",
-	"WorkItem", "WorkItemQuery", "ImportExport", "Exports", "Review", "CrossSpace", "Agents",
+	"WorkItem", "WorkItemQuery", "WorkItemProjects", "DelegatedQuery", "ImportExport", "Exports", "Review", "CrossSpace", "AgentTools",
+	"WorkItemBatches", "WorkItemPresets", "WorkItemSelection", "AgentWorkItems",
 ))
 var PlanningSet = wire.NewSet(backendSet, wire.Struct(new(Config),
 	"HealthCheck", "TenantLookup", "MemberTokenIsHuman",

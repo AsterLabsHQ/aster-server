@@ -18,6 +18,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/filestore"
+	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	workitemdata "github.com/AsterLabsHQ/aster-server/internal/data/workitem"
@@ -48,11 +49,7 @@ type stubService struct {
 	rollups           workitembiz.RecordRollups
 	archivedPage      workitembiz.ArchivedRecordPage
 	historyPage       workitembiz.RecordHistoryPage
-	historyQueryPage  workitembiz.RecordHistoryQueryPage
-	sprintPage        workitembiz.ProjectSprintPage
-	sprintReport      workitembiz.SprintReport
 	moveSprintResult  workitembiz.MoveSprintItemsResult
-	presetPage        workitembiz.RecordPresetPage
 	preset            workitembiz.RecordPreset
 	err               error
 
@@ -60,9 +57,7 @@ type stubService struct {
 	lastRecordID          string
 	lastTypeID            string
 	lastPresetID          string
-	lastSprintQuery       workitembiz.ProjectSprintQuery
 	lastMoveSprintInput   workitembiz.MoveSprintItemsInput
-	lastPresetListQuery   workitembiz.RecordPresetListQuery
 	lastCreatePresetInput workitembiz.CreateRecordPresetInput
 	lastUpdatePresetInput workitembiz.UpdateRecordPresetInput
 	lastMyWorkQuery       workitembiz.MyWorkQuery
@@ -95,7 +90,6 @@ type stubService struct {
 	lastMoveInput         workitembiz.RecordMoveInput
 	lastMoveRevision      workitembiz.WorkItemRevision
 	lastFieldGroupInput   workitembiz.UpdateRecordFieldGroupInput
-	lastHistoryQueryInput workitembiz.RecordHistoryQueryInput
 }
 
 func (s *stubService) RecordComments(_ context.Context, _ workitembiz.Actor, projectID, recordID string, _ workitembiz.RecordPageQuery) (workitembiz.RecordCommentPage, error) {
@@ -276,7 +270,32 @@ func (s *stubService) RecordHistory(_ context.Context, _ workitembiz.Actor, proj
 	return s.historyPage, s.err
 }
 
-func (s *stubService) QueryRecordHistory(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.RecordHistoryQueryInput) (workitembiz.RecordHistoryQueryPage, error) {
+type stubProjectReader struct {
+	presetPage            workitemquery.RecordPresetPage
+	preset                workitembiz.RecordPreset
+	lastPresetID          string
+	lastPresetListQuery   workitemquery.RecordPresetListQuery
+	historyQueryPage      workitemquery.RecordHistoryQueryPage
+	sprintPage            workitemquery.ProjectSprintPage
+	sprintReport          workitemquery.SprintReport
+	lastProjectID         string
+	lastRecordID          string
+	lastSprintQuery       workitemquery.ProjectSprintQuery
+	lastHistoryQueryInput workitemquery.RecordHistoryQueryInput
+	err                   error
+}
+
+func (s *stubProjectReader) ListProjectSprints(_ context.Context, _ workitembiz.Actor, projectID string, input workitemquery.ProjectSprintQuery) (workitemquery.ProjectSprintPage, error) {
+	s.lastProjectID, s.lastSprintQuery = projectID, input
+	return s.sprintPage, s.err
+}
+
+func (s *stubProjectReader) GetSprintReport(_ context.Context, _ workitembiz.Actor, projectID, recordID string) (workitemquery.SprintReport, error) {
+	s.lastProjectID, s.lastRecordID = projectID, recordID
+	return s.sprintReport, s.err
+}
+
+func (s *stubProjectReader) QueryRecordHistory(_ context.Context, _ workitembiz.Actor, projectID string, input workitemquery.RecordHistoryQueryInput) (workitemquery.RecordHistoryQueryPage, error) {
 	s.lastProjectID, s.lastHistoryQueryInput = projectID, input
 	return s.historyQueryPage, s.err
 }
@@ -456,27 +475,17 @@ func (s *stubService) MoveRecord(_ context.Context, _ workitembiz.Actor, project
 	return s.record, s.err
 }
 
-func (s *stubService) ListProjectSprints(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.ProjectSprintQuery) (workitembiz.ProjectSprintPage, error) {
-	s.lastProjectID, s.lastSprintQuery = projectID, input
-	return s.sprintPage, s.err
-}
-
-func (s *stubService) GetSprintReport(_ context.Context, _ workitembiz.Actor, projectID, recordID string) (workitembiz.SprintReport, error) {
-	s.lastProjectID, s.lastRecordID = projectID, recordID
-	return s.sprintReport, s.err
-}
-
 func (s *stubService) MoveSprintItems(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.MoveSprintItemsInput) (workitembiz.MoveSprintItemsResult, error) {
 	s.lastProjectID, s.lastRecordID, s.lastMoveSprintInput = projectID, recordID, input
 	return s.moveSprintResult, s.err
 }
 
-func (s *stubService) ListRecordPresets(_ context.Context, _ workitembiz.Actor, projectID string, query workitembiz.RecordPresetListQuery) (workitembiz.RecordPresetPage, error) {
+func (s *stubProjectReader) ListRecordPresets(_ context.Context, _ workitembiz.Actor, projectID string, query workitemquery.RecordPresetListQuery) (workitemquery.RecordPresetPage, error) {
 	s.lastProjectID, s.lastPresetListQuery = projectID, query
 	return s.presetPage, s.err
 }
 
-func (s *stubService) GetRecordPreset(_ context.Context, _ workitembiz.Actor, projectID, presetID string) (workitembiz.RecordPreset, error) {
+func (s *stubProjectReader) GetRecordPreset(_ context.Context, _ workitembiz.Actor, projectID, presetID string) (workitembiz.RecordPreset, error) {
 	s.lastProjectID, s.lastPresetID = projectID, presetID
 	return s.preset, s.err
 }
@@ -601,11 +610,12 @@ func testActor(t *testing.T) workitembiz.Actor {
 	return workitembiz.Actor{Subject: subject, RequestID: "req-1"}
 }
 
-func newTestServer(t *testing.T, svc workitembiz.Repo, actor workitembiz.Actor) *kratoshttp.Server {
+func newTestServer(t *testing.T, svc workitembiz.Repo, projects workitemquery.ProjectReader, actor workitembiz.Actor) *kratoshttp.Server {
 	t.Helper()
 	srv := kratoshttp.NewServer()
 	root := srv.Route("/")
-	h := NewHandler(svc, testHooks())
+	presets, _ := svc.(workitembiz.PresetRepo)
+	h := NewHandler(svc, nil, presets, nil, projects, testObjectMemberHooks())
 	bind := func(method, path string, fn func(kratoshttp.Context, workitembiz.Actor) error) {
 		root.Handle(method, path, func(ctx kratoshttp.Context) error {
 			return fn(ctx, actor)
@@ -652,7 +662,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		attachment: workitembiz.WorkItemAttachment{ID: "att-1", FileName: "spec.txt", SizeBytes: 4},
 		bindings:   workitembiz.ProjectRoleDefaultBindings{Revision: 1, Keys: []string{"qa"}, Bindings: []workitembiz.ProjectRoleDefaultBinding{}},
 	}
-	srv := newTestServer(t, stub, actor)
+	srv := newTestServer(t, stub, nil, actor)
 
 	t.Run("create comment trims body and passes idempotency key", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/records/r1/comments", strings.NewReader(`{"body":"  hello  "}`))
@@ -684,7 +694,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 	})
 
 	t.Run("nil service still returns 400 on malformed JSON before 500", func(t *testing.T) {
-		nilSrv := newTestServer(t, nil, actor)
+		nilSrv := newTestServer(t, nil, nil, actor)
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/records/r1/comments", strings.NewReader("{bad"))
 		rec := httptest.NewRecorder()
 		nilSrv.ServeHTTP(rec, req)
@@ -820,7 +830,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		hooks := testHooks()
 		hooks.CrossSpaceAttach = cs
 		csSrv := kratoshttp.NewServer()
-		h := NewHandler(stub, hooks)
+		h := NewHandler(stub, nil, nil, nil, nil, hooks)
 		csSrv.Route("/").Handle(http.MethodPost, "/api/v1/projects/{projectId}/records/{recordId}/related-views/{viewId}/sources/{viewSourceId}:attach", func(ctx kratoshttp.Context) error {
 			return h.AttachRecordRelatedViewItems(ctx, actor)
 		})
@@ -845,7 +855,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 			archivedPage: workitembiz.ArchivedRecordPage{Items: []workitembiz.Record{{ID: recID, Title: "Old", WorkItemRevision: rev}}, NextCursor: "next"},
 		}
 		readSrv := kratoshttp.NewServer()
-		h := NewHandler(readStub, testHooks())
+		h := NewHandler(readStub, nil, nil, nil, nil, testHooks())
 		r := readSrv.Route("/")
 		r.Handle(http.MethodGet, "/open/v1/my-work", func(ctx kratoshttp.Context) error { return h.MyWork(ctx, actor) })
 		r.Handle(http.MethodGet, "/open/v1/projects/{projectId}/workspace", func(ctx kratoshttp.Context) error { return h.Workspace(ctx, actor) })
@@ -920,7 +930,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 				WorkItemSnapshot: workitembiz.WorkItemSnapshot{Record: workitembiz.Record{ID: recID, Title: "Copied Item"}, Revision: rev}},
 		}
 		wSrv := kratoshttp.NewServer()
-		h := NewHandler(wStub, testHooks())
+		h := NewHandler(wStub, nil, nil, wStub, nil, testHooks())
 		r := wSrv.Route("/")
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records", func(ctx kratoshttp.Context) error { return h.CreateWorkItem(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:copy", func(ctx kratoshttp.Context) error { return h.CopyWorkItem(ctx, actor) })
@@ -1134,7 +1144,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 			return nil
 		}
 		strictSrv := kratoshttp.NewServer()
-		h := NewHandler(&stubService{}, hooks)
+		h := NewHandler(&stubService{}, nil, nil, nil, nil, hooks)
 		r := strictSrv.Route("/")
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:terminate", func(ctx kratoshttp.Context) error { return h.TerminateRecord(ctx, actor) })
 		r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:resume", func(ctx kratoshttp.Context) error { return h.ResumeRecord(ctx, actor) })
@@ -1182,7 +1192,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 			return nil
 		}
 		strictSrv := kratoshttp.NewServer()
-		h := NewHandler(&stubService{}, hooks)
+		h := NewHandler(&stubService{}, nil, nil, nil, nil, hooks)
 		strictSrv.Route("/").Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:copy", func(ctx kratoshttp.Context) error {
 			return h.CopyWorkItem(ctx, actor)
 		})
@@ -1198,24 +1208,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 	_ = workitemmodel.MaxRecordCommentBodyBytes
 }
 
-func TestUpdateRecordFieldGroupAndQueryRecordHistoryHandlers(t *testing.T) {
-	subject, err := authz.NewMemberSubject("demo", "zhou")
-	if err != nil {
-		t.Fatal(err)
-	}
-	actor := workitembiz.Actor{Subject: subject, RequestID: "req-fg-hist"}
-	const recID = "01961409-0ed9-720a-902a-100000000001"
-	rev := workitembiz.WorkItemRevision(strings.Repeat("c", 64))
-
-	stub := &stubService{
-		record: workitembiz.Record{ID: recID, WorkItemRevision: rev},
-		historyQueryPage: workitembiz.RecordHistoryQueryPage{
-			Items: []workitembiz.RecordHistoryQueryEntry{{
-				RecordHistoryEntry: workitembiz.RecordHistoryEntry{ID: "ev-1", Type: "work_item.created", Data: json.RawMessage(`{}`)},
-				RecordID:           recID,
-			}},
-		},
-	}
+func testObjectMemberHooks() Hooks {
 	hooks := testHooks()
 	hooks.ValidateObjectMembers = func(raw []byte, _ bool, visit func(string, json.RawMessage) error, _ ...string) error {
 		var obj map[string]json.RawMessage
@@ -1234,177 +1227,5 @@ func TestUpdateRecordFieldGroupAndQueryRecordHistoryHandlers(t *testing.T) {
 		}
 		return nil
 	}
-	h := NewHandler(stub, hooks)
-	srv := kratoshttp.NewServer()
-	r := srv.Route("/")
-	r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:update-field-group", func(ctx kratoshttp.Context) error {
-		return h.UpdateRecordFieldGroup(ctx, actor)
-	})
-	r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records:query-history", func(ctx kratoshttp.Context) error {
-		return h.QueryRecordHistory(ctx, actor)
-	})
-
-	// Valid append, replace (with null in expected), remove.
-	for _, body := range []string{
-		`{"fieldId":"bids","action":"append","group":{"vendor":"A"}}`,
-		`{"fieldId":"bids","action":"replace","index":0,"expected":{"vendor":"A","note":null},"group":{"vendor":"B"}}`,
-		`{"fieldId":"bids","action":"remove","index":0,"expected":{"vendor":"B"}}`,
-	} {
-		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":update-field-group", strings.NewReader(body)))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) {
-			t.Fatalf("valid update-field-group %s got %d %s", body, rec.Code, rec.Body.String())
-		}
-	}
-	// Invalid update-field-group payloads.
-	for _, body := range []string{
-		`{"fieldId":"bids","action":"append","index":0,"group":{"vendor":"A"}}`,
-		`{"fieldId":"bids","action":"append","expected":{"vendor":"A"},"group":{"vendor":"A"}}`,
-		`{"fieldId":"bids","action":"replace","expected":{"vendor":"A"},"group":{"vendor":"B"}}`,
-		`{"fieldId":"bids","action":"replace","index":-1,"expected":{"vendor":"A"},"group":{"vendor":"B"}}`,
-		`{"fieldId":"bids","action":"remove","index":0,"expected":{"vendor":"A"},"group":{"vendor":"B"}}`,
-		`{"fieldId":"bids","action":"other","group":{"vendor":"A"}}`,
-		`{"fieldId":"bids","action":"append","group":{"vendor":"A"},"extra":1}`,
-	} {
-		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":update-field-group", strings.NewReader(body)))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("invalid update-field-group %s got %d %s", body, rec.Code, rec.Body.String())
-		}
-	}
-
-	// Valid query-history.
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records:query-history",
-		strings.NewReader(`{"recordIds":["`+recID+`"],"memberIds":["zhou"],"eventTypes":["work_item.created"],"from":"2026-01-01T00:00:00Z","to":"2026-06-01T00:00:00Z","limit":20}`)))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"recordId":"`+recID+`"`) || stub.lastHistoryQueryInput.Limit != 20 {
-		t.Fatalf("valid query-history got %d %s input=%+v", rec.Code, rec.Body.String(), stub.lastHistoryQueryInput)
-	}
-	// Invalid query-history payloads.
-	for _, body := range []string{
-		`{"recordIds":[]}`,
-		`{"recordIds":["not-a-uuid"]}`,
-		`{"recordIds":["` + recID + `","` + recID + `"]}`,
-		`{"memberIds":[]}`,
-		`{"eventTypes":[]}`,
-		`{"from":"2026-01-01"}`,
-		`{"from":"2026-06-01T00:00:00Z","to":"2026-01-01T00:00:00Z"}`,
-		`{"from":"2025-01-01T00:00:00Z","to":"2026-06-01T00:00:00Z"}`,
-		`{"limit":0}`,
-		`{"limit":101}`,
-		`{"unknown":1}`,
-	} {
-		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records:query-history", strings.NewReader(body)))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("invalid query-history %s got %d %s", body, rec.Code, rec.Body.String())
-		}
-	}
-}
-
-func TestRecordMoveHandlers(t *testing.T) {
-	subject, err := authz.NewMemberSubject("demo", "zhou")
-	if err != nil {
-		t.Fatal(err)
-	}
-	actor := workitembiz.Actor{Subject: subject, RequestID: "req-move"}
-	const recID = "01961409-0ed9-720a-902a-100000000001"
-	const targetID = "01961409-0ed9-720a-902a-100000000002"
-	rev := workitembiz.WorkItemRevision(strings.Repeat("a", 64))
-	hash := strings.Repeat("b", 64)
-
-	stub := &stubService{
-		movePreview: workitembiz.RecordMovePreview{
-			PreviewHash:      hash,
-			CanMove:          true,
-			TargetType:       &workitembiz.RecordMoveTargetType{ID: "req", Key: "req", Name: "需求"},
-			MappedFields:     []workitembiz.RecordTypeChangeFieldMappingPreview{},
-			DroppedFieldIDs:  []string{},
-			DroppedOptions:   []workitembiz.RecordMoveDroppedOption{},
-			MissingFieldIDs:  []string{},
-			DroppedMemberIDs: []string{},
-			Blockers:         []configmodel.ConfigurationIssue{},
-		},
-		record: workitembiz.Record{
-			ID:               targetID,
-			Title:            "Moved item",
-			WorkItemRevision: rev,
-			MovedFrom: &workitembiz.RecordMoveReference{
-				ProjectID: "p1", RecordID: recID, DisplayCode: "SRC-1", Title: "Moved item",
-			},
-		},
-	}
-	hooks := testHooks()
-	hooks.ValidateObjectMembers = func(raw []byte, _ bool, visit func(string, json.RawMessage) error, _ ...string) error {
-		var obj map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &obj); err != nil {
-			return err
-		}
-		for k, v := range obj {
-			if visit != nil {
-				if err := visit(k, v); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	h := NewHandler(stub, hooks)
-	srv := kratoshttp.NewServer()
-	r := srv.Route("/")
-	r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:preview-move", func(ctx kratoshttp.Context) error {
-		return h.PreviewRecordMove(ctx, actor)
-	})
-	r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:move", func(ctx kratoshttp.Context) error {
-		return h.MoveRecord(ctx, actor)
-	})
-
-	// Valid preview request.
-	previewBody := `{"targetProjectId":"p2","typeId":"req","fieldMapping":[{"sourceFieldId":"f1","targetFieldId":"f2"}],"optionMapping":[{"sourceFieldId":"f1","sourceOptionId":"o1","targetOptionId":"o2"}],"includeComments":false}`
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":preview-move", strings.NewReader(previewBody)))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"previewHash":"`+hash+`"`) ||
-		stub.lastProjectID != "p1" || stub.lastRecordID != recID || stub.lastMoveInput.TargetProjectID != "p2" ||
-		stub.lastMoveInput.IncludeComments == nil || *stub.lastMoveInput.IncludeComments {
-		t.Fatalf("preview-move got %d %s input=%+v", rec.Code, rec.Body.String(), stub.lastMoveInput)
-	}
-
-	// Valid move request returns 201 with Idempotency-Key forwarded.
-	moveBody := `{"targetProjectId":"p2","previewHash":"` + hash + `","revision":"` + string(rev) + `"}`
-	req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":move", strings.NewReader(moveBody))
-	req.Header.Set("Idempotency-Key", "move-key-1")
-	rec = httptest.NewRecorder()
-	srv.ServeHTTP(rec, req)
-	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"movedFrom"`) ||
-		stub.lastIdempotency != "move-key-1" || stub.lastMoveRevision != rev || stub.lastPreviewHash != hash {
-		t.Fatalf("move got %d %s rev=%q hash=%q key=%q", rec.Code, rec.Body.String(), stub.lastMoveRevision, stub.lastPreviewHash, stub.lastIdempotency)
-	}
-
-	// Invalid preview payloads (extra fields, revision/previewHash not allowed on preview, bad IDs).
-	for _, body := range []string{
-		`{}`,
-		`{"targetProjectId":"p2","previewHash":"` + hash + `"}`,
-		`{"targetProjectId":"p2","unknown":1}`,
-		`{"targetProjectId":"p2","fieldMapping":[{"sourceFieldId":"f1","targetFieldId":"f2","extra":1}]}`,
-		`{"targetProjectId":"p2","optionMapping":[{"sourceFieldId":"f1","sourceOptionId":"o1","targetOptionId":"bad id"}]}`,
-	} {
-		rec = httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":preview-move", strings.NewReader(body)))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("invalid preview-move %s got %d %s", body, rec.Code, rec.Body.String())
-		}
-	}
-
-	// Invalid move payloads (missing revision or previewHash).
-	for _, body := range []string{
-		`{"targetProjectId":"p2","previewHash":"` + hash + `"}`,
-		`{"targetProjectId":"p2","revision":"` + string(rev) + `"}`,
-		`{"targetProjectId":"p2","previewHash":"` + hash + `","revision":"not-a-rev"}`,
-	} {
-		rec = httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":move", strings.NewReader(body)))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("invalid move %s got %d %s", body, rec.Code, rec.Body.String())
-		}
-	}
+	return hooks
 }

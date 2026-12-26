@@ -165,8 +165,9 @@ func (r *RecordCreationRequest) Authorize(ctx context.Context, locked RecordCrea
 	}
 	input := r.input
 	if input.PresetID != "" {
+		// Replay must survive edits and deletion of the preset.
 		access.projectDefinitions = make(recordProjectDefinitions)
-		input, err = r.service.applyRecordPresetToCreateInput(ctx, access, locked.revision, input)
+		input, err = access.applyRecordPreset(ctx, locked.revision, input)
 		if err != nil {
 			return nil, nil, err
 		}

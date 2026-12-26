@@ -57,8 +57,10 @@ func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 		tenant, project, member.MemberID())
 	seedNotificationChannelRun(t, db, tenant, project, member.MemberID())
 
+	var permissions []string
 	service := NewService(platformdb.NewTxManager(db), ChannelConfig{}, ChannelCollaborators{Inbox: InboxCollaborators{
 		Authorize: func(_ context.Context, tx *sql.Tx, subject authz.Subject, permission string) (authz.Context[sql.Tx], error) {
+			permissions = append(permissions, permission)
 			return authz.NewTenantContext(tx, subject, subject.TenantID(), permission)
 		},
 	}})
@@ -85,6 +87,9 @@ func TestMemberNotificationPreferencesOnPostgres(t *testing.T) {
 	})
 	if !errs.HasCode(err, "stale_notification_preferences") {
 		t.Fatalf("expected revision conflict for non-existent row, got: %v", err)
+	}
+	if !slices.Equal(permissions, []string{"member_notification_preferences.read", "member_notification_preferences.update"}) {
+		t.Fatalf("preference permissions = %v", permissions)
 	}
 
 	// First save succeeds at revision 1.
