@@ -9,7 +9,7 @@
 - Kubernetes 1.29 以上，已安装 cert-manager，以及执行 NetworkPolicy 的网络插件。
 - PostgreSQL 17。由管理员创建无特权的 LOGIN 账号 `aster_runtime` 和 `aster_{identity,project,workitem,planning,insights}_runtime`，各用独立口令，并允许连接目标数据库。
 - 每个命名空间只装一份。服务和服务账号的名称固定，[调用方白名单](services.md#调用方白名单)和证书都引用它们，网关也须在同一命名空间。
-- 五个服务各用一个镜像，用[同一个 Dockerfile](../deploy/docker/backend.Dockerfile) 构建，`ASTER_COMMAND` 依次取服务名，仓库名为 `aster-<服务名>`。迁移和后台进程用 `aster-server`。CI 目前只发布 `aster-server`，另外五个须自行构建并推送，用 `image.registry` 指定仓库。
+- 五个服务各用一个镜像，仓库名为 `aster-<服务名>`，迁移和后台进程用 `aster-server`。[CI](../.github/workflows/ci.yml) 在 `master` 和版本标签通过门禁后发布全部六个，标签相同，例如 `sha-<7 位提交号>`。用 `image.tag` 固定同一个提交的版本，私有仓库另设 `image.pullSecrets`。
 
 ## 密钥
 
