@@ -14,7 +14,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
-	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/agents"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
@@ -70,7 +70,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	service := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup, invitationRoles, secrets, oidcClient)
 	db := resources.DB
 	v3 := data.NewMemberTokenHumanCheck(db)
-	agentService := identity.NewAgentService(txManager)
+	agentService := agents.NewAgentService(txManager)
 	creationUsecase := workitem.NewCreationUsecase()
 	crossspaceService := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
 	hooks := pipeline.NewCrossSpaceHooks(crossspaceService)
@@ -106,6 +106,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 	service6 := search2.NewService(txManager)
 	panoramaService := panorama.NewService(txManager)
 	metricsService := metrics.NewService(txManager)
+	delegatedReader := workitem2.NewDelegatedReader(txManager)
 	config := server.Config{
 		HealthCheck:        v,
 		WebhookSigningKey:  v2,
@@ -113,6 +114,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 		TenantLookup:       service,
 		MemberTokenIsHuman: v3,
 		Agents:             agentService,
+		AgentTools:         agentService,
 		Identity:           service,
 		Definition:         definitionService,
 		ImportExport:       importexportService,
@@ -132,6 +134,7 @@ func wireApp(cfg conf.Config, resources *data.Resources, store filestore.Store, 
 		Panorama:           panoramaService,
 		Metrics:            metricsService,
 		WorkItemQuery:      service2,
+		DelegatedQuery:     delegatedReader,
 		WorkItem:           workitemService,
 	}
 	httpServer, err := server.NewHTTPServer(httpConfig, config, logger)

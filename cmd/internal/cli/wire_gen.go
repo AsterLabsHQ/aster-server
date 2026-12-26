@@ -14,6 +14,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/conf"
 	"github.com/AsterLabsHQ/aster-server/internal/data"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity"
+	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/agents"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/identity/membership"
 	"github.com/AsterLabsHQ/aster-server/internal/data/assembly/insights"
 	planning2 "github.com/AsterLabsHQ/aster-server/internal/data/assembly/planning"
@@ -81,10 +82,10 @@ func wireMediaQueues(cfg conf.Config, resources *data.Resources, client files.Cl
 	return v, nil
 }
 
-func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) (worker.WorkflowRunner, error) {
+func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestore.Store) worker.WorkflowRunner {
 	workerConfig := cfg.Worker
 	txManager := resources.Tx
-	service := identity.NewAgentService(txManager)
+	service := agents.NewAgentService(txManager)
 	creationUsecase := workitem.NewCreationUsecase()
 	crossspaceService := pipeline.NewCrossSpaceRepo(txManager, creationUsecase)
 	hooks := pipeline.NewCrossSpaceHooks(crossspaceService)
@@ -92,17 +93,12 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
 	planningHooksBuilder := pipeline.FullPlanningHooks()
-	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, service)
+	runGate := pipeline.NoAgentRuns()
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, runGate)
 	platformCalendarAuthorization := scheduling.NoCalendarAuthorization()
 	planningService := scheduling.NewPlanningRepo(txManager, hooks, workitemService, platformCalendarAuthorization)
 	projectMemberDeactivationCleanup := membership.NewDeactivationCleanup()
-	invitationRoles := membership.NewInvitationRoles()
-	secrets, err := membership.NewSecrets(cfg)
-	if err != nil {
-		return nil, err
-	}
-	oidcClient := membership.NewOIDCClient(cfg)
-	identityService := membership.NewIdentityRepo(txManager, projectMemberDeactivationCleanup, invitationRoles, secrets, oidcClient)
+	identityService := membership.NewWorkerIdentity(txManager, projectMemberDeactivationCleanup)
 	projectMemberWorkItemCleanup := project.NewProjectMemberCleanup(hooks, projectMemberDeactivationCleanup)
 	definitionService := project.NewDefinitionRepo(txManager, identityService, hooks, workitemService, projectMemberWorkItemCleanup)
 	importexportService := workitem2.NewImportRepo(txManager, workitemService, planningService, hooks)
@@ -125,7 +121,7 @@ func wireWorkflowJobs(cfg conf.Config, resources *data.Resources, store filestor
 		StatusSpans:    viewsService,
 	}
 	workflowRunner := worker.NewWorkflowRunner(workerConfig, workers)
-	return workflowRunner, nil
+	return workflowRunner
 }
 
 func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.Store) *automation.Service {
@@ -138,8 +134,8 @@ func wireAutomation(cfg conf.Config, resources *data.Resources, store filestore.
 	notificationIntentReader := pipeline.NewNotificationIntentReader()
 	limits := data.NewFileLimits(cfg)
 	planningHooksBuilder := pipeline.FullPlanningHooks()
-	agentService := identity.NewAgentService(txManager)
-	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, agentService)
+	runGate := pipeline.NoAgentRuns()
+	workitemService := pipeline.NewWorkItemRepo(txManager, hooks, creationUsecase, writer, notificationIntentReader, limits, store, planningHooksBuilder, runGate)
 	automationMode := _wireAutomationModeValue
 	automationService := project.NewAutomationRepo(db, hooks, workitemService, automationMode)
 	return automationService
@@ -160,18 +156,17 @@ func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue
 	}
 	notificationService := project.NewDeliveryChannels(txManager, channelConfig)
 	notificationChannelSender := notification.NewNotificationChannelSender()
-	identityService, err := NewIdentityMailService(cfg, txManager)
+	secrets, err := membership.NewSecrets(cfg)
 	if err != nil {
 		return nil, err
 	}
-	mailSender, err := NewIdentityMailSender(cfg)
+	identityService := identity.NewIdentityMailService(txManager, secrets)
+	smtpmailClient, err := identity.NewSMTPClient(cfg)
 	if err != nil {
 		return nil, err
 	}
-	notificationMailSender, err := NewNotificationMailSender(cfg)
-	if err != nil {
-		return nil, err
-	}
+	mailSender := identity.NewIdentityMailSender(smtpmailClient)
+	notificationMailSender := project.NewNotificationMailSender(smtpmailClient)
 	v2, err := NewDeliveryQueues(service, client, v, notificationService, notificationChannelSender, identityService, mailSender, notificationMailSender)
 	if err != nil {
 		return nil, err
