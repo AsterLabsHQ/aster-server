@@ -29,10 +29,12 @@ const memberNotificationSources = `SELECT notification.id,
 	LEFT JOIN tenant_members origin_member ON (origin_member.tenant_id,origin_member.id)=(notification.tenant_id,
 		COALESCE(origin.actor_member_id, CASE notification.kind
 			WHEN 'space_access_review' THEN request.applicant_member_id
+			WHEN 'project_access_review' THEN project_access.applicant_member_id
 			WHEN 'space_access_result' THEN request.decided_by_member_id END))
 	LEFT JOIN users origin_user ON origin_user.id=origin_member.user_id
 	LEFT JOIN applications origin_app ON origin_app.id=origin.actor_application_id
 	WHERE notification.id=ANY($3::text[]) AND agent.id IS NULL
+		AND notification.kind<>'project_access_result'
 		AND notification.kind NOT IN ('metric_digest','record_import_completed','` + notificationmodel.NodeConsentRevokedKind + `','` + notificationmodel.WorkItemDueKind + `') AND `
 
 func (s *Service) renderMemberNotifications(ctx context.Context, tx *sql.Tx, actor authz.Subject, items []notificationbiz.MemberNotification) error {

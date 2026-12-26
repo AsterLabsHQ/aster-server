@@ -49,7 +49,7 @@
 | `work_item.comment_created`、`work_item.comment_updated`、`work_item.comment_deleted` | 有权限的成员创建、修改或删除工作项评论或回复。附件变动计入评论修订，表情变动不产生事件 | `recordId` 和 `commentId`。信封的资源类型为 `record_comment`，修订对应评论。进入内部审计和 outbox，正文通过有权限的评论 API 查询 |
 | `work_item.comment_mentioned` | 新建或编辑评论时有新增的成员提及关系 | 内部审计记录评论 ID、修订及新增的成员 ID。公开订阅使用可见工作项，`data` 为空对象。工作项历史省略提及名单 |
 | `project.created` | 从空白定义或复制模板发布版本创建项目 | `spaceId`、`templateId`。自定义模板记录实际复制的 `templateRevision`。显式选择部分模板内容时记录 `templateParts`，生成示例时记录 `includeSampleData: true`，替换权限组时记录 `permissionGroupMappingCount`。 |
-| `project.settings_updated` | 项目或空间管理员修改项目名称 | `changedFields`。资源为 `project_settings`，供内部审计及 outbox 使用，变更前后的值保存在项目配置审计 |
+| `project.settings_updated` | 项目或空间管理员修改项目名称或访问申请开关 | `changedFields`。资源为 `project_settings`，供内部审计及 outbox 使用，变更前后的值保存在项目配置审计 |
 | `project.config_published` | 发布包含工作项类型、模块、关系或工作流的项目配置修订 | `revision` |
 | `project.record_preset_created` | 创建工作项预设 | `presetId`、`typeId`、`name`，仅供内部审计及 outbox 使用 |
 | `project.record_preset_updated` | 预设内容实际发生变化 | `presetId`、`typeId`、`name`，仅供内部审计及 outbox 使用 |
@@ -58,6 +58,7 @@
 | `project.cross_space_field_bindings_updated` | 项目管理员更新跨空间字段映射或候选范围，或采用新定义时清理已移除字段的映射 | `revision`。供内部 outbox 使用 |
 | `project.cross_project_date_rule_bindings_updated` | 项目管理员改动跨项目日期规则默认绑定 | `revision`、`bindingCount`，供内部 outbox 使用 |
 | `project.template_created` | 从已发布的配置保存模板，事件归属来源项目 | `templateId`、`configRevision`，空间模板附带 `spaceId` 和版本来源 |
+| `project.access_request_submitted`、`project.access_request_decided`、`project.access_request_withdrawn`、`project.access_request_closed` | 提交、审批、撤回申请，或通过其他途径加入项目时关闭申请 | 资源为 `project_access_request`，含申请 ID 和修订。数据只有 `status`，仅用于内部审计和 outbox。项目或空间回收时批量关闭申请，沿用回收事件 |
 | `project.member_added` | 组织成员加入项目 | `memberId`、`role` |
 | `project.member_role_changed` | 成员的项目角色变化 | `memberId`、`previousRole`、`role` |
 | `project.member_removed` | 成员移出项目 | `memberId`、`previousRole` |

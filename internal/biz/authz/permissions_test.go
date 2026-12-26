@@ -5,6 +5,34 @@ import (
 	"testing"
 )
 
+func TestProjectAccessRequestPermissions(t *testing.T) {
+	member, err := NewMemberSubject("tenant", "member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := NewInstallationSubject("tenant", "app", "installation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	delegated, err := NewDelegatedSubject(app, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := new(struct{})
+	for _, action := range []string{"read", "submit", "decide", "withdraw"} {
+		id := "project_access_request." + action
+		scope, err := NewProjectContext(tx, member, "tenant", "project", id)
+		if err != nil || scope.Permission().Subjects != Member || scope.Permission().InstallationScope != "" || scope.Permission().Denial != Conceal {
+			t.Fatalf("%s permission = %+v, %v", id, scope, err)
+		}
+		for _, subject := range []Subject{app, delegated} {
+			if _, err := NewProjectContext(tx, subject, "tenant", "project", id); !errors.Is(err, ErrSubjectNotAllowed) {
+				t.Errorf("%s accepted %v: %v", id, subject.Kind(), err)
+			}
+		}
+	}
+}
+
 func TestWorkItemMovePermission(t *testing.T) {
 	const id = "work_item.move"
 	member, err := NewMemberSubject("tenant", "member")

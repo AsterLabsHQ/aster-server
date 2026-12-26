@@ -27,12 +27,14 @@ var validInboxIdentifier = validate.ConfigIdentifierPattern
 const maxNotificationReadSnapshots = 100
 
 const memberNotificationColumns = `notification.id, notification.kind, COALESCE(access.space_id,''),
-	COALESCE(access.request_id,''), COALESCE(request.status, CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.status END, ''), COALESCE(notification_project.id,''),
+	COALESCE(access.request_id,project_access.request_id,''),
+	COALESCE(request.status, project_access.status, CASE WHEN record_import.notification_id IS NOT NULL THEN import_session.status END, ''), COALESCE(notification_project.id,''),
 	COALESCE(r.id::text,''), COALESCE(followed.event_type,personal.event_type,CASE
 		WHEN mention.notification_id IS NOT NULL THEN '` + eventmodel.RecordCommentMentionedEvent + `'
 		WHEN review_issue.notification_id IS NOT NULL THEN '` + eventmodel.RecordReviewIssueRaisedEvent + `'
 		WHEN record_import.notification_id IS NOT NULL THEN '` + eventmodel.RecordImportCompletedEvent + `' END,''),
-	COALESCE(notification.kind='space_access_review' AND request.status='pending',false),
+	COALESCE((notification.kind='space_access_review' AND request.status='pending')
+		OR (notification.kind='project_access_review' AND project_access.status='pending'),false),
 	notification.created_at, notification.latest_at, notification.merge_count, notification.read_at,
 	COALESCE(notified_comment.id::text,''), COALESCE(CASE WHEN notified_comment.id IS NOT NULL OR review_issue.notification_id IS NOT NULL OR agent.id IS NOT NULL THEN r.title END,''),
 	CASE WHEN notified_comment.id IS NOT NULL OR review_issue.notification_id IS NOT NULL OR agent.id IS NOT NULL THEN ` + recordDisplayCodeSQL + ` ELSE '' END, r.archived_at IS NOT NULL,
@@ -54,6 +56,9 @@ const memberNotificationFrom = ` FROM member_notifications notification
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
 	LEFT JOIN space_access_requests request
 		ON (request.tenant_id,request.space_id,request.id)=(access.tenant_id,access.space_id,access.request_id)
+	LEFT JOIN member_project_access_notifications project_access
+		ON (project_access.tenant_id,project_access.notification_id,project_access.recipient_member_id,project_access.kind)=
+			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
 	LEFT JOIN member_automation_notifications automation
 		ON (automation.tenant_id,automation.notification_id,automation.recipient_member_id,automation.kind)=
 			(notification.tenant_id,notification.id,notification.recipient_member_id,notification.kind)
@@ -103,13 +108,14 @@ const memberNotificationFrom = ` FROM member_notifications notification
 			COALESCE(run.project_id,followed.project_id,mention.project_id,review_issue.project_id,agent.project_id,personal.project_id),
 			COALESCE(run.source_record_id,followed.record_id,mention.record_id,review_issue.issue_record_id,agent.record_id,personal.record_id))
 	LEFT JOIN active_projects notification_project
-		ON (notification_project.tenant_id,notification_project.id)=(notification.tenant_id,COALESCE(r.project_id,digest.project_id,record_import.project_id))
+		ON (notification_project.tenant_id,notification_project.id)=
+			(notification.tenant_id,COALESCE(r.project_id,digest.project_id,record_import.project_id,project_access.project_id))
 	LEFT JOIN project_members recipient
 		ON (recipient.tenant_id,recipient.project_id,recipient.member_id)=(notification_project.tenant_id,notification_project.id,notification.recipient_member_id)`
 
 // The typed row establishes the original recipient. Review access also uses
 // the same active configuration and effective membership as request review.
-// Result notifications belong to the applicant even after space access ends.
+// Rejected applicants can see their results without joining the project.
 // Work item notifications apply the current recipient's project and record ACL.
 const memberNotificationVisibilityStart = `(notification.tenant_id,notification.recipient_member_id)=($1,$2)
 	AND (access.space_id IS NULL OR EXISTS (SELECT 1 FROM active_spaces space
@@ -122,6 +128,15 @@ const memberNotificationVisibilityStart = `(notification.tenant_id,notification.
 				(approver.tenant_id,approver.space_id,approver.member_id)
 			WHERE (approver.tenant_id,approver.space_id,approver.member_id)=
 				(access.tenant_id,access.space_id,notification.recipient_member_id)))
+		OR (project_access.notification_id IS NOT NULL AND notification_project.id IS NOT NULL
+			AND EXISTS (SELECT 1 FROM tenant_members m JOIN users u ON u.id=m.user_id
+				WHERE (m.tenant_id,m.id)=($1,$2) AND m.kind='human' AND m.status='active' AND u.status='active')
+			AND ((notification.kind='project_access_result' AND project_access.applicant_member_id=$2
+					AND (recipient.member_id IS NOT NULL OR notification_project.space_id IN (
+						SELECT space_id FROM space_effective_members WHERE (tenant_id,member_id)=($1,$2))))
+				OR (notification.kind='project_access_review' AND project_access.applicant_member_id<>$2
+					AND (recipient.role='admin' OR notification_project.space_id IN (
+						SELECT space_id FROM space_effective_members WHERE (tenant_id,member_id)=($1,$2) AND role='admin')))))
 		OR (notification_project.id IS NOT NULL AND recipient.member_id IS NOT NULL AND (
 			(notification.kind='metric_digest' AND run.status='succeeded')
 			OR (notification.kind='record_import_completed' AND record_import.notification_id IS NOT NULL AND import_session.id IS NOT NULL)
@@ -390,12 +405,14 @@ func lockMemberNotificationWrite(ctx context.Context, authorization authz.Contex
 	if err != nil {
 		return scopes, err
 	}
-	if projectID == "" {
+	if projectID == "" || len(scopes.projects) != 0 {
 		rows, err = tx.QueryContext(ctx, `SELECT space.id FROM spaces space
-		WHERE space.tenant_id=$1 AND space.deleted_at IS NULL AND EXISTS (SELECT 1`+memberNotificationFrom+` WHERE `+visibility+`
-			AND notification.kind='space_access_review' AND access.space_id=space.id
+		WHERE space.tenant_id=$1 AND space.deleted_at IS NULL AND space.id IN (
+			SELECT COALESCE(access.space_id,notification_project.space_id)`+memberNotificationFrom+` WHERE `+visibility+`
+			AND (($4::text='' AND notification.kind='space_access_review')
+				OR (project_access.notification_id IS NOT NULL AND notification_project.id=ANY($5::text[])))
 			AND `+memberNotificationWriteSelection+`)
-		ORDER BY space.id COLLATE "C" FOR SHARE OF space`, tenantID, memberID, notificationIDs)
+		ORDER BY space.id COLLATE "C" FOR SHARE OF space`, tenantID, memberID, notificationIDs, projectID, scopes.projects)
 		if err != nil {
 			return scopes, err
 		}
@@ -432,7 +449,8 @@ func scanMemberNotificationScopeID(row platformdb.RowScanner) (string, error) {
 }
 
 const memberNotificationScopeLocks = `(notification_project.id IS NULL OR notification_project.id=ANY($4::text[]))
-	AND (notification.kind<>'space_access_review' OR access.space_id=ANY($5::text[]))`
+	AND (notification.kind<>'space_access_review' OR access.space_id=ANY($5::text[]))
+	AND (project_access.notification_id IS NULL OR notification_project.space_id=ANY($5::text[]))`
 
 func markVisibleMemberNotificationsRead(ctx context.Context, authorization authz.Context[sql.Tx], notificationIDs []string,
 	mergeCounts []int, projectID string, scopes memberNotificationWriteScopes,
