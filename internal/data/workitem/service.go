@@ -237,24 +237,26 @@ func recordResource(record workitembiz.Record) ProjectEventResource {
 	return ProjectEventResource{Type: "work_item", ID: record.ID, Revision: record.Revision}
 }
 
-func (s *Service) syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record, titleChanged bool, fieldIDs []string) error {
-	writer := s.searchWriter
-	if writer == nil {
-		writer = searchtx.WriterFrom(ctx)
+func (s *Service) searchDocuments(ctx context.Context) searchtx.Writer {
+	if s.searchWriter != nil {
+		return s.searchWriter
 	}
-	if writer == nil {
+	return searchtx.WriterFrom(ctx)
+}
+
+func (s *Service) syncRecordSearchText(ctx context.Context, tx *sql.Tx, tenantID, projectID string, record workitembiz.Record, titleChanged bool, fieldIDs []string) error {
+	writer := s.searchDocuments(ctx)
+	if writer == nil || (!titleChanged && len(fieldIDs) == 0) {
 		return nil
 	}
-	return writer.SyncRecordText(ctx, tx, tenantID, projectID, searchmodel.RecordTextInput{
+	return writer.SyncRecordTexts(ctx, tx, tenantID, projectID, searchmodel.RecordTextInput{
 		ID: record.ID, TypeID: record.TypeID, Title: record.Title, Values: record.Values,
-	}, titleChanged, fieldIDs)
+		TitleChanged: titleChanged, FieldIDs: fieldIDs,
+	})
 }
 
 func (s *Service) removeRecordSearchDocuments(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
-	writer := s.searchWriter
-	if writer == nil {
-		writer = searchtx.WriterFrom(ctx)
-	}
+	writer := s.searchDocuments(ctx)
 	if writer == nil {
 		return nil
 	}
@@ -262,10 +264,7 @@ func (s *Service) removeRecordSearchDocuments(ctx context.Context, tx *sql.Tx, t
 }
 
 func (s *Service) syncRecordSearchDocumentsBatch(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) error {
-	writer := s.searchWriter
-	if writer == nil {
-		writer = searchtx.WriterFrom(ctx)
-	}
+	writer := s.searchDocuments(ctx)
 	if writer == nil {
 		return nil
 	}

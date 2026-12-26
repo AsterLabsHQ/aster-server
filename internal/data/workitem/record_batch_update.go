@@ -14,9 +14,12 @@ import (
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configmodel"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
+	searchmodel "github.com/AsterLabsHQ/aster-server/internal/biz/search/model"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
 	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
+	automationtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/automation"
+	searchtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/search"
 	workitemtx "github.com/AsterLabsHQ/aster-server/internal/data/tx/workitem"
 )
 
@@ -457,15 +460,9 @@ func (s *Service) applyRecordBatchUpdate(ctx context.Context, actor workitembiz.
 				return err
 			}
 		}
-		var archivedIDs []string
-		for _, row := range plan.items {
-			updated, err := s.updateRecordInTransaction(ctx, access, revision, row.id, row.update, false)
-			if err != nil {
-				return err
-			}
-			if updated.ArchivedAt != nil {
-				archivedIDs = append(archivedIDs, row.id)
-			}
+		archivedIDs, err := s.writeRecordBatchRows(ctx, access, plan)
+		if err != nil {
+			return err
 		}
 		if plan.placement != nil {
 			if err := access.placeRecords(ctx, plan.placed, *plan.placement); err != nil {
@@ -492,6 +489,73 @@ func (s *Service) applyRecordBatchUpdate(ctx context.Context, actor workitembiz.
 		return workitembiz.WorkItemBatchResult{}, err
 	}
 	return result, nil
+}
+
+type recordBatchDates struct {
+	automationtx.Writer
+	ids []string
+}
+
+func (batch *recordBatchDates) RefreshRecordDatesTx(_ context.Context, _ *sql.Tx, _, _ string, ids ...string) error {
+	batch.ids = append(batch.ids, ids...)
+	return nil
+}
+
+type recordBatchTexts struct {
+	searchtx.Writer
+	changes []searchmodel.RecordTextInput
+}
+
+func (batch *recordBatchTexts) SyncRecordTexts(_ context.Context, _ *sql.Tx, _, _ string, changes ...searchmodel.RecordTextInput) error {
+	for _, change := range changes {
+		// Avoid retaining every unchanged field until the last row.
+		values := make(map[string]json.RawMessage, len(change.FieldIDs))
+		for _, id := range change.FieldIDs {
+			if value, ok := change.Values[id]; ok {
+				values[id] = value
+			}
+		}
+		change.Values = values
+		batch.changes = append(batch.changes, change)
+	}
+	return nil
+}
+
+// Field updates never read these projections under the project write lock.
+// Transitions can cause other mutations and keep their immediate writers.
+func (s *Service) writeRecordBatchRows(ctx context.Context, access recordAccess, plan recordBatchUpdatePlan) ([]string, error) {
+	writes := *s
+	var dates recordBatchDates
+	var texts recordBatchTexts
+	if plan.operation == recordBatchUpdateOperation && len(plan.items) > 1 {
+		if dates.Writer = s.recordWrites.AutomationDates; dates.Writer != nil {
+			writes.recordWrites.AutomationDates = &dates
+		}
+		if texts.Writer = s.searchDocuments(ctx); texts.Writer != nil {
+			writes.searchWriter = &texts
+		}
+	}
+	var archivedIDs []string
+	for _, row := range plan.items {
+		updated, err := writes.updateRecordInTransaction(ctx, access, plan.configRevision, row.id, row.update, false)
+		if err != nil {
+			return nil, err
+		}
+		if updated.ArchivedAt != nil {
+			archivedIDs = append(archivedIDs, row.id)
+		}
+	}
+	if len(dates.ids) > 0 {
+		if err := dates.Writer.RefreshRecordDatesTx(ctx, access.tx, access.actor.TenantID(), access.projectID, dates.ids...); err != nil {
+			return nil, err
+		}
+	}
+	if len(texts.changes) > 0 {
+		if err := texts.Writer.SyncRecordTexts(ctx, access.tx, access.actor.TenantID(), access.projectID, texts.changes...); err != nil {
+			return nil, err
+		}
+	}
+	return archivedIDs, nil
 }
 
 func staleRecordBatchConfig() error {

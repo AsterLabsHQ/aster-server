@@ -28,11 +28,11 @@ import (
 
 type noopSprintAutomationDates struct{}
 
-func (noopSprintAutomationDates) InsertRecordDatesTx(context.Context, *sql.Tx, string, string, string) error {
+func (noopSprintAutomationDates) InsertRecordDatesTx(context.Context, *sql.Tx, string, string, ...string) error {
 	return nil
 }
 
-func (noopSprintAutomationDates) RefreshRecordDatesTx(context.Context, *sql.Tx, string, string, string) error {
+func (noopSprintAutomationDates) RefreshRecordDatesTx(context.Context, *sql.Tx, string, string, ...string) error {
 	return nil
 }
 

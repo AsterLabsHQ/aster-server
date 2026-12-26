@@ -600,10 +600,9 @@ func (s *Service) changeRecordBatchGroup(ctx context.Context, job *recordBatchJo
 			}
 			accepted = append(accepted, row)
 		}
-		for _, row := range accepted {
-			if _, err := s.updateRecordInTransaction(ctx, access, revision, row.id, row.update, false); err != nil {
-				return recordBatchItemError{err}
-			}
+		plan.items = accepted
+		if _, err := s.writeRecordBatchRows(ctx, access, plan); err != nil {
+			return recordBatchItemError{err}
 		}
 		return settle(tx, rejections)
 	})
