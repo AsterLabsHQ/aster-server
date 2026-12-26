@@ -280,8 +280,10 @@ func mapPrepareErrorColumn(err error) string {
 	if !errors.As(err, &domain) {
 		return ""
 	}
-	if fieldIDs, ok := domain.Details["fieldIds"].([]string); ok && len(fieldIDs) > 0 {
-		return fieldIDs[0]
+	if details, ok := domain.Details.(map[string]any); ok {
+		if fieldIDs, ok := details["fieldIds"].([]string); ok && len(fieldIDs) > 0 {
+			return fieldIDs[0]
+		}
 	}
 	switch domain.Code {
 	case "invalid_title":
