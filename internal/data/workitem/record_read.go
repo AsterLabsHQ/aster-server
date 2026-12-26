@@ -457,35 +457,61 @@ func (s *Service) ArchivedRecords(ctx context.Context, actor workitembiz.Actor, 
 		if err != nil {
 			return err
 		}
-		page = workitembiz.ArchivedRecordPage{Items: items}
+		page = workitembiz.ArchivedRecordPage{}
 		if len(items) > limit {
-			page.Items = items[:limit]
-			last := page.Items[limit-1]
+			items = items[:limit]
+			last := items[limit-1]
 			raw, err := json.Marshal(archivePosition{ArchivedAt: last.ArchivedAt, ID: last.ID})
 			if err != nil {
 				return err
 			}
 			page.NextCursor = base64.RawURLEncoding.EncodeToString(raw)
 		}
-		ids := make([]string, 0, len(page.Items))
-		for _, record := range page.Items {
+		ids := make([]string, 0, len(items))
+		for _, record := range items {
 			ids = append(ids, record.ID)
 		}
 		revisions, err := access.loadWorkItemRevisions(ctx, ids, authzsql.NotDeleted)
 		if err != nil {
 			return err
 		}
-		if err := access.projectRecords(ctx, page.Items); err != nil {
+		archivers, err := loadRecordArchivers(ctx, tx, actor.TenantID(), projectID, ids)
+		if err != nil {
 			return err
 		}
-		for i, record := range page.Items {
-			if revision, ok := revisions[record.ID]; ok {
-				page.Items[i].WorkItemRevision = revision
-			} else {
+		if err := access.projectRecords(ctx, items); err != nil {
+			return err
+		}
+		page.Items = make([]workitembiz.ArchivedRecord, 0, len(items))
+		for _, record := range items {
+			revision, ok := revisions[record.ID]
+			if !ok {
 				return invisibleRecord()
 			}
+			record.WorkItemRevision = revision
+			page.Items = append(page.Items, workitembiz.ArchivedRecord{Record: record, ArchivedByMemberID: archivers[record.ID]})
 		}
 		return nil
 	})
 	return page, err
+}
+
+// loadRecordArchivers reads who archived each record from its last archive event.
+func loadRecordArchivers(ctx context.Context, tx *sql.Tx, tenantID, projectID string, recordIDs []string) (map[string]string, error) {
+	archivers := make(map[string]string, len(recordIDs))
+	rows, err := tx.QueryContext(ctx, `SELECT item.id::text,event.actor_member_id
+		FROM unnest($3::uuid[]) item(id)
+		CROSS JOIN LATERAL (
+			SELECT actor_member_id FROM audit_events
+			WHERE (tenant_id,project_id,resource_id)=($1,$2,item.id::text)
+				AND resource_type='work_item' AND event_type='work_item.archived'
+			ORDER BY occurred_at DESC,id DESC LIMIT 1
+		) event WHERE event.actor_member_id IS NOT NULL`, tenantID, projectID, recordIDs)
+	_, err = scanRows(rows, err, func(row scanner) (struct{}, error) {
+		var recordID, memberID string
+		err := row.Scan(&recordID, &memberID)
+		archivers[recordID] = memberID
+		return struct{}{}, err
+	})
+	return archivers, err
 }

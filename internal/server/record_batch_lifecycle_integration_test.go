@@ -194,13 +194,15 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 		t.Fatalf("batch archive did not archive all selected rows: %+v", page)
 	}
 	lifecycleRows := make(map[string]workitemmodel.Record, len(page.Items))
+	archivedRows := make([]workitemmodel.Record, 0, len(page.Items))
 	for _, item := range page.Items {
-		lifecycleRows[item.ID] = item
+		lifecycleRows[item.ID] = item.Record
+		archivedRows = append(archivedRows, item.Record)
 		if item.ArchivedAt == nil {
 			t.Fatalf("archived list returned an active item: %+v", item)
 		}
 	}
-	noOp := conditions("archive", page.Items...)
+	noOp := conditions("archive", archivedRows...)
 	noOp.PreviewHash = preview(noOp).PreviewHash
 	beforeNoOp := counts()
 	unchanged, err := world.WorkItems.ApplyRecordBatchLifecycle(ctx, workItemActorForAPITest(t, editor), project.ID, noOp)
@@ -217,7 +219,7 @@ func TestRecordBatchLifecycleOnPostgres(t *testing.T) {
 	restore.IdempotencyKey = "restore-plan"
 	restored, err := world.WorkItems.ApplyRecordBatchLifecycle(ctx, workItemActorForAPITest(t, editor), project.ID, restore)
 	must(t, err)
-	assertBatchLifecycleRevisions(t, restored.Items, page.Items...)
+	assertBatchLifecycleRevisions(t, restored.Items, archivedRows...)
 	assertEvents("work_item.restored", restoreOrder...)
 	for _, item := range []workitemmodel.Record{parent, predecessor, successor} {
 		result, err := world.WorkItems.Record(ctx, workItemActorForAPITest(t, owner), project.ID, item.ID)

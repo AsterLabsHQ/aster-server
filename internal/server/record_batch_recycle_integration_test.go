@@ -182,7 +182,7 @@ func TestRecordBatchRecycleOnPostgres(t *testing.T) {
 	}
 	for _, item := range []*workitemmodel.Record{&parent, &predecessor, &successor} {
 		item.Revision++
-		live := archived.Items[0]
+		live := archived.Items[0].Record
 		if item.ArchivedAt == nil {
 			live, err = world.WorkItems.Record(ctx, workItemActorForAPITest(t, admin), project.ID, item.ID)
 			must(t, err)

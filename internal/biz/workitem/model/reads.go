@@ -357,8 +357,15 @@ type RecordRollupItem struct {
 
 // ArchivedRecordPage is one cursor-paginated page of archived work items.
 type ArchivedRecordPage struct {
-	Items      []Record `json:"items"`
-	NextCursor string   `json:"nextCursor,omitempty"`
+	Items      []ArchivedRecord `json:"items"`
+	NextCursor string           `json:"nextCursor,omitempty"`
+}
+
+// ArchivedRecord is an archived work item and the member who archived it. The
+// member is empty when an automation rule or an application did.
+type ArchivedRecord struct {
+	Record
+	ArchivedByMemberID string `json:"archivedByMemberId,omitempty"`
 }
 
 // RecordHistoryChange records one before/after field change in work-item history.

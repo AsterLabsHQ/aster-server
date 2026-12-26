@@ -65,6 +65,7 @@ type (
 	ProjectRecordSchema                    = workitemmodel.ProjectRecordSchema
 	RecordForm                             = workitemmodel.RecordForm
 	RecordRollups                          = workitemmodel.RecordRollups
+	ArchivedRecord                         = workitemmodel.ArchivedRecord
 	ArchivedRecordPage                     = workitemmodel.ArchivedRecordPage
 	RecordHistoryEntry                     = workitemmodel.RecordHistoryEntry
 	RecordHistoryPage                      = workitemmodel.RecordHistoryPage

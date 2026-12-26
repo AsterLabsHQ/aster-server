@@ -111,7 +111,11 @@ func TestWorkItemReferenceListsBatchVisibilityOnPostgres(t *testing.T) {
 		}
 		assertPage(t, func() ([]workitemmodel.Record, error) {
 			result, err := world.WorkItems.ArchivedRecords(ctx, actor, project.ID, workitembiz.RecordPageQuery{})
-			return result.Items, err
+			records := make([]workitemmodel.Record, 0, len(result.Items))
+			for _, item := range result.Items {
+				records = append(records, item.Record)
+			}
+			return records, err
 		})
 	})
 }

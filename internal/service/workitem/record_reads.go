@@ -190,13 +190,20 @@ func (h *Handler) ArchivedRecords(ctx kratoshttp.Context, actor workitembiz.Acto
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
-	items := make([]workitembiz.WorkItemSnapshot, 0, len(page.Items))
+	type archivedItem struct {
+		workitembiz.WorkItemSnapshot
+		ArchivedByMemberID string `json:"archivedByMemberId,omitempty"`
+	}
+	items := make([]archivedItem, 0, len(page.Items))
 	for _, item := range page.Items {
-		items = append(items, workitembiz.WorkItemSnapshot{Record: item, Revision: item.WorkItemRevision})
+		items = append(items, archivedItem{
+			WorkItemSnapshot:   workitembiz.WorkItemSnapshot{Record: item.Record, Revision: item.WorkItemRevision},
+			ArchivedByMemberID: item.ArchivedByMemberID,
+		})
 	}
 	return ctx.JSON(http.StatusOK, struct {
-		Items      []workitembiz.WorkItemSnapshot `json:"items"`
-		NextCursor string                         `json:"nextCursor,omitempty"`
+		Items      []archivedItem `json:"items"`
+		NextCursor string         `json:"nextCursor,omitempty"`
 	}{Items: items, NextCursor: page.NextCursor})
 }
 
