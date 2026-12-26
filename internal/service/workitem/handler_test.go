@@ -42,6 +42,7 @@ type stubService struct {
 	record            workitembiz.Record
 	copyResult        workitembiz.CopyWorkItemResult
 	typeChangePreview workitembiz.RecordTypeChangePreview
+	movePreview       workitembiz.RecordMovePreview
 	schema            workitembiz.ProjectRecordSchema
 	form              workitembiz.RecordForm
 	rollups           workitembiz.RecordRollups
@@ -85,6 +86,8 @@ type stubService struct {
 	lastRelatedQuery      workitembiz.RecordRelatedViewQuery
 	lastCopyInput         workitembiz.CopyWorkItemInput
 	lastTypeChangeInput   workitembiz.RecordTypeChangeInput
+	lastMoveInput         workitembiz.RecordMoveInput
+	lastMoveRevision      workitembiz.WorkItemRevision
 	lastFieldGroupInput   workitembiz.UpdateRecordFieldGroupInput
 	lastHistoryQueryInput workitembiz.RecordHistoryQueryInput
 }
@@ -434,6 +437,16 @@ func (s *stubService) PreviewRecordTypeChange(_ context.Context, _ workitembiz.A
 
 func (s *stubService) ChangeRecordType(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.RecordTypeChangeInput, previewHash string) (workitembiz.Record, error) {
 	s.lastProjectID, s.lastRecordID, s.lastTypeChangeInput, s.lastPreviewHash = projectID, recordID, input, previewHash
+	return s.record, s.err
+}
+
+func (s *stubService) PreviewRecordMove(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.RecordMoveInput) (workitembiz.RecordMovePreview, error) {
+	s.lastProjectID, s.lastRecordID, s.lastMoveInput = projectID, recordID, input
+	return s.movePreview, s.err
+}
+
+func (s *stubService) MoveRecord(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.RecordMoveInput, revision workitembiz.WorkItemRevision, previewHash, idempotencyKey string) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastMoveInput, s.lastMoveRevision, s.lastPreviewHash, s.lastIdempotency = projectID, recordID, input, revision, previewHash, idempotencyKey
 	return s.record, s.err
 }
 
@@ -1249,6 +1262,113 @@ func TestUpdateRecordFieldGroupAndQueryRecordHistoryHandlers(t *testing.T) {
 		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records:query-history", strings.NewReader(body)))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("invalid query-history %s got %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestRecordMoveHandlers(t *testing.T) {
+	subject, err := authz.NewMemberSubject("demo", "zhou")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := workitembiz.Actor{Subject: subject, RequestID: "req-move"}
+	const recID = "01961409-0ed9-720a-902a-100000000001"
+	const targetID = "01961409-0ed9-720a-902a-100000000002"
+	rev := workitembiz.WorkItemRevision(strings.Repeat("a", 64))
+	hash := strings.Repeat("b", 64)
+
+	stub := &stubService{
+		movePreview: workitembiz.RecordMovePreview{
+			PreviewHash:      hash,
+			CanMove:          true,
+			TargetType:       &workitembiz.RecordMoveTargetType{ID: "req", Key: "req", Name: "需求"},
+			MappedFields:     []workitembiz.RecordTypeChangeFieldMappingPreview{},
+			DroppedFieldIDs:  []string{},
+			DroppedOptions:   []workitembiz.RecordMoveDroppedOption{},
+			MissingFieldIDs:  []string{},
+			DroppedMemberIDs: []string{},
+			Blockers:         []configmodel.ConfigurationIssue{},
+		},
+		record: workitembiz.Record{
+			ID:               targetID,
+			Title:            "Moved item",
+			WorkItemRevision: rev,
+			MovedFrom: &workitembiz.RecordMoveReference{
+				ProjectID: "p1", RecordID: recID, DisplayCode: "SRC-1", Title: "Moved item",
+			},
+		},
+	}
+	hooks := testHooks()
+	hooks.ValidateObjectMembers = func(raw []byte, _ bool, visit func(string, json.RawMessage) error, _ ...string) error {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return err
+		}
+		for k, v := range obj {
+			if visit != nil {
+				if err := visit(k, v); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	h := NewHandler(stub, hooks)
+	srv := kratoshttp.NewServer()
+	r := srv.Route("/")
+	r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:preview-move", func(ctx kratoshttp.Context) error {
+		return h.PreviewRecordMove(ctx, actor)
+	})
+	r.Handle(http.MethodPost, "/open/v1/projects/{projectId}/records/{recordId}:move", func(ctx kratoshttp.Context) error {
+		return h.MoveRecord(ctx, actor)
+	})
+
+	// Valid preview request.
+	previewBody := `{"targetProjectId":"p2","typeId":"req","fieldMapping":[{"sourceFieldId":"f1","targetFieldId":"f2"}],"optionMapping":[{"sourceFieldId":"f1","sourceOptionId":"o1","targetOptionId":"o2"}],"includeComments":false}`
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":preview-move", strings.NewReader(previewBody)))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"previewHash":"`+hash+`"`) ||
+		stub.lastProjectID != "p1" || stub.lastRecordID != recID || stub.lastMoveInput.TargetProjectID != "p2" ||
+		stub.lastMoveInput.IncludeComments == nil || *stub.lastMoveInput.IncludeComments {
+		t.Fatalf("preview-move got %d %s input=%+v", rec.Code, rec.Body.String(), stub.lastMoveInput)
+	}
+
+	// Valid move request returns 201 with Idempotency-Key forwarded.
+	moveBody := `{"targetProjectId":"p2","previewHash":"` + hash + `","revision":"` + string(rev) + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":move", strings.NewReader(moveBody))
+	req.Header.Set("Idempotency-Key", "move-key-1")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"movedFrom"`) ||
+		stub.lastIdempotency != "move-key-1" || stub.lastMoveRevision != rev || stub.lastPreviewHash != hash {
+		t.Fatalf("move got %d %s rev=%q hash=%q key=%q", rec.Code, rec.Body.String(), stub.lastMoveRevision, stub.lastPreviewHash, stub.lastIdempotency)
+	}
+
+	// Invalid preview payloads (extra fields, revision/previewHash not allowed on preview, bad IDs).
+	for _, body := range []string{
+		`{}`,
+		`{"targetProjectId":"p2","previewHash":"` + hash + `"}`,
+		`{"targetProjectId":"p2","unknown":1}`,
+		`{"targetProjectId":"p2","fieldMapping":[{"sourceFieldId":"f1","targetFieldId":"f2","extra":1}]}`,
+		`{"targetProjectId":"p2","optionMapping":[{"sourceFieldId":"f1","sourceOptionId":"o1","targetOptionId":"bad id"}]}`,
+	} {
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":preview-move", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid preview-move %s got %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Invalid move payloads (missing revision or previewHash).
+	for _, body := range []string{
+		`{"targetProjectId":"p2","previewHash":"` + hash + `"}`,
+		`{"targetProjectId":"p2","revision":"` + string(rev) + `"}`,
+		`{"targetProjectId":"p2","previewHash":"` + hash + `","revision":"not-a-rev"}`,
+	} {
+		rec = httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/open/v1/projects/p1/records/"+recID+":move", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid move %s got %d %s", body, rec.Code, rec.Body.String())
 		}
 	}
 }

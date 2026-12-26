@@ -323,62 +323,75 @@ func (s *Service) TerminateRecord(ctx context.Context, actor workitembiz.Actor, 
 		if err := checkRecordTerminationChildren(ctx, tx, actor.TenantID(), projectID, record.ID); err != nil {
 			return access.recycleDependencyError(err, "record_termination_blocked", "此工作项仍有依赖，暂时无法终止")
 		}
-		at := recordArchiveTime()
-		result.Termination = &workitembiz.RecordTermination{
-			At:       at,
-			MemberID: actor.MemberID(),
-			ReasonID: input.ReasonID,
-			Note:     note,
-		}
-		result.Revision, err = (recordLifecycleWriter{effects: s.recordWrites}).SetRecordTerminatedTx(ctx, tx, actor.TenantID(), projectID, record.ID, result.Termination, record.Revision)
-		if errors.Is(err, sql.ErrNoRows) {
-			return conflict("stale_revision", "工作项已更新，请刷新后重试")
-		}
+		result, err = s.executeRecordTermination(ctx, access, record, input.ReasonID, note)
 		if err != nil {
-			return err
-		}
-		revoked, err := revokePendingCosignIntentsTx(ctx, tx, actor.TenantID(), projectID, record.ID, "", 0, "record_terminated")
-		if err != nil {
-			return err
-		}
-		if err := writeRevokedConsentNotices(ctx, tx, s.notifications, actor.TenantID(), revoked); err != nil {
-			return err
-		}
-		if record.HasNodeFlow {
-			revokedAttempts, err := invalidateAllRecordNodeVotes(ctx, tx, s.recordWrites.NodeStarts, actor.TenantID(), projectID, record.ID)
-			if err != nil {
-				return err
-			}
-			if err := s.appendRecordNodeConfirmationsRevoked(ctx, tx, actor, projectID, result, revokedAttempts); err != nil {
-				return err
-			}
-		}
-		eventData := map[string]any{"terminatedAt": at}
-		if input.ReasonID != "" {
-			eventData["reasonId"] = input.ReasonID
-		}
-		if note != "" {
-			eventData["note"] = note
-		}
-		if err := s.appendProjectEvent(ctx, tx, actor, projectID, eventmodel.RecordTerminatedEvent, recordResource(result), eventData); err != nil {
-			return err
-		}
-		if err := s.reconcileClosedReviewIssues(ctx, access, recordID); err != nil {
-			return err
-		}
-		// Terminated predecessors no longer block downstream nodes or deliverable gates.
-		if wake := s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStarts; wake != nil {
-			if _, err := wake(ctx, tx, actor, projectID, []string{recordID}); err != nil {
-				return err
-			}
-		}
-		if _, err := s.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, recordID); err != nil {
 			return err
 		}
 		result, err = access.projectLifecycleResult(ctx, result)
 		return err
 	})
 	if err != nil {
+		return workitembiz.Record{}, err
+	}
+	return result, nil
+}
+
+// executeRecordTermination applies termination side effects (votes, events,
+// review issues, plan wakeups, deliverables) inside the caller's transaction.
+func (s *Service) executeRecordTermination(ctx context.Context, access recordAccess, record workitembiz.Record, reasonID, note string) (workitembiz.Record, error) {
+	tx, actor, projectID := access.tx, access.actor, access.projectID
+	result := record
+	at := recordArchiveTime()
+	result.Termination = &workitembiz.RecordTermination{
+		At:       at,
+		MemberID: actor.MemberID(),
+		ReasonID: reasonID,
+		Note:     note,
+	}
+	var err error
+	result.Revision, err = (recordLifecycleWriter{effects: s.recordWrites}).SetRecordTerminatedTx(ctx, tx, actor.TenantID(), projectID, record.ID, result.Termination, record.Revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return workitembiz.Record{}, conflict("stale_revision", "工作项已更新，请刷新后重试")
+	}
+	if err != nil {
+		return workitembiz.Record{}, err
+	}
+	revoked, err := revokePendingCosignIntentsTx(ctx, tx, actor.TenantID(), projectID, record.ID, "", 0, "record_terminated")
+	if err != nil {
+		return workitembiz.Record{}, err
+	}
+	if err := writeRevokedConsentNotices(ctx, tx, s.notifications, actor.TenantID(), revoked); err != nil {
+		return workitembiz.Record{}, err
+	}
+	if record.HasNodeFlow {
+		revokedAttempts, err := invalidateAllRecordNodeVotes(ctx, tx, s.recordWrites.NodeStarts, actor.TenantID(), projectID, record.ID)
+		if err != nil {
+			return workitembiz.Record{}, err
+		}
+		if err := s.appendRecordNodeConfirmationsRevoked(ctx, tx, actor, projectID, result, revokedAttempts); err != nil {
+			return workitembiz.Record{}, err
+		}
+	}
+	eventData := map[string]any{"terminatedAt": at}
+	if reasonID != "" {
+		eventData["reasonId"] = reasonID
+	}
+	if note != "" {
+		eventData["note"] = note
+	}
+	if err := s.appendProjectEvent(ctx, tx, actor, projectID, eventmodel.RecordTerminatedEvent, recordResource(result), eventData); err != nil {
+		return workitembiz.Record{}, err
+	}
+	if err := s.reconcileClosedReviewIssues(ctx, access, record.ID); err != nil {
+		return workitembiz.Record{}, err
+	}
+	// Terminated predecessors no longer block downstream nodes or deliverable gates.
+	if wake := s.planningHooks.PlanDeliverableAndSchedule.WakePlanNodeStarts; wake != nil {
+		if _, err := wake(ctx, tx, actor, projectID, []string{record.ID}); err != nil {
+			return workitembiz.Record{}, err
+		}
+	}
+	if _, err := s.reconcileDeliverableAutomaticNodes(ctx, tx, actor, projectID, record.ID); err != nil {
 		return workitembiz.Record{}, err
 	}
 	return result, nil
@@ -430,6 +443,13 @@ func (s *Service) ResumeRecord(ctx context.Context, actor workitembiz.Actor, pro
 		if record.Termination == nil {
 			result, err = access.projectLifecycleResult(ctx, result)
 			return err
+		}
+		moved, err := isRecordMovedSourceTx(ctx, tx, actor.TenantID(), projectID, record.ID)
+		if err != nil {
+			return err
+		}
+		if moved {
+			return conflict("record_was_moved", "已跨项目移动的工作项不能恢复")
 		}
 		previousAt := record.Termination.At
 		result.Termination = nil
