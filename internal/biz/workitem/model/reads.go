@@ -43,6 +43,14 @@ type RecordFreeze struct {
 	Note     string    `json:"note,omitempty"`
 }
 
+// RecordMoveReference identifies the counterpart work item of a cross-project move.
+type RecordMoveReference struct {
+	ProjectID   string `json:"projectId"`
+	RecordID    string `json:"recordId"`
+	DisplayCode string `json:"displayCode,omitempty"`
+	Title       string `json:"title"`
+}
+
 // Record represents a work item returned across domain, read, and write surfaces.
 type Record struct {
 	ID                      string                              `json:"id"`
@@ -65,6 +73,8 @@ type Record struct {
 	ArchivedAt              *time.Time                          `json:"archivedAt,omitempty"`
 	Termination             *RecordTermination                  `json:"termination,omitempty"`
 	Freeze                  *RecordFreeze                       `json:"freeze,omitempty"`
+	MovedFrom               *RecordMoveReference                `json:"movedFrom,omitempty"`
+	MovedTo                 *RecordMoveReference                `json:"movedTo,omitempty"`
 	WorkflowID              string                              `json:"workflowId,omitempty"`
 	RoleAssignments         map[string][]string                 `json:"roleAssignments,omitempty"`
 	FlowTransitions         []configmodel.RecordFlowTransition  `json:"flowTransitions,omitempty"`

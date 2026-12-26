@@ -149,7 +149,7 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 `ONES_DISCOVERY_MODE` 默认是 `static`。上面的本机脚本使用各服务的静态 HTTP 源站，身份校验仍走 `GET /open/v1/me`。此模式不开 gRPC 端口。旧版 `ones serve`、迁移和 worker 忽略拆分服务的发现配置。
 
-设为 `dynamic` 或 `k8s` 时，后端忽略 `ONES_<角色>_URL`。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/03d4e86a254cf338c130b537fe89dfa417919101/business/support/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。
+设为 `dynamic` 或 `k8s` 时，后端忽略 `ONES_<角色>_URL`。身份以外的四个服务每次验证成员或安装凭据时，通过 [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/55c30b36018f8de49f8765ce304a6c85a2a104ae/business/support/identity/v1/identity.proto) 直接连接身份服务，传递原始 Host 和唯一选中的凭据。身份服务独立校验 Host、会话或令牌、成员状态或安装身份。RPC 最长 3 秒，受原请求更短的截止时间或取消信号约束。
 
 两种模式的身份 RPC 都强制双向 TLS，客户端校验服务名 `aster.identity`。身份 RPC 默认监听 `127.0.0.1:9101`，通过 `ONES_IDENTITY_GRPC_ADDR` 调整。五个后端的业务端口在 `k8s` 下使用双向 TLS 的 HTTPS，在 `static` 和 `dynamic` 下仍使用明文 HTTP。
 

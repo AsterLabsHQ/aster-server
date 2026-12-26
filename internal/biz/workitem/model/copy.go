@@ -57,15 +57,10 @@ func activeRoleMembers(members []string, multiple bool, activeMembers map[string
 	return kept
 }
 
-func PlanRecordCopy(source Record, cfg RecordCopyContext) RecordCopyPlan {
-	title := source.Title
-	if cfg.TitleOverride != nil {
-		title = *cfg.TitleOverride
-	}
+func copyRecordHeader(source Record, typeID string, activeMembers map[string]bool) CreateWorkItemInput {
 	input := CreateWorkItemInput{
-		TypeID:       source.TypeID,
-		Title:        title,
-		OwnerID:      cfg.OwnerID,
+		TypeID:       typeID,
+		Title:        source.Title,
 		TaskTemplate: &CreateRecordTaskTemplateInput{Skip: true},
 	}
 	if source.Schedule != nil {
@@ -77,9 +72,18 @@ func PlanRecordCopy(source Record, cfg RecordCopyContext) RecordCopyPlan {
 		input.Schedule = &copied
 	}
 	for _, memberID := range source.AssigneeIDs {
-		if cfg.ActiveMembers[memberID] {
+		if activeMembers[memberID] {
 			input.AssigneeIDs = append(input.AssigneeIDs, memberID)
 		}
+	}
+	return input
+}
+
+func PlanRecordCopy(source Record, cfg RecordCopyContext) RecordCopyPlan {
+	input := copyRecordHeader(source, source.TypeID, cfg.ActiveMembers)
+	input.OwnerID = cfg.OwnerID
+	if cfg.TitleOverride != nil {
+		input.Title = *cfg.TitleOverride
 	}
 	lineID, routing := cfg.businessLine(source.BusinessLineID)
 	input.BusinessLineID = lineID
@@ -130,43 +134,49 @@ func PlanRecordCopy(source Record, cfg RecordCopyContext) RecordCopyPlan {
 		input.Values = values
 	}
 
+	cfg.copyRoles(&input, source.RoleAssignments, routing)
+	return RecordCopyPlan{Input: input, DroppedFieldIDs: dropped}
+}
+
+func copyValuesWithDefaults(values map[string]json.RawMessage, kind configmodel.ProjectWorkItemType) map[string]json.RawMessage {
+	result := make(map[string]json.RawMessage, len(values))
+	maps.Copy(result, values)
+	ApplyRecordBindingDefaults(result, nil, kind)
+	return result
+}
+
+func (cfg RecordCopyContext) copyRoles(input *CreateWorkItemInput, byRole map[string][]string, routing string) {
 	// Only administrators may set roles at creation.
-	if cfg.Admin && len(source.RoleAssignments) > 0 {
-		effectiveValues := maps.Clone(values)
-		for _, binding := range cfg.Kind.FieldBindings {
-			if _, ok := effectiveValues[binding.FieldID]; !ok && binding.DefaultValue != nil {
-				effectiveValues[binding.FieldID] = binding.DefaultValue
-			}
+	if !cfg.Admin || len(byRole) == 0 {
+		return
+	}
+	effectiveValues := copyValuesWithDefaults(input.Values, cfg.Kind)
+	roleDefs := validate.IndexBy(ProjectWorkflowRoleDefinitions(cfg.Definition, cfg.Kind), func(r configmodel.ProjectRoleDefinition) string { return r.ID })
+	roleAssignments := make(map[string][]string)
+	var roleOverrides map[string]bool
+	for _, roleID := range cfg.Kind.RoleIDs {
+		active := activeRoleMembers(byRole[roleID], roleDefs[roleID].Multiple, cfg.ActiveMembers)
+		if len(active) == 0 {
+			continue
 		}
-		roleDefs := validate.IndexBy(ProjectWorkflowRoleDefinitions(cfg.Definition, cfg.Kind), func(r configmodel.ProjectRoleDefinition) string { return r.ID })
-		roleAssignments := make(map[string][]string)
-		var roleOverrides map[string]bool
-		for _, roleID := range cfg.Kind.RoleIDs {
-			active := activeRoleMembers(source.RoleAssignments[roleID], roleDefs[roleID].Multiple, cfg.ActiveMembers)
-			if len(active) == 0 {
+		policy := cfg.Kind.RoleAppearancePolicies[roleID]
+		if !RoleAppearsByDefault(policy, routing, effectiveValues) {
+			if !CanOverrideRecordRoleAppearance(policy) {
 				continue
 			}
-			policy := cfg.Kind.RoleAppearancePolicies[roleID]
-			if !RoleAppearsByDefault(policy, routing, effectiveValues) {
-				if !CanOverrideRecordRoleAppearance(policy) {
-					continue
-				}
-				if roleOverrides == nil {
-					roleOverrides = make(map[string]bool)
-				}
-				roleOverrides[roleID] = true
+			if roleOverrides == nil {
+				roleOverrides = make(map[string]bool)
 			}
-			roleAssignments[roleID] = active
+			roleOverrides[roleID] = true
 		}
-		if len(roleAssignments) > 0 {
-			input.RoleAssignments = roleAssignments
-		}
-		if len(roleOverrides) > 0 {
-			input.RoleAppearanceOverrides = roleOverrides
-		}
+		roleAssignments[roleID] = active
 	}
-
-	return RecordCopyPlan{Input: input, DroppedFieldIDs: dropped}
+	if len(roleAssignments) > 0 {
+		input.RoleAssignments = roleAssignments
+	}
+	if len(roleOverrides) > 0 {
+		input.RoleAppearanceOverrides = roleOverrides
+	}
 }
 
 func selectableCopyOptions(options []configmodel.Option) map[string]bool {

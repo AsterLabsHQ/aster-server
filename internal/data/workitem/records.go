@@ -39,6 +39,7 @@ func newSystemID() (string, error) {
 
 type recordCreationOptions struct {
 	importID                 string
+	origin                   string
 	taskTemplateBaseDuration *int
 	taskTemplateNewParent    bool
 	deliverableBudget        *int
@@ -263,6 +264,7 @@ type recordCreation struct {
 	nodeAssignees            map[string][]string
 	ownerNodeID              string
 	importID                 string
+	origin                   string
 }
 
 func (creation recordCreation) deliverableSource() workitemmodel.DeliverableSource {
@@ -294,7 +296,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 	creation := recordCreation{
 		isTask: isTask, configRevision: configRevision, ownerNodeID: input.OwnerNodeID,
 		crossSpaceViewAttachment: opts.crossSpaceViewAttachment, importID: opts.importID,
-		deliverableBudget: opts.deliverableBudget,
+		origin: opts.origin, deliverableBudget: opts.deliverableBudget,
 	}
 	if input.OwnerNodeID != "" && (input.OwnerID == "" || !workitembiz.ConfigIdentifier.MatchString(input.OwnerNodeID)) {
 		return recordCreation{}, invalid("invalid_task_owner_node", "请为节点任务提供所属工作项和有效节点")
@@ -353,7 +355,7 @@ func (s *Service) prepareRecordCreation(ctx context.Context, tx *sql.Tx, access 
 	}
 	if len(input.RoleAssignments) > 0 {
 		roles := projectWorkflowRoleDefinitions(definition, kind)
-		result.RoleAssignments, err = validateRecordRoles(ctx, tx, actor, projectID, roles, input.RoleAssignments)
+		result.RoleAssignments, err = validateRecordRoleAssignments(ctx, tx, actor, projectID, roles, input.RoleAssignments, nil, false, write)
 		if err != nil {
 			return recordCreation{}, err
 		}
@@ -609,6 +611,8 @@ func (s *Service) finishRecordCreation(ctx context.Context, access recordAccess,
 	if creation.importID != "" {
 		data["origin"] = "import"
 		data["importId"] = creation.importID
+	} else if creation.origin != "" {
+		data["origin"] = creation.origin
 	}
 	changes := recordContentChanges(workitembiz.Record{}, result, slices.Sorted(maps.Keys(result.Values)))
 	if err := s.appendProjectEventWithChanges(ctx, tx, actor, projectID, "work_item.created", recordResource(result), data, changes, nil); err != nil {
@@ -986,7 +990,7 @@ func (s *Service) applyRecordUpdate(ctx context.Context, access recordAccess, co
 		if input.roleAssignmentPatchID != "" {
 			retained = before.RoleAssignments
 		}
-		assignments, err := validateRecordRoleAssignments(ctx, tx, actor, projectID, before.RoleDefinitions, input.RoleAssignments, retained, input.roleAssignmentPatchID != "")
+		assignments, err := validateRecordRoleAssignments(ctx, tx, actor, projectID, before.RoleDefinitions, input.RoleAssignments, retained, input.roleAssignmentPatchID != "", true)
 		if err != nil {
 			return workitembiz.Record{}, err
 		}

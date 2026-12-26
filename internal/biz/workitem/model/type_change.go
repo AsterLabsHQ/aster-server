@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	maxRecordTypeChangeFieldMappings  = 200
+	maxRecordFieldMappings            = 200
 	typeChangeInvalidFieldMappingCode = "invalid_type_change_field_mapping"
+	invalidFieldMappingMessage        = "映射的来源字段和目标字段必须存在且可写"
 )
 
 func ValidateTypeChangeInput(recordID string, input RecordTypeChangeInput) error {
@@ -31,19 +32,8 @@ func ValidateTypeChangeInput(recordID string, input RecordTypeChangeInput) error
 	if input.TargetStatusID != "" && !fieldConfigIdentifier.MatchString(input.TargetStatusID) {
 		return errs.Invalid("invalid_identifier", "请提供有效的目标状态标识")
 	}
-	if len(input.FieldMappings) > maxRecordTypeChangeFieldMappings {
-		return errs.Invalid(typeChangeInvalidFieldMappingCode, "字段映射数量超出限制")
-	}
-	seenSource := make(map[string]bool, len(input.FieldMappings))
-	seenTarget := make(map[string]bool, len(input.FieldMappings))
-	for _, mapping := range input.FieldMappings {
-		if !fieldConfigIdentifier.MatchString(mapping.SourceFieldID) ||
-			!fieldConfigIdentifier.MatchString(mapping.TargetFieldID) ||
-			seenSource[mapping.SourceFieldID] || seenTarget[mapping.TargetFieldID] {
-			return errs.Invalid(typeChangeInvalidFieldMappingCode, "字段映射须为一一对应的有效字段标识")
-		}
-		seenSource[mapping.SourceFieldID] = true
-		seenTarget[mapping.TargetFieldID] = true
+	if err := validateFieldMappingInput(input.FieldMappings, typeChangeInvalidFieldMappingCode); err != nil {
+		return err
 	}
 	for fieldID := range input.Values {
 		if !fieldConfigIdentifier.MatchString(fieldID) {
@@ -53,9 +43,27 @@ func ValidateTypeChangeInput(recordID string, input RecordTypeChangeInput) error
 	return nil
 }
 
+func validateFieldMappingInput(mappings []RecordTypeChangeFieldMapping, code string) error {
+	if len(mappings) > maxRecordFieldMappings {
+		return errs.Invalid(code, "字段映射数量超出限制")
+	}
+	seenSource := make(map[string]bool, len(mappings))
+	seenTarget := make(map[string]bool, len(mappings))
+	for _, mapping := range mappings {
+		if !fieldConfigIdentifier.MatchString(mapping.SourceFieldID) ||
+			!fieldConfigIdentifier.MatchString(mapping.TargetFieldID) ||
+			seenSource[mapping.SourceFieldID] || seenTarget[mapping.TargetFieldID] {
+			return errs.Invalid(code, "字段映射须为一一对应的有效字段标识")
+		}
+		seenSource[mapping.SourceFieldID] = true
+		seenTarget[mapping.TargetFieldID] = true
+	}
+	return nil
+}
+
 // Unknown and inaccessible targets must yield the same error.
 func InvalidTypeChangeFieldMapping() error {
-	return errs.Invalid(typeChangeInvalidFieldMappingCode, "映射的来源字段和目标字段必须存在且可写")
+	return errs.Invalid(typeChangeInvalidFieldMappingCode, invalidFieldMappingMessage)
 }
 
 func TypeChangeBlockers(before Record, deleted bool, targetID string, kinds map[string]configmodel.ProjectWorkItemType) []*errs.Error {
@@ -153,37 +161,29 @@ func RetainedTypeChangeRoles(before Record, activeTargetRoles []configmodel.Proj
 	return keptRoles
 }
 
-func validateTypeChangeFieldMappings(sourceFields, targetFields map[string]configmodel.Field,
-	mappings []RecordTypeChangeFieldMapping,
+type fieldKeyKind struct {
+	key  string
+	kind string
+}
+
+func resolveFieldTargets(
+	sourceKind, targetKind configmodel.ProjectWorkItemType,
+	sourceFields, targetFields map[string]configmodel.Field,
+	sourceValues map[string]json.RawMessage,
+	mappings []RecordTypeChangeFieldMapping, code string,
 ) (map[string]string, error) {
 	explicit := make(map[string]string, len(mappings))
 	for _, mapping := range mappings {
 		src, srcOK := sourceFields[mapping.SourceFieldID]
 		dst, dstOK := targetFields[mapping.TargetFieldID]
 		if !srcOK || !dstOK || src.Kind == FormulaFieldKind || dst.Kind == FormulaFieldKind {
-			return nil, InvalidTypeChangeFieldMapping()
+			return nil, errs.Invalid(code, invalidFieldMappingMessage)
 		}
 		if src.Kind != dst.Kind {
-			return nil, errs.Invalid(typeChangeInvalidFieldMappingCode, "仅支持将相同类型的字段进行映射")
+			return nil, errs.Invalid(code, "仅支持将相同类型的字段进行映射")
 		}
 		explicit[mapping.SourceFieldID] = mapping.TargetFieldID
 	}
-	return explicit, nil
-}
-
-type fieldKeyKind struct {
-	key  string
-	kind string
-}
-
-func resolveTypeChangeFieldTargets(
-	sourceKind configmodel.ProjectWorkItemType,
-	sourceFields map[string]configmodel.Field,
-	targetKind configmodel.ProjectWorkItemType,
-	targetFields map[string]configmodel.Field,
-	sourceValues map[string]json.RawMessage,
-	explicit map[string]string,
-) map[string]string {
 	// Reserve explicit targets before matching by key and kind.
 	claimedTargets := make(map[string]bool, len(explicit))
 	for _, dstID := range explicit {
@@ -222,7 +222,24 @@ func resolveTypeChangeFieldTargets(
 			}
 		}
 	}
-	return targets
+	return targets, nil
+}
+
+func orderedFieldSources(sourceKind configmodel.ProjectWorkItemType, sourceFields map[string]configmodel.Field, values map[string]json.RawMessage) []string {
+	ordered := make([]string, 0, len(sourceKind.FieldBindings)+len(values))
+	seen := make(map[string]bool)
+	for _, binding := range sourceKind.FieldBindings {
+		if field, ok := sourceFields[binding.FieldID]; ok && field.Kind != FormulaFieldKind {
+			ordered = append(ordered, binding.FieldID)
+			seen[binding.FieldID] = true
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(values)) {
+		if !seen[id] && sourceFields[id].Kind != FormulaFieldKind {
+			ordered = append(ordered, id)
+		}
+	}
+	return ordered
 }
 
 type TypeChangeFieldPlan struct {
@@ -240,28 +257,14 @@ func PlanTypeChangeFields(
 	sourceFields, targetFields map[string]configmodel.Field,
 	activeMembers map[string]bool,
 ) (TypeChangeFieldPlan, error) {
-	explicit, err := validateTypeChangeFieldMappings(sourceFields, targetFields, input.FieldMappings)
+	fieldTargets, err := resolveFieldTargets(sourceKind, targetKind, sourceFields, targetFields, before.Values, input.FieldMappings, typeChangeInvalidFieldMappingCode)
 	if err != nil {
 		return TypeChangeFieldPlan{}, err
 	}
-	fieldTargets := resolveTypeChangeFieldTargets(sourceKind, sourceFields, targetKind, targetFields, before.Values, explicit)
 	finalValues := make(map[string]json.RawMessage)
 	attachmentRetained := make(map[string]map[string]bool)
 
-	orderedSources := make([]string, 0, len(sourceKind.FieldBindings)+len(before.Values))
-	seenSource := make(map[string]bool)
-	for _, binding := range sourceKind.FieldBindings {
-		if field, ok := sourceFields[binding.FieldID]; ok && field.Kind != FormulaFieldKind {
-			orderedSources = append(orderedSources, binding.FieldID)
-			seenSource[binding.FieldID] = true
-		}
-	}
-	for _, id := range slices.Sorted(maps.Keys(before.Values)) {
-		if !seenSource[id] && sourceFields[id].Kind != FormulaFieldKind {
-			orderedSources = append(orderedSources, id)
-		}
-	}
-
+	orderedSources := orderedFieldSources(sourceKind, sourceFields, before.Values)
 	droppedSet := make(map[string]bool)
 	previews := make([]RecordTypeChangeFieldMappingPreview, 0, len(orderedSources))
 
@@ -285,7 +288,7 @@ func PlanTypeChangeFields(
 			continue
 		}
 
-		converted, keep, wasDropped := convertFieldValueForTypeChange(sourceFields[srcID], dstField, raw, activeMembers)
+		converted, keep, wasDropped := convertMappedFieldValue(sourceFields[srcID], dstField, raw, activeMembers, fieldConversion{})
 		if keep {
 			finalValues[dstID] = converted
 			if dstField.Kind == AttachmentFieldKind {
@@ -308,13 +311,7 @@ func PlanTypeChangeFields(
 		}
 	}
 
-	for _, binding := range targetKind.FieldBindings {
-		if _, set := finalValues[binding.FieldID]; !set && len(binding.DefaultValue) > 0 && !RecordValueCleared(binding.DefaultValue) {
-			if _, overridden := input.Values[binding.FieldID]; !overridden {
-				finalValues[binding.FieldID] = binding.DefaultValue
-			}
-		}
-	}
+	ApplyRecordBindingDefaults(finalValues, input.Values, targetKind)
 
 	for _, fieldID := range slices.Sorted(maps.Keys(input.Values)) {
 		raw := input.Values[fieldID]
@@ -350,8 +347,35 @@ func PlanTypeChangeFields(
 	}, nil
 }
 
+type fieldConversion struct {
+	optionOverrides map[string]string
+	onDroppedOption func(id, label string)
+	droppedMembers  map[string]bool
+	dropAttachments bool
+}
+
+func (cfg fieldConversion) matchOption(sourceOptions, targetOptions []configmodel.Option, sourceID string) (string, bool) {
+	if targetID, ok := cfg.optionOverrides[sourceID]; ok {
+		return targetID, true
+	}
+	if matched, ok := matchFieldOption(sourceOptions, targetOptions, sourceID); ok {
+		return matched, true
+	}
+	if cfg.onDroppedOption != nil {
+		var label string
+		for _, option := range sourceOptions {
+			if option.ID == sourceID {
+				label = option.Label
+				break
+			}
+		}
+		cfg.onDroppedOption(sourceID, label)
+	}
+	return "", false
+}
+
 // A disabled or parent option with the same ID prevents a fallback by label.
-func matchTypeChangeOption(sourceOptions, targetOptions []configmodel.Option, sourceID string) (string, bool) {
+func matchFieldOption(sourceOptions, targetOptions []configmodel.Option, sourceID string) (string, bool) {
 	selectable := selectableCopyOptions(targetOptions)
 	for _, opt := range targetOptions {
 		if opt.ID == sourceID {
@@ -380,14 +404,14 @@ func matchTypeChangeOption(sourceOptions, targetOptions []configmodel.Option, so
 	return "", false
 }
 
-func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw json.RawMessage, activeMembers map[string]bool) (json.RawMessage, bool, bool) {
+func convertMappedFieldValue(srcField, dstField configmodel.Field, raw json.RawMessage, activeMembers map[string]bool, cfg fieldConversion) (json.RawMessage, bool, bool) {
 	switch dstField.Kind {
 	case "select":
 		var id string
 		if json.Unmarshal(raw, &id) != nil {
 			return nil, false, true
 		}
-		matched, ok := matchTypeChangeOption(srcField.Options, dstField.Options, id)
+		matched, ok := cfg.matchOption(srcField.Options, dstField.Options, id)
 		if !ok {
 			return nil, false, true
 		}
@@ -406,7 +430,7 @@ func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw js
 		seen := make(map[string]bool, len(ids))
 		dropped := false
 		for _, id := range ids {
-			matched, ok := matchTypeChangeOption(srcField.Options, dstField.Options, id)
+			matched, ok := cfg.matchOption(srcField.Options, dstField.Options, id)
 			if !ok {
 				dropped = true
 				continue
@@ -423,6 +447,9 @@ func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw js
 		return encoded, true, dropped
 
 	case AttachmentFieldKind:
+		if cfg.dropAttachments {
+			return nil, false, true
+		}
 		ids, err := ParseAttachmentFieldIDs(raw)
 		if err != nil || len(ids) == 0 {
 			return nil, false, err != nil
@@ -447,6 +474,8 @@ func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw js
 				dstByNameKind[kk] = child
 			}
 		}
+		// Option mappings name top-level fields only.
+		childConfig := fieldConversion{dropAttachments: cfg.dropAttachments, droppedMembers: cfg.droppedMembers}
 		dropped := false
 		out := make([]map[string]json.RawMessage, 0, len(rows))
 		for _, row := range rows {
@@ -469,7 +498,7 @@ func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw js
 					dropped = true
 					continue
 				}
-				cell, keepCell, cellDropped := convertFieldValueForTypeChange(srcChild.AsField(), dstChild.AsField(), row[childID], activeMembers)
+				cell, keepCell, cellDropped := convertMappedFieldValue(srcChild.AsField(), dstChild.AsField(), row[childID], activeMembers, childConfig)
 				if cellDropped {
 					dropped = true
 				}
@@ -497,7 +526,15 @@ func convertFieldValueForTypeChange(srcField, dstField configmodel.Field, raw js
 		return encoded, true, dropped
 
 	default:
-		return sanitizeCopyFieldValue(dstField, raw, activeMembers)
+		value, keep, dropped := sanitizeCopyFieldValue(dstField, raw, activeMembers)
+		if dropped && cfg.droppedMembers != nil && IsMemberField(dstField.Kind) {
+			for _, id := range MemberFieldValues(dstField, raw) {
+				if fieldConfigIdentifier.MatchString(id) && !activeMembers[id] {
+					cfg.droppedMembers[id] = true
+				}
+			}
+		}
+		return value, keep, dropped
 	}
 }
 

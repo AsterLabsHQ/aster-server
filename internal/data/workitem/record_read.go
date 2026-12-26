@@ -380,6 +380,10 @@ func (s *Service) Record(ctx context.Context, actor workitembiz.Actor, projectID
 				return err
 			}
 		}
+		record.MovedFrom, record.MovedTo, err = loadRecordMoveReferencesTx(ctx, tx, actor, projectID, record.ID)
+		if err != nil {
+			return err
+		}
 		record.WorkItemRevision, err = access.workItemRevision(ctx, record.ID, authzsql.Active)
 		if err != nil {
 			return err

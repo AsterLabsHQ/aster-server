@@ -563,6 +563,63 @@ type RecordTypeChangePreview struct {
 	Issues             []configmodel.ConfigurationIssue      `json:"issues"`
 }
 
+// MaxMoveComments caps how many comments a cross-project move copies onto the new item.
+const MaxMoveComments = 1000
+
+// RecordMoveOptionMapping maps one source option onto a target option in a mapped field.
+type RecordMoveOptionMapping struct {
+	SourceFieldID  string `json:"sourceFieldId"`
+	SourceOptionID string `json:"sourceOptionId"`
+	TargetOptionID string `json:"targetOptionId"`
+}
+
+// RecordMoveInput configures previewing or executing a cross-project work-item move.
+type RecordMoveInput struct {
+	TargetProjectID string                         `json:"targetProjectId"`
+	TypeID          string                         `json:"typeId,omitempty"`
+	FieldMapping    []RecordTypeChangeFieldMapping `json:"fieldMapping,omitempty"`
+	OptionMapping   []RecordMoveOptionMapping      `json:"optionMapping,omitempty"`
+	IncludeComments *bool                          `json:"includeComments,omitempty"`
+}
+
+// RecordMoveTargetType identifies the resolved work-item type in the target project.
+type RecordMoveTargetType struct {
+	ID   string `json:"id"`
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+// RecordMoveDroppedOption reports a selected source option that cannot be mapped to the target field.
+type RecordMoveDroppedOption struct {
+	SourceFieldID  string `json:"sourceFieldId"`
+	TargetFieldID  string `json:"targetFieldId"`
+	SourceOptionID string `json:"sourceOptionId"`
+	Label          string `json:"label,omitempty"`
+}
+
+// RecordMoveStaysBehind summarizes data that remains on the terminated original item.
+type RecordMoveStaysBehind struct {
+	RelationCount       int  `json:"relationCount"`
+	WorkTimeEntryCount  int  `json:"workTimeEntryCount"`
+	HasPlan             bool `json:"hasPlan"`
+	FileCount           int  `json:"fileCount"`
+	OmittedCommentCount int  `json:"omittedCommentCount"`
+}
+
+// RecordMovePreview is the dry-run result of moving one work item to another project.
+type RecordMovePreview struct {
+	PreviewHash      string                                `json:"previewHash,omitempty"`
+	CanMove          bool                                  `json:"canMove"`
+	TargetType       *RecordMoveTargetType                 `json:"targetType,omitempty"`
+	MappedFields     []RecordTypeChangeFieldMappingPreview `json:"mappedFields"`
+	DroppedFieldIDs  []string                              `json:"droppedFieldIds"`
+	DroppedOptions   []RecordMoveDroppedOption             `json:"droppedOptions"`
+	MissingFieldIDs  []string                              `json:"missingFieldIds"`
+	DroppedMemberIDs []string                              `json:"droppedMemberIds"`
+	StaysBehind      RecordMoveStaysBehind                 `json:"staysBehind"`
+	Blockers         []configmodel.ConfigurationIssue      `json:"blockers"`
+}
+
 // MaxSprintScopeItems bounds both scope capture and report details.
 const MaxSprintScopeItems = 1000
 

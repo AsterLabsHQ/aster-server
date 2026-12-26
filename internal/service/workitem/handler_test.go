@@ -43,6 +43,7 @@ type stubService struct {
 	record            workitembiz.Record
 	copyResult        workitembiz.CopyWorkItemResult
 	typeChangePreview workitembiz.RecordTypeChangePreview
+	movePreview       workitembiz.RecordMovePreview
 	schema            workitembiz.ProjectRecordSchema
 	form              workitembiz.RecordForm
 	rollups           workitembiz.RecordRollups
@@ -82,6 +83,8 @@ type stubService struct {
 	lastRelatedQuery    workitembiz.RecordRelatedViewQuery
 	lastCopyInput       workitembiz.CopyWorkItemInput
 	lastTypeChangeInput workitembiz.RecordTypeChangeInput
+	lastMoveInput       workitembiz.RecordMoveInput
+	lastMoveRevision    workitembiz.WorkItemRevision
 	lastFieldGroupInput workitembiz.UpdateRecordFieldGroupInput
 }
 
@@ -451,6 +454,16 @@ func (s *stubService) PreviewRecordTypeChange(_ context.Context, _ workitembiz.A
 
 func (s *stubService) ChangeRecordType(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.RecordTypeChangeInput, previewHash string) (workitembiz.Record, error) {
 	s.lastProjectID, s.lastRecordID, s.lastTypeChangeInput, s.lastPreviewHash = projectID, recordID, input, previewHash
+	return s.record, s.err
+}
+
+func (s *stubService) PreviewRecordMove(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.RecordMoveInput) (workitembiz.RecordMovePreview, error) {
+	s.lastProjectID, s.lastRecordID, s.lastMoveInput = projectID, recordID, input
+	return s.movePreview, s.err
+}
+
+func (s *stubService) MoveRecord(_ context.Context, _ workitembiz.Actor, projectID, recordID string, input workitembiz.RecordMoveInput, revision workitembiz.WorkItemRevision, previewHash, idempotencyKey string) (workitembiz.Record, error) {
+	s.lastProjectID, s.lastRecordID, s.lastMoveInput, s.lastMoveRevision, s.lastPreviewHash, s.lastIdempotency = projectID, recordID, input, revision, previewHash, idempotencyKey
 	return s.record, s.err
 }
 

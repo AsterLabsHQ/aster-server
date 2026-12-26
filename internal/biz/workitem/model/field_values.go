@@ -102,15 +102,25 @@ func RecordDefaultsWithInputs(values map[string]json.RawMessage, config configmo
 			result[id] = value
 		}
 	}
+	ApplyRecordBindingDefaults(result, values, kind)
 	for _, binding := range kind.FieldBindings {
-		if _, provided := values[binding.FieldID]; !provided && binding.DefaultValue != nil {
-			result[binding.FieldID] = binding.DefaultValue
-		}
 		if binding.Required && result[binding.FieldID] == nil && !slices.Contains(runtimeInputs, binding.FieldID) {
 			return nil, errs.Invalid("required_field", "请填写所有必填字段")
 		}
 	}
 	return result, nil
+}
+
+// Neither mapped values nor explicit clears should be replaced by defaults.
+func ApplyRecordBindingDefaults(result, supplied map[string]json.RawMessage, kind configmodel.ProjectWorkItemType) {
+	for _, binding := range kind.FieldBindings {
+		if _, provided := supplied[binding.FieldID]; provided {
+			continue
+		}
+		if _, set := result[binding.FieldID]; !set && len(binding.DefaultValue) > 0 && !RecordValueCleared(binding.DefaultValue) {
+			result[binding.FieldID] = binding.DefaultValue
+		}
+	}
 }
 
 // ValidateRecordFieldValue validates a single field value including null-clear semantics.

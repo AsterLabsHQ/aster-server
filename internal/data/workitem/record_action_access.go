@@ -347,12 +347,18 @@ func (action recordActionAccess) lifecycleActions(ctx context.Context, access re
 					}
 				}
 			} else {
-				canResume, err := action.allows(ctx, access, record, action.policy.Restore, false)
+				moved, err := isRecordMovedSourceTx(ctx, access.tx, access.actor.TenantID(), access.projectID, record.ID)
 				if err != nil {
 					return nil, err
 				}
-				if canResume {
-					actions = append(actions, workitemmodel.RecordCapabilityResume)
+				if !moved {
+					canResume, err := action.allows(ctx, access, record, action.policy.Restore, false)
+					if err != nil {
+						return nil, err
+					}
+					if canResume {
+						actions = append(actions, workitemmodel.RecordCapabilityResume)
+					}
 				}
 			}
 			canFreeze, err := action.allows(ctx, access, record, action.policy.Update, false)

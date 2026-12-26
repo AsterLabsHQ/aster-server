@@ -508,7 +508,7 @@ func ProjectScopedSubscriptionEvent(payload []byte, tenantID, projectID, id, eve
 	return event, nil
 }
 
-// ProjectCustomerSubscriptionEvent strips internal record chronology after outbox scope validation.
+// ProjectCustomerSubscriptionEvent keeps internal record metadata out of customer feeds.
 func ProjectCustomerSubscriptionEvent(payload []byte, tenantID, projectID, id, eventType string) (SubscriptionEvent, error) {
 	event, err := ProjectScopedSubscriptionEvent(payload, tenantID, projectID, id, eventType)
 	if err != nil {
@@ -516,6 +516,13 @@ func ProjectCustomerSubscriptionEvent(payload []byte, tenantID, projectID, id, e
 	}
 	if event.Resource.Type == "work_item" {
 		event.Resource.Revision = 0
+	}
+	// Only imports expose their creation origin in the subscription contract.
+	if event.Type == "work_item.created" {
+		var origin string
+		if json.Unmarshal(event.Data["origin"], &origin) == nil && origin == "move" {
+			delete(event.Data, "origin")
+		}
 	}
 	return event, nil
 }

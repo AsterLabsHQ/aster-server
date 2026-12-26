@@ -75,6 +75,8 @@ type Repo interface {
 	ApplyRecordWorkflowMigration(context.Context, Actor, string, RecordWorkflowMigrationInput, string) (RecordWorkflowMigrationResult, error)
 	PreviewRecordTypeChange(context.Context, Actor, string, string, RecordTypeChangeInput) (RecordTypeChangePreview, error)
 	ChangeRecordType(context.Context, Actor, string, string, RecordTypeChangeInput, string) (Record, error)
+	PreviewRecordMove(context.Context, Actor, string, string, RecordMoveInput) (RecordMovePreview, error)
+	MoveRecord(context.Context, Actor, string, string, RecordMoveInput, WorkItemRevision, string, string) (Record, error)
 	MoveSprintItems(context.Context, Actor, string, string, MoveSprintItemsInput) (MoveSprintItemsResult, error)
 }
 

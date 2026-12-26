@@ -288,10 +288,10 @@
 | [internal/data/workitem/node_intents.go:561](../../internal/data/workitem/node_intents.go#L561) | `lockNodeIntentWorkerScopes` | `FOR SHARE SKIP LOCKED` |
 | [internal/data/workitem/node_intents.go:568](../../internal/data/workitem/node_intents.go#L568) | `lockNodeIntentWorkerScopes` | `FOR SHARE SKIP LOCKED` |
 | [internal/data/workitem/node_intents.go:571](../../internal/data/workitem/node_intents.go#L571) | `lockNodeIntentWorkerScopes` | `FOR UPDATE SKIP LOCKED` |
-| [internal/data/workitem/record_access_writes.go:416](../../internal/data/workitem/record_access_writes.go#L416) | `lockTenantAdminSubject` | `FOR SHARE OF account` |
-| [internal/data/workitem/record_access_writes.go:421](../../internal/data/workitem/record_access_writes.go#L421) | `lockTenantAdminSubject` | `FOR SHARE` |
-| [internal/data/workitem/record_access_writes.go:501](../../internal/data/workitem/record_access_writes.go#L501) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
-| [internal/data/workitem/record_access_writes.go:522](../../internal/data/workitem/record_access_writes.go#L522) | `manageProjectConfiguration` | `FOR UPDATE` |
+| [internal/data/workitem/record_access_writes.go:374](../../internal/data/workitem/record_access_writes.go#L374) | `lockTenantAdminSubject` | `FOR SHARE OF account` |
+| [internal/data/workitem/record_access_writes.go:379](../../internal/data/workitem/record_access_writes.go#L379) | `lockTenantAdminSubject` | `FOR SHARE` |
+| [internal/data/workitem/record_access_writes.go:459](../../internal/data/workitem/record_access_writes.go#L459) | `manageProjectConfiguration` | `FOR UPDATE OF p` |
+| [internal/data/workitem/record_access_writes.go:480](../../internal/data/workitem/record_access_writes.go#L480) | `manageProjectConfiguration` | `FOR UPDATE` |
 | [internal/data/workitem/record_batch_job.go:297](../../internal/data/workitem/record_batch_job.go#L297) | `CancelRecordBatch` | `FOR UPDATE` |
 | [internal/data/workitem/record_batch_job.go:374](../../internal/data/workitem/record_batch_job.go#L374) | `claimRecordBatch` | `FOR UPDATE SKIP LOCKED` |
 | [internal/data/workitem/record_batch_job.go:445](../../internal/data/workitem/record_batch_job.go#L445) | `runRecordBatch` | `FOR UPDATE` |

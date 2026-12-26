@@ -400,11 +400,9 @@ func recordDefaultsWithInputs(values map[string]json.RawMessage, config configmo
 			result[id] = value
 		}
 	}
+	workitemmodel.ApplyRecordBindingDefaults(result, values, kind)
 	var missing []string
 	for _, binding := range kind.FieldBindings {
-		if _, provided := values[binding.FieldID]; !provided && binding.DefaultValue != nil {
-			result[binding.FieldID] = binding.DefaultValue
-		}
 		if binding.Required && result[binding.FieldID] == nil && !slices.Contains(runtimeInputs, binding.FieldID) {
 			missing = append(missing, binding.FieldID)
 		}

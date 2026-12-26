@@ -19678,6 +19678,100 @@ paths:
           $ref: '#/components/responses/Error'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}:preview-move:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    post:
+      operationId: previewRecordMove
+      tags:
+      - Records
+      summary: Preview a move to another project
+      description: Shows what a move would carry over and what stays behind. Nothing is changed. The caller needs write
+        access to both projects, the right to archive the source and to create items of the target type; a project that
+        the caller cannot open returns 404 project_not_found.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordMoveInput'
+      responses:
+        '200':
+          description: The preview.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordMovePreview'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/records/{recordId}:move:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    - $ref: '#/components/parameters/RecordId'
+    post:
+      operationId: moveRecord
+      tags:
+      - Records
+      summary: Move a work item to another project
+      description: Creates a new item in the target project with the mapped title, values, assignees and comments, with
+        the rules, defaults and events of createRecord, and terminates the original in the same transaction. The new
+        item has its own identifier and display code; movedFrom and movedTo link the two. Relations, work time, files,
+        the plan and the history stay with the original, which cannot be resumed (409 record_was_moved). A changed item
+        or configuration returns 409 stale_record_move_preview.
+      success:
+        description: The new item in the target project.
+        headers:
+          X-Request-ID:
+            $ref: '#/components/headers/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordMoveCommit'
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        schema:
+          $ref: '#/components/schemas/Id'
+        description: Retry identifier scoped to the acting member and the project. Reuse the same payload for retries.
+      responses:
+        '201':
+          $ref: '#/components/responses/WorkItemResult'
+        '400':
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '413':
+          $ref: '#/components/responses/Error'
+        '415':
+          $ref: '#/components/responses/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records/{recordId}:terminate:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -27941,6 +28035,30 @@ components:
           $ref: '#/components/schemas/WorkItemId'
           description: The sprint that the work item is in. Absent when there is none or the caller cannot read it. Filled
             in item details and in lists, not in the answers of changes.
+        movedFrom:
+          $ref: '#/components/schemas/RecordMoveReference'
+          description: The original in another project that this item was moved from. Present in item details when the
+            caller can read it.
+        movedTo:
+          $ref: '#/components/schemas/RecordMoveReference'
+          description: The item in another project that continues this one. Present in item details when the caller can
+            read it.
+    RecordMoveReference:
+      type: object
+      required:
+      - projectId
+      - recordId
+      - title
+      properties:
+        projectId:
+          $ref: '#/components/schemas/Id'
+        recordId:
+          $ref: '#/components/schemas/WorkItemId'
+        displayCode:
+          type: string
+        title:
+          type: string
+      readOnly: true
     RecordHierarchyParent:
       type: object
       required:
@@ -28445,6 +28563,14 @@ components:
           $ref: '#/components/schemas/WorkItemId'
           description: The sprint that the work item is in. Absent when there is none or the caller cannot read it. Filled
             in item details and in lists, not in the answers of changes.
+        movedFrom:
+          $ref: '#/components/schemas/RecordMoveReference'
+          description: The original in another project that this item was moved from. Present in item details when the
+            caller can read it.
+        movedTo:
+          $ref: '#/components/schemas/RecordMoveReference'
+          description: The item in another project that continues this one. Present in item details when the caller can
+            read it.
     ProjectNodeReviewIssues:
       type: object
       required:
@@ -51624,3 +51750,202 @@ components:
           type: string
           description: Present while older entries may exist.
           maxLength: 512
+    RecordMoveOptionMapping:
+      type: object
+      required:
+      - sourceFieldId
+      - sourceOptionId
+      - targetOptionId
+      properties:
+        sourceFieldId:
+          $ref: '#/components/schemas/Id'
+        sourceOptionId:
+          $ref: '#/components/schemas/Id'
+        targetOptionId:
+          $ref: '#/components/schemas/Id'
+      additionalProperties: false
+    RecordMoveInput:
+      type: object
+      required:
+      - targetProjectId
+      properties:
+        targetProjectId:
+          $ref: '#/components/schemas/Id'
+          description: A published project in which the caller can create items.
+        typeId:
+          $ref: '#/components/schemas/Id'
+          description: A type of the target project. When omitted, the type with the same key.
+        fieldMapping:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordTypeChangeFieldMapping'
+          description: Fields without a mapping go to the target field with the same key and kind.
+          maxItems: 200
+        optionMapping:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordMoveOptionMapping'
+          description: Options without a mapping go to the option with the same ID, then to the one with the same name.
+          maxItems: 500
+        includeComments:
+          type: boolean
+          description: Copy up to 1000 of the newest comments.
+          default: true
+      additionalProperties: false
+    RecordMoveCommit:
+      type: object
+      required:
+      - targetProjectId
+      - previewHash
+      - revision
+      properties:
+        targetProjectId:
+          $ref: '#/components/schemas/Id'
+          description: A published project in which the caller can create items.
+        typeId:
+          $ref: '#/components/schemas/Id'
+          description: A type of the target project. When omitted, the type with the same key.
+        fieldMapping:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordTypeChangeFieldMapping'
+          description: Fields without a mapping go to the target field with the same key and kind.
+          maxItems: 200
+        optionMapping:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordMoveOptionMapping'
+          description: Options without a mapping go to the option with the same ID, then to the one with the same name.
+          maxItems: 500
+        includeComments:
+          type: boolean
+          description: Copy up to 1000 of the newest comments.
+          default: true
+        previewHash:
+          type: string
+          description: From the preview of the same input.
+          pattern: ^[0-9a-f]{64}$
+        revision:
+          $ref: '#/components/schemas/WorkItemRevision'
+      additionalProperties: false
+    RecordMoveTargetType:
+      type: object
+      required:
+      - id
+      - key
+      - name
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        key:
+          type: string
+        name:
+          type: string
+    RecordMoveDroppedOption:
+      type: object
+      required:
+      - sourceFieldId
+      - targetFieldId
+      - sourceOptionId
+      properties:
+        sourceFieldId:
+          $ref: '#/components/schemas/Id'
+        targetFieldId:
+          $ref: '#/components/schemas/Id'
+        sourceOptionId:
+          $ref: '#/components/schemas/Id'
+        label:
+          type: string
+          description: Name of the option in the source project.
+    RecordMoveStaysBehind:
+      type: object
+      required:
+      - relationCount
+      - workTimeEntryCount
+      - hasPlan
+      - fileCount
+      - omittedCommentCount
+      properties:
+        relationCount:
+          type: integer
+          description: Links that the caller can see.
+          minimum: 0
+        workTimeEntryCount:
+          type: integer
+          description: Entries that the caller can see.
+          minimum: 0
+        hasPlan:
+          type: boolean
+        fileCount:
+          type: integer
+          description: Files in fields that the caller can read.
+          minimum: 0
+        omittedCommentCount:
+          type: integer
+          description: Comments over the limit of the copy.
+          minimum: 0
+    RecordMovePreview:
+      type: object
+      required:
+      - canMove
+      - mappedFields
+      - droppedFieldIds
+      - droppedOptions
+      - missingFieldIds
+      - droppedMemberIds
+      - staysBehind
+      - blockers
+      properties:
+        previewHash:
+          type: string
+          description: Required to move the item. Absent when the move is blocked.
+          pattern: ^[0-9a-f]{64}$
+        canMove:
+          type: boolean
+        targetType:
+          $ref: '#/components/schemas/RecordMoveTargetType'
+          description: Absent when no type fits.
+        mappedFields:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordTypeChangeFieldResult'
+          description: The custom fields of the item that have a value.
+        droppedFieldIds:
+          type: array
+          items:
+            type: string
+          description: Source fields whose value is not carried over.
+        droppedOptions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordMoveDroppedOption'
+          description: Selected options without an equivalent.
+        missingFieldIds:
+          type: array
+          items:
+            type: string
+          description: Required target fields without a value. The move is blocked until they are mapped.
+        droppedMemberIds:
+          type: array
+          items:
+            type: string
+          description: Members in values who are not in the target project.
+        staysBehind:
+          $ref: '#/components/schemas/RecordMoveStaysBehind'
+          description: What only the original keeps.
+        blockers:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConfigurationIssue'
+          description: Why the move is blocked.
+      if:
+        properties:
+          canMove:
+            const: true
+      then:
+        required:
+        - previewHash
+      else:
+        not:
+          required:
+          - previewHash

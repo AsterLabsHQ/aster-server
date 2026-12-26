@@ -8,6 +8,8 @@
 
 一次流转自动归档时，`work_item.status_changed` 先于 `work_item.archived` 写入，同属一个工作项修订及事务。两个事件各有独立的事件 ID。流转或归档约束阻止提交时，两条事件均不产生。
 
+跨项目移动在目标项目写入 `work_item.created`，在来源项目写入 `work_item.terminated`，两者与移动记录、幂等回执同事务提交。目标项目的内部创建事件包含 `origin: "move"`，客户订阅省略该字段。来源项目的终止事件包含 `reasonId: "moved"`。两端事件均不包含对方的项目和工作项标识。复制评论不触发新评论或提及事件，幂等重试不重复发件。
+
 批量归档和恢复按工作项分别写入 `work_item.archived` 或 `work_item.restored`，事件顺序与通过预检的依赖顺序一致。整批状态、审计和 outbox 同一事务提交。已处于目标状态的行跳过直接归档或恢复事件，成功请求的幂等重试复用回执。
 
 批量删除和回收站恢复按实际执行顺序分别写入每条工作项的 `work_item.deleted` 或 `work_item.recovered`。公开快照沿用单条命令的可见性规则。状态、审计、outbox 和幂等回执在同一事务提交。
