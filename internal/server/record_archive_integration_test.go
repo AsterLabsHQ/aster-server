@@ -116,7 +116,7 @@ func TestRecordArchiveOnPostgres(t *testing.T) {
 	}
 	page, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemmodel.RecordPageQuery{Limit: 1})
 	must(t, err)
-	if len(page.Items) != 1 || page.Items[0].ID != task.ID || page.NextCursor == "" {
+	if len(page.Items) != 1 || page.Items[0].ID != task.ID || page.Items[0].ArchivedByMemberID != actor.MemberID || page.NextCursor == "" {
 		t.Fatalf("wrong archive first page: %+v", page)
 	}
 	page, err = world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, viewer), project.ID, workitemmodel.RecordPageQuery{Limit: 1, Cursor: page.NextCursor})

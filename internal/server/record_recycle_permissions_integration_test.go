@@ -260,7 +260,7 @@ func TestRecordRecyclePermissionsOnPostgres(t *testing.T) {
 	}
 	archivePage, err := world.WorkItems.ArchivedRecords(ctx, workItemActorForAPITest(t, editor), project.ID, workitemmodel.RecordPageQuery{})
 	must(t, err)
-	if !slices.ContainsFunc(archivePage.Items, func(item workitemmodel.Record) bool { return item.ID == archived.ID }) {
+	if !slices.ContainsFunc(archivePage.Items, func(item workitemmodel.ArchivedRecord) bool { return item.ID == archived.ID }) {
 		t.Fatalf("recover authorization did not return the work item to the archive: %+v", archivePage.Items)
 	}
 	remove(admin, roleItem)

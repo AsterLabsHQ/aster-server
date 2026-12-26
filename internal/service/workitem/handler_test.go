@@ -866,12 +866,14 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		const recID = "01961409-0ed9-720a-902a-100000000010"
 		const rev = workitembiz.WorkItemRevision("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 		readStub := &stubService{
-			workspace:    workitembiz.Workspace{Role: "editor", ConfigRevision: 3},
-			record:       workitembiz.Record{ID: recID, Title: "Spec", WorkItemRevision: rev},
-			schema:       workitembiz.ProjectRecordSchema{ConfigRevision: 5, Types: []workitemdata.RecordSchemaType{}},
-			form:         workitembiz.RecordForm{TypeID: "task", Context: "create", ConfigRevision: 5},
-			rollups:      workitembiz.RecordRollups{RecordID: recID, ConfigRevision: 5, Items: []workitemdata.RecordRollupItem{}},
-			archivedPage: workitembiz.ArchivedRecordPage{Items: []workitembiz.Record{{ID: recID, Title: "Old", WorkItemRevision: rev}}, NextCursor: "next"},
+			workspace: workitembiz.Workspace{Role: "editor", ConfigRevision: 3},
+			record:    workitembiz.Record{ID: recID, Title: "Spec", WorkItemRevision: rev},
+			schema:    workitembiz.ProjectRecordSchema{ConfigRevision: 5, Types: []workitemdata.RecordSchemaType{}},
+			form:      workitembiz.RecordForm{TypeID: "task", Context: "create", ConfigRevision: 5},
+			rollups:   workitembiz.RecordRollups{RecordID: recID, ConfigRevision: 5, Items: []workitemdata.RecordRollupItem{}},
+			archivedPage: workitembiz.ArchivedRecordPage{Items: []workitembiz.ArchivedRecord{{
+				Record: workitembiz.Record{ID: recID, Title: "Old", WorkItemRevision: rev}, ArchivedByMemberID: "m-archiver",
+			}}, NextCursor: "next"},
 		}
 		readSrv := kratoshttp.NewServer()
 		h := NewHandler(readStub, nil, nil, nil, nil, testHooks())
@@ -917,7 +919,7 @@ func TestWorkItemHandlerRoutesAndValidation(t *testing.T) {
 		}
 		rec = httptest.NewRecorder()
 		readSrv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/open/v1/projects/p1/records/archived", nil))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) || !strings.Contains(rec.Body.String(), `"nextCursor":"next"`) {
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revision":"`+string(rev)+`"`) || !strings.Contains(rec.Body.String(), `"archivedByMemberId":"m-archiver"`) || !strings.Contains(rec.Body.String(), `"nextCursor":"next"`) {
 			t.Fatalf("archived got %d %s", rec.Code, rec.Body.String())
 		}
 		rec = httptest.NewRecorder()

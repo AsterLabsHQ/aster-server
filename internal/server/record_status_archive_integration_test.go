@@ -151,8 +151,8 @@ func TestRecordStatusArchiveOnPostgres(t *testing.T) {
 		t.Fatalf("the archived item cannot be read: %+v", detail)
 	}
 	page := archivePage()
-	if !slices.ContainsFunc(page.Items, func(item workitemmodel.Record) bool {
-		return item.ID == archived.ID && item.ArchivedAt != nil && item.ArchivedAt.Equal(*archived.ArchivedAt) && item.Status == closed && item.Revision == archived.Revision
+	if !slices.ContainsFunc(page.Items, func(item workitemmodel.ArchivedRecord) bool {
+		return item.ID == archived.ID && item.ArchivedByMemberID == owner.MemberID && item.ArchivedAt != nil && item.ArchivedAt.Equal(*archived.ArchivedAt) && item.Status == closed && item.Revision == archived.Revision
 	}) {
 		t.Fatalf("auto-archived record was missing from or inconsistent in archive page: %+v", page)
 	}
