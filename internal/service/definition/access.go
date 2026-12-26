@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -24,7 +25,7 @@ func (h *Handler) SpaceAccessPolicy(ctx kratoshttp.Context, actor definitionbiz.
 
 func (h *Handler) ReplaceSpaceAccessPolicy(ctx kratoshttp.Context, actor definitionbiz.Actor) error {
 	input, ok := readJSONWithValidator[definitionbiz.ReplaceSpaceAccessPolicyInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
-		return h.validateSpaceAccessProperties(raw, []string{"expectedRevision", "approverMemberIds"})
+		return h.validateAccessProperties(raw, []string{"expectedRevision", "approverMemberIds"})
 	})
 	if !ok {
 		return nil
@@ -81,26 +82,34 @@ func (h *Handler) SpaceAccessRequestDetail(ctx kratoshttp.Context, actor definit
 	return ctx.JSON(http.StatusOK, request)
 }
 
-func (h *Handler) readSpaceAccessRequestQuery(ctx kratoshttp.Context) (definitionbiz.SpaceAccessRequestQuery, bool) {
-	var query definitionbiz.SpaceAccessRequestQuery
+func (h *Handler) readAccessRequestPage(ctx kratoshttp.Context) (url.Values, definitionbiz.RecordPageQuery, bool) {
 	values, err := routeauth.Query(ctx)
 	if err != nil {
-		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply valid access request parameters")
-		return query, false
+		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "请提供有效的访问申请查询参数")
+		return nil, definitionbiz.RecordPageQuery{}, false
 	}
 	for key, entries := range values {
 		if len(entries) == 1 && slices.Contains([]string{"view", "status", "limit", "cursor"}, key) {
 			continue
 		}
-		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "unknown or repeated access request query parameter")
-		return query, false
+		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "访问申请查询参数未知或重复")
+		return nil, definitionbiz.RecordPageQuery{}, false
 	}
 	paging, ok := h.hooks.ReadRecordPageValues(ctx, values, 512)
 	if !ok {
-		return query, false
+		return nil, definitionbiz.RecordPageQuery{}, false
 	}
 	if values.Has("cursor") && paging.Cursor == "" {
-		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_cursor", "supply a cursor from a previous access request page")
+		_ = h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_cursor", "请使用上一页返回的访问申请分页标识")
+		return nil, definitionbiz.RecordPageQuery{}, false
+	}
+	return values, paging, true
+}
+
+func (h *Handler) readSpaceAccessRequestQuery(ctx kratoshttp.Context) (definitionbiz.SpaceAccessRequestQuery, bool) {
+	var query definitionbiz.SpaceAccessRequestQuery
+	values, paging, ok := h.readAccessRequestPage(ctx)
+	if !ok {
 		return query, false
 	}
 	view, status := values.Get("view"), values.Get("status")
@@ -136,7 +145,7 @@ func (h *Handler) SubmitSpaceAccessRequest(ctx kratoshttp.Context, actor definit
 		Reason            string  `json:"reason"`
 		ReplacesRequestID *string `json:"replacesRequestId"`
 	}](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
-		return h.validateSpaceAccessProperties(raw, []string{"reason"}, "replacesRequestId")
+		return h.validateAccessProperties(raw, []string{"reason"}, "replacesRequestId")
 	})
 	if !ok {
 		return nil
@@ -159,7 +168,7 @@ func (h *Handler) SubmitSpaceAccessRequest(ctx kratoshttp.Context, actor definit
 
 func (h *Handler) DecideSpaceAccessRequest(ctx kratoshttp.Context, actor definitionbiz.Actor) error {
 	input, ok := readJSONWithValidator[definitionbiz.DecideSpaceAccessRequestInput](h, ctx, h.hooks.JSONBodyLimit, func(raw []byte) error {
-		return h.validateSpaceAccessProperties(raw, []string{"decision"})
+		return h.validateAccessProperties(raw, []string{"decision"})
 	})
 	if !ok {
 		return nil
@@ -175,7 +184,7 @@ func (h *Handler) DecideSpaceAccessRequest(ctx kratoshttp.Context, actor definit
 	return ctx.JSON(http.StatusOK, result)
 }
 
-func (h *Handler) validateSpaceAccessProperties(raw []byte, required []string, optional ...string) error {
+func (h *Handler) validateAccessProperties(raw []byte, required []string, optional ...string) error {
 	present := 0
 	err := h.hooks.ValidateObjectMembers(raw, false, func(name string, _ json.RawMessage) error {
 		if slices.Contains(required, name) {

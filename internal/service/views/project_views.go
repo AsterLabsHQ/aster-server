@@ -42,7 +42,7 @@ func (h *WriteHandler) CreateView(ctx kratoshttp.Context, actor viewsmodel.Actor
 
 func (h *WriteHandler) UpdateView(ctx kratoshttp.Context, actor viewsmodel.Actor) error {
 	var input viewsmodel.ProjectViewEditInput
-	if !h.hooks.ReadJSON(ctx, h.hooks.JSONBodyLimit, &input, func(raw []byte) error {
+	if !h.hooks.ReadJSON(ctx, h.hooks.RecordValueJSONBodyLimit, &input, func(raw []byte) error {
 		return h.hooks.validateSavedViewJSON(raw, savedViewUpdate)
 	}) {
 		return nil
@@ -269,6 +269,11 @@ func (hooks Hooks) validateSavedViewJSON(raw []byte, operation savedViewJSONOper
 				return errors.New("invalid saved view quickFilters property")
 			}
 			return hooks.validateSavedViewQuickFiltersJSON(value)
+		case strings.EqualFold(name, "board"):
+			if name != "board" || operation == savedViewTemplate {
+				return errors.New("看板设置仅用于项目视图")
+			}
+			return hooks.validateSavedViewBoardJSON(value)
 		case strings.EqualFold(name, "formulaSort"):
 			if name != "formulaSort" {
 				return errors.New("invalid saved view formulaSort property")
@@ -302,6 +307,38 @@ func (hooks Hooks) validateSavedViewJSON(raw []byte, operation savedViewJSONOper
 		}
 	}
 	return nil
+}
+
+func (hooks Hooks) validateSavedViewBoardJSON(raw json.RawMessage) error {
+	return hooks.ValidateObjectMembers(raw, false, func(name string, value json.RawMessage) error {
+		switch name {
+		case "swimlaneBy":
+			if err := hooks.ValidateObjectProperties(value, "property", "fieldId"); err != nil {
+				return err
+			}
+			var by map[string]string
+			if json.Unmarshal(value, &by) != nil || len(by) != 1 || by["property"] != "assignee" && !hooks.ValidIdentifier(by["fieldId"]) {
+				return errors.New("请选择负责人或一个字段作为泳道")
+			}
+		case "columnLimits":
+			var items []json.RawMessage
+			if json.Unmarshal(value, &items) != nil || items == nil || len(items) > viewsmodel.MaxBoardColumnLimits {
+				return errors.New("请提交最多 1000 个状态的在制品上限")
+			}
+			for _, item := range items {
+				if err := hooks.ValidateObjectProperties(item, "statusId", "limit"); err != nil {
+					return err
+				}
+				var column viewsmodel.BoardColumnLimit
+				if json.Unmarshal(item, &column) != nil || !hooks.ValidIdentifier(column.StatusID) || column.Limit < 1 {
+					return errors.New("请提供状态标识和正整数上限")
+				}
+			}
+		default:
+			return errors.New("未知看板设置")
+		}
+		return nil
+	})
 }
 
 func (hooks Hooks) validateSavedViewQuickFiltersJSON(raw json.RawMessage) error {

@@ -99,10 +99,10 @@ PUT	/open/v1/planning-teams/{teamId}	updatePlanningTeam	planning	true	false	6	[]
 GET	/open/v1/me	getCurrentMember	identity	true	true	14	[[]]	b32183a83a380bf9c8e80a15f0e126ed37e8e97eb7540c6075567b529854851e
 GET	/open/v1/me/recent-items	listRecentSearchItems	insights	true	false	6	[]	dea6bc782e8fe5bddbaff67169e1374c61902c4d502fec386879f5781cd948aa
 POST	/open/v1/me/recent-items	recordRecentSearchItem	insights	true	false	6	[]	c621569d35ffb9fb5e5c0e4a1b44d96584d421c576ddd816db0ffa242b7b0136
-GET	/open/v1/me/notifications	listMemberNotifications	project	true	false	6	[]	04fe76b4bf7b938af54edf5802462632a12a72b1db7d5a5c4eb3780b0c6d7a4c
+GET	/open/v1/me/notifications	listMemberNotifications	project	true	false	6	[]	137e1c148e7b645ad45f7fcec3b4290a5cddd82e752c03f1b820d0f924fcb07e
 GET	/open/v1/me/notifications/unread-count	countUnreadMemberNotifications	project	true	false	6	[]	b8ecf29f4e2c1c341ad0f0fa09d2c84213a2200e1ec2c5cd325761b7210a5c42
 GET	/open/v1/me/notification-preferences	getMemberNotificationPreferences	project	true	false	6	[]	1f953eb0ddcdc4e87c64bff464dd66114aac0e5f9cab40a2f4687e6bcd752972
-PUT	/open/v1/me/notification-preferences	updateMemberNotificationPreferences	project	true	false	6	[]	80c90bbf37b904ab05656a798af90518f555b5e930f19081bb5b46e8a18f23d7
+PUT	/open/v1/me/notification-preferences	updateMemberNotificationPreferences	project	true	false	6	[]	2196a9bc25eda700803f0aea43d7ae3c9e4e770dc07890c47b73b78bb91d1f81
 GET	/open/v1/me/followed-work-items	listFollowedWorkItems	workitem	true	false	6	[]	5e040776cd4714e456d381befe0980ff2825f736ba6e3f461637024705862a69
 POST	/open/v1/me/notifications/{notificationId}:read	markMemberNotificationRead	project	true	false	6	[]	93a12fe31a6cbabda74ad8a301c2c6436962793e026979c388c519f43d018e3e
 GET	/open/v1/me/notifications/{notificationId}/metric-digest	getMemberMetricDigest	project	true	false	6	[]	71f6f85fa43cd813f232810e33cc327bcd1dc3ca3b0c4b42aeecd9cda89eab8a
@@ -216,7 +216,13 @@ POST	/open/v1/projects	createProject	project	true	false	6	[]	1b5501224fbd781323c
 GET	/open/v1/projects/recycle-bin	listProjectRecycleBin	project	true	false	6	[]	f5ad7520a8d328b1ca73c071b8711bce2198882f364cd735ca8a64ed50f354cb
 GET	/open/v1/projects/{projectId}/lifecycle	getProjectLifecycle	project	true	false	6	[]	95109c54b7af732b93d4859214eb43fda8e347887e4106a5e317833fe8b88c40
 GET	/open/v1/projects/{projectId}/settings	getProjectSettings	project	true	false	6	[]	0254b3a44c4b375a87b171936754dfc878f78cde34c6ca185433edce08741505
-PUT	/open/v1/projects/{projectId}/settings	updateProjectSettings	project	true	false	6	[]	f7d09bcb7e02ccbd04f0164e1f43fec2eb8175df6fd56e909517d2d713c810f4
+PUT	/open/v1/projects/{projectId}/settings	updateProjectSettings	project	true	false	6	[]	c98b09b2a004fed3ab2e5b0c4fb77ee2a9c6c3672eefe468b958d69ab2c5b1f8
+GET	/open/v1/projects/{projectId}/access-requests	listProjectAccessRequests	project	true	false	6	[]	b2fac8d16638e2eb3b4ad9bc440327d1fd013978588bf0ec18d6d5ccb1dd45a4
+POST	/open/v1/projects/{projectId}/access-requests	submitProjectAccessRequest	project	true	false	6	[]	957fcdba3d72bb2087494e24a90cc1774df2b0c05f9ee252ef2f3ff42375b50f
+GET	/open/v1/projects/{projectId}/access-availability	getProjectAccessAvailability	project	true	false	6	[]	cbbbeded269a964d7c2ff21661bb07a7bd86d9bf0a3fb0aff37a4997fdc82615
+GET	/open/v1/projects/{projectId}/access-requests/{requestId}	getProjectAccessRequest	project	true	false	6	[]	95f6685c7b96c698ec29cb7fff1d00ffef4bb36542fa4617c6f1ff305797a08e
+POST	/open/v1/projects/{projectId}/access-requests/{requestId}:decide	decideProjectAccessRequest	project	true	false	6	[]	5f10b813d4508e6ae30ffbf60f0cf2a84fa82dd9fa5798877ebbb86fcfb41ef1
+POST	/open/v1/projects/{projectId}/access-requests/{requestId}:withdraw	withdrawProjectAccessRequest	project	true	false	6	[]	c8910ec42d987f324f8a4cc2dc95649082ca863cf797f4bb56c39ea4cf4c560e
 DELETE	/open/v1/projects/{projectId}	deleteProject	project	true	false	6	[]	717accc5acb879158a6533c4399a74998904a1f244a9873290477c88a373653b
 POST	/open/v1/projects/recycle-bin/{projectId}:restore	restoreProjectFromRecycleBin	project	true	false	6	[]	f6e437cb3405d31efc6ed5ced7a5a228d482f9b531d985d669fb91f71dd910dc
 POST	/open/v1/projects:preview	previewProjectCreation	project	true	false	6	[]	d068c0942496501cf2eacf6d1c64a5c9b762c9461cb9a5ca52f119ebd8c0fb8a
@@ -451,7 +457,7 @@ POST	/open/v1/projects/{projectId}/records/{recordId}:resume	resumeRecord	workit
 POST	/open/v1/projects/{projectId}/records/{recordId}:freeze	freezeRecord	workitem	true	false	6	[]	7334c27ff5b5395a3dcbd908a7efc110993af023e6862c2b5ab6bff8ca4ea01e
 POST	/open/v1/projects/{projectId}/records/{recordId}:unfreeze	unfreezeRecord	workitem	true	false	6	[]	a37ef0097fd947bd2847c63dad3d46524fe1896d809adaae0e310b43016224a8
 GET	/open/v1/projects/{projectId}/sprints	listProjectSprints	workitem	true	false	6	[]	4096bc87735f1755d46f6752236e14ef79f407bb7e05dc44322817ac3b28fe2e
-GET	/open/v1/projects/{projectId}/records/{recordId}/sprint-report	getSprintReport	workitem	true	false	6	[]	c9594a4756a7c381ada844633a308660ef39ca2da82d99499fa4ce7c4937e764
+GET	/open/v1/projects/{projectId}/records/{recordId}/sprint-report	getSprintReport	workitem	true	false	6	[]	9adc5e039fa5ca6dcfa9e3f9bdf574cb8d8267ab12048861605fa83688b797d5
 POST	/open/v1/projects/{projectId}/records/{recordId}:move-sprint-items	moveSprintItems	workitem	true	false	6	[]	b914e2666d4e3251266fdad6f3a8a54658369f88b3d10b65e97aa017d5718b0c
 POST	/open/v1/projects/{projectId}/records/{recordId}:update-field-group	updateRecordFieldGroup	workitem	true	false	6	[]	abf39215974e2a08f7bfb2db31cc3ede1c25def0c06acab61a2869248017726f
 POST	/open/v1/projects/{projectId}/records:query-history	queryRecordHistory	workitem	true	false	6	[]	59052f05ec06dee47dd45f65aec61464a56337ca7d11c9e13831809036235e6d

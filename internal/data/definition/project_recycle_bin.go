@@ -132,6 +132,9 @@ func (s *Service) changeProjectLifecycle(ctx context.Context, actor definitionbi
 			if err := checkProjectRecycleDependencies(ctx, tx, actor.TenantID(), projectID); err != nil {
 				return definitionbiz.ProjectRecycleBinEntry{}, err
 			}
+			if err := s.closeRecycledProjectAccessRequests(ctx, tx, actor.TenantID(), projectID, ""); err != nil {
+				return definitionbiz.ProjectRecycleBinEntry{}, err
+			}
 		}
 
 		var occurredAt time.Time

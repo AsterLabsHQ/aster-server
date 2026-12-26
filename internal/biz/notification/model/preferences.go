@@ -57,7 +57,7 @@ type UpdateMemberNotificationPreferencesInput struct {
 
 // Direct requests and discussions bypass project mutes in the inbox and mail.
 func ProjectMuteExemptKinds() []string {
-	return []string{CommentMentionKind, CommentReplyKind, string(SpaceAccessReviewNotification), AgentQuestionKind}
+	return []string{CommentMentionKind, CommentReplyKind, string(SpaceAccessReviewNotification), string(ProjectAccessReviewNotification), AgentQuestionKind}
 }
 
 func MutableNotificationKind(kind string) bool {

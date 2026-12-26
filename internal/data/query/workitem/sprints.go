@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
@@ -138,24 +139,22 @@ const (
 		) status_def ON true
 		WHERE (r.tenant_id, r.project_id) = ($1, $2)`
 
-	sprintStartedAtSQL = `CASE p.state
-		WHEN 'active' THEN COALESCE(
-			(SELECT min(e.added_at) FROM sprint_scope_entries e
+	// An empty sprint can run for days before its first (possibly hidden) addition.
+	sprintStartedAtSQL = `CASE WHEN p.state IN ('active', 'completed') THEN COALESCE(
+			(SELECT min(LEAST(e.added_at, p.completed_at)) FROM sprint_scope_entries e
 			 WHERE (e.tenant_id, e.project_id, e.sprint_id) = ($1, $2, p.id) AND e.initial),
-			p.status_entered_at
-		)
-		WHEN 'completed' THEN COALESCE(
-			(SELECT min(e.added_at) FROM sprint_scope_entries e
-			 WHERE (e.tenant_id, e.project_id, e.sprint_id) = ($1, $2, p.id) AND e.initial),
-			(SELECT min(e.added_at) FROM sprint_scope_entries e
-			 WHERE (e.tenant_id, e.project_id, e.sprint_id) = ($1, $2, p.id)),
 			(SELECT min(ev.occurred_at) FROM audit_events ev
 			 WHERE (ev.tenant_id, ev.project_id, ev.resource_type, ev.resource_id) = ($1, $2, 'work_item', p.id::text)
-			   AND ev.event_type IN ('work_item.status_changed', 'work_item.workflow_migrated', 'work_item.type_changed')
-			   AND ev.details->>'statusCategory' = 'in_progress')
-		)
-		ELSE NULL
-	END`
+			   AND ev.event_type IN ('work_item.created', 'work_item.status_changed', 'work_item.workflow_migrated', 'work_item.type_changed')
+			   AND ev.details->>'statusCategory' = 'in_progress'
+			   AND ev.occurred_at >= COALESCE((
+				   SELECT max(prior.occurred_at) FROM audit_events prior
+				   WHERE (prior.tenant_id, prior.project_id, prior.resource_type, prior.resource_id) = ($1, $2, 'work_item', p.id::text)
+				     AND prior.event_type IN ('work_item.status_changed', 'work_item.workflow_migrated', 'work_item.type_changed')
+				     AND prior.details->>'statusCategory' = 'todo'
+			   ), '-infinity'::timestamptz)),
+			CASE WHEN p.state = 'active' THEN p.status_entered_at ELSE p.completed_at END
+		) END`
 )
 
 func scanSprintSummary(row platformdb.RowScanner) (workitemquery.SprintSummary, error) {
@@ -404,7 +403,10 @@ func populateSprintSummaryTotalsTx(ctx context.Context, tx *sql.Tx, access worki
 	return nil
 }
 
-func (s *projectReader) GetSprintReport(ctx context.Context, actor workitemmodel.Actor, projectID, recordID string) (workitemquery.SprintReport, error) {
+func (s *projectReader) GetSprintReport(ctx context.Context, actor workitemmodel.Actor, projectID, recordID string, input workitemquery.SprintReportQuery) (workitemquery.SprintReport, error) {
+	if actor.Kind() != authz.Member {
+		return workitemquery.SprintReport{}, errs.Forbidden("application_operation_forbidden", "应用身份不能执行此操作")
+	}
 	if !workitemmodel.ValidWorkItemID(recordID) {
 		return workitemquery.SprintReport{}, errs.NotFound("record_not_found", "工作项不存在或无法访问")
 	}
@@ -440,10 +442,19 @@ func (s *projectReader) GetSprintReport(ctx context.Context, actor workitemmodel
 			Sprint: sprint,
 			Items:  []workitemquery.SprintReportItem{},
 		}
+		var entries []workitemquery.SprintScopeEntry
 		if sprint.State == workitemquery.SprintStatePlanned {
-			return loadPlannedSprintReportTx(ctx, tx, access, cfg, &report)
+			err = loadPlannedSprintReportTx(ctx, tx, access, cfg, &report)
+		} else {
+			entries, err = recordedSprintEntriesTx(ctx, tx, access, sprint.ID)
+			if err == nil {
+				report.AddRecordedItems(entries)
+			}
 		}
-		return loadRecordedSprintReportTx(ctx, tx, access, &report)
+		if err != nil || !input.IncludeDailyTrend {
+			return err
+		}
+		return loadSprintTrendTx(ctx, tx, access, &report, entries)
 	})
 	if err != nil {
 		return workitemquery.SprintReport{}, err
@@ -508,13 +519,13 @@ func sprintEstimate(value sql.NullInt32) *int {
 	return &minutes
 }
 
-func loadRecordedSprintReportTx(ctx context.Context, tx *sql.Tx, access workitemtx.SprintAccess, report *workitemquery.SprintReport) error {
+func recordedSprintEntriesTx(ctx context.Context, tx *sql.Tx, access workitemtx.SprintAccess, sprintID string) ([]workitemquery.SprintScopeEntry, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT
 			r.id::text, `+sqlRecordDisplayCode+`, r.title, r.type_id, r.status,
 			CASE WHEN r.terminated_at IS NOT NULL THEN 'terminated'
 				ELSE COALESCE(status_def.category, 'todo') END,
 			r.estimate_minutes,
-			entry.seq, entry.initial, entry.removed_at, entry.estimate_minutes,
+			entry.added_at, entry.initial, entry.removed_at, entry.estimate_minutes,
 			entry.final_category, entry.final_estimate_minutes
 		FROM sprint_scope_entries entry
 		JOIN records r
@@ -531,13 +542,12 @@ func loadRecordedSprintReportTx(ctx context.Context, tx *sql.Tx, access workitem
 		WHERE (entry.tenant_id, entry.project_id, entry.sprint_id) = ($1, $2, $5::uuid)
 		  AND `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(3), authzsql.Param(4), authzsql.Historical)+`
 		ORDER BY r.id ASC, entry.seq ASC`,
-		access.TenantID, access.ProjectID, access.MemberID, access.Admin, report.Sprint.ID)
+		access.TenantID, access.ProjectID, access.MemberID, access.Admin, sprintID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	entries, err := platformdb.ScanRows(rows, func(row platformdb.RowScanner) (workitemquery.SprintScopeEntry, error) {
+	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (workitemquery.SprintScopeEntry, error) {
 		var entry workitemquery.SprintScopeEntry
-		var seq int
 		var liveEstimate, entryEstimate, finalEstimate sql.NullInt32
 		var removedAt sql.NullTime
 		var finalCategory sql.NullString
@@ -545,7 +555,7 @@ func loadRecordedSprintReportTx(ctx context.Context, tx *sql.Tx, access workitem
 		err := row.Scan(
 			&item.ID, &item.DisplayCode, &item.Title, &item.TypeID, &item.Status,
 			&item.StatusCategory, &liveEstimate,
-			&seq, &entry.Initial, &removedAt, &entryEstimate,
+			&entry.AddedAt, &entry.Initial, &removedAt, &entryEstimate,
 			&finalCategory, &finalEstimate,
 		)
 		if err != nil {
@@ -563,9 +573,4 @@ func loadRecordedSprintReportTx(ctx context.Context, tx *sql.Tx, access workitem
 		entry.FinalEstimateMinutes = sprintEstimate(finalEstimate)
 		return entry, nil
 	})
-	if err != nil {
-		return err
-	}
-	report.AddRecordedItems(entries)
-	return nil
 }

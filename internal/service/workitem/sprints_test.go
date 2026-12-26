@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
 )
@@ -102,5 +103,62 @@ func TestSprintHandlers(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for %s, got %d %s", badBody, rec.Code, rec.Body)
 		}
+	}
+}
+
+func TestSprintReportDailyTrendHandler(t *testing.T) {
+	const sprintID = "019b76da-a800-7afb-8cc7-19e3a0ae7724"
+	projects := &stubProjectReader{}
+	srv := newTestServer(t, nil, projects, testActor(t))
+	read := func(query string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/records/"+sprintID+"/sprint-report"+query, nil))
+		return rec
+	}
+	for _, query := range []string{
+		"?includeDailyTrend=", "?includeDailyTrend=1", "?includeDailyTrend=TRUE", "?includeDailyTrend=%zz",
+		"?includeDailyTrend=true&includeDailyTrend=false", "?includeDailyTrend=true&unknown=1",
+	} {
+		rec := read(query)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"invalid_query"`) || projects.lastRecordID != "" {
+			t.Fatalf("invalid query %s reached reader or got %d %s", query, rec.Code, rec.Body)
+		}
+	}
+	for _, query := range []string{"", "?includeDailyTrend=false"} {
+		projects.lastSprintReportQuery.IncludeDailyTrend = true
+		rec := read(query)
+		if rec.Code != http.StatusOK || projects.lastSprintReportQuery.IncludeDailyTrend {
+			t.Fatalf("unexpected trend request for %q: %d %s", query, rec.Code, rec.Body)
+		}
+		for _, field := range []string{"dailyTrend", "currentThrough", "timeZone", "historyComplete"} {
+			if strings.Contains(rec.Body.String(), field) {
+				t.Fatalf("unexpected %s in default report: %s", field, rec.Body)
+			}
+		}
+	}
+
+	zero, one := 0, 1
+	projects.sprintReport.SprintTrend = &workitemquery.SprintTrend{
+		TimeZone: "Asia/Shanghai",
+		DailyTrend: []workitemquery.SprintReportDay{{
+			Date: "2026-06-03", InScope: 1, Done: &zero, Terminated: &zero, Remaining: &one,
+		}},
+	}
+	rec := read("?includeDailyTrend=true")
+	if rec.Code != http.StatusOK || !projects.lastSprintReportQuery.IncludeDailyTrend || projects.lastProjectID != "p1" || projects.lastRecordID != sprintID {
+		t.Fatalf("daily trend got %d %s query=%+v", rec.Code, rec.Body, projects.lastSprintReportQuery)
+	}
+	for _, want := range []string{
+		`"dailyTrend":[{`, `"date":"2026-06-03"`, `"inScope":1`, `"done":0`, `"terminated":0`,
+		`"remaining":1`, `"currentThrough":null`, `"timeZone":"Asia/Shanghai"`, `"historyComplete":false`,
+	} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("missing %s in trend response: %s", want, rec.Body)
+		}
+	}
+	projects.err = errs.NotFound("record_not_found", "工作项不存在或无法访问")
+	rec = read("?includeDailyTrend=true")
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), `"code":"record_not_found"`) || strings.Contains(rec.Body.String(), "dailyTrend") {
+		t.Fatalf("concealed sprint got %d %s", rec.Code, rec.Body)
 	}
 }

@@ -96,6 +96,15 @@ func (s *Service) setProjectMemberTx(ctx context.Context, tx *sql.Tx, actor defi
 	if _, err := requireConfigAdmin(ctx, tx, actor, projectID, true); err != nil {
 		return definitionbiz.ProjectMember{}, err
 	}
+	member, err := s.writeProjectMemberTx(ctx, tx, actor, projectID, memberID, role, noDowngrade)
+	if err != nil {
+		return definitionbiz.ProjectMember{}, err
+	}
+	return member, s.closeMemberProjectAccessRequest(ctx, tx, actor, projectID, memberID)
+}
+
+// The caller has locked the project and authorized either a direct edit or a specific approval.
+func (s *Service) writeProjectMemberTx(ctx context.Context, tx *sql.Tx, actor definitionbiz.Actor, projectID, memberID, role string, noDowngrade bool) (definitionbiz.ProjectMember, error) {
 	var member definitionbiz.ProjectMember
 	var previousRole sql.NullString
 	err := tx.QueryRowContext(ctx, `SELECT m.id, COALESCE(m.name, u.nickname, u.name), pm.role, m.kind,

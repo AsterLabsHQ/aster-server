@@ -290,6 +290,14 @@ func TestGroupRecordsRoute(t *testing.T) {
 		if projectID == "empty" {
 			return workitemquery.RecordGroupResult{ConfigRevision: 1}, nil
 		}
+		if input.SwimlaneBy != nil {
+			return workitemquery.RecordGroupResult{
+				ConfigRevision: 2, Total: 1, Groups: []workitemquery.RecordGroup{{Key: &key, Count: 1}},
+				Swimlanes:    []workitemquery.RecordGroup{{Count: 1}},
+				Cells:        []workitemquery.RecordGroupCell{{StatusID: key, Count: 1}},
+				ColumnLimits: []workitemquery.RecordColumnLimit{{StatusID: key, Limit: 1, Count: 1}},
+			}, nil
+		}
 		return workitemquery.RecordGroupResult{ConfigRevision: 2, Total: 3, Groups: []workitemquery.RecordGroup{{Key: &key, Count: 2}, {Count: 1}}}, nil
 	}})
 	post := func(project, body string) *httptest.ResponseRecorder {
@@ -310,9 +318,19 @@ func TestGroupRecordsRoute(t *testing.T) {
 	if response = post("empty", `{"groupBy":{"fieldId":"priority"}}`); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"groups":[]`) {
 		t.Fatalf("empty groups returned %d %s", response.Code, response.Body)
 	}
+	response = post("proj-1", `{"query":{"viewId":"board","quickFilterIds":["urgent"]},"groupBy":{"property":"status"},"swimlaneBy":{"property":"assignee"}}`)
+	if want := `"swimlanes":[{"count":1}],"cells":[{"statusId":"open","count":1}],"columnLimits":[{"statusId":"open","limit":1,"count":1,"overLimit":false}]`; response.Code != http.StatusOK ||
+		last.SwimlaneBy == nil || last.SwimlaneBy.Property != "assignee" || last.Query == nil || last.Query.ViewID != "board" ||
+		len(last.Query.QuickFilterIDs) != 1 || last.Query.QuickFilterIDs[0] != "urgent" || !strings.Contains(response.Body.String(), want) {
+		t.Fatalf("board returned %d %s for %+v", response.Code, response.Body, last)
+	}
 	calls = 0
 	for _, body := range []string{
 		`{}`, `[]`, `{"groupBy":null}`, `{"groupBy":{}}`, `{"groupBy":{"property":"status","fieldId":"priority"}}`, `{"groupBy":{"name":"status"}}`,
+		`{"groupBy":{"property":"status"},"swimlaneBy":null}`, `{"groupBy":{"property":"status"},"swimlaneBy":{}}`,
+		`{"groupBy":{"property":"status"},"swimlaneBy":{"property":"assignee","fieldId":"priority"}}`,
+		`{"groupBy":{"property":"status"},"swimlaneBy":{"fieldId":"one","fieldId":"two"}}`,
+		`{"groupBy":{"property":"status"},"swimlaneBy":{"FieldId":"priority"}}`, `{"groupBy":{"property":"status"},"swimlaneBy":{"fieldId":null}}`,
 		`{"groupBy":{"property":"status"},"query":null}`, `{"groupBy":{"property":"status"},"extra":1}`,
 		`{"groupBy":{"property":"status"},"limit":0}`, `{"groupBy":{"property":"status"},"limit":1001}`, `{"groupBy":{"property":"status"},"limit":null}`,
 		`{"groupBy":{"fieldId":"tags"},"search":null}`, `{"groupBy":{"fieldId":"tags"},"search":7}`, `{"groupBy":{"fieldId":"tags"},"search":"` + strings.Repeat("x", 201) + `"}`,

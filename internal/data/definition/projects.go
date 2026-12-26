@@ -180,14 +180,14 @@ func (s *Service) ProjectSettings(ctx context.Context, actor definitionbiz.Actor
 			return definitionbiz.ProjectSettings{}, err
 		}
 		var settings definitionbiz.ProjectSettings
-		err = scope.Transaction().QueryRowContext(ctx, `SELECT p.id, p.name
+		err = scope.Transaction().QueryRowContext(ctx, `SELECT p.id, p.name, p.access_requests_enabled
 			FROM projects p
 			JOIN tenant_members tm ON (tm.tenant_id,tm.id)=(p.tenant_id,$2)
 			LEFT JOIN project_members m ON (m.tenant_id,m.project_id,m.member_id)=(p.tenant_id,p.id,tm.id)
 			LEFT JOIN space_effective_members s ON (s.tenant_id,s.space_id,s.member_id)=(p.tenant_id,p.space_id,tm.id)
 			WHERE (p.tenant_id,p.id)=($1,$3) AND project_scope_is_active(p.tenant_id,p.id)
 			AND (m.role IS NOT NULL OR s.role = 'admin') AND `+tenantMemberActiveSQL,
-			scope.Subject().TenantID(), scope.Subject().MemberID(), scope.ProjectID()).Scan(&settings.ProjectID, &settings.Name)
+			scope.Subject().TenantID(), scope.Subject().MemberID(), scope.ProjectID()).Scan(&settings.ProjectID, &settings.Name, &settings.AccessRequestsEnabled)
 		if errors.Is(err, sql.ErrNoRows) {
 			return definitionbiz.ProjectSettings{}, missing("project_not_found", "项目不存在或无法访问")
 		}
@@ -216,6 +216,24 @@ func (s *Service) UpdateProjectSettings(ctx context.Context, actor definitionbiz
 		if !configIdentifier.MatchString(projectID) {
 			return definitionbiz.ProjectSettings{}, missing("project_not_found", "项目不存在或无法访问")
 		}
+		if input.AccessRequestsEnabled != nil {
+			if actor.Kind() != authz.Member {
+				return definitionbiz.ProjectSettings{}, applicationOperationForbidden()
+			}
+			if err := lockTenantDirectory(ctx, tx, actor.TenantID(), false); err != nil {
+				return definitionbiz.ProjectSettings{}, err
+			}
+			if err := authzread.ShareMemberIdentities(ctx, tx, actor.TenantID(), actor.MemberID()); err != nil {
+				return definitionbiz.ProjectSettings{}, err
+			}
+			human, err := authzread.IsHumanMemberTx(ctx, tx, actor.Subject)
+			if err != nil {
+				return definitionbiz.ProjectSettings{}, err
+			}
+			if !human {
+				return definitionbiz.ProjectSettings{}, definitionbiz.ProjectAccessHidden()
+			}
+		}
 		if _, _, err := manageProjectConfiguration(ctx, tx, actor, projectID, true); err != nil {
 			return definitionbiz.ProjectSettings{}, err
 		}
@@ -227,25 +245,29 @@ func (s *Service) UpdateProjectSettings(ctx context.Context, actor definitionbiz
 		if before.Name != input.ExpectedName {
 			return definitionbiz.ProjectSettings{}, conflict("stale_project_settings", "项目信息已更新，请刷新后重试")
 		}
-		if before.Name == input.Name {
+		after, changed := input.Apply(before)
+		if len(changed) == 0 {
 			return before, nil
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE projects
-			SET name = $3,
-				search_metadata_changed_at = GREATEST(statement_timestamp(), search_metadata_changed_at, created_at)
+			SET name = $3, access_requests_enabled = $4,
+				search_metadata_changed_at = CASE WHEN name <> $3
+					THEN GREATEST(statement_timestamp(), search_metadata_changed_at, created_at)
+					ELSE search_metadata_changed_at END
 			WHERE (tenant_id, id) = ($1, $2)`,
-			actor.TenantID(), projectID, input.Name); err != nil {
+			actor.TenantID(), projectID, after.Name, after.AccessRequestsEnabled); err != nil {
 			return definitionbiz.ProjectSettings{}, err
 		}
-		searchWriter, err := s.requireSearchWriter()
-		if err != nil {
-			return definitionbiz.ProjectSettings{}, err
+		if before.Name != after.Name {
+			searchWriter, err := s.requireSearchWriter()
+			if err != nil {
+				return definitionbiz.ProjectSettings{}, err
+			}
+			if err := searchWriter.WriteCatalogTitle(ctx, tx, actor.TenantID(), projectID, "project", projectID, after.Name); err != nil {
+				return definitionbiz.ProjectSettings{}, err
+			}
 		}
-		if err := searchWriter.WriteCatalogTitle(ctx, tx, actor.TenantID(), projectID, "project", projectID, input.Name); err != nil {
-			return definitionbiz.ProjectSettings{}, err
-		}
-		after := definitionbiz.ProjectSettings{ProjectID: projectID, Name: input.Name}
-		data := map[string]any{"before": before, "after": after, "changedFields": []string{"name"}}
+		data := map[string]any{"before": before, "after": after, "changedFields": changed}
 		if err := s.appendProjectEvent(ctx, tx, actor, projectID, "project.settings_updated",
 			eventResource{Type: "project_settings", ID: projectID}, data); err != nil {
 			return definitionbiz.ProjectSettings{}, err
@@ -256,7 +278,7 @@ func (s *Service) UpdateProjectSettings(ctx context.Context, actor definitionbiz
 
 func loadProjectSettings(ctx context.Context, tx *sql.Tx, tenantID, projectID string) (definitionbiz.ProjectSettings, error) {
 	settings := definitionbiz.ProjectSettings{ProjectID: projectID}
-	err := tx.QueryRowContext(ctx, `SELECT name FROM projects WHERE (tenant_id, id) = ($1, $2)`,
-		tenantID, projectID).Scan(&settings.Name)
+	err := tx.QueryRowContext(ctx, `SELECT name, access_requests_enabled FROM projects WHERE (tenant_id, id) = ($1, $2)`,
+		tenantID, projectID).Scan(&settings.Name, &settings.AccessRequestsEnabled)
 	return settings, err
 }

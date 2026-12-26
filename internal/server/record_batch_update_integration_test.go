@@ -283,6 +283,9 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 		FROM records r CROSS JOIN generate_series(1,$4::int) AS fixture(ordinal)
 		WHERE (r.tenant_id,r.project_id,r.id)=($1,$2,$3)`, owner.TenantID, project.ID, first.ID, rowCount-1)
 	must(t, err)
+	// The bulk fixture changes cardinalities before autovacuum can see them.
+	_, err = db.ExecContext(ctx, `ANALYZE records, record_field_clocks, field_defs, entity_types, project_record_flows, record_assignees`)
+	must(t, err)
 	ids := []string{first.ID}
 	for i := 1; i < rowCount; i++ {
 		ids = append(ids, fmt.Sprintf("019232bc-0080-7000-8002-%012x", i))
@@ -371,12 +374,13 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 		t.Helper()
 		started := time.Now()
 		statements, err := trace.Capture(run)
+		elapsed := time.Since(started)
 		must(t, err)
 		perRow := make(map[string]int)
 		for _, statement := range statements {
 			perRow[strings.Join(strings.Fields(statement.SQL), " ")]++
 		}
-		t.Logf("%s: %d statements for %d rows in %s", operation, len(statements), rowCount, time.Since(started).Round(time.Millisecond))
+		t.Logf("%s: %d statements for %d rows in %s", operation, len(statements), rowCount, elapsed.Round(time.Millisecond))
 		for text, count := range perRow {
 			if count >= rowCount/2 {
 				t.Logf("%s: %.1f per row: %.150s", operation, float64(count)/rowCount, text)
@@ -385,8 +389,27 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 		if len(statements) > limit*rowCount {
 			t.Errorf("%s ran %d statements, want at most %d per row", operation, len(statements), limit)
 		}
+		if operation == "apply" {
+			// Each row changes its title and one indexed field.
+			for fragment, want := range map[string]int{
+				"DELETE FROM automation_record_date_values": 1,
+				"INSERT INTO automation_record_date_values": 1,
+				"kind='rich_text' FROM field_defs":          1,
+				"INSERT INTO search_documents":              (2*rowCount + 255) / 256,
+			} {
+				got := 0
+				for statement, count := range perRow {
+					if strings.Contains(statement, fragment) {
+						got += count
+					}
+				}
+				if got != want {
+					t.Errorf("%q ran %d times, want %d", fragment, got, want)
+				}
+			}
+		}
 	}
-	measure("preview", 40, func() error {
+	measure("preview", 5, func() error {
 		result, err := world.WorkItems.PreviewRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, input)
 		if err == nil && !result.CanApply {
 			t.Fatalf("the paste was rejected: %+v", result.Items[0])
@@ -395,7 +418,7 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 		return err
 	})
 	var applied workitemmodel.WorkItemBatchResult
-	measure("apply", 80, func() (err error) {
+	measure("apply", 21, func() (err error) {
 		applied, err = world.WorkItems.ApplyRecordBatchUpdate(ctx, workItemActorForAPITest(t, editor), project.ID, input)
 		return err
 	})
@@ -403,11 +426,17 @@ func TestRecordBatchRowUpdatesOnPostgres(t *testing.T) {
 		t.Fatalf("applied %d rows", len(applied.Items))
 	}
 	var written int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records WHERE (tenant_id,project_id)=($1,$2) AND planned_due_date='2030-01-02'
-		AND title='粘贴行 '||(attributes->>'points') AND attributes->>'notes'='备注 '||(attributes->>'points')
-		AND attributes->>'level'='high' AND attributes->>'reviewer'=$3`, owner.TenantID, project.ID, editor.MemberID).Scan(&written))
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM records r
+		JOIN search_documents t ON (t.tenant_id,t.project_id,t.object_kind,t.object_id,t.fragment_kind,t.fragment_id)
+			=(r.tenant_id,r.project_id,'work_item',r.id::text,'title','')
+		JOIN search_documents n ON (n.tenant_id,n.project_id,n.object_kind,n.object_id,n.fragment_kind,n.fragment_id)
+			=(r.tenant_id,r.project_id,'work_item',r.id::text,'description','notes')
+		WHERE (r.tenant_id,r.project_id)=($1,$2) AND r.planned_due_date='2030-01-02'
+		AND r.title='粘贴行 '||(r.attributes->>'points') AND r.attributes->>'notes'='备注 '||(r.attributes->>'points')
+		AND r.attributes->>'level'='high' AND r.attributes->>'reviewer'=$3
+		AND t.content=r.title AND n.content=r.attributes->>'notes'`, owner.TenantID, project.ID, editor.MemberID).Scan(&written))
 	if written != rowCount {
-		t.Fatalf("%d rows hold their own values, want %d", written, rowCount)
+		t.Fatalf("%d rows hold their own values and search text, want %d", written, rowCount)
 	}
 	var published int
 	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id)=($1,$2) AND event_type='work_item.updated'

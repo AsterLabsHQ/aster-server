@@ -115,8 +115,9 @@ type RecordGroupBy struct {
 
 // RecordGroupInput groups the records of a query.
 type RecordGroupInput struct {
-	Query   *RecordQueryInput `json:"query,omitempty"`
-	GroupBy RecordGroupBy     `json:"groupBy"`
+	Query      *RecordQueryInput `json:"query,omitempty"`
+	GroupBy    RecordGroupBy     `json:"groupBy"`
+	SwimlaneBy *RecordGroupBy    `json:"swimlaneBy,omitempty"`
 	// Search keeps the groups of a tags field whose tag contains this text.
 	Search string `json:"search,omitempty"`
 	// Limit returns the first groups only. Without it, too many groups are an error.
@@ -133,15 +134,30 @@ type RecordGroup struct {
 	StatusColor    string `json:"statusColor,omitempty"`
 }
 
-// RecordGroupResult lists the groups in display order. Unreadable records are in no group.
+type RecordGroupCell struct {
+	StatusID string  `json:"statusId"`
+	LaneKey  *string `json:"laneKey,omitempty"`
+	Count    int64   `json:"count"`
+}
+
+type RecordColumnLimit struct {
+	StatusID  string `json:"statusId"`
+	Limit     int    `json:"limit"`
+	Count     int64  `json:"count"`
+	OverLimit bool   `json:"overLimit"`
+}
+
+// An unreadable lane value still contributes to its visible status column.
 type RecordGroupResult struct {
 	ConfigRevision int64                   `json:"configRevision"`
 	ViewRevision   ProjectViewReadRevision `json:"viewRevision,omitempty"`
 	Total          int64                   `json:"total"`
 	Unreadable     int64                   `json:"unreadable"`
 	Groups         []RecordGroup           `json:"groups"`
-	// HasMore tells that the limit left out groups.
-	HasMore bool `json:"hasMore,omitempty"`
+	HasMore        bool                    `json:"hasMore,omitempty"`
+	Swimlanes      []RecordGroup           `json:"swimlanes,omitempty"`
+	Cells          []RecordGroupCell       `json:"cells,omitempty"`
+	ColumnLimits   []RecordColumnLimit     `json:"columnLimits,omitempty"`
 }
 
 // RecordSelectionInput selects a range of the records of a query.

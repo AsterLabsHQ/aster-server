@@ -68,3 +68,17 @@ func TestRecordedSprintReport(t *testing.T) {
 		t.Fatalf("active sprint must use live values: %+v", active)
 	}
 }
+
+func TestRecordedSprintReportMissingStart(t *testing.T) {
+	closed := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+	early := closed.AddDate(0, 0, -3)
+	late := closed.AddDate(0, 0, -1)
+	report := SprintReport{Sprint: SprintSummary{State: SprintStateCompleted, StartedAt: &closed, CompletedAt: &closed}}
+	report.AddRecordedItems([]SprintScopeEntry{
+		{AddedAt: late, Item: SprintReportItem{ID: "a"}},
+		{AddedAt: early, Item: SprintReportItem{ID: "b", RemovedAt: &late}},
+	})
+	if report.Sprint.StartedAt == nil || !report.Sprint.StartedAt.Equal(early) || report.Committed.ItemCount != 0 {
+		t.Fatalf("earliest visible stay = %+v, committed = %+v", report.Sprint, report.Committed)
+	}
+}

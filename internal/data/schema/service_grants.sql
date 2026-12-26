@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"21cbd942897f7d7737ffabc44db825bfa5b556d1155577bcfdeefd0c8ffcaca8","aster_insights_runtime":"26e02a6084a1c8a3e7641f6b81270b4158e893970d7581364f268dd03f80d2e4","aster_planning_runtime":"eb24e3454f9edcc96e84afa6eb986e33893d8ee5c9d9eb1b9c2353ccad240260","aster_project_runtime":"f7633f8d03e052d0229aae4e7c45800846de00c29a09ef9af4f4b0e3fc8d87e1","aster_workitem_runtime":"e607bca80aa5788c85a6d27520461164657bab240b75d62c09000be09b0592f2"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"21cbd942897f7d7737ffabc44db825bfa5b556d1155577bcfdeefd0c8ffcaca8","aster_insights_runtime":"26e02a6084a1c8a3e7641f6b81270b4158e893970d7581364f268dd03f80d2e4","aster_planning_runtime":"eb24e3454f9edcc96e84afa6eb986e33893d8ee5c9d9eb1b9c2353ccad240260","aster_project_runtime":"21360462a6fda04d86a97e1cea4a78ff7f833ea9273d545641452672121cf2dd","aster_workitem_runtime":"7d8b7e1e77db3520d747586827626272d5c56d47a26402b735f34242f9befab9"}$checksums$::jsonb ->> grants.role_name AS grants_checksum, lock_column
 FROM (VALUES
     ('aster_identity_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_identity_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -475,6 +475,7 @@ FROM (VALUES
     ('aster_project_runtime', 'member_notification_preferences', 'notification', 'siul', 'B2-H B2-L1', NULL),
     ('aster_project_runtime', 'member_notifications', 'notification', 'siul', 'B2-H B2-L1', NULL),
     ('aster_project_runtime', 'member_personal_notifications', 'notification', 'si', 'B2-H', NULL),
+    ('aster_project_runtime', 'member_project_access_notifications', 'notification', 'siu', 'B2-H', NULL),
     ('aster_project_runtime', 'member_record_import_notifications', 'notification', 'si', 'B2-H', NULL),
     ('aster_project_runtime', 'member_review_issue_notifications', 'notification', 'si', 'B2-H', NULL),
     ('aster_project_runtime', 'member_space_access_notifications', 'notification', 'si', 'B2-H', NULL),
@@ -495,6 +496,7 @@ FROM (VALUES
     ('aster_project_runtime', 'permission_group_space_allows(text, text, text, text, text)', '', 'x', '', NULL),
     ('aster_project_runtime', 'platform_holiday_calendar_days', 'planning', 's', '', NULL),
     ('aster_project_runtime', 'platform_holiday_calendars', 'planning', 's', '', NULL),
+    ('aster_project_runtime', 'project_access_requests', 'project', 'siudl', '', NULL),
     ('aster_project_runtime', 'project_config_revisions', 'project', 'si', '', NULL),
     ('aster_project_runtime', 'project_configuration_audit_allows(text, text)', '', 'x', '', NULL),
     ('aster_project_runtime', 'project_creation_idempotency', 'project', 'siud', '', NULL),
@@ -678,10 +680,13 @@ FROM (VALUES
     ('aster_workitem_runtime', 'member_notification_preferences', 'notification', 's', '', NULL),
     ('aster_workitem_runtime', 'member_notifications', 'notification', 'siul', 'C6 B2-L1', NULL),
     ('aster_workitem_runtime', 'member_personal_notifications', 'notification', 'si', 'C6', NULL),
+    ('aster_workitem_runtime', 'member_project_access_notifications', 'notification', 'siu', 'C6', NULL),
     ('aster_workitem_runtime', 'member_record_import_notifications', 'notification', 'si', 'C6', NULL),
     ('aster_workitem_runtime', 'member_review_issue_notifications', 'notification', 'si', 'C6', NULL),
     ('aster_workitem_runtime', 'member_space_access_notifications', 'notification', 'si', 'C6', NULL),
     ('aster_workitem_runtime', 'metric_chart_snapshot_streams', 'insights', 's', '', NULL),
+    ('aster_workitem_runtime', 'metric_status_span_progress', 'insights', 's', '', NULL),
+    ('aster_workitem_runtime', 'metric_work_item_status_spans', 'insights', 's', '', NULL),
     ('aster_workitem_runtime', 'module_defs', 'project', 's', '', NULL),
     ('aster_workitem_runtime', 'notification_channel_deliveries', 'notification', 'siu', 'C6', NULL),
     ('aster_workitem_runtime', 'parse_work_item_uuid(text)', '', 'x', '', NULL),

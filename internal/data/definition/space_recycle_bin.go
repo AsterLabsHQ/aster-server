@@ -182,6 +182,9 @@ func (s *Service) changeSpaceLifecycle(ctx context.Context, actor definitionbiz.
 			if err := checkSpaceRecycleDependencies(ctx, tx, actor.TenantID(), spaceID); err != nil {
 				return definitionbiz.SpaceRecycleBinEntry{}, err
 			}
+			if err := s.closeRecycledProjectAccessRequests(ctx, tx, actor.TenantID(), "", spaceID); err != nil {
+				return definitionbiz.SpaceRecycleBinEntry{}, err
+			}
 		}
 
 		var occurredAt time.Time
