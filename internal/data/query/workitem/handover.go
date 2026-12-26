@@ -58,26 +58,34 @@ const handoverCandidatesSQL = `WITH candidates AS MATERIALIZED (
 		FROM record_assignees WHERE (tenant_id,project_id,member_id)=($1,$2,$3) AND $9
 		UNION ALL
 		SELECT record_id,false,role_id,NULL FROM record_role_assignments
-		WHERE (tenant_id,project_id,member_id)=($1,$2,$3) AND ($10 OR $11)
+		WHERE (tenant_id,project_id,member_id)=($1,$2,$3) AND $10
 		UNION ALL
 		SELECT record_id,false,NULL,node_id FROM record_node_assignees
 		WHERE (tenant_id,project_id,member_id)=($1,$2,$3) AND ($10 OR $11)
 	) choices `
 
-const handoverItemsSQL = ` GROUP BY record_id
+const handoverGroupFilterSQL = `WHERE record_id=ANY($13::uuid[]) `
+
+const handoverItemsSQL = `GROUP BY record_id
 )
 SELECT r.id::text, r.revision, r.archived_at IS NOT NULL, r.terminated_at IS NOT NULL, r.frozen_at IS NOT NULL,
 	c.assigned, c.roles IS NOT NULL,
 	(c.roles IS NOT NULL AND $10 AND EXISTS (
-		SELECT 1 FROM unnest(c.roles) a(role_id) WHERE r.inactive_role_ids ? a.role_id OR NOT EXISTS (
-			SELECT 1 FROM jsonb_array_elements(flow.snapshot->'roles') d(role_def) WHERE d.role_def->>'id'=a.role_id))),
+		SELECT 1 FROM record_role_assignments a WHERE (a.tenant_id,a.project_id,a.record_id)=($1,$2,r.id)
+		AND (COALESCE(r.inactive_role_ids,'[]'::jsonb) ? a.role_id OR NOT EXISTS (
+			SELECT 1 FROM jsonb_array_elements(COALESCE(NULLIF(flow.snapshot->'roles','null'::jsonb),'[]'::jsonb)) d(role_def)
+			WHERE d.role_def->>'id'=a.role_id)))),
 	(c.assigned AND EXISTS (
-		SELECT 1 FROM record_assignees a JOIN tenant_members m ON (m.tenant_id,m.id)=(a.tenant_id,a.member_id)
-		WHERE (a.tenant_id,a.project_id,a.record_id)=($1,$2,r.id) AND a.member_id<>$3 AND m.disabled_at IS NOT NULL)),
+		SELECT 1 FROM record_assignees a
+		WHERE (a.tenant_id,a.project_id,a.record_id)=($1,$2,r.id) AND a.member_id<>$3
+		AND NOT EXISTS (SELECT 1 FROM project_members pm JOIN tenant_members m ON (m.tenant_id,m.id)=(pm.tenant_id,pm.member_id)
+			WHERE (pm.tenant_id,pm.project_id,pm.member_id)=($1,$2,a.member_id) AND m.disabled_at IS NULL))),
 	(c.roles IS NOT NULL AND $10 AND EXISTS (
-		SELECT 1 FROM record_role_assignments a JOIN tenant_members m ON (m.tenant_id,m.id)=(a.tenant_id,a.member_id)
-		WHERE (a.tenant_id,a.project_id,a.record_id)=($1,$2,r.id) AND a.member_id<>$3 AND m.disabled_at IS NOT NULL)),
-	`
+		SELECT 1 FROM record_role_assignments a
+		WHERE (a.tenant_id,a.project_id,a.record_id)=($1,$2,r.id) AND a.member_id<>$3
+		AND NOT EXISTS (SELECT 1 FROM project_members pm JOIN tenant_members m ON (m.tenant_id,m.id)=(pm.tenant_id,pm.member_id)
+			WHERE (pm.tenant_id,pm.project_id,pm.member_id)=($1,$2,a.member_id) AND m.disabled_at IS NULL))),
+	(true AND `
 
 const handoverNodesSQL = `), owners.nodes
 FROM candidates c
@@ -86,32 +94,32 @@ JOIN project_record_flows flow ON (flow.tenant_id,flow.project_id,flow.type_id,f
 	=(r.tenant_id,r.project_id,r.type_id,r.flow_config_revision,r.flow_key)
 LEFT JOIN LATERAL (
 	SELECT json_agg(json_build_object(
-		'id',n.def->>'id','mode',n.def->>'assigneeMode','automatic',n.def->>'completion'='automatic',
-		'state',attempt.snapshot->>'state','attempt',attempt.attempt,'chosen',choice.chosen,
+		'id',n.def->>'id','mode',COALESCE(n.def->>'assigneeMode',''),'automatic',COALESCE(n.def->>'completion'='automatic',false),
+		'state',COALESCE(attempt.snapshot->>'state',''),'attempt',COALESCE(attempt.attempt,0),'chosen',choice.chosen,
 		'sourceRole',choice.source_role,'successorRole',EXISTS (
 			SELECT 1 FROM record_role_assignments dest
 			WHERE (dest.tenant_id,dest.project_id,dest.record_id,dest.member_id)=($1,$2,r.id,$4)
 			AND (n.def->'roleIds') ? dest.role_id),
-		'otherOwner',peers.eligible,'ineligiblePeer',peers.ineligible
+		'otherOwner',COALESCE(peers.eligible,false),'ineligiblePeer',COALESCE(peers.ineligible,false)
 	) ORDER BY n.def->>'id' COLLATE "C") AS nodes
-	FROM jsonb_array_elements(flow.snapshot#>'{nodeFlow,nodes}') n(def)
+	FROM jsonb_array_elements(COALESCE(NULLIF(flow.snapshot#>'{nodeFlow,nodes}','null'::jsonb),'[]'::jsonb)) n(def)
 	CROSS JOIN LATERAL (
-		SELECT (n.def->>'id'=ANY(c.nodes) AND EXISTS (
+		SELECT COALESCE(n.def->>'id'=ANY(c.nodes) AND EXISTS (
 			SELECT 1 FROM record_node_assignees a
 			WHERE (a.tenant_id,a.project_id,a.record_id,a.type_id,a.flow_config_revision,a.flow_key,a.node_id,a.member_id)
-				=($1,$2,r.id,r.type_id,r.flow_config_revision,r.flow_key,n.def->>'id',$3))) AS chosen,
-			(n.def->'roleIds') ?| c.roles AS source_role
+				=($1,$2,r.id,r.type_id,r.flow_config_revision,r.flow_key,n.def->>'id',$3)),false) AS chosen,
+			COALESCE((n.def->'roleIds') ?| c.roles,false) AS source_role
 	) choice
 	LEFT JOIN record_node_attempts attempt ON (attempt.tenant_id,attempt.project_id,attempt.record_id,attempt.current_node_id)
 		=($1,$2,r.id,n.def->>'id')
 	LEFT JOIN LATERAL (
 		SELECT bool_or(peer.eligible AND peer.in_scope) AS eligible,
 			bool_or(NOT peer.eligible OR NOT (peer.in_scope OR peer.gains_role)) AS ineligible FROM (
-			SELECT (COALESCE(n.def->>'assigneeMode','role_linked')<>'role_scope' OR EXISTS (
+			SELECT (COALESCE(NULLIF(n.def->>'assigneeMode',''),'role_linked')<>'role_scope' OR EXISTS (
 					SELECT 1 FROM record_role_assignments roster
 					WHERE (roster.tenant_id,roster.project_id,roster.record_id,roster.member_id)=($1,$2,r.id,pm.member_id)
 					AND (n.def->'roleIds') ? roster.role_id)) AS in_scope,
-				(pm.member_id=$4 AND $10 AND COALESCE(choice.source_role,false)) AS gains_role,
+				(pm.member_id=$4 AND $10 AND choice.source_role) AS gains_role,
 				(pm.role IN ('admin','editor') AND m.disabled_at IS NULL
 				AND (m.user_id IS NULL OR u.status='active') AND `
 
@@ -123,8 +131,9 @@ const handoverPeersSQL = `) AS eligible
 					=($1,$2,r.id,r.type_id,r.flow_config_revision,r.flow_key,n.def->>'id')
 				UNION ALL
 				SELECT a.member_id FROM record_role_assignments a
-				WHERE choice.source_role AND COALESCE(n.def->>'assigneeMode','role_linked')='role_linked'
+				WHERE $10 AND choice.source_role AND COALESCE(NULLIF(n.def->>'assigneeMode',''),'role_linked')='role_linked'
 					AND (a.tenant_id,a.project_id,a.record_id)=($1,$2,r.id) AND (n.def->'roleIds') ? a.role_id
+					AND NOT COALESCE(r.inactive_role_ids ? a.role_id,false)
 			) edge
 			JOIN project_members pm ON (pm.tenant_id,pm.project_id,pm.member_id)=($1,$2,edge.member_id)
 			JOIN tenant_members m ON (m.tenant_id,m.id)=(pm.tenant_id,pm.member_id)
@@ -134,7 +143,7 @@ const handoverPeersSQL = `) AS eligible
 	) peers ON true
 	WHERE (c.nodes IS NOT NULL OR c.roles IS NOT NULL)
 		AND r.status IS DISTINCT FROM flow.snapshot#>>'{nodeFlow,completedStatusId}'
-		AND (choice.chosen OR ($10 AND choice.source_role AND COALESCE(n.def->>'assigneeMode','role_linked')='role_linked'))
+		AND (choice.chosen OR ($10 AND choice.source_role AND COALESCE(NULLIF(n.def->>'assigneeMode',''),'role_linked')='role_linked'))
 		AND attempt.snapshot->>'archivedByWorkflowMigration' IS DISTINCT FROM 'true'
 		AND COALESCE(attempt.snapshot->>'state','') NOT IN ('completed','skipped')
 ) owners ON true
@@ -174,13 +183,15 @@ func ReadMemberHandoverTx(ctx context.Context, tx *sql.Tx, actor workitemmodel.A
 		sliceOrEmpty(input.TypeIDs), slices.Contains(input.Kinds, workitemmodel.HandoverAssignee),
 		slices.Contains(input.Kinds, workitemmodel.HandoverRoles), slices.Contains(input.Kinds, workitemmodel.HandoverNodeOwners),
 		role == "admin" || role == "editor"}
-	group := ""
+	var rows *sql.Rows
 	if ids != nil {
-		group = "WHERE record_id=ANY($13::uuid[])"
 		args = append(args, ids)
+		rows, err = tx.QueryContext(ctx, handoverCandidatesSQL+handoverGroupFilterSQL+handoverItemsSQL+visible+
+			`), (owners.nodes IS NOT NULL AND $12::boolean AND `+successor+handoverNodesSQL+peer+handoverPeersSQL, args...)
+	} else {
+		rows, err = tx.QueryContext(ctx, handoverCandidatesSQL+handoverItemsSQL+visible+
+			`), (owners.nodes IS NOT NULL AND $12::boolean AND `+successor+handoverNodesSQL+peer+handoverPeersSQL, args...)
 	}
-	rows, err := tx.QueryContext(ctx, handoverCandidatesSQL+group+handoverItemsSQL+visible+
-		`, (owners.nodes IS NOT NULL AND $12::boolean AND `+successor+handoverNodesSQL+peer+handoverPeersSQL, args...)
 	if err != nil {
 		return nil, err
 	}

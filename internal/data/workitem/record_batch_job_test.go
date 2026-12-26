@@ -106,6 +106,9 @@ func TestMemberHandoverDisabledOwnerOnPostgres(t *testing.T) {
 	})
 	mustWI(t, err)
 	assign(1)
+	comment, err := world.WorkItems.CreateRecordComment(ctx, source, project.ID, item.ID,
+		workitemmodel.CreateRecordCommentInput{Body: "交接前评论"}, "")
+	mustWI(t, err)
 	_, err = world.Identity.SetTenantMemberActive(ctx, admin.Subject, "handover", "zhou", false)
 	mustWI(t, err)
 	requireWIErr(t, world.Definition.RemoveProjectMember(ctx, manager, project.ID, "zhou"), http.StatusConflict, "member_has_assignments")
@@ -165,6 +168,12 @@ func TestMemberHandoverDisabledOwnerOnPostgres(t *testing.T) {
 		FROM record_node_assignees WHERE (tenant_id,project_id,record_id)=($1,$2,$3)`, admin.TenantID(), project.ID, item.ID).Scan(&intake, &review))
 	if intake != "zhou" || review != "chen" {
 		t.Fatalf("completed and active owners = %q and %q", intake, review)
+	}
+	var commentAuthor string
+	mustWI(t, db.QueryRowContext(ctx, `SELECT author_member_id FROM record_comments
+		WHERE (tenant_id,project_id,record_id,id)=($1,$2,$3,$4)`, admin.TenantID(), project.ID, item.ID, comment.ID).Scan(&commentAuthor))
+	if commentAuthor != "zhou" {
+		t.Fatalf("comment author changed to %q", commentAuthor)
 	}
 	var events, kinds int
 	mustWI(t, db.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT a.event_type) FROM audit_events a JOIN event_outbox o ON o.event_id=a.id
@@ -321,5 +330,76 @@ func TestMemberHandoverAuthorityAndCancellationOnPostgres(t *testing.T) {
 	if done.ChangedItems != 0 || done.FinishedAt == nil || done.ErrorCode == "" && done.RejectedItems != 1 ||
 		!slices.Equal(current.AssigneeIDs, []string{"zhou"}) || current.Revision != item.Revision {
 		t.Fatalf("revoked handover changed assignments: %+v, %+v", done, current)
+	}
+}
+
+func TestMemberHandoverViewerSuccessorAndDemotionOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	world := projectfixture.New(db)
+	admin := workitemmodel.Actor{Subject: personalSub(t, schema.DemoTenantID, schema.DemoMemberID)}
+	chen := workitemmodel.Actor{Subject: personalSub(t, admin.TenantID(), "chen")}
+	manager := configmodel.Actor{Subject: admin.Subject}
+	space, err := world.Definition.CreateSpace(ctx, manager, "交接权限空间")
+	mustWI(t, err)
+	def := projectfixture.BatchWorkflowMigrationDefinition()
+	project, err := projectfixture.CreateConfiguredProject(ctx, world.Definition, manager,
+		configmodel.CreateProjectInput{Name: "交接权限项目", SpaceID: space.ID}, def)
+	mustWI(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, manager, project.ID, "zhou", "editor")
+	mustWI(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, manager, project.ID, "lin", "viewer")
+	mustWI(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, manager, project.ID, "chen", "admin")
+	mustWI(t, err)
+	item, err := world.WorkItems.CreateRecord(ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "delivery", Title: "角色联动交接", AssigneeIDs: []string{"zhou"},
+		RoleAssignments: map[string][]string{"lead": {"zhou"}, "qa": {"zhou"}},
+	}, "")
+	mustWI(t, err)
+
+	// A viewer cannot take a role linked to an unfinished node, so submitting is rejected as empty.
+	roleInput := workitembiz.MemberHandoverInput{MemberID: "zhou", SuccessorID: "lin", Kinds: []string{"roles"}}
+	rolePreview, err := world.WorkItemProjects.PreviewMemberHandover(ctx, admin, project.ID, roleInput)
+	mustWI(t, err)
+	if rolePreview.RoleItems != 1 || rolePreview.SoleActiveNodeItems != 1 || rolePreview.BlockedItems != 1 ||
+		rolePreview.EligibleItems != 0 || len(rolePreview.Rejections) != 1 || rolePreview.Rejections[0].Code != "handover_role_forbidden" {
+		t.Fatalf("viewer role-linked preview: %+v", rolePreview)
+	}
+	roleInput.PreviewHash = rolePreview.PreviewHash
+	_, err = world.WorkItems.CreateMemberHandover(ctx, admin, project.ID, roleInput)
+	requireWIErr(t, err, http.StatusConflict, "handover_empty")
+
+	// Plain assignees may still be handed over to an active viewer.
+	assigneeInput := workitembiz.MemberHandoverInput{MemberID: "zhou", SuccessorID: "lin", Kinds: []string{"assignee"}}
+	assigneePreview, err := world.WorkItemProjects.PreviewMemberHandover(ctx, admin, project.ID, assigneeInput)
+	mustWI(t, err)
+	if assigneePreview.AssigneeItems != 1 || assigneePreview.EligibleItems != 1 || assigneePreview.BlockedItems != 0 {
+		t.Fatalf("viewer assignee preview: %+v", assigneePreview)
+	}
+
+	// Demoting the submitting administrator stops execution and hides rejections.
+	chenInput := workitembiz.MemberHandoverInput{MemberID: "zhou", SuccessorID: admin.MemberID(), Kinds: []string{"assignee"}}
+	chenPreview, err := world.WorkItemProjects.PreviewMemberHandover(ctx, chen, project.ID, chenInput)
+	mustWI(t, err)
+	chenInput.PreviewHash = chenPreview.PreviewHash
+	batch, err := world.WorkItems.CreateMemberHandover(ctx, chen, project.ID, chenInput)
+	mustWI(t, err)
+	_, err = world.Definition.SetProjectMember(ctx, manager, project.ID, "chen", "editor")
+	mustWI(t, err)
+	if worked, err := world.WorkItems.RunNextRecordBatch(ctx); err != nil || !worked {
+		t.Fatalf("worker did not settle demoted handover: %v", err)
+	}
+	done, err := world.WorkItems.RecordBatch(ctx, chen, project.ID, batch.ID)
+	mustWI(t, err)
+	if done.Status != workitemmodel.RecordBatchFailed || done.ErrorCode != "project_admin_required" || done.ChangedItems != 0 {
+		t.Fatalf("demoted handover batch = %+v", done)
+	}
+	_, err = world.WorkItems.RecordBatchRejections(ctx, chen, project.ID, batch.ID)
+	requireWIErr(t, err, http.StatusForbidden, "project_admin_required")
+	after, err := world.WorkItems.Record(ctx, admin, project.ID, item.ID)
+	mustWI(t, err)
+	if !slices.Equal(after.AssigneeIDs, []string{"zhou"}) {
+		t.Fatalf("demoted handover mutated item: %+v", after.AssigneeIDs)
 	}
 }

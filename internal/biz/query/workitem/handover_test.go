@@ -24,6 +24,8 @@ func TestMemberHandoverPlan(t *testing.T) {
 		},
 	}
 	blocked := workitemmodel.HandoverItem{ID: "b", Assigned: true, Visible: true, Frozen: true}
+	archived := workitemmodel.HandoverItem{ID: "d", Assigned: true, HasRole: true, Visible: true, Archived: true}
+	terminated := workitemmodel.HandoverItem{ID: "e", Assigned: true, Visible: true, Terminated: true}
 	hidden := workitemmodel.HandoverItem{ID: "c", Assigned: true, Terminated: true}
 	plan := func(project string, input workitemmodel.MemberHandoverInput, items ...workitemmodel.HandoverItem) *MemberHandoverPlan {
 		t.Helper()
@@ -41,17 +43,19 @@ func TestMemberHandoverPlan(t *testing.T) {
 		}
 		return p
 	}
-	result := plan("project", in, visible, blocked, hidden)
+	result := plan("project", in, visible, blocked, archived, terminated, hidden)
 	out := result.Preview
 	if out.AssigneeItems != 2 || out.RoleItems != 1 || out.NodeOwnerItems != 1 || out.SoleActiveNodeItems != 1 ||
-		out.HiddenItems != 1 || out.BlockedItems != 1 || out.EligibleItems != 1 ||
-		len(out.Rejections) != 1 || out.Rejections[0].ID != "b" || out.Rejections[0].Code != "record_frozen" ||
+		out.HiddenItems != 1 || out.BlockedItems != 3 || out.EligibleItems != 1 ||
+		len(out.Rejections) != 3 || out.Rejections[0].ID != "b" || out.Rejections[0].Code != "record_frozen" ||
+		out.Rejections[1].ID != "d" || out.Rejections[1].Code != "record_archived" ||
+		out.Rejections[2].ID != "e" || out.Rejections[2].Code != "record_terminated" ||
 		len(result.Items) != 1 || result.Items[0].ID != "a" || !result.Items[0].Revision.Valid() {
 		t.Fatalf("unexpected projection %+v, items %+v", out, result.Items)
 	}
 	hidden.ID, hidden.Revision, hidden.Terminated = "different", 1234, false
 	in.PreviewHash = out.PreviewHash
-	if replay := plan("project", in, visible, blocked, hidden); replay.Preview.PreviewHash != out.PreviewHash {
+	if replay := plan("project", in, visible, blocked, archived, terminated, hidden); replay.Preview.PreviewHash != out.PreviewHash {
 		t.Fatal("hidden content or the submitted hash affected confirmation")
 	}
 	changed := visible
@@ -59,10 +63,10 @@ func TestMemberHandoverPlan(t *testing.T) {
 	other := in
 	other.SuccessorID = "someone"
 	for name, p := range map[string]*MemberHandoverPlan{
-		"revision":     plan("project", in, changed, blocked, hidden),
-		"hidden count": plan("project", in, visible, blocked),
-		"successor":    plan("project", other, visible, blocked, hidden),
-		"project":      plan("other", in, visible, blocked, hidden),
+		"revision":     plan("project", in, changed, blocked, archived, terminated, hidden),
+		"hidden count": plan("project", in, visible, blocked, archived, terminated),
+		"successor":    plan("project", other, visible, blocked, archived, terminated, hidden),
+		"project":      plan("other", in, visible, blocked, archived, terminated, hidden),
 	} {
 		if p.Preview.PreviewHash == out.PreviewHash {
 			t.Errorf("confirmation ignored %s", name)

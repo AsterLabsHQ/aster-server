@@ -66,6 +66,8 @@ cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 
 跨项目移动的 `previewRecordMove` 和 `moveRecord` 只经业务网关，要求成员身份。被阻塞的移动预览不含 `previewHash`，执行移动需要它。
 
+成员工作交接的 `previewMemberHandover` 和 `createMemberHandover` 只经业务网关，要求人类项目管理员身份。交接复用 `RecordBatch`（`action = "update"` 且 `handover = true`），进度、拒绝明细与取消沿用既有批量任务接口。
+
 | 领域 | 操作 | 常规 | 特殊 | 业务网关 | 开放网关 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | identity | 133 | 124 | 9 | 120 | 12 |

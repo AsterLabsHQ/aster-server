@@ -24,10 +24,12 @@ func (h *Handler) CreateRecordBatch(ctx kratoshttp.Context, actor workitembiz.Ac
 	return respondRecordBatch(h, ctx, actor, http.StatusAccepted, result, err)
 }
 
+// PreviewMemberHandover handles POST /open/v1/projects/{projectId}/member-handovers:preview.
 func (h *Handler) PreviewMemberHandover(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	return h.memberHandover(ctx, actor, false)
 }
 
+// CreateMemberHandover handles POST /open/v1/projects/{projectId}/member-handovers.
 func (h *Handler) CreateMemberHandover(ctx kratoshttp.Context, actor workitembiz.Actor) error {
 	return h.memberHandover(ctx, actor, true)
 }
