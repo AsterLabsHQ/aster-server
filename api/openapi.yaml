@@ -29621,6 +29621,24 @@ components:
         filter:
           $ref: '#/components/schemas/RecordQueryFilter'
       additionalProperties: false
+    BoardSwimlaneBy:
+      type: object
+      properties:
+        fieldId:
+          $ref: '#/components/schemas/Id'
+          description: A single-select field with flat options on one effective work item type. Formula fields are excluded.
+        property:
+          type: string
+          enum:
+          - assignee
+          description: An item with several assignees appears in each assignee's lane.
+      description: Group a board by assignee or by one field. Items without a value have their own lane.
+      additionalProperties: false
+      oneOf:
+      - required:
+        - fieldId
+      - required:
+        - property
     RuntimeUUID:
       type: string
       format: uuid
@@ -32652,6 +32670,12 @@ components:
           description: Named filters that readers of the view switch on and off. A filter on fields that the caller cannot
             read is left out.
           maxItems: 10
+        board:
+          $ref: '#/components/schemas/ProjectBoardViewSettings'
+          description: Omission on update preserves the saved settings, even with replaceCriteria. Supply the complete
+            object to replace them or {} to clear them. Changing a shared board requires a direct project administrator.
+            Set replaceCriteria to true for an administrator-only audience or when editing your own private board as
+            a non-administrator.
       dependentRequired:
         filter:
         - typeId
@@ -32714,6 +32738,38 @@ components:
             tree:
               required:
               - rootSort
+    ProjectBoardViewSettings:
+      type: object
+      properties:
+        swimlaneBy:
+          $ref: '#/components/schemas/BoardSwimlaneBy'
+          description: Omit for a board without lanes. A field lane requires typeId on the view.
+        columnLimits:
+          type: array
+          items:
+            $ref: '#/components/schemas/BoardColumnLimit'
+          description: At most one limit per status ID, including empty columns. Omit a status for no limit. Removal
+            from the published workflow keeps the saved limit. A workflow still used by an active item can supply the
+            status. Unresolved settings can make the view stale.
+          maxItems: 1000
+          uniqueItems: true
+      description: Settings for mode board with workflow status columns. A board with groupFieldId cannot use these settings.
+      additionalProperties: false
+    BoardColumnLimit:
+      type: object
+      required:
+      - statusId
+      - limit
+      properties:
+        statusId:
+          $ref: '#/components/schemas/Id'
+          description: Workflow status ID used as the column key by groupRecords.
+        limit:
+          type: integer
+          description: Warn when the visible item count exceeds this value. A warning never blocks a transition.
+          minimum: 1
+          maximum: 2147483647
+      additionalProperties: false
     ViewRecycleBinPage:
       type: object
       required:
@@ -32937,6 +32993,11 @@ components:
           description: Named filters available to this reader. Conditions on unreadable fields, types or sprints are
             removed. Filters with no remaining conditions are omitted. Pass the IDs of the selected filters in quickFilterIds.
           maxItems: 10
+        board:
+          $ref: '#/components/schemas/ProjectBoardViewSettings'
+          description: A lane based on an unreadable field is omitted. For an all-types board, non-administrators only
+            see limits for statuses in their visible workflows. Pass board.swimlaneBy to groupRecords to request the
+            lanes and query.viewId to get the column warnings.
       dependentRequired:
         filter:
         - typeId
@@ -50104,7 +50165,20 @@ components:
           description: Return only the first groups. hasMore tells whether there are others.
           minimum: 1
           maximum: 1000
+        swimlaneBy:
+          $ref: '#/components/schemas/BoardSwimlaneBy'
+          description: Use with groupBy.property set to status. Pass the view's board.swimlaneBy or choose a lane dimension
+            for this query. Omit for one-dimensional grouping even when the view has lanes.
       additionalProperties: false
+      dependentSchemas:
+        swimlaneBy:
+          properties:
+            groupBy:
+              required:
+              - property
+              properties:
+                property:
+                  const: status
     RecordGroupBy:
       type: object
       properties:
@@ -50155,6 +50229,35 @@ components:
         hasMore:
           type: boolean
           description: True when the limit left out groups. Omitted otherwise.
+        swimlanes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordGroup'
+          description: Nonempty lanes in member name or field option order. The lane without a value has no key and comes
+            last.
+          maxItems: 1000
+        cells:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordGroupCell'
+          description: Nonempty intersections in column order, then lane order. When hasMore is absent, omitted cells
+            count as zero.
+          maxItems: 1000
+        columnLimits:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordColumnLimit'
+          description: When grouping by status with query.viewId, every visible limit on that board, including empty
+            columns, regardless of limit or swimlaneBy. Counts use the caller's visible items after the saved criteria,
+            selected quickFilterIds and query filters. Members can see different counts and warnings.
+          maxItems: 1000
+      description: 'With swimlaneBy, groups are status columns. Each column and each lane counts distinct items across
+        the whole query. Items with unreadable lane values count towards total, their column and unreadable. They have
+        no lane or cell.
+
+        Without a limit, the server returns too_many_record_groups if columns, lanes or nonempty cells exceed 1000. With
+        limit N, the response includes the first N columns, the first N lanes and up to N nonempty cells at their intersections.
+        hasMore signals any truncation. Counts and warnings always use the full matching set.'
     RecordGroup:
       type: object
       required:
@@ -50192,6 +50295,46 @@ components:
           - brown
           description: Named color of the status in the published version of that workflow. Absent when no color was
             chosen.
+    RecordGroupCell:
+      type: object
+      required:
+      - statusId
+      - count
+      properties:
+        statusId:
+          $ref: '#/components/schemas/Id'
+        laneKey:
+          $ref: '#/components/schemas/Id'
+          description: Member or option ID. Absent for the lane without a value.
+        count:
+          type: integer
+          minimum: 1
+      description: Read a cell with queryRecords using the same query, statusIds containing only this status and an offset
+        starting at 0. For assignees, use assigneeId or unassigned=true. To retain an existing assigneeId, add a filter
+        on property assignee with operator any_of and the lane ID in a one-element array. For a field, filter on fieldId
+        with operator eq and the option ID as value, or is_empty without a value. Combine extra conditions with existing
+        filters using all.
+    RecordColumnLimit:
+      type: object
+      required:
+      - statusId
+      - limit
+      - count
+      - overLimit
+      properties:
+        statusId:
+          $ref: '#/components/schemas/Id'
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        count:
+          type: integer
+          description: Distinct visible items in the column, counting each item once across all lanes.
+          minimum: 0
+        overLimit:
+          type: boolean
+          description: True only when count exceeds limit. Transitions remain available.
     CrossProjectRecordQueryInput:
       type: object
       required:

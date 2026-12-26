@@ -220,6 +220,53 @@ const (
 			CASE WHEN sort_key.kind = 'tags' THEN -counted.size END, counted.key COLLATE "C"
 		LIMIT $14`
 
+	// Count columns before expanding assignees. Each (record, member) is unique
+	// and a record has one status, so cell counts can be summed by lane.
+	sqlBoardGroups = `
+	), board_columns AS (
+		SELECT status, count(*) AS size, row_number() OVER (ORDER BY min(rank), status COLLATE "C") AS pos
+		FROM board_items GROUP BY status
+	), board_cells AS MATERIALIZED (
+		SELECT item.status, assigned.member_id AS lane, count(*) AS size
+		FROM board_items item
+		LEFT JOIN record_assignees assigned ON (assigned.tenant_id, assigned.project_id, assigned.record_id) = ($1, $2, item.id)
+		WHERE item.lane_kind = 'record.assignee'
+		GROUP BY item.status, assigned.member_id
+		UNION ALL
+		SELECT status, option_id, count(*) FROM board_items WHERE lane_kind = 'select' GROUP BY status, option_id
+	), board_lanes AS (
+		SELECT counted.lane, counted.size, row_number() OVER (
+			ORDER BY counted.lane IS NULL, choice.position,
+				lower(COALESCE(member.name, account.nickname, account.name)) COLLATE "C", counted.lane COLLATE "C"
+		) AS pos
+		FROM (SELECT lane, sum(size)::bigint AS size FROM board_cells GROUP BY lane) counted
+		JOIN sort_keys sort_key ON sort_key.idx = 2
+		LEFT JOIN field_options choice ON sort_key.kind = 'select'
+			AND (choice.tenant_id, choice.project_id, choice.type_id, choice.field_id, choice.id) = ($1, $2, sort_key.type_id, sort_key.field_id, counted.lane)
+		LEFT JOIN tenant_members member ON sort_key.kind = 'record.assignee' AND (member.tenant_id, member.id) = ($1, counted.lane)
+		LEFT JOIN users account ON account.id = member.user_id
+		ORDER BY pos LIMIT ($14::int + 1)
+	)
+	SELECT part, status, lane, size, unreadable FROM (
+		SELECT 'total' AS part, NULL::text AS status, NULL::text AS lane, count(*) AS size,
+			CASE WHEN EXISTS (SELECT 1 FROM sort_keys WHERE idx = 2)
+				THEN count(*) FILTER (WHERE lane_kind IS NULL) ELSE 0 END AS unreadable,
+			0 AS column_pos, 0 AS lane_pos
+		FROM board_items
+		UNION ALL
+		SELECT 'column', status, NULL, size, 0, pos, 0 FROM board_columns
+		WHERE pos <= $14 + 1 OR status = ANY($15::text[])
+		UNION ALL
+		SELECT 'lane', NULL, lane, size, 0, 0, pos FROM board_lanes
+		UNION ALL (
+			SELECT 'cell', cell.status, cell.lane, cell.size, 0, col.pos, ln.pos
+			FROM board_cells cell JOIN board_columns col ON col.status = cell.status
+			JOIN board_lanes ln ON COALESCE(ln.lane, '') = COALESCE(cell.lane, '')
+			WHERE col.pos <= $14 AND ln.pos <= $14
+			ORDER BY col.pos, ln.pos LIMIT ($14 + 1)
+		)
+	) counts ORDER BY part, column_pos, lane_pos`
+
 	// Text compares by its first 128 lowercase characters, which also bounds the cursor.
 	sqlSortValueJoin = ` LEFT JOIN LATERAL (
 			SELECT CASE sort_key.kind
@@ -293,10 +340,16 @@ type recordSortRange struct {
 	limit  int
 	// locate asks for the position of one record instead of a page.
 	locate string
-	// groups counts the records of each value of the only sort key instead.
+	// groups counts the records of each value instead of reading a page.
 	groups bool
+	// Include counts for these statuses even outside the first columns.
+	limitedStatuses []string
 	// search keeps the groups whose key contains this text.
 	search string
+}
+
+func (r recordSortRange) board(keys int) bool {
+	return r.groups && (keys == 2 || len(r.limitedStatuses) != 0)
 }
 
 func (plan projectRecordQuery) encodeSortKeys(after recordQueryPosition) ([]byte, error) {
@@ -381,6 +434,18 @@ func (plan projectRecordQuery) queryMatches(ctx context.Context, sorted *recordS
 		afterID, afterCreatedAt = sorted.after.ID, *sorted.after.At
 	}
 	selected := matched + ` AND (NOT $12::boolean OR r.id = ANY($13::uuid[]))`
+	if sorted.board(len(plan.sortKeys)) {
+		// Keep the card in its column but never materialize an unreadable lane value.
+		stmt := nodes + `, ` + sqlSortKeysCTE + `, board_items AS MATERIALIZED (
+			SELECT r.id, r.status, status_ranks.rank, sort_key.kind AS lane_kind,
+				CASE WHEN sort_key.kind = 'select' AND jsonb_typeof(r.attributes->sort_key.field_id) = 'string'
+					THEN NULLIF(r.attributes->>sort_key.field_id, '') END AS option_id
+			FROM records r LEFT JOIN sort_keys sort_key
+				ON sort_key.idx = 2 AND sort_key.known AND (` + sortRead + `)` + sqlSortStatusJoin + selected + sqlBoardGroups
+		return plan.access.tx.QueryContext(ctx, stmt,
+			tenantID, projectID, memberID, admin, string(specJSON), typeIDs, statusIDs, string(filterJSON), hasFilter, plan.hasFlatAnd,
+			string(keysJSON), sorted.ids != nil, sliceOrEmpty(sorted.ids), sorted.limit, sliceOrEmpty(sorted.limitedStatuses))
+	}
 	if sorted.groups {
 		stmt := nodes + `, ` + sqlSortKeysCTE + `, grouped AS MATERIALIZED (
 			SELECT r.id, COALESCE(sort_key.known AND (` + sortRead + `), false) AS readable, member.key, member.rank
@@ -389,9 +454,10 @@ func (plan projectRecordQuery) queryMatches(ctx context.Context, sorted *recordS
 			SELECT readable, key, count(*) AS size, min(rank) AS rank FROM grouped GROUP BY readable, key
 			UNION ALL SELECT false, NULL, 0, NULL
 		)` + sqlGroupSelect
+		// Two rows count the unreadable records and one tells about more groups.
 		return plan.access.tx.QueryContext(ctx, stmt,
 			tenantID, projectID, memberID, admin, string(specJSON), typeIDs, statusIDs, string(filterJSON), hasFilter, plan.hasFlatAnd,
-			string(keysJSON), sorted.ids != nil, sliceOrEmpty(sorted.ids), sorted.limit, sorted.search)
+			string(keysJSON), sorted.ids != nil, sliceOrEmpty(sorted.ids), sorted.limit+3, sorted.search)
 	}
 	if sorted.locate != "" {
 		stmt := nodes + `, ` + sqlSortKeysCTE + `

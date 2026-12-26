@@ -90,6 +90,12 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 	// A work item retains every status in the workflow it was created with.
 	_, err = createAPITestRecord(t, repo.WorkItems, ctx, admin, project.ID, workitemmodel.CreateWorkItemInput{TypeID: "requirement", Title: "旧版待规划需求"}, "")
 	must(t, err)
+	limits := []viewsmodel.BoardColumnLimit{{StatusID: "review", Limit: 2}}
+	board, err := repo.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewsmodel.ViewInput{
+		Name: "个人评审看板", Visibility: "private", Mode: "board", TypeID: "requirement",
+		Board: &viewsmodel.ProjectBoardViewSettings{SwimlaneBy: &viewsmodel.BoardSwimlaneBy{FieldID: "requirement_priority"}, ColumnLimits: limits},
+	})
+	must(t, err)
 	requirementType := func(definition *configmodel.ProjectDefinition) *configmodel.ProjectWorkItemType {
 		return &definition.Types[slices.IndexFunc(definition.Types, func(kind configmodel.ProjectWorkItemType) bool { return kind.ID == "requirement" })]
 	}
@@ -124,6 +130,45 @@ func TestPrivateAndSharedSavedViewsOnPostgres(t *testing.T) {
 		}
 	})
 	must(t, err)
+	// An older editor can rename the board after publication without losing its empty column.
+	current, err := viewsReader.View(ctx, admin, project.ID, board.ID)
+	must(t, err)
+	if current.Stale || current.Board == nil || current.Board.SwimlaneBy == nil ||
+		current.Board.SwimlaneBy.FieldID != "requirement_priority" || !slices.Equal(current.Board.ColumnLimits, limits) {
+		t.Fatalf("historical board settings changed: %+v", current)
+	}
+	edit := viewsmodel.ProjectViewEditInput{ViewInput: current.ViewInput, Revision: current.SettingsRevision, ReplaceCriteria: true}
+	edit.Board, edit.Name = nil, "新版评审看板"
+	path := "/open/v1/projects/" + project.ID + "/views/" + board.ID
+	_, err = viewsReader.do(ctx, admin, http.MethodPut, path, edit)
+	must(t, err)
+	edit.Board = &viewsmodel.ProjectBoardViewSettings{}
+	_, err = viewsReader.do(ctx, admin, http.MethodPut, path, edit)
+	requireDomainError(t, err, http.StatusConflict, "stale_view_revision")
+	renamed, err := viewsReader.View(ctx, admin, project.ID, board.ID)
+	must(t, err)
+	if renamed.Name != edit.Name || renamed.Board == nil || renamed.Board.SwimlaneBy == nil ||
+		*renamed.Board.SwimlaneBy != *current.Board.SwimlaneBy || !slices.Equal(renamed.Board.ColumnLimits, limits) {
+		t.Fatalf("omitted settings or a stale edit changed the board: %+v", renamed)
+	}
+	group := workitemquery.RecordGroupInput{Query: &workitemquery.RecordQueryInput{ViewID: board.ID}, GroupBy: workitemquery.RecordGroupBy{Property: "status"}}
+	_, err = repo.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, viewer), project.ID, group)
+	requireDomainError(t, err, http.StatusNotFound, "view_not_found")
+	counts, err := repo.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, admin), project.ID, group)
+	must(t, err)
+	if len(counts.Swimlanes) != 0 || len(counts.Cells) != 0 ||
+		!slices.Equal(counts.ColumnLimits, []workitemquery.RecordColumnLimit{{StatusID: "review", Limit: 2}}) {
+		t.Fatalf("unexpected one-dimensional board: %+v", counts)
+	}
+	edit.Revision = renamed.SettingsRevision
+	_, err = viewsReader.do(ctx, admin, http.MethodPut, path, edit)
+	must(t, err)
+	cleared, err := viewsReader.View(ctx, admin, project.ID, board.ID)
+	must(t, err)
+	if cleared.Board != nil || cleared.SettingsRevision == renamed.SettingsRevision {
+		t.Fatalf("explicitly clearing the board failed: %+v", cleared)
+	}
+	must(t, repo.Views.DeleteView(ctx, viewFixtureActor(t, admin), project.ID, board.ID, cleared.LifecycleRevision))
 	adminViews, err = viewsReader.Views(ctx, admin, project.ID)
 	must(t, err)
 	if adminViews[0].Stale {

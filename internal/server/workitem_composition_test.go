@@ -528,6 +528,180 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 		}
 	}
 
+	t.Run("board", func(t *testing.T) {
+		board, err := world.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewsmodel.ViewInput{
+			Name: "已估分的缺陷", Mode: "board", Visibility: "shared", TypeID: "bug",
+			Filter: &viewsmodel.RecordQueryFilter{FieldID: "score", Operator: "is_set"},
+			QuickFilters: []viewsmodel.ViewQuickFilter{{ID: "urgent", Name: "紧急",
+				Filter: &viewsmodel.RecordQueryFilter{FieldID: "priority", Operator: "eq", Value: json.RawMessage(`"urgent"`)}}},
+			Board: &viewsmodel.ProjectBoardViewSettings{
+				SwimlaneBy:   &viewsmodel.BoardSwimlaneBy{Property: "assignee"},
+				ColumnLimits: []viewsmodel.BoardColumnLimit{{StatusID: "open", Limit: 1}, {StatusID: "closed", Limit: 2}},
+			},
+		})
+		must(t, err)
+		if board.Board == nil || len(board.Board.ColumnLimits) != 2 {
+			t.Fatalf("missing board limits: %+v", board.Board)
+		}
+		// Reordering the same limits must not produce a new shared view revision.
+		reordered := *board.Board
+		reordered.ColumnLimits = slices.Clone(reordered.ColumnLimits)
+		slices.Reverse(reordered.ColumnLimits)
+		retry := viewsmodel.ProjectViewEditInput{ViewInput: board.ViewInput, Revision: board.SettingsRevision}
+		retry.Board = &reordered
+		same, err := world.Views.UpdateView(ctx, viewFixtureActor(t, admin), project.ID, board.ID, retry)
+		must(t, err)
+		if same.Revision != board.Revision || same.SettingsRevision != board.SettingsRevision {
+			t.Fatalf("reordered limits changed revision: %+v", same)
+		}
+		input := property("status", &workitemquery.RecordQueryInput{ViewID: board.ID})
+		input.SwimlaneBy = &workitemquery.RecordGroupBy{Property: "assignee"}
+		count := func(actor testworld.Actor) workitemquery.RecordGroupResult {
+			t.Helper()
+			result, err := world.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, input)
+			must(t, err)
+			return result
+		}
+		// The last item of each cell must be reachable with the ordinary query filters.
+		checkCells := func(actor testworld.Actor, result workitemquery.RecordGroupResult) {
+			t.Helper()
+			for _, cell := range result.Cells {
+				q := *input.Query
+				offset := int(cell.Count) - 1
+				q.StatusIDs, q.Offset, q.Limit, q.IncludeTotal = []string{cell.StatusID}, &offset, 1, true
+				if field := input.SwimlaneBy.FieldID; field != "" {
+					q.Filter = &viewsmodel.RecordQueryFilter{FieldID: field, Operator: "is_empty"}
+					if cell.LaneKey != nil {
+						value, err := json.Marshal(*cell.LaneKey)
+						must(t, err)
+						q.Filter.Operator, q.Filter.Value = "eq", value
+					}
+				} else if cell.LaneKey != nil {
+					q.AssigneeID = *cell.LaneKey
+				} else {
+					q.Unassigned = true
+				}
+				page, err := world.WorkItemQuery.QueryRecords(ctx, viewFixtureWorkItemCaller(t, actor), project.ID, q)
+				must(t, err)
+				if page.Total == nil || *page.Total != cell.Count || len(page.Items) != 1 || page.ViewRevision != result.ViewRevision {
+					t.Errorf("cell %+v disagrees with page %+v", cell, page)
+				}
+			}
+		}
+		got := count(editor)
+		lanes := []workitemquery.RecordGroup{{Key: &admin.MemberID, Count: 2}, {Key: &editor.MemberID, Count: 1}, {Count: 2}}
+		if !adminFirst {
+			lanes[0], lanes[1] = lanes[1], lanes[0]
+		}
+		if got.Total != 4 || len(got.Groups) != 2 || got.Groups[0].Count != 2 || got.Groups[1].Count != 2 ||
+			!reflect.DeepEqual(got.Swimlanes, lanes) || len(got.Cells) != 3 || len(got.ColumnLimits) != 2 ||
+			!slices.Contains(got.ColumnLimits, workitemquery.RecordColumnLimit{StatusID: "open", Limit: 1, Count: 2, OverLimit: true}) ||
+			!slices.Contains(got.ColumnLimits, workitemquery.RecordColumnLimit{StatusID: "closed", Limit: 2, Count: 2}) {
+			t.Fatalf("a second assignee changed the column counts: %+v", got)
+		}
+		checkCells(editor, got)
+		// The first lane has assigned items, but the first column has none.
+		input.Limit = 1
+		if first := count(editor); !first.HasMore || len(first.Groups) != 1 || len(first.Swimlanes) != 1 || len(first.Cells) != 0 ||
+			!slices.Equal(first.ColumnLimits, got.ColumnLimits) {
+			t.Fatalf("truncated board lost a warning or exposed an off-screen cell: %+v", first)
+		}
+		input.Limit = 0
+		for _, id := range []string{"owner", "areas", "doubled"} {
+			input.SwimlaneBy = &workitemquery.RecordGroupBy{FieldID: id}
+			_, err := world.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, input)
+			requireDomainError(t, err, http.StatusBadRequest, "invalid_record_group")
+		}
+		input.SwimlaneBy = &workitemquery.RecordGroupBy{FieldID: "level"}
+		if hidden := count(editor); hidden.Total != 4 || hidden.Unreadable != 4 || len(hidden.Cells)+len(hidden.Swimlanes) != 0 ||
+			!slices.Equal(hidden.ColumnLimits, got.ColumnLimits) {
+			t.Fatalf("hidden field became a lane or changed the warnings: %+v", hidden)
+		}
+		readable := count(admin)
+		if readable.Unreadable != 0 || len(readable.Cells) != 3 || len(readable.Swimlanes) != 2 ||
+			readable.Swimlanes[1].Key != nil || readable.Swimlanes[1].Count != 3 {
+			t.Fatalf("missing select values were lost: %+v", readable)
+		}
+		checkCells(admin, readable)
+		input.SwimlaneBy = &workitemquery.RecordGroupBy{FieldID: "priority"}
+		input.Limit = 2
+		if first := count(editor); !first.HasMore || len(first.Cells) != 2 || len(first.Swimlanes) != 2 || first.Swimlanes[1].Count != 3 ||
+			!slices.Equal(first.ColumnLimits, got.ColumnLimits) {
+			t.Fatalf("cell truncation changed the totals: %+v", first)
+		}
+		input.Limit = 0
+		input.Query.QuickFilterIDs = []string{"urgent"}
+		narrowed := count(editor)
+		if narrowed.Total != 1 || len(narrowed.Cells) != 1 || narrowed.Cells[0].StatusID != "closed" ||
+			!slices.Contains(narrowed.ColumnLimits, workitemquery.RecordColumnLimit{StatusID: "open", Limit: 1}) {
+			t.Fatalf("quick filter did not clear the warning: %+v", narrowed)
+		}
+		checkCells(editor, narrowed)
+		input.Query.Filter = positive
+		if empty := count(editor); empty.Total != 0 || len(empty.Cells) != 0 || len(empty.ColumnLimits) != 2 ||
+			empty.ColumnLimits[0].Count != 0 || empty.ColumnLimits[1].Count != 0 {
+			t.Fatalf("formula excluded all items: %+v", empty)
+		}
+		input.Query.QuickFilterIDs = nil
+		if match := count(editor); match.Total != 3 || len(match.Cells) != 2 || len(match.Swimlanes) != 1 || match.Swimlanes[0].Count != 3 {
+			t.Fatalf("unexpected formula matches: %+v", match)
+		}
+		// The audit item is visible only to administrators.
+		all, err := world.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, viewsmodel.ViewInput{
+			Name: "各类型看板", Mode: "board", Visibility: "shared",
+			Board: &viewsmodel.ProjectBoardViewSettings{ColumnLimits: []viewsmodel.BoardColumnLimit{{StatusID: "open", Limit: 3}}},
+		})
+		must(t, err)
+		input.Query = &workitemquery.RecordQueryInput{ViewID: all.ID, TypeIDs: []string{"bug", "audit"}}
+		input.SwimlaneBy = &workitemquery.RecordGroupBy{Property: "assignee"}
+		member, owner := count(editor), count(admin)
+		if !slices.Equal(member.ColumnLimits, []workitemquery.RecordColumnLimit{{StatusID: "open", Limit: 3, Count: 3}}) ||
+			!slices.Equal(owner.ColumnLimits, []workitemquery.RecordColumnLimit{{StatusID: "open", Limit: 3, Count: 4, OverLimit: true}}) {
+			t.Fatalf("wrong visible counts: member=%+v admin=%+v", member, owner)
+		}
+	})
+
+	t.Run("protected board", func(t *testing.T) {
+		settings := viewsmodel.ViewInput{
+			Name: "分级看板", Mode: "board", TypeID: "bug", Visibility: "shared",
+			Board: &viewsmodel.ProjectBoardViewSettings{
+				SwimlaneBy:   &viewsmodel.BoardSwimlaneBy{FieldID: "level"},
+				ColumnLimits: []viewsmodel.BoardColumnLimit{{StatusID: "open", Limit: 1}},
+			},
+		}
+		_, err := world.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, settings)
+		requireDomainError(t, err, http.StatusBadRequest, "project_view_criteria_audience_conflict")
+		settings.CriteriaAudience = "project_administrators"
+		settings.Access = &viewsmodel.ViewAccessSettings{Mode: "project", Grants: []viewsmodel.ViewAccessGrant{
+			{MemberID: editor.MemberID, Role: "collaborator"},
+		}}
+		saved, err := world.Views.CreateView(ctx, viewFixtureActor(t, admin), project.ID, settings)
+		must(t, err)
+		reader := newTestViewsReader(t, db, world)
+		visible, err := reader.View(ctx, editor, project.ID, saved.ID)
+		must(t, err)
+		if !visible.CanEdit || visible.CanQuery || visible.Board == nil || visible.Board.SwimlaneBy != nil ||
+			!slices.Equal(visible.Board.ColumnLimits, settings.Board.ColumnLimits) {
+			t.Fatalf("unexpected collaborator projection: %+v", visible)
+		}
+		input := property("status", &workitemquery.RecordQueryInput{ViewID: saved.ID})
+		_, err = world.WorkItemQuery.GroupRecords(ctx, viewFixtureWorkItemCaller(t, editor), project.ID, input)
+		requireDomainError(t, err, http.StatusForbidden, "project_view_query_forbidden")
+		edit := viewsmodel.ProjectViewEditInput{ViewInput: visible.ViewInput, Revision: visible.SettingsRevision}
+		edit.Name = "已重命名"
+		edit.Board = &viewsmodel.ProjectBoardViewSettings{}
+		_, err = world.Views.UpdateView(ctx, viewFixtureActor(t, editor), project.ID, saved.ID, edit)
+		requireDomainError(t, err, http.StatusForbidden, "project_view_criteria_forbidden")
+		edit.Board = visible.Board
+		updated, err := world.Views.UpdateView(ctx, viewFixtureActor(t, editor), project.ID, saved.ID, edit)
+		must(t, err)
+		owner, err := reader.View(ctx, admin, project.ID, saved.ID)
+		must(t, err)
+		if !reflect.DeepEqual(updated.Board, visible.Board) || owner.Name != edit.Name || !reflect.DeepEqual(owner.Board, settings.Board) {
+			t.Fatalf("rename lost or exposed a protected lane: collaborator=%+v owner=%+v", updated.Board, owner.Board)
+		}
+	})
+
 	offset := 0
 	for name, input := range map[string]workitemquery.RecordQueryInput{
 		"cursor and offset": {Cursor: "x", Offset: &offset}, "cursor and position": {Cursor: "x", PositionOf: ids["a"]},
@@ -539,17 +713,18 @@ func TestRecordWindowsOnPostgres(t *testing.T) {
 	}
 
 	handler := memberTestHandler(t, world, editor, api.Config{WorkItemQuery: world.WorkItemQuery})
-	for path, bodies := range map[string][2]string{
-		"group":  {`{"query":{"typeIds":["bug"]},"groupBy":{"property":"status"}}`, `"total":5,"unreadable":0,"groups":[{"key":"open","count":3,"statusName":"待处理","statusCategory":"todo"},{"key":"closed","count":2,"statusName":"已关闭","statusCategory":"done"}]`},
-		"group ": {`{"query":{"typeIds":["bug"]},"groupBy":{"fieldId":"labels"},"search":"网关","limit":10}`, `"groups":[{"key":"api 网关","count":1}]}`},
-		"query":  {`{"offset":4,"positionOf":"` + ids["b"] + `","includeTotal":true}`, `"total":5,"position":3`},
+	for _, test := range []struct{ path, body, want string }{
+		{"group", `{"query":{"typeIds":["bug"]},"groupBy":{"property":"status"}}`, `"total":5,"unreadable":0,"groups":[{"key":"open","count":3,"statusName":"待处理","statusCategory":"todo"},{"key":"closed","count":2,"statusName":"已关闭","statusCategory":"done"}]`},
+		{"group", `{"query":{"typeIds":["bug"]},"groupBy":{"fieldId":"labels"},"search":"网关","limit":10}`, `"groups":[{"key":"api 网关","count":1}]}`},
+		{"group", `{"query":{"typeIds":["bug"]},"groupBy":{"property":"status"},"swimlaneBy":{"fieldId":"priority"}}`, `"cells":[{"statusId":"open","laneKey":"urgent","count":1}`},
+		{"query", `{"offset":4,"positionOf":"` + ids["b"] + `","includeTotal":true}`, `"total":5,"position":3`},
 	} {
-		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project.ID+"/records:"+strings.TrimSpace(path), strings.NewReader(bodies[0]))
+		request := httptest.NewRequest(http.MethodPost, "/open/v1/projects/"+project.ID+"/records:"+test.path, strings.NewReader(test.body))
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
-		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), bodies[1]) {
-			t.Errorf("%s returned HTTP %d %s", path, response.Code, response.Body)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), test.want) {
+			t.Errorf("%s %s returned HTTP %d %s", test.path, test.body, response.Code, response.Body)
 		}
 	}
 }

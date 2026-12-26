@@ -191,10 +191,11 @@ type projectWorkflowDef struct {
 }
 
 type projectWorkItemTypeDef struct {
-	ID          string   `json:"id"`
-	IsTask      bool     `json:"isTask,omitempty"`
-	Disabled    bool     `json:"disabled,omitempty"`
-	WorkflowIDs []string `json:"workflowIds"`
+	ID           string   `json:"id"`
+	IsTask       bool     `json:"isTask,omitempty"`
+	Disabled     bool     `json:"disabled,omitempty"`
+	ReadGroupIDs []string `json:"readGroupIds,omitempty"`
+	WorkflowIDs  []string `json:"workflowIds"`
 }
 
 type (
@@ -300,9 +301,16 @@ type viewCatalog struct {
 	businessLineIDs  map[string]bool
 	workflowStatuses map[string]map[string]bool
 	historical       map[string]map[string]bool
+	boardHistorical  map[string]map[string]bool
+	boardTypes       map[string]bool
 }
 
-func readViewCatalog(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []viewsquery.SavedView) (viewCatalog, error) {
+func (catalog viewCatalog) boardCatalog() configengine.ViewCatalog {
+	return configengine.ViewCatalog{WorkflowStatuses: catalog.workflowStatuses, BoardHistorical: catalog.boardHistorical, BoardTypes: catalog.boardTypes}
+}
+
+func readViewCatalog(ctx context.Context, access readAccess, views []viewsquery.SavedView) (viewCatalog, error) {
+	tx, tenantID, projectID := access.tx, access.caller.Subject.TenantID(), access.projectID
 	var types []entityTypeDef
 	for _, view := range views {
 		if view.TypeID == "" {
@@ -321,7 +329,7 @@ func readViewCatalog(ctx context.Context, tx *sql.Tx, tenantID, projectID string
 		kind, ok := byType[view.TypeID]
 		needsStatus := ok && view.StatusID != "" && !workflowHasStatus(kind.Workflow, view.StatusID)
 		needsCriteria := view.CriteriaAudience == projectViewCriteriaReaders && len(projectViewExplicitCriteria(view.ViewInput)) != 0
-		if !needsStatus && !needsCriteria && view.Mode != projectViewModeTree {
+		if !needsStatus && !needsCriteria && !view.Board.HasLimits() && view.Mode != projectViewModeTree {
 			continue
 		}
 		var revision int64
@@ -337,9 +345,22 @@ func readViewCatalog(ctx context.Context, tx *sql.Tx, tenantID, projectID string
 		break
 	}
 	result := viewCatalog{definition: definition, types: byType, workflowStatuses: viewWorkflowStatuses(definition)}
+	if !access.admin && definition != nil && slices.ContainsFunc(views, func(view viewsquery.SavedView) bool {
+		return view.TypeID == "" && view.Board.HasLimits()
+	}) {
+		result.boardTypes = make(map[string]bool, len(definition.Types))
+		for _, kind := range definition.Types {
+			visible, err := access.matchesGroups(ctx, kind.ReadGroupIDs)
+			if err != nil {
+				return viewCatalog{}, err
+			}
+			result.boardTypes[kind.ID] = len(kind.ReadGroupIDs) == 0 || visible
+		}
+	}
 	var withAssignee bool
 	var lineIDs []string
 	var unresolved []string
+	var boardTypes []string
 	for _, view := range views {
 		withAssignee = withAssignee || view.AssigneeID != "" || len(view.Schedule.Assignees()) != 0
 		if view.BusinessLineFilter != nil {
@@ -349,13 +370,22 @@ func readViewCatalog(ctx context.Context, tx *sql.Tx, tenantID, projectID string
 		if ok && view.StatusID != "" && !workflowHasStatus(kind.Workflow, view.StatusID) && !result.workflowStatuses[view.TypeID][view.StatusID] {
 			unresolved = append(unresolved, view.TypeID)
 		}
+		boardTypes = append(boardTypes, result.boardCatalog().BoardHistoryTypes(view.TypeID, view.Board)...)
 	}
 	if len(unresolved) > 0 {
-		historical, err := historicalViewStatuses(ctx, tx, tenantID, projectID, unresolved)
+		historical, err := historicalViewStatuses(ctx, access, unresolved, false)
 		if err != nil {
 			return viewCatalog{}, err
 		}
 		result.historical = historical
+	}
+	if len(boardTypes) > 0 {
+		slices.Sort(boardTypes)
+		historical, err := historicalViewStatuses(ctx, access, slices.Compact(boardTypes), true)
+		if err != nil {
+			return viewCatalog{}, err
+		}
+		result.boardHistorical = historical
 	}
 	if withAssignee {
 		rows, err := tx.QueryContext(ctx, `SELECT member_id FROM project_members WHERE tenant_id = $1 AND project_id = $2`, tenantID, projectID)
@@ -409,17 +439,18 @@ func viewWorkflowStatuses(definition *projectDefinition) map[string]map[string]b
 	return result
 }
 
-func historicalViewStatuses(ctx context.Context, tx *sql.Tx, tenantID, projectID string, typeIDs []string) (map[string]map[string]bool, error) {
+func historicalViewStatuses(ctx context.Context, access readAccess, typeIDs []string, visibleOnly bool) (map[string]map[string]bool, error) {
 	type statusRef struct{ typeID, statusID string }
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT pinned.type_id, status->>'id'
+	rows, err := access.tx.QueryContext(ctx, `SELECT DISTINCT pinned.type_id, status->>'id'
 		FROM (
-			SELECT DISTINCT type_id, flow_config_revision, flow_key FROM records
-			WHERE tenant_id = $1 AND project_id = $2 AND type_id = ANY($3::text[]) AND archived_at IS NULL
+			SELECT DISTINCT r.type_id, r.flow_config_revision, r.flow_key FROM records r
+			WHERE r.tenant_id = $1 AND r.project_id = $2 AND r.type_id = ANY($3::text[]) AND r.archived_at IS NULL
+			AND (NOT $4::boolean OR `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(5), authzsql.Param(6), authzsql.Active)+`)
 		) pinned
 		JOIN project_record_flows actual ON (actual.tenant_id, actual.project_id, actual.config_revision, actual.type_id, actual.flow_key)
 			= ($1, $2, pinned.flow_config_revision, pinned.type_id, pinned.flow_key)
 		CROSS JOIN LATERAL jsonb_array_elements(actual.snapshot->'statuses') status`,
-		tenantID, projectID, typeIDs)
+		access.caller.Subject.TenantID(), access.projectID, typeIDs, visibleOnly, access.memberID(), access.admin)
 	if err != nil {
 		return nil, err
 	}
@@ -474,7 +505,7 @@ func newViewSettingsProjection(access readAccess, catalog viewCatalog, role stri
 }
 
 func projectViewMetadata(ctx context.Context, access readAccess, role string, view *viewsquery.SavedView) error {
-	catalog, err := readViewCatalog(ctx, access.tx, access.caller.Subject.TenantID(), access.projectID, []viewsquery.SavedView{*view})
+	catalog, err := readViewCatalog(ctx, access, []viewsquery.SavedView{*view})
 	if err != nil {
 		return err
 	}
@@ -492,6 +523,7 @@ func (projection viewSettingsProjection) metadata(ctx context.Context, view *vie
 			return err
 		}
 		view.ViewInput = projectSavedViewFieldSettings(view.ViewInput, fields, readableTypes, readableSprints)
+		view.Board = projection.catalog.boardCatalog().ProjectSavedViewBoard(view.Board, view.TypeID, fields)
 		if view.Schedule != nil {
 			schedule := *view.Schedule
 			schedule.Columns = projectSavedViewFieldSettings(viewsquery.ViewInput{Columns: schedule.Columns}, fields, nil, nil).Columns
@@ -820,6 +852,10 @@ func projectViewMembershipRevision(ctx context.Context, access readAccess, view 
 }
 
 func projectViewReadRevision(ctx context.Context, access readAccess, view viewsquery.SavedView) (viewsquery.ProjectViewReadRevision, error) {
+	return projectedViewReadRevision(ctx, access, &view)
+}
+
+func projectedViewReadRevision(ctx context.Context, access readAccess, view *viewsquery.SavedView) (viewsquery.ProjectViewReadRevision, error) {
 	if view.ID == "" {
 		return "", nil
 	}
@@ -827,14 +863,13 @@ func projectViewReadRevision(ctx context.Context, access readAccess, view viewsq
 	if access.admin {
 		role = "admin"
 	}
-	visible := view
-	if err := projectViewMetadata(ctx, access, role, &visible); err != nil {
+	if err := projectViewMetadata(ctx, access, role, view); err != nil {
 		return "", err
 	}
 	var members json.RawMessage
 	if view.Scope == viewScopeFixed {
 		var err error
-		members, err = projectViewVisibleFixedMembers(ctx, access, view, authzsql.Active, false)
+		members, err = projectViewVisibleFixedMembers(ctx, access, *view, authzsql.Active, false)
 		if err != nil {
 			return "", err
 		}
@@ -842,7 +877,7 @@ func projectViewReadRevision(ctx context.Context, access readAccess, view viewsq
 	raw, err := json.Marshal(struct {
 		Settings viewsquery.ProjectViewSettingsRevision
 		Members  json.RawMessage
-	}{visible.SettingsRevision, members})
+	}{view.SettingsRevision, members})
 	if err != nil {
 		return "", err
 	}
@@ -1077,6 +1112,19 @@ func (catalog viewCatalog) validateSaved(view viewsquery.SavedView) error {
 	if input.GroupFieldID != "" && fields[input.GroupFieldID].Kind != "select" {
 		return errs.Invalid("unknown_view_group", "视图分组须使用根类型的单选字段")
 	}
+	if input.Board != nil {
+		field := fields[input.Board.SwimlaneFieldID()]
+		options := make(map[string]string)
+		for _, option := range field.Options {
+			if option.ParentID != "" {
+				options[option.ID] = option.ParentID
+			}
+		}
+		settings := configengine.ViewInput{Mode: input.Mode, TypeID: input.TypeID, GroupFieldID: input.GroupFieldID, Board: input.Board}
+		if err := catalog.boardCatalog().ValidateBoard(settings, configengine.RecordFilterField{Kind: field.Kind, Formula: field.Formula != nil, OptionParents: options}); err != nil {
+			return err
+		}
+	}
 	if err := validateViewColumns(input.Columns, fields); err != nil {
 		return err
 	}
@@ -1295,6 +1343,9 @@ func projectViewExplicitCriteria(input viewsquery.ViewInput) []string {
 	ids = append(ids, configengine.RecordFieldSortFields(input.FieldSorts)...)
 	if input.GroupFieldID != "" {
 		ids = append(ids, input.GroupFieldID)
+	}
+	if id := input.Board.SwimlaneFieldID(); id != "" {
+		ids = append(ids, id)
 	}
 	return ids
 }

@@ -21,6 +21,8 @@ func FilterPortableSharedViews(views []SavedView, config ProjectConfig, definiti
 	}
 	inputs := make([]TemplateViewSnapshot, 0, len(views))
 	for _, view := range views {
+		// Workflow limits and lanes stay with the source project.
+		view.Board = nil
 		input := view.ViewInput
 		input.Revision = 0
 		if normalizeTemplateViewScope(&input) == nil && validateTemplateViewPortability(input, catalog) == nil && catalog.ValidateSaved(view) == nil {
@@ -31,6 +33,9 @@ func FilterPortableSharedViews(views []SavedView, config ProjectConfig, definiti
 }
 
 func normalizeTemplateViewScope(input *ViewInput) error {
+	if input.Board != nil {
+		return invalid("invalid_template_shared_view", "可复用模板视图不能携带看板泳道和在制品上限")
+	}
 	if input.Visibility == "shared" {
 		if err := NormalizeProjectViewCriteriaAudience(input); err != nil {
 			return err

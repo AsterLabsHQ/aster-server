@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -488,6 +489,11 @@ type RecordFilterField struct {
 	SprintTargetRelationIDs []string
 }
 
+// Equality on a parent option includes descendants and cannot select one lane.
+func (field RecordFilterField) ValidSwimlane() bool {
+	return field.Kind == "select" && !field.Formula && len(field.OptionParents) == 0
+}
+
 type RecordFormulaQueryPredicateMode uint8
 
 const (
@@ -895,6 +901,9 @@ func ProjectViewExplicitCriteria(input ViewInput) []string {
 	if input.GroupFieldID != "" {
 		ids = append(ids, input.GroupFieldID)
 	}
+	if id := input.Board.SwimlaneFieldID(); id != "" {
+		ids = append(ids, id)
+	}
 	return ids
 }
 
@@ -1093,6 +1102,9 @@ func NormalizeView(input *ViewInput) error {
 	if input.GroupFieldID != "" && ((input.Mode != "board" && input.Mode != ProjectViewModeTree) || input.TypeID == "") {
 		return invalid("invalid_view_grouping", "看板和树形视图须先选择工作项类型才能分组")
 	}
+	if err := normalizeBoardSettings(input); err != nil {
+		return err
+	}
 	var err error
 	input.Columns, err = NormalizeProjectViewColumns(input.Columns)
 	if err != nil {
@@ -1114,6 +1126,79 @@ func NormalizeView(input *ViewInput) error {
 		return err
 	}
 	return NormalizeViewFieldCriteria(input)
+}
+
+func normalizeBoardSettings(input *ViewInput) error {
+	if input.Board == nil {
+		return nil
+	}
+	board := *input.Board
+	if board.SwimlaneBy == nil && len(board.ColumnLimits) == 0 {
+		input.Board = nil
+		return nil
+	}
+	if input.Mode != "board" || input.GroupFieldID != "" {
+		return invalid("invalid_view_board", "泳道和在制品上限仅适用于按状态分列的看板")
+	}
+	if by := board.SwimlaneBy; by != nil && (!by.Valid() || by.FieldID != "" && (input.TypeID == "" || !configIdentifier.MatchString(by.FieldID))) {
+		return invalid("invalid_view_swimlane", "泳道须按负责人或所选工作项类型的单选字段划分")
+	}
+	if len(board.ColumnLimits) > viewsmodel.MaxBoardColumnLimits {
+		return invalid("invalid_view_column_limit", "看板最多可设置 1000 个状态的在制品上限")
+	}
+	seen := make(map[string]bool, len(board.ColumnLimits))
+	for _, column := range board.ColumnLimits {
+		if !configIdentifier.MatchString(column.StatusID) || seen[column.StatusID] || column.Limit < 1 || column.Limit > 2147483647 {
+			return invalid("invalid_view_column_limit", "状态标识须有效且不重复，在制品上限须为 1 至 2147483647 的整数")
+		}
+		seen[column.StatusID] = true
+	}
+	// Limits do not determine the workflow order or change a revision when reordered.
+	board.ColumnLimits = slices.SortedFunc(slices.Values(board.ColumnLimits), func(a, b viewsmodel.BoardColumnLimit) int {
+		return cmp.Compare(a.StatusID, b.StatusID)
+	})
+	input.Board = &board
+	return nil
+}
+
+// Older clients omit the board, so it goes when the edit leaves the board that it describes.
+// Scoped editors may only echo their projection.
+func ResolveBoardEdit(stored, visible SavedView, edit viewsmodel.ProjectViewEditInput, fullCriteria bool) (*viewsmodel.ProjectBoardViewSettings, error) {
+	kept := edit.Mode == "board" && edit.GroupFieldID == "" && edit.TypeID == stored.TypeID
+	if !edit.BoardSpecified && (kept || stored.Board == nil) {
+		return stored.Board, nil
+	}
+	if fullCriteria && (stored.CriteriaAudience != ProjectViewCriteriaAdmins || edit.ReplaceCriteria) {
+		return edit.Board, nil
+	}
+	if !edit.BoardSpecified || !reflect.DeepEqual(edit.Board, visible.Board) {
+		return nil, forbidden("project_view_criteria_forbidden", "当前成员不能替换此视图的部分设置")
+	}
+	return stored.Board, nil
+}
+
+// ProjectSavedViewBoard hides settings without mutating the saved criteria.
+func (catalog ViewCatalog) ProjectSavedViewBoard(board *viewsmodel.ProjectBoardViewSettings, typeID string, fields map[string]bool) *viewsmodel.ProjectBoardViewSettings {
+	if board == nil {
+		return nil
+	}
+	result := *board
+	if id := board.SwimlaneFieldID(); id != "" && !fields[id] {
+		result.SwimlaneBy = nil
+	}
+	if typeID == "" && board.HasLimits() {
+		statuses := catalog.boardStatuses("")
+		result.ColumnLimits = slices.DeleteFunc(slices.Clone(board.ColumnLimits), func(column viewsmodel.BoardColumnLimit) bool {
+			return !statuses[column.StatusID]
+		})
+		if len(result.ColumnLimits) == 0 {
+			result.ColumnLimits = nil
+		}
+	}
+	if result.SwimlaneBy == nil && len(result.ColumnLimits) == 0 {
+		return nil
+	}
+	return &result
 }
 
 func NormalizeProjectViewColumns(input *[]string) (*[]string, error) {
@@ -1389,6 +1474,8 @@ type ViewCatalog struct {
 	BusinessLineIDs  map[string]bool
 	WorkflowStatuses map[string]map[string]bool
 	Historical       map[string]map[string]bool
+	BoardHistorical  map[string]map[string]bool
+	BoardTypes       map[string]bool
 }
 
 func ViewWorkflowStatuses(definition *ProjectDefinition) map[string]map[string]bool {
@@ -1419,6 +1506,79 @@ func WorkflowHasStatus(workflow *Workflow, id string) bool {
 		}
 	}
 	return false
+}
+
+// A column groups the same status ID across the selected types.
+func (catalog ViewCatalog) boardStatuses(typeID string) map[string]bool {
+	statuses := make(map[string]bool)
+	add := func(id string) {
+		for status := range catalog.WorkflowStatuses[id] {
+			statuses[status] = true
+		}
+		for status := range catalog.BoardHistorical[id] {
+			statuses[status] = true
+		}
+		if workflow := catalog.Types[id].Workflow; catalog.WorkflowStatuses == nil && workflow != nil {
+			for _, status := range workflow.Statuses {
+				statuses[status.ID] = true
+			}
+		}
+	}
+	if typeID != "" {
+		add(typeID)
+	} else {
+		for id := range catalog.WorkflowStatuses {
+			if catalog.BoardTypes == nil || catalog.BoardTypes[id] {
+				add(id)
+			}
+		}
+	}
+	return statuses
+}
+
+// Only an unresolved limit needs a lookup of pinned workflows.
+func (catalog ViewCatalog) BoardHistoryTypes(typeID string, board *viewsmodel.ProjectBoardViewSettings) []string {
+	if !board.HasLimits() {
+		return nil
+	}
+	current := catalog.boardStatuses(typeID)
+	for _, column := range board.ColumnLimits {
+		if current[column.StatusID] {
+			continue
+		}
+		if typeID != "" {
+			return []string{typeID}
+		}
+		ids := make([]string, 0, len(catalog.WorkflowStatuses))
+		for id := range catalog.WorkflowStatuses {
+			if catalog.BoardTypes == nil || catalog.BoardTypes[id] {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}
+	return nil
+}
+
+func (catalog ViewCatalog) ValidateBoard(input ViewInput, field RecordFilterField) error {
+	if input.Board == nil {
+		return nil
+	}
+	if err := normalizeBoardSettings(&input); err != nil || input.Board == nil {
+		return err
+	}
+	if input.Board.SwimlaneFieldID() != "" && !field.ValidSwimlane() {
+		return invalid("invalid_view_swimlane", "泳道须使用所选工作项类型中无层级的单选字段")
+	}
+	if input.Board.HasLimits() {
+		statuses := catalog.boardStatuses(input.TypeID)
+		for _, column := range input.Board.ColumnLimits {
+			if !statuses[column.StatusID] {
+				return invalid("unknown_view_status", "请选择看板对应工作流中的状态")
+			}
+		}
+	}
+	return nil
 }
 
 func (catalog ViewCatalog) Validate(input ViewInput) error {
@@ -1454,6 +1614,12 @@ func (catalog ViewCatalog) validateView(input ViewInput, treeBinding *string) er
 	}
 	if input.GroupFieldID != "" && fields[input.GroupFieldID].Kind != "select" {
 		return invalid("unknown_view_group", "视图分组须使用根类型的单选字段")
+	}
+	if input.Board != nil {
+		field := fields[input.Board.SwimlaneFieldID()]
+		if err := catalog.ValidateBoard(input, RecordFilterField{Kind: field.Kind, Formula: field.Formula != nil, OptionParents: configmodel.OptionParentMap(field.Options)}); err != nil {
+			return err
+		}
 	}
 	if err := validateViewColumns(input.Columns, fields); err != nil {
 		return err
