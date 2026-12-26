@@ -4,13 +4,14 @@ package model
 
 import "encoding/json"
 
-// RecordTextInput carries the source work-item fields indexed in the caller's
-// transaction.
+// RecordTextInput names changed fields even when their values were cleared.
 type RecordTextInput struct {
-	ID     string
-	TypeID string
-	Title  string
-	Values map[string]json.RawMessage
+	ID           string
+	TypeID       string
+	Title        string
+	Values       map[string]json.RawMessage
+	TitleChanged bool
+	FieldIDs     []string
 }
 
 // RecordCommentInput carries a work-item comment body to index or clear in the

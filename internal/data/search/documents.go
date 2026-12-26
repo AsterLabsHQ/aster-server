@@ -31,10 +31,10 @@ func (documentWriter) WriteCatalogTitle(ctx context.Context, tx *sql.Tx, tenantI
 	return writeCatalogSearchTitle(ctx, tx, tenantID, projectID, kind, id, title)
 }
 
-func (documentWriter) SyncRecordText(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
-	record searchmodel.RecordTextInput, titleChanged bool, fieldIDs []string,
+func (documentWriter) SyncRecordTexts(ctx context.Context, tx *sql.Tx, tenantID, projectID string,
+	changes ...searchmodel.RecordTextInput,
 ) error {
-	return syncRecordSearchText(ctx, tx, tenantID, projectID, record, titleChanged, fieldIDs)
+	return syncRecordSearchTexts(ctx, tx, tenantID, projectID, changes)
 }
 
 func (documentWriter) SyncRecordComment(ctx context.Context, tx *sql.Tx, tenantID, projectID string,

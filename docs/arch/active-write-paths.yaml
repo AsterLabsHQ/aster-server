@@ -16,7 +16,7 @@ baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
   desired_sha256: 403b1783ca7003642018643abec775377cf1fffe9bbd810ca754aa1be593fcce
-  sql_sha256: d44ad78258a824789e57afb2ea0b06542f7ed20929823675638b60ad73c4e920
+  sql_sha256: 711758f3ad928a517d720ba114988516dc22db7cbf072dc3cd676598179ed90b
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -138,8 +138,8 @@ active_schema:
           signature: project_customer_work_item_event(scope_tenant text , scope_project text , source_type text , event_payload jsonb)
           owner: eventkit
           source: ""
-          language: sql
-          definition_sha256: 38b4a5e61b4e496a361e99854029b99a9ee141f86736e6d6f88444372db946e0
+          language: plpgsql
+          definition_sha256: ef5a891f1d2cc3b019c75765fd4b36c7bc74644c4eefa6ad6e94686ef866c6bc
           reads:
             - entity_types
             - field_defs
@@ -161,8 +161,8 @@ active_schema:
           signature: project_configuration_audit_allows(event_type text , resource_type text)
           owner: definition
           source: ""
-          language: sql
-          definition_sha256: c2e3ec8802bd64f16721002eb6960e2d3414348413f4db91f357c1c7a19b306f
+          language: plpgsql
+          definition_sha256: 9b27c602c78e979a95121239c435065c5b477ce0199441a8996b8db7d7ce24ad
   replaced_triggers:
     - before:
           name: records_advance_node_lifecycle_stamp
