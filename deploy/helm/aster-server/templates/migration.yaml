@@ -1,0 +1,71 @@
+{{- if .Values.migration.enabled }}
+{{- $labels := dict "root" . "name" "migration" "component" "migration" }}
+# Migrates the database and then renews the rights of every runtime account.
+# The services refuse to start when either is behind.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aster-migration
+  labels: {{- include "aster.labels" $labels | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-1"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+data:
+  # A copy of deploy/postgres/provision-runtime.sql, compared by check.sh.
+  provision-runtime.sql: |
+    {{- .Files.Get "files/provision-runtime.sql" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: aster-migration
+  labels: {{- include "aster.labels" $labels | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  # A failed migration needs a person, so it is not repeated.
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ .Values.migration.timeoutSeconds }}
+  template:
+    metadata:
+      labels: {{- include "aster.labels" $labels | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      # The service accounts of this chart do not exist before the installation.
+      automountServiceAccountToken: false
+      {{- include "aster.podSecurity" . | nindent 6 }}
+      initContainers:
+        - name: migrate
+          image: {{ include "aster.image" (dict "root" . "repository" "aster-server" "digest" .Values.workers.digest) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [migrate]
+          {{- include "aster.containerSecurity" . | nindent 10 }}
+          env:
+            - name: ONES_MIGRATION_TIMEOUT
+              value: {{ .Values.migration.timeoutSeconds }}s
+            {{- include "aster.secretEnv" (dict "env" "ONES_DATABASE_URL" "secret" .Values.database.migrationSecret "key" "url") | nindent 12 }}
+          resources: {{- toYaml .Values.workers.resources | nindent 12 }}
+      containers:
+        - name: grants
+          image: {{ .Values.migration.psqlImage }}
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              for role in aster_runtime aster_identity_runtime aster_project_runtime aster_workitem_runtime aster_planning_runtime aster_insights_runtime; do
+                psql -X -v ON_ERROR_STOP=1 -v app_schema="$APP_SCHEMA" -v runtime_role="$role" -f /sql/provision-runtime.sql "$DATABASE_URL"
+              done
+          {{- include "aster.containerSecurity" . | nindent 10 }}
+          env:
+            - name: APP_SCHEMA
+              value: {{ .Values.migration.schema }}
+            {{- include "aster.secretEnv" (dict "env" "DATABASE_URL" "secret" .Values.database.migrationSecret "key" "url") | nindent 12 }}
+          resources: {{- toYaml .Values.workers.resources | nindent 12 }}
+          volumeMounts:
+            - {name: sql, mountPath: /sql, readOnly: true}
+      volumes:
+        - name: sql
+          configMap: {name: aster-migration}
+{{- end }}

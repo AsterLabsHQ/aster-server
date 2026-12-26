@@ -1,0 +1,48 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $root := . }}
+{{- $gateways := .Values.networkPolicy.gateways }}
+# Only incoming connections are limited. The addresses of the database, the file
+# store and the sign-in services of customers depend on the cluster.
+{{- range $name := list "identity" "project" "workitem" "planning" "insights" }}
+{{- $labels := dict "root" $root "name" $name "component" "api" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "aster.labels" $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "aster.selector" $labels | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/part-of: aster}
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: {{ toJson $gateways }}}
+      ports: [{port: https}]
+    {{- if eq $name "identity" }}
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/part-of: aster}
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [project, workitem, planning, insights]}
+      ports: [{port: grpcs}]
+    {{- end }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: aster-workers
+  labels:
+    app.kubernetes.io/part-of: aster
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/part-of: aster}
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [worker, migration]}
+  policyTypes: [Ingress]
+{{- end }}

@@ -1,0 +1,110 @@
+{{- $root := . }}
+{{- $kafka := .Values.kafka }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ones-worker
+  labels:
+    app.kubernetes.io/part-of: aster
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+automountServiceAccountToken: false
+{{- $commands := dict "workflow-jobs" "run-workflow-jobs" "automation" "run-automation" "deliver-events" "deliver-events" "file-jobs" "run-file-jobs" "relay-events" "relay-events" "project-events" "project-events" }}
+{{- range $name, $command := $commands }}
+{{- $worker := index $root.Values.workers $name }}
+{{- if $worker.enabled }}
+{{- $events := has $name (list "relay-events" "project-events") }}
+{{- $labels := dict "root" $root "name" $name "component" "worker" }}
+{{- if and (eq $name "file-jobs") (not $root.Values.fileStore.enabled) }}{{ fail "workers.file-jobs needs fileStore.enabled" }}{{ end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "aster.labels" $labels | nindent 4 }}
+spec:
+  replicas: {{ $worker.replicas }}
+  selector:
+    matchLabels: {{- include "aster.selector" $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "aster.labels" $labels | nindent 8 }}
+    spec:
+      serviceAccountName: ones-worker
+      automountServiceAccountToken: false
+      # A file check can take ten minutes. Leases recover what is cut off.
+      terminationGracePeriodSeconds: {{ if eq $name "file-jobs" }}720{{ else }}60{{ end }}
+      {{- include "aster.podSecurity" $root | nindent 6 }}
+      {{- include "aster.spread" $labels | nindent 6 }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "aster.image" (dict "root" $root "repository" "aster-server" "digest" $root.Values.workers.digest) }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          args: [{{ $command }}]
+          {{- include "aster.containerSecurity" $root | nindent 10 }}
+          env:
+            {{- include "aster.commonEnv" (dict "root" $root "name" $name) | nindent 12 }}
+            {{- include "aster.secretEnv" (dict "env" "ONES_DATABASE_URL" "secret" $root.Values.database.workerSecret "key" "url") | nindent 12 }}
+            {{- if has $name (list "workflow-jobs" "file-jobs") }}
+            {{- include "aster.fileStoreEnv" $root | nindent 12 }}
+            {{- end }}
+            {{- if eq $name "deliver-events" }}
+            {{- include "aster.secretEnv" (dict "env" "ONES_WEBHOOK_SIGNING_KEY" "secret" $root.Values.keysSecret "key" "webhook-signing-key") | nindent 12 }}
+            {{- with $root.Values.mail }}
+            {{- include "aster.secretEnv" (dict "env" "ONES_IDENTITY_KEY" "secret" $root.Values.keysSecret "key" "identity-key" "optional" (empty .smtpAddr)) | nindent 12 }}
+            {{- if .smtpAddr }}
+            - name: ONES_SMTP_ADDR
+              value: {{ .smtpAddr | quote }}
+            - name: ONES_MAIL_FROM
+              value: {{ required "mail.from is required" .from | quote }}
+            {{- if .secret }}
+            {{- include "aster.secretEnv" (dict "env" "ONES_SMTP_USER" "secret" .secret "key" "user") | nindent 12 }}
+            {{- include "aster.secretEnv" (dict "env" "ONES_SMTP_PASSWORD" "secret" .secret "key" "password") | nindent 12 }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if $events }}
+            - name: ONES_KAFKA_BROKERS
+              value: {{ required "kafka.brokers is required" $kafka.brokers | quote }}
+            - name: ONES_KAFKA_TOPIC
+              value: {{ $kafka.topic }}
+            - name: ONES_KAFKA_EVENT_CONSUMER_GROUP
+              value: {{ $kafka.consumerGroup }}
+            {{- if $kafka.tls.enabled }}
+            - name: ONES_KAFKA_TLS
+              value: "1"
+            {{- if $kafka.tls.caSecret }}
+            - name: ONES_KAFKA_CA
+              value: /run/aster/kafka-ca/{{ $kafka.tls.caKey }}
+            {{- end }}
+            {{- if $kafka.tls.clientSecret }}
+            - name: ONES_KAFKA_CERT
+              value: /run/aster/kafka/{{ $kafka.tls.certKey }}
+            - name: ONES_KAFKA_KEY
+              value: /run/aster/kafka/{{ $kafka.tls.keyKey }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- include "aster.extraEnv" (merge (deepCopy $worker.env) $root.Values.env) | nindent 12 }}
+          resources: {{- toYaml $root.Values.workers.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            {{- if and $events $kafka.tls.enabled $kafka.tls.caSecret }}
+            - {name: kafka-ca, mountPath: /run/aster/kafka-ca, readOnly: true}
+            {{- end }}
+            {{- if and $events $kafka.tls.enabled $kafka.tls.clientSecret }}
+            - {name: kafka, mountPath: /run/aster/kafka, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+        {{- if and $events $kafka.tls.enabled $kafka.tls.caSecret }}
+        - name: kafka-ca
+          secret: {secretName: {{ $kafka.tls.caSecret }}, defaultMode: 0440}
+        {{- end }}
+        {{- if and $events $kafka.tls.enabled $kafka.tls.clientSecret }}
+        - name: kafka
+          secret: {secretName: {{ $kafka.tls.clientSecret }}, defaultMode: 0440}
+        {{- end }}
+{{- end }}
+{{- end }}
