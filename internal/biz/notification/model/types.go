@@ -79,11 +79,13 @@ type NotificationStatusChange struct {
 
 // NotificationImportResult counts the rows of a finished import.
 type NotificationImportResult struct {
-	FileName    string `json:"fileName,omitempty"`
-	TotalRows   int    `json:"totalRows"`
-	CreatedRows int    `json:"createdRows"`
-	FailedRows  int    `json:"failedRows"`
-	SkippedRows int    `json:"skippedRows"`
+	FileName      string `json:"fileName,omitempty"`
+	TotalRows     int    `json:"totalRows"`
+	CreatedRows   int    `json:"createdRows"`
+	UpdatedRows   *int   `json:"updatedRows,omitempty"`
+	UnchangedRows *int   `json:"unchangedRows,omitempty"`
+	FailedRows    int    `json:"failedRows"`
+	SkippedRows   int    `json:"skippedRows"`
 }
 
 // NotificationNode identifies the workflow node of a node-scoped personal notice.

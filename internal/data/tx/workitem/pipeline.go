@@ -38,6 +38,7 @@ type UpdateRecordTxInput struct {
 	RemovedDeliverableLinks  []workitemmodel.Link
 	DeferRecordAudienceCheck bool
 	CrossSpaceStatus         *CrossSpaceStatusWriteInput
+	ImportID                 string
 }
 
 // CrossSpaceStatusWriteInput carries a verified cross-space flow status write

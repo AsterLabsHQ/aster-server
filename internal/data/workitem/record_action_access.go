@@ -17,6 +17,7 @@ import (
 type recordActionAccess struct {
 	policy          configmodel.WorkItemActionPolicy
 	creatorMemberID string
+	projectVisible  bool
 }
 
 type recordRoleDefaultsSnapshot struct {
@@ -264,7 +265,8 @@ func (access recordAccess) loadCurrentRecordActionAccess(ctx context.Context, re
 }
 
 func (access recordAccess) loadRecordActions(ctx context.Context, recordIDs []string) (map[string]recordActionAccess, error) {
-	rows, err := access.tx.QueryContext(ctx, `SELECT r.id, kind.action_policy, COALESCE(r.created_by_member_id, '')
+	rows, err := access.tx.QueryContext(ctx, `SELECT r.id, kind.action_policy, COALESCE(r.created_by_member_id, ''),
+		kind.visibility = 'project' AND cardinality(kind.read_group_ids) = 0 AND kind.visibility_rules = '[]'::jsonb
 		FROM records r JOIN entity_types kind ON (kind.tenant_id,kind.project_id,kind.id)=(r.tenant_id,r.project_id,r.type_id)
 		WHERE r.tenant_id=$1 AND r.project_id=$2 AND r.id=ANY($3::uuid[])`, access.actor.TenantID(), access.projectID, recordIDs)
 	actions := make(map[string]recordActionAccess, len(recordIDs))
@@ -272,7 +274,7 @@ func (access recordAccess) loadRecordActions(ctx context.Context, recordIDs []st
 		var id string
 		var raw []byte
 		var action recordActionAccess
-		err := row.Scan(&id, &raw, &action.creatorMemberID)
+		err := row.Scan(&id, &raw, &action.creatorMemberID, &action.projectVisible)
 		if err == nil && len(raw) != 0 {
 			err = json.Unmarshal(raw, &action.policy)
 		}
@@ -379,6 +381,9 @@ func (action recordActionAccess) allows(ctx context.Context, access recordAccess
 
 func (action recordActionAccess) allowsAction(ctx context.Context, access recordAccess, record workitembiz.Record, rule *configmodel.WorkItemActionRule, lockGroups, viewerGroups bool) (bool, error) {
 	return action.allowsActionWithGroups(access, record, rule, viewerGroups, func(groups []string) (bool, error) {
+		if access.checking != nil && access.checking.importMembers != nil && !access.writing && !lockGroups {
+			return access.matchesGroups(ctx, groups, false)
+		}
 		return matchesPermissionGroup(ctx, access.tx, access.actor, access.projectID, "", groups, lockGroups)
 	})
 }

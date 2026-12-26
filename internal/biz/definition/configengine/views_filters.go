@@ -7,9 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -32,14 +30,11 @@ const (
 	MaxBusinessLineFilterSelectors  = 40
 	maxRelativeDate                 = 999
 
-	RecordQueryCreatedDesc   = "created_desc"
-	RecordQueryCreatedAsc    = "created_asc"
-	RecordQueryTitleAsc      = "title_asc"
-	RecordQueryTitleDesc     = "title_desc"
-	recordDisplayCodePattern = `^[A-Z][A-Z0-9]{0,11}-[1-9][0-9]{0,18}$`
+	RecordQueryCreatedDesc = "created_desc"
+	RecordQueryCreatedAsc  = "created_asc"
+	RecordQueryTitleAsc    = "title_asc"
+	RecordQueryTitleDesc   = "title_desc"
 )
-
-var recordDisplayCodeRegex = regexp.MustCompile(recordDisplayCodePattern)
 
 type RecordQueryInput struct {
 	TypeIDs               []string            `json:"typeIds,omitempty"`
@@ -60,12 +55,7 @@ type RecordQueryInput struct {
 }
 
 func ParseRecordDisplayCode(code string) (prefix string, number int64, ok bool) {
-	if !recordDisplayCodeRegex.MatchString(code) {
-		return "", 0, false
-	}
-	prefix, digits, _ := strings.Cut(code, "-")
-	number, err := strconv.ParseInt(digits, 10, 64)
-	return prefix, number, err == nil
+	return validate.ParseRecordDisplayCode(code)
 }
 
 func NormalizeRecordQuerySearch(value string) (string, bool) {

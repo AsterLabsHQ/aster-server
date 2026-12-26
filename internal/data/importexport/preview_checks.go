@@ -258,6 +258,11 @@ func mapPrepareErrorColumn(err error) string {
 	if !errors.As(err, &domain) {
 		return ""
 	}
+	if details, ok := domain.Details.(map[string]any); ok {
+		if fieldIDs, ok := details["fieldIds"].([]string); ok && len(fieldIDs) > 0 {
+			return fieldIDs[0]
+		}
+	}
 	switch domain.Code {
 	case "invalid_title":
 		return importexportbiz.ImportColTitle
@@ -272,35 +277,63 @@ func mapPrepareErrorColumn(err error) string {
 	}
 }
 
-func computeRecordImportPreviewHash(tenantID, projectID, importID string, actor importexportbiz.Actor, typeID string,
-	configRevision, mappingRevision int64, columns []importexportbiz.RecordImportColumn, totalRows, creatableRows, errorRows int,
+func mapUpdateErrorColumn(err error, idCol string) string {
+	var domain *Error
+	if !errors.As(err, &domain) {
+		return ""
+	}
+	switch domain.Code {
+	case "record_not_found", "record_type_mismatch", "record_terminated", "record_frozen", "record_action_forbidden":
+		return idCol
+	default:
+		return mapPrepareErrorColumn(err)
+	}
+}
+
+func computeRecordImportPreviewHash(tenantID, projectID, importID string, actor importexportbiz.Actor, mode, typeID string,
+	configRevision, mappingRevision int64, columns []importexportbiz.RecordImportColumn, totalRows, creatableRows, updatableRows, unchangedRows, errorRows int, rowDigests []string,
 ) (string, error) {
+	// Omit update-only fields in create mode so create preview hashes remain identical.
+	hashMode := ""
+	if mode == importexportbiz.RecordImportModeUpdate {
+		hashMode = mode
+	} else {
+		rowDigests = nil
+	}
 	payload, err := json.Marshal(struct {
 		TenantID        string                               `json:"tenantId"`
 		ProjectID       string                               `json:"projectId"`
 		ImportID        string                               `json:"importId"`
 		MemberID        string                               `json:"memberId,omitempty"`
 		InstallationID  string                               `json:"installationId,omitempty"`
+		Mode            string                               `json:"mode,omitempty"`
 		TypeID          string                               `json:"typeId"`
 		ConfigRevision  int64                                `json:"configRevision"`
 		MappingRevision int64                                `json:"mappingRevision"`
 		Columns         []importexportbiz.RecordImportColumn `json:"columns"`
 		TotalRows       int                                  `json:"totalRows"`
 		CreatableRows   int                                  `json:"creatableRows"`
+		UpdatableRows   int                                  `json:"updatableRows,omitempty"`
+		UnchangedRows   int                                  `json:"unchangedRows,omitempty"`
 		ErrorRows       int                                  `json:"errorRows"`
+		RowDigests      []string                             `json:"rowDigests,omitempty"`
 	}{
 		TenantID:        tenantID,
 		ProjectID:       projectID,
 		ImportID:        importID,
 		MemberID:        actor.MemberID(),
 		InstallationID:  actor.InstallationID(),
+		Mode:            hashMode,
 		TypeID:          typeID,
 		ConfigRevision:  configRevision,
 		MappingRevision: mappingRevision,
 		Columns:         columns,
 		TotalRows:       totalRows,
 		CreatableRows:   creatableRows,
+		UpdatableRows:   updatableRows,
+		UnchangedRows:   unchangedRows,
 		ErrorRows:       errorRows,
+		RowDigests:      rowDigests,
 	})
 	if err != nil {
 		return "", err

@@ -231,5 +231,3 @@ func validRecordIDs(ids []string, maxCount int) bool {
 }
 
 func configText(text string, limit int) bool { return validate.FilterText(text, limit) }
-
-type fieldDateRange = validate.FieldDateRange

@@ -75,8 +75,8 @@ func (h *Handler) createRecordImport(ctx kratoshttp.Context, actor importexportb
 	defer limited.Close()
 
 	reader := multipart.NewReader(limited, params["boundary"])
-	var typeID, format, partFormat, sourceFormat, fileName string
-	var seenTypeID, seenFormat, seenSourceFormat, seenFile bool
+	var typeID, mode, format, partFormat, sourceFormat, fileName string
+	var seenTypeID, seenMode, seenFormat, seenSourceFormat, seenFile bool
 	var tempFile *os.File
 	defer func() {
 		if tempFile != nil {
@@ -122,6 +122,17 @@ func (h *Handler) createRecordImport(ctx kratoshttp.Context, actor importexportb
 				return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_multipart", "invalid typeId form field")
 			}
 			typeID, seenTypeID = val, true
+		case "mode":
+			if seenMode {
+				_ = part.Close()
+				return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_multipart", "supply a single mode field")
+			}
+			val, readErr := readSmallField(part)
+			_ = part.Close()
+			if readErr != nil {
+				return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_multipart", "invalid mode form field")
+			}
+			mode, seenMode = val, true
 		case "format":
 			if seenFormat {
 				_ = part.Close()
@@ -203,6 +214,7 @@ func (h *Handler) createRecordImport(ctx kratoshttp.Context, actor importexportb
 	}
 	session, err := h.service.CreateRecordImport(ctx, actor, projectID, importexportbiz.CreateRecordImportInput{
 		TypeID:       typeID,
+		Mode:         mode,
 		SourceFormat: sourceFormat,
 		FileFormat:   effectiveFormat,
 		FileName:     fileName,

@@ -648,7 +648,13 @@ func prepareRecordValues(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := validateNewFieldMembers(ctx, tx, tenantID, projectID, members); err != nil {
+	if input.importMembers != nil {
+		for id := range members {
+			if !input.importMembers[id] {
+				return nil, nil, invalid("invalid_member_reference", "人员字段新引用的人员必须是当前项目的有效成员")
+			}
+		}
+	} else if err := validateNewFieldMembers(ctx, tx, tenantID, projectID, members); err != nil {
 		return nil, nil, err
 	}
 	if input.Values != nil && currentFields == nil {

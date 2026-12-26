@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,9 +23,11 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/data/importexport"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/test/testworld"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/identityfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/openplatformfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/projectfixture"
+	"github.com/AsterLabsHQ/aster-server/test/testworld/workitemqueryfixture"
 )
 
 func assertImportErrorCode(t *testing.T, err error, wantStatus int, wantCode string) {
@@ -987,5 +990,675 @@ func TestRecordImportXLSXPercentageExecutionOnPostgres(t *testing.T) {
 	must(t, err)
 	if got := strings.TrimSpace(string(rec.Values["completion_pct"])); got != "50" {
 		t.Fatalf("expected Excel 50%% cell (0.5 + NumFmt 9) to be stored as 50, got %q", got)
+	}
+}
+
+func TestRecordImportUpdateExportRoundTripAndByCodeOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	repo := projectfixture.New(db)
+	importer := repo.ImportExport
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+
+	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "更新导入往返空间")
+	must(t, err)
+	draft := projectfixture.SampleDefinition()
+	draft.Fields = append(draft.Fields,
+		configmodel.ProjectField{ID: "score", Key: "score", Name: "评分", Kind: "number"},
+		configmodel.ProjectField{ID: "window", Key: "window", Name: "窗口期", Kind: "date_range"},
+	)
+	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings,
+		configmodel.ProjectFieldBinding{FieldID: "score"},
+		configmodel.ProjectFieldBinding{FieldID: "window"},
+	)
+	release, err := projectfixture.PublishTemplate(ctx, repo.Definition, definitionActorForTest(admin), space.ID, draft)
+	must(t, err)
+	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
+		Name:             "更新导入往返项目",
+		SpaceID:          space.ID,
+		TemplateID:       release.ID,
+		TemplateRevision: release.Revision,
+	})
+	must(t, err)
+	cfg, err := repo.Definition.Config(ctx, definitionActorForTest(admin), project.ID)
+	must(t, err)
+	_, err = repo.Definition.PublishConfig(ctx, definitionActorForTest(admin), project.ID, configmodel.ProjectContentInput{
+		Revision:            cfg.Revision,
+		Modules:             cfg.Modules,
+		TaskTemplates:       cfg.TaskTemplates,
+		AutomationTemplates: cfg.AutomationTemplates,
+		RecordNumberSeries: []configmodel.RecordNumberSeries{
+			{ID: "defects", Prefix: "BUG", TypeIDs: []string{"bug"}},
+			{ID: "requirements", Prefix: "REQ", TypeIDs: []string{"requirement"}},
+		},
+	})
+	must(t, err)
+
+	est := 120
+	bug1, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID:   "bug",
+		Title:    "原始缺陷一",
+		Schedule: &workitemmodel.Schedule{StartDate: "2026-04-01", DueDate: "2026-04-10", EstimateMinutes: &est},
+		Values: map[string]json.RawMessage{
+			"priority": json.RawMessage(`"urgent"`),
+			"evidence": json.RawMessage(`"初始验证"`),
+			"score":    json.RawMessage(`10`),
+			"window":   json.RawMessage(`{"startDate":"2026-04-02","endDate":"2026-04-08"}`),
+		},
+	}, "")
+	must(t, err)
+	bug2, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID:   "bug",
+		Title:    "保持不变缺陷二",
+		Schedule: &workitemmodel.Schedule{StartDate: "2026-05-01", DueDate: "2026-05-05"},
+		Values: map[string]json.RawMessage{
+			"priority": json.RawMessage(`"normal"`),
+			"evidence": json.RawMessage(`"不改"`),
+			"score":    json.RawMessage(`20`),
+			"window":   json.RawMessage(`{"startDate":"2026-05-02","endDate":"2026-05-04"}`),
+		},
+	}, "")
+	must(t, err)
+	if bug1.DisplayCode != "BUG-1" || bug2.DisplayCode != "BUG-2" {
+		t.Fatalf("unexpected display codes: bug1=%q bug2=%q", bug1.DisplayCode, bug2.DisplayCode)
+	}
+
+	// 1. Export importable CSV with __id and __code, edit only bug1's evidence, clear bug1's priority cell,
+	// leave one part empty in bug1's schedule and window, and keep bug2 semantically unchanged (20.0 == 20).
+	exportCols := []string{"__id", "__code", "__title", "__assignees", "__schedule", "priority", "evidence", "score", "window"}
+	exported, err := repo.WorkItemQuery.ExportRecords(ctx, workItemQueryCaller(admin), project.ID, workitemqueryfixture.RecordExportInput{
+		RecordIDs:  []string{bug1.ID, bug2.ID},
+		Columns:    exportCols,
+		Format:     importexportbiz.RecordImportFormatCSV,
+		Importable: true,
+	})
+	must(t, err)
+	rows, err := csv.NewReader(bytes.NewReader(exported.Content)).ReadAll()
+	must(t, err)
+	if len(rows) != 4 || !slices.Equal(rows[0], exportCols) || rows[1][0] != "工作项 ID" || rows[1][1] != "展示编号" {
+		t.Fatalf("unexpected importable export rows: %#v", rows)
+	}
+	for i := 2; i < len(rows); i++ {
+		switch rows[i][0] {
+		case bug1.ID:
+			if rows[i][1] != "BUG-1" {
+				t.Fatalf("bug1 exported code = %q, want BUG-1", rows[i][1])
+			}
+			rows[i][4] = "2026-04-01 ~" // Empty due part must preserve 2026-04-10 and estimateMinutes.
+			rows[i][5] = ""             // Empty cell must keep existing priority ("urgent").
+			rows[i][6] = "导出后更新"        // Only evidence changes on bug1.
+			rows[i][8] = "2026-04-02 ~" // Empty end part must preserve 2026-04-08.
+		case bug2.ID:
+			rows[i][7] = "20.0" // Equivalent decimal must still be unchanged.
+		}
+	}
+	var editedBuf bytes.Buffer
+	must(t, csv.NewWriter(&editedBuf).WriteAll(rows))
+
+	sess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID:   "bug",
+		Mode:     importexportbiz.RecordImportModeUpdate,
+		FileName: "roundtrip-update.csv",
+		Content:  bytes.NewReader(editedBuf.Bytes()),
+	})
+	must(t, err)
+	if sess.Mode != importexportbiz.RecordImportModeUpdate ||
+		sess.Columns[0].Status != "matched" || sess.Columns[0].Target != importexportbiz.ImportColID ||
+		!sess.Columns[1].Ignored || sess.Columns[1].Status != "ignored" {
+		t.Fatalf("unexpected update session mapping: %+v", sess)
+	}
+	prev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID)
+	must(t, err)
+	if prev.TotalRows != 2 || prev.CreatableRows != 0 || prev.UpdatableRows != 1 || prev.UnchangedRows != 1 || prev.ErrorRows != 0 || len(prev.PreviewHash) != 64 {
+		t.Fatalf("unexpected update preview: %+v", prev)
+	}
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID, importexportbiz.ApplyRecordImportInput{
+		PreviewHash:    prev.PreviewHash,
+		IdempotencyKey: "update-roundtrip-1",
+	})
+	must(t, err)
+	drainRecordImports(t, ctx, importer, 5)
+
+	done, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID)
+	must(t, err)
+	if done.Mode != importexportbiz.RecordImportModeUpdate || done.Status != importexport.RecordImportStatusSucceeded ||
+		done.CreatedRows != 0 || done.UpdatedRows != 1 || done.UnchangedRows != 1 || done.FailedRows != 0 || done.SkippedRows != 0 {
+		t.Fatalf("unexpected completed update session: %+v", done)
+	}
+
+	gotBug1, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, bug1.ID)
+	must(t, err)
+	if gotBug1.Revision != 2 || gotBug1.Title != "原始缺陷一" ||
+		gotBug1.Schedule == nil || gotBug1.Schedule.StartDate != "2026-04-01" || gotBug1.Schedule.DueDate != "2026-04-10" ||
+		gotBug1.Schedule.EstimateMinutes == nil || *gotBug1.Schedule.EstimateMinutes != est ||
+		strings.TrimSpace(string(gotBug1.Values["priority"])) != `"urgent"` ||
+		strings.TrimSpace(string(gotBug1.Values["evidence"])) != `"导出后更新"` ||
+		strings.TrimSpace(string(gotBug1.Values["score"])) != `10` {
+		t.Fatalf("unexpected updated bug1: %+v", gotBug1)
+	}
+	// Verify bug1 history carries work_item.updated with only ["evidence"], origin="import", and importId.
+	hist, err := repo.WorkItems.RecordHistory(ctx, workItemActor(admin), project.ID, bug1.ID, workitemmodel.RecordPageQuery{})
+	must(t, err)
+	foundUpdateHistory := false
+	for _, entry := range hist.Items {
+		if entry.Type != "work_item.updated" {
+			continue
+		}
+		var data struct {
+			TitleChanged bool     `json:"titleChanged"`
+			FieldIDs     []string `json:"fieldIds"`
+			Origin       string   `json:"origin"`
+			ImportID     string   `json:"importId"`
+		}
+		must(t, json.Unmarshal(entry.Data, &data))
+		if !data.TitleChanged && slices.Equal(data.FieldIDs, []string{"evidence"}) &&
+			data.Origin == "import" && data.ImportID == sess.ID {
+			foundUpdateHistory = true
+		}
+	}
+	if !foundUpdateHistory {
+		t.Fatalf("expected work_item.updated history with origin=import and importId=%s, got %+v", sess.ID, hist.Items)
+	}
+
+	// Verify unchanged bug2 produced no revision bump and no update event.
+	gotBug2, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, bug2.ID)
+	must(t, err)
+	if gotBug2.Revision != 1 {
+		t.Fatalf("unchanged bug2 revision = %d, want 1", gotBug2.Revision)
+	}
+	var bug2UpdateEvents int
+	must(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events
+		WHERE tenant_id=$1 AND project_id=$2 AND resource_id=$3
+			AND event_type IN ('work_item.updated','work_item.schedule_changed','work_item.assignees_changed')`,
+		admin.TenantID, project.ID, bug2.ID).Scan(&bug2UpdateEvents))
+	if bug2UpdateEvents != 0 {
+		t.Fatalf("unchanged bug2 emitted %d update events, want 0", bug2UpdateEvents)
+	}
+
+	// Verify work_item.import_completed summary carries update-mode counters.
+	var summaryRaw []byte
+	must(t, db.QueryRowContext(ctx, `SELECT details FROM audit_events
+		WHERE tenant_id=$1 AND project_id=$2 AND resource_type='record_import'
+			AND resource_id=$3 AND event_type='work_item.import_completed'`,
+		admin.TenantID, project.ID, sess.ID).Scan(&summaryRaw))
+	var summary map[string]any
+	must(t, json.Unmarshal(summaryRaw, &summary))
+	if summary["mode"] != "update" || summary["updatedRows"] != float64(1) || summary["unchangedRows"] != float64(1) || summary["createdRows"] != float64(0) {
+		t.Fatalf("unexpected update import_completed summary: %+v", summary)
+	}
+
+	// 2. Update by display code (__code) with surrounding spaces and lowercase prefix.
+	byCodeCSV := "__code,__title\n展示编号,名称\n  bug-1  ,按编号更新标题\n"
+	codeSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID:   "bug",
+		Mode:     importexportbiz.RecordImportModeUpdate,
+		FileName: "by-code.csv",
+		Content:  strings.NewReader(byCodeCSV),
+	})
+	must(t, err)
+	codePrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, codeSess.ID)
+	must(t, err)
+	if codePrev.UpdatableRows != 1 || codePrev.UnchangedRows != 0 || codePrev.ErrorRows != 0 {
+		t.Fatalf("unexpected by-code preview: %+v", codePrev)
+	}
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, codeSess.ID, importexportbiz.ApplyRecordImportInput{
+		PreviewHash:    codePrev.PreviewHash,
+		IdempotencyKey: "update-by-code-1",
+	})
+	must(t, err)
+	drainRecordImports(t, ctx, importer, 5)
+	gotBug1, err = repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, bug1.ID)
+	must(t, err)
+	if gotBug1.Title != "按编号更新标题" || gotBug1.Revision != 3 {
+		t.Fatalf("bug1 after by-code update: title=%q rev=%d", gotBug1.Title, gotBug1.Revision)
+	}
+
+	// Creation requires explicit consent to ignore identifiers.
+	createSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "create-from-export.csv",
+		Content:  bytes.NewReader(exported.Content),
+	})
+	must(t, err)
+	if createSess.Mode != importexportbiz.RecordImportModeCreate ||
+		createSess.Columns[0].ErrorCode != "read_only_field" || createSess.Columns[1].ErrorCode != "read_only_field" {
+		t.Fatalf("create mode must reject read-only identifiers: %+v", createSess)
+	}
+	createPrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, createSess.ID)
+	must(t, err)
+	if createPrev.PreviewHash != "" || len(createPrev.ColumnErrors) != 2 || createPrev.CreatableRows != 0 {
+		t.Fatalf("read-only identifiers allowed creation: %+v", createPrev)
+	}
+	_, err = importer.UpdateRecordImportMapping(ctx, importExportActorForTest(t, admin), project.ID, createSess.ID, importexportbiz.UpdateRecordImportMappingInput{
+		Columns: []importexportbiz.RecordImportColumnMappingInput{{Index: 0, Ignored: true}, {Index: 1, Ignored: true}},
+	})
+	must(t, err)
+	createPrev, err = importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, createSess.ID)
+	must(t, err)
+	if createPrev.CreatableRows != 2 || createPrev.UpdatableRows != 0 || createPrev.UnchangedRows != 0 || createPrev.ErrorRows != 0 {
+		t.Fatalf("unexpected create preview from exported file: %+v", createPrev)
+	}
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, createSess.ID, importexportbiz.ApplyRecordImportInput{
+		PreviewHash:    createPrev.PreviewHash,
+		IdempotencyKey: "create-from-export-1",
+	})
+	must(t, err)
+	drainRecordImports(t, ctx, importer, 5)
+	createDone, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, createSess.ID)
+	must(t, err)
+	if createDone.Status != importexport.RecordImportStatusSucceeded || createDone.CreatedRows != 2 || createDone.UpdatedRows != 0 {
+		t.Fatalf("unexpected create result from exported file: %+v", createDone)
+	}
+	// Create-mode work_item.import_completed keeps exact 7 legacy keys for expand-phase compatibility.
+	var createSummaryRaw []byte
+	must(t, db.QueryRowContext(ctx, `SELECT details FROM audit_events
+		WHERE tenant_id=$1 AND project_id=$2 AND resource_type='record_import'
+			AND resource_id=$3 AND event_type='work_item.import_completed'`,
+		admin.TenantID, project.ID, createSess.ID).Scan(&createSummaryRaw))
+	var createSummary map[string]any
+	must(t, json.Unmarshal(createSummaryRaw, &createSummary))
+	if len(createSummary) != 7 {
+		t.Fatalf("create-mode import_completed should keep 7 legacy keys, got %+v", createSummary)
+	}
+
+	// 4. Old export file without __id/__code still imports in create mode, but fails update preview with missing_identifier_column.
+	legacyCSV := "__title,priority\n名称,优先级\n旧导出新建项,normal\n"
+	legacyCreate, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID:   "bug",
+		FileName: "legacy-create.csv",
+		Content:  strings.NewReader(legacyCSV),
+	})
+	must(t, err)
+	legacyCreatePrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, legacyCreate.ID)
+	must(t, err)
+	if legacyCreatePrev.CreatableRows != 1 || legacyCreatePrev.ErrorRows != 0 {
+		t.Fatalf("legacy create preview failed: %+v", legacyCreatePrev)
+	}
+	legacyUpdate, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID:   "bug",
+		Mode:     importexportbiz.RecordImportModeUpdate,
+		FileName: "legacy-update.csv",
+		Content:  strings.NewReader(legacyCSV),
+	})
+	must(t, err)
+	legacyUpdatePrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, legacyUpdate.ID)
+	must(t, err)
+	if legacyUpdatePrev.PreviewHash != "" || len(legacyUpdatePrev.ColumnErrors) != 1 ||
+		legacyUpdatePrev.ColumnErrors[0].ErrorCode != "missing_identifier_column" {
+		t.Fatalf("expected missing_identifier_column for legacy update file: %+v", legacyUpdatePrev)
+	}
+}
+
+func TestRecordImportUpdateValidationErrorsAndPermissionsOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	repo := projectfixture.New(db)
+	importer := repo.ImportExport
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	editor := testworld.Actor{TenantID: admin.TenantID, MemberID: "zhou"}
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+	adminGroup, err := repo.Identity.CreateTenantPermissionGroup(ctx, testSubject(admin), admin.RequestID, identityfixture.CreateTenantPermissionGroupInput{
+		Name: "更新导入管理组", MemberIDs: []string{admin.MemberID},
+	})
+	must(t, err)
+
+	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "更新导入校验空间")
+	must(t, err)
+	draft := projectfixture.SampleDefinition()
+	draft.Fields = append(draft.Fields,
+		configmodel.ProjectField{ID: "write_locked", Key: "write_locked", Name: "受限写字段", Kind: "text"},
+		configmodel.ProjectField{ID: "qa_note", Key: "qa_note", Name: "质量备注", Kind: "text"},
+		configmodel.ProjectField{ID: "hidden_writable", Key: "hidden_writable", Name: "不可读可写字段", Kind: "text"},
+	)
+	draft.Types[0].Visibility = "participants"
+	draft.Types[0].FieldBindings = append(draft.Types[0].FieldBindings,
+		configmodel.ProjectFieldBinding{FieldID: "write_locked", WriteGroupIDs: []string{adminGroup.ID}},
+		configmodel.ProjectFieldBinding{FieldID: "qa_note", WriteRoleIDs: []string{"qa"}},
+		configmodel.ProjectFieldBinding{FieldID: "hidden_writable", ReadGroupIDs: []string{adminGroup.ID}},
+	)
+	draft.Types = append(draft.Types, configmodel.ProjectWorkItemType{
+		ID: "secret_type", Key: "secret_type", Name: "机密类型", ReadGroupIDs: []string{adminGroup.ID},
+	})
+	release, err := projectfixture.PublishTemplate(ctx, repo.Definition, definitionActorForTest(admin), space.ID, draft)
+	must(t, err)
+	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
+		Name:             "更新导入校验项目",
+		SpaceID:          space.ID,
+		TemplateID:       release.ID,
+		TemplateRevision: release.Revision,
+	})
+	must(t, err)
+	_, err = repo.Definition.SetProjectMember(ctx, definitionActorForTest(admin), project.ID, editor.MemberID, "editor")
+	must(t, err)
+
+	activeBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "bug", Title: "正常可见缺陷", AssigneeIDs: []string{editor.MemberID},
+	}, "")
+	must(t, err)
+	unreadableBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "bug", Title: "不可读缺陷", AssigneeIDs: []string{admin.MemberID},
+	}, "")
+	must(t, err)
+	archivedBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "bug", Title: "已归档缺陷", AssigneeIDs: []string{editor.MemberID},
+	}, "")
+	must(t, err)
+	_, err = repo.WorkItems.SetRecordArchived(ctx, workItemActor(admin), project.ID, archivedBug.ID,
+		lifecycleFixtureRevision(t, repo, admin, project.ID, archivedBug.ID), true)
+	must(t, err)
+	frozenBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "bug", Title: "已冻结缺陷", AssigneeIDs: []string{editor.MemberID},
+	}, "")
+	must(t, err)
+	_, err = repo.WorkItems.FreezeRecord(ctx, workItemActor(admin), project.ID, frozenBug.ID, workitemmodel.FreezeRecordInput{
+		Revision: lifecycleFixtureRevision(t, repo, admin, project.ID, frozenBug.ID),
+	})
+	must(t, err)
+	terminatedBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "bug", Title: "已终止缺陷", AssigneeIDs: []string{editor.MemberID},
+	}, "")
+	must(t, err)
+	_, err = repo.WorkItems.TerminateRecord(ctx, workItemActor(admin), project.ID, terminatedBug.ID, workitemmodel.TerminateRecordInput{
+		Revision: lifecycleFixtureRevision(t, repo, admin, project.ID, terminatedBug.ID),
+	})
+	must(t, err)
+	reqItem, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "requirement", Title: "类型不匹配需求", AssigneeIDs: []string{editor.MemberID},
+	}, "")
+	must(t, err)
+	hiddenTypeItem, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "secret_type", Title: "隐藏类型工作项", AssigneeIDs: []string{editor.MemberID},
+	}, "")
+	must(t, err)
+	qaBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID:          "bug",
+		Title:           "有角色写权限缺陷",
+		AssigneeIDs:     []string{editor.MemberID},
+		RoleAssignments: map[string][]string{"qa": {editor.MemberID}},
+	}, "")
+	must(t, err)
+	nonQaBug, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID:          "bug",
+		Title:           "无角色写权限缺陷",
+		AssigneeIDs:     []string{editor.MemberID},
+		RoleAssignments: map[string][]string{"qa": {admin.MemberID}},
+	}, "")
+	must(t, err)
+
+	// 1. Unknown, unreadable (including duplicate unreadable rows), hidden type, archived, wrong type, frozen, terminated, and duplicate rows.
+	const unknownID = "01950000-0000-7000-8000-000000000999"
+	errCSV := strings.Join([]string{
+		"__id,__title",
+		"工作项 ID,名称",
+		unknownID + ",未知工作项",
+		unreadableBug.ID + ",无权限工作项一",
+		unreadableBug.ID + ",无权限工作项二",
+		hiddenTypeItem.ID + ",隐藏类型工作项",
+		archivedBug.ID + ",已归档工作项",
+		reqItem.ID + ",跨类型工作项",
+		frozenBug.ID + ",已冻结工作项",
+		terminatedBug.ID + ",已终止工作项",
+		activeBug.ID + ",重复行一",
+		activeBug.ID + ",重复行二",
+	}, "\n") + "\n"
+	sess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, editor), project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID:   "bug",
+		Mode:     importexportbiz.RecordImportModeUpdate,
+		FileName: "validation-errors.csv",
+		Content:  strings.NewReader(errCSV),
+	})
+	must(t, err)
+	prev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, editor), project.ID, sess.ID)
+	must(t, err)
+	if prev.TotalRows != 10 || prev.UpdatableRows != 0 || prev.UnchangedRows != 0 || prev.ErrorRows != 10 || prev.PreviewHash != "" {
+		t.Fatalf("expected all 10 rows to error, got %+v", prev)
+	}
+	errByRow := make(map[int]importexportbiz.RecordImportRowError, len(prev.RowErrors))
+	for _, re := range prev.RowErrors {
+		errByRow[re.RowNumber] = re
+	}
+	for _, r := range []int{4, 5, 6} {
+		if errByRow[r].Code != "record_not_found" || errByRow[r].Message != errByRow[3].Message {
+			t.Fatalf("row %d must match unknown item error: unknown=%+v got=%+v", r, errByRow[3], errByRow[r])
+		}
+	}
+	if errByRow[7].Code != "record_not_found" ||
+		errByRow[8].Code != "record_type_mismatch" ||
+		errByRow[9].Code != "record_frozen" ||
+		errByRow[10].Code != "record_terminated" ||
+		errByRow[11].Code != "duplicate_import_record" ||
+		errByRow[12].Code != "duplicate_import_record" {
+		t.Fatalf("unexpected row error codes: %+v", errByRow)
+	}
+
+	// 2. Field permissions: unreadable-but-writable field looks unknown; group-locked column blocks at mapping; role-locked column enforces per row.
+	permCSV := strings.Join([]string{
+		"__id,write_locked,qa_note,hidden_writable",
+		"工作项 ID,受限写字段,质量备注,不可读可写字段",
+		qaBug.ID + ",无权写入,质量通过,隐藏值",
+		nonQaBug.ID + ",无权写入,越权写入,隐藏值",
+	}, "\n") + "\n"
+	permSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, editor), project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID:   "bug",
+		Mode:     importexportbiz.RecordImportModeUpdate,
+		FileName: "field-perms.csv",
+		Content:  strings.NewReader(permCSV),
+	})
+	must(t, err)
+	permPrevBlocked, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, editor), project.ID, permSess.ID)
+	must(t, err)
+	if permPrevBlocked.PreviewHash != "" || len(permPrevBlocked.ColumnErrors) != 2 ||
+		permPrevBlocked.ColumnErrors[0].Target != "write_locked" || permPrevBlocked.ColumnErrors[0].ErrorCode != "field_write_forbidden" ||
+		permPrevBlocked.ColumnErrors[1].ErrorCode != "unknown_column" || permPrevBlocked.ColumnErrors[1].Target != "" {
+		t.Fatalf("expected field_write_forbidden on write_locked and unknown_column on hidden_writable: %+v", permPrevBlocked)
+	}
+
+	// Ignore write_locked and hidden_writable -> qa_note passes for qaBug and fails per row for nonQaBug.
+	_, err = importer.UpdateRecordImportMapping(ctx, importExportActorForTest(t, editor), project.ID, permSess.ID, importexportbiz.UpdateRecordImportMappingInput{
+		Columns: []importexportbiz.RecordImportColumnMappingInput{
+			{Index: 0, Target: importexportbiz.ImportColID},
+			{Index: 1, Ignored: true},
+			{Index: 2, Target: "qa_note"},
+			{Index: 3, Ignored: true},
+		},
+	})
+	must(t, err)
+	permPrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, editor), project.ID, permSess.ID)
+	must(t, err)
+	if permPrev.UpdatableRows != 1 || permPrev.ErrorRows != 1 || len(permPrev.RowErrors) != 1 ||
+		permPrev.RowErrors[0].RowNumber != 4 || permPrev.RowErrors[0].Code != "field_write_forbidden" || permPrev.RowErrors[0].Column != "qa_note" {
+		t.Fatalf("expected row-level field_write_forbidden on nonQaBug: %+v", permPrev)
+	}
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, editor), project.ID, permSess.ID, importexportbiz.ApplyRecordImportInput{
+		PreviewHash:    permPrev.PreviewHash,
+		IdempotencyKey: "perm-update-1",
+	})
+	must(t, err)
+	drainRecordImports(t, ctx, importer, 5)
+
+	permDone, err := importer.RecordImport(ctx, importExportActorForTest(t, editor), project.ID, permSess.ID)
+	must(t, err)
+	if permDone.Status != importexport.RecordImportStatusPartiallySucceeded || permDone.UpdatedRows != 1 || permDone.FailedRows != 1 {
+		t.Fatalf("unexpected partial update result: %+v", permDone)
+	}
+	gotQa, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, qaBug.ID)
+	must(t, err)
+	gotNonQa, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, nonQaBug.ID)
+	must(t, err)
+	if strings.TrimSpace(string(gotQa.Values["qa_note"])) != `"质量通过"` || gotNonQa.Revision != 1 {
+		t.Fatalf("unexpected role-write outcomes: qa=%+v nonQa=%+v", gotQa, gotNonQa)
+	}
+
+	// Error report includes only the failed row.
+	errReport, err := importer.RecordImportErrors(ctx, importExportActorForTest(t, editor), project.ID, permSess.ID, importexportbiz.RecordImportFormatCSV)
+	must(t, err)
+	reportRows, err := csv.NewReader(bytes.NewReader(errReport.Content)).ReadAll()
+	must(t, err)
+	if len(reportRows) != 3 || reportRows[2][0] != nonQaBug.ID || reportRows[2][4] == "" {
+		t.Fatalf("unexpected update error report rows: %#v", reportRows)
+	}
+}
+
+func TestRecordImportUpdateCrashRecoveryCancelAndApplicationOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	repo := projectfixture.New(db)
+	importer := repo.ImportExport
+	admin := testworld.Actor{TenantID: schema.DemoTenantID, MemberID: schema.DemoMemberID}
+	must(t, repo.BootstrapTenantAdmin(ctx, admin.TenantID, admin.MemberID))
+
+	space, err := repo.Definition.CreateSpace(ctx, definitionActorForTest(admin), "更新导入恢复空间")
+	must(t, err)
+	draft := projectfixture.SampleDefinition()
+	release, err := projectfixture.PublishTemplate(ctx, repo.Definition, definitionActorForTest(admin), space.ID, draft)
+	must(t, err)
+	project, err := repo.Definition.CreateProject(ctx, definitionActorForTest(admin), configmodel.CreateProjectInput{
+		Name:             "更新导入恢复项目",
+		SpaceID:          space.ID,
+		TemplateID:       release.ID,
+		TemplateRevision: release.Revision,
+	})
+	must(t, err)
+
+	bugA, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "bug", Title: "恢复测试A", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"v0"`)},
+	}, "")
+	must(t, err)
+	bugB, err := repo.WorkItems.CreateRecord(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{
+		TypeID: "bug", Title: "恢复测试B", Values: map[string]json.RawMessage{"evidence": json.RawMessage(`"v0"`)},
+	}, "")
+	must(t, err)
+
+	// 1. Repeated attempt / resume after 1-row batch: row 1 must never be written twice.
+	resumeCSV := strings.Join([]string{
+		"__id,evidence",
+		"工作项 ID,验证意见",
+		bugA.ID + ",v1-A",
+		bugB.ID + ",v1-B",
+	}, "\n") + "\n"
+	sess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID:   "bug",
+		Mode:     importexportbiz.RecordImportModeUpdate,
+		FileName: "resume-update.csv",
+		Content:  strings.NewReader(resumeCSV),
+	})
+	must(t, err)
+	prev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID)
+	must(t, err)
+	applied1, err := importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID, importexportbiz.ApplyRecordImportInput{
+		PreviewHash:    prev.PreviewHash,
+		IdempotencyKey: "resume-update-key",
+	})
+	must(t, err)
+	// Repeated apply with the same idempotency key is idempotent.
+	applied2, err := importer.ApplyRecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID, importexportbiz.ApplyRecordImportInput{
+		PreviewHash:    prev.PreviewHash,
+		IdempotencyKey: "resume-update-key",
+	})
+	must(t, err)
+	if applied2.ID != applied1.ID || applied2.Status != applied1.Status {
+		t.Fatalf("idempotent apply replay mismatch: first=%+v second=%+v", applied1, applied2)
+	}
+
+	worked, err := importer.RunNextRecordImportWithLimits(ctx, 1, 0)
+	must(t, err)
+	if !worked {
+		t.Fatal("expected first 1-row batch to process row 1")
+	}
+	mid, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID)
+	must(t, err)
+	if mid.Status != importexport.RecordImportStatusRunning || mid.UpdatedRows != 1 {
+		t.Fatalf("unexpected mid-batch state: %+v", mid)
+	}
+	worked, err = importer.RunNextRecordImportWithLimits(ctx, 1, 0)
+	must(t, err)
+	if !worked {
+		t.Fatal("expected second 1-row batch to process row 2")
+	}
+	worked, err = importer.RunNextRecordImportWithLimits(ctx, 1, 0)
+	must(t, err)
+	if worked {
+		t.Fatal("expected no remaining work after 2 batches")
+	}
+	done, err := importer.RecordImport(ctx, importExportActorForTest(t, admin), project.ID, sess.ID)
+	must(t, err)
+	if done.Status != importexport.RecordImportStatusSucceeded || done.UpdatedRows != 2 {
+		t.Fatalf("unexpected final resumed session: %+v", done)
+	}
+	gotA, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, bugA.ID)
+	must(t, err)
+	gotB, err := repo.WorkItems.Record(ctx, workItemActor(admin), project.ID, bugB.ID)
+	must(t, err)
+	if gotA.Revision != 2 || gotB.Revision != 2 {
+		t.Fatalf("expected each item to be written exactly once: revA=%d revB=%d", gotA.Revision, gotB.Revision)
+	}
+	var bugAUpdateEvents int
+	must(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events
+		WHERE tenant_id=$1 AND project_id=$2 AND resource_id=$3 AND event_type='work_item.updated'`,
+		admin.TenantID, project.ID, bugA.ID).Scan(&bugAUpdateEvents))
+	if bugAUpdateEvents != 1 {
+		t.Fatalf("bugA work_item.updated event count = %d, want 1", bugAUpdateEvents)
+	}
+
+	// 2. Cancellation works in update mode.
+	cancelSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, admin), project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID:   "bug",
+		Mode:     importexportbiz.RecordImportModeUpdate,
+		FileName: "cancel-update.csv",
+		Content:  strings.NewReader("__id,evidence\n工作项 ID,验证意见\n" + bugA.ID + ",canceled\n"),
+	})
+	must(t, err)
+	canceled, err := importer.CancelRecordImport(ctx, importExportActorForTest(t, admin), project.ID, cancelSess.ID)
+	must(t, err)
+	if canceled.Status != importexport.RecordImportStatusCanceled || canceled.CanceledAt == nil {
+		t.Fatalf("expected canceled update session, got %+v", canceled)
+	}
+
+	// 3. Application installation update import requires work_items:read alongside work_items:write.
+	scopes := []string{"work_items:write", "work_items:read"}
+	cred := installLinkTestApplication(t, repo, admin, project, "更新导入应用", "editor", scopes)
+	writeOnlyAppActor := issueEventTestPrincipal(t, repo, cred, []string{"work_items:write"})
+	_, err = importer.CreateRecordImport(ctx, importExportActorForTest(t, writeOnlyAppActor), project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID:   "bug",
+		Mode:     importexportbiz.RecordImportModeUpdate,
+		FileName: "app-write-only.csv",
+		Content:  strings.NewReader("__id,evidence\n工作项 ID,验证意见\n" + bugA.ID + ",无读权限\n"),
+	})
+	assertImportErrorCode(t, err, http.StatusForbidden, "insufficient_scope")
+
+	appActor := issueEventTestPrincipal(t, repo, cred, scopes)
+
+	appSess, err := importer.CreateRecordImport(ctx, importExportActorForTest(t, appActor), project.ID, importexportbiz.CreateRecordImportInput{
+		TypeID:   "bug",
+		Mode:     importexportbiz.RecordImportModeUpdate,
+		FileName: "app-update.csv",
+		Content:  strings.NewReader("__id,evidence\n工作项 ID,验证意见\n" + bugA.ID + ",应用更新\n"),
+	})
+	must(t, err)
+	appPrev, err := importer.PreviewRecordImport(ctx, importExportActorForTest(t, appActor), project.ID, appSess.ID)
+	must(t, err)
+	if appPrev.UpdatableRows != 1 || appPrev.ErrorRows != 0 {
+		t.Fatalf("unexpected app update preview: %+v", appPrev)
+	}
+	_, err = importer.ApplyRecordImport(ctx, importExportActorForTest(t, appActor), project.ID, appSess.ID, importexportbiz.ApplyRecordImportInput{
+		PreviewHash:    appPrev.PreviewHash,
+		IdempotencyKey: "app-update-1",
+	})
+	must(t, err)
+	drainRecordImports(t, ctx, importer, 5)
+
+	appDone, err := importer.RecordImport(ctx, importExportActorForTest(t, appActor), project.ID, appSess.ID)
+	must(t, err)
+	if appDone.Status != importexport.RecordImportStatusSucceeded || appDone.UpdatedRows != 1 {
+		t.Fatalf("unexpected app update session: %+v", appDone)
+	}
+	var appAuditCount int
+	must(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_events
+		WHERE tenant_id=$1 AND project_id=$2 AND resource_id=$3 AND event_type='work_item.updated'
+			AND actor_installation_id=$4 AND details->>'origin'='import' AND details->>'importId'=$5`,
+		admin.TenantID, project.ID, bugA.ID, cred.Installation.ID, appSess.ID).Scan(&appAuditCount))
+	if appAuditCount != 1 {
+		t.Fatalf("expected 1 application-attributed work_item.updated audit event, got %d", appAuditCount)
 	}
 }

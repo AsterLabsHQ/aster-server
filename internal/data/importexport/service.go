@@ -26,6 +26,7 @@ type (
 	CreateRecordInput                = importexportmodel.CreateRecordInput
 	CreateRecordInitialLink          = importexportmodel.CreateRecordInitialLink
 	CrossSpaceFieldValue             = importexportmodel.CrossSpaceFieldValue
+	UpdateRecordInput                = importexportmodel.UpdateRecordInput
 	recordAccess                     = importexportmodel.ProjectAccess
 	CrossSpaceRelation               = importexportmodel.CrossSpaceRelation
 	crossSpaceLinkRecord             = importexportmodel.CrossSpaceEndpoint

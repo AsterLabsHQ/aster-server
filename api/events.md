@@ -21,9 +21,9 @@
 | type | 提交条件 | data |
 |---|---|---|
 | `work_item.created` | 创建工作项或任务 | `typeId`、`ownerId`、`assigneeIds`，已设置时包含 `status`、`statusCategory`、`schedule`、`businessLineId`、`displayCode`。使用已配置流程时包含 `workflowId`；由批量导入创建时额外包含 `origin: "import"` 和 `importId` |
-| `work_item.import_completed` | 批量导入任务执行结束（成功、部分成功、失败或已取消） | `importId`、`typeId`、`status`、`totalRows`、`createdRows`、`failedRows`、`skippedRows`。资源类型为 `record_import`、资源 ID 为导入会话 UUIDv7；当目标工作项类型为项目全员可见且无读权限组限制时向客户应用公开 |
+| `work_item.import_completed` | 批量导入任务执行结束（成功、部分成功、失败或已取消） | 创建导入保留 `importId`、`typeId`、`status`、`totalRows`、`createdRows`、`failedRows`、`skippedRows` 七项。更新导入的 `createdRows` 为 0，另含 `mode: "update"`、`updatedRows`（已更新行数）和 `unchangedRows`（未变更行数），计数为 0 时也返回。资源类型为 `record_import`，资源 ID 为导入会话 UUIDv7。仅当目标工作项类型对项目全员可见且无读权限组限制时向客户应用公开 |
 | `work_item.business_line_changed` | 工作项改选或清空业务线 | `previousBusinessLineId`、`businessLineId`。两者均在正文中，未分配一侧为 `null`。按工作项事件权限向客户应用公开 |
-| `work_item.updated` | 名称或自定义字段变化 | `titleChanged`、`fieldIds` |
+| `work_item.updated` | 名称或自定义字段变化 | `titleChanged`、`fieldIds`。由批量导入更新时另含 `origin: "import"` 和 `importId` |
 | `work_item.archived` | 直接归档活跃工作项，或流转进入配置为自动归档的状态 | `archivedAt` |
 | `work_item.restored` | 归档工作项恢复活跃 | `previousArchivedAt` |
 | `work_item.status_changed` | 状态变化 | `previousStatus`、`status`，可解析流程状态分类时包含 `statusCategory` |
@@ -37,8 +37,8 @@
 | `work_item.node_returned` | 活动节点退回至允许的上游节点 | `nodeId`、`attempt`、`workflowId`、`targetNodeId`、`targetAttempt`。业务线授权退回时包含 `delegated: true`。实际启动以 `work_item.node_activated` 为准 |
 | `work_item.node_assignees_changed` | 更新独立分配的节点负责人。默认规则可在创建时初始化名单，或在依赖项变化时补填仍为空的名单 | 客户订阅包含 `nodeId` 和 `workflowId`。成员明细进入内部审计。跨空间字段联动触发的补填在内部沿用该次联动的系统身份，客户投影省略操作者 |
 | `work_item.node_confirmations_revoked` | 节点指派、流程角色或项目权限变更使活动轮次中的确认失效 | `attempts`，每项含 `nodeId`、`attempt` |
-| `work_item.schedule_changed` | 开始日期、截止日期或预计分钟数变化 | `previousSchedule`、`schedule`，未排期用 `null` |
-| `work_item.assignees_changed` | 已存在工作项或任务的负责人集合变化 | `previousAssigneeIds`、`assigneeIds` 留在内部审计。自动化和公开订阅按工作项可见性处理，公开事件的 `data` 为对象 `{}` |
+| `work_item.schedule_changed` | 开始日期、截止日期或预计分钟数变化 | `previousSchedule`、`schedule`，未排期用 `null`。由批量导入更新时另含 `origin: "import"` 和 `importId` |
+| `work_item.assignees_changed` | 已存在工作项或任务的负责人集合变化 | 内部审计记录 `previousAssigneeIds`、`assigneeIds`，由批量导入更新时另含 `origin: "import"` 和 `importId`。自动化和公开订阅按工作项可见性处理，公开事件的 `data` 为对象 `{}` |
 | `work_item.followed`、`work_item.unfollowed` | 成员本人或项目管理员实际增删工作项关注关系 | 内部审计记录关注人 `memberId`，公开订阅按工作项可见性输出工作项资源，`data` 为空对象 |
 | `work_item.linked` | 新增普通业务关系 | `relationId`、`sourceId`、`targetId` |
 | `work_item.unlinked` | 移除普通业务关系 | `relationId`、`sourceId`、`targetId` |
