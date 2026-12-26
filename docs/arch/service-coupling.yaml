@@ -2376,6 +2376,7 @@ sql_reads:
         - agent_runs
         - agents
       asset:
+        - file_objects
         - file_uploads
       automation:
         - automation_record_node_dates

@@ -2,22 +2,22 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: e9304d89810cd691f89702c2d540a8627d21e7ace6278b9b48e45989dbcaf912
+sql_sha256: d44ad78258a824789e57afb2ea0b06542f7ed20929823675638b60ad73c4e920
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
-  application_tables: 223
+  application_tables: 225
   functions: 62
   triggers: 44
   trigger_tiers:
     A: 20
     B: 24
     C: 0
-  foreign_keys: 441
+  foreign_keys: 444
   cross_domain_foreign_keys: 222
-  foreign_keys_with_mutating_action: 110
+  foreign_keys_with_mutating_action: 113
 tables:
   - name: account_contacts
     owner: identity
@@ -424,9 +424,15 @@ tables:
   - name: record_batches
     owner: workitem
     source: internal/data/schema/migrations/0006_record_batches.sql:6
+  - name: record_comment_files
+    owner: workitem
+    source: internal/data/schema/migrations/0032_comment_threads.sql:31
   - name: record_comment_mentions
     owner: workitem
     source: internal/data/schema/migrations/0001_baseline.sql:3019
+  - name: record_comment_reactions
+    owner: workitem
+    source: internal/data/schema/migrations/0032_comment_threads.sql:13
   - name: record_comments
     owner: workitem
     source: internal/data/schema/migrations/0001_baseline.sql:2900
@@ -3445,6 +3451,44 @@ foreign_keys:
       - target_project_id
       - target_record_id
     source: internal/data/schema/migrations/0030_record_moves.sql:20
+  - table: record_comment_reactions
+    owner: workitem
+    columns:
+      - tenant_id
+      - project_id
+      - record_id
+      - comment_id
+    constraint: record_comment_reactions_comment_fkey
+    references: record_comments
+    referenced_owner: workitem
+    referenced_columns:
+      - tenant_id
+      - project_id
+      - record_id
+      - id
+    on_delete: cascade
+    on_update: no action
+    source: internal/data/schema/migrations/0032_comment_threads.sql:25
+  - table: record_comment_files
+    owner: workitem
+    columns:
+      - tenant_id
+      - project_id
+      - record_id
+      - comment_id
+    constraint: record_comment_files_comment_fkey
+    references: record_comments
+    referenced_owner: workitem
+    referenced_columns:
+      - tenant_id
+      - project_id
+      - record_id
+      - id
+    on_delete: set null
+    on_update: no action
+    delete_sets:
+      - comment_id
+    source: internal/data/schema/migrations/0032_comment_threads.sql:41
   - table: record_node_review_stamps
     owner: review
     columns:
@@ -8500,6 +8544,24 @@ foreign_keys:
     on_delete: no action
     on_update: no action
     source: internal/data/schema/migrations/0020_account_registration.sql:20
+  - table: record_comments
+    owner: workitem
+    columns:
+      - tenant_id
+      - project_id
+      - record_id
+      - parent_comment_id
+    constraint: record_comments_parent_fkey
+    references: record_comments
+    referenced_owner: workitem
+    referenced_columns:
+      - tenant_id
+      - project_id
+      - record_id
+      - id
+    on_delete: cascade
+    on_update: no action
+    source: internal/data/schema/migrations/0032_comment_threads.sql:7
 initialization_rebuild_and_dynamic_go_paths:
   - kind: maintenance
     entry: seed-demo

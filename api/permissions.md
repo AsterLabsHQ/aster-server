@@ -28,8 +28,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | application_project_grant | manage | project | member | — | Current tenant and direct project administrator, with the active installation in that tenant | active installation and project | forbidden | Lock the directory, linked actor account and tenant grant before the project and installation. Removing access revokes dependent subscriptions |
 | automation_rule | manage | project | member | — | Current direct project administrator | active | forbidden | Management identity does not confer runtime installation authority |
 | automation_run | execute | automation_rule | installation, process | work_items:write | Current installed actor and authorized command arguments | queued and eligible | forbidden | Revalidate installation and project grant at execution |
-| comment | read | work_item | member | — | Reader can read parent work item | not deleted | omitted | — |
-| comment | write | work_item | member | — | Current readable work item, project comment write access and authorship or applicable moderation | active | forbidden | — |
+| comment | read | work_item | member | — | Reader can read parent work item. Lists retain a deleted root as an empty placeholder while it has live replies | live or placeholder | omitted | — |
+| comment | write | work_item | member | — | Current readable work item and project comment write access for comments, replies and reactions. Editing or deleting a comment requires authorship or applicable moderation | active | forbidden | — |
 | configuration_audit | read_project | project | member | — | Current direct project administrator | current or retained history | concealed | — |
 | configuration_audit | read_space | space | member | — | Current effective space administrator | current or retained history | concealed | — |
 | deliverable | publish | node_attempt | member, installation | work_items:write | Node, target and field or relation publication policy | current active attempt | forbidden | — |
@@ -145,7 +145,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | work_item | recover | project | member | — | Current visibility and recover policy, or direct project administration without one | soft deleted | concealed | Identify and lock retained record, then evaluate all dependencies. Only administrators learn which kind prevents the change |
 | work_item | transition | project | member, installation | work_items:write | Row is readable and actor may perform the current transition | active, current flow revision | forbidden | Use live state, fixed workflow and proposed payload; automatic archive also needs the archive policy, or direct project administration without one, and a member |
 | work_item | update | project | member, installation | work_items:read + work_items:write | Current read and write access, action and exact patch policy | active | forbidden | Recheck locked record and evaluate the proposed state |
-| work_item_attachment | download | work_item_field | member, installation | work_items:read | Readable active row, readable field and actual file reference | mounted | concealed | — |
+| work_item_attachment | download | work_item | member, installation | work_items:read | Readable field file on an active item, or a live comment file for members who can read the active or archived item | mounted | concealed | — |
 | work_item_field | read | work_item | member, installation | work_items:read | Current, historical or pinned field policy with current group and role facts | current, retained or flow pinned | omitted | — |
 | work_item_field | write | work_item | member, installation | work_items:write | Field is readable and field write policy permits this patch | current or flow pinned | forbidden | Pinned field restrictions compose with current restrictions |
 | work_item_history | read | work_item | member | — | Current readability of row, fields and related endpoints | retained | omitted | — |
@@ -424,6 +424,8 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}` | member-only | member-session, member-token (human or agent) | — |
 | PATCH | `/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}` | member-only | member-session, member-token | — |
+| DELETE | `/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}/reactions/{key}` | member-only | member-session, member-token | — |
+| PUT | `/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}/reactions/{key}` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/cross-space-link-candidates` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | GET | `/open/v1/projects/{projectId}/records/{recordId}/cross-space-links` | installation | member-session, member-token (human or agent), installation-token | work_items:read |
 | POST | `/open/v1/projects/{projectId}/records/{recordId}/cross-space-links` | installation | member-session, member-token, installation-token | work_items:write |
@@ -735,6 +737,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `CleanupExpiredRecordBatches` | Remove expired batches of work item changes using a bounded maintenance batch |
 | `CleanupExpiredRecordExports` | Remove the files of canceled and expired exports, and expired exports, using a bounded maintenance batch |
 | `CleanupExpiredRecordImports` | Release expired imports and remove expired preview payloads using a bounded maintenance batch |
+| `CleanupOrphanedCommentFiles` | Retire files of deleted or purged comments in bounded batches |
 | `NotifyDueWorkItems` | Remind current handlers of open work items that they can read, once for each due date |
 | `RunNextCrossProjectNodeStart` | Reconcile plan work against current cross-project scheduling authority |
 | `RunNextCrossSpaceSync` | Run approved cross-space synchronization against current grants and queue proof |
