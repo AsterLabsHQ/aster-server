@@ -32,3 +32,23 @@ func TestValidateSavedViewBoardJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateSavedViewGroupByJSON(t *testing.T) {
+	hooks := testWriteHooks()
+	for _, raw := range []string{`{"groupBy":{"property":"assignee"}}`, `{"typeId":"issue","groupBy":{"fieldId":"priority"}}`} {
+		if err := hooks.validateSavedViewJSON([]byte(raw), savedViewUpdate); err != nil {
+			t.Errorf("rejected %s: %v", raw, err)
+		}
+		if err := hooks.ValidateTemplateSavedViewJSON([]byte(raw)); err != nil {
+			t.Errorf("rejected template settings %s: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{
+		`{"GroupBy":{"property":"type"}}`, `{"groupBy":null}`, `{"groupBy":{}}`, `{"groupBy":{"property":"priority"}}`,
+		`{"groupBy":{"property":"type","fieldId":"priority"}}`, `{"groupBy":{"fieldId":"bad id"}}`, `{"groupBy":{"property":"type","order":1}}`,
+	} {
+		if err := hooks.validateSavedViewJSON([]byte(raw), savedViewCreate); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}

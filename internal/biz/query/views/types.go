@@ -78,6 +78,8 @@ type RecordQueryFilter = viewsmodel.RecordQueryFilter
 type ViewQuickFilter = viewsmodel.ViewQuickFilter
 
 type BoardSwimlaneBy = viewsmodel.BoardSwimlaneBy
+
+type ViewGroupBy = viewsmodel.ViewGroupBy
 type BoardColumnLimit = viewsmodel.BoardColumnLimit
 type ProjectBoardViewSettings = viewsmodel.ProjectBoardViewSettings
 
@@ -117,6 +119,8 @@ type ProjectViewScheduleSettings struct {
 	ShowDependencies bool                           `json:"showDependencies,omitempty"`
 	Layout           string                         `json:"layout,omitempty"`
 	Calendar         *ProjectViewCalendarSettings   `json:"calendar,omitempty"`
+	Zoom             string                         `json:"zoom,omitempty"`
+	ColorBy          *ViewGroupBy                   `json:"colorBy,omitempty"`
 }
 
 // ProjectViewCalendarSettings names the date fields that place a work item on the
@@ -206,6 +210,7 @@ type ViewInput struct {
 	FormulaSort        *RecordFormulaSort           `json:"formulaSort,omitempty"`
 	FieldSorts         []RecordFieldSort            `json:"fieldSorts,omitempty"`
 	GroupFieldID       string                       `json:"groupFieldId,omitempty"`
+	GroupBy            *ViewGroupBy                 `json:"groupBy,omitempty"`
 	Board              *ProjectBoardViewSettings    `json:"board,omitempty"`
 	Tree               *ProjectTreeViewSettings     `json:"tree,omitempty"`
 	Schedule           *ProjectViewScheduleSettings `json:"schedule,omitempty"`

@@ -28558,6 +28558,21 @@ components:
           $ref: '#/components/schemas/ProjectViewCalendarSettings'
           description: Omit to place work items by their schedule dates. An update without replaceCriteria keeps the
             saved calendar if this is omitted. A response omits it if the caller cannot read one of the fields.
+        zoom:
+          type: string
+          enum:
+          - day
+          - week
+          - month
+          - quarter
+          - year
+          description: Time scale that opens first in the gantt and calendar layouts. An update without replaceCriteria
+            keeps the saved scale if this is omitted.
+        colorBy:
+          $ref: '#/components/schemas/ViewGroupBy'
+          description: 'What the color of a bar stands for: a built-in property, or a select field of the view''s work
+            item type. An update without replaceCriteria keeps the saved setting if this is omitted. A response omits
+            it if the caller cannot read the field.'
       description: Enables the schedule projection for a saved list or tree view. Omission on a replaceCriteria update
         removes it.
       additionalProperties: false
@@ -29792,6 +29807,24 @@ components:
           - assignee
           description: An item with several assignees appears in each assignee's lane.
       description: Group a board by assignee or by one field. Items without a value have their own lane.
+      additionalProperties: false
+      oneOf:
+      - required:
+        - fieldId
+      - required:
+        - property
+    ViewGroupBy:
+      type: object
+      properties:
+        fieldId:
+          $ref: '#/components/schemas/Id'
+        property:
+          type: string
+          enum:
+          - status
+          - type
+          - assignee
+      description: A custom field or a built-in property. A custom field requires typeId on the view.
       additionalProperties: false
       oneOf:
       - required:
@@ -32844,6 +32877,11 @@ components:
             object to replace them or {} to clear them. Changing a shared board requires a direct project administrator.
             Set replaceCriteria to true for an administrator-only audience or when editing your own private board as
             a non-administrator.
+        groupBy:
+          $ref: '#/components/schemas/ViewGroupBy'
+          description: What the client groups by when the view opens, for list and board views. Pass it to groupRecords.
+            A field has the kind select, multi_select, member, multi_member, boolean or tags. Not combined with groupFieldId.
+            A board with lanes or limits groups by status only. Omission on update follows the rules of groupFieldId.
       dependentRequired:
         filter:
         - typeId
@@ -33166,6 +33204,9 @@ components:
           description: A lane based on an unreadable field is omitted. For an all-types board, non-administrators only
             see limits for statuses in their visible workflows. Pass board.swimlaneBy to groupRecords to request the
             lanes and query.viewId to get the column warnings.
+        groupBy:
+          $ref: '#/components/schemas/ViewGroupBy'
+          description: Omitted if the caller cannot read the field.
       dependentRequired:
         filter:
         - typeId
@@ -45109,6 +45150,8 @@ components:
             $ref: '#/components/schemas/ViewQuickFilter'
           description: Named filters that readers of the view switch on and off.
           maxItems: 10
+        groupBy:
+          $ref: '#/components/schemas/ViewGroupBy'
       description: Portable project-wide shared condition view settings. Template capture excludes restricted views and
         fixed views. The source project's access grants and fixed work item membership are omitted.
       additionalProperties: false

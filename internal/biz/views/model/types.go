@@ -48,6 +48,29 @@ func (by BoardSwimlaneBy) Valid() bool {
 	return by.FieldID != "" && by.Property == "" || by.FieldID == "" && by.Property == "assignee"
 }
 
+// ViewGroupBy names the field or the built-in property that a view groups or
+// colors its items by.
+type ViewGroupBy struct {
+	FieldID  string `json:"fieldId,omitempty"`
+	Property string `json:"property,omitempty"`
+}
+
+// Valid checks the choice of dimension. The project resolves the field.
+func (by ViewGroupBy) Valid() bool {
+	if by.FieldID != "" {
+		return by.Property == ""
+	}
+	return by.Property == "status" || by.Property == "type" || by.Property == "assignee"
+}
+
+// Field returns the ID of the field, or an empty string for a built-in property.
+func (by *ViewGroupBy) Field() string {
+	if by == nil {
+		return ""
+	}
+	return by.FieldID
+}
+
 type BoardColumnLimit struct {
 	StatusID string `json:"statusId"`
 	Limit    int    `json:"limit"`
@@ -147,6 +170,8 @@ type ProjectViewScheduleSettings struct {
 	ShowDependencies bool                           `json:"showDependencies,omitempty"`
 	Layout           string                         `json:"layout,omitempty"`
 	Calendar         *ProjectViewCalendarSettings   `json:"calendar,omitempty"`
+	Zoom             string                         `json:"zoom,omitempty"`
+	ColorBy          *ViewGroupBy                   `json:"colorBy,omitempty"`
 }
 
 // ProjectViewCalendarSettings names the date fields that place a work item on the
@@ -266,6 +291,7 @@ type ViewInput struct {
 	FormulaSort        *RecordFormulaSort           `json:"formulaSort,omitempty"`
 	FieldSorts         []RecordFieldSort            `json:"fieldSorts,omitempty"`
 	GroupFieldID       string                       `json:"groupFieldId,omitempty"`
+	GroupBy            *ViewGroupBy                 `json:"groupBy,omitempty"`
 	Board              *ProjectBoardViewSettings    `json:"board,omitempty"`
 	Tree               *ProjectTreeViewSettings     `json:"tree,omitempty"`
 	Schedule           *ProjectViewScheduleSettings `json:"schedule,omitempty"`

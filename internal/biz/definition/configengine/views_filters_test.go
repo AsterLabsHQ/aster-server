@@ -10,6 +10,45 @@ import (
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 )
 
+func TestSavedViewGroupBy(t *testing.T) {
+	catalog := ViewCatalog{Types: map[string]Type{"issue": {ID: "issue", Fields: []Field{
+		{ID: "labels", Kind: "multi_select"}, {ID: "note", Kind: "text"}, {ID: "score", Kind: "select", Formula: &FormulaDefinition{}},
+		{ID: "secret", Kind: "select", ReadGroupIDs: []string{"managers"}},
+	}}}}
+	lanes := &viewsmodel.ProjectBoardViewSettings{SwimlaneBy: &viewsmodel.BoardSwimlaneBy{Property: "assignee"}}
+	for _, test := range []struct {
+		name  string
+		input ViewInput
+		code  string
+	}{
+		{"table by status", ViewInput{Mode: "list", GroupBy: &viewsmodel.ViewGroupBy{Property: "status"}}, ""},
+		{"table by field", ViewInput{Mode: "list", TypeID: "issue", GroupBy: &viewsmodel.ViewGroupBy{FieldID: "labels"}}, ""},
+		{"board by assignee", ViewInput{Mode: "board", GroupBy: &viewsmodel.ViewGroupBy{Property: "assignee"}}, ""},
+		{"lanes on status columns", ViewInput{Mode: "board", Board: lanes, GroupBy: &viewsmodel.ViewGroupBy{Property: "status"}}, ""},
+		{"lanes on assignee columns", ViewInput{Mode: "board", Board: lanes, GroupBy: &viewsmodel.ViewGroupBy{Property: "assignee"}}, "invalid_view_board"},
+		{"field without type", ViewInput{Mode: "list", GroupBy: &viewsmodel.ViewGroupBy{FieldID: "labels"}}, "invalid_view_grouping"},
+		{"both groupings", ViewInput{Mode: "board", TypeID: "issue", GroupFieldID: "labels", GroupBy: &viewsmodel.ViewGroupBy{Property: "type"}}, "invalid_view_grouping"},
+		{"two keys", ViewInput{Mode: "list", TypeID: "issue", GroupBy: &viewsmodel.ViewGroupBy{FieldID: "labels", Property: "type"}}, "invalid_view_grouping"},
+		{"metrics", ViewInput{Mode: "metrics", GroupBy: &viewsmodel.ViewGroupBy{Property: "type"}}, "invalid_view_grouping"},
+		{"text field", ViewInput{Mode: "list", TypeID: "issue", GroupBy: &viewsmodel.ViewGroupBy{FieldID: "note"}}, "unknown_view_group"},
+		{"formula field", ViewInput{Mode: "list", TypeID: "issue", GroupBy: &viewsmodel.ViewGroupBy{FieldID: "score"}}, "unknown_view_group"},
+		{"protected field", ViewInput{Mode: "list", TypeID: "issue", GroupBy: &viewsmodel.ViewGroupBy{FieldID: "secret"}}, "project_view_criteria_audience_conflict"},
+	} {
+		test.input.Name, test.input.Visibility = "分组", "shared"
+		err := NormalizeView(&test.input)
+		if err == nil {
+			err = catalog.Validate(test.input)
+		}
+		if test.code == "" && err != nil || test.code != "" && formulaTestErrCode(err) != test.code {
+			t.Errorf("%s: %v, want %q", test.name, err, test.code)
+		}
+	}
+	stored := ViewInput{GroupBy: &viewsmodel.ViewGroupBy{Property: "type"}}
+	if KeptViewGroupBy(stored, "board") != stored.GroupBy || KeptViewGroupBy(stored, "tree") != nil {
+		t.Fatal("a grouping stays only in a view that can use it")
+	}
+}
+
 func TestSavedViewBoardSettings(t *testing.T) {
 	catalog := ViewCatalog{
 		Types: map[string]Type{"issue": {ID: "issue", Fields: []Field{

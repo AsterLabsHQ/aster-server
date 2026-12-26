@@ -203,12 +203,12 @@ func templateViewFieldsReadable(input ViewInput, definition *ProjectDefinition, 
 	}
 	if input.Schedule != nil {
 		calendar := input.Schedule.Calendar.FieldIDs()
-		if !visible(input.TypeID, ViewInput{}, input.Schedule.Columns) || !visible(input.TypeID, ViewInput{}, &calendar) {
+		if !visible(input.TypeID, ViewInput{GroupBy: input.Schedule.ColorBy}, input.Schedule.Columns) || !visible(input.TypeID, ViewInput{}, &calendar) {
 			return false
 		}
 	}
 	if input.Mode != projectViewModeTree {
-		return visible(input.TypeID, ViewInput{Filter: input.Filter, QuickFilters: input.QuickFilters, FormulaSort: input.FormulaSort, FieldSorts: input.FieldSorts}, nil)
+		return visible(input.TypeID, ViewInput{Filter: input.Filter, QuickFilters: input.QuickFilters, FormulaSort: input.FormulaSort, FieldSorts: input.FieldSorts, GroupBy: input.GroupBy}, nil)
 	}
 	tree, _, err := ProjectTreeViewDefinition(definition, input)
 	if err != nil || !visible(input.TypeID, input, input.Columns) {
