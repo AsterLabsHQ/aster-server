@@ -107,7 +107,7 @@ func TestRecordArchiveOnPostgres(t *testing.T) {
 	requireDomainError(t, world.Definition.RemoveProjectMember(ctx, definitionActorForAPITest(t, actor), project.ID, editor.MemberID), http.StatusConflict, "member_has_assignments")
 	archivedTask, err := world.WorkItems.SetRecordArchived(ctx, workItemActorForAPITest(t, actor), project.ID, task.ID, lifecycleFixtureRevision(t, world, actor, project.ID, task.ID), true)
 	must(t, err)
-	myWork, err := world.WorkItems.MyWork(ctx, workItemActorForAPITest(t, editor), workitemmodel.MyWorkQuery{})
+	myWork, err := world.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, editor), workitemmodel.MyWorkQuery{})
 	must(t, err)
 	if slices.ContainsFunc(myWork.Items, func(item workitemmodel.MyWorkItem) bool {
 		return item.Record.ID == asset.ID || item.Record.ID == task.ID
@@ -410,7 +410,7 @@ func TestRecordTerminationAndFreezeLifecycleOnPostgres(t *testing.T) {
 		t.Fatalf("repeat freeze bumped revision from %d to %d", frozen.Revision, frozenAgain.Revision)
 	}
 	// Frozen item stays in MyWork.
-	myWorkFrozen, err := world.WorkItems.MyWork(ctx, editorAct, workitemmodel.MyWorkQuery{})
+	myWorkFrozen, err := world.WorkItemProjects.MyWork(ctx, editorAct, workitemmodel.MyWorkQuery{})
 	must(t, err)
 	if !slices.ContainsFunc(myWorkFrozen.Items, func(item workitemmodel.MyWorkItem) bool { return item.Record.ID == bug.ID }) {
 		t.Fatal("frozen item disappeared from my work")
@@ -452,7 +452,7 @@ func TestRecordTerminationAndFreezeLifecycleOnPostgres(t *testing.T) {
 		t.Fatalf("repeat terminate bumped revision from %d to %d", terminated.Revision, termAgain.Revision)
 	}
 	// Terminated item leaves open MyWork.
-	myWorkTerm, err := world.WorkItems.MyWork(ctx, editorAct, workitemmodel.MyWorkQuery{})
+	myWorkTerm, err := world.WorkItemProjects.MyWork(ctx, editorAct, workitemmodel.MyWorkQuery{})
 	must(t, err)
 	if slices.ContainsFunc(myWorkTerm.Items, func(item workitemmodel.MyWorkItem) bool { return item.Record.ID == bug.ID }) {
 		t.Fatal("terminated item stayed in my work")

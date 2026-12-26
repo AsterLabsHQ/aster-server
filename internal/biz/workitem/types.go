@@ -60,6 +60,7 @@ type (
 	MyWorkItem                             = workitemmodel.MyWorkItem
 	MyWorkReason                           = workitemmodel.MyWorkReason
 	MyWorkDueDate                          = workitemmodel.MyWorkDueDate
+	MyWorkSummary                          = workitemmodel.MyWorkSummary
 	MyWorkPage                             = workitemmodel.MyWorkPage
 	ProjectRecordSchema                    = workitemmodel.ProjectRecordSchema
 	RecordForm                             = workitemmodel.RecordForm

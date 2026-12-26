@@ -111,9 +111,14 @@ func TestGroupDataReadsWritesAndEventRevocationOnPostgres(t *testing.T) {
 	}
 	shotInMyWork := func(member testworld.Actor, expected bool) {
 		t.Helper()
-		page, err := repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{})
+		page, err := repo.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{
+			ProjectIDs: []string{project.ID}, TypeIDs: []string{"shot"}, ByDueDate: true,
+		})
 		must(t, err)
 		found := slices.ContainsFunc(page.Items, func(item workitemmodel.MyWorkItem) bool { return item.Record.ID == shot.ID })
+		if !expected && (page.Summary == nil || *page.Summary != (workitemmodel.MyWorkSummary{}) || len(page.DueDates) != 0) {
+			t.Fatalf("hidden work contributed to the counts: %+v", page)
+		}
 		if found != expected {
 			t.Fatalf("assigned work visibility for %s = %v, want %v", member.MemberID, found, expected)
 		}

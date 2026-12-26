@@ -413,9 +413,8 @@ func (action recordActionAccess) allowsActionWithGroups(access recordAccess, rec
 	if memberID == "" {
 		return false, nil
 	}
-	if (rule.ProjectEditors && access.projectEditor) || (rule.Creator && action.creatorMemberID == memberID) ||
-		(rule.Assignees && slices.Contains(record.AssigneeIDs, memberID)) ||
-		slices.ContainsFunc(rule.RoleIDs, func(roleID string) bool { return slices.Contains(record.RoleAssignments[roleID], memberID) }) {
+	if workitemmodel.MemberActionGranted(rule, memberID, access.projectEditor, action.creatorMemberID == memberID,
+		slices.Contains(record.AssigneeIDs, memberID), record.RoleAssignments) {
 		return true, nil
 	}
 	if !access.projectEditor && !viewerGroups {

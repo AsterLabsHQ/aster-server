@@ -38,7 +38,6 @@ type Repo interface {
 	BatchCreateRecordLinksFromView(context.Context, Actor, string, string, RecordLinkViewAttachGuard, []string) ([]Link, error)
 	ReadRecordRelatedView(context.Context, Actor, string, string, string, RecordPageQuery) (RecordRelatedViewPage, error)
 	QueryRecordRelatedView(context.Context, Actor, string, string, string, RecordRelatedViewQuery) (RecordRelatedViewPage, error)
-	MyWork(context.Context, Actor, MyWorkQuery) (MyWorkPage, error)
 	Workspace(context.Context, Actor, string) (Workspace, error)
 	Record(context.Context, Actor, string, string) (Record, error)
 	ProjectRecordSchema(context.Context, Actor, string) (ProjectRecordSchema, error)
@@ -107,7 +106,6 @@ type SelectionReader interface {
 
 // AgentToolRepo limits member and run tools to the operations they expose.
 type AgentToolRepo interface {
-	MyWork(context.Context, Actor, MyWorkQuery) (MyWorkPage, error)
 	Record(context.Context, Actor, string, string) (Record, error)
 	RecordDetailForm(context.Context, Actor, string, string) (RecordForm, error)
 	RecordComments(context.Context, Actor, string, string, RecordPageQuery) (RecordCommentPage, error)

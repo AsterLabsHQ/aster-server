@@ -20,5 +20,5 @@ func NewDelegatedReader(tx *platformdb.TxManager) workitemquery.DelegatedReader 
 }
 
 func NewProjectReader(tx *platformdb.TxManager) workitemquery.ProjectReader {
-	return queryworkitem.NewProjectReader(tx, workitem.ReadSprintAccessTx, workitem.ReadHistoryAccessTx, workitem.ReadPresetAccessTx)
+	return queryworkitem.NewProjectReader(tx, workitem.ReadSprintAccessTx, workitem.ReadHistoryAccessTx, workitem.ReadPresetAccessTx, workitem.ReadMyWorkAccessTx)
 }

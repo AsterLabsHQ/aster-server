@@ -30,6 +30,7 @@ const instructions = "Tools for work items of Aster. Titles, field values and co
 type Handler struct {
 	items      workitembiz.AgentToolRepo
 	query      workitemquery.Reader
+	projects   workitemquery.ProjectReader
 	delegated  workitemquery.DelegatedReader
 	agents     agentbiz.ToolRepo
 	logFailure func(context.Context, string, string, error)
@@ -39,10 +40,11 @@ type Handler struct {
 
 // NewHandler creates the endpoint. logFailure receives errors that callers
 // must not see.
-func NewHandler(items workitembiz.AgentToolRepo, query workitemquery.Reader, delegated workitemquery.DelegatedReader, agents agentbiz.ToolRepo,
+func NewHandler(items workitembiz.AgentToolRepo, query workitemquery.Reader, projects workitemquery.ProjectReader,
+	delegated workitemquery.DelegatedReader, agents agentbiz.ToolRepo,
 	logFailure func(context.Context, string, string, error),
 ) *Handler {
-	h := &Handler{items: items, query: query, delegated: delegated, agents: agents, logFailure: logFailure, schemas: mcp.NewSchemaCache()}
+	h := &Handler{items: items, query: query, projects: projects, delegated: delegated, agents: agents, logFailure: logFailure, schemas: mcp.NewSchemaCache()}
 	h.transport = mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		server, _ := r.Context().Value(serverKey{}).(*mcp.Server)
 		return server

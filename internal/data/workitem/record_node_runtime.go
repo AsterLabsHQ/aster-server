@@ -48,13 +48,6 @@ func nodeReviewRevisionRequest(nodeID string, attempt int, purpose recordNodeRev
 	}}
 }
 
-func nodeActionAccess(assigned bool, delegationRole string, node configmodel.ProjectWorkflowNode) (bool, bool) {
-	if node.Completion == automaticNodeCompletion {
-		return false, false
-	}
-	return assigned, canBusinessLineDelegateNodeAction(delegationRole, node)
-}
-
 // RecordNodeSubmissionFlow returns the node-flow projection for one work item.
 func (s *Service) RecordNodeSubmissionFlow(ctx context.Context, actor workitembiz.Actor, projectID, recordID string) (workitembiz.RecordNodeFlow, error) {
 	if actor.IsApplication() {
@@ -411,21 +404,31 @@ func projectRecordNodeSubmissions(ctx context.Context, access recordAccess, reco
 	var requests []recordNodeRevisionRequest
 	for i := range result.Nodes {
 		node := &result.Nodes[i]
-		if node.State != nodeActive {
-			continue
-		}
 		definition := flow.NodeFlow.Nodes[i]
-		assigned := slices.Contains(node.AssigneeIDs, access.actor.MemberID())
-		node.CanSubmit, node.CanSubmitOverride = nodeActionAccess(assigned, delegationRole, definition)
-		node.ConclusionRequired = node.CanSubmit && definition.Conclusion != nil
-		if !node.CanSubmit && !node.CanSubmitOverride {
+		index, exists := current[node.NodeID]
+		if !exists || !workitemmodel.ActiveManualRecordNode(state.Attempts[index], definition.Completion) {
 			continue
 		}
+		eligible := make(map[string]bool, len(node.AssigneeIDs))
+		for _, id := range node.AssigneeIDs {
+			eligible[id] = true
+		}
+		assigned := eligible[access.actor.MemberID()]
+		node.CanSubmitOverride = canBusinessLineDelegateNodeAction(delegationRole, definition)
+		if !assigned && !node.CanSubmitOverride {
+			continue
+		}
+		// A recorded vote can block another confirmation without blocking a return.
+		node.CanSubmit = workitemmodel.RecordNodeWaitsForMember(state.Attempts[index], definition, access.actor.MemberID(), eligible, record.RoleAssignments)
+		node.ConclusionRequired = node.CanSubmit && definition.Conclusion != nil
 		for _, target := range definition.ReturnToNodeIDs {
 			if state.CanReturn(current, node.NodeID, target) &&
-				(node.CanSubmit || graph.DelegatedReturnAllowed(state, current, target, delegationRole)) {
+				(assigned || graph.DelegatedReturnAllowed(state, current, target, delegationRole)) {
 				node.ReturnTargetNodeIDs = append(node.ReturnTargetNodeIDs, target)
 			}
+		}
+		if !node.CanSubmit && !node.CanSubmitOverride && len(node.ReturnTargetNodeIDs) == 0 {
+			continue
 		}
 		request, err := access.nodeSubmissionRevisionRequest(ctx, record, definition, node.Attempt, flow)
 		if err != nil {

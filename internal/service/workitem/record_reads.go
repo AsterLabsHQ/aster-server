@@ -11,19 +11,34 @@ import (
 
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitembiz "github.com/AsterLabsHQ/aster-server/internal/biz/workitem"
+	routeauth "github.com/AsterLabsHQ/aster-server/internal/service/route"
 )
 
 // MyWork handles GET /open/v1/my-work.
 func (h *Handler) MyWork(ctx kratoshttp.Context, actor workitembiz.Actor) error {
-	values := ctx.Query()
-	input := workitembiz.MyWorkQuery{Limit: 50, Cursor: values.Get("cursor")}
-	for _, name := range []string{"limit", "cursor", "sort", "includeCompleted"} {
+	values, err := routeauth.Query(ctx)
+	if err != nil {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "请提供有效的查询参数")
+	}
+	for _, name := range []string{"limit", "cursor", "sort", "includeCompleted", "dueDateFrom", "dueDateTo"} {
 		if len(values[name]) > 1 {
-			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply each parameter once")
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "分页、排序、完成状态和起止日期参数各只能提供一次")
 		}
 	}
+	input := workitembiz.MyWorkQuery{
+		Limit:          50,
+		Cursor:         values.Get("cursor"),
+		HandlingStates: values["handlingStates"],
+		ProjectIDs:     values["projectIds"],
+		TypeIDs:        values["typeIds"],
+		DueDateFrom:    values.Get("dueDateFrom"),
+		DueDateTo:      values.Get("dueDateTo"),
+	}
+	if values.Has("dueDateFrom") && input.DueDateFrom == "" || values.Has("dueDateTo") && input.DueDateTo == "" {
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "截止日期筛选条件不能为空")
+	}
 	if len(input.Cursor) > 512 {
-		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "supply a valid cursor")
+		return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "待办分页标识无效")
 	}
 	switch values.Get("sort") {
 	case "project":
@@ -31,7 +46,7 @@ func (h *Handler) MyWork(ctx kratoshttp.Context, actor workitembiz.Actor) error 
 		input.ByDueDate = true
 	default:
 		if values.Has("sort") {
-			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "sort must be project or dueDate")
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "排序方式须为 project 或 dueDate")
 		}
 	}
 	switch values.Get("includeCompleted") {
@@ -40,20 +55,20 @@ func (h *Handler) MyWork(ctx kratoshttp.Context, actor workitembiz.Actor) error 
 	case "false":
 	default:
 		if values.Has("includeCompleted") {
-			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "includeCompleted must be true or false")
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_query", "includeCompleted 须为 true 或 false")
 		}
 	}
 	if values.Has("limit") {
 		limit, err := strconv.Atoi(values.Get("limit"))
 		if err != nil || limit < 1 || limit > 100 {
-			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_limit", "limit must be between 1 and 100")
+			return h.hooks.WriteError(ctx, http.StatusBadRequest, "invalid_limit", "每页工作项数量须为 1 至 100")
 		}
 		input.Limit = limit
 	}
-	if ok, err := h.requireService(ctx, actor); !ok {
-		return err
+	if h.projects == nil {
+		return h.hooks.HandleError(ctx, actor.RequestID, errServiceNotConfigured)
 	}
-	page, err := h.service.MyWork(ctx, actor, input)
+	page, err := h.projects.MyWork(ctx, actor, input)
 	if err != nil {
 		return h.hooks.HandleError(ctx, actor.RequestID, err)
 	}
@@ -65,6 +80,7 @@ func (h *Handler) MyWork(ctx kratoshttp.Context, actor workitembiz.Actor) error 
 		Items      []myWorkItemSnapshot        `json:"items"`
 		DueDates   []workitembiz.MyWorkDueDate `json:"dueDates,omitempty"`
 		NextCursor string                      `json:"nextCursor,omitempty"`
+		Summary    *workitembiz.MyWorkSummary  `json:"summary,omitempty"`
 	}
 	items := make([]myWorkItemSnapshot, len(page.Items))
 	for i, item := range page.Items {
@@ -73,7 +89,7 @@ func (h *Handler) MyWork(ctx kratoshttp.Context, actor workitembiz.Actor) error 
 			Record:     workitembiz.WorkItemSnapshot{Record: item.Record, Revision: item.Record.WorkItemRevision},
 		}
 	}
-	return ctx.JSON(http.StatusOK, myWorkPageSnapshot{Items: items, DueDates: page.DueDates, NextCursor: page.NextCursor})
+	return ctx.JSON(http.StatusOK, myWorkPageSnapshot{Items: items, DueDates: page.DueDates, NextCursor: page.NextCursor, Summary: page.Summary})
 }
 
 // Workspace handles GET /open/v1/projects/{projectId}/workspace.

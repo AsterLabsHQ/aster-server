@@ -9,6 +9,7 @@ import (
 
 // ProjectReader keeps project reports separate from record commands and exports.
 type ProjectReader interface {
+	MyWork(context.Context, workitemmodel.Actor, workitemmodel.MyWorkQuery) (workitemmodel.MyWorkPage, error)
 	ListProjectSprints(ctx context.Context, actor workitemmodel.Actor, projectID string, input ProjectSprintQuery) (ProjectSprintPage, error)
 	GetSprintReport(ctx context.Context, actor workitemmodel.Actor, projectID, recordID string) (SprintReport, error)
 	QueryRecordHistory(ctx context.Context, actor workitemmodel.Actor, projectID string, input RecordHistoryQueryInput) (RecordHistoryQueryPage, error)

@@ -102,7 +102,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	if len(history.Items) == 0 {
 		t.Fatal("active project member cannot read record history")
 	}
-	work, err := repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{})
+	work, err := repo.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{})
 	must(t, err)
 	if len(work.Items) != 1 || work.Items[0].Record.ID != target.ID {
 		t.Fatalf("active member cannot read assigned work: %+v", work)
@@ -150,7 +150,7 @@ func TestSuspendedAccountProjectSourceAdmissionOnPostgres(t *testing.T) {
 	if len(projects) != 0 {
 		t.Fatalf("suspended account can still enumerate projects: %+v", projects)
 	}
-	work, err = repo.WorkItems.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{})
+	work, err = repo.WorkItemProjects.MyWork(ctx, workItemActorForAPITest(t, member), workitemmodel.MyWorkQuery{})
 	must(t, err)
 	if len(work.Items) != 0 {
 		t.Fatalf("suspended account can still enumerate assigned work: %+v", work)

@@ -73,7 +73,7 @@ func TestSpacesOnPostgres(t *testing.T) {
 	if workspace.Project.SpaceID != fixtureSpaceID || workspace.Role != "editor" || len(projectRecords) != 1 || projectRecords[0].ID != entry.ID {
 		t.Fatalf("workspace lost project role or record: %+v", workspace)
 	}
-	myWork, err := repo.WorkItems.MyWork(ctx, workItemActor(editor), workitemmodel.MyWorkQuery{})
+	myWork, err := repo.WorkItemProjects.MyWork(ctx, workItemActor(editor), workitemmodel.MyWorkQuery{})
 	must(t, err)
 	if len(myWork.Items) != 1 || myWork.Items[0].Project.SpaceID != fixtureSpaceID || myWork.Items[0].Record.ID != entry.ID {
 		t.Fatalf("missing project space in my work: %+v", myWork)
