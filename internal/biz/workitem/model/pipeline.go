@@ -42,6 +42,54 @@ func NormalizeAssignees(memberIDs []string) ([]string, error) {
 	return slices.Compact(ids), nil
 }
 
+// Resolve against the pinned item roles, which may differ from the latest definition.
+func (record Record) AutomationAssigneeCandidates(kind string, members []string, creator, roleID string, onlyIfUnassigned bool) ([]string, error) {
+	if onlyIfUnassigned && len(record.AssigneeIDs) > 0 {
+		return nil, errs.Conflict("automation_already_assigned", "工作项已有负责人，已跳过指派")
+	}
+	switch kind {
+	case "members":
+		return members, nil
+	case "creator":
+		if creator != "" {
+			return []string{creator}, nil
+		}
+	case "role":
+		for _, role := range record.RoleDefinitions {
+			if role.ID == roleID && !slices.Contains(record.InactiveRoleIDs(), roleID) {
+				return record.RoleAssignments[roleID], nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+func (record Record) AutomationAssignees(mode string, candidates []string, eligible map[string]bool) ([]string, int, error) {
+	var selected []string
+	excluded := 0
+	for _, id := range candidates {
+		if eligible[id] {
+			selected = append(selected, id)
+		} else {
+			excluded++
+		}
+	}
+	if len(selected) == 0 {
+		return nil, excluded, errs.Conflict("automation_no_eligible_assignees", "没有可指派的有效项目成员")
+	}
+	if mode == "add" {
+		// Overlapping members count once toward the normal assignment limit.
+		selected = append(selected, record.AssigneeIDs...)
+		slices.Sort(selected)
+		selected = slices.Compact(selected)
+	}
+	next, err := NormalizeAssignees(selected)
+	if err == nil && slices.Equal(next, slices.Sorted(slices.Values(record.AssigneeIDs))) {
+		return next, excluded, errs.Conflict("automation_assignees_unchanged", "负责人未变化，已跳过指派")
+	}
+	return next, excluded, err
+}
+
 // AccessContext carries the already-authorized access flags of a caller's
 // transaction into a workitem domain transactional entrypoint.
 type AccessContext struct {

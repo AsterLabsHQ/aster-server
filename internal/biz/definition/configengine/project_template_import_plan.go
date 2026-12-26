@@ -237,6 +237,9 @@ func rewriteImportedAutomationAction(action AutomationAction, rewrite func(kind,
 	action.TypeID = rewrite(projectDefinitionType, action.TypeID)
 	action.WorkflowID = rewrite(projectDefinitionWorkflow, action.WorkflowID)
 	action.Values = rewriteImportedTemplateFieldValues(action.Values, rewrite)
+	if action.Assignees != nil && action.Assignees.Kind == "role" {
+		action.Assignees.RoleID = rewrite(projectDefinitionRole, action.Assignees.RoleID)
+	}
 	for i := range action.Recipients {
 		selector := &action.Recipients[i]
 		selector.RoleIDs = rewriteProjectImportReferences(selector.RoleIDs, projectDefinitionRole, rewrite)

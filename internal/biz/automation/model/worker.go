@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
@@ -37,4 +38,19 @@ type NotificationRecipients struct {
 
 func AuthorityUnavailable() error {
 	return errs.Forbidden("automation_authority_unavailable", "自动化所需的应用安装及项目授权已失效或不可用")
+}
+
+func AssignmentForbidden() error {
+	return errs.Forbidden("automation_assignment_forbidden", "请检查规则发布人的项目管理权限和应用的自动化指派授权，重新保存规则")
+}
+
+// Regranting assignment must not revive a rule approved under an earlier grant.
+func AssignmentAuthorized(saved, current int64) bool {
+	return saved > 0 && saved == current
+}
+
+func RequiresAssignment(actions []AutomationAction) bool {
+	return slices.ContainsFunc(actions, func(action AutomationAction) bool {
+		return action.Kind == AutomationSetAssignees
+	})
 }

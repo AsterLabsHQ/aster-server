@@ -11,6 +11,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/definition/configengine"
 	viewsmodel "github.com/AsterLabsHQ/aster-server/internal/biz/views/model"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	"github.com/AsterLabsHQ/aster-server/internal/data/authzsql"
 )
 
 func requireNoMatchRow(row *sql.Row, code, message string) error {
@@ -482,14 +483,24 @@ func readTemplateUpgradeProjectViewsTx(ctx context.Context, scope configScope) (
 }
 
 func readViewCatalogAtReleaseTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []viewsmodel.SavedView, types map[string]Type, definition *definitionbiz.ProjectDefinition) (configengine.ViewCatalog, error) {
-	return readViewCatalogAtRelease(ctx, tx, tenantID, projectID, views, types, definition, false)
+	return readViewCatalogAtRelease(ctx, tx, tenantID, projectID, views, types, definition, nil)
 }
 
-func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []viewsmodel.SavedView, types map[string]Type, definition *definitionbiz.ProjectDefinition, requireReferencedHistory bool) (configengine.ViewCatalog, error) {
+type viewHistoryReader struct {
+	memberID   string
+	admin      bool
+	boardTypes map[string]bool
+}
+
+func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, projectID string, views []viewsmodel.SavedView, types map[string]Type, definition *definitionbiz.ProjectDefinition, reader *viewHistoryReader) (configengine.ViewCatalog, error) {
 	result := configengine.ViewCatalog{Definition: definition, Types: types, WorkflowStatuses: configengine.ViewWorkflowStatuses(definition)}
+	if reader != nil {
+		result.BoardTypes = reader.boardTypes
+	}
 	var withAssignee bool
 	var lineIDs []string
 	var unresolved []string
+	var boardTypes []string
 	for _, view := range views {
 		withAssignee = withAssignee || view.AssigneeID != "" || len(view.Schedule.Assignees()) != 0
 		if view.BusinessLineFilter != nil {
@@ -499,13 +510,22 @@ func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, project
 		if ok && view.StatusID != "" && !configengine.WorkflowHasStatus(kind.Workflow, view.StatusID) && !result.WorkflowStatuses[view.TypeID][view.StatusID] {
 			unresolved = append(unresolved, view.TypeID)
 		}
+		boardTypes = append(boardTypes, result.BoardHistoryTypes(view.TypeID, view.Board)...)
 	}
 	if len(unresolved) > 0 {
-		historical, err := historicalViewStatusesTx(ctx, tx, tenantID, projectID, unresolved, requireReferencedHistory)
+		historical, err := historicalViewStatusesTx(ctx, tx, tenantID, projectID, unresolved, reader != nil, nil)
 		if err != nil {
 			return configengine.ViewCatalog{}, err
 		}
 		result.Historical = historical
+	}
+	if len(boardTypes) > 0 {
+		slices.Sort(boardTypes)
+		historical, err := historicalViewStatusesTx(ctx, tx, tenantID, projectID, slices.Compact(boardTypes), reader != nil, reader)
+		if err != nil {
+			return configengine.ViewCatalog{}, err
+		}
+		result.BoardHistorical = historical
 	}
 	if withAssignee {
 		rows, err := tx.QueryContext(ctx, `SELECT member_id FROM project_members WHERE tenant_id = $1 AND project_id = $2`, tenantID, projectID)
@@ -543,16 +563,27 @@ func readViewCatalogAtRelease(ctx context.Context, tx *sql.Tx, tenantID, project
 	return result, nil
 }
 
-func historicalViewStatusesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, typeIDs []string, requireReferencedHistory bool) (map[string]map[string]bool, error) {
+func historicalViewStatusesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, typeIDs []string, requireReferencedHistory bool, reader *viewHistoryReader) (map[string]map[string]bool, error) {
+	// A hidden item must not make a submitted limit valid.
+	var memberID string
+	var admin bool
+	if reader != nil {
+		memberID, admin = reader.memberID, reader.admin
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT flow.type_id, status.item->>'id'
 		FROM project_record_flows flow
+		LEFT JOIN (
+			SELECT DISTINCT r.type_id, r.flow_config_revision, r.flow_key FROM records r
+			WHERE $4::boolean AND r.tenant_id = $1 AND r.project_id = $2 AND r.type_id = ANY($3::text[])
+				AND r.archived_at IS NULL
+				AND (NOT $5::boolean OR `+authzsql.RowVisible(authzsql.Table("r"), authzsql.Param(6), authzsql.Param(7), authzsql.Active)+`)
+		) pinned ON (pinned.type_id, pinned.flow_config_revision, pinned.flow_key)
+			= (flow.type_id, flow.config_revision, flow.flow_key)
 		CROSS JOIN LATERAL jsonb_array_elements(COALESCE(flow.snapshot->'statuses', '[]'::jsonb)) status(item)
 		WHERE flow.tenant_id = $1 AND flow.project_id = $2 AND flow.type_id = ANY($3::text[])
 			AND status.item->>'id' IS NOT NULL
-			AND (NOT $4::boolean OR EXISTS (SELECT 1 FROM records r WHERE
-				(r.tenant_id,r.project_id,r.type_id,r.flow_config_revision,r.flow_key)=
-				(flow.tenant_id,flow.project_id,flow.type_id,flow.config_revision,flow.flow_key) AND r.archived_at IS NULL))`,
-		tenantID, projectID, typeIDs, requireReferencedHistory)
+			AND (NOT $4::boolean OR pinned.type_id IS NOT NULL)`,
+		tenantID, projectID, typeIDs, requireReferencedHistory, reader != nil, memberID, admin)
 	type statusPair struct{ typeID, statusID string }
 	pairs, err := querySpaceRows(rows, err, func(row scanner) (statusPair, error) {
 		var p statusPair

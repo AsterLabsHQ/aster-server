@@ -25,9 +25,9 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | agent_runtime | report | tenant | runtime | — | Registered owner of the exact attempt | active | concealed | Recheck the lease and current authority for activity, usage and terminal writes. Replay only minimal receipts |
 | agent_runtime | stop | tenant | runtime | — | Registered owner of a released attempt | retained | concealed | Only record process exit for the original instance and attempt |
 | application | manage | tenant | member | — | Current tenant administrator, with separate installation and scope checks | active or retained as applicable | forbidden | Registration, installation approval, rotation and uninstall validate current state |
-| application_project_grant | manage | project | member | — | Current tenant and direct project administrator, with the active installation in that tenant | active installation and project | forbidden | Lock the directory, linked actor account and tenant grant before the project and installation. Removing access revokes dependent subscriptions |
+| application_project_grant | manage | project | member | — | Current tenant and direct project administrator, with the active installation in that tenant | active installation and project | forbidden | Lock the directory, linked actor account and tenant grant before the project and installation. Editors need an explicit grant for automation assignment. Removing access revokes dependent subscriptions |
 | automation_rule | manage | project | member | — | Current direct project administrator | active | forbidden | Management identity does not confer runtime installation authority |
-| automation_run | execute | automation_rule | installation, process | work_items:write | Current installed actor and authorized command arguments | queued and eligible | forbidden | Revalidate installation and project grant at execution |
+| automation_run | execute | automation_rule | installation, process | work_items:write | Current installed actor and authorized command arguments | queued and eligible | forbidden | Revalidate installation and project grant at execution. Assignment also requires the saved assignment grant generation, a current project administrator as publisher and the triggering work item |
 | comment | read | work_item | member | — | Reader can read parent work item. Lists retain a deleted root as an empty placeholder while it has live replies | live or placeholder | omitted | — |
 | comment | write | work_item | member | — | Current readable work item and project comment write access for comments, replies and reactions. Editing or deleting a comment requires authorship or applicable moderation | active | forbidden | — |
 | configuration_audit | read_project | project | member | — | Current direct project administrator | current or retained history | concealed | — |
@@ -77,6 +77,10 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | plan_topology | manage | tenant | member | — | Direct tenant administrator may inspect complete plan dependency incidence; the command separately checks access to each named target. A project editor who may update the target can add an edge inside the project, and learns only whether it closes a cycle | active | forbidden | Resolve topology authority and keep the grant stable before reading private graph state for a mutation |
 | project | manage | space | member | — | Current project administrator or space administrator where expressly supported | active | forbidden | — |
 | project | read | space | member, installation | projects:read | Active project member or current installation grant | active | concealed | — |
+| project_access_request | decide | project | member | — | Current direct project administrator or effective space administrator other than the applicant | pending | concealed | Recheck authority, status and revision under lock. Grant viewer or editor without lowering an existing role |
+| project_access_request | read | project | member | — | Human applicant for own requests or current project or space administrator for review | active project | concealed | Check project visibility before exposing its name and scope each page to the member and view |
+| project_access_request | submit | project | member | — | Human space member without project access where requests are enabled | active project | concealed | One pending request per applicant and project. Scope retries to the same member and project |
+| project_access_request | withdraw | project | member | — | Human applicant for own pending request | pending | concealed | Recheck applicant, status and revision under lock |
 | project_definition | manage | project | member | — | Current direct project administrator or effective home space administrator | active | forbidden | Recheck the effective administrator after locking before a write |
 | project_definition | publish | project | member | — | Project configuration administrator, including authorized space administrator | draft | forbidden | Preview checks proposed definition, apply locks and verifies revision, replay rechecks actor |
 | project_template | manage | space | member | — | Authorized template or space administrator | active or explicitly trashed | forbidden | Preview and apply recheck source and target independently |
@@ -305,6 +309,12 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | GET | `/open/v1/projects/recycle-bin` | member-only | member-session, member-token (human or agent) | — |
 | POST | `/open/v1/projects/recycle-bin/{projectId}:restore` | member-only | member-session, member-token | — |
 | DELETE | `/open/v1/projects/{projectId}` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/access-availability` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/access-requests` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/access-requests` | member-only | member-session, member-token | — |
+| GET | `/open/v1/projects/{projectId}/access-requests/{requestId}` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/access-requests/{requestId}:decide` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/access-requests/{requestId}:withdraw` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/agent-runs` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/agent-runs/{runId}` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/agent-runs/{runId}/activities` | member-only | member-session, member-token | — |

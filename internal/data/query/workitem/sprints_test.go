@@ -1,6 +1,7 @@
 package workitem
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -8,7 +9,46 @@ import (
 	"github.com/AsterLabsHQ/aster-server/internal/biz/errs"
 	workitemquery "github.com/AsterLabsHQ/aster-server/internal/biz/query/workitem"
 	workitemmodel "github.com/AsterLabsHQ/aster-server/internal/biz/workitem/model"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
+
+func TestSprintReportReadAuthorization(t *testing.T) {
+	member, err := authz.NewMemberSubject("tenant", "reader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := authz.NewInstallationSubject("tenant", "app", "installation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	delegated, err := authz.NewDelegatedSubject(app, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := authz.NewMemberSubject("tenant", "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := authz.NewAgentDelegatedSubject(agent, member, "project", "run", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "0190a5b0-7e1c-7c55-8b43-0f6a3c1d2e4a"
+	reader := NewProjectReader(nil, nil, nil, nil, nil)
+	for _, include := range []bool{false, true} {
+		input := workitemquery.SprintReportQuery{IncludeDailyTrend: include}
+		for _, subject := range []authz.Subject{app, delegated, run} {
+			_, err := reader.GetSprintReport(t.Context(), workitemmodel.Actor{Subject: subject}, "project", id, input)
+			if !errs.HasCode(err, "application_operation_forbidden") {
+				t.Fatalf("report as %v = %v", subject.Kind(), err)
+			}
+		}
+		report, err := reader.GetSprintReport(t.Context(), workitemmodel.Actor{Subject: member}, "project", id, input)
+		if !errors.Is(err, platformdb.ErrNilDB) || report.SprintTrend != nil {
+			t.Fatalf("failed read returned %+v, %v", report, err)
+		}
+	}
+}
 
 func TestSprintListPagination(t *testing.T) {
 	subject, err := authz.NewMemberSubject("tenant", "reader")

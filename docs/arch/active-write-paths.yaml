@@ -15,8 +15,8 @@ version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 active_schema:
   runtime_status_sha256: d23990a9b37a5834dfe1e648b6637b3c9d4de3c8f84f2162bc7ec8c603503e83
-  desired_sha256: 403b1783ca7003642018643abec775377cf1fffe9bbd810ca754aa1be593fcce
-  sql_sha256: 711758f3ad928a517d720ba114988516dc22db7cbf072dc3cd676598179ed90b
+  desired_sha256: 1bebbb7b3cba549ee5cbb888a1141a08398fff3143583c5e502ca5c8a0df49b3
+  sql_sha256: 5aa7203984222d089da17af34309f96651ba263f99b95d86555bcde9e7b2b992
   removed_tables:
     - name: project_attachments
       owner: workitem
@@ -221,6 +221,10 @@ active_schema:
           write_tables:
             - records
   added_tables:
+    - name: project_access_requests
+      owner: definition
+    - name: member_project_access_notifications
+      owner: notification
     - name: runtime_active_grants
       owner: platform
     - name: file_quotas
@@ -292,6 +296,24 @@ active_schema:
     - name: job_delivery_scopes
       owner: platform
   added_foreign_keys:
+    - table: project_access_requests
+      owner: definition
+      columns: [tenant_id, project_id]
+      constraint: project_access_requests_project_fkey
+      references: projects
+      referenced_owner: definition
+      referenced_columns: [tenant_id, id]
+      on_delete: cascade
+      on_update: no action
+    - table: member_project_access_notifications
+      owner: notification
+      columns: [tenant_id, notification_id, recipient_member_id, kind]
+      constraint: member_project_access_notifications_header_fkey
+      references: member_notifications
+      referenced_owner: notification
+      referenced_columns: [tenant_id, id, recipient_member_id, kind]
+      on_delete: cascade
+      on_update: no action
     - table: file_quotas
       owner: platform
       columns: [tenant_id, project_id]

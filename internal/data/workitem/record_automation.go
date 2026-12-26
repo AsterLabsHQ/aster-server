@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
 	automationmodel "github.com/AsterLabsHQ/aster-server/internal/biz/automation/model"
@@ -45,6 +46,12 @@ func automationProjectAccess(ctx context.Context, execution *automationtx.Instal
 	grant, err := authzread.ReadApplicationProjectEditorGrant(ctx, tx, actor.TenantID(), projectID, actor.InstallationID(), automationmodel.ExecutorScopes(), execution.AuthorizationID, false)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && grant.ApplicationID != actor.ApplicationID()) {
 		return 0, automationmodel.AuthorityUnavailable()
+	}
+	if command := automationActionFrom(ctx, actor); err == nil && command != nil && command.Action.Kind == automationmodel.AutomationSetAssignees {
+		if !automationmodel.AssignmentAuthorized(execution.AssignmentGeneration, grant.AssignmentGeneration) ||
+			grant.ProjectRevision != execution.ProjectRevision {
+			return 0, automationmodel.AssignmentForbidden()
+		}
 	}
 	return grant.ProjectRevision, err
 }
@@ -111,12 +118,104 @@ func requireAutomationDateUpdate(ctx context.Context, access recordAccess, sourc
 	return nil
 }
 
+func requireAutomationAssignment(ctx context.Context, access recordAccess, source workitembiz.Record, input recordUpdate, dryRun bool) error {
+	command, err := requireAutomationAction(access, source, automationmodel.AutomationSetAssignees, dryRun, ctx)
+	if err != nil || !command.MatchesAssignment() || command.Execution.AssignmentGeneration < 1 || command.Execution.PublisherID == "" ||
+		command.Execution.SharedProject || access.writing == dryRun || input.assigneeResult == nil {
+		return automationmodel.AuthorityUnavailable()
+	}
+	// The caller supplies no IDs or other changes. Resolve the pinned action under the write guard.
+	if dryRun {
+		input.previewOverlay = nil
+	}
+	expected := recordUpdate{
+		UpdateRecordTxInput: workitemtx.UpdateRecordTxInput{Revision: source.Revision},
+		assigneeResult:      input.assigneeResult,
+	}
+	if !reflect.DeepEqual(expected, input) {
+		return automationmodel.AuthorityUnavailable()
+	}
+	return command.Action.ValidateAssignees()
+}
+
+func activeAutomationAssignees(ctx context.Context, tx *sql.Tx, tenantID, projectID string, ids []string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT pm.member_id FROM project_members pm
+		JOIN tenant_members m ON (m.tenant_id, m.id) = (pm.tenant_id, pm.member_id)
+		JOIN users u ON u.id = m.user_id
+		WHERE (pm.tenant_id, pm.project_id) = ($1, $2) AND pm.member_id = ANY($3::text[])
+			AND m.kind = 'human' AND m.disabled_at IS NULL AND m.left_at IS NULL AND u.status = 'active'`,
+		tenantID, projectID, ids)
+	members, err := scanRows(rows, err, func(row scanner) (string, error) {
+		var id string
+		err := row.Scan(&id)
+		return id, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	eligible := make(map[string]bool, len(members))
+	for _, id := range members {
+		eligible[id] = true
+	}
+	return eligible, nil
+}
+
+func RequireAutomationAssigneesTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, memberIDs []string) error {
+	eligible, err := activeAutomationAssignees(ctx, tx, tenantID, projectID, memberIDs)
+	if err != nil {
+		return err
+	}
+	for _, id := range memberIDs {
+		if !eligible[id] {
+			return invalid("invalid_assignee", "自动化负责人须为项目内的有效真人成员")
+		}
+	}
+	return nil
+}
+
+func automationAssigneeIDs(ctx context.Context, access recordAccess, source workitembiz.Record, creator string,
+	command *automationtx.ActionExecution, result *automationmodel.AutomationAssigneeResult,
+) ([]string, error) {
+	target := command.Action.Assignees
+	candidates, err := source.AutomationAssigneeCandidates(target.Kind, target.MemberIDs, creator, target.RoleID, target.OnlyIfUnassigned)
+	if err != nil {
+		result.MemberIDs, result.AssignedCount = source.AssigneeIDs, len(source.AssigneeIDs)
+		return nil, err
+	}
+	tenantID := access.actor.TenantID()
+	ids := append(slices.Clone(candidates), command.Execution.PublisherID)
+	if !command.DryRun {
+		// Identity changes may be waiting for our project lock. Retry instead of waiting in reverse order.
+		if _, err := access.tx.ExecContext(ctx, `SELECT m.id FROM tenant_members m JOIN users u ON u.id = m.user_id
+			WHERE m.tenant_id = $1 AND m.id = ANY($2::text[])
+			ORDER BY m.id COLLATE "C" FOR SHARE OF m, u NOWAIT`, tenantID, ids); err != nil {
+			return nil, err
+		}
+	}
+	eligible, err := activeAutomationAssignees(ctx, access.tx, tenantID, access.projectID, ids)
+	if err != nil {
+		return nil, err
+	}
+	if !eligible[command.Execution.PublisherID] {
+		return nil, automationmodel.AssignmentForbidden()
+	}
+	next, excluded, err := source.AutomationAssignees(target.Mode, candidates, eligible)
+	result.ExcludedCount = excluded
+	if err != nil {
+		result.MemberIDs, result.AssignedCount = next, len(next)
+	}
+	return next, err
+}
+
 func applyPreviewOverlay(record *workitembiz.Record, overlay *automationtx.PreviewSourceOverlay) {
 	if overlay == nil {
 		return
 	}
 	if overlay.Status != "" {
 		record.Status = overlay.Status
+	}
+	if overlay.AssigneeIDs != nil {
+		record.AssigneeIDs = slices.Clone(overlay.AssigneeIDs)
 	}
 	if len(overlay.Values) > 0 {
 		values := maps.Clone(record.Values)
@@ -344,6 +443,36 @@ func (s *Service) UpdateAutomationWorkItemDatesTx(ctx context.Context, tx *sql.T
 		update.previewOverlay = input.PreviewOverlay
 	}
 	result, err := s.updateRecordInTransaction(ctx, access, input.ConfigRevision, source.ID, update, input.DryRun)
+	return result.ID, err
+}
+
+func (s *Service) AssignAutomationWorkItemTx(ctx context.Context, tx *sql.Tx, input automationtx.WorkItemMutationInput) (string, error) {
+	command := automationtx.ActionExecutionForActor(ctx, input.Actor)
+	if !command.MatchesAssignment() || !command.MatchesProject(tx, input.Actor, input.ProjectID) ||
+		command.DryRun != input.DryRun || (!input.DryRun && input.Actor.RequestID != command.RunID) ||
+		command.SourceID != input.SourceID || command.Execution.ProjectRevision != input.ConfigRevision ||
+		input.AssigneeResult == nil || !reflect.DeepEqual(command.Action, input.Action) {
+		return "", automationmodel.AuthorityUnavailable()
+	}
+	ctx = notificationtx.WithWriter(ctx, input.Notifications)
+	actor, err := actorFromAutomationActor(input.Actor)
+	if err != nil {
+		return "", err
+	}
+	access, err := loadRecordAccess(ctx, tx, actor, input.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	access.writing = !input.DryRun
+	update := recordUpdate{
+		UpdateRecordTxInput: workitemtx.UpdateRecordTxInput{Revision: command.SourceRevision},
+		previewOverlay:      input.PreviewOverlay,
+		assigneeResult:      input.AssigneeResult,
+	}
+	result, err := s.updateRecordInTransaction(ctx, access, input.ConfigRevision, input.SourceID, update, input.DryRun)
+	if err == nil {
+		input.AssigneeResult.MemberIDs, input.AssigneeResult.AssignedCount = result.AssigneeIDs, len(result.AssigneeIDs)
+	}
 	return result.ID, err
 }
 

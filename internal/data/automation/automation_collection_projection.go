@@ -145,6 +145,46 @@ func (s *Service) PreviewAutomationCollection(ctx context.Context, actor automat
 	if result.Truncated {
 		result.Samples = result.Samples[:automationCollectionPreviewSampleLimit]
 	}
+	// Resolve recipients after simulated assignments on the bounded, visible sample.
+	if automationmodel.RequiresAssignment(actions) && len(result.Samples) > 0 {
+		scoped, origin, err := s.loadAutomationRuleExecution(ctx, tx, rule, false)
+		if err != nil {
+			return automationbiz.AutomationCollectionPreview{}, err
+		}
+		for i := range result.Samples {
+			sample := &result.Samples[i]
+			source, err := s.automationSourceRecord(scoped, tx, origin, rule, sample.RecordID)
+			if err != nil {
+				return automationbiz.AutomationCollectionPreview{}, err
+			}
+			// The sample query already applied the filters and conditions.
+			reason, err := checkAutomationSource(scoped, tx, rule, source, 0)
+			if err != nil {
+				return automationbiz.AutomationCollectionPreview{}, err
+			}
+			if reason != "" {
+				sample.ActionStatus = "skipped"
+				for _, action := range actions {
+					sample.Steps = append(sample.Steps, automationmodel.AutomationPreviewStep{Kind: action.Kind, Status: "skipped", ReasonCode: reason})
+				}
+				continue
+			}
+			var preview automationbiz.AutomationPreview
+			if err := s.previewAutomationSteps(scoped, tx, origin, rule, configRevision, source, automationRunTrigger{}, &preview); err != nil {
+				return automationbiz.AutomationCollectionPreview{}, err
+			}
+			sample.Steps = preview.Steps
+			if preview.Status != "failed" && result.ActionIssue == nil {
+				sample.ActionStatus = preview.Status
+			}
+			for _, step := range sample.Steps {
+				if step.Kind == automationSendNotification {
+					sample.RecipientResolution = step.RecipientResolution
+				}
+			}
+		}
+		return result, tx.Commit()
+	}
 	if hasChannelAction && result.ActionIssue == nil {
 		for i := range result.Samples {
 			result.Samples[i].ActionStatus = "would_apply"

@@ -155,7 +155,7 @@ func (v AuthoringValidation) authoring(trigger, conditionMatch, conditions, acti
 }
 
 func (v AuthoringValidation) action(raw, trigger []byte, templateAction, recurring bool) error {
-	if err := v.ValidateObjectProperties(raw, "kind", "typeId", "title", "values", "workflowId", "fromStatusId", "toStatusId", "startDate", "dueDate", "recipients", "channelId", "notificationTemplate", "charts", "memberIds"); err != nil {
+	if err := v.ValidateObjectProperties(raw, "kind", "typeId", "title", "values", "workflowId", "fromStatusId", "toStatusId", "startDate", "dueDate", "recipients", "channelId", "notificationTemplate", "charts", "memberIds", "assignees"); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
@@ -171,7 +171,29 @@ func (v AuthoringValidation) action(raw, trigger []byte, templateAction, recurri
 	if recurring != (kind == automationSendMetricDigest) || (templateAction && kind == automationSendMetricDigest) {
 		return errors.New("metric digest actions require a recurring schedule on a project rule")
 	}
+	if kind != automationmodel.AutomationSetAssignees && fields["assignees"] != nil {
+		return errors.New("仅指派负责人动作可设置指派对象")
+	}
 	switch kind {
+	case automationmodel.AutomationSetAssignees:
+		if len(fields) != 2 || fields["assignees"] == nil {
+			return errors.New("指派负责人动作须且只能填写 kind 和 assignees")
+		}
+		var target automationmodel.AutomationAssignees
+		if err := json.Unmarshal(fields["assignees"], &target); err != nil {
+			return err
+		}
+		properties := []string{"kind", "mode", "onlyIfUnassigned"}
+		switch target.Kind {
+		case "members":
+			properties = append(properties, "memberIds")
+		case "role":
+			properties = append(properties, "roleId")
+		}
+		if err := v.ValidateObjectProperties(fields["assignees"], properties...); err != nil {
+			return err
+		}
+		return (automationmodel.AutomationAction{Kind: kind, Assignees: &target}).ValidateAssignees()
 	case automationSendMetricDigest:
 		return v.metricDigestAction(fields)
 	case automationSendNotification:

@@ -77,6 +77,10 @@ type RecordQueryFilter = viewsmodel.RecordQueryFilter
 // ViewQuickFilter is one named saved filter toggle belonging to a project work-item view.
 type ViewQuickFilter = viewsmodel.ViewQuickFilter
 
+type BoardSwimlaneBy = viewsmodel.BoardSwimlaneBy
+type BoardColumnLimit = viewsmodel.BoardColumnLimit
+type ProjectBoardViewSettings = viewsmodel.ProjectBoardViewSettings
+
 // MaxViewQuickFilters bounds saved view quick filters and quickFilterIds selections.
 const MaxViewQuickFilters = viewsmodel.MaxViewQuickFilters
 
@@ -202,6 +206,7 @@ type ViewInput struct {
 	FormulaSort        *RecordFormulaSort           `json:"formulaSort,omitempty"`
 	FieldSorts         []RecordFieldSort            `json:"fieldSorts,omitempty"`
 	GroupFieldID       string                       `json:"groupFieldId,omitempty"`
+	Board              *ProjectBoardViewSettings    `json:"board,omitempty"`
 	Tree               *ProjectTreeViewSettings     `json:"tree,omitempty"`
 	Schedule           *ProjectViewScheduleSettings `json:"schedule,omitempty"`
 	Revision           int64                        `json:"revision,omitempty"`

@@ -73,19 +73,5 @@ func (h *Handler) UpdateProjectSettings(ctx kratoshttp.Context, actor definition
 }
 
 func (h *Handler) validateProjectSettingsJSON(raw []byte) error {
-	required := [...]string{"name", "expectedName"}
-	count := 0
-	if err := h.hooks.ValidateObjectMembers(raw, false, func(name string, _ json.RawMessage) error {
-		if !slices.Contains(required[:], name) {
-			return errors.New("unknown project settings field")
-		}
-		count++
-		return nil
-	}); err != nil {
-		return err
-	}
-	if count != len(required) {
-		return errors.New("supply all project settings fields and the expected current name")
-	}
-	return nil
+	return h.validateAccessProperties(raw, []string{"name", "expectedName"}, "accessRequestsEnabled")
 }

@@ -36,6 +36,39 @@ type ViewQuickFilter struct {
 	Filter *RecordQueryFilter `json:"filter"`
 }
 
+const MaxBoardColumnLimits = 1000
+
+type BoardSwimlaneBy struct {
+	FieldID  string `json:"fieldId,omitempty"`
+	Property string `json:"property,omitempty"`
+}
+
+// Valid checks the choice of dimension. The project resolves the field.
+func (by BoardSwimlaneBy) Valid() bool {
+	return by.FieldID != "" && by.Property == "" || by.FieldID == "" && by.Property == "assignee"
+}
+
+type BoardColumnLimit struct {
+	StatusID string `json:"statusId"`
+	Limit    int    `json:"limit"`
+}
+
+type ProjectBoardViewSettings struct {
+	SwimlaneBy   *BoardSwimlaneBy   `json:"swimlaneBy,omitempty"`
+	ColumnLimits []BoardColumnLimit `json:"columnLimits,omitempty"`
+}
+
+func (board *ProjectBoardViewSettings) SwimlaneFieldID() string {
+	if board == nil || board.SwimlaneBy == nil {
+		return ""
+	}
+	return board.SwimlaneBy.FieldID
+}
+
+func (board *ProjectBoardViewSettings) HasLimits() bool {
+	return board != nil && len(board.ColumnLimits) != 0
+}
+
 type RecordQueryFilter struct {
 	All      []RecordQueryFilter `json:"all,omitempty"`
 	Any      []RecordQueryFilter `json:"any,omitempty"`
@@ -233,6 +266,7 @@ type ViewInput struct {
 	FormulaSort        *RecordFormulaSort           `json:"formulaSort,omitempty"`
 	FieldSorts         []RecordFieldSort            `json:"fieldSorts,omitempty"`
 	GroupFieldID       string                       `json:"groupFieldId,omitempty"`
+	Board              *ProjectBoardViewSettings    `json:"board,omitempty"`
 	Tree               *ProjectTreeViewSettings     `json:"tree,omitempty"`
 	Schedule           *ProjectViewScheduleSettings `json:"schedule,omitempty"`
 	Revision           int64                        `json:"revision,omitempty"`
@@ -264,6 +298,7 @@ type ProjectViewEditInput struct {
 	ViewInput
 	Revision        ProjectViewSettingsRevision `json:"revision"`
 	ReplaceCriteria bool                        `json:"replaceCriteria,omitempty"`
+	BoardSpecified  bool                        `json:"-"`
 }
 
 type ProjectViewSettings struct {

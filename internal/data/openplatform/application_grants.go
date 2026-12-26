@@ -3,6 +3,7 @@ package openplatform
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 
 	"github.com/AsterLabsHQ/aster-server/internal/biz/authz"
@@ -13,7 +14,7 @@ import (
 
 func scanApplicationProjectGrant(row platformdb.RowScanner) (openplatformbiz.ApplicationProjectGrant, error) {
 	var grant openplatformbiz.ApplicationProjectGrant
-	err := row.Scan(&grant.InstallationID, &grant.ProjectID, &grant.Role)
+	err := row.Scan(&grant.InstallationID, &grant.ProjectID, &grant.Role, &grant.AutomationAssign)
 	return grant, err
 }
 
@@ -27,7 +28,7 @@ func (s *Service) ApplicationProjectGrants(ctx context.Context, subject authz.Su
 		if _, err := findApplicationInstallation(ctx, tx, scope.TenantID(), installationID, false, false); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT g.installation_id, g.project_id, g.role FROM application_project_grants g
+		rows, err := tx.QueryContext(ctx, `SELECT g.installation_id, g.project_id, g.role, g.automation_assign FROM application_project_grants g
 			JOIN active_projects p ON (p.tenant_id, p.id) = (g.tenant_id, g.project_id)
 			WHERE g.tenant_id = $1 AND g.installation_id = $2 ORDER BY g.project_id`, scope.TenantID(), installationID)
 		if err != nil {
@@ -40,7 +41,11 @@ func (s *Service) ApplicationProjectGrants(ctx context.Context, subject authz.Su
 }
 
 func (s *Service) SetApplicationProjectGrant(ctx context.Context, subject authz.Subject, requestID, installationID, projectID, role string) (openplatformbiz.ApplicationProjectGrant, error) {
-	if role != "viewer" && role != "editor" {
+	return s.PutApplicationProjectGrant(ctx, subject, requestID, installationID, projectID, openplatformbiz.SetApplicationProjectGrantInput{Role: role})
+}
+
+func (s *Service) PutApplicationProjectGrant(ctx context.Context, subject authz.Subject, requestID, installationID, projectID string, input openplatformbiz.SetApplicationProjectGrantInput) (openplatformbiz.ApplicationProjectGrant, error) {
+	if input.Role != "viewer" && input.Role != "editor" {
 		return openplatformbiz.ApplicationProjectGrant{}, errs.Invalid("invalid_application_project_role", "应用项目权限只能是观察者或编辑者")
 	}
 	var grant openplatformbiz.ApplicationProjectGrant
@@ -49,25 +54,38 @@ func (s *Service) SetApplicationProjectGrant(ctx context.Context, subject authz.
 		if err != nil {
 			return err
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO application_project_grants (tenant_id, installation_id, project_id, role)
-			VALUES ($1, $2, $3, $4)
-			ON CONFLICT (tenant_id, installation_id, project_id) DO UPDATE SET role = excluded.role
-			WHERE application_project_grants.role IS DISTINCT FROM excluded.role`, scope.TenantID(), install.ID, scope.ProjectID(), role)
+		previous := openplatformbiz.ApplicationProjectGrant{InstallationID: install.ID, ProjectID: scope.ProjectID()}
+		var generation int64
+		err = tx.QueryRowContext(ctx, `SELECT role, automation_assign, assignment_generation FROM application_project_grants
+			WHERE (tenant_id, installation_id, project_id) = ($1, $2, $3) FOR UPDATE`, scope.TenantID(), install.ID, scope.ProjectID()).
+			Scan(&previous.Role, &previous.AutomationAssign, &generation)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		allowed, valid := input.ResolveAutomationAssignment(previous)
+		if !valid {
+			return errs.Invalid("invalid_automation_assignment_grant", "仅项目编辑者可获自动化指派权限")
+		}
+		grant = previous
+		grant.Role = input.Role
+		grant.AutomationAssign = allowed
+		if grant == previous {
+			return nil
+		}
+		if grant.AutomationAssign != previous.AutomationAssign {
+			generation++
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO application_project_grants
+			(tenant_id, installation_id, project_id, role, automation_assign, assignment_generation)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			ON CONFLICT (tenant_id, installation_id, project_id) DO UPDATE SET role = excluded.role,
+				automation_assign = excluded.automation_assign, assignment_generation = excluded.assignment_generation`,
+			scope.TenantID(), install.ID, scope.ProjectID(), grant.Role, grant.AutomationAssign, generation)
 		if err != nil {
 			return err
 		}
-		changed, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if changed > 0 {
-			if err := appendApplicationManagementAudit(ctx, tx, subject, requestID, "application.project_granted", install.ApplicationID, install.ID, scope.ProjectID(),
-				map[string]any{"role": role}); err != nil {
-				return err
-			}
-		}
-		grant = openplatformbiz.ApplicationProjectGrant{InstallationID: install.ID, ProjectID: scope.ProjectID(), Role: role}
-		return nil
+		return appendApplicationManagementAudit(ctx, tx, subject, requestID, "application.project_granted", install.ApplicationID, install.ID, scope.ProjectID(),
+			map[string]any{"role": grant.Role, "automationAssign": grant.AutomationAssign})
 	})
 	if err != nil {
 		return openplatformbiz.ApplicationProjectGrant{}, err

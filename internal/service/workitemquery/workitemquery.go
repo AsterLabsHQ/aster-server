@@ -346,17 +346,17 @@ func validateRecordSetJSON(raw json.RawMessage) error {
 }
 
 func validateRecordGroupJSON(raw []byte) error {
-	if err := validateObjectProperties(raw, "query", "groupBy", "search", "limit"); err != nil {
+	if err := validateObjectProperties(raw, "query", "groupBy", "swimlaneBy", "search", "limit"); err != nil {
 		return err
 	}
-	var fields, groupBy map[string]json.RawMessage
+	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
 	if err := validateRecordSetJSON(fields["query"]); err != nil {
 		return err
 	}
-	if err := validateRangeJSON(fields, "limit", 1, 1000); err != nil {
+	if err := validateRangeJSON(fields, "limit", 1, workitemquery.MaxRecordGroups); err != nil {
 		return err
 	}
 	var search *string
@@ -364,11 +364,18 @@ func validateRecordGroupJSON(raw []byte) error {
 		(json.Unmarshal(value, &search) != nil || search == nil || utf8.RuneCountInString(*search) > 200) {
 		return errors.New("search must be a text of up to 200 characters")
 	}
-	if err := validateObjectProperties(fields["groupBy"], "fieldId", "property"); err != nil {
-		return errors.New("groupBy requires fieldId or property")
-	}
-	if err := json.Unmarshal(fields["groupBy"], &groupBy); err != nil || len(groupBy) != 1 {
-		return errors.New("groupBy requires fieldId or property")
+	for _, name := range []string{"groupBy", "swimlaneBy"} {
+		dimension := fields[name]
+		if dimension == nil && name == "swimlaneBy" {
+			continue
+		}
+		if err := validateObjectProperties(dimension, "fieldId", "property"); err != nil {
+			return err
+		}
+		var by map[string]string
+		if err := json.Unmarshal(dimension, &by); err != nil || len(by) != 1 {
+			return errors.New("分组维度须指定一个字段或内置属性")
+		}
 	}
 	return nil
 }
