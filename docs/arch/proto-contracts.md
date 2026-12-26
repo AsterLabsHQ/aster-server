@@ -5,7 +5,7 @@
 | Go 包，相对 `github.com/AsterLabsHQ/aster-proto/` | 在服务端的用途 |
 | --- | --- |
 | `common/v1`、`common/<领域>/v1` | 消息、字段扩展和 108 个共享 HTTP 操作 |
-| `business/<领域>/v1`、`business/common/v1` | 340 个业务专用操作及相关模型 |
+| `business/<领域>/v1`、`business/common/v1` | 402 个业务网关专用操作及相关模型 |
 | `openapi/oauth/v1` | 令牌交换和成功响应 |
 | `business/support/agent/identity/v1`、`business/support/agent/workitem/v1` | 13 个专用 Agent 操作 |
 | `business/support/identity/v1` | [内部身份 RPC](../../internal/server/identity_rpc.go) 的客户端、服务端和消息，在 `dynamic` 和 `k8s` 模式下使用双向 TLS |
@@ -24,7 +24,7 @@ go test -count=1 -v ./internal/server -run '^TestProtoHTTPTypes$'
 
 1. 在维护仓评审消息、方法、HTTP 注解和补注，检查字段编号、预留字段、枚举、JSON 拼写、可空性和网关授权范围。待公开完整提交可用后，以 `go get "github.com/AsterLabsHQ/aster-proto@$FULL_SHA"` 选择版本，执行 `go mod tidy`，核对版本、校验和及[网关认可的完整提交](../../tools/protogen/revision)。禁止用本地替换或未发布依赖交付。
 2. [OpenAPI 3.1](../../api/openapi.yaml) 保留已经发布的原始字节，供 HTTP 嵌入、契约制品和独立兼容性检查使用。只有批准的协议变化才从维护仓审查过的投影更新此文档。历史目录 `tools/protogen` 只存审查数据，网关同步脚本依赖其中[授权顺序表](../../tools/protogen/baseline.tsv)的固定路径。该表及[组件锁](../../tools/protogen/components.sha256)源自 `4c94cbb0`。[文档门禁](../../api/baseline_test.go)比较文档字节、每个操作及公共参数、各组件和其余文档的规范 JSON 摘要。
-3. [依赖门禁](../../tools/archguard/proto_test.go)比对维护仓携带的原始[合并描述符锁](../../tools/protogen/descriptors.sha256)、授权表和组件锁，检查本地生成痕迹与可执行文件依赖。[注册表检查](../../internal/server/imported_contract_test.go)对实际链接的 61 个文件描述符执行确定性序列化，逐个核对[运行时摘要](../../tools/protogen/registry.sha256)，包括无 HTTP 绑定的类型和内部身份服务。该清单只覆盖服务端实际导入的包。额外的客户端转发视图不参与服务端构建。
+3. [依赖门禁](../../tools/archguard/proto_test.go)比对维护仓携带的原始[合并描述符锁](../../tools/protogen/descriptors.sha256)、授权表和组件锁，检查本地生成痕迹与可执行文件依赖。[注册表检查](../../internal/server/imported_contract_test.go)对实际链接的 63 个文件描述符执行确定性序列化，逐个核对[运行时摘要](../../tools/protogen/registry.sha256)，包括无 HTTP 绑定的类型和内部身份服务。该清单只覆盖服务端实际导入的包。额外的客户端转发视图不参与服务端构建。
 4. 所有检查只读。新增、删除或修改协议时，逐项核对旧版、新版及线上兼容性，单独评审受影响的锁和基线。检查失败不能自动批准新协议。修改路由或权限后运行 `go generate ./internal/server` 更新[权限文档](../../api/permissions.md)，按[网关版本更新](../services.md#网关版本更新)核对两个入口。依赖注入有变化时执行 `make wire check-wire`。回滚须一起恢复模块锁、契约基线、授权与网关版本。
 
 ## 仅导出 OpenAPI 文档
@@ -50,7 +50,7 @@ cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 
 [授权声明](../../internal/server/authorization_http_routes.go)引用生成的 Kratos 操作常量，例如 `routeauth.HTTP(workitempb.OperationCollaborationAPICreateRecordComment)`。[HTTP](../../internal/service/route/operations.go)读取 `google.api.http` 和共享操作扩展。分拆后的互补服务在描述符中带 Business、OAuth 或 Control 前缀，线上 RPC 名保持不变。
 
-[注册表](../../internal/service/protohttp/registrations.go)将 43 个原生 `Register…HTTPServer` 注册到不监听的 Kratos 路由器。Kratos v3 的 `WalkHandle` 给出整个服务器，故通过公开的 `mux.Router.Walk` 和 `Route.GetHandler` 取得单条处理函数。[Bind](../../internal/service/protohttp/server.go)校验归属、重复和遗漏。[registerHTTP](../../internal/server/server.go)只在真实入口挂载本域操作，沿用授权表的首次匹配顺序，避免归档、回收站等字面路径落入 ID 模板。
+[注册表](../../internal/service/protohttp/registrations.go)将 45 个原生 `Register…HTTPServer` 注册到不监听的 Kratos 路由器。Kratos v3 的 `WalkHandle` 给出整个服务器，故通过公开的 `mux.Router.Walk` 和 `Route.GetHandler` 取得单条处理函数。[Bind](../../internal/service/protohttp/server.go)校验归属、重复和遗漏。[registerHTTP](../../internal/server/server.go)只在真实入口挂载本域操作，沿用授权表的首次匹配顺序，避免归档、回收站等字面路径落入 ID 模板。
 
 生成的处理函数构造类型化请求，设置线上 operation 并校验返回类型。注册器的终端中间件接管调用，因而注册时无需另写逐方法服务桩。每次请求仅执行一次真实入口的中间件和对应鉴权动作。绑定阶段只记录正文目标，不能提前读取正文或调用请求的 Validate 方法。
 
@@ -60,23 +60,23 @@ cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 
 ## 迁移覆盖与例外
 
-基线含 414 条路径、524 个操作和 974 个 schema。其中 967 个数据模型有具体生成消息，7 个命名的条件约束只参与校验。[结构测试](../../internal/service/protohttp/corpus_test.go)从发布的 schema 构造不同变体的负载，逐个核对消息字段和 JSON 往返结果。这些结构样本不替代需要有效授权与实际数据的业务测试。以下两个网关列可重复计数，包含健康检查。未经过任一网关的 12 个操作是 Agent 运行时、尝试和提问等专用入口，仍由身份域负责。
+[基线](../../tools/protogen/baseline.tsv)含 414 条路径、524 个操作和 974 个 schema。其中 967 个数据模型有具体生成消息，7 个命名的条件约束只参与校验。[结构测试](../../internal/service/protohttp/corpus_test.go)从发布的 schema 构造不同变体的负载，逐个核对消息字段和 JSON 往返结果。这些结构样本不替代需要有效授权与实际数据的业务测试。以下两个网关列都计入 108 个共享操作，包含健康检查。两个网关都不转发的 13 个专用操作中，身份服务负责 12 个智能体运行时、执行和提问操作，工作项服务负责运行中的智能体调用工具（`callAgentRunTools`）。成员调用工具（`callMemberTools`）只经业务网关，须用成员令牌。
 
 | 领域 | 操作 | 常规 | 特殊 | 业务网关 | 开放网关 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| identity | 92 | 85 | 7 | 79 | 12 |
-| project | 110 | 110 | 0 | 110 | 2 |
-| workitem | 115 | 111 | 4 | 115 | 47 |
-| planning | 58 | 58 | 0 | 58 | 24 |
-| insights | 85 | 84 | 1 | 85 | 24 |
-| 总计 | 460 | 448 | 12 | 447 | 109 |
+| identity | 133 | 124 | 9 | 120 | 12 |
+| project | 115 | 115 | 0 | 115 | 2 |
+| workitem | 130 | 126 | 4 | 129 | 47 |
+| planning | 60 | 60 | 0 | 60 | 24 |
+| insights | 86 | 85 | 1 | 86 | 24 |
+| 总计 | 524 | 510 | 14 | 510 | 109 |
 
 特殊操作仍有 HTTP 绑定。表单、模板、重定向、文件流和内容协商保留专用处理逻辑。
 
 | 适配 | operationId |
 | --- | --- |
 | HTML | getAccountCenter、getAccountEnter、issueOrganizationSignInTicket |
-| 303 | startOrganizationSignIn |
+| 303 | startOrganizationSignIn、startConnectionSignIn、completeConnectionSignIn |
 | 表单 | completeOrganizationSignIn（303）、issueApplicationAccessToken（OAuth） |
 | YAML | getOpenAPI |
 | multipart | createRecordImport |

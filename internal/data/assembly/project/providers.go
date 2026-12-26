@@ -14,7 +14,7 @@ import (
 )
 
 // DeliverySet builds notification senders without the HTTP work-item pipeline.
-var DeliverySet = wire.NewSet(NewChannelConfig, NewDeliveryChannels, notification.NewNotificationChannelSender)
+var DeliverySet = wire.NewSet(NewChannelConfig, NewDeliveryChannels, notification.NewNotificationChannelSender, NewNotificationMailSender)
 
 var repositories = wire.NewSet(
 	NewDefinitionRepo, NewProjectMemberCleanup, NewAutomationRepo, NewChannelConfig, NewNotificationRepo,

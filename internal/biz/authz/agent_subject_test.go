@@ -34,16 +34,30 @@ func TestRunPermissionBoundary(t *testing.T) {
 	agent, _ := NewMemberSubject("tenant", "agent")
 	human, _ := NewMemberSubject("tenant", "human")
 	run, _ := NewAgentDelegatedSubject(agent, human, "project", "run", 1)
+	want := map[string]bool{
+		"agent_run.ask": true, "agent_run.record_read": true, "agent_run.record_search": true,
+		"agent_run.comment_add": true, "agent_run.record_patch": true,
+	}
 	for _, p := range Permissions() {
-		if p.Subjects&AgentDelegated != 0 && (p.Subjects != AgentDelegated || p.ID() != "agent_run.ask") {
+		if p.Subjects&AgentDelegated == 0 {
+			continue
+		}
+		if p.Subjects != AgentDelegated || !want[p.ID()] {
 			t.Errorf("unexpected delegated permission %s", p.ID())
 		}
-	}
-	for _, project := range []string{"project", "other"} {
-		_, err := NewProjectContext(new(sql.Tx), run, "tenant", project, "agent_run.ask")
-		if (err == nil) != (project == "project") {
-			t.Fatalf("project %q, unexpected error %v", project, err)
+		delete(want, p.ID())
+		if _, err := NewProjectContext(new(sql.Tx), run, "tenant", "project", p.ID()); err != nil {
+			t.Errorf("%s: %v", p.ID(), err)
 		}
+		if _, err := NewProjectContext(new(sql.Tx), run, "tenant", "other", p.ID()); !errors.Is(err, ErrSubjectNotAllowed) {
+			t.Errorf("%s outside run project: %v", p.ID(), err)
+		}
+		if _, err := NewProjectContext(new(sql.Tx), agent, "tenant", "project", p.ID()); !errors.Is(err, ErrSubjectNotAllowed) {
+			t.Errorf("%s without delegation: %v", p.ID(), err)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing delegated permissions: %v", want)
 	}
 }
 

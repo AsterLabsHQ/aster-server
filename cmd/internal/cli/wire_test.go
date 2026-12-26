@@ -54,11 +54,12 @@ func TestWireCommandGraphs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(delivery) != 3 || delivery[0].Run == nil || delivery[1].Run == nil || delivery[2].Run == nil {
+	if len(delivery) != 3 || delivery[0].Run == nil || delivery[1].Run == nil || delivery[2].Name != "identity_mail" || delivery[2].Run == nil {
 		t.Fatal("incomplete event delivery graph")
 	}
-	if start, err := wireWorkflowJobs(cfg, resources, client.Store); err != nil || start == nil {
-		t.Fatalf("missing workflow runner: %v", err)
+	cfg.SingleSignOn.Key = conf.NewSecretBytes([]byte("invalid"))
+	if wireWorkflowJobs(cfg, resources, client.Store) == nil {
+		t.Fatal("missing workflow runner")
 	}
 	if wireSchema(resources) == nil || wireAutomation(cfg, resources, client.Store) == nil || wireIdentity(resources) == nil ||
 		wireSearch(resources) == nil || wireHolidayImporter(resources) == nil {
@@ -68,23 +69,14 @@ func TestWireCommandGraphs(t *testing.T) {
 		t.Fatalf("constructors opened %d database connections", n)
 	}
 
-	// Without SMTP settings, notification_mail is not started.
-	mailSender, err := NewNotificationMailSender(cfg)
-	if err != nil || mailSender != nil {
-		t.Fatalf("unconfigured notification mail sender = (%v, %v), want (nil, nil)", mailSender, err)
-	}
 	cfg.Mail = conf.MailConfig{SMTPAddr: "127.0.0.1:2525", From: "no-reply@example.test"}
-	mailSender, err = NewNotificationMailSender(cfg)
-	if err != nil || mailSender == nil {
-		t.Fatalf("configured notification mail sender = (%v, %v)", mailSender, err)
+	if _, err := wireDelivery(cfg, resources); err == nil {
+		t.Fatal("delivery accepted an invalid identity key")
 	}
-	withSMTP, err := NewDeliveryQueues(nil, nil, cfg.Webhook.SigningKey.Bytes(), nil, nil, nil, nil, mailSender)
-	if err != nil || len(withSMTP) != 4 || withSMTP[3].Name != "notification_mail" {
+	cfg.SingleSignOn.Key = conf.NewSecretBytes(make([]byte, 32))
+	withSMTP, err := wireDelivery(cfg, resources)
+	if err != nil || len(withSMTP) != 4 || withSMTP[3].Name != "notification_mail" || withSMTP[3].Run == nil {
 		t.Fatalf("queues with SMTP = %+v, %v", withSMTP, err)
-	}
-	withoutSMTP, err := NewDeliveryQueues(nil, nil, cfg.Webhook.SigningKey.Bytes(), nil, nil, nil, nil, nil)
-	if err != nil || len(withoutSMTP) != 3 {
-		t.Fatalf("queues without SMTP = %+v, %v", withoutSMTP, err)
 	}
 }
 

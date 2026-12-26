@@ -122,12 +122,12 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 ### 组织单点登录
 
-组织所有者可接入自己的 OpenID Connect 登录服务。身份服务（或 `ones serve`）读取以下配置，其他进程忽略。
+组织所有者可接入自己的 OpenID Connect 登录服务。身份服务和 `ones serve` 使用同一套[登录客户端](../internal/data/identity/oidc.go)配置。`ones deliver-events` 也读取身份密钥，用于[邮件投递](#邮件)。
 
 | 环境变量 | 说明 |
 |---|---|
-| `ONES_IDENTITY_KEY` | Base64 编码的 32 字节密钥，用于加密客户端密钥。所有身份副本使用同一个值。未配置时，相关写接口返回 409 `identity_key_not_configured`，其他登录方式不受影响 |
-| `ONES_SSO_PRIVATE_CIDRS` | 允许登录服务所在的私有网段，逗号分隔。默认只能访问公网地址 |
+| `ONES_IDENTITY_KEY` | Base64 编码的 32 字节密钥，用于加密登录服务的客户端密钥和待发身份邮件。所有身份副本使用同一个值。未配置时，接入登录服务、请求验证码和创建邀请等操作返回 409 `identity_key_not_configured` |
+| `ONES_SSO_PRIVATE_CIDRS` | 仅身份服务和 `ones serve` 读取。用逗号分隔允许登录服务所在的私有网段。默认只能访问公网地址 |
 
 - 请将密钥与数据库备份分开保管。更换或丢失后，已保存的客户端密钥无法解密，须由各组织重新填写。
 - 在登录服务中登记的回调地址为 `<组织源站>/open/v1/auth/connections/<连接 ID>/callback`。
@@ -135,15 +135,15 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 
 ### 邮件
 
-验证码、组织邀请和成员通知的邮件由 `ones deliver-events` 投递，[SMTP 客户端](../pkg/smtpmail/client.go)只在该进程使用。身份服务只保存加密后的待发内容，不连接邮件服务器。
+只有 `ones deliver-events` 读取以下配置，使用 [SMTP 客户端](../pkg/smtpmail/client.go)发送验证码、组织邀请、应急登录通知和成员通知。身份服务只保存加密后的待发身份邮件，不连接邮件服务器。
 
 | 环境变量 | 说明 |
 |---|---|
-| `ONES_SMTP_ADDR` | 邮件服务器的主机和端口。留空则不发送邮件 |
-| `ONES_SMTP_USER`、`ONES_SMTP_PASSWORD` | 可选的登录凭据 |
-| `ONES_MAIL_FROM` | 发件地址 |
+| `ONES_SMTP_ADDR` | 邮件服务器的主机和端口。停用邮件时将本表四项全部留空 |
+| `ONES_SMTP_USER`、`ONES_SMTP_PASSWORD` | 可选的登录凭据，须同时设置或同时留空 |
+| `ONES_MAIL_FROM` | 配置 SMTP 时必填的发件地址 |
 
-设置 `ONES_SMTP_ADDR` 时，`deliver-events` 还需要与身份服务相同的 `ONES_IDENTITY_KEY`，用于解密待发内容。
+设置 `ONES_SMTP_ADDR` 时，`deliver-events` 还需要与身份服务相同的 `ONES_IDENTITY_KEY`，用于解密待发身份邮件。缺少密钥时[配置校验](../internal/conf/config.go)失败，整个投递进程无法启动。两条邮件队列的启停和结算见[后台任务](arch/background-jobs.md#后台任务运行契约)。
 
 ### 后端发现模式
 
@@ -266,6 +266,9 @@ make check-contracts
 go test -race -mod=readonly ./internal/infra/discovery -run 'Test(Discovery|Pool|Watcher|Registry|Kubernetes|EndpointSlice|Nacos)'
 go test -race -mod=readonly ./internal/conf -run 'Test(Backend|Gateway|Discovery)'
 go test -race -mod=readonly ./internal/server -run 'Test(Backend|Gateway|IdentityRPC|IdentityClient|Discovery)'
+go test -mod=readonly ./internal/conf -run '^TestMailAndIdentityKeyDeliverEventsConfig$'
+go test -mod=readonly ./internal/data/identity -run '^TestOIDCClient'
+go test -mod=readonly ./pkg/smtpmail ./internal/service/agenttools
 ```
 
 预期依次为 200、401（缺少 Basic 凭据）、404、404。使用安装密钥成功换取令牌后，可在同一 Host 上通过开放网关请求 `GET /open/v1/me` 核验安装身份。
