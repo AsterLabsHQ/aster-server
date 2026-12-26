@@ -133,6 +133,18 @@ TerminationGrace >= DrainWait + DeregisterTimeout + ShutdownTimeout + 3s + 4s + 
 - 在登录服务中登记的回调地址为 `<组织源站>/open/v1/auth/connections/<连接 ID>/callback`。
 - 身份服务须能通过 HTTPS 访问登录服务，并信任其证书。请求不跟随重定向，10 秒超时。
 
+### 邮件
+
+验证码、组织邀请和成员通知的邮件由 `ones deliver-events` 投递，[SMTP 客户端](../pkg/smtpmail/client.go)只在该进程使用。身份服务只保存加密后的待发内容，不连接邮件服务器。
+
+| 环境变量 | 说明 |
+|---|---|
+| `ONES_SMTP_ADDR` | 邮件服务器的主机和端口。留空则不发送邮件 |
+| `ONES_SMTP_USER`、`ONES_SMTP_PASSWORD` | 可选的登录凭据 |
+| `ONES_MAIL_FROM` | 发件地址 |
+
+设置 `ONES_SMTP_ADDR` 时，`deliver-events` 还需要与身份服务相同的 `ONES_IDENTITY_KEY`，用于解密待发内容。
+
 ### 后端发现模式
 
 `ONES_DISCOVERY_MODE` 默认是 `static`。上面的本机脚本使用各服务的静态 HTTP 源站，身份校验仍走 `GET /open/v1/me`。此模式不开 gRPC 端口。旧版 `ones serve`、迁移和 worker 忽略拆分服务的发现配置。
