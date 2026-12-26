@@ -44,6 +44,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | global_search | query | tenant | member, installation | projects:read or work_items:read | Per-category scope and current row, field and container visibility before scoring, count and projection | active or eligible archived | omitted | — |
 | global_search | suggest | tenant | member, installation | projects:read or work_items:read | Title-only projection under the same current visibility rules | active | omitted | — |
 | member_access_token | manage | tenant | member | — | Active members manage their own tokens. Active tenant administrators can inspect or revoke other tokens and issue read-only agent tokens | active issuance or retained metadata | forbidden | Only the person can issue their own human token. Issuance and revocation recheck the caller under the directory and linked-account locks. Agent tokens are restricted to explicitly approved reads within existing permissions |
+| member_handover | create | project | member | — | Current human direct project administrator for two human project members, with an active successor | active project | forbidden | Lock directory, both members, linked accounts and project, recheck the preview hash and queue the first 5000 eligible items on record_batch |
+| member_handover | preview | project | member | — | Current human direct project administrator for two human project members, with an active successor | active project | forbidden | Count matching open assignments and visible blockers in one read snapshot. Hidden items contribute only to the hidden count |
 | member_notification | acknowledge | tenant | member | — | Current recipient and current source visibility | retained | concealed | Recheck recipient and source access under the write locks |
 | member_notification | read | tenant | member | — | Current recipient and retained content subject to current visibility | retained | omitted | — |
 | member_notification_preferences | read | tenant | member | — | Active members read their own notification preferences | default or saved | forbidden | — |
@@ -98,8 +100,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | recent_item | read | tenant | member | — | Current user's recent items with live target access | retained and visible now | omitted | — |
 | record_batch | cancel | project | member | — | Project read access and the member who created the batch | queued or running | concealed | Lock the batch and end its lease. A group in progress is rolled back |
 | record_batch | create | project | member | — | Project write access, or project administrator or editor to delete | active project | forbidden | Store the member and the items. The worker checks every item again |
-| record_batch | execute | project | process | — | Process claims a due batch and reauthorizes the member who created it | queued or running | forbidden | Apply the rules of the direct batch operations to every item under the project write lock |
-| record_batch | read | project | member | — | Project read access and the member who created the batch | not expired | concealed | — |
+| record_batch | execute | project | process | — | Process claims a due batch and reauthorizes the member who created it | queued or running | forbidden | Apply the rules of the direct batch operations to every item under the project write lock. Handover groups also lock both participants and recheck direct project administration |
+| record_batch | read | project | member | — | Project read access and the member who created the batch; handover rejections also require current human direct project administration and current row visibility | not expired | concealed | — |
 | record_export | cancel | project | member | — | Project read access and the member who created the export | not expired | concealed | Lock the export, end its lease and give up its file |
 | record_export | create | project | member | — | Project read access and current readable columns | active project | forbidden | Store the member. The worker checks export grants and visibility again |
 | record_export | download | project | member | — | Project read access and the member who created the export | ready and not expired | concealed | Compare the current row, export and field access with the file before signing a short-lived address |
@@ -367,6 +369,8 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}` | installation | member-session, member-token, installation-token | work_items:write |
 | POST | `/open/v1/projects/{projectId}/links/{relationId}:replace` | installation | member-session, member-token, installation-token | work_items:write |
 | GET | `/open/v1/projects/{projectId}/member-candidates` | member-only | member-session, member-token (human or agent) | — |
+| POST | `/open/v1/projects/{projectId}/member-handovers` | member-only | member-session, member-token | — |
+| POST | `/open/v1/projects/{projectId}/member-handovers:preview` | member-only | member-session, member-token | — |
 | GET | `/open/v1/projects/{projectId}/members` | member-only | member-session, member-token (human or agent) | — |
 | DELETE | `/open/v1/projects/{projectId}/members/{memberId}` | member-only | member-session, member-token | — |
 | PUT | `/open/v1/projects/{projectId}/members/{memberId}` | member-only | member-session, member-token | — |

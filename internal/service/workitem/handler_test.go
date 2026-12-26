@@ -286,7 +286,14 @@ type stubProjectReader struct {
 	lastSprintQuery       workitemquery.ProjectSprintQuery
 	lastSprintReportQuery workitemquery.SprintReportQuery
 	lastHistoryQueryInput workitemquery.RecordHistoryQueryInput
+	handoverPreview       workitemquery.MemberHandoverPreview
+	lastHandoverInput     workitembiz.MemberHandoverInput
 	err                   error
+}
+
+func (s *stubProjectReader) PreviewMemberHandover(_ context.Context, _ workitembiz.Actor, projectID string, input workitembiz.MemberHandoverInput) (workitemquery.MemberHandoverPreview, error) {
+	s.lastProjectID, s.lastHandoverInput = projectID, input
+	return s.handoverPreview, s.err
 }
 
 func (s *stubProjectReader) MyWork(_ context.Context, _ workitembiz.Actor, input workitembiz.MyWorkQuery) (workitembiz.MyWorkPage, error) {

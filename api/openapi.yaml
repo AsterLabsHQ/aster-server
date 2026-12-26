@@ -19298,6 +19298,68 @@ paths:
                 $ref: '#/components/schemas/RecordBatch'
         default:
           $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/member-handovers:preview:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: previewMemberHandover
+      tags:
+      - Records
+      summary: Preview a project member's work handover
+      description: A project administrator can preview open work for one member and one successor without changing assignments.
+        Choose the assignment kinds and work item types to include. Frozen, terminated and archived items and assignments
+        the successor cannot hold are blocked. Items hidden from the caller are counted without identifying them. When
+        using a member session cookie, send its CSRF header.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberHandoverInput'
+      responses:
+        '200':
+          description: Counts, visible blockers and a hash for the handover request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberHandoverPreview'
+        default:
+          $ref: '#/components/responses/Error'
+  /open/v1/projects/{projectId}/member-handovers:
+    parameters:
+    - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: createMemberHandover
+      tags:
+      - Records
+      summary: Queue a project member's work handover
+      description: A project administrator submits the same selection and successor with the preview hash. The batch
+        covers the first 5000 eligible items. Preview again after completion to hand over any remaining work. Each group
+        rechecks permissions and assignments. Use getRecordBatch, listRecordBatchRejections and cancelRecordBatch to
+        follow or stop the batch. Hidden rejections contribute only to the count. History, comments, work time and finished
+        nodes stay with the original member. Project membership and permissions are unchanged. When using a member session
+        cookie, send its CSRF header.
+      security:
+      - bearerAuth: []
+      - memberSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberHandoverInput'
+      responses:
+        '202':
+          description: The handover batch owned by the caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordBatch'
+        default:
+          $ref: '#/components/responses/Error'
   /open/v1/projects/{projectId}/records:
     parameters:
     - $ref: '#/components/parameters/ProjectId'
@@ -50175,6 +50237,9 @@ components:
           description: The batch and its rejections are forgotten after this time, 24 hours after it was created. The
             changes stay.
           format: date-time
+        handover:
+          type: boolean
+          description: True for a member handover. Its action is update.
       description: A change of many work items that runs in the background. It belongs to the member who created it;
         nobody else can see it.
       additionalProperties: false
@@ -50216,6 +50281,97 @@ components:
             $ref: '#/components/schemas/RecordBatchRejection'
           description: In the order in which the groups of items were tried.
           maxItems: 5000
+      additionalProperties: false
+    MemberHandoverInput:
+      type: object
+      required:
+      - memberId
+      - successorId
+      properties:
+        memberId:
+          $ref: '#/components/schemas/Id'
+          description: The project member handing over work. The member may already be disabled.
+        successorId:
+          $ref: '#/components/schemas/Id'
+          description: A different, active project member. Neither member may be an agent.
+        kinds:
+          type: array
+          items:
+            type: string
+            enum:
+            - assignee
+            - roles
+            - nodeOwners
+          description: Omit to include all three kinds of assignment.
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+        typeIds:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+          description: Omit to include all work item types.
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+        previewHash:
+          type: string
+          description: Omit for preview. To queue a handover, supply the hash from the preview of the same selection
+            and successor.
+          pattern: ^[0-9a-f]{64}$
+      additionalProperties: false
+    MemberHandoverPreview:
+      type: object
+      required:
+      - assigneeItems
+      - roleItems
+      - nodeOwnerItems
+      - soleActiveNodeItems
+      - hiddenItems
+      - blockedItems
+      - eligibleItems
+      - rejections
+      - previewHash
+      properties:
+        assigneeItems:
+          type: integer
+          description: Open items assigned to the member.
+          minimum: 0
+        roleItems:
+          type: integer
+          description: Open items where the member holds a role.
+          minimum: 0
+        nodeOwnerItems:
+          type: integer
+          description: Open items with the member selected for an unfinished node.
+          minimum: 0
+        soleActiveNodeItems:
+          type: integer
+          description: Open items where an active node has no other eligible owner.
+          minimum: 0
+        hiddenItems:
+          type: integer
+          description: Matching items the caller cannot see.
+          minimum: 0
+        blockedItems:
+          type: integer
+          description: All matching visible items that cannot be handed over automatically.
+          minimum: 0
+        eligibleItems:
+          type: integer
+          description: Matching visible items eligible for handover before the batch limit.
+          minimum: 0
+        rejections:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecordBatchRejection'
+          description: Reasons for the first 5000 blocked visible items.
+          maxItems: 5000
+        previewHash:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+      description: Each count measures distinct work items. One visible item can match several kinds. Hidden items contribute
+        only to hiddenItems.
       additionalProperties: false
     RecordExport:
       type: object

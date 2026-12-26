@@ -91,6 +91,7 @@ type PresetRepo interface {
 // BatchRepo keeps background jobs separate from synchronous previews and updates.
 type BatchRepo interface {
 	CreateRecordBatch(context.Context, Actor, string, RecordBatchInput) (RecordBatch, error)
+	CreateMemberHandover(context.Context, Actor, string, MemberHandoverInput) (RecordBatch, error)
 	RecordBatches(context.Context, Actor, string) (RecordBatchList, error)
 	RecordBatch(context.Context, Actor, string, string) (RecordBatch, error)
 	RecordBatchRejections(context.Context, Actor, string, string) (RecordBatchRejectionList, error)
