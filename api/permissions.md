@@ -10,8 +10,12 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | agent_run | answer | work_item | member | — | Triggering human with current access | active | forbidden | Check revision, open question and delegation before requeueing the same run |
 | agent_run | ask | work_item | agent-delegated | — | Active delegated attempt with the ask_human tool | active | concealed | Revalidate the run credential, current lease, participants and source in the question transaction. Release the attempt on success |
+| agent_run | comment_add | work_item | agent-delegated | — | Both participants may comment on the run item with the comment_add tool | active | forbidden | Recheck the credential, lease and tool in the write transaction. Replay within the same run |
 | agent_run | control | work_item | member | — | Triggering human or direct project administrator with current access | active | forbidden | Check revision, authority and state. Resume only after cleanup and renewed permission checks |
 | agent_run | read | work_item | member | — | Direct human project member with current work item visibility | retained | concealed | Recheck parent visibility on every page. Only the triggering member can see the manual instruction |
+| agent_run | record_patch | work_item | agent-delegated | — | Both participants may apply the exact patch to the assigned run item with the record_patch tool | active | forbidden | Recheck the credential, lease, execution mode, tool and agent revision in the write transaction |
+| agent_run | record_read | work_item | agent-delegated | — | Active delegated attempt with the record_read tool | active | concealed | Read only the data visible to both the agent and the triggering member in the run project |
+| agent_run | record_search | work_item | agent-delegated | — | Active delegated attempt with the record_search tool | active | omitted | Apply both participants' visibility in the run project before ordering and paging |
 | agent_run | start | work_item | member | — | Direct human project editor or administrator and an eligible agent with work item access | active | forbidden | Recheck permissions on manual retries. Execute requires the agent to be the sole assignee. Record rejected assignments and mentions as failed runs |
 | agent_runtime | claim | tenant | runtime | — | Registered runtime bound to a compatible queued run | active | forbidden | Check organization and agent capacity in the claim transaction. Only replay a still valid claim to the same instance |
 | agent_runtime | execute | tenant | runtime | — | Current owner of a live attempt | active | concealed | Lock and recheck the runtime, attempt and lease before starting, rotating or renewing. Never replay a run credential |
@@ -42,6 +46,8 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 | member_access_token | manage | tenant | member | — | Active members manage their own tokens. Active tenant administrators can inspect or revoke other tokens and issue read-only agent tokens | active issuance or retained metadata | forbidden | Only the person can issue their own human token. Issuance and revocation recheck the caller under the directory and linked-account locks. Agent tokens are restricted to explicitly approved reads within existing permissions |
 | member_notification | acknowledge | tenant | member | — | Current recipient and current source visibility | retained | concealed | Recheck recipient and source access under the write locks |
 | member_notification | read | tenant | member | — | Current recipient and retained content subject to current visibility | retained | omitted | — |
+| member_notification_preferences | read | tenant | member | — | Active members read their own notification preferences | default or saved | forbidden | — |
+| member_notification_preferences | update | tenant | member | — | Active members change their own notification preferences | default or saved | forbidden | Recheck membership under the directory lock and match the expected revision |
 | member_work_time | read | tenant | member | — | Active members read their own working time and absences. Active tenant administrators read any active tenant member's working time | active | concealed | — |
 | member_work_time | write | tenant | member | — | Active members replace their own working time and absences. Active tenant administrators replace any active tenant member's working time | active | concealed | Lock the tenant directory and member identities in canonical order, recheck caller and target authority, and compare expectedRevision under the row lock |
 | metric_board | edit | project | member | — | Current project administrator or eligible board collaborator; access and lifecycle operations may require administration | active or eligible soft deleted | forbidden | Recheck the parent and board under existing write locks |
@@ -148,7 +154,7 @@ HTTP credentials control entry to the handler. Domain policies control which obj
 
 ## HTTP entries
 
-Only entries marked `member-token (human or agent)` accept agent member tokens. Other `member-token` entries require a human. Agent reads still require normal resource permissions. Runtime credentials are accepted only on the HTTPS runtime control routes. Run credentials are restricted to HTTPS POST on the matching run's questions endpoint.
+Only entries marked `member-token (human or agent)` accept agent member tokens. Other `member-token` entries require a human. Agent reads still require normal resource permissions. Runtime credentials are accepted only on the HTTPS runtime control routes. Run credentials allow HTTPS POST to the matching run's questions endpoint and to `/open/v1/agent-runtime/v1/mcp`. Each tool requires a live delegation and the configured tool grant. Both participants' permissions apply.
 
 | Method | Path | Entry class | Allowed credentials | Installation scope alternatives |
 | --- | --- | --- | --- | --- |
@@ -218,7 +224,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | DELETE | `/open/v1/holiday-calendars/{region}/{year}` | account-session | account-session | — |
 | GET | `/open/v1/holiday-calendars/{region}/{year}` | member-only | member-session, member-token (human or agent) | — |
 | PUT | `/open/v1/holiday-calendars/{region}/{year}` | account-session | account-session | — |
-| POST | `/open/v1/mcp` | credential-exchange | member-token | — |
+| POST | `/open/v1/mcp` | member-token-only | member-token | — |
 | GET | `/open/v1/me` | installation | member-session, member-token (human or agent), installation-token | none |
 | GET | `/open/v1/me/followed-work-items` | member-only | member-session, member-token (human or agent) | — |
 | GET | `/open/v1/me/identity-links` | session-only | member-session | — |
@@ -687,7 +693,7 @@ Only entries marked `member-token (human or agent)` accept agent member tokens. 
 | `ones bench-write` | benchmark | Explicit benchmark database guard. Runs benchmark writes and fixture workers. |
 | `ones create-platform-admin` | operator | Operator database write authority. Establishes a personal platform administrator. |
 | `ones create-tenant` | operator | Operator database write authority. Bootstraps the owner of an organization. |
-| `ones deliver-events` | worker | Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery. |
+| `ones deliver-events` | worker | Runtime database role and signing key. Recheck webhook subscription and channel audience at delivery. With SMTP configured, use the identity key to decrypt queued identity mail and recheck member preferences and visibility before sending notification mail. |
 | `ones disable-sso-required` | operator | Operator database write authority. Ends the enforced sign-in of one organization when its service fails. |
 | `ones file-lifecycle` | operator | Database read access to upload lifetimes. Prints lifecycle rules for an operator to apply separately. |
 | `ones import-holidays` | operator | Operator database write authority and access to the supplied holiday calendar file. |
