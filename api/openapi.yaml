@@ -7646,6 +7646,10 @@ paths:
 
         archived filters apply to work items.
 
+        The description scope of work items includes the names of files in attachment fields, and the
+
+        comment scope the names of files attached to comments.
+
         Counts, matches and excerpts reflect current read access to the resource and its text.
 
         Members can find their own personal views and search readable comments and archives.
@@ -32450,7 +32454,8 @@ components:
             $ref: '#/components/schemas/SearchMatchScope'
           description: 'An omitted or empty selection uses title, description and comment where applicable. The title
             scope includes work item codes: a keyword such as STORY-42 finds the item with this code first, then items
-            whose codes start with it.'
+            whose codes start with it. The names of attached files belong to the description scope, for files of comments
+            to the comment scope.'
           maxItems: 3
           uniqueItems: true
         includeCompleted:
