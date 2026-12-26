@@ -121,7 +121,7 @@ reach identity. See the [startup guide](docs/services.md) and [example settings]
 | `dynamic` | Register and discover instances through Nacos. Compose uses this mode for all five backends and both gateways. |
 | `k8s` | Watch EndpointSlices for Service `identity` in `ONES_DISCOVERY_NAMESPACE`. Grant the four callers [namespaced access](deploy/k8s/discovery-rbac.yaml). |
 
-Both `dynamic` and `k8s` use [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/0c05c7d153ce3e9bd48d91781c1c322511faee2f/business/support/identity/v1/identity.proto)
+Both `dynamic` and `k8s` use [Identity.Authenticate](https://github.com/AsterLabsHQ/aster-proto/blob/074f96b41f61995acd77111b9b9b38d7c28c2767/business/support/identity/v1/identity.proto)
 with the existing RPC certificates. Backends ignore service URL settings in these modes.
 Use `k8s` for discovery testing only until the backend and gateway mTLS rollout is verified.
 
