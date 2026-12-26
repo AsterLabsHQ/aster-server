@@ -66,6 +66,8 @@ topologySpreadConstraints:
 
 {{/* Settings of every service and worker. */}}
 {{- define "aster.commonEnv" -}}
+{{- $name := .name -}}
+{{- with .root -}}
 - name: ONES_PRIMARY_DOMAIN
   value: {{ required "primaryDomain is required" .Values.primaryDomain | quote }}
 - name: ONES_TENANT_ADDRESS_MODE
@@ -73,11 +75,14 @@ topologySpreadConstraints:
 {{- if .Values.telemetry.enabled }}
 - name: ONES_OTEL_ENABLED
   value: "true"
+- name: ONES_OTEL_SERVICE_NAME
+  value: ones-{{ $name }}
 - name: ONES_OTEL_EXPORTER_OTLP_ENDPOINT
   value: {{ required "telemetry.endpoint is required" .Values.telemetry.endpoint | quote }}
 - name: ONES_OTEL_INSECURE
   value: {{ .Values.telemetry.insecure | quote }}
 {{- end }}
+{{- end -}}
 {{- end -}}
 
 {{/* Do not repeat a name that the chart sets itself. */}}

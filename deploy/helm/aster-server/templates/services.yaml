@@ -78,7 +78,7 @@ spec:
             - {name: grpcs, containerPort: 9101}
             {{- end }}
           env:
-            {{- include "aster.commonEnv" $root | nindent 12 }}
+            {{- include "aster.commonEnv" (dict "root" $root "name" $name) | nindent 12 }}
             - name: ONES_{{ upper $name }}_ADDR
               value: "0.0.0.0:{{ index $ports $name }}"
             - name: ONES_HTTP_TIMEOUT

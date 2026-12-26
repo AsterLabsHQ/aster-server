@@ -42,7 +42,7 @@ spec:
           args: [{{ $command }}]
           {{- include "aster.containerSecurity" $root | nindent 10 }}
           env:
-            {{- include "aster.commonEnv" $root | nindent 12 }}
+            {{- include "aster.commonEnv" (dict "root" $root "name" $name) | nindent 12 }}
             {{- include "aster.secretEnv" (dict "env" "ONES_DATABASE_URL" "secret" $root.Values.database.workerSecret "key" "url") | nindent 12 }}
             {{- if has $name (list "workflow-jobs" "file-jobs") }}
             {{- include "aster.fileStoreEnv" $root | nindent 12 }}

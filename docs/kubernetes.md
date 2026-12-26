@@ -1,8 +1,8 @@
 # 用 Helm 部署后端
 
-[aster-server Chart](../deploy/helm/aster-server) 部署五个后端服务、后台进程和数据库迁移任务，以 [`k8s` 发现模式](services.md#kubernetes-发现)和双向 TLS 运行。网关的 Chart 由 aster-gateway 维护。媒体协调进程需要[专用节点](media-processing.md)，不在 Chart 内。
+[aster-server Chart](../deploy/helm/aster-server) 部署五个后端服务、后台进程和数据库迁移任务，以 [`k8s` 发现模式](services.md#kubernetes-发现)和双向 TLS 运行。网关的 Chart 由 [aster-gateway](https://github.com/AsterLabsHQ/aster-gateway) 维护，须装在同一命名空间，并使用同一签发者和信任域。媒体协调进程需要[专用节点](media-processing.md)，不在 Chart 内。
 
-清单已离线校验，尚未在真实集群联验。生产切流前先完成后端与网关的联验。
+清单已离线校验，尚未在真实集群安装。生产切流前先完成后端与网关的联验。
 
 ## 前提
 
@@ -42,7 +42,7 @@ Chart 不创建也不接收密钥，只引用同一命名空间里已有的 Secr
    helm upgrade --install aster deploy/helm/aster-server --namespace aster -f values.yaml
    ```
 
-3. 单租户模式下，建好唯一的组织后服务才能就绪。命令会输出初始设置链接，请按密钥保管。
+3. 建立组织。单租户模式只能有一个。命令会输出初始设置链接，请按密钥保管。
 
    ```bash
    kubectl -n aster exec deploy/workflow-jobs -- ones create-tenant SLUG NAME --owner-login LOGIN --owner-name NAME

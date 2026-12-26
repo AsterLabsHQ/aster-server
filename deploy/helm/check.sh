@@ -54,7 +54,9 @@ render minimal | jq -e '
 render full | jq -e '
   ([.[] | select(.kind == "Deployment" and .metadata.name == "insights")][0].spec.template.spec.terminationGracePeriodSeconds == 60) and
   ([.[] | select(.kind == "Deployment" and any(.spec.template.spec.volumes[]; .name == "kafka")) | .metadata.name] | sort ==
-    ["project-events", "relay-events"])' >/dev/null || { echo "The full configuration is wrong" >&2; exit 1; }
+    ["project-events", "relay-events"]) and
+  ([.[] | select(.kind == "Deployment")] | all(.metadata.name as $name |
+    any(.spec.template.spec.containers[0].env[]; .name == "ONES_OTEL_SERVICE_NAME" and .value == "ones-\($name)")))' >/dev/null || { echo "The full configuration is wrong" >&2; exit 1; }
 
 fails "primaryDomain is required" --set tls.issuerRef.name=ca
 fails "tls.issuerRef.name is required" --set primaryDomain=aster.example.invalid
