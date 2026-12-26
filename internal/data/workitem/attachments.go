@@ -309,5 +309,12 @@ func (s *Service) DownloadWorkItemAttachment(ctx context.Context, actor workitem
 	if err != nil {
 		return workitembiz.WorkItemAttachmentDownload{}, unavailableAttachmentStorage(err)
 	}
+	if contentType, ok := workitemmodel.AttachmentPreviewType(result.Attachment.FileName); ok {
+		preview, err := s.files.PresignPreview(signCtx, key, contentType)
+		if err != nil {
+			return workitembiz.WorkItemAttachmentDownload{}, unavailableAttachmentStorage(err)
+		}
+		result.Preview = &preview
+	}
 	return result, nil
 }

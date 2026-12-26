@@ -69,6 +69,7 @@ func (s *fileHTTPStore) DownloadWorkItemAttachment(_ context.Context, _ workitem
 	return workitembiz.WorkItemAttachmentDownload{
 		Attachment: workitembiz.WorkItemAttachment{ID: id, FileName: "spec.txt", SizeBytes: 3, SHA256: uploadDigest},
 		Download:   filestore.SignedRequest{URL: "https://files.example.test/get"},
+		Preview:    &filestore.SignedRequest{URL: "https://files.example.test/show"},
 	}, nil
 }
 
@@ -149,7 +150,7 @@ func TestWorkItemAttachmentHTTPContract(t *testing.T) {
 	}
 	download := call("GET", base+"records/"+httpTestRecordID+"/attachments/"+uploadHTTPID, "", "", "", 200, "https://files.example.test/get")
 	var grant map[string]any
-	if data.recordID != httpTestRecordID || data.id != uploadHTTPID || json.Unmarshal([]byte(download), &grant) != nil || len(grant) != 5 || grant["sha256"] != uploadDigest || grant["id"] != uploadHTTPID || grant["download"] == nil {
+	if data.recordID != httpTestRecordID || data.id != uploadHTTPID || json.Unmarshal([]byte(download), &grant) != nil || len(grant) != 6 || grant["preview"] == nil || grant["sha256"] != uploadDigest || grant["id"] != uploadHTTPID || grant["download"] == nil {
 		t.Fatalf("unexpected attachment metadata %s", download)
 	}
 	call("GET", base+"records/"+httpTestRecordID+"/attachments/"+httpTestRecordID, "", "", "", 503, "multipart_unavailable")

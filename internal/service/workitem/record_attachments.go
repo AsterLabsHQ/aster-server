@@ -191,6 +191,7 @@ func (h *Handler) DownloadWorkItemAttachment(ctx kratoshttp.Context, actor worki
 	}
 	return ctx.JSON(http.StatusOK, struct {
 		workitembiz.WorkItemAttachment
-		Download filestore.SignedRequest `json:"download"`
-	}{result.Attachment, result.Download})
+		Download filestore.SignedRequest  `json:"download"`
+		Preview  *filestore.SignedRequest `json:"preview,omitempty"`
+	}{result.Attachment, result.Download, result.Preview})
 }

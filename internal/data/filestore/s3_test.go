@@ -97,6 +97,22 @@ func TestS3PresignedMultipartAndDownload(t *testing.T) {
 		query.Get("response-cache-control") != "private, no-store" {
 		t.Fatal("download signature lacks expected lifetime or headers")
 	}
+	preview, err := store.PresignPreview(t.Context(), key, "image/png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err = url.Parse(preview.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query = parsed.Query()
+	if query.Get("X-Amz-Expires") != "60" || query.Get("response-content-disposition") != "inline" ||
+		query.Get("response-content-type") != "image/png" || query.Get("response-cache-control") != "private, no-store" {
+		t.Fatal("preview signature lacks expected lifetime or headers")
+	}
+	if _, err := store.PresignPreview(t.Context(), "files/../a", "image/png"); err == nil {
+		t.Fatal("accepted invalid key")
+	}
 }
 
 func TestS3VerifyUsesBytesAndRetainsOnlyValidObject(t *testing.T) {

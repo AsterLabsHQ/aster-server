@@ -30,6 +30,9 @@ type Store interface {
 	// accepts any content of the right size.
 	Verify(ctx context.Context, key string, size int64, sha256Hex string) (string, error)
 	PresignDownload(ctx context.Context, key string) (filestorebiz.SignedRequest, error)
+	// PresignPreview lets a browser show the object as this content type. The
+	// caller must not pass a type that can run scripts.
+	PresignPreview(ctx context.Context, key, contentType string) (filestorebiz.SignedRequest, error)
 	Delete(ctx context.Context, key string) error
 }
 

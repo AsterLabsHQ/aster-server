@@ -165,6 +165,14 @@ func (s *Store) Verify(_ context.Context, key string, size int64, sha256Hex stri
 }
 
 func (s *Store) PresignDownload(_ context.Context, key string) (filestore.SignedRequest, error) {
+	return s.signGet(key, "application/octet-stream", "attachment"), nil
+}
+
+func (s *Store) PresignPreview(_ context.Context, key, contentType string) (filestore.SignedRequest, error) {
+	return s.signGet(key, contentType, "inline"), nil
+}
+
+func (s *Store) signGet(key, contentType, disposition string) filestore.SignedRequest {
 	return s.sign(http.MethodGet, filestoredata.DownloadTTL, func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		content, ok := s.objects[key]
@@ -173,11 +181,11 @@ func (s *Store) PresignDownload(_ context.Context, key string) (filestore.Signed
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", "attachment")
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Content-Disposition", disposition)
 		w.Header().Set("Cache-Control", "private, no-store")
 		_, _ = w.Write(content)
-	}), nil
+	})
 }
 
 func (s *Store) Delete(_ context.Context, key string) error {
