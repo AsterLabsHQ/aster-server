@@ -31,6 +31,19 @@ func TestEventBacklogSnapshotOnPostgres(t *testing.T) {
 		t.Fatalf("expected empty event backlog snapshot, got %+v", empty)
 	}
 
+	_, err = db.ExecContext(ctx, `INSERT INTO event_projection_partition_offsets
+		(consumer, cluster_id, topic_id, group_id, partition, next_offset)
+		SELECT 'metrics-v2', 'cluster', gen_random_uuid(), 'group', n, 0 FROM generate_series(0, 2) AS n`)
+	must(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO event_projection_quarantine_v2
+		(consumer, cluster_id, topic_id, group_id, partition, offset_id, topic, reason, failures,
+		 raw_headers, digest, paused, failed_at)
+		SELECT consumer, cluster_id, topic_id, group_id, partition, next_offset, 'events', 'retry',
+			CASE WHEN partition = 0 THEN 1 ELSE 5 END, '', decode(repeat('00', 32), 'hex'), partition <> 0,
+			now() - CASE partition WHEN 0 THEN interval '1 day' WHEN 1 THEN interval '5 minutes' ELSE interval '1 minute' END
+		FROM event_projection_partition_offsets WHERE consumer = 'metrics-v2'`)
+	must(t, err)
+
 	_, err = db.ExecContext(ctx, `INSERT INTO event_relay_streams (tenant_id, scope_kind, scope_id, last_sequence)
 		VALUES ('tenant-metrics', 'project', 'proj-metrics', 5)`)
 	must(t, err)
@@ -64,9 +77,9 @@ func TestEventBacklogSnapshotOnPostgres(t *testing.T) {
 		t.Fatalf("want one event backlog query, got %d", len(statements))
 	}
 	query := strings.ToLower(statements[0].SQL)
-	if !strings.Contains(query, "event_relay_queue") || strings.Contains(query, "_v2") ||
-		strings.Contains(query, "quarantine") || strings.Contains(query, "automation") || strings.Contains(query, "event_outbox") {
-		t.Fatalf("expected a v1 relay-only query, got %s", query)
+	if !strings.Contains(query, "event_relay_queue") || !strings.Contains(query, "event_projection_quarantine_v2") ||
+		strings.Contains(query, "automation") || strings.Contains(query, "event_outbox") {
+		t.Fatalf("unexpected event backlog query: %s", query)
 	}
 
 	counts := map[string]int64{}
@@ -87,11 +100,11 @@ func TestEventBacklogSnapshotOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	if !maps.Equal(counts, map[string]int64{"relay": 4, "inbox_quarantine": 0}) ||
+	if !maps.Equal(counts, map[string]int64{"relay": 4, "inbox_quarantine": 2}) ||
 		len(ages) != 2 || ages["relay"] < 120 || ages["relay"] >= 86400 {
 		t.Fatalf("unexpected event backlog counts=%v ages=%v", counts, ages)
 	}
-	if age, ok := ages["inbox_quarantine"]; !ok || age != 0 {
-		t.Fatalf("v1 quarantine history affected backlog ages: %v", ages)
+	if age := ages["inbox_quarantine"]; age < 300 || age >= 86400 {
+		t.Fatalf("expected age of oldest paused v2 record: %v", ages)
 	}
 }

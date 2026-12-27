@@ -227,6 +227,12 @@ active_schema:
       owner: eventkit
     - name: event_relay_streams_v2
       owner: eventkit
+    - name: event_projection_inbox_v2
+      owner: eventkit
+    - name: event_projection_quarantine_v2
+      owner: eventkit
+    - name: event_projection_streams_v2
+      owner: eventkit
     - name: project_access_requests
       owner: definition
     - name: member_project_access_notifications
@@ -304,6 +310,15 @@ active_schema:
     - name: job_delivery_scopes
       owner: platform
   added_foreign_keys:
+    - table: event_projection_quarantine_v2
+      owner: eventkit
+      columns: [consumer, cluster_id, topic_id, group_id, partition]
+      constraint: event_projection_quarantine_v2_partition_fkey
+      references: event_projection_partition_offsets
+      referenced_owner: eventkit
+      referenced_columns: [consumer, cluster_id, topic_id, group_id, partition]
+      on_delete: no action
+      on_update: no action
     - table: event_relay_queue_v2
       owner: eventkit
       columns: [tenant_id, source, destination, partition_key]

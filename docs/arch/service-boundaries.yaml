@@ -70,8 +70,11 @@ tables:
   event_relay_streams_v2: per_service_infra
   event_projection_counts: retiring # B4 随 project-events 的 scope-activity-v1 计数投影退役
   event_projection_inbox: per_service_infra
+  event_projection_inbox_v2: per_service_infra
   event_projection_partition_offsets: per_service_infra
   event_projection_quarantine: per_service_infra
+  event_projection_quarantine_v2: per_service_infra
+  event_projection_streams_v2: per_service_infra
 
 # jobs 登记调度方，含直接通过 jobs 认领的租约队列。
 jobs:

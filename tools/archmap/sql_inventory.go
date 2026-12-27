@@ -389,7 +389,10 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		tableOwners["record_comment_files"] = "workitem"
 		tableOwners["record_comment_reactions"] = "workitem"
 		tableOwners["record_development_links"] = "workitem"
-		for _, name := range []string{"event_outbox_v2", "event_relay_queue_v2", "event_relay_streams_v2"} {
+		for _, name := range []string{
+			"event_outbox_v2", "event_relay_queue_v2", "event_relay_streams_v2",
+			"event_projection_inbox_v2", "event_projection_quarantine_v2", "event_projection_streams_v2",
+		} {
 			tableOwners[name] = "eventkit"
 		}
 		tableOwners["metric_work_item_status_spans"] = "views"
