@@ -102,7 +102,8 @@ func TestTaskTemplateBaselinePinOnPostgres(t *testing.T) {
 	if after.Parent != nil || after.ChildCount == nil || *after.ChildCount != 0 {
 		t.Fatalf("task ownership must not create a work item hierarchy: %+v", after)
 	}
-	after.ChildCount = nil
+	// Only the detail reads the child count and the attachments.
+	after.ChildCount, after.Attachments = nil, nil
 	if !reflect.DeepEqual(updated, after) {
 		t.Fatalf("reloading the original work item changed it: before=%+v after=%+v", updated, after)
 	}

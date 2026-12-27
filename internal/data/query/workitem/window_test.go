@@ -133,6 +133,7 @@ func TestBoardStatementCount(t *testing.T) {
 				seen[r.ID] = true
 			}
 		}
+		// The driver puts its result formats before the arguments.
 		groupReads, projections, actionReads := 0, 0, 0
 		for _, stmt := range statements {
 			if strings.Contains(stmt.SQL, "board_items AS MATERIALIZED") {
@@ -140,16 +141,16 @@ func TestBoardStatementCount(t *testing.T) {
 			}
 			if strings.Contains(stmt.SQL, "COALESCE(t.owner_id::text, '')") && strings.Contains(stmt.SQL, "r.id = ANY($3::uuid[])") {
 				actionReads++
-				ids, ok := stmt.Args[2].([]string)
+				ids, ok := stmt.Args[3].([]string)
 				if !ok || len(ids) != distinct {
-					t.Fatalf("loaded actions for %d ids (%T), want %d", len(ids), stmt.Args[2], distinct)
+					t.Fatalf("loaded actions for %d ids (%T), want %d", len(ids), stmt.Args[3], distinct)
 				}
 			}
 			if strings.Contains(stmt.SQL, "r.number_series_id, r.record_number, r.flow_key, r.flow_config_revision") && strings.Contains(stmt.SQL, "r.id = ANY($5::uuid[])") {
 				projections++
-				ids, ok := stmt.Args[4].([]string)
+				ids, ok := stmt.Args[5].([]string)
 				if !ok || len(ids) != distinct {
-					t.Fatalf("projected %d ids (%T), want %d", len(ids), stmt.Args[4], distinct)
+					t.Fatalf("projected %d ids (%T), want %d", len(ids), stmt.Args[5], distinct)
 				}
 			}
 		}
