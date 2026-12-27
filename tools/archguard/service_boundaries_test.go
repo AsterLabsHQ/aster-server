@@ -187,7 +187,7 @@ func TestSchemaDirectoryOwnershipWithoutGoPackages(t *testing.T) {
 		{"template/0001_infra.sql", ""},
 		{"template/other.sql", "unregistered schema template"},
 		{"template/migrations/0001_infra.sql", "unregistered schema template"},
-		{"identity/migrations/0001_infra_v2.sql", "missing Go package"},
+		{"identity/migrations/0001_infra.sql", "missing Go package"},
 		{"sample/migrations/0001_infra.sql", "missing Go package"},
 		{"unlisted/migrations/0001_infra.sql", "unregistered service schema"},
 		{"unlisted/README.md", "unregistered service schema"},
@@ -255,7 +255,7 @@ func TestMigrationEmbedsFutureTemplate(t *testing.T) {
 	// Simulate a future template in go list before registering it on disk.
 	pkgs := []listedPackage{{
 		ImportPath: "fixture/" + archmap.ActiveSchemaPath,
-		EmbedFiles: []string{"template/0001_infra_v2.sql"},
+		EmbedFiles: []string{"template/0001_future.sql"},
 	}}
 	err := (serviceBoundaries{}).checkSchemaDirectories(root, "fixture", pkgs)
 	if err == nil || !strings.Contains(err.Error(), "copy the template") {
@@ -367,13 +367,13 @@ func TestServiceInfrastructureAndJobWriters(t *testing.T) {
 	b := serviceBoundaries{
 		Services:   map[string]serviceEntry{"workitem": {Status: "deployed", Entry: "cmd/workitem"}},
 		Domains:    map[string]string{"workitem": "workitem"},
-		Tables:     map[string]string{"receipts": archmap.PerServiceInfra, "counts": retiring},
+		Tables:     map[string]string{"receipts": archmap.PerServiceInfra, "message_inbox": archmap.PerServiceInfra},
 		JobWriters: map[string]string{"upgrade": "workitem"},
 	}
 	owners, err := b.tableServices([]archmap.SQLTable{
-		{Name: "receipts", Owner: "workitem"}, {Name: "counts", Owner: "eventkit"},
+		{Name: "receipts", Owner: "workitem"}, {Name: "message_inbox", Owner: "eventkit"},
 	})
-	if err != nil || owners["receipts"] != archmap.PerServiceInfra || owners["counts"] != archmap.PerServiceInfra {
+	if err != nil || owners["receipts"] != archmap.PerServiceInfra || owners["message_inbox"] != archmap.PerServiceInfra {
 		t.Fatalf("expected both tables to count as infrastructure, got %v, %v", owners, err)
 	}
 	packages := []listedPackage{{Name: "main", ImportPath: "example.com/fixture/cmd/workitem"}}
@@ -390,7 +390,7 @@ func TestServiceInfrastructureAndJobWriters(t *testing.T) {
 	if err := b.checkEntries("example.com/fixture", packages); err != nil {
 		t.Fatal(err)
 	}
-	b.JobWriters["upgrade"] = retiring
+	b.JobWriters["upgrade"] = archmap.PerServiceInfra
 	if err := b.checkEntries("example.com/fixture", packages); err == nil || !strings.Contains(err.Error(), "unknown writer service") {
 		t.Fatalf("expected invalid writer service, got %v", err)
 	}

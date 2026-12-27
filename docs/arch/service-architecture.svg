@@ -6,8 +6,8 @@
     独立仓库 aster-gateway 的 Kratos 网关从本地实例列表选择路由所属服务，通过 HTTP 转发请求。四个资源服务通过双向 TLS
     直接调用 identity 的 gRPC 方法 Identity.Authenticate，资源权限由各服务校验。
     internal/infra/discovery 中的 Discovery 通过 Nacos 注册和订阅实例，业务请求不经过注册中心。
-    五个领域服务和六个独立后台进程共享 PostgreSQL。项目、工作项、计划和文件任务接入
-    MinIO，客户端使用签名 URL 直传。事件中继从事务发件箱发布到 Kafka，投影进程消费并写回数据库。
+    五个领域服务和五个独立后台进程共享 PostgreSQL。项目、工作项、计划和文件任务接入
+    MinIO，客户端使用签名 URL 直传。消息中继按每条消息的目的地将消息从事务发件箱发布到 Kafka。
   </desc>
   <defs>
     <style>
@@ -131,7 +131,7 @@
       <path d="M0 7v26a20 7 0 0 0 40 0V7M0 20a20 7 0 0 0 40 0"/>
     </g>
     <text x="116" y="509" class="heading start">PostgreSQL 17</text>
-    <text x="116" y="536" class="start detail">业务数据、任务队列与事务发件箱</text>
+    <text x="116" y="536" class="start detail">业务数据、事件日志、任务队列与消息发件箱</text>
     <rect x="538" y="474" width="402" height="84" rx="10" fill="#f4f7fa" stroke="#becddb"/>
     <g class="icon" color="#435f7c" transform="translate(567 494)">
       <path d="m20 0 20 11v22L20 44 0 33V11Z M0 11l20 11 20-11M20 22v22M10 5.5l20 11"/>
@@ -143,7 +143,7 @@
   <g id="workers">
     <text x="20" y="599" class="heading start">常驻后台任务</text>
     <path d="M246 614v-55" class="event"/>
-    <text x="262" y="593" class="start green">六个进程共享</text>
+    <text x="262" y="593" class="start green">五个进程共享</text>
     <path d="M825 614v-55" class="event"/>
     <text x="809" y="593" class="green" style="text-anchor:end">文件读写与回收</text>
 
@@ -158,14 +158,14 @@
     <text x="825" y="650" class="label">文件处理</text>
     <text x="825" y="675" class="green">file-jobs</text>
 
-    <!-- 只有事件中继和投影进程接入 Kafka。 -->
-    <text x="160" y="730" class="label">发件箱事件中继</text>
-    <text x="160" y="755" class="green">relay-events</text>
-    <path d="M265 737H389" class="event"/>
-    <rect x="391" y="709" width="178" height="56" rx="8" fill="#fff" stroke="#9ccdc2"/>
-    <text x="480" y="744" class="heading green">Kafka</text>
-    <path d="M571 737H695" class="event"/>
-    <text x="800" y="730" class="label">事件投影写回</text>
-    <text x="800" y="755" class="green">project-events</text>
+    <text x="160" y="730" class="label">消息发件箱与队列</text>
+    <text x="160" y="755" class="green">message_relay_queue</text>
+    <path d="M275 737H365" class="event"/>
+    <text x="480" y="730" class="label">消息中继</text>
+    <text x="480" y="755" class="green">relay-messages</text>
+    <path d="M595 737H685" class="event"/>
+    <rect x="688" y="709" width="224" height="56" rx="8" fill="#fff" stroke="#9ccdc2"/>
+    <text x="800" y="730" class="heading green">Kafka</text>
+    <text x="800" y="754" class="detail">领域主题与项目流主题</text>
   </g>
 </svg>

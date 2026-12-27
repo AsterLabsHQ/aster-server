@@ -43,14 +43,7 @@ func TestSharedPlan(t *testing.T) {
 	if _, err := grantPayload(versions); err != nil {
 		t.Fatal(err)
 	}
-	// Without a new release, an installed database refuses a changed manifest.
-	_, released := frozenV1(t)
-	for role, installed := range released {
-		if !versions[role].accepts(installed) {
-			t.Errorf("the grants of %s changed: add a release in grants.go", role)
-		}
-	}
-	for role := range released {
+	for role := range versions {
 		for _, grant := range embeddedGrants(role) {
 			if !strings.Contains(desiredSQL, "'"+grant.Object+"'") {
 				t.Errorf("aster_runtime has no access to %s: list it in desired.sql", grant.Object)

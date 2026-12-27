@@ -14,7 +14,7 @@ import (
 
 func requiresRuntimeSchema(command string) bool {
 	switch command {
-	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "search-reindex":
+	case "serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-messages", "search-reindex":
 		return true
 	default:
 		return false
@@ -36,7 +36,7 @@ func startTelemetry(processContext context.Context, cfg conf.Config, resources *
 }
 
 func registerBacklogObservers(tel *telemetry.Provider, resources *data.Resources, cfg conf.Config) error {
-	if cfg.Role == conf.RoleRelayEvents {
+	if cfg.Role == conf.RoleRelayMessages {
 		if _, err := tel.RegisterEventBacklogObserver(resources.Events.EventBacklogSnapshot); err != nil {
 			return processFailure{operation: "register_event_backlog_metrics", cause: err}
 		}

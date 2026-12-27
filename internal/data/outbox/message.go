@@ -111,7 +111,7 @@ func enqueueMessages(ctx context.Context, tx *sql.Tx, messages []eventbusbiz.Mes
 		payloads = append(payloads, append([]byte{}, record.Payload...))
 		digests = append(digests, digest[:])
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO event_outbox_v2
+	if _, err := tx.ExecContext(ctx, `INSERT INTO message_outbox
 		(tenant_id, source, event_id, destination, partition_key, project_id, headers, payload, digest)
 		SELECT tenant_id, source, event_id, destination, partition_key, NULLIF(project_id, ''), headers::jsonb, payload, digest
 		FROM unnest($1::text[], $2::text[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::text[], $8::bytea[], $9::bytea[])
@@ -119,7 +119,7 @@ func enqueueMessages(ctx context.Context, tx *sql.Tx, messages []eventbusbiz.Mes
 		tenants, sources, ids, destinations, keys, projects, headers, payloads, digests); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO event_relay_queue_v2
+	_, err = tx.ExecContext(ctx, `INSERT INTO message_relay_queue
 		(tenant_id, source, destination, partition_key, stream_sequence, event_id, trace_parent, trace_state)
 		SELECT tenant_id, source, destination, partition_key, stream_sequence, event_id, NULLIF($7, ''), NULLIF($8, '')
 		FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::bigint[], $6::uuid[])
@@ -144,7 +144,7 @@ func allocateMessages(ctx context.Context, tx *sql.Tx, messages []eventbusbiz.Me
 		keys = append(keys, stream.key)
 		added = append(added, count)
 	}
-	rows, err := tx.QueryContext(ctx, `INSERT INTO event_relay_streams_v2 AS stream
+	rows, err := tx.QueryContext(ctx, `INSERT INTO message_relay_streams AS stream
 		(tenant_id, source, destination, partition_key, last_sequence)
 		SELECT tenant_id, source, destination, partition_key, added
 		FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::bigint[])

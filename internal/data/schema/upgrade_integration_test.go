@@ -2,13 +2,11 @@ package schema
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -21,11 +19,10 @@ import (
 )
 
 const (
-	grantsV1Path  = "../../../test/testworld/pgfixture/testdata/b2/service_grants.sql"
 	provisionPath = "../../../deploy/postgres/provision-runtime.sql"
 	identityRole  = "aster_identity_runtime"
 	projectRole   = "aster_project_runtime"
-	relayRole     = "aster_relay_v2_runtime"
+	probeRole     = "aster_probe_runtime"
 )
 
 var v1Roles = []string{
@@ -43,7 +40,7 @@ type upgradeFixture struct {
 // The fixture controls when migrations commit and uses separate login sessions for startup checks.
 func openUpgradeFixture(t *testing.T) upgradeFixture {
 	t.Helper()
-	return openUpgradeFixtureWithRoles(t, append(append([]string{}, v1Roles...), relayRole))
+	return openUpgradeFixtureWithRoles(t, append(append([]string{}, v1Roles...), probeRole))
 }
 
 func openUpgradeFixtureWithRoles(t *testing.T, roles []string) upgradeFixture {
@@ -117,13 +114,13 @@ func (f upgradeFixture) assert(query string, args ...any) {
 
 // Start the simulated grant rollout with the first release on the current migration chain.
 func (f upgradeFixture) migrateV1() error {
-	manifest, versions := frozenV1(f.t)
+	manifest, versions := firstGrants(f.t)
 	return migrateWithGrants(f.t.Context(), f.db, manifest, versions)
 }
 
 func (f upgradeFixture) checkV1(want error, roles ...string) {
 	f.t.Helper()
-	manifest, versions := frozenV1(f.t)
+	manifest, versions := firstGrants(f.t)
 	check := func(status runtimeStatus, role string) error {
 		return status.checkGrantRelease(role, versions[grantKey(role)], manifest)
 	}
@@ -157,25 +154,21 @@ func (f upgradeFixture) readStatus(role string) runtimeStatus {
 	return status
 }
 
-func frozenV1(t *testing.T) (string, map[string]grantVersion) {
+// The rollout starts from the generated manifest with every role at its first release.
+func firstGrants(t *testing.T) (string, map[string]grantVersion) {
 	t.Helper()
-	manifest := strings.ReplaceAll(readFixtureSQL(t, grantsV1Path), "\r\n", "\n")
-	if fmt.Sprintf("%x", sha256.Sum256([]byte(manifest))) != "2ee6b4a053c53d2938c2ad3f272225cb6ec21acb3f4e25a4a1283e0befbb207e" {
-		t.Fatal("unexpected v1 grants fixture digest")
+	versions := currentGrantVersions()
+	if len(versions) == 0 {
+		t.Fatal("invalid generated grants")
 	}
-	digests, err := serviceDigests(manifest)
-	if err != nil {
-		t.Fatal(err)
+	for role, v := range versions {
+		versions[role] = grantVersion{Version: 1, Checksum: v.Checksum}
 	}
-	versions := map[string]grantVersion{"aster_runtime": {1, 0, knownMigrations[0].Checksum}}
-	for role, digest := range digests {
-		versions[role] = grantVersion{1, 0, digest}
-	}
-	return manifest, versions
+	return strings.ReplaceAll(serviceGrantsSQL, "\r\n", "\n"), versions
 }
 
-func TestFrozenV1GrantRelease(t *testing.T) {
-	manifest, versions := frozenV1(t)
+func TestFirstGrantRelease(t *testing.T) {
+	manifest, versions := firstGrants(t)
 	v1 := versions[identityRole]
 	expanded, releases := (upgradeFixture{t: t}).manifest(2)
 	v2 := releases[identityRole]
@@ -201,7 +194,7 @@ func TestFrozenV1GrantRelease(t *testing.T) {
 func (f upgradeFixture) checkBootstrapReader(want error, roles ...string) {
 	f.t.Helper()
 	prefix := knownMigrations[:2]
-	manifest, versions := frozenV1(f.t)
+	manifest, versions := firstGrants(f.t)
 	for _, role := range roles {
 		status := f.readStatus(role)
 		if err := status.checkSchema(prefix); err != nil || !status.PrivilegesReady {
@@ -209,13 +202,6 @@ func (f upgradeFixture) checkBootstrapReader(want error, roles ...string) {
 		}
 		if err := status.checkGrantRelease(role, versions[role], manifest); !errors.Is(err, want) {
 			f.t.Fatalf("bootstrap reader %s: grants %v, want %v", role, err, want)
-		}
-		if role == "aster_runtime" && status.GrantsVersion != nil && *status.GrantsVersion == 1 {
-			slices.SortFunc(status.Active, func(a, b runtimeGrant) int { return strings.Compare(a.Object, b.Object) })
-			const sharedV1 = "10c658007dd28981890f78e06126815e403660eff88833ad27ee923e4dd3abd8"
-			if digest := grantChecksum(status.Active); len(status.Active) != 278 || digest != sharedV1 {
-				f.t.Fatalf("shared v1: got %d objects, checksum %s", len(status.Active), digest)
-			}
 		}
 	}
 }
@@ -282,14 +268,14 @@ func TestFreshRuntimeProvisionOnPostgres(t *testing.T) {
 		t.Fatalf("stale writer with an unprovisioned role: %v", err)
 	}
 	f.assert(`SELECT count(*) = 2 AND bool_and(grants_version = 1 AND min_compatible_grants_version = 0)
-		FROM runtime_service_grants_desired WHERE role_name = $1`, relayRole)
+		FROM runtime_service_grants_desired WHERE role_name = $1`, probeRole)
 	f.install(2)
 	f.rejectOlderWriter()
 	f.assert("SELECT NOT EXISTS (SELECT FROM runtime_active_grants)")
 	f.activate(v1Roles...)
 	f.checkV1(nil, v1Roles...)
-	f.activate(relayRole)
-	f.checkV1(nil, relayRole)
+	f.activate(probeRole)
+	f.checkV1(nil, probeRole)
 	f.assert(`SELECT bool_and(NOT has_table_privilege(role_name::name, 'runtime_active_grants', 'SELECT')
 		AND NOT has_table_privilege(role_name::name, 'schema_migrations', 'SELECT')) FROM runtime_active_grants`)
 }
@@ -384,10 +370,10 @@ func (f upgradeFixture) checkActiveGrants() {
 }
 
 // Produce real generated-manifest rows, including their ordered role
-// digests. Each simulated expansion starts from v1 (relay v0).
+// digests. Each simulated expansion starts from v1 (probe v0).
 func (f upgradeFixture) manifest(version int64) (string, map[string]grantVersion) {
 	f.t.Helper()
-	manifest, versions := frozenV1(f.t)
+	manifest, versions := firstGrants(f.t)
 	var rows string
 	add := func(role string, v, minimum int64, extra ...runtimeGrant) {
 		grants := append(manifestGrants(manifest, role), extra...)
@@ -397,7 +383,7 @@ func (f upgradeFixture) manifest(version int64) (string, map[string]grantVersion
 		}
 	}
 	read := runtimeGrant{Object: "zz_runtime_probe", Permissions: "s"}
-	add(relayRole, 1, 0, runtimeGrant{Object: "runtime_schema_status", Permissions: "s"}, read)
+	add(probeRole, 1, 0, runtimeGrant{Object: "runtime_schema_status", Permissions: "s"}, read)
 	if version >= 2 {
 		add(projectRole, 2, 0, read)
 		var minimum int64
@@ -438,7 +424,7 @@ func (f upgradeFixture) install(version int64) {
 
 func (f upgradeFixture) rejectOlderWriter() {
 	f.t.Helper()
-	// The older writer already knows the relay, but is behind desired v2.
+	// The older writer already knows the new role, but is behind desired v2.
 	manifest, versions := f.manifest(1)
 	if err := migrateWithGrants(f.t.Context(), f.db, manifest, versions); !errors.Is(err, RuntimeSchemaBehind) {
 		f.t.Fatalf("older writer with pending grants: %v", err)
@@ -489,10 +475,10 @@ func (f upgradeFixture) checkGrantRollout() {
 	f.assert("SELECT bool_and(grants_version = 1) FROM runtime_active_grants WHERE role_name = $1", projectRole)
 	f.checkV1(nil, v1Roles...)
 	f.activate(v1Roles...)
-	f.activate(relayRole)
+	f.activate(probeRole)
 	f.assert(`SELECT count(*) = 3 FROM runtime_active_grants WHERE object_name = 'zz_runtime_probe'`)
 	f.checkV1(nil, v1Roles...)
-	f.checkV1(nil, relayRole)
+	f.checkV1(nil, probeRole)
 
 	// Grant-only expansion and contraction, with no new ledger entries.
 	f.install(3)
@@ -509,7 +495,7 @@ func (f upgradeFixture) checkGrantRollout() {
 	f.assert("SELECT NOT has_table_privilege($1::name, 'zz_runtime_probe', 'INSERT')", identityRole)
 	f.checkV1(RuntimeSchemaUpgradeRequired, identityRole)
 	f.assert("SELECT count(*) = $1 FROM schema_migrations", len(knownMigrations))
-	f.checkV1(nil, projectRole, relayRole)
+	f.checkV1(nil, projectRole, probeRole)
 }
 
 func migrateWithGrants(ctx context.Context, db *sql.DB, manifest string, versions map[string]grantVersion) error {

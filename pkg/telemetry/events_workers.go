@@ -28,10 +28,10 @@ type QueueBacklog struct {
 	OldestAgeSeconds float64
 }
 
-// EventBacklogSnapshot describes unpublished relay events and paused inbox work.
+// EventBacklogSnapshot describes unpublished relay messages and paused inbox work.
 type EventBacklogSnapshot struct {
 	Relay QueueBacklog
-	// InboxQuarantine counts only current v2 pauses. Historical v1 failures never pause consumption.
+	// InboxQuarantine counts records currently blocking their partition.
 	InboxQuarantine QueueBacklog
 }
 
@@ -50,7 +50,7 @@ func (p *Provider) RegisterEventBacklogObserver(probe EventBacklogProbe) (metric
 
 	countGauge, err := meter.Int64ObservableGauge(
 		"ones.event.backlog.count",
-		metric.WithDescription("Unpublished relay events or paused inbox entries."),
+		metric.WithDescription("Unpublished relay messages or paused inbox entries."),
 		metric.WithUnit("{event}"),
 	)
 	if err != nil {
@@ -58,7 +58,7 @@ func (p *Provider) RegisterEventBacklogObserver(probe EventBacklogProbe) (metric
 	}
 	ageGauge, err := meter.Float64ObservableGauge(
 		"ones.event.backlog.oldest_age_seconds",
-		metric.WithDescription("Age of the oldest unpublished relay event or inbox pause."),
+		metric.WithDescription("Age of the oldest unpublished relay message or inbox pause."),
 		metric.WithUnit("s"),
 	)
 	if err != nil {

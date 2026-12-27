@@ -264,15 +264,15 @@ func checkMigrationFile(file, source string) error {
 	if options["no-transaction"] == "true" && statements != 1 {
 		return fmt.Errorf("concurrent migration requires exactly one statement")
 	}
-	v1Filename := strings.HasSuffix(file, "/0001_infra.sql")
-	if file == InfraTemplateSQL || v1Filename || version == "1" {
-		if !v1Filename {
-			return fmt.Errorf("v1 template must be named 0001_infra.sql")
+	templateFilename := strings.HasSuffix(file, "/0001_infra.sql")
+	if file == InfraTemplateSQL || templateFilename || version == "1" {
+		if !templateFilename {
+			return fmt.Errorf("template must be named 0001_infra.sql")
 		}
-		const digest = "186e2b8b860bfbe59b955ba8b8080f63afdb1b62cf11d9c477bae3e5b4518a0e"
+		const digest = "784f96962eb494801a3d3b8148a528635a8d898bdb60b8c07883b7dded6e3ef2"
 		source = strings.ReplaceAll(source, "\r\n", "\n")
 		if !strings.HasPrefix(source, "-- aster:template-version=1\n") || fmt.Sprintf("%x", sha256.Sum256([]byte(source))) != digest {
-			return fmt.Errorf("immutable v1 template changed")
+			return fmt.Errorf("immutable template changed")
 		}
 	}
 	return nil
@@ -385,7 +385,10 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		tableOwners["record_comment_files"] = "workitem"
 		tableOwners["record_comment_reactions"] = "workitem"
 		tableOwners["record_development_links"] = "workitem"
-		for _, name := range []string{"event_outbox_v2", "event_relay_queue_v2", "event_relay_streams_v2"} {
+		for _, name := range strings.Fields(retiredEventTables) {
+			delete(tableOwners, name)
+		}
+		for _, name := range addedEventTables {
 			tableOwners[name] = "eventkit"
 		}
 		tableOwners["metric_work_item_status_spans"] = "views"
@@ -467,6 +470,15 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 				if sqlIs(statement, 2, "if", "not", "exists") {
 					nameIndex = 5
 				}
+			case sqlIs(statement, 0, "drop", "table"):
+				name, next := sqlNameAt(statement, 2)
+				matches := func(d sqlDefinition) bool { return d.name == SQLReadName(name) }
+				if name == "" || next != len(statement) || !slices.ContainsFunc(tables, matches) {
+					return SQLInventory{}, fmt.Errorf("%s: expected DROP TABLE of one known table", sqlFileAt(path, statement[0].line))
+				}
+				tables = slices.DeleteFunc(tables, matches)
+				alterTables = slices.DeleteFunc(alterTables, matches)
+				indexes = slices.DeleteFunc(indexes, matches)
 			case sqlIs(statement, 0, "create", "view"):
 				destinations = &views
 			case sqlIs(statement, 0, "create", "or", "replace", "view"):
@@ -500,6 +512,12 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 				name, next := sqlNameAt(statement, nameIndex)
 				if name == "" {
 					return SQLInventory{}, fmt.Errorf("%s: missing SQL object name", sqlFileAt(path, statement[0].line))
+				}
+				if destinations == &alterTables && (sqlIs(statement, next, "rename", "to") || sqlIs(statement, next, "rename", "constraint")) {
+					if err := renameSQLTableObject(SQLReadName(name), statement[next:], tables, alterTables, indexes); err != nil {
+						return SQLInventory{}, fmt.Errorf("%s: %w", sqlFileAt(path, statement[0].line), err)
+					}
+					continue
 				}
 				*destinations = append(*destinations, sqlDefinition{name: SQLReadName(name), file: path, tokens: statement, start: next, service: service})
 			}
@@ -660,6 +678,52 @@ func inspectSQLInventory(sourceRoot string, frozen, service bool) (SQLInventory,
 		}
 	}
 	return inventory, nil
+}
+
+// Apply each rename to definitions already seen in the chain. A foreign key
+// retains both its owning table and its target when either table is renamed.
+func renameSQLTableObject(table string, clause []sqlToken, tables, alterations, indexes []sqlDefinition) error {
+	if !slices.ContainsFunc(tables, func(d sqlDefinition) bool { return d.name == table }) {
+		return fmt.Errorf("rename on unknown table %s", table)
+	}
+	if sqlIs(clause, 0, "rename", "constraint") {
+		if len(clause) != 5 || !clause[2].name() || !clause[3].is("to") || !clause[4].name() {
+			return fmt.Errorf("unsupported constraint rename on %s", table)
+		}
+		for _, group := range [][]sqlDefinition{tables, alterations} {
+			for _, d := range group {
+				if d.name != table {
+					continue
+				}
+				for j := d.start; j+1 < len(d.tokens); j++ {
+					if d.tokens[j].is("constraint") && d.tokens[j+1].value == clause[2].value {
+						d.tokens[j+1].value = clause[4].value
+						return nil
+					}
+				}
+			}
+		}
+		return fmt.Errorf("rename of unknown constraint %s on %s", clause[2].value, table)
+	}
+	if len(clause) != 3 || !sqlIs(clause, 0, "rename", "to") || !clause[2].name() {
+		return fmt.Errorf("unsupported rename on %s", table)
+	}
+	for _, group := range [][]sqlDefinition{tables, alterations, indexes} {
+		for i := range group {
+			d := &group[i]
+			if d.name == table {
+				d.name = sqlNamePart(clause[2])
+			}
+			for j := d.start; j < len(d.tokens); j++ {
+				if d.tokens[j].is("references") {
+					if target, end := sqlNameAt(d.tokens, j+1); SQLReadName(target) == table {
+						d.tokens[end-1].value = clause[2].value
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func triggerWhenCalls(tokens []sqlToken, known map[string]bool) []string {

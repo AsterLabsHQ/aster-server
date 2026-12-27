@@ -142,7 +142,7 @@ func TestAutomationRuleConfigurationOnPostgres(t *testing.T) {
 		_, err := world.WorkItems.CreateWorkItem(ctx, workItemActor(admin), project.ID, workitemmodel.CreateWorkItemInput{TypeID: "delivery", Title: title}, "")
 		must(t, err)
 		var sequence int64
-		must(t, db.QueryRowContext(ctx, `SELECT max(stream_sequence) FROM event_relay_queue
+		must(t, db.QueryRowContext(ctx, `SELECT max(stream_sequence) FROM event_log_positions
 			WHERE (tenant_id, scope_kind, scope_id) = ($1, 'project', $2)`,
 			admin.TenantID, project.ID).Scan(&sequence))
 		return sequence

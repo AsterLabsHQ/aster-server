@@ -63,11 +63,7 @@ func wireDelivery(cfg conf.Config, resources *data.Resources) ([]jobrunner.Queue
 	))
 }
 
-func wireEventPublisher(ctx context.Context, cfg kafkaevents.Config) (eventbusbiz.Publisher, func(), error) {
-	panic(wire.Build(kafkaevents.ProviderSet))
-}
-
-func wireEventConsumer(ctx context.Context, cfg kafkaevents.Config, projector kafkaevents.Projector) (*kafkaevents.Consumer, func(), error) {
+func wireMessagePublisher(ctx context.Context, cfg kafkaevents.Config) (eventbusbiz.MessagePublisher, func(), error) {
 	panic(wire.Build(kafkaevents.ProviderSet))
 }
 

@@ -42,6 +42,7 @@ type activeSchemaRegister struct {
 	RemovedViews            []archmap.SQLView              `yaml:"removed_views"`
 	RemovedTables           []archmap.SQLTable             `yaml:"removed_tables"`
 	RemovedForeignKeys      []archmap.SQLForeignKey        `yaml:"removed_foreign_keys"`
+	RemovedWritePaths       []archmap.SQLWritePath         `yaml:"removed_write_paths"`
 	// Later migrations may replace an object without changing its identity.
 	ReplacedFunctions []sqlSchemaReplacement[archmap.SQLFunction] `yaml:"replaced_functions"`
 	ReplacedTriggers  []sqlSchemaReplacement[archmap.SQLTrigger]  `yaml:"replaced_triggers"`
@@ -208,23 +209,34 @@ func applyActiveSchemaRegister(expected *archmap.SQLInventory, schema activeSche
 	return retireTierC(expected)
 }
 
-// Only platform and work-item tables may be retired. Agent tables, the
-// inbox projections, their preferences and background exports are additions to the
-// frozen schema.
+// The event log and message tables replace a fixed set of frozen names.
+// Only the maintenance paths of those removed tables can disappear with them.
 func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchemaRegister) error {
-	retained := func(owner string) bool { return owner != "platform" && owner != "workitem" }
-	if slices.ContainsFunc(schema.RemovedTables, func(t archmap.SQLTable) bool { return retained(t.Owner) }) ||
-		slices.ContainsFunc(schema.RemovedForeignKeys, func(k archmap.SQLForeignKey) bool { return retained(k.Owner) }) {
-		return errors.New("only platform and work-item storage may be retired")
+	retirable := func(owner, table string) bool {
+		return owner == "platform" || owner == "workitem" || owner == "eventkit" && archmap.IsRetiredEventTable(table)
+	}
+	if slices.ContainsFunc(schema.RemovedTables, func(t archmap.SQLTable) bool { return !retirable(t.Owner, t.Name) }) ||
+		slices.ContainsFunc(schema.RemovedForeignKeys, func(k archmap.SQLForeignKey) bool { return !retirable(k.Owner, k.Table) }) {
+		return errors.New("unapproved table or foreign key removal")
+	}
+	for _, table := range schema.AddedTables {
+		if table.Owner == "eventkit" && !archmap.IsAddedEventTable(table.Name) {
+			return fmt.Errorf("unapproved event table %s", table.Name)
+		}
+	}
+	for _, key := range schema.AddedForeignKeys {
+		if key.Owner == "eventkit" && !archmap.IsAddedEventTable(key.Table) {
+			return fmt.Errorf("unapproved event foreign key on %s", key.Table)
+		}
 	}
 	allowed := func(owner, table string) bool {
-		return owner == "platform" || owner == "workitem" || owner == "agent" && archmap.IsActiveAgentTable(table) ||
+		return retirable(owner, table) || owner == "agent" && archmap.IsActiveAgentTable(table) ||
 			owner == "views" && slices.Contains([]string{"metric_work_item_status_spans", "metric_status_span_progress"}, table) ||
 			owner == "definition" && slices.Contains([]string{"invitation_role_jobs", "project_access_requests"}, table) ||
 			owner == "planning" && table == "member_work_times" ||
 			owner == "notification" && slices.Contains([]string{"member_agent_notifications", "member_notification_mail_deliveries", "member_notification_preferences", "member_personal_notifications", "member_project_access_notifications"}, table) ||
 			owner == "importexport" && table == "record_exports" ||
-			owner == "eventkit" && slices.Contains([]string{"event_outbox_v2", "event_relay_queue_v2", "event_relay_streams_v2"}, table)
+			owner == "eventkit" && archmap.IsAddedEventTable(table)
 	}
 	tables := sqlSchemaDelta[archmap.SQLTable]{Added: schema.AddedTables, Removed: schema.RemovedTables}
 	keys := sqlSchemaDelta[archmap.SQLForeignKey]{Added: schema.AddedForeignKeys, Removed: schema.RemovedForeignKeys}
@@ -238,6 +250,12 @@ func applyStorageSchemaDelta(expected *archmap.SQLInventory, schema activeSchema
 			func(t archmap.SQLTable) bool { return allowed(t.Owner, t.Name) }),
 		applySQLSchemaDelta("foreign key", &expected.ForeignKeys, keys, foreignKeyIdentity,
 			func(k archmap.SQLForeignKey) bool { return allowed(k.Owner, k.Table) }),
+		applySQLSchemaDelta("maintenance write path", &expected.WritePaths,
+			sqlSchemaDelta[archmap.SQLWritePath]{Removed: schema.RemovedWritePaths}, writePathIdentity,
+			func(path archmap.SQLWritePath) bool {
+				return path.Kind == "maintenance" && len(path.Tables) == 1 && archmap.IsRetiredEventTable(path.Tables[0]) &&
+					slices.Contains(schema.RemovedTables, archmap.SQLTable{Name: path.Tables[0], Owner: "eventkit"})
+			}),
 	)
 }
 
@@ -279,10 +297,7 @@ func applyIdentitySchemaRegister(expected *archmap.SQLInventory, identity identi
 		applySQLSchemaDelta("foreign key", &expected.ForeignKeys, identity.ForeignKeys, foreignKeyIdentity,
 			func(key archmap.SQLForeignKey) bool { return key.Owner == "identity" }),
 		applySQLSchemaDelta("maintenance write path", &expected.WritePaths, identity.WritePaths,
-			func(path archmap.SQLWritePath) string {
-				return strings.Join([]string{path.Kind, path.Entry, path.Function, path.Source, path.Operation,
-					strings.Join(path.Tables, ","), path.Resolution}, " ")
-			}, isIdentityPath),
+			writePathIdentity, isIdentityPath),
 	); err != nil {
 		return fmt.Errorf("active_schema.identity: %w", err)
 	}
@@ -638,6 +653,11 @@ func compareSQLInventory(frozen, active archmap.SQLInventory) error {
 		problems = append(problems, fmt.Errorf("maintenance or dynamic Go SQL write paths differ from the register"))
 	}
 	return errors.Join(problems...)
+}
+
+func writePathIdentity(path archmap.SQLWritePath) string {
+	return strings.Join([]string{path.Kind, path.Entry, path.Function, path.Source, path.Operation,
+		strings.Join(path.Tables, ","), path.Resolution}, " ")
 }
 
 func triggerIdentity(trigger archmap.SQLTrigger) string {

@@ -7,10 +7,9 @@ import (
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 )
 
-var _ eventbusbiz.RelayQueue = (*Service)(nil)
+var _ eventbusbiz.MessageRelayQueue = (*Service)(nil)
 
-// Service owns event relay leasing, broker event projection, partition offset
-// tracking, projection rebuilds, pipeline inspection, and backlog snapshots.
+// Service leases messages for publication and reports relay and inbox backlog.
 type Service struct {
 	tx *platformdb.TxManager
 }

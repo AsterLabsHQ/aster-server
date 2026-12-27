@@ -472,7 +472,7 @@ func TestDBStatsEventBacklogAndWorkerMetrics(t *testing.T) {
 
 	wCtx, wSpan := provider.Workers().StartSpan(ctx, "automation.event")
 	provider.Workers().RecordRun(wCtx, "automation.event", 35*time.Millisecond, "ok")
-	provider.Workers().RecordRetry(wCtx, "event.relay", "publish")
+	provider.Workers().RecordRetry(wCtx, "event_message_relay", "publish")
 	provider.Workers().FinishSpan(wSpan, "ok", nil)
 
 	var rm metricdata.ResourceMetrics

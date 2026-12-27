@@ -37,8 +37,8 @@ func TestWorkerBacklogHandoffOnPostgres(t *testing.T) {
 		{"webhook_delivery", "event_webhook_deliveries", []string{"notification_channel_deliveries", "background_job_leases", "automation_rules"}},
 		{"file_verify", "file_uploads", []string{"automation_rules", "job_delivery_scopes"}},
 		{"file_reconcile", "background_job_leases", []string{"file_uploads", "automation_rules", "job_delivery_scopes"}},
-		{"automation_event", "event_relay_queue", []string{"automation_collection_batches", "automation_deadline_occurrences", "file_uploads"}},
-		{"automation_deadline", "automation_rules", []string{"automation_collection_batches", "event_relay_queue", "automation_dwell_occurrences"}},
+		{"automation_event", "event_log_positions", []string{"automation_collection_batches", "automation_deadline_occurrences", "file_uploads"}},
+		{"automation_deadline", "automation_rules", []string{"automation_collection_batches", "event_log_positions", "automation_dwell_occurrences"}},
 	} {
 		t.Run(tc.queue, func(t *testing.T) {
 			var samples []telemetry.WorkerBacklogSample
@@ -271,10 +271,10 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 			'{"eventType":"work_item.created"}','[]','[{"kind":"set_fields"}]',0,'producer' FROM heads`, schema.DemoProjectID)
 	exec(`INSERT INTO automation_rule_progress(tenant_id,project_id,rule_id,rule_revision,last_position)
 		SELECT tenant_id,project_id,id,1,1 FROM automation_rules WHERE id='head'`)
-	exec(`INSERT INTO event_relay_streams(tenant_id,scope_kind,scope_id,last_sequence)
+	exec(`INSERT INTO event_log_streams(tenant_id,scope_kind,scope_id,last_sequence)
 		SELECT tenant_id,'project',project_id,3 FROM automation_rules WHERE id='head'`)
-	exec(`INSERT INTO event_relay_queue(tenant_id,scope_kind,scope_id,stream_sequence,event_id,event_type,schema_version,occurred_at)
-		SELECT tenant,'project',$1,seq,tenant||'-event-'||seq,'work_item.created',1,
+	exec(`INSERT INTO event_log_positions(tenant_id,scope_kind,scope_id,stream_sequence,event_id,event_type,occurred_at)
+		SELECT tenant,'project',$1,seq,tenant||'-event-'||seq,'work_item.created',
 			$2::timestamptz - CASE seq WHEN 1 THEN interval '1 day' WHEN 2 THEN delay ELSE interval '5 seconds' END
 		FROM (VALUES ('demo',interval '10 seconds'),('worker-b',interval '30 seconds'),('worker-c',interval '20 seconds')) AS f(tenant,delay)
 		CROSS JOIN generate_series(1,3) seq`, schema.DemoProjectID, start)
@@ -389,7 +389,7 @@ func TestWorkerBacklogOnPostgres(t *testing.T) {
 		check(2, name, "queued", 1, start.Sub(due).Seconds())
 	}
 	readAutomation([]string{"automation_deadline", "automation_dwell"}, 4,
-		"automation_collection_batches", "automation_deadline_series", "event_relay_queue")
+		"automation_collection_batches", "automation_deadline_series", "event_log_positions")
 	check(2, "automation_deadline", "queued", 1, start.Sub(due).Seconds())
 	check(2, "automation_dwell", "queued", 1, start.Sub(due).Seconds())
 }

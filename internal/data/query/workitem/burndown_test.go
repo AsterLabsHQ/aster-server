@@ -87,12 +87,12 @@ func TestSprintDailyTrendOnPostgres(t *testing.T) {
 		('later', $1, $2, $3, 'trend', 'work_item.terminated', 'work_item', $5, '{}', $8),
 		('visible', $1, $2, $3, 'trend', 'work_item.terminated', 'work_item', $5, '{}', $7)`,
 		w.tenantID, w.projA, w.adminID, w.recAPriv, w.recA1, start, back.Add(time.Hour), closed.Add(time.Hour))
-	execSQL(t, ctx, db, `INSERT INTO event_relay_streams (tenant_id, scope_kind, scope_id, last_sequence) VALUES ($1, 'project', $2, 3)`,
+	execSQL(t, ctx, db, `INSERT INTO event_log_streams (tenant_id, scope_kind, scope_id, last_sequence) VALUES ($1, 'project', $2, 3)`,
 		w.tenantID, w.projA)
-	execSQL(t, ctx, db, `INSERT INTO event_relay_queue (tenant_id, scope_kind, scope_id, stream_sequence, event_id, event_type, schema_version, occurred_at) VALUES
-		($1, 'project', $2, 1, 'hidden', 'work_item.terminated', 1, $3),
-		($1, 'project', $2, 2, 'later', 'work_item.terminated', 1, $5),
-		($1, 'project', $2, 3, 'visible', 'work_item.terminated', 1, $4)`, w.tenantID, w.projA, start, back.Add(time.Hour), closed.Add(time.Hour))
+	execSQL(t, ctx, db, `INSERT INTO event_log_positions (tenant_id, scope_kind, scope_id, stream_sequence, event_id, event_type, occurred_at) VALUES
+		($1, 'project', $2, 1, 'hidden', 'work_item.terminated', $3),
+		($1, 'project', $2, 2, 'later', 'work_item.terminated', $5),
+		($1, 'project', $2, 3, 'visible', 'work_item.terminated', $4)`, w.tenantID, w.projA, start, back.Add(time.Hour), closed.Add(time.Hour))
 	report = read()
 	if report.HistoryComplete || report.CurrentThrough == nil || !report.CurrentThrough.Equal(back.Add(time.Hour)) ||
 		report.DailyTrend[1].Done == nil || *report.DailyTrend[1].Done != 1 || report.DailyTrend[3].Terminated != nil {

@@ -61,8 +61,8 @@ cmp api/openapi.yaml "$docenv/rebuilt.yaml"
 ## 请求和响应中的必填信息
 
 - 自动化规则和模板都提交 `actions` 数组。每个条件通过 `operator` 选择操作，需要操作数时提交 `value`。写入时，省略的 `operator` 和 `conditionMatch` 分别取 `eq` 与 `all`。返回的规则与模板包含这两个配置项。触发器和集合筛选的条件见[自动化事件](../../api/events.md)。
-- 编辑项目视图时提交完整的可见看板设置。清空看板时省略 `board`，受限编辑者须原样提交可见设置。项目视图和全景视图的 `scope` 默认是 `condition`，固定范围视图更新时必须提交 `fixed`。替换视图或度量看板权限时，省略 `groupGrants` 会清空用户组授权。
-- 更新应用项目授权和项目设置时，`automationAssign` 和 `accessRequestsEnabled` 分别默认为 `false`。替换跨空间字段绑定时，省略 `candidateScope` 会清空候选范围。空间审批策略的 `revision` 和 `expectedRevision` 从 1 开始。
+- 编辑项目视图时提交完整的可见看板设置。清空看板时省略 `board`，受限编辑者须原样提交可见设置。项目视图和全景视图的 `scope` 默认是 `condition`，固定范围视图更新时必须提交 `fixed`。替换视图或度量看板权限时，`grants` 和 `groupGrants` 都要提交完整名单，空数组表示清空。
+- 更新项目设置时必须提交 `accessRequestsEnabled`。更新应用项目授权时，省略 `automationAssign` 即为 `false`。替换跨空间字段绑定时，省略 `candidateScope` 会清空候选范围。空间审批策略的 `revision` 和 `expectedRevision` 从 1 开始。
 - 从项目创建模板或重新采集草稿时，`projectId` 与 `capturePreviewHash` 必须成对提交。摘要来自当前操作者对该项目的预览。组织工作日历的 `standardDailyMinutes` 为 1 至 1440 的整数，预览内嵌的日历使用同一约束。
 - 度量查询使用有序的 `dimensions` 数组（1 至 4 项），省略时统计总计。`object` 默认是 `work_item`。结果桶的 `keys` 按维度排列，缺失值为 `null`，总计的数组为空。
 - 工作项评论标识采用小写 UUIDv7。已规范化的工作流节点带有 `assigneeMode` 和 `defaultScheduleMode`，默认值为 `role_linked` 和 `node_total`。组织的 `slug`、`createdAt` 和 `updatedAt` 以及组织成员的 `createdAt`、`updatedAt` 和 `joinedAt` 均为非空值。

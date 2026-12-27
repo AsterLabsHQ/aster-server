@@ -123,7 +123,7 @@ func TestAutomationAssignmentStepsOnPostgres(t *testing.T) {
 	if current := read(); current.Revision != source.Revision+3 || !slices.Equal(current.AssigneeIDs, want) {
 		t.Fatalf("wrong result after ordered steps: %+v", current)
 	}
-	// Replay the same relay entry after the worker has already committed its receipt.
+	// Replay the same event log entry after the worker has already committed its receipt.
 	_, err = world.DB().ExecContext(ctx, `UPDATE automation_rule_progress SET last_position=0
 		WHERE (tenant_id,project_id,rule_id,rule_revision)=($1,$2,$3,$4)`, admin.TenantID, project.ID, rule.ID, rule.Revision)
 	must(t, err)

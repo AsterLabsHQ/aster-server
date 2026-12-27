@@ -7,7 +7,7 @@
 ## 前提
 
 - Kubernetes 1.29 以上，已安装 cert-manager，以及执行 NetworkPolicy 的网络插件。
-- PostgreSQL 17。由管理员创建无特权的 LOGIN 账号 `aster_runtime` 和 `aster_{identity,project,workitem,planning,insights}_runtime`，各用独立口令，并允许连接目标数据库。
+- PostgreSQL 17。由管理员创建无特权的 LOGIN 账号 `aster_runtime` 和 `aster_{identity,project,workitem,planning,insights,relay}_runtime`，各用独立口令，并允许连接目标数据库。
 - 每个命名空间只装一份。服务和服务账号的名称固定，[调用方白名单](services.md#调用方白名单)和证书都引用它们，网关也须在同一命名空间。
 - 五个服务各用一个镜像，仓库名为 `aster-<服务名>`，迁移和后台进程用 `aster-server`。[CI](../.github/workflows/ci.yml) 在 `master` 和版本标签通过门禁后发布全部六个，标签相同，例如 `sha-<7 位提交号>`。用 `image.tag` 固定同一个提交的版本，私有仓库另设 `image.pullSecrets`。
 
@@ -19,11 +19,14 @@ Chart 不创建也不接收密钥，只引用同一命名空间里已有的 Secr
 | --- | --- | --- |
 | `aster-db-migration` | `url`：迁移属主的连接串 | 只有迁移任务 |
 | `aster-db-<服务名>` | `url`：对应 `aster_<服务名>_runtime` 的连接串 | 对应服务 |
-| `aster-db-worker` | `url`：`aster_runtime` 的连接串 | 后台进程 |
+| `aster-db-relay` | `url`：`aster_relay_runtime` 的连接串 | 仅 `relay-messages` |
+| `aster-db-worker` | `url`：`aster_runtime` 的连接串 | 其余后台进程 |
 | `aster-keys` | `webhook-signing-key`，可选的 `identity-key`，均为 Base64 编码的 32 字节密钥 | identity、project、deliver-events |
 | `aster-file-store` | `access-key-id`、`secret-access-key` | 启用 `fileStore` 时，处理附件的服务和进程 |
 
 邮件和 Kafka 的 Secret 见 [values.yaml](../deploy/helm/aster-server/values.yaml) 中的 `mail` 和 `kafka`。使用 Strimzi 时，直接填集群 CA 和 KafkaUser 的 Secret 名。
+
+启用消息中继时，设置 `workers.relay-messages.enabled=true` 和 `kafka.brokers`。按[消息契约](../api/events.md#内部-kafka-传输)预建实际使用的主题，授予中继发布权限。`database.relaySecret` 必须独立于迁移、领域服务和其他后台进程的数据库 Secret。中继默认关闭，参见[启用示例](../deploy/helm/aster-server/ci/full.yaml)。
 
 ## 安装
 
@@ -36,7 +39,7 @@ Chart 不创建也不接收密钥，只引用同一命名空间里已有的 Secr
      issuerRef: {name: aster-internal}
    ```
 
-2. 安装。迁移任务先运行 `ones migrate`，再给六个账号授权。任一步失败，安装即停止，用 `kubectl -n aster logs job/aster-migration --all-containers` 查看原因。
+2. 安装。迁移任务先运行 `ones migrate`，再给七个账号授权，包括消息中继账号。任一步失败，安装即停止，用 `kubectl -n aster logs job/aster-migration --all-containers` 查看原因。
 
    ```bash
    helm upgrade --install aster deploy/helm/aster-server --namespace aster -f values.yaml

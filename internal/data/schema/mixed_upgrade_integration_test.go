@@ -55,7 +55,7 @@ func TestProvisionedMixedUpgradeOnPostgres(t *testing.T) {
 	f.checkBootstrapReader(nil, identityRole, "aster_runtime")
 
 	// Keep row counts and declared checksums intact while altering a required object, permission or lock.
-	manifest, versions := frozenV1(t)
+	manifest, versions := firstGrants(t)
 	for _, drift := range []struct{ object, change, restore string }{
 		{"account_contacts", "object_name = 'replacement'", "object_name = 'account_contacts'"},
 		{"account_contacts", "permissions = 's'", "permissions = 'siud'"},

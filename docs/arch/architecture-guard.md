@@ -24,7 +24,7 @@ go test -mod=readonly -count=1 ./tools/archguard
 
 各层在本包的 `ProviderSet` 中声明构造函数。[data](../../internal/data/data.go) 提供共享资源，[装配包](../../internal/data/assembly)通过 `wire.Bind` 将仓储实现绑定到业务接口，[biz](../../internal/biz/biz.go) 提供用例，[service](../../internal/service/service.go) 提供调用方适配器，[server](../../internal/server/providers.go) 提供 HTTP 服务。[cmd/server/wire.go](../../cmd/server/wire.go) 通过 `wire.Build` 组装 Kratos 应用。[命令行注入入口](../../cmd/internal/cli/wire.go) 选择进程资源、独立工作进程和运维命令需要的依赖。
 
-`internal/data/assembly/<服务>` 按当前承载路由的进程分组。`identity` 绑定身份、智能体和开放平台，`project` 绑定定义、自动化和通知，`workitem` 绑定工作项、评审、跨空间、查询和导入导出，`insights` 绑定视图、搜索和分析查询，`planning` 绑定排期和日历。仅计划入口和 `ones serve` 注入平台日历授权。工作项入口和独立工作进程不注入此回调。`ones serve` 组合这些依赖集，节点完成任务只由内嵌和独立工作进程装配。仅 [CLI 的事件发布和消费入口](../../cmd/internal/cli/wire.go)选用 [`kafkaevents.ProviderSet`](../../internal/data/kafkaevents/providers.go)，独立 HTTP 服务不再通过数据根包引入 Kafka 客户端。修改依赖后执行 `make wire`，将受影响的 `wire_gen.go` 一并纳入版本控制。`make check-wire` 和 `make check-arch` 都会检查生成文件是否与声明一致。
+`internal/data/assembly/<服务>` 按当前承载路由的进程分组。`identity` 绑定身份、智能体和开放平台，`project` 绑定定义、自动化和通知，`workitem` 绑定工作项、评审、跨空间、查询和导入导出，`insights` 绑定视图、搜索和分析查询，`planning` 绑定排期和日历。仅计划入口和 `ones serve` 注入平台日历授权。工作项入口和独立工作进程不注入此回调。`ones serve` 组合这些依赖集，节点完成任务只由内嵌和独立工作进程装配。仅 [CLI 的消息中继入口](../../cmd/internal/cli/wire.go)选用 [`kafkaevents.ProviderSet`](../../internal/data/kafkaevents/providers.go)，独立 HTTP 服务不引入 Kafka 客户端。修改依赖后执行 `make wire`，将受影响的 `wire_gen.go` 一并纳入版本控制。`make check-wire` 和 `make check-arch` 都会检查生成文件是否与声明一致。
 
 [成员仓储](../../internal/data/assembly/identity/membership/membership.go)按入口选择。身份服务、`ones serve` 和独立工作进程保留租户成员停用回调。分析、计划、工作项、项目和 CLI 的 `wireIdentity` 使用轻量实例。租户停用只撤销投票、会签并清理角色默认绑定，单独发送会签撤销通知。[项目成员移除](../../internal/data/assembly/project/member_cleanup.go)还要清理指派、角色和节点执行人，保留 agent 运行通知、关注通知和跨空间同步。
 
@@ -101,10 +101,9 @@ Wire 使用 [Go 模块](../../go.mod)锁定的工具版本。[分层说明](#分
 
 [服务边界登记](service-boundaries.yaml)按一服务一库的目标维护。已部署服务登记可执行入口。计划中的服务通过 `split_from` 指定当前承载接口的已部署服务，并至少拥有一个领域、一张表或一项任务。文件上传和下载入口在 `workitem`，文件与媒体表从 `platform` 逐表划给 `asset`。跨空间和导入导出仍归 `workitem`，列为候选服务。网关不持有业务表。
 
-`TestServiceBoundaries` 从工作树重新解析[应用表及写入领域](table-ownership.yaml)。业务表按领域归属，`platform` 和 `eventkit` 逐表登记，迁移账本不计入应用表。`space_event_outbox` 只服务于 `space_audit_events`，归 `project`。同一张表不能登记两个业务归属。以下两个逐表标记可覆盖领域归属，基线均按基础设施统计。
+`TestServiceBoundaries` 从工作树重新解析[应用表及写入领域](table-ownership.yaml)。业务表按领域归属，`platform` 和 `eventkit` 逐表登记，迁移账本不计入应用表。`space_event_outbox` 只服务于 `space_audit_events`，归 `project`。同一张表不能登记两个业务归属。
 
-- `per_service_infra` 由各服务在自己的库中维护。`idempotency_keys` 是本地收据表，计划服务创建工时时，收据与工时、发件箱同事务提交。
-- `retiring` 随登记中注明的阶段退役，不进入服务模板。`event_projection_counts` 只供 `project-events` 的 `scope-activity-v1` 计数投影使用，计划在 B4 一起退役。
+`per_service_infra` 逐表标记由各服务在自己的库中维护的基础设施，覆盖领域归属。例如 `idempotency_keys` 是本地收据表，计划服务创建工时时，收据与工时、发件箱同事务提交。业务事件日志、消息发件箱、中继、收件和位移表按基础设施统计。
 
 `jobs` 登记调度方。`job_writers` 只能补充 `jobs` 中已有的任务，写入方必须是已登记且与调度方不同的服务。`cross_project_node_start` 由 `planning` 调度，`workflow_upgrade` 由 `project` 调度，节点启动和实例迁移都由 `workitem` 写入。
 
@@ -162,6 +161,8 @@ make check-arch
 
 ## 服务数据库授权
 
+`ones relay-messages` 使用独立账号 `aster_relay_runtime`。[授权扫描](../../tools/archguard/service_runtime.go)从 `MessageRelayQueue` 的实现方法和 `EventBacklogSnapshot` 追踪 SQL。中继读取 `message_outbox`，领取并更新 `message_relay_queue`，只读 `message_quarantine` 以统计暂停分区。`aster_runtime` 无隔离消息读取权限。
+
 共享库内，[迭代报告](../../internal/data/query/workitem/burndown.go)允许 `aster_workitem_runtime` 对 `insights` 的 `metric_work_item_status_spans` 和 `metric_status_span_progress` 执行普通 `SELECT`。仅在请求日趋势时读取，按租户、项目和已授权的工作项限定时段与待处理事件。这样可以复用[流程效率](../../internal/data/query/metrics/flow.go)的回填和水位，在同一只读快照内核对范围和状态。由 `archmap` 根据 SQL 生成读取清单，先部署授权再启用查询。分库时改用 `insights` 按可见工作项批量提供时段和水位，撤销这两项授权。
 
 同一 PostgreSQL 17 数据库、同一业务 schema 内，每个已部署入口使用 `aster_<服务名>_runtime`。[授权清单](../../internal/data/schema/service_grants.sql)是可执行的视图定义，供迁移、[授权脚本](../../deploy/postgres/provision-runtime.sql)和[启动自检](../../internal/data/schema/runtime_status.sql)共用。[逐表例外](service-db-exceptions.md)按账号列出写入和锁定读取，并分别统计。两份文件由上面的 `archmap` 命令一次生成，禁止手改。
@@ -210,16 +211,16 @@ B1b 收窄后，`insights` 在 `records` 上只保留读取和行锁。原整表
 - **账本**。对已应用迁移逐项核对程序已知前缀的版本、文件名与摘要，允许数据库领先。全部行（含 `applying`）的 `min_compatible_version` 最大值高于程序版本时拒启，提示“Please upgrade the binary.”。
 - **授权**。服务账号核对自身按对象名排序的对象名、权限代码与锁列的 SHA-256。当前角色须满足 `min_compatible_grants_version ≤ 程序授权版本 ≤ grants_version`，同版本还须匹配摘要。期望版本仅供诊断，缺少已生效清单时拒启。
 - **明细**。逐项核对当前角色的 `runtime_active_grants` 和真实 ACL。已登记服务账号同版须与二进制内嵌清单的对象、权限和锁列完全一致。仅当库端授权版本领先时，整表 UPDATE（含 `u` 且 `lock_column` 为空）可覆盖锁读 `l`，其余必需权限仍须逐项保留。版本、摘要、下限各自必须唯一且非空。
-- **新角色**。拆分账号 `aster_<svc>_{api,worker}_runtime`、`aster_relay_v2_runtime` 等非共享角色从 v1 开始。未在本二进制的 `service_grants.sql` 登记时，程序授权版本为 0。仅当 `grants_version >= 1` 且 `min_compatible_grants_version = 0` 时，允许仅用已生效明细与真实 ACL 比对。下限升至 1 即拒绝旧程序。登记了该角色的二进制按自身清单管理。
+- **新角色**。非共享角色的初始授权版本为 1。未在本二进制的 `service_grants.sql` 登记时，程序授权版本为 0。仅当 `grants_version >= 1` 且 `min_compatible_grants_version = 0` 时，允许仅用已生效明细与真实 ACL 比对。登记了该角色的二进制按自身清单管理。
 - **启动**。保留当前角色、成员关系、属主、对象和列权限、只追加策略与账本隔离检查。有效授权清单的兼容下限高于程序授权版本时，拒启并提示升级二进制，不重验。其他授权不一致时先关闭事务，间隔 1 秒用新事务重验，最多重验 3 次，受启动超时约束。权限持续缺失或多出均拒启。基线摘要不匹配时须重建数据库，步骤见[部署文档](../compose.md#数据库账号与回滚)。
 
 共享库 `internal/data/schema/migrations` 从 `0001_baseline.sql` 起连续编号，服务库 `internal/data/schema/<svc>/migrations` 各自从 `0001` 起检查，不并入共享库归属。服务名须在 [服务边界](service-boundaries.yaml) 登记，测试专用的 sample 单独登记。每个迁移目录的父包须完整且独占地嵌入磁盘迁移链，祖先包不得重复嵌入。[构建上下文检查](../../tools/archguard/docker_context_test.go)对后端镜像各 `ASTER_COMMAND` 入口执行 Linux 目标的 `go list -deps`，用 Moby 匹配器逐项核对主模块依赖并集的 `EmbedFiles` 与 `.dockerignore`。服务入口及其装配只能引入本服务的迁移资产。写路径扫描覆盖整个 schema 子树，仅根包与 `schema/migrate` 可执行平台 SQL。
 
-[独立库 v1 模板](../../internal/data/schema/template/0001_infra.sql)是过渡用的不可变快照。[archmap](../../tools/archmap/sql_inventory.go) 校验文件头和过程体。模板原件、名为 `0001_infra.sql` 的迁移文件或声明 `template-version=1` 的文件，均须使用文件名 `0001_infra.sql`，首行必须为 `-- aster:template-version=1`，换行统一为 LF 后的 SHA-256 必须与登记值一致。B4 为 `0001_infra_v2.sql` 登记摘要前，`template-version=2` 与其他未知版本均被拒绝。
+[独立库模板](../../internal/data/schema/template/0001_infra.sql)包含通用审计、消息发件与收件、任务和收据等基础设施。[archmap](../../tools/archmap/sql_inventory.go) 校验文件头和过程体。模板原件、名为 `0001_infra.sql` 的迁移文件或声明 `template-version=1` 的文件，均须使用文件名 `0001_infra.sql`，首行必须为 `-- aster:template-version=1`，换行统一为 LF 后的 SHA-256 必须与登记值一致。其他模板版本均被拒绝。
 
 [archguard](../../tools/archguard/service_boundaries.go) 禁止直接嵌入 `schema/template/` 下的文件。独立库复制到本服务的迁移目录后再嵌入，领域表从 `0002_domain_baseline.sql` 起追加。共享迁移链禁止安装模板。
 
-独立库的[审计与发件](../../internal/data/outbox/standalone.go)使用通用范围列。发件前按中继规则校验事件标识、作用域、类型和版本，发生时间直接取自匹配的审计行。提交尾只读取本库发件箱。两种库共用[运行账号授权脚本](../../deploy/postgres/provision-runtime.sql)，发件箱至少存在一代，所有在场的发件箱均须为迁移账号拥有的普通表。
+独立库的[审计与发件](../../internal/data/outbox/standalone.go)使用通用范围列。`AppendAuditMessageTx` 按消息和作用域匹配审计行，从中读取发生时间，再调用 [`AppendMessageTx`](../../internal/data/outbox/message.go) 在本库事务提交前发件。独立库和共享库共用[运行账号授权脚本](../../deploy/postgres/provision-runtime.sql)。`message_outbox` 必须是迁移账号拥有的普通表。共享库另有业务事件日志，`event_outbox` 也须满足相同的属主和表类型要求。
 
 #### 非事务索引与恢复
 
@@ -242,9 +243,9 @@ DROP INDEX CONCURRENTLY old_idx;
 
 恢复全程保留原行及下限，成功后原地改为 `applied`。再次中断仍按同一版本恢复，禁止删行重跑。恢复完成后再运行常规迁移与授权。
 
-共享库继续用 `make check-schema`。独立库用 `scripts/task.ps1 -Task check-schema` 指定 `-MigrationEntry`、`-MigrationDirectory` 和 `-MigrationFirstFile`（`0001_infra.sql` 或 `0001_infra_v2.sql`），核对两次空库迁移与首次库重跑的结构指纹、账本和文件摘要。
+共享库用 `make check-schema`。独立库用 `scripts/task.ps1 -Task check-schema` 指定 `-MigrationEntry`、`-MigrationDirectory` 和 `-MigrationFirstFile 0001_infra.sql`，核对两次空库迁移与首次库重跑的结构指纹、账本和文件摘要。
 
-测试入口 `cmd/sample` 及其夹具归入 `sample_test`，入口和 `sample_noop` 队列由 `test/svctemplate/manifest.yaml` 单独登记，生产包禁止导入。仅 `internal/infra/discovery` 可直接依赖 `k8s.io/`。
+[独立库测试](../../internal/data/schema/template_integration_test.go)在空库上应用模板和样例业务表，核对表结构、授权与[消息提交顺序](../../internal/data/schema/template_events_integration_test.go)。包检查器为 `cmd/sample` 及其夹具保留 `sample_test` 分类，生产包禁止导入。样例入口和 `sample_noop` 队列须在 `test/svctemplate/manifest.yaml` 单独登记。仅 `internal/infra/discovery` 可直接依赖 `k8s.io/`。
 
 ## Sync Gate 1 · 统一架构清单（M1）
 

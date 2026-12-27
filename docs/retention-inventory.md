@@ -37,7 +37,7 @@ psql -X -v ON_ERROR_STOP=1 -v inventory_schema=public -v as_of=2026-12-12T00:00:
 
 **日窗口**为 `(as_of − 24 小时, as_of]`。每组行数都有对应的 `*_row_bytes`。
 
-- `added_rows` 以 `added_clock` 指明的业务时间为准，优先使用创建时间，事件可用发生时间，回执可用处理、认领或签发时间。它反映仍然存在的记录，迟到事件按原时间归属。
+- `added_rows` 以 `added_clock` 指明的业务时间为准，优先使用创建时间，事件可用发生时间，回执可用处理、认领或签发时间。`message_quarantine` 使用 `failed_at`。它反映仍然存在的记录，迟到事件按原时间归属。
 - `changed_rows` 以 `changed_clock` 标明的更新时间估算最近更新的行数，通常用 `updated_at`，字段时钟用 `changed_at`。有创建时间时仅计更新晚于创建的行。同一行多次修改只计一次，新增后又更新会同时命中两项。缺少相应时钟时返回 `null`，例如搜索片段只能比较存量，无法从单次快照还原覆盖次数。
 - `fk_referenced_rows` 表示被任一外键引用的父行数，按完整键匹配，同一行只计一次，包含级联和置空关系。此项覆盖所有年龄，不能直接从过期量里扣除。业务逻辑引用、调查留置和冷归档校验没有统一凭据，`deletable_rows` 和 `deletable_row_bytes` 始终为 `null`。盘点不签发删除许可。
 
@@ -49,13 +49,13 @@ psql -X -v ON_ERROR_STOP=1 -v inventory_schema=public -v as_of=2026-12-12T00:00:
 |---|---|
 | `archive_unverified_90d`、`past_365d` | 严格超过 90 天的审计均待核验，后者为其中超过 365 天的部分。线上无归档校验凭据。被引用、调查留置或仍供授权判断的行继续保留 |
 | `template_replay_hold_90d` | 仍有模板应用回执关联的过期审计，回放需要原主体和运行参数证据 |
-| `past_30d_held` | 项目及空间 outbox 发生后或中继成功发布后超过 30 天。游标及投影重建前提仍未解除，全链继续保留。客户补拉和手动重投仍各有独立的 7 天窗口 |
+| `past_30d_held` | 严格超过 30 天的事件和消息。`event_outbox`、`space_event_outbox` 和 `event_log_positions` 按 `occurred_at`，`message_outbox` 按 `created_at`，`message_relay_queue` 按 `published_at` 计算。客户补拉和手动重投仍各有独立的 7 天窗口 |
 | `unread_held`、`read_within_90d` | 全部未读长期保留。已读按读取与最近合并时间的较晚者计算，恰好 90 天仍受保护 |
 | `read_past_90d_action_hold`、`read_past_90d_review` | 超窗已读中，动作凭据、评审事项、审批待处理或状态缺失先保留。其余只进入人工复核范围，操作资格仍须由领域核实 |
 
 [任务、回执与固定版本](../scripts/retention/jobs.sql) 另列以下指标。
 
-- `pending`、`terminal` 按各领域状态、结束或释放时间统计。未发布中继也属于在途。`oldest_pending_seconds` 按最早的有效创建、发生、启动、排队、接受或认领时间计算，缺少可靠时间为 `null`。`oldest_due_seconds` 仅对投递按已到期的下一次尝试时间或最近到期时间计算。导入未排队为 `unqueued`，智能体租约释放但未确认进程停止为 `unconfirmed_stop`。
+- `pending`、`terminal` 按各领域状态、结束或释放时间统计。`message_relay_queue` 中未发布的消息也属于在途，等待时间从 `created_at` 算起。`oldest_pending_seconds` 按最早的有效创建、发生、启动、排队、接受或认领时间计算，缺少可靠时间为 `null`。`oldest_due_seconds` 仅对投递按已到期的下一次尝试时间或最近到期时间计算。导入未排队为 `unqueued`，智能体租约释放但未确认进程停止为 `unconfirmed_stop`。
 - `failed_replay_candidate` 只计最近一次失败完成时间落在闭区间 `[as_of − 7 天, as_of]` 的 Webhook 投递。实际重投还要检查订阅和当前权限。渠道投递不适用此入口。
 - `dead_letter` 为已阻塞的任务租约。另列 `leased`、`backoff`、领域 `blocked` 和路由 `circuit_open`。队列重试和任务结果不能合并计数。
 - `active_idempotency` 按保留中的幂等键、项目创建回执和智能体回执三张专用表全量计。`embedded_idempotency` 单列空间申请、导入提交、节点意图和上传记录中带幂等键的业务行，字节计算覆盖整行。配置历史、撤销和幂等凭据均不压缩。
@@ -63,4 +63,4 @@ psql -X -v ON_ERROR_STOP=1 -v inventory_schema=public -v as_of=2026-12-12T00:00:
 
 ## 回归验证
 
-仅在一次性 PostgreSQL 17 测试集群，从仓库根运行 `sh scripts/retention/test/run.sh`。测试初始化需要创建测试库的权限并能切换测试角色。它创建独立数据库、加载真实基线、插入双租户合成数据，以 `pg_read_all_data` 身份执行两轮只读统计，随后在测试库启用行级策略验证部分可见时会失败。测试库跟随测试集群销毁。日常盘点只运行上方的 SQL 入口。
+仅在一次性 PostgreSQL 17 测试集群，从仓库根运行 `sh scripts/retention/test/run.sh`。测试初始化需要创建测试库的权限并能切换测试角色。它创建独立数据库、加载基线和消息迁移、插入双租户合成数据，以 `pg_read_all_data` 身份执行两轮只读统计，随后在测试库启用行级策略验证部分可见时会失败。测试库跟随测试集群销毁。日常盘点只运行上方的 SQL 入口。

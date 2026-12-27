@@ -21,6 +21,6 @@
 | 手动顺序（Rank） | 工作项在项目列表中的人工排序键，由移动命令写入，不改变工作项修订。 [顺序](../../internal/data/workitem/record_rank.go) |
 | 状态时段（Status Span） | 工作项处于一个状态的起止时间，由任务从审计事件推导，供累积流图、周期统计和迭代燃尽使用，不作为流程事实。终止时关闭时段，恢复时另起时段。 [时段](../../internal/data/views/status_spans.go) |
 | 登录服务与登录策略 | 登录服务（Identity Connection）是组织接入的外部身份提供方。登录策略决定组织是否强制使用它。外部身份绑定到已有账号，不替代租户成员。 [组织登录](../../internal/data/identity/connection_sign_in.go) |
-| 发生时快照、投递时复核 | 领域事务追加的客户安全载荷封顶事件可披露事实；补拉、Webhook 投递再以当前授权、作用域与投影约束实际受众。发生时未允许的细节不会因日后权限增加而补出。内部 `audit_events.details/private_changes` 支持内部调查和权限内历史投影。 [快照生成](../../internal/data/outbox/outbox.go#L49) · [补拉投影](../../internal/data/openplatform/event_subscription_feed.go) |
-| 事件 ID、命令收据、消费水位、查询游标 | 事件 ID 是去重键。命令收据表示特定动作的已处理结果，含原命令作用域、原因或版本。消费水位推进已处理事件范围，查询游标保存结果排序锚点。项目出箱位置、relay 序号、Kafka offset 和页面坐标使用不同顺序约束。 [顺序与恢复](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
+| 发生时快照、投递时复核 | 领域事务追加的客户安全载荷封顶事件可披露事实；补拉、Webhook 投递再以当前授权、作用域与投影约束实际受众。发生时未允许的细节不会因日后权限增加而补出。内部 `audit_events.details/private_changes` 支持内部调查和权限内历史投影。 [快照生成](../../internal/data/outbox/outbox.go#L48) · [补拉投影](../../internal/data/openplatform/event_subscription_feed.go) |
+| 事件 ID、命令收据、消费水位、查询游标 | 事件 ID 是去重键。命令收据表示特定动作的已处理结果，含原命令作用域、原因或版本。消费水位推进已处理事件范围，查询游标保存结果排序锚点。项目出箱位置、业务事件提交序号、消息流序号、Kafka 分区位移和页面坐标使用不同顺序约束。 [顺序与恢复](lock-and-cursor-map.md#水位排序锚点及恢复语义) |
 | 系统归因与自动化因果 | actor 记录真正执行者，例如成员、安装、自动化运行和跨空间任务。因果证明保留会触发系统后续动作的自动化来源，不会改变执行身份。自动化消费用两类坐标过滤直接和衍生副作用。 [归因](../../internal/data/projectevents/attribution.go) · [事务内因果](../../internal/data/tx/automation/context.go) · [防环](../../internal/data/automation/worker.go) |

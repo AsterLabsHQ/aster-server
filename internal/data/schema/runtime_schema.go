@@ -157,8 +157,8 @@ func runtimeRoleAllowed(service, role string, owner bool) bool {
 	if service == "" {
 		return sharedRuntime(role)
 	}
-	if service == "relay_v2" {
-		return role == "aster_relay_v2_runtime"
+	if service == "relay" {
+		return role == "aster_relay_runtime"
 	}
 	prefix := "aster_" + service
 	// B3-2a/B3-4a will narrow API and worker logins by process type.

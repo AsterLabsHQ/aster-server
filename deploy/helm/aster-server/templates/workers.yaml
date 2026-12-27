@@ -8,11 +8,22 @@ metadata:
     app.kubernetes.io/part-of: aster
     app.kubernetes.io/managed-by: {{ .Release.Service }}
 automountServiceAccountToken: false
-{{- $commands := dict "workflow-jobs" "run-workflow-jobs" "automation" "run-automation" "deliver-events" "deliver-events" "file-jobs" "run-file-jobs" "relay-events" "relay-events" "project-events" "project-events" }}
+{{- $commands := dict "workflow-jobs" "run-workflow-jobs" "automation" "run-automation" "deliver-events" "deliver-events" "file-jobs" "run-file-jobs" "relay-messages" "relay-messages" }}
 {{- range $name, $command := $commands }}
 {{- $worker := index $root.Values.workers $name }}
 {{- if $worker.enabled }}
-{{- $events := has $name (list "relay-events" "project-events") }}
+{{- $relay := eq $name "relay-messages" }}
+{{- $db := $root.Values.database }}
+{{- $secret := $db.workerSecret }}
+{{- if $relay }}
+{{- $secret = required "database.relaySecret is required" $db.relaySecret }}
+{{- if or (eq $secret $db.workerSecret) (eq $secret $db.migrationSecret) (has $secret (values $db.secrets)) }}
+{{- fail "database.relaySecret must be a dedicated secret" }}
+{{- end }}
+{{- if or (hasKey $worker.env "ONES_DATABASE_URL") (hasKey $root.Values.env "ONES_DATABASE_URL") }}
+{{- fail "use database.relaySecret to configure the relay database" }}
+{{- end }}
+{{- end }}
 {{- $labels := dict "root" $root "name" $name "component" "worker" }}
 {{- if and (eq $name "file-jobs") (not $root.Values.fileStore.enabled) }}{{ fail "workers.file-jobs needs fileStore.enabled" }}{{ end }}
 ---
@@ -43,7 +54,7 @@ spec:
           {{- include "aster.containerSecurity" $root | nindent 10 }}
           env:
             {{- include "aster.commonEnv" (dict "root" $root "name" $name) | nindent 12 }}
-            {{- include "aster.secretEnv" (dict "env" "ONES_DATABASE_URL" "secret" $root.Values.database.workerSecret "key" "url") | nindent 12 }}
+            {{- include "aster.secretEnv" (dict "env" "ONES_DATABASE_URL" "secret" $secret "key" "url") | nindent 12 }}
             {{- if has $name (list "workflow-jobs" "file-jobs") }}
             {{- include "aster.fileStoreEnv" $root | nindent 12 }}
             {{- end }}
@@ -63,13 +74,9 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
-            {{- if $events }}
+            {{- if $relay }}
             - name: ONES_KAFKA_BROKERS
               value: {{ required "kafka.brokers is required" $kafka.brokers | quote }}
-            - name: ONES_KAFKA_TOPIC
-              value: {{ $kafka.topic }}
-            - name: ONES_KAFKA_EVENT_CONSUMER_GROUP
-              value: {{ $kafka.consumerGroup }}
             {{- if $kafka.tls.enabled }}
             - name: ONES_KAFKA_TLS
               value: "1"
@@ -89,20 +96,20 @@ spec:
           resources: {{- toYaml $root.Values.workers.resources | nindent 12 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
-            {{- if and $events $kafka.tls.enabled $kafka.tls.caSecret }}
+            {{- if and $relay $kafka.tls.enabled $kafka.tls.caSecret }}
             - {name: kafka-ca, mountPath: /run/aster/kafka-ca, readOnly: true}
             {{- end }}
-            {{- if and $events $kafka.tls.enabled $kafka.tls.clientSecret }}
+            {{- if and $relay $kafka.tls.enabled $kafka.tls.clientSecret }}
             - {name: kafka, mountPath: /run/aster/kafka, readOnly: true}
             {{- end }}
       volumes:
         - name: tmp
           emptyDir: {sizeLimit: 256Mi}
-        {{- if and $events $kafka.tls.enabled $kafka.tls.caSecret }}
+        {{- if and $relay $kafka.tls.enabled $kafka.tls.caSecret }}
         - name: kafka-ca
           secret: {secretName: {{ $kafka.tls.caSecret }}, defaultMode: 0440}
         {{- end }}
-        {{- if and $events $kafka.tls.enabled $kafka.tls.clientSecret }}
+        {{- if and $relay $kafka.tls.enabled $kafka.tls.clientSecret }}
         - name: kafka
           secret: {secretName: {{ $kafka.tls.clientSecret }}, defaultMode: 0440}
         {{- end }}

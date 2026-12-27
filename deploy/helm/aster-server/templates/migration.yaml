@@ -54,7 +54,7 @@ spec:
             - /bin/sh
             - -ec
             - |
-              for role in aster_runtime aster_identity_runtime aster_project_runtime aster_workitem_runtime aster_planning_runtime aster_insights_runtime; do
+              for role in aster_runtime aster_identity_runtime aster_project_runtime aster_workitem_runtime aster_planning_runtime aster_insights_runtime aster_relay_runtime; do
                 psql -X -v ON_ERROR_STOP=1 -v app_schema="$APP_SCHEMA" -v runtime_role="$role" -f /sql/provision-runtime.sql "$DATABASE_URL"
               done
           {{- include "aster.containerSecurity" . | nindent 10 }}

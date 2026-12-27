@@ -1,6 +1,5 @@
 -- aster:template-version=1
--- Immutable v1 snapshot. Copy into an independent service's migrations/
--- and apply subsequent changes as new migrations in that service.
+-- Infrastructure shared by independent service databases.
 
 CREATE FUNCTION set_core_entity_updated_at() RETURNS trigger
     LANGUAGE plpgsql
@@ -44,80 +43,62 @@ CREATE INDEX audit_events_automation_causation_run ON audit_events
     (tenant_id, caused_by_automation_project_id, caused_by_automation_run_id)
     WHERE caused_by_automation_run_id IS NOT NULL;
 
-CREATE TABLE event_outbox (
-    "position" bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    event_id text NOT NULL UNIQUE,
+-- Messages in their published form. Each destination of an event has its own row.
+CREATE TABLE message_outbox (
     tenant_id text NOT NULL,
-    scope_kind text NOT NULL CHECK (scope_kind <> ''),
-    scope_id text NOT NULL CHECK (scope_id <> ''),
-    event_type text NOT NULL,
-    schema_version integer NOT NULL CHECK (schema_version > 0),
-    payload jsonb NOT NULL,
-    occurred_at timestamptz NOT NULL DEFAULT now()
+    source text NOT NULL,
+    event_id uuid NOT NULL,
+    destination text NOT NULL,
+    partition_key text NOT NULL,
+    project_id text,
+    headers jsonb NOT NULL CHECK (jsonb_typeof(headers) = 'object'),
+    payload bytea NOT NULL,
+    digest bytea NOT NULL CHECK (octet_length(digest) = 32),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, source, destination, event_id),
+    CONSTRAINT message_outbox_stream_event_key UNIQUE (tenant_id, source, destination, partition_key, event_id)
 );
-
-CREATE INDEX event_outbox_by_scope ON event_outbox (tenant_id, scope_kind, scope_id, "position");
-
-CREATE TABLE event_relay_streams (
+CREATE TABLE message_relay_streams (
     tenant_id text NOT NULL,
-    scope_kind text NOT NULL CHECK (scope_kind <> ''),
-    scope_id text NOT NULL,
+    source text NOT NULL,
+    destination text NOT NULL,
+    partition_key text NOT NULL,
     last_sequence bigint NOT NULL CHECK (last_sequence >= 0),
-    PRIMARY KEY (tenant_id, scope_kind, scope_id)
+    PRIMARY KEY (tenant_id, source, destination, partition_key)
 );
-
-CREATE TABLE event_relay_queue (
+CREATE TABLE message_relay_queue (
     tenant_id text NOT NULL,
-    scope_kind text NOT NULL,
-    scope_id text NOT NULL,
+    source text NOT NULL,
+    destination text NOT NULL,
+    partition_key text NOT NULL,
     stream_sequence bigint NOT NULL CHECK (stream_sequence > 0),
-    event_id text NOT NULL,
-    event_type text NOT NULL,
-    schema_version integer NOT NULL CHECK (schema_version > 0),
-    occurred_at timestamptz NOT NULL,
+    event_id uuid NOT NULL,
     attempt_count integer NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
-    lease_token uuid,
-    available_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-    published_at timestamptz,
-    blocked_at timestamptz,
-    blocked_reason text CHECK (blocked_reason = 'invalid_metadata'),
-    outbox_position bigint CHECK (outbox_position > 0),
+    created_at timestamptz NOT NULL DEFAULT now(),
     trace_parent text,
     trace_state text,
-    PRIMARY KEY (tenant_id, scope_kind, scope_id, stream_sequence),
-    UNIQUE (scope_kind, event_id),
-    FOREIGN KEY (tenant_id, scope_kind, scope_id) REFERENCES event_relay_streams,
-    CHECK (lease_token IS NULL OR (published_at IS NULL AND blocked_at IS NULL AND attempt_count > 0)),
-    CHECK ((blocked_at IS NULL) = (blocked_reason IS NULL)),
-    CHECK (blocked_at IS NULL OR published_at IS NULL)
+    available_at timestamptz NOT NULL DEFAULT now(),
+    lease_token uuid,
+    published_at timestamptz,
+    blocked_at timestamptz,
+    blocked_reason text CHECK (blocked_reason IN ('invalid_metadata', 'invalid_headers', 'invalid_key', 'invalid_payload')),
+    PRIMARY KEY (tenant_id, source, destination, partition_key, stream_sequence),
+    CONSTRAINT message_relay_queue_event_key UNIQUE (tenant_id, source, destination, event_id),
+    CONSTRAINT message_relay_queue_stream_fkey FOREIGN KEY (tenant_id, source, destination, partition_key)
+        REFERENCES message_relay_streams (tenant_id, source, destination, partition_key),
+    CONSTRAINT message_relay_queue_outbox_fkey FOREIGN KEY (tenant_id, source, destination, partition_key, event_id)
+        REFERENCES message_outbox (tenant_id, source, destination, partition_key, event_id),
+    CONSTRAINT message_relay_queue_blocked_check CHECK ((blocked_at IS NULL) = (blocked_reason IS NULL)),
+    CONSTRAINT message_relay_queue_settled_check CHECK (published_at IS NULL OR blocked_at IS NULL),
+    CONSTRAINT message_relay_queue_lease_check CHECK (lease_token IS NULL
+        OR (published_at IS NULL AND blocked_at IS NULL AND attempt_count > 0))
 );
-
-CREATE INDEX event_relay_pending_by_availability ON event_relay_queue
-    (available_at, tenant_id, scope_kind, scope_id, stream_sequence)
+CREATE INDEX message_relay_queue_due ON message_relay_queue (available_at)
     WHERE published_at IS NULL AND blocked_at IS NULL;
-CREATE INDEX event_relay_pending_by_stream ON event_relay_queue
-    (tenant_id, scope_kind, scope_id, stream_sequence) WHERE published_at IS NULL;
-CREATE UNIQUE INDEX event_relay_queue_outbox_position ON event_relay_queue
-    (scope_kind, outbox_position) WHERE outbox_position IS NOT NULL;
-CREATE INDEX event_relay_queue_project_type_sequence ON event_relay_queue
-    (tenant_id, scope_id, event_type, stream_sequence) WHERE scope_kind = 'project';
+CREATE INDEX message_relay_queue_head ON message_relay_queue
+    (tenant_id, source, destination, partition_key, stream_sequence) WHERE published_at IS NULL;
 
-CREATE TABLE event_projection_inbox (
-    consumer text NOT NULL COLLATE "C",
-    tenant_id text NOT NULL COLLATE "C",
-    event_id text NOT NULL COLLATE "C",
-    scope_kind text NOT NULL COLLATE "C",
-    scope_id text NOT NULL COLLATE "C",
-    sequence bigint NOT NULL CHECK (sequence > 0),
-    event_type text NOT NULL COLLATE "C",
-    schema_version integer NOT NULL CHECK (schema_version > 0),
-    occurred_at timestamptz NOT NULL,
-    processed_at timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (consumer, tenant_id, scope_kind, event_id),
-    UNIQUE (consumer, tenant_id, scope_kind, scope_id, sequence)
-);
-
-CREATE TABLE event_projection_partition_offsets (
+CREATE TABLE message_offsets (
     consumer text NOT NULL COLLATE "C",
     cluster_id text NOT NULL COLLATE "C",
     topic_id uuid NOT NULL CHECK (topic_id <> '00000000-0000-0000-0000-000000000000'),
@@ -130,23 +111,52 @@ CREATE TABLE event_projection_partition_offsets (
     CHECK (octet_length(group_id) >= 1 AND octet_length(group_id) <= 512 AND btrim(group_id) <> '')
 );
 
-CREATE TABLE event_projection_quarantine (
-    consumer text NOT NULL COLLATE "C",
-    stream text NOT NULL COLLATE "C",
+-- Stream progress survives expiry of individual inbox entries.
+CREATE TABLE message_inbox_streams (
+    consumer text NOT NULL,
+    tenant_id text NOT NULL,
+    stream_kind text NOT NULL CHECK (stream_kind IN ('domain', 'project')),
+    stream_key text NOT NULL,
+    last_sequence bigint NOT NULL DEFAULT 0 CHECK (last_sequence >= 0),
+    PRIMARY KEY (consumer, tenant_id, stream_kind, stream_key)
+);
+CREATE TABLE message_inbox (
+    consumer text NOT NULL,
+    tenant_id text NOT NULL,
+    source text NOT NULL,
+    event_id uuid NOT NULL,
+    digest bytea NOT NULL CHECK (octet_length(digest) = 32),
+    source_sequence bigint NOT NULL CHECK (source_sequence > 0),
+    project_id text,
+    project_seq bigint CHECK (project_seq > 0),
+    processed_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (consumer, tenant_id, source, event_id),
+    CHECK ((project_id IS NULL) = (project_seq IS NULL)),
+    UNIQUE (consumer, tenant_id, project_id, project_seq)
+);
+CREATE TABLE message_quarantine (
+    consumer text NOT NULL COLLATE pg_catalog."C",
+    cluster_id text NOT NULL COLLATE pg_catalog."C",
+    topic_id uuid NOT NULL,
+    group_id text NOT NULL COLLATE pg_catalog."C",
+    topic text NOT NULL,
     partition integer NOT NULL CHECK (partition >= 0),
     offset_id bigint NOT NULL CHECK (offset_id >= 0),
-    reason text NOT NULL COLLATE "C" CHECK (reason ~ '^[a-z][a-z0-9_]{0,79}$'),
-    quarantined_at timestamptz NOT NULL DEFAULT now(),
-    cluster_id text NOT NULL COLLATE "C" DEFAULT '',
-    topic_id uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
-    PRIMARY KEY (consumer, stream, cluster_id, topic_id, partition, offset_id),
-    CHECK (stream ~ '^[A-Za-z0-9._-]{1,249}$' AND stream NOT IN ('.', '..')),
-    CONSTRAINT event_projection_quarantine_topic_scope CHECK (
-        (cluster_id = '' AND topic_id = '00000000-0000-0000-0000-000000000000')
-        OR (cluster_id ~ '^[A-Za-z0-9._-]{1,249}$' AND cluster_id NOT IN ('.', '..')
-            AND topic_id <> '00000000-0000-0000-0000-000000000000')
-    )
+    reason text NOT NULL CHECK (reason <> ''),
+    failures integer NOT NULL CHECK (failures > 0),
+    raw_key bytea,
+    raw_headers bytea NOT NULL,
+    raw_value bytea,
+    digest bytea NOT NULL CHECK (octet_length(digest) = 32),
+    failed_at timestamptz NOT NULL DEFAULT now(),
+    paused boolean NOT NULL DEFAULT false,
+    released_at timestamptz,
+    CHECK (NOT paused OR released_at IS NULL),
+    PRIMARY KEY (consumer, cluster_id, topic_id, group_id, partition, offset_id),
+    CONSTRAINT message_quarantine_partition_fkey FOREIGN KEY (consumer, cluster_id, topic_id, group_id, partition)
+        REFERENCES message_offsets (consumer, cluster_id, topic_id, group_id, partition)
 );
+CREATE INDEX message_quarantine_paused ON message_quarantine (failed_at) WHERE paused;
 
 CREATE TABLE background_job_leases (
     queue_kind text NOT NULL CHECK (queue_kind <> ''),
@@ -201,7 +211,7 @@ CREATE INDEX idempotency_keys_expiry ON idempotency_keys (expires_at)
     WHERE expires_at IS NOT NULL;
 
 CREATE VIEW runtime_table_write_policy (relation_name, update_column) AS
-    VALUES ('audit_events'::name, NULL::name), ('event_outbox'::name, NULL::name);
+    VALUES ('audit_events'::name, NULL::name), ('message_outbox'::name, NULL::name);
 
 CREATE TABLE runtime_active_grants (
     role_name text NOT NULL,

@@ -185,7 +185,7 @@ func TestSQ6AutomationKeepsCommitOrderWithoutBlockingOtherRecordsOnPostgres(t *t
 		return current
 	}
 	var failedSequence int64
-	must(t, db.QueryRowContext(ctx, `SELECT stream_sequence FROM event_relay_queue
+	must(t, db.QueryRowContext(ctx, `SELECT stream_sequence FROM event_log_positions
 		WHERE (tenant_id,scope_kind,scope_id,event_id)=($1,'project',$2,$3)`,
 		admin.TenantID, project.ID, timedEvent).Scan(&failedSequence))
 	beforeFinal := position()
@@ -262,7 +262,7 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 		t.Helper()
 		anchor := eventAnchor{id: eventID}
 		must(t, db.QueryRowContext(ctx, `SELECT o.position, q.stream_sequence FROM event_outbox o
-			JOIN event_relay_queue q ON (q.tenant_id,q.scope_kind,q.scope_id,q.event_id) = (o.tenant_id,'project',o.project_id,o.event_id)
+			JOIN event_log_positions q ON (q.tenant_id,q.scope_kind,q.scope_id,q.event_id) = (o.tenant_id,'project',o.project_id,o.event_id)
 			WHERE (o.tenant_id,o.project_id,o.event_id)=($1,$2,$3)`, admin.TenantID, project.ID, eventID).
 			Scan(&anchor.position, &anchor.sequence))
 		return anchor
@@ -332,7 +332,7 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 		advanced, err := world.Automation.RunNextAutomation(ctx)
 		must(t, err)
 		if advanced {
-			t.Fatal("worker advanced after draining the relay stream")
+			t.Fatal("worker advanced after draining the event log")
 		}
 	}
 	acknowledgeExcluded := func(revision, wantSequence int64) {
@@ -350,7 +350,7 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 		var receiptsAtBoundary int
 		must(t, db.QueryRowContext(ctx, `SELECT progress.last_position,
 			(SELECT count(*) FROM automation_runs run
-			 JOIN event_relay_queue q ON (q.tenant_id,q.scope_kind,q.scope_id,q.event_id)=
+			 JOIN event_log_positions q ON (q.tenant_id,q.scope_kind,q.scope_id,q.event_id)=
 				(run.tenant_id,'project',run.project_id,run.trigger_event_id)
 			 WHERE (run.tenant_id,run.project_id,run.rule_id,run.rule_revision)=
 				(progress.tenant_id,progress.project_id,progress.rule_id,progress.rule_revision)
@@ -364,7 +364,7 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 	acknowledgeAutomationOutput := func(revision int64) {
 		t.Helper()
 		var sequence int64
-		must(t, db.QueryRowContext(ctx, `SELECT max(stream_sequence) FROM event_relay_queue
+		must(t, db.QueryRowContext(ctx, `SELECT max(stream_sequence) FROM event_log_positions
 			WHERE (tenant_id,scope_kind,scope_id,event_type)=($1,'project',$2,$3)`,
 			admin.TenantID, project.ID, input.Trigger.EventType).Scan(&sequence))
 		acknowledgeExcluded(revision, sequence)
@@ -399,7 +399,7 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 		_, err := world.Automation.PutAutomationRule(raceCtx, automationActor(admin), project.ID, ruleID, input)
 		activationDone <- err
 	}()
-	pgfixture.WaitForBlockedStatement(t, raceCtx, db, fencePID, "event_relay_streams", activationDone)
+	pgfixture.WaitForBlockedStatement(t, raceCtx, db, fencePID, "event_log_streams", activationDone)
 	must(t, fence.Commit())
 	must(t, <-activationDone)
 	activeRevision := paused.Revision + 1
@@ -419,9 +419,9 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 	acknowledgeAutomationOutput(activeRevision)
 	idle()
 
-	// Pruning the consumed relay and outbox rows preserves the stored watermark.
+	// Pruning the consumed log positions and outbox rows preserves the stored watermark.
 	_, err = db.ExecContext(ctx, `WITH removed AS (
-		DELETE FROM event_relay_queue WHERE (tenant_id,scope_kind,scope_id,event_id)=($1,'project',$2,$3)
+		DELETE FROM event_log_positions WHERE (tenant_id,scope_kind,scope_id,event_id)=($1,'project',$2,$3)
 		RETURNING event_id
 	) DELETE FROM event_outbox o USING removed r WHERE (o.tenant_id,o.project_id,o.event_id)=($1,$2,r.event_id)`,
 		admin.TenantID, project.ID, freshID)
@@ -439,12 +439,12 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 		must(t, transaction.Commit())
 	}
 	var tail int64
-	must(t, db.QueryRowContext(ctx, `SELECT max(stream_sequence) FROM event_relay_queue
+	must(t, db.QueryRowContext(ctx, `SELECT max(stream_sequence) FROM event_log_positions
 		WHERE (tenant_id,scope_kind,scope_id,event_type)=($1,'project',$2,$3)`,
 		admin.TenantID, project.ID, input.Trigger.EventType).Scan(&tail))
 	acknowledgeExcluded(activeRevision, tail-2)
 	var eligibleID string
-	must(t, db.QueryRowContext(ctx, `SELECT event_id FROM event_relay_queue
+	must(t, db.QueryRowContext(ctx, `SELECT event_id FROM event_log_positions
 		WHERE (tenant_id,scope_kind,scope_id,stream_sequence)=($1,'project',$2,$3)`,
 		admin.TenantID, project.ID, tail-1).Scan(&eligibleID))
 	claim(activeRevision, anchorOf(eligibleID))
@@ -458,7 +458,7 @@ func TestAutomationResumesInCommitOrderAcrossRuleActivationOnPostgres(t *testing
 	must(t, err)
 	advanced, err := world.Automation.RunNextAutomation(ctx)
 	if advanced || err == nil || !strings.Contains(err.Error(), "missing its matching outbox or audit entry") {
-		t.Fatalf("an incomplete relay row must surface an error without advancing: %v, %v", advanced, err)
+		t.Fatalf("an incomplete log entry must surface an error without advancing: %v, %v", advanced, err)
 	}
 	var jobKey string
 	var attempt int

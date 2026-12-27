@@ -1,6 +1,8 @@
 # 项目管理领域事件 v1
 
-业务写入、审计记录和 `event_outbox` 在同一个 PostgreSQL 事务提交。事务回滚时三者一起回滚。创建工作项的幂等重试、重复建立同一关系以及没有实际变化的更新复用已有结果。
+业务写入、审计记录和 `event_outbox` 在同一个 PostgreSQL 事务提交。空间事件写入 `space_event_outbox`。提交前按租户和作用域锁定 `event_log_streams`，为每个事件在 `event_log_positions` 登记流内提交序号。事务回滚同时撤销事件和序号。创建工作项的幂等重试、重复建立同一关系以及没有实际变化的更新复用已有结果。
+
+Webhook 入队、订阅补拉、自动化、状态时段计算、迭代燃尽和变更流都按[业务事件日志](../docs/arch/lock-and-cursor-map.md#水位排序锚点及恢复语义)的提交序号读取。事件是否可见仍以发生时的快照和读取时的授权为准。
 
 内部事件信封包含 `event_id`、`type`、`schema_version`、`occurred_at`、`tenant_id`、`project_id`、`resource` 和 `data`。内部资源信息包含 `type`、`id` 和可用时的 `revision`。事件通过 `actor` 标识操作者。成员操作者使用 `{kind: member, memberId}`，应用操作者使用 `{kind: application, applicationId, installationId}`。
 
@@ -171,7 +173,7 @@
 
 补拉和 Webhook 同时复核关系两端的项目授权、工作项流程和关系状态。 [项目端点授权](../../docs/technical-design.md#项目与模板的配置归属)
 
-事件发生时，安装须具备 `events:read` 和两端项目授权。出队、补拉、发送前核验及重投均检查两端授权代次、关系状态、工作项可见性与实际采用的流程。以成员身份直接补拉还要求该成员本身属于两端项目。任一端项目权限移除后，重新授予会产生新代次，之前的事件继续不可见。新增权限和升级前仅内部可见的事件均无历史回填。用关联事件回查工作项时，应用还须具备相应的 `work_items:read` 权限。已发送的副本由接收端处理。[OpenAPI](./openapi.yaml)
+事件发生时，安装须具备 `events:read` 和两端项目授权。出队、补拉、发送前核验及重投均检查两端授权代次、关系状态、工作项可见性与实际采用的流程。以成员身份直接补拉还要求该成员本身属于两端项目。任一端项目权限移除后，重新授予会产生新代次，之前的事件继续不可见。新增权限不会扩大历史事件的受众。用关联事件回查工作项时，应用还须具备相应的 `work_items:read` 权限。已发送的副本由接收端处理。[OpenAPI](./openapi.yaml)
 
 客户投影在事件提交时生成。补拉、Webhook 入队、发送和重投会继续复核当前权限。仅参与者可见的工作项保留内部审计及 outbox。当公开工作项的 `ownerId` 指向受限工作项时，客户投影省略该引用。`fieldIds` 只包含应用可读的字段。若一次更新仅改动受限字段，整条更新只供内部使用。补拉和 Webhook 的 `work_item` 资源只包含 `type` 和 `id`。原始修订留在内部 outbox 和审计中。项目配置发布事件继续公开 `project_config` 资源的修订。
 
@@ -201,7 +203,7 @@
 2. 处理业务事件时，用 `webhook-id` 建立唯一约束，在同一事务中写入去重记录和业务变更。若需异步执行，可在该事务中持久化待办，并将投递 ID 传给下游用于幂等处理。
 3. 仅在提交成功后返回 HTTP `2xx`。已提交的重复投递直接返回 `2xx`，不重复执行业务动作。首次处理回滚时应允许重试，不能留下已成功的去重记录。
 
-新增投递按租户、订阅和事件生成 ID。若备份保留了 outbox 但未保留投递行，恢复后重新入队仍会生成相同的 ID。已有投递沿用数据库中的 ID。对升级前使用随机投递 ID 且投递行未进备份的历史事件，接收端还需按订阅和 `event_id` 持久去重，以识别恢复后再次收到的已确认事件。恢复对外投递前需恢复原签名主密钥并核对备份之后发生的撤权。 [恢复演练](../../docs/recovery-drill.md)
+投递 ID 由租户、订阅和事件确定。若备份保留了 outbox 和对应的日志位置，但未保留投递行，恢复后重新入队仍会生成相同的 ID。恢复对外投递前需恢复原签名主密钥并核对备份之后发生的撤权。
 
 ## 空间配置事件
 
@@ -253,10 +255,14 @@
 
 ## 内部 Kafka 传输
 
-版本一信封字段为 `event_id`、`tenant_id`、`scope_kind`、`scope_id`、`type`、`schema_version`、`sequence` 和 `occurred_at`。共享库的 `scope_kind` 取 `project` 或 `space`。独立库可使用服务定义的作用域类型，如 `sample`，限 1 至 128 个 ASCII 字母、数字、点、下划线或连字符。分区键由转义后的租户 ID、作用域类型和转义后的作用域 ID 用 `/` 拼接。`sequence` 在同一租户和作用域内分配，事务回滚同时撤回序号和转发待办。业务数据从所属领域的授权接口读取。
+内部消息采用 CloudEvents 1.0 的 Kafka 二进制形式，消息头存放属性，消息体是 Protobuf 字节。领域主题 `aster.<domain>.v1` 的分区键是 `租户/聚合类型/聚合ID`，`ce_sequence` 在每个聚合内从一连续递增。共享的 `aster.project-stream.v1` 以 `租户/项目ID` 为键，承载领域消息的副本和生效标记。副本用 `ce_originid` 指回原消息并沿用其序号，标记的序号是自身代次。键、消息头和消息体合计不超过 256 KiB。 [消息格式](../internal/biz/eventbus/message.go)
 
-版本二采用 CloudEvents 1.0 的 Kafka 二进制形式，消息头存放属性，消息体是 Protobuf 字节。领域主题 `aster.<domain>.v1` 的分区键是 `租户/聚合类型/聚合ID`，`ce_sequence` 在每个聚合内从一连续递增。共享的 `aster.project-stream.v1` 以 `租户/项目ID` 为键，承载领域消息的副本和生效标记。副本用 `ce_originid` 指回原消息并沿用其序号，标记的序号是自身代次。键、消息头和消息体合计不超过 256 KiB。目前没有业务写入版本二，版本一照常运行。 [消息格式](../../internal/biz/eventbus/message.go) · [发件](../../internal/data/outbox/message.go)
+[`AppendMessageTx`](../internal/data/outbox/message.go) 在业务事务内暂存消息。提交前按租户、来源、目的地和分区键划分消息流，在 `message_relay_streams` 分配流内序号，编码后同时写入 `message_outbox` 和 `message_relay_queue`。回滚到保存点会丢弃此后暂存的消息。
 
-中继可在发送结果不确定时重发同一事件。消费端在数据库持久化去重记录和投影，再提交 Kafka 偏移。客户使用前述订阅目录、签名回调和补拉 API。 [内部事件服务设计](../../docs/technical-design.md#521-内部事件服务与消息传输)
+[`ones relay-messages`](../internal/data/eventbus/message_relay.go) 每次只领取流中最早未发布的消息，根据目的地选择主题。同一事件在不同目的地独立确认。发送前校验消息及摘要，校验失败只阻塞该流。追踪头在发送时加入，计入大小，不计入摘要。发送结果不确定时中继可能重发。
 
-跨项目依赖和跨空间联动派生的系统流转按正常业务事件发送。用于阻止自动化规则循环触发的原始运行引用只存内部审计，Kafka 信封和客户事件沿用各自的契约字段。 [自动化设计](../../docs/technical-design.md#48-自动化规则和运行记录)
+[`MessageInbox`](../internal/data/outbox/message_inbox.go) 按消费者、租户、来源和事件 ID 去重。领域流核对聚合序号，项目流为各来源统一分配项目序号。`message_inbox_streams` 的流进度、业务处理结果、`message_inbox` 收件记录和 `message_offsets` 的分区下一位移同事务提交，随后才向 Kafka 确认。清理收件记录时保留流进度。
+
+消息损坏或同一位置处理失败五次时，`message_quarantine` 记录暂停状态，只暂停该分区。数据库和消息代理中断不计入失败次数。[`MessageConsumer`](../internal/data/kafkaevents/message_consumer.go) 重新分配分区时从库内位移恢复，保留暂停状态。修复后核对原键、有序消息头和消息体的摘要，原位处理成功后解除暂停。
+
+当前业务命令未调用 `AppendMessageTx`，也没有注册业务消息消费者。客户通过订阅目录、签名回调和补拉 API 获取授权范围内的业务事件。跨项目依赖和跨空间联动派生的系统流转按正常业务事件记录。用于阻止自动化规则循环触发的原始运行引用只存内部审计。

@@ -85,17 +85,6 @@ x-worker: &worker
   environment: *domain
   volumes: [database:/secrets/db:ro]
 
-x-event-worker: &event-worker
-  <<: *worker
-  depends_on:
-    tenant: {condition: service_completed_successfully}
-    kafka-init: {condition: service_completed_successfully}
-  environment:
-    <<: *domain
-    ONES_KAFKA_BROKERS: kafka:19092
-    ONES_KAFKA_TOPIC: aster-events
-    ONES_KAFKA_EVENT_CONSUMER_GROUP: aster-projection-v1
-
 services:
   credentials:
     build: *tools
@@ -114,6 +103,7 @@ services:
       - workitem_db:/db/workitem
       - planning_db:/db/planning
       - insights_db:/db/insights
+      - relay_db:/db/relay
       - sdk:/sdk
       - files:/files
       - webhook:/webhook
@@ -213,8 +203,13 @@ services:
     networks: [services]
     depends_on:
       kafka: {condition: service_healthy}
-    entrypoint: [/opt/kafka/bin/kafka-topics.sh]
-    command: [--bootstrap-server, kafka:19092, --create, --if-not-exists, --topic, aster-events, --partitions, "3", --replication-factor, "1"]
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        for topic in aster.identity.v1 aster.project.v1 aster.workitem.v1 aster.planning.v1 aster.insights.v1 aster.project-stream.v1; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists \
+            --topic "$$topic" --partitions 3 --replication-factor 1
+        done
 
   migrate:
     build: *backend-build
@@ -388,12 +383,16 @@ services:
     environment:
       <<: [*domain, *store]
     volumes: [database:/secrets/db:ro, files:/secrets/files:ro]
-  relay-events:
-    <<: *event-worker
-    command: [relay-events]
-  project-events:
-    <<: *event-worker
-    command: [project-events]
+  relay-messages:
+    <<: *worker
+    command: [relay-messages]
+    depends_on:
+      tenant: {condition: service_completed_successfully}
+      kafka-init: {condition: service_completed_successfully}
+    environment:
+      <<: *domain
+      ONES_KAFKA_BROKERS: kafka:19092
+    volumes: [relay_db:/secrets/db:ro]
 
   # Dedicated gVisor launcher with its own mTLS trust root. See docs/media-processing.md.
   media-jobs:
@@ -438,6 +437,7 @@ volumes:
   workitem_db:
   planning_db:
   insights_db:
+  relay_db:
   sdk:
   files:
   webhook:

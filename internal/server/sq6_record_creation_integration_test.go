@@ -123,18 +123,18 @@ func TestSQ6ConcurrentRecordCreationWaitsOnItsSeriesAndReceiptOnPostgres(t *test
 				requireDomainError(t, err, http.StatusConflict, "idempotency_conflict")
 			}
 
-			var receipts, audits, outbox, relay int
+			var receipts, audits, outbox, positions int
 			must(t, db.QueryRowContext(ctx, `SELECT
 				(SELECT count(*) FROM idempotency_keys WHERE (tenant_id,project_id,operation,key)=($1,$2,'create_record',$3)),
 				(SELECT count(*) FROM audit_events WHERE (tenant_id,project_id,event_type,resource_id)=($1,$2,'work_item.created',$4)),
 				(SELECT count(*) FROM event_outbox WHERE (tenant_id,project_id,event_type)=($1,$2,'work_item.created')
 					AND payload #>> '{resource,id}'=$4),
-				(SELECT count(*) FROM event_relay_queue q JOIN event_outbox o USING(tenant_id,event_id)
+				(SELECT count(*) FROM event_log_positions q JOIN event_outbox o USING(tenant_id,event_id)
 					WHERE (q.tenant_id,q.scope_kind,q.scope_id,o.event_type)=($1,'project',$2,'work_item.created')
 					AND o.payload #>> '{resource,id}'=$4)`, actor.TenantID, project.ID, tc.key, first.ID).
-				Scan(&receipts, &audits, &outbox, &relay))
-			if receipts != 1 || audits != 1 || outbox != 1 || relay != 1 {
-				t.Fatalf("creation produced unexpected receipts or events: receipts=%d audits=%d outbox=%d relay=%d", receipts, audits, outbox, relay)
+				Scan(&receipts, &audits, &outbox, &positions))
+			if receipts != 1 || audits != 1 || outbox != 1 || positions != 1 {
+				t.Fatalf("creation produced unexpected receipts or events: receipts=%d audits=%d outbox=%d positions=%d", receipts, audits, outbox, positions)
 			}
 		})
 	}

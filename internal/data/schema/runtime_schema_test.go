@@ -20,17 +20,17 @@ func TestRuntimeRoleAllowed(t *testing.T) {
 		{"", "aster_runtime", true, false},
 		{"identity", "aster_identity_runtime", true, false},
 		{"identity", "aster_identity_api_runtime", true, false},
-		{"relay_v2", "aster_relay_v2_runtime", true, false},
+		{"relay", "aster_relay_runtime", true, false},
 		{"identity", "aster_runtime", false, true},
 		{"identity", "aster_identity_runtime", false, true},
 		{"identity", "aster_identity_api_runtime", false, true},
 		{"identity", "aster_identity_worker_runtime", false, true},
 		{"identity", "aster_project_api_runtime", false, false},
 		{"identity", "aster_identity_other_runtime", false, false},
-		{"identity", "aster_relay_v2_runtime", false, false},
-		{"relay_v2", "aster_relay_v2_runtime", false, true},
-		{"relay_v2", "aster_runtime", false, false},
-		{"", "aster_relay_v2_runtime", false, false},
+		{"identity", "aster_relay_runtime", false, false},
+		{"relay", "aster_relay_runtime", false, true},
+		{"relay", "aster_runtime", false, false},
+		{"", "aster_relay_runtime", false, false},
 	} {
 		t.Run(tc.service+"/"+tc.role, func(t *testing.T) {
 			if got := runtimeRoleAllowed(tc.service, tc.role, tc.owner); got != tc.want {

@@ -12,11 +12,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
+	eventbusbiz "github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
+	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
 	"github.com/AsterLabsHQ/aster-server/internal/data/schema"
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
 
-func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB, openRole func(*testing.T, string) *sql.DB) {
+func checkVersionedRuntime(t *testing.T, db, shared, identity, insights, relay *sql.DB, openRole func(*testing.T, string) *sql.DB) {
 	ctx := t.Context()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -53,7 +56,7 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 	check(nil)
 	checkIncompleteGrants(t, db, identity, release, floor)
 	must(t, schema.CheckRuntimeSchema(ctx, shared))
-	if err := schema.CheckServiceRuntimeSchema(ctx, shared, "relay_v2"); !errors.Is(err, schema.RuntimeSchemaInsufficientPrivileges) {
+	if err := schema.CheckServiceRuntimeSchema(ctx, shared, "relay"); !errors.Is(err, schema.RuntimeSchemaInsufficientPrivileges) {
 		t.Fatalf("relay accepted shared credentials: %v", err)
 	}
 	assertRuntimeMutationDenied(t, shared, "SELECT * FROM runtime_active_grants")
@@ -90,7 +93,6 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 	for _, tc := range []struct{ service, role string }{
 		{"identity", "aster_identity_api_runtime"},
 		{"identity", "aster_identity_worker_runtime"},
-		{"relay_v2", "aster_relay_v2_runtime"},
 	} {
 		t.Run(tc.role, func(t *testing.T) {
 			// Extend desired only. The real script must bootstrap the new login.
@@ -114,6 +116,41 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 			}
 		})
 	}
+
+	t.Run("message relay account", func(t *testing.T) {
+		must(t, schema.CheckServiceRuntimeSchema(t.Context(), relay, "relay"))
+		tx, err := platformdb.BeginManaged(t.Context(), shared, nil)
+		must(t, err)
+		defer tx.Rollback()
+		must(t, outbox.AppendMessageTx(tx.Tx, eventbusbiz.Message{
+			Destination: "aster.workitem.v1", ID: "0190b6a0-0000-7000-8000-000000000001", Source: "urn:aster:workitem",
+			Type: "io.aster.workitem.updated.v1", DataSchema: "urn:aster:schema:workitem:WorkItemUpdatedV1:1.0.0",
+			Subject: "work_item/item", TenantID: "tenant", OccurredAt: time.Unix(1, 0),
+		}))
+		must(t, tx.Commit())
+		queue := outbox.NewService(platformdb.NewTxManager(relay))
+		lease, err := queue.LeaseMessageRelay(t.Context())
+		must(t, err)
+		if lease == nil {
+			t.Fatal("the relay account sees no message")
+		}
+		settled, err := queue.CompleteMessageRelay(t.Context(), *lease)
+		must(t, err)
+		if !settled {
+			t.Fatal("the relay account did not settle its lease")
+		}
+		assertRuntimeMutationDenied(t, relay, "UPDATE message_outbox SET payload = ''")
+		assertRuntimeMutationDenied(t, relay, "DELETE FROM message_relay_queue")
+		assertRuntimeMutationDenied(t, relay, "SELECT * FROM message_relay_streams")
+		assertRuntimeMutationDenied(t, relay, "SELECT * FROM records")
+		assertRuntimeMutationDenied(t, relay, "SELECT * FROM event_log_positions")
+		assertRuntimeMutationDenied(t, relay, "UPDATE message_quarantine SET paused = false")
+		if _, err := queue.EventBacklogSnapshot(ctx); err != nil {
+			t.Fatalf("relay backlog collection: %v", err)
+		}
+		assertRuntimeMutationDenied(t, shared, "UPDATE message_relay_queue SET published_at = NULL")
+		assertRuntimeMutationDenied(t, shared, "UPDATE message_outbox SET payload = ''")
+	})
 
 	// The first query has already acquired its repeatable-read snapshot. Commit
 	// the active manifest and an additional real ACL before the status query.

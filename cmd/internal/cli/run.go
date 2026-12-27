@@ -56,18 +56,16 @@ func (r *Runner) run(args []string) (runErr error) {
 
 	processContext := context.Background()
 	switch command {
-	case "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-events", "project-events", "rebuild-event-projection", "inspect-event-pipeline", "migrate", "search-reindex", "bench-seed", "bench-run", "bench-write", "bench-fast":
+	case "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-messages", "migrate", "search-reindex", "bench-seed", "bench-run", "bench-write", "bench-fast":
 		var stop context.CancelFunc
 		processContext, stop = signal.NotifyContext(processContext, os.Interrupt, syscall.SIGTERM)
 		defer stop()
 	}
 	var eventConfig kafkaevents.Config
-	switch command {
-	case "relay-events", "project-events", "inspect-event-pipeline":
-		var err error
+	if command == "relay-messages" {
 		eventConfig, err = kafkaevents.LoadConfig(os.Getenv)
 		if err != nil {
-			// LoadConfig returns only static operator messages.
+			// Kafka configuration errors contain only static operator messages.
 			return operatorInputError(err.Error())
 		}
 	}
@@ -113,7 +111,7 @@ func (r *Runner) execute(processContext context.Context, cmd invocation, cfg con
 			closeResources()
 		}
 	}()
-	db, events := resources.DB, resources.Events
+	db := resources.DB
 
 	tel, stopTelemetry, err := startTelemetry(processContext, cfg, resources)
 	if err != nil {
@@ -130,7 +128,11 @@ func (r *Runner) execute(processContext context.Context, cmd invocation, cfg con
 		return processFailure{operation: "connect_postgres", cause: err}
 	}
 	if requiresRuntimeSchema(command) {
-		if err := schema.CheckRuntimeSchema(ctx, db); err != nil {
+		service := ""
+		if command == "relay-messages" {
+			service = "relay"
+		}
+		if err := schema.CheckServiceRuntimeSchema(ctx, db, service); err != nil {
 			if processContext.Err() != nil {
 				return nil
 			}
@@ -142,6 +144,9 @@ func (r *Runner) execute(processContext context.Context, cmd invocation, cfg con
 	}
 	if command == "file-lifecycle" {
 		return files.WriteLifecycle(ctx, db, cfg.FileUploadTTL, os.Stdout)
+	}
+	if command == "relay-messages" {
+		return runMessageRelay(processContext, resources.Events, eventConfig)
 	}
 	fileClient, err := wireFileClient(ctx, cfg)
 	if err != nil {
@@ -174,14 +179,6 @@ func (r *Runner) execute(processContext context.Context, cmd invocation, cfg con
 		stop := start(processContext)
 		<-processContext.Done()
 		return stop()
-	case "relay-events":
-		return runEventRelay(processContext, events, eventConfig)
-	case "project-events":
-		return runEventProjection(processContext, events, eventConfig)
-	case "rebuild-event-projection":
-		return rebuildEventProjection(processContext, events, os.Stdout)
-	case "inspect-event-pipeline":
-		return inspectEventPipeline(ctx, events, eventConfig, os.Stdout)
 	default:
 		return cmd.runOperator(processContext, ctx, cfg, resources)
 	}
