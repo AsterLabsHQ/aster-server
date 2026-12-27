@@ -116,6 +116,27 @@ func TestRuntimeGrantsExcludeInternalTables(t *testing.T) {
 	}
 }
 
+// A new table must be granted to the shared login or named here on purpose.
+func TestSharedGrantsCoverEveryTable(t *testing.T) {
+	inventory, err := InspectSQLInventory("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inventory.Tables) == 0 {
+		t.Fatal("no tables in the inventory")
+	}
+	excluded := map[string]bool{
+		"schema_migrations": true, "runtime_grant_checksums": true, "message_quarantine": true,
+		"message_inbox": true, "message_inbox_streams": true, "message_offsets": true,
+	}
+	shared := sharedGrants()
+	for _, table := range inventory.Tables {
+		if _, granted := shared[table.Name]; granted == excluded[table.Name] {
+			t.Errorf("table %s: granted %v, excluded %v", table.Name, granted, excluded[table.Name])
+		}
+	}
+}
+
 func TestRuntimeWritePolicy(t *testing.T) {
 	inventory, err := InspectSQLInventory("../..")
 	if err != nil {

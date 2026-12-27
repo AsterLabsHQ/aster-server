@@ -310,7 +310,8 @@ func sharedGrants() map[string]string {
     managed_logins media_runs media_staging member_access_tokens member_agent_notifications
     member_automation_notifications member_comment_mention_notifications
     member_follower_notifications member_metric_digest_notifications
-    member_notification_preferences member_notifications member_personal_notifications
+    member_notification_mail_deliveries member_notification_preferences member_notifications
+    member_personal_notifications
     member_project_access_notifications member_record_import_notifications
     member_review_issue_notifications member_sessions member_space_access_notifications
     member_work_times metric_board_group_grants metric_board_member_grants metric_boards

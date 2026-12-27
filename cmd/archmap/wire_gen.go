@@ -12,13 +12,7 @@ import (
 
 // Injectors from wire.go:
 
-func wireReports(ctx context.Context, repo string) ([]report, func(), error) {
-	mainBaselineDir, cleanup, err := extractBaseline(ctx, repo)
-	if err != nil {
-		return nil, nil, err
-	}
-	v := newReports(ctx, repo, mainBaselineDir)
-	return v, func() {
-		cleanup()
-	}, nil
+func wireReports(ctx context.Context) []report {
+	v := newReports(ctx)
+	return v
 }

@@ -2,11 +2,228 @@
 version: 1
 foreign_keys:
   - from_service: project
-    from_table: project_workflow_upgrade_jobs
+    from_table: spaces
+    from_columns: [tenant_id, deleted_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: spaces
+    from_columns: [tenant_id]
+    to_service: identity
+    to_table: tenants
+    to_columns: [id]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: space_audit_events
     from_columns: [tenant_id, actor_member_id]
     to_service: identity
     to_table: tenant_members
     to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: projects
+    from_columns: [tenant_id, deleted_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: projects
+    from_columns: [tenant_id]
+    to_service: identity
+    to_table: tenants
+    to_columns: [id]
+    on_delete: no action
+    on_update: no action
+  - from_service: openplatform
+    from_table: applications
+    from_columns: [tenant_id]
+    to_service: identity
+    to_table: tenants
+    to_columns: [id]
+    on_delete: no action
+    on_update: no action
+  - from_service: openplatform
+    from_table: application_installations
+    from_columns: [tenant_id]
+    to_service: identity
+    to_table: tenants
+    to_columns: [id]
+    on_delete: no action
+    on_update: no action
+  - from_service: openplatform
+    from_table: application_management_audit
+    from_columns: [tenant_id, actor_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: openplatform
+    from_table: application_management_audit
+    from_columns: [tenant_id]
+    to_service: identity
+    to_table: tenants
+    to_columns: [id]
+    on_delete: no action
+    on_update: no action
+  - from_service: openplatform
+    from_table: application_management_audit
+    from_columns: [tenant_id, project_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: openplatform
+    from_table: application_project_grants
+    from_columns: [tenant_id, project_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: automation
+    from_table: automation_rules
+    from_columns: [tenant_id, project_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: automation
+    from_table: automation_rules
+    from_columns: [tenant_id, deleted_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: automation
+    from_table: automation_rule_revisions
+    from_columns: [tenant_id, created_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: automation
+    from_table: automation_rule_revisions
+    from_columns: [tenant_id, installation_id]
+    to_service: openplatform
+    to_table: application_installations
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: project_record_number_series
+    from_columns: [tenant_id, project_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: records
+    from_columns: [tenant_id, deleted_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: set null
+    delete_sets: [deleted_by_member_id]
+    on_update: no action
+  - from_service: workitem
+    from_table: records
+    from_columns: [tenant_id, business_line_space_id, business_line_id]
+    to_service: project
+    to_table: space_business_lines
+    to_columns: [tenant_id, space_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: records
+    from_columns: [tenant_id, project_id, business_line_space_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, id, space_id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: records
+    from_columns: [tenant_id, project_id, flow_config_revision, type_id, flow_key]
+    to_service: project
+    to_table: project_record_flows
+    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: records
+    from_columns: [tenant_id, created_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: records
+    from_columns: [tenant_id, project_id, config_revision]
+    to_service: project
+    to_table: project_config_revisions
+    to_columns: [tenant_id, project_id, revision]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: records
+    from_columns: [tenant_id, project_id, type_id]
+    to_service: project
+    to_table: entity_types
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: automation
+    from_table: automation_runs
+    from_columns: [tenant_id, project_id, result_record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: automation
+    from_table: automation_runs
+    from_columns: [tenant_id, project_id, source_record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: project_templates
+    from_columns: [tenant_id, deleted_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: project_templates
+    from_columns: [tenant_id, created_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: project_templates
+    from_columns: [tenant_id]
+    to_service: identity
+    to_table: tenants
+    to_columns: [id]
     on_delete: no action
     on_update: no action
   - from_service: project
@@ -25,24 +242,355 @@ foreign_keys:
     to_columns: [tenant_id, id]
     on_delete: no action
     on_update: no action
-  - from_service: insights
-    from_table: record_related_view_settings
+  - from_service: automation
+    from_table: automation_deadline_occurrences
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: automation
+    from_table: automation_deadline_series
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: automation
+    from_table: automation_dwell_occurrences
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: automation
+    from_table: automation_record_date_values
+    from_columns: [tenant_id, project_id, type_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, type_id, id]
+    on_delete: cascade
+    on_update: cascade
+  - from_service: planning
+    from_table: record_plan_revisions
     from_columns: [tenant_id, project_id, record_id]
     to_service: workitem
     to_table: records
     to_columns: [tenant_id, project_id, id]
     on_delete: cascade
     on_update: no action
-  - from_service: insights
-    from_table: record_related_view_settings
-    from_columns: [tenant_id, project_id, config_revision]
+  - from_service: automation
+    from_table: automation_record_node_dates
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: automation
+    from_table: automation_record_node_dates
+    from_columns: [tenant_id, project_id, record_id, plan_revision]
+    to_service: planning
+    to_table: record_plan_revisions
+    to_columns: [tenant_id, project_id, record_id, revision]
+    on_delete: cascade
+    on_update: no action
+  - from_service: automation
+    from_table: automation_template_activations
+    from_columns: [tenant_id, project_id, project_config_revision]
     to_service: project
     to_table: project_config_revisions
     to_columns: [tenant_id, project_id, revision]
     on_delete: no action
     on_update: no action
+  - from_service: planning
+    from_table: cross_project_node_start_jobs
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: planning
+    from_table: tasks
+    from_columns: [tenant_id, project_id, id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: tasks
+    from_columns: [tenant_id, project_id, owner_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: cross_project_plan_date_rules
+    from_columns: [tenant_id, source_project_id, source_record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: cross_project_plan_date_rules
+    from_columns: [tenant_id, target_project_id, target_record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: cross_project_plan_date_rules
+    from_columns: [tenant_id, source_project_id, source_root_record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: cross_project_plan_date_rules
+    from_columns: [tenant_id, target_project_id, target_root_record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: cross_project_plan_dependencies
+    from_columns: [tenant_id, predecessor_project_id, predecessor_record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: cross_project_plan_dependencies
+    from_columns: [tenant_id, target_project_id, target_record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: cross_project_plan_dependencies
+    from_columns: [tenant_id, predecessor_project_id, predecessor_root_record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: cross_project_plan_dependencies
+    from_columns: [tenant_id, target_project_id, target_root_record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: cross_project_plan_schedule_applications
+    from_columns: [tenant_id]
+    to_service: identity
+    to_table: tenants
+    to_columns: [id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: planning
+    from_table: cross_project_plan_schedule_applications
+    from_columns: [tenant_id, initiating_project_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: workitem
+    from_table: cross_space_relations
+    from_columns: [tenant_id, source_space_id]
+    to_service: project
+    to_table: spaces
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: cross_space_relations
+    from_columns: [tenant_id, source_space_id, source_project_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, space_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: cross_space_relations
+    from_columns: [tenant_id, target_space_id]
+    to_service: project
+    to_table: spaces
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: cross_space_relations
+    from_columns: [tenant_id, target_space_id, target_project_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, space_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: cross_space_record_links
+    from_columns: [tenant_id, source_space_id, source_project_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, space_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: cross_space_record_links
+    from_columns: [tenant_id, target_space_id, target_project_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, space_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: openplatform
+    from_table: event_subscriptions
+    from_columns: [tenant_id, project_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
+    from_table: member_notifications
+    from_columns: [tenant_id, recipient_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
+    from_table: member_automation_notifications
+    from_columns: [tenant_id, project_id, run_id, run_origin_kind]
+    to_service: automation
+    to_table: automation_runs
+    to_columns: [tenant_id, project_id, id, origin_kind]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: record_comments
+    from_columns: [tenant_id, author_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: set null
+    delete_sets: [author_member_id]
+    on_update: no action
+  - from_service: workitem
+    from_table: record_comments
+    from_columns: [tenant_id, deleted_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: set null
+    delete_sets: [deleted_by_member_id]
+    on_update: no action
+  - from_service: workitem
+    from_table: record_comment_mentions
+    from_columns: [tenant_id, member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: notification
+    from_table: member_comment_mention_notifications
+    from_columns: [tenant_id, project_id, record_id, comment_id, recipient_member_id]
+    to_service: workitem
+    to_table: record_comment_mentions
+    to_columns: [tenant_id, project_id, record_id, comment_id, member_id]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
+    from_table: member_metric_digest_notifications
+    from_columns: [tenant_id, project_id, run_id, run_origin_kind]
+    to_service: automation
+    to_table: automation_runs
+    to_columns: [tenant_id, project_id, id, origin_kind]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
+    from_table: member_follower_notifications
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
+    from_table: member_follower_notifications
+    from_columns: [tenant_id, project_id, record_id, comment_id]
+    to_service: workitem
+    to_table: record_comments
+    to_columns: [tenant_id, project_id, record_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: space_access_requests
+    from_columns: [tenant_id, applicant_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: space_access_requests
+    from_columns: [tenant_id, decided_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: space_access_request_recipients
+    from_columns: [tenant_id, member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
+    from_table: member_space_access_notifications
+    from_columns: [tenant_id, space_id, request_id, review_recipient_member_id]
+    to_service: project
+    to_table: space_access_request_recipients
+    to_columns: [tenant_id, space_id, request_id, member_id]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
+    from_table: member_space_access_notifications
+    from_columns: [tenant_id, space_id, result_applicant_member_id, request_id]
+    to_service: project
+    to_table: space_access_requests
+    to_columns: [tenant_id, space_id, applicant_member_id, id]
+    on_delete: no action
+    on_update: no action
   - from_service: insights
-    from_table: record_related_view_settings
+    from_table: project_views
+    from_columns: [tenant_id, deleted_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: set null
+    delete_sets: [deleted_by_member_id]
+    on_update: no action
+  - from_service: insights
+    from_table: project_views
     from_columns: [tenant_id, created_by_member_id]
     to_service: identity
     to_table: tenant_members
@@ -50,12 +598,20 @@ foreign_keys:
     on_delete: no action
     on_update: no action
   - from_service: insights
-    from_table: record_related_view_settings
-    from_columns: [tenant_id, updated_by_member_id]
-    to_service: identity
-    to_table: tenant_members
+    from_table: project_views
+    from_columns: [tenant_id, project_id]
+    to_service: project
+    to_table: projects
     to_columns: [tenant_id, id]
     on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: module_defs
+    from_columns: [tenant_id, project_id, default_view_id]
+    to_service: insights
+    to_table: project_views
+    to_columns: [tenant_id, project_id, id]
+    on_delete: restrict
     on_update: no action
   - from_service: insights
     from_table: metric_boards
@@ -99,6 +655,624 @@ foreign_keys:
     to_columns: [tenant_id, id]
     on_delete: set null
     delete_sets: [deleted_by_member_id]
+    on_update: no action
+  - from_service: insights
+    from_table: panorama_views
+    from_columns: [tenant_id, deleted_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: set null
+    delete_sets: [deleted_by_member_id]
+    on_update: no action
+  - from_service: insights
+    from_table: panorama_views
+    from_columns: [tenant_id, created_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: insights
+    from_table: panorama_views
+    from_columns: [tenant_id, space_id]
+    to_service: project
+    to_table: spaces
+    to_columns: [tenant_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: insights
+    from_table: metric_charts
+    from_columns: [tenant_id, deleted_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: set null
+    delete_sets: [deleted_by_member_id]
+    on_update: no action
+  - from_service: identity
+    from_table: tenant_permission_groups
+    from_columns: [tenant_id, space_id]
+    to_service: project
+    to_table: spaces
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: insights
+    from_table: panorama_view_group_grants
+    from_columns: [tenant_id, group_id]
+    to_service: identity
+    to_table: tenant_permission_groups
+    to_columns: [tenant_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: insights
+    from_table: panorama_view_member_grants
+    from_columns: [tenant_id, member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: insights
+    from_table: panorama_view_records
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: insights
+    from_table: panorama_workload_view_pins
+    from_columns: [tenant_id, member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: project
+    from_table: project_creation_idempotency
+    from_columns: [tenant_id, member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: project_cross_project_date_rule_bindings
+    from_columns: [tenant_id, project_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: workitem
+    from_table: project_cross_space_field_binding_revisions
+    from_columns: [tenant_id, project_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: project
+    from_table: project_members
+    from_columns: [tenant_id, member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: project_role_default_binding_revisions
+    from_columns: [tenant_id, project_id]
+    to_service: project
+    to_table: projects
+    to_columns: [tenant_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: workitem
+    from_table: project_role_default_binding_members
+    from_columns: [tenant_id, project_id, member_id]
+    to_service: project
+    to_table: project_members
+    to_columns: [tenant_id, project_id, member_id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: project
+    from_table: project_template_lifecycle_audit
+    from_columns: [tenant_id, actor_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: insights
+    from_table: project_view_group_grants
+    from_columns: [tenant_id, group_id]
+    to_service: identity
+    to_table: tenant_permission_groups
+    to_columns: [tenant_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: insights
+    from_table: project_view_member_grants
+    from_columns: [tenant_id, project_id, member_id]
+    to_service: project
+    to_table: project_members
+    to_columns: [tenant_id, project_id, member_id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: insights
+    from_table: project_view_records
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: record_assignees
+    from_columns: [tenant_id, project_id, member_id]
+    to_service: project
+    to_table: project_members
+    to_columns: [tenant_id, project_id, member_id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: record_followers
+    from_columns: [tenant_id, project_id, member_id]
+    to_service: project
+    to_table: project_members
+    to_columns: [tenant_id, project_id, member_id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: workitem
+    from_table: record_links
+    from_columns: [tenant_id, project_id, relation_id, source_type_id, target_type_id, hierarchy]
+    to_service: project
+    to_table: relation_defs
+    to_columns: [tenant_id, project_id, id, source_type_id, target_type_id, hierarchy]
+    on_delete: no action
+    on_update: cascade
+  - from_service: notification
+    from_table: notification_channels
+    from_columns: [tenant_id, space_id]
+    to_service: project
+    to_table: spaces
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
+    from_table: notification_channels
+    from_columns: [tenant_id, created_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
+    from_table: notification_channels
+    from_columns: [tenant_id, updated_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
+    from_table: notification_channels
+    from_columns: [tenant_id, deleted_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
+    from_table: notification_channel_deliveries
+    from_columns: [tenant_id, project_id, run_id, record_id]
+    to_service: automation
+    to_table: automation_runs
+    to_columns: [tenant_id, project_id, id, source_record_id]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
+    from_table: notification_channel_deliveries
+    from_columns: [tenant_id, project_id, run_id, origin_kind]
+    to_service: automation
+    to_table: automation_runs
+    to_columns: [tenant_id, project_id, id, origin_kind]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: record_node_assignees
+    from_columns: [tenant_id, project_id, flow_config_revision, type_id, flow_key]
+    to_service: project
+    to_table: project_record_flows
+    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: record_node_assignees
+    from_columns: [tenant_id, project_id, member_id]
+    to_service: project
+    to_table: project_members
+    to_columns: [tenant_id, project_id, member_id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_node_personal_plan_revisions
+    from_columns: [tenant_id, project_id, flow_config_revision, type_id, flow_key]
+    to_service: project
+    to_table: project_record_flows
+    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_node_personal_plan_revisions
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_node_personal_plan_revisions
+    from_columns: [tenant_id, actor_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_node_task_bindings
+    from_columns: [tenant_id, project_id, owner_flow_revision, owner_type_id, owner_flow_key]
+    to_service: project
+    to_table: project_record_flows
+    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_node_task_bindings
+    from_columns: [tenant_id, project_id, owner_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_node_task_bindings
+    from_columns: [tenant_id, project_id, task_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_activity_dependencies
+    from_columns: [tenant_id, project_id, predecessor_record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_activity_dependencies
+    from_columns: [tenant_id, project_id, root_record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_activity_dependencies
+    from_columns: [tenant_id, project_id, target_record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_activity_durations
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_drafts
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_generated_deliverables
+    from_columns: [tenant_id, project_id, source_config_revision]
+    to_service: project
+    to_table: project_config_revisions
+    to_columns: [tenant_id, project_id, revision]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_generated_deliverables
+    from_columns: [tenant_id, project_id, deliverable_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_generated_deliverables
+    from_columns: [tenant_id, project_id, source_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_generated_deliverables
+    from_columns: [tenant_id, project_id, source_id, source_node_id, trimmed_node_attempt]
+    to_service: workitem
+    to_table: record_node_attempts
+    to_columns: [tenant_id, project_id, record_id, node_id, attempt]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_schedule_applications
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: planning
+    from_table: task_template_applications
+    from_columns: [tenant_id, project_id, config_revision]
+    to_service: project
+    to_table: project_config_revisions
+    to_columns: [tenant_id, project_id, revision]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: task_template_applications
+    from_columns: [tenant_id, project_id, parent_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_template_date_rules
+    from_columns: [tenant_id, project_id, parent_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_template_date_rules
+    from_columns: [tenant_id, project_id, source_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_template_date_rules
+    from_columns: [tenant_id, project_id, target_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: record_role_assignments
+    from_columns: [tenant_id, project_id, member_id]
+    to_service: project
+    to_table: project_members
+    to_columns: [tenant_id, project_id, member_id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: record_workflow_migrations
+    from_columns: [tenant_id, actor_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: record_workflow_migrations
+    from_columns: [tenant_id, project_id, source_config_revision, type_id, source_workflow_id]
+    to_service: project
+    to_table: project_record_flows
+    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: record_workflow_migrations
+    from_columns: [tenant_id, project_id, source_config_revision]
+    to_service: project
+    to_table: project_config_revisions
+    to_columns: [tenant_id, project_id, revision]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: record_workflow_migrations
+    from_columns: [tenant_id, project_id, target_config_revision, type_id, target_workflow_id]
+    to_service: project
+    to_table: project_record_flows
+    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
+    on_delete: no action
+    on_update: no action
+  - from_service: workitem
+    from_table: record_workflow_migrations
+    from_columns: [tenant_id, project_id, target_config_revision]
+    to_service: project
+    to_table: project_config_revisions
+    to_columns: [tenant_id, project_id, revision]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: record_plan_pending_date_rules
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: project
+    from_table: space_access_policy_approvers
+    from_columns: [tenant_id, member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: space_business_line_node_grants
+    from_columns: [tenant_id, member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: space_department_grants
+    from_columns: [tenant_id, department_id]
+    to_service: identity
+    to_table: tenant_departments
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: space_members
+    from_columns: [tenant_id, member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: tenant_planning_teams
+    from_columns: [tenant_id]
+    to_service: identity
+    to_table: tenants
+    to_columns: [id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: tenant_planning_team_departments
+    from_columns: [tenant_id, department_id]
+    to_service: identity
+    to_table: tenant_departments
+    to_columns: [tenant_id, id]
+    on_delete: restrict
+    on_update: no action
+  - from_service: planning
+    from_table: tenant_planning_team_members
+    from_columns: [tenant_id, member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: tenant_planning_team_events
+    from_columns: [tenant_id, actor_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: tenant_planning_team_spaces
+    from_columns: [tenant_id, space_id]
+    to_service: project
+    to_table: spaces
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: tenant_work_calendar_revisions
+    from_columns: [tenant_id, actor_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: tenant_work_calendar_revisions
+    from_columns: [tenant_id]
+    to_service: identity
+    to_table: tenants
+    to_columns: [id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: work_time_entries
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: work_time_entries
+    from_columns: [tenant_id, member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: planning
+    from_table: work_time_entries
+    from_columns: [tenant_id, project_id, workflow_config_revision, workflow_type_id, workflow_id]
+    to_service: project
+    to_table: project_record_flows
+    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
+    on_delete: no action
+    on_update: no action
+  - from_service: project
+    from_table: project_workflow_upgrade_jobs
+    from_columns: [tenant_id, actor_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: insights
+    from_table: record_related_view_settings
+    from_columns: [tenant_id, project_id, record_id]
+    to_service: workitem
+    to_table: records
+    to_columns: [tenant_id, project_id, id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: insights
+    from_table: record_related_view_settings
+    from_columns: [tenant_id, project_id, config_revision]
+    to_service: project
+    to_table: project_config_revisions
+    to_columns: [tenant_id, project_id, revision]
+    on_delete: no action
+    on_update: no action
+  - from_service: insights
+    from_table: record_related_view_settings
+    from_columns: [tenant_id, created_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: insights
+    from_table: record_related_view_settings
+    from_columns: [tenant_id, updated_by_member_id]
+    to_service: identity
+    to_table: tenant_members
+    to_columns: [tenant_id, id]
+    on_delete: no action
     on_update: no action
   - from_service: insights
     from_table: metric_board_member_grants
@@ -400,1213 +1574,7 @@ foreign_keys:
     to_columns: [tenant_id, project_id, run_id, seq]
     on_delete: no action
     on_update: no action
-  - from_service: planning
-    from_table: record_plan_pending_date_rules
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: openplatform
-    from_table: application_installations
-    from_columns: [tenant_id]
-    to_service: identity
-    to_table: tenants
-    to_columns: [id]
-    on_delete: no action
-    on_update: no action
-  - from_service: openplatform
-    from_table: application_management_audit
-    from_columns: [tenant_id, actor_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: openplatform
-    from_table: application_management_audit
-    from_columns: [tenant_id]
-    to_service: identity
-    to_table: tenants
-    to_columns: [id]
-    on_delete: no action
-    on_update: no action
-  - from_service: openplatform
-    from_table: application_management_audit
-    from_columns: [tenant_id, project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: openplatform
-    from_table: application_project_grants
-    from_columns: [tenant_id, project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: openplatform
-    from_table: applications
-    from_columns: [tenant_id]
-    to_service: identity
-    to_table: tenants
-    to_columns: [id]
-    on_delete: no action
-    on_update: no action
-  - from_service: automation
-    from_table: automation_deadline_occurrences
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: automation
-    from_table: automation_deadline_series
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: automation
-    from_table: automation_dwell_occurrences
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: automation
-    from_table: automation_record_date_values
-    from_columns: [tenant_id, project_id, type_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, type_id, id]
-    on_delete: cascade
-    on_update: cascade
-  - from_service: automation
-    from_table: automation_record_node_dates
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: automation
-    from_table: automation_record_node_dates
-    from_columns: [tenant_id, project_id, record_id, plan_revision]
-    to_service: planning
-    to_table: record_plan_revisions
-    to_columns: [tenant_id, project_id, record_id, revision]
-    on_delete: cascade
-    on_update: no action
-  - from_service: automation
-    from_table: automation_rule_revisions
-    from_columns: [tenant_id, created_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: automation
-    from_table: automation_rule_revisions
-    from_columns: [tenant_id, installation_id]
-    to_service: openplatform
-    to_table: application_installations
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: automation
-    from_table: automation_rules
-    from_columns: [tenant_id, project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: automation
-    from_table: automation_rules
-    from_columns: [tenant_id, deleted_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: automation
-    from_table: automation_runs
-    from_columns: [tenant_id, project_id, result_record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: automation
-    from_table: automation_runs
-    from_columns: [tenant_id, project_id, source_record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: automation
-    from_table: automation_template_activations
-    from_columns: [tenant_id, project_id, project_config_revision]
-    to_service: project
-    to_table: project_config_revisions
-    to_columns: [tenant_id, project_id, revision]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: cross_project_node_start_jobs
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: planning
-    from_table: cross_project_plan_date_rules
-    from_columns: [tenant_id, source_project_id, source_record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: cross_project_plan_date_rules
-    from_columns: [tenant_id, target_project_id, target_record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: cross_project_plan_date_rules
-    from_columns: [tenant_id, source_project_id, source_root_record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: cross_project_plan_date_rules
-    from_columns: [tenant_id, target_project_id, target_root_record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: cross_project_plan_dependencies
-    from_columns: [tenant_id, predecessor_project_id, predecessor_record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: cross_project_plan_dependencies
-    from_columns: [tenant_id, target_project_id, target_record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: cross_project_plan_dependencies
-    from_columns: [tenant_id, predecessor_project_id, predecessor_root_record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: cross_project_plan_dependencies
-    from_columns: [tenant_id, target_project_id, target_root_record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: cross_project_plan_schedule_applications
-    from_columns: [tenant_id]
-    to_service: identity
-    to_table: tenants
-    to_columns: [id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: planning
-    from_table: cross_project_plan_schedule_applications
-    from_columns: [tenant_id, initiating_project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: workitem
-    from_table: cross_space_record_links
-    from_columns: [tenant_id, source_space_id, source_project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, space_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: cross_space_record_links
-    from_columns: [tenant_id, target_space_id, target_project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, space_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: cross_space_relations
-    from_columns: [tenant_id, source_space_id]
-    to_service: project
-    to_table: spaces
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: cross_space_relations
-    from_columns: [tenant_id, source_space_id, source_project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, space_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: cross_space_relations
-    from_columns: [tenant_id, target_space_id]
-    to_service: project
-    to_table: spaces
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: cross_space_relations
-    from_columns: [tenant_id, target_space_id, target_project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, space_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: openplatform
-    from_table: event_subscriptions
-    from_columns: [tenant_id, project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: member_automation_notifications
-    from_columns: [tenant_id, project_id, run_id, run_origin_kind]
-    to_service: automation
-    to_table: automation_runs
-    to_columns: [tenant_id, project_id, id, origin_kind]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: member_follower_notifications
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: member_follower_notifications
-    from_columns: [tenant_id, project_id, record_id, comment_id]
-    to_service: workitem
-    to_table: record_comments
-    to_columns: [tenant_id, project_id, record_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: member_comment_mention_notifications
-    from_columns: [tenant_id, project_id, record_id, comment_id, recipient_member_id]
-    to_service: workitem
-    to_table: record_comment_mentions
-    to_columns: [tenant_id, project_id, record_id, comment_id, member_id]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: member_notifications
-    from_columns: [tenant_id, recipient_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: member_space_access_notifications
-    from_columns: [tenant_id, space_id, request_id, review_recipient_member_id]
-    to_service: project
-    to_table: space_access_request_recipients
-    to_columns: [tenant_id, space_id, request_id, member_id]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: member_space_access_notifications
-    from_columns: [tenant_id, space_id, result_applicant_member_id, request_id]
-    to_service: project
-    to_table: space_access_requests
-    to_columns: [tenant_id, space_id, applicant_member_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: module_defs
-    from_columns: [tenant_id, project_id, default_view_id]
-    to_service: insights
-    to_table: project_views
-    to_columns: [tenant_id, project_id, id]
-    on_delete: restrict
-    on_update: no action
-  - from_service: insights
-    from_table: metric_charts
-    from_columns: [tenant_id, deleted_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: set null
-    delete_sets: [deleted_by_member_id]
-    on_update: no action
-  - from_service: insights
-    from_table: panorama_views
-    from_columns: [tenant_id, deleted_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: set null
-    delete_sets: [deleted_by_member_id]
-    on_update: no action
-  - from_service: insights
-    from_table: panorama_view_group_grants
-    from_columns: [tenant_id, group_id]
-    to_service: identity
-    to_table: tenant_permission_groups
-    to_columns: [tenant_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: insights
-    from_table: panorama_view_member_grants
-    from_columns: [tenant_id, member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: insights
-    from_table: panorama_view_records
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: insights
-    from_table: panorama_views
-    from_columns: [tenant_id, created_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: insights
-    from_table: panorama_views
-    from_columns: [tenant_id, space_id]
-    to_service: project
-    to_table: spaces
-    to_columns: [tenant_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: insights
-    from_table: panorama_workload_view_pins
-    from_columns: [tenant_id, member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: identity
-    from_table: tenant_permission_groups
-    from_columns: [tenant_id, space_id]
-    to_service: project
-    to_table: spaces
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: project_creation_idempotency
-    from_columns: [tenant_id, member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: project_cross_project_date_rule_bindings
-    from_columns: [tenant_id, project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: workitem
-    from_table: project_cross_space_field_binding_revisions
-    from_columns: [tenant_id, project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: project
-    from_table: project_members
-    from_columns: [tenant_id, member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: project_record_number_series
-    from_columns: [tenant_id, project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: project_role_default_binding_members
-    from_columns: [tenant_id, project_id, member_id]
-    to_service: project
-    to_table: project_members
-    to_columns: [tenant_id, project_id, member_id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: workitem
-    from_table: project_role_default_binding_revisions
-    from_columns: [tenant_id, project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: project
-    from_table: project_templates
-    from_columns: [tenant_id, deleted_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: project_template_lifecycle_audit
-    from_columns: [tenant_id, actor_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: project_templates
-    from_columns: [tenant_id, created_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: project_templates
-    from_columns: [tenant_id]
-    to_service: identity
-    to_table: tenants
-    to_columns: [id]
-    on_delete: no action
-    on_update: no action
-  - from_service: insights
-    from_table: project_views
-    from_columns: [tenant_id, deleted_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: set null
-    delete_sets: [deleted_by_member_id]
-    on_update: no action
-  - from_service: insights
-    from_table: project_view_group_grants
-    from_columns: [tenant_id, group_id]
-    to_service: identity
-    to_table: tenant_permission_groups
-    to_columns: [tenant_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: insights
-    from_table: project_view_member_grants
-    from_columns: [tenant_id, project_id, member_id]
-    to_service: project
-    to_table: project_members
-    to_columns: [tenant_id, project_id, member_id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: insights
-    from_table: project_view_records
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: insights
-    from_table: project_views
-    from_columns: [tenant_id, created_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: insights
-    from_table: project_views
-    from_columns: [tenant_id, project_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: projects
-    from_columns: [tenant_id, deleted_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: projects
-    from_columns: [tenant_id]
-    to_service: identity
-    to_table: tenants
-    to_columns: [id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: record_followers
-    from_columns: [tenant_id, project_id, member_id]
-    to_service: project
-    to_table: project_members
-    to_columns: [tenant_id, project_id, member_id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: workitem
-    from_table: record_comments
-    from_columns: [tenant_id, author_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: set null
-    delete_sets: [author_member_id]
-    on_update: no action
-  - from_service: workitem
-    from_table: record_comments
-    from_columns: [tenant_id, deleted_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: set null
-    delete_sets: [deleted_by_member_id]
-    on_update: no action
-  - from_service: notification
-    from_table: notification_channels
-    from_columns: [tenant_id, space_id]
-    to_service: project
-    to_table: spaces
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: notification_channels
-    from_columns: [tenant_id, created_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: notification_channels
-    from_columns: [tenant_id, updated_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: notification_channels
-    from_columns: [tenant_id, deleted_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: notification_channel_deliveries
-    from_columns: [tenant_id, project_id, run_id, record_id]
-    to_service: automation
-    to_table: automation_runs
-    to_columns: [tenant_id, project_id, id, source_record_id]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: notification_channel_deliveries
-    from_columns: [tenant_id, project_id, run_id, origin_kind]
-    to_service: automation
-    to_table: automation_runs
-    to_columns: [tenant_id, project_id, id, origin_kind]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: member_metric_digest_notifications
-    from_columns: [tenant_id, project_id, run_id, run_origin_kind]
-    to_service: automation
-    to_table: automation_runs
-    to_columns: [tenant_id, project_id, id, origin_kind]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: record_comment_mentions
-    from_columns: [tenant_id, member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: workitem
-    from_table: records
-    from_columns: [tenant_id, deleted_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: set null
-    delete_sets: [deleted_by_member_id]
-    on_update: no action
-  - from_service: workitem
-    from_table: record_links
-    from_columns: [tenant_id, project_id, relation_id, source_type_id, target_type_id, hierarchy]
-    to_service: project
-    to_table: relation_defs
-    to_columns: [tenant_id, project_id, id, source_type_id, target_type_id, hierarchy]
-    on_delete: no action
-    on_update: cascade
-  - from_service: workitem
-    from_table: record_node_assignees
-    from_columns: [tenant_id, project_id, flow_config_revision, type_id, flow_key]
-    to_service: project
-    to_table: project_record_flows
-    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: record_node_assignees
-    from_columns: [tenant_id, project_id, member_id]
-    to_service: project
-    to_table: project_members
-    to_columns: [tenant_id, project_id, member_id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_node_personal_plan_revisions
-    from_columns: [tenant_id, project_id, flow_config_revision, type_id, flow_key]
-    to_service: project
-    to_table: project_record_flows
-    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_node_personal_plan_revisions
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_node_personal_plan_revisions
-    from_columns: [tenant_id, actor_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_node_task_bindings
-    from_columns: [tenant_id, project_id, owner_flow_revision, owner_type_id, owner_flow_key]
-    to_service: project
-    to_table: project_record_flows
-    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_node_task_bindings
-    from_columns: [tenant_id, project_id, owner_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_node_task_bindings
-    from_columns: [tenant_id, project_id, task_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_activity_dependencies
-    from_columns: [tenant_id, project_id, predecessor_record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_activity_dependencies
-    from_columns: [tenant_id, project_id, root_record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_activity_dependencies
-    from_columns: [tenant_id, project_id, target_record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_activity_durations
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_drafts
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_generated_deliverables
-    from_columns: [tenant_id, project_id, source_config_revision]
-    to_service: project
-    to_table: project_config_revisions
-    to_columns: [tenant_id, project_id, revision]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_generated_deliverables
-    from_columns: [tenant_id, project_id, deliverable_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_generated_deliverables
-    from_columns: [tenant_id, project_id, source_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_generated_deliverables
-    from_columns: [tenant_id, project_id, source_id, source_node_id, trimmed_node_attempt]
-    to_service: workitem
-    to_table: record_node_attempts
-    to_columns: [tenant_id, project_id, record_id, node_id, attempt]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_revisions
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_schedule_applications
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_template_date_rules
-    from_columns: [tenant_id, project_id, parent_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_template_date_rules
-    from_columns: [tenant_id, project_id, source_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: record_plan_template_date_rules
-    from_columns: [tenant_id, project_id, target_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: record_role_assignments
-    from_columns: [tenant_id, project_id, member_id]
-    to_service: project
-    to_table: project_members
-    to_columns: [tenant_id, project_id, member_id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: record_workflow_migrations
-    from_columns: [tenant_id, actor_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: record_workflow_migrations
-    from_columns: [tenant_id, project_id, source_config_revision, type_id, source_workflow_id]
-    to_service: project
-    to_table: project_record_flows
-    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: record_workflow_migrations
-    from_columns: [tenant_id, project_id, source_config_revision]
-    to_service: project
-    to_table: project_config_revisions
-    to_columns: [tenant_id, project_id, revision]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: record_workflow_migrations
-    from_columns: [tenant_id, project_id, target_config_revision, type_id, target_workflow_id]
-    to_service: project
-    to_table: project_record_flows
-    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: record_workflow_migrations
-    from_columns: [tenant_id, project_id, target_config_revision]
-    to_service: project
-    to_table: project_config_revisions
-    to_columns: [tenant_id, project_id, revision]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: records
-    from_columns: [tenant_id, business_line_space_id, business_line_id]
-    to_service: project
-    to_table: space_business_lines
-    to_columns: [tenant_id, space_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: records
-    from_columns: [tenant_id, project_id, business_line_space_id]
-    to_service: project
-    to_table: projects
-    to_columns: [tenant_id, id, space_id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: records
-    from_columns: [tenant_id, project_id, flow_config_revision, type_id, flow_key]
-    to_service: project
-    to_table: project_record_flows
-    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: records
-    from_columns: [tenant_id, created_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: records
-    from_columns: [tenant_id, project_id, config_revision]
-    to_service: project
-    to_table: project_config_revisions
-    to_columns: [tenant_id, project_id, revision]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: records
-    from_columns: [tenant_id, project_id, type_id]
-    to_service: project
-    to_table: entity_types
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: space_access_policy_approvers
-    from_columns: [tenant_id, member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: space_access_request_recipients
-    from_columns: [tenant_id, member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: space_access_requests
-    from_columns: [tenant_id, applicant_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: space_access_requests
-    from_columns: [tenant_id, decided_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: space_business_line_node_grants
-    from_columns: [tenant_id, member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: space_department_grants
-    from_columns: [tenant_id, department_id]
-    to_service: identity
-    to_table: tenant_departments
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: space_members
-    from_columns: [tenant_id, member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: spaces
-    from_columns: [tenant_id, deleted_by_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: spaces
-    from_columns: [tenant_id]
-    to_service: identity
-    to_table: tenants
-    to_columns: [id]
-    on_delete: no action
-    on_update: no action
-  - from_service: workitem
-    from_table: record_assignees
-    from_columns: [tenant_id, project_id, member_id]
-    to_service: project
-    to_table: project_members
-    to_columns: [tenant_id, project_id, member_id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: task_template_applications
-    from_columns: [tenant_id, project_id, config_revision]
-    to_service: project
-    to_table: project_config_revisions
-    to_columns: [tenant_id, project_id, revision]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: task_template_applications
-    from_columns: [tenant_id, project_id, parent_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: tasks
-    from_columns: [tenant_id, project_id, id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: tasks
-    from_columns: [tenant_id, project_id, owner_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: tenant_planning_team_departments
-    from_columns: [tenant_id, department_id]
-    to_service: identity
-    to_table: tenant_departments
-    to_columns: [tenant_id, id]
-    on_delete: restrict
-    on_update: no action
-  - from_service: planning
-    from_table: tenant_planning_team_events
-    from_columns: [tenant_id, actor_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: tenant_planning_team_members
-    from_columns: [tenant_id, member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: tenant_planning_team_spaces
-    from_columns: [tenant_id, space_id]
-    to_service: project
-    to_table: spaces
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: tenant_planning_teams
-    from_columns: [tenant_id]
-    to_service: identity
-    to_table: tenants
-    to_columns: [id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: tenant_work_calendar_revisions
-    from_columns: [tenant_id, actor_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: tenant_work_calendar_revisions
-    from_columns: [tenant_id]
-    to_service: identity
-    to_table: tenants
-    to_columns: [id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: work_time_entries
-    from_columns: [tenant_id, project_id, record_id]
-    to_service: workitem
-    to_table: records
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: work_time_entries
-    from_columns: [tenant_id, member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: planning
-    from_table: work_time_entries
-    from_columns: [tenant_id, project_id, workflow_config_revision, workflow_type_id, workflow_id]
-    to_service: project
-    to_table: project_record_flows
-    to_columns: [tenant_id, project_id, config_revision, type_id, flow_key]
-    on_delete: no action
-    on_update: no action
-  - from_service: project
-    from_table: space_audit_events
-    from_columns: [tenant_id, actor_member_id]
-    to_service: identity
-    to_table: tenant_members
-    to_columns: [tenant_id, id]
-    on_delete: no action
-    on_update: no action
 infra_foreign_keys:
-  - from_service: notification
-    from_table: member_review_issue_notifications
-    from_columns: [tenant_id, project_id, event_id]
-    to_service: per_service_infra
-    to_table: audit_events
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: notification
-    from_table: member_record_import_notifications
-    from_columns: [tenant_id, project_id, event_id]
-    to_service: per_service_infra
-    to_table: audit_events
-    to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: per_service_infra
-    from_table: background_job_leases
-    from_columns: [tenant_id]
-    to_service: identity
-    to_table: tenants
-    to_columns: [id]
-    on_delete: cascade
-    on_update: no action
-  - from_service: per_service_infra
-    from_table: job_delivery_scopes
-    from_columns: [tenant_id]
-    to_service: identity
-    to_table: tenants
-    to_columns: [id]
-    on_delete: cascade
-    on_update: no action
   - from_service: per_service_infra
     from_table: audit_events
     from_columns: [tenant_id, actor_installation_id, actor_application_id]
@@ -1621,14 +1589,6 @@ infra_foreign_keys:
     to_service: automation
     to_table: automation_runs
     to_columns: [tenant_id, project_id, id]
-    on_delete: no action
-    on_update: no action
-  - from_service: per_service_infra
-    from_table: audit_events
-    from_columns: [tenant_id, project_id, cross_space_sync_record_id, actor_cross_space_sync_job_id]
-    to_service: workitem
-    to_table: cross_space_sync_jobs
-    to_columns: [tenant_id, target_project_id, target_record_id, id]
     on_delete: no action
     on_update: no action
   - from_service: per_service_infra
@@ -1655,12 +1615,12 @@ infra_foreign_keys:
     to_columns: [tenant_id, id]
     on_delete: no action
     on_update: no action
-  - from_service: automation
-    from_table: automation_runs
-    from_columns: [tenant_id, project_id, trigger_event_id]
-    to_service: per_service_infra
-    to_table: audit_events
-    to_columns: [tenant_id, project_id, id]
+  - from_service: per_service_infra
+    from_table: audit_events
+    from_columns: [tenant_id, project_id, actor_work_item_type_reuse_id]
+    to_service: project
+    to_table: work_item_type_reuses
+    to_columns: [tenant_id, target_project_id, id]
     on_delete: no action
     on_update: no action
   - from_service: workitem
@@ -1720,6 +1680,14 @@ infra_foreign_keys:
     on_delete: cascade
     on_update: no action
   - from_service: notification
+    from_table: member_comment_mention_notifications
+    from_columns: [tenant_id, project_id, event_id]
+    to_service: per_service_infra
+    to_table: audit_events
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
     from_table: member_follower_notifications
     from_columns: [tenant_id, project_id, event_id]
     to_service: per_service_infra
@@ -1728,7 +1696,15 @@ infra_foreign_keys:
     on_delete: no action
     on_update: no action
   - from_service: notification
-    from_table: member_comment_mention_notifications
+    from_table: member_review_issue_notifications
+    from_columns: [tenant_id, project_id, event_id]
+    to_service: per_service_infra
+    to_table: audit_events
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: notification
+    from_table: member_record_import_notifications
     from_columns: [tenant_id, project_id, event_id]
     to_service: per_service_infra
     to_table: audit_events
@@ -1736,11 +1712,35 @@ infra_foreign_keys:
     on_delete: no action
     on_update: no action
   - from_service: per_service_infra
+    from_table: background_job_leases
+    from_columns: [tenant_id]
+    to_service: identity
+    to_table: tenants
+    to_columns: [id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: per_service_infra
+    from_table: job_delivery_scopes
+    from_columns: [tenant_id]
+    to_service: identity
+    to_table: tenants
+    to_columns: [id]
+    on_delete: cascade
+    on_update: no action
+  - from_service: automation
+    from_table: automation_runs
+    from_columns: [tenant_id, project_id, trigger_event_id]
+    to_service: per_service_infra
+    to_table: audit_events
+    to_columns: [tenant_id, project_id, id]
+    on_delete: no action
+    on_update: no action
+  - from_service: per_service_infra
     from_table: audit_events
-    from_columns: [tenant_id, project_id, actor_work_item_type_reuse_id]
-    to_service: project
-    to_table: work_item_type_reuses
-    to_columns: [tenant_id, target_project_id, id]
+    from_columns: [tenant_id, project_id, cross_space_sync_record_id, actor_cross_space_sync_job_id]
+    to_service: workitem
+    to_table: cross_space_sync_jobs
+    to_columns: [tenant_id, target_project_id, target_record_id, id]
     on_delete: no action
     on_update: no action
 sql_reads:
