@@ -2,7 +2,7 @@
 -- s SELECT, i INSERT, u UPDATE, d DELETE, l row lock, x EXECUTE, USAGE on sequences.
 CREATE OR REPLACE VIEW runtime_service_grants AS
 SELECT role_name, object_name, owner_service, permissions, task,
-       $checksums${"aster_identity_runtime":"370311676cb9d2db612a95aa103587db3fff7f5a84d818583fe74d697d38a9a5","aster_insights_runtime":"c6e57deea013ff77314647e66daa131c63a0cf1d3433741f121cc841c77c9f32","aster_planning_runtime":"230231af47a83676127bbbdd2b533850b8139688560a31927924c11868849940","aster_project_runtime":"edcfe7d2b9687ac063e159a09087cb3b148eb7c44aa897411f17980fed5d2663","aster_relay_runtime":"a3d90ce4f95dba0252467a30dea1e3ff29c4a2fe98e940b5027cfbe744a01a49","aster_runtime":"1a6ab8b29677480124284cecddcdbb261ac7ba2f26988e3fedec9d072650c52a","aster_workitem_runtime":"a05eb73b658f7857205d9d73a79231c510de7cfbc5aff3809efe2e08ddccb5fe"}$checksums$::jsonb ->> grants.role_name AS role_grants_checksum, lock_column
+       $checksums${"aster_identity_runtime":"91b6596ef0fa65c378b71503991ddcd38a38fd18a047b950ceb4ad58fcb822a3","aster_insights_runtime":"e0a7c99c59c754fb50075921ccb7e48aa8880f05e0763f82b2002f1d0ddd9248","aster_planning_runtime":"230231af47a83676127bbbdd2b533850b8139688560a31927924c11868849940","aster_project_runtime":"edcfe7d2b9687ac063e159a09087cb3b148eb7c44aa897411f17980fed5d2663","aster_relay_runtime":"a3d90ce4f95dba0252467a30dea1e3ff29c4a2fe98e940b5027cfbe744a01a49","aster_runtime":"1a6ab8b29677480124284cecddcdbb261ac7ba2f26988e3fedec9d072650c52a","aster_workitem_runtime":"a05eb73b658f7857205d9d73a79231c510de7cfbc5aff3809efe2e08ddccb5fe"}$checksums$::jsonb ->> grants.role_name AS role_grants_checksum, lock_column
 FROM (VALUES
     ('aster_runtime', 'account_contacts', 'identity', 'siud', '', NULL),
     ('aster_runtime', 'account_credential_audit_events', 'identity', 'si', '', NULL),
@@ -320,7 +320,7 @@ FROM (VALUES
     ('aster_identity_runtime', 'application_management_audit', 'openplatform', 'i', 'hosted', NULL),
     ('aster_identity_runtime', 'application_project_grants', 'openplatform', 'siudl', 'hosted account-lock', NULL),
     ('aster_identity_runtime', 'applications', 'openplatform', 'si', 'hosted', NULL),
-    ('aster_identity_runtime', 'audit_events', 'per_service_infra', 'si', '', NULL),
+    ('aster_identity_runtime', 'audit_events', 'per_service_infra', 'i', '', NULL),
     ('aster_identity_runtime', 'automation_active_node_dwell_opened_at(jsonb)', '', 'x', '', NULL),
     ('aster_identity_runtime', 'background_job_leases', 'per_service_infra', 'siudl', '', NULL),
     ('aster_identity_runtime', 'connection_sign_ins', 'identity', 'siud', '', NULL),
@@ -354,7 +354,6 @@ FROM (VALUES
     ('aster_identity_runtime', 'permission_group_space_allows(text, text, text, text, text)', '', 'x', '', NULL),
     ('aster_identity_runtime', 'platform_admins', 'identity', 'siudl', '', NULL),
     ('aster_identity_runtime', 'platform_settings', 'identity', 'siudl', '', NULL),
-    ('aster_identity_runtime', 'project_config_revisions', 'project', 's', '', NULL),
     ('aster_identity_runtime', 'project_configuration_audit_allows(text, text)', '', 'x', '', NULL),
     ('aster_identity_runtime', 'project_members', 'project', 'sl', 'scope-lock', 'runtime_lock'),
     ('aster_identity_runtime', 'project_public_field_allows(text[], text[])', '', 'x', '', NULL),
@@ -423,7 +422,7 @@ FROM (VALUES
     ('aster_insights_runtime', 'application_installations', 'openplatform', 'sl', 'account-lock', 'runtime_lock'),
     ('aster_insights_runtime', 'application_project_grants', 'openplatform', 'sl', 'account-lock', 'runtime_lock'),
     ('aster_insights_runtime', 'applications', 'openplatform', 's', '', NULL),
-    ('aster_insights_runtime', 'audit_events', 'per_service_infra', 'si', '', NULL),
+    ('aster_insights_runtime', 'audit_events', 'per_service_infra', 'i', '', NULL),
     ('aster_insights_runtime', 'cross_project_plan_date_rules', 'planning', 's', '', NULL),
     ('aster_insights_runtime', 'cross_project_plan_dependencies', 'planning', 's', '', NULL),
     ('aster_insights_runtime', 'cross_space_record_links', 'workitem', 's', '', NULL),
@@ -490,10 +489,8 @@ FROM (VALUES
     ('aster_insights_runtime', 'record_node_personal_plan_revisions', 'planning', 's', '', NULL),
     ('aster_insights_runtime', 'record_node_task_bindings', 'planning', 's', '', NULL),
     ('aster_insights_runtime', 'record_plan_activity_dependencies', 'planning', 's', '', NULL),
-    ('aster_insights_runtime', 'record_plan_generated_deliverables', 'planning', 's', '', NULL),
     ('aster_insights_runtime', 'record_plan_revisions', 'planning', 's', '', NULL),
     ('aster_insights_runtime', 'record_related_view_settings', 'insights', 'siud', '', NULL),
-    ('aster_insights_runtime', 'record_review_issues', 'workitem', 's', '', NULL),
     ('aster_insights_runtime', 'record_role_assignments', 'workitem', 's', '', NULL),
     ('aster_insights_runtime', 'record_workflow_migrations', 'workitem', 's', '', NULL),
     ('aster_insights_runtime', 'records', 'workitem', 'sl', 'scope-lock', 'runtime_lock'),

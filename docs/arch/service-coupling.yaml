@@ -2482,7 +2482,6 @@ binary_dependencies:
       - internal/data/definition
     workitem:
       - internal/data/importexport
-      - internal/data/review
       - internal/data/workitem
   cmd/insights:
     agent:
@@ -2503,7 +2502,6 @@ binary_dependencies:
       - internal/data/definition
     workitem:
       - internal/data/importexport
-      - internal/data/review
       - internal/data/workitem
   cmd/planning:
     agent:
@@ -2623,13 +2621,13 @@ transaction_collaborators:
       collaborators: [identity]
     - function: NewPlanningRepo
       owner: planning
-      collaborators: [automation, notification, workitem]
+      collaborators: [automation, notification, project, workitem]
     - function: NewPlanningService
       owner: planning
-      collaborators: [automation, notification, workitem]
+      collaborators: [automation, notification, project, workitem]
     - function: newEmbeddedPlanningService
       owner: planning
-      collaborators: [automation, notification, workitem]
+      collaborators: [automation, notification, project, workitem]
     - function: NewDefinitionRepo
       owner: project
       collaborators: [insights, notification, planning, workitem]
@@ -2642,6 +2640,9 @@ transaction_collaborators:
     - function: wire.Bind(new(internal/data/definition.SpacePermissionGroupMutations), new(*internal/data/identity.Service))
       owner: project
       collaborators: [identity]
+    - function: NewBindingCollaborators
+      owner: workitem
+      collaborators: [project]
     - function: NewCrossSpaceRepo
       owner: workitem
       collaborators: [automation, insights, notification, planning, project]
@@ -2653,7 +2654,7 @@ transaction_collaborators:
       collaborators: [asset]
     - function: NewImportRepo
       owner: workitem
-      collaborators: [notification, planning]
+      collaborators: [notification, planning, project]
     - function: NewNotificationIntentReader
       owner: workitem
       collaborators: [notification]
@@ -2670,12 +2671,14 @@ transaction_collaborators:
       owner: workitem
       collaborators: [automation, planning]
   composition:
+    - function: NewWriter
+      services: [project, workitem]
     - function: authorizeAutomationMetricDigest
       services: [insights, notification]
     - function: definitionProjectMemberCleanup.InvalidateMemberNodeVotes
-      services: [notification, planning, workitem]
+      services: [notification, planning, project, workitem]
     - function: newProjectEvents
-      services: [notification, workitem]
+      services: [notification, project, workitem]
     - package: internal/data/projectevents
       services: [agent, automation, notification, planning, project, workitem]
   direct_imports:
