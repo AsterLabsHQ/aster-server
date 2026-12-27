@@ -26,20 +26,21 @@ func grantKey(role string) string {
 // Later releases of a role; the others are still at v1. An installed manifest
 // must match the binary of the same version, so each change needs a new one.
 var grantReleases = map[string]int64{
-	"aster_identity_runtime": 10,
-	"aster_insights_runtime": 5,
-	"aster_planning_runtime": 6,
-	"aster_project_runtime":  11,
+	"aster_identity_runtime": 11,
+	"aster_insights_runtime": 6,
+	"aster_planning_runtime": 7,
+	"aster_project_runtime":  12,
 	"aster_runtime":          17,
-	"aster_workitem_runtime": 12,
+	"aster_workitem_runtime": 13,
 }
 
 // The first release that took a right away. Binaries below it refuse to start.
 var grantFloors = map[string]int64{
-	"aster_identity_runtime": 3,
-	"aster_planning_runtime": 3,
-	"aster_project_runtime":  3,
-	"aster_workitem_runtime": 5,
+	"aster_identity_runtime": 11,
+	"aster_insights_runtime": 6,
+	"aster_planning_runtime": 7,
+	"aster_project_runtime":  12,
+	"aster_workitem_runtime": 13,
 }
 
 // Register the first release at v1/min=0. Bump a role independently of the

@@ -67,13 +67,13 @@ func TestInfrastructureTemplate(t *testing.T) {
 func TestInfrastructureTemplateServiceCopy(t *testing.T) {
 	source := infraTemplateFixture(t)
 	_, body, _ := strings.Cut(source, "\n")
-	v2 := "-- aster:template-version=2\n" + body
+	unknownVersion := "-- aster:template-version=2\n" + body
 	for _, tc := range []struct{ name, file, sql, want string }{
 		{"CRLF", "0001_infra.sql", strings.ReplaceAll(source, "\n", "\r\n"), ""},
 		{"missing header", "0001_infra.sql", body, "immutable"},
 		{"header on second line", "0001_infra.sql", "\n" + source, "immutable"},
-		{"changed version", "0001_infra.sql", v2, "unknown template version"},
-		{"unregistered v2", "0001_infra_v2.sql", v2, "unknown template version"},
+		{"changed version", "0001_infra.sql", unknownVersion, "unknown template version"},
+		{"unregistered template", "0001_future.sql", unknownVersion, "unknown template version"},
 		{"unregistered v3", "0001_custom.sql", "-- aster:template-version=3\nSELECT 1;", "unknown template version"},
 		{"renamed", "0001_custom.sql", source, "must be named 0001_infra.sql"},
 		{"renamed and edited", "0001_custom.sql", source + "\nSELECT 1;", "must be named 0001_infra.sql"},
@@ -120,13 +120,54 @@ func TestMigrationChainsAreContiguousPerDatabase(t *testing.T) {
 	}
 }
 
+func TestRenameSQLTableConstraint(t *testing.T) {
+	tokens := func(sql string) []sqlToken {
+		t.Helper()
+		result, err := tokenizeSQL(sql, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	tables := []sqlDefinition{{name: "events", tokens: tokens("CREATE TABLE events (id int, CONSTRAINT events_pk PRIMARY KEY (id))"), start: 3}}
+	rename := tokens("RENAME CONSTRAINT events_pk TO log_pk")
+	if err := renameSQLTableObject("events", rename, tables, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := renameSQLTableObject("events", rename, tables, nil, nil); err == nil || !strings.Contains(err.Error(), "unknown constraint events_pk") {
+		t.Fatalf("repeated rename of a missing key: %v", err)
+	}
+}
+
 func TestSharedInventoryIncludesIncrementsButNotServiceTables(t *testing.T) {
 	root := t.TempDir()
 	baseline, err := os.ReadFile(filepath.Join("../..", ActiveBaselineSQL))
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline)+"\nCREATE TABLE runtime_active_grants(id int);\nCREATE TABLE record_exports(id int);\nCREATE TABLE record_development_links(id int);\nCREATE TABLE event_outbox_v2(id int);\nCREATE TABLE event_relay_queue_v2(id int);\nCREATE TABLE event_relay_streams_v2(id int);\nCREATE TABLE event_projection_inbox_v2(id int);\nCREATE TABLE event_projection_quarantine_v2(id int);\nCREATE TABLE event_projection_streams_v2(id int);\nCREATE TABLE record_batches(id int);\nCREATE TABLE member_notification_preferences(id int);\nCREATE TABLE member_personal_notifications(id int);\nCREATE TABLE connection_sign_ins(id int);\nCREATE TABLE external_identities(id int);\nCREATE TABLE identity_audit_events(id int);\nCREATE TABLE identity_connections(id int);\nCREATE TABLE tenant_sign_in_policies(id int);\nCREATE TABLE member_work_times(id int);\nCREATE TABLE identity_messages(id int);\nCREATE TABLE verification_challenges(id int);\nCREATE TABLE tenant_invitations(id int);\nCREATE TABLE invitation_role_jobs(id int);\nCREATE TABLE metric_work_item_status_spans(id int);\nCREATE TABLE metric_status_span_progress(id int);\nCREATE TABLE platform_settings(id int);\nCREATE TABLE tenant_emergency_accounts(id int);\nCREATE TABLE tenant_domains(id int);\nCREATE TABLE member_notification_mail_deliveries(id int);\nCREATE TABLE sprint_scope_entries(id int);\nCREATE TABLE record_moves(id int);\nCREATE TABLE record_presets(id int);\nCREATE TABLE record_comment_reactions(id int);\nCREATE TABLE record_comment_files(id int);\nCREATE TABLE project_access_requests(id int);\nCREATE TABLE member_project_access_notifications(id int);")
+	for _, table := range strings.Fields(`
+		runtime_active_grants record_exports record_development_links record_batches
+		member_notification_preferences member_personal_notifications connection_sign_ins
+		external_identities identity_audit_events identity_connections tenant_sign_in_policies
+		member_work_times identity_messages verification_challenges tenant_invitations
+		invitation_role_jobs metric_work_item_status_spans metric_status_span_progress platform_settings
+		tenant_emergency_accounts tenant_domains member_notification_mail_deliveries sprint_scope_entries
+		record_moves record_presets record_comment_reactions record_comment_files project_access_requests
+		member_project_access_notifications message_outbox message_relay_queue message_relay_streams
+		message_inbox message_inbox_streams message_quarantine
+	`) {
+		baseline = append(baseline, "\nCREATE TABLE "+table+"(id int);"...)
+	}
+	writeMigrationFixture(t, root, ActiveBaselineSQL, string(baseline))
+	writeMigrationFixture(t, root, ActiveSchemaPath+"/migrations/0003_events.sql", `
+DROP TABLE event_projection_counts;
+DROP TABLE event_projection_inbox;
+DROP TABLE event_projection_quarantine;
+ALTER TABLE event_projection_partition_offsets RENAME TO message_offsets;
+ALTER TABLE event_relay_streams RENAME TO event_log_streams;
+ALTER TABLE event_relay_queue RENAME TO event_log_positions;
+ALTER TABLE event_log_positions RENAME CONSTRAINT event_relay_queue_tenant_id_scope_kind_scope_id_fkey TO event_log_positions_stream_fkey;
+`)
 	writeMigrationFixture(t, root, InfraTemplateSQL, infraTemplateFixture(t))
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0001_unrelated.sql", "CREATE TABLE unrelated(id int);")
 	writeMigrationFixture(t, root, ActiveSchemaPath+"/sample/migrations/0002_domain.sql", "CREATE TABLE unrelated_domain(id int);")
@@ -157,6 +198,20 @@ CREATE OR REPLACE VIEW replaced_check AS SELECT id FROM projects;`)
 	inventory, err := InspectServiceSQLInventory(root)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, table := range inventory.Tables {
+		if IsRetiredEventTable(table.Name) {
+			t.Errorf("retired table %s in active inventory", table.Name)
+		}
+	}
+	if !slices.ContainsFunc(inventory.ForeignKeys, func(key SQLForeignKey) bool {
+		return key.Table == "event_log_positions" && key.Owner == "eventkit" &&
+			key.Referenced == "event_log_streams" && key.ReferencedOwner == "eventkit" &&
+			key.Constraint == "event_log_positions_stream_fkey" &&
+			slices.Equal(key.Columns, []string{"tenant_id", "scope_kind", "scope_id"}) &&
+			slices.Equal(key.ReferencedColumns, key.Columns)
+	}) {
+		t.Fatal("missing renamed event log foreign key")
 	}
 	if !slices.ContainsFunc(inventory.Views, func(v SQLView) bool {
 		return v.Name == "migration_check" && v.Source == path+":2" && slices.Equal(v.Reads, []string{"tenants"})
@@ -209,6 +264,12 @@ CREATE OR REPLACE VIEW replaced_check AS SELECT id FROM projects;`)
 	if inventory.Counts.Triggers != changed.Counts.Triggers || !reflect.DeepEqual(inventory.Counts.TriggerTier, changed.Counts.TriggerTier) {
 		t.Fatal("trigger replacement changed inventory counts")
 	}
+	for _, invalid := range []string{"DROP TABLE missing;", "ALTER TABLE missing RENAME TO event_log_streams;"} {
+		writeMigrationFixture(t, root, path, invalid)
+		if _, err := InspectSQLInventory(root); err == nil {
+			t.Errorf("accepted %s", invalid)
+		}
+	}
 	writeMigrationFixture(t, root, path, "CREATE TABLE unregistered(id int);")
 	if _, err := InspectSQLInventory(root); err == nil || !strings.Contains(err.Error(), "unregistered") {
 		t.Fatalf("unowned incremental table passed inventory: %v", err)
@@ -252,7 +313,7 @@ SELECT * FROM records FOR NO KEY UPDATE;
 SELECT $$INSERT INTO not_a_write$$;
 COPY records(id) FROM STDIN;
 MERGE INTO views USING changed ON true WHEN MATCHED THEN DELETE;
-TRUNCATE TABLE ONLY event_projection_counts, public.event_projection_inbox;
+TRUNCATE TABLE ONLY message_quarantine, public.message_inbox;
 DELETE FROM `
 	writes, err := SQLWrites(source)
 	want := []SQLWrite{
@@ -261,8 +322,8 @@ DELETE FROM `
 		{Operation: "insert", Table: "records", Line: 4},
 		{Operation: "copy", Table: "records", Line: 9},
 		{Operation: "merge", Table: "views", Line: 10},
-		{Operation: "truncate", Table: "event_projection_counts", Line: 11},
-		{Operation: "truncate", Table: "public.event_projection_inbox", Line: 11},
+		{Operation: "truncate", Table: "message_quarantine", Line: 11},
+		{Operation: "truncate", Table: "public.message_inbox", Line: 11},
 		{Operation: "delete", Line: 12},
 	}
 	if err != nil || !reflect.DeepEqual(writes, want) {
@@ -279,7 +340,7 @@ func TestActiveSQLInventory(t *testing.T) {
 	if inventory.SQLFile != ActiveBaselineSQL {
 		t.Fatalf("active inventory uses %q, want %q", inventory.SQLFile, ActiveBaselineSQL)
 	}
-	if counts.Tables != 234 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 450 ||
+	if counts.Tables != 231 || counts.Functions != 62 || counts.Triggers != 44 || counts.ForeignKeys != 450 ||
 		!reflect.DeepEqual(counts.TriggerTier, map[string]int{"A": 20, "B": 24, "C": 0}) ||
 		inventory.Ledger.Name != "schema_migrations" {
 		t.Fatalf("unexpected PostgreSQL inventory: %+v", counts)
@@ -351,23 +412,23 @@ func commitPlanningTeam(ctx context.Context, tx *sql.Tx) error {
 
 func TestInspectRuntimeSQLLockTableEnforcesTargetsAndMode(t *testing.T) {
 	effects, err := InspectRuntimeSQL(
-		`LOCK TABLE event_projection_inbox, public.event_projection_counts IN SHARE ROW EXCLUSIVE MODE`,
+		`LOCK TABLE message_inbox, public.message_quarantine IN SHARE ROW EXCLUSIVE MODE`,
 		nil, nil,
 	)
 	if err != nil {
 		t.Fatalf("InspectRuntimeSQL valid LOCK TABLE: %v", err)
 	}
 	want := []SQLWrite{
-		{Operation: "lock", Table: "event_projection_inbox", Line: 1},
-		{Operation: "lock", Table: "public.event_projection_counts", Line: 1},
+		{Operation: "lock", Table: "message_inbox", Line: 1},
+		{Operation: "lock", Table: "public.message_quarantine", Line: 1},
 	}
 	if !reflect.DeepEqual(effects.Writes, want) {
 		t.Fatalf("LOCK TABLE writes = %#v, want %#v", effects.Writes, want)
 	}
 	for _, bad := range []string{
 		`LOCK TABLE`,
-		`LOCK TABLE event_projection_inbox IN BOGUS MODE`,
-		`LOCK TABLE event_projection_inbox EXTRA`,
+		`LOCK TABLE message_inbox IN BOGUS MODE`,
+		`LOCK TABLE message_inbox EXTRA`,
 	} {
 		if _, err := InspectRuntimeSQL(bad, nil, nil); err == nil {
 			t.Fatalf("expected error for %q", bad)

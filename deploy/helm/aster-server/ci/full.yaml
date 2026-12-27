@@ -11,8 +11,7 @@ services:
     env: {ONES_DB_MAX_OPEN_CONNS: "20"}
 workers:
   file-jobs: {enabled: true}
-  relay-events: {enabled: true}
-  project-events: {enabled: true}
+  relay-messages: {enabled: true}
 tls:
   issuerRef: {name: aster-internal, kind: ClusterIssuer}
   caBundle: {configMap: aster-ca}
@@ -20,5 +19,5 @@ fileStore: {enabled: true, endpoint: "https://s3.example.invalid", bucket: aster
 mail: {smtpAddr: "smtp.example.invalid:465", from: no-reply@example.invalid, secret: aster-smtp}
 kafka:
   brokers: aster-kafka-bootstrap:9093
-  tls: {enabled: true, caSecret: aster-cluster-ca-cert, clientSecret: aster-events}
+  tls: {enabled: true, caSecret: aster-cluster-ca-cert, clientSecret: aster-relay}
 telemetry: {enabled: true, endpoint: "http://otel-collector.observability:4318", insecure: true}

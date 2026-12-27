@@ -3,7 +3,12 @@ package eventbus
 import (
 	"context"
 	"crypto/sha256"
+	"time"
 )
+
+// PublishTimeout must be shorter than the queue lease. The relay retries
+// uncertain publishes with the same message identity.
+const PublishTimeout = 8 * time.Second
 
 type MessageLease struct {
 	Destination    string

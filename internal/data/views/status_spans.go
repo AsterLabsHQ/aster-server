@@ -97,9 +97,9 @@ func (s *Service) RunNextStatusSpans(ctx context.Context) (bool, error) {
 		WHERE p.deleted_at IS NULL
 			AND (progress.backfilled_at IS NULL OR EXISTS (
 				SELECT 1 FROM unnest($2::text[]) AS kind(name)
-				CROSS JOIN LATERAL (SELECT 1 FROM event_relay_queue relay
-					WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id, relay.event_type) = (p.tenant_id, 'project', p.id, kind.name)
-						AND relay.stream_sequence > progress.last_sequence
+				CROSS JOIN LATERAL (SELECT 1 FROM event_log_positions pos
+					WHERE (pos.tenant_id, pos.scope_kind, pos.scope_id, pos.event_type) = (p.tenant_id, 'project', p.id, kind.name)
+						AND pos.stream_sequence > progress.last_sequence
 					LIMIT 1) pending
 			))
 			AND NOT EXISTS (
@@ -164,8 +164,8 @@ func (s *Service) runClaimedStatusSpans(ctx context.Context, store *jobs.Store, 
 // read before the first work item, so no change can fall between the two.
 func advanceStatusSpansTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO metric_status_span_progress (tenant_id, project_id, last_sequence)
-		SELECT $1, $2, COALESCE((SELECT max(relay.stream_sequence) FROM event_relay_queue relay
-			WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id) = ($1, 'project', $2)), 0)
+		SELECT $1, $2, COALESCE((SELECT max(pos.stream_sequence) FROM event_log_positions pos
+			WHERE (pos.tenant_id, pos.scope_kind, pos.scope_id) = ($1, 'project', $2)), 0)
 		ON CONFLICT (tenant_id, project_id) DO NOTHING`, tenantID, projectID); err != nil {
 		return err
 	}
@@ -221,17 +221,17 @@ func statusSpanRecordsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID st
 
 // statusSpanEventsTx returns the work items of the next events and the position of the last one.
 func statusSpanEventsTx(ctx context.Context, tx *sql.Tx, tenantID, projectID string, after int64) ([]string, int64, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT relay.stream_sequence, COALESCE(event.resource_id, '')
+	rows, err := tx.QueryContext(ctx, `SELECT pos.stream_sequence, COALESCE(event.resource_id, '')
 		FROM (
 			SELECT next.stream_sequence, next.event_id FROM unnest($3::text[]) AS kind(name)
-			CROSS JOIN LATERAL (SELECT q.stream_sequence, q.event_id FROM event_relay_queue q
+			CROSS JOIN LATERAL (SELECT q.stream_sequence, q.event_id FROM event_log_positions q
 				WHERE (q.tenant_id, q.scope_kind, q.scope_id, q.event_type) = ($1, 'project', $2, kind.name)
 					AND q.stream_sequence > $4
 				ORDER BY q.stream_sequence LIMIT $5) next
 			ORDER BY next.stream_sequence LIMIT $5
-		) relay
-		LEFT JOIN audit_events event ON event.id = relay.event_id AND event.resource_type = 'work_item'
-		ORDER BY relay.stream_sequence`, tenantID, projectID, statusSpanEventTypes, after, statusSpanEventBatch)
+		) pos
+		LEFT JOIN audit_events event ON event.id = pos.event_id AND event.resource_type = 'work_item'
+		ORDER BY pos.stream_sequence`, tenantID, projectID, statusSpanEventTypes, after, statusSpanEventBatch)
 	if err != nil {
 		return nil, 0, err
 	}

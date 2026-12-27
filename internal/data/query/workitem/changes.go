@@ -25,7 +25,7 @@ const (
 	maxWatchedRecords  = 500
 )
 
-// The anchor identifies a stream position without disclosing relay coordinates.
+// The anchor identifies a stream position without disclosing internal sequence numbers.
 const recordChangeAnchorSQL = `sha256(convert_to($3::text || ':' || q.stream_sequence::text || ':' || q.event_id, 'UTF8'))`
 
 type recordChangeCursor struct {
@@ -153,7 +153,7 @@ func (access readAccess) readRecordChanges(ctx context.Context, value, scope str
 	var head int64
 	var latest []byte
 	err := access.tx.QueryRowContext(ctx, `SELECT q.stream_sequence, `+recordChangeAnchorSQL+`
-		FROM event_relay_queue q WHERE (q.tenant_id, q.scope_kind, q.scope_id) = ($1, 'project', $2)
+		FROM event_log_positions q WHERE (q.tenant_id, q.scope_kind, q.scope_id) = ($1, 'project', $2)
 		ORDER BY q.stream_sequence DESC LIMIT 1`, access.tenantID(), access.projectID, scope).Scan(&head, &latest)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, err
@@ -167,7 +167,7 @@ func (access readAccess) readRecordChanges(ctx context.Context, value, scope str
 			return nil, nil, recordChangeCursorExpired()
 		}
 	} else {
-		err := access.tx.QueryRowContext(ctx, `SELECT q.stream_sequence FROM event_relay_queue q
+		err := access.tx.QueryRowContext(ctx, `SELECT q.stream_sequence FROM event_log_positions q
 			WHERE (q.tenant_id, q.scope_kind, q.scope_id) = ($1, 'project', $2)
 				AND q.stream_sequence BETWEEN $4 AND $5 AND `+recordChangeAnchorSQL+` = $6
 			ORDER BY q.stream_sequence DESC LIMIT 1`,
@@ -180,7 +180,7 @@ func (access readAccess) readRecordChanges(ctx context.Context, value, scope str
 		}
 	}
 	rows, err := access.tx.QueryContext(ctx, `SELECT `+recordChangeAnchorSQL+`, event.resource_type, event.resource_id, event.details
-		FROM event_relay_queue q JOIN audit_events event ON event.id = q.event_id
+		FROM event_log_positions q JOIN audit_events event ON event.id = q.event_id
 		WHERE (q.tenant_id, q.scope_kind, q.scope_id) = ($1, 'project', $2) AND q.stream_sequence > $4
 		ORDER BY q.stream_sequence LIMIT $5`,
 		access.tenantID(), access.projectID, scope, after, recordChangeEvents+1)

@@ -41,7 +41,6 @@ var sqlMaintenanceEntries = map[string][]string{
 	"appendAccountPasswordAudit":             {"create-tenant", "create-platform-admin", "issue-password-setup"},
 	"CreatePlatformAdmin":                    {"create-platform-admin"},
 	"issuePasswordSetup":                     {"create-tenant", "issue-password-setup"},
-	"RebuildBrokerProjection":                {"rebuild-event-projection"},
 	"rebuildOrganizationDepartmentAncestors": {"organization-directory-write"},
 	"removeRecordSearchDocuments":            {"search-reindex"},
 	"upsertSearchDocuments":                  {"seed-demo", "search-reindex"},
@@ -165,6 +164,9 @@ func inspectSQLGoFile(root, path string, maintenanceOnly bool) ([]SQLWritePath, 
 			continue
 		}
 		entries := sqlMaintenanceEntries[name]
+		if path == FrozenSchemaPath+"/event_projection_rebuild.go" && name == "RebuildBrokerProjection" {
+			entries = []string{"rebuild-event-projection"}
+		}
 		if activeSchema && (dir != ActiveSchemaPath || len(entries) == 0) {
 			entries = []string{"migrate"}
 		}

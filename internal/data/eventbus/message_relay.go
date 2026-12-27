@@ -3,12 +3,16 @@ package eventbus
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 
 	eventbusbiz "github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
+	"github.com/AsterLabsHQ/aster-server/pkg/telemetry/pglog"
 )
 
 const messageRelayWorker = "event_message_relay"
@@ -16,9 +20,25 @@ const messageRelayWorker = "event_message_relay"
 var errMessageLeaseLost = errors.New("message relay lease lost")
 
 func RunMessageRelay(ctx context.Context, queue eventbusbiz.MessageRelayQueue, publisher eventbusbiz.MessagePublisher) error {
-	return runRelay(ctx, func(ctx context.Context) (bool, error) {
-		return relayNextMessage(ctx, queue, publisher)
-	})
+	for ctx.Err() == nil {
+		worked, err := relayNextMessage(ctx, queue, publisher)
+		if ctx.Err() != nil {
+			break
+		}
+		if worked && err == nil {
+			continue
+		}
+		delay := 250 * time.Millisecond
+		if err != nil {
+			logRelayFailure(ctx, err)
+			delay = time.Second
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+		}
+	}
+	return nil
 }
 
 func relayNextMessage(ctx context.Context, queue eventbusbiz.MessageRelayQueue, publisher eventbusbiz.MessagePublisher) (worked bool, relayErr error) {
@@ -40,7 +60,7 @@ func relayNextMessage(ctx context.Context, queue eventbusbiz.MessageRelayQueue, 
 	cancelClaim()
 	if err != nil {
 		outcome = "error"
-		return false, relayFailure{worker: messageRelayWorker, stage: "claim", cause: err}
+		return false, relayFailure{stage: "claim", cause: err}
 	}
 	if lease == nil {
 		return false, nil
@@ -92,7 +112,7 @@ func relayNextMessage(ctx context.Context, queue eventbusbiz.MessageRelayQueue, 
 		err = errors.Join(err, errMessageLeaseLost)
 	}
 	if err != nil {
-		return true, relayFailure{worker: messageRelayWorker, stage: stage, message: lease, cause: err}
+		return true, relayFailure{stage: stage, message: lease, cause: err}
 	}
 	return true, nil
 }
@@ -105,4 +125,43 @@ func messageBlockReason(err error) string {
 		}
 	}
 	return ""
+}
+
+type relayFailure struct {
+	stage   string
+	message *eventbusbiz.MessageLease
+	cause   error
+}
+
+func (e relayFailure) Error() string { return e.cause.Error() }
+
+func (e relayFailure) Unwrap() error { return e.cause }
+
+func logRelayFailure(ctx context.Context, err error) {
+	var failure relayFailure
+	if !errors.As(err, &failure) {
+		return
+	}
+	attrs := []slog.Attr{slog.String("event", "event.relay_failed"), slog.String("stage", failure.stage), slog.String("worker", messageRelayWorker)}
+	attrs = append(attrs, telemetry.ErrorLogAttrs(failure.cause, pglog.Details)...)
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		attrs = append(attrs, slog.String("trace_id", sc.TraceID().String()), slog.String("span_id", sc.SpanID().String()))
+	}
+	if m := failure.message; m != nil {
+		attrs = append(attrs, slog.String("event_id", m.EventID), slog.String("tenant_id", m.TenantID),
+			slog.String("source", m.Source), slog.String("destination", m.Destination),
+			slog.Int64("sequence", m.StreamSequence), slog.Int("attempt", m.Attempt))
+	}
+	slog.LogAttrs(ctx, slog.LevelWarn, "message relay attempt failed", attrs...)
+}
+
+func relayPublishContext(ctx context.Context, span trace.Span, parent, state string) (context.Context, context.CancelFunc) {
+	if parent != "" {
+		carrier := propagation.MapCarrier{"traceparent": parent, "tracestate": state}
+		ctx = propagation.TraceContext{}.Extract(ctx, carrier)
+		if origin := trace.SpanContextFromContext(ctx); origin.IsRemote() {
+			span.AddLink(trace.Link{SpanContext: origin})
+		}
+	}
+	return context.WithTimeout(ctx, eventbusbiz.PublishTimeout)
 }

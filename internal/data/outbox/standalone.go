@@ -7,14 +7,8 @@ import (
 	"errors"
 	"time"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
-
 	eventbusbiz "github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
-	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
+	"github.com/AsterLabsHQ/aster-server/internal/biz/validate"
 )
 
 // AuditEntry identifies the actor and optional origin of a standalone service event.
@@ -41,7 +35,7 @@ type AuditEntry struct {
 
 // AppendAuditTx records the audit alongside the business write and its receipt.
 func AppendAuditTx(ctx context.Context, tx *sql.Tx, entry AuditEntry) error {
-	// Validate the same UTC instant and precision that the relay will read.
+	// Store the same UTC instant and precision as the message timestamp.
 	at := entry.OccurredAt.UTC().Truncate(time.Microsecond)
 	if at.IsZero() || at.Year() < 1 || at.Year() > 9999 {
 		return errors.New("event occurrence time is invalid")
@@ -70,69 +64,21 @@ const GenericEventOriginSQL = `audit.actor_kind NOT IN ` + derivedKindsSQL + `
 
 const derivedKindsSQL = `('automation', 'automation_run', 'cross_space', 'cross_space_sync', 'cross_space_sync_job')`
 
-// OutboxEntry is the transitional v1 envelope for standalone databases.
-type OutboxEntry struct {
-	EventID       string
-	TenantID      string
-	ScopeKind     string
-	ScopeID       string
-	EventType     string
-	SchemaVersion int
-	Payload       json.RawMessage
-}
-
-// AppendOutboxTx pairs a v1 event with its audit in the caller's managed
-// transaction. A missing, mismatched or invalidly dated audit returns sql.ErrNoRows.
-func AppendOutboxTx(ctx context.Context, tx *sql.Tx, entry OutboxEntry) error {
-	event := eventbusbiz.Event{
-		EventID: entry.EventID, TenantID: entry.TenantID, ScopeKind: entry.ScopeKind, ScopeID: entry.ScopeID,
-		Type: entry.EventType, SchemaVersion: entry.SchemaVersion,
+// AppendAuditMessageTx stages a standalone message with its audit's occurrence
+// time. A missing, mismatched or invalidly dated audit returns sql.ErrNoRows.
+func AppendAuditMessageTx(ctx context.Context, tx *sql.Tx, scopeKind string, message eventbusbiz.Message) error {
+	if !validate.ConfigIdentifier(scopeKind) {
+		return errors.New("event scope is invalid")
 	}
-	if err := event.ValidateMetadata(); err != nil {
+	if err := message.ValidateIdentity(); err != nil {
 		return err
 	}
-	ctx, span := otel.GetTracerProvider().Tracer(outboxInstrumentationScope).Start(ctx, "event_outbox.append",
-		trace.WithSpanKind(trace.SpanKindProducer),
-		trace.WithAttributes(attribute.String("ones.event.type", entry.EventType),
-			attribute.String("messaging.message.id", entry.EventID)))
-	defer span.End()
-	var position int64
-	err := tx.QueryRowContext(ctx, `INSERT INTO event_outbox
-		(event_id, tenant_id, scope_kind, scope_id, event_type, schema_version, payload, occurred_at)
-		SELECT id, tenant_id, scope_kind, scope_id, event_type, $6, $7, occurred_at
-		FROM audit_events
+	if err := tx.QueryRowContext(ctx, `SELECT occurred_at FROM audit_events
 		WHERE (id, tenant_id, scope_kind, scope_id, event_type) = ($1, $2, $3, $4, $5)
 			AND occurred_at > TIMESTAMPTZ '0001-01-01 00:00:00+00'
-			AND occurred_at < TIMESTAMPTZ '10000-01-01 00:00:00+00'
-		RETURNING position`, entry.EventID, entry.TenantID, entry.ScopeKind, entry.ScopeID,
-		entry.EventType, entry.SchemaVersion, string(entry.Payload)).Scan(&position)
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, "event_outbox_insert_failed")
+			AND occurred_at < TIMESTAMPTZ '10000-01-01 00:00:00+00'`,
+		message.ID, message.TenantID, scopeKind, message.Subject, message.Type).Scan(&message.OccurredAt); err != nil {
 		return err
 	}
-	if err := standaloneRelayBatch.Add(tx, position); err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, "event_relay_stage_failed")
-		return err
-	}
-	return nil
-}
-
-var standaloneRelayBatch = platformdb.NewCommitBatch(flushStandaloneRelayBatch)
-
-func flushStandaloneRelayBatch(ctx context.Context, tx *sql.Tx, positions []int64) error {
-	ctx, span := otel.GetTracerProvider().Tracer(outboxInstrumentationScope).Start(ctx, "event_relay.enqueue")
-	defer span.End()
-	carrier := propagation.MapCarrier{}
-	propagation.TraceContext{}.Inject(ctx, carrier)
-	_, err := tx.ExecContext(ctx, `WITH outgoing AS MATERIALIZED (
-		SELECT tenant_id, scope_kind, scope_id, position, event_id, event_type, schema_version, occurred_at
-		FROM event_outbox WHERE position = ANY($3::bigint[])
-	)`+enqueueRelaySQL, carrier.Get("traceparent"), carrier.Get("tracestate"), positions)
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, "event_relay_enqueue_failed")
-	}
-	return err
+	return AppendMessageTx(tx, message)
 }

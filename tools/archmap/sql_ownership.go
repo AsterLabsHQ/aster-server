@@ -81,10 +81,26 @@ var tableOwnership = map[string]string{
 	"search": `
 		search_documents search_recent_items
 	`,
-	"eventkit": `
-		space_event_outbox event_outbox audit_events event_projection_counts event_projection_inbox
-		event_projection_partition_offsets event_projection_quarantine event_relay_queue event_relay_streams
-	`,
+	"eventkit": "space_event_outbox event_outbox audit_events " + retiredEventTables,
+}
+
+// Table renames count as removing a frozen name and registering its replacement.
+const retiredEventTables = `
+	event_projection_counts event_projection_inbox event_projection_partition_offsets
+	event_projection_quarantine event_relay_queue event_relay_streams
+`
+
+var addedEventTables = strings.Fields(`
+	event_log_positions event_log_streams message_outbox message_relay_queue message_relay_streams
+	message_inbox message_inbox_streams message_offsets message_quarantine
+`)
+
+func IsRetiredEventTable(name string) bool {
+	return slices.Contains(strings.Fields(retiredEventTables), name)
+}
+
+func IsAddedEventTable(name string) bool {
+	return slices.Contains(addedEventTables, name)
 }
 
 var activePlatformTables = []string{"runtime_active_grants", "background_job_leases", "job_delivery_scopes", "file_quotas", "file_uploads", "file_objects", "media_runs", "media_staging"}

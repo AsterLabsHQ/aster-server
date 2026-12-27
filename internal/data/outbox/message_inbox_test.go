@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -82,7 +83,7 @@ func TestProjectInboxOnPostgres(t *testing.T) {
 	}
 	checkInboxPosition(t, ctx, inbox, p, 3, true)
 	var count int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM event_projection_inbox_v2
+	must(t, db.QueryRowContext(ctx, `SELECT count(*) FROM message_inbox
 		WHERE source_sequence=1 AND project_id=$1 AND project_seq IN (1,2)`, first.ProjectID).Scan(&count))
 	if count != 2 {
 		t.Fatalf("project receipts = %d", count)
@@ -123,7 +124,7 @@ func TestDomainInboxOnPostgres(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("first handler calls = %d", calls.Load())
 	}
-	_, err := db.ExecContext(ctx, `DELETE FROM event_projection_inbox_v2 WHERE consumer=$1`, p.Consumer)
+	_, err := db.ExecContext(ctx, `DELETE FROM message_inbox WHERE consumer=$1`, p.Consumer)
 	must(t, err)
 	next := domainMessage("a")
 	next.Sequence = 3
@@ -138,7 +139,7 @@ func TestDomainInboxOnPostgres(t *testing.T) {
 	must(t, inbox.Apply(ctx, receivedMessage(t, p, 1, next)))
 	checkInboxPosition(t, ctx, inbox, p, 2, false)
 	var seq int64
-	must(t, db.QueryRowContext(ctx, `SELECT source_sequence FROM event_projection_inbox_v2
+	must(t, db.QueryRowContext(ctx, `SELECT source_sequence FROM message_inbox
 		WHERE project_id IS NULL AND project_seq IS NULL`).Scan(&seq))
 	if seq != 2 || calls.Load() != 2 {
 		t.Fatalf("after cleanup sequence = %d, handler calls = %d", seq, calls.Load())
@@ -195,8 +196,8 @@ func TestMessageQuarantineOnPostgres(t *testing.T) {
 	}
 	var effects int
 	must(t, db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM test_projection)
-		+ (SELECT count(*) FROM event_projection_inbox_v2)
-		+ (SELECT count(*) FROM event_projection_streams_v2 WHERE last_sequence>0)`).Scan(&effects))
+		+ (SELECT count(*) FROM message_inbox)
+		+ (SELECT count(*) FROM message_inbox_streams WHERE last_sequence>0)`).Scan(&effects))
 	if effects != 0 {
 		t.Fatalf("rolled back handler left %d effects", effects)
 	}
@@ -207,7 +208,7 @@ func TestMessageQuarantineOnPostgres(t *testing.T) {
 		t.Fatalf("release with changed trace header = %v", err)
 	}
 	checkInboxPosition(t, ctx, inbox, p, 0, true)
-	_, err = db.ExecContext(ctx, `UPDATE event_projection_quarantine_v2 SET failed_at=now()-interval '2 minutes'`)
+	_, err = db.ExecContext(ctx, `UPDATE message_quarantine SET failed_at=now()-interval '2 minutes'`)
 	must(t, err)
 	service := outbox.NewService(platformdb.NewTxManager(db))
 	snapshot, err := service.EventBacklogSnapshot(ctx)
@@ -222,7 +223,7 @@ func TestMessageQuarantineOnPostgres(t *testing.T) {
 	must(t, db.QueryRowContext(ctx, `SELECT failures=5 AND NOT paused AND released_at IS NOT NULL
 		AND raw_key=$1 AND raw_value=$2 AND EXISTS (SELECT 1 FROM test_projection WHERE id=$3)
 		AND raw_headers=$4 AND digest=$5
-		FROM event_projection_quarantine_v2`, r.Key, r.Value, message.ID, headers, digest[:]).Scan(&released))
+		FROM message_quarantine`, r.Key, r.Value, message.ID, headers, digest[:]).Scan(&released))
 	if !released {
 		t.Fatal("release did not preserve the original and commit the projection")
 	}
@@ -230,5 +231,57 @@ func TestMessageQuarantineOnPostgres(t *testing.T) {
 	must(t, err)
 	if snapshot.InboxQuarantine.Count != 0 || snapshot.InboxQuarantine.OldestAgeSeconds != 0 {
 		t.Fatalf("released backlog = %+v", snapshot.InboxQuarantine)
+	}
+}
+
+func TestMessagePartitionValidation(t *testing.T) {
+	ctx := t.Context()
+	p := inboxPartition("aster.workitem.v1")
+	inbox := outbox.NewMessageInbox(nil, nil)
+	if _, err := inbox.Position(ctx, p); !errors.Is(err, platformdb.ErrNilDB) {
+		t.Fatalf("Position(nil) = %v, want ErrNilDB", err)
+	}
+	for _, mutate := range []func(*eventbusbiz.MessagePartition){
+		func(p *eventbusbiz.MessagePartition) { p.Partition = -1 },
+		func(p *eventbusbiz.MessagePartition) { p.Consumer = ".." },
+		func(p *eventbusbiz.MessagePartition) { p.Source.ClusterID = "" },
+		func(p *eventbusbiz.MessagePartition) { p.Source.TopicID = uuid.Nil.String() },
+		func(p *eventbusbiz.MessagePartition) { p.Source.Topic = "." },
+		func(p *eventbusbiz.MessagePartition) { p.Source.GroupID = "invalid\ngroup" },
+	} {
+		invalid := p
+		mutate(&invalid)
+		if _, err := inbox.Position(ctx, invalid); err == nil || errors.Is(err, platformdb.ErrNilDB) {
+			t.Errorf("invalid partition reached the database: %+v", invalid)
+		}
+	}
+	for _, offset := range []int64{-1, math.MaxInt64} {
+		if err := inbox.Apply(ctx, eventbusbiz.ReceivedMessage{MessagePartition: p, Offset: offset}); !errors.Is(err, eventbusbiz.ErrMessageOffset) {
+			t.Errorf("invalid offset %d: %v", offset, err)
+		}
+	}
+}
+
+func TestMessageOffsetsBySourceOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	inbox := outbox.NewMessageInbox(db, func(context.Context, *sql.Tx, eventbusbiz.Message, int64) error {
+		return nil
+	})
+	message := domainMessage("a")
+	message.Sequence = 1
+	p := inboxPartition(message.Destination)
+	must(t, inbox.Apply(ctx, receivedMessage(t, p, 0, message)))
+	checkInboxPosition(t, ctx, inbox, p, 1, false)
+	for _, mutate := range []func(*eventbusbiz.MessagePartition){
+		func(p *eventbusbiz.MessagePartition) { p.Consumer = "other-consumer" },
+		func(p *eventbusbiz.MessagePartition) { p.Source.ClusterID = "other-cluster" },
+		func(p *eventbusbiz.MessagePartition) { p.Source.TopicID = uuid.NewString() },
+		func(p *eventbusbiz.MessagePartition) { p.Source.GroupID = "other-group" },
+		func(p *eventbusbiz.MessagePartition) { p.Partition++ },
+	} {
+		other := p
+		mutate(&other)
+		checkInboxPosition(t, ctx, inbox, other, 0, false)
 	}
 }

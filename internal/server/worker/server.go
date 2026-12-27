@@ -20,8 +20,7 @@ import (
 
 // A Loop checks admission before every claim. After acquiring a lease it uses
 // work for publishing and settlement, even if admission has closed.
-// Before handoff, eventbus.RunRelay must split its single context accordingly,
-// and media_cleanup must recheck admission before each claim within a batch.
+// Batched workers must recheck admission before each claim within a batch.
 type Loop func(admission, work context.Context) error
 
 type Workload struct {

@@ -28,9 +28,7 @@ const (
 	RoleMediaJobs     Role = "run-media-jobs"
 	RoleAutomation    Role = "run-automation"
 	RoleDeliverEvents Role = "deliver-events"
-	RoleRelayEvents   Role = "relay-events"
 	RoleRelayMessages Role = "relay-messages"
-	RoleProjectEvents Role = "project-events"
 	RoleMigrate       Role = "migrate"
 	RoleOperator      Role = "operator"
 )
@@ -50,15 +48,11 @@ func RoleForCommand(command string) (Role, bool) {
 		return RoleAutomation, true
 	case "deliver-events":
 		return RoleDeliverEvents, true
-	case "relay-events":
-		return RoleRelayEvents, true
 	case "relay-messages":
 		return RoleRelayMessages, true
-	case "project-events":
-		return RoleProjectEvents, true
 	case "migrate":
 		return RoleMigrate, true
-	case "seed-demo", "search-reindex", "rebuild-event-projection", "inspect-event-pipeline",
+	case "seed-demo", "search-reindex",
 		"create-tenant", "issue-password-setup", "create-platform-admin", "set-account-contact",
 		"disable-sso-required", "import-holidays",
 		"bench-seed", "bench-run", "bench-write", "bench-fast":
@@ -267,7 +261,7 @@ func DefaultDatabaseConfig(role Role) DatabaseConfig {
 	case RoleAutomation, RoleDeliverEvents, RoleFileJobs, RoleMediaJobs:
 		base.MaxOpenConns = 8
 		base.MaxIdleConns = 4
-	case RoleRelayEvents, RoleRelayMessages, RoleProjectEvents:
+	case RoleRelayMessages:
 		base.MaxOpenConns = 6
 		base.MaxIdleConns = 3
 	case RoleMigrate:
@@ -944,7 +938,7 @@ func validOTLPHeaders(raw string) bool {
 func isLegacyRole(role Role) bool {
 	switch role {
 	case RoleServe, RoleWorkflowJobs, RoleFileJobs, RoleMediaJobs, RoleAutomation, RoleDeliverEvents,
-		RoleRelayEvents, RoleRelayMessages, RoleProjectEvents, RoleMigrate, RoleOperator:
+		RoleRelayMessages, RoleMigrate, RoleOperator:
 		return true
 	default:
 		return false

@@ -271,23 +271,26 @@ func checkServiceStartup(t *testing.T, db *sql.DB, provision string) {
 	for _, service := range services {
 		pools[service] = openRole(t, "aster_"+service+"_runtime")
 	}
+	relay := openRole(t, "aster_relay_runtime")
 	t.Run("message inbox privileges", func(t *testing.T) {
 		check := func(pool *sql.DB, collector bool) {
 			t.Helper()
 			var role string
 			var ok bool
 			must(t, pool.QueryRowContext(t.Context(), `SELECT current_user, bool_and(
-				has_table_privilege(rel, 'SELECT') = ($1 AND rel = 'event_projection_quarantine_v2')
+				has_table_privilege(rel, 'SELECT') = ($1 AND rel = 'message_quarantine')
+				AND has_any_column_privilege(rel, 'SELECT') = ($1 AND rel = 'message_quarantine')
 				AND NOT has_any_column_privilege(rel, 'INSERT, UPDATE')
 				AND NOT has_table_privilege(rel, 'DELETE, TRUNCATE'))
-				FROM unnest(ARRAY['event_projection_streams_v2', 'event_projection_inbox_v2',
-					'event_projection_quarantine_v2']) AS rel`, collector).Scan(&role, &ok))
+				FROM unnest(ARRAY['message_inbox_streams', 'message_inbox', 'message_offsets',
+					'message_quarantine']) AS rel`, collector).Scan(&role, &ok))
 			if !ok {
 				t.Fatalf("unexpected message inbox permissions for %s", role)
 			}
 		}
-		check(shared, true)
-		check(legacy, true)
+		check(relay, true)
+		check(shared, false)
+		check(legacy, false)
 		for _, service := range services {
 			check(pools[service], false)
 		}
@@ -360,7 +363,7 @@ func checkServiceStartup(t *testing.T, db *sql.DB, provision string) {
 		}
 	})
 	t.Run("versioned runtime status", func(t *testing.T) {
-		checkVersionedRuntime(t, db, shared, pools["identity"], pools["insights"], openRole)
+		checkVersionedRuntime(t, db, shared, pools["identity"], pools["insights"], relay, openRole)
 	})
 }
 

@@ -51,7 +51,7 @@ func commitMessages(ctx context.Context, db *sql.DB, messages ...eventbusbiz.Mes
 func storedMessages(t *testing.T, ctx context.Context, db *sql.DB, destination string) []string {
 	t.Helper()
 	rows, err := db.QueryContext(ctx, `SELECT q.partition_key, q.stream_sequence, o.headers, o.payload, o.digest
-		FROM event_relay_queue_v2 q JOIN event_outbox_v2 o USING (tenant_id, source, destination, partition_key, event_id)
+		FROM message_relay_queue q JOIN message_outbox o USING (tenant_id, source, destination, partition_key, event_id)
 		WHERE q.destination = $1 ORDER BY q.partition_key COLLATE "C", q.stream_sequence`, destination)
 	must(t, err)
 	defer rows.Close()
@@ -85,7 +85,7 @@ func TestMessagesFollowCommitOrderOnPostgres(t *testing.T) {
 	must(t, outbox.AppendMessageTx(first.Tx, late))
 	must(t, outbox.AppendMessageTx(first.Tx, projectCopy(late)))
 	var staged int
-	must(t, first.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox_v2`).Scan(&staged))
+	must(t, first.QueryRowContext(ctx, `SELECT count(*) FROM message_outbox`).Scan(&staged))
 	if staged != 0 {
 		t.Fatal("a message was written before the end of its transaction")
 	}
@@ -148,8 +148,8 @@ func TestRefusedMessagesLeaveNothingOnPostgres(t *testing.T) {
 	must(t, outbox.AppendMessageTx(rolledBack.Tx, valid))
 	must(t, rolledBack.Rollback())
 	var rows int
-	must(t, db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM event_outbox_v2) + (SELECT count(*) FROM event_relay_queue_v2)
-		+ (SELECT count(*) FROM event_relay_streams_v2)`).Scan(&rows))
+	must(t, db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM message_outbox) + (SELECT count(*) FROM message_relay_queue)
+		+ (SELECT count(*) FROM message_relay_streams)`).Scan(&rows))
 	if rows != 0 {
 		t.Fatalf("refused messages left %d rows", rows)
 	}
@@ -211,8 +211,8 @@ func TestConcurrentMessagesDoNotDeadlockOnPostgres(t *testing.T) {
 		must(t, <-done)
 	}
 	var streams, last, queued int
-	must(t, db.QueryRowContext(ctx, `SELECT count(*), min(last_sequence), (SELECT count(*) FROM event_relay_queue_v2)
-		FROM event_relay_streams_v2`).Scan(&streams, &last, &queued))
+	must(t, db.QueryRowContext(ctx, `SELECT count(*), min(last_sequence), (SELECT count(*) FROM message_relay_queue)
+		FROM message_relay_streams`).Scan(&streams, &last, &queued))
 	if streams != 2 || last != writers*rounds || queued != 2*writers*rounds {
 		t.Fatalf("streams=%d last=%d queued=%d", streams, last, queued)
 	}

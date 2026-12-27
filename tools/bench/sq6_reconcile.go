@@ -42,8 +42,7 @@ type sq6Reconciliation struct {
 	ExpectedEffects         int      `json:"expectedEffects"`
 	AuditEvents             int      `json:"auditEvents"`
 	OutboxEvents            int      `json:"outboxEvents"`
-	RelayEvents             int      `json:"relayEvents"`
-	RelayPublished          int      `json:"relayPublished"`
+	LogPositions            int      `json:"logPositions"`
 	PullEvents              int      `json:"pullEvents"`
 	WebhookEvents           int      `json:"webhookEvents"`
 	WebhookDelivered        int      `json:"webhookDelivered"`
@@ -85,7 +84,7 @@ func takeSQ6Checkpoint(ctx context.Context, db *sql.DB, tenantID string, project
 }
 
 func readSQ6StreamSequences(ctx context.Context, tx *sql.Tx, tenantID string, projectIDs []string) (map[string]int64, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT scope_id,last_sequence FROM event_relay_streams
+	rows, err := tx.QueryContext(ctx, `SELECT scope_id,last_sequence FROM event_log_streams
 		WHERE tenant_id=$1 AND scope_kind='project' AND scope_id=ANY($2::text[])`, tenantID, projectIDs)
 	if err != nil {
 		return nil, err
@@ -141,14 +140,14 @@ func (effect sq6ExpectedEffect) key() sq6EffectKey {
 }
 
 type sq6ObservedEvent struct {
-	key                                                              sq6EffectKey
-	id, outboxType, relayType, commentID                             string
-	position, sequence                                               int64
-	hasAudit, hasOutbox, hasRelay, validEnvelope, visible, published bool
+	key                                                      sq6EffectKey
+	id, outboxType, logType, commentID                       string
+	position, sequence                                       int64
+	hasAudit, hasOutbox, hasPosition, validEnvelope, visible bool
 }
 
 // The three independent scopes retain orphan rows. The outbox allocation
-// watermark and per-project relay sequence cannot stand in for each other.
+// watermark and per-project event log sequence cannot stand in for each other.
 const sq6EventsSQL = `WITH scope AS (
 		SELECT project, sequence FROM unnest($2::text[], $5::bigint[]) AS p(project,sequence)
 	), audit AS (
@@ -157,8 +156,8 @@ const sq6EventsSQL = `WITH scope AS (
 	), outbox AS (
 		SELECT o.* FROM event_outbox o JOIN scope s ON s.project=o.project_id
 		WHERE o.tenant_id=$1 AND (o.position > $4 OR o.occurred_at >= $3)
-	), relay AS (
-		SELECT q.* FROM event_relay_queue q JOIN scope s ON s.project=q.scope_id
+	), positions AS (
+		SELECT q.* FROM event_log_positions q JOIN scope s ON s.project=q.scope_id
 		WHERE (q.tenant_id,q.scope_kind)=($1,'project') AND q.stream_sequence > s.sequence
 	)
 	SELECT COALESCE(a.project_id,o.project_id,q.scope_id),COALESCE(a.request_id,''),
@@ -172,15 +171,14 @@ const sq6EventsSQL = `WITH scope AS (
 			AND o.payload->'schema_version'=to_jsonb(o.schema_version)
 			AND o.occurred_at=a.occurred_at AND o.occurred_at=q.occurred_at
 			AND o.position=q.outbox_position
-			AND o.schema_version=q.schema_version
 			AND CASE WHEN o.customer_visible THEN
 				o.customer_payload->>'event_id'=o.event_id AND o.customer_payload->>'tenant_id'=o.tenant_id
 				AND o.customer_payload->>'project_id'=o.project_id AND o.customer_payload->>'type'=o.event_type
 				AND o.customer_payload#>>'{resource,id}'=a.resource_id AND o.customer_payload#>>'{resource,type}'=a.resource_type
 			ELSE o.customer_payload IS NULL END,false),
-		COALESCE(o.customer_visible,false),COALESCE(q.published_at IS NOT NULL AND q.blocked_at IS NULL,false)
+		COALESCE(o.customer_visible,false)
 	FROM audit a FULL JOIN outbox o ON (a.project_id,a.id)=(o.project_id,o.event_id)
-	FULL JOIN relay q ON (q.scope_id,q.event_id)=(COALESCE(a.project_id,o.project_id),COALESCE(a.id,o.event_id))
+	FULL JOIN positions q ON (q.scope_id,q.event_id)=(COALESCE(a.project_id,o.project_id),COALESCE(a.id,o.event_id))
 	ORDER BY 1,10,5`
 
 func readSQ6Events(ctx context.Context, tx *sql.Tx, tenantID string, projectIDs []string, checkpoint sq6Checkpoint) ([]sq6ObservedEvent, error) {
@@ -195,8 +193,8 @@ func readSQ6Events(ctx context.Context, tx *sql.Tx, tenantID string, projectIDs 
 	return platformdb.ScanRows(rows, func(row platformdb.RowScanner) (sq6ObservedEvent, error) {
 		var event sq6ObservedEvent
 		err := row.Scan(&event.key.projectID, &event.key.requestID, &event.key.eventType, &event.key.resourceID,
-			&event.id, &event.outboxType, &event.relayType, &event.commentID, &event.position, &event.sequence,
-			&event.hasAudit, &event.hasOutbox, &event.hasRelay, &event.validEnvelope, &event.visible, &event.published)
+			&event.id, &event.outboxType, &event.logType, &event.commentID, &event.position, &event.sequence,
+			&event.hasAudit, &event.hasOutbox, &event.hasPosition, &event.validEnvelope, &event.visible)
 		return event, err
 	})
 }
@@ -216,11 +214,11 @@ type sq6RunExpectation struct {
 }
 
 type sq6EventLedger struct {
-	relay, customer []sq6DeliveryEvent
-	mentions        map[sq6MentionKey]bool
-	runs            map[sq6RunKey]sq6RunExpectation
-	rules           map[sq6RuleKey]sq6RuleProgress
-	tails           map[string]int64
+	positions, customer []sq6DeliveryEvent
+	mentions            map[sq6MentionKey]bool
+	runs                map[sq6RunKey]sq6RunExpectation
+	rules               map[sq6RuleKey]sq6RuleProgress
+	tails               map[string]int64
 }
 
 func (r *sq6Reconciliation) checkEvents(checkpoint sq6Checkpoint, streams map[string]int64, expected []sq6ExpectedEffect, events []sq6ObservedEvent) sq6EventLedger {
@@ -257,22 +255,19 @@ func (r *sq6Reconciliation) checkEvents(checkpoint sq6Checkpoint, streams map[st
 		if event.hasOutbox {
 			r.OutboxEvents++
 		}
-		if event.hasRelay {
-			r.RelayEvents++
+		if event.hasPosition {
+			r.LogPositions++
 		}
-		if event.id == "" || seenIDs[event.id] || !event.hasAudit || !event.hasOutbox || !event.hasRelay {
-			r.mismatch("duplicate or unpaired audit/outbox/relay %s/%s: %t/%t/%t",
-				event.key.projectID, event.id, event.hasAudit, event.hasOutbox, event.hasRelay)
+		if event.id == "" || seenIDs[event.id] || !event.hasAudit || !event.hasOutbox || !event.hasPosition {
+			r.mismatch("duplicate or unpaired audit/outbox/event log %s/%s: %t/%t/%t",
+				event.key.projectID, event.id, event.hasAudit, event.hasOutbox, event.hasPosition)
 		}
 		seenIDs[event.id] = true
-		if event.hasRelay {
+		if event.hasPosition {
 			if want := ledger.tails[event.key.projectID] + 1; event.sequence != want {
-				r.mismatch("relay sequence %s/%s = %d, want %d", event.key.projectID, event.id, event.sequence, want)
+				r.mismatch("event log sequence %s/%s = %d, want %d", event.key.projectID, event.id, event.sequence, want)
 			}
 			ledger.tails[event.key.projectID] = event.sequence
-			if !event.published {
-				r.mismatch("relay event %s/%s was not published", event.key.projectID, event.id)
-			}
 		}
 		matched := listByKey[event.key]
 		index := pending[event.key]
@@ -283,11 +278,11 @@ func (r *sq6Reconciliation) checkEvents(checkpoint sq6Checkpoint, streams map[st
 		pending[event.key]++
 		effect := matched[index]
 		customer := eventmodel.Supports(effect.Type)
-		if !event.validEnvelope || event.outboxType != effect.Type || event.relayType != effect.Type || event.visible != customer {
+		if !event.validEnvelope || event.outboxType != effect.Type || event.logType != effect.Type || event.visible != customer {
 			r.mismatch("invalid event envelope or customer visibility for %s/%s (%s)", effect.ProjectID, event.id, effect.Type)
 		}
 		deliverable := sq6DeliveryEvent{ProjectID: effect.ProjectID, EventID: event.id, Sequence: event.sequence}
-		ledger.relay = append(ledger.relay, deliverable)
+		ledger.positions = append(ledger.positions, deliverable)
 		if customer {
 			ledger.customer = append(ledger.customer, deliverable)
 		}
@@ -316,12 +311,12 @@ func (r *sq6Reconciliation) checkEvents(checkpoint sq6Checkpoint, streams map[st
 	}
 	for project, tail := range ledger.tails {
 		if streams[project] != tail {
-			r.mismatch("relay watermark %s = %d, observed tail %d", project, streams[project], tail)
+			r.mismatch("event log watermark %s = %d, observed tail %d", project, streams[project], tail)
 		}
 	}
 	lastByType := make(map[[2]string]int64)
 	for _, event := range events {
-		key := [2]string{event.key.projectID, event.relayType}
+		key := [2]string{event.key.projectID, event.logType}
 		lastByType[key] = max(lastByType[key], event.sequence)
 	}
 	for key, progress := range ledger.rules {
@@ -355,12 +350,10 @@ func (r *sq6Reconciliation) checkDeliverySet(name string, want, actual []sq6Deli
 }
 
 func (r *sq6Reconciliation) checkDelivery(checkpoint sq6Checkpoint, ledger sq6EventLedger, delivery sq6DeliveryEvidence) {
-	r.RelayPublished = len(delivery.RelayPublished)
 	r.PullEvents = len(delivery.Pull)
 	r.WebhookEvents = len(delivery.Webhook)
 	r.WebhookDelivered = len(delivery.WebhookDelivered)
-	r.checkDeliverySet("relay receiver", ledger.relay, delivery.Relay, true)
-	r.checkDeliverySet("relay published", ledger.relay, delivery.RelayPublished, false)
+	r.checkDeliverySet("event log", ledger.positions, delivery.LogPositions, true)
 	r.checkDeliverySet("pull", ledger.customer, delivery.Pull, true)
 	r.checkDeliverySet("webhook receiver", ledger.customer, delivery.Webhook, false)
 	r.checkDeliverySet("webhook delivered", ledger.customer, delivery.WebhookDelivered, false)
@@ -383,8 +376,8 @@ func (r *sq6Reconciliation) checkDelivery(checkpoint sq6Checkpoint, ledger sq6Ev
 			r.mismatch("webhook dispatch watermark %s = %d, want %d", project, progress, ledger.tails[project])
 		}
 	}
-	if delivery.RelayPending != 0 || delivery.WebhookPending != 0 {
-		r.mismatch("delivery backlog relay=%d webhook=%d", delivery.RelayPending, delivery.WebhookPending)
+	if delivery.WebhookPending != 0 {
+		r.mismatch("delivery backlog webhook=%d", delivery.WebhookPending)
 	}
 	for _, anomaly := range delivery.Anomalies {
 		r.mismatch("delivery evidence: %s", anomaly)
@@ -531,7 +524,7 @@ func reconcileSQ6(ctx context.Context, db *sql.DB, tenantID string, projectIDs [
 	}
 	events, err := readSQ6Events(ctx, tx, tenantID, projects, checkpoint)
 	if err != nil {
-		return report, fmt.Errorf("read audit, outbox and relay: %w", err)
+		return report, fmt.Errorf("read audit, outbox and event log: %w", err)
 	}
 	ledger := report.checkEvents(checkpoint, streams, expected, events)
 	report.checkDelivery(checkpoint, ledger, delivery)

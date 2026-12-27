@@ -81,26 +81,15 @@ func TestWireCommandGraphs(t *testing.T) {
 }
 
 func TestWireCancelledBrokerStartupReturnsNoClients(t *testing.T) {
-	env := map[string]string{"ONES_KAFKA_BROKERS": "127.0.0.1:1", "ONES_KAFKA_TOPIC": "aster-wire-test"}
+	env := map[string]string{"ONES_KAFKA_BROKERS": "127.0.0.1:1"}
 	cfg, err := kafkaevents.LoadConfig(func(key string) string { return env[key] })
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if publisher, closePublisher, err := wireEventPublisher(ctx, cfg); publisher != nil || closePublisher != nil || !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected cancelled publisher startup, got %v", err)
-	}
-	delete(env, "ONES_KAFKA_TOPIC")
-	messages, err := kafkaevents.LoadMessageConfig(func(key string) string { return env[key] })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if publisher, closePublisher, err := wireMessagePublisher(ctx, messages); publisher != nil || closePublisher != nil || !errors.Is(err, context.Canceled) {
+	if publisher, closePublisher, err := wireMessagePublisher(ctx, cfg); publisher != nil || closePublisher != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancelled message publisher startup, got %v", err)
-	}
-	if consumer, closeConsumer, err := wireEventConsumer(ctx, cfg, nil); consumer != nil || closeConsumer != nil || !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected cancelled consumer startup, got %v", err)
 	}
 }
 

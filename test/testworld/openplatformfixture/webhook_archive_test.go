@@ -227,7 +227,7 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platform 
 	}
 	fixture.DispatchSequence = webhookArchiveProgress(t, ctx, db, fixture)
 	var thirdSequence int64
-	archiveMust(t, db.QueryRowContext(ctx, `SELECT stream_sequence FROM event_relay_queue
+	archiveMust(t, db.QueryRowContext(ctx, `SELECT stream_sequence FROM event_log_positions
 		WHERE (tenant_id,scope_kind,scope_id,event_id)=($1,'project',$2,$3)`,
 		fixture.TenantID, fixture.ProjectID, fixture.Queue[2].EventID).Scan(&thirdSequence))
 	if fixture.DispatchSequence != thirdSequence || fixture.StartSequence >= fixture.DispatchSequence {
@@ -236,7 +236,7 @@ func seedWebhookArchive(t *testing.T, ctx context.Context, db *sql.DB, platform 
 	unqueued := createWebhookArchiveRecord(t, ctx, workItems, administrator, project.ID, "Webhook archive committed but unqueued")
 	fixture.UnqueuedRecordID = unqueued.ID
 	archiveMust(t, db.QueryRowContext(ctx, `SELECT q.stream_sequence,o.position,o.event_id FROM event_outbox o
-		JOIN event_relay_queue q ON (q.tenant_id,q.scope_kind,q.scope_id,q.event_id)=(o.tenant_id,'project',o.project_id,o.event_id)
+		JOIN event_log_positions q ON (q.tenant_id,q.scope_kind,q.scope_id,q.event_id)=(o.tenant_id,'project',o.project_id,o.event_id)
 		WHERE (o.tenant_id,o.project_id,o.event_type)=($1,$2,'work_item.created') AND o.payload #>> '{resource,id}'=$3`,
 		fixture.TenantID, fixture.ProjectID, unqueued.ID).Scan(&fixture.UnqueuedSequence, &fixture.UnqueuedOutboxPosition, &fixture.UnqueuedEventID))
 	if fixture.UnqueuedSequence <= fixture.DispatchSequence {

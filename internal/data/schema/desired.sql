@@ -184,7 +184,12 @@ WITH shared_v1(object_name, permissions) AS (
         ('event_outbox_v2', 'si', 16),
         ('event_relay_queue_v2', 'si', 16),
         ('event_relay_streams_v2', 'siu', 16),
-        ('event_projection_quarantine_v2', 's', 17)
+        ('event_log_positions', 'si', 17),
+        ('event_log_streams', 'siu', 17),
+        ('message_outbox', 'si', 17),
+        ('message_quarantine', 's', 17),
+        ('message_relay_queue', 'si', 17),
+        ('message_relay_streams', 'siu', 17)
 ), shared_roles(role_name) AS (
     SELECT 'aster_runtime'::text
     UNION ALL

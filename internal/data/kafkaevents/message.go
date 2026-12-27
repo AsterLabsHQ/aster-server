@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 	"go.opentelemetry.io/otel"
@@ -21,9 +22,21 @@ type MessagePublisher struct {
 }
 
 func NewMessagePublisher(ctx context.Context, config Config) (*MessagePublisher, func(), error) {
-	options := append(config.producerOptions("ones-event-message-relay"), kgo.ProducerBatchCompression(kgo.NoCompression()))
-	client, err := openClient(ctx, "", options)
+	// End an uncertain publish before its lease expires. The next attempt
+	// uses the same message identity even if Kafka has already stored it.
+	options := append(config.clientOptions("ones-event-message-relay"),
+		kgo.RequiredAcks(kgo.AllISRAcks()), kgo.RecordPartitioner(kgo.StickyKeyPartitioner(nil)),
+		kgo.AllowIdempotentProduceCancellation(), kgo.RecordDeliveryTimeout(eventbusbiz.PublishTimeout),
+		kgo.ProduceRequestTimeout(5*time.Second), kgo.ProducerBatchCompression(kgo.NoCompression()))
+	client, err := kgo.NewClient(options...)
 	if err != nil {
+		return nil, nil, fmt.Errorf("configure Kafka client: %w", err)
+	}
+	// Per-message destinations are checked by ProduceSync.
+	probe, cancel := context.WithTimeout(ctx, eventbusbiz.PublishTimeout)
+	defer cancel()
+	if err := client.Ping(probe); err != nil {
+		client.Close()
 		return nil, nil, err
 	}
 	return &MessagePublisher{client: client}, client.Close, nil

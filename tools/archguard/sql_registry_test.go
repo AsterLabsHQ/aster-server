@@ -82,3 +82,38 @@ func TestProjectAccessSchemaOwners(t *testing.T) {
 		}
 	}
 }
+
+func TestEventSchemaDeltaRequiresExactRetirements(t *testing.T) {
+	queue := archmap.SQLTable{Name: "event_relay_queue", Owner: "eventkit"}
+	counts := archmap.SQLTable{Name: "event_projection_counts", Owner: "eventkit"}
+	key := archmap.SQLForeignKey{Table: queue.Name, Owner: queue.Owner, Referenced: "event_relay_streams", Constraint: "stream"}
+	path := archmap.SQLWritePath{Kind: "maintenance", Entry: "rebuild", Operation: "insert", Tables: []string{counts.Name}}
+	base := archmap.SQLInventory{
+		Tables:      []archmap.SQLTable{queue, counts, {Name: "event_outbox", Owner: "eventkit"}},
+		ForeignKeys: []archmap.SQLForeignKey{key}, WritePaths: []archmap.SQLWritePath{path},
+	}
+	delta := activeSchemaRegister{
+		RemovedTables: []archmap.SQLTable{queue, counts}, RemovedForeignKeys: base.ForeignKeys,
+		RemovedWritePaths: base.WritePaths, AddedTables: []archmap.SQLTable{{Name: "event_log_positions", Owner: "eventkit"}},
+	}
+	current := base
+	if err := applyStorageSchemaDelta(&current, delta); err != nil || len(current.Tables) != 2 || len(current.ForeignKeys)+len(current.WritePaths) != 0 {
+		t.Fatalf("event table changes: %+v, %v", current, err)
+	}
+	key.Constraint = "other"
+	path.Operation = "delete"
+	for name, invalid := range map[string]activeSchemaRegister{
+		"kept event table":        {RemovedTables: base.Tables[2:]},
+		"wrong owner":             {RemovedTables: []archmap.SQLTable{{Name: counts.Name, Owner: "platform"}}},
+		"unknown addition":        {AddedTables: []archmap.SQLTable{{Name: "message_other", Owner: "eventkit"}}},
+		"retired name":            {AddedTables: []archmap.SQLTable{{Name: "event_projection_inbox", Owner: "eventkit"}}},
+		"changed constraint":      {RemovedForeignKeys: []archmap.SQLForeignKey{key}},
+		"changed path":            {RemovedTables: delta.RemovedTables, RemovedWritePaths: []archmap.SQLWritePath{path}},
+		"write to retained table": {RemovedWritePaths: base.WritePaths},
+	} {
+		current := base
+		if err := applyStorageSchemaDelta(&current, invalid); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}

@@ -5,6 +5,12 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+
 	eventbusbiz "github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
@@ -54,7 +60,7 @@ func TestMessageRelayQueueOnPostgres(t *testing.T) {
 	}
 	makeDue := func(held eventbusbiz.MessageLease) {
 		t.Helper()
-		_, err := db.ExecContext(ctx, `UPDATE event_relay_queue_v2 SET available_at = now() - interval '1 minute'
+		_, err := db.ExecContext(ctx, `UPDATE message_relay_queue SET available_at = now() - interval '1 minute'
 			WHERE event_id = $1 AND destination = $2`, held.EventID, held.Destination)
 		must(t, err)
 	}
@@ -67,7 +73,7 @@ func TestMessageRelayQueueOnPostgres(t *testing.T) {
 	locked, err := db.BeginTx(ctx, nil)
 	must(t, err)
 	defer locked.Rollback()
-	_, err = locked.ExecContext(ctx, `SELECT 1 FROM event_relay_queue_v2
+	_, err = locked.ExecContext(ctx, `SELECT 1 FROM message_relay_queue
 		WHERE event_id = $1 AND destination = $2 FOR UPDATE`, first.ID, first.Destination)
 	must(t, err)
 	independent := lease(other, 1, 1)
@@ -107,7 +113,7 @@ func TestMessageRelayQueueOnPostgres(t *testing.T) {
 		t.Fatal("could not block second message")
 	}
 	var reason string
-	must(t, db.QueryRowContext(ctx, `SELECT blocked_reason FROM event_relay_queue_v2
+	must(t, db.QueryRowContext(ctx, `SELECT blocked_reason FROM message_relay_queue
 		WHERE event_id = $1 AND blocked_at IS NOT NULL AND published_at IS NULL AND lease_token IS NULL`, second.ID).Scan(&reason))
 	if reason != "invalid_headers" {
 		t.Fatalf("blocked reason = %q", reason)
@@ -117,4 +123,57 @@ func TestMessageRelayQueueOnPostgres(t *testing.T) {
 	must(t, commitMessages(ctx, db, domainMessage("a"), free))
 	lease(free, 1, 1)
 	idle()
+}
+
+func TestMessageRelayTraceOnPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := pgfixture.Open(t, ctx)
+	queue := outbox.NewService(platformdb.NewTxManager(db))
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previous)
+		_ = tp.Shutdown(context.Background())
+	})
+
+	requestCtx, requestSpan := tp.Tracer("test").Start(ctx, "incoming.request")
+	message := domainMessage("trace")
+	err := commitMessages(requestCtx, db, message)
+	requestSpan.End()
+	must(t, err)
+	var enqueue trace.SpanContext
+	for _, span := range recorder.Ended() {
+		if span.Name() == "event_message.enqueue" {
+			enqueue = span.SpanContext()
+		}
+	}
+	if !enqueue.IsValid() || enqueue.TraceID() != requestSpan.SpanContext().TraceID() {
+		t.Fatalf("message enqueue did not continue the request trace: %+v", enqueue)
+	}
+	snapshot, err := queue.EventBacklogSnapshot(ctx)
+	must(t, err)
+	if snapshot.Relay.Count != 1 {
+		t.Fatalf("pending messages = %d, want 1", snapshot.Relay.Count)
+	}
+	lease, err := queue.LeaseMessageRelay(ctx)
+	must(t, err)
+	if lease == nil || lease.EventID != message.ID || lease.StreamSequence != 1 {
+		t.Fatalf("unexpected relay lease: %+v", lease)
+	}
+	origin := propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{
+		"traceparent": lease.TraceParent, "tracestate": lease.TraceState,
+	})
+	if leased := trace.SpanContextFromContext(origin); leased.TraceID() != enqueue.TraceID() || leased.SpanID() != enqueue.SpanID() {
+		t.Fatalf("relay lease lost the transaction trace across commit: %+v", leased)
+	}
+	if ok, err := queue.CompleteMessageRelay(ctx, *lease); err != nil || !ok {
+		t.Fatalf("CompleteMessageRelay = %t, %v", ok, err)
+	}
+	snapshot, err = queue.EventBacklogSnapshot(ctx)
+	must(t, err)
+	if snapshot.Relay.Count != 0 || snapshot.Relay.OldestAgeSeconds != 0 {
+		t.Fatalf("settled relay backlog = %+v", snapshot.Relay)
+	}
 }

@@ -9,6 +9,8 @@
 
 两条邮件队列在事务外发送邮件。结算成功、失败和重试时，租约令牌必须匹配，且按数据库时间仍未过期。每日汇总在锁定成员偏好时也检查租约。
 
+`relay-messages` 按[消息流](lock-and-cursor-map.md#水位排序锚点及恢复语义)领取最早未发布的消息，向对应的 Kafka 主题发送。收到确认后凭有效租约标记成功。发送失败时退避重试，消息本身校验失败时阻塞该流。停机取消的尝试等租约到期后重新领取。详见[连接配置](../services.md#kafka-连接)和[中继实现](../../internal/data/eventbus/message_relay.go)。
+
 `record_batch` 以创建者当前的权限，对创建时固定的最多 5000 条工作项逐组执行修改、流转、归档或删除。每组最多 50 条，与进度在同一个事务内提交，因此不会重复或遗漏；被拒的工作项单独记下原因，不影响其他工作项。修订号已变化的工作项会被拒绝。一次最多运行约 30 秒，然后让出给下一个任务；取消时，正在修改的一组会回滚。记录在 24 小时后删除。成员工作交接（`POST /open/v1/projects/{projectId}/member-handovers`）复用同一队列（`action = 'update'`，`handover = true`），每组在组织目录、双方成员与账号及项目写锁内复核项目管理员身份、参与成员状态和预览令牌，并通过现有工作项与节点命令提交变更；读取交接拒绝明细时再次核对项目管理员权限和当前行可见性。
 
 `record_export` 以创建者当前的权限，在同一个只读快照内生成最多 5 万行、50 MiB 的文件，再写入私有对象存储。运行它的进程须有与 `serve` 相同的 [S3 配置](../attachment-storage.md)，未配置时该队列保持空闲，导出一直排队到 24 小时后过期。单次尝试上限 10 分钟，最多三次，每租户同时运行两个。停机时立即放弃当前尝试并归还任务，不计入失败次数。每次尝试使用独立的对象键，迟到的写入不会覆盖后来的文件。`record_export_expiry` 每分钟清理已取消和到期导出的文件，再删除到期记录。
@@ -67,59 +69,26 @@ Webhook 和通知渠道以持久化的上次认领时间轮转租户及端点。
 
 ### 积压采集与告警
 
-共享库的每条可观测队列只由运行它的进程采集。流程队列由 `run-workflow-jobs` 采集，内联部署改由 `serve` 采集，两者只启一个。工作项状态时段（`work_item_status_spans`）仍需读取项目表，由[共享库采集器](../../internal/data/query/backlog/worker.go)查询。文件、自动化和 Webhook 与通知渠道投递分别由 `run-file-jobs`、`run-automation` 和 `deliver-events` 采集。独立 Worker 只采集[本服务](service-boundaries.yaml)已接管且本次选中的可观测队列。周期清理、到期提醒、`agent_run`、两条邮件队列和两个媒体任务不报积压。交接时[先禁旧再启新](../services.md#队列交接)。
+共享库的每条可观测队列只由运行它的进程采集。流程队列由 `run-workflow-jobs` 采集，内联部署改由 `serve` 采集，两者只启一个。工作项状态时段（`work_item_status_spans`）仍需读取项目表，由[共享库采集器](../../internal/data/query/backlog/worker.go)查询。文件、自动化和 Webhook 与通知渠道投递分别由 `run-file-jobs`、`run-automation` 和 `deliver-events` 采集。独立 Worker 只采集[本服务](service-boundaries.yaml)已接管且本次选中的可观测队列。周期清理、到期提醒、`agent_run`、两条邮件队列和两个媒体任务不报积压。参见[队列交接](../services.md#队列交接)。
 
 每次任务采集共用一个只读可重复读事务和首次查询的 `statement_timestamp()`。事件采集只执行一条只读语句。两者均不认领任务，空队列报零，查询失败或超过两秒跳过该次采集。看板应区分零值和缺失样本。
 
-共享库仅 `ones relay-events` 上报 `ones.event.backlog.count` 和 `ones.event.backlog.oldest_age_seconds`，维度为 `backlog_database` 和 `queue`。
+`ones relay-messages` 上报 `ones.event.backlog.count` 和 `ones.event.backlog.oldest_age_seconds`，维度为 `backlog_database` 和 `queue`。两条队列共用[一次查询](../../internal/data/outbox/backlog_metrics.go)。
 
 | 队列 | 计数和年龄 | 处置 |
 |---|---|---|
-| `relay` | v1 和 v2 两条队列中所有 `published_at IS NULL` 的行，包括阻塞、退避和持有租约的条目。年龄从 v1 的 `occurred_at` 和 v2 的 `created_at` 中最早的一条算起。 | 用 `ones inspect-event-pipeline` 核对事件总数和阻塞队头。两条队列都由 `ones relay-events` 采集，`ones relay-messages` 不另报。 |
-| `inbox_quarantine` | 只计 `event_projection_quarantine_v2` 中 `paused=true` 的记录，年龄从最早的 `failed_at` 算起。尚无版本二消费者时为零。 | 数量大于零即告警。v1 隔离后仍推进位移，历史记录只供巡检。 |
+| `relay` | `message_relay_queue` 中所有 `published_at IS NULL` 的消息，包括阻塞、退避和持有租约的消息。年龄从最早的 `created_at` 算起。 | 检查队头的 `blocked_reason`、重试次数、目标主题和发布权限。 |
+| `inbox_quarantine` | `message_quarantine` 中 `paused=true` 的记录，年龄从最早的 `failed_at` 算起。 | 数量大于零即告警。核对分区位移和原消息，修复后原位处理。 |
 
-### 自动化告警切换
-
-1. 保留旧版 `ones relay-events` 的 `queue="outbox"` 观测源、看板和告警。它统计每条规则匹配的全部未处理事件。发件归档与中继入队同事务，没有第三条待发队列。
-2. 原位升级唯一的自动化 Worker。先让旧版 `ones run-automation` 停止认领并排空任务，再启动新版。保持 `automation_event` 启用，由新版 Worker 执行并采集。此时仍运行旧版中继。
-3. 观察 `ones.worker.backlog.count{queue="automation_event",outcome="queued"}` 和 `ones.worker.backlog.oldest_due_age_seconds{queue="automation_event"}`。一条启用规则积压十个事件只计一个队头。分别核对退避、阻塞时游标未推进，年龄仍从队头的 `occurred_at` 持续增长，再按队头数和最老年龄校准阈值。
-4. 确认新样本及[缺样告警](#缺样告警与无标签回退)生效后，切换看板和告警，记录切换时间。撤下旧告警后才能升级 `relay-events`，新版中继不再发送 `outbox`。
-
-回退时按相反顺序操作。若中继已升级，先按下文切回兼容规则，再停新中继并恢复旧版。确认 `outbox` 有新样本，恢复旧阈值、看板和告警后再撤下队头告警。最后排空并回退唯一的自动化 Worker。旧版在退避时推迟计龄、阻塞时不计龄，不能沿用新版阈值。
-
-升级后，如需巡检旧口径总量，可在共享库按需执行以下只读 SQL。它沿用旧版的规则版本、事件来源及导入过滤条件，同一事件匹配多条规则时分别计数。`inspect-event-pipeline` 只核对中继积压。
-
-```sql
-SELECT count(*) AS pending_automation_events
-FROM automation_rules h
-JOIN automation_rule_revisions r
-  ON (r.tenant_id, r.project_id, r.rule_id, r.revision) =
-     (h.tenant_id, h.project_id, h.id, h.current_revision)
-JOIN automation_rule_progress p
-  ON (p.tenant_id, p.project_id, p.rule_id, p.rule_revision) =
-     (r.tenant_id, r.project_id, r.rule_id, r.revision)
-JOIN event_outbox e
-  ON (e.tenant_id, e.project_id, e.event_type) = (r.tenant_id, r.project_id, r.trigger_event_type)
-JOIN event_relay_queue q
-  ON (q.tenant_id, q.scope_kind, q.scope_id, q.event_id) = (e.tenant_id, 'project', e.project_id, e.event_id)
-JOIN audit_events a ON a.id = e.event_id
-WHERE h.deleted_at IS NULL AND e.customer_visible AND q.stream_sequence > p.last_position
-  AND r.trigger_event_type NOT IN ('work_item.date_reached', 'work_item.dwell_elapsed',
-                                   'automation.collection_scheduled', 'automation.recurring_scheduled')
-  AND a.actor_automation_run_id IS NULL AND a.caused_by_automation_run_id IS NULL
-  AND a.actor_cross_space_sync_job_id IS NULL
-  AND (r.trigger_event_type <> 'work_item.created'
-       OR coalesce((r.trigger->>'includeImported')::boolean, false)
-       OR coalesce(a.details->>'origin', '') <> 'import');
-```
+自动化事件由 `ones run-automation` 采集。通过 `ones.worker.backlog.count{queue="automation_event",outcome="queued"}` 和 `ones.worker.backlog.oldest_due_age_seconds{queue="automation_event"}` 观察规则队头数量和等待时间。每条启用规则最多贡献一个队头。
 
 ### 同库去重与跨库汇总
 
-旧 `ones` 的各命令默认使用 [OTel 服务名](https://opentelemetry.io/docs/specs/semconv/resource/service/) `ones`，其他角色默认使用 `ones-<role>`，如 `ones-project` 和 `ones-sample`。项目服务的 API 和 Worker 共用服务名，资源属性 `ones.role` 分别为 `project` 和 `project.worker`。每次启动生成独立的 `service.instance.id`。按 [Prometheus OTLP 映射](https://prometheus.io/docs/guides/opentelemetry/)，服务名和实例 ID 对应 `job` 和 `instance`。
+`ones` 的各命令默认使用 [OTel 服务名](https://opentelemetry.io/docs/specs/semconv/resource/service/) `ones`，其他角色默认使用 `ones-<role>`，如 `ones-project`。项目服务的 API 和 Worker 共用服务名，资源属性 `ones.role` 分别为 `project` 和 `project.worker`。每次启动生成独立的 `service.instance.id`。按 [Prometheus OTLP 映射](https://prometheus.io/docs/guides/opentelemetry/)，服务名和实例 ID 对应 `job` 和 `instance`。
 
-采集端补齐 `env`。所有积压指标都带 `backlog_database`，每个环境中每个逻辑库只用一个固定别名。旧 `ones` 与五个共享库服务默认用 `shared`，独立库服务默认用角色名。按需设置 `ONES_OTEL_BACKLOG_DATABASE`（格式 `^[a-z][a-z0-9_-]{0,31}$`），同库所有进程和副本保持一致，异库必须区分。不要填连接串、租户或实例标识。覆盖 `ONES_OTEL_SERVICE_NAME` 不影响去重。
+采集端补齐 `env`。所有积压指标都带 `backlog_database`，每个环境中每个逻辑库只用一个固定别名。`ones` 与五个共享库服务默认用 `shared`，独立库服务默认用角色名。按需设置 `ONES_OTEL_BACKLOG_DATABASE`（格式 `^[a-z][a-z0-9_-]{0,31}$`），同库所有进程和副本保持一致，异库必须区分。不要填连接串、租户或实例标识。覆盖 `ONES_OTEL_SERVICE_NAME` 不影响去重。
 
-交接前先确认所有采集端已带库标签。以下 PromQL 排除无标签的旧样本，避免升级期间把它们当作另一个库。内层在同一环境、同一库内取最大值，保留队列、计数状态和租户槽位。单库告警和 KEDA 使用内层并限定目标环境和库。跨库合计数量，年龄取最大值。汇总租户指标前须统一槽位映射。由 Worker 采集时至少保留一个副本，缩零前先把采集移交常驻进程。
+以下 PromQL 按环境和库名去重。内层在同一环境、同一库内取最大值，保留队列、计数状态和租户槽位。单库告警和 KEDA 使用内层并限定目标环境和库。跨库合计数量，年龄取最大值。汇总租户指标前须统一槽位映射。由 Worker 采集时至少保留一个副本，缩零前先把采集移交常驻进程。
 
 ```promql
 sum by (env, queue) (max by (env, backlog_database, queue) (ones_event_backlog_count{backlog_database!=""}))
@@ -131,9 +100,9 @@ max by (env, queue, tenant_slot) (max by (env, backlog_database, queue, tenant_s
 max by (env, backlog_database, queue) (ones_event_backlog_count{queue="inbox_quarantine",backlog_database!=""}) > 0
 ```
 
-例如交接 `workflow_upgrade` 时，回看窗口里同库的 `ones` 留有 5 条、80 秒，`ones-project` 新报 4 条、90 秒。去重后为 5 条、90 秒，旧样本退出窗口后只剩新值。若另一库报 2 条、55 秒，重叠期全局为 7 条、90 秒。回退到带标签的版本时沿用同一库名。
+例如，同库两个中继副本分别报告 `relay` 积压 5 条、80 秒和 4 条、90 秒。去重后为 5 条、90 秒。若另一库报 2 条、55 秒，全局为 7 条、90 秒。
 
-### 缺样告警与无标签回退
+### 缺样告警
 
 从部署清单列出每个环境的预期库和启用队列，为每个组合生成一条规则。不要从当前样本反推清单，否则整库消失时也会丢掉检查项。下例用 [`absent_over_time`](https://prometheus.io/docs/prometheus/latest/querying/functions/#absent_over_time) 检查生产共享库的流程升级队列。窗口应覆盖多个采集周期。事件队列换用 `ones_event_backlog_count` 并去掉 `outcome`。
 
@@ -145,21 +114,7 @@ groups:
         expr: absent_over_time(ones_worker_backlog_count{env="prod",backlog_database="shared",queue="workflow_upgrade",outcome="queued"}[5m])
 ```
 
-交接空窗超过窗口即告警，即使其他库仍有样本。缺样期间将跨库总量标记为不完整，暂停据此解除积压告警或缩容，不能补零。
-
-回退到无库标签的旧镜像时，**先切规则，再回退镜像**。
-
-1. 为目标库恢复单库告警、缺样检查与扩缩容规则。过渡期同时接受该库的带标签样本和指定来源的无标签样本，按队列取最大值，保留原有的 `outcome` 和 `tenant_slot` 维度。仅当来源唯一对应此库时才可用 `job` 区分，否则先在采集端补固定库标签。其他库保持原规则。
-2. 确认兼容规则收到当前样本后，停用该组合的纯库标签规则，暂停依赖它的跨库汇总告警，再按[队列交接](../services.md#队列交接)回退镜像。核对旧端新样本的时间戳和队列名，自动化按[告警切换](#自动化告警切换)恢复 `outbox`。
-3. 重新升级时先确认每个预期组合都有带库标签的新样本，再恢复按库缺样检查及跨库规则，最后撤下兼容规则。
-
-例如，生产环境的旧 `job="ones"` 只连接共享库时，过渡期仅在新旧两端都缺样时告警。
-
-```promql
-absent_over_time(ones_worker_backlog_count{env="prod",backlog_database="shared",queue="workflow_upgrade",outcome="queued"}[5m])
-and on (env, queue, outcome)
-absent_over_time(ones_worker_backlog_count{env="prod",job="ones",backlog_database="",queue="workflow_upgrade",outcome="queued"}[5m])
-```
+任一预期组合连续缺样超过窗口即告警，即使其他库仍有样本。缺样期间将跨库总量标记为不完整，暂停据此解除积压告警或缩容，不能补零。
 
 ### 按租户观察队列
 

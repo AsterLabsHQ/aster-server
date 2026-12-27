@@ -11,7 +11,7 @@ import (
 const kafkaInstrumentationScope = "github.com/AsterLabsHQ/aster-server/internal/kafkaevents"
 
 // kgoHeaderCarrier adapts Kafka record headers to OTel's TextMapCarrier
-// without altering record keys or JSON payloads.
+// without altering record keys or Protobuf payloads.
 type kgoHeaderCarrier struct {
 	headers *[]kgo.RecordHeader
 }
@@ -50,13 +50,6 @@ func (c kgoHeaderCarrier) Keys() []string {
 		keys = append(keys, header.Key)
 	}
 	return keys
-}
-
-func injectRecordTraceContext(ctx context.Context, record *kgo.Record) {
-	if record == nil {
-		return
-	}
-	otel.GetTextMapPropagator().Inject(ctx, kgoHeaderCarrier{headers: &record.Headers})
 }
 
 func extractRecordTraceContext(ctx context.Context, record *kgo.Record) context.Context {

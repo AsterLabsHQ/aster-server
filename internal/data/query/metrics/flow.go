@@ -40,10 +40,10 @@ const (
 		LEFT JOIN metric_status_span_progress progress ON (progress.tenant_id, progress.project_id) = ($1, p.project_id)
 		LEFT JOIN LATERAL (SELECT min(next.occurred_at) AS occurred_at
 			FROM unnest(ARRAY['work_item.created', 'work_item.status_changed', 'work_item.workflow_migrated', 'work_item.type_changed', 'work_item.terminated', 'work_item.resumed']) AS kind(name)
-			CROSS JOIN LATERAL (SELECT relay.occurred_at FROM event_relay_queue relay
-				WHERE (relay.tenant_id, relay.scope_kind, relay.scope_id, relay.event_type) = ($1, 'project', p.project_id, kind.name)
-					AND relay.stream_sequence > progress.last_sequence
-				ORDER BY relay.stream_sequence LIMIT 1) next) pending ON true`
+			CROSS JOIN LATERAL (SELECT pos.occurred_at FROM event_log_positions pos
+				WHERE (pos.tenant_id, pos.scope_kind, pos.scope_id, pos.event_type) = ($1, 'project', p.project_id, kind.name)
+					AND pos.stream_sequence > progress.last_sequence
+				ORDER BY pos.stream_sequence LIMIT 1) next) pending ON true`
 
 	flowMetricsQueryPrefix = `WITH authorized_projects AS (
 		SELECT project_id, is_admin

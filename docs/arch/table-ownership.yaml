@@ -2,13 +2,13 @@
 version: 1
 baseline: 0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5
 sql_file: internal/data/schema/migrations/0001_baseline.sql
-sql_sha256: bf86f5dae4e2cc9d0e0d92011d027070a35dc6162c257b8ef81d7e1226fb233d
+sql_sha256: 50943fae7bb63ea6151c042efa75a8b31ae077a79a365d1af0bf772fd91ccf52
 tier_policy:
   A: 单表技术约束，保留在数据库层
   B: 授权、时间戳或版本安全护栏，写路径收敛前保留
   C: 跨域副作用或跨域语义投影，随对应切片移入用例或事件层
 counts:
-  application_tables: 234
+  application_tables: 231
   functions: 62
   triggers: 44
   trigger_tiers:
@@ -160,45 +160,15 @@ tables:
   - name: entity_types
     owner: definition
     source: internal/data/schema/migrations/0001_baseline.sql:2067
+  - name: event_log_positions
+    owner: eventkit
+    source: internal/data/schema/migrations/0001_baseline.sql:2180
+  - name: event_log_streams
+    owner: eventkit
+    source: internal/data/schema/migrations/0001_baseline.sql:2208
   - name: event_outbox
     owner: eventkit
     source: internal/data/schema/migrations/0001_baseline.sql:2097
-  - name: event_outbox_v2
-    owner: eventkit
-    source: internal/data/schema/migrations/0037_event_publish.sql:3
-  - name: event_projection_counts
-    owner: eventkit
-    source: internal/data/schema/migrations/0001_baseline.sql:2122
-  - name: event_projection_inbox
-    owner: eventkit
-    source: internal/data/schema/migrations/0001_baseline.sql:2134
-  - name: event_projection_inbox_v2
-    owner: eventkit
-    source: internal/data/schema/migrations/0038_event_consume.sql:11
-  - name: event_projection_partition_offsets
-    owner: eventkit
-    source: internal/data/schema/migrations/0001_baseline.sql:2149
-  - name: event_projection_quarantine
-    owner: eventkit
-    source: internal/data/schema/migrations/0001_baseline.sql:2164
-  - name: event_projection_quarantine_v2
-    owner: eventkit
-    source: internal/data/schema/migrations/0038_event_consume.sql:25
-  - name: event_projection_streams_v2
-    owner: eventkit
-    source: internal/data/schema/migrations/0038_event_consume.sql:3
-  - name: event_relay_queue
-    owner: eventkit
-    source: internal/data/schema/migrations/0001_baseline.sql:2180
-  - name: event_relay_queue_v2
-    owner: eventkit
-    source: internal/data/schema/migrations/0037_event_publish.sql:25
-  - name: event_relay_streams
-    owner: eventkit
-    source: internal/data/schema/migrations/0001_baseline.sql:2208
-  - name: event_relay_streams_v2
-    owner: eventkit
-    source: internal/data/schema/migrations/0037_event_publish.sql:17
   - name: event_subscriptions
     owner: openplatform
     source: internal/data/schema/migrations/0001_baseline.sql:2217
@@ -301,6 +271,27 @@ tables:
   - name: member_work_times
     owner: planning
     source: internal/data/schema/migrations/0014_member_work_times.sql:4
+  - name: message_inbox
+    owner: eventkit
+    source: internal/data/schema/migrations/0037_event_publish.sql:105
+  - name: message_inbox_streams
+    owner: eventkit
+    source: internal/data/schema/migrations/0037_event_publish.sql:97
+  - name: message_offsets
+    owner: eventkit
+    source: internal/data/schema/migrations/0001_baseline.sql:2149
+  - name: message_outbox
+    owner: eventkit
+    source: internal/data/schema/migrations/0037_event_publish.sql:42
+  - name: message_quarantine
+    owner: eventkit
+    source: internal/data/schema/migrations/0037_event_publish.sql:119
+  - name: message_relay_queue
+    owner: eventkit
+    source: internal/data/schema/migrations/0037_event_publish.sql:64
+  - name: message_relay_streams
+    owner: eventkit
+    source: internal/data/schema/migrations/0037_event_publish.sql:56
   - name: metric_board_group_grants
     owner: views
     source: internal/data/schema/migrations/0001_baseline.sql:6261
@@ -735,7 +726,7 @@ views:
     reads:
       - active_spaces
   - name: runtime_table_write_policy
-    source: internal/data/schema/migrations/0037_event_publish.sql:58
+    source: internal/data/schema/migrations/0037_event_publish.sql:143
   - name: runtime_schema_status
     source: internal/data/schema/migrations/0001_baseline.sql:3478
     reads:
@@ -3564,15 +3555,15 @@ foreign_keys:
     on_delete: cascade
     on_update: no action
     source: internal/data/schema/migrations/0036_development_links.sql:18
-  - table: event_relay_queue_v2
+  - table: message_relay_queue
     owner: eventkit
     columns:
       - tenant_id
       - source
       - destination
       - partition_key
-    constraint: event_relay_queue_v2_stream_fkey
-    references: event_relay_streams_v2
+    constraint: message_relay_queue_stream_fkey
+    references: message_relay_streams
     referenced_owner: eventkit
     referenced_columns:
       - tenant_id
@@ -3581,8 +3572,8 @@ foreign_keys:
       - partition_key
     on_delete: no action
     on_update: no action
-    source: internal/data/schema/migrations/0037_event_publish.sql:44
-  - table: event_relay_queue_v2
+    source: internal/data/schema/migrations/0037_event_publish.sql:83
+  - table: message_relay_queue
     owner: eventkit
     columns:
       - tenant_id
@@ -3590,8 +3581,8 @@ foreign_keys:
       - destination
       - partition_key
       - event_id
-    constraint: event_relay_queue_v2_outbox_fkey
-    references: event_outbox_v2
+    constraint: message_relay_queue_outbox_fkey
+    references: message_outbox
     referenced_owner: eventkit
     referenced_columns:
       - tenant_id
@@ -3601,8 +3592,8 @@ foreign_keys:
       - event_id
     on_delete: no action
     on_update: no action
-    source: internal/data/schema/migrations/0037_event_publish.sql:46
-  - table: event_projection_quarantine_v2
+    source: internal/data/schema/migrations/0037_event_publish.sql:85
+  - table: message_quarantine
     owner: eventkit
     columns:
       - consumer
@@ -3610,8 +3601,8 @@ foreign_keys:
       - topic_id
       - group_id
       - partition
-    constraint: event_projection_quarantine_v2_partition_fkey
-    references: event_projection_partition_offsets
+    constraint: message_quarantine_partition_fkey
+    references: message_offsets
     referenced_owner: eventkit
     referenced_columns:
       - consumer
@@ -3621,7 +3612,7 @@ foreign_keys:
       - partition
     on_delete: no action
     on_update: no action
-    source: internal/data/schema/migrations/0038_event_consume.sql:45
+    source: internal/data/schema/migrations/0037_event_publish.sql:139
   - table: record_node_review_stamps
     owner: review
     columns:
@@ -4961,14 +4952,14 @@ foreign_keys:
     on_delete: no action
     on_update: no action
     source: internal/data/schema/migrations/0001_baseline.sql:5343
-  - table: event_relay_queue
+  - table: event_log_positions
     owner: eventkit
     columns:
       - tenant_id
       - scope_kind
       - scope_id
-    constraint: event_relay_queue_tenant_id_scope_kind_scope_id_fkey
-    references: event_relay_streams
+    constraint: event_log_positions_stream_fkey
+    references: event_log_streams
     referenced_owner: eventkit
     referenced_columns:
       - tenant_id
@@ -9046,34 +9037,6 @@ initialization_rebuild_and_dynamic_go_paths:
     tables:
       - users
     source: internal/data/identity/tenant_provisioning.go:263
-  - kind: maintenance
-    entry: rebuild-event-projection
-    function: RebuildBrokerProjection
-    operation: delete
-    tables:
-      - event_projection_inbox
-    source: internal/data/outbox/projection_rebuild.go:28
-  - kind: maintenance
-    entry: rebuild-event-projection
-    function: RebuildBrokerProjection
-    operation: delete
-    tables:
-      - event_projection_counts
-    source: internal/data/outbox/projection_rebuild.go:34
-  - kind: maintenance
-    entry: rebuild-event-projection
-    function: RebuildBrokerProjection
-    operation: insert
-    tables:
-      - event_projection_inbox
-    source: internal/data/outbox/projection_rebuild.go:38
-  - kind: maintenance
-    entry: rebuild-event-projection
-    function: RebuildBrokerProjection
-    operation: insert
-    tables:
-      - event_projection_counts
-    source: internal/data/outbox/projection_rebuild.go:46
   - kind: maintenance
     entry: migrate
     function: SeedBuiltinHolidayCalendars

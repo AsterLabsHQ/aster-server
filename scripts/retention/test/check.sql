@@ -37,8 +37,8 @@ BEGIN
         {"kind":"table","table":"projects","tenant_id":"beta","changed_rows":1},
         {"kind":"table","table":"member_notifications","tenant_id":"alpha","rows":4,"fk_referenced_rows":4},
         {"kind":"table","table":"member_notifications","tenant_id":"beta","rows":1,"fk_referenced_rows":1},
-        {"kind":"table","table":"event_projection_quarantine","tenant_id":null,"rows":1,"added_rows":1},
-        {"kind":"table","table":"event_projection_counts","tenant_id":"historical","rows":1},
+        {"kind":"table","table":"message_quarantine","tenant_id":null,"rows":1,"added_rows":1},
+        {"kind":"table","table":"message_inbox_streams","tenant_id":"historical","rows":1},
         {"kind":"table","table":"search_documents","tenant_id":"beta","rows":0,"added_rows":null,"changed_rows":null},
         {"kind":"table","table":"idempotency_keys","tenant_id":"beta","rows":0},
         {"table":"audit_events","tenant_id":"alpha","metric":"archive_unverified_90d","rows":3},
@@ -49,8 +49,11 @@ BEGIN
         {"table":"member_notifications","tenant_id":"alpha","metric":"read_past_90d_review","rows":1},
         {"table":"member_notifications","tenant_id":"beta","metric":"unread_held","rows":1},
         {"table":"event_outbox","tenant_id":"alpha","metric":"past_30d_held","rows":3},
-        {"table":"event_relay_queue","tenant_id":"alpha","metric":"terminal","rows":2},
-        {"table":"event_relay_queue","tenant_id":"alpha","metric":"pending","rows":1,"oldest_pending_seconds":11318400},
+        {"table":"event_log_positions","tenant_id":"alpha","metric":"past_30d_held","rows":3},
+        {"table":"message_outbox","tenant_id":"alpha","metric":"past_30d_held","rows":3},
+        {"table":"message_relay_queue","tenant_id":"alpha","metric":"past_30d_held","rows":2},
+        {"table":"message_relay_queue","tenant_id":"alpha","metric":"terminal","rows":2},
+        {"table":"message_relay_queue","tenant_id":"alpha","metric":"pending","rows":1,"oldest_pending_seconds":11318400},
         {"table":"event_webhook_deliveries","tenant_id":"alpha","metric":"terminal","rows":2},
         {"table":"event_webhook_deliveries","tenant_id":"alpha","metric":"failed_replay_candidate","rows":1},
         {"table":"event_webhook_deliveries","tenant_id":"alpha","metric":"pending","rows":1,"oldest_pending_seconds":3600,"oldest_due_seconds":1800},
@@ -66,7 +69,7 @@ BEGIN
     END LOOP;
     IF EXISTS (SELECT FROM result WHERE doc->>'tenant_id' = 'beta'
                AND doc->>'metric' IN ('active_idempotency','failed_replay_candidate','peer_config_pinned'))
-       OR EXISTS (SELECT FROM result WHERE doc->>'table' = 'event_projection_quarantine'
+       OR EXISTS (SELECT FROM result WHERE doc->>'table' = 'message_quarantine'
                   AND doc->>'tenant_id' IS NOT NULL) THEN
         RAISE EXCEPTION 'Unexpected tenant attribution';
     END IF;

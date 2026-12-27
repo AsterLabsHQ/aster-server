@@ -77,24 +77,25 @@ func (b serviceBoundaries) writeGrants(module string, loaded []*packages.Package
 		direct[name] = sites.reachable(pkg, positions, pkg.Func("main"))
 	}
 	if roots := relayRoots(prog, module); len(roots) != 0 {
-		direct["relay_v2"] = sites.follow(prog, positions, roots)
+		direct["relay"] = sites.follow(prog, positions, roots)
 	}
 	inventory.LockColumns = b.DBLockColumns
 	return archmap.WriteServiceGrants(output, inventory, owners, direct, b.DBExceptionTasks)
 }
 
 // The message relay runs from the shared binary under an account of its own.
-// Only the methods behind its port count, without the writers next to them.
+// Only its queue operations and backlog reader need grants.
 func relayRoots(prog *ssa.Program, module string) []*ssa.Function {
 	port := prog.ImportedPackage(module + "/internal/biz/eventbus")
 	store := prog.ImportedPackage(module + "/internal/data/outbox")
 	if port == nil || store == nil || port.Type("MessageRelayQueue") == nil || store.Type("Service") == nil {
 		return nil
 	}
-	var roots []*ssa.Function
+	service := types.NewPointer(store.Type("Service").Type())
+	roots := []*ssa.Function{prog.LookupMethod(service, store.Pkg, "EventBacklogSnapshot")}
 	queue := port.Type("MessageRelayQueue").Type().Underlying().(*types.Interface)
 	for method := range queue.Methods() {
-		roots = append(roots, prog.LookupMethod(types.NewPointer(store.Type("Service").Type()), store.Pkg, method.Name()))
+		roots = append(roots, prog.LookupMethod(service, store.Pkg, method.Name()))
 	}
 	return roots
 }

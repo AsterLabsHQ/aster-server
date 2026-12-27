@@ -61,17 +61,31 @@ INSERT INTO event_outbox (tenant_id, event_id, project_id, event_type, schema_ve
     payload, customer_payload, occurred_at)
 SELECT tenant_id, id, project_id, event_type, 1, '{}', '{}', occurred_at
 FROM audit_events WHERE id IN ('e1', 'e2', 'e3') ORDER BY id;
-INSERT INTO event_relay_streams (tenant_id, scope_kind, scope_id, last_sequence)
+INSERT INTO event_log_streams (tenant_id, scope_kind, scope_id, last_sequence)
 VALUES ('alpha', 'project', 'p', 3);
-INSERT INTO event_relay_queue (tenant_id, scope_kind, scope_id, stream_sequence, event_id,
-    event_type, schema_version, occurred_at, available_at, published_at, outbox_position)
+INSERT INTO event_log_positions (tenant_id, scope_kind, scope_id, stream_sequence, event_id,
+    event_type, occurred_at, outbox_position)
 SELECT tenant_id, 'project', project_id, row_number() OVER (ORDER BY event_id), event_id,
-       event_type, schema_version, occurred_at, occurred_at,
-       CASE WHEN event_id <> 'e3' THEN occurred_at END, "position" FROM event_outbox;
-INSERT INTO event_projection_quarantine (consumer, stream, partition, offset_id, reason, quarantined_at)
-VALUES ('test', 'project', 0, 9, 'invalid_key', '2026-12-11 23:00');
-INSERT INTO event_projection_counts (consumer, tenant_id, scope_kind, scope_id, event_type, event_count, latest_sequence)
-VALUES ('test', 'historical', 'project', 'p', 'project.config_published', 1, 1);
+       event_type, occurred_at, "position" FROM event_outbox;
+
+INSERT INTO message_relay_streams (tenant_id, source, destination, partition_key, last_sequence)
+VALUES ('alpha', 'urn:aster:project', 'aster.project.v1', 'alpha/project/p', 3);
+INSERT INTO message_outbox (tenant_id, source, event_id, destination, partition_key, headers, payload, digest, created_at)
+SELECT tenant_id, 'urn:aster:project', gen_random_uuid(), 'aster.project.v1', 'alpha/project/p',
+       '{}', 'private-fixture-message', decode(repeat('00', 32), 'hex'), occurred_at FROM event_outbox;
+INSERT INTO message_relay_queue (tenant_id, source, destination, partition_key, stream_sequence, event_id,
+    created_at, available_at, published_at)
+SELECT tenant_id, source, destination, partition_key, row_number() OVER (ORDER BY created_at), event_id,
+       created_at, created_at, CASE WHEN created_at < '2026-08-03' THEN created_at END FROM message_outbox;
+INSERT INTO message_offsets (consumer, cluster_id, topic_id, group_id, partition, next_offset)
+VALUES ('test', 'cluster', gen_random_uuid(), 'group', 0, 9);
+INSERT INTO message_quarantine (consumer, cluster_id, topic_id, group_id, partition, offset_id, topic,
+    reason, failures, raw_headers, digest, failed_at, paused)
+SELECT consumer, cluster_id, topic_id, group_id, partition, next_offset, 'aster.project.v1',
+       'invalid_key', 5, 'private-fixture-headers', decode(repeat('00', 32), 'hex'), '2026-12-11 23:00', true
+FROM message_offsets;
+INSERT INTO message_inbox_streams (consumer, tenant_id, stream_kind, stream_key, last_sequence)
+VALUES ('test', 'historical', 'project', 'p', 1);
 INSERT INTO idempotency_keys (tenant_id, project_id, member_id, operation, key, request_hash, response, created_at)
 VALUES ('alpha', 'p', 'm', 'create_record', 'private-fixture-key', decode(repeat('00', 32), 'hex'),
         '{}', '2025-01-01');

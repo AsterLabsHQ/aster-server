@@ -7,13 +7,48 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
 )
+
+// BrokerSource identifies a Kafka topic instance and the group consuming it.
+type BrokerSource struct {
+	ClusterID string
+	TopicID   string
+	Topic     string
+	GroupID   string
+}
 
 type MessagePartition struct {
 	Consumer  string
 	Source    BrokerSource
 	Partition int32
+}
+
+var brokerStreamName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,249}$`)
+
+func validBrokerStream(name string) bool {
+	return brokerStreamName.MatchString(name) && name != "." && name != ".."
+}
+
+// Validate checks the complete identity used to restore a consumer's offset.
+func (p MessagePartition) Validate() error {
+	if p.Partition < 0 || !validBrokerStream(p.Consumer) {
+		return errors.New("invalid message partition")
+	}
+	source := p.Source
+	topicID, err := uuid.Parse(source.TopicID)
+	if err != nil || topicID == uuid.Nil || topicID.String() != source.TopicID ||
+		!validBrokerStream(source.ClusterID) || !validBrokerStream(source.Topic) ||
+		len(source.GroupID) > 512 || !utf8.ValidString(source.GroupID) ||
+		strings.TrimSpace(source.GroupID) == "" || strings.IndexFunc(source.GroupID, unicode.IsControl) >= 0 {
+		return errors.New("invalid consumer source")
+	}
+	return nil
 }
 
 type MessagePosition struct {
@@ -33,7 +68,7 @@ type ReceivedMessage struct {
 	Headers    []RawHeader
 }
 
-// MessageInbox binds a projection handler to its local transaction manager.
+// MessageInbox binds a message handler to its local transaction manager.
 type MessageInbox interface {
 	Position(context.Context, MessagePartition) (MessagePosition, error)
 	Apply(context.Context, ReceivedMessage) error
@@ -42,14 +77,15 @@ type MessageInbox interface {
 }
 
 var (
-	ErrMessageIdentity = errors.New("identity_conflict")
-	ErrMessageSequence = errors.New("sequence_gap")
-	ErrMessageMajor    = errors.New("unknown_major")
-	ErrMessageMarker   = errors.New("unknown_marker")
-	ErrMessageHandler  = errors.New("handler_failed")
-	ErrMessageOffset   = errors.New("unexpected message offset")
-	ErrMessagePaused   = errors.New("message partition paused")
-	ErrMessageOriginal = errors.New("quarantine original mismatch")
+	ErrBrokerOffsetAhead = errors.New("broker offset ahead of durable message offset")
+	ErrMessageIdentity   = errors.New("identity_conflict")
+	ErrMessageSequence   = errors.New("sequence_gap")
+	ErrMessageMajor      = errors.New("unknown_major")
+	ErrMessageMarker     = errors.New("unknown_marker")
+	ErrMessageHandler    = errors.New("handler_failed")
+	ErrMessageOffset     = errors.New("unexpected message offset")
+	ErrMessagePaused     = errors.New("message partition paused")
+	ErrMessageOriginal   = errors.New("quarantine original mismatch")
 )
 
 // MessageFailure returns a bounded reason suitable for storage. Infrastructure

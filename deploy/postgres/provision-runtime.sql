@@ -65,8 +65,8 @@ BEGIN
     WHERE relnamespace = namespace.oid AND relname = 'schema_migrations' AND relkind = 'r' AND relowner = migrator;
     IF NOT FOUND OR NOT EXISTS (
         SELECT FROM pg_class
-        WHERE relnamespace = namespace.oid AND relname IN ('event_outbox', 'event_outbox_v2')
-        HAVING bool_and(relkind = 'r' AND relowner = migrator)
+        WHERE relnamespace = namespace.oid AND relname IN ('message_outbox', 'event_outbox')
+        HAVING bool_or(relname = 'message_outbox') AND bool_and(relkind = 'r' AND relowner = migrator)
     ) THEN
         RAISE EXCEPTION 'use the effective migration owner and the migrated Ones schema';
     END IF;

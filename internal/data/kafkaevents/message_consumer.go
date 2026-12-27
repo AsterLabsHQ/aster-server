@@ -4,14 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
+	"go.opentelemetry.io/otel/trace"
 
 	eventbusbiz "github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
+)
+
+const (
+	storeTimeout  = 10 * time.Second
+	commitTimeout = 8 * time.Second
 )
 
 type MessageProjector interface {
@@ -64,11 +71,14 @@ type MessageConsumer struct {
 // NewMessageConsumer requires a pinned topic instance and group, including
 // after a restart. Never infer a new source from an empty offset table.
 func NewMessageConsumer(config Config, name string, source eventbusbiz.BrokerSource, projector MessageProjector) (*MessageConsumer, func(), error) {
-	if name == "" || source.GroupID == "" || source.ClusterID == "" || source.TopicID == "" || !topicName.MatchString(source.Topic) || projector == nil {
-		return nil, nil, errors.New("message projection requires a consumer, broker source and projector")
+	if projector == nil {
+		return nil, nil, errors.New("message consumer requires a projector")
+	}
+	if err := (eventbusbiz.MessagePartition{Consumer: name, Source: source}).Validate(); err != nil {
+		return nil, nil, err
 	}
 	c := &MessageConsumer{name: name, source: source, projector: projector, pauses: make(map[int32]partitionPause), delays: make(map[int32]time.Duration)}
-	options := append(config.clientOptions("ones-message-projection"), kgo.ConsumerGroup(source.GroupID),
+	options := append(config.clientOptions("ones-message-consumer"), kgo.ConsumerGroup(source.GroupID),
 		kgo.ConsumeStartOffset(kgo.NewOffset().AtStart()), kgo.ConsumeResetOffset(kgo.NoResetOffset()),
 		kgo.DisableAutoCommit(), kgo.BlockRebalanceOnPoll(), kgo.AdjustFetchOffsetsFn(c.assign),
 		kgo.OnPartitionsRevoked(c.revoke), kgo.OnPartitionsLost(c.revoke),
@@ -108,7 +118,7 @@ func (c *MessageConsumer) assign(ctx context.Context, offsets map[string]map[int
 func (c *MessageConsumer) checkSource(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	source, err := readProjectionSource(ctx, c.client, c.source.Topic, c.source.GroupID)
+	source, err := readConsumerSource(ctx, c.client, c.source.Topic, c.source.GroupID)
 	if err == nil && source != c.source {
 		return errMessageSource
 	}
@@ -192,14 +202,14 @@ func (c *MessageConsumer) position(ctx context.Context, id int32, committed int6
 		return position, err
 	}
 	if committed > position.NextOffset {
-		return position, &eventbusbiz.BrokerOffsetAheadError{Partition: id, Committed: committed, Durable: &position.NextOffset}
+		return position, fmt.Errorf("%w: partition %d committed %d durable %d", eventbusbiz.ErrBrokerOffsetAhead, id, committed, position.NextOffset)
 	}
-	start, err := inspectListOffsets(ctx, c.client, c.source.Topic, []int32{id}, -2)
+	start, err := partitionStart(ctx, c.client, c.source.Topic, id)
 	if err != nil {
 		return position, err
 	}
-	if position.NextOffset < start[id] {
-		return position, fmt.Errorf("partition %d durable offset %d before Kafka start %d: %w", id, position.NextOffset, start[id], eventbusbiz.ErrMessageOffset)
+	if position.NextOffset < start {
+		return position, fmt.Errorf("partition %d durable offset %d before Kafka start %d: %w", id, position.NextOffset, start, eventbusbiz.ErrMessageOffset)
 	}
 	return position, nil
 }
@@ -209,7 +219,21 @@ func (c *MessageConsumer) pause(ctx context.Context, id int32, state partitionPa
 	c.mu.Lock()
 	c.pauses[id] = state
 	c.mu.Unlock()
-	logProjectionFailure(ctx, &kgo.Record{Topic: c.source.Topic, Partition: id, Offset: state.offset}, stage, err)
+
+	if ctx.Err() == nil {
+		attrs := []slog.Attr{
+			slog.String("event", "message.partition_paused"),
+			slog.String("stage", stage),
+			slog.String("topic", c.source.Topic),
+			slog.Int("partition", int(id)),
+			slog.Int64("offset", state.offset),
+			slog.String("error_type", fmt.Sprintf("%T", err)),
+		}
+		if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+			attrs = append(attrs, slog.String("trace_id", sc.TraceID().String()), slog.String("span_id", sc.SpanID().String()))
+		}
+		slog.LogAttrs(ctx, slog.LevelError, "message partition paused", attrs...)
+	}
 }
 
 // RequestRelease schedules one redelivery of the quarantined original. A
@@ -263,12 +287,12 @@ func (c *MessageConsumer) consume(ctx context.Context, fetches kgo.Fetches) erro
 			continue
 		}
 		if failure.Topic != c.source.Topic || failure.Partition < 0 {
-			return inspectionRequestError("fetch Kafka messages", failure.Err)
+			return brokerRequestError("fetch Kafka messages", failure.Err)
 		}
 		c.pause(ctx, failure.Partition, partitionPause{mode: stopped}, "fetch", failure.Err)
 	}
 	fetches.EachTopic(func(topic kgo.FetchTopic) {
-		changed := topic.TopicID != ([16]byte{}) && uuid.UUID(topic.TopicID).String() != c.source.TopicID
+		changed := uuid.UUID(topic.TopicID).String() != c.source.TopicID
 		topic.EachRecord(func(record *kgo.Record) {
 			if changed || record.Topic != c.source.Topic {
 				c.pause(ctx, record.Partition, partitionPause{mode: stopped}, "source", errMessageSource)

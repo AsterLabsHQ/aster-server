@@ -19,7 +19,7 @@ import (
 	"github.com/AsterLabsHQ/aster-server/test/testworld/pgfixture"
 )
 
-func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB, openRole func(*testing.T, string) *sql.DB) {
+func checkVersionedRuntime(t *testing.T, db, shared, identity, insights, relay *sql.DB, openRole func(*testing.T, string) *sql.DB) {
 	ctx := t.Context()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -56,7 +56,7 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 	check(nil)
 	checkIncompleteGrants(t, db, identity, release, floor)
 	must(t, schema.CheckRuntimeSchema(ctx, shared))
-	if err := schema.CheckServiceRuntimeSchema(ctx, shared, "relay_v2"); !errors.Is(err, schema.RuntimeSchemaInsufficientPrivileges) {
+	if err := schema.CheckServiceRuntimeSchema(ctx, shared, "relay"); !errors.Is(err, schema.RuntimeSchemaInsufficientPrivileges) {
 		t.Fatalf("relay accepted shared credentials: %v", err)
 	}
 	assertRuntimeMutationDenied(t, shared, "SELECT * FROM runtime_active_grants")
@@ -118,8 +118,7 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 	}
 
 	t.Run("message relay account", func(t *testing.T) {
-		relay := openRole(t, "aster_relay_v2_runtime")
-		must(t, schema.CheckServiceRuntimeSchema(t.Context(), relay, "relay_v2"))
+		must(t, schema.CheckServiceRuntimeSchema(t.Context(), relay, "relay"))
 		tx, err := platformdb.BeginManaged(t.Context(), shared, nil)
 		must(t, err)
 		defer tx.Rollback()
@@ -140,12 +139,17 @@ func checkVersionedRuntime(t *testing.T, db, shared, identity, insights *sql.DB,
 		if !settled {
 			t.Fatal("the relay account did not settle its lease")
 		}
-		assertRuntimeMutationDenied(t, relay, "UPDATE event_outbox_v2 SET payload = ''")
-		assertRuntimeMutationDenied(t, relay, "DELETE FROM event_relay_queue_v2")
-		assertRuntimeMutationDenied(t, relay, "SELECT * FROM event_relay_streams_v2")
+		assertRuntimeMutationDenied(t, relay, "UPDATE message_outbox SET payload = ''")
+		assertRuntimeMutationDenied(t, relay, "DELETE FROM message_relay_queue")
+		assertRuntimeMutationDenied(t, relay, "SELECT * FROM message_relay_streams")
 		assertRuntimeMutationDenied(t, relay, "SELECT * FROM records")
-		assertRuntimeMutationDenied(t, shared, "UPDATE event_relay_queue_v2 SET published_at = NULL")
-		assertRuntimeMutationDenied(t, shared, "UPDATE event_outbox_v2 SET payload = ''")
+		assertRuntimeMutationDenied(t, relay, "SELECT * FROM event_log_positions")
+		assertRuntimeMutationDenied(t, relay, "UPDATE message_quarantine SET paused = false")
+		if _, err := queue.EventBacklogSnapshot(ctx); err != nil {
+			t.Fatalf("relay backlog collection: %v", err)
+		}
+		assertRuntimeMutationDenied(t, shared, "UPDATE message_relay_queue SET published_at = NULL")
+		assertRuntimeMutationDenied(t, shared, "UPDATE message_outbox SET payload = ''")
 	})
 
 	// The first query has already acquired its repeatable-read snapshot. Commit

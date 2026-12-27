@@ -116,7 +116,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	streamTail := func() int64 {
 		t.Helper()
 		var sequence int64
-		must(t, db.QueryRowContext(ctx, `SELECT last_sequence FROM event_relay_streams
+		must(t, db.QueryRowContext(ctx, `SELECT last_sequence FROM event_log_streams
 			WHERE (tenant_id,scope_kind,scope_id)=($1,'project',$2)`, actor.TenantID, target.ID).Scan(&sequence))
 		return sequence
 	}
@@ -166,7 +166,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 
 	_, err = db.ExecContext(ctx, `ALTER TABLE event_outbox DROP CONSTRAINT reject_cross_project_start_event`)
 	must(t, err)
-	// Fail after the activation has already written its outbox row and staged relay work.
+	// Fail after the activation has already written its outbox row and staged a log entry.
 	_, err = db.ExecContext(ctx, `
 		CREATE FUNCTION reject_node_start_after_event() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
@@ -193,7 +193,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	}
 	must(t, db.QueryRowContext(ctx, `SELECT attempts FROM cross_project_node_start_jobs WHERE id=$1`, jobID).Scan(&attempts))
 	if tail := streamTail(); attempts != 2 || tail != beforeActivation {
-		t.Fatalf("rolled-back activation affected relay allocation or lost its retry: attempts=%d, tail=%d, want tail=%d", attempts, tail, beforeActivation)
+		t.Fatalf("rolled-back activation affected log sequence allocation or lost its retry: attempts=%d, tail=%d, want tail=%d", attempts, tail, beforeActivation)
 	}
 	worked, err = repo.CrossSpace.RunNextCrossSpaceSync(ctx)
 	must(t, err)
@@ -232,7 +232,7 @@ func TestCrossProjectNodeStartWorkerRetryOnPostgres(t *testing.T) {
 	}
 	var activationSequence int64
 	must(t, db.QueryRowContext(ctx, `
-		SELECT q.stream_sequence FROM event_outbox AS o JOIN event_relay_queue AS q
+		SELECT q.stream_sequence FROM event_outbox AS o JOIN event_log_positions AS q
 			ON (q.tenant_id,q.scope_kind,q.scope_id,q.event_id)=(o.tenant_id,'project',o.project_id,o.event_id)
 		WHERE (o.tenant_id,o.project_id)=($1,$2) AND o.event_type='work_item.node_activated'
 			AND o.payload #>> '{resource,id}'=$3 AND o.payload #>> '{data,nodeId}'='build'

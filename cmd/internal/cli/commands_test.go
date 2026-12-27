@@ -109,12 +109,12 @@ func TestConfigValidationProcessLogIsSecretSafe(t *testing.T) {
 }
 
 func TestRuntimeSchemaCommandScope(t *testing.T) {
-	for _, command := range []string{"serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-events", "relay-messages", "project-events"} {
+	for _, command := range []string{"serve", "run-workflow-jobs", "run-file-jobs", "run-media-jobs", "deliver-events", "run-automation", "relay-messages"} {
 		if !requiresRuntimeSchema(command) {
 			t.Errorf("%s should check the runtime schema before starting", command)
 		}
 	}
-	for _, command := range []string{"migrate", "create-tenant", "issue-password-setup", "seed-demo", "create-platform-admin", "set-account-contact", "disable-sso-required", "import-holidays", "inspect-event-pipeline"} {
+	for _, command := range []string{"migrate", "create-tenant", "issue-password-setup", "seed-demo", "create-platform-admin", "set-account-contact", "disable-sso-required", "import-holidays"} {
 		if requiresRuntimeSchema(command) {
 			t.Errorf("%s should remain available to prepare or diagnose the database", command)
 		}

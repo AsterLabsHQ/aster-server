@@ -63,7 +63,7 @@ func (s *Service) EnqueueWebhookDeliveries(ctx context.Context) error {
 			ON (p.tenant_id, p.subscription_id) = (s.tenant_id, s.id)
 		WHERE `+webhookSubscriptionAuthorized+`
 		AND EXISTS (SELECT 1 FROM active_projects project WHERE (project.tenant_id, project.id) = (s.tenant_id, s.project_id))
-		AND EXISTS (SELECT 1 FROM `+projectRelayOutboxSQL+`
+		AND EXISTS (SELECT 1 FROM `+projectEventLogSQL+`
 				WHERE (q.tenant_id, q.scope_kind, q.scope_id) = (s.tenant_id, 'project', s.project_id)
 				AND q.stream_sequence > COALESCE(p.position, s.start_sequence))
 		ORDER BY p.scanned_at NULLS FIRST, s.activated_at, s.tenant_id, s.id
@@ -82,7 +82,7 @@ func (s *Service) EnqueueWebhookDeliveries(ctx context.Context) error {
 		}
 		rawRows, err := tx.QueryContext(ctx, `SELECT o.position, q.stream_sequence, o.event_id, o.event_type, o.occurred_at,
 		CASE WHEN o.event_type = ANY(s.event_types) THEN `+webhookSubscriptionOutboxPayloadSQL+` END
-		FROM event_subscriptions s JOIN (`+projectRelayOutboxSQL+`) ON (q.tenant_id, q.scope_id) = (s.tenant_id, s.project_id)
+		FROM event_subscriptions s JOIN (`+projectEventLogSQL+`) ON (q.tenant_id, q.scope_id) = (s.tenant_id, s.project_id)
 		WHERE (s.tenant_id, s.id, q.scope_kind, q.scope_id) = ($1, $2, 'project', $3) AND q.stream_sequence > $4
 		ORDER BY q.stream_sequence LIMIT $5`, tenantID, subscriptionID, projectID, after, webhookEnqueueBatch)
 		if err != nil {
