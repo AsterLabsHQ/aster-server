@@ -75,7 +75,7 @@ Webhook 和通知渠道以持久化的上次认领时间轮转租户及端点。
 
 | 队列 | 计数和年龄 | 处置 |
 |---|---|---|
-| `relay` | v1 中所有 `published_at IS NULL` 的行，包括阻塞、退避和持有租约的条目。年龄从最早的 `occurred_at` 算起。 | 用 `ones inspect-event-pipeline` 核对事件总数和阻塞队头。双轨期由 B4-2 在同一入口合并两条队列，新中继不另报。 |
+| `relay` | v1 和 v2 两条队列中所有 `published_at IS NULL` 的行，包括阻塞、退避和持有租约的条目。年龄从 v1 的 `occurred_at` 和 v2 的 `created_at` 中最早的一条算起。 | 用 `ones inspect-event-pipeline` 核对事件总数和阻塞队头。两条队列都由 `ones relay-events` 采集，`ones relay-messages` 不另报。 |
 | `inbox_quarantine` | 未安装 B4-3 时数量和年龄均为零。B4-3 接入后只计 v2 的 `paused=true`，年龄从最早的 `failed_at` 算起。 | 数量大于零即告警。v1 隔离后仍推进位移，历史记录只供巡检。 |
 
 ### 自动化告警切换

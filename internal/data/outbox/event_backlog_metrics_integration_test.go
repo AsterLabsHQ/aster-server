@@ -8,6 +8,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	eventbusbiz "github.com/AsterLabsHQ/aster-server/internal/biz/eventbus"
 	platformdb "github.com/AsterLabsHQ/aster-server/internal/data/db"
 	"github.com/AsterLabsHQ/aster-server/internal/data/outbox"
 	"github.com/AsterLabsHQ/aster-server/pkg/telemetry"
@@ -47,6 +48,14 @@ func TestEventBacklogSnapshotOnPostgres(t *testing.T) {
 			(5, 'pending', interval '10 seconds', NULL, NULL, NULL, 0, now(), NULL)
 		) AS q(seq, id, age, published, blocked, reason, attempts, available, token)`)
 	must(t, err)
+	messages := []eventbusbiz.Message{domainMessage("published"), domainMessage("blocked"), domainMessage("pending")}
+	must(t, commitMessages(ctx, db, messages...))
+	_, err = db.ExecContext(ctx, `UPDATE event_relay_queue_v2 SET
+		created_at = now() - CASE event_id WHEN $1::uuid THEN interval '1 day' WHEN $2::uuid THEN interval '3 minutes' ELSE interval '0' END,
+		published_at = CASE event_id WHEN $1::uuid THEN now() END,
+		blocked_at = CASE event_id WHEN $2::uuid THEN now() END,
+		blocked_reason = CASE event_id WHEN $2::uuid THEN 'invalid_key' END`, messages[0].ID, messages[1].ID)
+	must(t, err)
 
 	reader := sdkmetric.NewManualReader()
 	cfg := telemetry.DefaultConfig()
@@ -64,9 +73,9 @@ func TestEventBacklogSnapshotOnPostgres(t *testing.T) {
 		t.Fatalf("want one event backlog query, got %d", len(statements))
 	}
 	query := strings.ToLower(statements[0].SQL)
-	if !strings.Contains(query, "event_relay_queue") || strings.Contains(query, "_v2") ||
+	if !strings.Contains(query, "event_relay_queue ") || !strings.Contains(query, "event_relay_queue_v2 ") ||
 		strings.Contains(query, "quarantine") || strings.Contains(query, "automation") || strings.Contains(query, "event_outbox") {
-		t.Fatalf("expected a v1 relay-only query, got %s", query)
+		t.Fatalf("expected a query of both relay queues, got %s", query)
 	}
 
 	counts := map[string]int64{}
@@ -87,8 +96,8 @@ func TestEventBacklogSnapshotOnPostgres(t *testing.T) {
 			}
 		}
 	}
-	if !maps.Equal(counts, map[string]int64{"relay": 4, "inbox_quarantine": 0}) ||
-		len(ages) != 2 || ages["relay"] < 120 || ages["relay"] >= 86400 {
+	if !maps.Equal(counts, map[string]int64{"relay": 6, "inbox_quarantine": 0}) ||
+		len(ages) != 2 || ages["relay"] < 180 || ages["relay"] >= 86400 {
 		t.Fatalf("unexpected event backlog counts=%v ages=%v", counts, ages)
 	}
 	if age, ok := ages["inbox_quarantine"]; !ok || age != 0 {
