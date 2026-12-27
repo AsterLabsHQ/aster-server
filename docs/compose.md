@@ -56,7 +56,7 @@ curl -fsS -H 'Host: localhost:18080' http://localhost:18081/healthz
 
 首次启动时，`credentials` 在 `state` 卷中为每个账号分别生成并保存随机口令，后续启动复用。`migrate` 安装[按服务生成的授权清单](arch/architecture-guard.md)，`provision` 创建缺少的账号并逐个重新授权。在基线相同的数据库上更新授权时，重新构建并运行这两个任务即可。已创建的账号不会自动更改口令。
 
-迁移按版本顺序执行并核对已应用文件的校验和。授权按角色分别提交，失败可重跑。若并发索引留下 `applying` 行，按[迁移恢复说明](arch/architecture-guard.md#非事务索引与恢复)核实并处理，再继续发布。
+共享库从[单一基线](arch/architecture-guard.md#迁移账本与运行授权)初始化。`provision` 按服务账号设置表、列和函数权限。
 
 如果需要临时回滚到单账号，先确认 `provision` 已正常退出。在本地保存以下内容为 `single-role.yaml`，只覆盖这五个进程的数据库挂载。
 

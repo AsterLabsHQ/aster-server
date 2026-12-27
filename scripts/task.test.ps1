@@ -62,25 +62,22 @@ try {
         $path = Join-Path $fixture $directory
         $null = [IO.Directory]::CreateDirectory($path)
         $audit = @{ schemaExists = $true; tables = @(1..179); routines = @(1..62); views = @(); ledger = @() }
-        foreach ($name in $first, '0002_domain_baseline.sql') {
+        $names = @($first)
+        if ($first -eq '0001_infra.sql') { $names += '0002_domain_baseline.sql' }
+        foreach ($name in $names) {
             $file = Join-Path $path $name
             [IO.File]::WriteAllText($file, "-- $name`n")
             $row = @{ name = $name; checksum = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() }
             $audit.ledger += $row
-            if ($audit.ledger.Count -eq 1) {
-                if ($first -eq '0001_baseline.sql') { Invoke-CheckFixture }
-                else { Invoke-CheckFixture 'Invalid migration version' }
-            }
+            Invoke-CheckFixture 'Invalid migration version'
             $row.version = $audit.ledger.Count
-            $row.state = 'applied'
-            $row.min_compatible_version = 1
             Invoke-CheckFixture
         }
         Invoke-CheckFixture 'fingerprint mismatch' -DriftAt 2
         Invoke-CheckFixture 'fingerprint drifted' -DriftAt 3
-        $row.state = 'applying'
+        $row.version++
         Invoke-CheckFixture 'Invalid migration version'
-        $row.state = 'applied'
+        $row.version--
         $row.checksum = 'invalid'
         Invoke-CheckFixture 'checksum mismatch'
         $options.MigrationFirstFile = if ($first -eq '0001_infra.sql') { '0001_baseline.sql' } else { '0001_infra.sql' }

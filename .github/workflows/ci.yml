@@ -110,11 +110,8 @@ jobs:
     if: github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository (full history for frozen archmap baseline)
+      - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
       - name: Setup Go (version from go.mod)
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -154,14 +151,11 @@ jobs:
         run: bash deploy/helm/check.sh
 
       - name: Test schema migration and audit dispatch
-        run: pwsh -NoProfile -File scripts/task-schema.test.ps1
+        run: pwsh -NoProfile -File scripts/task.test.ps1
 
       - name: Format check (strict LF)
         shell: pwsh
         run: pwsh -NoProfile -File scripts/task.ps1 -Task fmt-check -BackendDir . -StrictLF
-
-      - name: Verify frozen architecture inventory
-        run: go run -mod=readonly ./cmd/archmap -check
 
       - name: Go vet
         shell: pwsh
@@ -175,7 +169,7 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/task.ps1 -Task check-contracts -BackendDir .
 
-      - name: Strict architecture dependency and table-ownership guard
+      - name: Verify archmap -check, package dependencies and SQL ownership
         shell: pwsh
         run: pwsh -NoProfile -File scripts/task.ps1 -Task check-arch -BackendDir . -StrictArch
 

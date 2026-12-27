@@ -98,7 +98,7 @@ INSERT INTO t VALUES (1);`
 }
 
 func TestRuntimeWritePolicy(t *testing.T) {
-	inventory, err := InspectServiceSQLInventory("../..")
+	inventory, err := InspectSQLInventory("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,5 +269,23 @@ func TestTriggerWhenPrivileges(t *testing.T) {
 		} else if len(got.Routines)+len(got.Reads) != 0 {
 			t.Errorf("UPDATE cannot fire a DELETE trigger: %+v", got)
 		}
+	}
+}
+
+func TestNamedConstraintInsertGrantsSelect(t *testing.T) {
+	direct, err := InspectRuntimeSQL(`INSERT INTO jobs (id) VALUES ($1)
+		ON CONFLICT ON CONSTRAINT jobs_pkey DO NOTHING`, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reports GrantReports
+	err = WriteServiceGrants(&reports, SQLInventory{}, map[string]string{"jobs": "project"},
+		map[string]RuntimeSQL{"planning": direct},
+		map[string]ExceptionTasks{"planning": {Writes: map[string]string{"project": "C3"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(reports.SQL.String(), "'aster_planning_runtime', 'jobs', 'project', 'si'") {
+		t.Fatalf("expected only SELECT and INSERT on jobs:\n%s", reports.SQL.String())
 	}
 }

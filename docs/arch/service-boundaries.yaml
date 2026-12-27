@@ -55,7 +55,6 @@ tables:
   file_uploads: asset
   media_runs: asset
   media_staging: asset
-  runtime_active_grants: per_service_infra
   background_job_leases: per_service_infra
   job_delivery_scopes: per_service_infra
   audit_events: per_service_infra
@@ -146,7 +145,7 @@ job_writers:
   cross_project_node_start: workitem
   workflow_upgrade: workitem
 
-# 仅含行锁而无普通 UPDATE 的表。过渡期只授权基线中定义的空值专用列。
+# 仅含行锁而无普通 UPDATE 的表。只授权基线中定义的空值专用列。
 db_lock_columns:
   account_sessions: runtime_lock
   agent_limits: runtime_lock
@@ -170,8 +169,7 @@ db_lock_columns:
   users: runtime_lock
 
 # 只登记跨服务协作的清理任务。键为调用进程和目标归属，操作由 SQL 推导，write_tables 和 lock_tables 按表覆盖默认编号。
-# L1 §5 中 C1、C2、C3、C8、D5 在 F 阶段解除，C4 在 D1 解除，C5、C6、C7 在 E 解除。
-# B2-H 为尚未拆出的服务入口。扫描上界仍按可达的表和操作生成授权。
+# B2-H 表示由其他服务承载的入口。扫描上界仍按可达的表和操作生成授权。
 db_exception_tasks:
   identity:
     writes: {agent: B2-H, notification: C6, openplatform: B2-H, workitem: C1}
@@ -190,7 +188,7 @@ db_exception_tasks:
       cross_project_node_start_jobs: C3/D5
       cross_space_event_authorizations: D5
       cross_space_sync_jobs: C6
-      # L1 §5 C2：配置发布移除失效字段绑定，同事务更新绑定及其修订，F 阶段解除。
+      # L1 §5 C2：配置发布移除失效字段绑定，同事务更新绑定及其修订。
       project_cross_space_field_binding_revisions: C2
       project_cross_space_field_bindings: C2
       project_role_default_binding_members: C1/C2
@@ -204,7 +202,7 @@ db_exception_tasks:
       record_presets: C2
       record_role_assignments: C1/C2
       search_documents: C5
-      # L1 §5 C8：project 在空间管理事务中调用 identity 维护权限组，F 阶段改由身份服务独立执行。
+      # L1 §5 C8：project 在空间管理事务中调用 identity 维护权限组。
       tenant_permission_group_departments: C8
       tenant_permission_group_members: C8
       tenant_permission_groups: C8

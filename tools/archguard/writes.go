@@ -17,16 +17,47 @@ import (
 	"github.com/AsterLabsHQ/aster-server/tools/archmap"
 )
 
-// CheckWrites checks the active PostgreSQL register, then type-checks the
-// managed Go packages and verifies the SQL effects at their database call sites.
-// The scan covers database/sql and pgx entry points, constant SQL, local
-// immutable statement builders and the registered authzsql Boolean fragments.
-// A helper that assembles SQL needs a verifiable statement at the execution site.
-// The registry accounts for frozen database effects. Deployed roles remain
-// responsible for runtime database access.
+type writeRegistry struct {
+	owners        map[string]string
+	views         map[string][]string
+	routines      map[string]bool
+	writes        map[string][]string
+	recordReads   func(importPath string, sources []string)
+	recordEffects func(ast.Node, archmap.RuntimeSQL)
+}
+
+func indexSQLRegistry(inventory archmap.SQLInventory) writeRegistry {
+	registry := writeRegistry{
+		owners:   make(map[string]string, len(inventory.Tables)+1),
+		routines: make(map[string]bool, len(inventory.Functions)),
+		writes:   make(map[string][]string),
+	}
+	for _, table := range inventory.Tables {
+		registry.owners[table.Name] = table.Owner
+	}
+	registry.owners[inventory.Ledger.Name] = inventory.Ledger.Owner
+	for _, routine := range inventory.Functions {
+		registry.routines[routine.Name] = true
+		// Names can be overloaded. A call whose argument types are not known
+		// statically must respect the writes of every registered overload.
+		registry.writes[routine.Name] = append(registry.writes[routine.Name], routine.TransitiveWrites...)
+	}
+	for name, tables := range registry.writes {
+		slices.Sort(tables)
+		registry.writes[name] = slices.Compact(tables)
+	}
+	return registry
+}
+
+// CheckWrites verifies the effects of typed database/sql and pgx calls against
+// the owners and routine write sets parsed from the working tree.
 func CheckWrites(ctx context.Context, root string, managed []ManagedPackage) error {
-	registry, err := checkSQLRegistry(root)
+	inventory, err := archmap.InspectSQLInventory(root)
 	if err != nil {
+		return err
+	}
+	registry := indexSQLRegistry(inventory)
+	if err := checkOwnership(inventory, registry); err != nil {
 		return err
 	}
 	return checkPackageWrites(ctx, root, managed, registry)
@@ -433,14 +464,22 @@ func (registry writeRegistry) verifyWrite(unit ManagedPackage, operation, target
 	if unit.SQLMode == SQLReadOnly {
 		return fmt.Errorf("read-only package %s cannot %s owned table %s (%s)", unit.ImportPath, operation, table, owner)
 	}
+	if table == "schema_migrations" && (unit.ImportPath != schemaImport+"/migrate" || operation != "insert") {
+		return fmt.Errorf("only the migration executor may insert into schema_migrations, got %s in %s", operation, unit.ImportPath)
+	}
 	if unit.SQLMode != SQLOwned || owner != unit.Owner {
 		return fmt.Errorf("table write ownership violation: %s cannot %s %s (owner %s, package owner %s)",
 			unit.ImportPath, operation, table, owner, unit.Owner)
 	}
+	// Embedded bootstrap statements pass through approvedSchemaSQL at their
+	// registered call sites. Sharing the platform owner grants no other DML.
+	if table != "schema_migrations" && (unit.ImportPath == schemaImport || unit.ImportPath == schemaImport+"/migrate") {
+		return fmt.Errorf("unregistered schema write: %s cannot %s %s", unit.ImportPath, operation, table)
+	}
 	return nil
 }
 
-// The frozen snapshot routine records both the outbox and cross-space grants.
+// The snapshot routine records both the outbox and cross-space grants.
 // Constrain its adapter to this exact invocation instead of granting it either
 // owner's general write rights.
 func (registry writeRegistry) checkAuthorizationSnapshot(statement string, effects archmap.RuntimeSQL) error {

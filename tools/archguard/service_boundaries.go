@@ -142,7 +142,7 @@ func (b serviceBoundaries) checkSchemaDirectories(root, module string, packages 
 		if !strings.EqualFold(filepath.Ext(rel), ".sql") {
 			return nil
 		}
-		if rel == "demo.sql" || rel == "runtime_status.sql" || rel == "desired.sql" || rel == "service_grants.sql" {
+		if rel == "demo.sql" || rel == "runtime_status.sql" || rel == "service_grants.sql" {
 			return nil
 		}
 		dir := archmap.ActiveSchemaPath + "/" + path.Dir(rel)
@@ -389,8 +389,11 @@ func WriteServiceCoupling(ctx context.Context, root string, output io.Writer, gr
 	if err := b.checkSchemaDirectories(root, module, packages); err != nil {
 		return err
 	}
-	inventory, err := archmap.InspectServiceSQLInventory(root)
+	inventory, err := archmap.InspectSQLInventory(root)
 	if err != nil {
+		return err
+	}
+	if err := checkOwnership(inventory, indexSQLRegistry(inventory)); err != nil {
 		return err
 	}
 	tables, err := b.tableServices(inventory.Tables)

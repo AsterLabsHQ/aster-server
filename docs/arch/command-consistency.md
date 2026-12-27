@@ -1,10 +1,10 @@
 # 命令一致性表
 
-基线 `0fbf046dd4dd3e15ed7c62a4e078aa89d94a58f5`。命令名对应当前 Go 入口。各领域负责自己的写入，跨域写由业务用例协调。主写集合列出关键表和有条件触发的副作用。全部 DDL 外键和触发器见 [表写归属](table-ownership.yaml)，可逆执行、取锁及游标细节见 [锁序与四条黄金链](lock-and-cursor-map.md)。
+命令名对应当前 Go 入口。各领域负责自己的写入，跨域写由业务用例协调。主写集合列出关键表和有条件触发的副作用。全部 DDL 外键和触发器见 [表写归属](table-ownership.yaml)，可逆执行、取锁及游标细节见 [锁序与四条黄金链](lock-and-cursor-map.md)。
 
 | 命令与所有者 | 前置事实、事务边界与取锁 | 主写集合、回滚范围 | 事件、回执与受众 |
 |---|---|---|---|
-| `CreateWorkItem` · `workitem` | 同项目写权限、发布定义、类型/字段/关系各自可创建。幂等键绑定主体、操作请求与项目。涉及其他项目时按已授权项目 ID 依序配共享/排他锁，再复核日期和初始关联。 | `records`、编号、角色/指派、节点开始状态、初始关系或 `tasks`，按配置生成计划交付物；同步搜索与审计。整次事务提交或回滚。允许的缺省日期按创建者可见数据计算；申请人不可读的日期规则等待管理员。 | `work_item.created` 及有关计划/节点/关系事件。直接响应过工作项权限投影，客户载荷依据发生时快照与读取权限。 [创建主干](../../internal/biz/workitem/record_creation_usecase.go#L38) · [事务内创建](../../internal/data/workitem/records.go#L419) · [日期复核](../../internal/data/planning/record_creation_cross_project_date_rules.go#L223) |
+| `CreateWorkItem` · `workitem` | 同项目写权限、发布定义、类型/字段/关系各自可创建。幂等键绑定主体、操作请求与项目。涉及其他项目时按已授权项目 ID 依序配共享/排他锁，再复核日期和初始关联。 | `records`、编号、角色/指派、节点开始状态、初始关系，由计划域写入 `tasks` 并按配置生成计划交付物；同步搜索与审计。整次事务提交或回滚。允许的缺省日期按创建者可见数据计算；申请人不可读的日期规则等待管理员。 | `work_item.created` 及有关计划/节点/关系事件。直接响应过工作项权限投影，客户载荷依据发生时快照与读取权限。 [创建主干](../../internal/biz/workitem/record_creation_usecase.go#L38) · [事务内创建](../../internal/data/workitem/records.go#L419) · [日期复核](../../internal/data/planning/record_creation_cross_project_date_rules.go#L223) |
 | `UpdateWorkItem` · `workitem` | 目标可见、行/字段可写，锁内消费该调用方的修订；应用限定当前项目编辑授权与 scope。按项目写锁保护工作项、节点/计划依赖和配置版本。 | `records`、指派和有变更的字段时钟；涉及状态时可能写任务、计划及节点状态。整事务回滚。自动完成门禁是否采纳由其保存点决定。 | 事件按变更产生 `work_item.updated`、`work_item.status_changed` 等，历史字段变化独立过滤；对外结果照实时可见投影。 [更新入口](../../internal/data/workitem/records.go#L721) · [写入及事件](../../internal/data/workitem/records.go#L1204) |
 | `ApplyRecordImport` / `RunNextRecordImport` · `importexport` | 申请者及项目写权限、锁内校验预览摘要、会话和安装坐标。提交阶段串行化租户限额。执行时先按 ID 锁涉及项目，再锁安装证明/会话/候选行，逐行走同一建项准入。 | `record_import_sessions/rows`、条件写 `records`、任务/关系和计划生成收据。行级业务失败回滚 `import_row`，计入行结果；技术错误回滚整个批次。 | 逐行建项事件，终态时 `work_item.import_completed`。成功/失败详情按申请者或授权安装范围读，事件投影按导入资源资格和客户白名单过滤。 [提交](../../internal/data/importexport/execution.go#L48) · [批次](../../internal/data/importexport/worker.go#L363) · [完成载荷](../../internal/data/schema/migrations/0001_baseline.sql#L708) |
 | `EnqueueRecordNodeIntent` / `RunNextRecordNodeIntent` · `workitem` | 成员幂等意图，锁内匹配当前成员 fence、发布配置、节点轮次、用途修订与确认资格。worker 依次锁租户/项目与意图，再走节点/计划/评审门禁及记录状态检查。 | `record_node_intents`、确认/轮次台账、源 `records` 和相关审计；成功的确认与完成、运行状态写入同一事务。由交付物引起的自动尝试独立保存点，业务阻断仅撤销自动尝试。 | `202` 返回意图回执。最终节点台账及 `work_item.node_completed` 等经节点/工作项可见性投影。 [HTTP](../../internal/service/workitem/record_node_flow.go) · [领取](../../internal/data/workitem/node_intents.go) · [门禁](../../internal/data/workitem/record_node_runtime.go#L858) · [保存点](../../internal/data/workitem/record_node_deliverable_completion.go#L167) |
@@ -25,4 +25,4 @@
 
 - 同一操作经 HTTP、worker 或 CLI 进入时，使用相应入口主体和同一领域不变量。调用方只能获得其作用域内事实。
 - 原本需要原子提交的业务、审计与发件仍在同一事务；各保存点外成功事实，须明确列出并测试。需要消息化的回调明确幂等键和失败恢复位置。
-- 任一跨域外键、触发器或动态 SQL 的写入先登记所有者，再调整代码、锁范围或提交顺序。 [锁序地图](lock-and-cursor-map.md) · [写归属](table-ownership.yaml)
+- 外键、触发器和维护写入由[归属检查](../../tools/archguard/ownership.go)核对。修改数据库对象时同步核对锁范围和提交顺序。 [锁序地图](lock-and-cursor-map.md) · [写归属](table-ownership.yaml)

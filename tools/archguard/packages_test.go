@@ -277,6 +277,14 @@ func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 			reject: "internal/data/db (imports) -> internal/data/workitem: unregistered data dependency",
 		},
 		{
+			name: "domain cannot import an unclassified package",
+			files: map[string]string{
+				"internal/data/workitem/item.go": "package workitem\nimport _ \"" + fixtureModule + "/internal/bridge\"\n",
+				"internal/bridge/bridge.go":      "package bridge\n",
+			},
+			reject: "internal/data/workitem (imports) -> internal/bridge: dependency has no architecture classification",
+		},
+		{
 			name: "unregistered peer",
 			files: map[string]string{
 				"internal/data/planning/planning.go": "package planning\nimport _ \"" + fixtureModule + "/internal/data/workitem\"\n",
@@ -294,110 +302,12 @@ func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 			reject: "internal/data/db (external test imports) -> internal/data/workitem: unregistered data dependency",
 		},
 		{
-			name: "direct Store import",
-			files: map[string]string{
-				"internal/data/query/workitems/query.go": "package workitems\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":                "package store\n",
-			},
-			reject: "internal/data/query/workitems (imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "composition root cannot import retired Store",
-			files: map[string]string{
-				"cmd/server/main.go":      "package main\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go": "package store\n",
-			},
-			reject: "cmd/server (imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "unreferenced Store must remain absent",
-			files: map[string]string{
-				"internal/store/store.go": "package store\n",
-			},
-			reject: "internal/store: retired Store package must remain absent",
-		},
-		{
-			name: "planning HTTP adapter direct Store import",
-			files: map[string]string{
-				"internal/service/planning/handler.go": "package planning\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":              "package store\n",
-			},
-			reject: "internal/service/planning (imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "planning domain external test Store import",
-			files: map[string]string{
-				"internal/data/planning/plan.go":      "package planning\n",
-				"internal/data/planning/plan_test.go": "package planning_test\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":             "package store\n",
-			},
-			reject: "internal/data/planning (external test imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "planning model direct Store import",
-			files: map[string]string{
-				"internal/biz/planning/model/writer.go": "package planningkit\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":               "package store\n",
-			},
-			reject: "internal/biz/planning/model (imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
 			name: "planning model inverted layer import",
 			files: map[string]string{
 				"internal/biz/planning/model/writer.go": "package planningkit\nimport _ \"" + fixtureModule + "/internal/data/planning\"\n",
 				"internal/data/planning/service.go":     "package planning\n",
 			},
 			reject: "internal/biz/planning/model (imports) -> internal/data/planning: biz may not depend on data",
-		},
-		{
-			name: "views query direct Store import",
-			files: map[string]string{
-				"internal/data/query/views/service.go": "package views\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":              "package store\n",
-			},
-			reject: "internal/data/query/views (imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "views query external test Store import",
-			files: map[string]string{
-				"internal/data/query/views/service.go":      "package views\n",
-				"internal/data/query/views/service_test.go": "package views_test\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":                   "package store\n",
-			},
-			reject: "internal/data/query/views (external test imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "views HTTP adapter direct Store import",
-			files: map[string]string{
-				"internal/service/views/views.go": "package views\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":         "package store\n",
-			},
-			reject: "internal/service/views (imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "views domain direct Store import",
-			files: map[string]string{
-				"internal/data/views/service.go": "package views\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":        "package store\n",
-			},
-			reject: "internal/data/views (imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "views domain external test Store import",
-			files: map[string]string{
-				"internal/data/views/service.go":      "package views\n",
-				"internal/data/views/service_test.go": "package views_test\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":             "package store\n",
-			},
-			reject: "internal/data/views (external test imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "views model direct Store import",
-			files: map[string]string{
-				"internal/biz/views/model/writer.go": "package viewskit\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":            "package store\n",
-			},
-			reject: "internal/biz/views/model (imports) -> internal/store: direct legacy Store import is forbidden",
 		},
 		{
 			name: "views model inverted layer import",
@@ -408,56 +318,6 @@ func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 			reject: "internal/biz/views/model (imports) -> internal/data/views: biz may not depend on data",
 		},
 		{
-			name: "search query direct Store import",
-			files: map[string]string{
-				"internal/data/query/search/service.go": "package search\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":               "package store\n",
-			},
-			reject: "internal/data/query/search (imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "search query external test Store import",
-			files: map[string]string{
-				"internal/data/query/search/service.go":      "package search\n",
-				"internal/data/query/search/service_test.go": "package search_test\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":                    "package store\n",
-			},
-			reject: "internal/data/query/search (external test imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "search HTTP adapter direct Store import",
-			files: map[string]string{
-				"internal/service/search/search.go": "package search\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":           "package store\n",
-			},
-			reject: "internal/service/search (imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "schedule query direct Store import",
-			files: map[string]string{
-				"internal/data/query/schedule/service.go": "package schedule\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":                 "package store\n",
-			},
-			reject: "internal/data/query/schedule (imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "schedule query external test Store import",
-			files: map[string]string{
-				"internal/data/query/schedule/service.go":      "package schedule\n",
-				"internal/data/query/schedule/service_test.go": "package schedule_test\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":                      "package store\n",
-			},
-			reject: "internal/data/query/schedule (external test imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "schedule HTTP adapter direct Store import",
-			files: map[string]string{
-				"internal/service/schedule/schedule.go": "package schedule\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":               "package store\n",
-			},
-			reject: "internal/service/schedule (imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
 			name: "views query reverse edge to schedule query",
 			files: map[string]string{
 				"internal/data/query/views/service.go":    "package views\nimport _ \"" + fixtureModule + "/internal/data/query/schedule\"\n",
@@ -466,46 +326,12 @@ func TestPackageGuardRejectsInvalidImports(t *testing.T) {
 			reject: "internal/data/query/views (imports) -> internal/data/query/schedule: unregistered data dependency",
 		},
 		{
-			name: "workitem query production code imports legacy store",
-			files: map[string]string{
-				"internal/data/query/workitem/service.go": "package workitem\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":                 "package store\n",
-			},
-			reject: "internal/data/query/workitem (imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "workitem query external test imports legacy store",
-			files: map[string]string{
-				"internal/data/query/workitem/service.go":      "package workitem\n",
-				"internal/data/query/workitem/service_test.go": "package workitem_test\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":                      "package store\n",
-			},
-			reject: "internal/data/query/workitem (external test imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
-			name: "workitemquery HTTP adapter imports legacy store",
-			files: map[string]string{
-				"internal/service/workitemquery/handler.go": "package workitemquery\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":                   "package store\n",
-			},
-			reject: "internal/service/workitemquery (imports) -> internal/store: direct legacy Store import is forbidden",
-		},
-		{
 			name: "reverse query import from views to workitem",
 			files: map[string]string{
 				"internal/data/query/views/service.go":    "package views\nimport _ \"" + fixtureModule + "/internal/data/query/workitem\"\n",
 				"internal/data/query/workitem/service.go": "package workitem\n",
 			},
 			reject: "internal/data/query/views (imports) -> internal/data/query/workitem: unregistered data dependency",
-		},
-		{
-			name: "transitive Store import via unclassified wrapper",
-			files: map[string]string{
-				"internal/data/workitem/item.go": "package workitem\nimport _ \"" + fixtureModule + "/internal/bridge\"\n",
-				"internal/bridge/bridge.go":      "package bridge\nimport _ \"" + fixtureModule + "/internal/store\"\n",
-				"internal/store/store.go":        "package store\n",
-			},
-			reject: "transitive legacy Store dependency: internal/data/workitem -> internal/bridge -> internal/store",
 		},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
@@ -642,7 +468,7 @@ func TestServiceTemplatePackageBoundaries(t *testing.T) {
 		{"internal/data/schema/project", "internal/data/schema/migrate", true},
 		{"internal/data/schema/migrate", "internal/data/schema/project", false},
 		{"internal/data/schema/sample", "internal/data/schema/migrate", true},
-		{"tools/archmap", "internal/data/schema/migrate", true},
+		{"tools/archmap", "internal/data/schema/migrate", false},
 		{"tools/archmap", "internal/data/schema", false},
 		{sampleEntry, "cmd/internal/process", true},
 		{sampleEntry, "pkg/jobrunner", true},

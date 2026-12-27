@@ -38,7 +38,7 @@ func TestBacklogServiceSQLReachability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inventory, err := archmap.InspectServiceSQLInventory(root)
+	inventory, err := archmap.InspectSQLInventory(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestServiceGrantsFollowSuppliedPorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Lock grants require a real migrated column even for the synthetic binary.
-	inventory, err := archmap.InspectServiceSQLInventory("../..")
+	inventory, err := archmap.InspectSQLInventory("../..")
 	if err != nil {
 		t.Fatal(err)
 	}

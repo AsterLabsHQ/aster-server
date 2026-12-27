@@ -136,7 +136,8 @@ make vet              # Run go vet
 make lint             # Run pinned staticcheck (U1000 via tools.mod)
 make docs-check       # Verify docs hygiene & live relative links
 make check-contracts  # Verify OpenAPI routes, permissions & CLI catalogs
-make check-arch       # Verify layered imports & table write ownership
+make archmap          # Generate architecture reports from the working tree
+make check-arch       # Verify reports, layered imports and table write ownership
 make check-schema     # Verify template0 double empty-DB baseline, 62 function bodies & runtime role
 make test-unit        # Fast non-DB unit tests
 make test-all         # Full isolated PostgreSQL 17 regression + skip guard + all gates
@@ -145,18 +146,17 @@ make docker-build     # Build pinned-digest multi-stage runtime image (uid=10001
 
 ## Architecture Single Source of Truth
 
-The frozen inventory check reads a historical commit from this repository.
-Use a full Git checkout for that check. The backend build and local Compose
-stack also work from a source archive.
+[Ownership rules](tools/archmap/sql_ownership.go) assign every application table to one domain.
+Run `make archmap` to generate the [SQL inventory](docs/arch/table-ownership.yaml) and related reports from the working tree.
+`make check-arch` runs `go run -mod=readonly ./cmd/archmap -check` and the [architecture guards](tools/archguard).
+See [SQL ownership](docs/arch/architecture-guard.md#sql-所有权) for the independent checks on database effects.
 
-- Current table ownership and SQL inventory: `docs/arch/table-ownership.yaml` (verified via `go run -mod=readonly ./cmd/archmap -check`)
-- Architecture guard: `tools/archguard` (enforced via `make check-arch`)
-- [Contract imports and checks](docs/arch/proto-contracts.md) describe how to pin the public aster-proto module. The server imports its messages and Kratos bindings directly. Run `make check-proto check-contracts` and keep [the embedded HTTP reference](api/openapi.yaml) in source control. The optional document environment supports `make check-openapi` for byte-level comparison and `make openapi` to rebuild the YAML from the verified module.
+[Contract imports and checks](docs/arch/proto-contracts.md) describe how to pin the public aster-proto module. The server imports its messages and Kratos bindings directly. Run `make check-proto check-contracts` and keep [the embedded HTTP reference](api/openapi.yaml) in source control. The optional document environment supports `make check-openapi` for byte-level comparison and `make openapi` to rebuild the YAML from the verified module.
 
 ## Database Initialization
 
 Run `ones migrate` as the schema owner against an empty PostgreSQL 17 database.
-It applies the migration chain starting at `0001_baseline.sql` and installs the
+It applies `0001_baseline.sql` and installs the
 service grants and startup checks. Rerun it on a database with the same
 baseline before deploying changed grants. A baseline checksum mismatch
 causes `RuntimeSchemaBehind` and requires rebuilding from an empty database.

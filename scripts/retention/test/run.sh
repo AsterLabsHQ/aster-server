@@ -8,10 +8,9 @@ createdb -T template0 "$db"
 test_sql() {
     psql -X -q -d "$db" -v ON_ERROR_STOP=1 "$@"
 }
-test_sql -1 \
-    -c "CREATE TABLE schema_migrations(version bigint PRIMARY KEY, name text NOT NULL UNIQUE, checksum text NOT NULL, min_compatible_version bigint NOT NULL DEFAULT 0, state text NOT NULL DEFAULT 'applied', target_oid oid, applied_at timestamptz NOT NULL DEFAULT now())" \
-    -f internal/data/schema/migrations/0001_baseline.sql \
-    -f internal/data/schema/migrations/0037_event_publish.sql
+# The inventory must exclude the executor's private ledger.
+test_sql -1 -c 'CREATE TABLE schema_migrations (version bigint PRIMARY KEY)' \
+    -f internal/data/schema/migrations/0001_baseline.sql
 test_sql -f scripts/retention/test/fixture.sql
 
 inventory() {

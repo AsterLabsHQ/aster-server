@@ -213,7 +213,7 @@ func SQLReadName(source string) string {
 
 // Keep unresolved relations until grant generation. Filtering to known tables
 // here would hide FROM reads of sequences, including implicit IDENTITY ones.
-func serviceSQLReads(tokens []sqlToken, _ map[string]bool) []string {
+func serviceSQLReads(tokens []sqlToken) []string {
 	var reads []string
 	for _, source := range runtimeReadSources(tokens) {
 		reads = append(reads, SQLReadName(source))

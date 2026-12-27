@@ -415,7 +415,7 @@ function Assert-MigrationLedger(
     $files = @(Get-ChildItem -LiteralPath $Directory -File -Filter '*.sql' | Sort-Object Name)
     $rows = @($Audit.ledger)
     if (-not $Audit.schemaExists -or $files.Count -eq 0 -or $rows.Count -ne $files.Count -or
-        $files[0].Name -cne $FirstFile) {
+        $files[0].Name -cne $FirstFile -or ($FirstFile -ceq '0001_baseline.sql' -and $files.Count -ne 1)) {
         throw "Schema audit expected the complete migration chain starting with $FirstFile in $Directory"
     }
     for ($i = 0; $i -lt $files.Count; $i++) {
@@ -427,9 +427,8 @@ function Assert-MigrationLedger(
         if ($file.Name -cnotmatch $pattern -or $row.name -cne $file.Name -or $row.checksum -cne (Get-StringSha256 $sql)) {
             throw "Migration name or checksum mismatch for $($file.Name)"
         }
-        if ($row.version -ne $version -or $row.state -cne 'applied' -or $null -eq $row.min_compatible_version -or
-            $row.min_compatible_version -lt 0 -or $row.min_compatible_version -gt $version) {
-            throw "Invalid migration version, state or compatibility floor for $($file.Name)"
+        if ($row.version -ne $version) {
+            throw "Invalid migration version for $($file.Name)"
         }
     }
 }
@@ -652,19 +651,10 @@ function Run-DocsCheck {
     $wtHits = @(Select-String -Path $docFiles -Encoding UTF8 -Pattern '\]\((\.\./)+backend-(authz|arch|search|perf|import|eng|plan)/[^)]+\)' -AllMatches)
     $allHits = @($tempHits) + @($wtHits)
 
-    # Auto-generated frozen 0fbf046 baseline inventories are verified byte-for-byte by
-    # `cmd/archmap -check`; their historical links (e.g. files removed in C-A2) must remain
-    # frozen rather than rewritten to HEAD.
-    $frozenBaselineTargetExemptions = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $null = $frozenBaselineTargetExemptions.Add('docs/arch/dependency-map.md')
-
     $missingTargets = [Collections.Generic.List[string]]::new()
     if ($VerifyDocTargets) {
         foreach ($df in $docFiles) {
             $relDoc = $df.FullName.Substring($RepoRoot.Length + 1).Replace('\', '/')
-            if ($frozenBaselineTargetExemptions.Contains($relDoc)) {
-                continue
-            }
             $lines = Get-Content -LiteralPath $df.FullName -Encoding UTF8
             $inCode = $false
             $ln = 0
@@ -701,7 +691,7 @@ function Run-DocsCheck {
         }
         throw "Docs check failed (hygiene=$($allHits.Count), missingTargets=$($missingTargets.Count))"
     }
-    Write-Output "Docs check passed ($($docFiles.Count) markdown files scanned; VerifyDocTargets=$([bool]$VerifyDocTargets); frozen snapshot excluded from live-HEAD check: docs/arch/dependency-map.md)."
+    Write-Output "Docs check passed ($($docFiles.Count) markdown files scanned; VerifyDocTargets=$([bool]$VerifyDocTargets))."
 }
 
 switch ($Task) {
@@ -876,6 +866,8 @@ switch ($Task) {
             & go tool wire diff ./cmd/...
             Assert-LastExitCode 'Generated injectors are stale. Run make wire'
             Write-Output 'Wire injector check passed.'
+            & go run -mod=readonly ./cmd/archmap -check
+            Assert-LastExitCode 'Generated architecture reports differ from the working tree. Run make archmap'
             $allPkgs = @(& go list -mod=readonly ./...)
             Assert-LastExitCode 'go list (check-arch)'
             $archPkgs = @($allPkgs | Where-Object { $_ -match '/tools/archguard$' })
@@ -884,6 +876,7 @@ switch ($Task) {
             }
             $reqArch = @(
                 'github.com/AsterLabsHQ/aster-server/tools/archguard/TestArchitecture',
+                'github.com/AsterLabsHQ/aster-server/tools/archguard/TestOwnership',
                 'github.com/AsterLabsHQ/aster-server/tools/archguard/TestGatewayDependencies',
                 'github.com/AsterLabsHQ/aster-server/tools/archguard/TestProtoDependencies',
                 'github.com/AsterLabsHQ/aster-server/tools/archguard/TestProtoGuardRejectsLocalGeneration',

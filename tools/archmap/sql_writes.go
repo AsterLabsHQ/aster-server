@@ -1,7 +1,5 @@
 package archmap
 
-import "strings"
-
 // SQLWrite identifies a mutation target from SQL source. An empty table means
 // the source contains a write whose target cannot be resolved statically.
 type SQLWrite struct {
@@ -113,25 +111,4 @@ func sqlRoutineCalls(tokens []sqlToken, known map[string]bool) []string {
 		}
 	}
 	return sortedUnique(calls)
-}
-
-func sqlReads(tokens []sqlToken, known map[string]bool) []string {
-	var reads []string
-	for index, token := range tokens {
-		// FROM also occurs in DELETE, SELECT and expression syntax.
-		// Known relation names and the call check keep function calls out of this list.
-		if !token.is("from") && !token.is("join") && !token.is("using") {
-			continue
-		}
-		name, next := sqlNameAt(tokens, index+1)
-		name = SQLReadName(name)
-		if known[name] && !sqlIs(tokens, next, "(") {
-			reads = append(reads, name)
-		}
-	}
-	return sortedUnique(reads)
-}
-
-func sqlFormatObject(token sqlToken) string {
-	return strings.ReplaceAll(token.value, "%I.", "")
 }

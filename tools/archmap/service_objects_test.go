@@ -36,7 +36,7 @@ CREATE VIEW implicit_counter AS SELECT last_value FROM account_credential_audit_
 	if err := os.WriteFile(path, append(ddl, extra...), 0644); err != nil {
 		t.Fatal(err)
 	}
-	inventory, err := InspectServiceSQLInventory(root)
+	inventory, err := InspectSQLInventory(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestServiceFunctionReadSources(t *testing.T) {
 	const sql = `CREATE FUNCTION lookup() RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM 1 FROM (records JOIN projects ON true), ONLY users;
-  EXECUTE 'SELECT 1 FROM spaces, LATERAL (TABLE tenants) t';
+  PERFORM 1 FROM spaces, LATERAL (TABLE tenants) t;
 END
 $$`
 	tokens, err := tokenizeSQL(sql, 1)
@@ -102,7 +102,7 @@ $$`
 		t.Fatal(err)
 	}
 	fn, err := inspectSQLFunction(sqlDefinition{name: "lookup", file: "fixture.sql", tokens: tokens, start: 3},
-		"workitem", map[string]bool{"records": true, "projects": true, "users": true, "spaces": true, "tenants": true}, nil, serviceSQLReads)
+		"workitem", map[string]bool{"records": true, "projects": true, "users": true, "spaces": true, "tenants": true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestNewTransactionAndFunctionCoupling(t *testing.T) {
 		t.Fatal(err)
 	}
 	fn, err := inspectSQLFunction(sqlDefinition{name: "lookup", file: "fixture.sql", tokens: tokens, start: 3},
-		"workitem", map[string]bool{"users": true, "records": true}, nil, serviceSQLReads)
+		"workitem", map[string]bool{"users": true, "records": true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
